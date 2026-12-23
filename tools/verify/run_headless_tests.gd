@@ -36,12 +36,13 @@ func _run_all() -> void:
 
 func _test_config_and_blade_distribution() -> void:
 	print("\n[1] Jedi Config & Weighted Blade Color Distribution")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 66
 	var counts := {"blue": 0, "green": 0, "yellow": 0, "orange": 0, "white": 0}
 	var samples := 2000
 	for i in samples:
-		var cid: String = GameConfig.roll_weighted_blade_color(rng)
+		var cid: String = str(game_cfg.call("roll_weighted_blade_color", rng))
 		counts[cid] = counts.get(cid, 0) + 1
 	var p_blue := float(counts["blue"]) / samples
 	var p_green := float(counts["green"]) / samples
@@ -61,11 +62,21 @@ func _test_config_and_blade_distribution() -> void:
 	var heads_seen := {}
 	var hilts_seen := {}
 	for i in 120:
-		var prof: Dictionary = GameConfig.generate_random_jedi_profile(rng)
+		var prof: Dictionary = game_cfg.call("generate_random_jedi_profile", rng)
 		heads_seen[prof["head"]] = true
 		hilts_seen[prof["hilt"]] = true
-	_assert(heads_seen.size() == GameConfig.HEAD_CATALOG.size(), "All 9 Jedi heads appear in randomizer", str(heads_seen.keys()))
-	_assert(hilts_seen.size() == GameConfig.HILT_CATALOG.size(), "All 4 saber hilts appear in randomizer", str(hilts_seen.keys()))
+	var head_catalog: Array = game_cfg.get("HEAD_CATALOG")
+	var hilt_catalog: Array = game_cfg.get("HILT_CATALOG")
+	var clone_skin_catalog: Array = game_cfg.get("CLONE_SKIN_CATALOG")
+	_assert(heads_seen.size() == head_catalog.size(), "All 3 Jedi heads appear in randomizer", str(heads_seen.keys()))
+	_assert(hilts_seen.size() == hilt_catalog.size(), "All 4 saber hilts appear in randomizer", str(hilts_seen.keys()))
+
+	# Verify 6 selectable 501st Phase II Clone Trooper skins in catalog
+	var skin_ids := {}
+	for entry in clone_skin_catalog:
+		skin_ids[str(entry.get("id", ""))] = true
+	for req_skin in ["standard_501st", "appo", "dogma", "hardcase", "kix", "tup"]:
+		_assert(skin_ids.has(req_skin), "Clone skin registered in GameConfig: %s" % req_skin)
 
 
 func _test_input_actions() -> void:
@@ -87,31 +98,32 @@ func _test_input_actions() -> void:
 
 func _test_match_rules_and_respawns() -> void:
 	print("\n[3] Match Rules, Respawn-as-Trooper & Victory Conditions")
+	var match_mgr: Node = root.get_node("/root/MatchManager")
 	var respawns: Array[String] = []
 	var cb := func(team_to_spawn: String, _is_player: bool, _peer: int):
 		respawns.append(team_to_spawn)
-	MatchManager.respawn_requested.connect(cb)
+	match_mgr.connect("respawn_requested", cb)
 
 	# Test Jedi death -> respawns as Trooper; all 4 Jedi dead -> Troopers win
-	MatchManager.start_match(4, 28, 50)
-	MatchManager.register_jedi_death(true, 1, true)
-	_assert(MatchManager.jedi_alive == 3, "Jedi alive decrements to 3")
+	match_mgr.call("start_match", 4, 28, 50)
+	match_mgr.call("register_jedi_death", true, 1, true)
+	_assert(int(match_mgr.get("jedi_alive")) == 3, "Jedi alive decrements to 3")
 	_assert(respawns.size() == 1 and respawns[0] == "trooper", "Dead Jedi respawns as trooper")
-	MatchManager.register_jedi_death(false, 1, true)
-	MatchManager.register_jedi_death(false, 1, true)
-	MatchManager.register_jedi_death(false, 1, true)
-	_assert(not MatchManager.match_active and MatchManager.winner == "troopers", "0 Jedi triggers Trooper victory")
+	match_mgr.call("register_jedi_death", false, 1, true)
+	match_mgr.call("register_jedi_death", false, 1, true)
+	match_mgr.call("register_jedi_death", false, 1, true)
+	_assert(not bool(match_mgr.get("match_active")) and str(match_mgr.get("winner")) == "troopers", "0 Jedi triggers Trooper victory")
 
 	# Test Trooper death -> respawns as Trooper; >50 (51) Trooper kills -> Jedi win
 	respawns.clear()
-	MatchManager.start_match(4, 28, 50)
+	match_mgr.call("start_match", 4, 28, 50)
 	for i in 50:
-		MatchManager.register_trooper_death(false, 1, true)
-	_assert(MatchManager.match_active, "At exactly 50 kills, match stays active (>50 required)")
+		match_mgr.call("register_trooper_death", false, 1, true)
+	_assert(bool(match_mgr.get("match_active")), "At exactly 50 kills, match stays active (>50 required)")
 	_assert(respawns.size() == 50 and respawns[0] == "trooper", "Dead troopers respawn as troopers")
-	MatchManager.register_trooper_death(false, 1, true)
-	_assert(not MatchManager.match_active and MatchManager.winner == "jedi", "51 trooper kills triggers Jedi victory")
-	MatchManager.respawn_requested.disconnect(cb)
+	match_mgr.call("register_trooper_death", false, 1, true)
+	_assert(not bool(match_mgr.get("match_active")) and str(match_mgr.get("winner")) == "jedi", "51 trooper kills triggers Jedi victory")
+	match_mgr.disconnect("respawn_requested", cb)
 
 
 func _test_combat_and_force_mechanics() -> void:
@@ -138,7 +150,8 @@ func _test_combat_and_force_mechanics() -> void:
 	var trooper_scene: PackedScene = load("res://scenes/characters/trooper.tscn")
 	var bolt_scene: PackedScene = load("res://scenes/combat/blaster_bolt.tscn")
 
-	MatchManager.start_match(4, 28, 50)
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+	match_mgr.call("start_match", 4, 28, 50)
 
 	var jedi = jedi_scene.instantiate()
 	jedi.is_player_controlled = false
@@ -347,10 +360,10 @@ func _test_temple_level_spawns() -> void:
 	if lvl.has_method("is_position_in_dark_zone"):
 		_assert(lvl.is_position_in_dark_zone(Vector3(-28.0, 1.0, 6.0)), "Map Room cloister registers as dark stealth zone")
 		_assert(not lvl.is_position_in_dark_zone(Vector3(0.0, 1.0, 0.0)), "Grand Hall center is not a dark stealth zone")
-	var hud := lvl.get_node_or_null("HUD")
+	var hud: Node = lvl.get_node_or_null("HUD")
 	_assert(hud != null, "HUD present in temple_arena.tscn")
 	if hud != null:
-		var bad_nodes := hud.find_children("*trick*", "", true, false)
+		var bad_nodes: Array = hud.find_children("*trick*", "", true, false)
 		_assert(bad_nodes.is_empty(), "Zero trick-overlay nodes in HUD (AGENTS.md)")
 	lvl.queue_free()
 	await process_frame

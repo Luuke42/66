@@ -1,0 +1,1126 @@
+class_name JediController
+extends CharacterBase
+## Jedi Knight controller: one unified single-blade style (Ghost of Tsushima swordplay + Force Unleashed powers).
+##
+## DualShock 4 (KB/M fallback in InputSetup):
+## - X       Force Jump (tap 7.4 m/s ~2.8 m; hold up to 0.35 s for ~4.3 m peak)
+## - Square  Light attack 3-hit chain (34 dmg, 3 hits kill a 100 HP trooper)
+## - Triangle Heavy attack (120 dmg, 1-hit kill, windup + hit-stop)
+## - Circle  Directional dodge (14.5 m/s for 0.26 s, 0.24 s i-frames)
+## - L1      Defend (hold = safe off-angle block) / timed tap within 0.22 s of impact = Perfect Deflect
+## - L2      Force Grab (both sticks steer target, R2 = launch)
+## - R2      Force Push (hold to charge up to 1.2 s)
+## - R1      Force Pull -> Close Force Hold (Square/Triangle = saber stab, R2 = throw)
+## - L3      Sprint toggle
+##
+## Bots: set `jedi_ai_override = true` (or leave is_player_controlled false) and drive with the ai_* methods.
+
+signal attack_started(kind: String)
+signal bolt_deflected(result: String)
+signal state_changed(new_state: String)
+
+enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST }
+
+const WALK_SPEED := 3.2
+const RUN_SPEED := 6.4
+const SPRINT_SPEED := 9.8
+const DEFEND_WALK_SPEED := 2.6
+const PUSH_CHARGE_WALK_SPEED := 1.6
+const RUN_STICK_THRESHOLD := 0.55
+const GROUND_ACCEL := 42.0
+const GROUND_DECEL := 30.0
+const AIR_ACCEL := 11.0
+const TURN_SPEED := 13.0
+
+const JUMP_VELOCITY := 7.4
+const JUMP_HOLD_MAX := 0.35
+## Upward boost while X is held (first 0.35 s). Solves peak = 4.3 m from v0 = 7.4 m/s, g = 9.81:
+## h(T) + v(T)^2 / 2g = 4.3 with v(T) = v0 + (a - g) T  ->  a ~= 6.24 m/s^2.
+const JUMP_HOLD_BOOST_ACCEL := 6.24
+const FALL_GRAVITY_MULT := 1.35
+const COYOTE_TIME := 0.12
+const JUMP_BUFFER := 0.12
+
+const LIGHT_DAMAGE := 34.0
+const HEAVY_DAMAGE := 120.0
+const STAB_DAMAGE := 120.0
+const LIGHT_KNOCKBACK := 2.5
+const HEAVY_KNOCKBACK := 6.0
+const STAB_KNOCKBACK := 1.0
+const LUNGE_SPEED := 4.5
+const LUNGE_TIME := 0.12
+const HEAVY_LUNGE_SPEED := 3.2
+const HEAVY_LUNGE_START := 0.24
+const HEAVY_LUNGE_END := 0.42
+const HEAVY_HIT_STOP := 0.07
+const INPUT_BUFFER_TIME := 0.35
+const COMBO_RESET_TIME := 0.55
+
+const DODGE_SPEED := 14.5
+const DODGE_TIME := 0.26
+const DODGE_IFRAMES := 0.24
+const DODGE_COOLDOWN := 0.38
+
+const PERFECT_DEFLECT_WINDOW := 0.22
+const DEFLECT_CONE_DEG := 140.0
+const PERFECT_DEFLECT_HITSTOP := 0.035
+const DEFLECT_HIGH_HEIGHT := 1.45
+
+const SOFT_LOCK_RANGE := 3.6
+const SOFT_LOCK_DOT := 0.35
+const STAB_STRIKE_TIME := 0.2
+const STAB_DURATION := 0.6
+const FORCE_CAST_TIME := 0.38
+const AI_MOVE_TIMEOUT := 0.3
+const SMALL_KNOCKBACK_RESIST := 4.0
+
+## Attack timing (seconds): duration, damage window [active_start, active_end], chain window opens at combo_open.
+## Damage windows lead the clip hit windows in assets/animations/anim_metadata.json by ~0.02 s for responsiveness.
+const LIGHT_ATTACKS := [
+	{"anim": "jedi_attack_light_1", "duration": 0.62, "active_start": 0.15, "active_end": 0.31, "combo_open": 0.28},
+	{"anim": "jedi_attack_light_2", "duration": 0.64, "active_start": 0.15, "active_end": 0.31, "combo_open": 0.28},
+	{"anim": "jedi_attack_light_3", "duration": 0.80, "active_start": 0.28, "active_end": 0.46, "combo_open": 0.78},
+]
+const HEAVY_ATTACK := {"anim": "jedi_attack_heavy", "duration": 0.95, "active_start": 0.36, "active_end": 0.52, "combo_open": 0.80}
+
+@export var use_player_profile_when_controlled: bool = true
+## Explicit profile; empty = player profile (if controlled) or a weighted random NPC profile.
+@export var jedi_profile: Dictionary = {}
+@export var ignite_on_spawn: bool = true
+@export var animation_directory: String = "res://assets/animations"
+
+var jedi_ai_override: bool = false
+var appearance: JediAppearance
+var lightsaber: Lightsaber
+var force: ForceSystem
+var state: int = JediState.LOCOMOTION
+
+var _state_time: float = 0.0
+var _defend_press_time: float = -10.0
+var _defend_input: bool = false
+var _ai_defend_timer: float = 0.0
+var _ai_defend_hold: bool = false
+var _combo_index: int = 0
+var _combo_reset_timer: float = 0.0
+var _queued_action: String = ""
+var _queued_timer: float = 0.0
+var _attack_data: Dictionary = {}
+var _attack_kind: String = ""
+var _attack_damage: float = 0.0
+var _attack_window_open: bool = false
+var _attack_window_done: bool = false
+var _lunge_timer: float = 0.0
+var _lunge_dir: Vector3 = Vector3.FORWARD
+var _dodge_dir: Vector3 = Vector3.BACK
+var _dodge_cooldown: float = 0.0
+var _jump_input_held: bool = false
+var _jump_buffer_timer: float = 0.0
+var _coyote_timer: float = 0.0
+var _jump_boosting: bool = false
+var _jump_hold_time: float = 0.0
+var _move_input: Vector2 = Vector2.ZERO
+var _look_input: Vector2 = Vector2.ZERO
+var _move_world: Vector3 = Vector3.ZERO
+var _sprint_idle_time: float = 0.0
+var _grab_input: bool = false
+var _push_input: bool = false
+var _ai_move_dir: Vector3 = Vector3.ZERO
+var _ai_move_scale: float = 0.0
+var _ai_move_timer: float = 0.0
+var _ai_jump_hold: float = 0.0
+var _ai_dodge_dir: Vector3 = Vector3.ZERO
+var _ai_push_charge_target: float = 0.0
+var _ai_grab_timer: float = 0.0
+var _ai_grab_throw: bool = true
+var _cast_duration: float = FORCE_CAST_TIME
+var _stab_target: CharacterBase = null
+var _stab_struck: bool = false
+var _was_on_floor: bool = true
+var _anim_lock_timer: float = 0.0
+
+
+# ==============================================================================
+# SETUP
+# ==============================================================================
+
+func _ready() -> void:
+	team = "jedi"
+	super._ready()
+	_resolve_profile()
+	_setup_force_system()
+	_setup_appearance()
+	_setup_lightsaber()
+	load_animation_directory(animation_directory, PackedStringArray(["jedi", "shared", "common"]))
+	play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.0)
+	if ignite_on_spawn and is_inside_tree():
+		get_tree().create_timer(0.35).timeout.connect(_on_spawn_ignite)
+	if _net_online() and is_locally_simulated():
+		call_deferred("_broadcast_profile")
+
+
+func _resolve_profile() -> void:
+	if not jedi_profile.is_empty():
+		return
+	if is_player_controlled and use_player_profile_when_controlled:
+		jedi_profile = GameConfig.player_jedi_profile.duplicate(true)
+	else:
+		jedi_profile = GameConfig.generate_random_jedi_profile()
+
+
+func _setup_force_system() -> void:
+	force = get_node_or_null("ForceSystem") as ForceSystem
+	if force == null:
+		force = ForceSystem.new()
+		force.name = "ForceSystem"
+		add_child(force)
+	force.jedi = self
+
+
+func _setup_appearance() -> void:
+	appearance = visual_root.get_node_or_null("JediAppearance") as JediAppearance
+	if appearance == null:
+		appearance = find_child("JediAppearance", true, false) as JediAppearance
+	if appearance == null:
+		appearance = JediAppearance.new()
+		appearance.name = "JediAppearance"
+		visual_root.add_child(appearance)
+	if not appearance.appearance_changed.is_connected(_on_appearance_changed):
+		appearance.appearance_changed.connect(_on_appearance_changed)
+	appearance.apply_profile(jedi_profile)
+
+
+func _setup_lightsaber() -> void:
+	lightsaber = find_child("Lightsaber", true, false) as Lightsaber
+	if lightsaber == null:
+		lightsaber = Lightsaber.new()
+		lightsaber.name = "Lightsaber"
+	lightsaber.wielder = self
+	_mount_lightsaber()
+	lightsaber.configure(appearance.get_hilt_scene_path(), appearance.get_blade_color())
+	if not lightsaber.hit_landed.is_connected(_on_saber_hit):
+		lightsaber.hit_landed.connect(_on_saber_hit)
+
+
+func _mount_lightsaber() -> void:
+	if lightsaber == null:
+		return
+	var hand: BoneAttachment3D = appearance.get_right_hand_attachment() if appearance != null else null
+	var parent: Node = hand if hand != null else visual_root
+	if lightsaber.get_parent() != parent:
+		if lightsaber.get_parent() != null:
+			lightsaber.get_parent().remove_child(lightsaber)
+		parent.add_child(lightsaber)
+	if hand != null:
+		lightsaber.transform = appearance.get_right_hand_grip_transform()
+	else:
+		# VisualRoot space (glTF): right hand side = -X, forward = +Z.
+		lightsaber.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(70.0)), Vector3(-0.32, 1.0, 0.28))
+
+
+func _on_appearance_changed(_profile: Dictionary) -> void:
+	refresh_visual_nodes()
+	if lightsaber != null and appearance != null:
+		_mount_lightsaber()
+		lightsaber.configure(appearance.get_hilt_scene_path(), appearance.get_blade_color())
+	if camera_rig != null:
+		camera_rig.refresh_first_person_visibility()
+
+
+func _on_spawn_ignite() -> void:
+	if is_instance_valid(self) and not is_dead and lightsaber != null:
+		lightsaber.ignite()
+
+
+## Applies a new customization profile at runtime (also used by multiplayer sync).
+func apply_jedi_profile(profile: Dictionary) -> void:
+	jedi_profile = profile.duplicate(true)
+	if appearance != null:
+		appearance.apply_profile(jedi_profile)
+
+
+## Alias used by TempleLevel / spawners: safe before or after _ready.
+func apply_profile(profile: Dictionary) -> void:
+	apply_jedi_profile(profile)
+
+
+func get_jedi_profile() -> Dictionary:
+	return jedi_profile.duplicate(true)
+
+
+func _broadcast_profile() -> void:
+	if _net_online() and is_inside_tree():
+		rpc("_sync_jedi_profile", jedi_profile)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _sync_jedi_profile(profile: Dictionary) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != get_simulation_peer_id() and sender != 1:
+		return
+	apply_jedi_profile(profile)
+
+
+# ==============================================================================
+# INPUT
+# ==============================================================================
+
+func _gather_input(_delta: float) -> void:
+	if not is_player_controlled or jedi_ai_override:
+		_gather_ai_input()
+		return
+	_move_input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	_look_input = Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	var cam_basis := _get_control_basis()
+	_move_world = _flat(cam_basis.x) * _move_input.x + _flat(-cam_basis.z) * (-_move_input.y)
+	if Input.is_action_just_pressed("sprint_toggle"):
+		is_sprinting = not is_sprinting
+	if Input.is_action_just_pressed("jedi_jump"):
+		_jump_buffer_timer = JUMP_BUFFER
+	_jump_input_held = Input.is_action_pressed("jedi_jump")
+	if Input.is_action_just_pressed("jedi_defend"):
+		_on_defend_pressed()
+	_defend_input = Input.is_action_pressed("jedi_defend")
+	_grab_input = Input.is_action_pressed("jedi_force_grab")
+	_push_input = Input.is_action_pressed("jedi_force_push")
+	if Input.is_action_just_pressed("jedi_light_attack"):
+		_queue_action("light")
+	if Input.is_action_just_pressed("jedi_heavy_attack"):
+		_queue_action("heavy")
+	if Input.is_action_just_pressed("jedi_dodge"):
+		_queue_action("dodge")
+	if Input.is_action_just_pressed("jedi_force_grab"):
+		_queue_action("grab")
+	if Input.is_action_just_pressed("jedi_force_push"):
+		_queue_action("push")
+	if Input.is_action_just_pressed("jedi_force_pull"):
+		_queue_action("pull")
+
+
+func _gather_ai_input() -> void:
+	_move_input = Vector2.ZERO
+	_look_input = Vector2.ZERO
+	_move_world = _ai_move_dir * _ai_move_scale if _ai_move_timer > 0.0 else Vector3.ZERO
+	_jump_input_held = _ai_jump_hold > 0.0
+	_defend_input = _ai_defend_hold or _ai_defend_timer > 0.0
+	_grab_input = _ai_grab_timer > 0.0
+	_push_input = state == JediState.FORCE_PUSH and force != null and force.push_charge_time < _ai_push_charge_target
+
+
+func _queue_action(action: String) -> void:
+	_queued_action = action
+	_queued_timer = INPUT_BUFFER_TIME
+
+
+func _get_control_basis() -> Basis:
+	if is_player_controlled and not jedi_ai_override and camera_rig != null:
+		return camera_rig.get_camera_basis()
+	var f := get_facing_direction()
+	if aim_direction_override.length_squared() > 0.0001:
+		var aim_flat := _flat(aim_direction_override)
+		if aim_flat.length_squared() > 0.0001:
+			f = aim_flat
+	return Basis.looking_at(f, Vector3.UP)
+
+
+func _get_aim_flat() -> Vector3:
+	if is_player_controlled and not jedi_ai_override and camera_rig != null:
+		return camera_rig.get_flat_forward()
+	if aim_direction_override.length_squared() > 0.0001:
+		return _flat(aim_direction_override)
+	return get_facing_direction()
+
+
+func _flat(v: Vector3) -> Vector3:
+	var f := Vector3(v.x, 0.0, v.z)
+	return f.normalized() if f.length_squared() > 0.0001 else Vector3.ZERO
+
+
+func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+# ==============================================================================
+# PHYSICS / STATE MACHINE
+# ==============================================================================
+
+func _always_tick(delta: float) -> void:
+	_queued_timer = maxf(0.0, _queued_timer - delta)
+	if _queued_timer <= 0.0:
+		_queued_action = ""
+	_combo_reset_timer = maxf(0.0, _combo_reset_timer - delta)
+	_dodge_cooldown = maxf(0.0, _dodge_cooldown - delta)
+	_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+	_ai_move_timer = maxf(0.0, _ai_move_timer - delta)
+	_ai_defend_timer = maxf(0.0, _ai_defend_timer - delta)
+	_ai_jump_hold = maxf(0.0, _ai_jump_hold - delta)
+	_ai_grab_timer = maxf(0.0, _ai_grab_timer - delta)
+	_anim_lock_timer = maxf(0.0, _anim_lock_timer - delta)
+
+
+func _physics_tick(delta: float) -> void:
+	_state_time += delta
+	match state:
+		JediState.LOCOMOTION:
+			_tick_locomotion(delta)
+		JediState.ATTACK:
+			_tick_attack(delta)
+		JediState.DODGE:
+			_tick_dodge(delta)
+		JediState.FORCE_GRAB:
+			_tick_force_grab(delta)
+		JediState.FORCE_PUSH:
+			_tick_force_push(delta)
+		JediState.FORCE_HOLD:
+			_tick_force_hold(delta)
+		JediState.FORCE_STAB:
+			_tick_force_stab(delta)
+		JediState.FORCE_CAST:
+			_tick_force_cast(delta)
+	if state != JediState.LOCOMOTION:
+		is_defending = false
+	_update_vertical(delta)
+
+
+func _post_move(delta: float) -> void:
+	var on_floor := is_on_floor()
+	if on_floor:
+		_coyote_timer = COYOTE_TIME
+		if not _was_on_floor:
+			_jump_boosting = false
+			if state == JediState.LOCOMOTION:
+				if play_first_available(PackedStringArray(["jedi_jump_land", "jedi_land"]), 0.06, true) != "":
+					_anim_lock_timer = 0.16
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+	_was_on_floor = on_floor
+
+
+func _set_state(new_state: int) -> void:
+	if state == new_state:
+		_state_time = 0.0
+		return
+	state = new_state
+	_state_time = 0.0
+	state_changed.emit(get_state_name())
+
+
+func get_state_name() -> String:
+	return String(JediState.keys()[state]).to_lower()
+
+
+func _set_horizontal(v: Vector3) -> void:
+	velocity.x = v.x
+	velocity.z = v.z
+
+
+func _accelerate_horizontal(desired: Vector3, delta: float) -> void:
+	var h := Vector3(velocity.x, 0.0, velocity.z)
+	var accel := GROUND_ACCEL if is_on_floor() else AIR_ACCEL
+	if desired.length_squared() < 0.0001 and is_on_floor():
+		accel = GROUND_DECEL
+	h = h.move_toward(desired, accel * delta)
+	velocity.x = h.x
+	velocity.z = h.z
+
+
+func _update_vertical(delta: float) -> void:
+	if _jump_boosting:
+		if _jump_input_held and _jump_hold_time < JUMP_HOLD_MAX and velocity.y > 0.0:
+			var boost_dt := minf(delta, JUMP_HOLD_MAX - _jump_hold_time)
+			velocity.y += JUMP_HOLD_BOOST_ACCEL * boost_dt
+			_jump_hold_time += delta
+		else:
+			_jump_boosting = false
+	if not is_on_floor() or velocity.y > 0.0:
+		var mult := FALL_GRAVITY_MULT if velocity.y < 0.0 else 1.0
+		velocity.y -= get_gravity_strength() * mult * delta
+
+
+func _try_start_jump() -> void:
+	if _jump_buffer_timer <= 0.0 or _coyote_timer <= 0.0:
+		return
+	velocity.y = JUMP_VELOCITY
+	_jump_boosting = true
+	_jump_hold_time = 0.0
+	_jump_buffer_timer = 0.0
+	_coyote_timer = 0.0
+	if play_first_available(PackedStringArray(["jedi_jump_launch", "jedi_jump"]), 0.06, true) != "":
+		_anim_lock_timer = 0.22
+
+
+# ------------------------------------------------------------------------------
+# LOCOMOTION
+# ------------------------------------------------------------------------------
+
+func _tick_locomotion(delta: float) -> void:
+	var defending := _defend_input
+	is_defending = defending
+	var mag := clampf(_move_world.length(), 0.0, 1.0)
+	var dir := _move_world.normalized() if mag > 0.08 else Vector3.ZERO
+	var target_speed := 0.0
+	if mag > 0.08:
+		_sprint_idle_time = 0.0
+		if defending:
+			target_speed = DEFEND_WALK_SPEED
+		elif is_sprinting:
+			target_speed = SPRINT_SPEED
+		elif mag >= RUN_STICK_THRESHOLD:
+			target_speed = RUN_SPEED
+		else:
+			target_speed = WALK_SPEED
+	else:
+		_sprint_idle_time += delta
+		if _sprint_idle_time > 0.3:
+			is_sprinting = false
+	_accelerate_horizontal(dir * target_speed, delta)
+	if defending:
+		face_direction(_get_aim_flat(), delta, TURN_SPEED)
+	elif mag > 0.08:
+		face_direction(dir, delta, TURN_SPEED)
+	elif aim_direction_override.length_squared() > 0.0001 and (not is_player_controlled or jedi_ai_override):
+		face_direction(aim_direction_override, delta, TURN_SPEED * 0.6)
+	_try_start_jump()
+	_update_locomotion_anim(defending, dir)
+	_try_queued_actions()
+
+
+func _update_locomotion_anim(defending: bool, move_dir: Vector3) -> void:
+	if _anim_lock_timer > 0.0:
+		return
+	if not is_on_floor():
+		play_first_available(PackedStringArray(["jedi_jump_air", "jedi_jump" if velocity.y > 0.5 else "jedi_fall"]), 0.15)
+		return
+	var speed := Vector2(velocity.x, velocity.z).length()
+	if defending:
+		if speed > 0.4:
+			var f := get_facing_direction()
+			var side := move_dir.dot(f.cross(Vector3.UP))
+			if absf(side) > absf(move_dir.dot(f)):
+				play_first_available(PackedStringArray(["jedi_strafe_r" if side > 0.0 else "jedi_strafe_l", "jedi_walk_guard"]), 0.12)
+			else:
+				play_first_available(PackedStringArray(["jedi_walk_guard", "jedi_defend_walk", "jedi_walk"]), 0.12)
+		else:
+			play_first_available(PackedStringArray(["jedi_guard_idle", "jedi_idle_ready", "jedi_idle"]), 0.12)
+	elif speed > 8.0:
+		play_first_available(PackedStringArray(["jedi_sprint", "jedi_run"]), 0.16)
+	elif speed > 4.2:
+		play_first_available(PackedStringArray(["jedi_run"]), 0.16)
+	elif speed > 0.4:
+		play_first_available(PackedStringArray(["jedi_walk", "jedi_walk_guard", "jedi_run"]), 0.16)
+	else:
+		play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.2)
+
+
+func _try_queued_actions() -> void:
+	if _queued_action == "":
+		return
+	var action := _queued_action
+	var consumed := true
+	match action:
+		"light":
+			_start_light_attack()
+		"heavy":
+			_start_heavy_attack()
+		"dodge":
+			consumed = _start_dodge()
+		"grab":
+			_start_force_grab()
+		"push":
+			_start_force_push()
+		"pull":
+			_start_force_pull()
+	if consumed and _queued_action == action:
+		_queued_action = ""
+
+
+# ------------------------------------------------------------------------------
+# ATTACKS
+# ------------------------------------------------------------------------------
+
+func _start_light_attack() -> void:
+	if _combo_reset_timer <= 0.0:
+		_combo_index = 0
+	var data: Dictionary = LIGHT_ATTACKS[_combo_index]
+	_begin_attack(data, LIGHT_DAMAGE, "light")
+	_lunge_timer = LUNGE_TIME
+	_combo_index = (_combo_index + 1) % LIGHT_ATTACKS.size()
+	_combo_reset_timer = float(data["duration"]) + COMBO_RESET_TIME
+	AudioManager.play_3d("saber_swing_light", global_position + Vector3.UP * 1.2, -3.0)
+
+
+func _start_heavy_attack() -> void:
+	_begin_attack(HEAVY_ATTACK, HEAVY_DAMAGE, "heavy")
+	_combo_index = 0
+	_combo_reset_timer = 0.0
+	_lunge_timer = 0.0
+
+
+func _begin_attack(data: Dictionary, damage: float, kind: String) -> void:
+	_ensure_saber_ignited()
+	if lightsaber != null:
+		lightsaber.end_swing()
+	_queued_action = ""
+	_set_state(JediState.ATTACK)
+	_attack_data = data
+	_attack_damage = damage
+	_attack_kind = kind
+	_attack_window_open = false
+	_attack_window_done = false
+	is_defending = false
+	is_sprinting = false
+	_lunge_dir = _soft_lock_direction()
+	face_direction(_lunge_dir, 0.0, 0.0)
+	play_anim(str(data["anim"]), 0.06, true)
+	attack_started.emit(kind)
+
+
+func _tick_attack(delta: float) -> void:
+	var t := _state_time
+	var active_start := float(_attack_data["active_start"])
+	var active_end := float(_attack_data["active_end"])
+	var combo_open := float(_attack_data["combo_open"])
+	var duration := float(_attack_data["duration"])
+	if _attack_kind == "light":
+		if _lunge_timer > 0.0:
+			_lunge_timer -= delta
+			_set_horizontal(_lunge_dir * LUNGE_SPEED)
+		else:
+			_accelerate_horizontal(Vector3.ZERO, delta)
+	else:
+		if t < active_start:
+			# Heavy windup tracks the soft-lock target.
+			_lunge_dir = _soft_lock_direction()
+			face_direction(_lunge_dir, delta, 10.0)
+		if t >= HEAVY_LUNGE_START and t < HEAVY_LUNGE_END:
+			_set_horizontal(_lunge_dir * HEAVY_LUNGE_SPEED)
+		else:
+			_accelerate_horizontal(Vector3.ZERO, delta)
+
+	if not _attack_window_open and not _attack_window_done and t >= active_start:
+		_attack_window_open = true
+		var kb := LIGHT_KNOCKBACK if _attack_kind == "light" else HEAVY_KNOCKBACK
+		if lightsaber != null:
+			lightsaber.begin_swing(_attack_damage, _attack_kind, kb)
+		if _attack_kind == "heavy":
+			AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0)
+	if _attack_window_open and t >= active_end:
+		_attack_window_open = false
+		_attack_window_done = true
+		if lightsaber != null:
+			lightsaber.end_swing()
+
+	if t >= combo_open and _queued_action != "":
+		if _queued_action == "light" and _attack_kind == "light" and _combo_index != 0:
+			_start_light_attack()
+			return
+		if _queued_action == "heavy":
+			_start_heavy_attack()
+			return
+	if _attack_window_done:
+		if _queued_action == "dodge" and _dodge_cooldown <= 0.0:
+			_end_attack()
+			_try_queued_actions()
+			return
+		if _queued_action == "grab" or _queued_action == "push" or _queued_action == "pull":
+			_end_attack()
+			_try_queued_actions()
+			return
+	if t >= duration:
+		_end_attack()
+
+
+func _end_attack() -> void:
+	if lightsaber != null:
+		lightsaber.end_swing()
+	_attack_window_open = false
+	_set_state(JediState.LOCOMOTION)
+
+
+## Soft lock-on: nearest living enemy within 3.6 m roughly in the intended direction.
+func _soft_lock_direction() -> Vector3:
+	var pref := _flat(_move_world) if _move_world.length() > 0.2 else _get_aim_flat()
+	if pref.length_squared() < 0.0001:
+		pref = get_facing_direction()
+	if not is_inside_tree():
+		return pref
+	var best: CharacterBase = null
+	var best_d := SOFT_LOCK_RANGE
+	for n in get_tree().get_nodes_in_group("character"):
+		var c := n as CharacterBase
+		if c == null or c == self or c.is_dead or c.team == team:
+			continue
+		var to := c.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d > best_d or d < 0.01:
+			continue
+		if (to / d).dot(pref) < SOFT_LOCK_DOT:
+			continue
+		best = c
+		best_d = d
+	if best != null:
+		var dir := _flat(best.global_position - global_position)
+		if dir.length_squared() > 0.0001:
+			return dir
+	return pref
+
+
+func _on_saber_hit(_target: Node, _damage: float, _lethal: bool) -> void:
+	if state == JediState.ATTACK and _attack_kind == "heavy":
+		trigger_hitstop(HEAVY_HIT_STOP)
+		if camera_rig != null:
+			camera_rig.add_shake(0.4)
+
+
+func _ensure_saber_ignited() -> void:
+	if lightsaber != null and not lightsaber.is_ignited:
+		lightsaber.ignite()
+
+
+# ------------------------------------------------------------------------------
+# DODGE
+# ------------------------------------------------------------------------------
+
+func _start_dodge() -> bool:
+	if _dodge_cooldown > 0.0:
+		return false
+	var dir := Vector3.ZERO
+	if _ai_dodge_dir.length_squared() > 0.01:
+		dir = _flat(_ai_dodge_dir)
+		_ai_dodge_dir = Vector3.ZERO
+	elif _move_world.length() > 0.2:
+		dir = _flat(_move_world)
+	if dir.length_squared() < 0.0001:
+		dir = -get_facing_direction()
+	if lightsaber != null:
+		lightsaber.end_swing()
+	if force != null:
+		force.cancel_push()
+	_set_state(JediState.DODGE)
+	_dodge_dir = dir
+	invulnerable_timer = DODGE_IFRAMES
+	_dodge_cooldown = DODGE_TIME + DODGE_COOLDOWN
+	is_defending = false
+	var f := get_facing_direction()
+	var r := f.cross(Vector3.UP)
+	var fd := dir.dot(f)
+	var rd := dir.dot(r)
+	var anim := "jedi_dodge_f"
+	if fd >= absf(rd):
+		anim = "jedi_dodge_f"
+	elif -fd >= absf(rd):
+		anim = "jedi_dodge_b"
+	elif rd > 0.0:
+		anim = "jedi_dodge_r"
+	else:
+		anim = "jedi_dodge_l"
+	play_first_available(PackedStringArray([anim, "jedi_dodge"]), 0.05, true)
+	AudioManager.play_3d("dodge_roll", global_position, -3.0)
+	return true
+
+
+func _tick_dodge(_delta: float) -> void:
+	var k := clampf(_state_time / DODGE_TIME, 0.0, 1.0)
+	var spd := DODGE_SPEED if k < 0.65 else lerpf(DODGE_SPEED, DODGE_SPEED * 0.35, (k - 0.65) / 0.35)
+	_set_horizontal(_dodge_dir * spd)
+	if _state_time >= DODGE_TIME:
+		velocity.x *= 0.4
+		velocity.z *= 0.4
+		_set_state(JediState.LOCOMOTION)
+
+
+# ------------------------------------------------------------------------------
+# DEFEND & DEFLECT
+# ------------------------------------------------------------------------------
+
+func _on_defend_pressed() -> void:
+	_defend_press_time = _now()
+	if state == JediState.ATTACK and not _attack_window_open:
+		_end_attack()
+
+
+## Called by BlasterBolt before it damages this Jedi.
+## "perfect" = L1 pressed within 0.22 s before impact (bolt returns to the shooter),
+## "block" = L1 held (safe off-angle deflection), "none" = take the hit.
+func try_deflect_bolt(bolt: Node3D) -> String:
+	if is_dead or bolt == null:
+		return "none"
+	if stun_timer > 0.0 or is_force_grabbed or is_force_held or _thrown_timer > 0.0:
+		return "none"
+	var incoming := Vector3.ZERO
+	var dir_v: Variant = bolt.get("direction")
+	if dir_v is Vector3 and (dir_v as Vector3).length_squared() > 0.0001:
+		incoming = -(dir_v as Vector3)
+	else:
+		incoming = bolt.global_position - global_position
+	incoming.y = 0.0
+	if incoming.length_squared() < 0.0001:
+		incoming = get_facing_direction()
+	incoming = incoming.normalized()
+	var cos_half := cos(deg_to_rad(DEFLECT_CONE_DEG * 0.5))
+	if incoming.dot(get_facing_direction()) < cos_half:
+		return "none"
+	var now := _now()
+	if now - _defend_press_time <= PERFECT_DEFLECT_WINDOW:
+		_ensure_saber_ignited()
+		trigger_hitstop(PERFECT_DEFLECT_HITSTOP)
+		_play_deflect_anim(bolt)
+		if camera_rig != null:
+			camera_rig.add_shake(0.18)
+		bolt_deflected.emit("perfect")
+		return "perfect"
+	if is_defending:
+		_ensure_saber_ignited()
+		_play_deflect_anim(bolt)
+		bolt_deflected.emit("block")
+		return "block"
+	return "none"
+
+
+func _play_deflect_anim(bolt: Node3D) -> void:
+	if state != JediState.LOCOMOTION:
+		return
+	var rel := bolt.global_position - global_position
+	var right := get_facing_direction().cross(Vector3.UP)
+	var anim := "jedi_deflect_mid"
+	if rel.y > DEFLECT_HIGH_HEIGHT:
+		anim = "jedi_deflect_high_r" if rel.dot(right) >= 0.0 else "jedi_deflect_high_l"
+	play_first_available(PackedStringArray([anim, "jedi_deflect_mid"]), 0.04, true)
+
+
+# ------------------------------------------------------------------------------
+# FORCE POWERS
+# ------------------------------------------------------------------------------
+
+func _start_force_grab() -> Node3D:
+	if force == null:
+		return null
+	var t := force.grab_begin(get_aim_direction())
+	if t == null:
+		return null
+	_set_state(JediState.FORCE_GRAB)
+	is_defending = false
+	is_sprinting = false
+	play_first_available(PackedStringArray(["jedi_force_grab_hold", "jedi_force_grab"]), 0.1, true)
+	if camera_rig != null:
+		camera_rig.set_force_grab_framing(true, t)
+		camera_rig.stick_look_enabled = false
+	return t
+
+
+func _tick_force_grab(delta: float) -> void:
+	_accelerate_horizontal(Vector3.ZERO, delta)
+	if force == null or not force.is_grabbing():
+		_end_force_grab()
+		return
+	face_direction(force.grabbed_target.global_position - global_position, delta, 8.0)
+	force.grab_update(_move_input, _look_input, _get_control_basis(), delta)
+	var ai_driven := not is_player_controlled or jedi_ai_override
+	if _queued_action == "push" or (ai_driven and not _grab_input and _ai_grab_throw):
+		_queued_action = ""
+		force.grab_throw(get_aim_direction())
+		_end_force_grab()
+		_start_force_cast("jedi_force_push_release")
+		if camera_rig != null:
+			camera_rig.add_shake(0.35)
+		return
+	if not _grab_input:
+		force.grab_release(Vector3.ZERO)
+		_end_force_grab()
+
+
+func _end_force_grab() -> void:
+	if camera_rig != null:
+		camera_rig.set_force_grab_framing(false)
+		camera_rig.stick_look_enabled = true
+	if state == JediState.FORCE_GRAB:
+		_set_state(JediState.LOCOMOTION)
+
+
+func _start_force_push() -> bool:
+	if force == null or not force.push_begin():
+		return false
+	_set_state(JediState.FORCE_PUSH)
+	is_sprinting = false
+	play_first_available(PackedStringArray(["jedi_force_push_charge", "jedi_force_push_release"]), 0.1, true)
+	return true
+
+
+func _tick_force_push(delta: float) -> void:
+	face_direction(_get_aim_flat(), delta, 10.0)
+	var mag := clampf(_move_world.length(), 0.0, 1.0)
+	var desired := _flat(_move_world) * PUSH_CHARGE_WALK_SPEED * mag if mag > 0.08 else Vector3.ZERO
+	_accelerate_horizontal(desired, delta)
+	var charge := force.push_charge(delta)
+	if camera_rig != null:
+		camera_rig.add_shake(0.5 * charge * delta)
+	if not _push_input:
+		var used := force.push_release(get_aim_direction())
+		_start_force_cast("jedi_force_push_release")
+		if used > 0.0 and camera_rig != null:
+			camera_rig.add_shake(0.25 + 0.3 * used)
+
+
+func _start_force_pull() -> Node3D:
+	if force == null:
+		return null
+	var t := force.pull_execute(get_aim_direction())
+	if t == null:
+		return null
+	is_sprinting = false
+	if force.is_holding():
+		_set_state(JediState.FORCE_HOLD)
+		play_first_available(PackedStringArray(["jedi_force_pull", "jedi_force_grab_hold"]), 0.08, true)
+	else:
+		_start_force_cast("jedi_force_pull")
+	return t
+
+
+func _tick_force_hold(delta: float) -> void:
+	_accelerate_horizontal(Vector3.ZERO, delta)
+	if force == null or not force.is_holding():
+		_set_state(JediState.LOCOMOTION)
+		return
+	var held := force.get_held_trooper()
+	face_direction(held.global_position - global_position, delta, 10.0)
+	if _state_time > 0.35:
+		play_first_available(PackedStringArray(["jedi_force_grab_hold", "jedi_guard_idle", "jedi_idle_ready"]), 0.2)
+	match _queued_action:
+		"light", "heavy":
+			if force.can_stab():
+				_queued_action = ""
+				_start_force_stab()
+		"push":
+			_queued_action = ""
+			force.hold_throw(get_aim_direction())
+			_start_force_cast("jedi_force_push_release")
+			if camera_rig != null:
+				camera_rig.add_shake(0.35)
+		"dodge":
+			force.release_hold(Vector3.ZERO)
+			_set_state(JediState.LOCOMOTION)
+		"pull", "grab":
+			_queued_action = ""
+
+
+func _start_force_stab() -> void:
+	_stab_target = force.get_held_trooper()
+	_stab_struck = false
+	_ensure_saber_ignited()
+	_set_state(JediState.FORCE_STAB)
+	play_first_available(PackedStringArray(["jedi_attack_stab", "jedi_force_stab", "jedi_attack_heavy"]), 0.05, true)
+	AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0)
+
+
+func _tick_force_stab(delta: float) -> void:
+	_accelerate_horizontal(Vector3.ZERO, delta)
+	if _stab_target != null and is_instance_valid(_stab_target):
+		face_direction(_stab_target.global_position - global_position, delta, 14.0)
+	if not _stab_struck and _state_time >= STAB_STRIKE_TIME:
+		_stab_struck = true
+		if _stab_target != null and is_instance_valid(_stab_target) and not _stab_target.is_dead and lightsaber != null:
+			lightsaber.strike_target(_stab_target, STAB_DAMAGE, _stab_target.get_chest_position(), "stab", STAB_KNOCKBACK)
+			trigger_hitstop(0.06)
+		if force.is_holding():
+			force.release_hold(Vector3.ZERO)
+		_stab_target = null
+	if _state_time >= STAB_DURATION:
+		_set_state(JediState.LOCOMOTION)
+
+
+func _start_force_cast(anim: String) -> void:
+	_set_state(JediState.FORCE_CAST)
+	_cast_duration = FORCE_CAST_TIME
+	play_first_available(PackedStringArray([anim, "jedi_force_push_release"]), 0.06, true)
+
+
+func _tick_force_cast(delta: float) -> void:
+	_accelerate_horizontal(Vector3.ZERO, delta)
+	if _state_time >= _cast_duration:
+		_set_state(JediState.LOCOMOTION)
+
+
+# ==============================================================================
+# DAMAGE / DEATH OVERRIDES
+# ==============================================================================
+
+func _apply_knockback(knockback: Vector3, source: Node) -> void:
+	# Jedi shrug off small knockback (blaster bolts) without losing control.
+	if knockback.length() < SMALL_KNOCKBACK_RESIST:
+		velocity += knockback * 0.5
+		return
+	super._apply_knockback(knockback, source)
+
+
+func _on_damaged(_amount: float, _attacker: Node, _hit_pos: Vector3, knockback: Vector3) -> void:
+	if knockback.length() >= SMALL_KNOCKBACK_RESIST or stun_timer > 0.0 or _thrown_timer > 0.0:
+		_interrupt_actions()
+		play_anim("jedi_hit_react", 0.06, true)
+	if camera_rig != null:
+		camera_rig.add_shake(0.22)
+
+
+func _on_force_state_changed() -> void:
+	if is_force_grabbed or is_force_held:
+		_interrupt_actions()
+	super._on_force_state_changed()
+
+
+func _on_death(killer: Node) -> void:
+	_interrupt_actions()
+	if lightsaber != null:
+		lightsaber.retract()
+	super._on_death(killer)
+
+
+func _interrupt_actions() -> void:
+	if lightsaber != null:
+		lightsaber.end_swing()
+	if force != null:
+		force.cancel_all()
+	if camera_rig != null:
+		camera_rig.set_force_grab_framing(false)
+		camera_rig.stick_look_enabled = true
+	_queued_action = ""
+	_jump_boosting = false
+	_attack_window_open = false
+	_stab_target = null
+	if state != JediState.LOCOMOTION:
+		_set_state(JediState.LOCOMOTION)
+
+
+func get_hud_state() -> Dictionary:
+	var s := super.get_hud_state()
+	if force != null:
+		s.merge(force.get_hud_state(), true)
+	s["saber_ignited"] = lightsaber != null and lightsaber.is_ignited
+	s["state"] = get_state_name()
+	s["invulnerable"] = invulnerable_timer > 0.0
+	return s
+
+
+# ==============================================================================
+# AI COMMAND API (used by Delegate F's jedi_ai.gd via callv)
+# ==============================================================================
+
+## Move along a world-space direction (re-issue every frame; commands expire after 0.3 s).
+## speed_scale < 0.55 walks (3.2 m/s), >= 0.55 runs (6.4 m/s); sprint = 9.8 m/s.
+func ai_move(world_dir: Vector3, sprint: bool = false, speed_scale: float = 1.0) -> void:
+	var flat := Vector3(world_dir.x, 0.0, world_dir.z)
+	_ai_move_dir = flat.normalized() if flat.length_squared() > 0.0001 else Vector3.ZERO
+	_ai_move_scale = clampf(speed_scale, 0.0, 1.0)
+	_ai_move_timer = AI_MOVE_TIMEOUT
+	is_sprinting = sprint and _ai_move_dir != Vector3.ZERO
+
+
+func ai_stop() -> void:
+	_ai_move_dir = Vector3.ZERO
+	_ai_move_timer = 0.0
+	is_sprinting = false
+
+
+## Sets the aim / facing direction used by attacks, Force powers, guard facing, and idle facing.
+func ai_set_aim(world_dir: Vector3) -> void:
+	aim_direction_override = world_dir.normalized() if world_dir.length_squared() > 0.0001 else Vector3.ZERO
+
+
+## Aim at and turn toward a world direction.
+func ai_face(world_dir: Vector3) -> void:
+	ai_set_aim(world_dir)
+	if state == JediState.LOCOMOTION and world_dir.length_squared() > 0.0001:
+		face_direction(world_dir, get_physics_process_delta_time(), TURN_SPEED)
+
+
+func ai_look_at(world_pos: Vector3) -> void:
+	ai_set_aim(world_pos - get_aim_origin())
+
+
+func ai_light_attack() -> void:
+	_queue_action("light")
+
+
+func ai_heavy_attack() -> void:
+	_queue_action("heavy")
+
+
+func ai_dodge(world_dir: Vector3 = Vector3.ZERO) -> void:
+	_ai_dodge_dir = world_dir
+	_queue_action("dodge")
+
+
+## Timed L1 tap: the perfect-deflect window opens now; guard is held for `hold_time` seconds.
+func ai_defend_tap(hold_time: float = 0.3) -> void:
+	_on_defend_pressed()
+	_ai_defend_timer = maxf(_ai_defend_timer, hold_time)
+	is_defending = true
+
+
+## Continuous guard (held block). Starting the hold counts as an L1 press.
+func ai_defend_hold(active: bool) -> void:
+	if active and not _ai_defend_hold and not is_defending:
+		_on_defend_pressed()
+	_ai_defend_hold = active
+	is_defending = active or _ai_defend_timer > 0.0
+
+
+## Force Push along `aim_dir` with charge progress 0..1 (0 = tap at 0.25 power, 1 = full 1.2 s charge).
+## Executes immediately when free; otherwise buffers and charges for the equivalent time.
+func ai_force_push(aim_dir: Vector3 = Vector3.ZERO, charge: float = 0.0) -> float:
+	if aim_dir.length_squared() > 0.0001:
+		ai_set_aim(aim_dir)
+	var charge_time := clampf(charge, 0.0, 1.0) * ForceSystem.PUSH_MAX_CHARGE_TIME
+	if state == JediState.LOCOMOTION and force != null and not is_dead and stun_timer <= 0.0 and _thrown_timer <= 0.0:
+		if not force.push_begin():
+			return 0.0
+		force.push_charge_time = charge_time
+		var used := force.push_release(get_aim_direction())
+		_start_force_cast("jedi_force_push_release")
+		return used
+	_ai_push_charge_target = charge_time
+	_queue_action("push")
+	return 0.0
+
+
+## Force Pull now if free (returns the target), otherwise buffers the request and returns null.
+func ai_force_pull(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
+	if aim_dir.length_squared() > 0.0001:
+		ai_set_aim(aim_dir)
+	if state == JediState.LOCOMOTION and not is_dead and stun_timer <= 0.0 and _thrown_timer <= 0.0:
+		return _start_force_pull()
+	_queue_action("pull")
+	return null
+
+
+## Force Jump. strength 0..1 maps to X hold time 0..0.35 s (peak ~2.8 m .. ~4.3 m).
+func ai_force_jump(strength: float = 1.0) -> void:
+	_jump_buffer_timer = JUMP_BUFFER
+	_ai_jump_hold = clampf(strength, 0.0, 1.0) * JUMP_HOLD_MAX
+
+
+## Force Grab for `hold_time` seconds, then throw along the aim (or drop when throw_after = false).
+func ai_force_grab(hold_time: float = 1.2, throw_after: bool = true) -> void:
+	_ai_grab_timer = hold_time
+	_ai_grab_throw = throw_after
+	_queue_action("grab")
+
+
+## During Close Force Hold: lethal saber stab (same as Square/Triangle).
+func ai_saber_stab() -> void:
+	_queue_action("light")
+
+
+func ai_force_stab() -> void:
+	ai_saber_stab()
+
+
+## During Force Grab or Close Force Hold: throw (same as R2).
+func ai_force_throw() -> void:
+	_queue_action("push")
+
+
+func ai_is_busy() -> bool:
+	return state != JediState.LOCOMOTION or stun_timer > 0.0 or _thrown_timer > 0.0
+
+
+func ai_get_state() -> String:
+	return get_state_name()

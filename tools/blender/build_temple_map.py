@@ -1,0 +1,5933 @@
+#!/usr/bin/env python3
+"""
+Order 66: Fall of the Temple -- Coruscant Jedi Temple Night Map Builder
+Builds all 5 connected Jedi Temple GLB zones, the normalized Venator skybox GLB,
+the Godot-space temple_layout.json manifest, and 5 EEVEE night verification renders.
+
+Target runtime: Blender 5.3.1 (Python 3.13 + NumPy + Pillow) -> Godot 4.8 (Forward+).
+Coordinate convention:
+  Blender (X, Y, Z) [Z-up] -> Godot (X, Z, -Y) [Y-up, standard glTF 2.0 export].
+  All 5 Temple GLBs share world origin (0, 0, 0) so doorways match within 0.01m.
+
+Usage:
+  blender --background --python tools/blender/build_temple_map.py
+  blender --background --python tools/blender/build_temple_map.py -- --only grand_hall,archives
+  blender --background --python tools/blender/build_temple_map.py -- --skip-renders
+"""
+
+import argparse
+import io
+import json
+import math
+import os
+import random
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import bpy
+import bmesh
+import mathutils
+from mathutils import Euler, Matrix, Vector
+import numpy as np
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+
+
+# =============================================================================
+# Paths & Constants
+# =============================================================================
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SCRIPT_DIR.parent.parent
+ENV_DIR = PROJECT_ROOT / "assets" / "environment"
+RENDERS_DIR = PROJECT_ROOT / "_renders"
+UNPACK_DIR = PROJECT_ROOT / "_tmp_unpack"
+
+COUNCIL_BLEND = UNPACK_DIR / "jedi-council-baked" / "source" / "JediCouncil.blend"
+VENATOR_BLEND = (
+    UNPACK_DIR
+    / "venator-class-star-destroyer"
+    / "source"
+    / "Sketchfab_2021_06_02_08_56_33.blend"
+)
+
+MAX_ZONE_MB = 18.0
+MAX_VENATOR_MB = 12.0
+
+
+def to_godot(x: float, y: float, z: float) -> list[float]:
+    """Convert Blender Z-up (x, y, z) to Godot Y-up (x, z, -y)."""
+    return [round(float(x), 3), round(float(z), 3), round(float(-y), 3)]
+
+
+def to_godot_aabb(
+    bmin: tuple[float, float, float], bmax: tuple[float, float, float]
+) -> dict:
+    """Convert a Blender AABB to an exact Godot AABB dict."""
+    gx0, gy0, gz0 = bmin[0], bmin[2], -bmax[1]
+    gx1, gy1, gz1 = bmax[0], bmax[2], -bmin[1]
+    return {
+        "min": [round(min(gx0, gx1), 3), round(min(gy0, gy1), 3), round(min(gz0, gz1), 3)],
+        "max": [round(max(gx0, gx1), 3), round(max(gy0, gy1), 3), round(max(gz0, gz1), 3)],
+    }
+
+
+# =============================================================================
+# Scene & Mesh Utilities
+# =============================================================================
+
+
+def clear_scene() -> None:
+    """Reset Blender to a clean empty scene and purge orphan data blocks."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for col in list(bpy.data.collections):
+        bpy.data.collections.remove(col)
+
+
+def get_or_create_collection(name: str) -> bpy.types.Collection:
+    if name in bpy.data.collections:
+        return bpy.data.collections[name]
+    col = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(col)
+    return col
+
+
+def link_object(obj: bpy.types.Object, collection_name: str | None = None) -> bpy.types.Object:
+    if collection_name:
+        col = get_or_create_collection(collection_name)
+        col.objects.link(obj)
+    else:
+        bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def apply_box_uv(bm: bmesh.types.BMesh, scale: float = 0.25) -> None:
+    """Assign clean triplanar box-projected UVs in world meters."""
+    uv_layer = bm.loops.layers.uv.verify()
+    for face in bm.faces:
+        n = face.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in face.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                u, v = co.x * scale, co.y * scale
+            elif ax >= ay and ax >= az:
+                u, v = co.y * scale, co.z * scale
+            else:
+                u, v = co.x * scale, co.z * scale
+            loop[uv_layer].uv = (u, v)
+
+
+def apply_planar_uv(
+    bm: bmesh.types.BMesh,
+    axis: str,
+    u_min: float,
+    u_max: float,
+    v_min: float,
+    v_max: float,
+) -> None:
+    """Assign normalized [0, 1] planar UVs along the chosen plane."""
+    uv_layer = bm.loops.layers.uv.verify()
+    du = max(1e-5, u_max - u_min)
+    dv = max(1e-5, v_max - v_min)
+    for face in bm.faces:
+        for loop in face.loops:
+            co = loop.vert.co
+            if axis == "XY":
+                u = (co.x - u_min) / du
+                v = (co.y - v_min) / dv
+            elif axis == "XZ":
+                u = (co.x - u_min) / du
+                v = (co.z - v_min) / dv
+            else:  # YZ
+                u = (co.y - u_min) / du
+                v = (co.z - v_min) / dv
+            loop[uv_layer].uv = (u, v)
+
+
+def apply_cylindrical_uv(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float] = (0.0, 0.0),
+    u_tiles: float = 2.0,
+    v_scale: float = 0.25,
+) -> None:
+    """Assign seamless cylindrical UVs around a Z-aligned column or dome."""
+    uv_layer = bm.loops.layers.uv.verify()
+    cx, cy = center_xy
+    for face in bm.faces:
+        angles = []
+        for loop in face.loops:
+            dx = loop.vert.co.x - cx
+            dy = loop.vert.co.y - cy
+            ang = math.atan2(dy, dx) / (2.0 * math.pi) + 0.5
+            angles.append(ang)
+        # Fix seam wrap across 0/1 boundary within a single face
+        if max(angles) - min(angles) > 0.5:
+            angles = [a + 1.0 if a < 0.5 else a for a in angles]
+        for loop, ang in zip(face.loops, angles):
+            loop[uv_layer].uv = (ang * u_tiles, loop.vert.co.z * v_scale)
+
+
+def finalize_bmesh_object(
+    name: str,
+    bm: bmesh.types.BMesh,
+    material: bpy.types.Material | None = None,
+    materials: list[bpy.types.Material] | None = None,
+    smooth_angle_deg: float = 35.0,
+    uv_scale: float | None = 0.25,
+    collection_name: str | None = None,
+    hide_render: bool = False,
+) -> bpy.types.Object:
+    """Convert a BMesh into a finalized Blender object with crisp split normals."""
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if uv_scale is not None and not bm.loops.layers.uv:
+        apply_box_uv(bm, scale=uv_scale)
+
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    # Smooth shading on all polygons + EdgeSplit for crisp architectural bevels
+    if len(mesh.polygons) > 0:
+        mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    mesh.update()
+
+    obj = bpy.data.objects.new(name, mesh)
+    link_object(obj, collection_name)
+
+    if materials:
+        for m in materials:
+            obj.data.materials.append(m)
+    elif material is not None:
+        obj.data.materials.append(material)
+
+    if smooth_angle_deg < 179.0 and len(mesh.polygons) > 0:
+        mod = obj.modifiers.new("SharpEdges", "EDGE_SPLIT")
+        mod.use_edge_angle = True
+        mod.split_angle = math.radians(smooth_angle_deg)
+        mod.use_edge_sharp = True
+
+    obj.hide_render = hide_render
+    return obj
+
+
+def bm_add_box(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    size: tuple[float, float, float],
+    bevel: float = 0.0,
+    bevel_segments: int = 1,
+    mat_idx: int = 0,
+    rot_euler: tuple[float, float, float] | None = None,
+) -> list[bmesh.types.BMFace]:
+    """Add a beveled box with optional rotation directly into a BMesh."""
+    sx, sy, sz = size
+    mat = Matrix.Translation(Vector(center))
+    if rot_euler:
+        mat = mat @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    scale_mat = Matrix.Diagonal((sx, sy, sz, 1.0))
+    ret = bmesh.ops.create_cube(bm, size=1.0, matrix=mat @ scale_mat)
+    verts = ret["verts"]
+    vset = set(verts)
+    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+    edges = [e for e in bm.edges if e.verts[0] in vset and e.verts[1] in vset]
+
+    # CRITICAL: Assign material_index BEFORE bevel so every shrunk main face
+    # AND every newly created bevel chamfer inherits mat_idx cleanly!
+    for f in faces:
+        f.material_index = mat_idx
+
+    if bevel > 0.0 and edges:
+        max_b = min(sx, sy, sz) * 0.35
+        b = min(bevel, max_b)
+        b_ret = bmesh.ops.bevel(
+            bm,
+            geom=edges,
+            offset=b,
+            offset_type="OFFSET",
+            segments=bevel_segments,
+            profile=0.5,
+            affect="EDGES",
+            clamp_overlap=True,
+        )
+        for bf in b_ret.get("faces", []):
+            if bf.is_valid:
+                bf.material_index = mat_idx
+                faces.append(bf)
+
+    return [f for f in faces if f.is_valid]
+
+
+def bm_add_cylinder(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    r_bottom: float,
+    r_top: float,
+    height: float,
+    segments: int = 28,
+    cap_ends: bool = True,
+    mat_idx: int = 0,
+    rot_euler: tuple[float, float, float] | None = None,
+) -> list[bmesh.types.BMFace]:
+    """Add a high-segment cylinder/frustum to a BMesh."""
+    mat = Matrix.Translation(Vector(center))
+    if rot_euler:
+        mat = mat @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    ret = bmesh.ops.create_cone(
+        bm,
+        cap_ends=cap_ends,
+        cap_tris=False,
+        segments=segments,
+        radius1=r_bottom,
+        radius2=r_top,
+        depth=height,
+        matrix=mat,
+    )
+    vset = set(ret["verts"])
+    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+    for f in faces:
+        f.material_index = mat_idx
+    return faces
+
+
+def bm_add_revolved_profile(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    profile_rz: list[tuple[float, float]],
+    segments: int = 28,
+    mat_idx: int = 0,
+    cap_bottom: bool = True,
+    cap_top: bool = True,
+    tilt_rad: float = 0.0,
+    tilt_axis: str = "X",
+    z_pivot: float = 0.0,
+) -> list[bmesh.types.BMFace]:
+    """Revolve an (r, z) polyline around Z at center_xy with optional diagonal collar tilt."""
+    cx, cy = center_xy
+    rings: list[list[bmesh.types.BMVert]] = []
+    for r, z in profile_rz:
+        ring = []
+        for s in range(segments):
+            ang = 2.0 * math.pi * s / segments
+            lx = r * math.cos(ang)
+            ly = r * math.sin(ang)
+            lz = z
+            if tilt_rad != 0.0:
+                dz = math.tan(tilt_rad) * (lx if tilt_axis == "Y" else ly)
+                lz = z + dz
+            v = bm.verts.new((cx + lx, cy + ly, lz))
+            ring.append(v)
+        rings.append(ring)
+
+    faces = []
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for s in range(segments):
+            sn = (s + 1) % segments
+            try:
+                f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+                f.material_index = mat_idx
+                faces.append(f)
+            except ValueError:
+                pass
+    if cap_bottom and len(rings) >= 1 and profile_rz[0][0] > 1e-4:
+        try:
+            f = bm.faces.new(list(reversed(rings[0])))
+            f.material_index = mat_idx
+            faces.append(f)
+        except ValueError:
+            pass
+    if cap_top and len(rings) >= 1 and profile_rz[-1][0] > 1e-4:
+        try:
+            f = bm.faces.new(rings[-1])
+            f.material_index = mat_idx
+            faces.append(f)
+        except ValueError:
+            pass
+    return faces
+
+
+def bm_add_arch_rib(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    span_x: float,
+    rise_z: float,
+    depth_y: float,
+    thickness: float,
+    axis: str = "X",
+    segments: int = 18,
+    pointed: bool = False,
+    mat_idx: int = 0,
+) -> list[bmesh.types.BMFace]:
+    """Build a beveled architectural arch rib spanning along X or Y."""
+    cx, cy, cz = center
+    half_span = span_x * 0.5
+    half_d = depth_y * 0.5
+    inner_pts = []
+    outer_pts = []
+
+    for i in range(segments + 1):
+        t = i / segments
+        ang = math.pi * (1.0 - t)  # pi -> 0
+        u = math.cos(ang) * half_span
+        if pointed:
+            # Gothic pointed arch profile
+            w = math.sin(ang) ** 0.78
+            z_in = w * rise_z
+        else:
+            z_in = math.sin(ang) * rise_z
+        # Outward radial normal approximation
+        nx = math.cos(ang)
+        nz = math.sin(ang)
+        if pointed and abs(t - 0.5) < 0.01:
+            nx, nz = 0.0, 1.0
+        inner_pts.append((u, z_in))
+        outer_pts.append((u + nx * thickness, z_in + nz * thickness))
+
+    rings = []
+    for (ui, zi), (uo, zo) in zip(inner_pts, outer_pts):
+        if axis == "X":
+            pts = [
+                (cx + ui, cy - half_d, cz + zi),
+                (cx + uo, cy - half_d, cz + zo),
+                (cx + uo, cy + half_d, cz + zo),
+                (cx + ui, cy + half_d, cz + zi),
+            ]
+        else:
+            pts = [
+                (cx - half_d, cy + ui, cz + zi),
+                (cx - half_d, cy + uo, cz + zo),
+                (cx + half_d, cy + uo, cz + zo),
+                (cx + half_d, cy + ui, cz + zi),
+            ]
+        rings.append([bm.verts.new(p) for p in pts])
+
+    faces = []
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for k in range(4):
+            kn = (k + 1) % 4
+            try:
+                f = bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+                f.material_index = mat_idx
+                faces.append(f)
+            except ValueError:
+                pass
+    for end_ring, rev in [(rings[0], True), (rings[-1], False)]:
+        try:
+            f = bm.faces.new(list(reversed(end_ring)) if rev else end_ring)
+            f.material_index = mat_idx
+            faces.append(f)
+        except ValueError:
+            pass
+    return faces
+
+
+def bm_add_stair_flight(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    start_pos: tuple[float, float, float],
+    end_pos: tuple[float, float, float],
+    width: float,
+    step_count: int,
+    mat_tread: int = 0,
+    mat_trim: int = 1,
+    add_balustrades: bool = True,
+    balustrade_height: float = 1.05,
+    balustrade_thick: float = 0.28,
+) -> None:
+    """
+    Build sculpted visible beveled stairs into bm_vis and a smooth invisible sloped
+    collision ramp + balustrade colliders into bm_col (zero snagging in Godot!).
+    start_pos -> end_pos defines the bottom-center to top-center run vector.
+    """
+    p0 = Vector(start_pos)
+    p1 = Vector(end_pos)
+    horiz = Vector((p1.x - p0.x, p1.y - p0.y, 0.0))
+    run_len = horiz.length
+    rise = p1.z - p0.z
+    if run_len < 1e-4 or step_count < 1:
+        return
+
+    fwd = horiz.normalized()
+    right = Vector((fwd.y, -fwd.x, 0.0))
+    yaw = math.atan2(fwd.y, fwd.x)
+
+    step_run = run_len / step_count
+    step_rise = rise / step_count
+
+    # Solid sloped stringer body underneath steps so there are no gaps underneath
+    # Build visible steps
+    for i in range(step_count):
+        t0 = i / step_count
+        t1 = (i + 1) / step_count
+        z_top = p0.z + (i + 1) * step_rise
+        z_bot = p0.z + max(0.0, i * step_rise - 0.12)
+        c_xy = p0 + fwd * ((i + 0.5) * step_run)
+        h = max(0.08, z_top - z_bot)
+        # Main step riser+tread block
+        bm_add_box(
+            bm_vis,
+            (c_xy.x, c_xy.y, z_bot + h * 0.5),
+            (step_run * 1.04, width, h),
+            bevel=0.018,
+            bevel_segments=1,
+            mat_idx=mat_tread,
+            rot_euler=(0.0, 0.0, yaw),
+        )
+        # Subtle protruding beveled stair nosing lip
+        lip_xy = p0 + fwd * (i * step_run + 0.03)
+        bm_add_box(
+            bm_vis,
+            (lip_xy.x, lip_xy.y, z_top - 0.025),
+            (0.09, width + 0.04, 0.05),
+            bevel=0.012,
+            bevel_segments=1,
+            mat_idx=mat_trim,
+            rot_euler=(0.0, 0.0, yaw),
+        )
+
+    # Sloped structural soffit under-slab
+    slope_ang = math.atan2(rise, run_len)
+    hyp = math.hypot(run_len, rise)
+    mid = (p0 + p1) * 0.5
+    # Under-slab shifted slightly down along ramp normal
+    soffit_off = Vector((-fwd.x * math.sin(slope_ang), -fwd.y * math.sin(slope_ang), math.cos(slope_ang)))
+    soffit_c = mid - soffit_off * 0.22
+    rot_m = Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(-slope_ang, 4, "Y")
+    eul = rot_m.to_euler("XYZ")
+    bm_add_box(
+        bm_vis,
+        (soffit_c.x, soffit_c.y, soffit_c.z),
+        (hyp + 0.25, width + 0.08, 0.34),
+        bevel=0.03,
+        mat_idx=mat_trim,
+        rot_euler=(eul.x, eul.y, eul.z),
+    )
+
+    # Smooth collision ramp aligned cleanly with step nosings!
+    ramp_c = mid - soffit_off * 0.08
+    bm_add_box(
+        bm_col,
+        (ramp_c.x, ramp_c.y, ramp_c.z),
+        (hyp + 0.20, width + 0.05, 0.24),
+        bevel=0.0,
+        mat_idx=0,
+        rot_euler=(eul.x, eul.y, eul.z),
+    )
+
+    if add_balustrades:
+        for side in (-1.0, 1.0):
+            lat = right * (side * (width * 0.5 + balustrade_thick * 0.5))
+            # Sloped balustrade wall
+            bal_c = mid + lat + Vector((0.0, 0.0, balustrade_height * 0.48))
+            bm_add_box(
+                bm_vis,
+                (bal_c.x, bal_c.y, bal_c.z),
+                (hyp + 0.4, balustrade_thick, balustrade_height),
+                bevel=0.04,
+                mat_idx=mat_trim,
+                rot_euler=(eul.x, eul.y, eul.z),
+            )
+            # Top metallic cap rail
+            cap_c = mid + lat + Vector((0.0, 0.0, balustrade_height * 0.98))
+            bm_add_box(
+                bm_vis,
+                (cap_c.x, cap_c.y, cap_c.z),
+                (hyp + 0.48, balustrade_thick + 0.08, 0.11),
+                bevel=0.025,
+                mat_idx=mat_trim,
+                rot_euler=(eul.x, eul.y, eul.z),
+            )
+            # Bottom & top newel plinth blocks (ref #8 panel 2)
+            for end_p in (p0, p1):
+                np_c = end_p + lat + Vector((0.0, 0.0, balustrade_height * 0.55))
+                bm_add_box(
+                    bm_vis,
+                    (np_c.x, np_c.y, np_c.z),
+                    (0.56, balustrade_thick + 0.14, balustrade_height * 1.1),
+                    bevel=0.05,
+                    mat_idx=mat_trim,
+                    rot_euler=(0.0, 0.0, yaw),
+                )
+            # Balustrade collider
+            bm_add_box(
+                bm_col,
+                (bal_c.x, bal_c.y, bal_c.z),
+                (hyp + 0.4, balustrade_thick + 0.04, balustrade_height),
+                bevel=0.0,
+                mat_idx=0,
+                rot_euler=(eul.x, eul.y, eul.z),
+            )
+
+
+def bm_add_temple_portal_frame(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    width: float,
+    height: float,
+    wall_thick: float,
+    normal_axis: str = "X",
+    mat_stone: int = 0,
+    mat_bronze: int = 1,
+    mat_door: int = 2,
+    mat_sconce: int = 3,
+    open_doors: bool = True,
+) -> None:
+    """
+    Build a monumental circular-emblem arched Temple doorway (ref #5) with
+    beveled layered architrave, recessed open carved double blast doors, and sconces.
+    """
+    cx, cy, cz = center
+    rot_z = 0.0 if normal_axis == "Y" else math.pi * 0.5
+
+    def place_local(bm_t, lx, ly, lz, sx, sy, sz, bev, mat_i):
+        # Local X = across doorway width, Local Y = through wall thickness, Local Z = up
+        if normal_axis == "Y":
+            wx, wy, wz = cx + lx, cy + ly, cz + lz
+        else:
+            wx, wy, wz = cx - ly, cy + lx, cz + lz
+        bm_add_box(
+            bm_t,
+            (wx, wy, wz),
+            (sx, sy, sz),
+            bevel=bev,
+            mat_idx=mat_i,
+            rot_euler=(0.0, 0.0, rot_z),
+        )
+
+    half_w = width * 0.5
+    jamb_w = 0.72
+    arch_r = half_w
+    spring_z = max(2.2, height - arch_r * 0.85)
+
+    # Layered beveled stone jamb piers (both sides)
+    for side in (-1.0, 1.0):
+        jx = side * (half_w + jamb_w * 0.5)
+        place_local(bm_vis, jx, 0.0, spring_z * 0.5, jamb_w, wall_thick + 0.45, spring_z, 0.06, mat_stone)
+        place_local(bm_col, jx, 0.0, spring_z * 0.5, jamb_w, wall_thick + 0.35, spring_z, 0.0, 0)
+        # Bronze inner reveal trim
+        place_local(bm_vis, side * (half_w + 0.08), 0.0, spring_z * 0.5, 0.18, wall_thick + 0.56, spring_z + 0.1, 0.03, mat_bronze)
+        # Flared jamb plinth base
+        place_local(bm_vis, jx, 0.0, 0.38, jamb_w + 0.24, wall_thick + 0.68, 0.76, 0.05, mat_bronze)
+        # Vertical warm recessed sconce lamp on both faces of jamb (ref #5!)
+        for face_s in (-1.0, 1.0):
+            place_local(
+                bm_vis,
+                side * (half_w + jamb_w * 0.55),
+                face_s * (wall_thick * 0.5 + 0.25),
+                2.25,
+                0.24,
+                0.14,
+                0.95,
+                0.02,
+                mat_sconce,
+            )
+
+    # Sculpted curved stone arch ring & inner bronze rib
+    arch_axis = "X" if normal_axis == "Y" else "Y"
+    rise_z = height - spring_z
+    bm_add_arch_rib(
+        bm_vis,
+        (cx, cy, cz + spring_z),
+        span_x=width,
+        rise_z=rise_z,
+        depth_y=wall_thick + 0.46,
+        thickness=0.68,
+        axis=arch_axis,
+        segments=20,
+        pointed=False,
+        mat_idx=mat_stone,
+    )
+    bm_add_arch_rib(
+        bm_vis,
+        (cx, cy, cz + spring_z),
+        span_x=width - 0.08,
+        rise_z=rise_z - 0.04,
+        depth_y=wall_thick + 0.58,
+        thickness=0.18,
+        axis=arch_axis,
+        segments=20,
+        pointed=False,
+        mat_idx=mat_bronze,
+    )
+
+    # Solid watertight spandrel wall fills above the curved arch shoulders up to Z = height + 0.6
+    # Eliminates any triangular sky/light gaps above circular doorway arches!
+    sp_top = height + 0.65
+    sp_segs = 10
+    for side in (-1.0, 1.0):
+        # Arc from angle 0 (or pi) up to pi/2
+        for k in range(sp_segs):
+            a0 = (math.pi * 0.5) * (k / sp_segs)
+            a1 = (math.pi * 0.5) * ((k + 1) / sp_segs)
+            u0 = side * math.cos(a0) * (half_w + 0.35)
+            u1 = side * math.cos(a1) * (half_w + 0.35)
+            z0 = spring_z + math.sin(a0) * (rise_z + 0.30)
+            z1 = spring_z + math.sin(a1) * (rise_z + 0.30)
+            for face_y in (-wall_thick * 0.48, wall_thick * 0.48):
+                pts_local = [
+                    (u0, face_y, z0),
+                    (u1, face_y, z1),
+                    (u1, face_y, sp_top),
+                    (u0, face_y, sp_top),
+                ]
+                verts_sp = []
+                for lx, ly, lz in pts_local:
+                    if normal_axis == "Y":
+                        verts_sp.append(bm_vis.verts.new((cx + lx, cy + ly, cz + lz)))
+                    else:
+                        verts_sp.append(bm_vis.verts.new((cx - ly, cy + lx, cz + lz)))
+                try:
+                    f = bm_vis.faces.new(verts_sp)
+                    f.material_index = mat_stone
+                except ValueError:
+                    pass
+
+    # Heavy beveled lintel cornice above the arch
+    place_local(bm_vis, 0.0, 0.0, height + 0.78, width + 2.2, wall_thick + 0.72, 0.42, 0.06, mat_bronze)
+
+    # Partially retracted / recessed open carved circular-emblem blast doors (ref #5)
+    if open_doors:
+        leaf_w = min(1.35, width * 0.22)
+        leaf_h = min(spring_z + 0.4, height - 0.5)
+        for side in (-1.0, 1.0):
+            # Door leaf slid open into pocket, jutting slightly into jamb reveal so circular relief shows!
+            lx = side * (half_w - leaf_w * 0.22)
+            place_local(bm_vis, lx, 0.0, leaf_h * 0.5, leaf_w * 0.45, 0.28, leaf_h, 0.03, mat_door)
+
+
+def bm_add_uv_sphere(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    radius: float,
+    segments: int = 32,
+    rings: int = 18,
+    mat_idx: int = 0,
+    scale_xyz: tuple[float, float, float] = (1.0, 1.0, 1.0),
+    rot_euler: tuple[float, float, float] | None = None,
+    invert_normals: bool = False,
+) -> list[bmesh.types.BMFace]:
+    """Add a UV sphere with optional non-uniform scale and normal inversion (for sky domes / holographic globes)."""
+    mat = Matrix.Translation(Vector(center))
+    if rot_euler:
+        mat = mat @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    mat = mat @ Matrix.Diagonal((scale_xyz[0], scale_xyz[1], scale_xyz[2], 1.0))
+    ret = bmesh.ops.create_uvsphere(
+        bm,
+        u_segments=segments,
+        v_segments=rings,
+        radius=radius,
+        matrix=mat,
+        calc_uvs=True,
+    )
+    vset = set(ret["verts"])
+    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+    for f in faces:
+        f.material_index = mat_idx
+    if invert_normals and faces:
+        bmesh.ops.reverse_faces(bm, faces=faces)
+    return faces
+
+
+def bm_add_torus_ring(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    major_r: float,
+    minor_r: float,
+    major_segs: int = 48,
+    minor_segs: int = 12,
+    mat_idx: int = 0,
+    rot_euler: tuple[float, float, float] | None = None,
+) -> list[bmesh.types.BMFace]:
+    """Build a crisp high-segment 3D torus ring (for Holomap orbital arcs, oculus rims, etc.)."""
+    rot_m = Euler(rot_euler, "XYZ").to_matrix().to_4x4() if rot_euler else Matrix.Identity(4)
+    c_vec = Vector(center)
+    rings: list[list[bmesh.types.BMVert]] = []
+    for i in range(major_segs):
+        phi = 2.0 * math.pi * i / major_segs
+        cp, sp = math.cos(phi), math.sin(phi)
+        ring = []
+        for j in range(minor_segs):
+            theta = 2.0 * math.pi * j / minor_segs
+            ct, st = math.cos(theta), math.sin(theta)
+            rad = major_r + minor_r * ct
+            local_p = Vector((rad * cp, rad * sp, minor_r * st))
+            world_p = c_vec + (rot_m @ local_p)
+            ring.append(bm.verts.new(world_p))
+        rings.append(ring)
+
+    faces = []
+    for i in range(major_segs):
+        r0 = rings[i]
+        r1 = rings[(i + 1) % major_segs]
+        for j in range(minor_segs):
+            jn = (j + 1) % minor_segs
+            try:
+                f = bm.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
+                f.material_index = mat_idx
+                faces.append(f)
+            except ValueError:
+                pass
+    return faces
+
+
+def bm_add_curved_arc_tier(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    r_in: float,
+    r_out: float,
+    z_bot: float,
+    z_top: float,
+    deg0: float,
+    deg1: float,
+    segments: int = 24,
+    mat_idx: int = 0,
+    top_bevel: float = 0.035,
+) -> list[bmesh.types.BMFace]:
+    """Build a truly smooth continuous revolved circular-arc tier with crisp beveled top nose."""
+    cx, cy = center_xy
+    b = min(top_bevel, (r_out - r_in) * 0.25, (z_top - z_bot) * 0.25)
+    # Cross-section profile (r, z) going clockwise around section
+    if b > 1e-4:
+        prof = [
+            (r_in, z_bot),
+            (r_out, z_bot),
+            (r_out, z_top - b),
+            (r_out - b, z_top),
+            (r_in + b, z_top),
+            (r_in, z_top - b),
+        ]
+    else:
+        prof = [(r_in, z_bot), (r_out, z_bot), (r_out, z_top), (r_in, z_top)]
+
+    n_p = len(prof)
+    slices: list[list[bmesh.types.BMVert]] = []
+    for i in range(segments + 1):
+        ang = math.radians(deg0 + (deg1 - deg0) * (i / segments))
+        ca, sa = math.cos(ang), math.sin(ang)
+        sl = [bm.verts.new((cx + ca * r, cy + sa * r, z)) for r, z in prof]
+        slices.append(sl)
+
+    faces = []
+    for i in range(segments):
+        s0, s1 = slices[i], slices[i + 1]
+        for k in range(n_p):
+            kn = (k + 1) % n_p
+            try:
+                f = bm.faces.new((s0[k], s0[kn], s1[kn], s1[k]))
+                f.material_index = mat_idx
+                faces.append(f)
+            except ValueError:
+                pass
+    # End caps
+    for sl, rev in ((slices[0], True), (slices[-1], False)):
+        try:
+            f = bm.faces.new(list(reversed(sl)) if rev else sl)
+            f.material_index = mat_idx
+            faces.append(f)
+        except ValueError:
+            pass
+    return faces
+
+
+def bm_add_sculpted_jedi_statue(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    facing_yaw: float,
+    mat_plinth: int,
+    mat_bronze: int,
+    mat_trim: int,
+    scale: float = 1.0,
+) -> None:
+    """
+    Build a Ref #16 monumental antique-bronze Jedi Master statue standing on a
+    stepped hexagonal travertine plinth (draped robes, belted waist, broad shoulders,
+    hooded/sculpted head, outstretched commanding arm & ceremonial saber hilt).
+    """
+    cx, cy, cz = center
+    s = scale
+    rot_m = Matrix.Rotation(facing_yaw, 4, "Z")
+
+    def xform(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        v = rot_m @ Vector((lx * s, ly * s, lz * s))
+        return (cx + v.x, cy + v.y, cz + v.z)
+
+    # 1. Stepped hexagonal travertine plinth (Ref #16 iconic 4-tier hexagonal podium!)
+    plinth_tiers = [
+        (1.32, 1.24, 0.22, 0.11, mat_plinth),
+        (1.16, 1.08, 0.22, 0.33, mat_plinth),
+        (1.00, 0.94, 0.22, 0.55, mat_plinth),
+        (0.86, 0.80, 0.22, 0.77, mat_trim),
+    ]
+    for rb, rt, h, zmid, mi in plinth_tiers:
+        bm_add_cylinder(
+            bm_vis,
+            (cx, cy, cz + zmid * s),
+            rb * s,
+            rt * s,
+            h * s,
+            segments=6,
+            mat_idx=mi,
+            rot_euler=(0.0, 0.0, facing_yaw + math.pi / 6.0),
+        )
+    bm_add_cylinder(bm_col, (cx, cy, cz + 2.2 * s), 1.18 * s, 0.72 * s, 4.4 * s, segments=8, mat_idx=0)
+
+    # 2. Draped flowing bronze Jedi robes (fluted lower skirt + cinched obi belt + torso)
+    z0 = cz + 0.88 * s
+    robe_profile = [
+        (0.62 * s, z0 + 0.00 * s),
+        (0.58 * s, z0 + 0.45 * s),
+        (0.49 * s, z0 + 1.05 * s),
+        (0.41 * s, z0 + 1.55 * s),
+        (0.36 * s, z0 + 1.82 * s),
+        (0.40 * s, z0 + 1.92 * s),  # Obi sash belt bulge
+        (0.37 * s, z0 + 2.04 * s),
+        (0.46 * s, z0 + 2.55 * s),  # Broad robed chest
+        (0.52 * s, z0 + 2.82 * s),  # Shoulders
+        (0.24 * s, z0 + 2.98 * s),  # Neck collar
+        (0.16 * s, z0 + 3.06 * s),
+    ]
+    bm_add_revolved_profile(bm_vis, (cx, cy), robe_profile, segments=24, mat_idx=mat_bronze)
+
+    # Vertical robe fold ridges & flowing outer cloak mantle for museum-grade silhouette
+    for k in range(8):
+        ang = facing_yaw + (2.0 * math.pi * k / 8.0)
+        fx = cx + math.cos(ang) * 0.44 * s
+        fy = cy + math.sin(ang) * 0.44 * s
+        bm_add_cylinder(bm_vis, (fx, fy, z0 + 0.82 * s), 0.14 * s, 0.07 * s, 1.62 * s, segments=12, mat_idx=mat_bronze)
+
+    # Sculpted outer cloak shoulder pauldrons & lapel folds
+    for side in (-1.0, 1.0):
+        px, py, pz = xform(0.0, side * 0.36, 0.88 + 2.66)
+        bm_add_uv_sphere(bm_vis, (px, py, pz), 0.24 * s, segments=16, rings=10, mat_idx=mat_bronze, scale_xyz=(1.0, 0.9, 1.15))
+        # Draped lapel tabards down torso front
+        lx, ly, lz = xform(0.33, side * 0.16, 0.88 + 2.28)
+        bm_add_box(bm_vis, (lx, ly, lz), (0.14 * s, 0.18 * s, 0.95 * s), bevel=0.04 * s, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, facing_yaw))
+
+    # Sculpted bronze Jedi Master head & brow ridge
+    hx, hy, hz = xform(0.02, 0.0, 0.88 + 3.24)
+    bm_add_uv_sphere(bm_vis, (hx, hy, hz), 0.21 * s, segments=20, rings=14, mat_idx=mat_bronze, scale_xyz=(1.02, 0.90, 1.18), rot_euler=(0.0, 0.0, facing_yaw))
+    # Rear sculpted hood/collar cowl framing the head
+    cx_h, cy_h, cz_h = xform(-0.08, 0.0, 0.88 + 3.16)
+    bm_add_uv_sphere(bm_vis, (cx_h, cy_h, cz_h), 0.25 * s, segments=18, rings=12, mat_idx=mat_bronze, scale_xyz=(0.88, 1.05, 1.15), rot_euler=(0.0, 0.0, facing_yaw))
+
+    # Right arm raised outward in iconic Ref #16 Jedi Master gesture!
+    ax1, ay1, az1 = xform(0.18, -0.58, 0.88 + 2.68)
+    bm_add_cylinder(
+        bm_vis,
+        (ax1, ay1, az1),
+        0.14 * s,
+        0.10 * s,
+        0.72 * s,
+        segments=14,
+        mat_idx=mat_bronze,
+        rot_euler=(math.radians(78), 0.0, facing_yaw + math.radians(16)),
+    )
+    # Left forearm angled across waist holding ceremonial bronze lightsaber hilt
+    ax2, ay2, az2 = xform(0.34, 0.22, 0.88 + 2.22)
+    bm_add_cylinder(
+        bm_vis,
+        (ax2, ay2, az2),
+        0.13 * s,
+        0.10 * s,
+        0.58 * s,
+        segments=14,
+        mat_idx=mat_bronze,
+        rot_euler=(math.radians(58), math.radians(24), facing_yaw),
+    )
+    sx, sy, sz = xform(0.48, 0.02, 0.88 + 2.15)
+    bm_add_cylinder(bm_vis, (sx, sy, sz), 0.036 * s, 0.032 * s, 0.42 * s, segments=12, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
+
+
+def bm_add_sculpted_jedi_bust(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    facing_yaw: float,
+    mat_pedestal: int,
+    mat_trim: int,
+    mat_bronze: int,
+    variant: int = 0,
+) -> None:
+    """
+    Build a Ref #11 paneled tapered cream-marble Archives pedestal topped with
+    a sculpted antique-bronze Jedi Master bust (multiple head/crest silhouettes!).
+    """
+    cx, cy, cz = center
+    rot_m = Matrix.Rotation(facing_yaw, 4, "Z")
+
+    def xform(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        v = rot_m @ Vector((lx, ly, lz))
+        return (cx + v.x, cy + v.y, cz + v.z)
+
+    # 1. Stepped paneled classical marble pedestal (Z = 0.00..1.28, exact Ref #11!)
+    bm_add_box(bm_vis, (cx, cy, cz + 0.06), (0.76, 0.76, 0.12), bevel=0.02, mat_idx=mat_pedestal, rot_euler=(0, 0, facing_yaw))
+    bm_add_box(bm_vis, (cx, cy, cz + 0.16), (0.68, 0.68, 0.08), bevel=0.018, mat_idx=mat_trim, rot_euler=(0, 0, facing_yaw))
+    bm_add_box(bm_vis, (cx, cy, cz + 0.66), (0.58, 0.58, 0.94), bevel=0.02, mat_idx=mat_pedestal, rot_euler=(0, 0, facing_yaw))
+    # Recessed decorative picture-frame molding border on front & sides
+    for side_ang in (0.0, math.pi * 0.5, -math.pi * 0.5, math.pi):
+        ca = math.cos(facing_yaw + side_ang)
+        sa = math.sin(facing_yaw + side_ang)
+        px = cx + ca * 0.295
+        py = cy + sa * 0.295
+        bm_add_box(bm_vis, (px, py, cz + 0.66), (0.03, 0.42, 0.72), bevel=0.008, mat_idx=mat_trim, rot_euler=(0, 0, facing_yaw + side_ang))
+    # Stepped classical cornice cap (Z = 1.13..1.28)
+    bm_add_box(bm_vis, (cx, cy, cz + 1.16), (0.66, 0.66, 0.06), bevel=0.015, mat_idx=mat_trim, rot_euler=(0, 0, facing_yaw))
+    bm_add_box(bm_vis, (cx, cy, cz + 1.24), (0.74, 0.74, 0.08), bevel=0.018, mat_idx=mat_pedestal, rot_euler=(0, 0, facing_yaw))
+    bm_add_box(bm_col, (cx, cy, cz + 0.96), (0.74, 0.74, 1.92), bevel=0.0, mat_idx=0, rot_euler=(0, 0, facing_yaw))
+
+    # 2. Turned bronze socle + draped shoulder bust + sculpted Jedi Master head (Z = 1.28..1.98)
+    z0 = cz + 1.28
+    socle_prof = [
+        (0.18, z0 + 0.00),
+        (0.17, z0 + 0.04),
+        (0.11, z0 + 0.11),
+        (0.15, z0 + 0.16),
+        (0.24, z0 + 0.24),
+        (0.22, z0 + 0.34),
+        (0.10, z0 + 0.40),
+    ]
+    bm_add_revolved_profile(bm_vis, (cx, cy), socle_prof, segments=20, mat_idx=mat_bronze)
+    # Sculpted draped robe chest/shoulders (wider along local Y, narrower front-to-back)
+    sx, sy, sz = xform(0.0, 0.0, 1.28 + 0.29)
+    bm_add_uv_sphere(bm_vis, (sx, sy, sz), 0.22, segments=18, rings=10, mat_idx=mat_bronze, scale_xyz=(0.76, 1.24, 0.85), rot_euler=(0, 0, facing_yaw))
+    # Sculpted Jedi Master head
+    hx, hy, hz = xform(0.02, 0.0, 1.28 + 0.56)
+    bm_add_uv_sphere(bm_vis, (hx, hy, hz), 0.165, segments=20, rings=12, mat_idx=mat_bronze, scale_xyz=(1.02, 0.88, 1.22), rot_euler=(0, 0, facing_yaw))
+    # Subtle brow/nose ridge facing forward
+    nx, ny, nz = xform(0.15, 0.0, 1.28 + 0.56)
+    bm_add_box(bm_vis, (nx, ny, nz), (0.06, 0.045, 0.10), bevel=0.015, mat_idx=mat_bronze, rot_euler=(0, 0, facing_yaw))
+
+    # Distinct canonical Jedi Master silhouette accents (Ref #11!)
+    v_mod = variant % 3
+    if v_mod == 0:
+        # Zabrak/coronet-crested Master (prominent foreground bust in Ref #11!)
+        for k in range(7):
+            a_c = math.radians(-70.0 + k * 23.3)
+            kx, ky, kz = xform(0.02 + math.sin(a_c) * 0.12, math.cos(a_c) * 0.03, 1.28 + 0.72 + math.cos(a_c) * 0.07)
+            bm_add_cylinder(bm_vis, (kx, ky, kz), 0.028, 0.008, 0.09, segments=8, mat_idx=mat_bronze, rot_euler=(0, a_c * 0.5, facing_yaw))
+    elif v_mod == 1:
+        # Bearded elder Jedi Master (Count Dooku / Lost Twenty style)
+        bx, by, bz = xform(0.11, 0.0, 1.28 + 0.43)
+        bm_add_uv_sphere(bm_vis, (bx, by, bz), 0.10, segments=12, rings=8, mat_idx=mat_bronze, scale_xyz=(0.9, 0.85, 1.15), rot_euler=(0, 0, facing_yaw))
+    else:
+        # Togruta / crested ornate headdress Master
+        for side in (-1.0, 1.0):
+            tx, ty, tz = xform(-0.02, side * 0.14, 1.28 + 0.66)
+            bm_add_cylinder(bm_vis, (tx, ty, tz), 0.065, 0.018, 0.24, segments=10, mat_idx=mat_bronze, rot_euler=(side * math.radians(18), 0, facing_yaw))
+
+
+def bm_add_archives_reading_island(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    mat_marble: int,
+    mat_dark: int,
+    mat_bronze: int,
+    mat_lamp: int,
+) -> None:
+    """
+    Build a Ref #11 & #12 Jedi Archives circular cream-marble reading-table island:
+    paired round tabletops on fluted marble pedestals, sleek dark curved divider screen,
+    low bench seats, and glowing warm-ivory/amber vertical reading lamps!
+    """
+    cx, cy, cz = center
+    # Paired round reading tables offset slightly along X (-0.72 and +0.72) or single monumental circular island
+    for dx in (-0.68, 0.68):
+        tx = cx + dx
+        # Tapered fluted circular marble base pedestal (Z=0.0..0.78)
+        ped_prof = [
+            (0.42, cz + 0.00),
+            (0.38, cz + 0.08),
+            (0.24, cz + 0.16),
+            (0.22, cz + 0.68),
+            (0.32, cz + 0.76),
+            (0.88, cz + 0.78),
+            (0.92, cz + 0.84),
+            (0.86, cz + 0.86),
+        ]
+        bm_add_revolved_profile(bm_vis, (tx, cy), ped_prof, segments=28, mat_idx=mat_marble)
+        # Sleek dark bronze rim collar under tabletop
+        bm_add_cylinder(bm_vis, (tx, cy, cz + 0.785), 0.90, 0.90, 0.025, segments=28, mat_idx=mat_bronze)
+        # Iconic glowing warm-amber/ivory cylindrical reading lamp in table center (Ref #11 & #12!)
+        bm_add_cylinder(bm_vis, (tx, cy, cz + 0.89), 0.13, 0.10, 0.06, segments=20, mat_idx=mat_bronze)
+        bm_add_cylinder(bm_vis, (tx, cy, cz + 1.07), 0.085, 0.072, 0.30, segments=20, mat_idx=mat_lamp)
+        bm_add_cylinder(bm_vis, (tx, cy, cz + 1.24), 0.095, 0.045, 0.05, segments=20, mat_idx=mat_bronze)
+
+    # Central connecting dark study-booth divider bridge & flanking curved dark chairs (Ref #11 & #12!)
+    bm_add_box(bm_vis, (cx, cy, cz + 0.66), (0.48, 1.38, 1.22), bevel=0.04, mat_idx=mat_dark)
+    bm_add_box(bm_vis, (cx, cy, cz + 1.28), (0.52, 1.42, 0.05), bevel=0.015, mat_idx=mat_bronze)
+    for sy in (-1.0, 1.0):
+        # Sleek dark-upholstered curved reading bench facing tabletop
+        bm_add_box(bm_vis, (cx, cy + sy * 1.12, cz + 0.26), (1.30, 0.44, 0.46), bevel=0.04, mat_idx=mat_dark)
+        bm_add_box(bm_vis, (cx, cy + sy * 1.34, cz + 0.58), (1.36, 0.12, 0.72), bevel=0.03, mat_idx=mat_dark)
+    # Clean unified collision box for island cover
+    bm_add_box(bm_col, (cx, cy, cz + 0.45), (3.15, 2.65, 0.90), bevel=0.0, mat_idx=0)
+
+
+# =============================================================================
+# Procedural PIL + NumPy PBR Texture Suite (1024x1024, ZERO Medieval Bricks!)
+# =============================================================================
+
+
+def _fbm_noise(h: int, w: int, seed: int, octaves: int = 4, base_grid: int = 8) -> np.ndarray:
+    """Fast tileable value-noise fBm in [0, 1] using NumPy + Pillow bicubic upscaling."""
+    rng = np.random.default_rng(seed)
+    acc = np.zeros((h, w), dtype=np.float32)
+    amp = 0.5
+    norm = 0.0
+    for o in range(octaves):
+        g = base_grid * (2 ** o)
+        raw = rng.random((g, g), dtype=np.float32)
+        # Pad by 1 pixel wraparound for seamless tiling
+        pad = np.pad(raw, ((0, 1), (0, 1)), mode="wrap")
+        im = Image.fromarray((pad * 255.0).astype(np.uint8), mode="L")
+        up = im.resize((w + 1, h + 1), Image.Resampling.BICUBIC)
+        arr = np.asarray(up, dtype=np.float32)[:h, :w] / 255.0
+        acc += arr * amp
+        norm += amp
+        amp *= 0.5
+    return np.clip(acc / max(norm, 1e-6), 0.0, 1.0)
+
+
+def _streak_noise(h: int, w: int, seed: int, cols: int = 48, rows: int = 6) -> np.ndarray:
+    """Tileable vertical weathering / grime streak noise in [0, 1]."""
+    rng = np.random.default_rng(seed)
+    raw = rng.random((rows, cols), dtype=np.float32)
+    pad = np.pad(raw, ((0, 1), (0, 1)), mode="wrap")
+    im = Image.fromarray((pad * 255.0).astype(np.uint8), mode="L")
+    up = im.resize((w + 1, h + 1), Image.Resampling.BICUBIC)
+    return np.asarray(up, dtype=np.float32)[:h, :w] / 255.0
+
+
+def _height_to_normal(height: np.ndarray, strength: float = 2.5) -> Image.Image:
+    """Convert a [0, 1] float heightmap to an OpenGL tangent-space RGB normal map."""
+    gx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * strength
+    gy = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) * strength
+    nx = -gx
+    ny = gy  # OpenGL +Y up
+    nz = np.ones_like(height)
+    length = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
+    r = np.clip((nx / length) * 0.5 + 0.5, 0.0, 1.0)
+    g = np.clip((ny / length) * 0.5 + 0.5, 0.0, 1.0)
+    b = np.clip((nz / length) * 0.5 + 0.5, 0.0, 1.0)
+    rgb = np.stack([r, g, b], axis=-1)
+    return Image.fromarray((rgb * 255.0).astype(np.uint8), mode="RGB")
+
+
+def _save_tex(tex_dir: Path, name: str, img: Image.Image, fmt: str = "JPEG", quality: int = 88) -> Path:
+    ext = ".png" if fmt == "PNG" else ".jpg"
+    path = tex_dir / f"{name}{ext}"
+    if fmt == "JPEG":
+        img.convert("RGB").save(path, format="JPEG", quality=quality, optimize=True)
+    else:
+        img.save(path, format="PNG", optimize=True)
+    return path
+
+
+class TextureLibrary:
+    """Generates and caches all procedural 1024x1024 AAA film-reference PBR maps (ZERO brick lines)."""
+
+    def __init__(self, tex_dir: Path):
+        self.tex_dir = tex_dir
+        self.tex_dir.mkdir(parents=True, exist_ok=True)
+        self.maps: dict[str, dict[str, Path]] = {}
+
+    def generate_all(self) -> None:
+        print("[TEX] Generating 1024x1024 film-reference procedural AAA PBR texture suite...")
+        self._gen_marble_cream_inlay()
+        self._gen_crimson_carpet_runner()
+        self._gen_red_veined_marble(scorched=False)
+        self._gen_red_veined_marble(scorched=True)
+        self._gen_pewter_oxidized_bronze()
+        self._gen_verdigris_bevel_rim()
+        self._gen_antique_statue_bronze()
+        self._gen_monolithic_temple_stone()
+        self._gen_temple_slate_floor()
+        self._gen_jedi_banner()
+        self._gen_archives_marble_floor()
+        self._gen_archives_holoshelf(damaged=False)
+        self._gen_archives_holoshelf(damaged=True)
+        self._gen_archives_stone_charcoal()
+        self._gen_archives_marble_trim()
+        self._gen_amphitheater_espresso()
+        self._gen_dark_cloister_stone()
+        self._gen_temple_blast_door()
+        self._gen_terrace_facade_stone()
+        self._gen_terrace_landing_pad()
+        self._gen_coruscant_tower_atlas()
+        self._gen_coruscant_storm_sky()
+        self._gen_cloud_mist_band()
+        self._gen_temple_ziggurat_burning()
+        self._gen_rose_window_moonlight()
+        self._gen_holomap_globe_tex()
+        self._gen_fire_smoke_plume()
+        self._gen_volumetric_beam_tex()
+        print(f"[TEX] Generated {len(self.maps)} film-reference PBR texture sets.")
+
+    def _gen_marble_cream_inlay(self) -> None:
+        """Ref #16 & #17 warm honed Coruscant travertine slabs with subtle cool-bronze geometric floor inlays."""
+        S = 1024
+        n1 = _fbm_noise(S, S, 101, 5, 8)
+        n2 = _fbm_noise(S, S, 102, 5, 24)
+        n3 = _fbm_noise(S, S, 103, 4, 48)
+        yy, xx = np.mgrid[0:S, 0:S]
+        vein = np.sin((xx * 0.014 + yy * 0.009) + n1 * 6.5)
+        vein = np.power(np.abs(vein), 0.42)
+        # Warm honed golden-beige Coruscant travertine (Ref #17!)
+        r = 0.56 + 0.12 * vein + 0.06 * n2 - 0.04 * n3
+        g = 0.46 + 0.10 * vein + 0.05 * n2 - 0.03 * n3
+        b = 0.34 + 0.08 * vein + 0.04 * n2 - 0.03 * n3
+        hmap = 0.52 + 0.08 * n2 + 0.04 * n3
+        # Large monumental slab expansion joints (every 512px) with soft crevice AO
+        seam = (xx % 512 < 4) | (yy % 512 < 4)
+        seam_ao = (xx % 512 < 12) | (yy % 512 < 12)
+        r[seam_ao] *= 0.88; g[seam_ao] *= 0.86; b[seam_ao] *= 0.84
+        r[seam] *= 0.52; g[seam] *= 0.50; b[seam] *= 0.48
+        hmap[seam] -= 0.30
+        # Subtle Ref #16/#17 cool pewter-slate geometric floor inlay border + elongated center bar motif
+        lx = xx % 512
+        ly = yy % 512
+        inlay = ((np.abs(lx - 42) < 4) | (np.abs(lx - 470) < 4)) & (ly > 36) & (ly < 476)
+        inlay |= ((np.abs(ly - 42) < 4) | (np.abs(ly - 470) < 4)) & (lx > 36) & (lx < 476)
+        # Elongated slate-pewter key medallion centered in slab (exact Ref #16 & #17!)
+        med = (np.abs(lx - 256) < 16) & (ly > 140) & (ly < 372)
+        med |= (np.hypot(lx - 256, ly - 140) < 28) | (np.hypot(lx - 256, ly - 372) < 28)
+        r[inlay] = 0.25; g[inlay] = 0.24; b[inlay] = 0.25
+        r[med] = 0.28 + 0.04 * n2[med]; g[med] = 0.29 + 0.04 * n2[med]; b[med] = 0.33 + 0.04 * n2[med]
+        hmap[inlay | med] -= 0.14
+
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.24 + 0.16 * (1.0 - vein) + 0.10 * n1 + 0.18 * seam, 0.16, 0.56)
+        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["marble_cream"] = {
+            "albedo": _save_tex(self.tex_dir, "marble_cream_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "marble_cream_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "marble_cream_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_crimson_carpet_runner(self) -> None:
+        """Ref #16 & #17 weathered terracotta-crimson ceremonial wool runner with dark borders & corner arcs."""
+        S = 1024
+        n1 = _fbm_noise(S, S, 201, 5, 12)
+        n2 = _fbm_noise(S, S, 202, 5, 32)
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Fine woven textile micro-grain + subtle foot-traffic wear along center
+        weave = 0.5 + 0.28 * np.sin(xx * 1.15) * np.sin(yy * 1.15)
+        wear = np.exp(-((xx - S * 0.5) / (S * 0.28)) ** 2) * 0.045 * n1
+        r = 0.30 + 0.08 * n1 + 0.03 * weave - 0.03 * n2 + wear
+        g = 0.082 + 0.028 * n1 + 0.012 * weave - 0.01 * n2 + wear * 0.45
+        b = 0.062 + 0.020 * n1 + 0.008 * weave + wear * 0.35
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        draw = ImageDraw.Draw(albedo)
+        # Rich dark espresso-burgundy outer border bands & subtle inlaid bronze threads (Ref #17!)
+        draw.rectangle([28, 0, 56, S], fill=(42, 16, 12))
+        draw.rectangle([S - 56, 0, S - 28, S], fill=(42, 16, 12))
+        draw.rectangle([68, 0, 78, S], fill=(82, 34, 22))
+        draw.rectangle([S - 78, 0, S - 68, S], fill=(82, 34, 22))
+        draw.rectangle([86, 0, 92, S], fill=(108, 66, 36))
+        draw.rectangle([S - 92, 0, S - 86, S], fill=(108, 66, 36))
+        # Subtle geometric circular corner medallion arcs & dark center rectangles (exact Ref #17!)
+        for y0 in (0, 512):
+            draw.line([68, y0 + 14, S - 68, y0 + 14], fill=(48, 16, 12), width=8)
+            for cx in (122, S - 122):
+                draw.arc([cx - 52, y0 + 14, cx + 52, y0 + 118], 0, 360, fill=(52, 18, 13), width=8)
+            # Weathered dark crimson elongated center runner panel (Ref #17!)
+            draw.rectangle([466, y0 + 130, 558, y0 + 382], fill=(54, 15, 11))
+            draw.rectangle([476, y0 + 142, 548, y0 + 370], outline=(76, 26, 18), width=4)
+
+        # Blend fine weathering dust over drawn lines so it feels genuinely woven & walked on
+        alb_arr = np.asarray(albedo, dtype=np.float32) / 255.0
+        alb_arr = np.clip(alb_arr * (0.86 + 0.24 * n2[:, :, None]), 0.0, 1.0)
+        albedo = Image.fromarray((alb_arr * 255).astype(np.uint8))
+
+        hmap = 0.5 + 0.16 * weave + 0.08 * n2
+        rough = np.clip(0.72 + 0.16 * n1 - 0.06 * wear, 0.60, 0.92)
+        norm_img = _height_to_normal(hmap, 2.4).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["crimson_carpet"] = {
+            "albedo": _save_tex(self.tex_dir, "crimson_carpet_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "crimson_carpet_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "crimson_carpet_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_red_veined_marble(self, scorched: bool = False) -> None:
+        """Ref #17 deep dark crimson-burgundy veined porphyry marble for ALL hero Grand Hall columns."""
+        S = 1024
+        seed_off = 350 if scorched else 300
+        n1 = _fbm_noise(S, S, seed_off + 1, 5, 8)
+        n2 = _fbm_noise(S, S, seed_off + 2, 5, 24)
+        n3 = _fbm_noise(S, S, seed_off + 3, 4, 48)
+        yy, xx = np.mgrid[0:S, 0:S]
+        v1 = np.abs(np.sin((xx * 0.011 - yy * 0.008) + n1 * 10.5))
+        v2 = np.abs(np.sin((xx * 0.022 + yy * 0.017) + n2 * 7.5))
+        # High-frequency pale mineral fissures & dark oxblood porphyry depth (exact Ref #17!)
+        vein_pale = np.clip(1.0 - np.power(v1, 0.16), 0.0, 1.0)
+        vein_fine = np.clip(1.0 - np.power(v2, 0.18), 0.0, 1.0)
+        base_r = 0.25 + 0.15 * n1 + 0.05 * n3
+        base_g = 0.065 + 0.045 * n1 + 0.02 * n3
+        base_b = 0.058 + 0.038 * n1 + 0.02 * n3
+        r = base_r * (1.0 - 0.35 * vein_fine) + 0.44 * vein_pale * (0.55 + 0.45 * n2)
+        g = base_g * (1.0 - 0.35 * vein_fine) + 0.39 * vein_pale * (0.55 + 0.45 * n2)
+        b = base_b * (1.0 - 0.35 * vein_fine) + 0.35 * vein_pale * (0.55 + 0.45 * n2)
+        # Subtle mineral grey-rose mottling
+        mottle = np.clip((n2 - 0.58) * 2.2, 0.0, 1.0)
+        r = r * (1.0 - 0.25 * mottle) + 0.34 * mottle * 0.25
+        g = g * (1.0 - 0.25 * mottle) + 0.28 * mottle * 0.25
+        b = b * (1.0 - 0.25 * mottle) + 0.26 * mottle * 0.25
+
+        rough = np.clip(0.20 + 0.18 * vein_fine + 0.10 * n2, 0.14, 0.50)
+        hmap = 0.50 + 0.12 * n3 - 0.14 * vein_fine
+
+        if scorched:
+            # Localized Order 66 carbon blaster/fire scorch patches WITHOUT changing material to bricks!
+            scorch_n = _fbm_noise(S, S, 399, 4, 6)
+            scorch_mask = np.clip((scorch_n - 0.46) * 3.0, 0.0, 1.0)
+            r = r * (1.0 - 0.78 * scorch_mask) + 0.025 * scorch_mask
+            g = g * (1.0 - 0.80 * scorch_mask) + 0.022 * scorch_mask
+            b = b * (1.0 - 0.80 * scorch_mask) + 0.024 * scorch_mask
+            rough = np.clip(rough + 0.42 * scorch_mask, 0.16, 0.88)
+            hmap -= 0.12 * scorch_mask
+
+        key = "red_marble_scorched" if scorched else "red_marble"
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        norm_img = _height_to_normal(hmap, 2.8).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps[key] = {
+            "albedo": _save_tex(self.tex_dir, f"{key}_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, f"{key}_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, f"{key}_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_pewter_oxidized_bronze(self) -> None:
+        """
+        Ref #16 & #17 sleek dark brushed pewter / gunmetal-steel / aged oxidized dark bronze!
+        Base RGB ~(0.22, 0.20, 0.18), metallic 0.85+, brushed horizontal grain, subtle dark oil crevices.
+        Catches dramatic warm golden specular reflections from the collar sconces!
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 401, 5, 8)
+        n2 = _fbm_noise(S, S, 402, 5, 24)
+        # Fine horizontal lathe-brushed steel/pewter grain
+        brush_raw = _fbm_noise(S, 64, 403, 4, 8)
+        brush = np.asarray(Image.fromarray((brush_raw * 255).astype(np.uint8)).resize((S, S), Image.Resampling.BILINEAR)) / 255.0
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Dark brushed gunmetal-pewter with rich burnished bronze-steel reflection tint (Ref #17!)
+        r = 0.21 + 0.09 * brush + 0.06 * n1 - 0.03 * n2
+        g = 0.19 + 0.08 * brush + 0.052 * n1 - 0.025 * n2
+        b = 0.17 + 0.07 * brush + 0.044 * n1 - 0.020 * n2
+        # Subtle worn burnished highlights & dark recessed lathe grooves
+        hmap = 0.50 + 0.12 * brush + 0.08 * n2
+        for yline in (128, 384, 640, 896):
+            m = np.abs(yy - yline) < 4
+            m_ao = np.abs(yy - yline) < 12
+            r[m_ao] *= 0.82; g[m_ao] *= 0.82; b[m_ao] *= 0.82
+            r[m] *= 0.42; g[m] *= 0.42; b[m] *= 0.42
+            hmap[m] -= 0.40
+
+        # Subtle micro-scratches for photoreal metallic breakup
+        rng = np.random.default_rng(409)
+        scratch = np.zeros((S, S), dtype=np.float32)
+        for _ in range(140):
+            sy = int(rng.integers(0, S))
+            sx0 = int(rng.integers(0, S - 80))
+            slen = int(rng.integers(30, 140))
+            scratch[sy : min(S, sy + 2), sx0 : min(S, sx0 + slen)] = rng.uniform(0.05, 0.14)
+        r += scratch * 0.65; g += scratch * 0.60; b += scratch * 0.52
+
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.24 + 0.18 * (1.0 - brush) + 0.10 * n2 - 0.12 * scratch, 0.18, 0.50)
+        metal = np.clip(0.86 + 0.08 * brush - 0.10 * n2, 0.72, 0.95)
+        norm_img = _height_to_normal(hmap, 3.0).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["bronze_gold"] = {
+            "albedo": _save_tex(self.tex_dir, "pewter_bronze_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "pewter_bronze_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "metallic": _save_tex(self.tex_dir, "pewter_bronze_met", Image.fromarray((metal * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "pewter_bronze_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_verdigris_bevel_rim(self) -> None:
+        """Ref #17 subtle muted teal-blue-slate oxidized patina reserved ONLY for the thin spiral collar bevel rim!"""
+        S = 512
+        n1 = _fbm_noise(S, S, 431, 5, 10)
+        n2 = _fbm_noise(S, S, 432, 4, 24)
+        # Muted oxidized slate-teal blended over dark pewter metal
+        pat = np.clip(0.35 + 0.65 * n1, 0.0, 1.0)
+        r = 0.20 * (1.0 - pat) + 0.16 * pat + 0.04 * n2
+        g = 0.19 * (1.0 - pat) + 0.27 * pat + 0.04 * n2
+        b = 0.18 * (1.0 - pat) + 0.30 * pat + 0.05 * n2
+        rough = np.clip(0.34 + 0.24 * pat + 0.08 * n2, 0.26, 0.66)
+        metal = np.clip(0.76 - 0.32 * pat, 0.35, 0.84)
+        hmap = 0.5 + 0.15 * n2
+        self.maps["verdigris_rim"] = {
+            "albedo": _save_tex(self.tex_dir, "verdigris_rim_alb", Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8)), quality=88),
+            "roughness": _save_tex(self.tex_dir, "verdigris_rim_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "metallic": _save_tex(self.tex_dir, "verdigris_rim_met", Image.fromarray((metal * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "verdigris_rim_nrm", _height_to_normal(hmap, 2.4), fmt="PNG"),
+        }
+
+    def _gen_antique_statue_bronze(self) -> None:
+        """Ref #11 & #16 rich museum-grade antique warm dark bronze for Jedi Master statues & Archives busts."""
+        S = 512
+        n1 = _fbm_noise(S, S, 451, 5, 10)
+        n2 = _fbm_noise(S, S, 452, 4, 24)
+        r = 0.26 + 0.14 * n1 + 0.04 * n2
+        g = 0.18 + 0.10 * n1 + 0.03 * n2
+        b = 0.10 + 0.06 * n1 + 0.02 * n2
+        rough = np.clip(0.24 + 0.22 * (1.0 - n1) + 0.08 * n2, 0.18, 0.52)
+        metal = np.clip(0.84 + 0.08 * n1, 0.72, 0.94)
+        hmap = 0.5 + 0.12 * n2
+        self.maps["antique_bronze"] = {
+            "albedo": _save_tex(self.tex_dir, "antique_bronze_alb", Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8)), quality=88),
+            "roughness": _save_tex(self.tex_dir, "antique_bronze_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "metallic": _save_tex(self.tex_dir, "antique_bronze_met", Image.fromarray((metal * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "antique_bronze_nrm", _height_to_normal(hmap, 2.2), fmt="PNG"),
+        }
+
+    def _gen_monolithic_temple_stone(self) -> None:
+        """
+        ZERO BRICKS! Ref #16/#17/#24 monumental honed Coruscant warm-taupe/umber travertine wall slabs.
+        Large architectural panel expansion seams (only 2 seams per 1024px!), vertical soot streaks, fine pores.
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 511, 5, 8)
+        n2 = _fbm_noise(S, S, 512, 5, 24)
+        streaks = _streak_noise(S, S, 513, cols=40, rows=6)
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Warm muted architectural sandstone-taupe (darkens nicely under night mood lighting!)
+        r = 0.30 + 0.08 * n1 + 0.03 * n2 - 0.055 * (1.0 - streaks)
+        g = 0.25 + 0.07 * n1 + 0.025 * n2 - 0.048 * (1.0 - streaks)
+        b = 0.20 + 0.055 * n1 + 0.02 * n2 - 0.040 * (1.0 - streaks)
+        hmap = 0.50 + 0.10 * n2
+        # Large monolithic panel reveal joints (NO running-bond bricks!)
+        seam = (xx % 512 < 4) | (yy % 512 < 4)
+        seam_ao = (xx % 512 < 14) | (yy % 512 < 14)
+        r[seam_ao] *= 0.86; g[seam_ao] *= 0.85; b[seam_ao] *= 0.84
+        r[seam] *= 0.45; g[seam] *= 0.44; b[seam] *= 0.44
+        hmap[seam] -= 0.34
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.42 + 0.20 * n1 + 0.14 * (1.0 - streaks) + 0.16 * seam, 0.30, 0.78)
+        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["monolithic_warm"] = {
+            "albedo": _save_tex(self.tex_dir, "monolithic_warm_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "monolithic_warm_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "monolithic_warm_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_temple_slate_floor(self) -> None:
+        """Dark honed slate-marble side-aisle & foyer floor with large monolithic slabs & bronze medallions."""
+        S = 1024
+        n1 = _fbm_noise(S, S, 501, 5, 10)
+        n2 = _fbm_noise(S, S, 502, 5, 28)
+        yy, xx = np.mgrid[0:S, 0:S]
+        r = 0.16 + 0.06 * n1 + 0.025 * n2
+        g = 0.155 + 0.055 * n1 + 0.025 * n2
+        b = 0.165 + 0.06 * n1 + 0.025 * n2
+        hmap = 0.50 + 0.10 * n2
+        # Large 256px slab joints
+        tile = (xx % 256 < 3) | (yy % 256 < 3)
+        r[tile] *= 0.46; g[tile] *= 0.46; b[tile] *= 0.46
+        hmap[tile] -= 0.30
+        dist = np.hypot(xx - 512, yy - 512)
+        ring = ((dist > 330) & (dist < 354)) | ((dist > 192) & (dist < 208))
+        r[ring] = 0.25; g[ring] = 0.21; b[ring] = 0.16
+        hmap[ring] -= 0.14
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.20 + 0.16 * n1 + 0.14 * tile, 0.14, 0.52)
+        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["slate_floor"] = {
+            "albedo": _save_tex(self.tex_dir, "slate_floor_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "slate_floor_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "slate_floor_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_jedi_banner(self) -> None:
+        W, H = 512, 1024
+        n1 = _fbm_noise(H, W, 601, 4, 8)
+        yy, xx = np.mgrid[0:H, 0:W]
+        fold = 0.5 + 0.5 * np.sin(xx * 0.045 + n1 * 1.4)
+        # Deep dignified midnight-indigo silk (less saturated/bright so it blends photorealistically!)
+        r = 0.055 + 0.035 * fold + 0.02 * n1
+        g = 0.085 + 0.048 * fold + 0.02 * n1
+        b = 0.19 + 0.095 * fold + 0.035 * n1
+        rgb = (np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8)
+        img = Image.fromarray(rgb, mode="RGB").convert("RGBA")
+        draw = ImageDraw.Draw(img)
+
+        gold = (165, 132, 72, 255)
+        light_gold = (205, 186, 142, 255)
+        draw.rectangle([22, 0, 38, H], fill=gold)
+        draw.rectangle([W - 38, 0, W - 22, H], fill=gold)
+        draw.rectangle([48, 0, 54, H], fill=light_gold)
+        draw.rectangle([W - 54, 0, W - 48, H], fill=light_gold)
+        draw.rectangle([22, 26, W - 22, 46], fill=gold)
+
+        cx, cy = W // 2, int(H * 0.44)
+        for rad, w_px in ((158, 12), (132, 9), (106, 7)):
+            draw.arc([cx - rad, cy - rad, cx + rad, cy + rad], 130, 245, fill=light_gold, width=w_px)
+            draw.arc([cx - rad, cy - rad, cx + rad, cy + rad], -65, 50, fill=light_gold, width=w_px)
+        for side in (-1, 1):
+            for k in range(3):
+                y_off = -75 + k * 42
+                pts = [
+                    (cx + side * (78 + k * 14), cy + y_off),
+                    (cx + side * (162 - k * 8), cy + y_off - 45),
+                    (cx + side * (120 - k * 8), cy + y_off + 14),
+                ]
+                draw.polygon(pts, fill=light_gold)
+        draw.polygon([(cx, cy - 175), (cx + 18, cy + 125), (cx, cy + 155), (cx - 18, cy + 125)], fill=light_gold)
+        for dx, dy in ((0, -68), (68, 0), (0, 68), (-68, 0)):
+            draw.polygon(
+                [(cx + dx, cy + dy), (cx + dy * 0.22, cy - dx * 0.22), (cx - dy * 0.22, cy + dx * 0.22)],
+                fill=gold,
+            )
+        draw.ellipse([cx - 24, cy - 24, cx + 24, cy + 24], fill=light_gold)
+
+        alpha = np.full((H, W), 255, dtype=np.uint8)
+        for x in range(W):
+            cut = int(H - 55 - 45 * abs(math.sin(x * 0.045)) - 35 * n1[H - 1, x])
+            v_cut = int(H - 125 + abs(x - W * 0.5) * 0.35)
+            limit = min(cut, v_cut)
+            alpha[limit:, x] = 0
+        img.putalpha(Image.fromarray(alpha, mode="L"))
+
+        hmap = 0.5 + 0.22 * fold + 0.06 * n1
+        self.maps["jedi_banner"] = {
+            "albedo": _save_tex(self.tex_dir, "jedi_banner_alb", img, fmt="PNG"),
+            "normal": _save_tex(self.tex_dir, "jedi_banner_nrm", _height_to_normal(hmap, 2.0), fmt="PNG"),
+        }
+
+    def _gen_archives_marble_floor(self) -> None:
+        """
+        Ref #11 & #12 sleek glossy polished cream-ivory & muted cool-slate geometric inlaid marble bands!
+        ZERO loud diner checkerboard! Mirror-like roughness 0.12-0.22 catching cyan holoshelf reflections!
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 701, 5, 10)
+        n2 = _fbm_noise(S, S, 702, 5, 24)
+        yy, xx = np.mgrid[0:S, 0:S]
+        vein = np.power(np.abs(np.sin((xx * 0.012 + yy * 0.010) + n1 * 6.0)), 0.45)
+
+        # Pale honed cream-ivory marble base (Ref #11 & #12!)
+        r = 0.54 + 0.08 * vein + 0.04 * n2
+        g = 0.52 + 0.08 * vein + 0.04 * n2
+        b = 0.48 + 0.07 * vein + 0.04 * n2
+
+        # Sleek geometric cool-slate architectural band inlays (NO loud 1x1 checkerboard!)
+        band_slate = (yy < 136) | (yy > S - 136)
+        # Subtle muted warm-grey cross-stripe bands
+        band_warm = ((xx % 512) < 92) & (~band_slate)
+        r[band_slate] = 0.19 + 0.04 * n1[band_slate] + 0.02 * vein[band_slate]
+        g[band_slate] = 0.20 + 0.04 * n1[band_slate] + 0.02 * vein[band_slate]
+        b[band_slate] = 0.22 + 0.045 * n1[band_slate] + 0.02 * vein[band_slate]
+
+        r[band_warm] = 0.36 + 0.05 * vein[band_warm]
+        g[band_warm] = 0.35 + 0.05 * vein[band_warm]
+        b[band_warm] = 0.33 + 0.045 * vein[band_warm]
+
+        # Fine architectural hairline inlay seams
+        seam = (xx % 256 < 3) | (yy % 256 < 3) | (np.abs(yy - 136) < 4) | (np.abs(yy - (S - 136)) < 4)
+        r[seam] *= 0.55; g[seam] *= 0.55; b[seam] *= 0.55
+        hmap = 0.50 + 0.04 * n2
+        hmap[seam] -= 0.22
+
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        # Ultra-sleek glossy polished marble (0.12 - 0.22) for crisp cyan shelf & lamp reflections!
+        rough = np.clip(0.13 + 0.07 * n1 + 0.04 * (1.0 - vein) + 0.22 * seam, 0.11, 0.42)
+        norm_img = _height_to_normal(hmap, 1.8).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["archives_floor"] = {
+            "albedo": _save_tex(self.tex_dir, "archives_floor_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "archives_floor_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "archives_floor_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_archives_holoshelf(self, damaged: bool) -> None:
+        """Refs #10, #11, #12 ultra-dense multi-row luminous turquoise/cobalt/white glowing holobook stacks."""
+        S = 1024 if not damaged else 512
+        rng = np.random.default_rng(802 if damaged else 801)
+        alb = np.full((S, S, 3), 16, dtype=np.float32)
+        emi = np.zeros((S, S, 3), dtype=np.float32)
+        hmap = np.full((S, S), 0.5, dtype=np.float32)
+
+        # Ultra-dense vertical micro-book spines matching Ref #11 & #12!
+        rows = 16 if not damaged else 12
+        cols = 5 if not damaged else 4
+        row_h = S // rows
+        col_w = S // cols
+        bar_per_col = 20 if not damaged else 14
+
+        for r_i in range(rows):
+            shelf_bar = max(4, row_h // 7)
+            y0 = r_i * row_h + shelf_bar
+            y1 = (r_i + 1) * row_h - max(2, shelf_bar // 2)
+            # Dark brushed steel horizontal shelf divider
+            alb[r_i * row_h : y0, :] = [22, 26, 32]
+            hmap[r_i * row_h : y0, :] = 0.90
+            for c_i in range(cols):
+                x_base = c_i * col_w
+                mull = max(5, col_w // 16)
+                alb[:, x_base : x_base + mull] = [20, 24, 30]
+                hmap[:, x_base : x_base + mull] = 0.92
+                inner_w = col_w - mull * 2
+                bw = max(2, inner_w // bar_per_col)
+                # Subtle cluster brightness per shelf section (Ref #12 organic glowing patches!)
+                cluster_pwr = rng.uniform(0.65, 1.15)
+                for b_i in range(bar_per_col):
+                    bx0 = x_base + mull + b_i * bw + 1
+                    bx1 = min(x_base + col_w - mull, bx0 + max(1, bw - 2))
+                    if bx1 <= bx0:
+                        continue
+                    if damaged:
+                        if rng.random() > 0.07:
+                            alb[y0:y1, bx0:bx1] = [10, 12, 16]
+                            hmap[y0:y1, bx0:bx1] = 0.22
+                            continue
+                        pwr = rng.uniform(0.22, 0.58)
+                    else:
+                        if rng.random() < 0.14:
+                            alb[y0:y1, bx0:bx1] = [12, 20, 28]
+                            hmap[y0:y1, bx0:bx1] = 0.28
+                            continue
+                        pwr = rng.uniform(0.35, 1.0) * cluster_pwr
+                    # Varying spine heights inside each shelf cell!
+                    top_pad = int(rng.integers(0, max(1, (y1 - y0) // 5)))
+                    yy0 = y0 + top_pad
+                    hue_mix = rng.random()
+                    if hue_mix > 0.84:
+                        col_rgb = np.array([205, 250, 255], dtype=np.float32) * min(1.15, pwr)
+                    elif hue_mix > 0.38:
+                        col_rgb = np.array([34, 212, 232], dtype=np.float32) * min(1.15, pwr)
+                    else:
+                        col_rgb = np.array([18, 128, 224], dtype=np.float32) * min(1.15, pwr)
+                    cell_h = max(1, y1 - yy0)
+                    grad = np.sin(np.linspace(0.2, math.pi - 0.2, cell_h))[:, None, None]
+                    glow = col_rgb[None, None, :] * (0.62 + 0.38 * grad)
+                    alb[yy0:y1, bx0:bx1] = np.clip(glow * 0.55 + 16, 0, 255)
+                    emi[yy0:y1, bx0:bx1] = np.clip(glow, 0, 255)
+                    hmap[yy0:y1, bx0:bx1] = 0.36
+
+        alb_img = Image.fromarray(alb.astype(np.uint8))
+        emi_img = Image.fromarray(emi.astype(np.uint8))
+        if not damaged:
+            bloom = emi_img.filter(ImageFilter.GaussianBlur(radius=3))
+            emi_arr = np.clip(np.asarray(emi_img, np.float32) + np.asarray(bloom, np.float32) * 0.42, 0, 255)
+            emi_img = Image.fromarray(emi_arr.astype(np.uint8))
+        rgh = np.where(hmap > 0.75, 0.36, 0.16)
+        key = "holoshelf_damaged" if damaged else "holoshelf_lit"
+        norm_img = _height_to_normal(hmap, 3.0).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps[key] = {
+            "albedo": _save_tex(self.tex_dir, f"{key}_alb", alb_img, quality=88),
+            "emissive": _save_tex(self.tex_dir, f"{key}_emi", emi_img, quality=88),
+            "roughness": _save_tex(self.tex_dir, f"{key}_rgh", Image.fromarray((rgh * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, f"{key}_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_archives_stone_charcoal(self) -> None:
+        """
+        ZERO BRICKS! Refs #11 & #12 smooth monumental dark charcoal-slate neoclassical architectural stone.
+        Large vertical architectural panel reveals, soft atmospheric grime streaks, zero brick courses!
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 901, 5, 8)
+        n2 = _fbm_noise(S, S, 902, 5, 24)
+        streaks = _streak_noise(S, S, 903, cols=44, rows=6)
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Smooth dark charcoal-slate (Ref #12 moody deep cathedral stone!)
+        r = 0.102 + 0.038 * n1 + 0.018 * n2 - 0.024 * (1.0 - streaks)
+        g = 0.108 + 0.040 * n1 + 0.018 * n2 - 0.024 * (1.0 - streaks)
+        b = 0.122 + 0.044 * n1 + 0.020 * n2 - 0.022 * (1.0 - streaks)
+        hmap = 0.50 + 0.08 * n2
+        # Large monolithic neoclassical stone slab expansion reveals (only 2 per tile!)
+        seam = (xx % 512 < 3) | (yy % 512 < 3)
+        seam_ao = (xx % 512 < 12) | (yy % 512 < 12)
+        r[seam_ao] *= 0.86; g[seam_ao] *= 0.86; b[seam_ao] *= 0.86
+        r[seam] *= 0.45; g[seam] *= 0.45; b[seam] *= 0.45
+        hmap[seam] -= 0.28
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.38 + 0.18 * n1 + 0.12 * (1.0 - streaks) + 0.16 * seam, 0.28, 0.74)
+        norm_img = _height_to_normal(hmap, 2.2).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["archives_stone"] = {
+            "albedo": _save_tex(self.tex_dir, "archives_stone_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "archives_stone_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "archives_stone_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_archives_marble_trim(self) -> None:
+        """Refs #11 & #12 smooth honed warm-ivory / pale pearl-grey marble for pedestals, balusters & reading tables."""
+        S = 512
+        n1 = _fbm_noise(S, S, 941, 4, 8)
+        n2 = _fbm_noise(S, S, 942, 4, 20)
+        yy, xx = np.mgrid[0:S, 0:S]
+        vein = np.power(np.abs(np.sin((xx * 0.018 + yy * 0.014) + n1 * 5.5)), 0.45)
+        r = 0.48 + 0.10 * vein + 0.04 * n2
+        g = 0.47 + 0.10 * vein + 0.04 * n2
+        b = 0.44 + 0.09 * vein + 0.04 * n2
+        rough = np.clip(0.22 + 0.14 * (1.0 - vein) + 0.08 * n2, 0.16, 0.46)
+        hmap = 0.50 + 0.06 * n2
+        self.maps["archives_trim"] = {
+            "albedo": _save_tex(self.tex_dir, "archives_trim_alb", Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8)), quality=88),
+            "roughness": _save_tex(self.tex_dir, "archives_trim_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "archives_trim_nrm", _height_to_normal(hmap, 1.8), fmt="PNG"),
+        }
+
+    def _gen_amphitheater_espresso(self) -> None:
+        """
+        ZERO BRICKS! Ref #8 Panel 1 sleek dark warm-espresso / charcoal-bronze curved amphitheater stone!
+        Smooth honed monolithic panels with subtle recessed architectural reveal seams & warm sheen.
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 971, 5, 8)
+        n2 = _fbm_noise(S, S, 972, 5, 24)
+        streaks = _streak_noise(S, S, 973, cols=40, rows=6)
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Rich dark warm-espresso / chocolate-bronze (exact Ref #8 Panel 1!)
+        r = 0.148 + 0.052 * n1 + 0.020 * n2 - 0.026 * (1.0 - streaks)
+        g = 0.108 + 0.038 * n1 + 0.016 * n2 - 0.020 * (1.0 - streaks)
+        b = 0.084 + 0.030 * n1 + 0.014 * n2 - 0.016 * (1.0 - streaks)
+        hmap = 0.50 + 0.08 * n2
+        seam = (xx % 512 < 3) | (yy % 512 < 3)
+        r[seam] *= 0.48; g[seam] *= 0.48; b[seam] *= 0.48
+        hmap[seam] -= 0.28
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.30 + 0.16 * n1 + 0.10 * (1.0 - streaks) + 0.14 * seam, 0.22, 0.62)
+        norm_img = _height_to_normal(hmap, 2.2).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["amphitheater_espresso"] = {
+            "albedo": _save_tex(self.tex_dir, "amph_espresso_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "amph_espresso_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "amph_espresso_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_dark_cloister_stone(self) -> None:
+        """ZERO BRICKS! Refs #4 & #5 pitch-dark monolithic Coruscant Temple basalt slabs for dark stealth cloisters."""
+        S = 1024
+        n1 = _fbm_noise(S, S, 1001, 5, 10)
+        n2 = _fbm_noise(S, S, 1002, 5, 24)
+        streaks = _streak_noise(S, S, 1003, cols=36, rows=6)
+        yy, xx = np.mgrid[0:S, 0:S]
+        r = 0.062 + 0.032 * n1 + 0.014 * n2 - 0.016 * (1.0 - streaks)
+        g = 0.064 + 0.032 * n1 + 0.014 * n2 - 0.016 * (1.0 - streaks)
+        b = 0.072 + 0.036 * n1 + 0.016 * n2 - 0.015 * (1.0 - streaks)
+        hmap = 0.50 + 0.12 * n2
+        # Large monolithic vertical stone expansion reveals ONLY (NO bricks!)
+        seam = (xx % 512 < 4) | (yy % 512 < 4)
+        r[seam] *= 0.42; g[seam] *= 0.42; b[seam] *= 0.42
+        hmap[seam] -= 0.34
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.48 + 0.20 * n1 + 0.12 * (1.0 - streaks), 0.36, 0.84)
+        norm_img = _height_to_normal(hmap, 2.8).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["cloister_stone"] = {
+            "albedo": _save_tex(self.tex_dir, "cloister_stone_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "cloister_stone_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "cloister_stone_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_temple_blast_door(self) -> None:
+        """Ref #5 carved honed sandstone & dark bronze circular-emblem double blast doors."""
+        S = 1024
+        n1 = _fbm_noise(S, S, 1101, 5, 10)
+        base = np.stack([0.38 + 0.07 * n1, 0.33 + 0.06 * n1, 0.26 + 0.05 * n1], -1)
+        alb = Image.fromarray((np.clip(base, 0, 1) * 255).astype(np.uint8))
+        h_img = Image.new("L", (S, S), 140)
+        d_alb = ImageDraw.Draw(alb)
+        d_h = ImageDraw.Draw(h_img)
+        # Carved architectural architrave frame + Ref #5 iconic double-crescent / circular emblem relief
+        d_alb.rectangle([28, 28, S - 28, S - 28], outline=(62, 50, 38), width=24)
+        d_h.rectangle([28, 28, S - 28, S - 28], outline=215, width=24)
+        d_alb.ellipse([160, 200, S - 160, S - 120], outline=(76, 62, 46), width=42)
+        d_h.ellipse([160, 200, S - 160, S - 120], outline=230, width=42)
+        d_alb.ellipse([280, 320, S - 280, S - 240], outline=(58, 46, 34), width=26)
+        d_h.ellipse([280, 320, S - 280, S - 240], outline=85, width=26)
+        d_alb.line([S // 2, 0, S // 2, S], fill=(30, 24, 20), width=14)
+        d_h.line([S // 2, 0, S // 2, S], fill=35, width=14)
+        hmap = np.asarray(h_img, dtype=np.float32) / 255.0 + 0.06 * n1
+        norm_img = _height_to_normal(hmap, 3.6).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["blast_door"] = {
+            "albedo": _save_tex(self.tex_dir, "blast_door_alb", alb, quality=88),
+            "normal": _save_tex(self.tex_dir, "blast_door_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_terrace_facade_stone(self) -> None:
+        """
+        ZERO BRICKS! Ref #1 smooth dark weathered slate-stone battered Temple exterior facade panels!
+        Large vertical architectural joint seams, diagonal Coruscant rain/soot weathering streaks.
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 1381, 5, 8)
+        n2 = _fbm_noise(S, S, 1382, 5, 24)
+        streaks = _streak_noise(S, S, 1383, cols=48, rows=5)
+        yy, xx = np.mgrid[0:S, 0:S]
+        r = 0.115 + 0.042 * n1 + 0.020 * n2 - 0.028 * (1.0 - streaks)
+        g = 0.112 + 0.040 * n1 + 0.019 * n2 - 0.026 * (1.0 - streaks)
+        b = 0.118 + 0.042 * n1 + 0.020 * n2 - 0.024 * (1.0 - streaks)
+        hmap = 0.50 + 0.10 * n2
+        # Large monumental panel expansion reveals ONLY (every 512px)
+        seam = (xx % 512 < 4) | (yy % 512 < 4)
+        seam_ao = (xx % 512 < 14) | (yy % 512 < 14)
+        r[seam_ao] *= 0.84; g[seam_ao] *= 0.84; b[seam_ao] *= 0.84
+        r[seam] *= 0.42; g[seam] *= 0.42; b[seam] *= 0.42
+        hmap[seam] -= 0.34
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        rough = np.clip(0.42 + 0.18 * n1 + 0.14 * (1.0 - streaks) + 0.16 * seam, 0.30, 0.78)
+        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["terrace_facade"] = {
+            "albedo": _save_tex(self.tex_dir, "terrace_facade_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "terrace_facade_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "terrace_facade_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_terrace_landing_pad(self) -> None:
+        """Refs #1 & #3 sleek dark wet-stone elevated veranda deck catching crisp lantern & lightsaber reflections."""
+        S = 1024
+        n1 = _fbm_noise(S, S, 1401, 5, 8)
+        n2 = _fbm_noise(S, S, 1402, 5, 24)
+        puddle = _fbm_noise(S, S, 1403, 4, 6)
+        yy, xx = np.mgrid[0:S, 0:S]
+        r = 0.095 + 0.042 * n1 + 0.018 * n2
+        g = 0.090 + 0.038 * n1 + 0.016 * n2
+        b = 0.098 + 0.040 * n1 + 0.018 * n2
+        hmap = 0.50 + 0.08 * n2
+        # Large sleek dark deck slab seams (512px)
+        seam = (xx % 512 < 4) | (yy % 512 < 4)
+        r[seam] *= 0.40; g[seam] *= 0.40; b[seam] *= 0.40
+        hmap[seam] -= 0.34
+        # Subtle Ref #1 recessed deck ventilation grate slot clusters!
+        gx = xx % 256
+        gy = yy % 256
+        grate = ((gx > 108) & (gx < 148)) & ((gy > 96) & (gy < 160)) & ((gy % 10) < 4) & ((gx % 12) < 8)
+        r[grate] *= 0.42; g[grate] *= 0.42; b[grate] *= 0.46
+        hmap[grate] -= 0.32
+
+        albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
+        # Glossy damp/wet-stone sheen (0.14 - 0.32!) catching warm pole-lantern specular trails (Ref #1!)
+        wet_patch = np.clip((puddle - 0.42) * 2.5, 0.0, 1.0)
+        rough = np.clip(0.30 - 0.16 * wet_patch + 0.06 * n2 + 0.20 * seam + 0.18 * grate, 0.12, 0.56)
+        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["terrace_deck"] = {
+            "albedo": _save_tex(self.tex_dir, "terrace_deck_alb", albedo, quality=88),
+            "roughness": _save_tex(self.tex_dir, "terrace_deck_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
+            "normal": _save_tex(self.tex_dir, "terrace_deck_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_coruscant_tower_atlas(self) -> None:
+        """
+        Refs #0, #2, #3, #21 ULTRA-FINE distant Coruscant night Art-Deco skyscraper facade atlas!
+        Deep dark charcoal silhouettes with tiny realistic micro-window clusters (2-3px specks!),
+        unlit dark architectural crowns (top 18%), subtle vertical Deco fluting, ZERO chunky yellow polka dots!
+        """
+        S = 1024
+        rng = np.random.default_rng(1209)
+        n1 = _fbm_noise(S, S, 1202, 5, 12)
+        alb = np.zeros((S, S, 3), dtype=np.float32)
+        alb[:, :, 0] = 10 + 8 * n1
+        alb[:, :, 1] = 11 + 8 * n1
+        alb[:, :, 2] = 15 + 10 * n1
+        emi = np.zeros((S, S, 3), dtype=np.float32)
+
+        # Fine vertical Art-Deco structural ribs every 12px
+        for cx in range(0, S, 12):
+            alb[:, cx : cx + 2] += 5.5
+
+        # Irregular occupied office bands: MOST of the facade stays realistically dark (80-86% dark!)
+        # Top 160px (16% crown) and bottom 40px remain dark so tower tops silhouette cleanly!
+        for band_idx in range(135):
+            fy = int(rng.integers(165, S - 24))
+            # Pick a contiguous office strip (3-12 tiny micro-windows in a horizontal row)
+            start_col = int(rng.integers(0, S // 12))
+            span_cols = int(rng.integers(2, 11))
+            floor_rows = int(rng.integers(1, 3))
+            pick = rng.random()
+            if pick < 0.72:
+                base_col = np.array([255, 178, 76], dtype=np.float32)  # Warm golden-amber
+            elif pick < 0.90:
+                base_col = np.array([255, 224, 168], dtype=np.float32)  # Soft warm ivory
+            else:
+                base_col = np.array([130, 198, 255], dtype=np.float32)  # Rare cool cyan
+            for dr in range(floor_rows):
+                wy = fy + dr * 5
+                if wy + 2 >= S:
+                    break
+                for dc in range(span_cols):
+                    if rng.random() < 0.28:
+                        continue
+                    wx = ((start_col + dc) * 12 + 4) % (S - 6)
+                    pwr = rng.uniform(0.32, 0.92)
+                    c = base_col * pwr
+                    # Razor-fine 2px tall x 3px wide distant skyscraper window speck!
+                    emi[wy : wy + 2, wx : wx + 3] = np.maximum(emi[wy : wy + 2, wx : wx + 3], c)
+                    alb[wy : wy + 2, wx : wx + 3] = np.maximum(alb[wy : wy + 2, wx : wx + 3], c * 0.35)
+
+        # Occasional delicate vertical Art-Deco warm uplight accent streak near mid-lower tiers (Ref #3!)
+        for _ in range(18):
+            vx = int(rng.integers(0, S // 12)) * 12 + 4
+            vy0 = int(rng.integers(420, S - 120))
+            vlen = int(rng.integers(32, 95))
+            c = np.array([210, 138, 56], dtype=np.float32) * rng.uniform(0.35, 0.72)
+            for yy_p in range(vy0, min(S - 4, vy0 + vlen), 5):
+                emi[yy_p : yy_p + 2, vx : vx + 2] = np.maximum(emi[yy_p : yy_p + 2, vx : vx + 2], c)
+
+        emi_img = Image.fromarray(np.clip(emi, 0, 255).astype(np.uint8))
+        bloom = emi_img.filter(ImageFilter.GaussianBlur(radius=1.2))
+        emi_final = Image.fromarray(
+            np.clip(np.asarray(emi_img, np.float32) + np.asarray(bloom, np.float32) * 0.25, 0, 255).astype(np.uint8)
+        )
+        self.maps["coruscant_tower"] = {
+            "albedo": _save_tex(self.tex_dir, "coruscant_tower_alb", Image.fromarray(np.clip(alb, 0, 255).astype(np.uint8)), quality=88),
+            "emissive": _save_tex(self.tex_dir, "coruscant_tower_emi", emi_final, quality=88),
+        }
+
+    def _gen_coruscant_storm_sky(self) -> None:
+        """
+        Refs #21 & #0 dramatic high-contrast churning stormy nocturnal Coruscant 360 panorama (2048x1024)!
+        Deep brooding dark storm indigo-slate clouds with sharp moonlit silver-blue cloud breaks
+        filling the upper Gothic Council arches (exact Ref #21!), rolling backlit misty cloud deck
+        along the horizon backlighting slender dark needle spires, ZERO seams or milky washout!
+        """
+        W, H = 2048, 1024
+        # Higher spatial frequency base grids so 2-4 distinct turbulent cumulus formations read per window bay!
+        n_warp_u = _fbm_noise(H, W, 1500, 4, 10)
+        n_warp_v = _fbm_noise(H, W, 1504, 4, 10)
+        n_big = _fbm_noise(H, W, 1501, 5, 14)
+        n_med = _fbm_noise(H, W, 1502, 5, 28)
+        n_fine = _fbm_noise(H, W, 1503, 4, 56)
+        n_wisp = _fbm_noise(H, W, 1505, 4, 96)
+
+        yy, xx = np.mgrid[0:H, 0:W]
+        v = yy / float(H)  # 0 = zenith (+Z, V=1), 0.5 = horizon (Z=0, V=0.5), 1.0 = nadir (-Z, V=0)
+
+        # Periodic horizontal domain warp for genuine swirling turbulent storm fronts (ZERO U seam!)
+        du_px = ((n_warp_u - 0.5) * 110.0).astype(np.int32)
+        dv_px = ((n_warp_v - 0.5) * 48.0).astype(np.int32)
+        wx = (xx + du_px) % W
+        wy = np.clip(yy + dv_px, 0, H - 1)
+
+        c_big = n_big[wy, wx]
+        c_med = n_med[wy, wx]
+        c_fine = n_fine[wy, wx]
+        c_wisp = n_wisp[wy, wx]
+
+        # Turbulent ridged cumulus structure: deep dark storm bellies vs bright moonlit rifts & wispy rims!
+        cloud_raw = np.clip(0.46 * c_big + 0.30 * c_med + 0.16 * c_fine + 0.08 * c_wisp, 0.0, 1.0)
+        # Sharp high-contrast moonlit cloud rifts (Ref #21 upper arched windows!)
+        rift = np.power(np.clip((cloud_raw - 0.44) * 2.35, 0.0, 1.0), 1.55)
+        # Crisp bright silver-blue moonlit cloud-edge linings hugging the dark thunderheads!
+        rim_wisp = np.exp(-((cloud_raw - 0.54) / 0.065) ** 2) * (0.45 + 0.55 * c_fine)
+        # Dark dramatic storm cloud bellies cutting sharply across the sky!
+        dark_belly = np.clip((0.52 - cloud_raw) * 2.4, 0.0, 1.0) ** 1.3
+
+        # Rolling backlit silver-blue misty Coruscant horizon cloud deck (exact Ref #21 lower panoramic window!)
+        # Undulating mountainous mist ridge sitting right around eye-level horizon (v ~ 0.485..0.545)
+        ridge_v = 0.492 + 0.022 * (c_big - 0.5) + 0.014 * (c_med - 0.5) + 0.008 * (c_fine - 0.5)
+        mist_deck = np.clip((v - (ridge_v - 0.015)) / 0.055, 0.0, 1.0) * np.exp(-((v - 0.525) / 0.052) ** 2)
+        mist_texture = 0.42 + 0.58 * np.clip(0.50 * c_med + 0.35 * c_fine + 0.15 * c_wisp, 0.0, 1.0)
+        # Luminous thin silver-blue horizon glow peeking right under the dark overhanging thunderheads (Ref #21!)
+        horizon_rift = np.exp(-((v - (ridge_v - 0.008)) / 0.022) ** 2) * (0.38 + 0.62 * c_big)
+
+        # Brooding dark storm cloud wall towering directly over the backlit horizon (v ~ 0.38..0.47)
+        upper_band = np.exp(-((v - 0.355) / 0.125) ** 2)
+        overhang = np.exp(-((v - 0.435) / 0.045) ** 2) * (0.45 + 0.55 * dark_belly)
+
+        # Calibrated moody nocturnal Coruscant sRGB palette (deep brooding indigo-slate -> bright silver-blue rifts!)
+        r = (
+            0.032
+            + 0.210 * rift * (0.45 + 0.55 * upper_band)
+            + 0.110 * rim_wisp * upper_band
+            + 0.310 * mist_deck * mist_texture
+            + 0.165 * horizon_rift
+            - 0.030 * overhang
+        )
+        g = (
+            0.052
+            + 0.275 * rift * (0.45 + 0.55 * upper_band)
+            + 0.150 * rim_wisp * upper_band
+            + 0.385 * mist_deck * mist_texture
+            + 0.210 * horizon_rift
+            - 0.042 * overhang
+        )
+        b = (
+            0.084
+            + 0.345 * rift * (0.45 + 0.55 * upper_band)
+            + 0.195 * rim_wisp * upper_band
+            + 0.465 * mist_deck * mist_texture
+            + 0.260 * horizon_rift
+            - 0.055 * overhang
+        )
+
+        # Very subtle warm Coruscant deep-city haze well below the cloud deck (v ~ 0.57..0.64)
+        chasm_glow = np.exp(-((v - 0.595) / 0.048) ** 2) * (0.40 + 0.60 * c_med)
+        r += 0.095 * chasm_glow
+        g += 0.055 * chasm_glow
+        b += 0.025 * chasm_glow
+
+        # Deep stormy zenith & dark urban chasm nadir
+        zenith_w = np.clip((0.24 - v) / 0.24, 0.0, 1.0) ** 1.35
+        r *= (1.0 - 0.65 * zenith_w)
+        g *= (1.0 - 0.62 * zenith_w)
+        b *= (1.0 - 0.54 * zenith_w)
+        nadir_mask = np.clip((v - 0.58) / 0.28, 0.0, 1.0) ** 1.3
+        r = r * (1.0 - 0.82 * nadir_mask) + 0.024 * nadir_mask
+        g = g * (1.0 - 0.82 * nadir_mask) + 0.030 * nadir_mask
+        b = b * (1.0 - 0.82 * nadir_mask) + 0.044 * nadir_mask
+
+        rgb = (np.clip(np.stack([r, g, b], -1), 0.0, 1.0) * 255).astype(np.uint8)
+        im = Image.fromarray(rgb, mode="RGB")
+        self.maps["coruscant_storm_sky"] = {
+            "albedo": _save_tex(self.tex_dir, "coruscant_storm_sky_alb", im, quality=92),
+            "emissive": _save_tex(self.tex_dir, "coruscant_storm_sky_emi", im, quality=92),
+        }
+
+    def _gen_cloud_mist_band(self) -> None:
+        """
+        100% seamless horizontally-periodic delicate lower-chasm mist bank (RGBA PNG, 1024x512).
+        Sits behind Ring 1 spires to soften only the far Ring 2/3 spire bases into the lower storm deck.
+        Fades smoothly to literal alpha=0.0 well before BOTH top (v=0 / Blender V=1) and
+        bottom (v=1 / Blender V=0) edges — ZERO vertical seams, ZERO rectangular cutoffs, ZERO milky wash!
+        """
+        W, H = 1024, 512
+        n_warp = _fbm_noise(H, W, 1540, 4, 8)
+        n_big = _fbm_noise(H, W, 1541, 5, 10)
+        n_med = _fbm_noise(H, W, 1542, 5, 22)
+        n_fine = _fbm_noise(H, W, 1543, 4, 44)
+
+        yy, xx = np.mgrid[0:H, 0:W]
+        v = yy / float(H)  # 0 = top of cylinder (Blender V=1.0), 1 = bottom (Blender V=0.0)
+
+        du_px = ((n_warp - 0.5) * 80.0).astype(np.int32)
+        wx = (xx + du_px) % W
+        c_big = n_big[yy, wx]
+        c_med = n_med[yy, wx]
+        c_fine = n_fine[yy, wx]
+        cloud = np.clip(0.50 * c_big + 0.32 * c_med + 0.18 * c_fine, 0.0, 1.0)
+
+        # Organic undulating top mist contour + guaranteed zero-alpha margins
+        top_edge = 0.36 + 0.16 * c_big + 0.08 * c_med
+        top_fade = np.clip((v - top_edge) / 0.24, 0.0, 1.0) ** 1.7
+        safe_top = np.clip((v - 0.12) / 0.16, 0.0, 1.0)
+        safe_bot = np.clip((0.96 - v) / 0.14, 0.0, 1.0)
+
+        # Subtle wispy translucency (never opaque grey wall!)
+        alpha = np.clip(top_fade * safe_top * safe_bot * (0.30 + 0.70 * cloud) * 0.22, 0.0, 0.22)
+
+        lit = np.clip((cloud - 0.28) * 1.45, 0.0, 1.0)
+        r = np.clip(0.16 + 0.26 * lit, 0.0, 1.0)
+        g = np.clip(0.22 + 0.32 * lit, 0.0, 1.0)
+        b = np.clip(0.30 + 0.38 * lit, 0.0, 1.0)
+
+        rgba = Image.fromarray((np.clip(np.stack([r, g, b, alpha], -1), 0.0, 1.0) * 255).astype(np.uint8), mode="RGBA")
+        emi = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0.0, 1.0) * 255).astype(np.uint8), mode="RGB")
+        self.maps["cloud_mist_band"] = {
+            "albedo": _save_tex(self.tex_dir, "cloud_mist_band_alb", rgba, fmt="PNG"),
+            "emissive": _save_tex(self.tex_dir, "cloud_mist_band_emi", emi, quality=88),
+        }
+
+    def _gen_temple_ziggurat_burning(self) -> None:
+        """
+        Ref #0 smooth dark monolithic burning Jedi Temple ziggurat stone cladding!
+        NO coarse diagonal texture stripes (real 3D basal colonnade slits are modeled in geometry!).
+        Organic smoky fiery orange Order 66 radiance kissing the upper battlements!
+        """
+        S = 1024
+        n1 = _fbm_noise(S, S, 1301, 5, 10)
+        n2 = _fbm_noise(S, S, 1302, 5, 24)
+        streaks = _streak_noise(S, S, 1303, cols=44, rows=6)
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Deep dark weathered obsidian-slate ziggurat cladding (exact Ref #0 dark silhouette!)
+        alb = np.stack([
+            0.045 + 0.022 * n1 + 0.010 * n2 - 0.014 * (1.0 - streaks),
+            0.042 + 0.020 * n1 + 0.009 * n2 - 0.012 * (1.0 - streaks),
+            0.045 + 0.021 * n1 + 0.009 * n2 - 0.011 * (1.0 - streaks),
+        ], -1)
+        # Subtle vertical structural ribbing & large horizontal tier seams
+        seam = (xx % 128 < 3) | (yy % 256 < 3)
+        alb[seam] *= 0.48
+        emi = np.zeros((S, S, 3), dtype=np.float32)
+        # Organic fiery orange/amber Order 66 blaze licking the top 24% battlement rim (Ref #0!)
+        # Note: v=1.0 is top in Blender UV, which corresponds to yy=0 in PIL image space!
+        top_norm = yy / float(S)
+        fire_wave = 0.20 + 0.13 * n1 + 0.04 * np.sin(xx * 0.032) + 0.04 * n2
+        fire_int = np.clip((fire_wave - top_norm) * 5.0, 0.0, 1.0) * (0.35 + 0.65 * n2)
+        # Also subtle warm amber basal uplift glow near bottom 10%
+        bot_glow = np.clip((top_norm - 0.88) * 7.5, 0.0, 1.0) * (0.22 + 0.18 * n1)
+        emi[:, :, 0] = np.clip(fire_int * 1.0 + bot_glow * 0.72, 0.0, 1.0)
+        emi[:, :, 1] = np.clip(fire_int * 0.34 + bot_glow * 0.38, 0.0, 1.0)
+        emi[:, :, 2] = np.clip(fire_int * 0.05 + bot_glow * 0.12, 0.0, 1.0)
+
+        hmap = 0.50 + 0.08 * n2
+        hmap[seam] -= 0.26
+        norm_img = _height_to_normal(hmap, 2.4).resize((512, 512), Image.Resampling.LANCZOS)
+        self.maps["ziggurat_burning"] = {
+            "albedo": _save_tex(self.tex_dir, "ziggurat_burning_alb", Image.fromarray((np.clip(alb, 0, 1) * 255).astype(np.uint8)), quality=88),
+            "emissive": _save_tex(self.tex_dir, "ziggurat_burning_emi", Image.fromarray((np.clip(emi, 0, 1) * 255).astype(np.uint8)), quality=88),
+            "normal": _save_tex(self.tex_dir, "ziggurat_burning_nrm", norm_img, fmt="PNG"),
+        }
+
+    def _gen_rose_window_moonlight(self) -> None:
+        """Ref #12 intricate pale frosty-blue moonlit Gothic Rose Window tracery & stained glass."""
+        S = 1024
+        alb = Image.new("RGB", (S, S), (22, 28, 36))
+        emi = Image.new("RGB", (S, S), (0, 0, 0))
+        d_a = ImageDraw.Draw(alb)
+        d_e = ImageDraw.Draw(emi)
+        cx, cy = S // 2, S // 2
+        for r_px, col in ((468, (110, 168, 212)), (390, (150, 206, 238)), (260, (192, 230, 250)), (120, (226, 244, 255))):
+            d_a.ellipse([cx - r_px, cy - r_px, cx + r_px, cy + r_px], fill=col)
+            d_e.ellipse([cx - r_px, cy - r_px, cx + r_px, cy + r_px], fill=col)
+        dark = (18, 22, 28)
+        for rad, w in ((470, 28), (368, 16), (228, 14), (108, 12)):
+            d_a.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=dark, width=w)
+            d_e.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], outline=(0, 0, 0), width=w)
+        for k in range(16):
+            ang = 2.0 * math.pi * k / 16
+            x1 = cx + int(math.cos(ang) * 468)
+            y1 = cy + int(math.sin(ang) * 468)
+            d_a.line([cx, cy, x1, y1], fill=dark, width=12)
+            d_e.line([cx, cy, x1, y1], fill=(0, 0, 0), width=12)
+            # Outer trefoil petal arches between spokes
+            ang_m = ang + math.pi / 16.0
+            px = cx + int(math.cos(ang_m) * 418)
+            py = cy + int(math.sin(ang_m) * 418)
+            d_a.ellipse([px - 44, py - 44, px + 44, py + 44], outline=dark, width=10)
+            d_e.ellipse([px - 44, py - 44, px + 44, py + 44], outline=(0, 0, 0), width=10)
+        self.maps["rose_window"] = {
+            "albedo": _save_tex(self.tex_dir, "rose_window_alb", alb, quality=88),
+            "emissive": _save_tex(self.tex_dir, "rose_window_emi", emi, quality=88),
+        }
+
+    def _gen_holomap_globe_tex(self) -> None:
+        """Ref #8 Panel 1 translucent glowing cyan Galactic Holomap globe texture (starfields + lat/lon scanlines)."""
+        S = 512
+        rng = np.random.default_rng(1601)
+        n1 = _fbm_noise(S, S, 1602, 5, 10)
+        yy, xx = np.mgrid[0:S, 0:S]
+        # Holographic galactic nebula + crisp latitude/longitude coordinate grid + fine scanlines
+        scan = 0.72 + 0.28 * np.sin(yy * 0.95)
+        lat_grid = (yy % 42 < 2).astype(np.float32) * 0.65
+        lon_grid = (xx % 42 < 2).astype(np.float32) * 0.50
+        nebula = np.clip((n1 - 0.35) * 1.9, 0.0, 1.0)
+        # Scattered glowing star-system clusters
+        stars = np.zeros((S, S), dtype=np.float32)
+        for _ in range(380):
+            sx, sy = int(rng.integers(4, S - 4)), int(rng.integers(4, S - 4))
+            rad = int(rng.integers(1, 3))
+            stars[sy - rad : sy + rad + 1, sx - rad : sx + rad + 1] = rng.uniform(0.6, 1.0)
+
+        intensity = np.clip((0.18 + 0.55 * nebula + lat_grid + lon_grid + stars * 1.2) * scan, 0.0, 1.0)
+        r = np.clip(intensity * 0.20 + stars * 0.75, 0.0, 1.0)
+        g = np.clip(intensity * 0.85 + stars * 0.45, 0.0, 1.0)
+        b = np.clip(intensity * 1.00 + 0.15, 0.0, 1.0)
+        alpha = np.clip(0.14 + 0.52 * intensity + 0.35 * stars, 0.08, 0.88)
+
+        rgba = np.stack([r, g, b, alpha], axis=-1)
+        im = Image.fromarray((np.clip(rgba, 0, 1) * 255).astype(np.uint8), mode="RGBA")
+        emi = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8), mode="RGB")
+        self.maps["holomap_globe"] = {
+            "albedo": _save_tex(self.tex_dir, "holomap_globe_alb", im, fmt="PNG"),
+            "emissive": _save_tex(self.tex_dir, "holomap_globe_emi", emi, quality=88),
+        }
+
+    def _gen_fire_smoke_plume(self) -> None:
+        """Ref #0 translucent Order 66 fiery orange smoke & flame wisp texture for burning ziggurat battlements."""
+        S = 512
+        n1 = _fbm_noise(S, S, 1701, 5, 8)
+        n2 = _fbm_noise(S, S, 1702, 4, 20)
+        yy, xx = np.mgrid[0:S, 0:S]
+        u = xx / float(S)
+        v = yy / float(S)  # 0 = top (smoke), 1 = bottom (bright flame base)
+        # Radial horizontal taper so edges dissolve invisibly into night air!
+        horiz_fade = np.sin(np.clip(u, 0.0, 1.0) * math.pi) ** 1.35
+        vert_fade = np.sin(np.clip(v, 0.0, 1.0) * math.pi) ** 0.85
+        plume = np.clip((0.55 * n1 + 0.45 * n2) * 1.35 - 0.18, 0.0, 1.0) * horiz_fade * vert_fade
+
+        # Bottom = fiery orange-gold flames; middle = glowing orange-lit soot; top = dark smoky plume!
+        heat = np.clip((v - 0.32) * 1.65, 0.0, 1.0) * (0.45 + 0.55 * n2)
+        r = np.clip(0.14 + 0.86 * heat, 0.0, 1.0)
+        g = np.clip(0.08 + 0.42 * (heat ** 1.35), 0.0, 1.0)
+        b = np.clip(0.06 + 0.10 * (heat ** 2.0), 0.0, 1.0)
+        alpha = np.clip(plume * 0.92, 0.0, 0.82)
+
+        rgba = Image.fromarray((np.clip(np.stack([r, g, b, alpha], -1), 0, 1) * 255).astype(np.uint8), mode="RGBA")
+        emi = Image.fromarray((np.clip(np.stack([r * heat, g * heat, b * heat], -1), 0, 1) * 255).astype(np.uint8), mode="RGB")
+        self.maps["fire_smoke_plume"] = {
+            "albedo": _save_tex(self.tex_dir, "fire_smoke_alb", rgba, fmt="PNG"),
+            "emissive": _save_tex(self.tex_dir, "fire_smoke_emi", emi, quality=88),
+        }
+
+    def _gen_volumetric_beam_tex(self) -> None:
+        """Ref #12 ultra-soft ethereal volumetric moonlight shaft texture (feathered edges, ZERO hard paper cones!)."""
+        S = 256
+        n1 = _fbm_noise(S, S, 1801, 3, 8)
+        yy, xx = np.mgrid[0:S, 0:S]
+        v = yy / float(S)  # 0 = window source, 1 = floor end
+        u = xx / float(S)
+        # Soft multi-ray feathering around circumference & ultra-gentle longitudinal fade
+        ray_mod = 0.65 + 0.35 * np.sin(u * math.pi * 6.0) ** 2
+        soft_u = np.sin(u * math.pi) ** 2.2
+        soft_v = np.power(np.clip(1.0 - v, 0.0, 1.0), 1.85) * np.clip(v * 5.0, 0.0, 1.0)
+        alpha = np.clip(soft_u * soft_v * ray_mod * (0.70 + 0.30 * n1) * 0.11, 0.0, 0.11)
+        r = np.full((S, S), 0.72, dtype=np.float32)
+        g = np.full((S, S), 0.87, dtype=np.float32)
+        b = np.full((S, S), 1.00, dtype=np.float32)
+        rgba = Image.fromarray((np.clip(np.stack([r, g, b, alpha], -1), 0, 1) * 255).astype(np.uint8), mode="RGBA")
+        emi = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8), mode="RGB")
+        self.maps["volumetric_beam"] = {
+            "albedo": _save_tex(self.tex_dir, "vol_beam_alb", rgba, fmt="PNG"),
+            "emissive": _save_tex(self.tex_dir, "vol_beam_emi", emi, quality=86),
+        }
+
+
+# =============================================================================
+# Blender PBR Material Factory
+# =============================================================================
+
+
+def make_pbr_material(
+    name: str,
+    tex_maps: dict[str, Path] | None = None,
+    base_color: tuple[float, float, float, float] = (0.5, 0.5, 0.5, 1.0),
+    roughness: float = 0.45,
+    metallic: float = 0.0,
+    emission_color: tuple[float, float, float, float] | None = None,
+    emission_strength: float = 0.0,
+    normal_strength: float = 1.0,
+    alpha_clip: bool = False,
+    alpha_blend: bool = False,
+    alpha_value: float = 1.0,
+    double_sided: bool = False,
+    invisible_collider: bool = False,
+) -> bpy.types.Material:
+    """Create a clean glTF-2.0-compliant Principled BSDF material (supports opaque, alpha-clip, and alpha-blend)."""
+    mat = bpy.data.materials.new(name)
+    if mat.node_tree is None:
+        mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (0, 0)
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    bsdf.inputs["Base Color"].default_value = base_color
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    bsdf.inputs["Alpha"].default_value = alpha_value
+
+    if invisible_collider:
+        bsdf.inputs["Alpha"].default_value = 0.0
+        if hasattr(mat, "blend_method"):
+            mat.blend_method = "BLEND"
+        return mat
+
+    if alpha_blend:
+        if hasattr(mat, "blend_method"):
+            mat.blend_method = "BLEND"
+        if hasattr(mat, "shadow_method"):
+            mat.shadow_method = "NONE"
+        if hasattr(mat, "surface_render_method"):
+            mat.surface_render_method = "BLENDED"
+
+    if tex_maps:
+        if "albedo" in tex_maps:
+            img = bpy.data.images.load(str(tex_maps["albedo"]), check_existing=True)
+            img.pack()
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = img
+            tex.location = (-380, 260)
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            if alpha_clip:
+                nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+                if hasattr(mat, "blend_method"):
+                    mat.blend_method = "CLIP"
+                if hasattr(mat, "alpha_threshold"):
+                    mat.alpha_threshold = 0.45
+            elif alpha_blend:
+                nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+
+        if "roughness" in tex_maps:
+            img = bpy.data.images.load(str(tex_maps["roughness"]), check_existing=True)
+            img.colorspace_settings.name = "Non-Color"
+            img.pack()
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = img
+            tex.location = (-380, 20)
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Roughness"])
+
+        if "metallic" in tex_maps:
+            img = bpy.data.images.load(str(tex_maps["metallic"]), check_existing=True)
+            img.colorspace_settings.name = "Non-Color"
+            img.pack()
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = img
+            tex.location = (-380, -200)
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Metallic"])
+
+        if "normal" in tex_maps:
+            img = bpy.data.images.load(str(tex_maps["normal"]), check_existing=True)
+            img.colorspace_settings.name = "Non-Color"
+            img.pack()
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = img
+            tex.location = (-480, -440)
+            nmap = nt.nodes.new("ShaderNodeNormalMap")
+            nmap.inputs["Strength"].default_value = normal_strength
+            nmap.location = (-200, -440)
+            nt.links.new(tex.outputs["Color"], nmap.inputs["Color"])
+            nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+
+        if "emissive" in tex_maps and emission_strength > 0.0:
+            img = bpy.data.images.load(str(tex_maps["emissive"]), check_existing=True)
+            img.pack()
+            tex = nt.nodes.new("ShaderNodeTexImage")
+            tex.image = img
+            tex.location = (-380, -680)
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
+            bsdf.inputs["Emission Strength"].default_value = emission_strength
+    elif emission_color is not None and emission_strength > 0.0:
+        bsdf.inputs["Emission Color"].default_value = emission_color
+        bsdf.inputs["Emission Strength"].default_value = emission_strength
+
+    mat.use_backface_culling = not double_sided
+    return mat
+
+
+def build_shared_materials(tex: TextureLibrary) -> dict[str, bpy.types.Material]:
+    """Instantiate the film-reference PBR material palette for the current Blender scene."""
+    return {
+        "marble_cream": make_pbr_material("Mat_MarbleCream", tex.maps["marble_cream"], normal_strength=0.85),
+        "crimson_carpet": make_pbr_material("Mat_CrimsonCarpet", tex.maps["crimson_carpet"], normal_strength=0.75),
+        "red_marble": make_pbr_material("Mat_RedMarble", tex.maps["red_marble"], normal_strength=0.95),
+        "red_marble_scorched": make_pbr_material("Mat_RedMarbleScorched", tex.maps["red_marble_scorched"], normal_strength=1.10),
+        "bronze_gold": make_pbr_material("Mat_PewterBronze", tex.maps["bronze_gold"], normal_strength=0.95),
+        "verdigris_rim": make_pbr_material("Mat_VerdigrisRim", tex.maps["verdigris_rim"], normal_strength=0.85),
+        "antique_bronze": make_pbr_material("Mat_AntiqueBronze", tex.maps["antique_bronze"], normal_strength=0.85),
+        "monolithic_warm": make_pbr_material("Mat_MonolithicWarmStone", tex.maps["monolithic_warm"], normal_strength=0.90),
+        "slate_floor": make_pbr_material("Mat_SlateFloor", tex.maps["slate_floor"], normal_strength=0.85),
+        "jedi_banner": make_pbr_material(
+            "Mat_JediBanner",
+            tex.maps["jedi_banner"],
+            roughness=0.76,
+            normal_strength=0.7,
+            alpha_clip=True,
+            double_sided=True,
+        ),
+        "archives_floor": make_pbr_material("Mat_ArchivesFloor", tex.maps["archives_floor"], normal_strength=0.65),
+        "archives_trim": make_pbr_material("Mat_ArchivesMarbleTrim", tex.maps["archives_trim"], normal_strength=0.65),
+        "holoshelf_lit": make_pbr_material(
+            "Mat_HoloshelfLit",
+            tex.maps["holoshelf_lit"],
+            emission_strength=3.4,
+            normal_strength=0.9,
+        ),
+        "holoshelf_damaged": make_pbr_material(
+            "Mat_HoloshelfDamaged",
+            tex.maps["holoshelf_damaged"],
+            emission_strength=0.75,
+            normal_strength=1.1,
+        ),
+        "archives_stone": make_pbr_material("Mat_ArchivesStone", tex.maps["archives_stone"], normal_strength=0.85),
+        "amphitheater_espresso": make_pbr_material("Mat_AmphitheaterEspresso", tex.maps["amphitheater_espresso"], metallic=0.14, normal_strength=0.85),
+        "cloister_stone": make_pbr_material("Mat_CloisterStone", tex.maps["cloister_stone"], normal_strength=1.0),
+        "blast_door": make_pbr_material("Mat_BlastDoor", tex.maps["blast_door"], roughness=0.40, metallic=0.18, normal_strength=1.1),
+        "scorched_stone": make_pbr_material(
+            "Mat_ScorchedStone",
+            tex.maps["cloister_stone"],
+            base_color=(0.045, 0.042, 0.042, 1.0),
+            roughness=0.86,
+            normal_strength=1.1,
+        ),
+        "terrace_facade": make_pbr_material("Mat_TerraceFacadeStone", tex.maps["terrace_facade"], normal_strength=0.90),
+        "terrace_deck": make_pbr_material("Mat_TerraceDeck", tex.maps["terrace_deck"], normal_strength=0.85),
+        "sconce_amber": make_pbr_material(
+            "Mat_SconceAmber",
+            base_color=(1.0, 0.76, 0.40, 1.0),
+            roughness=0.14,
+            emission_color=(1.0, 0.64, 0.24, 1.0),
+            emission_strength=6.8,
+        ),
+        "oculus_warm_glass": make_pbr_material(
+            "Mat_OculusWarmGlass",
+            base_color=(0.76, 0.68, 0.56, 1.0),
+            roughness=0.28,
+            emission_color=(0.88, 0.74, 0.56, 1.0),
+            emission_strength=2.2,
+        ),
+        "lamp_ivory": make_pbr_material(
+            "Mat_LampIvory",
+            base_color=(1.0, 0.95, 0.84, 1.0),
+            roughness=0.14,
+            emission_color=(1.0, 0.91, 0.75, 1.0),
+            emission_strength=5.8,
+        ),
+        "slit_crisp_white": make_pbr_material(
+            "Mat_SlitCrispWhite",
+            base_color=(1.0, 0.98, 0.95, 1.0),
+            roughness=0.10,
+            emission_color=(1.0, 0.96, 0.90, 1.0),
+            emission_strength=8.5,
+        ),
+        "cove_warm_amber": make_pbr_material(
+            "Mat_CoveWarmAmber",
+            base_color=(0.88, 0.62, 0.36, 1.0),
+            roughness=0.30,
+            emission_color=(1.0, 0.66, 0.32, 1.0),
+            emission_strength=2.1,
+        ),
+        "holo_cyan_trim": make_pbr_material(
+            "Mat_HoloCyanTrim",
+            base_color=(0.22, 0.82, 1.0, 1.0),
+            roughness=0.15,
+            emission_color=(0.16, 0.76, 1.0, 1.0),
+            emission_strength=5.2,
+        ),
+        "holomap_globe": make_pbr_material(
+            "Mat_HolomapGlobe",
+            tex.maps["holomap_globe"],
+            roughness=0.12,
+            emission_strength=4.6,
+            alpha_blend=True,
+            double_sided=True,
+        ),
+        "holomap_ring_cyan": make_pbr_material(
+            "Mat_HolomapRingCyan",
+            base_color=(0.20, 0.82, 1.0, 1.0),
+            roughness=0.10,
+            emission_color=(0.18, 0.78, 1.0, 1.0),
+            emission_strength=6.5,
+            alpha_blend=True,
+            alpha_value=0.72,
+            double_sided=True,
+        ),
+        "holomap_ring_magenta": make_pbr_material(
+            "Mat_HolomapRingMagenta",
+            base_color=(1.0, 0.32, 0.56, 1.0),
+            roughness=0.10,
+            emission_color=(1.0, 0.28, 0.52, 1.0),
+            emission_strength=5.5,
+            alpha_blend=True,
+            alpha_value=0.76,
+            double_sided=True,
+        ),
+        "holomap_cone": make_pbr_material(
+            "Mat_HolomapCone",
+            tex.maps["volumetric_beam"],
+            roughness=0.10,
+            emission_strength=3.6,
+            alpha_blend=True,
+            double_sided=True,
+        ),
+        "moonlight_lancet": make_pbr_material(
+            "Mat_MoonlightLancet",
+            base_color=(0.56, 0.80, 0.98, 1.0),
+            roughness=0.18,
+            emission_color=(0.58, 0.84, 1.0, 1.0),
+            emission_strength=3.4,
+        ),
+        "rose_window": make_pbr_material(
+            "Mat_RoseWindow",
+            tex.maps["rose_window"],
+            roughness=0.20,
+            emission_strength=3.8,
+        ),
+        "volumetric_beam": make_pbr_material(
+            "Mat_VolumetricMoonBeam",
+            tex.maps["volumetric_beam"],
+            roughness=0.50,
+            emission_strength=1.35,
+            alpha_blend=True,
+            double_sided=False,
+        ),
+        "coruscant_tower": make_pbr_material(
+            "Mat_CoruscantTower",
+            tex.maps["coruscant_tower"],
+            roughness=0.68,
+            metallic=0.18,
+            emission_strength=1.85,
+        ),
+        "coruscant_spire_dark": make_pbr_material(
+            "Mat_CoruscantSpireDark",
+            base_color=(0.018, 0.026, 0.038, 1.0),
+            roughness=0.52,
+            metallic=0.24,
+        ),
+        "coruscant_storm_sky": make_pbr_material(
+            "Mat_CoruscantStormSky",
+            tex.maps["coruscant_storm_sky"],
+            roughness=1.0,
+            metallic=0.0,
+            emission_strength=1.25,
+            double_sided=True,
+        ),
+        "cloud_mist_ring": make_pbr_material(
+            "Mat_CloudMistRing",
+            tex.maps["cloud_mist_band"],
+            roughness=0.98,
+            emission_strength=0.95,
+            alpha_blend=True,
+            double_sided=True,
+        ),
+        "traffic_amber": make_pbr_material(
+            "Mat_TrafficAmber",
+            base_color=(0.96, 0.72, 0.34, 1.0),
+            roughness=0.25,
+            emission_color=(0.98, 0.68, 0.28, 1.0),
+            emission_strength=2.05,
+            double_sided=True,
+        ),
+        "traffic_red": make_pbr_material(
+            "Mat_TrafficRed",
+            base_color=(0.92, 0.34, 0.18, 1.0),
+            roughness=0.25,
+            emission_color=(0.94, 0.32, 0.16, 1.0),
+            emission_strength=1.75,
+            double_sided=True,
+        ),
+        "ziggurat_burning": make_pbr_material(
+            "Mat_ZigguratBurning",
+            tex.maps["ziggurat_burning"],
+            roughness=0.78,
+            metallic=0.06,
+            emission_strength=4.8,
+            normal_strength=0.95,
+        ),
+        "fire_smoke_plume": make_pbr_material(
+            "Mat_FireSmokePlume",
+            tex.maps["fire_smoke_plume"],
+            roughness=0.90,
+            emission_strength=4.8,
+            alpha_blend=True,
+            double_sided=True,
+        ),
+        "dark_steel": make_pbr_material(
+            "Mat_DarkSteel",
+            base_color=(0.065, 0.072, 0.088, 1.0),
+            roughness=0.32,
+            metallic=0.86,
+        ),
+        "beacon_red": make_pbr_material(
+            "Mat_BeaconRed",
+            base_color=(0.9, 0.12, 0.08, 1.0),
+            roughness=0.20,
+            emission_color=(1.0, 0.15, 0.08, 1.0),
+            emission_strength=4.5,
+        ),
+        "cushion_crimson": make_pbr_material(
+            "Mat_CushionCrimson",
+            base_color=(0.16, 0.065, 0.055, 1.0),
+            roughness=0.72,
+            metallic=0.04,
+        ),
+        "collider": make_pbr_material("Mat_InvisibleCollider", invisible_collider=True),
+    }
+
+
+def export_glb(filepath: Path) -> tuple[float, int]:
+    """Export the current Blender scene to a .glb and return (size_mb, total_tris)."""
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    # Count triangles after modifiers
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    total_tris = 0
+    for obj in bpy.data.objects:
+        if obj.type == "MESH":
+            eval_obj = obj.evaluated_get(depsgraph)
+            mesh = eval_obj.to_mesh()
+            mesh.calc_loop_triangles()
+            total_tris += len(mesh.loop_triangles)
+            eval_obj.to_mesh_clear()
+
+    bpy.ops.export_scene.gltf(
+        filepath=str(filepath),
+        export_format="GLB",
+        export_texcoords=True,
+        export_normals=True,
+        export_materials="EXPORT",
+        export_image_format="AUTO",
+        export_image_quality=85,
+        export_apply=True,
+        export_yup=True,
+        export_cameras=False,
+        export_lights=False,
+    )
+    size_mb = filepath.stat().st_size / (1024.0 * 1024.0)
+    print(f"[EXPORT] {filepath.name}: {size_mb:.2f} MB | {total_tris:,} tris")
+    return size_mb, total_tris
+
+
+# =============================================================================
+# ZONE 1: Grand Processional Hall (temple_grand_hall.glb)
+# Span: X [-14, +14], Y [-28, +28], Z [0, 16]
+# =============================================================================
+
+
+def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
+    print("\n=== Building Zone 1: Grand Processional Hall (Refs #16, #17, #24) ===")
+    clear_scene()
+    mats = build_shared_materials(tex)
+    mat_list = [
+        mats["marble_cream"],         # 0  Warm honed travertine floor & side slabs
+        mats["crimson_carpet"],       # 1  Weathered terracotta-crimson runner
+        mats["red_marble"],           # 2  Deep crimson-burgundy veined porphyry marble
+        mats["bronze_gold"],          # 3  Dark brushed pewter / oxidized dark bronze
+        mats["slate_floor"],          # 4  Dark honed side-aisle slate floor
+        mats["monolithic_warm"],      # 5  Monumental warm-taupe monolithic wall stone (ZERO bricks!)
+        mats["blast_door"],           # 6  Carved circular-emblem Temple doors
+        mats["sconce_amber"],         # 7  Warm glowing amber sconce bulbs
+        mats["red_marble_scorched"],  # 8  Scorched red porphyry marble (NO bricks on damaged pillars!)
+        mats["dark_steel"],           # 9  Dark gunmetal rails & tracery
+        mats["verdigris_rim"],        # 10 Subtle teal-slate oxidation ONLY on spiral collar diagonal bevel rim!
+        mats["antique_bronze"],       # 11 Museum antique bronze for Jedi Master statues & sconce hoods
+        mats["oculus_warm_glass"],    # 12 Soft warm-backlit oculus & clerestory windows (Ref #17!)
+        mats["scorched_stone"],       # 13 Charred floor scorch rings
+    ]
+
+    # 1. Floors & Raised Central Crimson Walkway (-col)
+    bm_floor = bmesh.new()
+    # Sunken flanking aisles floor Z=0.0
+    bm_add_box(bm_floor, (0.0, 0.0, -0.35), (28.4, 56.4, 0.70), bevel=0.02, mat_idx=4)
+    # Raised central processional walkway Z=0.40 (X: [-4.0, +4.0], Y: [-28, +28])
+    bm_add_box(bm_floor, (0.0, 0.0, 0.20), (8.10, 56.2, 0.40), bevel=0.04, mat_idx=0)
+    # Sleek beveled dark pewter-bronze floor curb trim strips along walkway edges
+    for sx in (-4.10, 4.10):
+        bm_add_box(bm_floor, (sx, 0.0, 0.16), (0.24, 56.0, 0.34), bevel=0.03, mat_idx=3)
+    # Subtle bronze geometric framing strips inlaid flush along the runner margins (Ref #17!)
+    for sx in (-2.16, 2.16):
+        bm_add_box(bm_floor, (sx, 0.0, 0.402), (0.12, 55.6, 0.010), bevel=0.0, mat_idx=3)
+    apply_box_uv(bm_floor, 0.24)
+
+    # Fine-woven weathered terracotta-crimson ceremonial carpet runner at Z=0.408 (Ref #17!)
+    bm_carpet = bmesh.new()
+    bm_add_box(bm_carpet, (0.0, 0.0, 0.404), (4.16, 55.6, 0.016), bevel=0.005, mat_idx=1)
+    apply_planar_uv(bm_carpet, "XY", -2.08, 2.08, -27.8, 27.8)
+    uv_l = bm_carpet.loops.layers.uv.active
+    for f in bm_carpet.faces:
+        for lp in f.loops:
+            lp[uv_l].uv.y *= 10.5
+    finalize_bmesh_object("GrandHall_Floor-col", bm_floor, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("GrandHall_CrimsonRunner", bm_carpet, materials=mat_list, uv_scale=None)
+
+    # Wide side step-ramps connecting sunken aisles (Z=0.0) to central walkway (Z=0.40)
+    bm_step_vis = bmesh.new()
+    bm_step_col = bmesh.new()
+    for sx in (-1.0, 1.0):
+        for cy_step, w_step in ((0.0, 6.4), (-24.0, 4.8), (24.0, 4.8)):
+            bm_add_stair_flight(
+                bm_step_vis,
+                bm_step_col,
+                (sx * 5.25, cy_step, 0.0),
+                (sx * 4.00, cy_step, 0.40),
+                width=w_step,
+                step_count=3,
+                mat_tread=0,
+                mat_trim=3,
+                add_balustrades=False,
+            )
+
+    # 2. Monumental Hero Columns — Ref #16 & #17 Sleek Dark Brushed Pewter Collars + Deep Crimson Porphyry Marble!
+    bm_pillars = bmesh.new()
+    bm_pillar_col = bmesh.new()
+    pillar_ys = (-20.0, -12.0, -4.0, 4.0, 12.0, 20.0)
+    scorched_set = {(-4.65, -12.0), (4.65, -20.0)}
+
+    for py in pillar_ys:
+        for side in (-1.0, 1.0):
+            px = side * 4.65
+            is_scorched = (px, py) in scorched_set
+            # CRITICAL: Battle-damaged pillars KEEP red veined porphyry marble (with subtle scorch patina), NEVER bricks!
+            shaft_mat = 8 if is_scorched else 2
+            drum_mat = 3  # Sleek dark brushed pewter / oxidized bronze on ALL hero drums!
+
+            # Ref #17 flared dark crimson-stone + pewter stepped circular plinth & wide shelf disk (Z=0.0..1.38, 32 segs!)
+            plinth_base = [
+                (1.24, 0.00),
+                (1.18, 0.16),
+                (0.98, 0.48),
+                (0.90, 0.72),
+                (1.18, 0.90),
+                (1.20, 0.98),
+                (1.14, 1.06),
+            ]
+            bm_add_revolved_profile(bm_pillars, (px, py), plinth_base, segments=32, mat_idx=shaft_mat)
+            # Sleek slate-pewter circular flange cap ring (Ref #17 blue-grey stone collar disk!)
+            plinth_ring = [
+                (1.16, 1.06),
+                (1.20, 1.12),
+                (1.18, 1.22),
+                (0.90, 1.32),
+                (0.84, 1.40),
+            ]
+            bm_add_revolved_profile(bm_pillars, (px, py), plinth_ring, segments=32, mat_idx=10)
+
+            # Tall sleek dark brushed pewter/gunmetal lower barrel sleeve (Z=1.40..3.98, seamless under spiral collar!)
+            drum_profile = [
+                (0.83, 1.40),
+                (0.81, 2.02),
+                (0.86, 2.10),
+                (0.86, 2.22),
+                (0.79, 2.30),
+                (0.79, 3.02),
+                (0.84, 3.10),
+                (0.84, 3.18),
+                (0.79, 3.26),
+                (0.79, 3.96),
+            ]
+            bm_add_revolved_profile(bm_pillars, (px, py), drum_profile, segments=32, mat_idx=drum_mat)
+
+            # Iconic steeply-sliced Ref #17 diagonal dark-pewter collar wrap (rises inward toward central walkway!)
+            tilt_sign = -side * math.radians(33.0)
+            collar_main = [
+                (0.80, 3.18),
+                (0.86, 3.28),
+                (0.87, 4.30),
+                (0.84, 4.40),
+            ]
+            bm_add_revolved_profile(
+                bm_pillars, (px, py), collar_main, segments=32, mat_idx=3, tilt_rad=tilt_sign, tilt_axis="Y"
+            )
+            # Ref #17 subtle oxidized teal-slate verdigris patina ONLY on the thin diagonal upper bevel rim!
+            collar_bevel_rim = [
+                (0.84, 4.40),
+                (0.89, 4.48),
+                (0.87, 4.72),
+                (0.75, 4.84),
+            ]
+            bm_add_revolved_profile(
+                bm_pillars, (px, py), collar_bevel_rim, segments=32, mat_idx=10, tilt_rad=tilt_sign, tilt_axis="Y"
+            )
+
+            # Sculpted conical bronze wall-sconce mounted on walkway-facing collar (EXACT Ref #17!)
+            # Casts rich warm golden specular highlights onto the dark brushed pewter drum!
+            if not is_scorched:
+                sx_c = px - side * 0.85
+                # Conical bronze sconce hood cup (flared top, narrow glowing tip below)
+                bm_add_cylinder(bm_pillars, (sx_c, py, 3.52), 0.08, 0.19, 0.28, segments=16, mat_idx=11)
+                # Decorative dark metal rim band on sconce cup
+                bm_add_cylinder(bm_pillars, (sx_c, py, 3.66), 0.20, 0.20, 0.04, segments=16, mat_idx=3)
+                # Warm glowing amber sconce flame diffuser beneath hood
+                bm_add_cylinder(bm_pillars, (sx_c, py, 3.34), 0.04, 0.09, 0.14, segments=14, mat_idx=7)
+
+            # Towering deep crimson-burgundy veined porphyry marble shaft (Z=3.55..13.55, 32 segs!)
+            bm_add_cylinder(bm_pillars, (px, py, 8.55), 0.70, 0.65, 10.00, segments=32, cap_ends=False, mat_idx=shaft_mat)
+
+            # Flared stepped dark pewter capital (Z=13.45..14.65)
+            cap_profile = [
+                (0.65, 13.45),
+                (0.78, 13.68),
+                (0.86, 13.92),
+                (1.00, 14.32),
+                (1.10, 14.62),
+            ]
+            bm_add_revolved_profile(bm_pillars, (px, py), cap_profile, segments=32, mat_idx=3)
+
+            # Clean cylinder collider
+            bm_add_cylinder(bm_pillar_col, (px, py, 7.0), 0.94, 0.72, 14.0, segments=12, mat_idx=0)
+
+    # Low chamfered stone curb with angled buttress ramps + razor-sleek dark-pewter waist rail (Refs #16 & #17!)
+    for side in (-1.0, 1.0):
+        rx = side * 4.55
+        for y0, y1 in ((-20.0, -12.0), (-12.0, -4.0), (4.0, 12.0), (12.0, 20.0)):
+            ymid = 0.5 * (y0 + y1)
+            span = (y1 - y0) - 2.30
+            # Low beveled travertine curb + dark pewter top cap
+            bm_add_box(bm_pillars, (rx, ymid, 0.56), (0.24, span, 0.34), bevel=0.03, mat_idx=0)
+            bm_add_box(bm_pillars, (rx, ymid, 0.74), (0.28, span + 0.06, 0.05), bevel=0.015, mat_idx=3)
+            bm_add_box(bm_pillar_col, (rx, ymid, 0.65), (0.28, span, 0.50), bevel=0.0, mat_idx=0)
+            # Angled ramped curb shoulders meeting the pillar plinths cleanly (Ref #16!)
+            for end_y, dir_y in ((y0 + 1.15, -1.0), (y1 - 1.15, 1.0)):
+                bm_add_box(
+                    bm_pillars,
+                    (rx, end_y + dir_y * 0.22, 0.80),
+                    (0.24, 0.52, 0.62),
+                    bevel=0.03,
+                    mat_idx=3,
+                    rot_euler=(dir_y * math.radians(26.0), 0.0, 0.0),
+                )
+                # Tiny vertical bronze finial spire beside each pillar collar (Ref #17!)
+                bm_add_cylinder(bm_pillars, (rx, end_y - dir_y * 0.14, 1.18), 0.045, 0.012, 0.34, segments=12, mat_idx=11)
+            # Razor-sleek slender dark-pewter horizontal waist rail bar (Ref #16 & #17!)
+            bm_add_cylinder(
+                bm_pillars,
+                (rx, ymid, 1.16),
+                0.038,
+                0.038,
+                span + 0.75,
+                segments=14,
+                mat_idx=3,
+                rot_euler=(math.pi * 0.5, 0.0, 0.0),
+            )
+
+    apply_box_uv(bm_pillars, 0.26)
+    finalize_bmesh_object("GrandHall_Pillars", bm_pillars, materials=mat_list, smooth_angle_deg=34.0, uv_scale=None)
+    finalize_bmesh_object("GrandHall_Pillars-colonly", bm_pillar_col, material=mats["collider"], hide_render=True)
+
+    # 3. Upper Side Galleries (Z=4.60) + Towering Slim Fluted Secondary Colonnade + Vaulted Side Aisles + Statues (Ref #16!)
+    bm_balc = bmesh.new()
+    bm_balc_col = bmesh.new()
+
+    for side in (-1.0, 1.0):
+        # Upper gallery deck X = ±[9.2, 14.0], Y = [-28, +28], top surface Z = 4.60
+        bx = side * 11.60
+        bm_add_box(bm_balc, (bx, 0.0, 4.40), (4.80, 56.0, 0.40), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_balc_col, (bx, 0.0, 4.40), (4.80, 56.0, 0.40), bevel=0.0, mat_idx=0)
+        # Sleek dark pewter-bronze entablature cornice fascia along inner gallery edge
+        bm_add_box(bm_balc, (side * 9.20, 0.0, 4.24), (0.36, 56.0, 0.48), bevel=0.05, mat_idx=3)
+
+        # North & South stair top landing extensions (X = ±[6.0, 9.4], Y = ±[23.5, 27.8], Z = 4.60)
+        for end_s in (-1.0, 1.0):
+            ly = end_s * 25.65
+            bm_add_box(bm_balc, (side * 7.75, ly, 4.40), (3.50, 4.30, 0.40), bevel=0.04, mat_idx=5)
+            bm_add_box(bm_balc_col, (side * 7.75, ly, 4.40), (3.50, 4.30, 4.40 * 0.0 + 0.40), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_balc, (side * 6.15, ly, 5.12), (0.26, 4.20, 1.04), bevel=0.04, mat_idx=5)
+            bm_add_box(bm_balc, (side * 6.15, ly, 5.66), (0.36, 4.30, 0.11), bevel=0.03, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 6.15, ly, 5.12), (0.32, 4.20, 1.08), bevel=0.0, mat_idx=0)
+
+        # Upper gallery balustrade along X = ±9.32 (leave Y=±[23.6, 27.6] open for stair landings)
+        bm_add_box(bm_balc, (side * 9.32, 0.0, 5.06), (0.26, 47.0, 0.92), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_balc, (side * 9.32, 0.0, 5.58), (0.38, 47.2, 0.12), bevel=0.03, mat_idx=3)
+        bm_add_box(bm_balc_col, (side * 9.32, 0.0, 5.10), (0.32, 47.0, 1.06), bevel=0.0, mat_idx=0)
+        for by in range(-22, 24, 4):
+            bm_add_box(bm_balc, (side * 9.32, float(by), 5.12), (0.38, 0.30, 1.04), bevel=0.04, mat_idx=3)
+
+        # Towering slim secondary fluted outer colonnade columns along X = ±9.45 (EXACT Ref #16/#17 slender depth!)
+        for ay in (-22.0, -18.0, -14.0, -10.0, -6.0, 6.0, 10.0, 14.0, 18.0, 22.0):
+            # Ground-level slim round tapered travertine column with dark pewter stepped base & collar rings
+            bm_add_cylinder(bm_balc, (side * 9.45, ay, 2.15), 0.34, 0.31, 4.10, segments=24, mat_idx=5)
+            bm_add_revolved_profile(
+                bm_balc,
+                (side * 9.45, ay),
+                [(0.52, 0.0), (0.48, 0.22), (0.40, 0.48), (0.35, 0.65)],
+                segments=24,
+                mat_idx=3,
+            )
+            # Decorative turned horizontal metal bands on slim columns (Ref #16!)
+            for bz in (1.45, 2.85):
+                bm_add_cylinder(bm_balc, (side * 9.45, ay, bz), 0.36, 0.36, 0.10, segments=24, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 9.45, ay, 2.10), (0.76, 0.76, 4.20), bevel=0.0, mat_idx=0)
+
+            # Upper-gallery slim towering round column rising smoothly from Z=4.60 to Z=14.45
+            bm_add_cylinder(bm_balc, (side * 9.45, ay, 9.52), 0.32, 0.28, 9.85, segments=24, mat_idx=5)
+            bm_add_revolved_profile(
+                bm_balc,
+                (side * 9.45, ay),
+                [(0.48, 4.60), (0.44, 4.82), (0.34, 5.10)],
+                segments=24,
+                mat_idx=3,
+            )
+            for bz in (7.80, 11.40, 14.20):
+                bm_add_cylinder(bm_balc, (side * 9.45, ay, bz), 0.34, 0.34, 0.12, segments=24, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 9.45, ay, 9.50), (0.72, 0.72, 9.80), bevel=0.0, mat_idx=0)
+
+        # Deep shadowed vaulted arcade arches spanning between slim outer columns (both ground & upper!)
+        for y0, y1 in ((-22.0, -18.0), (-18.0, -14.0), (-14.0, -10.0), (-10.0, -6.0), (-6.0, 6.0), (6.0, 10.0), (10.0, 14.0), (14.0, 18.0), (18.0, 22.0)):
+            ymid = 0.5 * (y0 + y1)
+            span = (y1 - y0) - 0.58
+            bm_add_arch_rib(
+                bm_balc,
+                (side * 9.45, ymid, 2.75),
+                span_x=span,
+                rise_z=1.35 if span < 6.0 else 1.48,
+                depth_y=0.66,
+                thickness=0.34,
+                axis="Y",
+                segments=18,
+                mat_idx=5,
+            )
+            # Upper tall vaulted arcade arch between slim upper columns (Ref #17!)
+            bm_add_arch_rib(
+                bm_balc,
+                (side * 9.45, ymid, 12.1),
+                span_x=span,
+                rise_z=min(2.1, span * 0.45),
+                depth_y=0.64,
+                thickness=0.36,
+                axis="Y",
+                segments=18,
+                mat_idx=5,
+            )
+
+        # Monumental Sculpted Antique-Bronze Jedi Master Statues on Stepped Hexagonal Plinths in Shadowed Side Aisles (Ref #16!)
+        # Positioned prominently visible through the hero column gaps while clear of stairs, props, & spawns!
+        for stat_y in (-12.8, 8.0, 12.6):
+            face_yaw = 0.0 if side < 0.0 else math.pi
+            bm_add_sculpted_jedi_statue(
+                bm_balc,
+                bm_balc_col,
+                (side * 7.25, stat_y, 0.0),
+                facing_yaw=face_yaw,
+                mat_plinth=0,
+                mat_bronze=11,
+                mat_trim=3,
+                scale=1.08,
+            )
+
+        # 2 Wide Grand Staircases per side (North & South, X=±7.65, Y=±15.0 -> ±23.5, Z=0.0 -> 4.60)
+        for end_s in (-1.0, 1.0):
+            bm_add_stair_flight(
+                bm_step_vis,
+                bm_step_col,
+                (side * 7.65, end_s * 15.0, 0.0),
+                (side * 7.65, end_s * 23.5, 4.60),
+                width=2.90,
+                step_count=18,
+                mat_tread=4,
+                mat_trim=3,
+                add_balustrades=True,
+                balustrade_height=1.05,
+                balustrade_thick=0.26,
+            )
+
+    apply_box_uv(bm_balc, 0.24)
+    apply_box_uv(bm_step_vis, 0.28)
+    finalize_bmesh_object("GrandHall_Balconies", bm_balc, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("GrandHall_Balconies-colonly", bm_balc_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("GrandHall_Stairs", bm_step_vis, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("GrandHall_Stairs_ramp-colonly", bm_step_col, material=mats["collider"], hide_render=True)
+
+    # 4. Perimeter Monolithic Walls (ZERO BRICKS!), Deep Arched Side Bays, & Ref #17 Backlit Far End Wall
+    bm_walls = bmesh.new()
+    bm_walls_col = bmesh.new()
+
+    # East (X=+14) and West (X=-14) Walls with central doorway Y=[-4, +4], Z=[0, 6.2]
+    for side in (-1.0, 1.0):
+        wx = side * 14.35
+        for y0, y1 in ((-28.0, -4.0), (4.0, 28.0)):
+            ymid = 0.5 * (y0 + y1)
+            ylen = y1 - y0
+            bm_add_box(bm_walls, (wx, ymid, 8.0), (0.70, ylen, 16.0), bevel=0.03, mat_idx=5)
+            bm_add_box(bm_walls_col, (wx, ymid, 8.0), (0.70, ylen, 16.0), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_walls, (wx, 0.0, 11.1), (0.70, 8.2, 9.8), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (wx, 0.0, 11.1), (0.70, 8.2, 9.8), bevel=0.0, mat_idx=0)
+
+        # Monumental circular-emblem arched doorway frame at X=±14.0, Y=[-4,+4]
+        bm_add_temple_portal_frame(
+            bm_walls,
+            bm_walls_col,
+            (side * 14.0, 0.0, 0.0),
+            width=8.0,
+            height=6.2,
+            wall_thick=0.80,
+            normal_axis="X",
+            mat_stone=5,
+            mat_bronze=3,
+            mat_door=6,
+            mat_sconce=7,
+            open_doors=True,
+        )
+
+        # Deep arched architectural side bays & slim fluted wall pilasters along X=±13.75 (dark south alcoves!)
+        for bay_y in (-24.0, -18.0, -12.0, -6.5, 6.5, 12.0, 18.0, 24.0):
+            bm_add_box(bm_walls, (side * 13.75, bay_y, 8.0), (0.65, 0.85, 16.0), bevel=0.07, mat_idx=5)
+            bm_add_box(bm_walls, (side * 13.65, bay_y, 0.48), (0.86, 1.08, 0.96), bevel=0.06, mat_idx=3)
+            bm_add_box(bm_walls_col, (side * 13.75, bay_y, 7.5), (0.70, 0.96, 15.0), bevel=0.0, mat_idx=0)
+        for mid_y in (-21.0, -15.0, -9.2, 9.2, 15.0, 21.0):
+            bm_add_arch_rib(
+                bm_walls,
+                (side * 13.82, mid_y, 2.8),
+                span_x=4.6,
+                rise_z=1.4,
+                depth_y=0.45,
+                thickness=0.35,
+                axis="Y",
+                segments=16,
+                mat_idx=3,
+            )
+            # Keep southern deep bays (-21, -15, -9.2) UNLIT for dark stealth alcoves!
+            if mid_y > 0.0:
+                bm_add_box(bm_walls, (side * 13.94, mid_y, 2.5), (0.10, 0.22, 3.0), bevel=0.02, mat_idx=7)
+                bm_add_box(bm_walls, (side * 13.94, mid_y, 8.2), (0.10, 0.26, 4.2), bevel=0.02, mat_idx=7)
+            elif mid_y == -9.2:
+                bm_add_box(bm_walls, (side * 13.94, mid_y, 8.2), (0.10, 0.22, 3.4), bevel=0.02, mat_idx=7)
+
+    # North Wall (Y = +28.0): Monumental Ref #17 Arched Portal + Glowing Circular Oculus + Arched Clerestory!
+    # Preserves EXACT doorway opening X=[-5, +5], Z=[0.4, 7.6] into Council Approach Bridge!
+    wy_n = 28.35
+    for x0, x1 in ((-14.5, -5.0), (5.0, 14.5)):
+        bm_add_box(bm_walls, (0.5 * (x0 + x1), wy_n, 8.0), (x1 - x0, 0.70, 16.0), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (0.5 * (x0 + x1), wy_n, 8.0), (x1 - x0, 0.70, 16.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (0.0, wy_n, 11.8), (10.2, 0.70, 8.4), bevel=0.03, mat_idx=5)
+    bm_add_box(bm_walls_col, (0.0, wy_n, 11.8), (10.2, 0.70, 8.4), bevel=0.0, mat_idx=0)
+    # Tall monumental fluted stone framing pilasters flanking the North apse composition (Ref #17!)
+    for fx in (-5.65, -4.35, 4.35, 5.65):
+        bm_add_box(bm_walls, (fx, 27.78, 8.0), (0.72, 0.65, 15.8), bevel=0.07, mat_idx=5)
+    bm_add_temple_portal_frame(
+        bm_walls,
+        bm_walls_col,
+        (0.0, 28.0, 0.40),
+        width=10.0,
+        height=7.2,
+        wall_thick=0.85,
+        normal_axis="Y",
+        mat_stone=5,
+        mat_bronze=3,
+        mat_door=6,
+        mat_sconce=7,
+        open_doors=True,
+    )
+    # Recessed monumental Ref #17 Circular Backlit Oculus above North portal (Z=10.75, R=1.95m — NO dark void!)
+    bm_add_torus_ring(
+        bm_walls,
+        (0.0, 27.82, 10.75),
+        major_r=2.05,
+        minor_r=0.28,
+        major_segs=36,
+        minor_segs=14,
+        mat_idx=5,
+        rot_euler=(math.pi * 0.5, 0.0, 0.0),
+    )
+    bm_add_torus_ring(
+        bm_walls,
+        (0.0, 27.76, 10.75),
+        major_r=1.82,
+        minor_r=0.10,
+        major_segs=36,
+        minor_segs=12,
+        mat_idx=3,
+        rot_euler=(math.pi * 0.5, 0.0, 0.0),
+    )
+    # Soft warm-backlit circular oculus glass disk (Ref #17 luminous hazy oculus!)
+    bm_add_cylinder(
+        bm_walls,
+        (0.0, 27.94, 10.75),
+        1.82,
+        1.82,
+        0.14,
+        segments=36,
+        cap_ends=True,
+        mat_idx=12,
+        rot_euler=(math.pi * 0.5, 0.0, 0.0),
+    )
+    # Ref #17 upper twin-mullion arched backlit clerestory window directly above oculus (Z=13.2..15.3)
+    bm_add_box(bm_walls, (0.0, 27.94, 14.20), (3.40, 0.14, 1.95), bevel=0.02, mat_idx=12)
+    bm_add_box(bm_walls, (0.0, 27.82, 14.20), (0.24, 0.28, 2.05), bevel=0.02, mat_idx=5)  # Center vertical mullion
+    for sx in (-1.82, 1.82):
+        bm_add_box(bm_walls, (sx, 27.82, 14.20), (0.34, 0.36, 2.15), bevel=0.03, mat_idx=5)
+    bm_add_arch_rib(bm_walls, (0.0, 27.80, 14.75), 3.60, 0.85, 0.42, 0.32, axis="X", segments=18, mat_idx=5)
+
+    # South Wall (Y = -28.0): Triple Breach Portal (exact preserved thresholds!)
+    wy_s = -28.35
+    for x0, x1 in ((-14.5, -10.0), (10.0, 14.5)):
+        bm_add_box(bm_walls, (0.5 * (x0 + x1), wy_s, 8.0), (x1 - x0, 0.70, 16.0), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (0.5 * (x0 + x1), wy_s, 8.0), (x1 - x0, 0.70, 16.0), bevel=0.0, mat_idx=0)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_walls, (side * 6.0, wy_s, 8.0), (1.0, 0.75, 16.0), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_walls_col, (side * 6.0, wy_s, 8.0), (1.0, 0.75, 16.0), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_walls, (side * 8.25, wy_s, 10.1), (3.6, 0.70, 11.8), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (side * 8.25, wy_s, 10.1), (3.6, 0.70, 11.8), bevel=0.0, mat_idx=0)
+        bm_add_arch_rib(
+            bm_walls,
+            (side * 8.25, -28.0, 2.8),
+            span_x=3.5,
+            rise_z=1.4,
+            depth_y=0.95,
+            thickness=0.35,
+            axis="X",
+            segments=16,
+            mat_idx=3,
+        )
+    bm_add_box(bm_walls, (0.0, wy_s, 12.4), (11.2, 0.70, 7.2), bevel=0.03, mat_idx=5)
+    bm_add_box(bm_walls_col, (0.0, wy_s, 12.4), (11.2, 0.70, 7.2), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(
+        bm_walls,
+        bm_walls_col,
+        (0.0, -28.0, 0.40),
+        width=11.0,
+        height=8.4,
+        wall_thick=0.90,
+        normal_axis="Y",
+        mat_stone=5,
+        mat_bronze=3,
+        mat_door=6,
+        mat_sconce=7,
+        open_doors=True,
+    )
+
+    apply_box_uv(bm_walls, 0.20)
+    finalize_bmesh_object("GrandHall_Walls", bm_walls, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("GrandHall_Walls-colonly", bm_walls_col, material=mats["collider"], hide_render=True)
+
+    # 5. Continuous Curved Barrel-Vaulted Ceiling & Deeply Profiled Structural Ribs (NO stubby floating rectangles!)
+    bm_ceil = bmesh.new()
+    # Flat dark-stone side-aisle ceilings above galleries (X = ±[4.6, 14.4], Z = 14.8)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_ceil, (side * 9.5, 0.0, 15.10), (10.2, 57.0, 0.70), bevel=0.0, mat_idx=5)
+    # Continuous semicircular vaulted central nave barrel shell (X = [-5.0, +5.0], Z = 13.8..16.2)
+    vault_segs = 24
+    v_rings = []
+    for vy in (-28.6, 28.6):
+        ring = []
+        for s in range(vault_segs + 1):
+            ang = math.pi * (1.0 - s / vault_segs)
+            vx = math.cos(ang) * 5.05
+            vz = 13.95 + math.sin(ang) * 2.25
+            ring.append(bm_ceil.verts.new((vx, vy, vz)))
+        v_rings.append(ring)
+    for s in range(vault_segs):
+        f = bm_ceil.faces.new((v_rings[0][s], v_rings[0][s + 1], v_rings[1][s + 1], v_rings[1][s]))
+        f.material_index = 5
+    # Watertight outer dark roof cap above barrel vault
+    bm_add_box(bm_ceil, (0.0, 0.0, 16.55), (29.4, 57.6, 0.60), bevel=0.0, mat_idx=5)
+
+    # Longitudinal dark pewter-bronze entablature beams running neatly over column lines
+    for lx in (-9.45, -4.65, 4.65, 9.45):
+        bm_add_box(bm_ceil, (lx, 0.0, 14.55), (0.95, 56.4, 0.68), bevel=0.05, mat_idx=3)
+    # Sculpted curved transverse stone & dark-pewter ceiling vault ribs across nave & aisles
+    for ry in (-24.0, -20.0, -12.0, -4.0, 4.0, 12.0, 20.0, 24.0):
+        bm_add_arch_rib(
+            bm_ceil,
+            (0.0, ry, 13.85),
+            span_x=9.8,
+            rise_z=2.20,
+            depth_y=0.78,
+            thickness=0.42,
+            axis="X",
+            segments=24,
+            mat_idx=5,
+        )
+        bm_add_arch_rib(
+            bm_ceil,
+            (0.0, ry, 13.78),
+            span_x=9.5,
+            rise_z=2.12,
+            depth_y=0.24,
+            thickness=0.14,
+            axis="X",
+            segments=24,
+            mat_idx=3,
+        )
+        # Side aisle transverse stone beams linking hero pillars to outer colonnade
+        for side in (-1.0, 1.0):
+            bm_add_box(bm_ceil, (side * 9.3, ry, 14.55), (9.4, 0.64, 0.62), bevel=0.04, mat_idx=5)
+
+    apply_box_uv(bm_ceil, 0.20)
+    finalize_bmesh_object("GrandHall_Ceiling", bm_ceil, materials=mat_list, uv_scale=None)
+
+    # 6. Hanging Deep Indigo & Antique-Gold Jedi Order Banners (tucked cleanly into upper side-aisle arches!)
+    bm_ban = bmesh.new()
+    bm_bar = bmesh.new()
+    uv_l = bm_ban.loops.layers.uv.verify()
+    for by in (-16.0, -8.0, 8.0, 16.0):
+        for side in (-1.0, 1.0):
+            bx = side * 7.05
+            bm_add_cylinder(
+                bm_bar,
+                (bx, by, 12.25),
+                0.065,
+                0.065,
+                2.60,
+                segments=16,
+                mat_idx=3,
+                rot_euler=(0.0, math.pi * 0.5, 0.0),
+            )
+            nx_seg, nz_seg = 10, 14
+            grid = []
+            for iz in range(nz_seg + 1):
+                vz = iz / nz_seg
+                z_pos = 6.80 + vz * 5.40
+                row_v = []
+                for ix in range(nx_seg + 1):
+                    ux = ix / nx_seg
+                    x_pos = bx + (ux - 0.5) * 2.15
+                    wave = (1.0 - vz) * 0.11 * math.sin(ux * math.pi * 3.0 + by * 0.4)
+                    wave += (1.0 - vz) * 0.06 * math.sin(vz * math.pi * 2.0)
+                    v = bm_ban.verts.new((x_pos, by + wave, z_pos))
+                    row_v.append((v, ux, vz))
+                grid.append(row_v)
+            for iz in range(nz_seg):
+                for ix in range(nx_seg):
+                    v00, u00, w00 = grid[iz][ix]
+                    v10, u10, w10 = grid[iz][ix + 1]
+                    v11, u11, w11 = grid[iz + 1][ix + 1]
+                    v01, u01, w01 = grid[iz + 1][ix]
+                    f = bm_ban.faces.new((v00, v10, v11, v01))
+                    for lp, (u_c, v_c) in zip(f.loops, [(u00, w00), (u10, w10), (u11, w11), (u01, w01)]):
+                        lp[uv_l].uv = (u_c, v_c)
+
+    apply_box_uv(bm_bar, 0.5)
+    finalize_bmesh_object("GrandHall_BannerBars", bm_bar, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("GrandHall_Banners", bm_ban, material=mats["jedi_banner"], smooth_angle_deg=180.0, uv_scale=None)
+
+    return export_glb(ENV_DIR / "temple_grand_hall.glb")
+
+
+# =============================================================================
+# ZONE 2: Jedi Archives (temple_archives.glb) — Refs #10, #11, #12
+# Connects at X=+14, Y=[-4, +4]; Span: X [+14, +44], Y [-18, +18], Z [0, 14]
+# =============================================================================
+
+
+def build_archives(tex: TextureLibrary) -> tuple[float, int]:
+    print("\n=== Building Zone 2: Jedi Archives (Refs #10, #11, #12) ===")
+    clear_scene()
+    mats = build_shared_materials(tex)
+    mat_list = [
+        mats["archives_floor"],    # 0  Glossy polished cream-ivory & muted cool-slate marble (NO diner checkerboard!)
+        mats["archives_stone"],    # 1  Smooth dark charcoal-slate neoclassical walls (ZERO bricks!)
+        mats["bronze_gold"],       # 2  Dark brushed pewter-bronze trim
+        mats["holoshelf_lit"],     # 3  Ultra-dense glowing turquoise/cobalt/white holobook stacks
+        mats["holoshelf_damaged"], # 4  Dark shattered South-West stealth bay stacks
+        mats["dark_steel"],        # 5  Dark steel shelf mullions & reading booth accents
+        mats["archives_trim"],     # 6  Honed pale ivory-pearl marble pedestals, balusters, cornices & reading tables
+        mats["moonlight_lancet"],  # 7  Pale frosted blue moonlight lancet windows
+        mats["rose_window"],       # 8  Gothic Rose Window tracery & moonlit stained glass
+        mats["scorched_stone"],    # 9  Damaged South-West charred frames
+        mats["blast_door"],        # 10 Monumental East double doors
+        mats["lamp_ivory"],        # 11 Warm glowing amber-ivory reading lamps (Ref #11 & #12!)
+        mats["antique_bronze"],    # 12 Museum antique bronze for Jedi Master busts (Ref #11!)
+        mats["volumetric_beam"],   # 13 Translucent volumetric moonlight shafts from Rose & Lancet windows (Ref #12!)
+    ]
+
+    # 1. Glossy Polished Cream-Ivory & Muted Cool-Slate Geometric Inlaid Marble Floor (Refs #11 & #12!)
+    bm_floor = bmesh.new()
+    bm_add_box(bm_floor, (29.0, 0.0, -0.35), (30.4, 36.4, 0.70), bevel=0.02, mat_idx=0)
+    # Iconic Ref #11/#12 longitudinal cool-slate geometric border runners framing the central reading aisle
+    for sy in (-4.25, -1.75, 1.75, 4.25):
+        bm_add_box(bm_floor, (29.0, sy, 0.004), (29.6, 0.42, 0.012), bevel=0.0, mat_idx=1)
+    # Subtle cross-aisle cool-slate bands aligned with every column bay (Ref #12!)
+    for bx in (21.5, 25.5, 29.5, 33.5, 37.5, 41.0):
+        bm_add_box(bm_floor, (bx, 0.0, 0.003), (0.48, 9.2, 0.010), bevel=0.0, mat_idx=1)
+    apply_box_uv(bm_floor, 0.16)
+    finalize_bmesh_object("Archives_Floor-col", bm_floor, materials=mat_list, uv_scale=None)
+
+    # 2. Ultra-Dense Two-Story Luminous Cyan Holobook Stacks Recessed Behind Arched Bays (Refs #10, #11, #12!)
+    bm_shelves_frame = bmesh.new()
+    bm_shelves_col = bmesh.new()
+    bm_holo_lit = bmesh.new()
+    bm_holo_dmg = bmesh.new()
+
+    stack_xs = (21.5, 25.5, 29.5, 33.5, 37.5, 41.0)
+    for story_idx, z_base in enumerate((0.0, 4.60)):
+        stack_h = 4.24 if story_idx == 0 else 4.45
+        for sx in stack_xs:
+            for side in (-1.0, 1.0):
+                # South-West 3 stacks remain darkened & shattered for Order 66 stealth gameplay!
+                is_damaged = (side < 0.0) and (sx <= 29.5)
+                y_inner = side * 6.25
+                y_outer = side * 17.55
+                y_mid = 0.5 * (y_inner + y_outer)
+                stack_len = abs(y_outer - y_inner)
+
+                tilt = math.radians(3.2) if (is_damaged and story_idx == 0 and sx == 25.5) else 0.0
+                # Dark-steel shelf spine
+                bm_add_box(
+                    bm_shelves_frame,
+                    (sx, y_mid, z_base + stack_h * 0.5),
+                    (0.56, stack_len, stack_h),
+                    bevel=0.025,
+                    mat_idx=9 if is_damaged else 5,
+                    rot_euler=(0.0, tilt, 0.0),
+                )
+                bm_add_box(
+                    bm_shelves_col,
+                    (sx, y_mid, z_base + stack_h * 0.5),
+                    (0.76, stack_len + 0.3, stack_h),
+                    bevel=0.0,
+                    mat_idx=0,
+                )
+
+                # Glowing (or shattered dark) dense holobook panels on BOTH East & West stack faces
+                target_bm = bm_holo_dmg if is_damaged else bm_holo_lit
+                target_mat = 4 if is_damaged else 3
+                for face_s in (-1.0, 1.0):
+                    px = sx + face_s * 0.31
+                    bm_add_box(
+                        target_bm,
+                        (px, y_mid, z_base + stack_h * 0.5),
+                        (0.05, stack_len - 0.20, stack_h - 0.16),
+                        bevel=0.0,
+                        mat_idx=target_mat,
+                        rot_euler=(0.0, tilt, 0.0),
+                    )
+                # Real 3D proud dark-steel vertical bay mullions & horizontal cornice cap along each stack!
+                for ry in (-3.6, -1.2, 1.2, 3.6):
+                    bm_add_box(
+                        bm_shelves_frame,
+                        (sx, y_mid + ry, z_base + stack_h * 0.5),
+                        (0.70, 0.12, stack_h),
+                        bevel=0.015,
+                        mat_idx=5,
+                    )
+
+    # Nave-facing recessed luminous holobook gallery walls on BOTH levels (floods nave with dense turquoise glow just like Ref #12!)
+    for story_idx, z_base in enumerate((0.0, 4.60)):
+        wall_h = 4.05 if story_idx == 0 else 4.35
+        for sx in (19.5, 23.5, 27.5, 31.5, 35.5, 39.25):
+            for side in (-1.0, 1.0):
+                is_damaged = (side < 0.0) and (sx < 30.0)
+                t_bm = bm_holo_dmg if is_damaged else bm_holo_lit
+                t_mat = 4 if is_damaged else 3
+                # Outer wall recessed holoshelves (Y = ±17.55)
+                bm_add_box(t_bm, (sx, side * 17.55, z_base + wall_h * 0.5), (3.35, 0.12, wall_h - 0.12), bevel=0.0, mat_idx=t_mat)
+                # Inner nave-facing recessed holoshelf bays (Y = ±9.65, cleanly leaving Y=±[6.0, 9.4] flanking aisles!)
+                if sx >= 23.0:
+                    bm_add_box(t_bm, (sx, side * 9.65, z_base + wall_h * 0.5), (3.25, 0.10, wall_h - 0.14), bevel=0.0, mat_idx=t_mat)
+                    bm_add_box(bm_shelves_frame, (sx, side * 9.75, z_base + wall_h * 0.5), (3.40, 0.14, wall_h + 0.05), bevel=0.02, mat_idx=9 if is_damaged else 5)
+                    bm_add_box(bm_shelves_col, (sx, side * 9.70, z_base + wall_h * 0.5), (3.40, 0.26, wall_h + 0.05), bevel=0.0, mat_idx=0)
+
+    # Main Aisle Set Dressing: Ref #11 Sculpted Antique-Bronze Jedi Master Busts on Paneled Marble Pedestals
+    # + Ref #11/#12 Circular Marble Reading-Table Islands with Warm Glowing Reading Lamps!
+    bm_decor = bmesh.new()
+    bm_decor_col = bmesh.new()
+
+    for idx_b, bx in enumerate(stack_xs):
+        for side in (-1.0, 1.0):
+            # Face inward across the central nave (+Y pedestals face -Y, -Y pedestals face +Y)
+            f_yaw = -math.pi * 0.5 if side > 0.0 else math.pi * 0.5
+            bm_add_sculpted_jedi_bust(
+                bm_decor,
+                bm_decor_col,
+                (bx, side * 4.78, 0.0),
+                facing_yaw=f_yaw,
+                mat_pedestal=6,
+                mat_trim=1,
+                mat_bronze=12,
+                variant=idx_b + (0 if side > 0 else 1),
+            )
+
+    # 3 Ref #11/#12 Circular Cream-Marble Reading-Table Islands down center aisle (X = 22.0, 28.4, 34.6, Y = 0.0)
+    # Cleanly spaced between dynamic holo_table anchors (25.0, 31.5, 37.5) & spawns!
+    for rx_isl in (22.0, 28.4, 34.6):
+        bm_add_archives_reading_island(
+            bm_decor,
+            bm_decor_col,
+            (rx_isl, 0.0, 0.0),
+            mat_marble=6,
+            mat_dark=5,
+            mat_bronze=2,
+            mat_lamp=11,
+        )
+
+    apply_box_uv(bm_shelves_frame, 0.28)
+    apply_box_uv(bm_holo_lit, 0.26)
+    apply_box_uv(bm_holo_dmg, 0.26)
+    apply_box_uv(bm_decor, 0.45)
+    finalize_bmesh_object("Archives_ShelfFrames", bm_shelves_frame, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Archives_Shelves-colonly", bm_shelves_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("Archives_HoloPanels_Lit", bm_holo_lit, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Archives_HoloPanels_Damaged", bm_holo_dmg, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Archives_BustsAndTables", bm_decor, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("Archives_BustsAndTables-colonly", bm_decor_col, material=mats["collider"], hide_render=True)
+
+    # 3. Upper Mezzanine Balcony (Z=4.60) + Bold Profiled Cornices + Turned Balustrade Spindles + Round Tapered Columns (Ref #12!)
+    bm_mezz = bmesh.new()
+    bm_mezz_col = bmesh.new()
+    bm_st_vis = bmesh.new()
+    bm_st_col = bmesh.new()
+
+    def add_turned_spindle(px_s: float, py_s: float, z0_s: float) -> None:
+        """Slender turned neoclassical stone balustrade spindle (Ref #12!)."""
+        sp_prof = [
+            (0.068, z0_s + 0.00),
+            (0.068, z0_s + 0.07),
+            (0.042, z0_s + 0.14),
+            (0.056, z0_s + 0.34),
+            (0.048, z0_s + 0.56),
+            (0.036, z0_s + 0.66),
+            (0.062, z0_s + 0.72),
+            (0.062, z0_s + 0.78),
+        ]
+        bm_add_revolved_profile(bm_mezz, (px_s, py_s), sp_prof, segments=12, mat_idx=6)
+
+    for side in (-1.0, 1.0):
+        ymid = side * 11.80
+        # Main mezzanine deck X=[19.6, 44.0], Y=±[5.6, 18.0]
+        bm_add_box(bm_mezz, (31.8, ymid, 4.38), (24.4, 12.4, 0.44), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_mezz_col, (31.8, ymid, 4.38), (24.4, 12.4, 0.44), bevel=0.0, mat_idx=0)
+        # West top stair landing X=[14.0, 19.6], Y=±[14.6, 18.0]
+        bm_add_box(bm_mezz, (16.8, side * 16.3, 4.38), (5.6, 3.4, 0.44), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_mezz_col, (16.8, side * 16.3, 4.38), (5.6, 3.4, 0.44), bevel=0.0, mat_idx=0)
+
+        # Bold multi-tiered profiled dark charcoal-slate balcony entablature & cornice along Y=±5.55 (EXACT Ref #12!)
+        bm_add_box(bm_mezz, (29.8, side * 5.72, 4.10), (21.2, 0.68, 0.32), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_mezz, (29.8, side * 5.56, 4.34), (21.2, 0.78, 0.24), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_mezz, (29.8, side * 5.44, 4.54), (21.2, 0.62, 0.18), bevel=0.03, mat_idx=6)
+        # Subtle dark bronze trim line recessed along cornice frieze
+        bm_add_box(bm_mezz, (29.8, side * 5.38, 4.22), (21.2, 0.10, 0.10), bevel=0.01, mat_idx=2)
+
+        # Sloped neoclassical balustrade base curb + handrail + closely-spaced turned spindles (Ref #12!)
+        bm_add_box(bm_mezz, (29.9, side * 5.55, 4.72), (20.8, 0.32, 0.22), bevel=0.03, mat_idx=1)
+        bm_add_box(bm_mezz, (29.9, side * 5.55, 5.64), (21.0, 0.40, 0.14), bevel=0.03, mat_idx=6)
+        bm_add_box(bm_mezz_col, (29.9, side * 5.55, 5.15), (20.8, 0.42, 1.12), bevel=0.0, mat_idx=0)
+        bx = 20.0
+        while bx <= 39.6:
+            # Skip where column newels stand
+            if all(abs(bx - cx_c) > 0.36 for cx_c in stack_xs):
+                add_turned_spindle(bx, side * 5.55, 4.82)
+            bx += 0.34
+
+        # Balustrade along West mezzanine edge overlooking stairwell (X=19.65, Y=±[5.6, 14.6])
+        bm_add_box(bm_mezz, (19.65, side * 10.1, 5.15), (0.32, 8.8, 1.08), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_mezz_col, (19.65, side * 10.1, 5.15), (0.38, 8.8, 1.12), bevel=0.0, mat_idx=0)
+
+        # Iconic Round Tapered Dark Fluted Flanking Columns on Ref #11/#12 Sleek Sloped Stone Buttress Plinths!
+        for cx in stack_xs:
+            # Sleek classical stepped plinth base + Ref #11 clean triangular-profile buttress fin hugging the column!
+            bm_add_box(bm_mezz, (cx, side * 5.78, 0.56), (0.84, 1.02, 1.12), bevel=0.04, mat_idx=6)
+            bm_add_box(bm_mezz, (cx, side * 5.78, 1.15), (0.90, 1.08, 0.08), bevel=0.02, mat_idx=1)
+            # Clean vertical wedge buttress fin tapering smoothly up from pedestal top (Z=1.18) into round column shaft (Z=2.05)
+            bw_h = 0.24
+            y_front = side * 5.26
+            y_back = side * 5.84
+            w_pts = [
+                (cx - bw_h, y_front, 1.16),
+                (cx + bw_h, y_front, 1.16),
+                (cx + bw_h, y_back, 1.16),
+                (cx - bw_h, y_back, 1.16),
+                (cx - bw_h, y_back, 2.08),
+                (cx + bw_h, y_back, 2.08),
+            ]
+            wv = [bm_mezz.verts.new(p) for p in w_pts]
+            for f_idx in ((0, 1, 5, 4), (1, 2, 5), (0, 4, 3), (2, 3, 4, 5), (0, 3, 2, 1)):
+                try:
+                    fw = bm_mezz.faces.new([wv[i] for i in f_idx])
+                    fw.material_index = 6
+                except ValueError:
+                    pass
+            # Ground-floor round tapered dark fluted column (Z=1.16..4.05, 28 segs!)
+            bm_add_cylinder(bm_mezz, (cx, side * 5.82, 2.66), 0.38, 0.34, 3.00, segments=28, mat_idx=1)
+            # Classical molded column capital directly under mezzanine cornice
+            cap_low = [(0.34, 3.82), (0.42, 3.94), (0.50, 4.10), (0.52, 4.22)]
+            bm_add_revolved_profile(bm_mezz, (cx, side * 5.82), cap_low, segments=28, mat_idx=6)
+
+            # Mezzanine balustrade newel pedestal block aligned with column (Ref #12!)
+            bm_add_box(bm_mezz, (cx, side * 5.58, 5.18), (0.64, 0.64, 1.14), bevel=0.04, mat_idx=1)
+            bm_add_box(bm_mezz, (cx, side * 5.58, 5.78), (0.72, 0.72, 0.10), bevel=0.025, mat_idx=6)
+
+            # Upper-gallery round tapered dark column rising from Z=5.80 up to vault spring Z=9.65!
+            bm_add_cylinder(bm_mezz, (cx, side * 5.82, 7.65), 0.34, 0.29, 3.85, segments=28, mat_idx=1)
+            cap_hi = [(0.29, 9.30), (0.38, 9.44), (0.48, 9.65), (0.52, 9.80)]
+            bm_add_revolved_profile(bm_mezz, (cx, side * 5.82), cap_hi, segments=28, mat_idx=6)
+            bm_add_box(bm_mezz_col, (cx, side * 5.82, 4.95), (0.76, 0.76, 9.90), bevel=0.0, mat_idx=0)
+
+        # Arched bay headers between columns on BOTH ground & upper stories framing the recessed glowing holoshelves!
+        for x0, x1 in ((21.5, 25.5), (25.5, 29.5), (29.5, 33.5), (33.5, 37.5), (37.5, 41.0)):
+            xmid = 0.5 * (x0 + x1)
+            span = (x1 - x0) - 0.68
+            bm_add_arch_rib(bm_mezz, (xmid, side * 5.85, 3.05), span, 0.92, 0.55, 0.28, axis="X", segments=16, mat_idx=1)
+            bm_add_arch_rib(bm_mezz, (xmid, side * 5.85, 8.35), span, 1.05, 0.55, 0.32, axis="X", segments=16, mat_idx=1)
+
+        # Wide West Staircases ascending from Y=±5.8 (Z=0.0) to Y=±14.6 (Z=4.60) along X=16.8
+        bm_add_stair_flight(
+            bm_st_vis,
+            bm_st_col,
+            (16.8, side * 5.8, 0.0),
+            (16.8, side * 14.6, 4.60),
+            width=3.20,
+            step_count=18,
+            mat_tread=1,
+            mat_trim=2,
+            add_balustrades=True,
+            balustrade_height=1.05,
+            balustrade_thick=0.26,
+        )
+
+    # East Cross-Walkway connecting North & South mezzanines under the 3 lancet windows (Ref #12!)
+    bm_add_box(bm_mezz, (41.8, 0.0, 4.38), (4.4, 11.4, 0.44), bevel=0.04, mat_idx=1)
+    bm_add_box(bm_mezz_col, (41.8, 0.0, 4.38), (4.4, 11.4, 0.44), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_mezz, (39.72, 0.0, 4.18), (0.64, 11.4, 0.52), bevel=0.04, mat_idx=1)
+    bm_add_box(bm_mezz, (39.62, 0.0, 4.52), (0.52, 11.4, 0.16), bevel=0.03, mat_idx=6)
+    bm_add_box(bm_mezz, (39.72, 0.0, 4.72), (0.32, 11.2, 0.22), bevel=0.03, mat_idx=1)
+    bm_add_box(bm_mezz, (39.72, 0.0, 5.64), (0.40, 11.4, 0.14), bevel=0.03, mat_idx=6)
+    bm_add_box(bm_mezz_col, (39.72, 0.0, 5.15), (0.42, 11.2, 1.12), bevel=0.0, mat_idx=0)
+    by = -5.0
+    while by <= 5.05:
+        add_turned_spindle(39.72, by, 4.82)
+        by += 0.34
+
+    apply_box_uv(bm_mezz, 0.22)
+    apply_box_uv(bm_st_vis, 0.28)
+    finalize_bmesh_object("Archives_Mezzanine", bm_mezz, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("Archives_Mezzanine-colonly", bm_mezz_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("Archives_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Archives_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+
+    # 4. Smooth Dark Charcoal-Slate Perimeter Walls + East Gothic Rose Window + 3 Pointed Lancet Windows (Ref #12!)
+    bm_walls = bmesh.new()
+    bm_walls_col = bmesh.new()
+
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_walls, (29.0, side * 18.35, 7.0), (30.4, 0.70, 14.0), bevel=0.02, mat_idx=1)
+        bm_add_box(bm_walls_col, (29.0, side * 18.35, 7.0), (30.4, 0.70, 14.0), bevel=0.0, mat_idx=0)
+
+    # West Wall (X=+14.0) preserving exact Grand Hall East doorway Y=[-4,+4], Z=[0, 6.2]
+    for y0, y1 in ((-18.4, -4.0), (4.0, 18.4)):
+        bm_add_box(bm_walls, (13.65, 0.5 * (y0 + y1), 7.0), (0.70, y1 - y0, 14.0), bevel=0.02, mat_idx=1)
+        bm_add_box(bm_walls_col, (13.65, 0.5 * (y0 + y1), 7.0), (0.70, y1 - y0, 14.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (13.65, 0.0, 10.1), (0.70, 8.2, 7.8), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (13.65, 0.0, 10.1), (0.70, 8.2, 7.8), bevel=0.0, mat_idx=0)
+
+    # East Gothic Cathedral End Wall (X=+44.0) extending high to Z=14.6 so ZERO gaps above barrel vault!
+    bm_add_box(bm_walls, (44.35, 0.0, 7.3), (0.70, 36.8, 14.6), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (44.35, 0.0, 7.3), (0.70, 36.8, 14.6), bevel=0.0, mat_idx=0)
+
+    # Recessed monumental East double doors + small glowing Ref #12 arched transom portal above doors!
+    bm_add_box(bm_walls, (43.92, 0.0, 2.05), (0.28, 3.80, 4.10), bevel=0.04, mat_idx=10)
+    bm_add_box(bm_walls, (43.82, -2.15, 2.15), (0.48, 0.50, 4.30), bevel=0.05, mat_idx=6)
+    bm_add_box(bm_walls, (43.82, 2.15, 2.15), (0.48, 0.50, 4.30), bevel=0.05, mat_idx=6)
+    bm_add_box(bm_walls, (43.80, 0.0, 4.30), (0.52, 5.00, 0.35), bevel=0.04, mat_idx=2)
+    # Small glowing central Gothic oculus-triangle window right above ground door (Ref #11 & #12!)
+    bm_add_box(bm_walls, (43.86, 0.0, 5.15), (0.14, 0.58, 0.62), bevel=0.02, mat_idx=7)
+
+    # 3 Tall Pointed Gothic Lancet Windows glowing pale night moonlight (Ref #12!)
+    for ly, lh in ((-3.2, 2.75), (0.0, 3.35), (3.2, 2.75)):
+        z_bot = 6.15
+        spring_h = lh * 0.60
+        arch_rise = lh * 0.44
+        half_lw = 0.58
+        bm_add_box(bm_walls, (43.78, ly - half_lw - 0.14, z_bot + spring_h * 0.5), (0.44, 0.28, spring_h), bevel=0.04, mat_idx=6)
+        bm_add_box(bm_walls, (43.78, ly + half_lw + 0.14, z_bot + spring_h * 0.5), (0.44, 0.28, spring_h), bevel=0.04, mat_idx=6)
+        bm_add_box(bm_walls, (43.78, ly, z_bot - 0.12), (0.48, (half_lw + 0.28) * 2.0, 0.24), bevel=0.04, mat_idx=6)
+        bm_add_arch_rib(
+            bm_walls,
+            (43.78, ly, z_bot + spring_h),
+            span_x=half_lw * 2.0,
+            rise_z=arch_rise,
+            depth_y=0.44,
+            thickness=0.28,
+            axis="Y",
+            segments=18,
+            pointed=True,
+            mat_idx=6,
+        )
+        pane_profile_yz = [(ly - half_lw, z_bot), (ly + half_lw, z_bot)]
+        for k in range(13):
+            ang = math.pi * (k / 12.0)
+            py_p = ly + math.cos(ang) * half_lw
+            pz_p = z_bot + spring_h + (math.sin(ang) ** 0.78) * arch_rise
+            pane_profile_yz.append((py_p, pz_p))
+        front_v = [bm_walls.verts.new((43.84, py_p, pz_p)) for py_p, pz_p in pane_profile_yz]
+        back_v = [bm_walls.verts.new((43.98, py_p, pz_p)) for py_p, pz_p in pane_profile_yz]
+        try:
+            f_front = bm_walls.faces.new(front_v)
+            f_front.material_index = 7
+            f_back = bm_walls.faces.new(list(reversed(back_v)))
+            f_back.material_index = 7
+            n_p = len(front_v)
+            for idx in range(n_p):
+                nxt = (idx + 1) % n_p
+                fs = bm_walls.faces.new((front_v[idx], front_v[nxt], back_v[nxt], back_v[idx]))
+                fs.material_index = 7
+        except ValueError:
+            pass
+        bm_add_box(bm_walls, (43.78, ly, z_bot + (spring_h + arch_rise * 0.8) * 0.5), (0.12, 0.07, spring_h + arch_rise * 0.8), bevel=0.015, mat_idx=1)
+
+    # Slender round neoclassical half-columns framing the East apse wall (Ref #12!)
+    for py in (-5.5, -1.75, 1.75, 5.5):
+        bm_add_cylinder(bm_walls, (43.76, py, 7.1), 0.34, 0.30, 13.8, segments=24, mat_idx=1)
+        bm_add_cylinder(bm_walls, (43.76, py, 6.0), 0.44, 0.44, 0.24, segments=24, mat_idx=6)
+
+    apply_box_uv(bm_walls, 0.22)
+    finalize_bmesh_object("Archives_Walls", bm_walls, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Archives_Walls-colonly", bm_walls_col, material=mats["collider"], hide_render=True)
+
+    # Iconic Gothic Rose Window on East End Wall (X=43.82, Y=0, Z=11.45, R=1.65m)
+    bm_rose_frame = bmesh.new()
+    bm_rose_glass = bmesh.new()
+    bm_add_torus_ring(
+        bm_rose_frame,
+        (43.80, 0.0, 11.45),
+        major_r=1.78,
+        minor_r=0.22,
+        major_segs=36,
+        minor_segs=14,
+        mat_idx=6,
+        rot_euler=(0.0, math.pi * 0.5, 0.0),
+    )
+    bm_add_cylinder(
+        bm_rose_glass,
+        (43.92, 0.0, 11.45),
+        1.68,
+        1.68,
+        0.10,
+        segments=36,
+        cap_ends=True,
+        mat_idx=8,
+        rot_euler=(0.0, math.pi * 0.5, 0.0),
+    )
+    apply_box_uv(bm_rose_frame, 0.35)
+    apply_planar_uv(bm_rose_glass, "YZ", -1.70, 1.70, 11.45 - 1.70, 11.45 + 1.70)
+    finalize_bmesh_object("Archives_RoseFrame", bm_rose_frame, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Archives_RoseGlass", bm_rose_glass, materials=mat_list, uv_scale=None)
+
+    # 5. Watertight Soaring Coffered Barrel-Vaulted Ceiling (ZERO BLACK CORNER GAPS! Exact Ref #12!)
+    bm_ceil = bmesh.new()
+    # Continuous solid side-aisle ceiling slabs overlapping cleanly into central vault haunches (Y = ±[5.6, 18.6], Z = 9.55)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_ceil, (29.0, side * 12.1, 9.75), (31.0, 13.4, 0.70), bevel=0.0, mat_idx=1)
+        # Solid watertight upper nave spandrel/clerestory wall closing ALL top corner gaps (Z = 9.4..14.4!)
+        bm_add_box(bm_ceil, (29.0, side * 6.05, 11.90), (31.0, 0.85, 5.00), bevel=0.0, mat_idx=1)
+        # Bold horizontal stone cornice molding at vault spring line (Z=9.65)
+        bm_add_box(bm_ceil, (29.0, side * 5.65, 9.65), (30.6, 0.55, 0.36), bevel=0.04, mat_idx=6)
+
+    # Smooth semicircular barrel vault shell (28 segments, Y=[-5.85, +5.85], Z=9.75 -> 13.95)
+    vault_segs = 28
+    v_rings = []
+    for vx in (13.6, 44.4):
+        ring = []
+        for s in range(vault_segs + 1):
+            ang = math.pi * (1.0 - s / vault_segs)
+            vy = math.cos(ang) * 5.85
+            vz = 9.75 + math.sin(ang) * 4.20
+            ring.append(bm_ceil.verts.new((vx, vy, vz)))
+        v_rings.append(ring)
+    for s in range(vault_segs):
+        f = bm_ceil.faces.new((v_rings[0][s], v_rings[0][s + 1], v_rings[1][s + 1], v_rings[1][s]))
+        f.material_index = 1
+
+    # Deep curved dark stone transverse Gothic vault ribs & longitudinal coffer purlins (Ref #12!)
+    for rx in (15.5, 19.5, 21.5, 25.5, 29.5, 33.5, 37.5, 41.0, 43.4):
+        bm_add_arch_rib(
+            bm_ceil,
+            (rx, 0.0, 9.70),
+            span_x=11.5,
+            rise_z=4.15,
+            depth_y=0.58,
+            thickness=0.52,
+            axis="Y",
+            segments=26,
+            pointed=False,
+            mat_idx=1,
+        )
+        bm_add_arch_rib(
+            bm_ceil,
+            (rx, 0.0, 9.66),
+            span_x=11.2,
+            rise_z=4.05,
+            depth_y=0.22,
+            thickness=0.14,
+            axis="Y",
+            segments=26,
+            pointed=False,
+            mat_idx=6,
+        )
+    # Longitudinal coffer ribs running along the barrel vault arc
+    for ang_deg in (30.0, 60.0, 90.0, 120.0, 150.0):
+        ang = math.radians(ang_deg)
+        ry_c = math.cos(ang) * 5.62
+        rz_c = 9.75 + math.sin(ang) * 4.00
+        bm_add_box(
+            bm_ceil,
+            (29.0, ry_c, rz_c),
+            (30.4, 0.34, 0.24),
+            bevel=0.03,
+            mat_idx=1,
+            rot_euler=(ang - math.pi * 0.5, 0.0, 0.0),
+        )
+    # Watertight outer roof slab & West/East gable closure caps
+    bm_add_box(bm_ceil, (29.0, 0.0, 14.35), (31.4, 13.6, 0.60), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_ceil, (13.65, 0.0, 12.1), (0.75, 13.0, 4.8), bevel=0.0, mat_idx=1)
+
+    apply_box_uv(bm_ceil, 0.20)
+    finalize_bmesh_object("Archives_Ceiling", bm_ceil, materials=mat_list, uv_scale=None)
+
+    # 6. Soft Translucent Volumetric Moonlight Shafts from Rose Window & 3 Lancets (FX_ prefix = zero collision, Ref #12!)
+    bm_beams = bmesh.new()
+    uv_b = bm_beams.loops.layers.uv.verify()
+
+    def add_moon_shaft(p_start: tuple[float, float, float], p_end: tuple[float, float, float], r0: float, r1: float) -> None:
+        v0 = Vector(p_start)
+        v1 = Vector(p_end)
+        axis = v1 - v0
+        length = axis.length
+        fwd = axis.normalized()
+        up = Vector((0.0, 0.0, 1.0)) if abs(fwd.z) < 0.95 else Vector((1.0, 0.0, 0.0))
+        side_a = fwd.cross(up).normalized()
+        side_b = fwd.cross(side_a).normalized()
+        segs = 20
+        ring0, ring1 = [], []
+        for i in range(segs + 1):
+            ang = 2.0 * math.pi * (i / segs)
+            ca, sa = math.cos(ang), math.sin(ang)
+            off = side_a * ca + side_b * sa
+            ring0.append(bm_beams.verts.new(v0 + off * r0))
+            ring1.append(bm_beams.verts.new(v1 + off * r1))
+        for i in range(segs):
+            u0 = i / segs
+            u1 = (i + 1) / segs
+            f = bm_beams.faces.new((ring0[i], ring0[i + 1], ring1[i + 1], ring1[i]))
+            f.material_index = 13
+            for lp, uv in zip(f.loops, [(u0, 0.02), (u1, 0.02), (u1, 0.98), (u0, 0.98)]):
+                lp[uv_b].uv = uv
+
+    # Main Rose Window dramatic diagonal moonlight shaft (wide, soft, ethereal — Ref #12!)
+    add_moon_shaft((43.4, 0.0, 11.45), (30.5, 0.0, 0.8), 1.55, 3.85)
+    # 3 Pointed Gothic Lancet moonlight shafts angling smoothly downward
+    add_moon_shaft((43.4, -3.2, 7.75), (34.2, -2.2, 0.7), 0.62, 2.05)
+    add_moon_shaft((43.4, 0.0, 8.00), (33.5, 0.0, 0.6), 0.68, 2.25)
+    add_moon_shaft((43.4, 3.2, 7.75), (34.2, 2.2, 0.7), 0.62, 2.05)
+
+    finalize_bmesh_object("FX_Archives_MoonlightBeams", bm_beams, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
+
+    return export_glb(ENV_DIR / "temple_archives.glb")
+
+
+# =============================================================================
+# ZONE 3: High Council Chamber (temple_council_chamber.glb)
+# Approach Bridge: Y [28, 34.2], Z 0.40 -> 1.20
+# Adapted JediCouncil.blend centered at (0.0, +42.0, +1.20), outer diam ~21.0m
+# =============================================================================
+
+
+def _night_grade_pil_image(img: Image.Image, kind: str, target_size: int) -> Image.Image:
+    """
+    Downscale and stormy-night color-grade baked Council Chamber textures (exact Ref #21!).
+    Source JediCouncil.blend textures have very dark baked shadows (mean 0.08..0.15), so we
+    lift shadows with a clean cool slate / deep oxblood albedo floor so fluted columns,
+    mullions, sill, and leather chairs catch crisp stormy moonlight rim highlights instead
+    of crushing to jet black or triggering EEVEE raytracing speckles!
+    """
+    im = img.convert("RGB")
+    if max(im.size) > target_size:
+        im.thumbnail((target_size, target_size), Image.Resampling.LANCZOS)
+
+    arr = np.asarray(im, dtype=np.float32) / 255.0
+
+    # Stormy Coruscant night grading matching Ref #21 (moody dark cool slate catching silver moonlight rims,
+    # deep velvety oxblood leather chairs, weathered travertine mosaic floor — NEVER flat daytime pastel!)
+    if kind == "Chairs":
+        # Detect reddish leather cushion regions vs dark charcoal-slate contoured shells
+        r0, g0, b0 = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+        red_mask = np.clip((r0 - 0.5 * (g0 + b0)) * 5.2, 0.0, 1.0)
+        lifted = np.power(np.clip(arr, 0.0, 1.0), 0.78)
+        # Moody dark charcoal-slate contoured shell with safe shadow floor (catches cool rim highlights!)
+        shell_r = 0.040 + lifted[:, :, 0] * 0.22
+        shell_g = 0.046 + lifted[:, :, 1] * 0.24
+        shell_b = 0.056 + lifted[:, :, 2] * 0.29
+        # Rich deep oxblood / dark burgundy leather cushions (exact Ref #21 — NOT bright cherry red!)
+        ox_r = 0.095 + lifted[:, :, 0] * 0.48
+        ox_g = 0.018 + lifted[:, :, 1] * 0.11
+        ox_b = 0.020 + lifted[:, :, 2] * 0.11
+        arr[:, :, 0] = shell_r * (1.0 - red_mask) + ox_r * red_mask
+        arr[:, :, 1] = shell_g * (1.0 - red_mask) + ox_g * red_mask
+        arr[:, :, 2] = shell_b * (1.0 - red_mask) + ox_b * red_mask
+    elif kind == "Floor":
+        # Moody nocturnal weathered ivory travertine mosaic catching cool stormy moonlight reflections (Ref #21!)
+        lifted = np.power(np.clip(arr, 0.0, 1.0), 0.94)
+        arr[:, :, 0] = 0.036 + lifted[:, :, 0] * 0.62
+        arr[:, :, 1] = 0.035 + lifted[:, :, 1] * 0.60
+        arr[:, :, 2] = 0.040 + lifted[:, :, 2] * 0.64
+    else:
+        # Columns, Dome, Door: moody dark stormy slate-blue architectural stone catching bright silver moonlight rims!
+        lifted = np.power(np.clip(arr, 0.0, 1.0), 0.76)
+        arr[:, :, 0] = 0.052 + lifted[:, :, 0] * 0.28
+        arr[:, :, 1] = 0.064 + lifted[:, :, 1] * 0.34
+        arr[:, :, 2] = 0.084 + lifted[:, :, 2] * 0.44
+
+    out = Image.fromarray((np.clip(arr, 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB")
+    out = ImageEnhance.Contrast(out).enhance(1.10)
+    return out
+
+
+def build_council_chamber(tex: TextureLibrary, scratch_dir: Path) -> tuple[float, int]:
+    print("\n=== Building Zone 3: High Council Chamber (Ref #21) ===")
+    if not COUNCIL_BLEND.exists():
+        raise FileNotFoundError(f"Missing Council source blend: {COUNCIL_BLEND}")
+
+    bpy.ops.wm.open_mainfile(filepath=str(COUNCIL_BLEND))
+
+    # 1. Remove giant baked daytime skybox meshes & helper empties
+    for name in ("Background", "body", "Rotator"):
+        obj = bpy.data.objects.get(name)
+        if obj is not None:
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    for obj in list(bpy.data.objects):
+        if obj.type != "MESH":
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    # 2. Bake transforms, normalize outer diameter to ~21.0m, and place at (0, +42.0, +1.20)
+    COUNCIL_CENTER = Vector((0.0, 42.0, 1.20))
+    NORM_SCALE = 0.973
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in list(bpy.data.objects):
+        if obj.type == "MESH":
+            obj.select_set(True)
+            bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+            obj.select_set(False)
+
+    for obj in bpy.data.objects:
+        if obj.type == "MESH":
+            me = obj.data
+            for v in me.vertices:
+                v.co = v.co * NORM_SCALE + COUNCIL_CENTER
+            me.update()
+
+    # 3. Open the South entrance doorway cleanly so players walk straight from Grand Hall into Council
+    for cut_name in ("Door", "Dome"):
+        obj = bpy.data.objects.get(cut_name)
+        if not obj:
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        to_del = []
+        for f in bm.faces:
+            c = f.calc_center_median()
+            if abs(c.x) < 2.38 and c.y < 36.8 and 1.21 < c.z < 5.15:
+                to_del.append(f)
+        if to_del:
+            bmesh.ops.delete(bm, geom=to_del, context="FACES")
+            bm.to_mesh(obj.data)
+            obj.data.update()
+            print(f"[COUNCIL] Opened {len(to_del)} closed doorway faces in '{cut_name}'")
+        bm.free()
+
+    # 4. Downscale & night-grade all 5 baked textures + Ref #21 PBR roughness/metallic calibration
+    # NOTE: Dome (window mullions & lower sill) roughness=0.56 & metallic=0.06 keeps stone cleanly
+    # satin-matte and prevents EEVEE screen-space raytracing specular speckles along the curved sill!
+    # Columns roughness=0.34, metallic=0.22, Specular IOR Level=0.55 catches crisp Ref #21 moonlight flutes!
+    tex_targets = {
+        "Floor.jpg": ("Floor", 2048, 0.24, 0.04),
+        "Floor.jpeg": ("Floor", 2048, 0.24, 0.04),
+        "Columns.jpeg": ("Columns", 1024, 0.34, 0.22),
+        "Dome.jpeg": ("Dome", 1024, 0.56, 0.06),
+        "Chairs.jpeg": ("Chairs", 1024, 0.54, 0.04),
+        "Door.jpeg": ("Door", 1024, 0.46, 0.12),
+    }
+
+    night_dir = scratch_dir / "council_night"
+    night_dir.mkdir(parents=True, exist_ok=True)
+    graded_images: dict[str, bpy.types.Image] = {}
+
+    for img in list(bpy.data.images):
+        if img.name not in tex_targets:
+            continue
+        kind, tsize, _, _ = tex_targets[img.name]
+        if img.packed_file:
+            pil_im = Image.open(io.BytesIO(img.packed_file.data))
+        else:
+            fp = bpy.path.abspath(img.filepath)
+            if not os.path.exists(fp):
+                fb = COUNCIL_BLEND.parent.parent / "textures" / Path(img.name).name
+                fp = str(fb)
+            pil_im = Image.open(fp)
+
+        graded = _night_grade_pil_image(pil_im, kind, tsize)
+        out_path = _save_tex(night_dir, f"council_{kind.lower()}_night", graded, fmt="JPEG", quality=88)
+        new_img = bpy.data.images.load(str(out_path))
+        new_img.pack()
+        graded_images[img.name] = new_img
+
+    for mat in bpy.data.materials:
+        if mat.name == "Skybox":
+            continue
+        if not mat.node_tree:
+            continue
+        bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        tex_n = next((n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE"), None)
+        if bsdf and tex_n and tex_n.image and tex_n.image.name in graded_images:
+            orig_name = tex_n.image.name
+            _, _, rgh, met = tex_targets[orig_name]
+            tex_n.image = graded_images[orig_name]
+            bsdf.inputs["Roughness"].default_value = rgh
+            bsdf.inputs["Metallic"].default_value = met
+            # Source JediCouncil.blend had Specular IOR Level = 0.0 on Column! Restore crisp dielectric sheen!
+            if "Specular IOR Level" in bsdf.inputs:
+                bsdf.inputs["Specular IOR Level"].default_value = 0.55
+
+    sky_mat = bpy.data.materials.get("Skybox")
+    if sky_mat:
+        bpy.data.materials.remove(sky_mat, do_unlink=True)
+    for img in list(bpy.data.images):
+        if img.users == 0:
+            bpy.data.images.remove(img)
+
+    # 5. Keep Column 100% undecimated for pristine smooth vertical flutes (zero jagged highlight artifacts!)
+    # and use only gentle decimation on Chairs + Godot -col naming
+    decimate_ratios = {"Chairs": 0.68}
+    rename_map = {
+        "Floor": "Council_Floor-col",
+        "Chairs": "Council_Chairs-col",
+        "Column": "Council_Columns-col",
+        "Door": "Council_DoorFrame-col",
+        "Dome": "Council_Dome",
+    }
+    for orig_name, new_name in rename_map.items():
+        obj = bpy.data.objects.get(orig_name)
+        if not obj:
+            continue
+        obj.name = new_name
+        obj.data.name = new_name
+        if orig_name in decimate_ratios:
+            mod = obj.modifiers.new("Optimize", "DECIMATE")
+            mod.ratio = decimate_ratios[orig_name]
+            bpy.context.view_layer.objects.active = obj
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    # 6. Ceremonial Approach Bridge (ZERO bricks! Monolithic warm stone + dark brushed pewter + Order 66 floor embers!)
+    mats = build_shared_materials(tex)
+    mat_list = [
+        mats["marble_cream"],     # 0  Warm travertine floor slabs
+        mats["slate_floor"],      # 1  Dark honed slate steps
+        mats["bronze_gold"],      # 2  Dark brushed pewter-bronze trim (NO bright yellow!)
+        mats["monolithic_warm"],  # 3  Smooth monolithic stone walls (ZERO bricks!)
+        mats["sconce_amber"],     # 4  Warm glowing amber embers & sconces
+        mats["lamp_ivory"],       # 5  Tall sleek bridge pier light strips
+        mats["crimson_carpet"],   # 6  Weathered crimson threshold runner
+        mats["scorched_stone"],   # 7  Order 66 subtle floor blaster scorches
+    ]
+
+    bm_br = bmesh.new()
+    bm_br_col = bmesh.new()
+    bm_st_vis = bmesh.new()
+    bm_st_col = bmesh.new()
+
+    # Approach Hall entry deck at Y=[28.0, 29.6], Z=0.40 (exact match to Grand Hall North walkway!)
+    bm_add_box(bm_br, (0.0, 28.80, 0.20), (10.2, 1.70, 0.40), bevel=0.03, mat_idx=0)
+    bm_add_box(bm_br_col, (0.0, 28.80, 0.20), (10.2, 1.70, 0.40), bevel=0.0, mat_idx=0)
+
+    # Wide Ceremonial Dark-Slate Stairs (Ref #8 Panel 2!) climbing Y=29.5 -> 33.4, Z=0.40 -> 1.20
+    bm_add_stair_flight(
+        bm_st_vis,
+        bm_st_col,
+        (0.0, 29.50, 0.40),
+        (0.0, 33.40, 1.20),
+        width=7.40,
+        step_count=7,
+        mat_tread=1,
+        mat_trim=2,
+        add_balustrades=True,
+        balustrade_height=1.08,
+        balustrade_thick=0.38,
+    )
+
+    # Upper landing platform connecting seamlessly into Council Chamber floor (Y=[33.3, 35.6], Z=1.20)
+    bm_add_box(bm_br, (0.0, 34.45, 0.60), (9.6, 2.30, 1.20), bevel=0.03, mat_idx=0)
+    bm_add_box(bm_br_col, (0.0, 34.45, 0.60), (9.6, 2.30, 1.20), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_br, (0.0, 34.45, 1.206), (3.6, 2.1, 0.012), bevel=0.0, mat_idx=6)
+
+    # Bridge Flanking Colonnade Walls (X=±5.05, Y=[28.0, 35.2]) with tall panoramic night windows (Ref #8 panel 2)
+    for side in (-1.0, 1.0):
+        bx = side * 5.05
+        bm_add_box(bm_br, (bx, 31.6, 1.05), (0.65, 7.6, 2.10), bevel=0.05, mat_idx=3)
+        bm_add_box(bm_br_col, (bx, 31.6, 2.50), (0.75, 7.6, 5.00), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_br, (bx, 31.6, 6.90), (0.72, 7.6, 1.80), bevel=0.05, mat_idx=3)
+        for py in (28.3, 31.6, 34.9):
+            bm_add_box(bm_br, (bx, py, 3.90), (0.88, 0.85, 7.80), bevel=0.08, mat_idx=3)
+            bm_add_box(bm_br, (bx - side * 0.44, py, 3.80), (0.10, 0.16, 5.20), bevel=0.015, mat_idx=5)
+
+    # Beveled vaulted ceiling over approach bridge (Z=7.4..8.2)
+    bm_add_box(bm_br, (0.0, 31.6, 7.85), (11.0, 7.8, 0.65), bevel=0.04, mat_idx=3)
+    for ry in (29.2, 31.6, 34.0):
+        bm_add_arch_rib(bm_br, (0.0, ry, 6.0), 9.6, 1.65, 0.55, 0.45, axis="X", segments=20, mat_idx=2)
+
+    # Beveled monolithic stone arch surround framing the opened Council Chamber portal at Y=35.1
+    bm_add_arch_rib(bm_br, (0.0, 35.1, 3.8), 4.9, 1.65, 0.85, 0.48, axis="X", segments=20, mat_idx=3)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_br, (side * 2.65, 35.1, 2.55), (0.55, 0.85, 2.75), bevel=0.05, mat_idx=2)
+        bm_add_box(bm_br_col, (side * 3.80, 35.1, 3.20), (2.70, 0.85, 4.40), bevel=0.0, mat_idx=0)
+
+    # Subtle Order 66 Glowing Orange Ember Flecks & Tiny Charred Ash Shards on Council Floor (Ref #21! FX_ = zero collision!)
+    # (No flat solid grey scorch discs blocking the travertine mosaic floor!)
+    bm_embers = bmesh.new()
+    rng_e = random.Random(2101)
+    ember_clusters = [(1.8, 39.2), (-2.2, 41.0), (0.6, 43.2), (-1.2, 38.6)]
+    for ex, ey in ember_clusters:
+        for _ in range(8):
+            ox = ex + rng_e.uniform(-0.85, 0.85)
+            oy = ey + rng_e.uniform(-0.85, 0.85)
+            rad = rng_e.uniform(0.015, 0.042)
+            bm_add_box(bm_embers, (ox, oy, 1.216), (rad * 1.35, rad, 0.012), bevel=0.003, mat_idx=4, rot_euler=(0, 0, rng_e.uniform(0, 3.14)))
+        for _ in range(5):
+            ox = ex + rng_e.uniform(-0.65, 0.65)
+            oy = ey + rng_e.uniform(-0.65, 0.65)
+            rad = rng_e.uniform(0.025, 0.065)
+            bm_add_box(bm_embers, (ox, oy, 1.212), (rad * 1.4, rad * 0.8, 0.008), bevel=0.002, mat_idx=7, rot_euler=(0, 0, rng_e.uniform(0, 3.14)))
+
+    # Invisible curved safety barrier around the panoramic Council windows (R=7.95m, excludes South doorway!)
+    bm_win_col = bmesh.new()
+    segs = 28
+    for i in range(segs):
+        a0 = 2.0 * math.pi * i / segs
+        a1 = 2.0 * math.pi * (i + 1) / segs
+        amid = 0.5 * (a0 + a1)
+        cx_p = math.cos(amid) * 7.95
+        cy_p = math.sin(amid) * 7.95
+        if cy_p < -6.0 and abs(cx_p) < 2.8:
+            continue
+        p0 = Vector((math.cos(a0) * 7.95, 42.0 + math.sin(a0) * 7.95, 1.20))
+        p1 = Vector((math.cos(a1) * 7.95, 42.0 + math.sin(a1) * 7.95, 1.20))
+        seg_v = p1 - p0
+        yaw = math.atan2(seg_v.y, seg_v.x)
+        mid = (p0 + p1) * 0.5
+        bm_add_box(
+            bm_win_col,
+            (mid.x, mid.y, 2.90),
+            (seg_v.length + 0.15, 0.30, 3.40),
+            bevel=0.0,
+            mat_idx=0,
+            rot_euler=(0.0, 0.0, yaw),
+        )
+
+    apply_box_uv(bm_br, 0.22)
+    apply_box_uv(bm_st_vis, 0.28)
+    apply_box_uv(bm_embers, 0.5)
+    finalize_bmesh_object("Council_ApproachBridge", bm_br, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Council_ApproachBridge-colonly", bm_br_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("Council_BridgeStairs", bm_st_vis, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Council_BridgeStairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("FX_Council_Order66Embers", bm_embers, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Council_WindowGuard-colonly", bm_win_col, material=mats["collider"], hide_render=True)
+
+    return export_glb(ENV_DIR / "temple_council_chamber.glb")
+
+
+# =============================================================================
+# ZONE 4: Holomap Amphitheater & Pitch-Dark Cloisters (temple_map_room.glb)
+# Matches Ref #8 Panel 1 + Refs #4 & #5!
+# Connects at X=-14, Y=[-4, +4]; Span: X [-42, -14], Y [-18, +18]
+# =============================================================================
+
+
+def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
+    print("\n=== Building Zone 4: Holomap Amphitheater & Dark Cloisters (Ref #8 P1 + Refs #4-5) ===")
+    clear_scene()
+    mats = build_shared_materials(tex)
+    mat_list = [
+        mats["slate_floor"],           # 0  Dark honed slate floor
+        mats["amphitheater_espresso"], # 1  Sleek dark warm-espresso / charcoal-bronze curved amphitheater stone (ZERO bricks!)
+        mats["bronze_gold"],           # 2  Dark brushed pewter-bronze trim (NO bright yellow!)
+        mats["monolithic_warm"],       # 3  Warm stone interior vestibule reveal
+        mats["dark_steel"],            # 4  Gunmetal Holomap pedestal & light-slit channel reveals
+        mats["slit_crisp_white"],      # 5  Razor-thin crisp white vertical recessed light slits (Ref #8 P1!)
+        mats["holo_cyan_trim"],        # 6  Holomap pedestal cyan emitter & console indicators
+        mats["cushion_crimson"],       # 7  Subtle recessed dark crimson-brown leather seating pads (Ref #8 P1!)
+        mats["cloister_stone"],        # 8  ZERO-emissive monolithic dark basalt stealth cloisters (ZERO bricks!)
+        mats["cove_warm_amber"],       # 9  Subtle warm golden base-wall cove uplighting (Ref #8 P1!)
+        mats["blast_door"],            # 10 Carved circular-emblem double blast doors (Ref #5!)
+        mats["holomap_globe"],         # 11 Translucent glowing blue Galactic Holomap sphere
+        mats["holomap_ring_cyan"],     # 12 Translucent glowing cyan tilted orbital rings
+        mats["holomap_ring_magenta"],  # 13 Subtle glowing crimson-magenta inner orbital ring (Ref #8 P1!)
+        mats["holomap_cone"],          # 14 Translucent upward holographic projector light cone
+    ]
+
+    HOLO_CX, HOLO_CY = -28.0, 9.2
+
+    # -------------------------------------------------------------------------
+    # A. Entry Cross-Foyer & Base Floor (X: [-42, -14], Y: [-18, +18], Z = 0.0)
+    # -------------------------------------------------------------------------
+    bm_floor = bmesh.new()
+    bm_add_box(bm_floor, (-28.0, 9.0, -0.35), (28.4, 18.4, 0.70), bevel=0.02, mat_idx=0)
+    bm_add_box(bm_floor, (-28.0, -9.0, -0.35), (28.4, 18.4, 0.70), bevel=0.02, mat_idx=8)
+    # Concentric dark-pewter compass inlays encircling the Holomap pedestal (Ref #8 Panel 1!)
+    bm_add_cylinder(bm_floor, (HOLO_CX, HOLO_CY, 0.008), 4.65, 4.65, 0.016, segments=48, mat_idx=2)
+    bm_add_cylinder(bm_floor, (HOLO_CX, HOLO_CY, 0.012), 4.30, 4.30, 0.016, segments=48, mat_idx=0)
+    bm_add_cylinder(bm_floor, (HOLO_CX, HOLO_CY, 0.016), 2.55, 2.55, 0.016, segments=48, mat_idx=2)
+    bm_add_cylinder(bm_floor, (HOLO_CX, HOLO_CY, 0.020), 2.38, 2.38, 0.016, segments=48, mat_idx=0)
+    # Circular inlaid floor medallion rings along cloister approach corridor (Ref #5!)
+    for ry_m in (-2.4, -7.8):
+        bm_add_cylinder(bm_floor, (-17.5, ry_m, 0.008), 1.65, 1.65, 0.012, segments=32, mat_idx=2)
+        bm_add_cylinder(bm_floor, (-17.5, ry_m, 0.012), 1.48, 1.48, 0.012, segments=32, mat_idx=8)
+    apply_box_uv(bm_floor, 0.24)
+    finalize_bmesh_object("MapRoom_Floor-col", bm_floor, materials=mat_list, uv_scale=None)
+
+    # -------------------------------------------------------------------------
+    # B. Northern Half: Sleek Curved Dark-Espresso Holomap Amphitheater (EXACT Ref #8 Panel 1!)
+    # -------------------------------------------------------------------------
+    bm_amph = bmesh.new()
+    bm_amph_col = bmesh.new()
+    bm_amph_st_vis = bmesh.new()
+    bm_amph_st_col = bmesh.new()
+
+    # 1. Central Machined Circular Holomap Pedestal Console (48 segs, Ref #8 Panel 1!)
+    ped_profile = [
+        (1.48, 0.00),
+        (1.38, 0.14),
+        (1.04, 0.32),
+        (0.92, 0.60),
+        (1.18, 0.74),
+        (1.88, 0.92),
+        (1.94, 1.04),
+        (1.76, 1.15),
+        (1.22, 1.18),
+        (1.06, 1.04),
+        (0.18, 1.04),
+    ]
+    bm_add_revolved_profile(bm_amph, (HOLO_CX, HOLO_CY), ped_profile, segments=48, mat_idx=4)
+    # Metallic outer bezel rim around console lip
+    bm_add_torus_ring(bm_amph, (HOLO_CX, HOLO_CY, 1.05), 1.92, 0.045, major_segs=48, minor_segs=10, mat_idx=2)
+    # Glowing cyan central holoprojector lens ring & 8 subtle console indicators
+    bm_add_cylinder(bm_amph, (HOLO_CX, HOLO_CY, 1.06), 0.76, 0.64, 0.06, segments=36, mat_idx=6)
+    bm_add_cylinder(bm_amph, (HOLO_CX, HOLO_CY, 1.09), 0.44, 0.44, 0.04, segments=32, mat_idx=4)
+    for k in range(8):
+        ang = k * math.pi * 0.25 + math.pi * 0.125
+        kx = HOLO_CX + math.cos(ang) * 1.48
+        ky = HOLO_CY + math.sin(ang) * 1.48
+        bm_add_box(bm_amph, (kx, ky, 1.16), (0.34, 0.14, 0.04), bevel=0.012, mat_idx=6, rot_euler=(0.0, 0.0, ang + math.pi * 0.5))
+    bm_add_cylinder(bm_amph_col, (HOLO_CX, HOLO_CY, 0.58), 1.88, 1.88, 1.16, segments=16, mat_idx=0)
+
+    # 2. Truly Smooth Continuous Curved Concentric Amphitheater Seating Tiers (Ref #8 Panel 1!)
+    # Two grand sweeping semicircular seating banks flanking the central monumental staircase!
+    tier_specs = [
+        (4.85, 6.25, 0.00, 0.44),
+        (6.25, 7.65, 0.40, 0.90),
+        (7.65, 9.05, 0.86, 1.36),
+        (9.05, 10.65, 1.32, 1.82),
+    ]
+    arc_segments = [(14.0, 77.0), (103.0, 166.0)]
+    for r_in, r_out, z_bot, z_top in tier_specs:
+        for deg0, deg1 in arc_segments:
+            # Smooth continuous curved dark-espresso stone tier with crisp beveled nosing!
+            bm_add_curved_arc_tier(
+                bm_amph,
+                (HOLO_CX, HOLO_CY),
+                r_in,
+                r_out,
+                0.0,
+                z_top,
+                deg0,
+                deg1,
+                segments=24,
+                mat_idx=1,
+                top_bevel=0.04,
+            )
+            # Subtle recessed dark toe-kick shadow strip at riser base
+            bm_add_curved_arc_tier(
+                bm_amph,
+                (HOLO_CX, HOLO_CY),
+                r_in - 0.03,
+                r_in + 0.03,
+                z_top - 0.09,
+                z_top - 0.02,
+                deg0,
+                deg1,
+                segments=24,
+                mat_idx=2,
+                top_bevel=0.01,
+            )
+            # Smooth collision arc
+            bm_add_curved_arc_tier(
+                bm_amph_col,
+                (HOLO_CX, HOLO_CY),
+                r_in,
+                r_out,
+                0.0,
+                z_top,
+                deg0,
+                deg1,
+                segments=12,
+                mat_idx=0,
+                top_bevel=0.0,
+            )
+            # Subtle recessed dark crimson-brown leather bench cushions flush-set along curved tier (Ref #8 Panel 1!)
+            n_pads = 5
+            pad_span = (deg1 - deg0) / n_pads
+            for p_i in range(n_pads):
+                p_d0 = deg0 + p_i * pad_span + 1.8
+                p_d1 = deg0 + (p_i + 1) * pad_span - 1.8
+                bm_add_curved_arc_tier(
+                    bm_amph,
+                    (HOLO_CX, HOLO_CY),
+                    r_in + 0.24,
+                    r_out - 0.28,
+                    z_top - 0.01,
+                    z_top + 0.045,
+                    p_d0,
+                    p_d1,
+                    segments=6,
+                    mat_idx=7,
+                    top_bevel=0.015,
+                )
+
+    # 3. Monumental Wide Dark-Stone Central Staircase + Smooth Sloped Monolithic Parapets + Arched Upper Vestibule (Ref #8 P1!)
+    bm_add_stair_flight(
+        bm_amph_st_vis,
+        bm_amph_st_col,
+        (HOLO_CX, HOLO_CY + 4.45, 0.0),
+        (HOLO_CX, HOLO_CY + 8.35, 1.82),
+        width=2.70,
+        step_count=11,
+        mat_tread=1,
+        mat_trim=1,  # Smooth monolithic dark-espresso stone parapets (NO bright yellow gold!)
+        add_balustrades=True,
+        balustrade_height=0.82,
+        balustrade_thick=0.34,
+    )
+    # Recessed glowing arched upper vestibule portal directly at the top of the stairs (exact Ref #8 Panel 1!)
+    vest_y = HOLO_CY + 8.65  # Y = 17.85
+    bm_add_box(bm_amph, (HOLO_CX, vest_y - 0.05, 1.82 + 1.55), (2.75, 0.45, 3.10), bevel=0.04, mat_idx=4)
+    # Warm softly-lit vestibule inner corridor reveal inside the arched portal
+    bm_add_box(bm_amph, (HOLO_CX, vest_y + 0.14, 1.82 + 1.48), (1.95, 0.12, 2.85), bevel=0.02, mat_idx=9)
+    # Sculpted stone vestibule jambs & curved arch ring
+    for sx in (-1.18, 1.18):
+        bm_add_box(bm_amph, (HOLO_CX + sx, vest_y - 0.22, 1.82 + 1.25), (0.38, 0.56, 2.50), bevel=0.04, mat_idx=1)
+    bm_add_arch_rib(bm_amph, (HOLO_CX, vest_y - 0.22, 1.82 + 2.25), 2.10, 0.92, 0.58, 0.34, axis="X", segments=20, mat_idx=1)
+    bm_add_arch_rib(bm_amph, (HOLO_CX, vest_y - 0.26, 1.82 + 2.25), 2.02, 0.88, 0.16, 0.10, axis="X", segments=20, mat_idx=2)
+
+    # 4. Smooth Curved Semicircular Amphitheater Perimeter Wall + Tall Dark Piers + Razor-Thin White Vertical Light Slits + Warm Base Cove!
+    # Curved outer amphitheater drum wall (clamped nicely inside X=[-41.7, -14.3], Y=[0.6, 18.0]!)
+    R_CURVE = 11.45
+    wall_segs = 36
+    # Build smooth curved backing wall behind the tiered seating (azimuth -6°..+186°)
+    w_pts = []
+    for i in range(wall_segs + 1):
+        ang = math.radians(-8.0 + 196.0 * (i / wall_segs))
+        wx = max(-41.8, min(-14.2, HOLO_CX + math.cos(ang) * (R_CURVE + 0.45)))
+        wy = max(0.5, min(17.95, HOLO_CY + math.sin(ang) * (R_CURVE + 0.45)))
+        w_pts.append((wx, wy, ang))
+    for i in range(wall_segs):
+        x0, y0, _ = w_pts[i]
+        x1, y1, _ = w_pts[i + 1]
+        # Skip curved wall directly across the recessed arched vestibule doorway at top of stairs!
+        if abs(0.5 * (x0 + x1) - HOLO_CX) < 1.35 and 0.5 * (y0 + y1) > 17.2:
+            continue
+        seg_v = Vector((x1 - x0, y1 - y0, 0.0))
+        slen = seg_v.length
+        if slen < 0.05:
+            continue
+        yaw_w = math.atan2(seg_v.y, seg_v.x)
+        mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+        bm_add_box(bm_amph, (mx, my, 5.4), (slen + 0.14, 0.55, 10.8), bevel=0.02, mat_idx=1, rot_euler=(0, 0, yaw_w))
+        bm_add_box(bm_amph_col, (mx, my, 5.4), (slen + 0.14, 0.60, 10.8), bevel=0.0, mat_idx=0, rot_euler=(0, 0, yaw_w))
+        # Subtle Ref #8 Panel 1 warm golden cove uplight strip along curved wall base (Z=1.84..2.06)!
+        nx = -seg_v.y / slen
+        ny = seg_v.x / slen
+        # Ensure normal points inward toward (HOLO_CX, HOLO_CY)
+        if nx * (HOLO_CX - mx) + ny * (HOLO_CY - my) < 0.0:
+            nx, ny = -nx, -ny
+        bm_add_box(bm_amph, (mx + nx * 0.30, my + ny * 0.30, 1.98), (slen * 0.92, 0.08, 0.22), bevel=0.01, mat_idx=9, rot_euler=(0, 0, yaw_w))
+
+    # Tall sleek dark-espresso perimeter wall piers with RAZOR-THIN crisp white vertical architectural light slits (EXACT Ref #8 P1!)
+    for k in range(13):
+        ang = math.radians(-6.0 + k * (192.0 / 12.0))
+        # Leave clean clearance right in front of the central arched vestibule doorway (ang ~ 90°)
+        if abs(math.degrees(ang) - 90.0) < 8.0:
+            continue
+        px = max(-41.3, min(-14.7, HOLO_CX + math.cos(ang) * (R_CURVE - 0.12)))
+        py = max(0.8, min(17.55, HOLO_CY + math.sin(ang) * (R_CURVE - 0.12)))
+        yaw = ang + math.pi * 0.5
+        # Sleek twin-fluted dark-espresso architectural pier with recessed center channel
+        bm_add_box(bm_amph, (px, py, 5.4), (0.78, 0.72, 10.8), bevel=0.08, mat_idx=1, rot_euler=(0.0, 0.0, yaw))
+        bm_add_box(bm_amph, (px, py, 1.92), (0.94, 0.88, 0.26), bevel=0.04, mat_idx=2, rot_euler=(0.0, 0.0, yaw))
+        bm_add_box(bm_amph_col, (px, py, 5.0), (0.86, 0.82, 10.0), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, yaw))
+        # Dark recessed metal light-slit channel + RAZOR-THIN crisp white vertical architectural light slit (0.075m wide!)
+        in_x = -math.cos(ang)
+        in_y = -math.sin(ang)
+        bm_add_box(bm_amph, (px + in_x * 0.36, py + in_y * 0.36, 5.95), (0.18, 0.08, 8.0), bevel=0.01, mat_idx=4, rot_euler=(0.0, 0.0, yaw))
+        bm_add_box(bm_amph, (px + in_x * 0.39, py + in_y * 0.39, 5.95), (0.075, 0.05, 7.85), bevel=0.008, mat_idx=5, rot_euler=(0.0, 0.0, yaw))
+
+    # Amphitheater Coffered Dome Ceiling (Z=10.2..12.2, smooth dark-espresso!)
+    bm_amph_ceil = bmesh.new()
+    bm_add_box(bm_amph_ceil, (-28.0, 9.0, 11.6), (28.8, 18.8, 0.70), bevel=0.0, mat_idx=1)
+    dome_prof = [
+        (11.6, 9.8),
+        (10.2, 10.35),
+        (8.6, 10.90),
+        (6.4, 11.35),
+        (3.8, 11.45),
+    ]
+    bm_add_revolved_profile(bm_amph_ceil, (HOLO_CX, HOLO_CY), dome_prof, segments=40, mat_idx=1, cap_bottom=False, cap_top=True)
+    bm_add_torus_ring(bm_amph_ceil, (HOLO_CX, HOLO_CY, 11.35), 3.85, 0.16, major_segs=40, minor_segs=12, mat_idx=2)
+    apply_box_uv(bm_amph_ceil, 0.20)
+    finalize_bmesh_object("MapRoom_AmphitheaterCeiling", bm_amph_ceil, materials=mat_list, uv_scale=None)
+
+    # 5. Iconic Translucent Glowing Blue Galactic Holomap Projection (EXACT Ref #8 Panel 1! FX_ = zero collision!)
+    bm_holo = bmesh.new()
+    HOLO_Z = 2.88
+    # Translucent upward cyan projector light beam cone from pedestal lens (Z=1.08 -> 2.75)
+    cone_segs = 28
+    uv_h = bm_holo.loops.layers.uv.verify()
+    c_bot, c_top = [], []
+    for s in range(cone_segs + 1):
+        ang = 2.0 * math.pi * (s / cone_segs)
+        ca, sa = math.cos(ang), math.sin(ang)
+        c_bot.append(bm_holo.verts.new((HOLO_CX + ca * 0.48, HOLO_CY + sa * 0.48, 1.08)))
+        c_top.append(bm_holo.verts.new((HOLO_CX + ca * 1.28, HOLO_CY + sa * 1.28, 2.72)))
+    for s in range(cone_segs):
+        u0, u1 = s / cone_segs, (s + 1) / cone_segs
+        f = bm_holo.faces.new((c_bot[s], c_bot[s + 1], c_top[s + 1], c_top[s]))
+        f.material_index = 14
+        for lp, uv in zip(f.loops, [(u0, 0.04), (u1, 0.04), (u1, 0.96), (u0, 0.96)]):
+            lp[uv_h].uv = uv
+
+    # Outer translucent holographic blue galactic sphere (R=1.36m) + luminous inner core (R=0.58m)
+    bm_add_uv_sphere(bm_holo, (HOLO_CX, HOLO_CY, HOLO_Z), 1.36, segments=32, rings=20, mat_idx=11)
+    bm_add_uv_sphere(bm_holo, (HOLO_CX, HOLO_CY, HOLO_Z), 0.62, segments=24, rings=14, mat_idx=11)
+
+    # Ref #8 Panel 1 iconic thin tilted cyan orbital trajectories + crimson-magenta equatorial tracking ring!
+    bm_add_torus_ring(bm_holo, (HOLO_CX, HOLO_CY, HOLO_Z), 1.48, 0.022, major_segs=56, minor_segs=8, mat_idx=13, rot_euler=(math.radians(14), math.radians(-10), 0.0))
+    bm_add_torus_ring(bm_holo, (HOLO_CX, HOLO_CY, HOLO_Z), 1.72, 0.018, major_segs=56, minor_segs=8, mat_idx=12, rot_euler=(math.radians(-18), math.radians(12), math.radians(20)))
+    bm_add_torus_ring(bm_holo, (HOLO_CX, HOLO_CY, HOLO_Z + 0.12), 2.85, 0.020, major_segs=64, minor_segs=8, mat_idx=12, rot_euler=(math.radians(16), math.radians(18), math.radians(-15)))
+    bm_add_torus_ring(bm_holo, (HOLO_CX - 0.55, HOLO_CY + 0.25, HOLO_Z + 0.26), 4.15, 0.022, major_segs=72, minor_segs=8, mat_idx=12, rot_euler=(math.radians(12), math.radians(-16), math.radians(10)))
+
+    # Secondary smaller orbiting glowing blue holographic planetoid (exact Ref #8 Panel 1 upper-left planetoid!)
+    bm_add_uv_sphere(bm_holo, (HOLO_CX - 2.95, HOLO_CY + 1.45, HOLO_Z + 0.45), 0.34, segments=20, rings=12, mat_idx=11)
+    bm_add_torus_ring(bm_holo, (HOLO_CX - 2.95, HOLO_CY + 1.45, HOLO_Z + 0.45), 0.52, 0.014, major_segs=32, minor_segs=6, mat_idx=12, rot_euler=(math.radians(24), math.radians(-12), 0.0))
+
+    # Glowing star-system node clusters orbiting the outer rings
+    rng_s = random.Random(808)
+    for r_orb, n_pts in ((1.72, 8), (2.85, 12), (4.15, 14)):
+        for p_i in range(n_pts):
+            a_p = 2.0 * math.pi * p_i / n_pts + rng_s.uniform(-0.12, 0.12)
+            sx = HOLO_CX + math.cos(a_p) * r_orb
+            sy = HOLO_CY + math.sin(a_p) * r_orb
+            sz = HOLO_Z + math.sin(a_p * 2.0) * 0.42 + rng_s.uniform(-0.18, 0.22)
+            bm_add_uv_sphere(bm_holo, (sx, sy, sz), rng_s.uniform(0.032, 0.068), segments=10, rings=6, mat_idx=12)
+
+    finalize_bmesh_object("FX_MapRoom_HolomapProjection", bm_holo, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
+
+    apply_box_uv(bm_amph, 0.24)
+    apply_box_uv(bm_amph_st_vis, 0.28)
+    finalize_bmesh_object("MapRoom_Amphitheater", bm_amph, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("MapRoom_Amphitheater-colonly", bm_amph_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("MapRoom_AmphStairs", bm_amph_st_vis, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("MapRoom_AmphStairs_ramp-colonly", bm_amph_st_col, material=mats["collider"], hide_render=True)
+
+    # -------------------------------------------------------------------------
+    # C. Southern Half (Y: [-18, 0]): PITCH-DARK MEDITATION CLOISTERS & STEALTH CORRIDORS
+    # ZERO emissive light! Pure monolithic dark Temple basalt stonework (ZERO bricks!) + Ref #5 blast doors!
+    # -------------------------------------------------------------------------
+    bm_cl = bmesh.new()
+    bm_cl_col = bmesh.new()
+
+    bm_add_box(bm_cl, (-28.0, -0.4, 5.8), (16.6, 0.90, 11.6), bevel=0.05, mat_idx=8)
+    bm_add_box(bm_cl_col, (-28.0, -0.4, 5.8), (16.6, 0.90, 11.6), bevel=0.0, mat_idx=0)
+    for ax_c, aw_c in ((-17.5, 4.4), (-38.4, 4.2)):
+        bm_add_box(bm_cl, (ax_c, -0.4, 8.0), (aw_c, 0.90, 7.2), bevel=0.04, mat_idx=8)
+        bm_add_box(bm_cl_col, (ax_c, -0.4, 8.0), (aw_c, 0.90, 7.2), bevel=0.0, mat_idx=0)
+        bm_add_arch_rib(bm_cl, (ax_c, -0.4, 2.7), aw_c - 0.3, 1.5, 1.05, 0.42, axis="X", segments=18, mat_idx=8)
+        # Partially parted Ref #5 circular-emblem carved double blast door leaves framing stealth passage!
+        for d_side in (-1.0, 1.0):
+            bm_add_box(bm_cl, (ax_c + d_side * (aw_c * 0.41), -0.4, 2.05), (0.68, 0.28, 4.10), bevel=0.03, mat_idx=10)
+
+    bm_add_box(bm_cl, (-28.0, -9.2, 5.55), (28.6, 18.2, 0.70), bevel=0.0, mat_idx=8)
+
+    cloister_cols_x = (-36.5, -31.0, -25.0, -19.5)
+    cloister_cols_y = (-5.2, -10.8, -15.4)
+    for cx_c in cloister_cols_x:
+        for cy_c in cloister_cols_y:
+            bm_add_box(bm_cl, (cx_c, cy_c, 2.60), (0.88, 0.88, 5.20), bevel=0.12, mat_idx=8)
+            bm_add_box(bm_cl, (cx_c, cy_c, 0.32), (1.16, 1.16, 0.64), bevel=0.06, mat_idx=8)
+            bm_add_box(bm_cl, (cx_c, cy_c, 4.88), (1.14, 1.14, 0.56), bevel=0.06, mat_idx=8)
+            bm_add_box(bm_cl_col, (cx_c, cy_c, 2.60), (0.98, 0.98, 5.20), bevel=0.0, mat_idx=0)
+
+    for cy_c in cloister_cols_y:
+        for x0, x1 in ((-36.5, -31.0), (-31.0, -25.0), (-25.0, -19.5)):
+            bm_add_arch_rib(bm_cl, (0.5 * (x0 + x1), cy_c, 3.65), (x1 - x0) - 0.8, 1.35, 0.65, 0.38, axis="X", segments=16, mat_idx=8)
+    for cx_c in cloister_cols_x:
+        for y0, y1 in ((-15.4, -10.8), (-10.8, -5.2)):
+            bm_add_arch_rib(bm_cl, (cx_c, 0.5 * (y0 + y1), 3.65), (y1 - y0) - 0.8, 1.35, 0.65, 0.38, axis="Y", segments=16, mat_idx=8)
+
+    full_partitions = [
+        (-28.0, -8.0, 0.72, 4.8, 5.2),
+        (-33.8, -13.1, 4.6, 0.72, 5.2),
+        (-22.2, -8.0, 4.6, 0.72, 5.2),
+    ]
+    for px, py, sx, sy, sz in full_partitions:
+        bm_add_box(bm_cl, (px, py, sz * 0.5), (sx, sy, sz), bevel=0.06, mat_idx=8)
+        bm_add_box(bm_cl_col, (px, py, sz * 0.5), (sx, sy, sz), bevel=0.0, mat_idx=0)
+
+    low_partitions = [
+        (-22.2, -13.1, 3.6, 0.48, 1.15),
+        (-28.0, -13.1, 0.48, 3.2, 1.15),
+        (-33.8, -7.8, 3.4, 0.48, 1.15),
+        (-17.2, -10.8, 0.48, 3.2, 1.15),
+        (-28.0, -3.2, 3.8, 0.48, 1.15),
+        (-38.8, -10.8, 2.8, 0.48, 1.15),
+    ]
+    for px, py, sx, sy, sz in low_partitions:
+        bm_add_box(bm_cl, (px, py, sz * 0.5), (sx, sy, sz), bevel=0.05, mat_idx=8)
+        bm_add_box(bm_cl, (px, py, sz + 0.04), (sx + 0.14, sy + 0.14, 0.10), bevel=0.03, mat_idx=8)
+        bm_add_box(bm_cl_col, (px, py, sz * 0.55), (sx + 0.08, sy + 0.08, sz + 0.10), bevel=0.0, mat_idx=0)
+
+    for ax in (-37.5, -31.5, -24.5, -18.5):
+        for dx in (-1.35, 1.35):
+            bm_add_box(bm_cl, (ax + dx, -17.1, 2.60), (0.52, 1.80, 5.20), bevel=0.06, mat_idx=8)
+            bm_add_box(bm_cl_col, (ax + dx, -17.1, 2.60), (0.56, 1.80, 5.20), bevel=0.0, mat_idx=0)
+        bm_add_arch_rib(bm_cl, (ax, -16.4, 3.1), 2.2, 1.2, 0.65, 0.35, axis="X", segments=16, mat_idx=8)
+    for ay in (-13.0, -6.5):
+        for dy in (-1.35, 1.35):
+            bm_add_box(bm_cl, (-41.1, ay + dy, 2.60), (1.80, 0.52, 5.20), bevel=0.06, mat_idx=8)
+            bm_add_box(bm_cl_col, (-41.1, ay + dy, 2.60), (1.80, 0.56, 5.20), bevel=0.0, mat_idx=0)
+        bm_add_arch_rib(bm_cl, (-40.4, ay, 3.1), 2.2, 1.2, 0.65, 0.35, axis="Y", segments=16, mat_idx=8)
+
+    # -------------------------------------------------------------------------
+    # D. Map Room Outer Perimeter Walls (connecting to Grand Hall at X=-14, Y=[-4,+4])
+    # -------------------------------------------------------------------------
+    bm_walls = bmesh.new()
+    bm_walls_col = bmesh.new()
+    bm_add_box(bm_walls, (-42.35, 0.0, 6.0), (0.70, 36.8, 12.0), bevel=0.02, mat_idx=8)
+    bm_add_box(bm_walls_col, (-42.35, 0.0, 6.0), (0.70, 36.8, 12.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (-28.0, 18.35, 6.0), (28.8, 0.70, 12.0), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (-28.0, 18.35, 6.0), (28.8, 0.70, 12.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (-28.0, -18.35, 3.0), (28.8, 0.70, 6.0), bevel=0.02, mat_idx=8)
+    bm_add_box(bm_walls_col, (-28.0, -18.35, 3.0), (28.8, 0.70, 6.0), bevel=0.0, mat_idx=0)
+    for y0, y1, m_i in ((-18.4, -4.0, 8), (4.0, 18.4, 1)):
+        bm_add_box(bm_walls, (-13.65, 0.5 * (y0 + y1), 6.0), (0.70, y1 - y0, 12.0), bevel=0.02, mat_idx=m_i)
+        bm_add_box(bm_walls_col, (-13.65, 0.5 * (y0 + y1), 6.0), (0.70, y1 - y0, 12.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (-13.65, 0.0, 9.1), (0.70, 8.2, 5.8), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (-13.65, 0.0, 9.1), (0.70, 8.2, 5.8), bevel=0.0, mat_idx=0)
+
+    apply_box_uv(bm_cl, 0.24)
+    apply_box_uv(bm_walls, 0.22)
+    finalize_bmesh_object("MapRoom_DarkCloisters", bm_cl, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("MapRoom_DarkCloisters-colonly", bm_cl_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("MapRoom_Walls", bm_walls, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("MapRoom_Walls-colonly", bm_walls_col, material=mats["collider"], hide_render=True)
+
+    return export_glb(ENV_DIR / "temple_map_room.glb")
+
+
+# =============================================================================
+# ZONE 5: Exterior Night Terrace, Burning Ziggurat & 360 Coruscant Skyline
+# (temple_terrace_skyline.glb) — Matches Refs #0, #1, #2, #3 & #21!
+# Connects at Y=-28, X=[-10, +10]; Terrace: X [-26, +26], Y [-50, -28]
+# =============================================================================
+
+
+def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
+    print("\n=== Building Zone 5: Exterior Night Terrace, Burning Ziggurat & 360 Coruscant Skyline ===")
+    clear_scene()
+    mats = build_shared_materials(tex)
+    mat_list = [
+        mats["terrace_deck"],          # 0  Dark wet-stone reflective veranda deck (Refs #1 & #3!)
+        mats["terrace_facade"],        # 1  Smooth dark weathered monolithic battered slate facade (ZERO bricks!)
+        mats["bronze_gold"],           # 2  Dark brushed pewter-bronze architectural trim
+        mats["dark_steel"],            # 3  Matte black lamp poles, frames & spire crowns
+        mats["lamp_ivory"],            # 4  Warm-ivory frosted vertical cylindrical lanterns (Refs #1 & #3!)
+        mats["sconce_amber"],          # 5  Warm illuminated basal colonnade slits & alcove headers
+        mats["coruscant_tower"],       # 6  Ultra-fine dark Art-Deco skyscraper facade atlas
+        mats["ziggurat_burning"],      # 7  Dark battered monolithic burning Temple ziggurat (Ref #0!)
+        mats["marble_cream"],          # 8  Honed travertine portal apron & corner buttress accents
+        mats["scorched_stone"],        # 9  LAAT scorch marks
+        mats["coruscant_spire_dark"],  # 10 Unlit dark metallic bullet-domes, spire tops & antennas
+        mats["coruscant_storm_sky"],   # 11 2048x1024 dramatic stormy nocturnal Coruscant cloud sky dome (Ref #21 & #0!)
+        mats["cloud_mist_ring"],       # 12 Translucent atmospheric storm-cloud mist ring
+        mats["traffic_amber"],         # 13 Distant horizontal speeder traffic headlights (Ref #21 & #3!)
+        mats["traffic_red"],           # 14 Distant speeder traffic taillights
+        mats["fire_smoke_plume"],      # 15 Translucent fiery orange Order 66 smoke & flame plumes (Ref #0!)
+        mats["beacon_red"],            # 16 Tiny red Temple facade security indicator dots (Ref #1!)
+    ]
+
+    # -------------------------------------------------------------------------
+    # A. Playable Exterior Wet-Stone Terrace Deck, Sloped Buttressed Facade & Sleek Pole Lamps (Refs #1 & #3!)
+    # -------------------------------------------------------------------------
+    bm_deck = bmesh.new()
+    bm_deck_col = bmesh.new()
+    bm_st_vis = bmesh.new()
+    bm_st_col = bmesh.new()
+
+    # Main exterior wet-stone terrace deck Z=0.0 (X: [-26, +26], Y: [-50, -28]) + cantilevered sub-plinth
+    bm_add_box(bm_deck, (0.0, -39.0, -0.55), (52.4, 22.4, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (0.0, -39.0, -3.50), (49.0, 20.0, 4.80), bevel=0.25, mat_idx=1)
+    bm_add_box(bm_deck_col, (0.0, -39.0, -0.55), (52.4, 22.4, 1.10), bevel=0.0, mat_idx=0)
+
+    # Raised central entrance apron Z=0.40 matching Grand Hall South breach doorway (X:[-6.2,+6.2], Y:[-32,-28])
+    bm_add_box(bm_deck, (0.0, -30.0, 0.20), (12.4, 4.20, 0.40), bevel=0.04, mat_idx=8)
+    bm_add_box(bm_deck_col, (0.0, -30.0, 0.20), (12.4, 4.20, 0.40), bevel=0.0, mat_idx=0)
+
+    # Wide Ceremonial Exterior Steps descending from apron (Y=-32, Z=0.40) to Terrace Deck (Y=-34.8, Z=0.00)
+    bm_add_stair_flight(
+        bm_st_vis,
+        bm_st_col,
+        (0.0, -34.8, 0.0),
+        (0.0, -32.0, 0.40),
+        width=11.8,
+        step_count=4,
+        mat_tread=0,
+        mat_trim=2,
+        add_balustrades=True,
+        balustrade_height=0.88,
+        balustrade_thick=0.34,
+    )
+
+    # Subtle recessed pewter octagonal landing pad rings & scorched LAAT marks
+    for lx in (-12.5, 0.0, 12.5):
+        bm_add_cylinder(bm_deck, (lx, -42.5, 0.010), 4.6, 4.6, 0.018, segments=28, mat_idx=2)
+        bm_add_cylinder(bm_deck, (lx, -42.5, 0.014), 4.35, 4.35, 0.018, segments=28, mat_idx=0)
+    bm_add_cylinder(bm_deck, (-6.5, -39.5, 0.018), 2.3, 1.9, 0.012, segments=18, mat_idx=9)
+    bm_add_cylinder(bm_deck, (8.5, -44.0, 0.018), 2.7, 2.1, 0.012, segments=18, mat_idx=9)
+
+    # Smooth Dark Weathered Sloped Battered Temple South Facade & Angled Buttress Ribs (EXACT Ref #1! ZERO bricks!)
+    for side in (-1.0, 1.0):
+        # Outer battered/sloped monolithic Temple facade wings X = ±[14.2, 26.2], tilting gracefully back ~7°!
+        bm_add_box(
+            bm_deck,
+            (side * 20.2, -26.8, 8.8),
+            (12.2, 2.2, 18.2),
+            bevel=0.10,
+            mat_idx=1,
+            rot_euler=(math.radians(-7.5), 0.0, 0.0),
+        )
+        bm_add_box(bm_deck_col, (side * 20.2, -27.7, 9.0), (12.2, 1.4, 18.0), bevel=0.0, mat_idx=0)
+        # Upper continuous monolithic cornice frieze capping the South facade cleanly at Z=16.8
+        bm_add_box(bm_deck, (side * 19.6, -25.8, 16.9), (13.4, 2.4, 1.15), bevel=0.08, mat_idx=2)
+
+        # Monumental Ref #1 angled diagonal structural buttress piers sweeping from terrace up into Temple wall!
+        for bx in (11.4, 16.4, 21.4, 25.4):
+            bm_add_box(
+                bm_deck,
+                (side * bx, -28.45, 8.6),
+                (1.08, 2.15, 18.0),
+                bevel=0.10,
+                mat_idx=1,
+                rot_euler=(math.radians(-12.5), 0.0, 0.0),
+            )
+            # Sleek chamfered Ref #1 buttress shoe plinth foot resting on terrace deck
+            bm_add_box(bm_deck, (side * bx, -29.85, 0.48), (1.36, 1.95, 0.96), bevel=0.06, mat_idx=2)
+            bm_add_box(bm_deck_col, (side * bx, -29.1, 4.5), (1.28, 2.15, 9.0), bevel=0.0, mat_idx=0)
+            # Tiny Ref #1 red security beacon dot mounted partway up buttress wall
+            bm_add_box(bm_deck, (side * bx, -29.12, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
+
+        # Authentic Ref #1 Recessed Illuminated Arched Jedi Temple Doorway Alcoves along outer wings!
+        for dx in (13.9, 18.9, 23.4):
+            # Dark chamfered arched doorway surround frame
+            bm_add_box(bm_deck, (side * dx, -28.15, 1.65), (1.92, 0.36, 3.30), bevel=0.06, mat_idx=3)
+            bm_add_arch_rib(bm_deck, (side * dx, -28.15, 2.95), 1.68, 0.72, 0.38, 0.24, axis="X", segments=16, mat_idx=3)
+            # Recessed arched ribbed illuminated inner doorway panel (Ref #1 right side!)
+            bm_add_box(bm_deck, (side * dx, -28.05, 1.68), (1.42, 0.14, 3.15), bevel=0.03, mat_idx=2)
+            # Vertical glowing warm sliver inside arched doorway & illuminated header emblem strip above arch!
+            bm_add_box(bm_deck, (side * dx, -28.13, 1.68), (0.28, 0.06, 2.85), bevel=0.01, mat_idx=4)
+            bm_add_box(bm_deck, (side * dx, -28.26, 3.92), (0.76, 0.10, 0.14), bevel=0.02, mat_idx=4)
+
+    # Sleek low dark tactical cover curb/parapet along open drop-off edges (keeping open Coruscant skyline view!)
+    bm_add_box(bm_deck, (0.0, -49.68, 0.42), (51.8, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, -49.68, 0.88), (52.0, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (0.0, -49.68, 0.90), (52.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_deck, (side * 25.68, -39.0, 0.42), (0.58, 22.0, 0.84), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (side * 25.68, -39.0, 0.88), (0.68, 22.2, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 25.68, -39.0, 0.90), (0.80, 22.4, 1.80), bevel=0.0, mat_idx=0)
+        # Mid-terrace low cover walls flanking the approach steps (1.05m tactical cover)
+        bm_add_box(bm_deck, (side * 15.5, -36.5, 0.50), (5.0, 0.50, 1.00), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (side * 15.5, -36.5, 1.04), (5.15, 0.60, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 15.5, -36.5, 0.58), (5.2, 0.62, 1.16), bevel=0.0, mat_idx=0)
+
+    # 10 Iconic Tall Ultra-Sleek Thin Dark Pole Lamps with Warm-Ivory Frosted Vertical Cylindrical Lanterns (Refs #1 & #3!)
+    lamp_coords = [
+        (-24.2, -33.5), (24.2, -33.5),
+        (-24.2, -41.5), (24.2, -41.5),
+        (-16.5, -48.6), (16.5, -48.6),
+        (-7.0, -48.6),  (7.0, -48.6),
+        (-7.4, -36.2),  (7.4, -36.2),
+    ]
+    for lx, ly in lamp_coords:
+        # Sleek tapered dark-steel Ref #1/#3 base plinth (slender & architectural, NOT chunky!)
+        lamp_base = [
+            (0.32, 0.00),
+            (0.28, 0.16),
+            (0.18, 0.34),
+            (0.11, 0.54),
+            (0.068, 0.66),
+        ]
+        bm_add_revolved_profile(bm_deck, (lx, ly), lamp_base, segments=24, mat_idx=3)
+        # Ultra-sleek thin matte-black vertical pole shaft (Z=0.66..2.46, r=0.056m!)
+        bm_add_cylinder(bm_deck, (lx, ly, 1.56), 0.058, 0.052, 1.82, segments=24, mat_idx=3)
+        # Crisp machined pewter-bronze neck collar
+        bm_add_cylinder(bm_deck, (lx, ly, 2.48), 0.105, 0.115, 0.10, segments=24, mat_idx=2)
+        # Tall sleek warm-ivory frosted vertical cylindrical lantern tube (Z=2.53..3.91, Ref #1!)
+        bm_add_cylinder(bm_deck, (lx, ly, 3.22), 0.105, 0.105, 1.38, segments=24, mat_idx=4)
+        # Sleek tapered dark cap finial
+        bm_add_cylinder(bm_deck, (lx, ly, 3.98), 0.118, 0.058, 0.14, segments=24, mat_idx=3)
+        bm_add_cylinder(bm_deck_col, (lx, ly, 1.9), 0.30, 0.14, 3.8, segments=10, mat_idx=0)
+
+    apply_box_uv(bm_deck, 0.20)
+    apply_box_uv(bm_st_vis, 0.28)
+    finalize_bmesh_object("Terrace_Deck", bm_deck, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("Terrace_Deck-colonly", bm_deck_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("Terrace_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Terrace_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+
+    # -------------------------------------------------------------------------
+    # B. Monumental Smooth Dark Burning Jedi Temple Ziggurat & 5 Ultra-Slender Spires (EXACT Ref #0!)
+    # Cleanly setback behind South Wall (Y = [-26.2, +24.2], Z = 16.8..42.5) — ZERO clipping over doorway!
+    # -------------------------------------------------------------------------
+    bm_zig = bmesh.new()
+    uv_zig = bm_zig.loops.layers.uv.verify()
+
+    def add_ziggurat_tier(cx, cy, z0, z1, wx0, wy0, wx1, wy1, mat_i, v0_uv=0.0, v1_uv=1.0):
+        v0 = [
+            bm_zig.verts.new((cx - wx0 * 0.5, cy - wy0 * 0.5, z0)),
+            bm_zig.verts.new((cx + wx0 * 0.5, cy - wy0 * 0.5, z0)),
+            bm_zig.verts.new((cx + wx0 * 0.5, cy + wy0 * 0.5, z0)),
+            bm_zig.verts.new((cx - wx0 * 0.5, cy + wy0 * 0.5, z0)),
+        ]
+        v1 = [
+            bm_zig.verts.new((cx - wx1 * 0.5, cy - wy1 * 0.5, z1)),
+            bm_zig.verts.new((cx + wx1 * 0.5, cy - wy1 * 0.5, z1)),
+            bm_zig.verts.new((cx + wx1 * 0.5, cy + wy1 * 0.5, z1)),
+            bm_zig.verts.new((cx - wx1 * 0.5, cy + wy1 * 0.5, z1)),
+        ]
+        for k in range(4):
+            kn = (k + 1) % 4
+            f = bm_zig.faces.new((v0[k], v0[kn], v1[kn], v1[k]))
+            f.material_index = mat_i
+            for lp, (u_c, v_c) in zip(f.loops, [(0.0, v0_uv), (1.0, v0_uv), (1.0, v1_uv), (0.0, v1_uv)]):
+                lp[uv_zig].uv = (u_c, v_c)
+        ft = bm_zig.faces.new(v1)
+        ft.material_index = mat_i
+        for lp in ft.loops:
+            lp[uv_zig].uv = (0.5, 0.96)
+
+    # Lower stepped dark monolithic colonnade podium (Z=16.8..21.8, cleanly setback!)
+    add_ziggurat_tier(0.0, -1.0, 16.8, 21.8, 50.4, 50.0, 48.0, 47.6, 1, 0.0, 1.0)
+    # True 3D recessed warm-glowing basal colonnade vertical window slits along South, East & West faces (Ref #0!)
+    for idx_s in range(-10, 11):
+        sx_slit = idx_s * 2.15
+        # Recessed glowing vertical temple window slit along South face (Y = -25.85, Z = 17.6..20.8)
+        bm_add_box(bm_zig, (sx_slit, -25.75, 19.25), (0.52, 0.25, 2.75), bevel=0.02, mat_idx=5)
+        # Flanking dark stone colonnade fin between slits
+        bm_add_box(bm_zig, (sx_slit + 1.075, -25.95, 19.30), (1.10, 0.65, 4.40), bevel=0.05, mat_idx=1)
+    # Continuous stepped dark cornice ledge directly above basal colonnade (Z=21.8..22.8)
+    add_ziggurat_tier(0.0, -1.0, 21.8, 22.8, 49.4, 49.0, 46.2, 45.8, 2, 0.0, 1.0)
+
+    # Main monumental smooth dark battered truncated ziggurat pyramid (Z=22.8..42.0, exact Ref #0!)
+    add_ziggurat_tier(0.0, -1.0, 22.8, 42.0, 45.6, 45.2, 27.6, 27.2, 7, 0.04, 0.98)
+
+    # Iconic Ref #0 angled pale-slate sloped corner & center-rib buttress strips hugging the pyramid slope!
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            add_ziggurat_tier(sx * 17.4, -1.0 + sy * 17.2, 22.4, 41.8, 4.8, 4.8, 2.4, 2.4, 1, 0.0, 1.0)
+        # Lighter angled architectural corner bevel strips along South sloped face (visible in Ref #0!)
+        bm_add_box(
+            bm_zig,
+            (sx * 16.2, -19.2, 32.4),
+            (1.45, 1.15, 21.8),
+            bevel=0.08,
+            mat_idx=8,
+            rot_euler=(math.radians(-25.0), sx * math.radians(-22.0), 0.0),
+        )
+
+    # Dark battlement crown parapet + warm inner fire glow core on roof (Z=42.0)
+    bm_add_box(bm_zig, (0.0, -1.0, 42.3), (26.2, 25.8, 0.75), bevel=0.10, mat_idx=5)
+
+    # 5 Iconic Ultra-Slender Tapered Jedi Temple Spires (EXACT Ref #0 proportions: tall central spire + 4 flanking!)
+    central_spire = [
+        (3.4, 42.0),
+        (2.8, 56.0),
+        (2.3, 72.0),
+        (2.0, 86.0),
+        (3.6, 88.5),  # Iconic Ref #0 flat cantilevered Council observation crown!
+        (3.8, 91.5),
+        (2.2, 93.2),
+        (1.0, 96.5),
+        (0.24, 102.0),
+    ]
+    spire_faces = bm_add_revolved_profile(bm_zig, (0.0, -1.0), central_spire, segments=28, mat_idx=1)
+
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            sp_x = sx * 12.2
+            sp_y = -1.0 + sy * 12.0
+            corner_spire = [
+                (2.1, 41.8),
+                (1.75, 54.0),
+                (1.45, 66.0),
+                (2.15, 68.4),
+                (2.15, 70.4),
+                (1.15, 72.6),
+                (0.20, 77.0),
+            ]
+            spire_faces.extend(bm_add_revolved_profile(bm_zig, (sp_x, sp_y), corner_spire, segments=24, mat_idx=1))
+
+    for f in spire_faces:
+        for lp in f.loops:
+            co = lp.vert.co
+            lp[uv_zig].uv = ((co.x + co.y) * 0.08, co.z * 0.05)
+    finalize_bmesh_object("Temple_BurningZiggurat_Spires", bm_zig, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+
+    # Translucent Fiery Orange Order 66 Smoke & Flame Plumes rising from Ziggurat Battlements (EXACT Ref #0! FX_ = zero col!)
+    bm_plumes = bmesh.new()
+    uv_pl = bm_plumes.loops.layers.uv.verify()
+    plume_specs = [
+        (-8.5, -13.5, 42.0, 13.0, 18.0, 15.0),
+        (0.0, -14.2, 42.2, 16.0, 22.0, -8.0),
+        (9.2, -13.0, 42.0, 14.0, 19.0, 22.0),
+        (-12.0, -5.0, 42.2, 15.0, 21.0, 68.0),
+        (12.2, -4.5, 42.2, 15.0, 20.0, -62.0),
+        (-3.5, -4.0, 42.5, 18.0, 26.0, 42.0),
+        (4.5, 3.0, 42.4, 17.0, 24.0, -35.0),
+    ]
+    for px, py, pz, pw, ph, yaw_d in plume_specs:
+        # Crossed billboard cards (2 intersecting soft alpha-blended sheets so plumes look volumetric from EVERY angle!)
+        for rot_off in (0.0, 78.0):
+            ang = math.radians(yaw_d + rot_off)
+            dx = math.cos(ang) * (pw * 0.5)
+            dy = math.sin(ang) * (pw * 0.5)
+            v0 = bm_plumes.verts.new((px - dx, py - dy, pz))
+            v1 = bm_plumes.verts.new((px + dx, py + dy, pz))
+            v2 = bm_plumes.verts.new((px + dx * 1.15, py + dy * 1.15, pz + ph))
+            v3 = bm_plumes.verts.new((px - dx * 1.15, py - dy * 1.15, pz + ph))
+            f = bm_plumes.faces.new((v0, v1, v2, v3))
+            f.material_index = 15
+            # Note: in PIL, yy=0 is top (smoke) -> Blender V=1.0; yy=H is bottom (flames) -> Blender V=0.0!
+            for lp, uv in zip(f.loops, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
+                lp[uv_pl].uv = uv
+    finalize_bmesh_object("FX_Ziggurat_FireSmokePlumes", bm_plumes, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
+
+    # -------------------------------------------------------------------------
+    # C. 360° Layered Coruscant Night Skyline (155m-425m! Refs #0, #2, #3, #21!)
+    # Push ALL skyscrapers far away! North arc = ultra-slender misty needle spires for Ref #21 Council view!
+    # -------------------------------------------------------------------------
+    bm_sky = bmesh.new()
+    rng = random.Random(6609)
+
+    # Lower Coruscant dark tiered city canyon plateaus (Z = -52m..-22m, realistic dark urban sprawl with faint grid)
+    bm_add_cylinder(bm_sky, (0.0, 0.0, -46.0), 445.0, 445.0, 4.0, segments=48, mat_idx=10)
+    # Tiered lower urban canyon blocks around the Temple perimeter (R = 88..175m, low height Z = -46..-12m, Ref #0 & #3!)
+    for i in range(48):
+        ang = (2.0 * math.pi * i / 48.0) + rng.uniform(-0.04, 0.04)
+        rad = rng.uniform(92.0, 155.0)
+        bx = math.cos(ang) * rad
+        by = math.sin(ang) * rad
+        if math.hypot(bx, by - 42.0) < 95.0:
+            continue
+        bw = rng.uniform(18.0, 36.0)
+        bd = rng.uniform(18.0, 34.0)
+        bh = rng.uniform(18.0, 34.0)
+        bm_add_box(bm_sky, (bx, by, -46.0 + bh * 0.5), (bw, bd, bh), bevel=0.8, mat_idx=6, rot_euler=(0, 0, ang))
+
+    # Build 3 deep parallax rings of authentic Coruscant skyscrapers (155m .. 425m!)
+    tower_specs = []
+    # Ring 1: Mid-distant Art-Deco Skyline (R = 158..228m, 44 towers)
+    for i in range(44):
+        ang = (2.0 * math.pi * i / 44.0) + rng.uniform(-0.035, 0.035)
+        rad = rng.uniform(158.0, 226.0)
+        tx = math.cos(ang) * rad
+        ty = math.sin(ang) * rad
+        # North arc facing High Council Chamber (Y > +42): push >= 225m from Council center (0, 42)
+        # AND enforce razor-slender Ref #21 needle-spire silhouettes whose tips stay gracefully framed
+        # in the lower panoramic window so the upper arched windows reveal dramatic churning storm clouds!
+        is_north_council_arc = ty > 48.0 and abs(tx) < 195.0
+        if is_north_council_arc:
+            # Thin density slightly in North arc so wide stormy cloud expanses breathe between needle spires!
+            if i % 3 == 1:
+                continue
+            d_council = math.hypot(tx, ty - 42.0)
+            if d_council < 228.0:
+                scale_push = 232.0 / max(d_council, 1.0)
+                tx *= scale_push
+                ty = 42.0 + (ty - 42.0) * scale_push
+            w = rng.uniform(5.5, 9.8)  # Razor-slender Ref #21 needle spires!
+            h = rng.uniform(64.0, 92.0)  # Top at Z=16..44m (needle tip ~Z=32..66m -> clean upper arches!)
+            archetype = 4
+        else:
+            w = rng.uniform(13.0, 23.0)
+            # Keep clean sky gap across the entire ENE Venator silhouette corridor (-8°..34°) so NO spire pokes across its wings!
+            az_deg = math.degrees(math.atan2(ty + 48.0, tx + 23.0))
+            if -8.0 <= az_deg <= 34.0:
+                h = rng.uniform(50.0, 74.0)
+            else:
+                h = rng.uniform(95.0, 175.0)
+            archetype = i % 5
+        tower_specs.append((tx, ty, w, h, archetype, rng.uniform(0.0, math.pi), is_north_council_arc))
+
+    # Ring 2: Far monumental horizon skyline (R = 238..338m, 54 towers)
+    for i in range(54):
+        ang = (2.0 * math.pi * i / 54.0) + rng.uniform(-0.04, 0.04)
+        rad = rng.uniform(238.0, 336.0)
+        tx = math.cos(ang) * rad
+        ty = math.sin(ang) * rad
+        is_north = ty > 55.0 and abs(tx) < 265.0
+        az_deg = math.degrees(math.atan2(ty + 48.0, tx + 23.0))
+        if is_north:
+            if i % 2 == 1:
+                continue
+            w = rng.uniform(6.5, 11.5)
+            h = rng.uniform(76.0, 114.0)  # Slender distant horizon needles (Z_top~28..66m, tip~46..93m @ 300m!)
+            archetype = 4
+        else:
+            w = rng.uniform(18.0, 32.0)
+            h = rng.uniform(68.0, 96.0) if (-8.0 <= az_deg <= 34.0) else rng.uniform(130.0, 235.0)
+            archetype = (i + 2) % 5
+        tower_specs.append((tx, ty, w, h, archetype, rng.uniform(0.0, math.pi), is_north))
+
+    # Ring 3: Extreme distant misty horizon needles (R = 348..422m, 36 dark silhouette spires!)
+    for i in range(36):
+        ang = (2.0 * math.pi * i / 36.0) + rng.uniform(-0.045, 0.045)
+        rad = rng.uniform(348.0, 420.0)
+        tx = math.cos(ang) * rad
+        ty = math.sin(ang) * rad
+        is_north = ty > 60.0 and abs(tx) < 310.0
+        az_deg = math.degrees(math.atan2(ty + 48.0, tx + 23.0))
+        if is_north:
+            w = rng.uniform(8.0, 14.0)
+            h = rng.uniform(88.0, 128.0)  # Far misty horizon needles below upper storm clouds!
+        else:
+            w = rng.uniform(14.0, 24.0)
+            h = rng.uniform(82.0, 114.0) if (-8.0 <= az_deg <= 34.0) else rng.uniform(155.0, 265.0)
+        tower_specs.append((tx, ty, w, h, 4, rng.uniform(0.0, math.pi), True))
+
+    z_base_city = -48.0
+    for tx, ty, w, h, arch, yaw, dark_needle in tower_specs:
+        r = w * 0.5
+        # Notice: North Council-facing distant spires stay sleek dark atmospheric silhouettes (mostly mat 10 + faint lit core!)
+        body_mat = 10 if (dark_needle and rng.random() < 0.68) else 6
+        if arch == 0:
+            # Archetype 0: Iconic Ref #3 Coruscant Rounded Bullet-Dome Ogive Spire (unlit dark crown cap!)
+            lower_prof = [
+                (r * 1.06, z_base_city),
+                (r * 1.00, z_base_city + h * 0.62),
+                (r * 0.92, z_base_city + h * 0.74),
+            ]
+            crown_prof = [
+                (r * 0.92, z_base_city + h * 0.74),
+                (r * 0.72, z_base_city + h * 0.86),
+                (r * 0.40, z_base_city + h * 0.95),
+                (r * 0.08, z_base_city + h * 1.02),
+            ]
+            bm_add_revolved_profile(bm_sky, (tx, ty), lower_prof, segments=20, mat_idx=body_mat, cap_top=False)
+            bm_add_revolved_profile(bm_sky, (tx, ty), crown_prof, segments=20, mat_idx=10, cap_bottom=False)
+            # Slender top antenna needle
+            bm_add_cylinder(bm_sky, (tx, ty, z_base_city + h * 1.10), r * 0.06, 0.14, h * 0.18, segments=8, mat_idx=10)
+        elif arch == 1:
+            # Archetype 1: Art-Deco Stepped Setback Skyscraper + Dark Crown & Needle Spire
+            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.30), (w, w, h * 0.60), bevel=w * 0.08, mat_idx=body_mat, rot_euler=(0, 0, yaw))
+            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.68), (w * 0.72, w * 0.72, h * 0.30), bevel=w * 0.06, mat_idx=body_mat, rot_euler=(0, 0, yaw))
+            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.89), (w * 0.42, w * 0.42, h * 0.20), bevel=w * 0.04, mat_idx=10, rot_euler=(0, 0, yaw))
+            bm_add_cylinder(bm_sky, (tx, ty, z_base_city + h * 1.08), r * 0.10, 0.18, h * 0.22, segments=10, mat_idx=10)
+        elif arch == 2:
+            # Archetype 2: Sleek Fluted Observation Ring Tower (Ref #3!)
+            prof_body = [
+                (r * 1.02, z_base_city),
+                (r * 0.94, z_base_city + h * 0.46),
+                (r * 1.12, z_base_city + h * 0.49),
+                (r * 1.12, z_base_city + h * 0.53),
+                (r * 0.82, z_base_city + h * 0.56),
+                (r * 0.74, z_base_city + h * 0.84),
+            ]
+            prof_top = [
+                (r * 0.74, z_base_city + h * 0.84),
+                (r * 0.88, z_base_city + h * 0.88),
+                (r * 0.46, z_base_city + h * 0.96),
+                (r * 0.10, z_base_city + h * 1.12),
+            ]
+            bm_add_revolved_profile(bm_sky, (tx, ty), prof_body, segments=20, mat_idx=body_mat, cap_top=False)
+            bm_add_revolved_profile(bm_sky, (tx, ty), prof_top, segments=20, mat_idx=10, cap_bottom=False)
+        elif arch == 3:
+            # Archetype 3: Twin-Fin Art-Deco Corporate Citadel
+            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.44), (w * 0.72, w * 1.12, h * 0.88), bevel=w * 0.08, mat_idx=body_mat, rot_euler=(0, 0, yaw))
+            for fs in (-1.0, 1.0):
+                fx = tx + math.cos(yaw) * fs * w * 0.46
+                fy = ty + math.sin(yaw) * fs * w * 0.46
+                bm_add_box(bm_sky, (fx, fy, z_base_city + h * 0.38), (w * 0.30, w * 0.62, h * 0.76), bevel=w * 0.05, mat_idx=10, rot_euler=(0, 0, yaw))
+            bm_add_cylinder(bm_sky, (tx, ty, z_base_city + h * 0.98), r * 0.18, 0.22, h * 0.26, segments=10, mat_idx=10)
+        else:
+            # Archetype 4: Razor-Slender Tapered Monolithic Coruscant Needle Spire (EXACT Ref #21!)
+            prof_lo = [
+                (r * 1.05, z_base_city),
+                (r * 0.78, z_base_city + h * 0.42),
+                (r * 0.56, z_base_city + h * 0.72),
+            ]
+            prof_hi = [
+                (r * 0.56, z_base_city + h * 0.72),
+                (r * 0.32, z_base_city + h * 0.90),
+                (r * 0.10, z_base_city + h * 1.08),
+                (0.14, z_base_city + h * 1.24),
+            ]
+            bm_add_revolved_profile(bm_sky, (tx, ty), prof_lo, segments=12, mat_idx=body_mat, cap_top=False)
+            bm_add_revolved_profile(bm_sky, (tx, ty), prof_hi, segments=12, mat_idx=10, cap_bottom=False)
+            # Signature Ref #21 asymmetrical vertical fin-blade along needle spire
+            bm_add_box(bm_sky, (tx + math.cos(yaw) * r * 0.38, ty + math.sin(yaw) * r * 0.38, z_base_city + h * 0.56), (r * 0.32, r * 0.85, h * 0.72), bevel=0.2, mat_idx=10, rot_euler=(0, 0, yaw))
+
+    # Fine distant architectural UV scale so micro-windows read as razor-crisp tiny specks!
+    apply_box_uv(bm_sky, 0.014)
+    finalize_bmesh_object("Coruscant_NightSkyline_Towers", bm_sky, materials=mat_list, smooth_angle_deg=34.0, uv_scale=None)
+
+    # -------------------------------------------------------------------------
+    # D. Delicate Curved Distant Speeder-Traffic Light Lanes (Refs #0, #3, #21! Distant_ = zero col!)
+    # Finer, shorter, softer distant sky-highway streams (exact Ref #21 right window!)
+    # -------------------------------------------------------------------------
+    bm_tr = bmesh.new()
+    lane_specs = [
+        (210.0, 1.5, 44, 13),
+        (232.0, 9.5, 38, 14),
+        (258.0, 16.5, 46, 13),
+        (285.0, 5.5, 50, 13),
+        (318.0, 22.0, 38, 14),
+        (242.0, -5.5, 42, 13),
+    ]
+    for l_rad, l_z, n_cars, l_mat in lane_specs:
+        for c_i in range(n_cars):
+            a_c = (2.0 * math.pi * c_i / n_cars) + rng.uniform(-0.035, 0.035)
+            cx_c = math.cos(a_c) * l_rad
+            cy_c = math.sin(a_c) * l_rad + 14.0
+            cz_c = l_z + math.sin(a_c * 3.0) * 3.2 + rng.uniform(-1.8, 1.8)
+            # Fine, delicate distant horizontal speeder streak (NO chunky neon pills!)
+            dash_len = rng.uniform(0.75, 1.75)
+            dash_h = rng.uniform(0.065, 0.115)
+            bm_add_box(bm_tr, (cx_c, cy_c, cz_c), (0.10, dash_len, dash_h), bevel=0.0, mat_idx=l_mat, rot_euler=(0.0, 0.0, a_c))
+    apply_box_uv(bm_tr, 0.5)
+    finalize_bmesh_object("Distant_Coruscant_TrafficLanes", bm_tr, materials=mat_list, uv_scale=None)
+
+    # -------------------------------------------------------------------------
+    # E. 360° Stormy Nocturnal Coruscant Sky Dome + Seamless Feathered Horizon Cloud-Mist Ring (EXACT Ref #21 & #0!)
+    # -------------------------------------------------------------------------
+    bm_dome = bmesh.new()
+    bm_add_uv_sphere(bm_dome, (0.0, 10.0, 10.0), 475.0, segments=72, rings=36, mat_idx=11, invert_normals=True)
+    finalize_bmesh_object("Distant_Coruscant_CloudSkyDome", bm_dome, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
+
+    # Seamless high-segment lower-chasm mist band sitting BEHIND Ring 1 spires (R=282m, Z=-52..+22m)
+    # so foreground needle spires read crisp & dark while Ring 2/3 spire bases dissolve naturally into storm mist!
+    bm_mist = bmesh.new()
+    uv_m = bm_mist.loops.layers.uv.verify()
+    for m_rad, m_z0, m_z1, u_rep in ((282.0, -52.0, 22.0, 4.0),):
+        m_segs = 72
+        r_bot, r_top = [], []
+        for s in range(m_segs + 1):
+            ang = 2.0 * math.pi * (s / m_segs)
+            ca, sa = math.cos(ang), math.sin(ang)
+            r_bot.append(bm_mist.verts.new((ca * m_rad, 15.0 + sa * m_rad, m_z0)))
+            r_top.append(bm_mist.verts.new((ca * m_rad, 15.0 + sa * m_rad, m_z1)))
+        for s in range(m_segs):
+            u0 = (s / m_segs) * u_rep
+            u1 = ((s + 1) / m_segs) * u_rep
+            f = bm_mist.faces.new((r_bot[s], r_top[s], r_top[s + 1], r_bot[s + 1]))
+            f.material_index = 12
+            for lp, uv in zip(f.loops, [(u0, 0.0), (u0, 1.0), (u1, 1.0), (u1, 0.0)]):
+                lp[uv_m].uv = uv
+    finalize_bmesh_object("Distant_Coruscant_CloudMist", bm_mist, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
+
+    return export_glb(ENV_DIR / "temple_terrace_skyline.glb")
+
+
+# =============================================================================
+# ASSET 6: Republic Venator-Class Star Destroyer Skybox (venator_skybox.glb)
+# Target: ~25k-32k tris, normalized length 100.0m, bow -> +Y (Godot -Z), <= 12 MB
+# =============================================================================
+
+
+def build_venator_skybox(scratch_dir: Path) -> tuple[float, int]:
+    print("\n=== Building Asset 6: Venator-Class Star Destroyer Skybox ===")
+    if not VENATOR_BLEND.exists():
+        raise FileNotFoundError(f"Missing Venator source blend: {VENATOR_BLEND}")
+
+    bpy.ops.wm.open_mainfile(filepath=str(VENATOR_BLEND))
+
+    # Remove non-mesh objects
+    for obj in list(bpy.data.objects):
+        if obj.type != "MESH":
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    # 1. Deduplicate .001 / .002 materials so duplicate 2K/4K textures are purged!
+    base_mats: dict[str, bpy.types.Material] = {}
+    for mat in list(bpy.data.materials):
+        base_name = mat.name.split(".")[0]
+        if base_name not in base_mats or mat.name == base_name:
+            base_mats[base_name] = mat
+
+    for obj in bpy.data.objects:
+        if obj.type != "MESH":
+            continue
+        for idx, slot in enumerate(obj.material_slots):
+            if slot.material is None:
+                continue
+            bname = slot.material.name.split(".")[0]
+            if bname in base_mats and slot.material != base_mats[bname]:
+                slot.material = base_mats[bname]
+
+    for mat in list(bpy.data.materials):
+        if mat.users == 0:
+            bpy.data.materials.remove(mat)
+
+    # 2. Rewire EVERY material into glTF-compliant Principled BSDF (fixes broken Add Shader -> Emission!),
+    #    strip unused Height/Displacement maps, and downscale textures cleanly with PIL!
+    ven_tex_dir = scratch_dir / "venator_opt"
+    ven_tex_dir.mkdir(parents=True, exist_ok=True)
+    resized_cache: dict[tuple[str, int, str], bpy.types.Image] = {}
+
+    HULL_MAJOR = {"Front Half", "Back Half", "Command Area", "Hangar Bay", "Tail"}
+    TINY_PARTS = {"Engine Folds", "Turbolaser Barrell", "Turbolaser Body", "Dots Stroke"}
+
+    def get_resized_image(src_img: bpy.types.Image, max_dim: int, is_normal: bool, is_emissive: bool) -> bpy.types.Image | None:
+        if src_img is None:
+            return None
+        key = (src_img.name, max_dim, "NRM" if is_normal else ("EMI" if is_emissive else "COL"))
+        if key in resized_cache:
+            return resized_cache[key]
+        try:
+            if src_img.packed_file:
+                pil_im = Image.open(io.BytesIO(src_img.packed_file.data))
+            else:
+                # Fallback search in unpacked textures folder
+                clean = src_img.name.split(".png")[0].replace(" ", "")
+                fb_dir = VENATOR_BLEND.parent.parent / "textures"
+                cand = None
+                for p in fb_dir.glob("*"):
+                    if p.stem.lower().replace("_", "").startswith(clean.lower().replace("_", "")[:16]):
+                        cand = p
+                        break
+                if cand is None:
+                    return None
+                pil_im = Image.open(cand)
+        except Exception as exc:
+            print(f"[VENATOR] Warning reading image {src_img.name}: {exc}")
+            return None
+
+        im = pil_im.convert("RGB")
+        if max(im.size) > max_dim:
+            im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
+        safe_stem = "".join(c if c.isalnum() else "_" for c in src_img.name)[:42]
+        fmt = "PNG" if is_normal else "JPEG"
+        qual = 82 if not is_emissive else 86
+        out_p = _save_tex(ven_tex_dir, f"{safe_stem}_{max_dim}", im, fmt=fmt, quality=qual)
+        new_img = bpy.data.images.load(str(out_p))
+        if is_normal:
+            new_img.colorspace_settings.name = "Non-Color"
+        new_img.pack()
+        resized_cache[key] = new_img
+        return new_img
+
+    for mat in list(bpy.data.materials):
+        if not mat.node_tree:
+            continue
+        nt = mat.node_tree
+        bname = mat.name.split(".")[0]
+        if bname in HULL_MAJOR:
+            col_sz, nrm_sz = 1024, 512
+        elif bname in TINY_PARTS:
+            col_sz, nrm_sz = 256, 256
+        else:
+            col_sz, nrm_sz = 512, 256
+
+        # Discover existing textures by inspecting linked nodes/names
+        tex_base = None
+        tex_rough = None
+        tex_metal = None
+        tex_norm = None
+        tex_emi = None
+        for node in nt.nodes:
+            if node.type == "TEX_IMAGE" and node.image:
+                iname = node.image.name.lower()
+                if "height" in iname:
+                    continue
+                elif "emissive" in iname:
+                    tex_emi = node.image
+                elif "normal" in iname:
+                    tex_norm = node.image
+                elif "roughness" in iname:
+                    tex_rough = node.image
+                elif "metallic" in iname:
+                    tex_metal = node.image
+                elif "base_color" in iname or "base color" in iname or "albedo" in iname:
+                    tex_base = node.image
+
+        # Rebuild clean glTF-2.0 Principled BSDF node tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        out.location = (400, 0)
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        bsdf.location = (0, 0)
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+        # Default naval hull PBR values if maps are absent
+        bsdf.inputs["Base Color"].default_value = (0.36, 0.37, 0.39, 1.0)
+        bsdf.inputs["Metallic"].default_value = 0.55
+        bsdf.inputs["Roughness"].default_value = 0.48
+
+        if tex_base:
+            r_im = get_resized_image(tex_base, col_sz, is_normal=False, is_emissive=False)
+            if r_im:
+                n = nt.nodes.new("ShaderNodeTexImage"); n.image = r_im; n.location = (-360, 260)
+                nt.links.new(n.outputs["Color"], bsdf.inputs["Base Color"])
+        if tex_rough:
+            r_im = get_resized_image(tex_rough, min(col_sz, 512), is_normal=False, is_emissive=False)
+            if r_im:
+                r_im.colorspace_settings.name = "Non-Color"
+                n = nt.nodes.new("ShaderNodeTexImage"); n.image = r_im; n.location = (-360, 20)
+                nt.links.new(n.outputs["Color"], bsdf.inputs["Roughness"])
+        if tex_metal:
+            r_im = get_resized_image(tex_metal, min(col_sz, 512), is_normal=False, is_emissive=False)
+            if r_im:
+                r_im.colorspace_settings.name = "Non-Color"
+                n = nt.nodes.new("ShaderNodeTexImage"); n.image = r_im; n.location = (-360, -200)
+                nt.links.new(n.outputs["Color"], bsdf.inputs["Metallic"])
+        if tex_norm and bname in HULL_MAJOR:
+            r_im = get_resized_image(tex_norm, nrm_sz, is_normal=True, is_emissive=False)
+            if r_im:
+                n = nt.nodes.new("ShaderNodeTexImage"); n.image = r_im; n.location = (-460, -440)
+                nm = nt.nodes.new("ShaderNodeNormalMap"); nm.location = (-200, -440)
+                nt.links.new(n.outputs["Color"], nm.inputs["Color"])
+                nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+        if tex_emi:
+            r_im = get_resized_image(tex_emi, min(col_sz, 1024), is_normal=False, is_emissive=True)
+            if r_im:
+                n = nt.nodes.new("ShaderNodeTexImage"); n.image = r_im; n.location = (-360, -680)
+                nt.links.new(n.outputs["Color"], bsdf.inputs["Emission Color"])
+                bsdf.inputs["Emission Strength"].default_value = 4.5 if "thruster" in bname.lower() or "window" in bname.lower() else 2.6
+        elif "window" in bname.lower():
+            bsdf.inputs["Base Color"].default_value = (0.05, 0.08, 0.12, 1.0)
+            bsdf.inputs["Emission Color"].default_value = (0.82, 0.90, 1.0, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = 3.2
+        elif "thruster" in bname.lower():
+            bsdf.inputs["Base Color"].default_value = (0.15, 0.55, 1.0, 1.0)
+            bsdf.inputs["Emission Color"].default_value = (0.25, 0.72, 1.0, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = 6.0
+
+    # Purge all original unused 4K/2K packed images
+    for img in list(bpy.data.images):
+        if img.users == 0:
+            bpy.data.images.remove(img)
+
+    # 3. FIRST bake exact world-space matrices & break multi-level parent hierarchy cleanly!
+    # (Venator -> MidThruster -> Pins and Venator -> Venator.001 -> Venator.002 have non-unit parent scales!)
+    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
+    bpy.context.view_layer.update()
+    world_mats = {o: o.matrix_world.copy() for o in meshes}
+    for o in meshes:
+        # Remove Blender Auto Smooth GeoNodes modifier before decimation to preserve clean UVs/normals
+        for m in list(o.modifiers):
+            o.modifiers.remove(m)
+        o.parent = None
+        o.matrix_world = world_mats[o]
+
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in meshes:
+        o.select_set(True)
+        bpy.context.view_layer.objects.active = o
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        o.select_set(False)
+
+    # 4. Decimate cleanly by mesh importance to hit ~26k-31k tris while preserving dagger hull & bridges!
+    for obj in list(meshes):
+        tris = sum(max(0, len(p.vertices) - 2) for p in obj.data.polygons)
+        if tris < 300:
+            continue
+        if obj.name.startswith("Pins"):
+            ratio = 0.06  # 29.1k tiny engine pins -> ~1.7k
+        elif obj.name.startswith("MidThruster"):
+            ratio = 0.14  # 17.8k thruster shrouds -> ~2.5k
+        elif obj.name == "Venator":
+            ratio = 0.44  # 43.2k hero main hull -> ~19.0k (razor-sharp dagger silhouette & twin bridges!)
+        elif obj.name.startswith("Venator."):
+            ratio = 0.12  # 44.6k 16 small turbolaser turrets -> ~5.3k
+        else:
+            ratio = 0.35
+
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        bpy.context.view_layer.objects.active = obj
+        mod = obj.modifiers.new("Decimate", "DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = ratio
+        mod.use_collapse_triangulate = True
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+
+    # 5. Rotate 180 deg around Z so bow faces +Y (Godot -Z forward), center at (0,0,0), scale length to 100.0m!
+    all_min = Vector((1e18, 1e18, 1e18))
+    all_max = Vector((-1e18, -1e18, -1e18))
+    for obj in meshes:
+        for v in obj.data.vertices:
+            for i in range(3):
+                all_min[i] = min(all_min[i], v.co[i])
+                all_max[i] = max(all_max[i], v.co[i])
+
+    center = (all_min + all_max) * 0.5
+    length_y = all_max.y - all_min.y
+    scale_fac = 100.0 / max(length_y, 1e-4)
+    rot_z_180 = Matrix.Rotation(math.pi, 4, "Z")
+
+    for obj in meshes:
+        me = obj.data
+        for v in me.vertices:
+            p = (v.co - center) * scale_fac
+            v.co = (rot_z_180 @ p)
+        me.update()
+
+    # Join into one super-clean skybox mesh object (optimal draw calls in Godot!)
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in meshes:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = bpy.data.objects.get("Venator") or meshes[0]
+    bpy.ops.object.join()
+    ven_obj = bpy.context.view_layer.objects.active
+    ven_obj.name = "Venator_StarDestroyer_Skybox"
+    ven_obj.data.name = "Venator_StarDestroyer_Skybox"
+    # Verify normalized final bounding box
+    v_xs = [v.co.x for v in ven_obj.data.vertices]
+    v_ys = [v.co.y for v in ven_obj.data.vertices]
+    v_zs = [v.co.z for v in ven_obj.data.vertices]
+    print(
+        f"[VENATOR] Normalized bbox: X=[{min(v_xs):.1f},{max(v_xs):.1f}] "
+        f"Y=[{min(v_ys):.1f},{max(v_ys):.1f}] Z=[{min(v_zs):.1f},{max(v_zs):.1f}]"
+    )
+
+    return export_glb(ENV_DIR / "venator_skybox.glb")
+
+
+# =============================================================================
+# Layout Manifest (assets/environment/temple_layout.json)
+# =============================================================================
+
+
+def build_layout_manifest() -> dict:
+    """
+    Generate exact Godot-space coordinates for spawns, props, fire emitters,
+    dark stealth zones, holomap pedestal, and verification camera views.
+    All positions are verified clear of pillars, walls, and grounded on floors.
+    """
+    jedi_spawns = [
+        {
+            "id": "jedi_grand_hall_dais",
+            "zone": "grand_hall",
+            "pos": to_godot(0.0, 21.5, 0.40),
+            "yaw_deg": 0.0,
+            "note": "Grand Hall North central walkway overlooking the South 501st breach",
+        },
+        {
+            "id": "jedi_archives_mezzanine",
+            "zone": "archives",
+            "pos": to_godot(26.8, 8.2, 4.60),
+            "yaw_deg": -90.0,
+            "note": "Jedi Archives North mezzanine overlooking glowing holoshelf stacks",
+        },
+        {
+            "id": "jedi_council_chamber",
+            "zone": "council_chamber",
+            "pos": to_godot(0.0, 39.0, 1.20),
+            "yaw_deg": 0.0,
+            "note": "High Council Chamber floor center facing the ceremonial approach bridge",
+        },
+        {
+            "id": "jedi_cloister_shadow",
+            "zone": "map_room",
+            "pos": to_godot(-22.5, -5.2, 0.00),
+            "yaw_deg": 90.0,
+            "note": "Dark Meditation Cloisters archway ambush position",
+        },
+    ]
+
+    # 32 grounded 501st Clone Trooper spawns (>= 28 required!) in 5 tactical squads
+    trooper_raw = [
+        # Squad Alpha (10): Exterior South Terrace breach formation (Z=0.0)
+        ("alpha_01", "terrace_skyline", -14.0, -45.5, 0.0, 180.0),
+        ("alpha_02", "terrace_skyline", -9.5, -45.5, 0.0, 180.0),
+        ("alpha_03", "terrace_skyline", -4.5, -46.0, 0.0, 180.0),
+        ("alpha_04", "terrace_skyline", 0.0, -46.5, 0.0, 180.0),
+        ("alpha_05", "terrace_skyline", 4.5, -46.0, 0.0, 180.0),
+        ("alpha_06", "terrace_skyline", 9.5, -45.5, 0.0, 180.0),
+        ("alpha_07", "terrace_skyline", 14.0, -45.5, 0.0, 180.0),
+        ("alpha_08", "terrace_skyline", -11.5, -39.0, 0.0, 180.0),
+        ("alpha_09", "terrace_skyline", 0.0, -38.5, 0.0, 180.0),
+        ("alpha_10", "terrace_skyline", 11.5, -39.0, 0.0, 180.0),
+        # Squad Bravo (8): Grand Hall South breach & flanking aisles
+        ("bravo_01", "grand_hall", -2.2, -23.5, 0.40, 180.0),
+        ("bravo_02", "grand_hall", 2.2, -23.5, 0.40, 180.0),
+        ("bravo_03", "grand_hall", 0.0, -17.5, 0.40, 180.0),
+        ("bravo_04", "grand_hall", -11.5, -20.0, 0.0, 180.0),
+        ("bravo_05", "grand_hall", 11.5, -20.0, 0.0, 180.0),
+        ("bravo_06", "grand_hall", -7.5, -10.5, 0.0, 180.0),
+        ("bravo_07", "grand_hall", 7.5, -10.5, 0.0, 180.0),
+        ("bravo_08", "grand_hall", 0.0, -10.5, 0.40, 180.0),
+        # Squad Charlie (6): Jedi Archives West breach & damaged South stacks
+        ("charlie_01", "archives", 16.5, -1.8, 0.0, 90.0),
+        ("charlie_02", "archives", 16.5, 1.8, 0.0, 90.0),
+        ("charlie_03", "archives", 23.2, -2.2, 0.0, 90.0),
+        ("charlie_04", "archives", 23.2, 2.2, 0.0, 90.0),
+        ("charlie_05", "archives", 23.2, -9.8, 0.0, 90.0),
+        ("charlie_06", "archives", 26.8, -11.5, 0.0, 90.0),
+        # Squad Delta (4): Map Room entry foyer & Holomap / Cloister sweep
+        ("delta_01", "map_room", -16.5, 1.8, 0.0, -90.0),
+        ("delta_02", "map_room", -16.5, -1.8, 0.0, -90.0),
+        ("delta_03", "map_room", -21.5, 4.5, 0.0, -45.0),
+        ("delta_04", "map_room", -17.5, -7.8, 0.0, -135.0),
+        # Squad Echo (4): Grand Hall upper flanks & Council breach approach
+        ("echo_01", "grand_hall", -11.5, 10.0, 4.60, 180.0),
+        ("echo_02", "grand_hall", 11.5, 10.0, 4.60, 180.0),
+        ("echo_03", "grand_hall", -2.2, 11.5, 0.40, 180.0),
+        ("echo_04", "grand_hall", 2.2, 11.5, 0.40, 180.0),
+    ]
+    trooper_spawns = [
+        {"id": tid, "zone": z, "pos": to_godot(x, y, zb), "yaw_deg": yaw}
+        for tid, z, x, y, zb, yaw in trooper_raw
+    ]
+
+    # 56 Strategic Prop Anchors for Delegate B's props (within 45-65 required!)
+    prop_raw = [
+        # --- Grand Hall (18 props) ---
+        ("republic_crate_low", "grand_hall", -2.4, -15.5, 0.40, 12.0),
+        ("republic_crate_low", "grand_hall", 2.4, -15.5, 0.40, -8.0),
+        ("republic_crate_low", "grand_hall", -1.8, -4.5, 0.40, 5.0),
+        ("republic_crate_low", "grand_hall", 2.1, 6.5, 0.40, -14.0),
+        ("republic_crate_tall", "grand_hall", -7.8, -7.5, 0.00, 0.0),
+        ("republic_crate_tall", "grand_hall", 7.8, -7.5, 0.00, 180.0),
+        ("republic_crate_tall", "grand_hall", -11.4, -12.0, 0.00, 90.0),
+        ("republic_crate_tall", "grand_hall", 11.4, 4.0, 4.60, -90.0),
+        ("broken_pillar_drum", "grand_hall", -1.6, -11.2, 0.40, 35.0),
+        ("broken_pillar_drum", "grand_hall", 7.2, -18.5, 0.00, -25.0),
+        ("broken_pillar_drum", "grand_hall", -7.4, 3.2, 0.00, 62.0),
+        ("jedi_statue", "grand_hall", -11.8, -15.0, 0.00, 90.0),
+        ("jedi_statue", "grand_hall", 11.8, -15.0, 0.00, -90.0),
+        ("jedi_statue", "grand_hall", -11.8, 15.0, 0.00, 90.0),
+        ("jedi_statue", "grand_hall", 11.8, 15.0, 0.00, -90.0),
+        ("temple_bench", "grand_hall", -12.2, 9.2, 0.00, 90.0),
+        ("temple_bench", "grand_hall", 12.2, 9.2, 0.00, -90.0),
+        ("jedi_crest", "grand_hall", 0.0, 27.6, 8.60, 0.0),
+        ("jedi_crest", "grand_hall", 0.0, -27.5, 9.60, 180.0),
+        ("burning_debris", "grand_hall", -3.2, -21.0, 0.40, 20.0),
+        ("burning_debris", "grand_hall", 6.8, -13.5, 0.00, -40.0),
+        # --- Jedi Archives (17 props: 8 grounded mezzanine Force-throwable archive busts + 3 holo_tables + tactical cover!) ---
+        ("archive_bust", "archives", 21.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 25.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 29.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 33.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 37.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 33.5, -7.60, 4.60, 180.0),
+        ("archive_bust", "archives", 37.5, -7.60, 4.60, 180.0),
+        ("archive_bust", "archives", 41.0, -7.60, 4.60, 180.0),
+        ("holo_table", "archives", 25.0, 0.0, 0.00, 0.0),
+        ("holo_table", "archives", 31.5, 0.0, 0.00, 0.0),
+        ("holo_table", "archives", 37.5, 0.0, 0.00, 0.0),
+        ("temple_bench", "archives", 28.5, 2.2, 0.00, 0.0),
+        ("temple_bench", "archives", 28.5, -2.2, 0.00, 180.0),
+        ("republic_crate_low", "archives", 20.2, -1.5, 0.00, 15.0),
+        ("republic_crate_tall", "archives", 30.2, 11.0, 0.00, 0.0),
+        ("astromech_r2", "archives", 34.2, 1.8, 0.00, -120.0),
+        ("burning_debris", "archives", 25.0, -9.2, 0.00, 45.0),
+        # --- High Council Chamber & Bridge (4 props) ---
+        ("council_chair", "council_chamber", -2.8, 34.0, 1.20, 35.0),
+        ("republic_crate_low", "council_chamber", 2.4, 30.2, 0.55, -12.0),
+        ("jedi_crest", "council_chamber", 0.0, 34.7, 5.80, 0.0),
+        ("burning_debris", "council_chamber", -3.2, 31.4, 0.78, 15.0),
+        # --- Map Room & Dark Cloisters (8 props) ---
+        ("astromech_r2", "map_room", -25.6, 8.2, 0.00, 135.0),
+        ("holo_table", "map_room", -17.5, 3.2, 0.00, 90.0),
+        ("republic_crate_low", "map_room", -23.5, 2.5, 0.00, -20.0),
+        ("republic_crate_tall", "map_room", -34.5, 2.2, 0.00, 0.0),
+        ("republic_crate_low", "map_room", -24.5, -11.5, 0.00, 10.0),
+        ("republic_crate_tall", "map_room", -32.0, -6.2, 0.00, 90.0),
+        ("temple_bench", "map_room", -37.5, -16.8, 0.00, 180.0),
+        ("broken_pillar_drum", "map_room", -29.8, -14.2, 0.00, 28.0),
+        # --- Exterior Night Terrace (9 props) ---
+        ("republic_crate_low", "terrace_skyline", -5.8, -38.0, 0.00, 15.0),
+        ("republic_crate_low", "terrace_skyline", 5.8, -38.0, 0.00, -18.0),
+        ("republic_crate_low", "terrace_skyline", -13.0, -42.5, 0.00, 25.0),
+        ("republic_crate_tall", "terrace_skyline", 13.0, -42.5, 0.00, -15.0),
+        ("republic_crate_tall", "terrace_skyline", -19.5, -35.0, 0.00, 0.0),
+        ("broken_pillar_drum", "terrace_skyline", 3.2, -41.5, 0.00, 50.0),
+        ("burning_debris", "terrace_skyline", -6.5, -39.5, 0.00, 0.0),
+        ("burning_debris", "terrace_skyline", 8.5, -44.0, 0.00, 75.0),
+        ("burning_debris", "terrace_skyline", -17.5, -45.5, 0.00, -30.0),
+    ]
+    prop_anchors = [
+        {"type": ptype, "zone": z, "pos": to_godot(x, y, zb), "yaw_deg": yaw}
+        for ptype, z, x, y, zb, yaw in prop_raw
+    ]
+
+    # 12 Fire Emitters & Smoke Plumes (within 10-14 required!)
+    fire_raw = [
+        ("fire_terrace_west", "terrace_skyline", -6.5, -39.5, 0.15, 2.4, 1.35, True),
+        ("fire_terrace_east", "terrace_skyline", 8.5, -44.0, 0.15, 2.8, 1.45, True),
+        ("fire_terrace_flank", "terrace_skyline", -17.5, -45.5, 0.15, 2.0, 1.15, True),
+        ("fire_gh_breach_sw", "grand_hall", -3.2, -21.0, 0.55, 2.2, 1.25, True),
+        ("fire_gh_pillar_se", "grand_hall", 5.8, -19.5, 0.15, 2.0, 1.20, True),
+        ("fire_gh_pillar_sw", "grand_hall", -5.8, -12.0, 0.15, 1.8, 1.10, True),
+        ("fire_gh_aisle_e", "grand_hall", 6.8, -13.5, 0.15, 1.6, 1.00, True),
+        ("fire_gh_north_w", "grand_hall", -7.2, 13.5, 0.15, 1.5, 0.90, False),
+        ("fire_archives_dmg1", "archives", 25.0, -9.2, 0.15, 2.0, 1.15, True),
+        ("fire_archives_dmg2", "archives", 21.8, -13.8, 0.15, 1.6, 0.95, True),
+        ("fire_council_bridge", "council_chamber", -3.2, 31.4, 0.90, 1.4, 0.85, False),
+        ("fire_ziggurat_crown", "terrace_skyline", 0.0, -14.0, 45.0, 14.0, 2.80, True),
+    ]
+    fire_emitters = [
+        {
+            "id": fid,
+            "zone": z,
+            "pos": to_godot(x, y, zb),
+            "radius": rad,
+            "intensity": inten,
+            "smoke": smoke,
+        }
+        for fid, z, x, y, zb, rad, inten, smoke in fire_raw
+    ]
+
+    # 5 Dark Stealth Zones (Godot AABBs where Trooper AI activates tactical flashlights & Jedi gain stealth!)
+    dark_stealth_zones = [
+        {
+            "id": "map_cloisters_south",
+            "zone": "map_room",
+            **to_godot_aabb((-42.0, -18.0, 0.0), (-14.0, -0.5, 5.4)),
+            "light_level": 0.04,
+            "flashlight_required": True,
+        },
+        {
+            "id": "map_cloisters_west_bypass",
+            "zone": "map_room",
+            **to_godot_aabb((-42.0, -1.0, 0.0), (-35.5, 8.5, 5.4)),
+            "light_level": 0.08,
+            "flashlight_required": True,
+        },
+        {
+            "id": "archives_damaged_south",
+            "zone": "archives",
+            **to_godot_aabb((18.5, -18.0, 0.0), (30.5, -5.6, 4.5)),
+            "light_level": 0.10,
+            "flashlight_required": True,
+        },
+        {
+            "id": "grand_hall_west_alcoves",
+            "zone": "grand_hall",
+            **to_godot_aabb((-14.0, -23.0, 0.0), (-9.4, -5.5, 4.4)),
+            "light_level": 0.14,
+            "flashlight_required": True,
+        },
+        {
+            "id": "grand_hall_east_alcoves",
+            "zone": "grand_hall",
+            **to_godot_aabb((9.4, -23.0, 0.0), (14.0, -5.5, 4.4)),
+            "light_level": 0.14,
+            "flashlight_required": True,
+        },
+    ]
+
+    # Exact Holomap Center above the Map Room pedestal
+    holomap_center = {
+        "zone": "map_room",
+        "pos": to_godot(-28.0, 9.2, 2.75),
+        "pedestal_pos": to_godot(-28.0, 9.2, 0.0),
+        "pedestal_top_y": 1.18,
+        "hologram_radius": 2.25,
+    }
+
+    # Exact Camera Views (used both by Godot screenshot suite & our 1600x900 Blender verification renders!)
+    camera_views_blender = {
+        "grand_hall": {
+            "b_pos": (-1.4, -22.8, 2.35),
+            "b_target": (0.8, 18.0, 4.6),
+            "fov": 56.0,
+        },
+        "archives": {
+            "b_pos": (16.2, 0.0, 5.85),
+            "b_target": (43.5, 0.0, 5.65),
+            "fov": 62.0,
+        },
+        "council": {
+            "b_pos": (0.0, 35.6, 2.75),
+            "b_target": (0.0, 48.0, 3.25),
+            "fov": 64.0,
+        },
+        "map_room": {
+            "b_pos": (-20.4, 2.4, 3.85),
+            "b_target": (-28.6, 10.6, 2.55),
+            "fov": 62.0,
+        },
+        "terrace_venator": {
+            "b_pos": (-22.8, -48.0, 3.15),
+            "b_target": (27.5, -24.5, 17.8),
+            "fov": 72.0,
+        },
+    }
+    camera_views = {
+        k: {
+            "pos": to_godot(*v["b_pos"]),
+            "target": to_godot(*v["b_target"]),
+            "fov": v["fov"],
+        }
+        for k, v in camera_views_blender.items()
+    }
+
+    manifest = {
+        "version": "0.2.0",
+        "map_name": "Coruscant Jedi Temple (Night - Order 66)",
+        "coordinate_system": {
+            "space": "Godot 4.8 Y-up right-handed",
+            "conversion_from_blender": "godot(x, y, z) = blender(x, z, -y)",
+            "shared_origin": [0.0, 0.0, 0.0],
+            "note": "Instantiate all 5 temple_*.glb scenes at (0,0,0); doorways align within 0.01m.",
+        },
+        "zones": {
+            "grand_hall": {
+                "glb": "res://assets/environment/temple_grand_hall.glb",
+                "aabb": to_godot_aabb((-14.0, -28.0, 0.0), (14.0, 28.0, 16.0)),
+            },
+            "archives": {
+                "glb": "res://assets/environment/temple_archives.glb",
+                "aabb": to_godot_aabb((14.0, -18.0, 0.0), (44.0, 18.0, 14.0)),
+            },
+            "council_chamber": {
+                "glb": "res://assets/environment/temple_council_chamber.glb",
+                "aabb": to_godot_aabb((-11.0, 28.0, 0.4), (11.0, 53.0, 17.5)),
+            },
+            "map_room": {
+                "glb": "res://assets/environment/temple_map_room.glb",
+                "aabb": to_godot_aabb((-42.0, -18.0, 0.0), (-14.0, 18.0, 12.0)),
+            },
+            "terrace_skyline": {
+                "glb": "res://assets/environment/temple_terrace_skyline.glb",
+                "aabb": to_godot_aabb((-26.0, -50.0, 0.0), (26.0, -28.0, 18.0)),
+            },
+            "venator_skybox": {
+                "glb": "res://assets/environment/venator_skybox.glb",
+                "normalized_length_m": 100.0,
+                "bow_direction_godot": [0.0, 0.0, -1.0],
+                "recommended_skybox_placement": {
+                    "pos": to_godot(198.0, -18.0, 106.0),
+                    "rot_deg": [9.0, -14.0, 134.0],
+                    "scale": 1.30,
+                },
+            },
+        },
+        "doorway_thresholds": [
+            {"connects": ["grand_hall", "archives"], "center": to_godot(14.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
+            {"connects": ["grand_hall", "map_room"], "center": to_godot(-14.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
+            {"connects": ["grand_hall", "council_chamber"], "center": to_godot(0.0, 28.0, 0.40), "width": 10.0, "height": 7.2},
+            {"connects": ["grand_hall", "terrace_skyline"], "center": to_godot(0.0, -28.0, 0.40), "width": 11.0, "height": 8.4},
+        ],
+        "jedi_spawns": jedi_spawns,
+        "trooper_spawns": trooper_spawns,
+        "prop_anchors": prop_anchors,
+        "fire_emitters": fire_emitters,
+        "dark_stealth_zones": dark_stealth_zones,
+        "holomap_center": holomap_center,
+        "camera_views": camera_views,
+    }
+    return manifest
+
+
+# =============================================================================
+# Cinema-Grade 1600x900 Blender 5.3 EEVEE Verification Renders (_renders/env_*.png)
+# Raytracing Reflections + Subtle Volumetric Haze + Compositor Bloom + AgX High Contrast
+# =============================================================================
+
+
+def _add_light(name: str, ltype: str, loc: tuple[float, float, float], color: tuple[float, float, float], energy: float, size: float = 1.0, rot: tuple[float, float, float] = (0, 0, 0), cast_shadow: bool = True) -> bpy.types.Object:
+    ldata = bpy.data.lights.new(name, type=ltype)
+    ldata.color = color
+    ldata.energy = energy
+    ldata.use_shadow = cast_shadow
+    if ltype == "POINT":
+        ldata.shadow_soft_size = size
+    elif ltype == "AREA":
+        ldata.size = size
+    elif ltype == "SPOT":
+        ldata.shadow_soft_size = size
+        ldata.spot_size = math.radians(52.0)
+        ldata.spot_blend = 0.45
+    lobj = bpy.data.objects.new(name, ldata)
+    lobj.location = loc
+    lobj.rotation_euler = rot
+    bpy.context.scene.collection.objects.link(lobj)
+    return lobj
+
+
+def _setup_compositor_bloom(scene: bpy.types.Scene, threshold: float = 1.05, strength: float = 0.28, size: float = 0.65) -> None:
+    """Attach a Blender 5.3 Compositor Bloom Glare graph for cinema-grade HDR highlight bloom."""
+    try:
+        ng = bpy.data.node_groups.new("Order66_BloomComp", "CompositorNodeTree")
+        scene.compositing_node_group = ng
+        ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        rl = ng.nodes.new("CompositorNodeRLayers")
+        gl = ng.nodes.new("CompositorNodeGlare")
+        out = ng.nodes.new("NodeGroupOutput")
+        gl.inputs["Type"].default_value = "Bloom"
+        gl.inputs["Threshold"].default_value = threshold
+        gl.inputs["Strength"].default_value = strength
+        gl.inputs["Size"].default_value = size
+        if "Saturation" in gl.inputs:
+            gl.inputs["Saturation"].default_value = 1.05
+        ng.links.new(rl.outputs["Image"], gl.inputs["Image"])
+        ng.links.new(gl.outputs["Image"], out.inputs["Image"])
+    except Exception as exc:
+        print(f"[RENDER] Compositor Bloom setup skipped: {exc}")
+
+
+def _setup_night_world_and_camera(
+    cam_pos: tuple[float, float, float],
+    target: tuple[float, float, float],
+    fov_deg: float,
+    bg_col=(0.012, 0.018, 0.032),
+    bg_strength: float = 0.30,
+    exposure: float = 0.15,
+    vol_density: float = 0.0,
+    vol_color=(0.35, 0.42, 0.56),
+    vol_anisotropy: float = 0.58,
+    vol_end: float = 120.0,
+    bloom_strength: float = 0.28,
+) -> None:
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x = 1600
+    scene.render.resolution_y = 900
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = "PNG"
+
+    # EEVEE 5.3 cinema quality: raytraced glossy reflections + crisp shadows + smooth AA
+    scene.eevee.taa_render_samples = 48
+    scene.eevee.use_raytracing = True
+    scene.eevee.use_shadows = True
+    scene.eevee.shadow_resolution_scale = 1.0
+    if vol_density > 0.0:
+        scene.eevee.volumetric_start = 0.5
+        scene.eevee.volumetric_end = vol_end
+        scene.eevee.volumetric_samples = 64
+        scene.eevee.use_volumetric_shadows = True
+
+    # AgX Medium High Contrast for cinematic Star Wars film look!
+    avail_vt = [i.identifier for i in scene.view_settings.bl_rna.properties["view_transform"].enum_items]
+    scene.view_settings.view_transform = "AgX" if "AgX" in avail_vt else "Filmic"
+    try:
+        scene.view_settings.look = "AgX - Medium High Contrast"
+    except Exception:
+        pass
+    scene.view_settings.exposure = exposure
+
+    _setup_compositor_bloom(scene, threshold=1.05, strength=bloom_strength, size=0.65)
+
+    world = bpy.data.worlds.new("NightCoruscantWorld")
+    scene.world = world
+    if world.node_tree is None:
+        world.use_nodes = True
+    nt = world.node_tree
+    bg = nt.nodes.get("Background")
+    w_out = nt.nodes.get("World Output")
+    if bg:
+        bg.inputs["Color"].default_value = (*bg_col, 1.0)
+        bg.inputs["Strength"].default_value = bg_strength
+    if vol_density > 0.0 and w_out is not None:
+        vscat = nt.nodes.new("ShaderNodeVolumeScatter")
+        vscat.inputs["Color"].default_value = (*vol_color, 1.0)
+        vscat.inputs["Density"].default_value = vol_density
+        vscat.inputs["Anisotropy"].default_value = vol_anisotropy
+        nt.links.new(vscat.outputs["Volume"], w_out.inputs["Volume"])
+
+    cam_data = bpy.data.cameras.new("VerifyCam")
+    cam_data.lens_unit = "FOV"
+    cam_data.angle = math.radians(fov_deg)
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = 1200.0
+    cam_obj = bpy.data.objects.new("VerifyCam", cam_data)
+    cam_obj.location = Vector(cam_pos)
+    direction = Vector(target) - Vector(cam_pos)
+    cam_obj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+
+def _import_glb_clean(glb_path: Path) -> list[bpy.types.Object]:
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(glb_path))
+    added = [o for o in bpy.data.objects if o not in before]
+    for o in added:
+        lname = o.name.lower()
+        if "-colonly" in lname:
+            o.hide_render = True
+            o.hide_viewport = True
+        if lname.startswith("fx_") or "distant" in lname or "skyline" in lname or "cloud" in lname or "traffic" in lname:
+            if hasattr(o, "visible_shadow"):
+                o.visible_shadow = False
+        if o.type == "MESH" and o.data:
+            for mat in o.data.materials:
+                if mat is None:
+                    continue
+                mlow = mat.name.lower()
+                if any(k in mlow for k in ("beam", "holomap", "plume", "mist", "cone", "ring")):
+                    if hasattr(mat, "surface_render_method"):
+                        mat.surface_render_method = "BLENDED"
+                    mat.use_backface_culling = False
+    return added
+
+
+def render_verification_shots(selected_renders: set[str] | None = None) -> None:
+    """Render all 5 cinema-grade 1600x900 night verification screenshots directly from the exported GLBs."""
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    all_shots = {"grand_hall", "archives", "council", "map_room", "terrace_venator"}
+    shots = all_shots if not selected_renders else (all_shots & selected_renders)
+
+    # 1. Grand Processional Hall (Refs #16, #17, #24 — warm amber sconces on dark brushed pewter collars + moody smoky haze!)
+    if "grand_hall" in shots and (ENV_DIR / "temple_grand_hall.glb").exists():
+        print("\n[RENDER] Rendering 1600x900 _renders/env_grand_hall.png ...")
+        clear_scene()
+        _import_glb_clean(ENV_DIR / "temple_grand_hall.glb")
+        if (ENV_DIR / "temple_council_chamber.glb").exists():
+            _import_glb_clean(ENV_DIR / "temple_council_chamber.glb")
+        _setup_night_world_and_camera(
+            (-1.35, -22.6, 2.35),
+            (0.85, 18.0, 4.55),
+            56.0,
+            bg_col=(0.015, 0.014, 0.018),
+            bg_strength=0.14,
+            exposure=0.12,
+            vol_density=0.0085,
+            vol_color=(0.76, 0.58, 0.42),
+            vol_anisotropy=0.62,
+            vol_end=75.0,
+            bloom_strength=0.30,
+        )
+        # Sculpted Ref #17 amber collar sconce point lights casting golden specular gleam right onto dark brushed pewter!
+        for py in (-20.0, -12.0, -4.0, 4.0, 12.0, 20.0):
+            if py != -12.0:
+                _add_light(f"SconceL_{py}", "POINT", (-3.55, py, 3.25), (1.0, 0.62, 0.24), 260.0, 0.35, cast_shadow=(py in (-20.0, -4.0)))
+            if py != -20.0:
+                _add_light(f"SconceR_{py}", "POINT", (3.55, py, 3.25), (1.0, 0.62, 0.24), 260.0, 0.35, cast_shadow=(py in (-12.0, 4.0)))
+        # Warm hazy temple shafts in shadowed side aisles highlighting bronze Jedi Master statues (Ref #16!)
+        _add_light("StatueRimL1", "SPOT", (-6.2, -16.0, 8.8), (1.0, 0.72, 0.38), 2200.0, 1.5, (math.radians(32), math.radians(-18), 0), False)
+        _add_light("StatueRimR1", "SPOT", (6.2, 4.5, 8.8), (1.0, 0.72, 0.38), 2200.0, 1.5, (math.radians(-30), math.radians(18), 0), False)
+        # Dramatic Order 66 fires & cool breach rim + warm backlit far oculus end wall (Ref #17!)
+        _add_light("MoonSouthBreach", "AREA", (0.0, -26.5, 7.2), (0.45, 0.62, 0.92), 680.0, 5.5, (math.radians(65), 0, 0), True)
+        _add_light("FireBreachSW", "POINT", (-3.4, -18.5, 1.5), (1.0, 0.42, 0.12), 850.0, 1.0, cast_shadow=True)
+        _add_light("NorthEndBacklight", "AREA", (0.0, 29.8, 5.2), (1.0, 0.78, 0.50), 2800.0, 6.0, (math.radians(-85), 0, 0), False)
+        _add_light("OculusGlow", "POINT", (0.0, 25.5, 10.8), (1.0, 0.80, 0.52), 1100.0, 2.2, cast_shadow=False)
+        bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_grand_hall.png")
+        bpy.ops.render.render(write_still=True)
+
+    # 2. Jedi Archives (Refs #10, #11, #12 — moody cathedral library, cyan holobooks, bronze busts, warm table lamps, moonbeams!)
+    if "archives" in shots and (ENV_DIR / "temple_archives.glb").exists():
+        print("\n[RENDER] Rendering 1600x900 _renders/env_archives.png ...")
+        clear_scene()
+        _import_glb_clean(ENV_DIR / "temple_archives.glb")
+        _setup_night_world_and_camera(
+            (16.2, 0.0, 5.85),
+            (43.5, 0.0, 5.65),
+            62.0,
+            bg_col=(0.006, 0.010, 0.018),
+            bg_strength=0.14,
+            exposure=0.10,
+            vol_density=0.0045,
+            vol_color=(0.45, 0.72, 0.92),
+            vol_anisotropy=0.65,
+            vol_end=60.0,
+            bloom_strength=0.32,
+        )
+        # Cyan/turquoise holobook aisle glow (keep South-West damaged stacks dark for stealth mood!)
+        for lx in (23.5, 29.5, 35.5, 40.5):
+            _add_light(f"HoloN_{lx}", "POINT", (lx, 5.3, 2.6), (0.08, 0.78, 0.96), 620.0, 1.8, cast_shadow=(lx == 29.5))
+            _add_light(f"HoloTopN_{lx}", "POINT", (lx, 5.3, 7.0), (0.08, 0.78, 0.96), 520.0, 1.8, cast_shadow=False)
+            if lx >= 31.5:
+                _add_light(f"HoloS_{lx}", "POINT", (lx, -5.3, 2.6), (0.08, 0.78, 0.96), 620.0, 1.8, cast_shadow=(lx == 35.5))
+                _add_light(f"HoloTopS_{lx}", "POINT", (lx, -5.3, 7.0), (0.08, 0.78, 0.96), 520.0, 1.8, cast_shadow=False)
+        # Warm golden reading-lamp pools illuminating the Ref #11/#12 circular marble reading-table islands!
+        for rx_isl in (22.0, 28.4, 34.6):
+            _add_light(f"ReadLamp_{rx_isl}", "POINT", (rx_isl, 0.0, 1.65), (1.0, 0.78, 0.44), 240.0, 0.45, cast_shadow=False)
+        # Dramatic pale-blue moonlight streaming down from East Rose Window & 3 Lancets (Ref #12!)
+        _add_light("RoseMoon", "AREA", (42.0, 0.0, 11.2), (0.58, 0.80, 1.0), 2600.0, 4.2, (0, math.radians(62), 0), True)
+        _add_light("DamagedEmber", "POINT", (25.0, -9.2, 1.2), (1.0, 0.30, 0.06), 340.0, 0.8, cast_shadow=False)
+        bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_archives.png")
+        bpy.ops.render.render(write_still=True)
+
+    # 3. High Council Chamber + Stormy Misty Distant Coruscant Spires (EXACT Ref #21!)
+    if "council" in shots and (ENV_DIR / "temple_council_chamber.glb").exists():
+        print("\n[RENDER] Rendering 1600x900 _renders/env_council.png ...")
+        clear_scene()
+        _import_glb_clean(ENV_DIR / "temple_council_chamber.glb")
+        if (ENV_DIR / "temple_terrace_skyline.glb").exists():
+            _import_glb_clean(ENV_DIR / "temple_terrace_skyline.glb")
+        _setup_night_world_and_camera(
+            (0.0, 35.6, 2.75),
+            (0.0, 48.0, 3.25),
+            64.0,
+            bg_col=(0.012, 0.020, 0.036),
+            bg_strength=0.16,
+            exposure=-0.18,
+            vol_density=0.0020,
+            vol_color=(0.44, 0.62, 0.84),
+            vol_anisotropy=0.64,
+            vol_end=38.0,
+            bloom_strength=0.22,
+        )
+        # Clean full-res EEVEE 5.3 raytracing + indirect glossy clamping (eliminates ALL lower-sill speckles!)
+        ee = bpy.context.scene.eevee
+        ee.taa_render_samples = 64
+        ee.clamp_surface_direct = 12.0
+        ee.clamp_surface_indirect = 3.0
+        ee.gi_glossy_clamp = 3.0
+        ee.shadow_ray_count = 3
+        ee.shadow_step_count = 8
+        if hasattr(ee, "ray_tracing_options"):
+            rto = ee.ray_tracing_options
+            rto.resolution_scale = "1"
+            rto.screen_trace_quality = 0.65
+            rto.trace_max_roughness = 0.45
+            rto.use_denoise = True
+            rto.denoise_spatial = True
+            rto.denoise_bilateral = True
+
+        # Dramatic moody Ref #21 nocturnal backlighting: directional stormy moonlight streaming ONLY from
+        # OUTSIDE the curved windows to carve bright silvery-blue rim highlights along the fluted pillars,
+        # Gothic window bevels & oxblood chair silhouettes while keeping interior faces in brooding night shadow!
+        def _aim_light(lobj: bpy.types.Object, tgt: tuple[float, float, float]) -> None:
+            lobj.rotation_euler = (Vector(tgt) - lobj.location).to_track_quat("-Z", "Y").to_euler()
+
+        moon_nw = _add_light("StormMoonNW", "AREA", (-14.8, 54.0, 8.8), (0.58, 0.80, 1.0), 4600.0, 5.2, cast_shadow=True)
+        _aim_light(moon_nw, (1.8, 40.2, 1.4))
+        moon_ne = _add_light("StormMoonNE", "AREA", (14.8, 54.0, 8.4), (0.52, 0.76, 1.0), 2800.0, 5.2, cast_shadow=True)
+        _aim_light(moon_ne, (-1.8, 40.5, 1.6))
+        moon_hi = _add_light("StormMoonHighN", "AREA", (0.0, 58.5, 12.0), (0.56, 0.78, 1.0), 2600.0, 7.0, cast_shadow=False)
+        _aim_light(moon_hi, (0.0, 41.2, 1.4))
+        # Subtle side-window raking cool rim accents catching vertical column flutes & outer mullions (Ref #21!)
+        rim_w = _add_light("MoonRimW", "AREA", (-11.6, 44.5, 4.8), (0.56, 0.78, 1.0), 750.0, 3.6, cast_shadow=False)
+        _aim_light(rim_w, (0.0, 45.8, 3.2))
+        rim_e = _add_light("MoonRimE", "AREA", (11.6, 44.5, 4.8), (0.52, 0.76, 1.0), 620.0, 3.6, cast_shadow=False)
+        _aim_light(rim_e, (0.0, 45.8, 3.2))
+        # Ultra-subtle cool moonlit floor-bounce whisper (NO flat front-fill! Preserves deep moody Ref #21 contrast!)
+        _add_light("MoonFloorBounce", "POINT", (0.0, 42.2, 2.2), (0.56, 0.76, 1.0), 58.0, 3.0, cast_shadow=False)
+        # Warm fiery Order 66 ember glow low on the foreground mosaic floor (Ref #21 bottom-right embers!)
+        _add_light("EmberFloor", "POINT", (1.8, 39.2, 1.48), (1.0, 0.40, 0.10), 140.0, 0.55, cast_shadow=False)
+        _add_light("EmberFloorL", "POINT", (-2.2, 40.8, 1.46), (1.0, 0.36, 0.08), 75.0, 0.50, cast_shadow=False)
+        bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_council.png")
+        bpy.ops.render.render(write_still=True)
+
+    # 4. Map Room Holomap Amphitheater (EXACT Ref #8 Panel 1 — glowing blue Galactic Holomap + dark espresso tiers + razor-thin light slits!)
+    if "map_room" in shots and (ENV_DIR / "temple_map_room.glb").exists():
+        print("\n[RENDER] Rendering 1600x900 _renders/env_map_room.png ...")
+        clear_scene()
+        _import_glb_clean(ENV_DIR / "temple_map_room.glb")
+        _setup_night_world_and_camera(
+            (-20.4, 2.4, 3.85),
+            (-28.6, 10.6, 2.55),
+            62.0,
+            bg_col=(0.004, 0.005, 0.009),
+            bg_strength=0.08,
+            exposure=0.14,
+            vol_density=0.0042,
+            vol_color=(0.30, 0.64, 0.92),
+            vol_anisotropy=0.62,
+            vol_end=45.0,
+            bloom_strength=0.34,
+        )
+        # Vivid cyan Galactic Holomap central radiance illuminating dark espresso tiers & console
+        _add_light("HolomapCoreLight", "POINT", (-28.0, 9.2, 2.95), (0.14, 0.74, 1.0), 1950.0, 1.2, cast_shadow=True)
+        _add_light("HolomapLowerBounce", "POINT", (-28.0, 9.2, 1.55), (0.16, 0.76, 1.0), 520.0, 0.8, cast_shadow=False)
+        # Subtle warm golden cove wash along curved perimeter walls & upper arched vestibule (Ref #8 Panel 1!)
+        _add_light("VestibuleWarm", "POINT", (-28.0, 17.4, 3.6), (1.0, 0.72, 0.38), 540.0, 1.2, cast_shadow=False)
+        _add_light("CoveW", "POINT", (-37.2, 12.2, 2.8), (1.0, 0.68, 0.34), 380.0, 1.8, cast_shadow=False)
+        _add_light("CoveE", "POINT", (-18.8, 12.2, 2.8), (1.0, 0.68, 0.34), 380.0, 1.8, cast_shadow=False)
+        _add_light("CoveNW", "POINT", (-33.5, 16.5, 2.8), (1.0, 0.68, 0.34), 360.0, 1.8, cast_shadow=False)
+        bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_map_room.png")
+        bpy.ops.render.render(write_still=True)
+
+    # 5. Exterior Night Terrace + Wet Deck + Sleek Pole Lamps + Burning Ziggurat & 5 Spires + 155-425m Coruscant Skyline + Looming Venator!
+    if "terrace_venator" in shots and (ENV_DIR / "temple_terrace_skyline.glb").exists():
+        print("\n[RENDER] Rendering 1600x900 _renders/env_terrace_skyline.png ...")
+        clear_scene()
+        _import_glb_clean(ENV_DIR / "temple_terrace_skyline.glb")
+        if (ENV_DIR / "temple_grand_hall.glb").exists():
+            _import_glb_clean(ENV_DIR / "temple_grand_hall.glb")
+        if (ENV_DIR / "venator_skybox.glb").exists():
+            ven_objs = _import_glb_clean(ENV_DIR / "venator_skybox.glb")
+            # Frame the normalized 100m Venator cleanly high & distant in open night sky with generous
+            # breathing room clear of the burning Temple roof ridge!
+            for o in ven_objs:
+                if o.parent is None:
+                    o.location = Vector((198.0, -18.0, 106.0))
+                    o.rotation_euler = Euler((math.radians(9.0), math.radians(-14.0), math.radians(134.0)), "XYZ")
+                    o.scale = Vector((1.30, 1.30, 1.30))
+        _setup_night_world_and_camera(
+            (-22.8, -48.0, 3.15),
+            (27.5, -24.5, 17.8),
+            72.0,
+            bg_col=(0.012, 0.018, 0.032),
+            bg_strength=0.35,
+            exposure=0.14,
+            vol_density=0.00075,
+            vol_color=(0.32, 0.42, 0.58),
+            vol_anisotropy=0.58,
+            vol_end=450.0,
+            bloom_strength=0.28,
+        )
+        # Cool Coruscant moonlight directional key + warm terrace pole lantern pools (catching wet-stone reflections!)
+        _add_light("MoonSun", "SUN", (0, 0, 140), (0.54, 0.72, 1.0), 1.45, 1.0, (math.radians(46), math.radians(-20), math.radians(34)), True)
+        for lx, ly in ((-16.5, -48.6), (-7.0, -48.6), (-7.4, -36.2), (7.4, -36.2), (7.0, -48.6), (16.5, -48.6), (24.2, -41.5), (24.2, -33.5)):
+            _add_light(f"Lamp_{lx}_{ly}", "POINT", (lx, ly, 3.3), (1.0, 0.88, 0.66), 340.0, 0.45, cast_shadow=False)
+        # Warm Order 66 fire pools on terrace & burning ziggurat crown
+        _add_light("FireDeckW", "POINT", (-6.5, -39.5, 1.2), (1.0, 0.36, 0.08), 1200.0, 1.2, cast_shadow=True)
+        _add_light("FireDeckE", "POINT", (8.5, -44.0, 1.2), (1.0, 0.36, 0.08), 1100.0, 1.2, cast_shadow=False)
+        _add_light("TempleBlaze", "POINT", (0.0, -14.0, 46.0), (1.0, 0.34, 0.06), 65000.0, 12.0, cast_shadow=False)
+        # Crisp cool moonlight rim + warm city underside bounce illuminating the repositioned distant Venator!
+        _add_light("VenatorRim", "POINT", (160.0, -56.0, 142.0), (0.72, 0.86, 1.0), 340000.0, 26.0, cast_shadow=False)
+        _add_light("VenatorWarmUnder", "POINT", (175.0, -32.0, 56.0), (1.0, 0.50, 0.18), 105000.0, 22.0, cast_shadow=False)
+        bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_terrace_skyline.png")
+        bpy.ops.render.render(write_still=True)
+
+
+# =============================================================================
+# Main Entrypoint
+# =============================================================================
+
+
+def parse_args() -> argparse.Namespace:
+    argv = sys.argv
+    if "--" in argv:
+        argv = argv[argv.index("--") + 1 :]
+    else:
+        argv = []
+    parser = argparse.ArgumentParser(description="Build Order 66 Coruscant Jedi Temple Night Map")
+    parser.add_argument(
+        "--only",
+        type=str,
+        default="",
+        help="Comma-separated subset of zones to build: grand_hall,archives,council,map_room,terrace,venator,layout",
+    )
+    parser.add_argument("--skip-renders", action="store_true", help="Skip Blender EEVEE verification renders")
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    args = parse_args()
+    ENV_DIR.mkdir(parents=True, exist_ok=True)
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+
+    all_targets = {"grand_hall", "archives", "council", "map_room", "terrace", "venator", "layout"}
+    targets = {t.strip() for t in args.only.split(",") if t.strip()} if args.only else all_targets
+
+    stats: dict[str, dict] = {}
+
+    with tempfile.TemporaryDirectory(prefix="order66_temple_tex_") as tmp_str:
+        scratch_dir = Path(tmp_str)
+        tex = TextureLibrary(scratch_dir / "pbr")
+        if targets & {"grand_hall", "archives", "council", "map_room", "terrace"}:
+            tex.generate_all()
+
+        if "grand_hall" in targets:
+            mb, tris = build_grand_hall(tex)
+            stats["temple_grand_hall.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+        if "archives" in targets:
+            mb, tris = build_archives(tex)
+            stats["temple_archives.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+        if "council" in targets:
+            mb, tris = build_council_chamber(tex, scratch_dir)
+            stats["temple_council_chamber.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+        if "map_room" in targets:
+            mb, tris = build_map_room(tex)
+            stats["temple_map_room.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+        if "terrace" in targets:
+            mb, tris = build_terrace_skyline(tex)
+            stats["temple_terrace_skyline.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+        if "venator" in targets:
+            mb, tris = build_venator_skybox(scratch_dir)
+            stats["venator_skybox.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+
+        if "layout" in targets:
+            manifest = build_layout_manifest()
+            layout_path = ENV_DIR / "temple_layout.json"
+            layout_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            print(
+                f"\n[LAYOUT] Wrote {layout_path.name}: "
+                f"{len(manifest['jedi_spawns'])} Jedi spawns, "
+                f"{len(manifest['trooper_spawns'])} Trooper spawns, "
+                f"{len(manifest['prop_anchors'])} Prop anchors, "
+                f"{len(manifest['fire_emitters'])} Fire emitters, "
+                f"{len(manifest['dark_stealth_zones'])} Dark stealth zones."
+            )
+
+        if not args.skip_renders:
+            shot_map = {
+                "grand_hall": "grand_hall",
+                "archives": "archives",
+                "council": "council",
+                "map_room": "map_room",
+                "terrace": "terrace_venator",
+                "venator": "terrace_venator",
+            }
+            selected_shots = {shot_map[t] for t in targets if t in shot_map} if args.only else None
+            render_verification_shots(selected_shots)
+
+    # Budget verification summary
+    print("\n" + "=" * 72)
+    print("ORDER 66 CORUSCANT JEDI TEMPLE BUILD SUMMARY")
+    print("=" * 72)
+    budget_ok = True
+    for fname, info in stats.items():
+        cap = MAX_VENATOR_MB if "venator" in fname else MAX_ZONE_MB
+        status = "OK" if info["size_mb"] <= cap else "OVER CAP!"
+        if info["size_mb"] > cap:
+            budget_ok = False
+        print(f"  {fname:<32} {info['size_mb']:6.2f} MB (cap {cap:4.1f} MB) | {info['tris']:8,} tris | {status}")
+    print("=" * 72)
+
+    if not budget_ok:
+        raise RuntimeError("One or more GLBs exceeded the VRAM/size cap!")
+
+
+if __name__ == "__main__":
+    main()

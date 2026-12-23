@@ -2,7 +2,7 @@ extends Node
 ## Authoritative Order 66 match state, respawn rules, and victory conditions.
 ##
 ## Rules:
-## - 4 Jedi vs 28 standard 501st Phase II Clone Troopers.
+## - 4 Jedi vs 28 501st Phase II Clone Troopers (6 selectable legion skins).
 ## - Dead Jedi respawns as a 501st Clone Trooper after 3.0s.
 ## - Dead Clone Trooper respawns as a 501st Clone Trooper after 4.0s.
 ## - Troopers win when all Jedi are dead (jedi_alive == 0).

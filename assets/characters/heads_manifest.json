@@ -1,0 +1,75 @@
+{
+  "version": "1.0.0",
+  "origin_mode": "head_pivot",
+  "head_pivot_blender": [
+    -0.00043,
+    0.05095,
+    1.57852
+  ],
+  "head_pivot_godot": [
+    -0.00043,
+    1.57852,
+    -0.05095
+  ],
+  "facing_blender": "-Y",
+  "facing_godot": "+Z",
+  "heads": [
+    {
+      "id": "human_male_a",
+      "name": "Obi-Wan Kenobi",
+      "species": "human",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_human_male_a.glb",
+      "path": "res://assets/characters/jedi_heads/head_human_male_a.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "size_mb": 2.43,
+      "tris": 10806,
+      "verts": 5557
+    },
+    {
+      "id": "human_male_b",
+      "name": "Anakin Skywalker",
+      "species": "human",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_human_male_b.glb",
+      "path": "res://assets/characters/jedi_heads/head_human_male_b.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "size_mb": 2.61,
+      "tris": 14196,
+      "verts": 7205
+    },
+    {
+      "id": "human_male_c",
+      "name": "Mace Windu",
+      "species": "human",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_human_male_c.glb",
+      "path": "res://assets/characters/jedi_heads/head_human_male_c.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "size_mb": 1.78,
+      "tris": 16332,
+      "verts": 8259
+    }
+  ]
+}

@@ -29,20 +29,67 @@ const BODY_CATALOG := [
 ]
 
 const HEAD_CATALOG := [
-	{"id": "human_male_a",   "name": "Human Male (Bearded)",     "species": "human",   "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
-	{"id": "human_male_b",   "name": "Human Male (Young Knight)","species": "human",   "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
-	{"id": "human_male_c",   "name": "Human Male (Master)",      "species": "human",   "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
-	{"id": "human_female_a", "name": "Human Female (Braided)",   "species": "human",   "gender": "female", "path": "res://assets/characters/jedi_heads/head_human_female_a.glb"},
-	{"id": "human_female_b", "name": "Human Female (Waver)",     "species": "human",   "gender": "female", "path": "res://assets/characters/jedi_heads/head_human_female_b.glb"},
-	{"id": "alien_twilek",   "name": "Twi'lek Knight",           "species": "twilek",  "gender": "female", "path": "res://assets/characters/jedi_heads/head_alien_twilek.glb"},
-	{"id": "alien_zabrak",   "name": "Zabrak Knight",            "species": "zabrak",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_alien_zabrak.glb"},
-	{"id": "alien_togruta",  "name": "Togruta Knight",           "species": "togruta", "gender": "female", "path": "res://assets/characters/jedi_heads/head_alien_togruta.glb"},
-	{"id": "alien_keldor",   "name": "Kel Dor Master",           "species": "keldor",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_alien_keldor.glb"},
+	{"id": "human_male_a", "name": "Obi-Wan Kenobi",   "species": "human", "gender": "male", "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
+	{"id": "human_male_b", "name": "Anakin Skywalker", "species": "human", "gender": "male", "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
+	{"id": "human_male_c", "name": "Mace Windu",       "species": "human", "gender": "male", "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
 ]
 
 const HOOD_CATALOG := [
 	{"id": "up",   "name": "Hood Up",   "path": "res://assets/characters/jedi_hood_up.glb"},
 	{"id": "down", "name": "Hood Down", "path": "res://assets/characters/jedi_hood_down.glb"},
+]
+
+const CLONE_SKINS_MANIFEST_PATH := "res://assets/characters/clone_skins/clone_skins_manifest.json"
+
+const CLONE_SKIN_CATALOG := [
+	{
+		"id": "standard_501st",
+		"name": "501st Legion (Standard)",
+		"callsign": "CT-501",
+		"glb_path": "res://assets/characters/clone_501st.glb",
+		"armor_albedo": "",
+		"helmet_albedo": "",
+	},
+	{
+		"id": "appo",
+		"name": "CC-1119 'Appo' (501st Commander)",
+		"callsign": "CC-1119",
+		"glb_path": "res://assets/characters/clone_501st.glb",
+		"armor_albedo": "res://assets/characters/clone_skins/appo_armor_albedo.png",
+		"helmet_albedo": "res://assets/characters/clone_skins/appo_helmet_albedo.png",
+	},
+	{
+		"id": "dogma",
+		"name": "CT-6922 'Dogma' (501st)",
+		"callsign": "CT-6922",
+		"glb_path": "res://assets/characters/clone_501st.glb",
+		"armor_albedo": "res://assets/characters/clone_skins/dogma_armor_albedo.png",
+		"helmet_albedo": "res://assets/characters/clone_skins/dogma_helmet_albedo.png",
+	},
+	{
+		"id": "hardcase",
+		"name": "CT-5597 'Hardcase' (501st Heavy)",
+		"callsign": "CT-5597",
+		"glb_path": "res://assets/characters/clone_501st.glb",
+		"armor_albedo": "res://assets/characters/clone_skins/hardcase_armor_albedo.png",
+		"helmet_albedo": "res://assets/characters/clone_skins/hardcase_helmet_albedo.png",
+	},
+	{
+		"id": "kix",
+		"name": "CT-6116 'Kix' (501st Medic)",
+		"callsign": "CT-6116",
+		"glb_path": "res://assets/characters/clone_skins/clone_kix.glb",
+		"armor_albedo": "",
+		"helmet_albedo": "",
+	},
+	{
+		"id": "tup",
+		"name": "CT-5385 'Tup' (501st)",
+		"callsign": "CT-5385",
+		"glb_path": "res://assets/characters/clone_501st.glb",
+		"armor_albedo": "res://assets/characters/clone_skins/tup_armor_albedo.png",
+		"helmet_albedo": "res://assets/characters/clone_skins/tup_helmet_albedo.png",
+	},
 ]
 
 const ROBE_TINTS := [
@@ -60,6 +107,11 @@ var server_ip: String = "127.0.0.1"
 var server_port: int = 7777
 var mouse_sensitivity: float = 0.0024
 var stick_sensitivity: float = 2.6
+var player_trooper_skin: String = "standard_501st"
+var randomize_npc_trooper_skins: bool = false
+
+var _clone_skins_manifest_cache: Dictionary = {}
+var _clone_skins_manifest_loaded: bool = false
 
 var player_jedi_profile: Dictionary = {
 	"body": "male",
@@ -119,11 +171,42 @@ func find_entry(catalog: Array, entry_id: String) -> Dictionary:
 	return catalog[0]
 
 
+func _load_clone_skins_manifest() -> Dictionary:
+	if _clone_skins_manifest_loaded:
+		return _clone_skins_manifest_cache
+	_clone_skins_manifest_loaded = true
+	if not FileAccess.file_exists(CLONE_SKINS_MANIFEST_PATH):
+		return _clone_skins_manifest_cache
+	var f := FileAccess.open(CLONE_SKINS_MANIFEST_PATH, FileAccess.READ)
+	if f == null:
+		return _clone_skins_manifest_cache
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) == TYPE_DICTIONARY:
+		_clone_skins_manifest_cache = parsed
+	return _clone_skins_manifest_cache
+
+
+func get_clone_skin_entry(skin_id: String) -> Dictionary:
+	var base: Dictionary = find_entry(CLONE_SKIN_CATALOG, skin_id).duplicate(true)
+	var manifest: Dictionary = _load_clone_skins_manifest()
+	var resolved_id: String = str(base.get("id", "standard_501st"))
+	var skins_dict: Dictionary = manifest.get("skins", manifest) if manifest.has("skins") and typeof(manifest["skins"]) == TYPE_DICTIONARY else manifest
+	if skins_dict.has(resolved_id) and typeof(skins_dict[resolved_id]) == TYPE_DICTIONARY:
+		var override_entry: Dictionary = skins_dict[resolved_id]
+		for k in override_entry.keys():
+			base[k] = override_entry[k]
+	return base
+
+
 func save_profile() -> void:
 	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify(player_jedi_profile, "\t"))
+	var data: Dictionary = player_jedi_profile.duplicate(true)
+	data["player_trooper_skin"] = player_trooper_skin
+	data["randomize_npc_trooper_skins"] = randomize_npc_trooper_skins
+	f.store_string(JSON.stringify(data, "\t"))
 	f.close()
 
 
@@ -139,3 +222,22 @@ func load_profile() -> void:
 		for key in player_jedi_profile.keys():
 			if parsed.has(key):
 				player_jedi_profile[key] = parsed[key]
+		# Ensure previously saved head ids still exist in the active catalog
+		var saved_head := str(player_jedi_profile.get("head", "human_male_a"))
+		var head_found := false
+		for h_entry in HEAD_CATALOG:
+			if str(h_entry["id"]) == saved_head:
+				head_found = true
+				break
+		if not head_found:
+			player_jedi_profile["head"] = "human_male_a"
+		if parsed.has("player_trooper_skin"):
+			var candidate_skin := str(parsed["player_trooper_skin"])
+			var found := false
+			for entry in CLONE_SKIN_CATALOG:
+				if str(entry["id"]) == candidate_skin:
+					found = true
+					break
+			player_trooper_skin = candidate_skin if found else "standard_501st"
+		if parsed.has("randomize_npc_trooper_skins"):
+			randomize_npc_trooper_skins = bool(parsed["randomize_npc_trooper_skins"])

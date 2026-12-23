@@ -1,0 +1,768 @@
+class_name JediAppearance
+extends Node3D
+## Modular Jedi character composer (used by JediController AND the live 3D Jedi Customizer).
+##
+## Builds, in glTF model space (+Y up, +Z forward, feet at Y = 0):
+## - Body GLB (`male` / `female`) conformed to the 69-bone Order66Rig.
+## - Head GLB (9 options) mounted on the `Head` bone via BoneAttachment3D (Head-pivot origin by default),
+##   using `res://assets/characters/heads_manifest.json` overrides when present.
+## - Hood GLB (`up` / `down`) mounted on the `Head` bone (skinned parts are bound to the body skeleton instead).
+## - Brown robe tint (albedo multiply on robe/cloth surfaces).
+## - Hilt path + blade color accessors for the Lightsaber.
+##
+## Missing GLBs never crash: a geometry-free fallback skeleton (bones from rig_spec.json) keeps
+## BoneAttachment3D sockets valid so headless tests and gameplay keep running while assets build.
+## Inside a character, place this node under VisualRoot (which is rotated PI around Y).
+
+signal appearance_changed(profile: Dictionary)
+
+const HEADS_MANIFEST_PATH := "res://assets/characters/heads_manifest.json"
+const RIG_SPEC_PATH := "res://assets/characters/rig_spec.json"
+const HEAD_BONE := "Head"
+const RIGHT_HAND_BONE := "RightHand"
+const LEFT_HAND_BONE := "LeftHand"
+const PART_META := "o66_appearance_part"
+## Palm grip: distance along the hand bone and drop toward the palm (meters, model space).
+const GRIP_ALONG_BONE := 0.085
+const GRIP_PALM_DROP := 0.03
+
+const DEFAULT_PROFILE := {
+	"body": "male",
+	"head": "human_male_a",
+	"hood": "up",
+	"robe_tint_index": 0,
+	"hilt": "guardian",
+	"blade_color": "blue",
+}
+
+const ROBE_KEYWORDS := ["robe", "cloak", "tunic", "cloth", "fabric", "tabard", "hood", "garment", "sash", "outer", "wrap"]
+const NON_ROBE_KEYWORDS := [
+	"skin", "face", "head", "eye", "hair", "hand", "teeth", "tongue", "lash", "brow", "beard",
+	"metal", "leather", "boot", "belt", "buckle", "lekku", "montral", "horn", "mask", "glove",
+]
+
+## Minimal canonical socket bones (glTF model space) used when rig_spec.json can't be read.
+const FALLBACK_BONES := [
+	{"name": "Hips", "parent": "", "pos": Vector3(0.0, 1.02733, 0.0)},
+	{"name": "Spine2", "parent": "Hips", "pos": Vector3(-0.00038, 1.37562, -0.0449)},
+	{"name": "Neck", "parent": "Spine2", "pos": Vector3(-0.00054, 1.52488, -0.06415)},
+	{"name": "Head", "parent": "Neck", "pos": Vector3(-0.00043, 1.57852, -0.05095)},
+	{"name": "RightHand", "parent": "Spine2", "pos": Vector3(-0.61892, 1.13428, -0.05309)},
+	{"name": "LeftHand", "parent": "Spine2", "pos": Vector3(0.61791, 1.13428, -0.06615)},
+]
+const FALLBACK_HEAD_PIVOT := Vector3(-0.00043, 1.57852, -0.05095)
+
+## Customizer helper: when true, a Lightsaber is spawned in the right hand for previews.
+@export var show_lightsaber: bool = false
+## Customizer helper: apply GameConfig.player_jedi_profile automatically on _ready.
+@export var auto_apply_player_profile: bool = false
+
+var profile: Dictionary = {}
+var body_root: Node3D
+var skeleton: Skeleton3D
+var head_attachment: BoneAttachment3D
+var right_hand_attachment: BoneAttachment3D
+var left_hand_attachment: BoneAttachment3D
+var preview_lightsaber: Lightsaber
+var using_fallback_body: bool = false
+var using_fallback_head: bool = false
+
+var _body_id: String = ""
+var _head_id: String = ""
+var _hood_id: String = ""
+var _tint_index: int = -1
+var _attachments: Dictionary = {}
+var _parts: Dictionary = {}
+
+static var _manifest_cache: Dictionary = {}
+static var _manifest_loaded: bool = false
+static var _rig_bones_cache: Array = []
+## Shared tinted robe materials keyed by base material + tint (avoids per-Jedi material churn).
+static var _tint_cache: Dictionary = {}
+
+
+func _ready() -> void:
+	if auto_apply_player_profile and profile.is_empty():
+		apply_profile(GameConfig.player_jedi_profile)
+
+
+# ==============================================================================
+# PUBLIC API
+# ==============================================================================
+
+## Applies (or incrementally updates) a Jedi profile:
+## {"body", "head", "hood", "robe_tint_index", "hilt", "blade_color"}. Missing keys use defaults.
+func apply_profile(new_profile: Dictionary) -> void:
+	var merged: Dictionary = DEFAULT_PROFILE.duplicate()
+	for key in new_profile.keys():
+		merged[key] = new_profile[key]
+	profile = merged
+	var body_id := str(profile["body"])
+	var head_id := str(profile["head"])
+	var hood_id := str(profile["hood"])
+	var tint_idx := int(profile["robe_tint_index"])
+
+	if body_root == null or not is_instance_valid(body_root) or body_id != _body_id:
+		_build_body(body_id)
+		_head_id = ""
+		_hood_id = ""
+		_tint_index = -1
+	if head_id != _head_id:
+		_build_head(head_id)
+		_hood_id = ""
+	var head_entry := _get_manifest_entry(head_id)
+	if hood_id == "up" and not _manifest_bool(head_entry, ["hood_compatible", "hood_up_allowed", "allows_hood"], true):
+		hood_id = "down"
+	if hood_id != _hood_id:
+		_build_hood(hood_id)
+		_tint_index = -1
+	if tint_idx != _tint_index:
+		_apply_robe_tint(tint_idx)
+	_update_preview_lightsaber()
+	appearance_changed.emit(profile)
+
+
+## Forces a full rebuild of every part.
+func rebuild() -> void:
+	_body_id = ""
+	body_root = null
+	apply_profile(profile if not profile.is_empty() else DEFAULT_PROFILE)
+
+
+func get_profile() -> Dictionary:
+	return profile.duplicate()
+
+
+func get_skeleton() -> Skeleton3D:
+	return skeleton
+
+
+func get_right_hand_attachment() -> BoneAttachment3D:
+	return right_hand_attachment
+
+
+func get_left_hand_attachment() -> BoneAttachment3D:
+	return left_hand_attachment
+
+
+func get_head_attachment() -> BoneAttachment3D:
+	return head_attachment
+
+
+func get_hilt_scene_path() -> String:
+	var entry: Dictionary = GameConfig.find_entry(GameConfig.HILT_CATALOG, str(profile.get("hilt", DEFAULT_PROFILE["hilt"])))
+	return str(entry.get("path", ""))
+
+
+func get_blade_color_id() -> String:
+	return str(profile.get("blade_color", DEFAULT_PROFILE["blade_color"]))
+
+
+func get_blade_color() -> Color:
+	return GameConfig.get_blade_color(get_blade_color_id())
+
+
+func get_robe_tint() -> Color:
+	var idx := clampi(int(profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
+	return GameConfig.ROBE_TINTS[idx]
+
+
+## Local transform (relative to the right-hand BoneAttachment3D) that seats a saber hilt in the palm,
+## with the hilt axis (+Y) pointing forward (+Z model space) in the rest T-pose.
+func get_right_hand_grip_transform() -> Transform3D:
+	return _compute_grip_transform(RIGHT_HAND_BONE)
+
+
+func get_left_hand_grip_transform() -> Transform3D:
+	return _compute_grip_transform(LEFT_HAND_BONE)
+
+
+# ==============================================================================
+# BODY
+# ==============================================================================
+
+func _build_body(body_id: String) -> void:
+	var rescued := _rescue_foreign_children()
+	_clear_all_parts()
+	if body_root != null and is_instance_valid(body_root):
+		if body_root.get_parent() == self:
+			remove_child(body_root)
+		body_root.queue_free()
+	body_root = null
+	skeleton = null
+	_attachments.clear()
+	head_attachment = null
+	right_hand_attachment = null
+	left_hand_attachment = null
+
+	var entry: Dictionary = GameConfig.find_entry(GameConfig.BODY_CATALOG, body_id)
+	var inst := _instantiate_glb(str(entry.get("path", "")))
+	if inst != null:
+		inst.name = "Body"
+		inst.set_meta(PART_META, "body")
+		add_child(inst)
+		body_root = inst
+		using_fallback_body = false
+		skeleton = _find_skeleton(body_root)
+	else:
+		body_root = Node3D.new()
+		body_root.name = "BodyFallback"
+		body_root.set_meta(PART_META, "body")
+		add_child(body_root)
+		using_fallback_body = true
+	if skeleton == null:
+		skeleton = _build_fallback_skeleton()
+		body_root.add_child(skeleton)
+	_body_id = body_id
+
+	head_attachment = _get_or_create_attachment(HEAD_BONE)
+	right_hand_attachment = _get_or_create_attachment(RIGHT_HAND_BONE)
+	left_hand_attachment = _get_or_create_attachment(LEFT_HAND_BONE)
+	_restore_foreign_children(rescued)
+
+
+func _build_fallback_skeleton() -> Skeleton3D:
+	var sk := Skeleton3D.new()
+	sk.name = "Skeleton3D"
+	sk.set_meta(PART_META, "fallback_skeleton")
+	var bones := _get_rig_bones()
+	var positions := {}
+	for b in bones:
+		var bd: Dictionary = b
+		sk.add_bone(str(bd["name"]))
+		positions[str(bd["name"])] = bd["pos"]
+	for b in bones:
+		var bd: Dictionary = b
+		var idx := sk.find_bone(str(bd["name"]))
+		var parent_name := str(bd["parent"])
+		var parent_idx := sk.find_bone(parent_name) if parent_name != "" else -1
+		var pos: Vector3 = bd["pos"]
+		var local := pos
+		if parent_idx >= 0:
+			sk.set_bone_parent(idx, parent_idx)
+			var ppos: Vector3 = positions[parent_name]
+			local = pos - ppos
+		sk.set_bone_rest(idx, Transform3D(Basis.IDENTITY, local))
+	sk.reset_bone_poses()
+	return sk
+
+
+## Returns [{name, parent, pos(Vector3 glTF space)}] from rig_spec.json, or the minimal fallback set.
+func _get_rig_bones() -> Array:
+	if not _rig_bones_cache.is_empty():
+		return _rig_bones_cache
+	var out: Array = []
+	if FileAccess.file_exists(RIG_SPEC_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(RIG_SPEC_PATH))
+		if parsed is Dictionary and (parsed as Dictionary).has("bones"):
+			var bones_v: Variant = (parsed as Dictionary)["bones"]
+			if bones_v is Array:
+				for b in bones_v:
+					if not (b is Dictionary):
+						continue
+					var bd: Dictionary = b
+					var head_v: Variant = bd.get("head", null)
+					if not (head_v is Array) or (head_v as Array).size() < 3:
+						continue
+					var h: Array = head_v
+					# Blender (x, y, z) Z-up/-Y-forward -> glTF (x, z, -y) Y-up/+Z-forward.
+					var pos := Vector3(float(h[0]), float(h[2]), -float(h[1]))
+					var parent_v: Variant = bd.get("parent", null)
+					out.append({"name": str(bd.get("name", "")), "parent": str(parent_v) if parent_v != null else "", "pos": pos})
+	if out.is_empty():
+		out = FALLBACK_BONES.duplicate(true)
+	_rig_bones_cache = out
+	return out
+
+
+func _get_or_create_attachment(bone_name: String) -> BoneAttachment3D:
+	if _attachments.has(bone_name):
+		var existing := _attachments[bone_name] as BoneAttachment3D
+		if existing != null and is_instance_valid(existing):
+			return existing
+	if skeleton == null or skeleton.find_bone(bone_name) < 0:
+		return null
+	var att := BoneAttachment3D.new()
+	att.name = "Socket_%s" % bone_name
+	att.set_meta(PART_META, "socket")
+	skeleton.add_child(att)
+	att.bone_name = bone_name
+	att.bone_idx = skeleton.find_bone(bone_name)
+	# Seed the transform from the rest pose so sockets are correct before the first pose update.
+	att.transform = skeleton.get_bone_global_pose(att.bone_idx)
+	_attachments[bone_name] = att
+	return att
+
+
+func _rescue_foreign_children() -> Array:
+	var rescued: Array = []
+	for bone in _attachments.keys():
+		var att := _attachments[bone] as BoneAttachment3D
+		if att == null or not is_instance_valid(att):
+			continue
+		for child in att.get_children():
+			if child.has_meta(PART_META):
+				continue
+			var n3 := child as Node3D
+			rescued.append({"node": child, "bone": str(bone), "xf": n3.transform if n3 != null else Transform3D.IDENTITY})
+			att.remove_child(child)
+	return rescued
+
+
+func _restore_foreign_children(rescued: Array) -> void:
+	for r in rescued:
+		var rd: Dictionary = r
+		var node: Node = rd["node"]
+		if node == null or not is_instance_valid(node):
+			continue
+		var att := _get_or_create_attachment(str(rd["bone"]))
+		var parent: Node = att if att != null else self
+		parent.add_child(node)
+		var n3 := node as Node3D
+		if n3 != null:
+			n3.transform = rd["xf"]
+
+
+# ==============================================================================
+# HEAD & HOOD
+# ==============================================================================
+
+func _build_head(head_id: String) -> void:
+	_clear_slot("head")
+	_head_id = head_id
+	var entry: Dictionary = GameConfig.find_entry(GameConfig.HEAD_CATALOG, head_id)
+	var man := _get_manifest_entry(head_id)
+	var catalog_path := _normalize_res_path(str(entry.get("path", "")))
+	var path := _normalize_res_path(_manifest_string(man, ["path", "glb_path", "glb", "file"], catalog_path))
+	var inst := _instantiate_glb(path)
+	if inst == null and path != catalog_path:
+		inst = _instantiate_glb(catalog_path)
+	if inst == null:
+		using_fallback_head = true
+		return
+	using_fallback_head = false
+	inst.name = "Head_%s" % head_id
+	_attach_part("head", inst, _manifest_string(man, ["mount_bone", "bone"], HEAD_BONE), man)
+
+
+func _build_hood(hood_id: String) -> void:
+	_clear_slot("hood")
+	_hood_id = hood_id
+	var entry: Dictionary = GameConfig.find_entry(GameConfig.HOOD_CATALOG, hood_id)
+	var inst := _instantiate_glb(str(entry.get("path", "")))
+	if inst == null:
+		return
+	inst.name = "Hood_%s" % hood_id
+	var hood_man := {}
+	var head_man := _get_manifest_entry(_head_id)
+	var hood_offset_v: Variant = head_man.get("hood_offset", null)
+	if hood_offset_v != null:
+		hood_man["offset"] = hood_offset_v
+	var hood_scale_v: Variant = head_man.get("hood_scale", null)
+	if hood_scale_v != null:
+		hood_man["scale"] = hood_scale_v
+	_attach_part("hood", inst, HEAD_BONE, hood_man)
+
+
+## Skinned meshes are rebound to the body skeleton; rigid geometry is mounted on `bone_name`.
+func _attach_part(slot: String, inst: Node3D, bone_name: String, man: Dictionary) -> void:
+	var nodes: Array = []
+	var skinned: Array[MeshInstance3D] = []
+	_collect_skinned_meshes(inst, skinned)
+	if skeleton != null and not skinned.is_empty():
+		for mi in skinned:
+			mi.get_parent().remove_child(mi)
+			_clear_owner_recursive(mi)
+			skeleton.add_child(mi)
+			mi.transform = Transform3D.IDENTITY
+			mi.skeleton = NodePath("..")
+			mi.set_meta(PART_META, slot)
+			nodes.append(mi)
+		if not _has_geometry(inst):
+			inst.free()
+			_parts[slot] = nodes
+			return
+	inst.set_meta(PART_META, slot)
+	var mount_parent: Node3D = _get_or_create_attachment(bone_name)
+	if mount_parent == null:
+		mount_parent = body_root if body_root != null else self
+		mount_parent.add_child(inst)
+		inst.transform = _compute_unboned_mount(man, inst)
+	else:
+		mount_parent.add_child(inst)
+		inst.transform = _compute_mount_transform(bone_name, man, inst)
+	nodes.append(inst)
+	_parts[slot] = nodes
+
+
+func _compute_mount_transform(bone_name: String, man: Dictionary, inst: Node3D) -> Transform3D:
+	var idx := skeleton.find_bone(bone_name)
+	if idx < 0:
+		return _compute_unboned_mount(man, inst)
+	var rest_model := _skeleton_to_model() * skeleton.get_bone_global_rest(idx)
+	var origin_model := rest_model.origin if _is_pivot_authored(man, inst) else Vector3.ZERO
+	var pivot_v: Variant = man.get("pivot_position", null)
+	if pivot_v != null:
+		origin_model = _to_vec3(pivot_v, origin_model)
+	return rest_model.affine_inverse() * _part_transform(man, origin_model)
+
+
+func _compute_unboned_mount(man: Dictionary, inst: Node3D) -> Transform3D:
+	var origin_model := FALLBACK_HEAD_PIVOT if _is_pivot_authored(man, inst) else Vector3.ZERO
+	return _part_transform(man, origin_model)
+
+
+func _part_transform(man: Dictionary, origin_model: Vector3) -> Transform3D:
+	var offset := Vector3.ZERO
+	for key in ["offset", "mount_offset", "neck_offset"]:
+		if man.has(key):
+			offset = _to_vec3(man[key], Vector3.ZERO)
+			break
+	if man.has("offset_blender"):
+		var ob := _to_vec3(man["offset_blender"], Vector3.ZERO)
+		offset += Vector3(ob.x, ob.z, -ob.y)
+	var rot_deg := Vector3.ZERO
+	for key in ["rotation_deg", "rotation_degrees", "rotation"]:
+		if man.has(key):
+			rot_deg = _to_vec3(man[key], Vector3.ZERO)
+			break
+	var scale_v := Vector3.ONE
+	if man.has("scale"):
+		var s: Variant = man["scale"]
+		if s is float or s is int:
+			scale_v = Vector3.ONE * float(s)
+		else:
+			scale_v = _to_vec3(s, Vector3.ONE)
+	var basis := Basis.from_euler(Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z))).scaled(scale_v)
+	return Transform3D(basis, origin_model + offset)
+
+
+## True when the part's origin sits at the bone pivot (Head-pivot export), false when authored in full rig space.
+func _is_pivot_authored(man: Dictionary, inst: Node3D) -> bool:
+	var mode := _manifest_string(man, ["origin", "pivot", "pivot_mode", "origin_mode"], "").to_lower()
+	if mode in ["rig", "rig_space", "model", "model_space", "feet", "world"]:
+		return false
+	if mode in ["head", "head_pivot", "bone", "pivot", "neck", "neck_pivot", "bone_pivot"]:
+		return true
+	var aabb := _estimate_aabb(inst, Transform3D.IDENTITY)
+	return not (aabb.size.length() > 0.001 and aabb.get_center().y > 1.0)
+
+
+func _compute_grip_transform(bone_name: String) -> Transform3D:
+	if skeleton == null:
+		return Transform3D.IDENTITY
+	var idx := skeleton.find_bone(bone_name)
+	if idx < 0:
+		return Transform3D.IDENTITY
+	var rest_model := _skeleton_to_model() * skeleton.get_bone_global_rest(idx)
+	var bone_dir := rest_model.basis.y.normalized()
+	if bone_dir.length_squared() < 0.0001:
+		bone_dir = Vector3.UP
+	var grip_pos := rest_model.origin + bone_dir * GRIP_ALONG_BONE + Vector3(0.0, -GRIP_PALM_DROP, 0.0)
+	# Hilt +Y -> model +Z (forward), so the blade points ahead of the character in T-pose.
+	var saber_model := Transform3D(Basis(Vector3.RIGHT, PI * 0.5), grip_pos)
+	return rest_model.affine_inverse() * saber_model
+
+
+## Transform from skeleton space into body model space (accounts for Armature node transforms).
+func _skeleton_to_model() -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var n: Node = skeleton
+	while n != null and n != body_root and n != self:
+		var n3 := n as Node3D
+		if n3 != null:
+			xf = n3.transform * xf
+		n = n.get_parent()
+	return xf
+
+
+# ==============================================================================
+# ROBE TINT
+# ==============================================================================
+
+func _apply_robe_tint(tint_idx: int) -> void:
+	_tint_index = tint_idx
+	if body_root == null:
+		return
+	var tint := GameConfig.ROBE_TINTS[clampi(tint_idx, 0, GameConfig.ROBE_TINTS.size() - 1)] as Color
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(body_root, meshes)
+	var body_meshes: Array[MeshInstance3D] = []
+	var any_keyword := false
+	for mi in meshes:
+		var slot := str(mi.get_meta(PART_META, "body"))
+		if slot == "head":
+			continue
+		if slot == "hood":
+			_tint_mesh(mi, tint, false)
+			continue
+		body_meshes.append(mi)
+		if mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				if _matches_keywords(_surface_label(mi, s), ROBE_KEYWORDS):
+					any_keyword = true
+	for mi in body_meshes:
+		_tint_mesh(mi, tint, any_keyword)
+
+
+func _tint_mesh(mi: MeshInstance3D, tint: Color, require_robe_keyword: bool) -> void:
+	if mi.mesh == null:
+		return
+	for s in mi.mesh.get_surface_count():
+		var base := mi.mesh.surface_get_material(s) as BaseMaterial3D
+		if base == null:
+			continue
+		var label := _surface_label(mi, s)
+		if require_robe_keyword:
+			if not _matches_keywords(label, ROBE_KEYWORDS):
+				mi.set_surface_override_material(s, null)
+				continue
+		elif _matches_keywords(label, NON_ROBE_KEYWORDS):
+			mi.set_surface_override_material(s, null)
+			continue
+		if tint.is_equal_approx(Color(1, 1, 1)):
+			mi.set_surface_override_material(s, null)
+			continue
+		var key := "%d_%s" % [base.get_instance_id(), tint.to_html()]
+		var dup: BaseMaterial3D = _tint_cache.get(key, null)
+		if dup == null:
+			dup = base.duplicate() as BaseMaterial3D
+			dup.albedo_color = Color(base.albedo_color.r * tint.r, base.albedo_color.g * tint.g, base.albedo_color.b * tint.b, base.albedo_color.a)
+			_tint_cache[key] = dup
+		mi.set_surface_override_material(s, dup)
+
+
+func _surface_label(mi: MeshInstance3D, surface: int) -> String:
+	var label := String(mi.name)
+	var mat := mi.mesh.surface_get_material(surface)
+	if mat != null:
+		label += " " + mat.resource_name
+	var arr := mi.mesh as ArrayMesh
+	if arr != null:
+		label += " " + arr.surface_get_name(surface)
+	return label.to_lower()
+
+
+func _matches_keywords(label: String, words: Array) -> bool:
+	for w in words:
+		if label.contains(str(w)):
+			return true
+	return false
+
+
+# ==============================================================================
+# PREVIEW LIGHTSABER (Customizer)
+# ==============================================================================
+
+func _update_preview_lightsaber() -> void:
+	if not show_lightsaber:
+		if preview_lightsaber != null and is_instance_valid(preview_lightsaber):
+			preview_lightsaber.queue_free()
+		preview_lightsaber = null
+		return
+	if preview_lightsaber == null or not is_instance_valid(preview_lightsaber):
+		preview_lightsaber = Lightsaber.new()
+		preview_lightsaber.name = "PreviewLightsaber"
+	var parent: Node = right_hand_attachment if right_hand_attachment != null else self
+	if preview_lightsaber.get_parent() != parent:
+		if preview_lightsaber.get_parent() != null:
+			preview_lightsaber.get_parent().remove_child(preview_lightsaber)
+		parent.add_child(preview_lightsaber)
+	preview_lightsaber.transform = get_right_hand_grip_transform() if right_hand_attachment != null else Transform3D(Basis.IDENTITY, Vector3(-0.62, 1.1, 0.1))
+	preview_lightsaber.configure(get_hilt_scene_path(), get_blade_color())
+	if not preview_lightsaber.is_ignited:
+		preview_lightsaber.ignite(true)
+
+
+# ==============================================================================
+# MANIFEST
+# ==============================================================================
+
+static func _load_manifest() -> Dictionary:
+	if _manifest_loaded:
+		return _manifest_cache
+	_manifest_loaded = true
+	_manifest_cache = {}
+	if not FileAccess.file_exists(HEADS_MANIFEST_PATH):
+		return _manifest_cache
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(HEADS_MANIFEST_PATH))
+	var list: Array = []
+	if parsed is Dictionary:
+		var d: Dictionary = parsed
+		var heads_v: Variant = d.get("heads", null)
+		var source: Variant = heads_v if heads_v != null else d
+		if source is Array:
+			list = source
+		elif source is Dictionary:
+			var sd: Dictionary = source
+			for k in sd.keys():
+				var v: Variant = sd[k]
+				if v is Dictionary:
+					var e: Dictionary = (v as Dictionary).duplicate()
+					if not e.has("id"):
+						e["id"] = str(k)
+					list.append(e)
+	elif parsed is Array:
+		list = parsed
+	for e in list:
+		if e is Dictionary and (e as Dictionary).has("id"):
+			_manifest_cache[str((e as Dictionary)["id"])] = e
+	return _manifest_cache
+
+
+## Clears the cached manifest (e.g. after the asset pipeline regenerates it).
+static func reload_manifest() -> void:
+	_manifest_loaded = false
+	_manifest_cache = {}
+
+
+func _get_manifest_entry(head_id: String) -> Dictionary:
+	var m := _load_manifest()
+	if m.has(head_id):
+		return m[head_id]
+	return {}
+
+
+func _manifest_string(man: Dictionary, keys: Array, fallback: String) -> String:
+	for k in keys:
+		if man.has(k) and man[k] != null and str(man[k]) != "":
+			return str(man[k])
+	return fallback
+
+
+func _manifest_bool(man: Dictionary, keys: Array, fallback: bool) -> bool:
+	for k in keys:
+		if man.has(k):
+			return man[k] == true
+	return fallback
+
+
+func _to_vec3(v: Variant, fallback: Vector3) -> Vector3:
+	if v is Vector3:
+		return v
+	if v is Array and (v as Array).size() >= 3:
+		var a: Array = v
+		return Vector3(float(a[0]), float(a[1]), float(a[2]))
+	if v is Dictionary:
+		var d: Dictionary = v
+		return Vector3(float(d.get("x", fallback.x)), float(d.get("y", fallback.y)), float(d.get("z", fallback.z)))
+	return fallback
+
+
+# ==============================================================================
+# HELPERS
+# ==============================================================================
+
+func _normalize_res_path(raw: String) -> String:
+	var p := raw.strip_edges().replace("\\", "/")
+	if p.is_empty():
+		return ""
+	if p.begins_with("res://") or p.begins_with("user://"):
+		return p
+	while p.begins_with("./"):
+		p = p.substr(2)
+	while p.begins_with("/"):
+		p = p.substr(1)
+	return "res://" + p
+
+
+func _instantiate_glb(path: String) -> Node3D:
+	path = _normalize_res_path(path)
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path):
+		var scene := load(path) as PackedScene
+		if scene != null:
+			var node := scene.instantiate()
+			var n3 := node as Node3D
+			if n3 == null and node != null:
+				node.free()
+			return n3
+	if not FileAccess.file_exists(path):
+		return null
+	var gltf_doc := GLTFDocument.new()
+	var gltf_state := GLTFState.new()
+	var abs_path := ProjectSettings.globalize_path(path)
+	var err := gltf_doc.append_from_file(abs_path, gltf_state)
+	if err != OK:
+		return null
+	var generated := gltf_doc.generate_scene(gltf_state)
+	var g3 := generated as Node3D
+	if g3 == null and generated != null:
+		generated.free()
+	return g3
+
+
+func _find_skeleton(root: Node) -> Skeleton3D:
+	if root is Skeleton3D:
+		return root as Skeleton3D
+	for child in root.get_children():
+		var s := _find_skeleton(child)
+		if s != null:
+			return s
+	return null
+
+
+func _collect_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
+	if root is MeshInstance3D:
+		out.append(root as MeshInstance3D)
+	for child in root.get_children():
+		_collect_meshes(child, out)
+
+
+func _collect_skinned_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
+	var mi := root as MeshInstance3D
+	if mi != null and mi.skin != null:
+		out.append(mi)
+	for child in root.get_children():
+		_collect_skinned_meshes(child, out)
+
+
+func _has_geometry(root: Node) -> bool:
+	if root is GeometryInstance3D:
+		return true
+	for child in root.get_children():
+		if _has_geometry(child):
+			return true
+	return false
+
+
+func _clear_owner_recursive(node: Node) -> void:
+	node.owner = null
+	for child in node.get_children():
+		_clear_owner_recursive(child)
+
+
+func _estimate_aabb(node: Node, xf: Transform3D) -> AABB:
+	var result := AABB()
+	var has := false
+	var mi := node as MeshInstance3D
+	if mi != null and mi.mesh != null:
+		result = xf * mi.mesh.get_aabb()
+		has = true
+	for child in node.get_children():
+		var c3 := child as Node3D
+		var child_xf := xf * c3.transform if c3 != null else xf
+		var sub := _estimate_aabb(child, child_xf)
+		if sub.size.length() > 0.0:
+			result = sub if not has else result.merge(sub)
+			has = true
+	return result
+
+
+func _clear_slot(slot: String) -> void:
+	if not _parts.has(slot):
+		return
+	for n in _parts[slot]:
+		var node := n as Node
+		if node != null and is_instance_valid(node):
+			if node.get_parent() != null:
+				node.get_parent().remove_child(node)
+			node.queue_free()
+	_parts.erase(slot)
+
+
+func _clear_all_parts() -> void:
+	for slot in _parts.keys():
+		_clear_slot(str(slot))
+	_parts.clear()

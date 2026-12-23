@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Architecture Specification
 
-Version: `0.2.0`
+Version: `1.0.0`
 
 ## 1. Engine & Physics Configuration
 
@@ -36,7 +36,7 @@ Canonical groups: `"jedi"`, `"trooper"`, `"character"`, `"physics_prop"`, `"cove
 Autoloads:
   GameConfig     -> weighted Jedi randomization (45/45/5/4/1), customization profile, settings
   InputSetup     -> programmatic DualShock 4 + Xbox + KB/M InputMap
-  AudioManager   -> pooled 3D & 2D procedural SFX playback (23 WAV assets)
+  AudioManager   -> pooled 3D & 2D procedural SFX playback (24 WAV assets incl. ambient theme)
   NetworkManager -> ENetMultiplayerPeer (Solo, Host, Join)
   MatchManager   -> 4v28 authoritative counts, respawn-as-Trooper, victory conditions
   VfxManager     -> sparks, Force distortion rings, fire/ember emitters
@@ -44,7 +44,7 @@ Autoloads:
 Gameplay & Combat:
   CharacterBase  -> shared rig/animation merger, health, hit-stop, Force grab/hold states
   CameraRig      -> 3rd-person SpringArm, Division L2 zoom, seamless FPV toggle, R3 recenter
-  JediAppearance -> modular body/head(9)/hood(2)/robe tint/hilt(4)/blade(5)
+  JediAppearance -> modular body/head(3: Obi-Wan, Anakin, Mace Windu)/hood(2)/robe tint/hilt(4)/blade(5)
   Lightsaber     -> HDR white-core shader, dynamic PointLight3D, swept capsule hit check
   ForceSystem    -> L2 Grab (dual-stick 3D steering), R2 charged Push, R1 Pull -> Force Hold
   JediController -> GoT light(3-hit)/heavy(1-hit)/dodge, timed L1 Perfect Deflect vs held Block
@@ -68,7 +68,7 @@ AI & Level:
 ## 6. Asset Optimization & VRAM Budget
 
 - Per-file hard cap: **<= 25 MB** (tighter per-category caps enforced by `tools/verify/audit_assets.py`).
-- Standard 501st armor shares textures/mesh across all 28 clones.
-- Textures downscaled to 512–2048px with VRAM compression (`compress/mode=2`).
+- Standard 501st base rig/mesh is shared across `standard_501st`, `appo`, `dogma`, `hardcase`, and `tup` via lightweight texture overrides; `kix` uses its dedicated rigged `clone_kix.glb` mesh for medic decals.
+- Textures downscaled to 512–1024px (2048px max where needed) with VRAM compression (`compress/mode=2`).
 - Dynamic shadow budget: single shadow-casting moonlight `DirectionalLight3D`; fire, saber, blaster, and flashlight lights run shadow-free to preserve smooth frame times on GTX 1650 (4 GB VRAM).
 - Zero trick banners, combo lines, or trick-name overlays in any UI scene.

@@ -35,11 +35,24 @@ float fbm(vec2 p) {
 }
 
 void vertex() {
-    // Billboard around Y axis toward camera
+    // Billboard around Y axis toward camera while preserving node scale and avoiding zero-length normals
+    vec3 cam_z = vec3(INV_VIEW_MATRIX[2].x, 0.0, INV_VIEW_MATRIX[2].z);
+    float cam_len = length(cam_z);
+    vec3 right_axis = vec3(1.0, 0.0, 0.0);
+    vec3 fwd_axis = vec3(0.0, 0.0, 1.0);
+    if (cam_len > 0.0001) {
+        fwd_axis = cam_z / cam_len;
+        right_axis = normalize(cross(vec3(0.0, 1.0, 0.0), fwd_axis));
+    }
+    vec3 scale_v = vec3(
+        length(MODEL_MATRIX[0].xyz),
+        length(MODEL_MATRIX[1].xyz),
+        length(MODEL_MATRIX[2].xyz)
+    );
     MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
-        vec4(normalize(cross(vec3(0.0, 1.0, 0.0), INV_VIEW_MATRIX[2].xyz)), 0.0),
-        vec4(0.0, 1.0, 0.0, 0.0),
-        vec4(normalize(vec3(INV_VIEW_MATRIX[2].x, 0.0, INV_VIEW_MATRIX[2].z)), 0.0),
+        vec4(right_axis * scale_v.x, 0.0),
+        vec4(0.0, scale_v.y, 0.0, 0.0),
+        vec4(fwd_axis * scale_v.z, 0.0),
         MODEL_MATRIX[3]
     );
 }

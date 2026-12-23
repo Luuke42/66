@@ -1,0 +1,48 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/characters/trooper_controller.gd" id="1_trooper_ctrl"]
+[ext_resource type="Script" path="res://scripts/characters/camera_rig.gd" id="2_cam_rig"]
+[ext_resource type="Script" path="res://scripts/characters/cover_system.gd" id="3_cover_sys"]
+[ext_resource type="Script" path="res://scripts/characters/climb_vault_system.gd" id="4_climb_sys"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_trooper"]
+radius = 0.36
+height = 1.8
+
+[node name="Trooper" type="CharacterBody3D" groups=["characters", "character", "troopers", "trooper"]]
+collision_layer = 2
+collision_mask = 7
+script = ExtResource("1_trooper_ctrl")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_trooper")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
+
+[node name="CameraRig" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
+script = ExtResource("2_cam_rig")
+
+[node name="SpringArm3D" type="SpringArm3D" parent="CameraRig"]
+collision_mask = 1
+spring_length = 3.2
+margin = 0.2
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig/SpringArm3D"]
+fov = 68.0
+near = 0.08
+far = 1200.0
+
+[node name="CoverSystem" type="Node" parent="."]
+script = ExtResource("3_cover_sys")
+
+[node name="ClimbVaultSystem" type="Node" parent="."]
+script = ExtResource("4_climb_sys")
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_desired_distance = 0.7
+target_desired_distance = 0.9
+radius = 0.4
+height = 1.8

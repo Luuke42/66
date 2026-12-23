@@ -21,12 +21,6 @@ EXPECTED_GLBS = {
     "assets/characters/jedi_heads/head_human_male_a.glb": 4.0,
     "assets/characters/jedi_heads/head_human_male_b.glb": 4.0,
     "assets/characters/jedi_heads/head_human_male_c.glb": 4.0,
-    "assets/characters/jedi_heads/head_human_female_a.glb": 4.0,
-    "assets/characters/jedi_heads/head_human_female_b.glb": 4.0,
-    "assets/characters/jedi_heads/head_alien_twilek.glb": 4.0,
-    "assets/characters/jedi_heads/head_alien_zabrak.glb": 4.0,
-    "assets/characters/jedi_heads/head_alien_togruta.glb": 4.0,
-    "assets/characters/jedi_heads/head_alien_keldor.glb": 4.0,
     # Weapons & Hilts (Delegate B)
     "assets/weapons/dc15s_blaster.glb": 8.0,
     "assets/weapons/dc17_sidearm.glb": 8.0,
@@ -61,6 +55,7 @@ EXPECTED_GLBS = {
 EXPECTED_JSONS = [
     "assets/characters/rig_spec.json",
     "assets/characters/heads_manifest.json",
+    "assets/characters/clone_skins/clone_skins_manifest.json",
     "assets/weapons/weapons_manifest.json",
     "assets/environment/temple_layout.json",
     "assets/animations/anim_metadata.json",
@@ -68,6 +63,7 @@ EXPECTED_JSONS = [
 
 EXPECTED_RENDERS = [
     "_renders/char_clone_501st.png",
+    "_renders/char_clone_skins_sheet.png",
     "_renders/char_jedi_bodies.png",
     "_renders/char_jedi_heads_sheet.png",
     "_renders/wpn_weapons_hilts.png",
@@ -134,6 +130,46 @@ def main() -> int:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             print(f"  [OK]   {rel} ({len(data)} top-level keys)")
+            if rel == "assets/characters/clone_skins/clone_skins_manifest.json":
+                skins = data.get("skins", data)
+                if isinstance(skins, dict):
+                    for sid, info in skins.items():
+                        if not isinstance(info, dict):
+                            continue
+                        glb_path = str(info.get("glb_path", ""))
+                        if glb_path.startswith("res://"):
+                            gp = ROOT / glb_path[len("res://"):]
+                            if not gp.exists():
+                                missing.append(glb_path)
+                                print(f"    [MISS] skin '{sid}' glb: {glb_path}")
+                            else:
+                                smb = gp.stat().st_size / (1024 * 1024)
+                                ok, msg = is_valid_glb(gp)
+                                if not ok:
+                                    invalid.append((glb_path, msg))
+                                    print(f"    [BAD]  skin '{sid}' glb: {msg}")
+                                elif smb > 15.0 or smb > 25.0:
+                                    oversized.append((glb_path, smb, 15.0))
+                                    print(f"    [BIG]  skin '{sid}' glb ({smb:.2f} MB > 15.0 MB)")
+                                else:
+                                    print(f"    [OK]   skin '{sid}' glb ({smb:.2f} MB)")
+                        for tex_key in ("armor_albedo", "helmet_albedo", "armor_roughness", "helmet_roughness", "armor_normal", "helmet_normal"):
+                            tpath = str(info.get(tex_key, ""))
+                            if tpath.startswith("res://"):
+                                tp = ROOT / tpath[len("res://"):]
+                                if not tp.exists():
+                                    missing.append(tpath)
+                                    print(f"    [MISS] skin '{sid}' {tex_key}: {tpath}")
+                        mat_ov = info.get("material_overrides", {})
+                        if isinstance(mat_ov, dict):
+                            for mat_name, ov in mat_ov.items():
+                                if isinstance(ov, dict):
+                                    for ch, tpath in ov.items():
+                                        if isinstance(tpath, str) and tpath.startswith("res://"):
+                                            tp = ROOT / tpath[len("res://"):]
+                                            if not tp.exists():
+                                                missing.append(tpath)
+                                                print(f"    [MISS] skin '{sid}' {mat_name}.{ch}: {tpath}")
         except Exception as exc:
             invalid.append((rel, str(exc)))
             print(f"  [BAD]  {rel}: {exc}")
@@ -147,6 +183,16 @@ def main() -> int:
         else:
             kb = p.stat().st_size / 1024
             print(f"  [OK]   {rel} ({kb:.0f} KB)")
+
+    print("\n=== UI BACKGROUNDS ===")
+    for rel in ("assets/ui/menu_bg_coruscant_temple.png",):
+        p = ROOT / rel
+        if not p.exists():
+            missing.append(rel)
+            print(f"  [MISS] {rel}")
+        else:
+            mb = p.stat().st_size / (1024 * 1024)
+            print(f"  [OK]   {rel} ({mb:.2f} MB)")
 
     print(f"\nSUMMARY: missing={len(missing)}, oversized={len(oversized)}, invalid={len(invalid)}")
     return 0 if not (missing or oversized or invalid) else 1

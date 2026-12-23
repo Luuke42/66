@@ -1,8 +1,7 @@
 <#
 .SYNOPSIS
-    Deletes the 15 implemented source asset ZIP archives from order66/ ONLY after
-    all expected GLBs have passed audit_assets.py and Godot --import.
-    Keeps the 5 unused named-clone ZIPs untouched (appo, dogma, hardcase, kix, tup).
+    Deletes all 20 implemented source asset ZIP archives from order66/ ONLY after
+    all expected GLBs, clone skins, and manifests have passed audit_assets.py and Godot --import.
 #>
 param(
     [switch]$Execute
@@ -13,6 +12,11 @@ $root = "C:\Users\roese\Documents\Modding\order66"
 
 $implementedZips = @(
     "clone-trooper-phase2-501st.zip",
+    "clone-trooper-appo-phase2.zip",
+    "clone-trooper-dogma-phase2.zip",
+    "clone-trooper-hardcase-phase2.zip",
+    "clone-trooper-kix-phase2.zip",
+    "clone-trooper-tup-phase2.zip",
     "dc-15s-blaster-rifle-with-markings.zip",
     "dc-17-side-arm.zip",
     "jedi-robes.zip",
@@ -29,13 +33,7 @@ $implementedZips = @(
     "r2-d2-low-poly.zip"
 )
 
-$preservedZips = @(
-    "clone-trooper-appo-phase2.zip",
-    "clone-trooper-dogma-phase2.zip",
-    "clone-trooper-hardcase-phase2.zip",
-    "clone-trooper-kix-phase2.zip",
-    "clone-trooper-tup-phase2.zip"
-)
+$preservedZips = @()
 
 if ($Execute) {
     $bpy = "C:\Program Files\Blender Foundation\Blender 5.3\5.3\python\bin\python.exe"
@@ -45,7 +43,7 @@ if ($Execute) {
     }
 }
 
-Write-Output "=== IMPLEMENTED ZIPS ==="
+Write-Output "=== IMPLEMENTED ZIPS ($($implementedZips.Count)) ==="
 foreach ($z in $implementedZips) {
     $p = Join-Path $root $z
     if (Test-Path $p) {
@@ -60,8 +58,10 @@ foreach ($z in $implementedZips) {
     }
 }
 
-Write-Output "=== PRESERVED NAMED-CLONE ZIPS ==="
-foreach ($z in $preservedZips) {
-    $p = Join-Path $root $z
-    Write-Output "  [KEEP] $z (exists=$(Test-Path $p))"
+if ($preservedZips.Count -gt 0) {
+    Write-Output "=== PRESERVED ZIPS ==="
+    foreach ($z in $preservedZips) {
+        $p = Join-Path $root $z
+        Write-Output "  [KEEP] $z (exists=$(Test-Path $p))"
+    }
 }

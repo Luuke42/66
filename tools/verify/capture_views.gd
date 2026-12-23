@@ -59,10 +59,14 @@ func _capture_all() -> void:
 	menu.queue_free()
 	await _wait_frames(3)
 
-	# 2. Jedi Customizer
+	# 2. Jedi Customizer & 501st Trooper Skin Selector
 	var cust = load("res://scenes/ui/jedi_customizer.tscn").instantiate()
 	root.add_child(cust)
 	await _save_shot("02_jedi_customizer.png")
+	if cust.has_method("set_mode"):
+		cust.call("set_mode", "trooper")
+		await _wait_frames(8)
+		await _save_shot("02b_trooper_skin_customizer.png")
 	cust.queue_free()
 	await _wait_frames(3)
 
@@ -91,11 +95,13 @@ func _capture_all() -> void:
 		var vdict: Dictionary = s[1] if typeof(s[1]) == TYPE_DICTIONARY else {}
 		var pos := _vec3(vdict.get("pos", null), s[2])
 		var tgt := _vec3(vdict.get("target", null), s[3])
+		cam.fov = float(vdict.get("fov", 62.0))
 		cam.global_position = pos
 		cam.look_at(tgt, Vector3.UP)
 		await _save_shot(s[0])
 
 	# 8. Jedi combat close-up (frame first spawned Jedi)
+	cam.fov = 58.0
 	var jedis := get_nodes_in_group("jedi")
 	if jedis.size() > 0:
 		var j: Node3D = jedis[0]

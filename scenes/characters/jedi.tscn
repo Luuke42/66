@@ -1,0 +1,52 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/characters/jedi_controller.gd" id="1_jedi_ctrl"]
+[ext_resource type="Script" path="res://scripts/characters/jedi_appearance.gd" id="2_jedi_app"]
+[ext_resource type="Script" path="res://scripts/characters/camera_rig.gd" id="3_cam_rig"]
+[ext_resource type="Script" path="res://scripts/combat/force_system.gd" id="4_force_sys"]
+[ext_resource type="Script" path="res://scripts/combat/lightsaber.gd" id="5_saber"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_jedi"]
+radius = 0.36
+height = 1.8
+
+[node name="Jedi" type="CharacterBody3D" groups=["characters", "character", "jedi"]]
+collision_layer = 2
+collision_mask = 7
+script = ExtResource("1_jedi_ctrl")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_jedi")
+
+[node name="VisualRoot" type="Node3D" parent="."]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0)
+
+[node name="JediAppearance" type="Node3D" parent="VisualRoot"]
+script = ExtResource("2_jedi_app")
+
+[node name="CameraRig" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, 0)
+script = ExtResource("3_cam_rig")
+
+[node name="SpringArm3D" type="SpringArm3D" parent="CameraRig"]
+collision_mask = 1
+spring_length = 3.6
+margin = 0.2
+
+[node name="Camera3D" type="Camera3D" parent="CameraRig/SpringArm3D"]
+fov = 68.0
+near = 0.08
+far = 1200.0
+
+[node name="ForceSystem" type="Node" parent="."]
+script = ExtResource("4_force_sys")
+
+[node name="Lightsaber" type="Node3D" parent="."]
+script = ExtResource("5_saber")
+
+[node name="NavigationAgent3D" type="NavigationAgent3D" parent="."]
+path_desired_distance = 0.7
+target_desired_distance = 0.9
+radius = 0.4
+height = 1.8

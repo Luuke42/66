@@ -1,0 +1,20 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/physics_prop.gd" id="1_prop_script"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_default"]
+size = Vector3(0.8, 0.8, 0.8)
+
+[node name="PhysicsProp" type="RigidBody3D" groups=["physics_props", "physics_prop", "cover_surface"]]
+collision_layer = 4
+collision_mask = 7
+mass = 18.0
+linear_damp = 0.25
+angular_damp = 0.4
+script = ExtResource("1_prop_script")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 0)
+shape = SubResource("BoxShape3D_default")
+
+[node name="VisualAnchor" type="Node3D" parent="."]

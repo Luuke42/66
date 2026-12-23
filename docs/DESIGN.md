@@ -1,10 +1,10 @@
 # Order 66: Fall of the Temple -- Design Specification
 
-Version: `0.1.0`
+Version: `1.0.0`
 
 ## Core Loop & Match Rules
 
-- **Teams:** 4 Jedi (player + AI or multiplayer peers) vs 28 standard 501st Phase II Clone Troopers (players + AI bots).
+- **Teams:** 4 Jedi (player + AI or multiplayer peers) vs 28 501st Phase II Clone Troopers (players + AI bots).
 - **Respawn Rules:**
   - Eliminated Jedi respawn as 501st Phase II Clone Troopers after `3.0s`.
   - Eliminated Clone Troopers respawn as 501st Phase II Clone Troopers after `4.0s`.
@@ -17,7 +17,7 @@ Version: `0.1.0`
 
 - Players can customize:
   - Body (`male`, `female`)
-  - Head / Species (`human_male_a/b/c`, `human_female_a/b`, `twilek`, `zabrak`, `togruta`, `keldor`)
+  - Head (`human_male_a` Obi-Wan Kenobi, `human_male_b` Anakin Skywalker, `human_male_c` Mace Windu)
   - Hood (`up`, `down`)
   - Robe shade (brown palette variants)
   - Lightsaber hilt (`guardian`, `sentinel`, `consular`, `master`)
@@ -29,7 +29,13 @@ Version: `0.1.0`
   - **Orange:** 4%
   - **White:** 1%
 - All Jedi share one refined single-blade fighting stance and moveset.
-- All Clone Troopers use the standard **501st Phase II** armor.
+- Players can choose among **6 Phase II 501st Clone Trooper armor skins**:
+  - **501st Legion (Standard)** (`standard_501st`)
+  - **CC-1119 'Appo'** (`appo`)
+  - **CT-6922 'Dogma'** (`dogma`)
+  - **CT-5597 'Hardcase'** (`hardcase`)
+  - **CT-6116 'Kix' (Medic)** (`kix`, dedicated rigged mesh with medic decals)
+  - **CT-5385 'Tup'** (`tup`)
 
 ## DualShock 4 Control Layout (& KB/M Fallback)
 
@@ -54,7 +60,7 @@ Version: `0.1.0`
 | Force Push (hold to charge) | R2 | G (hold/release) |
 | Force Pull (near -> Force Hold -> Stab/Throw) | R1 | R |
 
-*Note on Circle vs Heavy Attack:* Because the user brief listed Circle for both heavy attack and dodge, Triangle is bound to Heavy Attack and Circle to Dodge by default so both remain instantaneous and non-conflicting on DualShock 4; both are clearly displayed in the Pause/Controls screen.
+*Note on Circle vs Heavy Attack (User-Confirmed):* `Triangle` is bound to Heavy Attack and `Circle` to Dodge so both remain instantaneous and non-conflicting on DualShock 4; for Troopers, `Tap Circle (< 0.25s)` rolls and `Hold Circle (>= 0.25s)` toggles crouch. Both are clearly displayed in the Pause/Controls screen.
 
 *Blaster Deflect Rule:*
 - Holding `L1` forces the Jedi into a defensive walk speed and safely deflects frontal blaster bolts at non-lethal angles away from the shooter.
@@ -76,7 +82,7 @@ Version: `0.1.0`
 
 Five seamlessly connected zones built at AAA film-reference quality:
 1. **Grand Processional Hall:** Colonnade with angled-collar bronze/marble pillars, crimson-inlaid walkway, upper side galleries, staircases, debris, and fires.
-2. **Jedi Archives:** Two-story vaulted hall with glowing blue holoshelf stacks, checkerboard stone floor, upper mezzanine, and darkened southern wing.
+2. **Jedi Archives:** Two-story vaulted hall with dark charcoal-slate neoclassical walls, luminous blue/cyan holobook stacks, polished geometric marble floors, reading tables, bronze busts, rose & lancet moonlight windows, and a darkened southern wing.
 3. **High Council Chamber:** Night-graded circular spire chamber with panoramic Coruscant skyline windows and council chairs.
 4. **Holomap Amphitheater & Dark Cloisters:** Semi-circular holomap room connected to pitch-dark stealth corridors for Jedi ambushes and Trooper flashlight hunting.
 5. **Exterior Night Terrace & Skyline:** Landing terrace lined with vertical pillar lamps, 360-degree Coruscant night skyscrapers, burning upper Temple spires, and an overhead Republic Venator-class Star Destroyer.

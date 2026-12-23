@@ -1,0 +1,99 @@
+{
+  "version": "1.0.0",
+  "base_glb": "res://assets/characters/clone_501st.glb",
+  "base_materials": {
+    "armor": "Clone_501st_Armor",
+    "helmet": "Clone_501st_Helmet",
+    "undersuit": "Clone_501st_Undersuit"
+  },
+  "skins": {
+    "standard_501st": {
+      "id": "standard_501st",
+      "name": "501st Legion (Standard)",
+      "callsign": "CT-501",
+      "glb_path": "res://assets/characters/clone_501st.glb",
+      "armor_albedo": "",
+      "helmet_albedo": "",
+      "material_overrides": {}
+    },
+    "appo": {
+      "id": "appo",
+      "name": "CC-1119 'Appo' (501st Commander)",
+      "callsign": "CC-1119",
+      "glb_path": "res://assets/characters/clone_501st.glb",
+      "armor_albedo": "res://assets/characters/clone_skins/appo_armor_albedo.png",
+      "helmet_albedo": "res://assets/characters/clone_skins/appo_helmet_albedo.png",
+      "material_overrides": {
+        "Clone_501st_Armor": {
+          "albedo": "res://assets/characters/clone_skins/appo_armor_albedo.png"
+        },
+        "Clone_501st_Helmet": {
+          "albedo": "res://assets/characters/clone_skins/appo_helmet_albedo.png"
+        }
+      }
+    },
+    "dogma": {
+      "id": "dogma",
+      "name": "CT-6922 'Dogma' (501st)",
+      "callsign": "CT-6922",
+      "glb_path": "res://assets/characters/clone_501st.glb",
+      "armor_albedo": "res://assets/characters/clone_skins/dogma_armor_albedo.png",
+      "helmet_albedo": "res://assets/characters/clone_skins/dogma_helmet_albedo.png",
+      "material_overrides": {
+        "Clone_501st_Armor": {
+          "albedo": "res://assets/characters/clone_skins/dogma_armor_albedo.png"
+        },
+        "Clone_501st_Helmet": {
+          "albedo": "res://assets/characters/clone_skins/dogma_helmet_albedo.png"
+        }
+      }
+    },
+    "hardcase": {
+      "id": "hardcase",
+      "name": "CT-5597 'Hardcase' (501st Heavy)",
+      "callsign": "CT-5597",
+      "glb_path": "res://assets/characters/clone_501st.glb",
+      "armor_albedo": "res://assets/characters/clone_skins/hardcase_armor_albedo.png",
+      "helmet_albedo": "res://assets/characters/clone_skins/hardcase_helmet_albedo.png",
+      "material_overrides": {
+        "Clone_501st_Armor": {
+          "albedo": "res://assets/characters/clone_skins/hardcase_armor_albedo.png"
+        },
+        "Clone_501st_Helmet": {
+          "albedo": "res://assets/characters/clone_skins/hardcase_helmet_albedo.png"
+        }
+      }
+    },
+    "kix": {
+      "id": "kix",
+      "name": "CT-6116 'Kix' (501st Medic)",
+      "callsign": "CT-6116",
+      "glb_path": "res://assets/characters/clone_skins/clone_kix.glb",
+      "armor_albedo": "",
+      "helmet_albedo": "",
+      "material_overrides": {},
+      "stats": {
+        "size_mb": 9.12,
+        "verts": 32285,
+        "tris": 35534,
+        "bones": 69
+      }
+    },
+    "tup": {
+      "id": "tup",
+      "name": "CT-5385 'Tup' (501st)",
+      "callsign": "CT-5385",
+      "glb_path": "res://assets/characters/clone_501st.glb",
+      "armor_albedo": "res://assets/characters/clone_skins/tup_armor_albedo.png",
+      "helmet_albedo": "res://assets/characters/clone_skins/tup_helmet_albedo.png",
+      "material_overrides": {
+        "Clone_501st_Armor": {
+          "albedo": "res://assets/characters/clone_skins/tup_armor_albedo.png"
+        },
+        "Clone_501st_Helmet": {
+          "albedo": "res://assets/characters/clone_skins/tup_helmet_albedo.png"
+        }
+      }
+    }
+  }
+}

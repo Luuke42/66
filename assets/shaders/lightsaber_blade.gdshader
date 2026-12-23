@@ -11,13 +11,13 @@ uniform float ignition : hint_range(0.0, 1.0) = 1.0;
 
 void fragment() {
     float view_dot = abs(dot(normalize(NORMAL), normalize(VIEW)));
-    float core = smoothstep(0.45, 0.88, view_dot);
-    float rim = smoothstep(0.0, 0.72, view_dot);
+    float core = smoothstep(0.66, 0.94, view_dot);
+    float rim = smoothstep(0.05, 0.78, view_dot);
     float pulse = 1.0 + sin(TIME * flicker_speed + UV.y * 18.0) * flicker_amount
                       + cos(TIME * (flicker_speed * 1.73) - UV.y * 31.0) * (flicker_amount * 0.5);
     vec3 white_core = vec3(1.0, 1.0, 1.0) * core_intensity;
     vec3 color_halo = blade_color.rgb * edge_intensity;
-    vec3 col = mix(color_halo, white_core, core) * pulse;
+    vec3 col = mix(color_halo, white_core, core * step(0.01, core_intensity)) * pulse;
     // Soft fade near tip and emitter
     float tip_fade = smoothstep(0.0, 0.04, UV.y) * smoothstep(1.0, 0.94, UV.y);
     ALBEDO = col;

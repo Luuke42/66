@@ -1,0 +1,1572 @@
+class_name TempleLevel
+extends Node3D
+## Coruscant Jedi Temple (Night) level orchestrator for Order 66: Fall of the Temple.
+##
+## Loads the 5 Temple zones + hovering Venator Star Destroyer, configures Coruscant night
+## lighting & HDR bloom, spawns PhysicsProps, Galactic Holomap, fire emitters, NavigationRegion3D,
+## 4 Jedi vs 28 501st Phase II Clone Troopers (6 selectable legion skins), and handles seamless respawn switching.
+
+signal player_changed(new_player: Node3D)
+
+const JEDI_SCENE_PATH := "res://scenes/characters/jedi.tscn"
+const TROOPER_SCENE_PATH := "res://scenes/characters/trooper.tscn"
+const PHYSICS_PROP_SCENE_PATH := "res://scenes/combat/physics_prop.tscn"
+const JEDI_AI_SCRIPT_PATH := "res://scripts/ai/jedi_ai.gd"
+const TROOPER_AI_SCRIPT_PATH := "res://scripts/ai/trooper_ai.gd"
+const LAYOUT_JSON_PATH := "res://assets/environment/temple_layout.json"
+const PREBAKED_NAVMESH_PATH := "res://assets/environment/temple_navmesh.tres"
+const VENATOR_GLB_PATH := "res://assets/environment/venator_skybox.glb"
+const HOLOMAP_SHADER_PATH := "res://assets/shaders/hologram_map.gdshader"
+const WINDOWS_SHADER_PATH := "res://assets/shaders/coruscant_windows.gdshader"
+
+const TEMPLE_ZONE_GLBS := [
+	{"id": "grand_hall", "path": "res://assets/environment/temple_grand_hall.glb"},
+	{"id": "archives", "path": "res://assets/environment/temple_archives.glb"},
+	{"id": "council_chamber", "path": "res://assets/environment/temple_council_chamber.glb"},
+	{"id": "map_room", "path": "res://assets/environment/temple_map_room.glb"},
+	{"id": "terrace_skyline", "path": "res://assets/environment/temple_terrace_skyline.glb"},
+]
+
+const PROP_MASS_TABLE := {
+	"jedi_crest": 20.0,
+	"astromech_r2": 34.0,
+	"council_chair": 18.0,
+	"broken_pillar_drum": 68.0,
+	"archive_bust": 12.0,
+	"temple_bench": 28.0,
+	"republic_crate_low": 22.0,
+	"republic_crate_tall": 38.0,
+	"holo_table": 44.0,
+	"jedi_statue": 85.0,
+	"burning_debris": 30.0,
+}
+
+const PROP_FALLBACK_SIZES := {
+	"jedi_crest": Vector3(1.1, 0.22, 1.1),
+	"astromech_r2": Vector3(0.62, 1.02, 0.62),
+	"council_chair": Vector3(0.95, 1.15, 0.92),
+	"broken_pillar_drum": Vector3(1.45, 1.05, 1.45),
+	"archive_bust": Vector3(0.46, 0.72, 0.46),
+	"temple_bench": Vector3(2.2, 0.62, 0.78),
+	"republic_crate_low": Vector3(1.2, 0.88, 0.95),
+	"republic_crate_tall": Vector3(1.25, 1.78, 1.1),
+	"holo_table": Vector3(1.8, 0.96, 1.8),
+	"jedi_statue": Vector3(1.2, 2.3, 1.2),
+	"burning_debris": Vector3(1.4, 0.72, 1.2),
+}
+
+const COVER_PROP_TYPES := [
+	"republic_crate_low",
+	"republic_crate_tall",
+	"broken_pillar_drum",
+	"temple_bench",
+	"council_chair",
+	"holo_table",
+	"burning_debris",
+]
+
+const MAX_FIRE_LIGHTS := 6
+
+var dark_stealth_zones: Array[AABB] = []
+
+var _jedi_nodes: Array[Node3D] = []
+var _trooper_nodes: Array[Node3D] = []
+var _cover_anchors: Array[Vector3] = []
+var _jedi_spawns: Array[Dictionary] = []
+var _trooper_spawns: Array[Dictionary] = []
+var _prop_anchors: Array[Dictionary] = []
+var _fire_emitters: Array[Dictionary] = []
+var _camera_views: Array[Dictionary] = []
+var _holomap_center: Vector3 = Vector3(-28.0, 1.35, -4.0)
+
+var _player_node: Node3D = null
+var _player_was_dead: bool = false
+var _player_team: String = "jedi"
+var _rng := RandomNumberGenerator.new()
+
+var _environment_root: Node3D
+var _props_root: Node3D
+var _vfx_root: Node3D
+var _actors_root: Node3D
+var _nav_region: NavigationRegion3D
+var _world_env: WorldEnvironment
+var _moon_light: DirectionalLight3D
+var _venator_node: Node3D
+var _venator_base_pos: Vector3 = Vector3(146.0, 88.0, -28.0)
+var _venator_rot_deg: Vector3 = Vector3(9.0, -14.0, 134.0)
+var _venator_scale: Vector3 = Vector3.ONE * 1.38
+var _has_venator_placement: bool = false
+var _holomap_root: Node3D
+var _holomap_rings: Array[Node3D] = []
+var _holomap_time: float = 0.0
+var _hud: Node = null
+var _pause_menu: Node = null
+var _ambient_players: Array[AudioStreamPlayer] = []
+
+var _jedi_scene: PackedScene
+var _trooper_scene: PackedScene
+var _prop_scene: PackedScene
+var _jedi_ai_script: Script
+var _trooper_ai_script: Script
+
+
+func _ready() -> void:
+	add_to_group("temple_level")
+	_rng.randomize()
+
+	_ensure_scene_containers()
+	_preload_runtime_resources()
+	_setup_coruscant_night_atmosphere()
+	_load_layout_data()
+	_build_temple_environment()
+	_spawn_venator_skybox()
+	_spawn_holomap()
+	_spawn_physics_props()
+	_spawn_fire_emitters()
+	_setup_navigation()
+	if AudioManager.has_method("play_music"):
+		AudioManager.play_music("temple_ambient_theme", -18.0)
+	_setup_ambient_audio()
+
+	_hud = get_node_or_null("HUD")
+	_pause_menu = get_node_or_null("PauseMenu")
+
+	if not MatchManager.respawn_requested.is_connected(_on_respawn_requested):
+		MatchManager.respawn_requested.connect(_on_respawn_requested)
+	if not MatchManager.match_ended.is_connected(_on_match_ended):
+		MatchManager.match_ended.connect(_on_match_ended)
+
+	_start_new_match()
+
+
+func _exit_tree() -> void:
+	if MatchManager.respawn_requested.is_connected(_on_respawn_requested):
+		MatchManager.respawn_requested.disconnect(_on_respawn_requested)
+	if MatchManager.match_ended.is_connected(_on_match_ended):
+		MatchManager.match_ended.disconnect(_on_match_ended)
+
+
+func _process(delta: float) -> void:
+	_holomap_time += delta
+	_animate_holomap(delta)
+	_animate_venator()
+	_monitor_player_vitality()
+
+
+# ------------------------------------------------------------------------------
+# Public API (Required by Delegate F AI & Gameplay Systems)
+# ------------------------------------------------------------------------------
+
+func is_position_in_dark_zone(pos: Vector3) -> bool:
+	for zone in dark_stealth_zones:
+		if zone.has_point(pos):
+			return true
+	return false
+
+
+func get_nearest_cover_anchor(pos: Vector3) -> Vector3:
+	if _cover_anchors.is_empty():
+		return pos
+	var best_anchor: Vector3 = _cover_anchors[0]
+	var best_dist_sq: float = pos.distance_squared_to(best_anchor)
+	for i in range(1, _cover_anchors.size()):
+		var candidate: Vector3 = _cover_anchors[i]
+		var d_sq: float = pos.distance_squared_to(candidate)
+		if d_sq < best_dist_sq:
+			best_dist_sq = d_sq
+			best_anchor = candidate
+	return best_anchor
+
+
+func get_jedi_nodes() -> Array[Node3D]:
+	var alive: Array[Node3D] = []
+	for i in range(_jedi_nodes.size() - 1, -1, -1):
+		var node: Node3D = _jedi_nodes[i]
+		if not is_instance_valid(node) or not node.is_inside_tree():
+			_jedi_nodes.remove_at(i)
+			continue
+		if _is_character_alive(node):
+			alive.append(node)
+	return alive
+
+
+func get_trooper_nodes() -> Array[Node3D]:
+	var alive: Array[Node3D] = []
+	for i in range(_trooper_nodes.size() - 1, -1, -1):
+		var node: Node3D = _trooper_nodes[i]
+		if not is_instance_valid(node) or not node.is_inside_tree():
+			_trooper_nodes.remove_at(i)
+			continue
+		if _is_character_alive(node):
+			alive.append(node)
+	return alive
+
+
+func get_player_node() -> Node3D:
+	return _player_node if is_instance_valid(_player_node) else null
+
+
+func get_camera_views() -> Array[Dictionary]:
+	return _camera_views.duplicate(true)
+
+
+func get_holomap_center() -> Vector3:
+	return _holomap_center
+
+
+func refresh_player_jedi_appearance() -> void:
+	if is_instance_valid(_player_node) and _player_team == "jedi":
+		_apply_jedi_profile(_player_node, GameConfig.player_jedi_profile)
+
+
+func refresh_player_trooper_appearance() -> void:
+	if is_instance_valid(_player_node) and (_player_team == "trooper" or _player_node.is_in_group("trooper")):
+		if _player_node.has_method("apply_clone_skin"):
+			_player_node.call("apply_clone_skin", GameConfig.player_trooper_skin)
+
+
+# ------------------------------------------------------------------------------
+# Scene Containers & Resource Preloading
+# ------------------------------------------------------------------------------
+
+func _ensure_scene_containers() -> void:
+	_nav_region = _get_or_create_node("TempleNavigation", NavigationRegion3D) as NavigationRegion3D
+	_environment_root = _get_or_create_node("EnvironmentRoot", Node3D, _nav_region) as Node3D
+	_props_root = _get_or_create_node("PropsRoot", Node3D) as Node3D
+	_vfx_root = _get_or_create_node("VfxRoot", Node3D) as Node3D
+	_actors_root = _get_or_create_node("ActorsRoot", Node3D) as Node3D
+	_world_env = _get_or_create_node("WorldEnvironment", WorldEnvironment) as WorldEnvironment
+	_moon_light = _get_or_create_node("MoonDirectionalLight", DirectionalLight3D) as DirectionalLight3D
+
+
+func _get_or_create_node(node_name: String, node_class, parent: Node = self) -> Node:
+	var existing := parent.get_node_or_null(node_name)
+	if existing != null:
+		return existing
+	var created: Node = node_class.new()
+	created.name = node_name
+	parent.add_child(created)
+	return created
+
+
+func _preload_runtime_resources() -> void:
+	if ResourceLoader.exists(JEDI_SCENE_PATH):
+		_jedi_scene = load(JEDI_SCENE_PATH) as PackedScene
+	if ResourceLoader.exists(TROOPER_SCENE_PATH):
+		_trooper_scene = load(TROOPER_SCENE_PATH) as PackedScene
+	if ResourceLoader.exists(PHYSICS_PROP_SCENE_PATH):
+		_prop_scene = load(PHYSICS_PROP_SCENE_PATH) as PackedScene
+	if ResourceLoader.exists(JEDI_AI_SCRIPT_PATH):
+		_jedi_ai_script = load(JEDI_AI_SCRIPT_PATH) as Script
+	if ResourceLoader.exists(TROOPER_AI_SCRIPT_PATH):
+		_trooper_ai_script = load(TROOPER_AI_SCRIPT_PATH) as Script
+
+
+# ------------------------------------------------------------------------------
+# Coruscant Night Atmosphere & Budgeted Lighting (GTX 1650 Friendly)
+# ------------------------------------------------------------------------------
+
+func _setup_coruscant_night_atmosphere() -> void:
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.014, 0.024, 0.062)
+	sky_mat.sky_horizon_color = Color(0.145, 0.082, 0.058)
+	sky_mat.sky_curve = 0.22
+	sky_mat.ground_bottom_color = Color(0.012, 0.014, 0.025)
+	sky_mat.ground_horizon_color = Color(0.11, 0.062, 0.048)
+	sky_mat.ground_curve = 0.08
+	sky_mat.sun_angle_max = 10.0
+	sky.sky_material = sky_mat
+
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.14, 0.18, 0.28)
+	env.ambient_light_energy = 0.50
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+
+	# ACES Filmic tonemapping + punchy HDR Glow/Bloom for lightsabers & blue bolts
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.05
+	env.tonemap_white = 6.0
+
+	env.glow_enabled = true
+	env.glow_intensity = 0.82
+	env.glow_strength = 1.02
+	env.glow_bloom = 0.14
+	env.glow_hdr_threshold = 1.05
+	env.glow_hdr_scale = 2.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+
+	# Subtle nocturnal Coruscant haze & volumetric mist
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.07, 0.08, 0.13)
+	env.fog_light_energy = 0.55
+	env.fog_density = 0.0015
+
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.0045
+	env.volumetric_fog_albedo = Color(0.16, 0.20, 0.30)
+	env.volumetric_fog_emission = Color(0.04, 0.028, 0.022)
+	env.volumetric_fog_emission_energy = 0.32
+	env.volumetric_fog_anisotropy = 0.55
+	env.volumetric_fog_length = 140.0
+
+	_world_env.environment = env
+
+	# Single shadow-casting cool Coruscant moonlight directional light
+	_moon_light.light_color = Color(0.68, 0.78, 1.0)
+	_moon_light.light_energy = 0.45
+	_moon_light.light_specular = 0.08
+	_moon_light.shadow_enabled = true
+	_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_moon_light.directional_shadow_max_distance = 115.0
+	_moon_light.shadow_bias = 0.03
+	_moon_light.shadow_normal_bias = 1.2
+	_moon_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
+
+	# Budgeted shadowless architectural accent OmniLight3Ds (GTX 1650 safe)
+	var accent_root := _get_or_create_node("ArchitecturalLights", Node3D) as Node3D
+	if accent_root.get_child_count() == 0:
+		var accents := [
+			# Grand Hall (3 warm amber)
+			{"pos": Vector3(0.0, 8.8, -14.0), "color": Color(1.0, 0.72, 0.42), "energy": 4.2, "range": 28.0, "atten": 1.15},
+			{"pos": Vector3(0.0, 8.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 4.2, "range": 28.0, "atten": 1.15},
+			{"pos": Vector3(0.0, 8.8, 18.0),  "color": Color(1.0, 0.72, 0.42), "energy": 4.2, "range": 28.0, "atten": 1.15},
+			# Archives (2 cool cyan moonlight)
+			{"pos": Vector3(26.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 3.6, "range": 28.0, "atten": 1.15},
+			{"pos": Vector3(38.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 3.6, "range": 28.0, "atten": 1.15},
+			# High Council Chamber (3 Ref #21 stormy moonlight + ember accents)
+			{"pos": Vector3(0.0, 5.8, -48.0), "color": Color(0.44, 0.60, 0.92), "energy": 3.8, "range": 24.0, "atten": 1.10},
+			{"pos": Vector3(0.0, 6.2, -55.0), "color": Color(0.54, 0.72, 1.0),  "energy": 5.2, "range": 28.0, "atten": 1.00},
+			{"pos": Vector3(0.0, 1.1, -46.5), "color": Color(1.0, 0.56, 0.22),  "energy": 1.2, "range": 9.0,  "atten": 1.40},
+			# Exterior Terrace (2 warm lantern/facade fills)
+			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.76, 0.52), "energy": 3.6, "range": 30.0, "atten": 1.10},
+			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.76, 0.52), "energy": 3.6, "range": 30.0, "atten": 1.10},
+		]
+		for i in accents.size():
+			var spec: Dictionary = accents[i]
+			var omni := OmniLight3D.new()
+			omni.name = "AccentLight_%d" % i
+			omni.position = spec["pos"]
+			omni.light_color = spec["color"]
+			omni.light_energy = float(spec["energy"])
+			omni.omni_range = float(spec["range"])
+			omni.omni_attenuation = float(spec.get("atten", 1.2))
+			omni.light_specular = 0.0
+			omni.shadow_enabled = false
+			accent_root.add_child(omni)
+
+
+# ------------------------------------------------------------------------------
+# Layout JSON Parsing + Solid 5-Zone Fallback
+# ------------------------------------------------------------------------------
+
+func _load_layout_data() -> void:
+	_jedi_spawns.clear()
+	_trooper_spawns.clear()
+	_prop_anchors.clear()
+	_fire_emitters.clear()
+	_camera_views.clear()
+	dark_stealth_zones.clear()
+	_cover_anchors.clear()
+
+	var loaded := false
+	if FileAccess.file_exists(LAYOUT_JSON_PATH):
+		var f := FileAccess.open(LAYOUT_JSON_PATH, FileAccess.READ)
+		if f != null:
+			var parsed: Variant = JSON.parse_string(f.get_as_text())
+			f.close()
+			if typeof(parsed) == TYPE_DICTIONARY:
+				_parse_layout_dict(parsed)
+				loaded = true
+
+	if not loaded:
+		_populate_fallback_layout()
+	else:
+		# Fill any missing optional sections from fallback so gameplay is always populated
+		if _jedi_spawns.is_empty() or _trooper_spawns.is_empty():
+			var fallback := _build_fallback_layout_dict()
+			if _jedi_spawns.is_empty():
+				_parse_spawns(fallback["jedi_spawns"], _jedi_spawns)
+			if _trooper_spawns.is_empty():
+				_parse_spawns(fallback["trooper_spawns"], _trooper_spawns)
+			if dark_stealth_zones.is_empty():
+				_parse_dark_zones(fallback["dark_stealth_zones"])
+
+	_add_architectural_cover_anchors()
+
+
+func _parse_layout_dict(data: Dictionary) -> void:
+	if data.has("zones") and data["zones"] is Dictionary:
+		var zones: Dictionary = data["zones"]
+		if zones.has("venator_skybox") and zones["venator_skybox"] is Dictionary:
+			var v_zone: Dictionary = zones["venator_skybox"]
+			if v_zone.has("recommended_skybox_placement") and v_zone["recommended_skybox_placement"] is Dictionary:
+				var placement: Dictionary = v_zone["recommended_skybox_placement"]
+				if placement.has("pos"):
+					_venator_base_pos = _parse_vec3(placement["pos"], _venator_base_pos)
+				if placement.has("rot_deg"):
+					_venator_rot_deg = _parse_vec3(placement["rot_deg"], _venator_rot_deg)
+				if placement.has("scale"):
+					var sv: Variant = placement["scale"]
+					if sv is float or sv is int:
+						_venator_scale = Vector3.ONE * float(sv)
+					else:
+						_venator_scale = _parse_vec3(sv, _venator_scale)
+				_has_venator_placement = true
+
+	if data.has("jedi_spawns") and data["jedi_spawns"] is Array:
+		_parse_spawns(data["jedi_spawns"], _jedi_spawns)
+	if data.has("trooper_spawns") and data["trooper_spawns"] is Array:
+		_parse_spawns(data["trooper_spawns"], _trooper_spawns)
+
+	if data.has("prop_anchors") and data["prop_anchors"] is Array:
+		for raw in data["prop_anchors"]:
+			if raw is Dictionary:
+				var prop_type := str(raw.get("type", raw.get("prop", raw.get("model", raw.get("id", "republic_crate_low")))))
+				var pos := _parse_vec3(raw.get("pos", raw.get("position", [0.0, 0.0, 0.0])))
+				var yaw := deg_to_rad(float(raw["yaw_deg"])) if raw.has("yaw_deg") else float(raw.get("yaw", raw.get("rot_y", raw.get("rotation_y", 0.0))))
+				if raw.has("rotation") and raw["rotation"] is Array and (raw["rotation"] as Array).size() >= 2:
+					yaw = float(raw["rotation"][1])
+				var scale_val: Variant = raw.get("scale", 1.0)
+				var scale_vec := Vector3.ONE
+				if scale_val is float or scale_val is int:
+					scale_vec = Vector3.ONE * float(scale_val)
+				else:
+					scale_vec = _parse_vec3(scale_val, Vector3.ONE)
+				_prop_anchors.append({
+					"type": prop_type,
+					"pos": pos,
+					"yaw": yaw,
+					"scale": scale_vec,
+					"mass": float(raw.get("mass", PROP_MASS_TABLE.get(prop_type, 22.0))),
+				})
+
+	if data.has("fire_emitters") and data["fire_emitters"] is Array:
+		for raw in data["fire_emitters"]:
+			if raw is Dictionary:
+				_fire_emitters.append({
+					"pos": _parse_vec3(raw.get("pos", raw.get("position", [0.0, 0.0, 0.0]))),
+					"scale": float(raw.get("scale", raw.get("intensity", 1.0))),
+				})
+			else:
+				_fire_emitters.append({
+					"pos": _parse_vec3(raw),
+					"scale": 1.0,
+				})
+
+	if data.has("dark_stealth_zones") and data["dark_stealth_zones"] is Array:
+		_parse_dark_zones(data["dark_stealth_zones"])
+
+	if data.has("holomap_center"):
+		var raw_holo: Variant = data["holomap_center"]
+		if raw_holo is Dictionary and (raw_holo as Dictionary).has("pos"):
+			_holomap_center = _parse_vec3((raw_holo as Dictionary)["pos"], _holomap_center)
+		else:
+			_holomap_center = _parse_vec3(raw_holo, _holomap_center)
+
+	if data.has("cover_anchors") and data["cover_anchors"] is Array:
+		for raw in data["cover_anchors"]:
+			var pt := _parse_vec3(raw.get("pos", raw.get("position", raw)) if raw is Dictionary else raw)
+			_cover_anchors.append(pt)
+
+	if data.has("camera_views"):
+		var raw_views: Variant = data["camera_views"]
+		if raw_views is Array:
+			for v in raw_views:
+				if v is Dictionary:
+					_camera_views.append({
+						"name": str(v.get("name", "view")),
+						"pos": _parse_vec3(v.get("pos", v.get("position", [0.0, 5.0, 14.0]))),
+						"look_at": _parse_vec3(v.get("look_at", v.get("target", [0.0, 2.0, 0.0]))),
+					})
+		elif raw_views is Dictionary:
+			for key in raw_views.keys():
+				var v: Variant = raw_views[key]
+				if v is Dictionary:
+					_camera_views.append({
+						"name": str(key),
+						"pos": _parse_vec3(v.get("pos", v.get("position", [0.0, 5.0, 14.0]))),
+						"look_at": _parse_vec3(v.get("look_at", v.get("target", [0.0, 2.0, 0.0]))),
+					})
+
+
+func _parse_spawns(raw_list: Array, out_list: Array[Dictionary]) -> void:
+	for entry in raw_list:
+		if entry is Dictionary:
+			var yaw_val := deg_to_rad(float(entry["yaw_deg"])) if entry.has("yaw_deg") else float(entry.get("yaw", entry.get("rotation_y", 0.0)))
+			out_list.append({
+				"pos": _parse_vec3(entry.get("pos", entry.get("position", [0.0, 0.1, 0.0]))),
+				"yaw": yaw_val,
+			})
+		else:
+			out_list.append({
+				"pos": _parse_vec3(entry),
+				"yaw": 0.0,
+			})
+
+
+func _parse_dark_zones(raw_list: Array) -> void:
+	for entry in raw_list:
+		if not (entry is Dictionary):
+			continue
+		if entry.has("min") and entry.has("max"):
+			var min_v := _parse_vec3(entry["min"])
+			var max_v := _parse_vec3(entry["max"])
+			var lo := Vector3(minf(min_v.x, max_v.x), minf(min_v.y, max_v.y), minf(min_v.z, max_v.z))
+			var hi := Vector3(maxf(min_v.x, max_v.x), maxf(min_v.y, max_v.y), maxf(min_v.z, max_v.z))
+			dark_stealth_zones.append(AABB(lo, hi - lo))
+		elif entry.has("center") and (entry.has("size") or entry.has("extents")):
+			var center := _parse_vec3(entry["center"])
+			var size := _parse_vec3(entry.get("size", entry.get("extents", [10.0, 6.0, 10.0])))
+			if entry.has("extents") and not entry.has("size"):
+				size *= 2.0
+			dark_stealth_zones.append(AABB(center - size * 0.5, size))
+		elif entry.has("position") and entry.has("size"):
+			var origin := _parse_vec3(entry["position"])
+			var size := _parse_vec3(entry["size"])
+			dark_stealth_zones.append(AABB(origin, size))
+
+
+func _parse_vec3(raw: Variant, fallback: Vector3 = Vector3.ZERO) -> Vector3:
+	if raw is Vector3:
+		return raw
+	if raw is Array and (raw as Array).size() >= 3:
+		return Vector3(float(raw[0]), float(raw[1]), float(raw[2]))
+	if raw is Dictionary:
+		return Vector3(
+			float(raw.get("x", fallback.x)),
+			float(raw.get("y", fallback.y)),
+			float(raw.get("z", fallback.z))
+		)
+	return fallback
+
+
+func _populate_fallback_layout() -> void:
+	_parse_layout_dict(_build_fallback_layout_dict())
+
+
+func _build_fallback_layout_dict() -> Dictionary:
+	var trooper_spawns: Array = []
+	# South Terrace landing ranks & Grand Hall flanking breach points (28+ grounded spawns)
+	var rows := [
+		Vector3(-12.0, 0.1, 35.0), Vector3(-8.0, 0.1, 36.5), Vector3(-4.0, 0.1, 37.0),
+		Vector3(0.0, 0.1, 38.0), Vector3(4.0, 0.1, 37.0), Vector3(8.0, 0.1, 36.5), Vector3(12.0, 0.1, 35.0),
+		Vector3(-14.0, 0.1, 29.0), Vector3(-9.0, 0.1, 29.5), Vector3(-4.5, 0.1, 30.0),
+		Vector3(0.0, 0.1, 30.5), Vector3(4.5, 0.1, 30.0), Vector3(9.0, 0.1, 29.5), Vector3(14.0, 0.1, 29.0),
+		Vector3(-10.5, 0.1, 21.0), Vector3(-5.5, 0.1, 22.0), Vector3(5.5, 0.1, 22.0), Vector3(10.5, 0.1, 21.0),
+		Vector3(-11.0, 0.1, 14.0), Vector3(11.0, 0.1, 14.0),
+		Vector3(21.0, 0.1, 12.0), Vector3(26.0, 0.1, 13.0), Vector3(32.0, 0.1, 11.0), Vector3(36.0, 0.1, 8.0),
+		Vector3(-21.0, 0.1, 12.0), Vector3(-26.0, 0.1, 13.0), Vector3(-32.0, 0.1, 11.0), Vector3(-36.0, 0.1, 8.0),
+		Vector3(-15.0, 0.1, 41.0), Vector3(15.0, 0.1, 41.0),
+	]
+	for p in rows:
+		trooper_spawns.append({"pos": [p.x, p.y, p.z], "yaw": 0.0})
+
+	return {
+		"jedi_spawns": [
+			{"pos": [0.0, 0.1, -6.0], "yaw": PI},
+			{"pos": [26.0, 0.1, -6.0], "yaw": PI * 0.75},
+			{"pos": [-26.0, 0.1, -8.0], "yaw": -PI * 0.75},
+			{"pos": [0.0, 0.1, -34.0], "yaw": PI},
+			{"pos": [-7.5, 0.1, -18.0], "yaw": PI},
+			{"pos": [7.5, 0.1, -18.0], "yaw": PI},
+		],
+		"trooper_spawns": trooper_spawns,
+		"holomap_center": [-28.0, 1.35, -4.0],
+		"dark_stealth_zones": [
+			{"min": [-44.0, -1.0, -24.0], "max": [-16.0, 8.0, 14.0]},
+			{"min": [16.0, -1.0, 4.0], "max": [44.0, 8.0, 18.0]},
+			{"min": [-14.0, -1.0, -52.0], "max": [14.0, 8.0, -32.0]},
+		],
+		"fire_emitters": [
+			{"pos": [-6.5, 0.1, 16.0], "scale": 1.15},
+			{"pos": [7.2, 0.1, 11.5], "scale": 1.05},
+			{"pos": [-8.0, 0.1, -3.5], "scale": 1.0},
+			{"pos": [6.8, 0.1, -15.0], "scale": 1.1},
+			{"pos": [20.5, 0.1, 3.0], "scale": 0.95},
+			{"pos": [-19.5, 0.1, 6.0], "scale": 0.95},
+			{"pos": [-12.0, 0.1, 31.0], "scale": 1.25},
+			{"pos": [12.5, 0.1, 32.0], "scale": 1.2},
+		],
+		"prop_anchors": [
+			{"type": "broken_pillar_drum", "pos": [-4.8, 0.0, 13.0], "yaw": 0.4},
+			{"type": "broken_pillar_drum", "pos": [5.4, 0.0, 6.0], "yaw": -0.6},
+			{"type": "broken_pillar_drum", "pos": [-5.2, 0.0, -10.0], "yaw": 1.1},
+			{"type": "republic_crate_low", "pos": [-3.2, 0.0, 19.5], "yaw": 0.15},
+			{"type": "republic_crate_low", "pos": [3.5, 0.0, 19.2], "yaw": -0.2},
+			{"type": "republic_crate_tall", "pos": [-8.5, 0.0, 24.5], "yaw": 0.0},
+			{"type": "republic_crate_tall", "pos": [8.5, 0.0, 24.5], "yaw": 0.0},
+			{"type": "republic_crate_low", "pos": [0.0, 0.0, 26.0], "yaw": 0.0},
+			{"type": "temple_bench", "pos": [-9.5, 0.0, 2.0], "yaw": PI * 0.5},
+			{"type": "temple_bench", "pos": [9.5, 0.0, -4.0], "yaw": PI * 0.5},
+			{"type": "archive_bust", "pos": [23.0, 0.0, -9.0], "yaw": 0.0},
+			{"type": "archive_bust", "pos": [31.0, 0.0, -9.0], "yaw": 0.0},
+			{"type": "archive_bust", "pos": [27.0, 0.0, 2.0], "yaw": PI},
+			{"type": "holo_table", "pos": [28.0, 0.0, -3.5], "yaw": 0.0},
+			{"type": "astromech_r2", "pos": [22.0, 0.0, -1.5], "yaw": 0.9},
+			{"type": "council_chair", "pos": [-5.0, 0.0, -42.0], "yaw": 0.6},
+			{"type": "council_chair", "pos": [0.0, 0.0, -45.0], "yaw": 0.0},
+			{"type": "council_chair", "pos": [5.0, 0.0, -42.0], "yaw": -0.6},
+			{"type": "jedi_crest", "pos": [0.0, 0.0, -24.0], "yaw": 0.0},
+			{"type": "jedi_statue", "pos": [-10.0, 0.0, -22.0], "yaw": 0.35},
+			{"type": "jedi_statue", "pos": [10.0, 0.0, -22.0], "yaw": -0.35},
+			{"type": "burning_debris", "pos": [-6.5, 0.0, 16.0], "yaw": 0.2},
+			{"type": "burning_debris", "pos": [7.2, 0.0, 11.5], "yaw": -0.7},
+			{"type": "republic_crate_low", "pos": [-22.0, 0.0, 2.5], "yaw": 0.3},
+			{"type": "republic_crate_tall", "pos": [-34.0, 0.0, -11.0], "yaw": -0.4},
+		],
+		"camera_views": [
+			{"name": "grand_hall_hero", "pos": [0.0, 4.6, 20.0], "look_at": [0.0, 2.4, -12.0]},
+			{"name": "terrace_skyline", "pos": [12.0, 5.2, 42.0], "look_at": [-4.0, 6.0, 16.0]},
+			{"name": "archives_gallery", "pos": [21.0, 4.2, 10.0], "look_at": [30.0, 2.5, -10.0]},
+			{"name": "holomap_chamber", "pos": [-19.0, 3.8, 5.0], "look_at": [-28.0, 1.8, -4.0]},
+		],
+	}
+
+
+func _add_architectural_cover_anchors() -> void:
+	# Colonnade pillar cover positions along Grand Hall + wing entries
+	for z_val in [-18.0, -10.0, -2.0, 6.0, 14.0]:
+		_cover_anchors.append(Vector3(-8.2, 0.0, z_val))
+		_cover_anchors.append(Vector3(8.2, 0.0, z_val))
+	_cover_anchors.append(Vector3(-18.0, 0.0, -4.0))
+	_cover_anchors.append(Vector3(18.0, 0.0, -4.0))
+	_cover_anchors.append(Vector3(0.0, 0.0, -28.0))
+	_cover_anchors.append(Vector3(-12.0, 0.0, 28.0))
+	_cover_anchors.append(Vector3(12.0, 0.0, 28.0))
+
+
+# ------------------------------------------------------------------------------
+# Temple Environment GLB Loading + Grounded Fallback Arena
+# ------------------------------------------------------------------------------
+
+func _build_temple_environment() -> void:
+	var loaded_zones := 0
+	for zone in TEMPLE_ZONE_GLBS:
+		var path: String = zone["path"]
+		if ResourceLoader.exists(path):
+			var packed := load(path) as PackedScene
+			if packed != null:
+				var inst := packed.instantiate()
+				inst.name = "Zone_%s" % zone["id"]
+				_environment_root.add_child(inst)
+				_ensure_zone_static_collisions(inst)
+				loaded_zones += 1
+
+	if loaded_zones == 0:
+		_build_fallback_temple_architecture()
+
+
+func _ensure_zone_static_collisions(zone_root: Node) -> void:
+	var existing_bodies: Array[StaticBody3D] = []
+	_collect_nodes_of_type(zone_root, StaticBody3D, existing_bodies)
+	if not existing_bodies.is_empty():
+		for body in existing_bodies:
+			body.collision_layer = 1
+			body.collision_mask = 0
+		return
+
+	var meshes: Array[MeshInstance3D] = []
+	_collect_nodes_of_type(zone_root, MeshInstance3D, meshes)
+	for mi in meshes:
+		if mi.mesh == null:
+			continue
+		var lower := mi.name.to_lower()
+		# Skip distant skybox/traffic/window glow cards that are non-playable background
+		if lower.contains("skyline") or lower.contains("distant") or lower.contains("traffic") or lower.contains("cloud") or lower.contains("fx_"):
+			continue
+		mi.create_trimesh_collision()
+		for child in mi.get_children():
+			if child is StaticBody3D:
+				child.collision_layer = 1
+				child.collision_mask = 0
+
+
+func _collect_nodes_of_type(node: Node, target_type, out_list: Array) -> void:
+	if is_instance_of(node, target_type):
+		out_list.append(node)
+	for child in node.get_children():
+		_collect_nodes_of_type(child, target_type, out_list)
+
+
+func _build_fallback_temple_architecture() -> void:
+	# Clean grounded Coruscant Jedi Temple architecture used only until GLB zones arrive
+	var fallback_root := Node3D.new()
+	fallback_root.name = "FallbackTempleArena"
+	_environment_root.add_child(fallback_root)
+
+	var marble_mat := StandardMaterial3D.new()
+	marble_mat.albedo_color = Color(0.18, 0.16, 0.15)
+	marble_mat.roughness = 0.42
+	marble_mat.metallic = 0.08
+
+	var crimson_mat := StandardMaterial3D.new()
+	crimson_mat.albedo_color = Color(0.28, 0.065, 0.055)
+	crimson_mat.roughness = 0.55
+
+	var bronze_mat := StandardMaterial3D.new()
+	bronze_mat.albedo_color = Color(0.38, 0.30, 0.20)
+	bronze_mat.roughness = 0.36
+	bronze_mat.metallic = 0.72
+
+	var dark_stone_mat := StandardMaterial3D.new()
+	dark_stone_mat.albedo_color = Color(0.09, 0.10, 0.13)
+	dark_stone_mat.roughness = 0.62
+	dark_stone_mat.metallic = 0.12
+
+	# Main continuous Temple floor deck across all 5 zones
+	_add_static_box(fallback_root, "TempleFloor", Vector3(0.0, -0.5, -4.0), Vector3(96.0, 1.0, 112.0), marble_mat)
+	# Grand Processional crimson runner
+	_add_visual_box(fallback_root, "CrimsonRunner", Vector3(0.0, 0.015, 0.0), Vector3(4.8, 0.03, 52.0), crimson_mat)
+
+	# Grand Hall colonnade pillars (24-segment fluted bronze/marble columns with plinths & angled collars)
+	for side in [-1.0, 1.0]:
+		for z_val in [-20.0, -12.0, -4.0, 4.0, 12.0, 20.0]:
+			_add_temple_pillar(fallback_root, Vector3(side * 9.0, 0.0, z_val), bronze_mat, marble_mat)
+
+	# Perimeter walls framing Archives (East), Map Room & Cloisters (West), Council (North)
+	_add_static_box(fallback_root, "WallNorth", Vector3(0.0, 6.0, -54.0), Vector3(44.0, 12.0, 2.0), dark_stone_mat)
+	_add_static_box(fallback_root, "WallEast", Vector3(46.0, 6.0, -4.0), Vector3(2.0, 12.0, 56.0), dark_stone_mat)
+	_add_static_box(fallback_root, "WallWest", Vector3(-46.0, 6.0, -4.0), Vector3(2.0, 12.0, 56.0), dark_stone_mat)
+	# Wing partition arches with wide doorways
+	_add_static_box(fallback_root, "ArchEastSouth", Vector3(16.0, 4.5, 14.0), Vector3(1.6, 9.0, 16.0), marble_mat)
+	_add_static_box(fallback_root, "ArchEastNorth", Vector3(16.0, 4.5, -18.0), Vector3(1.6, 9.0, 16.0), marble_mat)
+	_add_static_box(fallback_root, "ArchWestSouth", Vector3(-16.0, 4.5, 14.0), Vector3(1.6, 9.0, 16.0), marble_mat)
+	_add_static_box(fallback_root, "ArchWestNorth", Vector3(-16.0, 4.5, -18.0), Vector3(1.6, 9.0, 16.0), marble_mat)
+
+	# Exterior Terrace low parapet & guard rails (playable vault/cover height)
+	_add_static_box(fallback_root, "TerraceParapetLeft", Vector3(-14.0, 0.55, 45.0), Vector3(18.0, 1.1, 0.9), dark_stone_mat)
+	_add_static_box(fallback_root, "TerraceParapetRight", Vector3(14.0, 0.55, 45.0), Vector3(18.0, 1.1, 0.9), dark_stone_mat)
+
+	# Distant Coruscant Night Skyline towers using coruscant_windows.gdshader
+	var win_mat: Material = dark_stone_mat
+	if ResourceLoader.exists(WINDOWS_SHADER_PATH):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(WINDOWS_SHADER_PATH) as Shader
+		sm.set_shader_parameter("window_density", 0.46)
+		sm.set_shader_parameter("emissive_power", 2.6)
+		win_mat = sm
+
+	var skyline_specs := [
+		{"pos": Vector3(-75.0, 28.0, 95.0), "size": Vector3(22.0, 110.0, 22.0)},
+		{"pos": Vector3(-28.0, 38.0, 115.0), "size": Vector3(26.0, 135.0, 24.0)},
+		{"pos": Vector3(32.0, 34.0, 110.0), "size": Vector3(24.0, 128.0, 24.0)},
+		{"pos": Vector3(82.0, 26.0, 90.0), "size": Vector3(22.0, 105.0, 22.0)},
+		{"pos": Vector3(-105.0, 32.0, -40.0), "size": Vector3(28.0, 124.0, 28.0)},
+		{"pos": Vector3(105.0, 36.0, -45.0), "size": Vector3(26.0, 130.0, 26.0)},
+		{"pos": Vector3(0.0, 44.0, -125.0), "size": Vector3(32.0, 145.0, 28.0)},
+	]
+	for i in skyline_specs.size():
+		var s: Dictionary = skyline_specs[i]
+		_add_visual_box(fallback_root, "SkylineTower_%d" % i, s["pos"], s["size"], win_mat)
+
+
+func _add_temple_pillar(parent: Node3D, base_pos: Vector3, bronze_mat: Material, marble_mat: Material) -> void:
+	var pillar := StaticBody3D.new()
+	pillar.name = "TemplePillar"
+	pillar.position = base_pos
+	pillar.collision_layer = 1
+	pillar.collision_mask = 0
+	parent.add_child(pillar)
+
+	var col := CollisionShape3D.new()
+	var col_shape := CylinderShape3D.new()
+	col_shape.radius = 0.92
+	col_shape.height = 11.0
+	col.shape = col_shape
+	col.position = Vector3(0.0, 5.5, 0.0)
+	pillar.add_child(col)
+
+	var plinth := MeshInstance3D.new()
+	var plinth_mesh := CylinderMesh.new()
+	plinth_mesh.top_radius = 0.95
+	plinth_mesh.bottom_radius = 1.15
+	plinth_mesh.height = 1.1
+	plinth_mesh.radial_segments = 24
+	plinth.mesh = plinth_mesh
+	plinth.material_override = bronze_mat
+	plinth.position = Vector3(0.0, 0.55, 0.0)
+	pillar.add_child(plinth)
+
+	var shaft := MeshInstance3D.new()
+	var shaft_mesh := CylinderMesh.new()
+	shaft_mesh.top_radius = 0.72
+	shaft_mesh.bottom_radius = 0.85
+	shaft_mesh.height = 9.2
+	shaft_mesh.radial_segments = 24
+	shaft.mesh = shaft_mesh
+	shaft.material_override = marble_mat
+	shaft.position = Vector3(0.0, 5.7, 0.0)
+	pillar.add_child(shaft)
+
+	var collar := MeshInstance3D.new()
+	var collar_mesh := CylinderMesh.new()
+	collar_mesh.top_radius = 1.05
+	collar_mesh.bottom_radius = 0.82
+	collar_mesh.height = 0.75
+	collar_mesh.radial_segments = 24
+	collar.mesh = collar_mesh
+	collar.material_override = bronze_mat
+	collar.position = Vector3(0.0, 2.8, 0.0)
+	collar.rotation_degrees = Vector3(0.0, 0.0, 6.0)
+	pillar.add_child(collar)
+
+
+func _add_static_box(parent: Node3D, node_name: String, pos: Vector3, size: Vector3, mat: Material) -> void:
+	var body := StaticBody3D.new()
+	body.name = node_name
+	body.position = pos
+	body.collision_layer = 1
+	body.collision_mask = 0
+	parent.add_child(body)
+
+	var col := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	col.shape = shape
+	body.add_child(col)
+
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	mi.material_override = mat
+	body.add_child(mi)
+
+
+func _add_visual_box(parent: Node3D, node_name: String, pos: Vector3, size: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.position = pos
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	mi.material_override = mat
+	parent.add_child(mi)
+
+
+# ------------------------------------------------------------------------------
+# Hovering Republic Venator-Class Star Destroyer Skybox
+# ------------------------------------------------------------------------------
+
+func _spawn_venator_skybox() -> void:
+	if not ResourceLoader.exists(VENATOR_GLB_PATH):
+		return
+	var packed := load(VENATOR_GLB_PATH) as PackedScene
+	if packed == null:
+		return
+	var venator := packed.instantiate() as Node3D
+	if venator == null:
+		return
+	venator.name = "VenatorStarDestroyer"
+	_vfx_root.add_child(venator)
+
+	if _has_venator_placement:
+		venator.scale = _venator_scale
+	else:
+		# Fallback extent normalization when layout placement is absent
+		var bounds := _compute_hierarchy_aabb(venator)
+		var max_dim := maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+		var scale_factor := _venator_scale.x
+		if max_dim > 0.01 and max_dim < 12.0:
+			scale_factor = 195.0 / max_dim
+		elif max_dim > 260.0:
+			scale_factor = 220.0 / max_dim
+		venator.scale = Vector3.ONE * scale_factor
+
+	venator.position = _venator_base_pos
+	venator.rotation_degrees = _venator_rot_deg
+
+	# Disable shadow casting on the distant skybox capital ship for crisp GPU performance
+	var meshes: Array[MeshInstance3D] = []
+	_collect_nodes_of_type(venator, MeshInstance3D, meshes)
+	for mi in meshes:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	_venator_node = venator
+
+	# Shadow-free hull illumination so the hovering Venator reads crisply against the night sky
+	var city_glow := OmniLight3D.new()
+	city_glow.name = "VenatorCityGlow"
+	city_glow.position = _venator_base_pos + Vector3(-28.0, -34.0, 24.0)
+	city_glow.light_color = Color(0.98, 0.86, 0.72)
+	city_glow.light_energy = 14.0
+	city_glow.omni_range = 240.0
+	city_glow.omni_attenuation = 0.45
+	city_glow.shadow_enabled = false
+	_vfx_root.add_child(city_glow)
+
+	var moon_rim := OmniLight3D.new()
+	moon_rim.name = "VenatorMoonRim"
+	moon_rim.position = _venator_base_pos + Vector3(18.0, 52.0, 38.0)
+	moon_rim.light_color = Color(0.64, 0.80, 1.0)
+	moon_rim.light_energy = 9.0
+	moon_rim.omni_range = 240.0
+	moon_rim.omni_attenuation = 0.50
+	moon_rim.shadow_enabled = false
+	_vfx_root.add_child(moon_rim)
+
+
+func _animate_venator() -> void:
+	if not is_instance_valid(_venator_node):
+		return
+	var hover_y := sin(_holomap_time * 0.16) * 2.2
+	_venator_node.position = _venator_base_pos + Vector3(0.0, hover_y, 0.0)
+
+
+# ------------------------------------------------------------------------------
+# Map Room Rotating Galactic Holomap (hologram_map.gdshader)
+# ------------------------------------------------------------------------------
+
+func _spawn_holomap() -> void:
+	_holomap_rings.clear()
+	_holomap_root = Node3D.new()
+	_holomap_root.name = "GalacticHolomap"
+	_holomap_root.position = _holomap_center
+	_vfx_root.add_child(_holomap_root)
+
+	var has_map_glb := ResourceLoader.exists("res://assets/environment/temple_map_room.glb")
+
+	var holo_mat: Material
+	if ResourceLoader.exists(HOLOMAP_SHADER_PATH):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(HOLOMAP_SHADER_PATH) as Shader
+		sm.set_shader_parameter("holo_color", Color(0.20, 0.72, 1.0, 1.0))
+		sm.set_shader_parameter("brightness", 1.15 if has_map_glb else 2.9)
+		sm.set_shader_parameter("scanline_density", 110.0)
+		sm.set_shader_parameter("base_alpha", 0.22 if has_map_glb else 0.44)
+		holo_mat = sm
+	else:
+		var std := StandardMaterial3D.new()
+		std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		std.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		std.albedo_color = Color(0.22, 0.74, 1.0, 0.28 if has_map_glb else 0.55)
+		std.emission_enabled = true
+		std.emission = Color(0.22, 0.74, 1.0)
+		std.emission_energy_multiplier = 1.2 if has_map_glb else 3.0
+		holo_mat = std
+
+	# Central galactic core sphere (skipped when Blender map room GLB already renders the glowing core)
+	if not has_map_glb:
+		var core := MeshInstance3D.new()
+		core.name = "GalacticCore"
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.42
+		sphere.height = 0.84
+		sphere.radial_segments = 32
+		sphere.rings = 16
+		core.mesh = sphere
+		core.material_override = holo_mat
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_holomap_root.add_child(core)
+
+	# Concentric tilted galaxy orbit rings + sector nodes
+	var ring_specs := [
+		{"inner": 2.45, "outer": 2.50, "tilt": Vector3(12.0, 0.0, 6.0), "nodes": 5},
+		{"inner": 3.12, "outer": 3.16, "tilt": Vector3(-16.0, 20.0, -6.0), "nodes": 6},
+	] if has_map_glb else [
+		{"inner": 0.92, "outer": 1.02, "tilt": Vector3(12.0, 0.0, 6.0), "nodes": 5},
+		{"inner": 1.62, "outer": 1.72, "tilt": Vector3(-8.0, 15.0, -10.0), "nodes": 7},
+		{"inner": 2.38, "outer": 2.48, "tilt": Vector3(16.0, -10.0, 12.0), "nodes": 9},
+		{"inner": 3.08, "outer": 3.16, "tilt": Vector3(-18.0, 22.0, -5.0), "nodes": 6},
+	]
+	for idx in ring_specs.size():
+		var spec: Dictionary = ring_specs[idx]
+		var pivot := Node3D.new()
+		pivot.name = "HoloRingPivot_%d" % idx
+		pivot.rotation_degrees = spec["tilt"]
+		_holomap_root.add_child(pivot)
+		_holomap_rings.append(pivot)
+
+		var ring_mi := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = float(spec["inner"])
+		torus.outer_radius = float(spec["outer"])
+		torus.rings = 48
+		torus.ring_segments = 16
+		ring_mi.mesh = torus
+		ring_mi.material_override = holo_mat
+		ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pivot.add_child(ring_mi)
+
+		# Orbiting holographic star-system nodes along each ring
+		var avg_r := (float(spec["inner"]) + float(spec["outer"])) * 0.5
+		var node_count: int = int(spec["nodes"])
+		for s in node_count:
+			var angle := (TAU * float(s)) / float(node_count)
+			var star := MeshInstance3D.new()
+			var star_mesh := SphereMesh.new()
+			star_mesh.radius = 0.055 if s % 2 == 0 else 0.038
+			star_mesh.height = star_mesh.radius * 2.0
+			star_mesh.radial_segments = 24
+			star_mesh.rings = 12
+			star.mesh = star_mesh
+			star.material_override = holo_mat
+			star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			star.position = Vector3(cos(angle) * avg_r, sin(angle * 2.0) * 0.14, sin(angle) * avg_r)
+			pivot.add_child(star)
+
+	# Subtle cyan holoprojector fill light (shadowless)
+	var holo_light := OmniLight3D.new()
+	holo_light.name = "HolomapLight"
+	holo_light.light_color = Color(0.22, 0.72, 1.0)
+	holo_light.light_energy = 2.4
+	holo_light.omni_range = 16.0
+	holo_light.shadow_enabled = false
+	_holomap_root.add_child(holo_light)
+
+
+func _animate_holomap(delta: float) -> void:
+	if _holomap_rings.is_empty():
+		return
+	var speeds := [0.24, -0.17, 0.11, -0.08]
+	for i in _holomap_rings.size():
+		if is_instance_valid(_holomap_rings[i]):
+			var spd: float = speeds[i % speeds.size()]
+			_holomap_rings[i].rotate_y(spd * delta)
+
+
+# ------------------------------------------------------------------------------
+# PhysicsProp Spawning (GLB auto-load + automatic collision sizing)
+# ------------------------------------------------------------------------------
+
+func _spawn_physics_props() -> void:
+	for idx in _prop_anchors.size():
+		var anchor: Dictionary = _prop_anchors[idx]
+		var prop_type: String = str(anchor["type"])
+		var prop_node: RigidBody3D
+		if _prop_scene != null:
+			prop_node = _prop_scene.instantiate() as RigidBody3D
+		else:
+			prop_node = RigidBody3D.new()
+			prop_node.collision_layer = 4
+			prop_node.collision_mask = 7
+
+		prop_node.name = "Prop_%s_%d" % [prop_type, idx]
+		prop_node.mass = float(anchor.get("mass", PROP_MASS_TABLE.get(prop_type, 20.0)))
+		if "prop_type" in prop_node:
+			prop_node.set("prop_type", prop_type)
+		if "prop_id" in prop_node:
+			prop_node.set("prop_id", prop_type)
+		if not prop_node.is_in_group("physics_prop"):
+			prop_node.add_to_group("physics_prop")
+		if not prop_node.is_in_group("physics_props"):
+			prop_node.add_to_group("physics_props")
+		if COVER_PROP_TYPES.has(prop_type) and not prop_node.is_in_group("cover_surface"):
+			prop_node.add_to_group("cover_surface")
+		_props_root.add_child(prop_node)
+
+		var visual_anchor := prop_node.get_node_or_null("VisualAnchor") as Node3D
+		if visual_anchor == null:
+			visual_anchor = Node3D.new()
+			visual_anchor.name = "VisualAnchor"
+			prop_node.add_child(visual_anchor)
+
+		var glb_path := "res://assets/environment/props/%s.glb" % prop_type
+		var prop_scale: Vector3 = anchor.get("scale", Vector3.ONE)
+		var bounds := AABB()
+
+		if ResourceLoader.exists(glb_path):
+			var packed := load(glb_path) as PackedScene
+			if packed != null:
+				var mesh_scene := packed.instantiate() as Node3D
+				if mesh_scene != null:
+					mesh_scene.scale = prop_scale
+					visual_anchor.add_child(mesh_scene)
+					bounds = _compute_hierarchy_aabb(visual_anchor)
+
+		if bounds.size.length_squared() < 0.0001:
+			var fallback_size: Vector3 = PROP_FALLBACK_SIZES.get(prop_type, Vector3(0.95, 0.85, 0.95)) * prop_scale
+			_attach_fallback_prop_mesh(visual_anchor, prop_type, fallback_size)
+			bounds = AABB(Vector3(-fallback_size.x * 0.5, 0.0, -fallback_size.z * 0.5), fallback_size)
+
+		# Shift visual so its bottom rests cleanly at local Y = 0
+		var y_offset := -bounds.position.y
+		if absf(y_offset) > 0.001:
+			visual_anchor.position.y += y_offset
+			bounds.position.y = 0.0
+
+		var col_shape_node := prop_node.get_node_or_null("CollisionShape3D") as CollisionShape3D
+		if col_shape_node == null:
+			col_shape_node = CollisionShape3D.new()
+			col_shape_node.name = "CollisionShape3D"
+			prop_node.add_child(col_shape_node)
+		var box := BoxShape3D.new()
+		box.size = Vector3(
+			maxf(0.28, bounds.size.x),
+			maxf(0.22, bounds.size.y),
+			maxf(0.28, bounds.size.z)
+		)
+		col_shape_node.shape = box
+		col_shape_node.position = bounds.get_center()
+		if "cover_height" in prop_node:
+			prop_node.set("cover_height", box.size.y)
+
+		var spawn_pos: Vector3 = anchor["pos"]
+		prop_node.global_position = spawn_pos + Vector3(0.0, 0.03, 0.0)
+		prop_node.rotation.y = float(anchor.get("yaw", 0.0))
+
+		if COVER_PROP_TYPES.has(prop_type):
+			_cover_anchors.append(spawn_pos)
+
+
+func _attach_fallback_prop_mesh(parent: Node3D, prop_type: String, size: Vector3) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.roughness = 0.45
+	mat.metallic = 0.35
+	if prop_type.contains("crate"):
+		mat.albedo_color = Color(0.26, 0.29, 0.35)
+	elif prop_type.contains("pillar") or prop_type.contains("statue") or prop_type.contains("bust"):
+		mat.albedo_color = Color(0.36, 0.31, 0.25)
+	elif prop_type.contains("r2"):
+		mat.albedo_color = Color(0.75, 0.78, 0.84)
+	else:
+		mat.albedo_color = Color(0.32, 0.24, 0.19)
+
+	var mi := MeshInstance3D.new()
+	if prop_type == "broken_pillar_drum" or prop_type == "astromech_r2":
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = minf(size.x, size.z) * 0.48
+		cyl.bottom_radius = minf(size.x, size.z) * 0.5
+		cyl.height = size.y
+		cyl.radial_segments = 24
+		mi.mesh = cyl
+	else:
+		var box := BoxMesh.new()
+		box.size = size
+		mi.mesh = box
+	mi.position = Vector3(0.0, size.y * 0.5, 0.0)
+	mi.material_override = mat
+	parent.add_child(mi)
+
+
+func _compute_hierarchy_aabb(root: Node3D) -> AABB:
+	var has_bounds := false
+	var combined := AABB()
+	var meshes: Array[MeshInstance3D] = []
+	_collect_nodes_of_type(root, MeshInstance3D, meshes)
+	var inv_root := root.global_transform.affine_inverse()
+	for mi in meshes:
+		if mi.mesh == null:
+			continue
+		var local_aabb := mi.mesh.get_aabb()
+		var rel_xform := inv_root * mi.global_transform
+		var xformed := _transform_aabb(local_aabb, rel_xform)
+		if not has_bounds:
+			combined = xformed
+			has_bounds = true
+		else:
+			combined = combined.merge(xformed)
+	return combined
+
+
+func _transform_aabb(aabb: AABB, xform: Transform3D) -> AABB:
+	var corners := [
+		Vector3(aabb.position.x, aabb.position.y, aabb.position.z),
+		Vector3(aabb.end.x, aabb.position.y, aabb.position.z),
+		Vector3(aabb.position.x, aabb.end.y, aabb.position.z),
+		Vector3(aabb.end.x, aabb.end.y, aabb.position.z),
+		Vector3(aabb.position.x, aabb.position.y, aabb.end.z),
+		Vector3(aabb.end.x, aabb.position.y, aabb.end.z),
+		Vector3(aabb.position.x, aabb.end.y, aabb.end.z),
+		Vector3(aabb.end.x, aabb.end.y, aabb.end.z),
+	]
+	var out := AABB(xform * corners[0], Vector3.ZERO)
+	for i in range(1, corners.size()):
+		out = out.expand(xform * corners[i])
+	return out
+
+
+# ------------------------------------------------------------------------------
+# Fire Emitters (Capped Dynamic Lights)
+# ------------------------------------------------------------------------------
+
+func _spawn_fire_emitters() -> void:
+	var lights_used := 0
+	for i in _fire_emitters.size():
+		var spec: Dictionary = _fire_emitters[i]
+		var cast_light := lights_used < MAX_FIRE_LIGHTS
+		if cast_light:
+			lights_used += 1
+		var fire_node: Node3D = VfxManager.create_fire_node(
+			spec["pos"],
+			float(spec.get("scale", 1.0)),
+			cast_light
+		)
+		fire_node.name = "TempleFire_%d" % i
+		_vfx_root.add_child(fire_node)
+
+
+# ------------------------------------------------------------------------------
+# Runtime NavigationRegion3D (Safe in Headless Mode)
+# ------------------------------------------------------------------------------
+
+func _setup_navigation() -> void:
+	if ResourceLoader.exists(PREBAKED_NAVMESH_PATH):
+		var prebaked := load(PREBAKED_NAVMESH_PATH) as NavigationMesh
+		if prebaked != null:
+			_nav_region.navigation_mesh = prebaked
+			return
+
+	var nav_mesh := NavigationMesh.new()
+	nav_mesh.agent_radius = 0.42
+	nav_mesh.agent_height = 1.8
+	nav_mesh.agent_max_climb = 0.55
+	nav_mesh.agent_max_slope = 42.0
+	nav_mesh.cell_size = 0.25
+	nav_mesh.cell_height = 0.25
+	nav_mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nav_mesh.geometry_collision_mask = 1
+	_nav_region.navigation_mesh = nav_mesh
+
+	if DisplayServer.get_name() == "headless":
+		# Lightweight flat walkable fallback polygon so headless tests never hang on baking
+		nav_mesh.vertices = PackedVector3Array([
+			Vector3(-48.0, 0.05, -56.0),
+			Vector3(48.0, 0.05, -56.0),
+			Vector3(48.0, 0.05, 50.0),
+			Vector3(-48.0, 0.05, 50.0),
+		])
+		nav_mesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))
+		return
+
+	call_deferred("_bake_navmesh_deferred")
+
+
+func _bake_navmesh_deferred() -> void:
+	if not is_instance_valid(_nav_region) or _nav_region.navigation_mesh == null:
+		return
+	_nav_region.bake_navigation_mesh(true)
+
+
+# ------------------------------------------------------------------------------
+# Ambient Night Wind & Distant Fire Audio
+# ------------------------------------------------------------------------------
+
+func _setup_ambient_audio() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_add_looping_ambient("night_wind", -16.0)
+	_add_looping_ambient("fire_crackle", -19.0)
+
+
+func _add_looping_ambient(sfx_name: String, volume_db: float) -> void:
+	var stream := AudioManager.get_stream(sfx_name)
+	if stream == null:
+		return
+	var player := AudioStreamPlayer.new()
+	player.name = "Ambient_%s" % sfx_name
+	player.stream = stream
+	player.volume_db = volume_db
+	player.finished.connect(func():
+		if is_instance_valid(player) and player.is_inside_tree():
+			player.play()
+	)
+	add_child(player)
+	player.play()
+	_ambient_players.append(player)
+
+
+# ------------------------------------------------------------------------------
+# Match Startup, 4 Jedi + 28 Troopers Spawning & Respawn Handling
+# ------------------------------------------------------------------------------
+
+func _start_new_match() -> void:
+	_jedi_nodes.clear()
+	_trooper_nodes.clear()
+	_player_node = null
+	_player_was_dead = false
+	_player_team = GameConfig.preferred_team
+
+	if NetworkManager.is_authority():
+		MatchManager.start_match(
+			GameConfig.TOTAL_JEDI_SLOTS,
+			GameConfig.TOTAL_TROOPER_SLOTS,
+			GameConfig.trooper_kill_target
+		)
+
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var player_is_jedi: bool = (GameConfig.preferred_team == "jedi")
+
+	# Spawn 4 Jedi (Slot 0 = Player if preferred_team == "jedi", remaining = procedural NPC Jedi)
+	for i in GameConfig.TOTAL_JEDI_SLOTS:
+		var is_local_player := player_is_jedi and i == 0
+		var spawn_data := _get_spawn_entry(_jedi_spawns, i, Vector3(float(i - 1) * 3.0, 0.1, -6.0))
+		var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local_player else GameConfig.generate_random_jedi_profile(_rng)
+		var jedi := _spawn_jedi(spawn_data["pos"], float(spawn_data["yaw"]), profile, is_local_player, local_peer_id if is_local_player else 0, i)
+		if is_local_player and jedi != null:
+			_set_active_player(jedi, "jedi")
+
+	# Spawn 28 501st Phase II Clone Troopers (varied legion skins when enabled)
+	for i in GameConfig.TOTAL_TROOPER_SLOTS:
+		var is_local_player := (not player_is_jedi) and i == 0
+		var spawn_data := _get_spawn_entry(_trooper_spawns, i, Vector3(float((i % 7) - 3) * 3.0, 0.1, 24.0 + float(i / 7) * 3.0))
+		var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i)
+		if is_local_player and trooper != null:
+			_set_active_player(trooper, "trooper")
+
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _get_spawn_entry(spawns: Array[Dictionary], index: int, fallback_pos: Vector3) -> Dictionary:
+	if spawns.is_empty():
+		return {"pos": fallback_pos, "yaw": 0.0}
+	var base: Dictionary = spawns[index % spawns.size()]
+	var pos: Vector3 = base["pos"]
+	# Slight spiral offset if wrapping around more units than authored spawns
+	var lap: int = index / spawns.size()
+	if lap > 0:
+		var angle := float(index) * 1.15
+		pos += Vector3(cos(angle) * 1.6 * float(lap), 0.0, sin(angle) * 1.6 * float(lap))
+	return {"pos": pos, "yaw": float(base.get("yaw", 0.0))}
+
+
+func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_player_unit: bool, peer_id: int, slot_idx: int) -> Node3D:
+	if _jedi_scene == null:
+		return null
+	var jedi := _jedi_scene.instantiate() as Node3D
+	if jedi == null:
+		return null
+
+	jedi.name = "Jedi_Player" if is_player_unit else "Jedi_Bot_%d" % slot_idx
+	_preconfigure_character(jedi, "jedi", is_player_unit, peer_id)
+	if "jedi_profile" in jedi:
+		jedi.set("jedi_profile", profile)
+	if "profile" in jedi:
+		jedi.set("profile", profile)
+
+	_actors_root.add_child(jedi)
+	jedi.global_position = spawn_pos
+	jedi.rotation.y = yaw
+	jedi.add_to_group("jedi")
+	jedi.add_to_group("character")
+	jedi.add_to_group("characters")
+
+	_postconfigure_character(jedi, is_player_unit)
+	_apply_jedi_profile(jedi, profile)
+
+	if not is_player_unit:
+		_attach_ai(jedi, _jedi_ai_script, "JediAI")
+
+	_jedi_nodes.append(jedi)
+	return jedi
+
+
+func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_player_unit: bool, peer_id: int, slot_idx: int) -> Node3D:
+	if _trooper_scene == null:
+		return null
+	var trooper := _trooper_scene.instantiate() as Node3D
+	if trooper == null:
+		return null
+
+	trooper.name = "Trooper_Player_%d" % slot_idx if is_player_unit else "Trooper_Bot_%d" % slot_idx
+	_preconfigure_character(trooper, "trooper", is_player_unit, peer_id)
+
+	_actors_root.add_child(trooper)
+	trooper.global_position = spawn_pos
+	trooper.rotation.y = yaw
+	trooper.add_to_group("trooper")
+	trooper.add_to_group("troopers")
+	trooper.add_to_group("character")
+	trooper.add_to_group("characters")
+
+	_postconfigure_character(trooper, is_player_unit)
+
+	if not is_player_unit:
+		_attach_ai(trooper, _trooper_ai_script, "TrooperAI")
+
+	_trooper_nodes.append(trooper)
+	return trooper
+
+
+func _preconfigure_character(unit: Node3D, team_name: String, is_player_unit: bool, peer_id: int) -> void:
+	if "team" in unit:
+		unit.set("team", team_name)
+	if "is_player_controlled" in unit:
+		unit.set("is_player_controlled", is_player_unit)
+	if "is_player" in unit:
+		unit.set("is_player", is_player_unit)
+	if "is_local_player" in unit:
+		unit.set("is_local_player", is_player_unit)
+	if "is_bot" in unit:
+		unit.set("is_bot", not is_player_unit)
+	if "peer_id" in unit:
+		unit.set("peer_id", peer_id)
+	if team_name == "trooper" and "trooper_skin_id" in unit:
+		if is_player_unit:
+			unit.set("trooper_skin_id", GameConfig.player_trooper_skin)
+		elif GameConfig.randomize_npc_trooper_skins and not GameConfig.CLONE_SKIN_CATALOG.is_empty():
+			var skin_idx := _rng.randi_range(0, GameConfig.CLONE_SKIN_CATALOG.size() - 1)
+			unit.set("trooper_skin_id", str(GameConfig.CLONE_SKIN_CATALOG[skin_idx]["id"]))
+		else:
+			unit.set("trooper_skin_id", "standard_501st")
+
+
+func _postconfigure_character(unit: Node3D, is_player_unit: bool) -> void:
+	if unit.has_method("set_is_player"):
+		unit.call("set_is_player", is_player_unit)
+	if unit.has_method("set_player_controlled"):
+		unit.call("set_player_controlled", is_player_unit)
+	_set_character_camera_active(unit, is_player_unit)
+
+
+func _apply_jedi_profile(jedi: Node3D, profile: Dictionary) -> void:
+	if jedi.has_method("apply_profile"):
+		jedi.call("apply_profile", profile)
+		return
+
+	var appearance := jedi.get_node_or_null("VisualRoot/JediAppearance")
+	if appearance != null:
+		if appearance.has_method("apply_profile"):
+			appearance.call("apply_profile", profile)
+		elif appearance.has_method("apply_customization"):
+			appearance.call("apply_customization", profile)
+
+	var saber := jedi.get_node_or_null("Lightsaber")
+	if saber != null:
+		if saber.has_method("apply_profile"):
+			saber.call("apply_profile", profile)
+		else:
+			var hilt_id := str(profile.get("hilt", "guardian"))
+			var color_id := str(profile.get("blade_color", "blue"))
+			var blade_col := GameConfig.get_blade_color(color_id)
+			if saber.has_method("set_hilt"):
+				saber.call("set_hilt", hilt_id)
+			if saber.has_method("set_blade_color_id"):
+				saber.call("set_blade_color_id", color_id)
+			elif saber.has_method("set_blade_color"):
+				saber.call("set_blade_color", blade_col)
+
+
+func _attach_ai(unit: Node3D, ai_script: Script, ai_node_name: String) -> void:
+	if ai_script == null:
+		return
+	if unit.get_node_or_null(ai_node_name) != null:
+		return
+	var ai := Node.new()
+	ai.name = ai_node_name
+	ai.set_script(ai_script)
+	unit.add_child(ai)
+
+
+func _set_character_camera_active(unit: Node3D, active: bool) -> void:
+	if not is_instance_valid(unit):
+		return
+	var rig := unit.get_node_or_null("CameraRig")
+	if rig != null:
+		if rig.has_method("set_active"):
+			rig.call("set_active", active)
+		elif "active" in rig:
+			rig.set("active", active)
+		elif "enabled" in rig:
+			rig.set("enabled", active)
+	var cam := unit.get_node_or_null("CameraRig/SpringArm3D/Camera3D") as Camera3D
+	if cam != null:
+		cam.current = active
+		if active:
+			cam.make_current()
+
+
+func _set_active_player(unit: Node3D, team_name: String) -> void:
+	if is_instance_valid(_player_node) and _player_node != unit:
+		_set_character_camera_active(_player_node, false)
+		if _player_node.has_method("set_player_controlled"):
+			_player_node.call("set_player_controlled", false)
+		elif "is_player_controlled" in _player_node:
+			_player_node.set("is_player_controlled", false)
+		if "is_player" in _player_node:
+			_player_node.set("is_player", false)
+		if "is_local_player" in _player_node:
+			_player_node.set("is_local_player", false)
+
+	_player_node = unit
+	_player_team = team_name
+	_player_was_dead = false
+	_set_character_camera_active(unit, true)
+
+	if is_instance_valid(_hud) and _hud.has_method("bind_player"):
+		_hud.call("bind_player", unit, team_name)
+	player_changed.emit(unit)
+
+
+func _monitor_player_vitality() -> void:
+	if not MatchManager.match_active:
+		return
+	if _player_was_dead:
+		return
+	if not is_instance_valid(_player_node) or not _is_character_alive(_player_node):
+		_player_was_dead = true
+		var delay := MatchManager.JEDI_RESPAWN_DELAY if _player_team == "jedi" else MatchManager.TROOPER_RESPAWN_DELAY
+		if is_instance_valid(_hud) and _hud.has_method("show_respawn_countdown"):
+			_hud.call("show_respawn_countdown", delay)
+
+
+func _on_respawn_requested(_team_to_spawn: String, is_player_respawn: bool, peer_id: int) -> void:
+	if not MatchManager.match_active:
+		return
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local := is_player_respawn and (not NetworkManager.is_online or peer_id == local_peer_id)
+
+	var spawn_data := _pick_safe_trooper_spawn()
+	var respawn_idx := Time.get_ticks_msec() % 100000
+	var new_trooper := _spawn_trooper(
+		spawn_data["pos"],
+		float(spawn_data["yaw"]),
+		is_local,
+		peer_id if is_player_respawn else 0,
+		respawn_idx
+	)
+
+	if is_local and new_trooper != null:
+		# Dead Jedi (or dead Trooper) seamlessly takes control of their newly spawned 501st Clone Trooper
+		_set_active_player(new_trooper, "trooper")
+		if is_instance_valid(_hud) and _hud.has_method("hide_respawn_countdown"):
+			_hud.call("hide_respawn_countdown")
+		AudioManager.play_2d("flashlight_click", -8.0)
+
+
+func _pick_safe_trooper_spawn() -> Dictionary:
+	if _trooper_spawns.is_empty():
+		return {"pos": Vector3(0.0, 0.1, 32.0), "yaw": 0.0}
+	var jedi_list := get_jedi_nodes()
+	if jedi_list.is_empty():
+		return _trooper_spawns[_rng.randi_range(0, _trooper_spawns.size() - 1)]
+
+	var best_idx := 0
+	var best_score := -1.0
+	for i in _trooper_spawns.size():
+		var candidate_pos: Vector3 = _trooper_spawns[i]["pos"]
+		var min_jedi_dist := INF
+		for j in jedi_list:
+			min_jedi_dist = minf(min_jedi_dist, candidate_pos.distance_to(j.global_position))
+		# Prefer spawns at safe distance from Jedi with slight randomness to prevent stacking
+		var score := minf(min_jedi_dist, 42.0) + _rng.randf_range(0.0, 6.0)
+		if score > best_score:
+			best_score = score
+			best_idx = i
+	return _trooper_spawns[best_idx]
+
+
+func _on_match_ended(_winner: String, _reason: String) -> void:
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _is_character_alive(node: Node) -> bool:
+	if not is_instance_valid(node) or not node.is_inside_tree():
+		return false
+	if "is_dead" in node and bool(node.get("is_dead")):
+		return false
+	if node.has_method("is_alive"):
+		if not bool(node.call("is_alive")):
+			return false
+	if "health" in node and float(node.get("health")) <= 0.0:
+		return false
+	if "current_health" in node and float(node.get("current_health")) <= 0.0:
+		return false
+	return true

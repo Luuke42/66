@@ -1,5 +1,6 @@
-"""Safely unpack the 15 active Order 66 asset zip archives into _tmp_unpack/."""
+"""Safely unpack the 20 Order 66 asset zip archives into _tmp_unpack/."""
 
+import argparse
 import shutil
 import subprocess
 import zipfile
@@ -11,6 +12,11 @@ UNRAR = r"C:\Program Files\WinRAR\UnRAR.exe"
 
 ACTIVE_ZIPS = [
     "clone-trooper-phase2-501st.zip",
+    "clone-trooper-appo-phase2.zip",
+    "clone-trooper-dogma-phase2.zip",
+    "clone-trooper-hardcase-phase2.zip",
+    "clone-trooper-kix-phase2.zip",
+    "clone-trooper-tup-phase2.zip",
     "dc-15s-blaster-rifle-with-markings.zip",
     "dc-17-side-arm.zip",
     "jedi-robes.zip",
@@ -49,7 +55,22 @@ def safe_extract_zip(zpath: Path, dest: Path) -> None:
 
 
 def main() -> None:
-    for zname in ACTIVE_ZIPS:
+    parser = argparse.ArgumentParser(description="Unpack Order 66 asset zip archives.")
+    parser.add_argument(
+        "--only",
+        type=str,
+        default="",
+        help="Comma-separated list of zip filenames (or stems) to unpack exclusively.",
+    )
+    args = parser.parse_args()
+    if args.only.strip():
+        wanted = {item.strip() for item in args.only.split(",") if item.strip()}
+        selected_zips = [z for z in ACTIVE_ZIPS if z in wanted or Path(z).stem in wanted]
+    else:
+        selected_zips = ACTIVE_ZIPS
+
+    unpacked_dirs = []
+    for zname in selected_zips:
         zpath = ROOT / zname
         if not zpath.exists():
             print(f"MISSING: {zname}")
@@ -58,6 +79,7 @@ def main() -> None:
         if dest.exists():
             shutil.rmtree(dest)
         safe_extract_zip(zpath, dest)
+        unpacked_dirs.append(dest)
         print(f"Unpacked: {zname}")
         for nz in sorted(dest.rglob("*.zip")):
             nd = nz.parent / nz.stem
@@ -70,9 +92,11 @@ def main() -> None:
             print(f"  Nested rar: {nr.name} (exit={res.returncode})")
 
     print("=== 3D FILES ===")
-    for ext in ("*.fbx", "*.glb", "*.gltf", "*.obj", "*.blend"):
-        for f in sorted(UNPACK.rglob(ext)):
-            print(f"  {f.relative_to(UNPACK)} ({f.stat().st_size} bytes)")
+    scan_roots = unpacked_dirs if args.only.strip() else [UNPACK]
+    for sr in scan_roots:
+        for ext in ("*.fbx", "*.glb", "*.gltf", "*.obj", "*.blend"):
+            for f in sorted(sr.rglob(ext)):
+                print(f"  {f.relative_to(UNPACK)} ({f.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

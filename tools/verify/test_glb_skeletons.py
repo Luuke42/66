@@ -66,6 +66,9 @@ def world_z_bounds() -> tuple[float, float]:
     for obj in bpy.data.objects:
         if obj.type != "MESH":
             continue
+        # Skip Blender glTF bone-shape helper mesh (unparented Icosphere at origin)
+        if obj.parent is None and obj.name.startswith("Icosphere") and len(obj.data.materials) == 0:
+            continue
         ev = obj.evaluated_get(depsgraph)
         me = ev.to_mesh()
         mw = ev.matrix_world
@@ -132,6 +135,7 @@ def main() -> None:
     errors = []
     print("=== CHARACTER SKELETON CHECK ===")
     errors += check_character("assets/characters/clone_501st.glb", 1.72, 1.90)
+    errors += check_character("assets/characters/clone_skins/clone_kix.glb", 1.72, 1.90)
     errors += check_character("assets/characters/jedi_body_male.glb", 1.45, 1.88)
     errors += check_character("assets/characters/jedi_body_female.glb", 1.38, 1.84)
 

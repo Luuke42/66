@@ -1,0 +1,537 @@
+class_name ForceSystem
+extends Node
+## Jedi Force powers (child of JediController, node name "ForceSystem").
+##
+## - Energy 0..100, regenerates 16/s (short delay after spending, paused while grabbing/charging).
+## - L2 Force Grab: nearest Trooper / PhysicsProp in a 16 m forward cone (dot > 0.55). Suspended with a
+##   spring-damper; Left Stick = lateral (X) + depth (forward/back), Right Stick = height (Y) + lateral.
+##   R2 while grabbing launches the target at 28 m/s along the aim.
+## - R2 Force Push: hold up to 1.2 s (charge 0.25..1.0); blasts Troopers & props in a 12 m / 55 deg cone
+##   at 12 + 24 * charge m/s.
+## - R1 Force Pull: nearest Trooper / prop in a 16 m cone. Troopers within 3.2 m (or once pulled inside 3.2 m)
+##   enter a 2.5 s Close Force Hold floating 1.85 m in front of the Jedi (stab with Square/Triangle, throw with R2).
+##
+## Stick vectors follow Godot convention (up = -Y), e.g. Input.get_vector(left, right, up, down).
+
+signal energy_changed(current: float, maximum: float)
+signal grab_started(target: Node3D)
+signal grab_ended(target: Node3D, thrown: bool)
+signal push_released(charge: float, affected: Array)
+signal pull_executed(target: Node3D, into_hold: bool)
+signal hold_started(target: Node3D)
+signal hold_ended(target: Node3D)
+
+const MAX_ENERGY := 100.0
+const REGEN_PER_SEC := 16.0
+const REGEN_DELAY := 0.5
+
+const GRAB_RANGE := 16.0
+const GRAB_MIN_DOT := 0.55
+const GRAB_COST := 12.0
+const GRAB_DRAIN_PER_SEC := 6.0
+const GRAB_THROW_SPEED := 28.0
+const GRAB_STEER_SPEED := 5.0
+const GRAB_HEIGHT_SPEED := 4.0
+const GRAB_DEPTH_MIN := 2.2
+const GRAB_DEPTH_MAX := 12.0
+const GRAB_LATERAL_MAX := 6.0
+const GRAB_HEIGHT_MIN := 0.3
+const GRAB_HEIGHT_MAX := 6.0
+const GRAB_INITIAL_LIFT := 1.0
+const GRAB_BREAK_DISTANCE := 22.0
+
+const PUSH_MAX_CHARGE_TIME := 1.2
+const PUSH_MIN_CHARGE := 0.25
+const PUSH_RANGE := 12.0
+const PUSH_HALF_ANGLE_DEG := 55.0
+const PUSH_BASE_SPEED := 12.0
+const PUSH_CHARGE_SPEED := 24.0
+const PUSH_BASE_COST := 14.0
+const PUSH_CHARGE_COST := 22.0
+
+const PULL_RANGE := 16.0
+const PULL_COST := 12.0
+const PULL_TIMEOUT := 1.4
+
+const HOLD_RANGE := 3.2
+const HOLD_DURATION := 2.5
+const HOLD_DISTANCE := 1.85
+const HOLD_LIFT := 0.45
+const HOLD_THROW_SPEED := 28.0
+
+const LOS_MASK := 1
+
+var jedi: CharacterBase
+var force_energy: float = MAX_ENERGY
+var max_force_energy: float = MAX_ENERGY
+var grabbed_target: Node3D = null
+var held_trooper: CharacterBase = null
+var hold_timer: float = 0.0
+var is_hold_pulling: bool = false
+var is_push_charging: bool = false
+var push_charge_time: float = 0.0
+
+var _regen_block: float = 0.0
+var _grab_depth: float = 4.0
+var _grab_lateral: float = 0.0
+var _grab_height: float = 1.6
+var _grab_forward: Vector3 = Vector3.FORWARD
+var _grab_right: Vector3 = Vector3.RIGHT
+var _pull_timer: float = 0.0
+
+
+func _ready() -> void:
+	jedi = get_parent() as CharacterBase
+
+
+func _physics_process(delta: float) -> void:
+	if jedi == null or not is_instance_valid(jedi):
+		return
+	if jedi.is_dead:
+		cancel_all()
+		return
+	if jedi.is_in_hitstop():
+		return
+	_update_regen(delta)
+	_update_grab(delta)
+	_update_hold(delta)
+
+
+# ==============================================================================
+# ENERGY
+# ==============================================================================
+
+func _update_regen(delta: float) -> void:
+	if _regen_block > 0.0:
+		_regen_block -= delta
+		return
+	if grabbed_target != null or is_push_charging:
+		return
+	if force_energy < MAX_ENERGY:
+		force_energy = minf(MAX_ENERGY, force_energy + REGEN_PER_SEC * delta)
+		energy_changed.emit(force_energy, MAX_ENERGY)
+
+
+func _spend(amount: float) -> void:
+	force_energy = maxf(0.0, force_energy - amount)
+	_regen_block = REGEN_DELAY
+	energy_changed.emit(force_energy, MAX_ENERGY)
+
+
+func has_energy(amount: float) -> bool:
+	return force_energy >= amount
+
+
+func restore_energy(amount: float = MAX_ENERGY) -> void:
+	force_energy = clampf(force_energy + amount, 0.0, MAX_ENERGY)
+	energy_changed.emit(force_energy, MAX_ENERGY)
+
+
+# ==============================================================================
+# TARGETING
+# ==============================================================================
+
+## Nearest valid Trooper / PhysicsProp inside `max_range` whose direction from the Jedi chest has
+## dot(aim) > `min_dot`, with a clear line of sight through world geometry.
+func find_target(aim_dir: Vector3, max_range: float = GRAB_RANGE, min_dot: float = GRAB_MIN_DOT, include_troopers: bool = true, include_props: bool = true) -> Node3D:
+	if jedi == null or not jedi.is_inside_tree():
+		return null
+	var aim := _resolve_aim(aim_dir)
+	var origin := jedi.get_chest_position()
+	var best: Node3D = null
+	var best_score := INF
+	for n in _candidates(include_troopers, include_props):
+		var node := n as Node3D
+		var p := _target_point(node)
+		var to := p - origin
+		var d := to.length()
+		if d > max_range or d < 0.05:
+			continue
+		var dot := (to / d).dot(aim)
+		if dot <= min_dot:
+			continue
+		if not _has_line_of_sight(origin, p, node):
+			continue
+		var score := d * (1.0 + (1.0 - dot) * 2.5)
+		if node is PhysicsProp:
+			score *= 1.15
+		if score < best_score:
+			best_score = score
+			best = node
+	return best
+
+
+func _candidates(include_troopers: bool, include_props: bool) -> Array:
+	var out: Array = []
+	var tree := jedi.get_tree()
+	if include_troopers:
+		for n in tree.get_nodes_in_group("trooper"):
+			var c := n as CharacterBase
+			if c == null or c == jedi or c.is_dead or c.team == jedi.team:
+				continue
+			if (c.is_force_grabbed or c.is_force_held) and c.force_holder != jedi:
+				continue
+			out.append(c)
+	if include_props:
+		for n in tree.get_nodes_in_group("physics_prop"):
+			var p := n as PhysicsProp
+			if p == null or not p.is_force_throwable or p.is_force_grabbed:
+				continue
+			out.append(p)
+	return out
+
+
+func _target_point(node: Node3D) -> Vector3:
+	var c := node as CharacterBase
+	if c != null:
+		return c.get_chest_position()
+	return node.global_position
+
+
+func _has_line_of_sight(from: Vector3, to: Vector3, target: Node3D) -> bool:
+	var world := jedi.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return true
+	var exclude: Array[RID] = [jedi.get_rid()]
+	var q := PhysicsRayQueryParameters3D.create(from, to, LOS_MASK, exclude)
+	var hit := world.direct_space_state.intersect_ray(q)
+	return hit.is_empty() or hit.get("collider", null) == target
+
+
+func _resolve_aim(aim_dir: Vector3) -> Vector3:
+	if aim_dir.length_squared() > 0.0001:
+		return aim_dir.normalized()
+	return jedi.get_aim_direction()
+
+
+func _flat(v: Vector3) -> Vector3:
+	var f := Vector3(v.x, 0.0, v.z)
+	return f.normalized() if f.length_squared() > 0.0001 else Vector3.FORWARD
+
+
+# ==============================================================================
+# L2 FORCE GRAB
+# ==============================================================================
+
+func grab_begin(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
+	if jedi == null or jedi.is_dead or grabbed_target != null or held_trooper != null:
+		return null
+	if force_energy < GRAB_COST:
+		return null
+	var target := find_target(aim_dir, GRAB_RANGE, GRAB_MIN_DOT)
+	if target == null:
+		return null
+	_spend(GRAB_COST)
+	grabbed_target = target
+	target.call("enter_force_grab", jedi)
+	var aim := _resolve_aim(aim_dir)
+	_grab_forward = _flat(aim)
+	_grab_right = _grab_forward.cross(Vector3.UP).normalized()
+	var rel := target.global_position - jedi.global_position
+	_grab_depth = clampf(rel.dot(_grab_forward), GRAB_DEPTH_MIN, GRAB_DEPTH_MAX)
+	_grab_lateral = clampf(rel.dot(_grab_right), -GRAB_LATERAL_MAX, GRAB_LATERAL_MAX)
+	_grab_height = clampf(rel.y + GRAB_INITIAL_LIFT, GRAB_HEIGHT_MIN + 0.5, GRAB_HEIGHT_MAX)
+	var chest := jedi.get_chest_position()
+	AudioManager.play_3d("force_grab_loop", target.global_position, -3.0)
+	VfxManager.spawn_force_ring(chest, _target_point(target) - chest, 1.6)
+	grab_started.emit(target)
+	return target
+
+
+## Steers the grabbed target. Left Stick: X = lateral, Y = depth. Right Stick: Y = height, X = lateral.
+func grab_update(left_stick: Vector2, right_stick: Vector2, cam_basis: Basis, dt: float) -> void:
+	if grabbed_target == null:
+		return
+	_grab_forward = _flat(-cam_basis.z)
+	_grab_right = _flat(cam_basis.x)
+	var lateral_input := clampf(left_stick.x + right_stick.x, -1.0, 1.0)
+	_grab_lateral = clampf(_grab_lateral + lateral_input * GRAB_STEER_SPEED * dt, -GRAB_LATERAL_MAX, GRAB_LATERAL_MAX)
+	_grab_depth = clampf(_grab_depth - left_stick.y * GRAB_STEER_SPEED * dt, GRAB_DEPTH_MIN, GRAB_DEPTH_MAX)
+	_grab_height = clampf(_grab_height - right_stick.y * GRAB_HEIGHT_SPEED * dt, GRAB_HEIGHT_MIN, GRAB_HEIGHT_MAX)
+
+
+func get_grab_target_position() -> Vector3:
+	return jedi.global_position + _grab_forward * _grab_depth + _grab_right * _grab_lateral + Vector3.UP * _grab_height
+
+
+func _update_grab(delta: float) -> void:
+	if grabbed_target == null:
+		return
+	if not is_instance_valid(grabbed_target):
+		grabbed_target = null
+		grab_ended.emit(null, false)
+		return
+	var c := grabbed_target as CharacterBase
+	if c != null and (c.is_dead or not c.is_force_grabbed):
+		var lost := grabbed_target
+		grabbed_target = null
+		grab_ended.emit(lost, false)
+		return
+	var p := grabbed_target as PhysicsProp
+	if p != null and not p.is_force_grabbed:
+		var lost_prop := grabbed_target
+		grabbed_target = null
+		grab_ended.emit(lost_prop, false)
+		return
+	if grabbed_target.global_position.distance_to(jedi.global_position) > GRAB_BREAK_DISTANCE:
+		grab_release(Vector3.ZERO)
+		return
+	force_energy = maxf(0.0, force_energy - GRAB_DRAIN_PER_SEC * delta)
+	energy_changed.emit(force_energy, MAX_ENERGY)
+	if force_energy <= 0.0:
+		grab_release(Vector3.ZERO)
+		return
+	grabbed_target.call("set_force_target_position", get_grab_target_position())
+
+
+func grab_release(throw_vel: Vector3 = Vector3.ZERO) -> Node3D:
+	var target := grabbed_target
+	grabbed_target = null
+	if target != null and is_instance_valid(target):
+		target.call("exit_force_grab", throw_vel)
+	_regen_block = REGEN_DELAY
+	grab_ended.emit(target, throw_vel.length() > 0.1)
+	return target
+
+
+## R2 while grabbing: violent launch along the aim.
+func grab_throw(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
+	if grabbed_target == null:
+		return null
+	var aim := _resolve_aim(aim_dir)
+	var vel := aim * GRAB_THROW_SPEED + Vector3.UP * 1.5
+	AudioManager.play_3d("force_push_release", grabbed_target.global_position, -2.0)
+	return grab_release(vel)
+
+
+func is_grabbing() -> bool:
+	return grabbed_target != null and is_instance_valid(grabbed_target)
+
+
+# ==============================================================================
+# R2 FORCE PUSH
+# ==============================================================================
+
+func push_begin() -> bool:
+	if jedi == null or jedi.is_dead or grabbed_target != null:
+		return false
+	if force_energy < PUSH_BASE_COST:
+		return false
+	is_push_charging = true
+	push_charge_time = 0.0
+	AudioManager.play_3d("force_push_charge", jedi.global_position, -4.0)
+	return true
+
+
+## Accumulates charge (max 1.2 s). Returns the current 0.25..1.0 power scalar.
+func push_charge(dt: float) -> float:
+	if not is_push_charging:
+		if not push_begin():
+			return 0.0
+	push_charge_time = minf(push_charge_time + dt, PUSH_MAX_CHARGE_TIME)
+	return get_push_charge()
+
+
+func get_push_charge() -> float:
+	return lerpf(PUSH_MIN_CHARGE, 1.0, clampf(push_charge_time / PUSH_MAX_CHARGE_TIME, 0.0, 1.0))
+
+
+## 0..1 charge progress for the HUD.
+func get_push_charge_progress() -> float:
+	if not is_push_charging:
+		return 0.0
+	return clampf(push_charge_time / PUSH_MAX_CHARGE_TIME, 0.0, 1.0)
+
+
+## HUD alias of get_push_charge_progress().
+func get_push_charge_ratio() -> float:
+	return get_push_charge_progress()
+
+
+## Releases the push. Returns the charge scalar used (0.0 if it fizzled for lack of energy).
+func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
+	if jedi == null or jedi.is_dead:
+		is_push_charging = false
+		return 0.0
+	var charge := get_push_charge() if is_push_charging else PUSH_MIN_CHARGE
+	is_push_charging = false
+	push_charge_time = 0.0
+	if force_energy < PUSH_BASE_COST:
+		return 0.0
+	var cost := PUSH_BASE_COST + PUSH_CHARGE_COST * charge
+	if force_energy < cost:
+		charge = clampf((force_energy - PUSH_BASE_COST) / PUSH_CHARGE_COST, PUSH_MIN_CHARGE, charge)
+		cost = minf(force_energy, PUSH_BASE_COST + PUSH_CHARGE_COST * charge)
+	_spend(cost)
+
+	var aim := _resolve_aim(aim_dir)
+	var origin := jedi.get_chest_position()
+	var cos_half := cos(deg_to_rad(PUSH_HALF_ANGLE_DEG))
+	var affected: Array = []
+	for n in _candidates(true, true):
+		var node := n as Node3D
+		var p := _target_point(node)
+		var to := p - origin
+		var d := to.length()
+		if d > PUSH_RANGE:
+			continue
+		var dir := to / d if d > 0.3 else aim
+		if dir.dot(aim) < cos_half:
+			continue
+		if not _has_line_of_sight(origin, p, node):
+			continue
+		var falloff := lerpf(1.0, 0.6, d / PUSH_RANGE)
+		var mag := (PUSH_BASE_SPEED + PUSH_CHARGE_SPEED * charge) * falloff
+		var push_dir := dir.lerp(aim, 0.35).normalized()
+		push_dir.y = maxf(push_dir.y, 0.0)
+		push_dir = push_dir.normalized()
+		var vel := push_dir * mag + Vector3.UP * (2.5 + 4.0 * charge)
+		if node == held_trooper:
+			release_hold(vel)
+		else:
+			var c := node as CharacterBase
+			if c != null:
+				c.apply_force_impulse(vel, jedi)
+			else:
+				(node as PhysicsProp).apply_force_push(vel, jedi)
+		affected.append(node)
+	VfxManager.spawn_force_ring(origin, aim, 3.0 + 3.5 * charge)
+	AudioManager.play_3d("force_push_release", origin, -1.0)
+	if jedi.camera_rig != null:
+		jedi.camera_rig.add_shake(0.2 + 0.35 * charge)
+	push_released.emit(charge, affected)
+	return charge
+
+
+func cancel_push() -> void:
+	is_push_charging = false
+	push_charge_time = 0.0
+
+
+# ==============================================================================
+# R1 FORCE PULL -> CLOSE FORCE HOLD
+# ==============================================================================
+
+func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
+	if jedi == null or jedi.is_dead or held_trooper != null or grabbed_target != null:
+		return null
+	if force_energy < PULL_COST:
+		return null
+	var target := find_target(aim_dir, PULL_RANGE, GRAB_MIN_DOT)
+	if target == null:
+		return null
+	_spend(PULL_COST)
+	var chest := jedi.get_chest_position()
+	var tp := _target_point(target)
+	AudioManager.play_3d("force_pull", tp, -2.0)
+	VfxManager.spawn_force_ring(tp, chest - tp, 1.4)
+	var c := target as CharacterBase
+	if c != null:
+		held_trooper = c
+		c.enter_force_hold(jedi)
+		var flat_d := Vector2(c.global_position.x - jedi.global_position.x, c.global_position.z - jedi.global_position.z).length()
+		if flat_d <= HOLD_RANGE:
+			_start_hold_window()
+		else:
+			is_hold_pulling = true
+			_pull_timer = PULL_TIMEOUT
+		c.set_force_target_position(_hold_point())
+		pull_executed.emit(c, true)
+		return c
+	var prop := target as PhysicsProp
+	if prop != null:
+		var to_j := chest - prop.global_position
+		var vel := to_j.normalized() * clampf(to_j.length() * 1.8, 8.0, 18.0) + Vector3.UP * 2.5
+		prop.apply_force_push(vel, jedi)
+		pull_executed.emit(prop, false)
+	return target
+
+
+func _start_hold_window() -> void:
+	is_hold_pulling = false
+	hold_timer = HOLD_DURATION
+	hold_started.emit(held_trooper)
+
+
+func _hold_point() -> Vector3:
+	return jedi.global_position + jedi.get_facing_direction() * HOLD_DISTANCE + Vector3.UP * HOLD_LIFT
+
+
+func _update_hold(delta: float) -> void:
+	if held_trooper == null:
+		return
+	if not is_instance_valid(held_trooper) or held_trooper.is_dead or not held_trooper.is_force_held:
+		var lost: CharacterBase = held_trooper if is_instance_valid(held_trooper) else null
+		held_trooper = null
+		is_hold_pulling = false
+		hold_timer = 0.0
+		hold_ended.emit(lost)
+		return
+	held_trooper.set_force_target_position(_hold_point())
+	if is_hold_pulling:
+		_pull_timer -= delta
+		var flat_d := Vector2(held_trooper.global_position.x - jedi.global_position.x, held_trooper.global_position.z - jedi.global_position.z).length()
+		if flat_d <= HOLD_RANGE:
+			_start_hold_window()
+		elif _pull_timer <= 0.0:
+			release_hold(Vector3.ZERO)
+	else:
+		hold_timer -= delta
+		if hold_timer <= 0.0:
+			release_hold(Vector3.ZERO)
+
+
+func release_hold(throw_vel: Vector3 = Vector3.ZERO) -> CharacterBase:
+	var t := held_trooper
+	held_trooper = null
+	is_hold_pulling = false
+	hold_timer = 0.0
+	if t != null and is_instance_valid(t) and t.is_force_held:
+		t.exit_force_hold(throw_vel)
+	hold_ended.emit(t)
+	return t
+
+
+## R2 during Close Force Hold: hurl the trooper across the hall.
+func hold_throw(aim_dir: Vector3 = Vector3.ZERO) -> CharacterBase:
+	if held_trooper == null:
+		return null
+	var vel := _resolve_aim(aim_dir) * HOLD_THROW_SPEED + Vector3.UP * 2.0
+	AudioManager.play_3d("force_push_release", held_trooper.global_position, -2.0)
+	return release_hold(vel)
+
+
+func is_holding() -> bool:
+	return held_trooper != null and is_instance_valid(held_trooper)
+
+
+## True once the pulled trooper floats inside the 3.2 m hold range (stab / throw window open).
+func can_stab() -> bool:
+	return is_holding() and not is_hold_pulling
+
+
+func get_held_trooper() -> CharacterBase:
+	return held_trooper if is_holding() else null
+
+
+# ==============================================================================
+# MISC
+# ==============================================================================
+
+func cancel_all() -> void:
+	if grabbed_target != null:
+		grab_release(Vector3.ZERO)
+	if held_trooper != null:
+		release_hold(Vector3.ZERO)
+	cancel_push()
+
+
+func get_hud_state() -> Dictionary:
+	return {
+		"force_energy": force_energy,
+		"max_force_energy": MAX_ENERGY,
+		"push_charge": get_push_charge_progress(),
+		"force_grabbing": is_grabbing(),
+		"force_holding": is_holding(),
+		"force_hold_time_left": hold_timer if can_stab() else 0.0,
+	}

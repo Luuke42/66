@@ -36,5 +36,4 @@ All 28 reference images supplied by the user are stored in the conversation uplo
 
 ## Asset Usage Policy
 
-- Implemented source `.zip` archives are extracted to `_tmp_unpack/` (gitignored), converted into optimized `.glb` assets under `assets/`, verified via Blender close-up renders and Godot import, and then deleted.
-- Named 501st clone archives (`appo`, `dogma`, `hardcase`, `kix`, `tup`) are intentionally kept untouched because all clones must be standard **501st Phase II** troopers.
+- All 20 source `.zip` archives (including Standard 501st plus Appo, Dogma, Hardcase, Kix, and Tup Phase II skins) are extracted to `_tmp_unpack/` (gitignored), converted into optimized `.glb`/PBR assets under `assets/`, verified via Blender close-up renders, Godot import, and Vulkan screenshots, and then deleted.

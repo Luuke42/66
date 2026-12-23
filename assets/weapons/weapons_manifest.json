@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "coordinate_convention": {
+    "blasters_blender": "grip origin (0,0,0), muzzle +Y, up +Z",
+    "blasters_godot_gltf": "grip origin (0,0,0), muzzle -Z, up +Y",
+    "hilts_blender": "grip center origin (0,0,0), blade emitter +Z",
+    "hilts_godot_gltf": "grip center origin (0,0,0), blade emitter +Y",
+    "blender_to_godot_formula": "(x, y, z)_blender -> (x, z, -y)_godot"
+  },
+  "weapons": {
+    "dc15s_blaster": {
+      "file": "assets/weapons/dc15s_blaster.glb",
+      "type": "blaster_rifle",
+      "length_m": 0.68,
+      "dimensions_blender_m": [
+        0.1026,
+        0.68,
+        0.213
+      ],
+      "tris": 7667,
+      "size_mb": 2.179,
+      "grip_origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "muzzle_blender": [
+        0.0,
+        0.53038,
+        0.09486
+      ],
+      "muzzle_godot": [
+        0.0,
+        0.09486,
+        -0.53038
+      ],
+      "flashlight_blender": [
+        0.0,
+        0.48538,
+        0.06586
+      ],
+      "flashlight_godot": [
+        0.0,
+        0.06586,
+        -0.48538
+      ],
+      "exported_nodes": [
+        "Flashlight",
+        "Muzzle",
+        "DC15S_Blaster"
+      ],
+      "axes": "Blender: +Y muzzle, +Z up | Godot (glTF): -Z muzzle, +Y up"
+    },
+    "dc17_sidearm": {
+      "file": "assets/weapons/dc17_sidearm.glb",
+      "type": "blaster_pistol",
+      "length_m": 0.24,
+      "dimensions_blender_m": [
+        0.0494,
+        0.24,
+        0.1558
+      ],
+      "tris": 1392,
+      "size_mb": 0.404,
+      "grip_origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "muzzle_blender": [
+        0.0,
+        0.20162,
+        0.06068
+      ],
+      "muzzle_godot": [
+        0.0,
+        0.06068,
+        -0.20162
+      ],
+      "exported_nodes": [
+        "Muzzle",
+        "DC17_Sidearm"
+      ],
+      "axes": "Blender: +Y muzzle, +Z up | Godot (glTF): -Z muzzle, +Y up"
+    },
+    "hilt_guardian": {
+      "file": "assets/weapons/hilt_guardian.glb",
+      "type": "lightsaber_hilt",
+      "length_m": 0.28,
+      "dimensions_blender_m": [
+        0.0642,
+        0.0642,
+        0.28
+      ],
+      "tris": 8656,
+      "size_mb": 1.4,
+      "grip_origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "emitter_blender": [
+        0.0,
+        0.0,
+        0.136
+      ],
+      "emitter_godot": [
+        0.0,
+        0.136,
+        0.0
+      ],
+      "exported_nodes": [
+        "Emitter",
+        "Hilt_Guardian"
+      ],
+      "axes": "Blender: +Z emitter | Godot (glTF): +Y emitter"
+    },
+    "hilt_sentinel": {
+      "file": "assets/weapons/hilt_sentinel.glb",
+      "type": "lightsaber_hilt",
+      "length_m": 0.28,
+      "dimensions_blender_m": [
+        0.0502,
+        0.054,
+        0.28
+      ],
+      "tris": 18100,
+      "size_mb": 3.431,
+      "grip_origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "emitter_blender": [
+        0.0,
+        0.0,
+        0.136
+      ],
+      "emitter_godot": [
+        0.0,
+        0.136,
+        0.0
+      ],
+      "exported_nodes": [
+        "Emitter",
+        "Hilt_Sentinel"
+      ],
+      "axes": "Blender: +Z emitter | Godot (glTF): +Y emitter"
+    },
+    "hilt_consular": {
+      "file": "assets/weapons/hilt_consular.glb",
+      "type": "lightsaber_hilt",
+      "length_m": 0.28,
+      "dimensions_blender_m": [
+        0.062,
+        0.062,
+        0.28
+      ],
+      "tris": 5130,
+      "size_mb": 2.911,
+      "grip_origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "emitter_blender": [
+        0.0,
+        0.0,
+        0.136
+      ],
+      "emitter_godot": [
+        0.0,
+        0.136,
+        0.0
+      ],
+      "exported_nodes": [
+        "Emitter",
+        "Hilt_Consular"
+      ],
+      "axes": "Blender: +Z emitter | Godot (glTF): +Y emitter"
+    },
+    "hilt_master": {
+      "file": "assets/weapons/hilt_master.glb",
+      "type": "lightsaber_hilt",
+      "length_m": 0.28,
+      "dimensions_blender_m": [
+        0.0516,
+        0.0536,
+        0.28
+      ],
+      "tris": 7470,
+      "size_mb": 2.421,
+      "grip_origin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "emitter_blender": [
+        0.0,
+        0.0,
+        0.136
+      ],
+      "emitter_godot": [
+        0.0,
+        0.136,
+        0.0
+      ],
+      "exported_nodes": [
+        "Emitter",
+        "Hilt_Master"
+      ],
+      "axes": "Blender: +Z emitter | Godot (glTF): +Y emitter"
+    }
+  }
+}
