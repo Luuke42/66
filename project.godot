@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="Order 66: Fall of the Temple"
-config/version="1.4.0"
+config/version="1.5.0"
 run/main_scene="res://scenes/ui/main_menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://assets/icon.png"
@@ -34,7 +34,7 @@ window/vsync/vsync_mode=1
 
 common/physics_ticks_per_second=60
 common/max_physics_steps_per_frame=6
-common/physics_interpolation=true
+common/physics_interpolation=false
 3d/default_gravity=9.81
 3d/physics_engine="Jolt Physics"
 
@@ -43,17 +43,17 @@ common/physics_interpolation=true
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/import_etc2_astc=true
-lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/size=2048
 lights_and_shadows/directional_shadow/size.mobile=2048
-lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=1
-lights_and_shadows/positional_shadow/atlas_size=4096
+lights_and_shadows/positional_shadow/atlas_size=2048
 lights_and_shadows/positional_shadow/atlas_size.mobile=1024
-lights_and_shadows/positional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=2
 lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile=1
 textures/default_filters/anisotropic_filtering_level=8
-anti_aliasing/quality/msaa_3d=2
-anti_aliasing/quality/msaa_3d.mobile=2
+anti_aliasing/quality/msaa_3d=1
+anti_aliasing/quality/msaa_3d.mobile=1
 anti_aliasing/quality/screen_space_aa=1
 anti_aliasing/quality/screen_space_aa.mobile=0
 anti_aliasing/quality/use_debanding=true
@@ -63,8 +63,8 @@ environment/ssao/half_size=true
 environment/ssil/quality=1
 environment/ssil/half_size=true
 environment/screen_space_reflection/roughness_quality=2
-environment/volumetric_fog/volume_size=96
-environment/volumetric_fog/volume_depth=96
+environment/volumetric_fog/volume_size=64
+environment/volumetric_fog/volume_depth=64
 environment/volumetric_fog/use_filter=1
 environment/defaults/default_clear_color=Color(0.012, 0.015, 0.028, 1)
 

@@ -265,11 +265,11 @@ func _build_hum() -> void:
 	_hum_player = AudioStreamPlayer3D.new()
 	_hum_player.name = "Hum"
 	_hum_player.stream = looped
-	_hum_player.volume_db = -15.0
-	_hum_player.unit_size = 5.0
-	_hum_player.max_distance = 38.0
+	_hum_player.volume_db = -14.0
+	_hum_player.unit_size = 4.2
+	_hum_player.max_distance = 28.0
 	_hum_player.bus = "SFX_Direct"
-	_hum_player.area_mask = AudioManager.REVERB_AREA_LAYER if "REVERB_AREA_LAYER" in AudioManager else 512
+	_hum_player.area_mask = 0
 	_hum_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_player)
 

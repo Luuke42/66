@@ -42,6 +42,50 @@ func register_all_actions() -> void:
 	_ensure_button_action("trooper_melee",       [KEY_F],      [JOY_BUTTON_X])              # Square
 	_ensure_button_action("trooper_flashlight",  [KEY_T],      [JOY_BUTTON_Y])              # Triangle
 
+	_configure_ui_gamepad_actions()
+
+
+func _configure_ui_gamepad_actions() -> void:
+	# Preserve existing keyboard ui_* bindings and ensure DualShock/DualSense/Xbox menu navigation works cleanly.
+	_add_joy_button_if_missing("ui_accept", JOY_BUTTON_A) # Cross (X) / Xbox A
+	_add_joy_button_if_missing("ui_select", JOY_BUTTON_A) # Toggle CheckButton / OptionButton
+	_add_joy_button_if_missing("ui_cancel", JOY_BUTTON_B) # Circle (O) / Xbox B
+	_add_joy_button_if_missing("ui_up", JOY_BUTTON_DPAD_UP)
+	_add_joy_button_if_missing("ui_down", JOY_BUTTON_DPAD_DOWN)
+	_add_joy_button_if_missing("ui_left", JOY_BUTTON_DPAD_LEFT)
+	_add_joy_button_if_missing("ui_right", JOY_BUTTON_DPAD_RIGHT)
+	_add_joy_axis_if_missing("ui_up", JOY_AXIS_LEFT_Y, -1.0, 0.55)
+	_add_joy_axis_if_missing("ui_down", JOY_AXIS_LEFT_Y, 1.0, 0.55)
+	_add_joy_axis_if_missing("ui_left", JOY_AXIS_LEFT_X, -1.0, 0.55)
+	_add_joy_axis_if_missing("ui_right", JOY_AXIS_LEFT_X, 1.0, 0.55)
+
+
+func _add_joy_button_if_missing(action_name: String, btn: JoyButton) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name, 0.25)
+	for ev in InputMap.action_get_events(action_name):
+		if ev is InputEventJoypadButton and (ev as InputEventJoypadButton).button_index == btn:
+			return
+	var jb := InputEventJoypadButton.new()
+	jb.button_index = btn
+	InputMap.action_add_event(action_name, jb)
+
+
+func _add_joy_axis_if_missing(action_name: String, axis: JoyAxis, axis_val: float, deadzone: float = 0.55) -> void:
+	if not InputMap.has_action(action_name):
+		InputMap.add_action(action_name, deadzone)
+	else:
+		InputMap.action_set_deadzone(action_name, maxf(InputMap.action_get_deadzone(action_name), deadzone))
+	for ev in InputMap.action_get_events(action_name):
+		if ev is InputEventJoypadMotion:
+			var jm := ev as InputEventJoypadMotion
+			if jm.axis == axis and signf(jm.axis_value) == signf(axis_val):
+				return
+	var ev_j := InputEventJoypadMotion.new()
+	ev_j.axis = axis
+	ev_j.axis_value = axis_val
+	InputMap.action_add_event(action_name, ev_j)
+
 
 func _ensure_action(action_name: String, deadzone: float = 0.18) -> void:
 	if InputMap.has_action(action_name):

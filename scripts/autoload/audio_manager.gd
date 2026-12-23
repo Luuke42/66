@@ -53,9 +53,7 @@ const ECHOING_COMBAT_SFX := [
 	"blaster_deflect_perfect",
 	"force_push_release",
 	"force_pull",
-	"saber_ignite",
 	"saber_hit",
-	"saber_swing_heavy",
 	"saber_clash_1",
 	"saber_clash_2",
 	"saber_clash_3",
@@ -71,7 +69,7 @@ const REVERB_AREA_LAYER := 1 << 9
 const DIRECT_POOL_SIZE := 48
 const ECHO_POOL_SIZE := 16
 const SPEED_OF_SOUND := 343.0
-const ECHO_COOLDOWN_MSEC := 65
+const ECHO_COOLDOWN_MSEC := 140
 const ECHO_MAX_DISTANCE := 170.0
 const DIRECT_MAX_DISTANCE := 140.0
 const LOCAL_MAX_DISTANCE := 52.0
@@ -249,56 +247,54 @@ func _setup_acoustic_buses() -> void:
 	# Dry bus for ALL direct 3D voices + UI. Room reverb arrives via Area3D sends (layer 512).
 	_ensure_bus("SFX_Direct", "Master")
 
-	# Grand Hall / Archives / High Council cavernous marble acoustics (pure wet send bus).
+	# Grand Hall / Archives / High Council subtle marble room acoustics (pure wet send bus).
 	var hall_idx := _ensure_bus("SFX_Cathedral_Hall", "Master")
 	if AudioServer.get_bus_effect_count(hall_idx) == 0:
 		var rev := AudioEffectReverb.new()
-		rev.room_size = 0.88
-		rev.damping = 0.28
-		rev.spread = 0.92
-		rev.predelay_msec = 38.0
-		rev.predelay_feedback = 0.35
-		rev.hipass = 0.08
+		rev.room_size = 0.56
+		rev.damping = 0.62
+		rev.spread = 0.75
+		rev.predelay_msec = 24.0
+		rev.predelay_feedback = 0.08
+		rev.hipass = 0.14
 		AudioServer.add_bus_effect(hall_idx, rev)
 		var del := AudioEffectDelay.new()
 		del.tap1_active = true
-		del.tap1_delay_ms = 145.0
-		del.tap1_level_db = -11.5
-		del.tap1_pan = -0.35
-		del.tap2_active = true
-		del.tap2_delay_ms = 285.0
-		del.tap2_level_db = -17.5
-		del.tap2_pan = 0.35
+		del.tap1_delay_ms = 120.0
+		del.tap1_level_db = -26.0
+		del.tap1_pan = -0.30
+		del.tap2_active = false
 		del.feedback_active = false
 		AudioServer.add_bus_effect(hall_idx, del)
 
-	# Map Room & Dark Cloisters resonant stone chamber.
+	# Map Room & Dark Cloisters tight stone chamber.
 	var cloister_idx := _ensure_bus("SFX_Cloister", "Master")
 	if AudioServer.get_bus_effect_count(cloister_idx) == 0:
 		var crev := AudioEffectReverb.new()
-		crev.room_size = 0.64
-		crev.damping = 0.48
-		crev.spread = 0.80
-		crev.predelay_msec = 24.0
-		crev.predelay_feedback = 0.25
+		crev.room_size = 0.45
+		crev.damping = 0.65
+		crev.spread = 0.70
+		crev.predelay_msec = 16.0
+		crev.predelay_feedback = 0.06
 		AudioServer.add_bus_effect(cloister_idx, crev)
 
-	# Exterior Terrace & Coruscant skyline canyon slap-back.
+	# Exterior Terrace & Coruscant skyline canyon subtle slap-back.
 	var ext_idx := _ensure_bus("SFX_Exterior", "Master")
 	if AudioServer.get_bus_effect_count(ext_idx) == 0:
 		var erev := AudioEffectReverb.new()
-		erev.room_size = 0.72
-		erev.damping = 0.22
-		erev.spread = 0.95
-		erev.predelay_msec = 92.0
-		erev.predelay_feedback = 0.24
+		erev.room_size = 0.48
+		erev.damping = 0.55
+		erev.spread = 0.80
+		erev.predelay_msec = 55.0
+		erev.predelay_feedback = 0.06
 		AudioServer.add_bus_effect(ext_idx, erev)
 		var edel := AudioEffectDelay.new()
 		edel.tap1_active = true
-		edel.tap1_delay_ms = 260.0
-		edel.tap1_level_db = -14.0
-		edel.tap1_pan = 0.25
+		edel.tap1_delay_ms = 220.0
+		edel.tap1_level_db = -26.0
+		edel.tap1_pan = 0.20
 		edel.tap2_active = false
+		edel.feedback_active = false
 		AudioServer.add_bus_effect(ext_idx, edel)
 
 	# Enforce pure-wet reverb on every room send bus (also fixes buses from older layouts).
@@ -312,34 +308,29 @@ func _setup_acoustic_buses() -> void:
 				rv.dry = 0.0
 				rv.wet = 1.0
 
-	# Dedicated multi-room cross-hall booming echo tail (fed directly by the echo pool).
+	# Controlled distant cross-hall echo tail (feedback disabled to prevent echo tunnels).
 	var dist_idx := _ensure_bus("SFX_Distant_Echo", "Master")
 	if AudioServer.get_bus_effect_count(dist_idx) == 0:
 		var lpf := AudioEffectLowPassFilter.new()
-		lpf.cutoff_hz = 1250.0
-		lpf.resonance = 0.32
+		lpf.cutoff_hz = 1150.0
+		lpf.resonance = 0.25
 		AudioServer.add_bus_effect(dist_idx, lpf)
 		var drev := AudioEffectReverb.new()
-		drev.room_size = 0.96
-		drev.damping = 0.40
-		drev.spread = 1.0
-		drev.wet = 0.84
-		drev.dry = 0.22
-		drev.predelay_msec = 68.0
-		drev.predelay_feedback = 0.48
+		drev.room_size = 0.70
+		drev.damping = 0.62
+		drev.spread = 0.90
+		drev.wet = 0.46
+		drev.dry = 0.18
+		drev.predelay_msec = 48.0
+		drev.predelay_feedback = 0.10
 		AudioServer.add_bus_effect(dist_idx, drev)
 		var ddel := AudioEffectDelay.new()
 		ddel.tap1_active = true
-		ddel.tap1_delay_ms = 210.0
-		ddel.tap1_level_db = -7.5
-		ddel.tap1_pan = -0.45
-		ddel.tap2_active = true
-		ddel.tap2_delay_ms = 410.0
-		ddel.tap2_level_db = -13.5
-		ddel.tap2_pan = 0.45
-		ddel.feedback_active = true
-		ddel.feedback_delay_ms = 320.0
-		ddel.feedback_level_db = -15.0
+		ddel.tap1_delay_ms = 180.0
+		ddel.tap1_level_db = -18.0
+		ddel.tap1_pan = -0.35
+		ddel.tap2_active = false
+		ddel.feedback_active = false
 		AudioServer.add_bus_effect(dist_idx, ddel)
 
 
@@ -548,7 +539,7 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	p.global_position = world_pos
 	p.stream = stream
 	p.bus = "SFX_Direct"
-	p.area_mask = REVERB_AREA_LAYER
+	p.area_mask = REVERB_AREA_LAYER if is_echoing else 0
 	p.max_distance = max_d
 	p.unit_size = 11.5 if is_echoing else 6.0
 	if occluded:
@@ -562,12 +553,12 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	_voice_prio[idx] = prio
 	p.play()
 
-	if is_echoing and (occluded or dist > 13.0):
+	if is_echoing and ((occluded and dist > 18.0) or dist > 28.0):
 		var now_ms := Time.get_ticks_msec()
 		if now_ms - _last_echo_msec >= ECHO_COOLDOWN_MSEC:
 			_last_echo_msec = now_ms
 			var delay_sec := compute_echo_delay_sec(dist)
-			var echo_vol := volume_db - (3.5 if occluded else 5.5) - clampf(dist * 0.04, 0.0, 5.0)
+			var echo_vol := volume_db - (10.5 if occluded else 12.5) - clampf(dist * 0.05, 0.0, 6.0)
 			var tree := get_tree()
 			if tree != null:
 				# process_always = false: echoes pause with the game instead of firing over the menu.
@@ -669,7 +660,7 @@ func create_looping_player_3d(sfx_name: String, parent: Node, volume_db: float =
 	p.unit_size = unit_size
 	p.max_distance = max_distance
 	p.bus = "SFX_Direct"
-	p.area_mask = REVERB_AREA_LAYER
+	p.area_mask = 0
 	parent.add_child(p)
 	return p
 

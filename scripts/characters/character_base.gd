@@ -84,6 +84,7 @@ static var _anim_meta_cache: Dictionary = {}
 static var _anim_meta_loaded: bool = false
 static var _anim_loop_flags: Dictionary = {}
 static var _anim_loop_flags_loaded: bool = false
+static var _shared_anim_lib_cache: Dictionary = {}
 
 @export var team: String = "jedi"
 @export var is_player_controlled: bool = false
@@ -407,23 +408,56 @@ func load_animation_library(glb_path: String) -> bool:
 		return false
 	if anim_player == null:
 		refresh_visual_nodes()
+	var target_lib := anim_player.get_animation_library("")
+	if target_lib == null:
+		return false
+	var prefix := _get_skeleton_track_prefix()
+	_skeleton_track_prefix = prefix
+	var cache_key := "%s|%s|%s" % [glb_path, prefix, str(strip_root_motion)]
+	if _shared_anim_lib_cache.has(cache_key):
+		var cached_lib := _shared_anim_lib_cache[cache_key] as AnimationLibrary
+		if cached_lib != null:
+			var copied := 0
+			for cname in cached_lib.get_animation_list():
+				var canim := cached_lib.get_animation(cname)
+				if canim == null:
+					continue
+				if target_lib.has_animation(cname):
+					target_lib.remove_animation(cname)
+				target_lib.add_animation(cname, canim)
+				copied += 1
+			return copied > 0
 	var res: Resource = load(glb_path)
 	if res == null:
 		return false
-	if res is AnimationLibrary:
-		return _merge_library(res as AnimationLibrary) > 0
-	var scene := res as PackedScene
-	if scene == null:
-		return false
-	var inst: Node = scene.instantiate()
-	if inst == null:
-		return false
-	var players: Array[AnimationPlayer] = []
-	_find_animation_players(inst, players)
+	var prep_lib := AnimationLibrary.new()
 	var merged := 0
-	for ap in players:
-		merged += _merge_from_player(ap)
-	inst.free()
+	if res is AnimationLibrary:
+		merged = _merge_library_into(res as AnimationLibrary, prep_lib)
+	else:
+		var scene := res as PackedScene
+		if scene == null:
+			return false
+		var inst: Node = scene.instantiate()
+		if inst == null:
+			return false
+		var players: Array[AnimationPlayer] = []
+		_find_animation_players(inst, players)
+		for ap in players:
+			for lib_name in ap.get_animation_library_list():
+				var src_lib := ap.get_animation_library(lib_name)
+				if src_lib != null:
+					merged += _merge_library_into(src_lib, prep_lib)
+		inst.free()
+	if merged > 0:
+		_shared_anim_lib_cache[cache_key] = prep_lib
+		for cname in prep_lib.get_animation_list():
+			var canim := prep_lib.get_animation(cname)
+			if canim == null:
+				continue
+			if target_lib.has_animation(cname):
+				target_lib.remove_animation(cname)
+			target_lib.add_animation(cname, canim)
 	return merged > 0
 
 
@@ -469,6 +503,10 @@ func _merge_library(lib: AnimationLibrary) -> int:
 	var target_lib := anim_player.get_animation_library("")
 	if target_lib == null:
 		return 0
+	return _merge_library_into(lib, target_lib)
+
+
+func _merge_library_into(lib: AnimationLibrary, target_lib: AnimationLibrary) -> int:
 	var merged := 0
 	for anim_name in lib.get_animation_list():
 		var src_anim := lib.get_animation(anim_name)
@@ -546,18 +584,16 @@ func get_anim_ground_speed(clip_name: String, fallback: float = 0.0) -> float:
 	return fallback
 
 
+func _exit_tree() -> void:
+	if ragdoll_system != null and is_instance_valid(ragdoll_system):
+		ragdoll_system.cleanup()
+
+
 func set_root_motion_enabled(enabled: bool) -> void:
 	_root_motion_enabled = enabled
-	if anim_player == null or skeleton == null:
-		return
-	if enabled:
-		var prefix := _get_skeleton_track_prefix()
-		var target_path := NodePath("%s:Hips" % prefix)
-		if anim_player.root_motion_track != target_path:
-			anim_player.root_motion_track = target_path
-	else:
-		if not anim_player.root_motion_track.is_empty():
-			anim_player.root_motion_track = NodePath("")
+	if anim_player != null and not anim_player.root_motion_track.is_empty():
+		# Never assign Hips as Godot root_motion_track: it strips vertical Y=0.94m and drops the mesh into the floor.
+		anim_player.root_motion_track = NodePath("")
 
 
 func is_root_motion_enabled() -> bool:
@@ -587,10 +623,10 @@ func _get_skeleton_track_prefix() -> String:
 
 ## Keeps only bone transform tracks, points them at our skeleton, and strips horizontal root motion
 ## except on clips flagged with `"root_motion": true` in anim_metadata.json (or attack/dodge clips).
-func _prepare_animation(anim: Animation, raw_name: String = "") -> void:
+func _prepare_animation(anim: Animation, _raw_name: String = "") -> void:
 	var prefix := _get_skeleton_track_prefix()
-	var clip_meta := get_clip_metadata(raw_name) if not raw_name.is_empty() else {}
-	var keep_xz := bool(clip_meta.get("root_motion", false)) or raw_name.begins_with("jedi_attack_") or raw_name.begins_with("jedi_dodge_")
+	# Always strip horizontal Hips X/Z translation so capsule velocity drives locomotion without snaps.
+	var keep_xz := false
 	var i := anim.get_track_count() - 1
 	while i >= 0:
 		var ttype := anim.track_get_type(i)
@@ -623,15 +659,18 @@ func _retarget_library_to_skeleton() -> void:
 	if lib == null:
 		return
 	for anim_name in lib.get_animation_list():
-		var anim := lib.get_animation(anim_name)
-		if anim == null:
+		var src_anim := lib.get_animation(anim_name)
+		if src_anim == null:
 			continue
+		var anim := src_anim.duplicate(true) as Animation
 		for i in anim.get_track_count():
 			var path: NodePath = anim.track_get_path(i)
 			if path.get_subname_count() == 0:
 				continue
 			var bone := String(path.get_subname(path.get_subname_count() - 1))
 			anim.track_set_path(i, NodePath("%s:%s" % [prefix, bone]))
+		lib.remove_animation(anim_name)
+		lib.add_animation(anim_name, anim)
 
 
 func has_anim(anim_name: String) -> bool:
@@ -858,6 +897,8 @@ func _register_death_with_match() -> void:
 
 func _on_corpse_timeout() -> void:
 	if is_instance_valid(self) and is_dead and not is_queued_for_deletion():
+		if ragdoll_system != null and is_instance_valid(ragdoll_system):
+			ragdoll_system.cleanup()
 		queue_free()
 
 

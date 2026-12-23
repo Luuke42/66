@@ -8,6 +8,9 @@ const OUT_DIR := "res://_renders/godot"
 
 func _initialize() -> void:
 	OS.set_environment("ORDER66_DISABLE_AUTO_UPDATE", "1")
+	OS.set_environment("ORDER66_WINDOWED", "1")
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	DisplayServer.window_set_size(Vector2i(1600, 900))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 	call_deferred("_capture_all")
 

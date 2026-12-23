@@ -20,6 +20,10 @@ func _run_sim() -> void:
 		quit(1)
 		return
 
+	var game_cfg: Node = root.get_node_or_null("/root/GameConfig")
+	if game_cfg != null:
+		game_cfg.set("trooper_count", 28)
+
 	var arena = load("res://scenes/temple_arena.tscn").instantiate()
 	root.add_child(arena)
 

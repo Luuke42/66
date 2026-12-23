@@ -51,12 +51,12 @@ const SKIN_TEXTURE_SLOT_ALIASES := {
 }
 const SKIN_FLAT_PARTS := ["armor", "helmet"]
 
-const WALK_SPEED := 2.85
-const SPRINT_SPEED := 5.65
-const CROUCH_SPEED := 1.65
-const AIM_SPEED := 1.75
-const GROUND_ACCEL := 11.5
-const GROUND_DECEL := 11.0
+const WALK_SPEED := 2.25
+const SPRINT_SPEED := 4.55
+const CROUCH_SPEED := 1.40
+const AIM_SPEED := 1.45
+const GROUND_ACCEL := 9.5
+const GROUND_DECEL := 10.5
 const SPRINT_ACCEL := 7.2
 const PIVOT_BRAKE_MULT := 1.9
 const AIR_ACCEL := 3.5
@@ -109,6 +109,8 @@ const MUZZLE_FLASH_COLOR := Color(0.38, 0.7, 1.0)
 static var _skin_texture_cache: Dictionary = {}
 static var _skin_material_cache: Dictionary = {}
 static var _runtime_gltf_cache: Dictionary = {}
+static var _weapons_manifest_cache: Dictionary = {}
+static var _weapons_manifest_loaded: bool = false
 
 var cover_system: CoverSystem = null
 var climb_vault: ClimbVaultSystem = null
@@ -138,9 +140,6 @@ var _flashlight: SpotLight3D = null
 var _muzzle_flash: OmniLight3D = null
 var _sidearm: Node3D = null
 var _holster_root: Node3D = null
-var _foregrip_node: Node3D = null
-var _foregrip_target: Marker3D = null
-var _left_arm_ik: Node = null
 var _bolt_scene: PackedScene = null
 
 var _model_node: Node3D = null
@@ -181,6 +180,10 @@ var _ai_aiming: bool = false
 var _aim_point: Vector3 = Vector3.ZERO
 var _aim_dir: Vector3 = Vector3.FORWARD
 var _cover_res: Dictionary = {}
+var perf_lod_tier: int = 0
+var _lod_frame_idx: int = 0
+var _lod_anim_accum: float = 0.0
+var _ai_flashlight_budget_ok: bool = true
 
 
 # =============================================================================
@@ -204,6 +207,7 @@ func _ready() -> void:
 		_bolt_scene = load(BOLT_SCENE_PATH) as PackedScene
 	_aim_dir = get_facing_direction()
 	_aim_point = get_aim_origin() + _aim_dir * 20.0
+	_lod_frame_idx = abs(get_instance_id()) % 6
 
 
 ## Instantiates the 501st Phase II clone (skin-specific GLB + texture overrides) under VisualRoot
@@ -403,13 +407,6 @@ func _rebuild_clone_model(entry: Dictionary, glb_path: String) -> void:
 
 
 func _teardown_weapons() -> void:
-	if _left_arm_ik != null and is_instance_valid(_left_arm_ik):
-		if _left_arm_ik.get_parent() != null:
-			_left_arm_ik.get_parent().remove_child(_left_arm_ik)
-		_left_arm_ik.queue_free()
-	_left_arm_ik = null
-	_foregrip_node = null
-	_foregrip_target = null
 	for n in [_weapon_pivot, _hand_attach, _holster_root]:
 		if n == null or not is_instance_valid(n):
 			continue
@@ -692,7 +689,7 @@ func _setup_weapons() -> void:
 	_flashlight.spot_angle_attenuation = 0.85
 	_flashlight.light_energy = FLASHLIGHT_ENERGY
 	_flashlight.light_color = FLASHLIGHT_COLOR
-	_flashlight.light_volumetric_fog_energy = 0.6
+	_flashlight.light_volumetric_fog_energy = 0.6 if is_player_controlled else 0.20
 	_flashlight.shadow_enabled = false # GTX 1650 budget: up to 28 troopers carry lights.
 	_flashlight.visible = false
 	_weapon_pivot.add_child(_flashlight)
@@ -700,63 +697,17 @@ func _setup_weapons() -> void:
 	_muzzle_flash = OmniLight3D.new()
 	_muzzle_flash.name = "MuzzleFlash"
 	_muzzle_flash.position = muzzle_pos
-	_muzzle_flash.omni_range = 7.5
+	_muzzle_flash.omni_range = 7.5 if is_player_controlled else 5.5
 	_muzzle_flash.omni_attenuation = 1.3
 	_muzzle_flash.light_specular = 0.95
-	_muzzle_flash.light_volumetric_fog_energy = 2.2
+	_muzzle_flash.light_volumetric_fog_energy = 2.2 if is_player_controlled else 0.0
 	_muzzle_flash.light_color = MUZZLE_FLASH_COLOR
 	_muzzle_flash.light_energy = 0.0
 	_muzzle_flash.shadow_enabled = false
 	_muzzle_flash.visible = false
 	_weapon_pivot.add_child(_muzzle_flash)
 
-	# Left-hand Foregrip socket + procedural IK target (uses exported Foregrip node when present).
-	var fg_pos := Vector3(0.0, 0.02, -0.26)
-	if _weapon_model != null:
-		_foregrip_node = _weapon_model.find_child("Foregrip", true, false) as Node3D
-		if _foregrip_node != null:
-			fg_pos = inv * _foregrip_node.global_position
-	_foregrip_target = Marker3D.new()
-	_foregrip_target.name = "ForegripTarget"
-	_foregrip_target.position = fg_pos
-	_weapon_pivot.add_child(_foregrip_target)
-	_setup_left_arm_ik()
-
 	_setup_sidearm(pistol_cfg)
-
-
-func _setup_left_arm_ik() -> void:
-	if skeleton == null or _foregrip_target == null:
-		return
-	var upper_idx := skeleton.find_bone("LeftArm")
-	var mid_idx := skeleton.find_bone("LeftForeArm")
-	var hand_idx := skeleton.find_bone("LeftHand")
-	if upper_idx < 0 or mid_idx < 0 or hand_idx < 0:
-		return
-	if ClassDB.class_exists("TwoBoneIK3D"):
-		var ik: Node = ClassDB.instantiate("TwoBoneIK3D")
-		ik.name = "LeftArmForegripIK"
-		skeleton.add_child(ik)
-		ik.set("setting_count", 1)
-		ik.call("set_root_bone", 0, upper_idx)
-		ik.call("set_middle_bone", 0, mid_idx)
-		ik.call("set_end_bone", 0, hand_idx)
-		if ik.is_inside_tree() and _foregrip_target.is_inside_tree():
-			ik.call("set_target_node", 0, ik.get_path_to(_foregrip_target))
-		else:
-			ik.call("set_target_node", 0, _foregrip_target.get_path())
-		ik.set("influence", 0.0)
-		_left_arm_ik = ik
-	elif ClassDB.class_exists("SkeletonIK3D"):
-		var ik2 := SkeletonIK3D.new()
-		ik2.name = "LeftArmForegripIK"
-		ik2.root_bone = "LeftArm"
-		ik2.tip_bone = "LeftHand"
-		ik2.target_node = _foregrip_target.get_path()
-		ik2.influence = 0.0
-		skeleton.add_child(ik2)
-		ik2.start()
-		_left_arm_ik = ik2
 
 
 func _setup_sidearm(cfg: Dictionary) -> void:
@@ -798,6 +749,10 @@ func _setup_sidearm(cfg: Dictionary) -> void:
 	_sidearm.name = "DC17"
 	align.add_child(_sidearm)
 	_apply_weapon_alignment(align, cfg, DC17_LENGTH_M)
+	for child in _sidearm.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi != null:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Orients/scales a weapon glb so its barrel points along -Z with the grip at the origin.
@@ -834,14 +789,19 @@ func _apply_weapon_alignment(align: Node3D, cfg: Dictionary, target_length: floa
 
 
 func _read_manifest() -> Dictionary:
+	if _weapons_manifest_loaded:
+		return _weapons_manifest_cache
+	_weapons_manifest_loaded = true
 	if not FileAccess.file_exists(WEAPONS_MANIFEST_PATH):
-		return {}
+		return _weapons_manifest_cache
 	var f := FileAccess.open(WEAPONS_MANIFEST_PATH, FileAccess.READ)
 	if f == null:
-		return {}
+		return _weapons_manifest_cache
 	var parsed = JSON.parse_string(f.get_as_text())
 	f.close()
-	return parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+	if typeof(parsed) == TYPE_DICTIONARY:
+		_weapons_manifest_cache = parsed
+	return _weapons_manifest_cache
 
 
 func _manifest_entry(manifest: Dictionary, keys: Array) -> Dictionary:
@@ -914,7 +874,7 @@ func _post_move(delta: float) -> void:
 		velocity.z *= 0.55
 		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_landing_dip"):
 			camera_rig.call("add_landing_dip", lerpf(0.10, 0.22, impact_t))
-		AudioManager.play_footstep("trooper", global_position, true)
+		AudioManager.play_footstep("trooper", global_position, -7.0)
 	if on_floor:
 		_air_time = 0.0
 	_was_on_floor = on_floor
@@ -1010,8 +970,48 @@ func get_hud_state() -> Dictionary:
 	return s
 
 
+func set_perf_lod_tier(tier: int) -> void:
+	var target_tier := 0 if is_player_controlled else clampi(tier, 0, 2)
+	if target_tier == perf_lod_tier:
+		return
+	perf_lod_tier = target_tier
+	if _holster_root != null and is_instance_valid(_holster_root):
+		_holster_root.visible = (target_tier == 0)
+	if anim_player != null and is_instance_valid(anim_player):
+		if target_tier == 0:
+			anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+			_lod_anim_accum = 0.0
+		else:
+			anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+			_lod_anim_accum = 0.0
+	var bias := 1.0 if target_tier == 0 else (0.65 if target_tier == 1 else 0.45)
+	if _model_node != null and is_instance_valid(_model_node):
+		for child in _model_node.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi != null:
+				mi.lod_bias = bias
+
+
+func set_ai_flashlight_budget_allowed(allowed: bool) -> void:
+	_ai_flashlight_budget_ok = allowed
+	if _flashlight != null and is_instance_valid(_flashlight):
+		_flashlight.visible = flashlight_on and (is_player_controlled or _ai_flashlight_budget_ok)
+
+
 func _process(delta: float) -> void:
-	_update_weapon_pose()
+	_lod_frame_idx = (_lod_frame_idx + 1) % 6
+	if perf_lod_tier >= 1 and anim_player != null and is_instance_valid(anim_player) and not is_dead and not is_ragdoll_active():
+		_lod_anim_accum += delta
+		var stride := 2 if perf_lod_tier == 1 else 3
+		if (_lod_frame_idx % stride) == 0:
+			anim_player.advance(_lod_anim_accum)
+			_lod_anim_accum = 0.0
+			_update_weapon_pose()
+	else:
+		if anim_player != null and is_instance_valid(anim_player) and anim_player.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
+			anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+			_lod_anim_accum = 0.0
+		_update_weapon_pose()
 	_kick = move_toward(_kick, 0.0, delta * 9.0)
 	if _muzzle_flash != null:
 		_muzzle_flash_t = maxf(_muzzle_flash_t - delta, 0.0)
@@ -1568,7 +1568,7 @@ func set_flashlight(enabled: bool, play_sfx: bool = true) -> void:
 		return
 	flashlight_on = enabled
 	if _flashlight != null:
-		_flashlight.visible = enabled
+		_flashlight.visible = enabled and (is_player_controlled or _ai_flashlight_budget_ok)
 	if play_sfx:
 		AudioManager.play_3d("flashlight_click", global_position + Vector3.UP * 1.4, -6.0)
 	flashlight_toggled.emit(enabled)
@@ -1643,7 +1643,7 @@ func _update_weapon_pose() -> void:
 		basis = cx.basis
 	else:
 		pos = global_transform * TPV_READY_OFFSET
-		if _hand_attach != null and anim_player != null and anim_player.is_playing():
+		if _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree() and anim_player != null and is_instance_valid(anim_player) and anim_player.is_playing():
 			var hp := _hand_attach.global_position
 			if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
 				pos = hp
@@ -1657,9 +1657,6 @@ func _update_weapon_pose() -> void:
 	pos += basis.z * (_kick * 0.045)
 	basis = basis.rotated(basis.x.normalized(), _kick * 0.05)
 	_weapon_pivot.global_transform = Transform3D(basis, pos)
-	if _left_arm_ik != null and is_instance_valid(_left_arm_ik):
-		var use_ik := (not is_rolling) and (_melee_t <= 0.0) and (not climbing) and (vr_rig == null) and (not is_dead) and (not is_force_grabbed) and (not is_force_held) and (not is_ragdoll_active())
-		_left_arm_ik.set("influence", 1.0 if use_ik else 0.0)
 
 
 # -----------------------------------------------------------------------------

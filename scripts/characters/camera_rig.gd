@@ -17,19 +17,19 @@ const WORLD_COLLISION_MASK := 1
 const RECENTER_PITCH := -0.18
 const FPV_FORWARD_OFFSET := 0.1
 
-@export var follow_height: float = 1.48
-@export var third_person_distance: float = 3.55
-@export var third_person_shoulder: float = 0.42
-@export var third_person_fov: float = 74.0
-@export var aim_distance: float = 1.55
-@export var aim_shoulder: float = 0.72
+@export var follow_height: float = 1.52
+@export var third_person_distance: float = 2.65
+@export var third_person_shoulder: float = 0.46
+@export var third_person_fov: float = 68.0
+@export var aim_distance: float = 1.32
+@export var aim_shoulder: float = 0.64
 @export var aim_height: float = 1.6
 @export var aim_fov: float = 46.0
 @export var fpv_ads_fov: float = 55.0
-@export var grab_distance: float = 4.8
-@export var grab_shoulder: float = 0.55
-@export var grab_height: float = 1.85
-@export var grab_fov: float = 74.0
+@export var grab_distance: float = 3.90
+@export var grab_shoulder: float = 0.52
+@export var grab_height: float = 1.80
+@export var grab_fov: float = 70.0
 @export var first_person_fov: float = 78.0
 @export var eye_height: float = 1.62
 @export var eye_height_crouch: float = 1.12
@@ -56,10 +56,13 @@ var shoulder_side: float = 1.0
 var stick_look_enabled: bool = true
 var mouse_look_enabled: bool = true
 
-var _cur_distance: float = 3.4
-var _cur_shoulder: float = 0.42
-var _cur_height: float = 1.55
-var _cur_fov: float = 70.0
+var _cur_distance: float = 2.65
+var _cur_arm_len: float = 2.65
+var _cur_shoulder: float = 0.46
+var _cur_height: float = 1.52
+var _cur_fov: float = 68.0
+var _arm_probe_shape: SphereShape3D = null
+var _arm_query: PhysicsShapeQueryParameters3D = null
 var _recentering: bool = false
 var _shake: float = 0.0
 var _shake_time: float = 0.0
@@ -79,10 +82,12 @@ var _near_faded_nodes: Array[GeometryInstance3D] = []
 
 func _ready() -> void:
 	top_level = true
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	process_priority = -10
 	target_body = get_parent() as Node3D
 	_build_nodes()
 	_cur_distance = third_person_distance
+	_cur_arm_len = third_person_distance
 	_cur_shoulder = third_person_shoulder
 	_cur_height = follow_height
 	_cur_fov = third_person_fov
@@ -106,9 +111,16 @@ func _build_nodes() -> void:
 	var probe := SphereShape3D.new()
 	probe.radius = 0.2
 	spring_arm.shape = probe
-	spring_arm.collision_mask = WORLD_PROP_MASK
+	# Disable internal 60 Hz SpringArm3D snapping; collision is smoothed via cast_motion() in _update_transforms().
+	spring_arm.collision_mask = 0
 	spring_arm.margin = 0.06
 	spring_arm.spring_length = third_person_distance
+	_arm_probe_shape = SphereShape3D.new()
+	_arm_probe_shape.radius = 0.22
+	_arm_query = PhysicsShapeQueryParameters3D.new()
+	_arm_query.shape = _arm_probe_shape
+	_arm_query.collision_mask = WORLD_COLLISION_MASK
+	_arm_query.collide_with_areas = false
 	camera = spring_arm.get_node_or_null("Camera3D") as Camera3D
 	if camera == null:
 		camera = Camera3D.new()
@@ -127,16 +139,17 @@ func _input_blocked() -> bool:
 func _process(delta: float) -> void:
 	if target_body == null or not is_instance_valid(target_body) or not is_active:
 		return
+	var dt := minf(delta, 0.05)
 	if not _input_blocked():
-		_handle_stick_look(delta)
+		_handle_stick_look(dt)
 		if InputMap.has_action("camera_center") and Input.is_action_just_pressed("camera_center"):
 			recenter()
 		if InputMap.has_action("shoulder_swap") and Input.is_action_just_pressed("shoulder_swap"):
 			swap_shoulder()
-	_handle_recenter(delta)
-	_update_shake(delta)
-	_update_recoil_and_springs(delta)
-	_update_transforms(delta, false)
+	_handle_recenter(dt)
+	_update_shake(dt)
+	_update_recoil_and_springs(dt)
+	_update_transforms(dt, false)
 	_update_near_camera_fade()
 
 
@@ -243,7 +256,7 @@ func _current_eye_height() -> float:
 
 func _update_transforms(delta: float, snap: bool) -> void:
 	var cfg_fov := float(GameConfig.get("camera_fov")) if "camera_fov" in GameConfig else third_person_fov
-	var base_tpv_fov := clampf(cfg_fov + 4.0, 62.0, 102.0)
+	var base_tpv_fov := clampf(cfg_fov, 55.0, 95.0)
 	var is_jedi: bool = target_body != null and str(target_body.get("team")) == "jedi"
 	var is_sprinting: bool = target_body != null and target_body.get("is_sprinting") == true
 	var want_distance := third_person_distance
@@ -302,8 +315,7 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	var bob_y := sin(_bob_phase * 2.0) * _bob_amp
 
 	if target_body != null and is_instance_valid(target_body) and target_body.is_inside_tree():
-		# P0-8: Read physics-interpolated transform in _process for zero judder on 120/144 Hz screens.
-		var body_pos: Vector3 = target_body.get_global_transform_interpolated().origin if target_body.has_method("get_global_transform_interpolated") else target_body.global_position
+		var body_pos: Vector3 = target_body.global_position
 		if snap or is_first_person:
 			_smoothed_pos = body_pos
 		else:
@@ -326,22 +338,55 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	var fpv_offset := Vector3.ZERO
 	if is_first_person:
 		fpv_offset = get_flat_forward() * FPV_FORWARD_OFFSET
+	var arm_origin := Vector3(0.0, _cur_height + _dip_pos + bob_y, 0.0) + fpv_offset + basis_cam * Vector3(_cur_shoulder, 0.0, 0.0)
+	var target_arm_len := _cur_distance
+	if is_first_person or _cur_distance <= 0.01:
+		target_arm_len = 0.0
+	elif is_inside_tree() and get_world_3d() != null and get_world_3d().direct_space_state != null and _arm_query != null:
+		var excl: Array[RID] = []
+		var body_col := target_body as CollisionObject3D
+		if body_col != null:
+			excl.append(body_col.get_rid())
+		for rid in _excluded_targets:
+			excl.append(rid)
+		_arm_query.transform = Transform3D(Basis.IDENTITY, _smoothed_pos + arm_origin)
+		_arm_query.motion = basis_cam.z * _cur_distance
+		_arm_query.exclude = excl
+		var cast := get_world_3d().direct_space_state.cast_motion(_arm_query)
+		if cast.size() >= 1 and cast[0] < 1.0:
+			target_arm_len = clampf(_cur_distance * cast[0] - 0.06, 0.25, _cur_distance)
+	if snap or is_first_person:
+		_cur_arm_len = target_arm_len
+	elif target_arm_len < _cur_arm_len:
+		_cur_arm_len = lerpf(_cur_arm_len, target_arm_len, 1.0 - exp(-18.0 * delta))
+	else:
+		_cur_arm_len = lerpf(_cur_arm_len, target_arm_len, 1.0 - exp(-5.0 * delta))
 	if spring_arm != null:
-		var arm_origin := Vector3(0.0, _cur_height + _dip_pos + bob_y, 0.0) + fpv_offset + basis_cam * Vector3(_cur_shoulder, 0.0, 0.0)
 		spring_arm.transform = Transform3D(basis_cam, arm_origin)
-		spring_arm.spring_length = _cur_distance
+		spring_arm.spring_length = _cur_arm_len
 	if camera != null:
+		camera.position = Vector3(0.0, 0.0, _cur_arm_len)
 		camera.fov = clampf(_cur_fov + _fov_punch, 32.0, 110.0)
 
 
 func _update_near_camera_fade() -> void:
-	for gi in _near_faded_nodes:
-		if is_instance_valid(gi):
-			gi.visible = true
-	_near_faded_nodes.clear()
 	if camera == null or not is_inside_tree() or (is_active and XRManager.is_vr_active()):
+		for gi in _near_faded_nodes:
+			if is_instance_valid(gi):
+				gi.visible = true
+		_near_faded_nodes.clear()
 		return
 	var cam_pos := camera.global_position
+	# Hysteresis (hide < 0.42 m, restore > 0.62 m) prevents strobing near the threshold.
+	var keep_hidden: Array[GeometryInstance3D] = []
+	for gi in _near_faded_nodes:
+		if not is_instance_valid(gi):
+			continue
+		if gi.global_position.distance_to(cam_pos) > 0.62:
+			gi.visible = true
+		else:
+			keep_hidden.append(gi)
+	_near_faded_nodes = keep_hidden
 	var tree := get_tree()
 	if tree == null:
 		return
@@ -350,14 +395,14 @@ func _update_near_camera_fade() -> void:
 			var c := n as Node3D
 			if c == null or c == target_body or not is_instance_valid(c):
 				continue
-			if c.global_position.distance_to(cam_pos) > 2.2:
+			if c.global_position.distance_to(cam_pos) > 2.0:
 				continue
 			var vr := c.get("visual_root") as Node3D
 			if vr == null:
 				continue
 			for child in vr.find_children("*", "GeometryInstance3D", true, false):
 				var gi := child as GeometryInstance3D
-				if gi != null and gi.visible and gi.global_position.distance_to(cam_pos) < 0.6:
+				if gi != null and gi.visible and gi.global_position.distance_to(cam_pos) < 0.42:
 					gi.visible = false
 					_near_faded_nodes.append(gi)
 

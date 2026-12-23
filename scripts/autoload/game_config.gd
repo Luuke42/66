@@ -10,10 +10,13 @@ signal gameplay_input_block_changed(blocked: bool)
 const PROFILE_PATH := "user://jedi_profile.json"
 const SETTINGS_PATH := "user://settings.json"
 const PROFILE_SCHEMA_VERSION := 2
-const SETTINGS_SCHEMA_VERSION := 1
+const SETTINGS_SCHEMA_VERSION := 3
 const DEFAULT_TROOPER_KILL_TARGET := 50
 const TOTAL_JEDI_SLOTS := 4
 const TOTAL_TROOPER_SLOTS := 28
+const MIN_TROOPER_COUNT := 4
+const DEFAULT_TROOPER_COUNT := 4
+const MAX_TROOPER_COUNT := 28
 
 ## Weighted NPC Jedi lightsaber blade colors:
 ## Blue 45%, Green 45%, Yellow 5%, Orange 4%, White 1%
@@ -142,13 +145,14 @@ const FOV_RANGE := Vector2(60.0, 100.0)
 const UI_SCALE_RANGE := Vector2(0.8, 1.5)
 
 var difficulty: int = 1
-var quality_preset: String = "Ultra"
+var quality_preset: String = "Balanced"
+var trooper_count: int = DEFAULT_TROOPER_COUNT
 var master_volume: float = 1.0
 var music_volume: float = 0.8
 var sfx_volume: float = 1.0
 var invert_y: bool = false
-var camera_fov: float = 70.0
-var window_mode: String = "windowed"
+var camera_fov: float = 68.0
+var window_mode: String = "borderless"
 var vsync_enabled: bool = true
 var ui_scale: float = 1.0
 
@@ -238,10 +242,16 @@ func _is_vr_active() -> bool:
 	return xr != null and xr.has_method("is_vr_active") and bool(xr.call("is_vr_active"))
 
 
+func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:
+	var cap := 18 if is_quest_mobile else MAX_TROOPER_COUNT
+	return clampi(trooper_count, MIN_TROOPER_COUNT, cap)
+
+
 func _clamp_settings() -> void:
 	difficulty = clampi(difficulty, 0, DIFFICULTY_NAMES.size() - 1)
 	if not QUALITY_PRESETS.has(quality_preset):
-		quality_preset = "Ultra"
+		quality_preset = "Balanced"
+	trooper_count = clampi(trooper_count, MIN_TROOPER_COUNT, MAX_TROOPER_COUNT)
 	master_volume = clampf(master_volume, 0.0, 1.0)
 	music_volume = clampf(music_volume, 0.0, 1.0)
 	sfx_volume = clampf(sfx_volume, 0.0, 1.0)
@@ -249,7 +259,7 @@ func _clamp_settings() -> void:
 	stick_sensitivity = clampf(stick_sensitivity, STICK_SENS_RANGE.x, STICK_SENS_RANGE.y)
 	camera_fov = clampf(camera_fov, FOV_RANGE.x, FOV_RANGE.y)
 	if not WINDOW_MODES.has(window_mode):
-		window_mode = "windowed"
+		window_mode = "borderless"
 	ui_scale = clampf(ui_scale, UI_SCALE_RANGE.x, UI_SCALE_RANGE.y)
 
 
@@ -259,24 +269,32 @@ func apply_settings() -> void:
 	var headless := DisplayServer.get_name() == "headless"
 	var vr := _is_vr_active()
 	var mobile := is_mobile_renderer()
+	var windowed_override := OS.get_environment("ORDER66_WINDOWED") == "1"
 	if not headless and not vr and not mobile:
-		var target_mode := DisplayServer.WINDOW_MODE_WINDOWED
-		match window_mode:
-			"borderless":
-				target_mode = DisplayServer.WINDOW_MODE_FULLSCREEN
-			"fullscreen":
-				target_mode = DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
-		var cur_mode := DisplayServer.window_get_mode()
-		if cur_mode != target_mode and not (target_mode == DisplayServer.WINDOW_MODE_WINDOWED and cur_mode == DisplayServer.WINDOW_MODE_MAXIMIZED):
-			DisplayServer.window_set_mode(target_mode)
+		if not windowed_override:
+			var target_mode := DisplayServer.WINDOW_MODE_WINDOWED
+			match window_mode:
+				"borderless":
+					target_mode = DisplayServer.WINDOW_MODE_FULLSCREEN
+				"fullscreen":
+					target_mode = DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+			var cur_mode := DisplayServer.window_get_mode()
+			if cur_mode != target_mode and not (target_mode == DisplayServer.WINDOW_MODE_WINDOWED and cur_mode == DisplayServer.WINDOW_MODE_MAXIMIZED):
+				DisplayServer.window_set_mode(target_mode)
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
 	var tree := get_tree()
 	if tree != null and tree.root != null:
 		tree.root.content_scale_factor = ui_scale
 		if not headless and not vr and not mobile:
-			# Performance drops MSAA (FXAA stays on); other presets keep the project default 2x MSAA.
+			# Performance drops MSAA (FXAA stays on); other presets keep 2x MSAA.
 			tree.root.msaa_3d = Viewport.MSAA_DISABLED if quality_preset == "Performance" else Viewport.MSAA_2X
-			tree.root.mesh_lod_threshold = 2.0 if quality_preset == "Performance" else 1.0
+			match quality_preset:
+				"Performance":
+					tree.root.mesh_lod_threshold = 2.4
+				"Balanced":
+					tree.root.mesh_lod_threshold = 1.8 if trooper_count >= 16 else 1.25
+				_:
+					tree.root.mesh_lod_threshold = 1.5 if trooper_count >= 16 else 1.0
 	_apply_audio_volumes()
 	settings_changed.emit()
 
@@ -304,6 +322,7 @@ func get_settings_dict() -> Dictionary:
 		"schema_version": SETTINGS_SCHEMA_VERSION,
 		"difficulty": difficulty,
 		"quality_preset": quality_preset,
+		"trooper_count": trooper_count,
 		"master_volume": master_volume,
 		"music_volume": music_volume,
 		"sfx_volume": sfx_volume,
@@ -327,8 +346,10 @@ func load_settings() -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	var d: Dictionary = parsed
+	var loaded_ver := int(_num(d, "schema_version", 1))
 	difficulty = int(_num(d, "difficulty", difficulty))
 	quality_preset = str(d.get("quality_preset", quality_preset))
+	trooper_count = int(_num(d, "trooper_count", trooper_count))
 	master_volume = float(_num(d, "master_volume", master_volume))
 	music_volume = float(_num(d, "music_volume", music_volume))
 	sfx_volume = float(_num(d, "sfx_volume", sfx_volume))
@@ -339,20 +360,36 @@ func load_settings() -> void:
 	window_mode = str(d.get("window_mode", window_mode))
 	vsync_enabled = bool(d.get("vsync_enabled", vsync_enabled))
 	ui_scale = float(_num(d, "ui_scale", ui_scale))
+	var migrated := false
+	if loaded_ver < 2:
+		if window_mode == "windowed":
+			window_mode = "borderless"
+		if camera_fov >= 69.9 and camera_fov <= 74.1:
+			camera_fov = 68.0
+		migrated = true
+	if loaded_ver < 3:
+		if not d.has("trooper_count"):
+			trooper_count = DEFAULT_TROOPER_COUNT
+		if quality_preset == "Ultra":
+			quality_preset = "Balanced"
+		migrated = true
 	_clamp_settings()
+	if migrated:
+		save_settings()
 
 
 func reset_settings_to_defaults() -> void:
 	difficulty = 1
-	quality_preset = "Ultra"
+	quality_preset = "Balanced"
+	trooper_count = DEFAULT_TROOPER_COUNT
 	master_volume = 1.0
 	music_volume = 0.8
 	sfx_volume = 1.0
 	mouse_sensitivity = 0.0024
 	stick_sensitivity = 2.6
 	invert_y = false
-	camera_fov = 70.0
-	window_mode = "windowed"
+	camera_fov = 68.0
+	window_mode = "borderless"
 	vsync_enabled = true
 	ui_scale = 1.0
 

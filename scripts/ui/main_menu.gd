@@ -31,6 +31,7 @@ const CREDITS_SCROLL_SPEED := 26.0
 const CREDITS_FADE_TOP := 32.0
 const CREDITS_FADE_BOTTOM := 54.0
 const CREDITS_INITIAL_Y := 44.0
+const TROOPER_COUNT_PRESETS := [4, 8, 12, 16, 20, 24, 28]
 
 ## Verified asset attributions displayed in the right-edge scrolling marquee.
 const CREDITS_SECTIONS := [
@@ -78,6 +79,7 @@ const CREDITS_SECTIONS := [
 			["56 Combat Animations (60 FPS)", "Order 66 Project  ·  Original"],
 			["Symphony No. 7, II. Allegretto", "L. van Beethoven  ·  CC0 / PD"],
 			["Combat & Temple SFX", "Order 66 Project  ·  Original"],
+			["Lightsaber & Deflect SFX", "Order 42 / FotG Audio  ·  AGPL-3.0"],
 		],
 	},
 	{
@@ -107,6 +109,7 @@ var _credits_y: float = CREDITS_INITIAL_Y
 
 var _btn_play_jedi: Button
 var _btn_play_trooper: Button
+var _btn_trooper_count: Button
 var _btn_launch_vr: Button
 var _btn_customize: Button
 var _btn_multiplayer: Button
@@ -125,6 +128,8 @@ var _btn_settings_close: Button
 var _set_opt_diff: OptionButton
 var _set_opt_qual: OptionButton
 var _set_opt_win: OptionButton
+var _set_sld_troopers: HSlider
+var _set_lbl_troopers: Label
 var _set_sld_master: HSlider
 var _set_sld_music: HSlider
 var _set_sld_sfx: HSlider
@@ -184,7 +189,10 @@ func _ready() -> void:
 		UpdateManager.download_progress.connect(_on_update_download_progress)
 	if not UpdateManager.update_failed.is_connected(_on_update_failed):
 		UpdateManager.update_failed.connect(_on_update_failed)
+	if not GameConfig.settings_changed.is_connected(_refresh_trooper_count_ui):
+		GameConfig.settings_changed.connect(_refresh_trooper_count_ui)
 
+	_refresh_trooper_count_ui()
 	_refresh_update_ui()
 	UpdateManager.check_for_updates(false)
 	_ensure_vr_menu_stage()
@@ -209,6 +217,8 @@ func _exit_tree() -> void:
 		UpdateManager.download_progress.disconnect(_on_update_download_progress)
 	if UpdateManager.update_failed.is_connected(_on_update_failed):
 		UpdateManager.update_failed.disconnect(_on_update_failed)
+	if GameConfig.settings_changed.is_connected(_refresh_trooper_count_ui):
+		GameConfig.settings_changed.disconnect(_refresh_trooper_count_ui)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -542,6 +552,13 @@ func _build_left_minimal_menu() -> void:
 	_btn_play_trooper.pressed.connect(_on_play_trooper_pressed)
 	nav.add_child(_btn_play_trooper)
 
+	_btn_trooper_count = _make_minimal_button("", COL_ROTS_SUBTITLE)
+	_btn_trooper_count.name = "TrooperCountButton"
+	_btn_trooper_count.pressed.connect(_cycle_trooper_count_preset)
+	_btn_trooper_count.gui_input.connect(_on_trooper_count_gui_input)
+	nav.add_child(_btn_trooper_count)
+	_refresh_trooper_count_ui()
+
 	_btn_launch_vr = _make_minimal_button("VR MODE ACTIVE" if XRManager.is_vr_active() else "LAUNCH VR", Color(0.56, 0.84, 0.98, 0.96))
 	_btn_launch_vr.name = "LaunchVRButton"
 	_btn_launch_vr.pressed.connect(_on_launch_vr_pressed)
@@ -577,10 +594,26 @@ func _build_left_minimal_menu() -> void:
 	_btn_quit.pressed.connect(_on_quit_pressed)
 	nav.add_child(_btn_quit)
 
+	var hint_lbl := Label.new()
+	hint_lbl.name = "GamepadHintLabel"
+	hint_lbl.text = "X / Enter: Confirm   ·   O / Esc: Back"
+	hint_lbl.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	hint_lbl.offset_left = 58.0
+	hint_lbl.offset_top = -56.0
+	hint_lbl.offset_right = 560.0
+	hint_lbl.offset_bottom = -36.0
+	hint_lbl.add_theme_font_override("font", _font_credits)
+	hint_lbl.add_theme_font_size_override("font_size", 10)
+	hint_lbl.add_theme_color_override("font_color", COL_ROTS_MUTED)
+	hint_lbl.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	hint_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	hint_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(hint_lbl)
+
 	# Bottom-left discreet version watermark
 	_ver_stamp = Label.new()
 	_ver_stamp.name = "VersionStamp"
-	_ver_stamp.text = "VERSION %s  ·  28 ON FIELD · FIRST TO %d" % [_read_version_string(), GameConfig.trooper_kill_target]
+	_ver_stamp.text = "VERSION %s  ·  %d ON FIELD · FIRST TO %d" % [_read_version_string(), GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_ver_stamp.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_ver_stamp.offset_left = 58.0
 	_ver_stamp.offset_top = -36.0
@@ -1186,7 +1219,9 @@ func _toggle_settings_modal(show_modal: bool) -> void:
 		GameConfig.save_settings()
 	_settings_modal.visible = show_modal
 	_set_modal_blocker(show_modal)
-	if show_modal and is_instance_valid(_btn_settings_close):
+	if show_modal and is_instance_valid(_set_opt_diff):
+		_set_opt_diff.grab_focus()
+	elif show_modal and is_instance_valid(_btn_settings_close):
 		_btn_settings_close.grab_focus()
 	elif not show_modal and is_instance_valid(_btn_settings):
 		_btn_settings.grab_focus()
@@ -1277,6 +1312,14 @@ func _build_settings_modal() -> void:
 
 	_set_opt_diff = _add_opt_row(list, "AI Difficulty", GameConfig.DIFFICULTY_NAMES, func(idx: int):
 		GameConfig.difficulty = idx; GameConfig.apply_settings(); GameConfig.save_settings())
+	var trooper_row := _add_sld_value_row(list, "501st Troopers", float(GameConfig.MIN_TROOPER_COUNT), float(GameConfig.MAX_TROOPER_COUNT), 2.0, func(v: float):
+		GameConfig.trooper_count = int(roundf(v))
+		if is_instance_valid(_set_lbl_troopers):
+			_set_lbl_troopers.text = "%d" % GameConfig.trooper_count
+		GameConfig.apply_settings()
+		GameConfig.save_settings())
+	_set_sld_troopers = trooper_row["slider"] as HSlider
+	_set_lbl_troopers = trooper_row["label"] as Label
 	_set_opt_qual = _add_opt_row(list, "Graphics Preset", GameConfig.QUALITY_PRESETS, func(idx: int):
 		GameConfig.quality_preset = GameConfig.QUALITY_PRESETS[idx]; GameConfig.apply_settings(); GameConfig.save_settings())
 	_set_opt_win = _add_opt_row(list, "Window Mode", ["Windowed", "Borderless", "Fullscreen"], func(idx: int):
@@ -1348,9 +1391,79 @@ func _add_sld_row(parent: VBoxContainer, txt: String, lo: float, hi: float, step
 	return sld
 
 
+func _add_sld_value_row(parent: VBoxContainer, txt: String, lo: float, hi: float, step: float, cb: Callable) -> Dictionary:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = txt
+	lbl.custom_minimum_size = Vector2(170, 0)
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	row.add_child(lbl)
+	var sld := HSlider.new()
+	sld.min_value = lo
+	sld.max_value = hi
+	sld.step = step
+	sld.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sld.value_changed.connect(cb)
+	row.add_child(sld)
+	var val_lbl := Label.new()
+	val_lbl.custom_minimum_size = Vector2(42, 0)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	val_lbl.add_theme_font_size_override("font_size", 13)
+	val_lbl.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	row.add_child(val_lbl)
+	parent.add_child(row)
+	return {"slider": sld, "label": val_lbl}
+
+
+func _cycle_trooper_count_preset() -> void:
+	var cur := GameConfig.trooper_count
+	var next_val: int = TROOPER_COUNT_PRESETS[0]
+	for p in TROOPER_COUNT_PRESETS:
+		if int(p) > cur:
+			next_val = int(p)
+			break
+	GameConfig.trooper_count = next_val
+	GameConfig.apply_settings()
+	GameConfig.save_settings()
+	AudioManager.play_2d("flashlight_click", -12.0)
+
+
+func _on_trooper_count_gui_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_left"):
+		GameConfig.trooper_count = clampi(GameConfig.trooper_count - 2, GameConfig.MIN_TROOPER_COUNT, GameConfig.MAX_TROOPER_COUNT)
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		_btn_trooper_count.accept_event()
+	elif event.is_action_pressed("ui_right"):
+		GameConfig.trooper_count = clampi(GameConfig.trooper_count + 2, GameConfig.MIN_TROOPER_COUNT, GameConfig.MAX_TROOPER_COUNT)
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		_btn_trooper_count.accept_event()
+
+
+func _refresh_trooper_count_ui() -> void:
+	if is_instance_valid(_btn_trooper_count):
+		_btn_trooper_count.text = "501ST TROOPERS:  %d   ◀ ▶" % GameConfig.trooper_count
+	if is_instance_valid(_set_sld_troopers):
+		_set_sld_troopers.set_value_no_signal(float(GameConfig.trooper_count))
+	if is_instance_valid(_set_lbl_troopers):
+		_set_lbl_troopers.text = "%d" % GameConfig.trooper_count
+	if is_instance_valid(_ver_stamp):
+		var rel: Dictionary = UpdateManager.latest_release
+		var has_update := (UpdateManager.state == UpdateManager.State.UPDATE_AVAILABLE) or bool(rel.get("is_newer", false))
+		var post_status := str(UpdateManager.last_update_result.get("status", ""))
+		if not has_update and post_status != "ok":
+			_ver_stamp.text = "VERSION %s  ·  %d ON FIELD · FIRST TO %d" % [UpdateManager.get_local_version(), GameConfig.trooper_count, GameConfig.trooper_kill_target]
+
+
 func _refresh_settings_ui() -> void:
 	if is_instance_valid(_set_opt_diff):
 		_set_opt_diff.selected = clampi(GameConfig.difficulty, 0, GameConfig.DIFFICULTY_NAMES.size() - 1)
+	if is_instance_valid(_set_sld_troopers):
+		_set_sld_troopers.set_value_no_signal(float(GameConfig.trooper_count))
+	if is_instance_valid(_set_lbl_troopers):
+		_set_lbl_troopers.text = "%d" % GameConfig.trooper_count
 	if is_instance_valid(_set_opt_qual):
 		var qi := GameConfig.QUALITY_PRESETS.find(GameConfig.quality_preset)
 		_set_opt_qual.selected = qi if qi >= 0 else 0
@@ -1433,7 +1546,7 @@ func _refresh_update_ui() -> void:
 		elif post_status == "ok":
 			_ver_stamp.text = "VERSION %s  ·  UPDATED SUCCESSFULLY" % local_ver
 		else:
-			_ver_stamp.text = "VERSION %s  ·  28 ON FIELD · FIRST TO %d" % [local_ver, GameConfig.trooper_kill_target]
+			_ver_stamp.text = "VERSION %s  ·  %d ON FIELD · FIRST TO %d" % [local_ver, GameConfig.trooper_count, GameConfig.trooper_kill_target]
 
 	if is_instance_valid(_upd_ver_lbl):
 		var latest_disp := ("v%s" % remote_ver) if not remote_ver.is_empty() else "—"

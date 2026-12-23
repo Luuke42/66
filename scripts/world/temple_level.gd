@@ -69,7 +69,9 @@ const COVER_PROP_TYPES := [
 
 const MAX_FIRE_LIGHTS := 6
 const MAX_FIRE_LIGHTS_QUEST3 := 3
+const MAX_AI_FLASHLIGHTS := 4
 const QUEST3_TROOPER_SLOTS := 18
+const ALPHA_CENTER_ORDER := [2, 4, 1, 5, 3, 0, 6]
 
 var dark_stealth_zones: Array[AABB] = []
 
@@ -113,6 +115,7 @@ var _vr_rig: Node3D = null
 var _is_quest_mobile: bool = false
 var _shadow_cull_t: float = 0.0
 var _hero_spots: Array[SpotLight3D] = []
+var _char_mesh_cache: Dictionary = {}
 
 var _jedi_scene: PackedScene
 var _trooper_scene: PackedScene
@@ -152,8 +155,8 @@ func _ready() -> void:
 		MatchManager.respawn_requested.connect(_on_respawn_requested)
 	if not MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.connect(_on_match_ended)
-	if not GameConfig.settings_changed.is_connected(_apply_quality_preset):
-		GameConfig.settings_changed.connect(_apply_quality_preset)
+	if not GameConfig.settings_changed.is_connected(_on_game_settings_changed):
+		GameConfig.settings_changed.connect(_on_game_settings_changed)
 
 	_apply_quality_preset()
 	_start_new_match()
@@ -162,8 +165,9 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	MatchManager.stop_match()
 	TrooperAI.reset_squad()
-	if GameConfig.settings_changed.is_connected(_apply_quality_preset):
-		GameConfig.settings_changed.disconnect(_apply_quality_preset)
+	_char_mesh_cache.clear()
+	if GameConfig.settings_changed.is_connected(_on_game_settings_changed):
+		GameConfig.settings_changed.disconnect(_on_game_settings_changed)
 	if MatchManager.respawn_requested.is_connected(_on_respawn_requested):
 		MatchManager.respawn_requested.disconnect(_on_respawn_requested)
 	if MatchManager.match_ended.is_connected(_on_match_ended):
@@ -319,13 +323,13 @@ func _setup_coruscant_night_atmosphere() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_color = Color(0.16, 0.20, 0.32)
-	env.ambient_light_energy = 0.56
+	env.ambient_light_color = Color(0.24, 0.28, 0.40)
+	env.ambient_light_energy = 0.88
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	# Cinema AgX filmic tonemapping preserves rich lightsaber/fire hues without clipping.
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.18
+	env.tonemap_exposure = 1.38
 	env.tonemap_white = 8.0
 
 	# Real-time Forward+ GI, contact occlusion & honed-marble reflections (disabled on Quest 3 mobile).
@@ -367,14 +371,14 @@ func _setup_coruscant_night_atmosphere() -> void:
 
 	# Filmic contrast & saturation grade.
 	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.01
-	env.adjustment_contrast = 1.07
+	env.adjustment_brightness = 1.06
+	env.adjustment_contrast = 1.04
 	env.adjustment_saturation = 1.06
 
 	# Atmospheric aerial perspective + volumetric Coruscant storm mist.
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.06, 0.08, 0.14)
-	env.fog_light_energy = 0.65
+	env.fog_light_energy = 0.80
 	env.fog_density = 0.0018
 	env.fog_aerial_perspective = 0.62
 	env.fog_sky_affect = 0.82
@@ -401,7 +405,7 @@ func _setup_coruscant_night_atmosphere() -> void:
 
 	# Single shadow-casting cool Coruscant moonlight directional light with specular & soft splits.
 	_moon_light.light_color = Color(0.66, 0.78, 1.0)
-	_moon_light.light_energy = 0.62
+	_moon_light.light_energy = 0.92
 	_moon_light.light_specular = 0.58
 	_moon_light.light_volumetric_fog_energy = 1.4
 	_moon_light.shadow_enabled = true
@@ -418,19 +422,22 @@ func _setup_coruscant_night_atmosphere() -> void:
 	if accent_root.get_child_count() == 0:
 		var accents := [
 			# Grand Hall (3 warm amber)
-			{"pos": Vector3(0.0, 8.8, -14.0), "color": Color(1.0, 0.72, 0.42), "energy": 3.4, "range": 28.0, "atten": 1.20},
-			{"pos": Vector3(0.0, 8.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 3.4, "range": 28.0, "atten": 1.20},
-			{"pos": Vector3(0.0, 8.8, 18.0),  "color": Color(1.0, 0.72, 0.42), "energy": 3.4, "range": 28.0, "atten": 1.20},
+			{"pos": Vector3(0.0, 8.8, -14.0), "color": Color(1.0, 0.72, 0.42), "energy": 4.8, "range": 32.0, "atten": 1.18},
+			{"pos": Vector3(0.0, 8.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 4.8, "range": 32.0, "atten": 1.18},
+			{"pos": Vector3(0.0, 8.8, 18.0),  "color": Color(1.0, 0.72, 0.42), "energy": 4.8, "range": 32.0, "atten": 1.18},
 			# Archives (2 cool cyan moonlight)
-			{"pos": Vector3(26.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 2.9, "range": 28.0, "atten": 1.20},
-			{"pos": Vector3(38.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 2.9, "range": 28.0, "atten": 1.20},
+			{"pos": Vector3(26.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 4.1, "range": 32.0, "atten": 1.18},
+			{"pos": Vector3(38.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 4.1, "range": 32.0, "atten": 1.18},
 			# High Council Chamber (Ref #21 moody storm moonlight + warm amber city bounce)
-			{"pos": Vector3(0.0, 5.8, -48.0), "color": Color(0.48, 0.66, 0.98), "energy": 4.4, "range": 26.0, "atten": 1.05},
-			{"pos": Vector3(0.0, 6.4, -55.0), "color": Color(0.58, 0.76, 1.0),  "energy": 5.6, "range": 30.0, "atten": 0.98},
-			{"pos": Vector3(0.0, 2.4, -44.0), "color": Color(1.0, 0.56, 0.24),  "energy": 2.2, "range": 18.0, "atten": 1.18},
+			{"pos": Vector3(0.0, 5.8, -48.0), "color": Color(0.48, 0.66, 0.98), "energy": 5.4, "range": 28.0, "atten": 1.04},
+			{"pos": Vector3(0.0, 6.4, -55.0), "color": Color(0.58, 0.76, 1.0),  "energy": 6.6, "range": 32.0, "atten": 0.96},
+			{"pos": Vector3(0.0, 2.4, -44.0), "color": Color(1.0, 0.56, 0.24),  "energy": 3.0, "range": 20.0, "atten": 1.16},
+			# Map Room / Dark Cloisters (subtle cool fill keeps dark stealth atmospheric without crushing blacks)
+			{"pos": Vector3(-26.0, 6.2, -9.0), "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
+			{"pos": Vector3(-26.0, 6.2, 9.0),  "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
 			# Exterior Terrace (2 warm lantern/facade fills)
-			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.74, 0.48), "energy": 3.8, "range": 34.0, "atten": 1.12},
-			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.74, 0.48), "energy": 3.8, "range": 34.0, "atten": 1.12},
+			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
+			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
 		]
 		for i in accents.size():
 			var spec: Dictionary = accents[i]
@@ -453,30 +460,30 @@ func _setup_coruscant_night_atmosphere() -> void:
 				"pos": Vector3(0.0, 12.5, 4.0),
 				"target": Vector3(0.0, 0.0, -4.0),
 				"color": Color(1.0, 0.74, 0.46),
-				"energy": 9.5,
-				"range": 34.0,
+				"energy": 12.5,
+				"range": 36.0,
 				"angle": 48.0,
-				"fog": 1.6,
+				"fog": 1.4,
 			},
 			{
 				"name": "HeroSpot_ArchivesRose",
 				"pos": Vector3(30.0, 11.5, -16.0),
 				"target": Vector3(30.0, 0.5, 2.0),
 				"color": Color(0.48, 0.80, 1.0),
-				"energy": 11.0,
-				"range": 38.0,
+				"energy": 13.5,
+				"range": 40.0,
 				"angle": 44.0,
-				"fog": 2.2,
+				"fog": 2.0,
 			},
 			{
 				"name": "HeroSpot_CouncilStorm",
 				"pos": Vector3(0.0, 8.6, -52.5),
 				"target": Vector3(0.0, 0.4, -42.5),
 				"color": Color(0.56, 0.76, 1.0),
-				"energy": 9.8,
-				"range": 28.0,
+				"energy": 12.0,
+				"range": 30.0,
 				"angle": 58.0,
-				"fog": 1.6,
+				"fog": 1.5,
 				"spec": 0.22,
 			},
 		]
@@ -541,12 +548,12 @@ func _apply_quality_preset() -> void:
 			env.ssao_intensity = 1.25
 			env.ssil_enabled = false
 			env.ssr_enabled = true
-			env.ssr_max_steps = 24
+			env.ssr_max_steps = 20
 			env.volumetric_fog_enabled = true
 			env.volumetric_fog_length = 64.0
 			if _moon_light != null:
 				_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				_moon_light.directional_shadow_max_distance = 85.0
+				_moon_light.directional_shadow_max_distance = 80.0
 		_:
 			env.ssao_enabled = true
 			env.ssao_intensity = 2.1
@@ -560,9 +567,44 @@ func _apply_quality_preset() -> void:
 				_moon_light.directional_shadow_max_distance = 115.0
 	if _world_env.camera_attributes is CameraAttributesPractical:
 		(_world_env.camera_attributes as CameraAttributesPractical).dof_blur_far_enabled = (preset == "Ultra")
+	var cam_now := get_viewport().get_camera_3d() if get_viewport() != null else null
 	for sp in _hero_spots:
 		if is_instance_valid(sp):
-			sp.shadow_enabled = (preset != "Performance")
+			var in_range := (cam_now == null) or (sp.global_position.distance_squared_to(cam_now.global_position) <= 38.0 * 38.0)
+			sp.shadow_enabled = (preset != "Performance" and in_range)
+
+
+func _on_game_settings_changed() -> void:
+	_apply_quality_preset()
+	_sync_trooper_count_live()
+
+
+func _get_cached_char_meshes(node: Node3D) -> Array[MeshInstance3D]:
+	var id := node.get_instance_id()
+	if _char_mesh_cache.has(id):
+		var cached: Array[MeshInstance3D] = _char_mesh_cache[id]
+		var all_valid := true
+		for mi in cached:
+			if not is_instance_valid(mi):
+				all_valid = false
+				break
+		if all_valid:
+			return cached
+	var list: Array[MeshInstance3D] = []
+	var vr: Node = node.get_node_or_null("VisualRoot")
+	if vr != null:
+		for child in vr.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi != null:
+				list.append(mi)
+	_char_mesh_cache[id] = list
+	return list
+
+
+func _set_char_shadow_mode(node: Node3D, mode: GeometryInstance3D.ShadowCastingSetting) -> void:
+	for mi in _get_cached_char_meshes(node):
+		if is_instance_valid(mi) and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY and mi.cast_shadow != mode:
+			mi.cast_shadow = mode
 
 
 func _update_character_shadow_culling() -> void:
@@ -570,19 +612,69 @@ func _update_character_shadow_culling() -> void:
 	if cam == null:
 		return
 	var cam_pos := cam.global_position
-	var max_d2 := (10.0 * 10.0) if _is_quest_mobile else (14.0 * 14.0)
-	for list in [_jedi_nodes, _trooper_nodes]:
-		for node in list:
-			if not is_instance_valid(node):
-				continue
-			var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if node.global_position.distance_squared_to(cam_pos) <= max_d2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var vr: Node = (node as Node3D).get_node_or_null("VisualRoot")
-			if vr == null:
-				continue
-			for child in vr.find_children("*", "MeshInstance3D", true, false):
-				var mi := child as MeshInstance3D
-				if mi != null and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY and mi.cast_shadow != mode:
-					mi.cast_shadow = mode
+	var mobile := _is_quest_mobile or GameConfig.is_mobile_renderer()
+	var preset := GameConfig.quality_preset
+	var max_d2 := (10.0 * 10.0) if (mobile or preset == "Performance") else (14.0 * 14.0)
+	var max_shadow_troopers := 3 if (mobile or preset == "Performance") else 6
+
+	# Distance-cull hero spotlight shadows
+	for sp in _hero_spots:
+		if is_instance_valid(sp):
+			var want_spot_shadow := (not mobile and preset != "Performance" and sp.global_position.distance_squared_to(cam_pos) <= 38.0 * 38.0)
+			if sp.shadow_enabled != want_spot_shadow:
+				sp.shadow_enabled = want_spot_shadow
+
+	# Prune stale mesh-cache entries
+	for cid in _char_mesh_cache.keys():
+		if instance_from_id(int(cid)) == null:
+			_char_mesh_cache.erase(cid)
+
+	# Jedi shadows (living Jedi within 16m + player)
+	var jedi_d2 := 16.0 * 16.0
+	for j in _jedi_nodes:
+		if not is_instance_valid(j):
+			continue
+		var is_p := (j == _player_node)
+		var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (is_p or j.global_position.distance_squared_to(cam_pos) <= jedi_d2) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_set_char_shadow_mode(j, mode)
+
+	# 501st Trooper Crowd Director: hard shadow cap + 3-tier LOD + AI flashlight budget
+	var trooper_entries: Array[Dictionary] = []
+	var flashlight_entries: Array[Dictionary] = []
+	for t in _trooper_nodes:
+		if not is_instance_valid(t):
+			continue
+		var d2 := t.global_position.distance_squared_to(cam_pos)
+		if t == _player_node:
+			_set_char_shadow_mode(t, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
+			if t.has_method("set_perf_lod_tier"):
+				t.call("set_perf_lod_tier", 0)
+			if t.has_method("set_ai_flashlight_budget_allowed"):
+				t.call("set_ai_flashlight_budget_allowed", true)
+			continue
+		trooper_entries.append({"node": t, "d2": d2})
+		if bool(t.get("flashlight_on")):
+			flashlight_entries.append({"node": t, "d2": d2})
+		if t.has_method("set_perf_lod_tier"):
+			var in_frustum := cam.is_position_in_frustum(t.global_position + Vector3.UP * 1.0)
+			var tier := 2
+			if d2 <= 18.0 * 18.0 and in_frustum:
+				tier = 0
+			elif (d2 <= 34.0 * 34.0 and in_frustum) or d2 <= 22.0 * 22.0:
+				tier = 1
+			t.call("set_perf_lod_tier", tier)
+
+	trooper_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
+	for i in trooper_entries.size():
+		var e: Dictionary = trooper_entries[i]
+		var cast := (i < max_shadow_troopers) and (float(e["d2"]) <= max_d2)
+		_set_char_shadow_mode(e["node"] as Node3D, GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	flashlight_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
+	for i in flashlight_entries.size():
+		var tn := flashlight_entries[i]["node"] as Node3D
+		if tn != null and tn.has_method("set_ai_flashlight_budget_allowed"):
+			tn.call("set_ai_flashlight_budget_allowed", i < MAX_AI_FLASHLIGHTS)
 
 
 # ------------------------------------------------------------------------------
@@ -778,27 +870,28 @@ func _build_fallback_layout_dict() -> Dictionary:
 	var trooper_spawns: Array = []
 	# South Terrace landing ranks & Grand Hall flanking breach points (28+ grounded spawns)
 	var rows := [
-		Vector3(-12.0, 0.1, 35.0), Vector3(-8.0, 0.1, 36.5), Vector3(-4.0, 0.1, 37.0),
-		Vector3(0.0, 0.1, 38.0), Vector3(4.0, 0.1, 37.0), Vector3(8.0, 0.1, 36.5), Vector3(12.0, 0.1, 35.0),
-		Vector3(-14.0, 0.1, 29.0), Vector3(-9.0, 0.1, 29.5), Vector3(-4.5, 0.1, 30.0),
-		Vector3(0.0, 0.1, 30.5), Vector3(4.5, 0.1, 30.0), Vector3(9.0, 0.1, 29.5), Vector3(14.0, 0.1, 29.0),
-		Vector3(-10.5, 0.1, 21.0), Vector3(-5.5, 0.1, 22.0), Vector3(5.5, 0.1, 22.0), Vector3(10.5, 0.1, 21.0),
-		Vector3(-11.0, 0.1, 14.0), Vector3(11.0, 0.1, 14.0),
-		Vector3(21.0, 0.1, 12.0), Vector3(26.0, 0.1, 13.0), Vector3(32.0, 0.1, 11.0), Vector3(36.0, 0.1, 8.0),
-		Vector3(-21.0, 0.1, 12.0), Vector3(-26.0, 0.1, 13.0), Vector3(-32.0, 0.1, 11.0), Vector3(-36.0, 0.1, 8.0),
-		Vector3(-15.0, 0.1, 41.0), Vector3(15.0, 0.1, 41.0),
+		# Alpha Squad (7, Vanguard South Steps)
+		Vector3(-12.0, 0.1, 32.0), Vector3(-8.0, 0.1, 31.0), Vector3(-4.0, 0.1, 30.5),
+		Vector3(0.0, 0.1, 30.5), Vector3(4.0, 0.1, 30.5), Vector3(8.0, 0.1, 31.0), Vector3(12.0, 0.1, 32.0),
+		# Bravo Squad (7, Mid Terrace Center)
+		Vector3(-15.0, 0.1, 37.0), Vector3(-10.0, 0.1, 36.5), Vector3(-5.0, 0.1, 36.0),
+		Vector3(0.0, 0.1, 36.5), Vector3(5.0, 0.1, 36.0), Vector3(10.0, 0.1, 36.5), Vector3(15.0, 0.1, 37.0),
+		# Charlie Squad (7, West Terrace Column)
+		Vector3(-20.0, 0.1, 41.0), Vector3(-16.5, 0.1, 41.5), Vector3(-13.0, 0.1, 42.0),
+		Vector3(-9.5, 0.1, 42.5), Vector3(-6.0, 0.1, 43.0), Vector3(-3.0, 0.1, 43.5), Vector3(-17.5, 0.1, 45.0),
+		# Delta Squad (7, East Terrace Column)
+		Vector3(3.0, 0.1, 43.5), Vector3(6.0, 0.1, 43.0), Vector3(9.5, 0.1, 42.5),
+		Vector3(13.0, 0.1, 42.0), Vector3(16.5, 0.1, 41.5), Vector3(20.0, 0.1, 41.0), Vector3(17.5, 0.1, 45.0),
 	]
 	for p in rows:
-		trooper_spawns.append({"pos": [p.x, p.y, p.z], "yaw": 0.0})
+		trooper_spawns.append({"pos": [p.x, p.y, p.z], "yaw": 180.0})
 
 	return {
 		"jedi_spawns": [
-			{"pos": [0.0, 0.1, -6.0], "yaw": PI},
-			{"pos": [26.0, 0.1, -6.0], "yaw": PI * 0.75},
-			{"pos": [-26.0, 0.1, -8.0], "yaw": -PI * 0.75},
-			{"pos": [0.0, 0.1, -34.0], "yaw": PI},
-			{"pos": [-7.5, 0.1, -18.0], "yaw": PI},
-			{"pos": [7.5, 0.1, -18.0], "yaw": PI},
+			{"pos": [0.0, 0.4, -22.0], "yaw": 0.0},
+			{"pos": [26.8, 4.6, -8.2], "yaw": -PI * 0.5},
+			{"pos": [0.0, 1.2, -39.0], "yaw": 0.0},
+			{"pos": [-24.5, 0.1, -8.5], "yaw": PI * 0.5},
 		],
 		"trooper_spawns": trooper_spawns,
 		"holomap_center": [-28.0, 1.35, -4.0],
@@ -1525,7 +1618,7 @@ void fragment() {
 	vec2 d = (UV - vec2(0.5)) * vec2(1.15, 1.0);
 	float r = length(d) * 1.414;
 	float vig = smoothstep(0.58, 1.18, r);
-	COLOR = vec4(0.008, 0.012, 0.024, vig * 0.28);
+	COLOR = vec4(0.008, 0.012, 0.024, vig * 0.16);
 }
 """
 	var sm := ShaderMaterial.new()
@@ -1544,11 +1637,11 @@ func _setup_acoustic_zones() -> void:
 	if zone_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 8.0, 0.0), "size": Vector3(28.0, 16.0, 56.0), "bus": "SFX_Cathedral_Hall", "amount": 0.58, "uniformity": 0.75},
-		{"name": "AcousticZone_Archives", "center": Vector3(29.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.52, "uniformity": 0.70},
-		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -40.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.64, "uniformity": 0.85},
-		{"name": "AcousticZone_MapRoom", "center": Vector3(-28.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.48, "uniformity": 0.60},
-		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 39.0), "size": Vector3(52.0, 18.0, 22.0), "bus": "SFX_Exterior", "amount": 0.34, "uniformity": 0.40},
+		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 8.0, 0.0), "size": Vector3(28.0, 16.0, 56.0), "bus": "SFX_Cathedral_Hall", "amount": 0.18, "uniformity": 0.22},
+		{"name": "AcousticZone_Archives", "center": Vector3(29.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.16, "uniformity": 0.20},
+		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -40.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.25},
+		{"name": "AcousticZone_MapRoom", "center": Vector3(-28.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.15, "uniformity": 0.18},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 39.0), "size": Vector3(52.0, 18.0, 22.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -1577,7 +1670,7 @@ func _tick_distant_siege_audio(delta: float) -> void:
 	_siege_echo_timer -= delta
 	if _siege_echo_timer > 0.0:
 		return
-	_siege_echo_timer = _rng.randf_range(3.8, 8.5)
+	_siege_echo_timer = _rng.randf_range(6.5, 13.0)
 	var wing_anchors := [
 		Vector3(-85.0, 6.0, -40.0),
 		Vector3(90.0, 8.0, -35.0),
@@ -1588,17 +1681,17 @@ func _tick_distant_siege_audio(delta: float) -> void:
 	var anchor: Vector3 = wing_anchors[_rng.randi() % wing_anchors.size()]
 	var roll := _rng.randf()
 	if roll < 0.55:
-		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-16.0, -11.5))
+		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-20.0, -16.0))
 		var tree := get_tree()
 		if tree != null:
 			tree.create_timer(0.18).timeout.connect(func():
 				if is_instance_valid(self):
-					AudioManager.play_distant_siege_echo("blaster_dc15s", anchor + Vector3(1.5, 0.0, -1.0), -14.5)
+					AudioManager.play_distant_siege_echo("blaster_dc15s", anchor + Vector3(1.5, 0.0, -1.0), -18.5)
 			)
 	elif roll < 0.80:
-		AudioManager.play_distant_siege_echo("force_push_release", anchor, -13.0)
+		AudioManager.play_distant_siege_echo("force_push_release", anchor, -17.5)
 	else:
-		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -14.0)
+		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -18.5)
 
 
 func _spawn_coruscant_traffic_lanes() -> void:
@@ -1768,7 +1861,7 @@ func _start_new_match() -> void:
 	_player_was_dead = false
 	_player_team = GameConfig.preferred_team
 
-	var trooper_slots := QUEST3_TROOPER_SLOTS if _is_quest_mobile else GameConfig.TOTAL_TROOPER_SLOTS
+	var trooper_slots := GameConfig.get_effective_trooper_count(_is_quest_mobile)
 	if NetworkManager.is_authority():
 		MatchManager.start_match(
 			GameConfig.TOTAL_JEDI_SLOTS,
@@ -1788,16 +1881,58 @@ func _start_new_match() -> void:
 		if is_local_player and jedi != null:
 			_set_active_player(jedi, "jedi")
 
-	# Spawn 28 501st Phase II Clone Troopers (18 on Quest 3 standalone mobile profile)
+	# Spawn configurable 501st Phase II Clone Troopers (default 4, range 4..28; capped to 18 on Quest 3 standalone)
 	for i in trooper_slots:
 		var is_local_player := (not player_is_jedi) and i == 0
-		var spawn_data := _get_spawn_entry(_trooper_spawns, i, Vector3(float((i % 7) - 3) * 3.0, 0.1, 24.0 + float(i / 7) * 3.0))
+		var spawn_slot: int = ALPHA_CENTER_ORDER[i] if i < ALPHA_CENTER_ORDER.size() else i
+		var spawn_data := _get_spawn_entry(_trooper_spawns, spawn_slot, Vector3(float((i % 7) - 3) * 3.0, 0.1, 30.5 + float(i / 7) * 4.0))
 		var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i)
 		if is_local_player and trooper != null:
 			_set_active_player(trooper, "trooper")
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _sync_trooper_count_live() -> void:
+	if not MatchManager.match_active or not NetworkManager.is_authority():
+		return
+	var desired := GameConfig.get_effective_trooper_count(_is_quest_mobile) + maxi(0, GameConfig.TOTAL_JEDI_SLOTS - MatchManager.jedi_alive)
+	var alive_troopers := get_trooper_nodes()
+	var current := alive_troopers.size() + MatchManager.get_pending_respawn_count()
+	if desired > current:
+		var to_add := desired - current
+		var added := 0
+		for k in to_add:
+			var spawn_data := _pick_safe_trooper_spawn()
+			var slot_idx := Time.get_ticks_msec() % 100000 + k
+			var t := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), false, 0, slot_idx)
+			if t != null:
+				added += 1
+		if added > 0:
+			MatchManager.adjust_trooper_alive(added)
+	elif desired < current:
+		var to_remove := current - desired
+		var ref_pos := _player_node.global_position if is_instance_valid(_player_node) else Vector3.ZERO
+		var candidates: Array[Dictionary] = []
+		for t in alive_troopers:
+			if t != _player_node and is_instance_valid(t):
+				candidates.append({"node": t, "d2": t.global_position.distance_squared_to(ref_pos)})
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) > float(b["d2"]))
+		var removed := 0
+		for i in mini(to_remove, candidates.size()):
+			var victim := candidates[i]["node"] as Node3D
+			if victim == null or not is_instance_valid(victim):
+				continue
+			_trooper_nodes.erase(victim)
+			_char_mesh_cache.erase(victim.get_instance_id())
+			var rs: Variant = victim.get("ragdoll_system")
+			if rs != null and is_instance_valid(rs):
+				rs.call("cleanup")
+			victim.queue_free()
+			removed += 1
+		if removed > 0:
+			MatchManager.adjust_trooper_alive(-removed)
 
 
 func _get_spawn_entry(spawns: Array[Dictionary], index: int, fallback_pos: Vector3) -> Dictionary:

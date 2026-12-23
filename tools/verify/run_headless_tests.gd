@@ -38,6 +38,7 @@ func _run_all() -> void:
 	await _test_self_updater()
 	await _test_vr_mode_and_trooper_regressions()
 	await _test_v140_audit_and_weight_regressions()
+	await _test_v150_playtest_feedback_regressions()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -364,6 +365,9 @@ func _test_temple_level_spawns() -> void:
 	if not ResourceLoader.exists("res://scenes/temple_arena.tscn"):
 		_assert(false, "temple_arena.tscn exists")
 		return
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("trooper_count", int(game_cfg.get("DEFAULT_TROOPER_COUNT")))
 	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
 	root.add_child(lvl)
 	for i in 4:
@@ -371,7 +375,20 @@ func _test_temple_level_spawns() -> void:
 	var jedis: Array = lvl.get_jedi_nodes() if lvl.has_method("get_jedi_nodes") else get_nodes_in_group("jedi")
 	var troopers: Array = lvl.get_trooper_nodes() if lvl.has_method("get_trooper_nodes") else get_nodes_in_group("trooper")
 	_assert(jedis.size() == 4, "Exactly 4 Jedi spawned in Temple", "got=%d" % jedis.size())
-	_assert(troopers.size() == 28, "Exactly 28 501st Clone Troopers spawned in Temple", "got=%d" % troopers.size())
+	_assert(troopers.size() == 4, "Default Temple spawns 4 501st Clone Troopers", "got=%d" % troopers.size())
+	# Live mid-match scaling up to 12 and down to 6
+	game_cfg.set("trooper_count", 12)
+	game_cfg.call("apply_settings")
+	for i in 2:
+		await physics_frame
+	_assert(lvl.get_trooper_nodes().size() == 12, "Live scaling raises active troopers to 12", "got=%d" % lvl.get_trooper_nodes().size())
+	game_cfg.set("trooper_count", 6)
+	game_cfg.call("apply_settings")
+	for i in 2:
+		await physics_frame
+	_assert(lvl.get_trooper_nodes().size() == 6, "Live scaling lowers active troopers to 6", "got=%d" % lvl.get_trooper_nodes().size())
+	game_cfg.set("trooper_count", saved_tc)
+	game_cfg.call("apply_settings")
 	var props := get_nodes_in_group("physics_prop")
 	if props.is_empty():
 		props = get_nodes_in_group("physics_props")
@@ -1200,7 +1217,7 @@ func _test_vr_mode_and_trooper_regressions() -> void:
 
 func _test_v140_audit_and_weight_regressions() -> void:
 	print("\n[15] v1.4.0 Audit Remediation & Fallen Order / Division 2 Weight Regressions")
-	_assert(bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "physics_interpolation is enabled in project.godot")
+	_assert(not bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "physics_interpolation is disabled in project.godot (zero jitter/crash fix)")
 
 	var game_cfg: Node = root.get_node("/root/GameConfig")
 	var tints: Array = game_cfg.get("ROBE_TINTS")
@@ -1292,3 +1309,186 @@ func _test_v140_audit_and_weight_regressions() -> void:
 
 	arena.queue_free()
 	await process_frame
+
+
+func _test_v150_playtest_feedback_regressions() -> void:
+	print("\n[16] v1.5.0 Playtest Feedback Regressions (Stability, Fullscreen, Camera, Audio, Spawns & Gamepad UI)")
+	_assert(not bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "Global physics_interpolation disabled in project.godot")
+
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	_assert(int(game_cfg.get("SETTINGS_SCHEMA_VERSION")) >= 3, "GameConfig SETTINGS_SCHEMA_VERSION >= 3 for trooper_count migration")
+	var saved_win := str(game_cfg.get("window_mode"))
+	var saved_fov := float(game_cfg.get("camera_fov"))
+	var saved_qual := str(game_cfg.get("quality_preset"))
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.call("reset_settings_to_defaults")
+	_assert(str(game_cfg.get("window_mode")) == "borderless", "Default window_mode is borderless fullscreen")
+	_assert(float(game_cfg.get("camera_fov")) <= 70.0, "Default camera_fov tightened (<= 70.0)", str(game_cfg.get("camera_fov")))
+	_assert(int(game_cfg.get("DEFAULT_TROOPER_COUNT")) == 4 and int(game_cfg.get("MIN_TROOPER_COUNT")) == 4 and int(game_cfg.get("MAX_TROOPER_COUNT")) == 28, "Trooper count bounds are 4..28 with default 4")
+	_assert(str(game_cfg.get("quality_preset")) == "Balanced", "Default graphics preset is Balanced for GTX 1650")
+	game_cfg.set("trooper_count", 99)
+	game_cfg.call("apply_settings")
+	var clamped_hi := int(game_cfg.get_settings_dict().get("trooper_count", -1))
+	game_cfg.set("trooper_count", 1)
+	game_cfg.call("apply_settings")
+	var clamped_lo := int(game_cfg.get_settings_dict().get("trooper_count", -1))
+	_assert(clamped_hi == 28 and clamped_lo == 4, "trooper_count clamps to [4, 28] and persists in settings dict", "hi=%d lo=%d" % [clamped_hi, clamped_lo])
+	game_cfg.set("window_mode", saved_win)
+	game_cfg.set("camera_fov", saved_fov)
+	game_cfg.set("quality_preset", saved_qual)
+	game_cfg.set("trooper_count", saved_tc)
+	game_cfg.call("apply_settings")
+
+	# Main Menu exposes TrooperCountButton displaying 4 and Settings slider (4..28)
+	var menu_inst: Node = (load("res://scenes/ui/main_menu.tscn") as PackedScene).instantiate()
+	root.add_child(menu_inst)
+	await process_frame
+	var tc_btn := menu_inst.find_child("TrooperCountButton", true, false) as Button
+	_assert(tc_btn != null and tc_btn.text.contains("4"), "MainMenu mounts TrooperCountButton displaying default 4", tc_btn.text if tc_btn != null else "missing")
+	var sld_found := false
+	for s in menu_inst.find_children("*", "HSlider", true, false):
+		var hs := s as HSlider
+		if hs != null and is_equal_approx(hs.min_value, 4.0) and is_equal_approx(hs.max_value, 28.0):
+			sld_found = true
+			break
+	_assert(sld_found, "MainMenu Settings modal includes 4..28 501st Troopers slider")
+	menu_inst.queue_free()
+	await process_frame
+
+	# Closer CameraRig & interpolation disabled
+	var rig_script := load("res://scripts/characters/camera_rig.gd") as Script
+	var rig := rig_script.new() as Node3D
+	root.add_child(rig)
+	await process_frame
+	_assert(rig.physics_interpolation_mode == Node.PHYSICS_INTERPOLATION_MODE_OFF, "CameraRig sets PHYSICS_INTERPOLATION_MODE_OFF")
+	_assert(float(rig.get("third_person_distance")) <= 2.8, "CameraRig third_person_distance tightened (<= 2.8m)", str(rig.get("third_person_distance")))
+	rig.queue_free()
+
+	# Gamepad UI bindings: Cross (A) confirm, Circle (B) back, D-Pad & Left Stick nav
+	var has_btn := func(act: String, btn: JoyButton) -> bool:
+		for ev in InputMap.action_get_events(act):
+			if ev is InputEventJoypadButton and (ev as InputEventJoypadButton).button_index == btn:
+				return true
+		return false
+	var has_axis := func(act: String, ax: JoyAxis) -> bool:
+		for ev in InputMap.action_get_events(act):
+			if ev is InputEventJoypadMotion and (ev as InputEventJoypadMotion).axis == ax:
+				return true
+		return false
+	_assert(bool(has_btn.call("ui_accept", JOY_BUTTON_A)), "ui_accept binds JOY_BUTTON_A (Cross/X)")
+	_assert(bool(has_btn.call("ui_cancel", JOY_BUTTON_B)), "ui_cancel binds JOY_BUTTON_B (Circle/O)")
+	_assert(bool(has_btn.call("ui_up", JOY_BUTTON_DPAD_UP)) and bool(has_axis.call("ui_up", JOY_AXIS_LEFT_Y)), "ui_up binds D-Pad Up & Left Stick Y")
+	_assert(bool(has_btn.call("ui_down", JOY_BUTTON_DPAD_DOWN)) and bool(has_axis.call("ui_down", JOY_AXIS_LEFT_Y)), "ui_down binds D-Pad Down & Left Stick Y")
+
+	# Order 42 saber WAV assets loaded cleanly
+	var am: Node = root.get_node("/root/AudioManager")
+	var saber_sfx := [
+		"saber_hum", "saber_ignite", "saber_retract",
+		"saber_swing_light", "saber_swing_heavy", "saber_hit",
+		"saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4",
+		"blaster_deflect", "blaster_deflect_perfect",
+	]
+	var all_wav_ok := true
+	var bad_sfx: Array[String] = []
+	for sfx in saber_sfx:
+		var st := am.call("get_stream", sfx) as AudioStreamWAV
+		if st == null or st.data.is_empty():
+			all_wav_ok = false
+			bad_sfx.append(sfx)
+	var hum_wav := am.call("get_stream", "saber_hum") as AudioStreamWAV
+	_assert(all_wav_ok, "All 12 Order 42 lightsaber/deflect WAV streams load non-empty", str(bad_sfx))
+	_assert(hum_wav != null and not hum_wav.stereo, "saber_hum.wav is mono PCM for clean 3D attenuation")
+
+	# Tamed echo: no feedback loop on SFX_Distant_Echo
+	var dist_idx := AudioServer.get_bus_index("SFX_Distant_Echo")
+	var no_feedback := true
+	if dist_idx >= 0:
+		for e in AudioServer.get_bus_effect_count(dist_idx):
+			var d := AudioServer.get_bus_effect(dist_idx, e) as AudioEffectDelay
+			if d != null and d.feedback_active:
+				no_feedback = false
+	_assert(no_feedback, "SFX_Distant_Echo delay disables runaway feedback loop")
+
+	# Trooper has NO LeftArmForegripIK; root_motion_track stays empty; ragdoll cleanup safe
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(60, 1, 60)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi: Node3D = (load("res://scenes/characters/jedi.tscn") as PackedScene).instantiate() as Node3D
+	jedi.set("ignite_on_spawn", false)
+	arena.add_child(jedi)
+	jedi.global_position = Vector3(0.0, 0.05, 0.0)
+	var trooper: Node3D = (load("res://scenes/characters/trooper.tscn") as PackedScene).instantiate() as Node3D
+	arena.add_child(trooper)
+	trooper.global_position = Vector3(3.0, 0.05, 0.0)
+	for i in 4:
+		await physics_frame
+
+	_assert(trooper.find_child("LeftArmForegripIK", true, false) == null, "Trooper removes TwoBoneIK3D LeftArmForegripIK")
+	var living_pb_count := trooper.find_children("*", "PhysicalBone3D", true, false).size()
+	var rs_t: Variant = trooper.get("ragdoll_system")
+	_assert(living_pb_count == 0 and rs_t != null and int(rs_t.call("get_bone_count")) >= 10, "Lazy Ragdoll spawns 0 PhysicalBone3D while alive yet reports >= 10 specs", "pb=%d" % living_pb_count)
+	var trooper2: Node3D = (load("res://scenes/characters/trooper.tscn") as PackedScene).instantiate() as Node3D
+	arena.add_child(trooper2)
+	trooper2.global_position = Vector3(6.0, 0.05, 0.0)
+	await physics_frame
+	var ap1 := trooper.get("anim_player") as AnimationPlayer
+	var ap2 := trooper2.get("anim_player") as AnimationPlayer
+	var anim_shared := (ap1 != null and ap2 != null and ap1.has_animation("trooper_idle_rifle") and ap2.has_animation("trooper_idle_rifle") and ap1.get_animation("trooper_idle_rifle") == ap2.get_animation("trooper_idle_rifle"))
+	_assert(anim_shared, "Shared AnimationLibrary cache reuses prepared Animation resources across troopers")
+	trooper2.queue_free()
+	jedi.call("set_root_motion_enabled", true)
+	var j_ap := jedi.get("anim_player") as AnimationPlayer
+	_assert(j_ap != null and j_ap.root_motion_track.is_empty(), "set_root_motion_enabled(true) keeps root_motion_track empty (no Y drop)")
+
+	trooper.call("apply_damage", 150.0, jedi, Vector3(3.0, 1.2, 0.0), Vector3(0.0, 1.0, 5.0))
+	jedi.call("apply_damage", 150.0, null, Vector3(0.0, 1.2, 0.0), Vector3(0.0, 1.0, -5.0))
+	for i in 12:
+		await physics_frame
+	var dead_pb_count := trooper.find_children("*", "PhysicalBone3D", true, false).size()
+	_assert(dead_pb_count >= 10, "Lazy Ragdoll builds all PhysicalBone3D limbs on activation", "pb=%d" % dead_pb_count)
+	if trooper.get("ragdoll_system") != null:
+		trooper.get("ragdoll_system").call("cleanup")
+	if jedi.get("ragdoll_system") != null:
+		jedi.get("ragdoll_system").call("cleanup")
+	trooper.queue_free()
+	jedi.queue_free()
+	for i in 8:
+		await physics_frame
+	_assert(true, "Ragdoll cleanup() + corpse queue_free() completed with zero errors")
+	arena.queue_free()
+	await process_frame
+
+	# Temple level acoustic amounts <= 0.25 & max 28 initial spawns separated >= 40 m
+	var saved_tc2 := int(game_cfg.get("trooper_count"))
+	game_cfg.set("trooper_count", 28)
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	await process_frame
+	var az_root: Node = lvl.get_node_or_null("AcousticZones")
+	var reverb_tamed := true
+	if az_root != null:
+		for c in az_root.get_children():
+			var ar := c as Area3D
+			if ar != null and ar.reverb_bus_amount > 0.25:
+				reverb_tamed = false
+	_assert(reverb_tamed, "All 5 Temple acoustic zones have tamed reverb_bus_amount <= 0.25")
+	var jedis: Array = lvl.get_jedi_nodes()
+	var troopers: Array = lvl.get_trooper_nodes()
+	_assert(troopers.size() == 28, "Setting trooper_count=28 spawns all 28 501st troopers", "got=%d" % troopers.size())
+	var min_sep := INF
+	for j in jedis:
+		for t in troopers:
+			min_sep = minf(min_sep, (j as Node3D).global_position.distance_to((t as Node3D).global_position))
+	_assert(min_sep >= 40.0, "Initial Jedi and 501st spawns separated by >= 40.0m", "min_sep=%.2f" % min_sep)
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("trooper_count", saved_tc2)

@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
+  "version": "1.5.0",
   "map_name": "Coruscant Jedi Temple (Night - Order 66)",
   "coordinate_system": {
     "space": "Godot 4.8 Y-up right-handed",
@@ -171,10 +171,10 @@
       "pos": [
         0.0,
         0.4,
-        -21.5
+        -22.0
       ],
       "yaw_deg": 0.0,
-      "note": "Grand Hall North central walkway overlooking the South 501st breach"
+      "note": "Grand Hall North central dais overlooking the distant South breach"
     },
     {
       "id": "jedi_archives_mezzanine",
@@ -202,12 +202,12 @@
       "id": "jedi_cloister_shadow",
       "zone": "map_room",
       "pos": [
-        -22.5,
+        -24.5,
         0.0,
-        5.2
+        -8.5
       ],
       "yaw_deg": 90.0,
-      "note": "Dark Meditation Cloisters archway ambush position"
+      "note": "Dark Meditation Cloisters north archway ambush position"
     }
   ],
   "trooper_spawns": [
@@ -215,9 +215,9 @@
       "id": "alpha_01",
       "zone": "terrace_skyline",
       "pos": [
-        -14.0,
+        -12.0,
         0.0,
-        45.5
+        32.0
       ],
       "yaw_deg": 180.0
     },
@@ -225,9 +225,9 @@
       "id": "alpha_02",
       "zone": "terrace_skyline",
       "pos": [
-        -9.5,
+        -8.0,
         0.0,
-        45.5
+        31.0
       ],
       "yaw_deg": 180.0
     },
@@ -235,9 +235,9 @@
       "id": "alpha_03",
       "zone": "terrace_skyline",
       "pos": [
-        -4.5,
+        -4.0,
         0.0,
-        46.0
+        30.5
       ],
       "yaw_deg": 180.0
     },
@@ -247,7 +247,7 @@
       "pos": [
         0.0,
         0.0,
-        46.5
+        30.5
       ],
       "yaw_deg": 180.0
     },
@@ -255,9 +255,9 @@
       "id": "alpha_05",
       "zone": "terrace_skyline",
       "pos": [
-        4.5,
+        4.0,
         0.0,
-        46.0
+        30.5
       ],
       "yaw_deg": 180.0
     },
@@ -265,9 +265,9 @@
       "id": "alpha_06",
       "zone": "terrace_skyline",
       "pos": [
-        9.5,
+        8.0,
         0.0,
-        45.5
+        31.0
       ],
       "yaw_deg": 180.0
     },
@@ -275,259 +275,219 @@
       "id": "alpha_07",
       "zone": "terrace_skyline",
       "pos": [
-        14.0,
+        12.0,
         0.0,
-        45.5
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "id": "alpha_08",
-      "zone": "terrace_skyline",
-      "pos": [
-        -11.5,
-        0.0,
-        39.0
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "id": "alpha_09",
-      "zone": "terrace_skyline",
-      "pos": [
-        0.0,
-        0.0,
-        38.5
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "id": "alpha_10",
-      "zone": "terrace_skyline",
-      "pos": [
-        11.5,
-        0.0,
-        39.0
+        32.0
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_01",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
-        -2.2,
-        0.4,
-        23.5
+        -15.0,
+        0.0,
+        37.0
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_02",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
-        2.2,
-        0.4,
-        23.5
+        -10.0,
+        0.0,
+        36.5
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_03",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
+        -5.0,
         0.0,
-        0.4,
-        17.5
+        36.0
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_04",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
-        -11.5,
         0.0,
-        20.0
+        0.0,
+        36.5
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_05",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
-        11.5,
+        5.0,
         0.0,
-        20.0
+        36.0
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_06",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
-        -7.5,
+        10.0,
         0.0,
-        10.5
+        36.5
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "bravo_07",
-      "zone": "grand_hall",
+      "zone": "terrace_skyline",
       "pos": [
-        7.5,
+        15.0,
         0.0,
-        10.5
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "id": "bravo_08",
-      "zone": "grand_hall",
-      "pos": [
-        0.0,
-        0.4,
-        10.5
+        37.0
       ],
       "yaw_deg": 180.0
     },
     {
       "id": "charlie_01",
-      "zone": "archives",
+      "zone": "terrace_skyline",
       "pos": [
-        16.5,
+        -20.0,
         0.0,
-        1.8
+        41.0
       ],
-      "yaw_deg": 90.0
+      "yaw_deg": 180.0
     },
     {
       "id": "charlie_02",
-      "zone": "archives",
+      "zone": "terrace_skyline",
       "pos": [
-        16.5,
+        -16.5,
         0.0,
-        -1.8
+        41.5
       ],
-      "yaw_deg": 90.0
+      "yaw_deg": 180.0
     },
     {
       "id": "charlie_03",
-      "zone": "archives",
+      "zone": "terrace_skyline",
       "pos": [
-        23.2,
+        -13.0,
         0.0,
-        2.2
+        42.0
       ],
-      "yaw_deg": 90.0
+      "yaw_deg": 180.0
     },
     {
       "id": "charlie_04",
-      "zone": "archives",
+      "zone": "terrace_skyline",
       "pos": [
-        23.2,
+        -9.5,
         0.0,
-        -2.2
+        42.5
       ],
-      "yaw_deg": 90.0
+      "yaw_deg": 180.0
     },
     {
       "id": "charlie_05",
-      "zone": "archives",
+      "zone": "terrace_skyline",
       "pos": [
-        23.2,
+        -6.0,
         0.0,
-        9.8
+        43.0
       ],
-      "yaw_deg": 90.0
+      "yaw_deg": 180.0
     },
     {
       "id": "charlie_06",
-      "zone": "archives",
+      "zone": "terrace_skyline",
       "pos": [
-        26.8,
+        -3.0,
         0.0,
-        11.5
+        43.5
       ],
-      "yaw_deg": 90.0
+      "yaw_deg": 180.0
     },
     {
-      "id": "delta_01",
-      "zone": "map_room",
-      "pos": [
-        -16.5,
-        0.0,
-        -1.8
-      ],
-      "yaw_deg": -90.0
-    },
-    {
-      "id": "delta_02",
-      "zone": "map_room",
-      "pos": [
-        -16.5,
-        0.0,
-        1.8
-      ],
-      "yaw_deg": -90.0
-    },
-    {
-      "id": "delta_03",
-      "zone": "map_room",
-      "pos": [
-        -21.5,
-        0.0,
-        -4.5
-      ],
-      "yaw_deg": -45.0
-    },
-    {
-      "id": "delta_04",
-      "zone": "map_room",
+      "id": "charlie_07",
+      "zone": "terrace_skyline",
       "pos": [
         -17.5,
         0.0,
-        7.8
-      ],
-      "yaw_deg": -135.0
-    },
-    {
-      "id": "echo_01",
-      "zone": "grand_hall",
-      "pos": [
-        -11.5,
-        4.6,
-        -10.0
+        45.0
       ],
       "yaw_deg": 180.0
     },
     {
-      "id": "echo_02",
-      "zone": "grand_hall",
+      "id": "delta_01",
+      "zone": "terrace_skyline",
       "pos": [
-        11.5,
-        4.6,
-        -10.0
+        3.0,
+        0.0,
+        43.5
       ],
       "yaw_deg": 180.0
     },
     {
-      "id": "echo_03",
-      "zone": "grand_hall",
+      "id": "delta_02",
+      "zone": "terrace_skyline",
       "pos": [
-        -2.2,
-        0.4,
-        -11.5
+        6.0,
+        0.0,
+        43.0
       ],
       "yaw_deg": 180.0
     },
     {
-      "id": "echo_04",
-      "zone": "grand_hall",
+      "id": "delta_03",
+      "zone": "terrace_skyline",
       "pos": [
-        2.2,
-        0.4,
-        -11.5
+        9.5,
+        0.0,
+        42.5
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "delta_04",
+      "zone": "terrace_skyline",
+      "pos": [
+        13.0,
+        0.0,
+        42.0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "delta_05",
+      "zone": "terrace_skyline",
+      "pos": [
+        16.5,
+        0.0,
+        41.5
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "delta_06",
+      "zone": "terrace_skyline",
+      "pos": [
+        20.0,
+        0.0,
+        41.0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "delta_07",
+      "zone": "terrace_skyline",
+      "pos": [
+        17.5,
+        0.0,
+        45.0
       ],
       "yaw_deg": 180.0
     }

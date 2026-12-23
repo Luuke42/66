@@ -414,7 +414,7 @@ func _build_visuals() -> void:
 
 
 func _is_mobile_light_budget() -> bool:
-	return XRManager.is_vr_active or RenderingServer.get_current_rendering_method() == "mobile"
+	return XRManager.is_vr_active() or RenderingServer.get_current_rendering_method() == "mobile"
 
 
 func _configure_bolt_light() -> void:

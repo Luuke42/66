@@ -2,7 +2,16 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.4.0`
+**Current Version:** `1.5.0`
+
+## Highlights in `v1.5.0`
+
+- **P0 Stability, Zero-Jitter & Crash Fixes (`0xc0000005`):** Disabled conflicting global `physics_interpolation` (eliminating `_process` vs `_physics_process` camera/mesh fighting), removed the per-trooper `TwoBoneIK3D` feedback loop (`LeftArmForegripIK`), kept `Hips` anchored instead of stripping vertical Y via `root_motion_track` during Jedi attacks/dodges, fixed `play_footstep(..., true)` type bugs on both Jedi and Trooper landings, added hysteresis to near-camera fade, and added safe Jolt `PhysicalBoneSimulator3D` teardown via `RagdollSystem.cleanup()`.
+- **Authentic *Order 42* / FotG Lightsaber Audio & Balanced Temple Acoustics:** Converted real Star Wars lightsaber hum (seamless 150 ms equal-power loop), ignite, retract, light/heavy swings, 4 clash variants, hit, and blaster deflect SFX to 44.1 kHz mono WAVs. Tamed excessive cathedral echo/reverb (`reverb_bus_amount` `0.10–0.20`, disabled feedback echo loop, dry local footsteps/hum/swings, tighter distant siege echo intervals).
+- **Borderless Fullscreen Default, Brighter Temple Lighting & Closer Camera:** Switched default window mode to borderless fullscreen (schema v2 migration, `ORDER66_WINDOWED=1` override for captures), lifted Temple ambient/exposure/moonlight/zone fill lighting with soft Map Room cloister fills and gentler vignette, and tightened third-person camera framing (`distance = 2.65 m`, `FOV = 68°`, closer aim & Force Grab framing).
+- **Separated Tactical Spawns & Slower, Disciplined 501st AI:** Default squad size reduced to **4 Clone Troopers** (scalable live from **`4–28`** right in the Main Menu or Settings; capped at `18` on Quest 3 standalone). Staged on the Exterior Terrace (`>= 42 m` from all 4 interior Jedi sanctuary spawns) with staggered opening advance waves, slower rifle-up tactical marching (`WALK_SPEED = 2.25 m/s`), rare cover-only sprinting, stationary burst stances, and longer cover peek/hide rhythms.
+- **Crowd Performance Overhaul (Smooth at Max 28 Troopers):** Shared prepared `AnimationLibrary` cache, lazy Jolt `PhysicalBone3D` ragdoll construction with active-ragdoll cap (`6` PC / `3` mobile), cached weapon manifest & per-frame actor lists, throttled AI obstacle raycasts & navmesh queries, centralized 3-tier trooper animation/mesh LOD director with hard shadow cap (`6` PC / `3` mobile) & AI flashlight budget (`4`), `Balanced` GTX 1650 default graphics preset, and tightened `2048` shadow maps / `64³` volumetric fog froxels.
+- **Full Gamepad Menu Navigation (`X` Confirm / `O` Back):** Added explicit `JOY_BUTTON_A`, `JOY_BUTTON_B`, D-Pad, and Left Stick bindings for `ui_accept`/`ui_cancel`/`ui_select`/navigation across Main Menu, Pause Menu, Settings, Controls, Multiplayer, Updates, Customizer, and Match End overlay.
 
 ## Highlights in `v1.4.0`
 
@@ -46,7 +55,7 @@ Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Phy
 
 ## Concept
 
-- **4 Jedi** (4 robe/armor bodies: Male Robes, Female Robes, Armored Jedi Knight, Jedi Sentinel Coat; 4 heads/helmets: Obi-Wan Kenobi, Anakin Skywalker, Mace Windu, Armored Jedi Helmet) vs **28 501st Phase II Clone Troopers** (6 selectable armor skins: Standard 501st, Commander Appo, Dogma, Hardcase, Medic Kix, and Tup) in the Coruscant Jedi Temple at night during Order 66.
+- **4 Jedi** (4 robe/armor bodies: Male Robes, Female Robes, Armored Jedi Knight, Jedi Sentinel Coat; 4 heads/helmets: Obi-Wan Kenobi, Anakin Skywalker, Mace Windu, Armored Jedi Helmet) vs **4–28 501st Phase II Clone Troopers** (default `4`, configurable in Main Menu & Settings; 6 selectable armor skins: Standard 501st, Commander Appo, Dogma, Hardcase, Medic Kix, and Tup) in the Coruscant Jedi Temple at night during Order 66.
 - Jedi play like a blend of *Ghost of Tsushima* lightsaber precision combat and *Star Wars: The Force Unleashed* telekinesis.
 - Clone Troopers play like *Tom Clancy's The Division* tactical cover shooting with *Battlefront*-style dodge rolls, vaulting, climbing, and first/third-person toggling.
 - **Respawn & Win Rules:**
@@ -94,6 +103,7 @@ Open `project.godot` in Godot 4.8 and run the main scene (`res://scenes/ui/main_
 | **Animations** | 56 Combat & Tactical Animations (60 FPS) | Order 66 Project | Original |
 | **Audio** | *Symphony No. 7 in A major, Op. 92: II. Allegretto* | Ludwig van Beethoven (via `order42`) | Public Domain / CC0 |
 | **Audio** | Procedural Combat & Temple SFX | Order 66 Project | Original |
+| **Audio** | Lightsaber & Blaster Deflect SFX | Order 42 / FotG Audio | AGPL-3.0 |
 | **Typography** | Cinzel Display Font | Natanael Gama | SIL OFL 1.1 |
 | **VR Extensions** | Godot OpenXR Vendors Plugin | GodotVR Contributors | MIT License |
 | **Engine & Physics** | Godot Engine 4.8 & Jolt Physics | Godot Contributors / J. Rouwe | MIT License |

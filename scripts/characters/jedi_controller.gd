@@ -477,7 +477,7 @@ func _post_move(delta: float) -> void:
 					camera_rig.call("add_landing_dip", lerpf(0.10, 0.24, impact_t))
 				if camera_rig != null:
 					camera_rig.add_shake(lerpf(0.06, 0.18, impact_t))
-				AudioManager.play_footstep("jedi", global_position, true)
+				AudioManager.play_footstep("jedi", global_position, -7.0)
 			_air_time = 0.0
 			_pre_land_vy = 0.0
 	else:

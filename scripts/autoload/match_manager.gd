@@ -27,9 +27,9 @@ var elapsed_time: float = 0.0
 var _pending_respawns: Array[Dictionary] = []
 
 
-func start_match(initial_jedi: int = 4, initial_troopers: int = 28, target_kills: int = -1) -> void:
+func start_match(initial_jedi: int = 4, initial_troopers: int = -1, target_kills: int = -1) -> void:
 	jedi_alive = initial_jedi
-	trooper_alive = initial_troopers
+	trooper_alive = initial_troopers if initial_troopers >= 0 else GameConfig.trooper_count
 	trooper_kills = 0
 	jedi_kills = 0
 	kill_target = target_kills if target_kills > 0 else GameConfig.trooper_kill_target
@@ -45,6 +45,14 @@ func stop_match() -> void:
 	match_active = false
 	_pending_respawns.clear()
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+
+
+func adjust_trooper_alive(delta: int) -> void:
+	if not match_active or delta == 0:
+		return
+	trooper_alive = maxi(1, trooper_alive + delta)
+	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_sync_state_to_clients()
 
 
 func _process(delta: float) -> void:

@@ -8,6 +8,8 @@ const OUT_PATH := "res://_renders/godot/quest3s_preview.png"
 
 func _initialize() -> void:
 	OS.set_environment("ORDER66_DISABLE_AUTO_UPDATE", "1")
+	OS.set_environment("ORDER66_WINDOWED", "1")
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
 	DisplayServer.window_set_size(Vector2i(1600, 900))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://_renders/godot"))
 	call_deferred("_capture")

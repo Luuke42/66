@@ -33,9 +33,12 @@ var _btn_main_menu: Button
 var _btn_quit: Button
 var _btn_controls_back: Button
 var _btn_settings_back: Button
+var _lbl_controls_match_note: Label
 var _set_opt_diff: OptionButton
 var _set_opt_qual: OptionButton
 var _set_opt_win: OptionButton
+var _set_sld_troopers: HSlider
+var _set_lbl_troopers: Label
 var _set_sld_master: HSlider
 var _set_sld_music: HSlider
 var _set_sld_sfx: HSlider
@@ -93,6 +96,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _is_open and (_controls_card.visible or (is_instance_valid(_settings_card) and _settings_card.visible)):
+		if is_instance_valid(_settings_card) and _settings_card.visible:
+			GameConfig.save_settings()
 		_show_main_pause_card()
 		get_viewport().set_input_as_handled()
 		return
@@ -267,6 +272,13 @@ func _build_pause_card() -> void:
 	_btn_quit.pressed.connect(_on_quit_pressed)
 	vbox.add_child(_btn_quit)
 
+	var pad_hint := Label.new()
+	pad_hint.text = "X / Enter: Confirm   ·   O / Esc: Back"
+	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pad_hint.add_theme_font_size_override("font_size", 11)
+	pad_hint.add_theme_color_override("font_color", COL_MUTED)
+	vbox.add_child(pad_hint)
+
 
 func _build_controls_reference_card() -> void:
 	_controls_card = PanelContainer.new()
@@ -361,12 +373,12 @@ func _build_controls_reference_card() -> void:
 	deflect_note.add_theme_color_override("font_color", COL_MUTED)
 	right_col.add_child(deflect_note)
 
-	var match_note := Label.new()
-	match_note.text = "\nMatch Rules:\n• 4 Jedi vs 28 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % GameConfig.trooper_kill_target
-	match_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	match_note.add_theme_font_size_override("font_size", 12)
-	match_note.add_theme_color_override("font_color", COL_MUTED)
-	right_col.add_child(match_note)
+	_lbl_controls_match_note = Label.new()
+	_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
+	_lbl_controls_match_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_controls_match_note.add_theme_font_size_override("font_size", 12)
+	_lbl_controls_match_note.add_theme_color_override("font_color", COL_MUTED)
+	right_col.add_child(_lbl_controls_match_note)
 
 
 func _add_control_table(parent: VBoxContainer, title: String, accent: Color, rows: Array) -> void:
@@ -440,7 +452,9 @@ func _show_settings_card() -> void:
 	if is_instance_valid(_settings_card):
 		_refresh_settings_ui()
 		_settings_card.visible = true
-	if is_instance_valid(_btn_settings_back):
+	if is_instance_valid(_set_opt_diff):
+		_set_opt_diff.grab_focus()
+	elif is_instance_valid(_btn_settings_back):
 		_btn_settings_back.grab_focus()
 
 
@@ -484,6 +498,14 @@ func _build_settings_card() -> void:
 
 	_set_opt_diff = _add_option_row(list, "AI Difficulty", GameConfig.DIFFICULTY_NAMES, func(idx: int):
 		GameConfig.difficulty = idx; GameConfig.apply_settings(); GameConfig.save_settings())
+	var trooper_row := _add_slider_value_row(list, "501st Troopers", float(GameConfig.MIN_TROOPER_COUNT), float(GameConfig.MAX_TROOPER_COUNT), 2.0, func(v: float):
+		GameConfig.trooper_count = int(roundf(v))
+		if is_instance_valid(_set_lbl_troopers):
+			_set_lbl_troopers.text = "%d" % GameConfig.trooper_count
+		GameConfig.apply_settings()
+		GameConfig.save_settings())
+	_set_sld_troopers = trooper_row["slider"] as HSlider
+	_set_lbl_troopers = trooper_row["label"] as Label
 	_set_opt_qual = _add_option_row(list, "Graphics Preset", GameConfig.QUALITY_PRESETS, func(idx: int):
 		GameConfig.quality_preset = GameConfig.QUALITY_PRESETS[idx]; GameConfig.apply_settings(); GameConfig.save_settings())
 	_set_opt_win = _add_option_row(list, "Window Mode", ["Windowed", "Borderless", "Fullscreen"], func(idx: int):
@@ -557,9 +579,38 @@ func _add_slider_row(parent: VBoxContainer, label_text: String, lo: float, hi: f
 	return sld
 
 
+func _add_slider_value_row(parent: VBoxContainer, label_text: String, lo: float, hi: float, step: float, on_changed: Callable) -> Dictionary:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(180, 0)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", COL_TEXT)
+	row.add_child(lbl)
+	var sld := HSlider.new()
+	sld.min_value = lo
+	sld.max_value = hi
+	sld.step = step
+	sld.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sld.value_changed.connect(on_changed)
+	row.add_child(sld)
+	var val_lbl := Label.new()
+	val_lbl.custom_minimum_size = Vector2(42, 0)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	val_lbl.add_theme_font_size_override("font_size", 14)
+	val_lbl.add_theme_color_override("font_color", COL_GOLD)
+	row.add_child(val_lbl)
+	parent.add_child(row)
+	return {"slider": sld, "label": val_lbl}
+
+
 func _refresh_settings_ui() -> void:
 	if is_instance_valid(_set_opt_diff):
 		_set_opt_diff.selected = clampi(GameConfig.difficulty, 0, GameConfig.DIFFICULTY_NAMES.size() - 1)
+	if is_instance_valid(_set_sld_troopers):
+		_set_sld_troopers.set_value_no_signal(float(GameConfig.trooper_count))
+	if is_instance_valid(_set_lbl_troopers):
+		_set_lbl_troopers.text = "%d" % GameConfig.trooper_count
 	if is_instance_valid(_set_opt_qual):
 		var qi := GameConfig.QUALITY_PRESETS.find(GameConfig.quality_preset)
 		_set_opt_qual.selected = qi if qi >= 0 else 0
@@ -604,6 +655,8 @@ func _show_controls_card() -> void:
 	_menu_card.visible = false
 	if is_instance_valid(_settings_card):
 		_settings_card.visible = false
+	if is_instance_valid(_lbl_controls_match_note):
+		_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_controls_card.visible = true
 	if is_instance_valid(_btn_controls_back):
 		_btn_controls_back.grab_focus()

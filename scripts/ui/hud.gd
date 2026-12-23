@@ -125,6 +125,13 @@ func _exit_tree() -> void:
 		MatchManager.match_ended.disconnect(_on_match_ended)
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(_end_overlay) and _end_overlay.visible:
+		if event.is_action_pressed("ui_cancel"):
+			_on_main_menu_pressed()
+			get_viewport().set_input_as_handled()
+
+
 func _disconnect_player_signals() -> void:
 	if is_instance_valid(_player) and _player.has_signal("health_changed") and _player.is_connected("health_changed", _on_player_health_changed):
 		_player.disconnect("health_changed", _on_player_health_changed)

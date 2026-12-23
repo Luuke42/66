@@ -1456,6 +1456,13 @@ func _build_ui() -> void:
 	_btn_save.pressed.connect(_on_save_and_back)
 	actions.add_child(_btn_save)
 
+	var pad_hint := Label.new()
+	pad_hint.text = "X Confirm  ·  O Back  ·  L1 / R1 Switch Tab"
+	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pad_hint.add_theme_font_size_override("font_size", 11)
+	pad_hint.add_theme_color_override("font_color", COL_MUTED)
+	outer.add_child(pad_hint)
+
 
 func _add_cycle_selector(parent: VBoxContainer, caption: String, on_step: Callable) -> Dictionary:
 	var cap := Label.new()
@@ -1556,9 +1563,15 @@ func _select_blade_color(color_id: String) -> void:
 
 func _on_mode_tab_pressed(mode: String) -> void:
 	if _mode == mode:
+		var target := _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
+		if is_instance_valid(target):
+			target.grab_focus()
 		return
 	AudioManager.play_2d("flashlight_click", -9.0)
 	set_mode(mode)
+	var focus_btn := _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
+	if is_instance_valid(focus_btn):
+		focus_btn.grab_focus()
 
 
 func _apply_mode_state(move_focus: bool) -> void:

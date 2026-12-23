@@ -25,6 +25,10 @@ const DEFAULT_LINEAR_DAMP := 0.25
 const DEFAULT_ANGULAR_DAMP := 1.8
 const DEFAULT_FRICTION := 0.80
 const DEFAULT_BOUNCE := 0.08
+const MAX_ACTIVE_RAGDOLLS_PC := 6
+const MAX_ACTIVE_RAGDOLLS_MOBILE := 3
+
+static var _active_ragdolls: Array[RagdollSystem] = []
 
 ## 11-limb canonical rig chain for Order66Rig / clone_501st.
 const LIMB_SPECS := [
@@ -135,20 +139,42 @@ var _active: bool = false
 var _cached_posed_rots: Array[Quaternion] = []
 var _cached_hips_pos: Vector3 = Vector3.ZERO
 var _has_posed_cache: bool = false
+var _bound_limb_specs: Array[Dictionary] = []
 
 
-## Builds (or cleanly rebuilds) the 11-limb ragdoll rig on the given Skeleton3D.
+## Caches limb bone indices without spawning Jolt PhysicalBone3D nodes until start_ragdoll().
 func bind_skeleton(skel: Skeleton3D, owner_char: Node3D = null) -> bool:
 	_clear_simulator()
 	_skeleton = skel
 	_owner_char = owner_char
 	_active = false
 	is_permanent_dead = false
+	_bound_limb_specs.clear()
 	if _skeleton == null:
 		return false
 
 	_hips_idx = _skeleton.find_bone("Hips")
 	if _hips_idx < 0:
+		return false
+
+	for spec in LIMB_SPECS:
+		var bone_name := str(spec["bone"])
+		var b_idx := _skeleton.find_bone(bone_name)
+		if b_idx < 0:
+			continue
+		var child_idx := _find_first_bone(spec["child"])
+		_bound_limb_specs.append({
+			"spec": spec,
+			"b_idx": b_idx,
+			"child_idx": child_idx,
+		})
+	return _bound_limb_specs.size() >= 6
+
+
+func _ensure_simulator_built() -> bool:
+	if _simulator != null and is_instance_valid(_simulator) and not _bones.is_empty():
+		return true
+	if _skeleton == null or not is_instance_valid(_skeleton) or _bound_limb_specs.is_empty():
 		return false
 
 	_simulator = PhysicalBoneSimulator3D.new()
@@ -164,13 +190,10 @@ func bind_skeleton(skel: Skeleton3D, owner_char: Node3D = null) -> bool:
 
 	_ensure_modifier_order()
 
-	for spec in LIMB_SPECS:
+	for entry in _bound_limb_specs:
+		var spec: Dictionary = entry["spec"]
 		var bone_name := str(spec["bone"])
-		var b_idx := _skeleton.find_bone(bone_name)
-		if b_idx < 0:
-			continue
-		var child_idx := _find_first_bone(spec["child"])
-		var pb := _build_limb(b_idx, child_idx, spec)
+		var pb := _build_limb(int(entry["b_idx"]), int(entry["child_idx"]), spec)
 		if pb == null:
 			continue
 		_simulator.add_child(pb)
@@ -182,7 +205,6 @@ func bind_skeleton(skel: Skeleton3D, owner_char: Node3D = null) -> bool:
 
 	if _skeleton != null and not _skeleton.skeleton_updated.is_connected(_on_skeleton_updated):
 		_skeleton.skeleton_updated.connect(_on_skeleton_updated)
-	# Ensure all limbs start completely inert until triggered.
 	_set_bones_collision(false)
 	_simulator.active = false
 	return _bones.size() >= 6
@@ -208,10 +230,34 @@ func is_face_down() -> bool:
 	return false
 
 
+func _exit_tree() -> void:
+	cleanup()
+
+
+## Safely stops Jolt simulation and tears down PhysicalBone3D nodes before freeing the character.
+func cleanup() -> void:
+	_active_ragdolls.erase(self)
+	_active = false
+	is_permanent_dead = false
+	_has_posed_cache = false
+	_set_bones_collision(false)
+	if _recover_mod != null and is_instance_valid(_recover_mod):
+		_recover_mod.cancel()
+	if _simulator != null and is_instance_valid(_simulator):
+		_simulator.physical_bones_stop_simulation()
+		_simulator.active = false
+	_clear_simulator()
+
+
 func _clear_simulator() -> void:
+	_active_ragdolls.erase(self)
 	if _skeleton != null and is_instance_valid(_skeleton) and _skeleton.skeleton_updated.is_connected(_on_skeleton_updated):
 		_skeleton.skeleton_updated.disconnect(_on_skeleton_updated)
 	_has_posed_cache = false
+	for pb in _bones:
+		if pb != null and is_instance_valid(pb):
+			pb.collision_layer = 0
+			pb.collision_mask = 0
 	_bones.clear()
 	_hips_pb = null
 	_spine_pb = null
@@ -222,6 +268,7 @@ func _clear_simulator() -> void:
 	_recover_mod = null
 	if _simulator != null and is_instance_valid(_simulator):
 		_simulator.physical_bones_stop_simulation()
+		_simulator.active = false
 		if _simulator.get_parent() != null:
 			_simulator.get_parent().remove_child(_simulator)
 		_simulator.queue_free()
@@ -330,9 +377,11 @@ func _set_bones_collision(enabled: bool) -> void:
 
 ## Starts physics simulation on all 11 limbs (or seamlessly upgrades an active thrown ragdoll to dead).
 func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_impulse: Vector3 = Vector3.ZERO, permanent_dead: bool = false, initial_ang_vel: Vector3 = Vector3.ZERO) -> bool:
-	if _simulator == null or _skeleton == null or _bones.is_empty():
+	if not is_inside_tree():
 		return false
-	if not is_inside_tree() or not _simulator.is_inside_tree():
+	if not _ensure_simulator_built():
+		return false
+	if _simulator == null or _skeleton == null or _bones.is_empty() or not _simulator.is_inside_tree():
 		return false
 
 	if _active:
@@ -343,6 +392,25 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 
 	if _recover_mod != null:
 		_recover_mod.cancel()
+
+	# Prune stale refs and enforce active Jolt ragdoll budget by sleeping oldest dead corpses.
+	for i in range(_active_ragdolls.size() - 1, -1, -1):
+		if _active_ragdolls[i] == null or not is_instance_valid(_active_ragdolls[i]):
+			_active_ragdolls.remove_at(i)
+	var cap := MAX_ACTIVE_RAGDOLLS_MOBILE if XRManager.is_quest_standalone() else MAX_ACTIVE_RAGDOLLS_PC
+	while _active_ragdolls.size() >= cap:
+		var evicted := false
+		for i in _active_ragdolls.size():
+			var old := _active_ragdolls[i]
+			if old != self and is_instance_valid(old) and old.is_permanent_dead:
+				old._sleep_bodies()
+				_active_ragdolls.remove_at(i)
+				evicted = true
+				break
+		if not evicted:
+			break
+	if not _active_ragdolls.has(self):
+		_active_ragdolls.append(self)
 
 	_ensure_modifier_order()
 	is_permanent_dead = permanent_dead
@@ -435,6 +503,7 @@ func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
 	_set_bones_collision(false)
 	_active = false
 	is_permanent_dead = false
+	_active_ragdolls.erase(self)
 
 	if _owner_char != null:
 		var ap = _owner_char.get("anim_player")
@@ -445,12 +514,20 @@ func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
 		_recover_mod.begin_blend(start_rots, _hips_idx, start_hips, blend_sec)
 
 
+func _sleep_bodies() -> void:
+	for pb in _bones:
+		if pb != null and is_instance_valid(pb):
+			var rid := pb.get_rid()
+			if rid.is_valid():
+				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, true)
+
+
 func is_active() -> bool:
 	return _active
 
 
 func get_bone_count() -> int:
-	return _bones.size()
+	return _bones.size() if not _bones.is_empty() else _bound_limb_specs.size()
 
 
 func get_hips_world_position() -> Vector3:
