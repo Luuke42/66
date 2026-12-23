@@ -21,8 +21,8 @@ import tempfile
 from pathlib import Path
 
 import bpy
-from mathutils import Euler, Matrix, Vector
-from PIL import Image, ImageDraw, ImageFont
+from mathutils import Euler, Matrix, Quaternion, Vector
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 ROOT = Path(r"C:\Users\roese\Documents\Modding\order66")
 CHAR_DIR = ROOT / "assets" / "characters"
@@ -35,8 +35,10 @@ GIF_DIR.mkdir(parents=True, exist_ok=True)
 
 RES_X = 640
 RES_Y = 360
-FRAME_STEP = 4  # 60 FPS source -> 15 FPS real-time playback
-GIF_FRAME_MS = 67
+SOURCE_FPS = 60
+FRAME_STEP = 3       # 60 FPS source / 3 = exact 20.0 FPS real-time playback
+GIF_FRAME_MS = 50    # Exact GIF 10ms centisecond step -> 1.00x real-time (0.0% drift)
+TRANSITION_FRAMES = 7  # 0.35s smooth SLERP pose crossfade between consecutive clips
 
 
 def get_font(size: int = 16):
@@ -59,6 +61,9 @@ def reset_scene() -> None:
 
 def configure_eevee(res_x: int, res_y: int, bg_rgb=(0.045, 0.055, 0.082)) -> bpy.types.Scene:
     scene = bpy.context.scene
+    # Critical: set 60 FPS BEFORE importing any .glb so glTF animations keep their exact 60 FPS frame ranges!
+    scene.render.fps = SOURCE_FPS
+    scene.render.fps_base = 1.0
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.resolution_x = res_x
     scene.render.resolution_y = res_y
@@ -188,41 +193,8 @@ def parent_to_bone_world(
     return pivot
 
 
-def align_saber_to_hand(saber_group: bpy.types.Object, arm: bpy.types.Object) -> None:
-    """Seat the saber hilt inside the right palm pointing forward/up naturally with the hand bone."""
-    rh = arm.pose.bones.get("RightHand")
-    lh = arm.pose.bones.get("LeftHand")
-    if rh is None:
-        return
-    rh_mat = arm.matrix_world @ rh.matrix
-    rh_pos = rh_mat.to_translation()
-    hand_y = (rh_mat.to_3x3() @ Vector((0.0, 1.0, 0.0))).normalized()
-    # Blade points perpendicular to the forearm across the knuckles (natural katana/saber grip)
-    hand_x = (rh_mat.to_3x3() @ Vector((1.0, 0.0, 0.0))).normalized()
-    hand_z = (rh_mat.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized()
-    blade_dir = (hand_z * 0.85 + hand_y * 0.25 + Vector((0.0, 0.0, 0.35))).normalized()
-    if lh is not None:
-        lh_pos = arm.matrix_world @ lh.head
-        # When both hands are close together, bias blade cleanly upward & forward away from face
-        if (lh_pos - rh_pos).length < 0.38:
-            blade_dir = (blade_dir + Vector((0.15, -0.55, 0.45))).normalized()
-    ref_x = blade_dir.cross(hand_y)
-    if ref_x.length < 0.05:
-        ref_x = blade_dir.cross(hand_x)
-    ref_x.normalize()
-    ref_y = blade_dir.cross(ref_x).normalized()
-    # Hilt +Z is the blade emitter axis.
-    rot_mat = Matrix((
-        (ref_x.x, ref_y.x, blade_dir.x, 0.0),
-        (ref_x.y, ref_y.y, blade_dir.y, 0.0),
-        (ref_x.z, ref_y.z, blade_dir.z, 0.0),
-        (0.0, 0.0, 0.0, 1.0),
-    ))
-    grip_pos = rh_pos + hand_y * 0.075 - hand_z * 0.02
-    saber_group.matrix_world = Matrix.Translation(grip_pos) @ rot_mat
-
-
 def build_lightsaber_mesh(arm: bpy.types.Object, bone_name: str = "RightHand") -> bpy.types.Object:
+    """Attach the Guardian lightsaber rigidly to RightHand +X (exact animated blade axis on Order66Rig)."""
     hilt_objs = import_glb_objects(WPN_DIR / "hilt_guardian.glb")
     cleanup_helper_icospheres(hilt_objs)
     # Create glowing white-core blue plasma blade aligned with hilt +Z
@@ -265,7 +237,18 @@ def build_lightsaber_mesh(arm: bpy.types.Object, bone_name: str = "RightHand") -
         o.parent = saber_group
         o.matrix_parent_inverse = Matrix.Identity(4)
 
-    # Unparented world-aligned saber pivot driven per-frame by align_saber_to_hand().
+    # Rigidly parent SaberPivot to RightHand bone aligned along RightHand +X (matching build_animations.py):
+    # Rotate hilt +Z by +90 deg around local Y -> RightHand +X, seated snugly in the right palm.
+    b_rh = arm.data.bones[bone_name]
+    saber_group.parent = arm
+    saber_group.parent_type = "BONE"
+    saber_group.parent_bone = bone_name
+    saber_group.matrix_parent_inverse = Matrix.Translation((0.0, -b_rh.length, 0.0))
+    saber_group.matrix_basis = (
+        Matrix.Translation((-0.05, 0.045, 0.025))
+        @ Matrix.Rotation(math.pi / 2.0, 4, "Y")
+    )
+    bpy.context.view_layer.update()
     return saber_group
 
 
@@ -321,8 +304,9 @@ def align_rifle_to_hands(rifle_root: bpy.types.Object, arm: bpy.types.Object, cl
         return
     rh_pos = arm.matrix_world @ rh.head
     lh_pos = arm.matrix_world @ lh.head
-    # For single-hand or force-grabbed clips, keep a clean right-hand follow orientation
-    if "force_grabbed" in clip_name or "vault" in clip_name:
+    hand_sep = (lh_pos - rh_pos).length
+    # For single-hand, force-grabbed, vault, or wide-spread 2m ledge climb frames, follow right hand cleanly
+    if "force_grabbed" in clip_name or "vault" in clip_name or ("climb" in clip_name and hand_sep > 0.40):
         fwd = (arm.matrix_world.to_3x3() @ rh.y_axis).normalized()
         up_hint = Vector((0.0, 0.0, 1.0))
     else:
@@ -347,15 +331,47 @@ def align_rifle_to_hands(rifle_root: bpy.types.Object, arm: bpy.types.Object, cl
     rifle_root.matrix_world = Matrix.Translation(pos) @ rot_mat
 
 
+def capture_pose(arm: bpy.types.Object) -> dict[str, tuple[Vector, Quaternion]]:
+    """Snapshot local bone locations and normalized quaternions for smooth SLERP crossfades."""
+    snap: dict[str, tuple[Vector, Quaternion]] = {}
+    for pb in arm.pose.bones:
+        if pb.rotation_mode == "QUATERNION":
+            q = pb.rotation_quaternion.copy().normalized()
+        else:
+            q = pb.rotation_euler.to_quaternion().normalized()
+        snap[pb.name] = (pb.location.copy(), q)
+    return snap
+
+
+def apply_blended_pose(
+    arm: bpy.types.Object,
+    pose_a: dict[str, tuple[Vector, Quaternion]],
+    pose_b: dict[str, tuple[Vector, Quaternion]],
+    t: float,
+) -> None:
+    """Apply shortest-arc quaternion SLERP across all pose bones + linear Hips location lerp."""
+    if arm.animation_data is not None:
+        arm.animation_data.action = None
+    st = t * t * (3.0 - 2.0 * t)
+    for pb in arm.pose.bones:
+        loc_a, qa = pose_a[pb.name]
+        loc_b, qb = pose_b[pb.name]
+        if qa.dot(qb) < 0.0:
+            qb = -qb
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = qa.slerp(qb, st).normalized()
+        pb.location = loc_a.lerp(loc_b, st)
+
+
 def annotate_frame(img_path: Path, title_text: str, clip_label: str) -> Image.Image:
     im = Image.open(img_path).convert("RGB")
     draw = ImageDraw.Draw(im, "RGBA")
     bar_h = 34
     draw.rectangle([(0, RES_Y - bar_h), (RES_X, RES_Y)], fill=(10, 14, 24, 215))
     draw.line([(0, RES_Y - bar_h), (RES_X, RES_Y - bar_h)], fill=(235, 198, 108, 160), width=1)
-    f_title = get_font(14)
+    f_title = get_font(13)
     f_clip = get_font(13)
-    draw.text((14, RES_Y - bar_h + 9), title_text, fill=(235, 198, 108, 255), font=f_title)
+    draw.text((14, RES_Y - bar_h + 10), title_text, fill=(235, 198, 108, 255), font=f_title)
     bbox = draw.textbbox((0, 0), clip_label, font=f_clip)
     cw = bbox[2] - bbox[0]
     draw.text((RES_X - cw - 14, RES_Y - bar_h + 10), clip_label, fill=(130, 208, 255, 255), font=f_clip)
@@ -365,8 +381,29 @@ def annotate_frame(img_path: Path, title_text: str, clip_label: str) -> Image.Im
 def save_gif(frames: list[Image.Image], out_path: Path) -> float:
     if not frames:
         raise RuntimeError(f"No frames rendered for {out_path}")
-    # Convert to optimized adaptive 128-color palette for crisp edges & compact file size.
-    pal_frames = [f.convert("P", palette=Image.Palette.ADAPTIVE, colors=128) for f in frames]
+    # Build one shared 192-color global palette from up to 16 evenly spaced frames so static
+    # studio pixels stay identical across frames (3-4x smaller GIFs, zero background flicker).
+    step = max(1, len(frames) // 16)
+    samples = frames[::step][:16]
+    sw, sh = samples[0].size
+    mosaic = Image.new("RGB", (sw, sh * len(samples)))
+    for i, s in enumerate(samples):
+        mosaic.paste(s, (0, i * sh))
+    num_colors = 192
+    master_pal = mosaic.quantize(colors=num_colors, method=Image.Quantize.MEDIANCUT)
+    pal_frames = [f.quantize(palette=master_pal, dither=Image.Dither.NONE) for f in frames]
+
+    # Guard against Pillow optimize=True merging identical consecutive frames (which doubles
+    # duration to 100ms): toggle a single bottom-right dark-bar corner pixel ONLY when two
+    # consecutive frames are pixel-identical, preserving exact 50ms uniform frame cadence.
+    pal_rgb = master_pal.getpalette()[: num_colors * 3]
+    lums = sorted(range(num_colors), key=lambda idx: pal_rgb[3 * idx] + pal_rgb[3 * idx + 1] + pal_rgb[3 * idx + 2])
+    c0, c1 = lums[0], lums[1]
+    for i in range(1, len(pal_frames)):
+        if ImageChops.difference(pal_frames[i - 1], pal_frames[i]).getbbox() is None:
+            px = pal_frames[i].load()
+            px[sw - 1, sh - 1] = c1 if px[sw - 1, sh - 1] == c0 else c0
+
     pal_frames[0].save(
         out_path,
         format="GIF",
@@ -375,11 +412,29 @@ def save_gif(frames: list[Image.Image], out_path: Path) -> float:
         duration=GIF_FRAME_MS,
         loop=0,
         optimize=True,
-        disposal=2,
+        disposal=1,
     )
     mb = out_path.stat().st_size / (1024 * 1024)
-    print(f"[GIF] {out_path.name}: {len(frames)} frames, {mb:.2f} MB")
+    total_sec = len(frames) * GIF_FRAME_MS / 1000.0
+    print(f"[GIF] {out_path.name}: {len(frames)} frames ({total_sec:.2f}s @ {1000 // GIF_FRAME_MS} FPS), {mb:.2f} MB")
     return mb
+
+
+def build_clip_sample_frames(clip_name: str, f0: int, f1: int) -> list[int]:
+    """Select exact 60 FPS source frames at FRAME_STEP intervals with readable pacing for looping idles/runs."""
+    span = max(1, f1 - f0)
+    # Keep looping idles clearly readable (~1.5-1.6s) and short run/grab/air loops rhythmic (~1.0-1.4s)
+    if "idle" in clip_name:
+        target_end = min(f1, f0 + 96)
+        return list(range(f0, target_end + 1, FRAME_STEP))
+    if "grab_hold" in clip_name or clip_name.endswith("_run"):
+        total_src = 84  # 1.40s readable showcase loop
+        return [f0 + (offset % span) for offset in range(0, total_src + 1, FRAME_STEP)]
+    if "jump_air" in clip_name:
+        total_src = 60  # 1.00s midair showcase loop
+        return [f0 + (offset % span) for offset in range(0, total_src + 1, FRAME_STEP)]
+    sampled = list(range(f0, f1 + 1, FRAME_STEP))
+    return sampled if sampled else [f0]
 
 
 def render_sequence(
@@ -391,36 +446,57 @@ def render_sequence(
     out_gif: Path,
     tmp_dir: Path,
     rifle_root: bpy.types.Object | None = None,
-    saber_root: bpy.types.Object | None = None,
 ) -> list[Image.Image]:
-    frames: list[Image.Image] = []
-    tmp_png = tmp_dir / "frame.png"
+    # Pre-resolve clips and snapshot start/end poses for seamless 0.35s (7-frame) crossfades
+    resolved: list[tuple[str, str, bpy.types.Action, list[int], dict, dict]] = []
     for clip_name, display_label in clips:
         act = find_action(actions_map, clip_name)
         if act is None:
             print(f"[WARN] Clip not found: {clip_name}")
             continue
-        assign_action(arm, act)
         f0 = int(math.floor(act.frame_range[0]))
         f1 = int(math.ceil(act.frame_range[1]))
-        # Cap long idle loops cleanly to ~1.0s (60 frames) so every GIF stays punchy & compact
-        if "idle" in clip_name or "grab_hold" in clip_name or "run" in clip_name:
-            f1 = min(f1, f0 + 60)
-        sampled = list(range(f0, f1 + 1, FRAME_STEP))
-        if not sampled:
-            sampled = [f0]
+        sampled = build_clip_sample_frames(clip_name, f0, f1)
+        assign_action(arm, act)
+        scene.frame_set(sampled[0])
+        bpy.context.view_layer.update()
+        start_pose = capture_pose(arm)
+        scene.frame_set(sampled[-1])
+        bpy.context.view_layer.update()
+        end_pose = capture_pose(arm)
+        resolved.append((clip_name, display_label, act, sampled, start_pose, end_pose))
+
+    frames: list[Image.Image] = []
+    tmp_png = tmp_dir / "frame.png"
+    n_clips = len(resolved)
+    for idx, (clip_name, display_label, act, sampled, _, end_pose) in enumerate(resolved):
+        assign_action(arm, act)
         for fr in sampled:
             scene.frame_set(fr)
             bpy.context.view_layer.update()
             if rifle_root is not None:
                 align_rifle_to_hands(rifle_root, arm, clip_name)
                 bpy.context.view_layer.update()
-            if saber_root is not None:
-                align_saber_to_hand(saber_root, arm)
-                bpy.context.view_layer.update()
             scene.render.filepath = str(tmp_png)
             bpy.ops.render.render(write_still=True)
             frames.append(annotate_frame(tmp_png, title, display_label))
+
+        # Smooth 0.35s (7-frame) SLERP crossfade into the next clip (and loop return to clip 0)
+        if n_clips > 1:
+            next_name, next_label, _, _, next_start_pose, _ = resolved[(idx + 1) % n_clips]
+            for step in range(1, TRANSITION_FRAMES + 1):
+                t = step / float(TRANSITION_FRAMES + 1)
+                apply_blended_pose(arm, end_pose, next_start_pose, t)
+                bpy.context.view_layer.update()
+                if rifle_root is not None:
+                    active_clip_hint = next_name if t >= 0.5 else clip_name
+                    align_rifle_to_hands(rifle_root, arm, active_clip_hint)
+                    bpy.context.view_layer.update()
+                scene.render.filepath = str(tmp_png)
+                bpy.ops.render.render(write_still=True)
+                lbl = next_label if t >= 0.5 else display_label
+                frames.append(annotate_frame(tmp_png, title, lbl))
+
     save_gif(frames, out_gif)
     return frames
 
@@ -446,9 +522,15 @@ def render_jedi_gifs(tmp_dir: Path) -> dict[str, list[Image.Image]]:
     cleanup_helper_icospheres(hood_objs)
     parent_to_bone_world(hood_objs, arm, "Head", HEAD_PIVOT_BLENDER)
 
-    saber_group = build_lightsaber_mesh(arm, "RightHand")
+    build_lightsaber_mesh(arm, "RightHand")
     actions_map = load_actions_from_lib(ANIM_DIR / "jedi_anim_lib.glb")
-    print(f"[JEDI] Loaded {len(actions_map)} actions")
+    idle_act = find_action(actions_map, "jedi_idle_ready")
+    if idle_act is None or round(idle_act.frame_range[1]) < 100:
+        raise RuntimeError(
+            f"60 FPS glTF import guard failed for jedi_idle_ready: "
+            f"frame_range={idle_act.frame_range if idle_act else None} (scene.fps={scene.render.fps})"
+        )
+    print(f"[JEDI] Loaded {len(actions_map)} actions @ {scene.render.fps} FPS (idle end={idle_act.frame_range[1]:.1f})")
 
     results = {}
     results["jedi_combat_combo"] = render_sequence(
@@ -463,10 +545,9 @@ def render_jedi_gifs(tmp_dir: Path) -> dict[str, list[Image.Image]]:
             ("jedi_deflect_mid", "Deflect / Perfect Parry"),
             ("jedi_dodge_r", "Directional Dodge"),
         ],
-        "JEDI COMBAT  |  GHOST OF TSUSHIMA STYLE",
+        "JEDI COMBAT  |  1.0x REAL-TIME (20 FPS)",
         GIF_DIR / "jedi_combat_combo.gif",
         tmp_dir,
-        saber_root=saber_group,
     )
     results["jedi_force_and_jump"] = render_sequence(
         scene,
@@ -482,10 +563,9 @@ def render_jedi_gifs(tmp_dir: Path) -> dict[str, list[Image.Image]]:
             ("jedi_jump_air", "Force Jump Air"),
             ("jedi_jump_land", "Force Jump Land"),
         ],
-        "JEDI FORCE POWERS & JUMP",
+        "JEDI FORCE & JUMP  |  1.0x REAL-TIME (20 FPS)",
         GIF_DIR / "jedi_force_and_jump.gif",
         tmp_dir,
-        saber_root=saber_group,
     )
     return results
 
@@ -512,7 +592,13 @@ def render_trooper_gifs(tmp_dir: Path) -> dict[str, list[Image.Image]]:
         o.matrix_parent_inverse = Matrix.Identity(4)
 
     actions_map = load_actions_from_lib(ANIM_DIR / "trooper_anim_lib.glb")
-    print(f"[TROOPER] Loaded {len(actions_map)} actions")
+    tr_idle = find_action(actions_map, "trooper_idle_rifle")
+    if tr_idle is None or round(tr_idle.frame_range[1]) < 100:
+        raise RuntimeError(
+            f"60 FPS glTF import guard failed for trooper_idle_rifle: "
+            f"frame_range={tr_idle.frame_range if tr_idle else None} (scene.fps={scene.render.fps})"
+        )
+    print(f"[TROOPER] Loaded {len(actions_map)} actions @ {scene.render.fps} FPS (idle end={tr_idle.frame_range[1]:.1f})")
 
     results = {}
     results["trooper_division_cover"] = render_sequence(
@@ -527,7 +613,7 @@ def render_trooper_gifs(tmp_dir: Path) -> dict[str, list[Image.Image]]:
             ("trooper_cover_peek_aim_r", "High Cover Peek Aim"),
             ("trooper_run", "Tactical Run"),
         ],
-        "501ST TROOPER  |  DIVISION COVER",
+        "501ST COVER  |  1.0x REAL-TIME (20 FPS)",
         GIF_DIR / "trooper_division_cover.gif",
         tmp_dir,
         rifle_root=rifle_root,
@@ -543,7 +629,7 @@ def render_trooper_gifs(tmp_dir: Path) -> dict[str, list[Image.Image]]:
             ("trooper_melee_bash", "Melee Bash"),
             ("trooper_force_grabbed", "Force Grabbed"),
         ],
-        "501ST TROOPER  |  MOBILITY & COMBAT",
+        "501ST MOBILITY  |  1.0x REAL-TIME (20 FPS)",
         GIF_DIR / "trooper_battlefront_mobility.gif",
         tmp_dir,
         rifle_root=rifle_root,
@@ -590,7 +676,7 @@ def render_heads_sheet_1x3(tmp_dir: Path) -> None:
     hdr = 52
     sheet = Image.new("RGB", (cw * 3 + pad * 4, ch + hdr + pad * 2), (16, 20, 28))
     sdraw = ImageDraw.Draw(sheet)
-    sdraw.text((pad, 14), "ORDER 66  |  CURATED JEDI HEADS (v0.2.0 — Obi-Wan, Anakin, Mace Windu)", fill=(235, 198, 108), font=get_font(20))
+    sdraw.text((pad, 14), "ORDER 66  |  CURATED JEDI HEADS (v1.1.0 — Obi-Wan, Anakin, Mace Windu)", fill=(235, 198, 108), font=get_font(20))
     for i, pan in enumerate(panels):
         sheet.paste(pan, (pad + i * (cw + pad), hdr + pad))
     out_sheet = RENDERS_DIR / "char_jedi_heads_sheet.png"

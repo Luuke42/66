@@ -68,8 +68,8 @@ const DEFLECT_HIGH_HEIGHT := 1.45
 
 const SOFT_LOCK_RANGE := 3.6
 const SOFT_LOCK_DOT := 0.35
-const STAB_STRIKE_TIME := 0.2
-const STAB_DURATION := 0.6
+const STAB_STRIKE_TIME := 0.26
+const STAB_DURATION := 0.72
 const FORCE_CAST_TIME := 0.38
 const AI_MOVE_TIMEOUT := 0.3
 const SMALL_KNOCKBACK_RESIST := 4.0
@@ -77,11 +77,11 @@ const SMALL_KNOCKBACK_RESIST := 4.0
 ## Attack timing (seconds): duration, damage window [active_start, active_end], chain window opens at combo_open.
 ## Damage windows lead the clip hit windows in assets/animations/anim_metadata.json by ~0.02 s for responsiveness.
 const LIGHT_ATTACKS := [
-	{"anim": "jedi_attack_light_1", "duration": 0.62, "active_start": 0.15, "active_end": 0.31, "combo_open": 0.28},
-	{"anim": "jedi_attack_light_2", "duration": 0.64, "active_start": 0.15, "active_end": 0.31, "combo_open": 0.28},
-	{"anim": "jedi_attack_light_3", "duration": 0.80, "active_start": 0.28, "active_end": 0.46, "combo_open": 0.78},
+	{"anim": "jedi_attack_light_1", "duration": 0.72, "active_start": 0.18, "active_end": 0.36, "combo_open": 0.32},
+	{"anim": "jedi_attack_light_2", "duration": 0.74, "active_start": 0.20, "active_end": 0.38, "combo_open": 0.34},
+	{"anim": "jedi_attack_light_3", "duration": 0.96, "active_start": 0.33, "active_end": 0.56, "combo_open": 0.88},
 ]
-const HEAVY_ATTACK := {"anim": "jedi_attack_heavy", "duration": 0.95, "active_start": 0.36, "active_end": 0.52, "combo_open": 0.80}
+const HEAVY_ATTACK := {"anim": "jedi_attack_heavy", "duration": 1.08, "active_start": 0.38, "active_end": 0.55, "combo_open": 0.90}
 
 @export var use_player_profile_when_controlled: bool = true
 ## Explicit profile; empty = player profile (if controlled) or a weighted random NPC profile.

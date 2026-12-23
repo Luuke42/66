@@ -963,12 +963,12 @@ func _build_ui() -> void:
 	scroll_stack.add_child(_jedi_fields)
 
 	# 1. Body selector
-	var body_row := _add_cycle_selector(_jedi_fields, "BODY TYPE", func(dir: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, dir))
+	var body_row := _add_cycle_selector(_jedi_fields, "BODY TYPE (%d)" % GameConfig.BODY_CATALOG.size(), func(dir: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, dir))
 	_lbl_body_val = body_row["label"]
 	_first_focus_btn = body_row["next_btn"]
 
-	# 2. Jedi Head selector (Obi-Wan Kenobi, Anakin Skywalker, Mace Windu)
-	var head_row := _add_cycle_selector(_jedi_fields, "JEDI HEAD (3)", func(dir: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, dir))
+	# 2. Jedi Head selector (Obi-Wan Kenobi, Anakin Skywalker, Mace Windu, Armored Jedi Helmet)
+	var head_row := _add_cycle_selector(_jedi_fields, "JEDI HEAD (%d)" % GameConfig.HEAD_CATALOG.size(), func(dir: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, dir))
 	_lbl_head_val = head_row["label"]
 	_lbl_head_species = Label.new()
 	_lbl_head_species.add_theme_font_size_override("font_size", 11)

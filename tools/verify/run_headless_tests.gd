@@ -59,16 +59,24 @@ func _test_config_and_blade_distribution() -> void:
 	_assert(abs(p_white - 0.01) < 0.015, "White blade ~1%", str(p_white))
 
 	# Verify diversity across generated NPC Jedi profiles
+	var body_ids := {}
+	var body_catalog: Array = game_cfg.get("BODY_CATALOG")
+	for entry in body_catalog:
+		body_ids[str(entry.get("id", ""))] = true
+	var bodies_valid := true
 	var heads_seen := {}
 	var hilts_seen := {}
 	for i in 120:
 		var prof: Dictionary = game_cfg.call("generate_random_jedi_profile", rng)
+		if not body_ids.has(str(prof["body"])):
+			bodies_valid = false
 		heads_seen[prof["head"]] = true
 		hilts_seen[prof["hilt"]] = true
 	var head_catalog: Array = game_cfg.get("HEAD_CATALOG")
 	var hilt_catalog: Array = game_cfg.get("HILT_CATALOG")
 	var clone_skin_catalog: Array = game_cfg.get("CLONE_SKIN_CATALOG")
-	_assert(heads_seen.size() == head_catalog.size(), "All 3 Jedi heads appear in randomizer", str(heads_seen.keys()))
+	_assert(bodies_valid, "All randomized Jedi body ids exist in BODY_CATALOG", str(body_ids.keys()))
+	_assert(heads_seen.size() == head_catalog.size(), "All %d Jedi heads appear in randomizer" % head_catalog.size(), str(heads_seen.keys()))
 	_assert(hilts_seen.size() == hilt_catalog.size(), "All 4 saber hilts appear in randomizer", str(hilts_seen.keys()))
 
 	# Verify 6 selectable 501st Phase II Clone Trooper skins in catalog

@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "origin_mode": "head_pivot",
   "head_pivot_blender": [
     -0.00043,
@@ -70,6 +70,25 @@
       "size_mb": 1.78,
       "tris": 16332,
       "verts": 8259
+    },
+    {
+      "id": "jedi_armored_helmet",
+      "name": "Armored Jedi Helmet",
+      "species": "helmet",
+      "gender": "unisex",
+      "glb_path": "res://assets/characters/jedi_heads/head_jedi_armored_helmet.glb",
+      "path": "res://assets/characters/jedi_heads/head_jedi_armored_helmet.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "size_mb": 2.11,
+      "tris": 2748,
+      "verts": 1738
     }
   ]
 }

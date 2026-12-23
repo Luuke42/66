@@ -1121,45 +1121,72 @@ def simulate_robe_bones(
         l_thigh_local = R_hips_inv @ wr["LeftUpLeg"].col[1]   # Downward axis of LeftUpLeg in Hips local (+Z=fwd, +Y=up)
         r_thigh_local = R_hips_inv @ wr["RightUpLeg"].col[1]
         # In Hips local: +Z is forward (-Y world), +Y is up (+Z world), +X is left (+X world)
-        l_fwd = clamp(l_thigh_local.z, -0.9, 0.9)
-        r_fwd = clamp(r_thigh_local.z, -0.9, 0.9)
-        l_out = clamp(l_thigh_local.x, -0.6, 0.8)
-        r_out = clamp(-r_thigh_local.x, -0.6, 0.8)
+        l_fwd = clamp(l_thigh_local.z, -0.92, 0.92)
+        r_fwd = clamp(r_thigh_local.z, -0.92, 0.92)
+        l_out = clamp(l_thigh_local.x, -0.60, 0.85)
+        r_out = clamp(-r_thigh_local.x, -0.60, 0.85)
 
-        flare_vel = clamp(-vz * 11.0 + abs(vyaw) * 2.4 + air_updraft * 0.55, -4.0, 22.0)
-        twist_sway = clamp(-vyaw * 3.0, -18.0, 18.0)
+        l_thigh_deg = math.degrees(math.asin(clamp(l_fwd, 0.0, 0.92)))
+        r_thigh_deg = math.degrees(math.asin(clamp(r_fwd, 0.0, 0.92)))
+        l_back_deg = math.degrees(math.asin(clamp(-l_fwd, 0.0, 0.92)))
+        r_back_deg = math.degrees(math.asin(clamp(-r_fwd, 0.0, 0.92)))
+        l_out_deg = math.degrees(math.asin(clamp(l_out, 0.0, 0.85)))
+        r_out_deg = math.degrees(math.asin(clamp(r_out, 0.0, 0.85)))
 
-        # Realistic Jedi cloak/skirt drape: subtle clearance from thighs + graceful trailing momentum
-        fl_pitch = clamp(-max(0.0, l_fwd) * 32.0 - flare_vel * 0.40 + wind_back * 0.25, -32.0, 14.0)
-        fr_pitch = clamp(-max(0.0, r_fwd) * 32.0 - flare_vel * 0.40 + wind_back * 0.25, -32.0, 14.0)
-        fl_roll = clamp(-l_out * 16.0 - flare_vel * 0.22 + twist_sway, -22.0, 22.0)
-        fr_roll = clamp(r_out * 16.0 + flare_vel * 0.22 + twist_sway, -22.0, 22.0)
+        flare_vel = clamp(-vz * 11.0 + abs(vyaw) * 2.4 + air_updraft * 0.55, -4.0, 24.0)
+        twist_sway = clamp(-vyaw * 2.6, -16.0, 16.0)
 
-        bl_pitch = clamp(max(0.0, -l_fwd) * 26.0 + flare_vel * 0.50 + wind_back * 0.55, -8.0, 34.0)
-        br_pitch = clamp(max(0.0, -r_fwd) * 26.0 + flare_vel * 0.50 + wind_back * 0.55, -8.0, 34.0)
-        bl_roll = clamp(-l_out * 14.0 - flare_vel * 0.24 + twist_sway * 0.9, -24.0, 24.0)
-        br_roll = clamp(r_out * 14.0 + flare_vel * 0.24 + twist_sway * 0.9, -24.0, 24.0)
+        # Negative local-X rotation swings RobeFrontL/R forward (-Y world) away from the thigh.
+        # Guarantee front skirt clears forward-pitched thighs by at least thigh_deg + 10 deg (up to -54 deg)
+        # so the outer wool robe cleanly clears the beige inner tunic and trousers in deep squats/lunges/jumps.
+        fl_clear = -(l_thigh_deg + 10.0) if l_thigh_deg > 1.5 else (-l_thigh_deg * 1.4 - 4.0)
+        fr_clear = -(r_thigh_deg + 10.0) if r_thigh_deg > 1.5 else (-r_thigh_deg * 1.4 - 4.0)
+        fl_wind = wind_back * 0.18 if l_thigh_deg < 4.0 else 0.0
+        fr_wind = wind_back * 0.18 if r_thigh_deg < 4.0 else 0.0
+        fl_pitch = clamp(min(fl_clear, fl_clear - flare_vel * 0.35 + fl_wind), -54.0, 14.0)
+        fr_pitch = clamp(min(fr_clear, fr_clear - flare_vel * 0.35 + fr_wind), -54.0, 14.0)
+
+        # Lateral splay clearance: negative Z flares Left skirt outward (+X), positive Z flares Right outward (-X)
+        fl_roll_max = 12.0 if l_out_deg < 5.0 else -l_out_deg * 0.6
+        fr_roll_min = -12.0 if r_out_deg < 5.0 else r_out_deg * 0.6
+        fl_roll = clamp(-(l_out_deg + 6.0) - flare_vel * 0.22 + twist_sway, -34.0, fl_roll_max)
+        fr_roll = clamp((r_out_deg + 6.0) + flare_vel * 0.22 + twist_sway, fr_roll_min, 34.0)
+
+        # Rear skirt clearance for backward-extended trailing legs
+        bl_base = (l_back_deg + 8.0) if l_back_deg > 2.0 else l_back_deg
+        br_base = (r_back_deg + 8.0) if r_back_deg > 2.0 else r_back_deg
+        bl_pitch = clamp(max(bl_base, l_back_deg + flare_vel * 0.48 + wind_back * 0.55), -8.0, 48.0)
+        br_pitch = clamp(max(br_base, r_back_deg + flare_vel * 0.48 + wind_back * 0.55), -8.0, 48.0)
+        bl_roll = clamp(-(l_out_deg + 4.0) - flare_vel * 0.24 + twist_sway * 0.85, -30.0, 20.0)
+        br_roll = clamp((r_out_deg + 4.0) + flare_vel * 0.24 + twist_sway * 0.85, -20.0, 30.0)
 
         raw_targets["RobeFrontL"].append((fl_pitch, fl_roll))
         raw_targets["RobeFrontR"].append((fr_pitch, fr_roll))
         raw_targets["RobeBackL"].append((bl_pitch, bl_roll))
         raw_targets["RobeBackR"].append((br_pitch, br_roll))
 
-    # Apply smooth 2-pass delayed low-pass spring lag for authentic cloth drag
-    alpha = 0.28
+    # Asymmetric cloth spring: responsive push-out when legs kick into the skirt, graceful delayed lag on settle
+    alpha_trail = 0.24
+    alpha_push = 0.82
     for rb in ROBE_BONES:
+        is_front = rb.startswith("RobeFront")
         src = raw_targets[rb]
         cur_p, cur_r = src[0]
-        # Warmup pass for loops so frame 0 == frame N seamlessly!
+
+        def step_cloth(cp: float, cr: float, tp: float, tr: float) -> Tuple[float, float]:
+            pushing = (tp < cp) if is_front else (tp > cp)
+            ap = alpha_push if pushing else alpha_trail
+            ar = 0.42 if abs(tr) > abs(cr) else alpha_trail
+            return lerp(cp, tp, ap), lerp(cr, tr, ar)
+
+        # Warmup pass for loops so frame 0 == frame N seamlessly
         if loop and n > 2:
             for _ in range(2):
                 for p, r in src[:-1]:
-                    cur_p = lerp(cur_p, p, alpha)
-                    cur_r = lerp(cur_r, r, alpha)
+                    cur_p, cur_r = step_cloth(cur_p, cur_r, p, r)
         smoothed = []
         for idx, (p, r) in enumerate(src):
-            cur_p = lerp(cur_p, p, alpha)
-            cur_r = lerp(cur_r, r, alpha)
+            cur_p, cur_r = step_cloth(cur_p, cur_r, p, r)
             smoothed.append((cur_p, cur_r))
         if loop and n > 1:
             smoothed[-1] = smoothed[0]
@@ -1735,16 +1762,16 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     register("jedi_strafe_r", frames, loop=True, footsteps=fs)
 
     # --- 7-11: GHOST OF TSUSHIMA SINGLE-BLADE COMBAT ---
-    # 7. jedi_attack_light_1 (Kesa-giri diagonal high-right to low-left snap slash!)
+    # 7. jedi_attack_light_1 (Kesa-giri diagonal high-right to low-left weighted slash, 48f / 0.80s)
     l1_coil = make_pose(
         hips_pos=v3(-0.04, 0.04, 0.87),
-        hips_rot=(10.0, -34.0, -4.0),
+        hips_rot=(10.0, -36.0, -4.0),
         spine_rot=(4.0, -24.0, -6.0),
         head_rot=(2.0, 0.0, 0.0),
         l_foot=v3(0.20, -0.26, FOOT_SOLE_Z), l_foot_yaw=14.0,
         r_foot=v3(-0.22, 0.24, FOOT_SOLE_Z), r_foot_yaw=-36.0, r_foot_pitch=8.0,
         arm_mode="saber_2h",
-        hilt_pos=v3(-0.34, -0.10, 1.52),
+        hilt_pos=v3(-0.34, -0.08, 1.54),
         blade_dir=safe_norm(v3(-0.48, 0.56, 0.68)),
         hilt_palm_hint=safe_norm(v3(0.78, 0.58, 0.22)),
         r_elbow_pole=v3(-0.85, 0.25, -0.45),
@@ -1753,14 +1780,14 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     )
     l1_arc = make_pose(
         hips_pos=v3(0.02, -0.08, 0.84),
-        hips_rot=(14.0, 10.0, 3.0),
+        hips_rot=(14.0, 12.0, 3.0),
         spine_rot=(14.0, 14.0, 4.0),
         head_rot=(2.0, 0.0, 0.0),
         l_foot=v3(0.22, -0.34, FOOT_SOLE_Z), l_foot_yaw=10.0,
         r_foot=v3(-0.20, 0.22, FOOT_SOLE_Z), r_foot_yaw=-24.0, r_foot_pitch=24.0,
         arm_mode="saber_2h",
         hilt_pos=v3(-0.02, -0.58, 1.24),
-        blade_dir=safe_norm(v3(0.18, -0.96, 0.22)),
+        blade_dir=safe_norm(v3(0.22, -0.95, 0.20)),
         hilt_palm_hint=safe_norm(v3(0.85, 0.20, -0.45)),
         r_elbow_pole=v3(-0.80, 0.45, -0.38),
         l_elbow_pole=v3(0.75, 0.45, -0.45),
@@ -1768,38 +1795,46 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     )
     l1_follow = make_pose(
         hips_pos=v3(0.04, -0.10, 0.83),
-        hips_rot=(16.0, 36.0, 5.0),
+        hips_rot=(16.0, 38.0, 5.0),
         spine_rot=(16.0, 26.0, 6.0),
         head_rot=(2.0, 0.0, 0.0),
-        l_foot=v3(0.22, -0.34, FOOT_SOLE_Z), l_foot_yaw=14.0,
+        l_foot=v3(0.22, -0.35, FOOT_SOLE_Z), l_foot_yaw=14.0,
         r_foot=v3(-0.20, 0.22, FOOT_SOLE_Z), r_foot_yaw=-14.0, r_foot_pitch=30.0,
         arm_mode="saber_2h",
-        hilt_pos=v3(0.32, -0.46, 0.92),
-        blade_dir=safe_norm(v3(0.55, -0.78, -0.30)),
+        hilt_pos=v3(0.34, -0.46, 0.90),
+        blade_dir=safe_norm(v3(0.58, -0.76, -0.30)),
         hilt_palm_hint=safe_norm(v3(0.72, 0.42, 0.55)),
         r_elbow_pole=v3(-0.40, -0.45, -0.75),
         l_elbow_pole=v3(0.85, 0.40, -0.25),
         shrug=0.28,
     )
-    l1_settle = make_pose(**{**l1_follow, "hips_pos": v3(0.03, -0.09, 0.85), "hilt_pos": v3(0.28, -0.44, 0.94)})
+    l1_zanshin = make_pose(**{
+        **l1_follow,
+        "hips_pos": v3(0.03, -0.08, 0.86),
+        "hips_rot": (14.0, 30.0, 3.0),
+        "spine_rot": (13.0, 20.0, 4.0),
+        "r_foot_pitch": 18.0,
+        "hilt_pos": v3(0.27, -0.43, 0.95),
+        "blade_dir": safe_norm(v3(0.52, -0.80, -0.22)),
+    })
     frames, _, fs = build_keyframed_clip(
         rig,
         [
             (0, ready, "linear", 0.0),
-            (10, l1_coil, "coil_in", 0.0),
-            (13, l1_arc, "smooth", 0.14),
-            (16, l1_follow, "ease_out", 0.12),
-            (24, l1_settle, "overshoot", 0.0),
-            (42, ready, "smoother", 0.0),
+            (11, l1_coil, "smooth", 0.0),
+            (16, l1_arc, "smooth", 0.14),
+            (21, l1_follow, "ease_out", 0.10),
+            (31, l1_zanshin, "overshoot", 0.0),
+            (48, ready, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_attack_light_1", frames, loop=False, hit_window=[0.17, 0.30], apex_sec=0.25, footsteps=[0.20])
+    register("jedi_attack_light_1", frames, loop=False, hit_window=[0.20, 0.36], apex_sec=0.28, footsteps=[0.25])
 
-    # 8. jedi_attack_light_2 (Rising gyaku-kesa backhand left-to-right slash!)
+    # 8. jedi_attack_light_2 (Rising gyaku-kesa backhand left-to-right slash, 50f / 0.83s)
     l2_coil = make_pose(
         hips_pos=v3(0.05, -0.04, 0.84),
-        hips_rot=(14.0, 42.0, 5.0),
+        hips_rot=(14.0, 44.0, 5.0),
         spine_rot=(12.0, 26.0, 6.0),
         head_rot=(2.0, 0.0, 0.0),
         l_foot=v3(0.22, -0.28, FOOT_SOLE_Z), l_foot_yaw=22.0,
@@ -1835,8 +1870,8 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_foot=v3(0.20, 0.16, FOOT_SOLE_Z), l_foot_yaw=18.0, l_foot_pitch=24.0,
         r_foot=v3(-0.24, -0.32, FOOT_SOLE_Z), r_foot_yaw=-20.0,
         arm_mode="saber_1h",
-        hilt_pos=v3(-0.46, -0.38, 1.50),
-        blade_dir=safe_norm(v3(-0.62, -0.56, 0.55)),
+        hilt_pos=v3(-0.46, -0.38, 1.52),
+        blade_dir=safe_norm(v3(-0.64, -0.54, 0.55)),
         hilt_palm_hint=safe_norm(v3(0.52, -0.62, -0.58)),
         l_hand_pos=v3(0.32, -0.22, 1.08),
         l_hand_grip=safe_norm(v3(-0.15, -0.82, 0.55)),
@@ -1846,25 +1881,34 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_fingers="relaxed",
         shrug=0.35,
     )
-    l2_settle = make_pose(**{**l2_follow, "hilt_pos": v3(-0.42, -0.36, 1.46)})
+    l2_zanshin = make_pose(**{
+        **l2_follow,
+        "hips_pos": v3(-0.04, -0.08, 0.91),
+        "hips_rot": (8.0, -32.0, -4.0),
+        "spine_rot": (4.0, -20.0, -4.0),
+        "l_foot_pitch": 14.0,
+        "hilt_pos": v3(-0.40, -0.35, 1.44),
+        "blade_dir": safe_norm(v3(-0.54, -0.64, 0.54)),
+        "l_hand_pos": v3(0.20, -0.28, 1.12),
+    })
     frames, _, fs = build_keyframed_clip(
         rig,
         [
             (0, ready, "linear", 0.0),
-            (10, l2_coil, "coil_in", 0.0),
-            (13, l2_arc, "smooth", 0.14),
-            (17, l2_follow, "smooth", 0.10),
-            (25, l2_settle, "overshoot", 0.0),
-            (44, ready, "smoother", 0.0),
+            (12, l2_coil, "smooth", 0.0),
+            (17, l2_arc, "smooth", 0.14),
+            (22, l2_follow, "smooth", 0.10),
+            (32, l2_zanshin, "overshoot", 0.0),
+            (50, ready, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_attack_light_2", frames, loop=False, hit_window=[0.17, 0.30], apex_sec=0.25, footsteps=[0.20])
+    register("jedi_attack_light_2", frames, loop=False, hit_window=[0.22, 0.38], apex_sec=0.30, footsteps=[0.27])
 
-    # 9. jedi_attack_light_3 (360° Ghost of Tsushima spinning horizontal finisher!)
+    # 9. jedi_attack_light_3 (Planted 360-deg step-pivot Ghost of Tsushima finisher, 64f / 1.07s)
     l3_coil = make_pose(
         hips_pos=v3(-0.04, 0.02, 0.84),
-        hips_rot=(12.0, -52.0, -4.0),
+        hips_rot=(12.0, -54.0, -5.0),
         spine_rot=(10.0, -28.0, -4.0),
         l_foot=v3(0.18, -0.24, FOOT_SOLE_Z), l_foot_yaw=10.0, l_foot_pitch=14.0,
         r_foot=v3(-0.20, 0.18, FOOT_SOLE_Z), r_foot_yaw=-42.0,
@@ -1877,34 +1921,55 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_hand_palm=v3(-0.7, -0.3, -0.6),
         l_fingers="relaxed",
     )
-    l3_spin_mid = make_pose(
-        hips_pos=v3(0.0, -0.06, 0.86),
-        hips_rot=(14.0, 0.0, 0.0),
-        body_spin_yaw=180.0,
-        spine_rot=(14.0, 22.0, 0.0),
+    l3_spin_q1 = make_pose(
+        hips_pos=v3(0.02, -0.04, 0.87),
+        hips_rot=(14.0, -14.0, 2.0),
+        body_spin_yaw=110.0,
+        spine_rot=(14.0, 16.0, 2.0),
         head_world_lock=False,
-        head_rot=(4.0, 28.0, 0.0),
-        l_foot=v3(0.16, -0.10, FOOT_SOLE_Z + 0.05), l_foot_yaw=0.0, l_foot_pitch=24.0,
-        r_foot=v3(-0.16, 0.10, FOOT_SOLE_Z), r_foot_yaw=0.0, r_foot_pitch=28.0,
+        head_rot=(4.0, 24.0, 0.0),
+        l_foot=v3(0.16, -0.14, FOOT_SOLE_Z), l_foot_yaw=6.0, l_foot_pitch=24.0,
+        r_foot=v3(-0.20, 0.14, FOOT_SOLE_Z + 0.05), r_foot_yaw=-14.0, r_foot_pitch=30.0,
         arm_mode="saber_1h",
-        hilt_pos=v3(-0.50, -0.28, 1.14),
-        blade_dir=safe_norm(v3(-0.72, -0.68, 0.08)),
+        hilt_pos=v3(-0.48, -0.18, 1.12),
+        blade_dir=safe_norm(v3(-0.78, -0.60, 0.12)),
         hilt_palm_hint=safe_norm(v3(0.45, -0.52, -0.72)),
-        l_hand_pos=v3(0.42, 0.18, 1.14),
-        l_hand_grip=safe_norm(v3(0.7, 0.6, 0.2)),
+        l_hand_pos=v3(0.38, 0.08, 1.16),
+        l_hand_grip=safe_norm(v3(0.6, 0.5, 0.2)),
         l_hand_palm=v3(-0.4, -0.4, -0.8),
         r_elbow_pole=v3(-0.85, 0.50, 0.0),
         l_elbow_pole=v3(0.85, 0.50, 0.0),
         l_fingers="relaxed",
         shrug=0.32,
     )
+    l3_spin_q2 = make_pose(
+        hips_pos=v3(0.0, -0.08, 0.85),
+        hips_rot=(15.0, 8.0, 3.0),
+        body_spin_yaw=245.0,
+        spine_rot=(15.0, 24.0, 3.0),
+        head_world_lock=False,
+        head_rot=(3.0, 26.0, 0.0),
+        l_foot=v3(0.18, -0.16, FOOT_SOLE_Z + 0.05), l_foot_yaw=8.0, l_foot_pitch=26.0,
+        r_foot=v3(-0.18, 0.12, FOOT_SOLE_Z), r_foot_yaw=-10.0, r_foot_pitch=28.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.10, -0.48, 1.14),
+        blade_dir=safe_norm(v3(-0.16, -0.98, 0.02)),
+        hilt_palm_hint=safe_norm(v3(0.45, -0.35, -0.82)),
+        l_hand_pos=v3(0.42, 0.24, 1.14),
+        l_hand_grip=safe_norm(v3(0.7, 0.6, 0.2)),
+        l_hand_palm=v3(-0.4, -0.4, -0.8),
+        r_elbow_pole=v3(-0.85, 0.48, -0.15),
+        l_elbow_pole=v3(0.85, 0.50, -0.10),
+        l_fingers="relaxed",
+        shrug=0.33,
+    )
     l3_slash_apex = make_pose(
         hips_pos=v3(0.02, -0.12, 0.82),
-        hips_rot=(16.0, 24.0, 4.0),
+        hips_rot=(16.0, 26.0, 4.0),
         body_spin_yaw=360.0,
         spine_rot=(16.0, 28.0, 4.0),
         head_rot=(2.0, 0.0, 0.0),
-        l_foot=v3(0.26, -0.34, FOOT_SOLE_Z), l_foot_yaw=18.0,
+        l_foot=v3(0.26, -0.36, FOOT_SOLE_Z), l_foot_yaw=18.0,
         r_foot=v3(-0.24, 0.24, FOOT_SOLE_Z), r_foot_yaw=-26.0, r_foot_pitch=26.0,
         arm_mode="saber_1h",
         hilt_pos=v3(0.42, -0.44, 1.12),
@@ -1918,23 +1983,33 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_fingers="relaxed",
         shrug=0.30,
     )
-    l3_hold = make_pose(**{**l3_slash_apex, "hips_pos": v3(0.02, -0.11, 0.84), "hilt_pos": v3(0.38, -0.42, 1.10)})
+    l3_zanshin = make_pose(**{
+        **l3_slash_apex,
+        "hips_pos": v3(0.02, -0.10, 0.86),
+        "hips_rot": (14.0, 18.0, 2.0),
+        "spine_rot": (13.0, 20.0, 2.0),
+        "r_foot_pitch": 16.0,
+        "hilt_pos": v3(0.36, -0.42, 1.10),
+        "blade_dir": safe_norm(v3(0.68, -0.70, -0.16)),
+        "l_hand_pos": v3(0.30, 0.16, 1.08),
+    })
     ready_360 = make_pose(**{**ready, "body_spin_yaw": 360.0})
     frames, _, fs = build_keyframed_clip(
         rig,
         [
             (0, ready, "linear", 0.0),
-            (11, l3_coil, "coil_in", 0.0),
-            (19, l3_spin_mid, "linear", 0.0),
-            (25, l3_slash_apex, "ease_out", 0.10),
-            (35, l3_hold, "overshoot", 0.0),
-            (54, ready_360, "smoother", 0.0),
+            (12, l3_coil, "smooth", 0.0),
+            (19, l3_spin_q1, "smooth", 0.06),
+            (26, l3_spin_q2, "linear", 0.04),
+            (32, l3_slash_apex, "smooth", 0.10),
+            (44, l3_zanshin, "overshoot", 0.0),
+            (64, ready_360, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_attack_light_3", frames, loop=False, hit_window=[0.30, 0.45], apex_sec=0.40, footsteps=[0.32, 0.42])
+    register("jedi_attack_light_3", frames, loop=False, hit_window=[0.35, 0.56], apex_sec=0.50, footsteps=[0.32, 0.53])
 
-    # 10. jedi_attack_heavy (Heaven's Strike / Jodan high-power overhead two-handed execution cleave!)
+    # 10. jedi_attack_heavy (Heaven's Strike / Jodan overhead 1-hit kill execution cleave, 72f / 1.20s)
     hv_charge = make_pose(
         hips_pos=v3(0.0, 0.06, 0.93),
         hips_rot=(-6.0, -16.0, 0.0),
@@ -1950,7 +2025,13 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_elbow_pole=v3(0.75, -0.60, 0.25),
         shrug=0.42,
     )
-    hv_peak = make_pose(**{**hv_charge, "hips_pos": v3(0.0, 0.07, 0.91), "hilt_pos": v3(-0.02, -0.02, 1.90), "blade_dir": safe_norm(v3(0.02, 0.80, 0.60))})
+    hv_peak = make_pose(**{
+        **hv_charge,
+        "hips_pos": v3(0.0, 0.08, 0.90),
+        "spine_rot": (-18.0, -12.0, 0.0),
+        "hilt_pos": v3(-0.02, 0.00, 1.91),
+        "blade_dir": safe_norm(v3(0.02, 0.84, 0.54)),
+    })
     hv_arc = make_pose(
         hips_pos=v3(0.0, -0.08, 0.84),
         hips_rot=(18.0, 0.0, 0.0),
@@ -1959,45 +2040,53 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_foot=v3(0.22, -0.40, FOOT_SOLE_Z), l_foot_yaw=8.0,
         r_foot=v3(-0.22, 0.26, FOOT_SOLE_Z), r_foot_yaw=-22.0, r_foot_pitch=24.0,
         arm_mode="saber_2h",
-        hilt_pos=v3(-0.02, -0.60, 1.32),
-        blade_dir=safe_norm(v3(0.0, -0.98, 0.18)),
+        hilt_pos=v3(-0.02, -0.60, 1.34),
+        blade_dir=safe_norm(v3(0.0, -0.98, 0.20)),
         hilt_palm_hint=safe_norm(v3(0.95, 0.0, -0.20)),
         r_elbow_pole=v3(-0.80, 0.40, -0.45),
         l_elbow_pole=v3(0.80, 0.40, -0.45),
         shrug=0.35,
     )
     hv_cleave = make_pose(
-        hips_pos=v3(0.0, -0.14, 0.76),
+        hips_pos=v3(0.0, -0.15, 0.74),
         hips_rot=(26.0, 8.0, 0.0),
         spine_rot=(30.0, 6.0, 0.0),
         head_rot=(6.0, 0.0, 0.0),
         l_foot=v3(0.22, -0.44, FOOT_SOLE_Z), l_foot_yaw=8.0,
-        r_foot=v3(-0.22, 0.26, FOOT_SOLE_Z), r_foot_yaw=-20.0, r_foot_pitch=34.0,
+        r_foot=v3(-0.22, 0.26, FOOT_SOLE_Z), r_foot_yaw=-20.0, r_foot_pitch=36.0,
         arm_mode="saber_2h",
         hilt_pos=v3(0.02, -0.52, 0.72),
-        blade_dir=safe_norm(v3(0.06, -0.82, -0.56)),
+        blade_dir=safe_norm(v3(0.06, -0.80, -0.59)),
         hilt_palm_hint=safe_norm(v3(0.92, 0.10, -0.35)),
         r_elbow_pole=v3(-0.80, 0.45, -0.35),
         l_elbow_pole=v3(0.80, 0.45, -0.35),
         shrug=0.30,
     )
-    hv_hold = make_pose(**{**hv_cleave, "hips_pos": v3(0.0, -0.13, 0.79), "hilt_pos": v3(0.02, -0.50, 0.75)})
+    hv_zanshin = make_pose(**{
+        **hv_cleave,
+        "hips_pos": v3(0.0, -0.13, 0.78),
+        "hips_rot": (23.0, 6.0, 0.0),
+        "spine_rot": (26.0, 4.0, 0.0),
+        "r_foot_pitch": 24.0,
+        "hilt_pos": v3(0.02, -0.49, 0.77),
+        "blade_dir": safe_norm(v3(0.04, -0.84, -0.54)),
+    })
     frames, _, fs = build_keyframed_clip(
         rig,
         [
             (0, ready, "linear", 0.0),
-            (16, hv_charge, "coil_in", 0.0),
-            (21, hv_peak, "smooth", 0.0),
-            (25, hv_arc, "smooth", 0.12),
-            (29, hv_cleave, "ease_out", 0.10),
-            (42, hv_hold, "overshoot", 0.0),
-            (64, ready, "smoother", 0.0),
+            (15, hv_charge, "smooth", 0.0),
+            (22, hv_peak, "smooth", 0.0),
+            (27, hv_arc, "smooth", 0.12),
+            (32, hv_cleave, "ease_out", 0.08),
+            (46, hv_zanshin, "overshoot", 0.0),
+            (72, ready, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_attack_heavy", frames, loop=False, hit_window=[0.38, 0.50], apex_sec=0.45, footsteps=[0.42])
+    register("jedi_attack_heavy", frames, loop=False, hit_window=[0.40, 0.55], apex_sec=0.50, footsteps=[0.47])
 
-    # 11. jedi_attack_stab (Lethal forward lunge thrust for Force-pulled troopers!)
+    # 11. jedi_attack_stab (Lethal forward lunge thrust with organic extraction recoil, 48f / 0.80s)
     st_coil = make_pose(
         hips_pos=v3(-0.04, 0.08, 0.88),
         hips_rot=(10.0, -46.0, -3.0),
@@ -2055,129 +2144,269 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_fingers="relaxed",
         shrug=0.38,
     )
-    st_hold = make_pose(**{**st_thrust, "hips_pos": v3(0.0, -0.14, 0.84), "hilt_pos": v3(-0.04, -0.74, 1.19)})
+    st_withdraw = make_pose(**{
+        **st_thrust,
+        "hips_pos": v3(0.0, -0.11, 0.86),
+        "hips_rot": (15.0, 18.0, 1.0),
+        "spine_rot": (12.0, 14.0, 0.0),
+        "r_foot_pitch": 20.0,
+        "hilt_pos": v3(-0.08, -0.64, 1.16),
+        "blade_dir": safe_norm(v3(0.04, -0.99, 0.08)),
+        "l_hand_pos": v3(0.30, 0.26, 1.06),
+    })
     frames, _, fs = build_keyframed_clip(
         rig,
         [
             (0, ready, "linear", 0.0),
-            (10, st_coil, "coil_in", 0.0),
-            (13, st_mid, "smooth", 0.08),
-            (16, st_thrust, "ease_out", 0.10),
-            (26, st_hold, "overshoot", 0.0),
-            (44, ready, "smoother", 0.0),
+            (11, st_coil, "smooth", 0.0),
+            (15, st_mid, "smooth", 0.08),
+            (19, st_thrust, "ease_out", 0.08),
+            (29, st_withdraw, "overshoot", 0.0),
+            (48, ready, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_attack_stab", frames, loop=False, hit_window=[0.18, 0.30], apex_sec=0.25, footsteps=[0.22])
+    register("jedi_attack_stab", frames, loop=False, hit_window=[0.22, 0.34], apex_sec=0.31, footsteps=[0.25])
 
-    # --- 12-14: BLASTER DEFLECTS (Crisp rapid guard arcs!) ---
-    def make_deflect(name, h_pos, b_dir, palm, hip_yaw, sp_yaw, recoil_dy=0.05):
-        p_ward = make_pose(
-            hips_pos=v3(0.0, 0.02, 0.88),
-            hips_rot=(8.0, hip_yaw, 0.0),
-            spine_rot=(10.0, sp_yaw, 0.0),
+    # --- 12-14: BLASTER DEFLECTS (Crisp organic intercept, recoil absorption & counter-guard, 34f / 0.57s) ---
+    def make_deflect(name, h_pos, b_dir, palm, hip_yaw, sp_yaw, recoil_dy=0.06):
+        b_unit = safe_norm(b_dir)
+        roll_kick = -3.5 if hip_yaw < 0 else 3.5
+        r_ep = v3(-0.35, -0.35, -0.86) if h_pos.x > 0.05 else v3(-0.75, 0.55, -0.35)
+        l_ep = v3(0.35, -0.35, -0.86) if h_pos.x < -0.15 else v3(0.75, 0.55, -0.35)
+        p_intercept = make_pose(
+            hips_pos=v3(0.0, -0.02, 0.89),
+            hips_rot=(9.0, hip_yaw, 0.0),
+            spine_rot=(11.0, sp_yaw, 0.0),
             head_rot=(2.0, 0.0, 0.0),
-            l_foot=v3(0.20, -0.26, FOOT_SOLE_Z), l_foot_yaw=14.0,
-            r_foot=v3(-0.22, 0.22, FOOT_SOLE_Z), r_foot_yaw=-26.0,
+            l_foot=v3(0.20, -0.27, FOOT_SOLE_Z), l_foot_yaw=14.0,
+            r_foot=v3(-0.22, 0.22, FOOT_SOLE_Z), r_foot_yaw=-26.0, r_foot_pitch=10.0,
             arm_mode="saber_2h",
             hilt_pos=h_pos,
-            blade_dir=safe_norm(b_dir),
+            blade_dir=b_unit,
             hilt_palm_hint=safe_norm(palm),
+            r_elbow_pole=r_ep,
+            l_elbow_pole=l_ep,
             shrug=0.32,
         )
         p_recoil = make_pose(**{
-            **p_ward,
-            "hips_pos": v3(0.0, 0.05, 0.86),
-            "spine_rot": (5.0, sp_yaw * 1.15, 0.0),
-            "hilt_pos": h_pos + v3(0.0, recoil_dy, 0.03),
+            **p_intercept,
+            "hips_pos": v3(0.0, 0.04, 0.85),
+            "hips_rot": (6.0, hip_yaw * 1.15, roll_kick * 0.6),
+            "spine_rot": (4.0, sp_yaw * 1.28, roll_kick),
+            "r_foot_pitch": 4.0,
+            "l_foot_pitch": 6.0,
+            "hilt_pos": h_pos + v3(0.0, recoil_dy, 0.035),
+            "blade_dir": safe_norm(b_unit + v3(0.0, 0.14, 0.06)),
+        })
+        p_counter = make_pose(**{
+            **p_intercept,
+            "hips_pos": v3(0.0, 0.01, 0.90),
+            "hips_rot": (7.0, hip_yaw * 0.72, 0.0),
+            "spine_rot": (9.0, sp_yaw * 0.68, 0.0),
+            "r_foot_pitch": 0.0,
+            "hilt_pos": h_pos * 0.72 + ready["hilt_pos"] * 0.28,
+            "blade_dir": safe_norm(b_unit.lerp(ready["blade_dir"], 0.28)),
         })
         fr, _, _ = build_keyframed_clip(
             rig,
             [
                 (0, ready, "linear", 0.0),
-                (5, p_ward, "ease_out", 0.06),
-                (8, p_recoil, "overshoot", 0.0),
-                (15, p_ward, "smooth", 0.0),
-                (28, ready, "smoother", 0.0),
+                (6, p_intercept, "smooth", 0.06),
+                (11, p_recoil, "smooth", 0.0),
+                (20, p_counter, "smooth", 0.0),
+                (34, ready, "smoother", 0.0),
             ],
             loop=False, enable_robe=True, ground_mode="min_floor",
         )
-        register(name, fr, loop=False, apex_sec=0.08)
+        register(name, fr, loop=False, apex_sec=0.10, footsteps=[0.17])
 
     make_deflect("jedi_deflect_high_l", v3(0.24, -0.44, 1.46), v3(-0.52, -0.42, 0.74), v3(0.62, 0.52, -0.58), 16.0, 18.0)
     make_deflect("jedi_deflect_high_r", v3(-0.26, -0.44, 1.46), v3(0.48, -0.42, 0.76), v3(0.55, 0.58, -0.60), -22.0, -20.0)
     make_deflect("jedi_deflect_mid", v3(-0.08, -0.48, 1.22), v3(0.38, -0.32, 0.87), v3(0.60, 0.55, -0.55), -10.0, -6.0)
 
-    # --- 15-18: DIRECTIONAL DODGES (Snappy Tsushima step/pivot evasions!) ---
+    # --- 15-18: DIRECTIONAL DODGES (Flowing push-off -> glide -> brake plant -> guard recovery, 36f / 0.60s) ---
     # 15. jedi_dodge_f
-    df_mid = make_pose(
-        hips_pos=v3(0.0, -0.10, 0.76), hips_rot=(24.0, -18.0, 0.0), spine_rot=(24.0, -12.0, 0.0),
+    df_push = make_pose(
+        hips_pos=v3(0.0, -0.02, 0.80), hips_rot=(20.0, -16.0, 0.0), spine_rot=(20.0, -10.0, 0.0),
         head_rot=(4.0, 0.0, 0.0),
-        l_foot=v3(0.20, -0.42, FOOT_SOLE_Z), l_foot_yaw=8.0,
-        r_foot=v3(-0.20, 0.34, FOOT_SOLE_Z + 0.04), r_foot_yaw=-18.0, r_foot_pitch=36.0,
+        l_foot=v3(0.20, -0.32, FOOT_SOLE_Z), l_foot_yaw=10.0,
+        r_foot=v3(-0.20, 0.28, FOOT_SOLE_Z), r_foot_yaw=-20.0, r_foot_pitch=28.0,
         arm_mode="saber_1h",
-        hilt_pos=v3(-0.38, 0.14, 0.88), blade_dir=safe_norm(v3(-0.38, 0.88, -0.28)),
+        hilt_pos=v3(-0.34, 0.04, 0.94), blade_dir=safe_norm(v3(-0.36, 0.82, -0.44)),
         hilt_palm_hint=v3(0.7, 0.3, -0.6),
-        l_hand_pos=v3(0.22, -0.44, 0.96), l_hand_grip=safe_norm(v3(0.2, -0.8, 0.5)), l_hand_palm=v3(-0.6, -0.4, -0.6),
+        l_hand_pos=v3(0.22, -0.38, 1.02), l_hand_grip=safe_norm(v3(0.2, -0.8, 0.5)), l_hand_palm=v3(-0.6, -0.4, -0.6),
+        l_fingers="relaxed",
+    )
+    df_glide = make_pose(
+        hips_pos=v3(0.0, -0.12, 0.75), hips_rot=(26.0, -18.0, 0.0), spine_rot=(26.0, -12.0, 0.0),
+        head_rot=(4.0, 0.0, 0.0),
+        l_foot=v3(0.20, -0.44, FOOT_SOLE_Z), l_foot_yaw=8.0,
+        r_foot=v3(-0.20, 0.36, FOOT_SOLE_Z + 0.05), r_foot_yaw=-18.0, r_foot_pitch=38.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.40, 0.16, 0.88), blade_dir=safe_norm(v3(-0.38, 0.88, -0.28)),
+        hilt_palm_hint=v3(0.7, 0.3, -0.6),
+        l_hand_pos=v3(0.24, -0.46, 0.96), l_hand_grip=safe_norm(v3(0.2, -0.8, 0.5)), l_hand_palm=v3(-0.6, -0.4, -0.6),
+        l_fingers="relaxed",
+    )
+    df_plant = make_pose(
+        hips_pos=v3(0.0, -0.07, 0.82), hips_rot=(16.0, -12.0, 0.0), spine_rot=(15.0, -4.0, 0.0),
+        head_rot=(2.0, 0.0, 0.0),
+        l_foot=v3(0.20, -0.36, FOOT_SOLE_Z), l_foot_yaw=10.0,
+        r_foot=v3(-0.20, 0.24, FOOT_SOLE_Z), r_foot_yaw=-24.0, r_foot_pitch=14.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.26, -0.14, 1.00), blade_dir=safe_norm(v3(-0.12, -0.92, 0.36)),
+        hilt_palm_hint=v3(0.68, 0.32, -0.55),
+        l_hand_pos=v3(0.16, -0.34, 1.06), l_hand_grip=safe_norm(v3(0.2, -0.8, 0.5)), l_hand_palm=v3(-0.6, -0.3, -0.6),
         l_fingers="relaxed",
     )
     frames, _, fs = build_keyframed_clip(
-        rig, [(0, ready, "linear", 0.0), (8, df_mid, "snap_attack", 0.0), (16, df_mid, "smooth", 0.0), (30, ready, "smoother", 0.0)],
+        rig,
+        [
+            (0, ready, "linear", 0.0),
+            (6, df_push, "smooth", 0.0),
+            (13, df_glide, "smooth", 0.08),
+            (21, df_plant, "smooth", 0.0),
+            (36, ready, "smoother", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="min_floor", wind_back=28.0,
     )
-    register("jedi_dodge_f", frames, loop=False, apex_sec=0.15, footsteps=[0.13, 0.35])
+    register("jedi_dodge_f", frames, loop=False, apex_sec=0.22, footsteps=[0.10, 0.35])
 
     # 16. jedi_dodge_b
-    db_mid = make_pose(
-        hips_pos=v3(0.0, 0.10, 0.80), hips_rot=(12.0, -22.0, 0.0), spine_rot=(12.0, -10.0, 0.0),
+    db_push = make_pose(
+        hips_pos=v3(0.0, 0.04, 0.84), hips_rot=(10.0, -18.0, 0.0), spine_rot=(10.0, -6.0, 0.0),
         head_rot=(2.0, 0.0, 0.0),
-        l_foot=v3(0.18, -0.34, FOOT_SOLE_Z + 0.06), l_foot_yaw=14.0, l_foot_pitch=-16.0,
-        r_foot=v3(-0.22, 0.36, FOOT_SOLE_Z), r_foot_yaw=-30.0,
+        l_foot=v3(0.18, -0.28, FOOT_SOLE_Z), l_foot_yaw=14.0, l_foot_pitch=18.0,
+        r_foot=v3(-0.22, 0.28, FOOT_SOLE_Z), r_foot_yaw=-28.0,
         arm_mode="saber_2h",
-        hilt_pos=v3(-0.08, -0.36, 1.06), blade_dir=safe_norm(v3(0.45, -0.78, 0.42)),
+        hilt_pos=v3(-0.08, -0.38, 1.08), blade_dir=safe_norm(v3(0.42, -0.78, 0.45)),
         hilt_palm_hint=v3(0.65, 0.35, -0.50),
     )
+    db_glide = make_pose(
+        hips_pos=v3(0.0, 0.12, 0.79), hips_rot=(14.0, -24.0, 0.0), spine_rot=(12.0, -12.0, 0.0),
+        head_rot=(2.0, 0.0, 0.0),
+        l_foot=v3(0.18, -0.34, FOOT_SOLE_Z + 0.06), l_foot_yaw=14.0, l_foot_pitch=-16.0,
+        r_foot=v3(-0.22, 0.38, FOOT_SOLE_Z), r_foot_yaw=-30.0,
+        arm_mode="saber_2h",
+        hilt_pos=v3(-0.08, -0.36, 1.05), blade_dir=safe_norm(v3(0.46, -0.78, 0.42)),
+        hilt_palm_hint=v3(0.65, 0.35, -0.50),
+    )
+    db_plant = make_pose(
+        hips_pos=v3(0.0, 0.06, 0.85), hips_rot=(9.0, -18.0, 0.0), spine_rot=(9.0, -2.0, 0.0),
+        head_rot=(2.0, 0.0, 0.0),
+        l_foot=v3(0.18, -0.26, FOOT_SOLE_Z), l_foot_yaw=12.0,
+        r_foot=v3(-0.22, 0.30, FOOT_SOLE_Z), r_foot_yaw=-28.0,
+        arm_mode="saber_2h",
+        hilt_pos=v3(-0.08, -0.40, 1.10), blade_dir=safe_norm(v3(0.36, -0.82, 0.44)),
+        hilt_palm_hint=v3(0.65, 0.35, -0.48),
+    )
     frames, _, fs = build_keyframed_clip(
-        rig, [(0, ready, "linear", 0.0), (9, db_mid, "snap_attack", 0.0), (17, db_mid, "smooth", 0.0), (30, ready, "smoother", 0.0)],
+        rig,
+        [
+            (0, ready, "linear", 0.0),
+            (6, db_push, "smooth", 0.0),
+            (13, db_glide, "smooth", 0.08),
+            (22, db_plant, "smooth", 0.0),
+            (36, ready, "smoother", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_dodge_b", frames, loop=False, apex_sec=0.16, footsteps=[0.15, 0.36])
+    register("jedi_dodge_b", frames, loop=False, apex_sec=0.22, footsteps=[0.10, 0.37])
 
     # 17. jedi_dodge_l
-    dl_mid = make_pose(
-        hips_pos=v3(0.16, -0.02, 0.78), hips_rot=(14.0, 12.0, 18.0), spine_rot=(12.0, -14.0, 14.0),
-        head_rot=(2.0, 0.0, -6.0),
-        l_foot=v3(0.44, -0.18, FOOT_SOLE_Z), l_foot_yaw=28.0,
-        r_foot=v3(-0.18, 0.16, FOOT_SOLE_Z + 0.03), r_foot_yaw=-16.0, r_foot_pitch=24.0,
+    dl_push = make_pose(
+        hips_pos=v3(0.08, -0.01, 0.82), hips_rot=(12.0, 4.0, 10.0), spine_rot=(10.0, -8.0, 8.0),
+        head_rot=(2.0, 0.0, -4.0),
+        l_foot=v3(0.34, -0.20, FOOT_SOLE_Z), l_foot_yaw=22.0,
+        r_foot=v3(-0.20, 0.18, FOOT_SOLE_Z), r_foot_yaw=-20.0, r_foot_pitch=18.0,
         arm_mode="saber_1h",
-        hilt_pos=v3(-0.28, -0.18, 0.92), blade_dir=safe_norm(v3(-0.55, 0.65, -0.52)),
+        hilt_pos=v3(-0.22, -0.24, 1.00), blade_dir=safe_norm(v3(-0.42, 0.56, -0.71)),
         hilt_palm_hint=v3(0.6, 0.4, -0.65),
-        l_hand_pos=v3(0.38, -0.32, 1.04), l_hand_grip=safe_norm(v3(0.4, -0.7, 0.5)), l_hand_palm=v3(-0.4, -0.7, -0.5),
+        l_hand_pos=v3(0.32, -0.34, 1.08), l_hand_grip=safe_norm(v3(0.4, -0.7, 0.5)), l_hand_palm=v3(-0.4, -0.7, -0.5),
+        l_fingers="relaxed",
+    )
+    dl_glide = make_pose(
+        hips_pos=v3(0.18, -0.02, 0.77), hips_rot=(15.0, 14.0, 20.0), spine_rot=(12.0, -16.0, 15.0),
+        head_rot=(2.0, 0.0, -6.0),
+        l_foot=v3(0.46, -0.18, FOOT_SOLE_Z), l_foot_yaw=30.0,
+        r_foot=v3(-0.18, 0.16, FOOT_SOLE_Z + 0.05), r_foot_yaw=-16.0, r_foot_pitch=28.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.30, -0.16, 0.90), blade_dir=safe_norm(v3(-0.58, 0.66, -0.48)),
+        hilt_palm_hint=v3(0.6, 0.4, -0.65),
+        l_hand_pos=v3(0.40, -0.32, 1.02), l_hand_grip=safe_norm(v3(0.4, -0.7, 0.5)), l_hand_palm=v3(-0.4, -0.7, -0.5),
+        l_fingers="relaxed",
+    )
+    dl_plant = make_pose(
+        hips_pos=v3(0.10, -0.02, 0.84), hips_rot=(10.0, 2.0, 8.0), spine_rot=(10.0, -4.0, 6.0),
+        head_rot=(2.0, 0.0, -2.0),
+        l_foot=v3(0.32, -0.22, FOOT_SOLE_Z), l_foot_yaw=18.0,
+        r_foot=v3(-0.18, 0.18, FOOT_SOLE_Z), r_foot_yaw=-24.0, r_foot_pitch=10.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.16, -0.30, 1.04), blade_dir=safe_norm(v3(0.12, -0.88, 0.46)),
+        hilt_palm_hint=v3(0.62, 0.36, -0.55),
+        l_hand_pos=v3(0.24, -0.34, 1.08), l_hand_grip=safe_norm(v3(0.2, -0.8, 0.5)), l_hand_palm=v3(-0.5, -0.5, -0.6),
         l_fingers="relaxed",
     )
     frames, _, fs = build_keyframed_clip(
-        rig, [(0, ready, "linear", 0.0), (8, dl_mid, "snap_attack", 0.0), (16, dl_mid, "smooth", 0.0), (30, ready, "smoother", 0.0)],
+        rig,
+        [
+            (0, ready, "linear", 0.0),
+            (6, dl_push, "smooth", 0.0),
+            (13, dl_glide, "smooth", 0.08),
+            (21, dl_plant, "smooth", 0.0),
+            (36, ready, "smoother", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_dodge_l", frames, loop=False, apex_sec=0.15, footsteps=[0.13, 0.36])
+    register("jedi_dodge_l", frames, loop=False, apex_sec=0.22, footsteps=[0.10, 0.35])
 
     # 18. jedi_dodge_r
-    dr_mid = make_pose(
-        hips_pos=v3(-0.16, -0.02, 0.78), hips_rot=(14.0, -24.0, -18.0), spine_rot=(12.0, 10.0, -14.0),
-        head_rot=(2.0, 0.0, 6.0),
-        l_foot=v3(0.18, -0.16, FOOT_SOLE_Z + 0.03), l_foot_yaw=16.0, l_foot_pitch=24.0,
-        r_foot=v3(-0.44, -0.14, FOOT_SOLE_Z), r_foot_yaw=-32.0,
+    dr_push = make_pose(
+        hips_pos=v3(-0.08, -0.01, 0.82), hips_rot=(12.0, -20.0, -10.0), spine_rot=(10.0, 6.0, -8.0),
+        head_rot=(2.0, 0.0, 4.0),
+        l_foot=v3(0.18, -0.18, FOOT_SOLE_Z), l_foot_yaw=14.0, l_foot_pitch=18.0,
+        r_foot=v3(-0.34, -0.06, FOOT_SOLE_Z), r_foot_yaw=-28.0,
         arm_mode="saber_1h",
-        hilt_pos=v3(-0.52, -0.14, 0.96), blade_dir=safe_norm(v3(-0.68, 0.62, -0.38)),
+        hilt_pos=v3(-0.40, -0.22, 1.02), blade_dir=safe_norm(v3(-0.56, 0.58, -0.58)),
         hilt_palm_hint=v3(0.65, 0.35, -0.65),
-        l_hand_pos=v3(0.14, -0.40, 1.08), l_hand_grip=safe_norm(v3(0.1, -0.8, 0.6)), l_hand_palm=v3(-0.5, -0.7, -0.5),
+        l_hand_pos=v3(0.16, -0.38, 1.10), l_hand_grip=safe_norm(v3(0.1, -0.8, 0.6)), l_hand_palm=v3(-0.5, -0.7, -0.5),
+        l_fingers="relaxed",
+    )
+    dr_glide = make_pose(
+        hips_pos=v3(-0.18, -0.02, 0.77), hips_rot=(15.0, -26.0, -20.0), spine_rot=(12.0, 12.0, -15.0),
+        head_rot=(2.0, 0.0, 6.0),
+        l_foot=v3(0.18, -0.16, FOOT_SOLE_Z + 0.05), l_foot_yaw=16.0, l_foot_pitch=28.0,
+        r_foot=v3(-0.46, -0.14, FOOT_SOLE_Z), r_foot_yaw=-34.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.54, -0.12, 0.94), blade_dir=safe_norm(v3(-0.68, 0.62, -0.38)),
+        hilt_palm_hint=v3(0.65, 0.35, -0.65),
+        l_hand_pos=v3(0.12, -0.42, 1.06), l_hand_grip=safe_norm(v3(0.1, -0.8, 0.6)), l_hand_palm=v3(-0.5, -0.7, -0.5),
+        l_fingers="relaxed",
+    )
+    dr_plant = make_pose(
+        hips_pos=v3(-0.10, -0.02, 0.84), hips_rot=(10.0, -18.0, -8.0), spine_rot=(10.0, 6.0, -6.0),
+        head_rot=(2.0, 0.0, 2.0),
+        l_foot=v3(0.18, -0.20, FOOT_SOLE_Z), l_foot_yaw=12.0, l_foot_pitch=8.0,
+        r_foot=v3(-0.32, 0.06, FOOT_SOLE_Z), r_foot_yaw=-28.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.30, -0.30, 1.06), blade_dir=safe_norm(v3(0.14, -0.86, 0.48)),
+        hilt_palm_hint=v3(0.65, 0.35, -0.55),
+        l_hand_pos=v3(0.16, -0.36, 1.10), l_hand_grip=safe_norm(v3(0.1, -0.8, 0.6)), l_hand_palm=v3(-0.5, -0.6, -0.5),
         l_fingers="relaxed",
     )
     frames, _, fs = build_keyframed_clip(
-        rig, [(0, ready, "linear", 0.0), (8, dr_mid, "snap_attack", 0.0), (16, dr_mid, "smooth", 0.0), (30, ready, "smoother", 0.0)],
+        rig,
+        [
+            (0, ready, "linear", 0.0),
+            (6, dr_push, "smooth", 0.0),
+            (13, dr_glide, "smooth", 0.08),
+            (21, dr_plant, "smooth", 0.0),
+            (36, ready, "smoother", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_dodge_r", frames, loop=False, apex_sec=0.15, footsteps=[0.13, 0.36])
+    register("jedi_dodge_r", frames, loop=False, apex_sec=0.22, footsteps=[0.10, 0.35])
 
     # --- 19-22: FORCE POWERS (Expressive Star Wars Cinema Silhouettes!) ---
     # 19. jedi_force_push_charge (Coiled loop while charging R2)
@@ -2217,7 +2446,16 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     )
     register("jedi_force_push_charge", frames, loop=True)
 
-    # 20. jedi_force_push_release (Explosive open-palm shockwave thrust!)
+    # 20. jedi_force_push_release (5-frame gathering tuck -> explosive open-palm thrust -> recoil settle, 44f / 0.73s)
+    fp_gather = make_pose(**{
+        **fp_coil,
+        "hips_pos": v3(0.03, 0.07, 0.85),
+        "hips_rot": (12.0, 28.0, 3.0),
+        "spine_rot": (10.0, 26.0, 2.0),
+        "l_hand_pos": v3(0.24, -0.10, 1.30),
+        "hilt_pos": v3(-0.44, 0.12, 0.94),
+        "shrug": 0.34,
+    })
     fp_blast = make_pose(
         hips_pos=v3(-0.02, -0.10, 0.85),
         hips_rot=(16.0, -18.0, -3.0),
@@ -2231,29 +2469,37 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         hilt_palm_hint=v3(0.70, 0.30, -0.65),
         r_elbow_pole=v3(-0.70, 0.65, 0.15),
         # Left arm punches straight forward with WIDE OPEN SPLAYED PALM perpendicular to -Y!
-        l_hand_pos=v3(0.08, -0.68, 1.34),
+        l_hand_pos=v3(0.06, -0.72, 1.34),
         l_hand_grip=RIGHT.copy(),
         l_hand_palm=safe_norm(v3(0.0, -0.99, 0.14)),
         l_elbow_pole=v3(0.75, 0.45, -0.45),
         l_fingers="force_open",
         shrug=0.34,
     )
-    fp_recoil = make_pose(**{**fp_blast, "hips_pos": v3(-0.02, -0.07, 0.87), "l_hand_pos": v3(0.09, -0.70, 1.40)})
+    fp_recoil = make_pose(**{
+        **fp_blast,
+        "hips_pos": v3(-0.02, -0.05, 0.88),
+        "hips_rot": (12.0, -14.0, -2.0),
+        "spine_rot": (10.0, -16.0, -1.0),
+        "r_foot_pitch": 12.0,
+        "l_hand_pos": v3(0.09, -0.68, 1.42),
+    })
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, fp_coil, "linear", 0.0),
-            (6, fp_blast, "snap_attack", 0.14),
-            (18, fp_recoil, "overshoot", 0.0),
-            (36, ready, "smoother", 0.0),
+            (5, fp_gather, "smooth", 0.0),
+            (12, fp_blast, "smooth", 0.12),
+            (24, fp_recoil, "overshoot", 0.0),
+            (44, ready, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor", wind_back=24.0,
     )
-    register("jedi_force_push_release", frames, loop=False, apex_sec=0.10, footsteps=[0.10])
+    register("jedi_force_push_release", frames, loop=False, apex_sec=0.20, footsteps=[0.18])
 
-    # 21. jedi_force_pull (Reach forward -> violent telekinetic yank back!)
+    # 21. jedi_force_pull (Expressive reach -> telekinetic snare -> braced two-phase yank, 46f / 0.77s)
     fpl_reach = make_pose(
-        hips_pos=v3(0.0, -0.08, 0.90),
+        hips_pos=v3(0.0, -0.09, 0.90),
         hips_rot=(12.0, -14.0, 0.0),
         spine_rot=(14.0, -18.0, 0.0),
         head_rot=(0.0, 0.0, 0.0),
@@ -2263,17 +2509,25 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         hilt_pos=v3(-0.36, -0.08, 1.02),
         blade_dir=safe_norm(v3(-0.30, -0.50, -0.80)),
         hilt_palm_hint=v3(0.75, 0.35, -0.55),
-        l_hand_pos=v3(0.10, -0.72, 1.40),
+        l_hand_pos=v3(0.10, -0.74, 1.42),
         l_hand_grip=safe_norm(v3(-0.7, 0.0, 0.7)),
         l_hand_palm=safe_norm(v3(-0.2, -0.95, -0.25)),
         l_elbow_pole=v3(0.70, 0.45, -0.55),
         l_fingers="force_open",
         shrug=0.32,
     )
+    fpl_lock = make_pose(**{
+        **fpl_reach,
+        "hips_pos": v3(0.01, -0.03, 0.88),
+        "hips_rot": (10.0, -4.0, 1.0),
+        "spine_rot": (10.0, -6.0, 1.0),
+        "l_hand_pos": v3(0.14, -0.64, 1.38),
+        "l_fingers": "force_claw",
+    })
     fpl_yank = make_pose(
-        hips_pos=v3(0.02, 0.08, 0.85),
-        hips_rot=(4.0, 32.0, 4.0),
-        spine_rot=(-4.0, 26.0, 3.0),
+        hips_pos=v3(0.02, 0.09, 0.84),
+        hips_rot=(4.0, 34.0, 4.0),
+        spine_rot=(-5.0, 28.0, 3.0),
         head_rot=(2.0, 0.0, 0.0),
         l_foot=v3(0.22, -0.30, FOOT_SOLE_Z), l_foot_yaw=14.0,
         r_foot=v3(-0.22, 0.24, FOOT_SOLE_Z), r_foot_yaw=-30.0,
@@ -2281,25 +2535,33 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         hilt_pos=v3(-0.32, 0.04, 1.08),
         blade_dir=safe_norm(v3(0.06, -0.98, 0.12)),
         hilt_palm_hint=v3(0.90, 0.10, -0.40),
-        l_hand_pos=v3(0.32, 0.08, 1.24),
+        l_hand_pos=v3(0.34, 0.10, 1.24),
         l_hand_grip=safe_norm(v3(-0.5, 0.4, 0.7)),
         l_hand_palm=safe_norm(v3(-0.3, 0.85, 0.40)),
         l_elbow_pole=v3(0.65, 0.75, -0.15),
         l_fingers="force_claw",
         shrug=0.30,
     )
+    fpl_brace = make_pose(**{
+        **fpl_yank,
+        "hips_pos": v3(0.02, 0.06, 0.87),
+        "hips_rot": (5.0, 26.0, 2.0),
+        "spine_rot": (-1.0, 20.0, 2.0),
+        "l_hand_pos": v3(0.30, 0.04, 1.26),
+    })
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, ready, "linear", 0.0),
-            (9, fpl_reach, "ease_out", 0.0),
-            (17, fpl_yank, "snap_attack", 0.14),
-            (25, fpl_yank, "overshoot", 0.0),
-            (38, ready, "smoother", 0.0),
+            (10, fpl_reach, "smooth", 0.0),
+            (15, fpl_lock, "smooth", 0.0),
+            (23, fpl_yank, "smooth", 0.12),
+            (31, fpl_brace, "overshoot", 0.0),
+            (46, ready, "smoother", 0.0),
         ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_force_pull", frames, loop=False, apex_sec=0.25)
+    register("jedi_force_pull", frames, loop=False, apex_sec=0.38, footsteps=[0.35])
 
     # 22. jedi_force_grab_hold (Telekinetic grip loop while player steers suspended trooper!)
     fg_base = make_pose(
@@ -2336,7 +2598,7 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     register("jedi_force_grab_hold", frames, loop=True)
 
     # --- 23-27: JUMP & REACTIONS ---
-    # 23. jedi_jump_launch (Deep Force-jump compression -> explosive upward launch!)
+    # 23. jedi_jump_launch (Deep Force-jump compression -> toe drive -> explosive upward launch, 22f / 0.37s)
     jl_crouch = make_pose(
         hips_pos=v3(0.0, 0.04, 0.68), hips_rot=(24.0, -8.0, 0.0), spine_rot=(22.0, -4.0, 0.0),
         head_rot=(-8.0, 0.0, 0.0),
@@ -2347,6 +2609,17 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         hilt_palm_hint=v3(0.7, 0.3, -0.6),
         l_hand_pos=v3(0.28, 0.14, 0.86), l_hand_grip=safe_norm(v3(0.3, 0.6, -0.7)), l_hand_palm=v3(-0.6, 0.2, -0.7),
         l_fingers="relaxed",
+    )
+    jl_drive = make_pose(
+        hips_pos=v3(0.0, -0.01, 0.98), hips_rot=(6.0, -9.0, 0.0), spine_rot=(4.0, -5.0, 0.0),
+        head_rot=(-7.0, 0.0, 0.0),
+        l_foot=v3(0.20, -0.22, FOOT_SOLE_Z + 0.08), l_foot_yaw=10.0, l_foot_pitch=46.0, toe_flat=False,
+        r_foot=v3(-0.20, 0.18, FOOT_SOLE_Z + 0.04), r_foot_yaw=-15.0, r_foot_pitch=48.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.36, -0.06, 1.24), blade_dir=safe_norm(v3(-0.44, 0.72, 0.24)),
+        hilt_palm_hint=v3(0.68, 0.32, -0.62),
+        l_hand_pos=v3(0.28, -0.18, 1.32), l_hand_grip=safe_norm(v3(0.2, -0.4, 0.9)), l_hand_palm=v3(-0.6, -0.2, -0.7),
+        l_fingers="relaxed", shrug=0.32,
     )
     jl_spring = make_pose(
         hips_pos=v3(0.0, -0.04, 1.14), hips_rot=(-8.0, -10.0, 0.0), spine_rot=(-10.0, -6.0, 0.0),
@@ -2361,10 +2634,15 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     )
     frames, _, _ = build_keyframed_clip(
         rig,
-        [(0, ready, "linear", 0.0), (7, jl_crouch, "coil_in", 0.0), (20, jl_spring, "snap_attack", 0.0)],
+        [
+            (0, ready, "linear", 0.0),
+            (7, jl_crouch, "smooth", 0.0),
+            (13, jl_drive, "smooth", 0.0),
+            (22, jl_spring, "ease_out", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="airborne", air_updraft=14.0,
     )
-    register("jedi_jump_launch", frames, loop=False, apex_sec=0.22, footsteps=[0.12])
+    register("jedi_jump_launch", frames, loop=False, apex_sec=0.28, footsteps=[0.12])
 
     # 24. jedi_jump_air (Retargeted Falling Idle.fbx + athletic Force midair saber poise!)
     mc_fall = mixamo.load_retargeted("Falling Idle.fbx", target_frames=42, yaw_offset_deg=26.0, loop=True)
@@ -2388,7 +2666,7 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
     )
     register("jedi_jump_air", frames, loop=True)
 
-    # 25. jedi_jump_land (Athletic deep Jedi crouch absorption -> poised rise!)
+    # 25. jedi_jump_land (Deep Jedi crouch absorption -> elastic rebound -> poised rise, 32f / 0.53s)
     jld_touch = make_pose(
         hips_pos=v3(0.0, -0.02, 0.88), hips_rot=(12.0, -10.0, 0.0), spine_rot=(12.0, -6.0, 0.0),
         l_foot=v3(0.22, -0.24, FOOT_SOLE_Z), l_foot_yaw=12.0, l_foot_pitch=16.0,
@@ -2400,7 +2678,7 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_fingers="relaxed",
     )
     jld_absorb = make_pose(
-        hips_pos=v3(0.0, -0.04, 0.62), hips_rot=(28.0, -12.0, 0.0), spine_rot=(26.0, -8.0, 0.0),
+        hips_pos=v3(0.0, -0.04, 0.61), hips_rot=(28.0, -12.0, 0.0), spine_rot=(26.0, -8.0, 0.0),
         head_rot=(4.0, 0.0, 0.0),
         l_foot=v3(0.24, -0.28, FOOT_SOLE_Z), l_foot_yaw=14.0,
         r_foot=v3(-0.24, 0.22, FOOT_SOLE_Z), r_foot_yaw=-24.0, r_foot_pitch=24.0,
@@ -2411,14 +2689,31 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_elbow_pole=v3(0.75, 0.55, 0.35),
         l_fingers="force_open",
     )
+    jld_rebound = make_pose(
+        hips_pos=v3(0.0, -0.03, 0.74), hips_rot=(18.0, -12.0, 0.0), spine_rot=(16.0, -4.0, 0.0),
+        head_rot=(2.0, 0.0, 0.0),
+        l_foot=v3(0.22, -0.26, FOOT_SOLE_Z), l_foot_yaw=12.0,
+        r_foot=v3(-0.22, 0.20, FOOT_SOLE_Z), r_foot_yaw=-26.0, r_foot_pitch=12.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.28, -0.18, 0.94), blade_dir=safe_norm(v3(-0.08, -0.88, 0.46)),
+        hilt_palm_hint=v3(0.68, 0.32, -0.55),
+        l_hand_pos=v3(0.22, -0.36, 0.78), l_hand_grip=safe_norm(v3(0.2, -0.8, 0.4)), l_hand_palm=v3(-0.5, -0.5, -0.7),
+        l_elbow_pole=v3(0.75, 0.55, -0.15),
+        l_fingers="relaxed",
+    )
     frames, _, _ = build_keyframed_clip(
         rig,
-        [(0, jld_touch, "linear", 0.0), (6, jld_absorb, "snap_attack", 0.0), (13, jld_absorb, "smooth", 0.0), (28, ready, "smoother", 0.0)],
+        [
+            (0, jld_touch, "linear", 0.0),
+            (7, jld_absorb, "smooth", 0.0),
+            (15, jld_rebound, "smooth", 0.0),
+            (32, ready, "smoother", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_jump_land", frames, loop=False, apex_sec=0.10, footsteps=[0.05])
+    register("jedi_jump_land", frames, loop=False, apex_sec=0.12, footsteps=[0.05])
 
-    # 26. jedi_hit_react (Sharp impact stagger & gritty recovery)
+    # 26. jedi_hit_react (Sharp impact jolt -> delayed stagger catch-step -> gritty recovery, 30f / 0.50s)
     hr_jolt = make_pose(
         hips_pos=v3(-0.04, 0.09, 0.88), hips_rot=(-10.0, -26.0, -6.0), spine_rot=(-18.0, -20.0, -8.0),
         head_rot=(-18.0, -14.0, -10.0),
@@ -2430,11 +2725,28 @@ def build_all_jedi_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str, L
         l_hand_pos=v3(0.32, -0.28, 1.28), l_hand_grip=safe_norm(v3(0.2, -0.6, 0.7)), l_hand_palm=v3(-0.5, -0.6, -0.5),
         l_fingers="relaxed",
     )
+    hr_stagger = make_pose(
+        hips_pos=v3(-0.03, 0.11, 0.84), hips_rot=(-4.0, -20.0, -4.0), spine_rot=(-6.0, -12.0, -4.0),
+        head_rot=(-8.0, -6.0, -4.0),
+        l_foot=v3(0.20, -0.22, FOOT_SOLE_Z), l_foot_yaw=14.0, l_foot_pitch=8.0,
+        r_foot=v3(-0.26, 0.30, FOOT_SOLE_Z), r_foot_yaw=-32.0,
+        arm_mode="saber_1h",
+        hilt_pos=v3(-0.28, -0.28, 1.08), blade_dir=safe_norm(v3(-0.10, -0.78, 0.62)),
+        hilt_palm_hint=v3(0.62, 0.45, -0.55),
+        l_hand_pos=v3(0.22, -0.34, 1.14), l_hand_grip=safe_norm(v3(0.2, -0.7, 0.6)), l_hand_palm=v3(-0.5, -0.5, -0.6),
+        l_fingers="relaxed",
+    )
     frames, _, _ = build_keyframed_clip(
-        rig, [(0, ready, "linear", 0.0), (6, hr_jolt, "snap_attack", 0.0), (13, hr_jolt, "smooth", 0.0), (26, ready, "smoother", 0.0)],
+        rig,
+        [
+            (0, ready, "linear", 0.0),
+            (6, hr_jolt, "snap_attack", 0.0),
+            (14, hr_stagger, "smooth", 0.0),
+            (30, ready, "smoother", 0.0),
+        ],
         loop=False, enable_robe=True, ground_mode="min_floor",
     )
-    register("jedi_hit_react", frames, loop=False, apex_sec=0.10)
+    register("jedi_hit_react", frames, loop=False, apex_sec=0.10, footsteps=[0.22])
 
     # 27. jedi_death (Cinematic Order 66 collapse to knees then floor!)
     jd_hit = make_pose(
@@ -2885,114 +3197,190 @@ def build_all_trooper_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str
     register("trooper_cover_peek_top", frames, loop=True)
 
     # --- 19-24: VAULT, 2M CLIMB, BATTLEFRONT COMBAT ROLLS (6 CLIPS) ---
-    # 19. trooper_vault_low (Division one-hand hurdle vault over 1.0m low cover!)
+    # 19. trooper_vault_low (6 flowing keyframes over 1.0m low cover, 50f / 0.83s)
     vl_plant = make_pose(
         hips_pos=v3(0.0, -0.06, 0.84), hips_rot=(22.0, -14.0, 0.0), spine_rot=(24.0, -8.0, 0.0),
         head_rot=(6.0, 0.0, 0.0),
         l_foot=v3(0.20, -0.22, FOOT_SOLE_Z), l_foot_yaw=10.0, l_foot_pitch=24.0,
         r_foot=v3(-0.20, 0.22, FOOT_SOLE_Z), r_foot_yaw=-14.0, r_foot_pitch=30.0,
         arm_mode="free",
-        l_hand_pos=v3(0.24, -0.38, 1.02), l_hand_grip=FWD.copy(), l_hand_palm=DOWN.copy(),
+        l_hand_pos=v3(0.24, -0.40, 1.02), l_hand_grip=FWD.copy(), l_hand_palm=DOWN.copy(),
         r_hand_pos=v3(-0.34, -0.14, 0.98), r_hand_grip=safe_norm(v3(0.0, -0.85, -0.52)), r_hand_palm=LEFT.copy(),
         l_elbow_pole=v3(0.75, 0.55, 0.25), r_elbow_pole=v3(-0.75, 0.55, -0.35),
         r_fingers="grip_rifle_r", l_fingers="grab_ledge",
     )
-    vl_apex = make_pose(
-        hips_pos=v3(-0.14, -0.04, 1.38), hips_rot=(32.0, 26.0, -42.0), spine_rot=(18.0, 12.0, -18.0),
+    vl_compress = make_pose(
+        hips_pos=v3(-0.06, -0.06, 1.12), hips_rot=(28.0, 12.0, -20.0), spine_rot=(22.0, 6.0, -10.0),
         head_rot=(8.0, 0.0, 0.0),
-        l_foot=v3(-0.34, -0.10, 0.98), l_foot_yaw=-10.0, l_foot_pitch=46.0, toe_flat=False,
-        r_foot=v3(-0.56, 0.14, 1.06), r_foot_yaw=-24.0, r_foot_pitch=52.0,
-        l_knee_pole=v3(-0.4, -0.9, 0.3), r_knee_pole=v3(-0.6, -0.8, 0.3),
+        l_foot=v3(0.06, 0.12, 0.42), l_foot_yaw=-4.0, l_foot_pitch=46.0, toe_flat=False,
+        r_foot=v3(-0.32, 0.06, 0.54), r_foot_yaw=-18.0, r_foot_pitch=48.0,
+        l_knee_pole=v3(0.0, -0.95, 0.25), r_knee_pole=v3(-0.45, -0.88, 0.25),
+        arm_mode="free",
+        l_hand_pos=v3(0.24, -0.30, 1.00), l_hand_grip=FWD.copy(), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.42, -0.18, 1.16), r_hand_grip=safe_norm(v3(-0.1, -0.88, -0.42)), r_hand_palm=LEFT.copy(),
+        l_elbow_pole=v3(0.70, 0.60, 0.30), r_elbow_pole=v3(-0.75, 0.50, 0.15),
+        r_fingers="grip_rifle_r", l_fingers="grab_ledge", shrug=0.34,
+    )
+    vl_apex = make_pose(
+        hips_pos=v3(-0.16, -0.04, 1.40), hips_rot=(30.0, 28.0, -44.0), spine_rot=(18.0, 12.0, -18.0),
+        head_rot=(8.0, 0.0, 0.0),
+        l_foot=v3(-0.26, 0.10, 1.02), l_foot_yaw=-10.0, l_foot_pitch=52.0, toe_flat=False,
+        r_foot=v3(-0.56, -0.04, 1.08), r_foot_yaw=-24.0, r_foot_pitch=48.0,
+        l_knee_pole=v3(-0.35, -0.92, 0.30), r_knee_pole=v3(-0.62, -0.78, 0.30),
         arm_mode="free",
         l_hand_pos=v3(0.22, -0.20, 0.98), l_hand_grip=FWD.copy(), l_hand_palm=DOWN.copy(),
-        r_hand_pos=v3(-0.46, -0.22, 1.34), r_hand_grip=safe_norm(v3(-0.2, -0.9, -0.3)), r_hand_palm=LEFT.copy(),
+        r_hand_pos=v3(-0.46, -0.22, 1.36), r_hand_grip=safe_norm(v3(-0.2, -0.9, -0.3)), r_hand_palm=LEFT.copy(),
         l_elbow_pole=v3(0.65, 0.65, 0.35), r_elbow_pole=v3(-0.75, 0.50, 0.35),
         r_fingers="grip_rifle_r", l_fingers="grab_ledge", shrug=0.38,
     )
+    vl_drop = make_pose(
+        hips_pos=v3(-0.04, -0.06, 1.00), hips_rot=(20.0, -6.0, -12.0), spine_rot=(18.0, -4.0, -6.0),
+        head_rot=(6.0, 0.0, 0.0),
+        l_foot=v3(0.18, 0.12, 0.34), l_foot_yaw=6.0, l_foot_pitch=34.0, toe_flat=False,
+        r_foot=v3(-0.22, -0.14, 0.14), r_foot_yaw=-16.0, r_foot_pitch=28.0,
+        arm_mode="free",
+        l_hand_pos=v3(0.26, 0.02, 1.06), l_hand_grip=safe_norm(v3(0.2, -0.7, -0.6)), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.26, -0.24, 1.10), r_hand_grip=safe_norm(v3(0.1, -0.9, -0.4)), r_hand_palm=LEFT.copy(),
+        l_elbow_pole=v3(0.75, 0.55, 0.10), r_elbow_pole=v3(-0.72, 0.50, -0.40),
+        r_fingers="grip_rifle_r", l_fingers="relaxed", shrug=0.26,
+    )
     vl_land = make_pose(
-        hips_pos=v3(0.0, -0.06, 0.68), hips_rot=(22.0, -14.0, 0.0), spine_rot=(20.0, -6.0, 0.0),
+        hips_pos=v3(0.0, -0.06, 0.66), hips_rot=(22.0, -14.0, 0.0), spine_rot=(20.0, -6.0, 0.0),
         l_foot=v3(0.20, -0.24, FOOT_SOLE_Z), l_foot_yaw=10.0,
         r_foot=v3(-0.22, 0.16, FOOT_SOLE_Z), r_foot_yaw=-20.0, r_foot_pitch=18.0,
         arm_mode="rifle_2h",
-        rifle_pos=v3(-0.18, -0.28, 0.96), rifle_dir=safe_norm(v3(0.22, -0.90, -0.36)),
+        rifle_pos=v3(-0.18, -0.28, 0.94), rifle_dir=safe_norm(v3(0.22, -0.90, -0.36)),
         r_fingers="grip_rifle_r", l_fingers="grip_rifle_l",
     )
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, t_idle, "linear", 0.0),
-            (10, vl_plant, "coil_in", 0.0),
-            (20, vl_apex, "ease_out", 0.0),
-            (32, vl_land, "ease_in", 0.0),
-            (44, t_idle, "smoother", 0.0),
+            (8, vl_plant, "smooth", 0.0),
+            (14, vl_compress, "smooth", 0.0),
+            (23, vl_apex, "ease_out", 0.0),
+            (31, vl_drop, "ease_in", 0.0),
+            (38, vl_land, "smooth", 0.0),
+            (50, t_idle, "smoother", 0.0),
         ],
         loop=False, enable_robe=False, ground_mode="airborne",
     )
-    # Ground only takeoff & landing frames cleanly (keep apex airborne!)
-    register("trooper_vault_low", frames, loop=False, apex_sec=0.33, footsteps=[0.16, 0.54])
+    register("trooper_vault_low", frames, loop=False, apex_sec=0.38, footsteps=[0.13, 0.63])
 
-    # 20. trooper_climb_high (Athletic 2.0m high mantle/climb up Temple ledge!)
+    # 20. trooper_climb_high (7 weight-bearing keyframes: jump -> dead-hang -> pull-up -> mantle -> press -> re-shoulder, 78f / 1.30s)
     cl_reach = make_pose(
-        hips_pos=v3(0.0, 0.06, 1.06), hips_rot=(-10.0, 0.0, 0.0), spine_rot=(-14.0, 0.0, 0.0),
+        hips_pos=v3(0.0, 0.05, 1.10), hips_rot=(-10.0, 0.0, 0.0), spine_rot=(-14.0, 0.0, 0.0),
         head_rot=(-26.0, 0.0, 0.0),
-        l_foot=v3(0.18, -0.04, 0.24), l_foot_yaw=4.0, l_foot_pitch=52.0, toe_flat=False,
-        r_foot=v3(-0.18, 0.08, 0.14), r_foot_yaw=-4.0, r_foot_pitch=56.0,
+        l_foot=v3(0.18, -0.04, 0.26), l_foot_yaw=4.0, l_foot_pitch=52.0, toe_flat=False,
+        r_foot=v3(-0.18, 0.08, 0.16), r_foot_yaw=-4.0, r_foot_pitch=56.0,
         arm_mode="free",
-        l_hand_pos=v3(0.24, -0.30, 2.02), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
-        r_hand_pos=v3(-0.24, -0.30, 2.02), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
+        l_hand_pos=v3(0.24, -0.32, 2.02), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.24, -0.32, 2.02), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
         l_elbow_pole=v3(0.65, -0.65, 0.25), r_elbow_pole=v3(-0.65, -0.65, 0.25),
         r_fingers="grab_ledge", l_fingers="grab_ledge", shrug=0.42,
     )
+    cl_hang = make_pose(
+        hips_pos=v3(0.0, 0.08, 0.98), hips_rot=(-4.0, 0.0, 0.0), spine_rot=(-6.0, 0.0, 0.0),
+        head_rot=(-22.0, 0.0, 0.0),
+        l_foot=v3(0.18, -0.14, 0.22), l_foot_yaw=6.0, l_foot_pitch=44.0, toe_flat=False,
+        r_foot=v3(-0.18, -0.06, 0.16), r_foot_yaw=-6.0, r_foot_pitch=48.0,
+        l_knee_pole=v3(0.25, -0.95, 0.20), r_knee_pole=v3(-0.25, -0.95, 0.20),
+        arm_mode="free",
+        l_hand_pos=v3(0.24, -0.32, 1.98), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.24, -0.32, 1.98), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
+        l_elbow_pole=v3(0.65, -0.60, 0.25), r_elbow_pole=v3(-0.65, -0.60, 0.25),
+        r_fingers="grab_ledge", l_fingers="grab_ledge", shrug=0.45,
+    )
     cl_pull = make_pose(
-        hips_pos=v3(0.0, -0.02, 1.24), hips_rot=(18.0, 6.0, 0.0), spine_rot=(22.0, 4.0, 0.0),
-        head_rot=(-12.0, 0.0, 0.0),
-        l_foot=v3(0.22, -0.18, 0.52), l_foot_yaw=8.0, l_foot_pitch=42.0, toe_flat=False,
-        r_foot=v3(-0.22, -0.34, 0.96), r_foot_yaw=-14.0, r_foot_pitch=12.0,
+        hips_pos=v3(0.0, 0.0, 1.24), hips_rot=(14.0, 4.0, 0.0), spine_rot=(16.0, 2.0, 0.0),
+        head_rot=(-14.0, 0.0, 0.0),
+        l_foot=v3(0.20, -0.18, 0.42), l_foot_yaw=8.0, l_foot_pitch=44.0, toe_flat=False,
+        r_foot=v3(-0.22, -0.26, 0.72), r_foot_yaw=-12.0, r_foot_pitch=24.0,
+        l_knee_pole=v3(0.32, -0.92, 0.25), r_knee_pole=v3(-0.42, -0.88, 0.30),
+        arm_mode="free",
+        l_hand_pos=v3(0.26, -0.34, 1.62), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.26, -0.34, 1.62), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
+        l_elbow_pole=v3(0.85, 0.25, 0.20), r_elbow_pole=v3(-0.85, 0.25, 0.20),
+        r_fingers="grab_ledge", l_fingers="grab_ledge", shrug=0.40,
+    )
+    cl_mantle = make_pose(
+        hips_pos=v3(0.0, -0.06, 1.28), hips_rot=(28.0, 6.0, 0.0), spine_rot=(26.0, 4.0, 0.0),
+        head_rot=(-6.0, 0.0, 0.0),
+        l_foot=v3(0.22, 0.06, 0.56), l_foot_yaw=8.0, l_foot_pitch=42.0, toe_flat=False,
+        r_foot=v3(-0.22, -0.36, 0.96), r_foot_yaw=-14.0, r_foot_pitch=10.0,
         l_knee_pole=v3(0.35, -0.90, 0.25), r_knee_pole=v3(-0.45, -0.85, 0.35),
         arm_mode="free",
-        l_hand_pos=v3(0.26, -0.36, 1.56), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
-        r_hand_pos=v3(-0.26, -0.36, 1.56), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
-        l_elbow_pole=v3(0.85, 0.35, 0.25), r_elbow_pole=v3(-0.85, 0.35, 0.25),
-        r_fingers="grab_ledge", l_fingers="grab_ledge", shrug=0.38,
+        l_hand_pos=v3(0.28, -0.38, 1.38), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.28, -0.38, 1.38), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
+        l_elbow_pole=v3(0.85, 0.45, 0.28), r_elbow_pole=v3(-0.85, 0.45, 0.28),
+        r_fingers="grab_ledge", l_fingers="grab_ledge", shrug=0.34,
     )
-    cl_heave = make_pose(
-        hips_pos=v3(0.0, -0.10, 0.88), hips_rot=(32.0, 0.0, 0.0), spine_rot=(32.0, 0.0, 0.0),
-        head_rot=(6.0, 0.0, 0.0),
-        l_foot=v3(0.22, 0.28, 0.14), l_foot_yaw=8.0, l_foot_pitch=34.0, toe_flat=False,
-        r_foot=v3(-0.20, -0.34, FOOT_SOLE_Z), r_foot_yaw=-10.0, r_foot_pitch=4.0,
+    cl_press = make_pose(
+        hips_pos=v3(0.0, -0.08, 0.78), hips_rot=(26.0, -4.0, 0.0), spine_rot=(24.0, -4.0, 0.0),
+        head_rot=(4.0, 0.0, 0.0),
+        l_foot=v3(0.22, 0.14, FOOT_SOLE_Z + 0.06), l_foot_yaw=8.0, l_foot_pitch=26.0, toe_flat=False,
+        r_foot=v3(-0.20, -0.32, FOOT_SOLE_Z), r_foot_yaw=-12.0, r_foot_pitch=4.0,
         arm_mode="free",
-        l_hand_pos=v3(0.28, -0.44, 0.66), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
-        r_hand_pos=v3(-0.28, -0.44, 0.66), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
-        l_elbow_pole=v3(0.80, 0.55, 0.25), r_elbow_pole=v3(-0.80, 0.55, 0.25),
+        l_hand_pos=v3(0.26, -0.40, 0.70), l_hand_grip=LEFT.copy(), l_hand_palm=DOWN.copy(),
+        r_hand_pos=v3(-0.26, -0.40, 0.70), r_hand_grip=RIGHT.copy(), r_hand_palm=DOWN.copy(),
+        l_elbow_pole=v3(0.80, 0.55, 0.20), r_elbow_pole=v3(-0.80, 0.55, 0.20),
         r_fingers="grab_ledge", l_fingers="grab_ledge",
+    )
+    cl_reshoulder = make_pose(
+        hips_pos=v3(0.0, -0.04, 0.88), hips_rot=(12.0, -14.0, 0.0), spine_rot=(10.0, -4.0, 0.0),
+        head_rot=(2.0, 0.0, 0.0),
+        l_foot=v3(0.18, -0.18, FOOT_SOLE_Z), l_foot_yaw=12.0,
+        r_foot=v3(-0.20, 0.12, FOOT_SOLE_Z), r_foot_yaw=-22.0,
+        arm_mode="rifle_2h",
+        rifle_pos=v3(-0.18, -0.26, 1.10),
+        rifle_dir=safe_norm(v3(0.30, -0.86, -0.40)),
+        rifle_up=UP.copy(),
+        r_elbow_pole=v3(-0.72, 0.50, -0.48),
+        l_elbow_pole=v3(0.50, 0.40, -0.76),
+        r_fingers="grip_rifle_r", l_fingers="grip_rifle_l",
     )
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, t_idle, "linear", 0.0),
-            (13, cl_reach, "snap_attack", 0.0),
-            (32, cl_pull, "coil_in", 0.0),
-            (50, cl_heave, "ease_out", 0.0),
-            (68, t_idle, "smoother", 0.0),
+            (11, cl_reach, "smooth", 0.0),
+            (19, cl_hang, "ease_out", 0.0),
+            (34, cl_pull, "smooth", 0.0),
+            (48, cl_mantle, "smooth", 0.0),
+            (60, cl_press, "smooth", 0.0),
+            (69, cl_reshoulder, "smooth", 0.0),
+            (78, t_idle, "smoother", 0.0),
         ],
         loop=False, enable_robe=False, ground_mode="airborne",
     )
-    register("trooper_climb_high", frames, loop=False, apex_sec=0.53, footsteps=[0.84, 1.05])
+    register("trooper_climb_high", frames, loop=False, apex_sec=0.62, footsteps=[0.95, 1.15])
 
-    # 21-24: BATTLEFRONT II DIRECTIONAL COMBAT ROLLS (360° Tucked Shoulder & Barrel Rolls!)
-    def make_roll_tuck(hips_z: float, pitch_deg: float, side_deg: float, pivot_z: float = 0.44) -> dict:
+    # 21-24: BATTLEFRONT II DIRECTIONAL COMBAT ROLLS (Asymmetric shoulder-tuck dive -> diagonal roll -> push-off, 46f / 0.77s)
+    def make_roll_tuck(
+        hips_z: float,
+        pitch_deg: float,
+        side_deg: float,
+        pivot_z: float = 0.48,
+        hips_rot: Tuple[float, float, float] = (24.0, 0.0, 0.0),
+        spine_rot: Tuple[float, float, float] = (38.0, 0.0, 0.0),
+        head_rot: Tuple[float, float, float] = (32.0, 0.0, 0.0),
+        l_foot_pos: Optional[Vector] = None,
+        r_foot_pos: Optional[Vector] = None,
+    ) -> dict:
         return make_pose(
             hips_pos=v3(0.0, 0.0, hips_z),
-            hips_rot=(24.0, 0.0, 0.0),
+            hips_rot=hips_rot,
             body_roll_pitch=pitch_deg,
             body_roll_side=side_deg,
             body_roll_pivot=v3(0.0, 0.0, pivot_z),
-            spine_rot=(38.0, 0.0, 0.0),
-            head_rot=(32.0, 0.0, 0.0),
+            spine_rot=spine_rot,
+            head_rot=head_rot,
             head_world_lock=False,
-            # Compact tucked legs relative to hips!
-            l_foot=v3(0.18, -0.02, FOOT_SOLE_Z + 0.08), l_foot_yaw=8.0, l_foot_pitch=34.0, toe_flat=False,
-            r_foot=v3(-0.18, 0.04, FOOT_SOLE_Z + 0.08), r_foot_yaw=-8.0, r_foot_pitch=34.0,
+            # Tightly tucked compact legs clearing floor cleanly throughout roll
+            l_foot=l_foot_pos if l_foot_pos is not None else v3(0.16, 0.02, FOOT_SOLE_Z + 0.14),
+            l_foot_yaw=8.0, l_foot_pitch=38.0, toe_flat=False,
+            r_foot=r_foot_pos if r_foot_pos is not None else v3(-0.16, 0.06, FOOT_SOLE_Z + 0.14),
+            r_foot_yaw=-8.0, r_foot_pitch=38.0,
             l_knee_pole=v3(0.25, -0.95, 0.25), r_knee_pole=v3(-0.25, -0.95, 0.25),
             arm_mode="rifle_2h",
             rifle_pos=v3(-0.10, -0.22, hips_z + 0.14),
@@ -3003,91 +3391,172 @@ def build_all_trooper_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str
             l_fingers="grip_rifle_l",
         )
 
-    roll_crouch_0 = make_roll_tuck(0.54, 0.0, 0.0, 0.44)
+    def make_roll_pushoff(body_roll_pitch: float = 0.0, body_roll_side: float = 0.0, side_bias: float = 0.0) -> dict:
+        return make_pose(
+            hips_pos=v3(side_bias * 0.06, -0.06, 0.66),
+            hips_rot=(22.0, -16.0, side_bias * 8.0),
+            body_roll_pitch=body_roll_pitch,
+            body_roll_side=body_roll_side,
+            spine_rot=(20.0, -6.0, side_bias * 4.0),
+            head_rot=(4.0, 0.0, 0.0),
+            l_foot=v3(0.20, -0.28, FOOT_SOLE_Z), l_foot_yaw=12.0,
+            r_foot=v3(-0.22, 0.22, FOOT_SOLE_Z), r_foot_yaw=-22.0, r_foot_pitch=26.0,
+            arm_mode="rifle_2h",
+            rifle_pos=v3(-0.18, -0.28, 0.94),
+            rifle_dir=safe_norm(v3(0.26, -0.88, -0.38)),
+            r_elbow_pole=v3(-0.72, 0.50, -0.48),
+            l_elbow_pole=v3(0.50, 0.40, -0.76),
+            r_fingers="grip_rifle_r",
+            l_fingers="grip_rifle_l",
+        )
 
-    # 21. trooper_dodge_roll_f (360° forward tactical shoulder roll!)
-    rf_dive = make_roll_tuck(0.50, 58.0, -14.0, 0.44)
-    rf_inv = make_roll_tuck(0.46, 180.0, -18.0, 0.44)
-    rf_exit = make_roll_tuck(0.50, 315.0, -8.0, 0.44)
-    rf_catch = make_roll_tuck(0.54, 360.0, 0.0, 0.44)
+    # 21. trooper_dodge_roll_f (Asymmetric right-shoulder-tuck diagonal forward roll, 46f / 0.77s)
+    rf_crouch = make_roll_tuck(
+        0.56, 0.0, 0.0, 0.48,
+        hips_rot=(30.0, -18.0, 10.0), spine_rot=(34.0, -16.0, 12.0), head_rot=(28.0, 18.0, 14.0),
+        l_foot_pos=v3(0.20, -0.22, FOOT_SOLE_Z), r_foot_pos=v3(-0.20, 0.16, FOOT_SOLE_Z),
+    )
+    rf_dive = make_roll_tuck(
+        0.52, 74.0, -22.0, 0.48,
+        hips_rot=(26.0, -12.0, 6.0), spine_rot=(40.0, -12.0, 10.0), head_rot=(34.0, 22.0, 12.0),
+    )
+    rf_inv = make_roll_tuck(
+        0.52, 192.0, -26.0, 0.50,
+        hips_rot=(24.0, -6.0, 4.0), spine_rot=(42.0, -8.0, 6.0), head_rot=(36.0, 16.0, 8.0),
+        l_foot_pos=v3(0.14, 0.08, FOOT_SOLE_Z + 0.18), r_foot_pos=v3(-0.18, 0.02, FOOT_SOLE_Z + 0.16),
+    )
+    rf_exit = make_roll_tuck(
+        0.52, 312.0, -12.0, 0.48,
+        hips_rot=(24.0, -10.0, 0.0), spine_rot=(32.0, -6.0, 0.0), head_rot=(22.0, 6.0, 0.0),
+        l_foot_pos=v3(0.20, -0.14, FOOT_SOLE_Z + 0.06), r_foot_pos=v3(-0.20, 0.14, FOOT_SOLE_Z + 0.12),
+    )
+    rf_pushoff = make_roll_pushoff(body_roll_pitch=360.0)
     rf_end = make_pose(**{**t_idle, "body_roll_pitch": 360.0})
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, t_idle, "linear", 0.0),
-            (6, roll_crouch_0, "ease_in", 0.0),
-            (11, rf_dive, "linear", 0.0),
-            (19, rf_inv, "linear", 0.0),
-            (27, rf_exit, "linear", 0.0),
-            (32, rf_catch, "linear", 0.0),
-            (42, rf_end, "ease_out", 0.0),
+            (7, rf_crouch, "smooth", 0.0),
+            (14, rf_dive, "ease_in", 0.0),
+            (22, rf_inv, "smooth", 0.0),
+            (30, rf_exit, "ease_out", 0.0),
+            (36, rf_pushoff, "smooth", 0.0),
+            (46, rf_end, "smoother", 0.0),
         ],
         loop=False, enable_robe=False, ground_mode="body_floor",
     )
-    register("trooper_dodge_roll_f", frames, loop=False, apex_sec=0.32, footsteps=[0.54])
+    register("trooper_dodge_roll_f", frames, loop=False, apex_sec=0.37, footsteps=[0.60])
 
-    # 22. trooper_dodge_roll_b (-360° backward shoulder roll!)
-    rb_dive = make_roll_tuck(0.50, -58.0, 14.0, 0.44)
-    rb_inv = make_roll_tuck(0.46, -180.0, 18.0, 0.44)
-    rb_exit = make_roll_tuck(0.50, -315.0, 8.0, 0.44)
-    rb_catch = make_roll_tuck(0.54, -360.0, 0.0, 0.44)
+    # 22. trooper_dodge_roll_b (Asymmetric diagonal backward shoulder roll, 46f / 0.77s)
+    rb_crouch = make_roll_tuck(
+        0.56, 0.0, 0.0, 0.48,
+        hips_rot=(18.0, 14.0, -10.0), spine_rot=(32.0, 14.0, -10.0), head_rot=(28.0, -18.0, -12.0),
+        l_foot_pos=v3(0.20, -0.18, FOOT_SOLE_Z), r_foot_pos=v3(-0.20, 0.22, FOOT_SOLE_Z),
+    )
+    rb_dive = make_roll_tuck(
+        0.52, -74.0, 22.0, 0.48,
+        hips_rot=(24.0, 10.0, -6.0), spine_rot=(40.0, 12.0, -8.0), head_rot=(34.0, -20.0, -10.0),
+    )
+    rb_inv = make_roll_tuck(
+        0.52, -192.0, 26.0, 0.50,
+        hips_rot=(24.0, 6.0, -4.0), spine_rot=(42.0, 8.0, -6.0), head_rot=(36.0, -14.0, -8.0),
+        l_foot_pos=v3(0.18, 0.02, FOOT_SOLE_Z + 0.16), r_foot_pos=v3(-0.14, 0.08, FOOT_SOLE_Z + 0.18),
+    )
+    rb_exit = make_roll_tuck(
+        0.52, -312.0, 12.0, 0.48,
+        hips_rot=(22.0, 6.0, 0.0), spine_rot=(30.0, 4.0, 0.0), head_rot=(20.0, -6.0, 0.0),
+        l_foot_pos=v3(0.20, -0.14, FOOT_SOLE_Z + 0.10), r_foot_pos=v3(-0.20, 0.16, FOOT_SOLE_Z + 0.06),
+    )
+    rb_pushoff = make_roll_pushoff(body_roll_pitch=-360.0)
     rb_end = make_pose(**{**t_idle, "body_roll_pitch": -360.0})
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, t_idle, "linear", 0.0),
-            (6, roll_crouch_0, "ease_in", 0.0),
-            (11, rb_dive, "linear", 0.0),
-            (19, rb_inv, "linear", 0.0),
-            (27, rb_exit, "linear", 0.0),
-            (32, rb_catch, "linear", 0.0),
-            (42, rb_end, "ease_out", 0.0),
+            (7, rb_crouch, "smooth", 0.0),
+            (14, rb_dive, "ease_in", 0.0),
+            (22, rb_inv, "smooth", 0.0),
+            (30, rb_exit, "ease_out", 0.0),
+            (36, rb_pushoff, "smooth", 0.0),
+            (46, rb_end, "smoother", 0.0),
         ],
         loop=False, enable_robe=False, ground_mode="body_floor",
     )
-    register("trooper_dodge_roll_b", frames, loop=False, apex_sec=0.32, footsteps=[0.54])
+    register("trooper_dodge_roll_b", frames, loop=False, apex_sec=0.37, footsteps=[0.60])
 
-    # 23. trooper_dodge_roll_l (+360° Battlefront lateral roll left!)
-    rl_dive = make_roll_tuck(0.50, 10.0, 62.0, 0.44)
-    rl_inv = make_roll_tuck(0.46, 14.0, 180.0, 0.44)
-    rl_exit = make_roll_tuck(0.50, 8.0, 314.0, 0.44)
-    rl_catch = make_roll_tuck(0.54, 0.0, 360.0, 0.44)
+    # 23. trooper_dodge_roll_l (Battlefront lateral left shoulder-tuck roll, 46f / 0.77s)
+    rl_crouch = make_roll_tuck(
+        0.56, 0.0, 0.0, 0.48,
+        hips_rot=(24.0, 12.0, 14.0), spine_rot=(32.0, 10.0, 14.0), head_rot=(24.0, -14.0, 12.0),
+        l_foot_pos=v3(0.24, -0.16, FOOT_SOLE_Z), r_foot_pos=v3(-0.18, 0.16, FOOT_SOLE_Z),
+    )
+    rl_dive = make_roll_tuck(
+        0.52, 16.0, 72.0, 0.48,
+        hips_rot=(24.0, 10.0, 8.0), spine_rot=(38.0, 8.0, 10.0), head_rot=(30.0, -16.0, 10.0),
+    )
+    rl_inv = make_roll_tuck(
+        0.52, 18.0, 190.0, 0.50,
+        hips_rot=(24.0, 4.0, 4.0), spine_rot=(40.0, 6.0, 6.0), head_rot=(32.0, -10.0, 6.0),
+        l_foot_pos=v3(0.14, 0.04, FOOT_SOLE_Z + 0.18), r_foot_pos=v3(-0.16, 0.06, FOOT_SOLE_Z + 0.16),
+    )
+    rl_exit = make_roll_tuck(
+        0.52, 10.0, 312.0, 0.48,
+        hips_rot=(22.0, -4.0, 0.0), spine_rot=(30.0, -4.0, 0.0), head_rot=(20.0, -4.0, 0.0),
+        l_foot_pos=v3(0.22, -0.14, FOOT_SOLE_Z + 0.06), r_foot_pos=v3(-0.18, 0.12, FOOT_SOLE_Z + 0.12),
+    )
+    rl_pushoff = make_roll_pushoff(body_roll_side=360.0, side_bias=1.0)
     rl_end = make_pose(**{**t_idle, "body_roll_side": 360.0})
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, t_idle, "linear", 0.0),
-            (6, roll_crouch_0, "ease_in", 0.0),
-            (11, rl_dive, "linear", 0.0),
-            (18, rl_inv, "linear", 0.0),
-            (26, rl_exit, "linear", 0.0),
-            (31, rl_catch, "linear", 0.0),
-            (40, rl_end, "ease_out", 0.0),
+            (7, rl_crouch, "smooth", 0.0),
+            (14, rl_dive, "ease_in", 0.0),
+            (22, rl_inv, "smooth", 0.0),
+            (30, rl_exit, "ease_out", 0.0),
+            (36, rl_pushoff, "smooth", 0.0),
+            (46, rl_end, "smoother", 0.0),
         ],
         loop=False, enable_robe=False, ground_mode="body_floor",
     )
-    register("trooper_dodge_roll_l", frames, loop=False, apex_sec=0.30, footsteps=[0.52])
+    register("trooper_dodge_roll_l", frames, loop=False, apex_sec=0.37, footsteps=[0.60])
 
-    # 24. trooper_dodge_roll_r (-360° Battlefront lateral roll right!)
-    rr_dive = make_roll_tuck(0.50, 10.0, -62.0, 0.44)
-    rr_inv = make_roll_tuck(0.46, 14.0, -180.0, 0.44)
-    rr_exit = make_roll_tuck(0.50, 8.0, -314.0, 0.44)
-    rr_catch = make_roll_tuck(0.54, 0.0, -360.0, 0.44)
+    # 24. trooper_dodge_roll_r (Battlefront lateral right shoulder-tuck roll, 46f / 0.77s)
+    rr_crouch = make_roll_tuck(
+        0.56, 0.0, 0.0, 0.48,
+        hips_rot=(24.0, -16.0, -14.0), spine_rot=(32.0, -12.0, -14.0), head_rot=(24.0, 14.0, -12.0),
+        l_foot_pos=v3(0.18, -0.16, FOOT_SOLE_Z), r_foot_pos=v3(-0.24, 0.16, FOOT_SOLE_Z),
+    )
+    rr_dive = make_roll_tuck(
+        0.52, 16.0, -72.0, 0.48,
+        hips_rot=(24.0, -10.0, -8.0), spine_rot=(38.0, -8.0, -10.0), head_rot=(30.0, 16.0, -10.0),
+    )
+    rr_inv = make_roll_tuck(
+        0.52, 18.0, -190.0, 0.50,
+        hips_rot=(24.0, -4.0, -4.0), spine_rot=(40.0, -6.0, -6.0), head_rot=(32.0, 10.0, -6.0),
+        l_foot_pos=v3(0.16, 0.06, FOOT_SOLE_Z + 0.16), r_foot_pos=v3(-0.14, 0.04, FOOT_SOLE_Z + 0.18),
+    )
+    rr_exit = make_roll_tuck(
+        0.52, 10.0, -312.0, 0.48,
+        hips_rot=(22.0, 4.0, 0.0), spine_rot=(30.0, 4.0, 0.0), head_rot=(20.0, 4.0, 0.0),
+        l_foot_pos=v3(0.18, -0.12, FOOT_SOLE_Z + 0.12), r_foot_pos=v3(-0.22, 0.14, FOOT_SOLE_Z + 0.06),
+    )
+    rr_pushoff = make_roll_pushoff(body_roll_side=-360.0, side_bias=-1.0)
     rr_end = make_pose(**{**t_idle, "body_roll_side": -360.0})
     frames, _, _ = build_keyframed_clip(
         rig,
         [
             (0, t_idle, "linear", 0.0),
-            (6, roll_crouch_0, "ease_in", 0.0),
-            (11, rr_dive, "linear", 0.0),
-            (18, rr_inv, "linear", 0.0),
-            (26, rr_exit, "linear", 0.0),
-            (31, rr_catch, "linear", 0.0),
-            (40, rr_end, "ease_out", 0.0),
+            (7, rr_crouch, "smooth", 0.0),
+            (14, rr_dive, "ease_in", 0.0),
+            (22, rr_inv, "smooth", 0.0),
+            (30, rr_exit, "ease_out", 0.0),
+            (36, rr_pushoff, "smooth", 0.0),
+            (46, rr_end, "smoother", 0.0),
         ],
         loop=False, enable_robe=False, ground_mode="body_floor",
     )
-    register("trooper_dodge_roll_r", frames, loop=False, apex_sec=0.30, footsteps=[0.52])
+    register("trooper_dodge_roll_r", frames, loop=False, apex_sec=0.37, footsteps=[0.60])
 
     # --- 25-29: ACTIONS & FORCE / DEATH REACTIONS ---
     # 25. trooper_fire_recoil (Crisp blaster muzzle kick & rapid re-acquisition!)
@@ -3142,31 +3611,59 @@ def build_all_trooper_clips(rig: RigInfo, mixamo: MixamoCache) -> Tuple[Dict[str
     )
     register("trooper_melee_bash", frames, loop=False, hit_window=[0.18, 0.30], apex_sec=0.25, footsteps=[0.24])
 
-    # 27. trooper_force_grabbed (Suspended telekinetic choke/flail struggle loop!)
+    # 27. trooper_force_grabbed (Organic desperate suspended telekinetic struggle, 84f / 1.40s)
     fg_t_frames = []
-    fg_n = 60
+    fg_n = 84
     for fr in range(fg_n + 1):
         ph = 2.0 * math.pi * (fr / fg_n)
+        # Asymmetric multi-harmonic waves (integer harmonics of ph -> exact seamless loop!)
+        heave = 0.65 * math.sin(ph - 0.35) + 0.35 * math.sin(2.0 * ph + 0.55)
+        l_kick = 0.68 * math.sin(ph + 0.25) + 0.32 * math.sin(2.0 * ph - 0.65)
+        r_kick = 0.64 * math.sin(ph + 2.55) + 0.36 * math.sin(2.0 * ph + 1.15)
+        arm_fight = 0.72 * math.sin(ph - 0.90) + 0.28 * math.cos(2.0 * ph + 0.40)
         spec = make_pose(
-            hips_pos=v3(0.04 * math.sin(ph), 0.03 * math.cos(ph), 1.12 + 0.04 * math.sin(2 * ph)),
-            hips_rot=(-12.0 + 6.0 * math.sin(ph), 10.0 * math.sin(ph), 8.0 * math.cos(ph)),
-            spine_rot=(-16.0 + 5.0 * math.cos(2 * ph), -14.0 * math.sin(ph), 10.0 * math.sin(ph)),
-            head_rot=(-20.0 + 8.0 * math.sin(2 * ph), 18.0 * math.cos(ph), 12.0 * math.sin(ph)),
+            hips_pos=v3(
+                0.045 * math.sin(ph + 0.20),
+                0.035 * math.cos(ph - 0.40),
+                1.16 + 0.055 * math.sin(ph) + 0.018 * math.sin(2.0 * ph + 0.60),
+            ),
+            hips_rot=(-14.0 + 7.5 * heave, 12.0 * math.sin(ph - 0.30), 9.0 * math.cos(ph + 0.25)),
+            spine_rot=(-18.0 + 8.0 * heave, -15.0 * math.sin(ph + 0.15), 11.0 * math.sin(ph - 0.50)),
+            head_rot=(-22.0 + 10.0 * math.sin(ph + 0.45) + 4.0 * math.sin(2.0 * ph), 22.0 * math.cos(ph - 0.30), 13.0 * math.sin(ph)),
             head_world_lock=False,
-            # Helpless frantic dangling kicks completely off the ground!
-            l_foot=v3(0.20 + 0.08 * math.sin(ph), -0.18 * math.sin(2 * ph), 0.42 + 0.16 * math.sin(2 * ph)),
-            l_foot_yaw=14.0, l_foot_pitch=48.0 + 14.0 * math.sin(2 * ph), toe_flat=False,
-            r_foot=v3(-0.20 + 0.08 * math.cos(ph), 0.18 * math.sin(2 * ph), 0.42 - 0.16 * math.sin(2 * ph)),
-            r_foot_yaw=-14.0, r_foot_pitch=48.0 - 14.0 * math.sin(2 * ph),
-            l_knee_pole=v3(0.30, -0.95, 0.15), r_knee_pole=v3(-0.30, -0.95, 0.15),
+            # Asymmetric desperate midair leg kicks fighting suspension
+            l_foot=v3(
+                0.22 + 0.09 * math.sin(ph + 0.50),
+                -0.22 * l_kick - 0.04,
+                0.46 + 0.19 * l_kick,
+            ),
+            l_foot_yaw=14.0 + 8.0 * math.sin(ph),
+            l_foot_pitch=46.0 + 18.0 * l_kick,
+            toe_flat=False,
+            r_foot=v3(
+                -0.22 + 0.08 * math.cos(ph - 0.35),
+                -0.20 * r_kick + 0.02,
+                0.44 + 0.17 * r_kick,
+            ),
+            r_foot_yaw=-14.0 + 8.0 * math.cos(ph),
+            r_foot_pitch=48.0 + 16.0 * r_kick,
+            l_knee_pole=v3(0.32, -0.94, 0.16), r_knee_pole=v3(-0.32, -0.94, 0.16),
             arm_mode="free",
-            # Left hand clawing desperately at throat/collar, right arm flailing out with rifle!
-            l_hand_pos=v3(0.10 + 0.04 * math.sin(2 * ph), -0.20, 1.56 + 0.03 * math.cos(2 * ph)),
+            # Left hand clawing desperately at throat/collar, right blaster arm straining against gravity
+            l_hand_pos=v3(
+                0.11 + 0.032 * math.sin(ph + 0.40) + 0.016 * math.sin(2.0 * ph),
+                -0.22 + 0.025 * math.cos(ph),
+                1.56 + 0.030 * heave,
+            ),
             l_hand_grip=safe_norm(v3(-0.6, 0.4, 0.7)), l_hand_palm=BACK.copy(),
-            r_hand_pos=v3(-0.56 - 0.06 * math.sin(ph), -0.12 + 0.14 * math.cos(2 * ph), 1.38 + 0.12 * math.sin(2 * ph)),
-            r_hand_grip=safe_norm(v3(-0.4, -0.7, 0.6)), r_hand_palm=LEFT.copy(),
+            r_hand_pos=v3(
+                -0.54 - 0.09 * arm_fight,
+                -0.18 + 0.16 * math.cos(ph - 0.55),
+                1.30 + 0.15 * arm_fight,
+            ),
+            r_hand_grip=safe_norm(v3(-0.35, -0.76, 0.55 + 0.20 * arm_fight)), r_hand_palm=LEFT.copy(),
             l_elbow_pole=v3(0.85, -0.35, -0.35), r_elbow_pole=v3(-0.80, 0.45, -0.35),
-            r_fingers="grip_rifle_r", l_fingers="force_claw", shrug=0.38,
+            r_fingers="grip_rifle_r", l_fingers="force_claw", shrug=0.40,
         )
         fg_t_frames.append(solve_pose_spec(rig, spec))
     fg_t_frames[-1] = (fg_t_frames[0][0].copy(), {k: v.copy() for k, v in fg_t_frames[0][1].items()})
@@ -3871,15 +4368,15 @@ def main() -> None:
     print("\n[RENDER] Rendering Jedi 10-pose contact sheet...")
     jedi_panels = [
         ("Ready Stance",  "jedi_idle_ready",        0.15, (1.95, -2.75, 1.38), (0.0, -0.08, 0.96)),
-        ("Light 1 Apex",  "jedi_attack_light_1",    0.38, (2.10, -2.85, 1.36), (0.08, -0.15, 0.94)),
-        ("Light 2 Apex",  "jedi_attack_light_2",    0.37, (-2.05, -2.85, 1.44), (-0.06, -0.12, 1.00)),
-        ("Heavy Cleave",  "jedi_attack_heavy",      0.45, (2.45, -2.55, 1.30), (0.0, -0.22, 0.86)),
-        ("Lethal Stab",   "jedi_attack_stab",       0.35, (2.40, -2.25, 1.34), (0.0, -0.25, 0.96)),
-        ("Deflect Mid",   "jedi_deflect_mid",       0.20, (1.80, -2.85, 1.44), (0.0, -0.10, 1.04)),
-        ("Force Push",    "jedi_force_push_release",0.20, (2.25, -2.45, 1.38), (0.0, -0.18, 1.00)),
+        ("Light 1 Apex",  "jedi_attack_light_1",    0.36, (2.10, -2.85, 1.36), (0.08, -0.15, 0.94)),
+        ("Light 2 Apex",  "jedi_attack_light_2",    0.38, (-2.05, -2.85, 1.44), (-0.06, -0.12, 1.00)),
+        ("Heavy Cleave",  "jedi_attack_heavy",      0.44, (2.45, -2.55, 1.30), (0.0, -0.22, 0.86)),
+        ("Lethal Stab",   "jedi_attack_stab",       0.40, (2.40, -2.25, 1.34), (0.0, -0.25, 0.96)),
+        ("Deflect Mid",   "jedi_deflect_mid",       0.22, (1.80, -2.85, 1.44), (0.0, -0.10, 1.04)),
+        ("Force Push",    "jedi_force_push_release",0.28, (2.25, -2.45, 1.38), (0.0, -0.18, 1.00)),
         ("Force Grab",    "jedi_force_grab_hold",   0.25, (2.05, -2.65, 1.42), (0.0, -0.12, 1.02)),
         ("Jump Launch",   "jedi_jump_launch",       0.95, (2.30, -2.55, 1.62), (0.0, -0.08, 1.15)),
-        ("Dodge Right",   "jedi_dodge_r",           0.35, (1.80, -2.95, 1.32), (-0.12, -0.05, 0.88)),
+        ("Dodge Right",   "jedi_dodge_r",           0.36, (1.80, -2.95, 1.32), (-0.12, -0.05, 0.88)),
     ]
     render_contact_sheet(
         JEDI_GLB, rig, jedi_panels, "jedi", JEDI_SHEET, grid_cols=5,
@@ -3893,8 +4390,8 @@ def main() -> None:
         ("Cover Low Idle",  "trooper_cover_low_idle_l",0.25, (1.85, -2.45, 1.15), (0.0, 0.0, 0.68)),
         ("Cover Peek Top",  "trooper_cover_peek_top",  0.25, (1.85, -2.50, 1.34), (0.0, -0.10, 0.92)),
         ("Vault Low",       "trooper_vault_low",       0.46, (2.30, -2.25, 1.52), (-0.10, -0.05, 1.08)),
-        ("Climb High 2m",   "trooper_climb_high",      0.47, (2.35, -2.25, 1.56), (0.0, -0.10, 1.14)),
-        ("Dodge Roll F",    "trooper_dodge_roll_f",    0.45, (2.15, -1.95, 1.12), (0.0, 0.0, 0.56)),
+        ("Climb High 2m",   "trooper_climb_high",      0.58, (2.35, -2.25, 1.56), (0.0, -0.10, 1.14)),
+        ("Dodge Roll F",    "trooper_dodge_roll_f",    0.48, (2.15, -1.95, 1.12), (0.0, 0.0, 0.56)),
         ("Melee Bash",      "trooper_melee_bash",      0.42, (1.95, -2.55, 1.36), (0.02, -0.18, 0.96)),
         ("Force Grabbed",   "trooper_force_grabbed",   0.25, (1.95, -2.65, 1.45), (0.0, 0.0, 1.04)),
     ]

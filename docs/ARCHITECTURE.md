@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Architecture Specification
 
-Version: `1.0.0`
+Version: `1.1.0`
 
 ## 1. Engine & Physics Configuration
 
@@ -44,7 +44,7 @@ Autoloads:
 Gameplay & Combat:
   CharacterBase  -> shared rig/animation merger, health, hit-stop, Force grab/hold states
   CameraRig      -> 3rd-person SpringArm, Division L2 zoom, seamless FPV toggle, R3 recenter
-  JediAppearance -> modular body/head(3: Obi-Wan, Anakin, Mace Windu)/hood(2)/robe tint/hilt(4)/blade(5)
+  JediAppearance -> modular body(4: male, female, armored, sentinel)/head(4: Obi-Wan, Anakin, Mace Windu, Armored Jedi Helmet)/hood(2)/robe tint/hilt(4)/blade(5)
   Lightsaber     -> HDR white-core shader, dynamic PointLight3D, swept capsule hit check
   ForceSystem    -> L2 Grab (dual-stick 3D steering), R2 charged Push, R1 Pull -> Force Hold
   JediController -> GoT light(3-hit)/heavy(1-hit)/dodge, timed L1 Perfect Deflect vs held Block

@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Design Specification
 
-Version: `1.0.0`
+Version: `1.1.0`
 
 ## Core Loop & Match Rules
 
@@ -16,8 +16,8 @@ Version: `1.0.0`
 ## Jedi Customization & Procedural NPCs
 
 - Players can customize:
-  - Body (`male`, `female`)
-  - Head (`human_male_a` Obi-Wan Kenobi, `human_male_b` Anakin Skywalker, `human_male_c` Mace Windu)
+  - Body (`male`, `female`, `armored` Armored Jedi Knight, `sentinel` Jedi Sentinel Coat)
+  - Head (`human_male_a` Obi-Wan Kenobi, `human_male_b` Anakin Skywalker, `human_male_c` Mace Windu, `jedi_armored_helmet` Armored Jedi Helmet)
   - Hood (`up`, `down`)
   - Robe shade (brown palette variants)
   - Lightsaber hilt (`guardian`, `sentinel`, `consular`, `master`)

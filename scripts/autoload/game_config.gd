@@ -24,14 +24,17 @@ const HILT_CATALOG := [
 ]
 
 const BODY_CATALOG := [
-	{"id": "male",   "name": "Male Jedi Robes",   "path": "res://assets/characters/jedi_body_male.glb"},
-	{"id": "female", "name": "Female Jedi Robes", "path": "res://assets/characters/jedi_body_female.glb"},
+	{"id": "male",     "name": "Male Jedi Robes",     "path": "res://assets/characters/jedi_body_male.glb"},
+	{"id": "female",   "name": "Female Jedi Robes",   "path": "res://assets/characters/jedi_body_female.glb"},
+	{"id": "armored",  "name": "Armored Jedi Knight", "path": "res://assets/characters/jedi_body_armored.glb"},
+	{"id": "sentinel", "name": "Jedi Sentinel Coat",  "path": "res://assets/characters/jedi_body_sentinel.glb"},
 ]
 
 const HEAD_CATALOG := [
-	{"id": "human_male_a", "name": "Obi-Wan Kenobi",   "species": "human", "gender": "male", "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
-	{"id": "human_male_b", "name": "Anakin Skywalker", "species": "human", "gender": "male", "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
-	{"id": "human_male_c", "name": "Mace Windu",       "species": "human", "gender": "male", "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
+	{"id": "human_male_a",        "name": "Obi-Wan Kenobi",      "species": "human",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
+	{"id": "human_male_b",        "name": "Anakin Skywalker",    "species": "human",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
+	{"id": "human_male_c",        "name": "Mace Windu",          "species": "human",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
+	{"id": "jedi_armored_helmet", "name": "Armored Jedi Helmet", "species": "helmet", "gender": "unisex", "path": "res://assets/characters/jedi_heads/head_jedi_armored_helmet.glb"},
 ]
 
 const HOOD_CATALOG := [
@@ -147,7 +150,15 @@ func roll_weighted_blade_color(rng: RandomNumberGenerator = null) -> String:
 func generate_random_jedi_profile(rng: RandomNumberGenerator = null) -> Dictionary:
 	var head_idx: int = rng.randi_range(0, HEAD_CATALOG.size() - 1) if rng != null else randi_range(0, HEAD_CATALOG.size() - 1)
 	var head_entry: Dictionary = HEAD_CATALOG[head_idx]
-	var body_id: String = str(head_entry["gender"])
+	var body_pool: Array[String]
+	if str(head_entry["id"]) == "jedi_armored_helmet":
+		body_pool = ["armored", "sentinel", "male"]
+	elif str(head_entry["gender"]) == "female":
+		body_pool = ["female", "sentinel", "armored"]
+	else:
+		body_pool = ["male", "male", "armored", "sentinel"]
+	var body_idx: int = rng.randi_range(0, body_pool.size() - 1) if rng != null else randi_range(0, body_pool.size() - 1)
+	var body_id: String = body_pool[body_idx]
 	var hood_id: String = "up" if ((rng.randf() if rng != null else randf()) < 0.45) else "down"
 	# Aliens with tall montrals (togruta) default hood down to avoid clipping
 	if head_entry["species"] == "togruta":
@@ -222,7 +233,15 @@ func load_profile() -> void:
 		for key in player_jedi_profile.keys():
 			if parsed.has(key):
 				player_jedi_profile[key] = parsed[key]
-		# Ensure previously saved head ids still exist in the active catalog
+		# Ensure previously saved body and head ids still exist in the active catalogs
+		var saved_body := str(player_jedi_profile.get("body", "male"))
+		var body_found := false
+		for b_entry in BODY_CATALOG:
+			if str(b_entry["id"]) == saved_body:
+				body_found = true
+				break
+		if not body_found:
+			player_jedi_profile["body"] = "male"
 		var saved_head := str(player_jedi_profile.get("head", "human_male_a"))
 		var head_found := false
 		for h_entry in HEAD_CATALOG:
