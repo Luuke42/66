@@ -1,0 +1,1166 @@
+{
+  "schema_version": 2,
+  "height_meters": 1.82,
+  "bone_count": 69,
+  "armature_name": "Order66Rig",
+  "template_blend": "C:\\Users\\roese\\Documents\\Modding\\order66\\tools\\blender\\canonical_rig.blend",
+  "blender_space": {
+    "up": "+Z",
+    "forward": "-Y",
+    "character_left": "+X",
+    "feet_z": 0.0,
+    "hips_head": [
+      0.0,
+      0.0,
+      1.02733
+    ],
+    "neck_head": [
+      -0.00054,
+      0.06415,
+      1.52488
+    ],
+    "head_head": [
+      -0.00043,
+      0.05095,
+      1.57852
+    ],
+    "head_tail": [
+      -0.00043,
+      0.05095,
+      1.82135
+    ],
+    "right_hand_head": [
+      -0.61892,
+      0.05309,
+      1.13428
+    ],
+    "left_hand_head": [
+      0.61791,
+      0.06615,
+      1.13428
+    ]
+  },
+  "godot_space_after_gltf_export": {
+    "up": "+Y",
+    "forward": "+Z",
+    "character_left": "+X",
+    "feet_y": 0.0,
+    "note": "glTF exports Blender -Y as Godot +Z. Rotate VisualRoot 180 deg around Y to match CharacterBody3D -Z forward."
+  },
+  "weapon_sockets": {
+    "right_hand_bone": "RightHand",
+    "left_hand_bone": "LeftHand",
+    "head_socket_bone": "Head"
+  },
+  "clone_bone_name_notes": {
+    "HeadTop_End": "clone_501st calls this Head_end; all 64 other core+finger bones match identically (no mixamorig: prefix).",
+    "finger_ends": "clone_501st uses *_end while Mixamo uses *4; map cleanly if transferring bone names."
+  },
+  "rest_pose": "T-pose (arms horizontal along +/-X, legs straight down along -Z, toes forward along -Y)",
+  "bones": [
+    {
+      "name": "Hips",
+      "parent": null,
+      "head": [
+        0.0,
+        0.0,
+        1.02733
+      ],
+      "tail": [
+        -0.0,
+        -0.0,
+        1.12292
+      ],
+      "length": 0.09559,
+      "roll_rad": 0.00841
+    },
+    {
+      "name": "Spine",
+      "parent": "Hips",
+      "head": [
+        -0.00011,
+        0.01283,
+        1.12684
+      ],
+      "tail": [
+        -0.00023,
+        0.0278,
+        1.24294
+      ],
+      "length": 0.11706,
+      "roll_rad": 0.00739
+    },
+    {
+      "name": "Spine1",
+      "parent": "Spine",
+      "head": [
+        -0.00023,
+        0.0278,
+        1.24294
+      ],
+      "tail": [
+        -0.00038,
+        0.0449,
+        1.37562
+      ],
+      "length": 0.13378,
+      "roll_rad": 0.00739
+    },
+    {
+      "name": "Spine2",
+      "parent": "Spine1",
+      "head": [
+        -0.00038,
+        0.0449,
+        1.37562
+      ],
+      "tail": [
+        -0.00053,
+        0.06319,
+        1.5175
+      ],
+      "length": 0.14306,
+      "roll_rad": 0.00739
+    },
+    {
+      "name": "Neck",
+      "parent": "Spine2",
+      "head": [
+        -0.00054,
+        0.06415,
+        1.52488
+      ],
+      "tail": [
+        -0.00054,
+        0.06415,
+        1.58012
+      ],
+      "length": 0.05524,
+      "roll_rad": 0.00841
+    },
+    {
+      "name": "Head",
+      "parent": "Neck",
+      "head": [
+        -0.00043,
+        0.05095,
+        1.57852
+      ],
+      "tail": [
+        -0.00043,
+        0.05095,
+        1.82135
+      ],
+      "length": 0.24283,
+      "roll_rad": 0.00841
+    },
+    {
+      "name": "HeadTop_End",
+      "parent": "Head",
+      "head": [
+        6e-05,
+        -0.00707,
+        1.81432
+      ],
+      "tail": [
+        6e-05,
+        -0.00707,
+        2.05715
+      ],
+      "length": 0.24283,
+      "roll_rad": 0.00841
+    },
+    {
+      "name": "LeftShoulder",
+      "parent": "Spine2",
+      "head": [
+        0.05449,
+        0.06414,
+        1.50217
+      ],
+      "tail": [
+        0.1651,
+        0.06415,
+        1.45556
+      ],
+      "length": 0.12003,
+      "roll_rad": -2.88136
+    },
+    {
+      "name": "LeftArm",
+      "parent": "LeftShoulder",
+      "head": [
+        0.1651,
+        0.06415,
+        1.45556
+      ],
+      "tail": [
+        0.38786,
+        0.10261,
+        1.30166
+      ],
+      "length": 0.27347,
+      "roll_rad": -2.70585
+    },
+    {
+      "name": "LeftForeArm",
+      "parent": "LeftArm",
+      "head": [
+        0.38786,
+        0.10261,
+        1.30166
+      ],
+      "tail": [
+        0.61791,
+        0.06615,
+        1.13428
+      ],
+      "length": 0.28683,
+      "roll_rad": -2.67261
+    },
+    {
+      "name": "LeftHand",
+      "parent": "LeftForeArm",
+      "head": [
+        0.61791,
+        0.06615,
+        1.13428
+      ],
+      "tail": [
+        0.68069,
+        0.05521,
+        1.06342
+      ],
+      "length": 0.0953,
+      "roll_rad": -2.41088
+    },
+    {
+      "name": "LeftHandThumb1",
+      "parent": "LeftHand",
+      "head": [
+        0.63475,
+        0.03494,
+        1.10146
+      ],
+      "tail": [
+        0.64814,
+        0.00978,
+        1.07533
+      ],
+      "length": 0.03866,
+      "roll_rad": -1.97611
+    },
+    {
+      "name": "LeftHandThumb2",
+      "parent": "LeftHandThumb1",
+      "head": [
+        0.64822,
+        0.00996,
+        1.0752
+      ],
+      "tail": [
+        0.66323,
+        -0.01246,
+        1.05392
+      ],
+      "length": 0.03437,
+      "roll_rad": -2.20854
+    },
+    {
+      "name": "LeftHandThumb3",
+      "parent": "LeftHandThumb2",
+      "head": [
+        0.66269,
+        -0.01355,
+        1.05474
+      ],
+      "tail": [
+        0.67848,
+        -0.03295,
+        1.03814
+      ],
+      "length": 0.03001,
+      "roll_rad": -2.44959
+    },
+    {
+      "name": "LeftHandThumb4",
+      "parent": "LeftHandThumb3",
+      "head": [
+        0.6789,
+        -0.032,
+        1.03748
+      ],
+      "tail": [
+        0.69468,
+        -0.0514,
+        1.02088
+      ],
+      "length": 0.03001,
+      "roll_rad": -2.44959
+    },
+    {
+      "name": "LeftHandIndex1",
+      "parent": "LeftHand",
+      "head": [
+        0.68885,
+        0.02241,
+        1.05799
+      ],
+      "tail": [
+        0.70859,
+        0.01798,
+        1.03142
+      ],
+      "length": 0.0334,
+      "roll_rad": -2.31376
+    },
+    {
+      "name": "LeftHandIndex2",
+      "parent": "LeftHandIndex1",
+      "head": [
+        0.70858,
+        0.01857,
+        1.03132
+      ],
+      "tail": [
+        0.71906,
+        0.01367,
+        1.00226
+      ],
+      "length": 0.03128,
+      "roll_rad": -1.97834
+    },
+    {
+      "name": "LeftHandIndex3",
+      "parent": "LeftHandIndex2",
+      "head": [
+        0.71906,
+        0.01337,
+        1.00232
+      ],
+      "tail": [
+        0.7279,
+        0.00913,
+        0.97711
+      ],
+      "length": 0.02704,
+      "roll_rad": -1.96816
+    },
+    {
+      "name": "LeftHandIndex4",
+      "parent": "LeftHandIndex3",
+      "head": [
+        0.7279,
+        0.00884,
+        0.97716
+      ],
+      "tail": [
+        0.73674,
+        0.00459,
+        0.95196
+      ],
+      "length": 0.02704,
+      "roll_rad": -1.96816
+    },
+    {
+      "name": "LeftHandMiddle1",
+      "parent": "LeftHand",
+      "head": [
+        0.69429,
+        0.04405,
+        1.0545
+      ],
+      "tail": [
+        0.71697,
+        0.04501,
+        1.02448
+      ],
+      "length": 0.03763,
+      "roll_rad": -2.33391
+    },
+    {
+      "name": "LeftHandMiddle2",
+      "parent": "LeftHandMiddle1",
+      "head": [
+        0.71692,
+        0.04541,
+        1.02446
+      ],
+      "tail": [
+        0.72517,
+        0.0447,
+        0.99234
+      ],
+      "length": 0.03317,
+      "roll_rad": -1.93923
+    },
+    {
+      "name": "LeftHandMiddle3",
+      "parent": "LeftHandMiddle2",
+      "head": [
+        0.72519,
+        0.04458,
+        0.99234
+      ],
+      "tail": [
+        0.7276,
+        0.04336,
+        0.96261
+      ],
+      "length": 0.02986,
+      "roll_rad": -1.7633
+    },
+    {
+      "name": "LeftHandMiddle4",
+      "parent": "LeftHandMiddle3",
+      "head": [
+        0.72763,
+        0.04307,
+        0.96262
+      ],
+      "tail": [
+        0.73004,
+        0.04184,
+        0.93289
+      ],
+      "length": 0.02986,
+      "roll_rad": -1.7633
+    },
+    {
+      "name": "LeftHandRing1",
+      "parent": "LeftHand",
+      "head": [
+        0.68902,
+        0.06473,
+        1.05284
+      ],
+      "tail": [
+        0.70973,
+        0.06674,
+        1.02767
+      ],
+      "length": 0.03265,
+      "roll_rad": -2.37487
+    },
+    {
+      "name": "LeftHandRing2",
+      "parent": "LeftHandRing1",
+      "head": [
+        0.7097,
+        0.06696,
+        1.02767
+      ],
+      "tail": [
+        0.71773,
+        0.06724,
+        0.99909
+      ],
+      "length": 0.02969,
+      "roll_rad": -1.97507
+    },
+    {
+      "name": "LeftHandRing3",
+      "parent": "LeftHandRing2",
+      "head": [
+        0.71774,
+        0.06713,
+        0.99909
+      ],
+      "tail": [
+        0.7251,
+        0.06739,
+        0.97292
+      ],
+      "length": 0.02719,
+      "roll_rad": -1.97527
+    },
+    {
+      "name": "LeftHandRing4",
+      "parent": "LeftHandRing3",
+      "head": [
+        0.72511,
+        0.06728,
+        0.97292
+      ],
+      "tail": [
+        0.73246,
+        0.06754,
+        0.94675
+      ],
+      "length": 0.02719,
+      "roll_rad": -1.97527
+    },
+    {
+      "name": "LeftHandPinky1",
+      "parent": "LeftHand",
+      "head": [
+        0.67525,
+        0.08556,
+        1.06178
+      ],
+      "tail": [
+        0.69506,
+        0.09048,
+        1.03738
+      ],
+      "length": 0.03181,
+      "roll_rad": -2.37048
+    },
+    {
+      "name": "LeftHandPinky2",
+      "parent": "LeftHandPinky1",
+      "head": [
+        0.69508,
+        0.0904,
+        1.03737
+      ],
+      "tail": [
+        0.70133,
+        0.09275,
+        1.01247
+      ],
+      "length": 0.02579,
+      "roll_rad": -1.98874
+    },
+    {
+      "name": "LeftHandPinky3",
+      "parent": "LeftHandPinky2",
+      "head": [
+        0.70132,
+        0.09278,
+        1.01247
+      ],
+      "tail": [
+        0.7057,
+        0.09471,
+        0.98877
+      ],
+      "length": 0.02418,
+      "roll_rad": -1.93075
+    },
+    {
+      "name": "LeftHandPinky4",
+      "parent": "LeftHandPinky3",
+      "head": [
+        0.70569,
+        0.09476,
+        0.98877
+      ],
+      "tail": [
+        0.71006,
+        0.09669,
+        0.96507
+      ],
+      "length": 0.02418,
+      "roll_rad": -1.93075
+    },
+    {
+      "name": "RightShoulder",
+      "parent": "Spine2",
+      "head": [
+        -0.05557,
+        0.06415,
+        1.50217
+      ],
+      "tail": [
+        -0.16618,
+        0.06415,
+        1.45556
+      ],
+      "length": 0.12003,
+      "roll_rad": 2.88125
+    },
+    {
+      "name": "RightArm",
+      "parent": "RightShoulder",
+      "head": [
+        -0.16618,
+        0.06415,
+        1.45556
+      ],
+      "tail": [
+        -0.38952,
+        0.09562,
+        1.30166
+      ],
+      "length": 0.27305,
+      "roll_rad": 2.7021
+    },
+    {
+      "name": "RightForeArm",
+      "parent": "RightArm",
+      "head": [
+        -0.38952,
+        0.09562,
+        1.30166
+      ],
+      "tail": [
+        -0.61892,
+        0.05309,
+        1.13428
+      ],
+      "length": 0.28714,
+      "roll_rad": 2.66572
+    },
+    {
+      "name": "RightHand",
+      "parent": "RightForeArm",
+      "head": [
+        -0.61892,
+        0.05309,
+        1.13428
+      ],
+      "tail": [
+        -0.68285,
+        0.0429,
+        1.07634
+      ],
+      "length": 0.08688,
+      "roll_rad": 2.49152
+    },
+    {
+      "name": "RightHandThumb1",
+      "parent": "RightHand",
+      "head": [
+        -0.6358,
+        0.0224,
+        1.10968
+      ],
+      "tail": [
+        -0.65046,
+        -0.00034,
+        1.08869
+      ],
+      "length": 0.03424,
+      "roll_rad": 2.10156
+    },
+    {
+      "name": "RightHandThumb2",
+      "parent": "RightHandThumb1",
+      "head": [
+        -0.6493,
+        -0.00215,
+        1.09
+      ],
+      "tail": [
+        -0.66455,
+        -0.02408,
+        1.07075
+      ],
+      "length": 0.03293,
+      "roll_rad": 2.20168
+    },
+    {
+      "name": "RightHandThumb3",
+      "parent": "RightHandThumb2",
+      "head": [
+        -0.66398,
+        -0.025,
+        1.07139
+      ],
+      "tail": [
+        -0.67788,
+        -0.04417,
+        1.05508
+      ],
+      "length": 0.02875,
+      "roll_rad": 2.26148
+    },
+    {
+      "name": "RightHandThumb4",
+      "parent": "RightHandThumb3",
+      "head": [
+        -0.67943,
+        -0.0412,
+        1.05334
+      ],
+      "tail": [
+        -0.69333,
+        -0.06037,
+        1.03703
+      ],
+      "length": 0.02875,
+      "roll_rad": 2.26148
+    },
+    {
+      "name": "RightHandIndex1",
+      "parent": "RightHand",
+      "head": [
+        -0.69338,
+        0.00797,
+        1.07095
+      ],
+      "tail": [
+        -0.71434,
+        0.00484,
+        1.04474
+      ],
+      "length": 0.03371,
+      "roll_rad": 2.3177
+    },
+    {
+      "name": "RightHandIndex2",
+      "parent": "RightHandIndex1",
+      "head": [
+        -0.71433,
+        0.00567,
+        1.04465
+      ],
+      "tail": [
+        -0.72255,
+        0.00219,
+        1.01534
+      ],
+      "length": 0.03064,
+      "roll_rad": 1.87458
+    },
+    {
+      "name": "RightHandIndex3",
+      "parent": "RightHandIndex2",
+      "head": [
+        -0.72255,
+        0.00178,
+        1.01539
+      ],
+      "tail": [
+        -0.72893,
+        -0.00125,
+        0.98981
+      ],
+      "length": 0.02654,
+      "roll_rad": 1.84222
+    },
+    {
+      "name": "RightHandIndex4",
+      "parent": "RightHandIndex3",
+      "head": [
+        -0.72893,
+        -0.00168,
+        0.98987
+      ],
+      "tail": [
+        -0.73531,
+        -0.00471,
+        0.96428
+      ],
+      "length": 0.02654,
+      "roll_rad": 1.84222
+    },
+    {
+      "name": "RightHandMiddle1",
+      "parent": "RightHand",
+      "head": [
+        -0.69497,
+        0.03227,
+        1.07429
+      ],
+      "tail": [
+        -0.71812,
+        0.03249,
+        1.04537
+      ],
+      "length": 0.03705,
+      "roll_rad": 2.33343
+    },
+    {
+      "name": "RightHandMiddle2",
+      "parent": "RightHandMiddle1",
+      "head": [
+        -0.71809,
+        0.03296,
+        1.04535
+      ],
+      "tail": [
+        -0.72846,
+        0.03206,
+        1.01252
+      ],
+      "length": 0.03444,
+      "roll_rad": 1.96047
+    },
+    {
+      "name": "RightHandMiddle3",
+      "parent": "RightHandMiddle2",
+      "head": [
+        -0.72847,
+        0.03183,
+        1.01253
+      ],
+      "tail": [
+        -0.73775,
+        0.03098,
+        0.98203
+      ],
+      "length": 0.03189,
+      "roll_rad": 1.94964
+    },
+    {
+      "name": "RightHandMiddle4",
+      "parent": "RightHandMiddle3",
+      "head": [
+        -0.73777,
+        0.03074,
+        0.98204
+      ],
+      "tail": [
+        -0.74705,
+        0.02989,
+        0.95154
+      ],
+      "length": 0.03189,
+      "roll_rad": 1.94964
+    },
+    {
+      "name": "RightHandRing1",
+      "parent": "RightHand",
+      "head": [
+        -0.68766,
+        0.05206,
+        1.06892
+      ],
+      "tail": [
+        -0.71273,
+        0.05452,
+        1.04517
+      ],
+      "length": 0.03463,
+      "roll_rad": 2.4695
+    },
+    {
+      "name": "RightHandRing2",
+      "parent": "RightHandRing1",
+      "head": [
+        -0.71269,
+        0.05488,
+        1.04516
+      ],
+      "tail": [
+        -0.72147,
+        0.05545,
+        1.01594
+      ],
+      "length": 0.03052,
+      "roll_rad": 1.97275
+    },
+    {
+      "name": "RightHandRing3",
+      "parent": "RightHandRing2",
+      "head": [
+        -0.72148,
+        0.05533,
+        1.01594
+      ],
+      "tail": [
+        -0.72513,
+        0.05535,
+        0.98826
+      ],
+      "length": 0.02792,
+      "roll_rad": 1.81364
+    },
+    {
+      "name": "RightHandRing4",
+      "parent": "RightHandRing3",
+      "head": [
+        -0.72516,
+        0.0551,
+        0.98826
+      ],
+      "tail": [
+        -0.72881,
+        0.05512,
+        0.96058
+      ],
+      "length": 0.02792,
+      "roll_rad": 1.81364
+    },
+    {
+      "name": "RightHandPinky1",
+      "parent": "RightHand",
+      "head": [
+        -0.68262,
+        0.07619,
+        1.07505
+      ],
+      "tail": [
+        -0.70033,
+        0.07768,
+        1.05165
+      ],
+      "length": 0.02938,
+      "roll_rad": 2.31454
+    },
+    {
+      "name": "RightHandPinky2",
+      "parent": "RightHandPinky1",
+      "head": [
+        -0.7003,
+        0.07791,
+        1.05165
+      ],
+      "tail": [
+        -0.70638,
+        0.07816,
+        1.02893
+      ],
+      "length": 0.02353,
+      "roll_rad": 1.94007
+    },
+    {
+      "name": "RightHandPinky3",
+      "parent": "RightHandPinky2",
+      "head": [
+        -0.70639,
+        0.07807,
+        1.02893
+      ],
+      "tail": [
+        -0.71013,
+        0.07811,
+        1.00852
+      ],
+      "length": 0.02075,
+      "roll_rad": 1.86011
+    },
+    {
+      "name": "RightHandPinky4",
+      "parent": "RightHandPinky3",
+      "head": [
+        -0.71015,
+        0.07796,
+        1.00852
+      ],
+      "tail": [
+        -0.71388,
+        0.078,
+        0.98811
+      ],
+      "length": 0.02075,
+      "roll_rad": 1.86012
+    },
+    {
+      "name": "LeftUpLeg",
+      "parent": "Hips",
+      "head": [
+        0.07363,
+        -0.01137,
+        0.9722
+      ],
+      "tail": [
+        0.13041,
+        0.02948,
+        0.53933
+      ],
+      "length": 0.43849,
+      "roll_rad": 3.01492
+    },
+    {
+      "name": "LeftLeg",
+      "parent": "LeftUpLeg",
+      "head": [
+        0.13041,
+        0.02948,
+        0.53933
+      ],
+      "tail": [
+        0.19617,
+        0.09117,
+        0.11495
+      ],
+      "length": 0.43385,
+      "roll_rad": 2.99381
+    },
+    {
+      "name": "LeftFoot",
+      "parent": "LeftLeg",
+      "head": [
+        0.19617,
+        0.09117,
+        0.11495
+      ],
+      "tail": [
+        0.2111,
+        -0.04878,
+        0.01887
+      ],
+      "length": 0.17041,
+      "roll_rad": 2.98704
+    },
+    {
+      "name": "LeftToeBase",
+      "parent": "LeftFoot",
+      "head": [
+        0.2111,
+        -0.04878,
+        0.01887
+      ],
+      "tail": [
+        0.22436,
+        -0.11317,
+        0.02192
+      ],
+      "length": 0.06581,
+      "roll_rad": -0.57934
+    },
+    {
+      "name": "LeftToe_End",
+      "parent": "LeftToeBase",
+      "head": [
+        0.22436,
+        -0.11317,
+        0.02192
+      ],
+      "tail": [
+        0.23763,
+        -0.17756,
+        0.02497
+      ],
+      "length": 0.06581,
+      "roll_rad": -0.57934
+    },
+    {
+      "name": "RightUpLeg",
+      "parent": "Hips",
+      "head": [
+        -0.07368,
+        0.01793,
+        0.9722
+      ],
+      "tail": [
+        -0.1309,
+        0.02811,
+        0.53933
+      ],
+      "length": 0.43676,
+      "roll_rad": -3.02173
+    },
+    {
+      "name": "RightLeg",
+      "parent": "RightUpLeg",
+      "head": [
+        -0.1309,
+        0.02811,
+        0.53933
+      ],
+      "tail": [
+        -0.19762,
+        0.08261,
+        0.11498
+      ],
+      "length": 0.43301,
+      "roll_rad": -2.99781
+    },
+    {
+      "name": "RightFoot",
+      "parent": "RightLeg",
+      "head": [
+        -0.19762,
+        0.08261,
+        0.11498
+      ],
+      "tail": [
+        -0.21032,
+        -0.0431,
+        0.01884
+      ],
+      "length": 0.15876,
+      "roll_rad": -3.03861
+    },
+    {
+      "name": "RightToeBase",
+      "parent": "RightFoot",
+      "head": [
+        -0.21032,
+        -0.0431,
+        0.01884
+      ],
+      "tail": [
+        -0.22256,
+        -0.10173,
+        0.02187
+      ],
+      "length": 0.05997,
+      "roll_rad": 0.6085
+    },
+    {
+      "name": "RightToe_End",
+      "parent": "RightToeBase",
+      "head": [
+        -0.22256,
+        -0.10173,
+        0.02187
+      ],
+      "tail": [
+        -0.2348,
+        -0.16036,
+        0.0249
+      ],
+      "length": 0.05997,
+      "roll_rad": 0.6085
+    },
+    {
+      "name": "RobeFrontL",
+      "parent": "Hips",
+      "head": [
+        0.11,
+        -0.12,
+        0.98733
+      ],
+      "tail": [
+        0.13,
+        -0.17,
+        0.28
+      ],
+      "length": 0.70938,
+      "roll_rad": 0.0
+    },
+    {
+      "name": "RobeFrontR",
+      "parent": "Hips",
+      "head": [
+        -0.11,
+        -0.12,
+        0.98733
+      ],
+      "tail": [
+        -0.13,
+        -0.17,
+        0.28
+      ],
+      "length": 0.70938,
+      "roll_rad": 0.0
+    },
+    {
+      "name": "RobeBackL",
+      "parent": "Hips",
+      "head": [
+        0.12,
+        0.13,
+        0.98733
+      ],
+      "tail": [
+        0.16,
+        0.2,
+        0.24
+      ],
+      "length": 0.75167,
+      "roll_rad": 0.0
+    },
+    {
+      "name": "RobeBackR",
+      "parent": "Hips",
+      "head": [
+        -0.12,
+        0.13,
+        0.98733
+      ],
+      "tail": [
+        -0.16,
+        0.2,
+        0.24
+      ],
+      "length": 0.75167,
+      "roll_rad": 0.0
+    }
+  ]
+}

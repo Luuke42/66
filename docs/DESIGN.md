@@ -1,0 +1,89 @@
+# Order 66: Fall of the Temple -- Design Specification
+
+Version: `0.1.0`
+
+## Core Loop & Match Rules
+
+- **Teams:** 4 Jedi (player + AI or multiplayer peers) vs 28 standard 501st Phase II Clone Troopers (players + AI bots).
+- **Respawn Rules:**
+  - Eliminated Jedi respawn as 501st Phase II Clone Troopers after `3.0s`.
+  - Eliminated Clone Troopers respawn as 501st Phase II Clone Troopers after `4.0s`.
+- **Victory Conditions:**
+  - **501st Victory:** All 4 Jedi are eliminated (`jedi_alive == 0`).
+  - **Jedi Victory:** More than `50` Clone Troopers are eliminated (`trooper_kills > 50`, i.e. `51` eliminations; configurable via `GameConfig.trooper_kill_target`).
+- **HUD Philosophy:** Clean, minimal diegetic/HUD presentation. No trick banners, trick-name popups, or combo-line overlays anywhere over the viewport.
+
+## Jedi Customization & Procedural NPCs
+
+- Players can customize:
+  - Body (`male`, `female`)
+  - Head / Species (`human_male_a/b/c`, `human_female_a/b`, `twilek`, `zabrak`, `togruta`, `keldor`)
+  - Hood (`up`, `down`)
+  - Robe shade (brown palette variants)
+  - Lightsaber hilt (`guardian`, `sentinel`, `consular`, `master`)
+  - Lightsaber blade color
+- NPC Jedi are randomly generated with weighted blade colors:
+  - **Blue:** 45%
+  - **Green:** 45%
+  - **Yellow:** 5%
+  - **Orange:** 4%
+  - **White:** 1%
+- All Jedi share one refined single-blade fighting stance and moveset.
+- All Clone Troopers use the standard **501st Phase II** armor.
+
+## DualShock 4 Control Layout (& KB/M Fallback)
+
+### Shared Controls
+| Action | DualShock 4 | Keyboard / Mouse |
+|---|---|---|
+| Move | Left Stick | WASD |
+| Look | Right Stick | Mouse |
+| Sprint Toggle | L3 (Left Stick Click) | Left Shift |
+| Center Camera | R3 (Right Stick Click) | C |
+| Pause / Controls | Options | Escape |
+
+### Jedi Controls (Third-Person)
+| Action | DualShock 4 | Keyboard / Mouse |
+|---|---|---|
+| Force Jump (hold higher) | X (Cross) | Space |
+| Light Attack (3 hits to kill) | Square | Left Mouse Button |
+| Heavy Attack (1 hit to kill) | Triangle | Q |
+| Dodge (directional i-frames) | Circle | Left Alt |
+| Defend / Timed Perfect Deflect | L1 | Right Mouse Button (hold) / E |
+| Force Grab (hold; both sticks steer target) | L2 | F (hold) |
+| Force Push (hold to charge) | R2 | G (hold/release) |
+| Force Pull (near -> Force Hold -> Stab/Throw) | R1 | R |
+
+*Note on Circle vs Heavy Attack:* Because the user brief listed Circle for both heavy attack and dodge, Triangle is bound to Heavy Attack and Circle to Dodge by default so both remain instantaneous and non-conflicting on DualShock 4; both are clearly displayed in the Pause/Controls screen.
+
+*Blaster Deflect Rule:*
+- Holding `L1` forces the Jedi into a defensive walk speed and safely deflects frontal blaster bolts at non-lethal angles away from the shooter.
+- Pressing `L1` within `0.22s` before a bolt arrives performs a **Perfect Deflect**, triggering sparks, micro hit-stop, and reflecting the bolt straight back at the exact trooper who fired it.
+
+### Clone Trooper Controls (Third/First-Person)
+| Action | DualShock 4 | Keyboard / Mouse |
+|---|---|---|
+| Toggle First/Third Person | D-Pad Down | V |
+| Aim / Zoom | L2 | Right Mouse Button |
+| Fire DC-15S | R2 | Left Mouse Button |
+| Take Cover (Division-style) | R1 | E |
+| Vault Low / Climb Tall (up to 2m) | X (Cross) | Space |
+| Dodge Roll (tap) / Crouch Toggle (hold >= 0.25s) | Circle | Left Alt (roll) / Ctrl (crouch) |
+| Melee Bash | Square | F |
+| Toggle Tactical Flashlight | Triangle | T |
+
+## Map: Coruscant Jedi Temple (Night)
+
+Five seamlessly connected zones built at AAA film-reference quality:
+1. **Grand Processional Hall:** Colonnade with angled-collar bronze/marble pillars, crimson-inlaid walkway, upper side galleries, staircases, debris, and fires.
+2. **Jedi Archives:** Two-story vaulted hall with glowing blue holoshelf stacks, checkerboard stone floor, upper mezzanine, and darkened southern wing.
+3. **High Council Chamber:** Night-graded circular spire chamber with panoramic Coruscant skyline windows and council chairs.
+4. **Holomap Amphitheater & Dark Cloisters:** Semi-circular holomap room connected to pitch-dark stealth corridors for Jedi ambushes and Trooper flashlight hunting.
+5. **Exterior Night Terrace & Skyline:** Landing terrace lined with vertical pillar lamps, 360-degree Coruscant night skyscrapers, burning upper Temple spires, and an overhead Republic Venator-class Star Destroyer.
+
+## Networking Architecture
+
+- `ENetMultiplayerPeer` with authoritative server logic in `NetworkManager` and `MatchManager`.
+- **Solo Mode:** Offline local server authority with 31 AI bots.
+- **Host Mode:** Hosts a match on UDP port `7777` (configurable) and backfills empty slots with AI bots up to 4 Jedi and 28 Troopers.
+- **Join Mode:** Connects client to host IP/port and synchronizes character transforms, combat actions, Force interactions, projectiles, and respawn state.

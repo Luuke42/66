@@ -1,0 +1,25 @@
+# Godot 4 cache & build outputs
+.godot/
+build/
+release-out/
+*.apk
+*.aab
+*.pck
+*.zip
+*.rar
+*.keystore
+*.jks
+
+# Temporary asset unpacking and preview renders
+_tmp_unpack/
+_renders/
+
+# Python / OS / Editor
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.blend1
+.DS_Store
+Thumbs.db
+.vscode/
