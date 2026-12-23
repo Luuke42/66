@@ -2,7 +2,17 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.3.0`
+**Current Version:** `1.4.0`
+
+## Highlights in `v1.4.0`
+
+- **Weighted *Jedi: Fallen Order* & *The Division 2* Combat Feel:** Rebalanced Jedi locomotion, pivot reversal braking, acceleration/deceleration ramps, steeper fall gravity, knee-absorb landing recovery with camera dip & footsteps, heavier dodge envelope, soft-lock lunge clamp (`1.05 m`), animation-clock hit windows, `combo_open >= active_end`, and melee rifle-butt parry/block. Rebalanced 501st Clone Trooper armored weight, slower turn/sprint acceleration, weighted combat roll (`0.56 s`, midpoint dip/shake, `0.26 s` recovery), decaying recoil, heavy landing recovery, and procedural left-arm `Foregrip` IK.
+- **Full AAA Audit Remediation (Code, Audio, VFX, VR, UI, AI & Performance):**
+  - Enabled `physics_interpolation=true`, mobile shadow/MSAA overrides, cached quality presets (`Ultra` / `Balanced` / `Performance`), throttled character shadow culling, removed the 2 × 240 m Venator omni leak, and wired acoustic `Area3D` reverb layer `512` + `AudioManager` limiter/pure-wet reverb/noise events/music crossfading.
+  - Upgraded `Lightsaber` (flat hit-stop, VR haptics, Catmull-Rom smooth trail, wall-scrape sparks, saber-vs-saber clash), `BlasterBolt` (swept VR blade check + smart deflect retargeting), `ForceSystem` (grab regen pause, looping audio cleanup), `VfxManager` (pooled 16 spark emitters), and `XRManager` (72 Hz Quest 3 default).
+  - Fixed AI bugs (swapped `ai_move` args, double Force-Jump scaling, `SEEK_COVER` cancellation), added per-target shooter tokens, fanned approach slots, callout-only patrol, cover reservation & occlusion checks, navmesh-clamped strafing, and noise reactions.
+  - Added full **Settings Modal** in Main & Pause Menus (Difficulty, Quality Preset, Volumes, Sensitivities, Invert Y, FOV, Window Mode, VSync, UI Scale), Customizer Undo/Reset/3 Saved Loadouts/Cancel/Orbit Zoom/L1-R1 tabs, atomic JSON saves, and `kill_target` victory rule (`50` Trooper eliminations).
+  - Replaced primitive pedestal/holomap/debris fallbacks with sculpted GLB assets and fixed Jedi robe chest/armpit clipping via `Outer tunic covered` split.
 
 ## Highlights in `v1.3.0`
 
@@ -42,7 +52,7 @@ Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Phy
 - **Respawn & Win Rules:**
   - A fallen Jedi respawns as a 501st Clone Trooper.
   - A fallen Clone Trooper respawns as a 501st Clone Trooper.
-  - Match ends when **all Jedi are eliminated** (Trooper Victory) or **more than 50 Clone Troopers are eliminated** (Jedi Victory).
+  - Match ends when **all Jedi are eliminated** (Trooper Victory) or **50 Clone Troopers are eliminated** (Jedi Victory).
 
 ## Tech Stack
 

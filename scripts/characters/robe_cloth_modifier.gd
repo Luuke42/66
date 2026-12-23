@@ -13,9 +13,14 @@ extends SkeletonModifier3D
 
 const GROUP_NAME := "robe_cloth_modifiers"
 const CLOTH_SHADER_PATH := "res://shaders/jedi_robe_cloth.gdshader"
+const CLOTH_SHADER_BACKCULLED_PATH := "res://shaders/jedi_robe_cloth_backculled.gdshader"
 const BASE_MAT_META_PREFIX := "o66_cloth_base_mat_"
 const ROBE_BONES := ["RobeFrontL", "RobeFrontR", "RobeBackL", "RobeBackR"]
 
+const OPEN_ROBE_SURFACE_KEYWORDS := [
+	"outer rove", "outer_rove", "outer_robe", "outer robe",
+	"jedi_outer_robe_wool", "jedi_sentinel_coat_wool",
+]
 const CLOTH_SURFACE_KEYWORDS := [
 	"outer rove", "outer_rove", "outer_robe", "outer robe",
 	"outer tunic", "outer_tunic", "tabard",
@@ -108,6 +113,7 @@ var _panels: Array[Dictionary] = []
 var _cloth_materials: Array[ShaderMaterial] = []
 var _cloth_mesh_count: int = 0
 var _shader: Shader = null
+var _shader_backculled: Shader = null
 
 var _initialized: bool = false
 var _last_hips_world: Vector3 = Vector3.ZERO
@@ -210,8 +216,11 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 	var waist_y := float(_preset.get("waist_y", 0.95))
 	var hem_y := float(_preset.get("hem_y", 0.14))
 
-	if enable_shader and _shader == null and ResourceLoader.exists(CLOTH_SHADER_PATH):
-		_shader = load(CLOTH_SHADER_PATH) as Shader
+	if enable_shader:
+		if _shader == null and ResourceLoader.exists(CLOTH_SHADER_PATH):
+			_shader = load(CLOTH_SHADER_PATH) as Shader
+		if _shader_backculled == null and ResourceLoader.exists(CLOTH_SHADER_BACKCULLED_PATH):
+			_shader_backculled = load(CLOTH_SHADER_BACKCULLED_PATH) as Shader
 
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(body_root, meshes)
@@ -228,11 +237,27 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 			var label := _surface_label(mi, s)
 			if not _is_pure_cloth_surface(label):
 				continue
-			if not enable_shader or _shader == null:
-				# Restore standard material if switching onto armored kama body.
+			var is_open_robe := _is_open_outer_robe_surface(label)
+			var target_shader: Shader = _shader if is_open_robe else (_shader_backculled if _shader_backculled != null else _shader)
+			if not enable_shader or target_shader == null:
+				# Restore standard material if switching onto armored kama body (preserving CULL_DISABLED on open robes).
 				if mi.has_meta(BASE_MAT_META_PREFIX + str(s)):
 					var saved := mi.get_meta(BASE_MAT_META_PREFIX + str(s)) as Material
-					mi.set_surface_override_material(s, saved if saved != mi.mesh.surface_get_material(s) else null)
+					if saved is BaseMaterial3D:
+						var fb := (saved as BaseMaterial3D).duplicate() as BaseMaterial3D
+						fb.vertex_color_use_as_albedo = false
+						if is_open_robe:
+							fb.cull_mode = BaseMaterial3D.CULL_DISABLED
+						mi.set_surface_override_material(s, fb)
+					else:
+						mi.set_surface_override_material(s, saved if saved != mi.mesh.surface_get_material(s) else null)
+				elif is_open_robe:
+					var base_fb := mi.mesh.surface_get_material(s) as BaseMaterial3D
+					if base_fb != null:
+						var dup_fb := base_fb.duplicate() as BaseMaterial3D
+						dup_fb.cull_mode = BaseMaterial3D.CULL_DISABLED
+						dup_fb.vertex_color_use_as_albedo = false
+						mi.set_surface_override_material(s, dup_fb)
 				continue
 
 			var current_override := mi.get_surface_override_material(s)
@@ -245,10 +270,16 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 				src_std = mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if src_std == null:
 				continue
+			# Never let glTF baked hem-weight COLOR_0 darken fallback StandardMaterial3D surfaces.
+			src_std.vertex_color_use_as_albedo = false
+			if is_open_robe:
+				src_std.cull_mode = BaseMaterial3D.CULL_DISABLED
 			mi.set_meta(BASE_MAT_META_PREFIX + str(s), src_std)
 
+			var has_vcol: bool = (int(mi.mesh.surface_get_format(s)) & Mesh.ARRAY_FORMAT_COLOR) != 0
+
 			var smat := ShaderMaterial.new()
-			smat.shader = _shader
+			smat.shader = target_shader
 			smat.set_shader_parameter("albedo_color", src_std.albedo_color)
 			if src_std.albedo_texture != null:
 				smat.set_shader_parameter("albedo_texture", src_std.albedo_texture)
@@ -265,8 +296,13 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 			if src_std.metallic_texture != null:
 				smat.set_shader_parameter("metallic_texture", src_std.metallic_texture)
 				smat.set_shader_parameter("use_metallic_tex", 1.0)
+			if src_std.ao_enabled and src_std.ao_texture != null:
+				smat.set_shader_parameter("ao_texture", src_std.ao_texture)
+				smat.set_shader_parameter("use_ao_tex", 1.0)
+				smat.set_shader_parameter("ao_light_affect", src_std.ao_light_affect)
 			smat.set_shader_parameter("uv1_scale", src_std.uv1_scale)
 			smat.set_shader_parameter("uv1_offset", src_std.uv1_offset)
+			smat.set_shader_parameter("u_use_vertex_hem_mask", 1.0 if has_vcol else 0.0)
 			smat.set_shader_parameter("u_waist_y", waist_y)
 			smat.set_shader_parameter("u_hem_y", hem_y)
 			mi.set_surface_override_material(s, smat)
@@ -589,6 +625,13 @@ func _update_shader_uniforms(skel_xf: Transform3D, dt: float) -> void:
 		smat.set_shader_parameter("u_cloth_gust", local_gust)
 		smat.set_shader_parameter("u_cloth_flutter_amp", amp)
 		smat.set_shader_parameter("u_cloth_time", _cloth_phase + _rng_seed * 0.1)
+
+
+func _is_open_outer_robe_surface(label: String) -> bool:
+	for kw in OPEN_ROBE_SURFACE_KEYWORDS:
+		if label.contains(kw):
+			return true
+	return false
 
 
 func _is_pure_cloth_surface(label: String) -> bool:

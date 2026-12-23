@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Design Specification
 
-Version: `1.3.0`
+Version: `1.4.0`
 
 ## Core Loop & Match Rules
 
@@ -10,7 +10,7 @@ Version: `1.3.0`
   - Eliminated Clone Troopers respawn as 501st Phase II Clone Troopers after `4.0s`.
 - **Victory Conditions:**
   - **501st Victory:** All 4 Jedi are eliminated (`jedi_alive == 0`).
-  - **Jedi Victory:** More than `50` Clone Troopers are eliminated (`trooper_kills > 50`, i.e. `51` eliminations; configurable via `GameConfig.trooper_kill_target`).
+  - **Jedi Victory:** `50` Clone Troopers are eliminated (`trooper_kills >= 50`; configurable via `GameConfig.trooper_kill_target`).
 - **HUD Philosophy:** Clean, minimal diegetic/HUD presentation. No trick banners, trick-name popups, or combo-line overlays anywhere over the viewport (including the VR left inner-wrist micro-HUD, which displays only Health + Force/Cover/Flashlight status).
 
 ## Jedi Customization & Procedural NPCs
@@ -62,6 +62,10 @@ Version: `1.3.0`
 | Force Pull (near -> Force Hold -> Stab/Throw) | R1 | R |
 
 *Note on Circle vs Heavy Attack (User-Confirmed):* `Triangle` is bound to Heavy Attack and `Circle` to Dodge so both remain instantaneous and non-conflicting on DualShock 4; for Troopers, `Tap Circle (< 0.25s)` rolls and `Hold Circle (>= 0.25s)` toggles crouch. Both are clearly displayed in the Pause/Controls screen.
+
+*Weighted Combat Feel (`v1.4.0`):*
+- **Jedi (*Jedi: Fallen Order*):** Deliberate acceleration/deceleration ramps (`WALK=2.3`, `RUN=5.1`, `SPRINT=7.6 m/s`), pivot reversal braking, steeper fall gravity (`1.65x`), knee-absorb landing recovery with camera dip & footsteps, heavier directional dodge envelope (`9.4 m/s`, `0.34 s`), soft-lock lunge stop (`1.05 m`), animation-clock hit windows, `combo_open >= active_end`, and melee rifle-butt parry/block (`try_block_melee`).
+- **501st Clone Trooper (*The Division 2*):** Heavy armored inertia (`WALK=2.85`, `SPRINT=5.65`, `CROUCH=1.65`, `AIM=1.75 m/s`), pivot reversal braking, weighted combat roll (`7.6 m/s`, `0.56 s`, midpoint dip/shake, `0.26 s` recovery), heavy landing recovery, decaying recoil (`0.92°` pitch / `0.38°` yaw), and procedural left-arm `Foregrip` IK.
 
 *Blaster Deflect Rule:*
 - Holding `L1` forces the Jedi into a defensive walk speed and safely deflects frontal blaster bolts at non-lethal angles away from the shooter.

@@ -20,23 +20,26 @@ const MANTLE_MAX_HEIGHT := 1.35
 var trooper: TrooperController = null
 var left_ctrl: XRController3D = null
 var xr_cam: XRCamera3D = null
+var xr_origin: XROrigin3D = null
 
 var _anchored: bool = false
 var _anchor_pos: Vector3 = Vector3.ZERO
 var _anchor_normal: Vector3 = Vector3.BACK
 var _anchor_cover_height: float = 1.0
 var _probe_hit: Dictionary = {}
-var _prev_hand_pos: Vector3 = Vector3.ZERO
+var _prev_hand_local: Vector3 = Vector3.ZERO
 var _has_prev_hand: bool = false
 
 var _ring_mesh: MeshInstance3D = null
 var _ring_mat: StandardMaterial3D = null
 
 
-func setup(trooper_node: TrooperController, left_c: XRController3D, cam: XRCamera3D) -> void:
+func setup(trooper_node: TrooperController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D = null) -> void:
 	trooper = trooper_node
 	left_ctrl = left_c
 	xr_cam = cam
+	xr_origin = origin
+	_has_prev_hand = false
 	_build_anchor_ring()
 
 
@@ -79,7 +82,8 @@ func _build_anchor_ring() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if trooper == null or not is_instance_valid(trooper) or trooper.is_dead or left_ctrl == null:
+	var blocked := bool(GameConfig.get("gameplay_input_blocked")) if "gameplay_input_blocked" in GameConfig else false
+	if trooper == null or not is_instance_valid(trooper) or trooper.is_dead or left_ctrl == null or blocked:
 		if _anchored:
 			release_anchor()
 		if _ring_mesh != null:
@@ -87,8 +91,11 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var hand_pos := left_ctrl.global_position
-	var hand_vel := (hand_pos - _prev_hand_pos) / maxf(delta, 0.001) if _has_prev_hand else Vector3.ZERO
-	_prev_hand_pos = hand_pos
+	# P1-25: Origin-local hand velocity rotated by xr_origin.global_basis prevents crouch eye-drop from triggering auto-mantle.
+	var hand_local := xr_origin.to_local(hand_pos) if xr_origin != null else left_ctrl.position
+	var ob := xr_origin.global_basis if xr_origin != null else Basis.IDENTITY
+	var hand_vel := ob * ((hand_local - _prev_hand_local) / maxf(delta, 0.001)) if _has_prev_hand else Vector3.ZERO
+	_prev_hand_local = hand_local
 	_has_prev_hand = true
 
 	var grip_now: bool = (left_ctrl.get_float("grip") if left_ctrl.has_method("get_float") else 0.0) >= GRIP_THRESHOLD

@@ -1,7 +1,16 @@
 extends Node
-## Global configuration, weighted Jedi randomization tables, customization catalogs, and profile persistence.
+## Global configuration, weighted Jedi randomization tables, customization catalogs, player settings,
+## gameplay input blocking and atomic profile/settings persistence.
+
+## Emitted after apply_settings() pushed the current settings to window, audio and viewport.
+signal settings_changed()
+## Emitted whenever the aggregated gameplay input block state flips.
+signal gameplay_input_block_changed(blocked: bool)
 
 const PROFILE_PATH := "user://jedi_profile.json"
+const SETTINGS_PATH := "user://settings.json"
+const PROFILE_SCHEMA_VERSION := 2
+const SETTINGS_SCHEMA_VERSION := 1
 const DEFAULT_TROOPER_KILL_TARGET := 50
 const TOTAL_JEDI_SLOTS := 4
 const TOTAL_TROOPER_SLOTS := 28
@@ -101,13 +110,54 @@ const CLONE_SKIN_CATALOG := [
 	},
 ]
 
+## Film-canon absolute robe colours (sRGB). Neighbouring entries are separated by >= 8 CIE L*:
+## Sand L*~70, Umber L*~37, Chocolate L*~23, Charcoal L*~13.5, Oat L*~85.
 const ROBE_TINTS := [
-	Color(1.00, 1.00, 1.00),
-	Color(0.86, 0.78, 0.70),
-	Color(0.74, 0.65, 0.56),
-	Color(0.92, 0.84, 0.72),
-	Color(0.68, 0.58, 0.50),
+	Color(0.76, 0.66, 0.50),   # Sand
+	Color(0.44, 0.32, 0.21),   # Umber
+	Color(0.29, 0.195, 0.13),  # Chocolate
+	Color(0.14, 0.135, 0.13),  # Charcoal
+	Color(0.88, 0.83, 0.72),   # Oat
 ]
+const ROBE_TINT_NAMES := ["Sand", "Umber", "Chocolate", "Charcoal", "Oat"]
+
+const DEFAULT_JEDI_PROFILE := {
+	"body": "male",
+	"head": "human_male_a",
+	"hood": "up",
+	"wear_robe": true,
+	"robe_tint_index": 0,
+	"hilt": "guardian",
+	"blade_color": "blue",
+}
+const LOADOUT_SLOTS := 3
+
+# --- Player settings (persisted in SETTINGS_PATH) -------------------------------
+const DIFFICULTY_NAMES := ["Easy", "Normal", "Hard"]
+const QUALITY_PRESETS := ["Ultra", "Balanced", "Performance"]
+const WINDOW_MODES := ["windowed", "borderless", "fullscreen"]
+const MOUSE_SENS_RANGE := Vector2(0.0006, 0.008)
+const STICK_SENS_RANGE := Vector2(0.8, 6.0)
+const FOV_RANGE := Vector2(60.0, 100.0)
+const UI_SCALE_RANGE := Vector2(0.8, 1.5)
+
+var difficulty: int = 1
+var quality_preset: String = "Ultra"
+var master_volume: float = 1.0
+var music_volume: float = 0.8
+var sfx_volume: float = 1.0
+var invert_y: bool = false
+var camera_fov: float = 70.0
+var window_mode: String = "windowed"
+var vsync_enabled: bool = true
+var ui_scale: float = 1.0
+
+## True while a pause menu, settings modal, customizer or other menu owns input.
+## Controllers, the camera rig and VR handlers must ignore local gameplay input while set.
+var gameplay_input_blocked: bool = false
+var _input_blockers: Dictionary = {}
+
+var saved_loadouts: Array = [{}, {}, {}]
 
 var trooper_kill_target: int = DEFAULT_TROOPER_KILL_TARGET
 var preferred_team: String = "jedi" # "jedi" or "trooper"
@@ -128,19 +178,230 @@ var vr_dominant_hand: String = "right"
 var _clone_skins_manifest_cache: Dictionary = {}
 var _clone_skins_manifest_loaded: bool = false
 
-var player_jedi_profile: Dictionary = {
-	"body": "male",
-	"head": "human_male_a",
-	"hood": "up",
-	"wear_robe": true,
-	"robe_tint_index": 0,
-	"hilt": "guardian",
-	"blade_color": "blue",
-}
+var player_jedi_profile: Dictionary = DEFAULT_JEDI_PROFILE.duplicate(true)
 
 
 func _ready() -> void:
 	load_profile()
+	load_settings()
+	call_deferred("apply_settings")
+
+
+# ==============================================================================
+# GAMEPLAY INPUT BLOCKING
+# ==============================================================================
+
+## Adds/removes an input block for `source`. gameplay_input_blocked stays true while any source blocks.
+func set_gameplay_input_blocked(blocked: bool, source: String = "default") -> void:
+	if blocked:
+		_input_blockers[source] = true
+	else:
+		_input_blockers.erase(source)
+	var now_blocked := not _input_blockers.is_empty()
+	if now_blocked != gameplay_input_blocked:
+		gameplay_input_blocked = now_blocked
+		gameplay_input_block_changed.emit(now_blocked)
+
+
+## Clears every input block (used on scene changes so no stale block survives).
+func clear_gameplay_input_blocks() -> void:
+	_input_blockers.clear()
+	if gameplay_input_blocked:
+		gameplay_input_blocked = false
+		gameplay_input_block_changed.emit(false)
+
+
+# ==============================================================================
+# SETTINGS
+# ==============================================================================
+
+func get_difficulty_t() -> float:
+	return clampf(float(difficulty) / 2.0, 0.0, 1.0)
+
+
+func is_mobile_renderer() -> bool:
+	if OS.has_feature("android") or OS.has_feature("mobile"):
+		return true
+	var method := str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "forward_plus"))
+	if OS.has_feature("android"):
+		method = str(ProjectSettings.get_setting("rendering/renderer/rendering_method.mobile", method))
+	if method == "mobile" or method == "gl_compatibility":
+		return true
+	var xr := get_node_or_null("/root/XRManager")
+	if xr != null and xr.has_method("is_quest_standalone") and bool(xr.call("is_quest_standalone")):
+		return true
+	return false
+
+
+func _is_vr_active() -> bool:
+	var xr := get_node_or_null("/root/XRManager")
+	return xr != null and xr.has_method("is_vr_active") and bool(xr.call("is_vr_active"))
+
+
+func _clamp_settings() -> void:
+	difficulty = clampi(difficulty, 0, DIFFICULTY_NAMES.size() - 1)
+	if not QUALITY_PRESETS.has(quality_preset):
+		quality_preset = "Ultra"
+	master_volume = clampf(master_volume, 0.0, 1.0)
+	music_volume = clampf(music_volume, 0.0, 1.0)
+	sfx_volume = clampf(sfx_volume, 0.0, 1.0)
+	mouse_sensitivity = clampf(mouse_sensitivity, MOUSE_SENS_RANGE.x, MOUSE_SENS_RANGE.y)
+	stick_sensitivity = clampf(stick_sensitivity, STICK_SENS_RANGE.x, STICK_SENS_RANGE.y)
+	camera_fov = clampf(camera_fov, FOV_RANGE.x, FOV_RANGE.y)
+	if not WINDOW_MODES.has(window_mode):
+		window_mode = "windowed"
+	ui_scale = clampf(ui_scale, UI_SCALE_RANGE.x, UI_SCALE_RANGE.y)
+
+
+## Pushes the current settings to the window, viewport and audio, then emits settings_changed.
+func apply_settings() -> void:
+	_clamp_settings()
+	var headless := DisplayServer.get_name() == "headless"
+	var vr := _is_vr_active()
+	var mobile := is_mobile_renderer()
+	if not headless and not vr and not mobile:
+		var target_mode := DisplayServer.WINDOW_MODE_WINDOWED
+		match window_mode:
+			"borderless":
+				target_mode = DisplayServer.WINDOW_MODE_FULLSCREEN
+			"fullscreen":
+				target_mode = DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+		var cur_mode := DisplayServer.window_get_mode()
+		if cur_mode != target_mode and not (target_mode == DisplayServer.WINDOW_MODE_WINDOWED and cur_mode == DisplayServer.WINDOW_MODE_MAXIMIZED):
+			DisplayServer.window_set_mode(target_mode)
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
+	var tree := get_tree()
+	if tree != null and tree.root != null:
+		tree.root.content_scale_factor = ui_scale
+		if not headless and not vr and not mobile:
+			# Performance drops MSAA (FXAA stays on); other presets keep the project default 2x MSAA.
+			tree.root.msaa_3d = Viewport.MSAA_DISABLED if quality_preset == "Performance" else Viewport.MSAA_2X
+			tree.root.mesh_lod_threshold = 2.0 if quality_preset == "Performance" else 1.0
+	_apply_audio_volumes()
+	settings_changed.emit()
+
+
+func _apply_audio_volumes() -> void:
+	var am := get_node_or_null("/root/AudioManager")
+	if am != null and am.has_method("apply_volume_settings"):
+		am.call("apply_volume_settings", master_volume, music_volume, sfx_volume)
+		return
+	_set_bus_linear("Master", master_volume)
+	_set_bus_linear("Music", music_volume)
+	_set_bus_linear("SFX", sfx_volume)
+
+
+func _set_bus_linear(bus_name: String, linear: float) -> void:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return
+	AudioServer.set_bus_volume_db(idx, linear_to_db(maxf(linear, 0.0001)))
+	AudioServer.set_bus_mute(idx, linear <= 0.001)
+
+
+func get_settings_dict() -> Dictionary:
+	return {
+		"schema_version": SETTINGS_SCHEMA_VERSION,
+		"difficulty": difficulty,
+		"quality_preset": quality_preset,
+		"master_volume": master_volume,
+		"music_volume": music_volume,
+		"sfx_volume": sfx_volume,
+		"mouse_sensitivity": mouse_sensitivity,
+		"stick_sensitivity": stick_sensitivity,
+		"invert_y": invert_y,
+		"camera_fov": camera_fov,
+		"window_mode": window_mode,
+		"vsync_enabled": vsync_enabled,
+		"ui_scale": ui_scale,
+	}
+
+
+func save_settings() -> void:
+	_clamp_settings()
+	_write_json_atomic(SETTINGS_PATH, get_settings_dict())
+
+
+func load_settings() -> void:
+	var parsed = _read_json(SETTINGS_PATH)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = parsed
+	difficulty = int(_num(d, "difficulty", difficulty))
+	quality_preset = str(d.get("quality_preset", quality_preset))
+	master_volume = float(_num(d, "master_volume", master_volume))
+	music_volume = float(_num(d, "music_volume", music_volume))
+	sfx_volume = float(_num(d, "sfx_volume", sfx_volume))
+	mouse_sensitivity = float(_num(d, "mouse_sensitivity", mouse_sensitivity))
+	stick_sensitivity = float(_num(d, "stick_sensitivity", stick_sensitivity))
+	invert_y = bool(d.get("invert_y", invert_y))
+	camera_fov = float(_num(d, "camera_fov", camera_fov))
+	window_mode = str(d.get("window_mode", window_mode))
+	vsync_enabled = bool(d.get("vsync_enabled", vsync_enabled))
+	ui_scale = float(_num(d, "ui_scale", ui_scale))
+	_clamp_settings()
+
+
+func reset_settings_to_defaults() -> void:
+	difficulty = 1
+	quality_preset = "Ultra"
+	master_volume = 1.0
+	music_volume = 0.8
+	sfx_volume = 1.0
+	mouse_sensitivity = 0.0024
+	stick_sensitivity = 2.6
+	invert_y = false
+	camera_fov = 70.0
+	window_mode = "windowed"
+	vsync_enabled = true
+	ui_scale = 1.0
+
+
+func _num(d: Dictionary, key: String, fallback: float) -> float:
+	var v = d.get(key, fallback)
+	if typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT:
+		var f := float(v)
+		return fallback if (is_nan(f) or is_inf(f)) else f
+	return fallback
+
+
+# ==============================================================================
+# ATOMIC JSON IO
+# ==============================================================================
+
+## Writes `data` to `path` via a .tmp sibling + rename so a crash never leaves a truncated file.
+func _write_json_atomic(path: String, data: Dictionary) -> bool:
+	var tmp_path := path + ".tmp"
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
+	if f == null:
+		push_warning("GameConfig: cannot write %s (error %d)" % [tmp_path, FileAccess.get_open_error()])
+		return false
+	f.store_string(JSON.stringify(data, "\t"))
+	f.flush()
+	f.close()
+	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
+	var abs_dst := ProjectSettings.globalize_path(path)
+	var err := DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err != OK:
+		# Some platforms refuse to rename over an existing file: remove the old one and retry.
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(abs_dst)
+		err = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err != OK:
+		push_warning("GameConfig: atomic rename failed for %s (error %d)" % [path, err])
+		return false
+	return true
+
+
+func _read_json(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var text := f.get_as_text()
+	f.close()
+	return JSON.parse_string(text)
 
 
 func get_blade_color(color_id: String) -> Color:
@@ -160,7 +421,9 @@ func roll_weighted_blade_color(rng: RandomNumberGenerator = null) -> String:
 	return "blue"
 
 
-func generate_random_jedi_profile(rng: RandomNumberGenerator = null) -> Dictionary:
+## Rolls a random Jedi profile. The player Randomize button passes force_no_robes = false;
+## NPC spawners pass GameConfig.npc_jedi_no_robes explicitly (this function never reads it).
+func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_robes: bool = false) -> Dictionary:
 	var head_idx: int = rng.randi_range(0, HEAD_CATALOG.size() - 1) if rng != null else randi_range(0, HEAD_CATALOG.size() - 1)
 	var head_entry: Dictionary = HEAD_CATALOG[head_idx]
 	var body_pool: Array[String]
@@ -172,7 +435,7 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null) -> Dictiona
 		body_pool = ["male", "male", "armored", "sentinel"]
 	var body_idx: int = rng.randi_range(0, body_pool.size() - 1) if rng != null else randi_range(0, body_pool.size() - 1)
 	var body_id: String = body_pool[body_idx]
-	var wear_robe: bool = false if npc_jedi_no_robes else ((rng.randf() if rng != null else randf()) < 0.60)
+	var wear_robe: bool = false if force_no_robes else ((rng.randf() if rng != null else randf()) < 0.60)
 	var hood_id: String = "none"
 	if wear_robe and body_id != "armored":
 		hood_id = "up" if ((rng.randf() if rng != null else randf()) < 0.45) else "down"
@@ -190,6 +453,60 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null) -> Dictiona
 		"hilt": str(HILT_CATALOG[hilt_idx]["id"]),
 		"blade_color": roll_weighted_blade_color(rng),
 	}
+
+
+func _catalog_has(catalog: Array, entry_id: String) -> bool:
+	for entry in catalog:
+		if str(entry["id"]) == entry_id:
+			return true
+	return false
+
+
+## Returns a fully validated copy of `p`: unknown ids fall back to defaults, tint index is clamped.
+func sanitize_jedi_profile(p: Dictionary) -> Dictionary:
+	var out: Dictionary = DEFAULT_JEDI_PROFILE.duplicate(true)
+	if p == null:
+		return out
+	var body := str(p.get("body", out["body"]))
+	out["body"] = body if _catalog_has(BODY_CATALOG, body) else DEFAULT_JEDI_PROFILE["body"]
+	var head := str(p.get("head", out["head"]))
+	out["head"] = head if _catalog_has(HEAD_CATALOG, head) else DEFAULT_JEDI_PROFILE["head"]
+	var hood := str(p.get("hood", out["hood"]))
+	out["hood"] = hood if _catalog_has(HOOD_CATALOG, hood) else DEFAULT_JEDI_PROFILE["hood"]
+	out["wear_robe"] = bool(p.get("wear_robe", true))
+	var tint_raw = p.get("robe_tint_index", 0)
+	var tint_idx := int(tint_raw) if (typeof(tint_raw) == TYPE_INT or typeof(tint_raw) == TYPE_FLOAT) else 0
+	out["robe_tint_index"] = clampi(tint_idx, 0, ROBE_TINTS.size() - 1)
+	var hilt := str(p.get("hilt", out["hilt"]))
+	out["hilt"] = hilt if _catalog_has(HILT_CATALOG, hilt) else DEFAULT_JEDI_PROFILE["hilt"]
+	var blade := str(p.get("blade_color", out["blade_color"]))
+	out["blade_color"] = blade if _catalog_has(BLADE_COLOR_WEIGHTS, blade) else DEFAULT_JEDI_PROFILE["blade_color"]
+	return out
+
+
+func get_loadout(slot: int) -> Dictionary:
+	if slot < 0 or slot >= LOADOUT_SLOTS or slot >= saved_loadouts.size():
+		return {}
+	var entry = saved_loadouts[slot]
+	if typeof(entry) != TYPE_DICTIONARY or (entry as Dictionary).is_empty():
+		return {}
+	return sanitize_jedi_profile(entry)
+
+
+func save_loadout(slot: int, profile: Dictionary) -> void:
+	if slot < 0 or slot >= LOADOUT_SLOTS:
+		return
+	while saved_loadouts.size() < LOADOUT_SLOTS:
+		saved_loadouts.append({})
+	saved_loadouts[slot] = sanitize_jedi_profile(profile)
+	save_profile()
+
+
+func clear_loadout(slot: int) -> void:
+	if slot < 0 or slot >= saved_loadouts.size():
+		return
+	saved_loadouts[slot] = {}
+	save_profile()
 
 
 func find_entry(catalog: Array, entry_id: String) -> Dictionary:
@@ -228,10 +545,14 @@ func get_clone_skin_entry(skin_id: String) -> Dictionary:
 
 
 func save_profile() -> void:
-	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
-	if f == null:
-		return
-	var data: Dictionary = player_jedi_profile.duplicate(true)
+	var data: Dictionary = sanitize_jedi_profile(player_jedi_profile)
+	player_jedi_profile = data.duplicate(true)
+	data["schema_version"] = PROFILE_SCHEMA_VERSION
+	data["saved_loadouts"] = saved_loadouts.duplicate(true)
+	data["preferred_team"] = preferred_team
+	data["trooper_kill_target"] = maxi(1, trooper_kill_target)
+	data["server_ip"] = server_ip
+	data["server_port"] = clampi(server_port, 1024, 65535)
 	data["player_trooper_skin"] = player_trooper_skin
 	data["randomize_npc_trooper_skins"] = randomize_npc_trooper_skins
 	data["npc_jedi_no_robes"] = npc_jedi_no_robes
@@ -240,69 +561,48 @@ func save_profile() -> void:
 	data["vr_comfort_vignette"] = vr_comfort_vignette
 	data["vr_height_offset"] = vr_height_offset
 	data["vr_dominant_hand"] = vr_dominant_hand
-	f.store_string(JSON.stringify(data, "\t"))
-	f.close()
+	_write_json_atomic(PROFILE_PATH, data)
 
 
 func load_profile() -> void:
-	if not FileAccess.file_exists(PROFILE_PATH):
+	var raw = _read_json(PROFILE_PATH)
+	if typeof(raw) != TYPE_DICTIONARY:
 		return
-	var f := FileAccess.open(PROFILE_PATH, FileAccess.READ)
-	if f == null:
-		return
-	var parsed = JSON.parse_string(f.get_as_text())
-	f.close()
-	if typeof(parsed) == TYPE_DICTIONARY:
-		for key in player_jedi_profile.keys():
-			if parsed.has(key):
-				player_jedi_profile[key] = parsed[key]
-		# Ensure previously saved body and head ids still exist in the active catalogs
-		var saved_body := str(player_jedi_profile.get("body", "male"))
-		var body_found := false
-		for b_entry in BODY_CATALOG:
-			if str(b_entry["id"]) == saved_body:
-				body_found = true
-				break
-		if not body_found:
-			player_jedi_profile["body"] = "male"
-		var saved_head := str(player_jedi_profile.get("head", "human_male_a"))
-		var head_found := false
-		for h_entry in HEAD_CATALOG:
-			if str(h_entry["id"]) == saved_head:
-				head_found = true
-				break
-		if not head_found:
-			player_jedi_profile["head"] = "human_male_a"
-		player_jedi_profile["wear_robe"] = bool(player_jedi_profile.get("wear_robe", true))
-		var saved_hood := str(player_jedi_profile.get("hood", "up"))
-		var hood_found := false
-		for hd_entry in HOOD_CATALOG:
-			if str(hd_entry["id"]) == saved_hood:
-				hood_found = true
-				break
-		if not hood_found:
-			player_jedi_profile["hood"] = "up"
-		if parsed.has("player_trooper_skin"):
-			var candidate_skin := str(parsed["player_trooper_skin"])
-			var found := false
-			for entry in CLONE_SKIN_CATALOG:
-				if str(entry["id"]) == candidate_skin:
-					found = true
-					break
-			player_trooper_skin = candidate_skin if found else "standard_501st"
-		if parsed.has("randomize_npc_trooper_skins"):
-			randomize_npc_trooper_skins = bool(parsed["randomize_npc_trooper_skins"])
-		if parsed.has("npc_jedi_no_robes"):
-			npc_jedi_no_robes = bool(parsed["npc_jedi_no_robes"])
-		if parsed.has("vr_turn_mode"):
-			var tm := str(parsed["vr_turn_mode"])
-			vr_turn_mode = tm if (tm == "snap" or tm == "smooth") else "snap"
-		if parsed.has("vr_snap_angle_deg"):
-			vr_snap_angle_deg = clampf(float(parsed["vr_snap_angle_deg"]), 15.0, 90.0)
-		if parsed.has("vr_comfort_vignette"):
-			vr_comfort_vignette = bool(parsed["vr_comfort_vignette"])
-		if parsed.has("vr_height_offset"):
-			vr_height_offset = clampf(float(parsed["vr_height_offset"]), -0.5, 0.5)
-		if parsed.has("vr_dominant_hand"):
-			var dh := str(parsed["vr_dominant_hand"])
-			vr_dominant_hand = dh if (dh == "right" or dh == "left") else "right"
+	var parsed: Dictionary = raw
+	player_jedi_profile = sanitize_jedi_profile(parsed)
+	if parsed.has("saved_loadouts") and typeof(parsed["saved_loadouts"]) == TYPE_ARRAY:
+		var loaded_arr: Array = parsed["saved_loadouts"]
+		saved_loadouts = [{}, {}, {}]
+		for i in mini(LOADOUT_SLOTS, loaded_arr.size()):
+			if typeof(loaded_arr[i]) == TYPE_DICTIONARY and not (loaded_arr[i] as Dictionary).is_empty():
+				saved_loadouts[i] = sanitize_jedi_profile(loaded_arr[i])
+	if parsed.has("preferred_team"):
+		var pt := str(parsed["preferred_team"])
+		preferred_team = pt if (pt == "jedi" or pt == "trooper") else "jedi"
+	if parsed.has("trooper_kill_target"):
+		trooper_kill_target = clampi(int(_num(parsed, "trooper_kill_target", DEFAULT_TROOPER_KILL_TARGET)), 10, 200)
+	if parsed.has("server_ip"):
+		var ip := str(parsed["server_ip"]).strip_edges()
+		if not ip.is_empty():
+			server_ip = ip
+	if parsed.has("server_port"):
+		server_port = clampi(int(_num(parsed, "server_port", 7777)), 1024, 65535)
+	if parsed.has("player_trooper_skin"):
+		var candidate_skin := str(parsed["player_trooper_skin"])
+		player_trooper_skin = candidate_skin if _catalog_has(CLONE_SKIN_CATALOG, candidate_skin) else "standard_501st"
+	if parsed.has("randomize_npc_trooper_skins"):
+		randomize_npc_trooper_skins = bool(parsed["randomize_npc_trooper_skins"])
+	if parsed.has("npc_jedi_no_robes"):
+		npc_jedi_no_robes = bool(parsed["npc_jedi_no_robes"])
+	if parsed.has("vr_turn_mode"):
+		var tm := str(parsed["vr_turn_mode"])
+		vr_turn_mode = tm if (tm == "snap" or tm == "smooth") else "snap"
+	if parsed.has("vr_snap_angle_deg"):
+		vr_snap_angle_deg = clampf(float(_num(parsed, "vr_snap_angle_deg", 35.0)), 15.0, 90.0)
+	if parsed.has("vr_comfort_vignette"):
+		vr_comfort_vignette = bool(parsed["vr_comfort_vignette"])
+	if parsed.has("vr_height_offset"):
+		vr_height_offset = clampf(float(_num(parsed, "vr_height_offset", 0.0)), -0.5, 0.5)
+	if parsed.has("vr_dominant_hand"):
+		var dh := str(parsed["vr_dominant_hand"])
+		vr_dominant_hand = dh if (dh == "right" or dh == "left") else "right"

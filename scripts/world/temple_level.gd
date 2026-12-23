@@ -111,6 +111,8 @@ var _pause_menu: Node = null
 var _ambient_players: Array[AudioStreamPlayer] = []
 var _vr_rig: Node3D = null
 var _is_quest_mobile: bool = false
+var _shadow_cull_t: float = 0.0
+var _hero_spots: Array[SpotLight3D] = []
 
 var _jedi_scene: PackedScene
 var _trooper_scene: PackedScene
@@ -150,11 +152,18 @@ func _ready() -> void:
 		MatchManager.respawn_requested.connect(_on_respawn_requested)
 	if not MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.connect(_on_match_ended)
+	if not GameConfig.settings_changed.is_connected(_apply_quality_preset):
+		GameConfig.settings_changed.connect(_apply_quality_preset)
 
+	_apply_quality_preset()
 	_start_new_match()
 
 
 func _exit_tree() -> void:
+	MatchManager.stop_match()
+	TrooperAI.reset_squad()
+	if GameConfig.settings_changed.is_connected(_apply_quality_preset):
+		GameConfig.settings_changed.disconnect(_apply_quality_preset)
 	if MatchManager.respawn_requested.is_connected(_on_respawn_requested):
 		MatchManager.respawn_requested.disconnect(_on_respawn_requested)
 	if MatchManager.match_ended.is_connected(_on_match_ended):
@@ -169,6 +178,10 @@ func _process(delta: float) -> void:
 	_animate_traffic(delta)
 	_tick_distant_siege_audio(delta)
 	_monitor_player_vitality()
+	_shadow_cull_t -= delta
+	if _shadow_cull_t <= 0.0:
+		_shadow_cull_t = 0.15
+		_update_character_shadow_culling()
 
 
 # ------------------------------------------------------------------------------
@@ -478,10 +491,98 @@ func _setup_coruscant_night_atmosphere() -> void:
 			spot.spot_range = float(hs["range"])
 			spot.spot_angle = float(hs["angle"])
 			spot.spot_angle_attenuation = 1.15
-			spot.shadow_enabled = true
+			spot.shadow_enabled = not _is_quest_mobile
 			spot.shadow_bias = 0.03
 			accent_root.add_child(spot)
 			spot.look_at(hs["target"], Vector3.UP)
+			_hero_spots.append(spot)
+
+
+func _apply_quality_preset() -> void:
+	if _world_env == null or _world_env.environment == null:
+		return
+	var env := _world_env.environment
+	var preset := GameConfig.quality_preset
+	var mobile := _is_quest_mobile or GameConfig.is_mobile_renderer()
+	if mobile:
+		env.ssao_enabled = false
+		env.ssil_enabled = false
+		env.ssr_enabled = false
+		env.volumetric_fog_enabled = false
+		env.set("glow_levels/1", 0.0)
+		env.set("glow_levels/2", 0.70)
+		env.set("glow_levels/3", 1.00)
+		env.set("glow_levels/4", 0.0)
+		env.set("glow_levels/5", 0.0)
+		env.set("glow_levels/6", 0.0)
+		if _world_env.camera_attributes is CameraAttributesPractical:
+			(_world_env.camera_attributes as CameraAttributesPractical).dof_blur_far_enabled = false
+		if _moon_light != null:
+			_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			_moon_light.directional_shadow_max_distance = 35.0
+		for sp in _hero_spots:
+			if is_instance_valid(sp):
+				sp.shadow_enabled = false
+		var vig := get_node_or_null("OpticalVignette") as CanvasLayer
+		if vig != null:
+			vig.visible = false
+		return
+	match preset:
+		"Performance":
+			env.ssao_enabled = false
+			env.ssil_enabled = false
+			env.ssr_enabled = false
+			env.volumetric_fog_enabled = false
+			if _moon_light != null:
+				_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				_moon_light.directional_shadow_max_distance = 55.0
+		"Balanced":
+			env.ssao_enabled = true
+			env.ssao_intensity = 1.25
+			env.ssil_enabled = false
+			env.ssr_enabled = true
+			env.ssr_max_steps = 24
+			env.volumetric_fog_enabled = true
+			env.volumetric_fog_length = 64.0
+			if _moon_light != null:
+				_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				_moon_light.directional_shadow_max_distance = 85.0
+		_:
+			env.ssao_enabled = true
+			env.ssao_intensity = 2.1
+			env.ssil_enabled = true
+			env.ssr_enabled = true
+			env.ssr_max_steps = 36
+			env.volumetric_fog_enabled = true
+			env.volumetric_fog_length = 125.0
+			if _moon_light != null:
+				_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				_moon_light.directional_shadow_max_distance = 115.0
+	if _world_env.camera_attributes is CameraAttributesPractical:
+		(_world_env.camera_attributes as CameraAttributesPractical).dof_blur_far_enabled = (preset == "Ultra")
+	for sp in _hero_spots:
+		if is_instance_valid(sp):
+			sp.shadow_enabled = (preset != "Performance")
+
+
+func _update_character_shadow_culling() -> void:
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if cam == null:
+		return
+	var cam_pos := cam.global_position
+	var max_d2 := (10.0 * 10.0) if _is_quest_mobile else (14.0 * 14.0)
+	for list in [_jedi_nodes, _trooper_nodes]:
+		for node in list:
+			if not is_instance_valid(node):
+				continue
+			var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if node.global_position.distance_squared_to(cam_pos) <= max_d2 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var vr: Node = (node as Node3D).get_node_or_null("VisualRoot")
+			if vr == null:
+				continue
+			for child in vr.find_children("*", "MeshInstance3D", true, false):
+				var mi := child as MeshInstance3D
+				if mi != null and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY and mi.cast_shadow != mode:
+					mi.cast_shadow = mode
 
 
 # ------------------------------------------------------------------------------
@@ -780,6 +881,13 @@ func _build_temple_environment() -> void:
 				_environment_root.add_child(inst)
 				_enhance_temple_pbr_materials(inst, str(zone["id"]))
 				_ensure_zone_static_collisions(inst)
+				var vis_end := 70.0 if _is_quest_mobile else 95.0
+				var z_meshes: Array[MeshInstance3D] = []
+				_collect_nodes_of_type(inst, MeshInstance3D, z_meshes)
+				for zmi in z_meshes:
+					var zn := String(zmi.name).to_lower()
+					if not (zn.contains("skyline") or zn.contains("distant") or zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall")):
+						zmi.visibility_range_end = vis_end
 				loaded_zones += 1
 
 	if loaded_zones == 0:
@@ -1013,29 +1121,8 @@ func _spawn_venator_skybox() -> void:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	_venator_node = venator
-
-	# Dramatic crisp rim-lighting so the hovering Republic Venator pops cleanly against storm clouds.
-	var city_glow := OmniLight3D.new()
-	city_glow.name = "VenatorCityGlow"
-	city_glow.position = _venator_base_pos + Vector3(-28.0, -34.0, 24.0)
-	city_glow.light_color = Color(1.0, 0.70, 0.45)
-	city_glow.light_energy = 9.5
-	city_glow.light_specular = 0.48
-	city_glow.omni_range = 240.0
-	city_glow.omni_attenuation = 0.62
-	city_glow.shadow_enabled = false
-	_vfx_root.add_child(city_glow)
-
-	var moon_rim := OmniLight3D.new()
-	moon_rim.name = "VenatorMoonRim"
-	moon_rim.position = _venator_base_pos + Vector3(18.0, 52.0, 38.0)
-	moon_rim.light_color = Color(0.62, 0.80, 1.0)
-	moon_rim.light_energy = 7.8
-	moon_rim.light_specular = 0.56
-	moon_rim.omni_range = 240.0
-	moon_rim.omni_attenuation = 0.65
-	moon_rim.shadow_enabled = false
-	_vfx_root.add_child(moon_rim)
+	# No 240 m omni lights on the distant skybox Venator: keeps interior marble free of washout
+	# while the skybox shader + directional moonlight illuminate the hull cleanly.
 
 
 func _animate_venator() -> void:
@@ -1056,87 +1143,28 @@ func _spawn_holomap() -> void:
 	_holomap_root.position = _holomap_center
 	_vfx_root.add_child(_holomap_root)
 
-	var has_map_glb := ResourceLoader.exists("res://assets/environment/temple_map_room.glb")
-
-	var holo_mat: Material
-	if ResourceLoader.exists(HOLOMAP_SHADER_PATH):
-		var sm := ShaderMaterial.new()
-		sm.shader = load(HOLOMAP_SHADER_PATH) as Shader
-		sm.set_shader_parameter("holo_color", Color(0.20, 0.72, 1.0, 1.0))
-		sm.set_shader_parameter("brightness", 1.15 if has_map_glb else 2.9)
-		sm.set_shader_parameter("scanline_density", 110.0)
-		sm.set_shader_parameter("base_alpha", 0.22 if has_map_glb else 0.44)
-		holo_mat = sm
+	var existing_holo := _environment_root.find_child("FX_MapRoom_HolomapProjection", true, false) as Node3D if _environment_root != null else null
+	var orrery_path := "res://assets/environment/props/holo_orrery.glb"
+	if existing_holo != null:
+		# temple_map_room.glb already ships its full amphitheater holomap projection centered at the Map Room;
+		# skip overlapping a second projector inside the globe (and do not rotate around world origin).
+		pass
+	elif ResourceLoader.exists(orrery_path):
+		var packed := load(orrery_path) as PackedScene
+		if packed != null:
+			var orrery := packed.instantiate() as Node3D
+			if orrery != null:
+				orrery.name = "HoloOrrery"
+				_holomap_root.add_child(orrery)
+				for child in orrery.find_children("*", "Node3D", true, false):
+					if child is Node3D:
+						var cname := child.name.to_lower()
+						if cname.contains("ring") or cname.contains("arm") or cname.contains("gimbal") or cname.contains("pivot") or cname.contains("holoprojection"):
+							_holomap_rings.append(child as Node3D)
+				if _holomap_rings.is_empty():
+					_holomap_rings.append(orrery)
 	else:
-		var std := StandardMaterial3D.new()
-		std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		std.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		std.albedo_color = Color(0.22, 0.74, 1.0, 0.28 if has_map_glb else 0.55)
-		std.emission_enabled = true
-		std.emission = Color(0.22, 0.74, 1.0)
-		std.emission_energy_multiplier = 1.2 if has_map_glb else 3.0
-		holo_mat = std
-
-	# Central galactic core sphere (skipped when Blender map room GLB already renders the glowing core)
-	if not has_map_glb:
-		var core := MeshInstance3D.new()
-		core.name = "GalacticCore"
-		var sphere := SphereMesh.new()
-		sphere.radius = 0.42
-		sphere.height = 0.84
-		sphere.radial_segments = 32
-		sphere.rings = 16
-		core.mesh = sphere
-		core.material_override = holo_mat
-		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_holomap_root.add_child(core)
-
-	# Concentric tilted galaxy orbit rings + sector nodes
-	var ring_specs := [
-		{"inner": 2.45, "outer": 2.50, "tilt": Vector3(12.0, 0.0, 6.0), "nodes": 5},
-		{"inner": 3.12, "outer": 3.16, "tilt": Vector3(-16.0, 20.0, -6.0), "nodes": 6},
-	] if has_map_glb else [
-		{"inner": 0.92, "outer": 1.02, "tilt": Vector3(12.0, 0.0, 6.0), "nodes": 5},
-		{"inner": 1.62, "outer": 1.72, "tilt": Vector3(-8.0, 15.0, -10.0), "nodes": 7},
-		{"inner": 2.38, "outer": 2.48, "tilt": Vector3(16.0, -10.0, 12.0), "nodes": 9},
-		{"inner": 3.08, "outer": 3.16, "tilt": Vector3(-18.0, 22.0, -5.0), "nodes": 6},
-	]
-	for idx in ring_specs.size():
-		var spec: Dictionary = ring_specs[idx]
-		var pivot := Node3D.new()
-		pivot.name = "HoloRingPivot_%d" % idx
-		pivot.rotation_degrees = spec["tilt"]
-		_holomap_root.add_child(pivot)
-		_holomap_rings.append(pivot)
-
-		var ring_mi := MeshInstance3D.new()
-		var torus := TorusMesh.new()
-		torus.inner_radius = float(spec["inner"])
-		torus.outer_radius = float(spec["outer"])
-		torus.rings = 48
-		torus.ring_segments = 16
-		ring_mi.mesh = torus
-		ring_mi.material_override = holo_mat
-		ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		pivot.add_child(ring_mi)
-
-		# Orbiting holographic star-system nodes along each ring
-		var avg_r := (float(spec["inner"]) + float(spec["outer"])) * 0.5
-		var node_count: int = int(spec["nodes"])
-		for s in node_count:
-			var angle := (TAU * float(s)) / float(node_count)
-			var star := MeshInstance3D.new()
-			var star_mesh := SphereMesh.new()
-			star_mesh.radius = 0.055 if s % 2 == 0 else 0.038
-			star_mesh.height = star_mesh.radius * 2.0
-			star_mesh.radial_segments = 24
-			star_mesh.rings = 12
-			star.mesh = star_mesh
-			star.material_override = holo_mat
-			star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			star.position = Vector3(cos(angle) * avg_r, sin(angle * 2.0) * 0.14, sin(angle) * avg_r)
-			pivot.add_child(star)
+		push_warning("TempleLevel: %s missing; waiting for sculpted holo orrery GLB (no primitive torus/sphere fallback)." % orrery_path)
 
 	# Subtle cyan holoprojector fill light (shadowless)
 	var holo_light := OmniLight3D.new()
@@ -1479,7 +1507,7 @@ func _spawn_ambient_ash() -> void:
 
 
 func _setup_vignette_overlay() -> void:
-	if DisplayServer.get_name() == "headless":
+	if DisplayServer.get_name() == "headless" or XRManager.is_vr_active():
 		return
 	if get_node_or_null("OpticalVignette") != null:
 		return
@@ -1527,8 +1555,8 @@ func _setup_acoustic_zones() -> void:
 		area.name = str(spec["name"])
 		area.position = spec["center"]
 		area.monitoring = false
-		area.monitorable = false
-		area.collision_layer = 0
+		area.monitorable = true
+		area.collision_layer = AudioManager.REVERB_AREA_LAYER
 		area.collision_mask = 0
 		area.audio_bus_override = false
 		area.reverb_bus_enabled = true
@@ -1659,6 +1687,7 @@ func _setup_navigation() -> void:
 		var prebaked := load(PREBAKED_NAVMESH_PATH) as NavigationMesh
 		if prebaked != null:
 			_nav_region.navigation_mesh = prebaked
+			TrooperAI.set_nav_baked(true)
 			return
 
 	var nav_mesh := NavigationMesh.new()
@@ -1681,9 +1710,16 @@ func _setup_navigation() -> void:
 			Vector3(-48.0, 0.05, 50.0),
 		])
 		nav_mesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))
+		TrooperAI.set_nav_baked(true)
 		return
 
+	if not _nav_region.bake_finished.is_connected(_on_nav_bake_finished):
+		_nav_region.bake_finished.connect(_on_nav_bake_finished)
 	call_deferred("_bake_navmesh_deferred")
+
+
+func _on_nav_bake_finished() -> void:
+	TrooperAI.set_nav_baked(true)
 
 
 func _bake_navmesh_deferred() -> void:
@@ -1725,6 +1761,7 @@ func _add_looping_ambient(sfx_name: String, volume_db: float) -> void:
 # ------------------------------------------------------------------------------
 
 func _start_new_match() -> void:
+	TrooperAI.reset_squad()
 	_jedi_nodes.clear()
 	_trooper_nodes.clear()
 	_player_node = null
@@ -1746,7 +1783,7 @@ func _start_new_match() -> void:
 	for i in GameConfig.TOTAL_JEDI_SLOTS:
 		var is_local_player := player_is_jedi and i == 0
 		var spawn_data := _get_spawn_entry(_jedi_spawns, i, Vector3(float(i - 1) * 3.0, 0.1, -6.0))
-		var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local_player else GameConfig.generate_random_jedi_profile(_rng)
+		var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local_player else GameConfig.generate_random_jedi_profile(_rng, GameConfig.npc_jedi_no_robes)
 		var jedi := _spawn_jedi(spawn_data["pos"], float(spawn_data["yaw"]), profile, is_local_player, local_peer_id if is_local_player else 0, i)
 		if is_local_player and jedi != null:
 			_set_active_player(jedi, "jedi")

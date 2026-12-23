@@ -28,9 +28,9 @@ from anim_lib.core import (
 CLIP_NAME = "jedi_walk_guard"
 VARIANT = "jedi"
 
-# 66 frames at 60 FPS = 1.100s (+6.45% vs 62f baseline; well within +/-15% budget).
-# Deliberate 109 steps/min martial stalking cadence with symmetric 33-frame half-cycles.
-TOTAL_FRAMES = 66
+# 50 frames at 60 FPS = 0.8333 s purposeful martial advance cadence (~144 steps/min).
+# Constant planted-foot stance span ~0.745 m across ds=0.46 -> ~1.94 m/s (eliminates 3.15x foot sliding!).
+TOTAL_FRAMES = 50
 TWO_PI = 2.0 * math.pi
 
 
@@ -96,41 +96,40 @@ def _eval_periodic_pchip(knots: Sequence[Tuple[float, float]], s: float) -> floa
 
 # Single-leg gait kinematics parameterized by leg phase s in [0, 1) with s=0 at heel strike.
 # Armature coordinates: Forward = -Y, Backward = +Y, Up = +Z.
-# Samurai stalking-advance geometry: non-overstriding front heel plant (-0.246 m) paired with
-# athletic soft-knee rear push-off (+0.318 m) and low suriashi-inspired clearance (~7.8 cm)
-# keeps forward thigh flexion <= 28.5 deg for spotless cloak drape and < 4.3 deg/f smoothness.
+# Constant planted-foot velocity across stance [0.09, 0.55] (-0.365 m -> +0.380 m = 0.745 m)
+# matches natural ~1.95 m/s combat advance without straight-leg IK lock or foot sliding.
 _FOOT_Y_KNOTS: Tuple[Tuple[float, float], ...] = (
-    (0.00, -0.244),  # Heel strike cleanly beneath front hip (zero overstride)
-    (0.09, -0.160),  # Full flat foot weight acceptance
-    (0.34, +0.072),  # Single-support midstance
-    (0.58, +0.292),  # Terminal stance ball-of-foot push-off (soft athletic knee)
-    (0.64, +0.320),  # Peak rear toe-off extension (zero IK straight-leg snap)
-    (0.79, +0.036),  # Controlled mid-swing passing
-    (0.92, -0.220),  # Terminal swing deceleration
-    (0.98, -0.250),  # Pre-strike reach apex (ground-speed-matched retraction)
+    (0.00, -0.428),  # Crisp heel strike
+    (0.09, -0.365),  # Full flat foot weight acceptance
+    (0.32, +0.008),  # Constant-speed single-support midstance
+    (0.55, +0.380),  # Terminal stance ball-of-foot push-off (soft athletic knee)
+    (0.62, +0.405),  # Peak rear toe-off extension
+    (0.79, +0.032),  # Controlled mid-swing passing
+    (0.92, -0.358),  # Terminal swing deceleration
+    (0.98, -0.436),  # Pre-strike ground-speed-matched reach
 )
 
-# Ball height above FOOT_SOLE_Z (0.019 m). Dead-flat at 0.000 across stance [0.09, 0.58].
+# Ball height above FOOT_SOLE_Z (0.019 m). Dead-flat at 0.000 across stance [0.09, 0.55].
 _FOOT_DZ_KNOTS: Tuple[Tuple[float, float], ...] = (
-    (0.00, 0.046),   # Heel strike: ball lifted 4.6 cm so boot heel kisses Z=0 at -15 deg
+    (0.00, 0.050),   # Heel strike: ball lifted 5.0 cm so boot heel kisses Z=0 at -17 deg
     (0.09, 0.000),   # Flat sole contact achieved
-    (0.58, 0.000),   # Ball remains grounded through heel-off propulsion
-    (0.66, 0.032),   # Smooth toe-off lift
-    (0.80, 0.078),   # Low suriashi-inspired stalking clearance (~7.8 cm, zero high-knee march)
-    (0.92, 0.068),   # Clean low pre-strike descent keeping heel above contact band until strike
+    (0.55, 0.000),   # Ball remains grounded through heel-off propulsion
+    (0.64, 0.038),   # Smooth toe-off lift
+    (0.79, 0.092),   # Low athletic stalking clearance (~9.2 cm)
+    (0.92, 0.076),   # Clean low pre-strike descent
 )
 
 # Foot pitch in degrees (+ lifts heel / plantarflexion, - lifts toe / dorsiflexion).
 _FOOT_PITCH_KNOTS: Tuple[Tuple[float, float], ...] = (
-    (0.00, -15.0),   # Crisp heel-first strike
+    (0.00, -17.0),   # Crisp heel-first strike
     (0.09, 0.0),     # Full grounded flat sole
-    (0.38, 0.0),     # Solid flat midstance
-    (0.50, +9.5),    # Heel peel begins
-    (0.59, +22.0),   # Driven ball-of-foot push-off
-    (0.66, +23.5),   # Peak plantarflexion follow-through
-    (0.77, +2.5),    # Smooth neutral mid-swing transition
-    (0.88, -12.0),   # Terminal swing dorsiflexion preparation
-    (0.96, -15.5),   # Pre-strike dorsiflexion peak
+    (0.36, 0.0),     # Solid flat midstance
+    (0.47, +11.5),   # Heel peel begins
+    (0.56, +25.0),   # Driven ball-of-foot push-off
+    (0.64, +27.0),   # Peak plantarflexion follow-through
+    (0.77, +3.0),    # Smooth neutral mid-swing transition
+    (0.89, -13.5),   # Terminal swing dorsiflexion preparation
+    (0.96, -17.5),   # Pre-strike dorsiflexion peak
 )
 
 # Subtle medial-lateral foot tracking offset (positive = outward away from centerline).
@@ -242,9 +241,9 @@ def _build_pose_at_phase(
     # -----------------------------------------------------------------------
     # 1. Hip-Led Kinetic Chain (Low, Gliding Samurai Center of Gravity)
     # -----------------------------------------------------------------------
-    # Zero bouncy hips: athletic lowered center of gravity (~0.956 m, ~8.8 cm below casual
-    # Mixamo walk and seamlessly paired with jedi_ready_pose) with +/-0.80 cm vertical glide.
-    hips_z = 0.956 - 0.0080 * math.cos(phi2 - 0.42) + 0.0014 * math.sin(phi2)
+    # Zero bouncy hips: athletic lowered center of gravity (~0.916 m) accommodates the full
+    # ~1.95 m/s martial stride cleanly with soft knees and +/-1.2 cm vertical glide.
+    hips_z = 0.916 - 0.0120 * math.cos(phi2 - 0.42) + 0.0018 * math.sin(phi2)
 
     # Hip-led lateral weight transfer over the stance leg (peaks cleanly over midstance).
     hips_x = 0.038 * math.sin(phi - 0.20) - 0.006
@@ -295,10 +294,10 @@ def _build_pose_at_phase(
     phi2_tip = 2.0 * phi_tip
 
     # Commanding Chudan-no-kamae guard held cleanly forward of the solar plexus,
-    # matching jedi_ready_pose height (1.122 m) with dampened lateral/vertical counter-sway.
-    hilt_x = -0.070 + 0.020 * math.sin(phi_arm - 0.15)
-    hilt_y = -0.415 - 0.011 * math.sin(phi2_arm - 0.45) + 0.005 * math.cos(phi_arm)
-    hilt_z = 1.122 - 0.0072 * math.cos(phi2_arm - 0.35) + 0.0024 * math.sin(phi_arm)
+    # shifted inward slightly (hilt_x=-0.055) with relaxed left elbow pole to cut LeftArm twist.
+    hilt_x = -0.055 + 0.018 * math.sin(phi_arm - 0.15)
+    hilt_y = -0.395 - 0.011 * math.sin(phi2_arm - 0.45) + 0.005 * math.cos(phi_arm)
+    hilt_z = 1.095 - 0.0072 * math.cos(phi2_arm - 0.35) + 0.0024 * math.sin(phi_arm)
 
     # Blade directed steadily at the opponent's throat/eyes with soft lagged tip drag.
     bd_x = 0.285 - 0.034 * math.sin(phi_tip - 0.10)
@@ -320,9 +319,9 @@ def _build_pose_at_phase(
         -0.50 - 0.02 * math.cos(phi2_arm),
     ))
     l_elbow_pole = safe_norm(v3(
-        0.68 - 0.03 * math.cos(phi_arm),
-        0.46 - 0.03 * math.sin(phi_arm),
-        -0.56 - 0.02 * math.cos(phi2_arm),
+        0.58 - 0.03 * math.cos(phi_arm),
+        0.34 - 0.03 * math.sin(phi_arm),
+        -0.74 - 0.02 * math.cos(phi2_arm),
     ))
 
     # Subtle clavicle follow-through absorbing step transfer without hunched shoulders.

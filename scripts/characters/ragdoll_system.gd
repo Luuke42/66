@@ -132,6 +132,9 @@ var _hips_pb: PhysicalBone3D = null
 var _spine_pb: PhysicalBone3D = null
 var _hips_idx: int = -1
 var _active: bool = false
+var _cached_posed_rots: Array[Quaternion] = []
+var _cached_hips_pos: Vector3 = Vector3.ZERO
+var _has_posed_cache: bool = false
 
 
 ## Builds (or cleanly rebuilds) the 11-limb ragdoll rig on the given Skeleton3D.
@@ -177,13 +180,38 @@ func bind_skeleton(skel: Skeleton3D, owner_char: Node3D = null) -> bool:
 		elif bone_name == "Spine2":
 			_spine_pb = pb
 
+	if _skeleton != null and not _skeleton.skeleton_updated.is_connected(_on_skeleton_updated):
+		_skeleton.skeleton_updated.connect(_on_skeleton_updated)
 	# Ensure all limbs start completely inert until triggered.
 	_set_bones_collision(false)
 	_simulator.active = false
 	return _bones.size() >= 6
 
 
+## P0-11: Cache posed bone rotations post-modifier in skeleton_updated (Godot 4.3+ pre-modifier fix).
+func _on_skeleton_updated() -> void:
+	if not _active or _skeleton == null or not is_instance_valid(_skeleton):
+		return
+	var bcount := _skeleton.get_bone_count()
+	if _cached_posed_rots.size() != bcount:
+		_cached_posed_rots.resize(bcount)
+	for i in bcount:
+		_cached_posed_rots[i] = _skeleton.get_bone_pose_rotation(i)
+	if _hips_idx >= 0 and _hips_idx < bcount:
+		_cached_hips_pos = _skeleton.get_bone_pose_position(_hips_idx)
+	_has_posed_cache = true
+
+
+func is_face_down() -> bool:
+	if _hips_pb != null and is_instance_valid(_hips_pb):
+		return (-_hips_pb.global_basis.z).y < 0.0
+	return false
+
+
 func _clear_simulator() -> void:
+	if _skeleton != null and is_instance_valid(_skeleton) and _skeleton.skeleton_updated.is_connected(_on_skeleton_updated):
+		_skeleton.skeleton_updated.disconnect(_on_skeleton_updated)
+	_has_posed_cache = false
 	_bones.clear()
 	_hips_pb = null
 	_spine_pb = null
@@ -332,12 +360,15 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 
 	var base_vel := initial_vel.limit_length(MAX_LAUNCH_SPEED)
 	var base_ang := initial_ang_vel.limit_length(8.5)
+	var hips_pos := _hips_pb.global_position if (_hips_pb != null and is_instance_valid(_hips_pb)) else (_owner_char.global_position + Vector3.UP * 0.95 if _owner_char != null else Vector3.ZERO)
 	for pb in _bones:
 		if pb != null and is_instance_valid(pb):
 			var rid := pb.get_rid()
 			if rid.is_valid():
+				# P1-31: Give each limb coherent rigid-body launch velocity v + omega x (p - hips) to stop joint stretching.
+				var v_i := (base_vel + base_ang.cross(pb.global_position - hips_pos)).limit_length(MAX_LAUNCH_SPEED + 6.0)
 				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, false)
-				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, base_vel)
+				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v_i)
 				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, base_ang)
 
 	# Apply localized hit impulse + natural rotational tumble torque.
@@ -388,10 +419,16 @@ func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
 		return
 	var start_rots: Array[Quaternion] = []
 	var bcount := _skeleton.get_bone_count()
-	start_rots.resize(bcount)
-	for i in bcount:
-		start_rots[i] = _skeleton.get_bone_pose_rotation(i)
-	var start_hips := _skeleton.get_bone_pose_position(_hips_idx) if _hips_idx >= 0 else Vector3.ZERO
+	var start_hips := Vector3.ZERO
+	if _has_posed_cache and _cached_posed_rots.size() == bcount:
+		start_rots = _cached_posed_rots.duplicate()
+		start_hips = _cached_hips_pos
+	else:
+		start_rots.resize(bcount)
+		for i in bcount:
+			start_rots[i] = _skeleton.get_bone_pose_rotation(i)
+		start_hips = _skeleton.get_bone_pose_position(_hips_idx) if _hips_idx >= 0 else Vector3.ZERO
+	_has_posed_cache = false
 
 	_simulator.physical_bones_stop_simulation()
 	_simulator.active = false

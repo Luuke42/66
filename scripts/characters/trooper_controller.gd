@@ -51,13 +51,18 @@ const SKIN_TEXTURE_SLOT_ALIASES := {
 }
 const SKIN_FLAT_PARTS := ["armor", "helmet"]
 
-const WALK_SPEED := 3.6
-const SPRINT_SPEED := 6.4
-const CROUCH_SPEED := 1.9
-const AIM_SPEED := 2.3
-const GROUND_ACCEL := 28.0
-const AIR_ACCEL := 6.0
-const TURN_RATE := 12.0
+const WALK_SPEED := 2.85
+const SPRINT_SPEED := 5.65
+const CROUCH_SPEED := 1.65
+const AIM_SPEED := 1.75
+const GROUND_ACCEL := 11.5
+const GROUND_DECEL := 11.0
+const SPRINT_ACCEL := 7.2
+const PIVOT_BRAKE_MULT := 1.9
+const AIR_ACCEL := 3.5
+const TURN_RATE := 6.2
+const SPRINT_TURN_RATE := 4.6
+const AIM_TURN_RATE := 8.8
 
 const FIRE_INTERVAL := 0.135
 const HIP_SPREAD_DEG := 1.5
@@ -66,12 +71,12 @@ const FPV_ADS_SPREAD_DEG := 0.3
 const AIM_RAY_LENGTH := 250.0
 const AIM_RAY_MASK := 1 | 2 | 4
 const AI_MAX_FIRE_ANGLE_DEG := 60.0
-const RECOIL_PITCH_DEG := 0.7
-const RECOIL_YAW_DEG := 0.3
+const RECOIL_PITCH_DEG := 0.92
+const RECOIL_YAW_DEG := 0.38
 
-const ROLL_SPEED := 9.5
-const ROLL_DURATION := 0.48
-const ROLL_RECOVERY := 0.18
+const ROLL_SPEED := 7.6
+const ROLL_DURATION := 0.56
+const ROLL_RECOVERY := 0.26
 const ROLL_TAP_MAX := 0.25
 
 const CROUCH_HEIGHT := 1.15
@@ -133,6 +138,9 @@ var _flashlight: SpotLight3D = null
 var _muzzle_flash: OmniLight3D = null
 var _sidearm: Node3D = null
 var _holster_root: Node3D = null
+var _foregrip_node: Node3D = null
+var _foregrip_target: Marker3D = null
+var _left_arm_ik: Node = null
 var _bolt_scene: PackedScene = null
 
 var _model_node: Node3D = null
@@ -147,6 +155,10 @@ var _want_fire: bool = false
 var _roll_t: float = 0.0
 var _roll_dir: Vector3 = Vector3.ZERO
 var _roll_cd: float = 0.0
+var _roll_midpoint_done: bool = false
+var _air_time: float = 0.0
+var _was_on_floor: bool = true
+var _land_recover_t: float = 0.0
 var _melee_t: float = 0.0
 var _melee_hit_done: bool = true
 var _roll_btn_down: bool = false
@@ -391,6 +403,13 @@ func _rebuild_clone_model(entry: Dictionary, glb_path: String) -> void:
 
 
 func _teardown_weapons() -> void:
+	if _left_arm_ik != null and is_instance_valid(_left_arm_ik):
+		if _left_arm_ik.get_parent() != null:
+			_left_arm_ik.get_parent().remove_child(_left_arm_ik)
+		_left_arm_ik.queue_free()
+	_left_arm_ik = null
+	_foregrip_node = null
+	_foregrip_target = null
 	for n in [_weapon_pivot, _hand_attach, _holster_root]:
 		if n == null or not is_instance_valid(n):
 			continue
@@ -681,14 +700,63 @@ func _setup_weapons() -> void:
 	_muzzle_flash = OmniLight3D.new()
 	_muzzle_flash.name = "MuzzleFlash"
 	_muzzle_flash.position = muzzle_pos
-	_muzzle_flash.omni_range = 4.0
+	_muzzle_flash.omni_range = 7.5
+	_muzzle_flash.omni_attenuation = 1.3
+	_muzzle_flash.light_specular = 0.95
+	_muzzle_flash.light_volumetric_fog_energy = 2.2
 	_muzzle_flash.light_color = MUZZLE_FLASH_COLOR
 	_muzzle_flash.light_energy = 0.0
 	_muzzle_flash.shadow_enabled = false
 	_muzzle_flash.visible = false
 	_weapon_pivot.add_child(_muzzle_flash)
 
+	# Left-hand Foregrip socket + procedural IK target (uses exported Foregrip node when present).
+	var fg_pos := Vector3(0.0, 0.02, -0.26)
+	if _weapon_model != null:
+		_foregrip_node = _weapon_model.find_child("Foregrip", true, false) as Node3D
+		if _foregrip_node != null:
+			fg_pos = inv * _foregrip_node.global_position
+	_foregrip_target = Marker3D.new()
+	_foregrip_target.name = "ForegripTarget"
+	_foregrip_target.position = fg_pos
+	_weapon_pivot.add_child(_foregrip_target)
+	_setup_left_arm_ik()
+
 	_setup_sidearm(pistol_cfg)
+
+
+func _setup_left_arm_ik() -> void:
+	if skeleton == null or _foregrip_target == null:
+		return
+	var upper_idx := skeleton.find_bone("LeftArm")
+	var mid_idx := skeleton.find_bone("LeftForeArm")
+	var hand_idx := skeleton.find_bone("LeftHand")
+	if upper_idx < 0 or mid_idx < 0 or hand_idx < 0:
+		return
+	if ClassDB.class_exists("TwoBoneIK3D"):
+		var ik: Node = ClassDB.instantiate("TwoBoneIK3D")
+		ik.name = "LeftArmForegripIK"
+		skeleton.add_child(ik)
+		ik.set("setting_count", 1)
+		ik.call("set_root_bone", 0, upper_idx)
+		ik.call("set_middle_bone", 0, mid_idx)
+		ik.call("set_end_bone", 0, hand_idx)
+		if ik.is_inside_tree() and _foregrip_target.is_inside_tree():
+			ik.call("set_target_node", 0, ik.get_path_to(_foregrip_target))
+		else:
+			ik.call("set_target_node", 0, _foregrip_target.get_path())
+		ik.set("influence", 0.0)
+		_left_arm_ik = ik
+	elif ClassDB.class_exists("SkeletonIK3D"):
+		var ik2 := SkeletonIK3D.new()
+		ik2.name = "LeftArmForegripIK"
+		ik2.root_bone = "LeftArm"
+		ik2.tip_bone = "LeftHand"
+		ik2.target_node = _foregrip_target.get_path()
+		ik2.influence = 0.0
+		skeleton.add_child(ik2)
+		ik2.start()
+		_left_arm_ik = ik2
 
 
 func _setup_sidearm(cfg: Dictionary) -> void:
@@ -804,7 +872,10 @@ func _always_tick(delta: float) -> void:
 	_fire_cd = maxf(_fire_cd - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
 	_blind_fire_t = maxf(_blind_fire_t - delta, 0.0)
+	_land_recover_t = maxf(_land_recover_t - delta, 0.0)
 	_ai_move_age += delta
+	if not is_on_floor():
+		_air_time += delta
 	if not _has_local_input():
 		_read_ai_intent()
 	_update_aim_target()
@@ -812,14 +883,9 @@ func _always_tick(delta: float) -> void:
 		aim_direction_override = _aim_dir
 	if is_force_grabbed and not is_dead:
 		_tick_force_grab_panic_fire(delta)
-	# Knockback / stagger / ragdoll interrupts kinematic actions so the base state machine owns the body.
-	if is_thrown() or stun_timer > 0.0 or is_ragdoll_active():
-		if cover_system != null and cover_system.in_cover:
-			cover_system.exit_cover("interrupted")
-		if climb_vault != null and climb_vault.is_active():
-			climb_vault.cancel()
-		if is_rolling:
-			_end_roll()
+	# Knockback / stagger / Force grip / ragdoll interrupts kinematic actions so the base state machine owns the body.
+	if is_force_grabbed or is_force_held or is_thrown() or stun_timer > 0.0 or is_ragdoll_active():
+		_interrupt_actions()
 
 
 func _physics_tick(delta: float) -> void:
@@ -840,6 +906,18 @@ func _physics_tick(delta: float) -> void:
 
 
 func _post_move(delta: float) -> void:
+	var on_floor := is_on_floor()
+	if on_floor and not _was_on_floor and _air_time > 0.28 and not is_rolling:
+		var impact_t := clampf((_air_time - 0.28) / 0.65, 0.0, 1.0)
+		_land_recover_t = lerpf(0.15, 0.28, impact_t)
+		velocity.x *= 0.55
+		velocity.z *= 0.55
+		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_landing_dip"):
+			camera_rig.call("add_landing_dip", lerpf(0.10, 0.22, impact_t))
+		AudioManager.play_footstep("trooper", global_position, true)
+	if on_floor:
+		_air_time = 0.0
+	_was_on_floor = on_floor
 	if is_rolling and _roll_t >= ROLL_DURATION:
 		_end_roll()
 	_update_animation()
@@ -908,7 +986,7 @@ func _fire_force_grab_panic_shot() -> bool:
 	add_force_spin_impulse(spin_kick, recoil * 1.65)
 	_fire_cd = FIRE_INTERVAL
 	_kick = 1.0
-	_muzzle_flash_t = 0.06
+	_muzzle_flash_t = 0.08
 	_grab_panic_shots_fired += 1
 	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
 	VfxManager.spawn_spark_burst(origin, MUZZLE_FLASH_COLOR, 4)
@@ -938,7 +1016,8 @@ func _process(delta: float) -> void:
 	if _muzzle_flash != null:
 		_muzzle_flash_t = maxf(_muzzle_flash_t - delta, 0.0)
 		_muzzle_flash.visible = _muzzle_flash_t > 0.0
-		_muzzle_flash.light_energy = 2.6 if _muzzle_flash_t > 0.0 else 0.0
+		var k := clampf(_muzzle_flash_t / 0.08, 0.0, 1.0)
+		_muzzle_flash.light_energy = 5.2 * k if _muzzle_flash_t > 0.0 else 0.0
 
 
 # -----------------------------------------------------------------------------
@@ -950,6 +1029,13 @@ func _has_local_input() -> bool:
 
 
 func _read_player_input(delta: float) -> void:
+	if GameConfig.gameplay_input_blocked:
+		_move_input = Vector2.ZERO
+		_move_world = Vector3.ZERO
+		_want_fire = false
+		_roll_btn_down = false
+		_set_aiming(false)
+		return
 	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_move_input_world"):
 		_move_world = vr_rig.call("get_move_input_world") as Vector3
 		_move_input = Vector2.ZERO
@@ -1055,16 +1141,32 @@ func _tick_locomotion(delta: float) -> void:
 		speed = SPRINT_SPEED
 	if _melee_t > 0.0:
 		speed *= 0.25
+	if _land_recover_t > 0.0:
+		speed *= 0.5
 	var target_v := _move_world * speed
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
-	hv = hv.move_toward(target_v, (GROUND_ACCEL if is_on_floor() else AIR_ACCEL) * delta)
+	var accel := AIR_ACCEL
+	if is_on_floor():
+		if target_v.length_squared() < 0.0001:
+			accel = GROUND_DECEL
+		elif is_sprinting and not is_crouching and not is_aiming:
+			accel = SPRINT_ACCEL
+		else:
+			accel = GROUND_ACCEL
+		var h_len := hv.length()
+		if h_len > 2.4 and target_v.length_squared() > 0.01:
+			if (hv / h_len).dot(target_v.normalized()) < -0.35:
+				accel *= PIVOT_BRAKE_MULT
+	hv = hv.move_toward(target_v, accel * delta)
 	velocity.x = hv.x
 	velocity.z = hv.z
 	apply_gravity(delta)
 	var face := _move_world
+	var turn_rate := SPRINT_TURN_RATE if is_sprinting else TURN_RATE
 	if is_aiming or _want_fire or (_ai_has_aim and (_ai_aiming or _move_world.length() < 0.2)):
 		face = _aim_dir
-	face_direction(face, delta, TURN_RATE)
+		turn_rate = AIM_TURN_RATE
+	face_direction(face, delta, turn_rate)
 
 
 func _tick_cover(delta: float) -> void:
@@ -1091,7 +1193,13 @@ func _tick_cover(delta: float) -> void:
 func _tick_roll(delta: float) -> void:
 	_roll_t += delta
 	var k := clampf(_roll_t / ROLL_DURATION, 0.0, 1.0)
-	var spd := ROLL_SPEED * (1.0 - 0.45 * k * k)
+	var spd := ROLL_SPEED * pow(sin(k * PI), 0.8) * 1.32
+	if not _roll_midpoint_done and k >= 0.45:
+		_roll_midpoint_done = true
+		if _has_local_input() and camera_rig != null:
+			if camera_rig.has_method("add_landing_dip"):
+				camera_rig.call("add_landing_dip", 0.14)
+			camera_rig.add_shake(0.09)
 	velocity.x = _roll_dir.x * spd
 	velocity.z = _roll_dir.z * spd
 	apply_gravity(delta)
@@ -1131,8 +1239,12 @@ func toggle_cover() -> bool:
 	return take_cover(_aim_dir)
 
 
+func can_act() -> bool:
+	return not is_dead and not is_force_grabbed and not is_force_held and not is_thrown() and stun_timer <= 0.0 and not is_ragdoll_active()
+
+
 func take_cover(preferred_dir: Vector3) -> bool:
-	if is_rolling or climb_vault.is_active() or _melee_t > 0.0 or is_dead:
+	if not can_act() or is_rolling or climb_vault.is_active() or _melee_t > 0.0:
 		return false
 	var dir := Vector3(preferred_dir.x, 0.0, preferred_dir.z)
 	if dir.length_squared() < 0.0001:
@@ -1145,7 +1257,7 @@ func take_cover(preferred_dir: Vector3) -> bool:
 
 
 func vault_or_climb(dir: Vector3 = Vector3.ZERO) -> String:
-	if is_rolling or _melee_t > 0.0 or climb_vault.is_active() or is_dead:
+	if not can_act() or is_rolling or _melee_t > 0.0 or climb_vault.is_active():
 		return "none"
 	var fwd := Vector3(dir.x, 0.0, dir.z)
 	if cover_system.in_cover:
@@ -1160,7 +1272,7 @@ func vault_or_climb(dir: Vector3 = Vector3.ZERO) -> String:
 
 
 func start_roll(dir: Vector3) -> bool:
-	if is_rolling or _roll_cd > 0.0 or climb_vault.is_active() or _melee_t > 0.0 or is_dead:
+	if not can_act() or is_rolling or _roll_cd > 0.0 or climb_vault.is_active() or _melee_t > 0.0:
 		return false
 	if not is_on_floor():
 		return false
@@ -1173,6 +1285,7 @@ func start_roll(dir: Vector3) -> bool:
 	is_rolling = true
 	is_sprinting = false
 	_roll_t = 0.0
+	_roll_midpoint_done = false
 	var suffix := "f"
 	if is_aiming or _ai_aiming:
 		var local := global_transform.basis.inverse() * _roll_dir
@@ -1201,7 +1314,7 @@ func _end_roll() -> void:
 
 
 func toggle_crouch() -> void:
-	if is_rolling or climb_vault.is_active() or cover_system.in_cover:
+	if not can_act() or is_rolling or climb_vault.is_active() or cover_system.in_cover:
 		return
 	_crouch_toggle = not _crouch_toggle
 	if _crouch_toggle:
@@ -1209,7 +1322,7 @@ func toggle_crouch() -> void:
 
 
 func start_melee() -> bool:
-	if _melee_t > 0.0 or is_rolling or climb_vault.is_active() or is_dead:
+	if not can_act() or _melee_t > 0.0 or is_rolling or climb_vault.is_active():
 		return false
 	if cover_system.in_cover:
 		cover_system.exit_cover("melee")
@@ -1251,7 +1364,22 @@ func _do_melee_hit() -> void:
 			var other_team = body.get("team")
 			if other_team != null and str(other_team) == team:
 				continue # No friendly fire.
-			body.apply_damage(MELEE_DAMAGE, self, hit_pos, fwd * MELEE_KNOCKBACK + Vector3.UP * 1.8)
+			var kb := fwd * MELEE_KNOCKBACK + Vector3.UP * 1.8
+			if body.has_method("try_block_melee"):
+				var block_res := str(body.call("try_block_melee", self, MELEE_DAMAGE, kb))
+				if block_res == "perfect":
+					stun_timer = maxf(stun_timer, 0.9)
+					_interrupt_actions()
+					VfxManager.spawn_spark_burst(hit_pos, Color(0.75, 0.92, 1.0), 14)
+					landed = true
+					continue
+				elif block_res == "block":
+					stun_timer = maxf(stun_timer, 0.5)
+					_interrupt_actions()
+					VfxManager.spawn_spark_burst(hit_pos, Color(1.0, 0.85, 0.5), 10)
+					landed = true
+					continue
+			body.apply_damage(MELEE_DAMAGE, self, hit_pos, kb)
 			landed = true
 		elif body is RigidBody3D:
 			var rb := body as RigidBody3D
@@ -1337,9 +1465,7 @@ func get_dc15s_forend_world_pos() -> Vector3:
 
 
 func _try_fire() -> bool:
-	if _fire_cd > 0.0 or is_rolling or climb_vault.is_active() or _melee_t > 0.0 or is_dead:
-		return false
-	if is_force_grabbed or is_force_held or is_thrown() or stun_timer > 0.0:
+	if not can_act() or _fire_cd > 0.0 or is_rolling or climb_vault.is_active() or _melee_t > 0.0:
 		return false
 	if cover_system.in_cover and cover_system.peek_blend < 0.6:
 		_blind_fire_t = 0.35 # Auto pop-up / lean out, then fire.
@@ -1349,7 +1475,7 @@ func _try_fire() -> bool:
 		if flat_aim.length_squared() > 0.0001 and get_facing_direction().angle_to(flat_aim.normalized()) > deg_to_rad(AI_MAX_FIRE_ANGLE_DEG):
 			return false
 	is_sprinting = false
-	_fire_cd = FIRE_INTERVAL
+	_fire_cd = maxf(_fire_cd, 0.0) + FIRE_INTERVAL
 	var origin := _muzzle.global_position if _muzzle != null else get_aim_origin() + _aim_dir * 0.6
 	var dir: Vector3
 	if vr_rig != null and is_instance_valid(vr_rig) and _weapon_pivot != null and _weapon_pivot.is_inside_tree():
@@ -1368,8 +1494,13 @@ func _try_fire() -> bool:
 		var pitch_k := 0.6 if is_aiming else 1.0
 		var dp := deg_to_rad(RECOIL_PITCH_DEG * randf_range(0.8, 1.2) * pitch_k)
 		var dy := deg_to_rad(randf_range(-RECOIL_YAW_DEG, RECOIL_YAW_DEG))
-		camera_rig.set_yaw_pitch(camera_rig.yaw + dy, camera_rig.pitch + dp)
+		if camera_rig.has_method("add_recoil"):
+			camera_rig.call("add_recoil", dp, dy)
+		else:
+			camera_rig.set_yaw_pitch(camera_rig.yaw + dy, camera_rig.pitch + dp)
 	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
+	if AudioManager.has_method("report_noise"):
+		AudioManager.call("report_noise", origin, 35.0, team)
 	weapon_fired.emit(origin, dir)
 	return true
 
@@ -1526,6 +1657,9 @@ func _update_weapon_pose() -> void:
 	pos += basis.z * (_kick * 0.045)
 	basis = basis.rotated(basis.x.normalized(), _kick * 0.05)
 	_weapon_pivot.global_transform = Transform3D(basis, pos)
+	if _left_arm_ik != null and is_instance_valid(_left_arm_ik):
+		var use_ik := (not is_rolling) and (_melee_t <= 0.0) and (not climbing) and (vr_rig == null) and (not is_dead) and (not is_force_grabbed) and (not is_force_held) and (not is_ragdoll_active())
+		_left_arm_ik.set("influence", 1.0 if use_ik else 0.0)
 
 
 # -----------------------------------------------------------------------------
@@ -1614,7 +1748,12 @@ func _update_animation() -> void:
 		names = ["trooper_aim_idle", "trooper_idle_rifle", "trooper_idle"]
 	else:
 		names = ["trooper_idle_rifle", "trooper_idle"]
-	play_first_available(names, 0.18)
+	var chosen := play_first_available(names, 0.18)
+	var ref_spd := get_anim_ground_speed(chosen, 0.0)
+	if ref_spd > 0.1 and hs > 0.3:
+		anim_player.speed_scale = clampf(hs / ref_spd, 0.75, 1.35)
+	else:
+		anim_player.speed_scale = 1.0
 
 
 ## Plays the first available one-shot clip, time-scaled to exactly `duration` seconds.

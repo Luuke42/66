@@ -25,9 +25,10 @@ const HEAD_HEIGHT := 1.55
 const LOW_COVER_MIN := 0.60
 const LOW_COVER_MAX := 1.40
 const SURFACE_OFFSET := 0.42
-const SHIMMY_SPEED := 2.6
-const SNAP_GAIN := 11.0
-const SNAP_MAX_SPEED := 4.5
+const SHIMMY_SPEED := 2.15
+const SHIMMY_ACCEL := 10.5
+const SNAP_GAIN := 7.5
+const SNAP_MAX_SPEED := 4.2
 const EDGE_LOOKAHEAD := 0.34
 const EDGE_SCAN_MAX := 1.1
 const EDGE_SCAN_STEP := 0.12
@@ -36,7 +37,7 @@ const DETACH_BACK_INPUT := 0.75
 const DETACH_BACK_TIME := 0.2
 const MAX_NORMAL_Y := 0.55
 const LOST_COVER_GRACE := 0.18
-const APPROACH_SPEED := 6.5
+const APPROACH_SPEED := 5.4
 
 var in_cover: bool = false
 var cover_type: String = "none"
@@ -67,6 +68,8 @@ var _anchor: Vector3 = Vector3.ZERO
 var _returning_from_lean: bool = false
 var _approaching: bool = false
 var _approach_timer: float = 0.0
+var _cur_lateral_vel: Vector3 = Vector3.ZERO
+var _lean_smooth: Vector3 = Vector3.ZERO
 var _exclude: Array[RID] = []
 
 
@@ -185,6 +188,8 @@ func enter_cover(info: Dictionary) -> bool:
 	_back_timer = 0.0
 	_lost_timer = 0.0
 	_lean_side = 0.0
+	_cur_lateral_vel = Vector3.ZERO
+	_lean_smooth = Vector3.ZERO
 	cover_entered.emit(info)
 	return true
 
@@ -286,7 +291,7 @@ func update_cover(body: CharacterBody3D, move_input: Vector2, is_aiming: bool, d
 		_lost_timer = 0.0
 		var n := _flat(surface["normal"])
 		if n != Vector3.ZERO:
-			cover_normal = cover_normal.slerp(n, clampf(dt * 10.0, 0.0, 1.0)).normalized()
+			cover_normal = cover_normal.slerp(n, 1.0 - exp(-10.0 * dt)).normalized()
 			cover_tangent = Vector3.UP.cross(cover_normal).normalized()
 		var sp: Vector3 = surface["position"]
 		cover_point = Vector3(sp.x, pos.y, sp.z)
@@ -326,30 +331,34 @@ func update_cover(body: CharacterBody3D, move_input: Vector2, is_aiming: bool, d
 	_set_peek(desired_peek)
 	peek_blend = move_toward(peek_blend, 1.0 if peek_state != "none" else 0.0, dt * 7.5)
 
-	# 6) Lateral shimmy (disabled while popped out), stopping cleanly at the corner.
-	var lateral_vel := Vector3.ZERO
+	# 6) Weighted Division 2 lateral shimmy (disabled while popped out), stopping cleanly at the corner.
+	var desired_lat_vel := Vector3.ZERO
 	if peek_state == "none" and lateral != 0.0:
 		var blocked := (lateral > 0.0 and at_right_edge) or (lateral < 0.0 and at_left_edge)
 		if not blocked:
-			lateral_vel = cover_tangent * lateral * SHIMMY_SPEED
+			desired_lat_vel = cover_tangent * lateral * SHIMMY_SPEED
 		else:
 			lateral = 0.0
+	_cur_lateral_vel = _cur_lateral_vel.move_toward(desired_lat_vel, SHIMMY_ACCEL * dt)
+	var lateral_vel := _cur_lateral_vel
 
-	# 7) Snap toward surface (+ lean step-out for high cover peeks).
+	# 7) Weighted snap toward surface (+ damped lean step-out for high cover peeks).
 	var target := cover_point + cover_normal * SURFACE_OFFSET
-	var lean_offset := Vector3.ZERO
+	var desired_lean := Vector3.ZERO
 	if peek_state == "left_peek" or peek_state == "right_peek":
 		var edge_d := right_edge_distance if _lean_side > 0.0 else left_edge_distance
 		var step_out := clampf(edge_d + PEEK_EDGE_MARGIN, 0.25, EDGE_SCAN_MAX + PEEK_EDGE_MARGIN)
-		lean_offset = cover_tangent * _lean_side * step_out * peek_blend
-		target += lean_offset
+		desired_lean = cover_tangent * _lean_side * step_out * peek_blend
+	_lean_smooth = _lean_smooth.lerp(desired_lean, 1.0 - exp(-7.5 * dt))
+	var lean_offset := _lean_smooth
+	target += lean_offset
 	var delta_to_target := target - body.global_position
 	delta_to_target.y = 0.0
 	var snap_vel := delta_to_target * SNAP_GAIN
 	if snap_vel.length() > SNAP_MAX_SPEED:
 		snap_vel = snap_vel.normalized() * SNAP_MAX_SPEED
 	# Do not let snap fight the shimmy along the tangent.
-	if lateral_vel != Vector3.ZERO:
+	if lateral_vel.length_squared() > 0.01:
 		snap_vel -= cover_tangent * snap_vel.dot(cover_tangent)
 
 	var stance := "stand"

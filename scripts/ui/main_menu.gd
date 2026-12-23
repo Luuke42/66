@@ -110,10 +110,31 @@ var _btn_play_trooper: Button
 var _btn_launch_vr: Button
 var _btn_customize: Button
 var _btn_multiplayer: Button
+var _btn_settings: Button
 var _btn_controls: Button
 var _btn_updates: Button
 var _btn_quit: Button
 var _ver_stamp: Label
+var _modal_blocker: ColorRect
+var _vr_menu_stage: Node3D = null
+var _join_connecting: bool = false
+var _join_timeout_t: float = 0.0
+
+var _settings_modal: PanelContainer
+var _btn_settings_close: Button
+var _set_opt_diff: OptionButton
+var _set_opt_qual: OptionButton
+var _set_opt_win: OptionButton
+var _set_sld_master: HSlider
+var _set_sld_music: HSlider
+var _set_sld_sfx: HSlider
+var _set_sld_mouse: HSlider
+var _set_sld_stick: HSlider
+var _set_sld_fov: HSlider
+var _set_sld_scale: HSlider
+var _set_chk_invert: CheckButton
+var _set_chk_vsync: CheckButton
+var _style_cache: Dictionary = {}
 
 var _mp_modal: PanelContainer
 var _btn_team_jedi: Button
@@ -173,6 +194,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(_vr_menu_stage):
+		_vr_menu_stage.queue_free()
+		_vr_menu_stage = null
 	if NetworkManager.connection_status_changed.is_connected(_on_connection_status_changed):
 		NetworkManager.connection_status_changed.disconnect(_on_connection_status_changed)
 	if multiplayer.connected_to_server.is_connected(_on_connected_to_server):
@@ -189,7 +213,10 @@ func _exit_tree() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
-		if _update_modal != null and _update_modal.visible:
+		if _settings_modal != null and _settings_modal.visible:
+			_toggle_settings_modal(false)
+			get_viewport().set_input_as_handled()
+		elif _update_modal != null and _update_modal.visible:
 			if UpdateManager.state != UpdateManager.State.APPLYING:
 				_toggle_update_modal(false)
 			get_viewport().set_input_as_handled()
@@ -203,6 +230,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_orbit_time += delta
+	if _join_connecting:
+		_join_timeout_t -= delta
+		if _join_timeout_t <= 0.0:
+			_cancel_join("Connection timed out after 10 s.")
 	# Ultra-subtle Ken Burns breathing motion while keeping smoke plumes pixel-locked to the Temple.
 	if is_instance_valid(_backdrop_layer):
 		var breath := 1.028 + sin(_orbit_time * 0.14) * 0.016
@@ -353,7 +384,15 @@ func _build_ui() -> void:
 	_build_edge_scrims()
 	_build_left_minimal_menu()
 	_build_right_credits_marquee()
+	_modal_blocker = ColorRect.new()
+	_modal_blocker.name = "ModalBlocker"
+	_modal_blocker.visible = false
+	_modal_blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_modal_blocker.color = Color(0.0, 0.0, 0.0, 0.42)
+	_modal_blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_modal_blocker)
 	_build_multiplayer_modal()
+	_build_settings_modal()
 	_build_controls_modal()
 	_build_update_modal()
 
@@ -516,6 +555,10 @@ func _build_left_minimal_menu() -> void:
 	_btn_multiplayer.pressed.connect(func(): _toggle_mp_modal(true))
 	nav.add_child(_btn_multiplayer)
 
+	_btn_settings = _make_minimal_button("SETTINGS")
+	_btn_settings.pressed.connect(func(): _toggle_settings_modal(true))
+	nav.add_child(_btn_settings)
+
 	_btn_controls = _make_minimal_button("CONTROLS")
 	_btn_controls.pressed.connect(func(): _toggle_controls_modal(true))
 	nav.add_child(_btn_controls)
@@ -537,7 +580,7 @@ func _build_left_minimal_menu() -> void:
 	# Bottom-left discreet version watermark
 	_ver_stamp = Label.new()
 	_ver_stamp.name = "VersionStamp"
-	_ver_stamp.text = "VERSION %s  ·  4 JEDI VS 28 501ST" % _read_version_string()
+	_ver_stamp.text = "VERSION %s  ·  28 ON FIELD · FIRST TO %d" % [_read_version_string(), GameConfig.trooper_kill_target]
 	_ver_stamp.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_ver_stamp.offset_left = 58.0
 	_ver_stamp.offset_top = -36.0
@@ -1050,16 +1093,46 @@ func _on_host_pressed() -> void:
 
 
 func _on_join_pressed() -> void:
+	if _join_connecting:
+		_cancel_join("Join cancelled.")
+		return
 	var ip := _ip_input.text.strip_edges()
 	if ip.is_empty():
 		ip = "127.0.0.1"
-	var port := _parse_port()
+	var raw_port := _port_input.text.strip_edges()
+	var parsed_port := int(raw_port)
+	if raw_port.is_empty() or parsed_port < 1024 or parsed_port > 65535:
+		if is_instance_valid(_status_label):
+			_status_label.text = "Invalid port — enter 1024..65535."
+		return
 	GameConfig.server_ip = ip
-	GameConfig.server_port = port
-	NetworkManager.join_match(ip, port)
+	GameConfig.server_port = parsed_port
+	GameConfig.save_profile()
+	_join_connecting = true
+	_join_timeout_t = 10.0
+	if is_instance_valid(_btn_join):
+		_btn_join.text = "CANCEL JOIN"
+	if is_instance_valid(_btn_host):
+		_btn_host.disabled = true
+	if is_instance_valid(_status_label):
+		_status_label.text = "Connecting to %s:%d..." % [ip, parsed_port]
+	NetworkManager.join_match(ip, parsed_port)
+
+
+func _cancel_join(msg: String) -> void:
+	_join_connecting = false
+	_join_timeout_t = 0.0
+	NetworkManager.close_session()
+	if is_instance_valid(_btn_join):
+		_btn_join.text = "JOIN MATCH"
+	if is_instance_valid(_btn_host):
+		_btn_host.disabled = false
+	if is_instance_valid(_status_label):
+		_status_label.text = msg
 
 
 func _on_connected_to_server() -> void:
+	_join_connecting = false
 	_launch_arena()
 
 
@@ -1073,6 +1146,11 @@ func _on_quit_pressed() -> void:
 	get_tree().quit()
 
 
+func _set_modal_blocker(active: bool) -> void:
+	if is_instance_valid(_modal_blocker):
+		_modal_blocker.visible = active
+
+
 func _toggle_mp_modal(show_modal: bool) -> void:
 	if _mp_modal == null:
 		return
@@ -1081,11 +1159,37 @@ func _toggle_mp_modal(show_modal: bool) -> void:
 			_controls_modal.visible = false
 		if _update_modal != null:
 			_update_modal.visible = false
+		if _settings_modal != null:
+			_settings_modal.visible = false
+	elif _join_connecting:
+		_cancel_join("Join cancelled.")
 	_mp_modal.visible = show_modal
+	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_host):
 		_btn_host.grab_focus()
 	elif not show_modal and is_instance_valid(_btn_multiplayer):
 		_btn_multiplayer.grab_focus()
+
+
+func _toggle_settings_modal(show_modal: bool) -> void:
+	if _settings_modal == null:
+		return
+	if show_modal:
+		if _mp_modal != null:
+			_mp_modal.visible = false
+		if _controls_modal != null:
+			_controls_modal.visible = false
+		if _update_modal != null:
+			_update_modal.visible = false
+		_refresh_settings_ui()
+	else:
+		GameConfig.save_settings()
+	_settings_modal.visible = show_modal
+	_set_modal_blocker(show_modal)
+	if show_modal and is_instance_valid(_btn_settings_close):
+		_btn_settings_close.grab_focus()
+	elif not show_modal and is_instance_valid(_btn_settings):
+		_btn_settings.grab_focus()
 
 
 func _toggle_controls_modal(show_modal: bool) -> void:
@@ -1096,7 +1200,10 @@ func _toggle_controls_modal(show_modal: bool) -> void:
 			_mp_modal.visible = false
 		if _update_modal != null:
 			_update_modal.visible = false
+		if _settings_modal != null:
+			_settings_modal.visible = false
 	_controls_modal.visible = show_modal
+	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_controls_close):
 		_btn_controls_close.grab_focus()
 	elif not show_modal and is_instance_valid(_btn_controls):
@@ -1116,12 +1223,158 @@ func _toggle_update_modal(show_modal: bool) -> void:
 			_mp_modal.visible = false
 		if _controls_modal != null:
 			_controls_modal.visible = false
+		if _settings_modal != null:
+			_settings_modal.visible = false
 		_refresh_update_ui()
 	_update_modal.visible = show_modal
+	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_upd_check):
 		_btn_upd_check.grab_focus()
 	elif not show_modal and is_instance_valid(_btn_updates):
 		_btn_updates.grab_focus()
+
+
+func _build_settings_modal() -> void:
+	_settings_modal = PanelContainer.new()
+	_settings_modal.name = "SettingsModal"
+	_settings_modal.visible = false
+	_settings_modal.anchor_left = 0.5
+	_settings_modal.anchor_right = 0.5
+	_settings_modal.anchor_top = 0.5
+	_settings_modal.anchor_bottom = 0.5
+	_settings_modal.offset_left = -310.0
+	_settings_modal.offset_right = 310.0
+	_settings_modal.offset_top = -270.0
+	_settings_modal.offset_bottom = 270.0
+	_settings_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
+	add_child(_settings_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_settings_modal.add_child(vbox)
+	var head := HBoxContainer.new()
+	vbox.add_child(head)
+	var title := Label.new()
+	title.text = "SETTINGS"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_override("font", _font_subtitle)
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	head.add_child(title)
+	_btn_settings_close = _make_modal_button("CLOSE", COL_ROTS_RULE, 32)
+	_btn_settings_close.custom_minimum_size = Vector2(96, 32)
+	_btn_settings_close.pressed.connect(func(): _toggle_settings_modal(false))
+	head.add_child(_btn_settings_close)
+	vbox.add_child(_make_divider())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 8)
+	scroll.add_child(list)
+
+	_set_opt_diff = _add_opt_row(list, "AI Difficulty", GameConfig.DIFFICULTY_NAMES, func(idx: int):
+		GameConfig.difficulty = idx; GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_opt_qual = _add_opt_row(list, "Graphics Preset", GameConfig.QUALITY_PRESETS, func(idx: int):
+		GameConfig.quality_preset = GameConfig.QUALITY_PRESETS[idx]; GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_opt_win = _add_opt_row(list, "Window Mode", ["Windowed", "Borderless", "Fullscreen"], func(idx: int):
+		GameConfig.window_mode = GameConfig.WINDOW_MODES[idx]; GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_sld_master = _add_sld_row(list, "Master Volume", 0.0, 1.0, 0.05, func(v: float):
+		GameConfig.master_volume = v; GameConfig.apply_settings())
+	_set_sld_music = _add_sld_row(list, "Music Volume", 0.0, 1.0, 0.05, func(v: float):
+		GameConfig.music_volume = v; GameConfig.apply_settings())
+	_set_sld_sfx = _add_sld_row(list, "SFX Volume", 0.0, 1.0, 0.05, func(v: float):
+		GameConfig.sfx_volume = v; GameConfig.apply_settings())
+	_set_sld_mouse = _add_sld_row(list, "Mouse Sensitivity", GameConfig.MOUSE_SENS_RANGE.x, GameConfig.MOUSE_SENS_RANGE.y, 0.0002, func(v: float):
+		GameConfig.mouse_sensitivity = v; GameConfig.apply_settings())
+	_set_sld_stick = _add_sld_row(list, "Stick Sensitivity", GameConfig.STICK_SENS_RANGE.x, GameConfig.STICK_SENS_RANGE.y, 0.1, func(v: float):
+		GameConfig.stick_sensitivity = v; GameConfig.apply_settings())
+	_set_sld_fov = _add_sld_row(list, "Camera FOV", GameConfig.FOV_RANGE.x, GameConfig.FOV_RANGE.y, 1.0, func(v: float):
+		GameConfig.camera_fov = v; GameConfig.apply_settings())
+	_set_sld_scale = _add_sld_row(list, "UI Scale", GameConfig.UI_SCALE_RANGE.x, GameConfig.UI_SCALE_RANGE.y, 0.05, func(v: float):
+		GameConfig.ui_scale = v; GameConfig.apply_settings())
+
+	_set_chk_invert = CheckButton.new()
+	_set_chk_invert.text = "Invert Y Axis"
+	_set_chk_invert.toggled.connect(func(on: bool): GameConfig.invert_y = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_invert)
+	_set_chk_vsync = CheckButton.new()
+	_set_chk_vsync.text = "VSync"
+	_set_chk_vsync.toggled.connect(func(on: bool): GameConfig.vsync_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_vsync)
+
+	var btn_reset := _make_modal_button("RESET DEFAULTS", COL_ROTS_RULE, 36)
+	btn_reset.pressed.connect(func():
+		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
+	vbox.add_child(btn_reset)
+
+
+func _add_opt_row(parent: VBoxContainer, txt: String, items: Array, cb: Callable) -> OptionButton:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = txt
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	row.add_child(lbl)
+	var opt := OptionButton.new()
+	opt.custom_minimum_size = Vector2(180, 32)
+	for it in items:
+		opt.add_item(str(it))
+	opt.item_selected.connect(cb)
+	row.add_child(opt)
+	parent.add_child(row)
+	return opt
+
+
+func _add_sld_row(parent: VBoxContainer, txt: String, lo: float, hi: float, step: float, cb: Callable) -> HSlider:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = txt
+	lbl.custom_minimum_size = Vector2(170, 0)
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	row.add_child(lbl)
+	var sld := HSlider.new()
+	sld.min_value = lo
+	sld.max_value = hi
+	sld.step = step
+	sld.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sld.value_changed.connect(cb)
+	row.add_child(sld)
+	parent.add_child(row)
+	return sld
+
+
+func _refresh_settings_ui() -> void:
+	if is_instance_valid(_set_opt_diff):
+		_set_opt_diff.selected = clampi(GameConfig.difficulty, 0, GameConfig.DIFFICULTY_NAMES.size() - 1)
+	if is_instance_valid(_set_opt_qual):
+		var qi := GameConfig.QUALITY_PRESETS.find(GameConfig.quality_preset)
+		_set_opt_qual.selected = qi if qi >= 0 else 0
+	if is_instance_valid(_set_opt_win):
+		var wi := GameConfig.WINDOW_MODES.find(GameConfig.window_mode)
+		_set_opt_win.selected = wi if wi >= 0 else 0
+	if is_instance_valid(_set_sld_master):
+		_set_sld_master.set_value_no_signal(GameConfig.master_volume)
+	if is_instance_valid(_set_sld_music):
+		_set_sld_music.set_value_no_signal(GameConfig.music_volume)
+	if is_instance_valid(_set_sld_sfx):
+		_set_sld_sfx.set_value_no_signal(GameConfig.sfx_volume)
+	if is_instance_valid(_set_sld_mouse):
+		_set_sld_mouse.set_value_no_signal(GameConfig.mouse_sensitivity)
+	if is_instance_valid(_set_sld_stick):
+		_set_sld_stick.set_value_no_signal(GameConfig.stick_sensitivity)
+	if is_instance_valid(_set_sld_fov):
+		_set_sld_fov.set_value_no_signal(GameConfig.camera_fov)
+	if is_instance_valid(_set_sld_scale):
+		_set_sld_scale.set_value_no_signal(GameConfig.ui_scale)
+	if is_instance_valid(_set_chk_invert):
+		_set_chk_invert.set_pressed_no_signal(GameConfig.invert_y)
+	if is_instance_valid(_set_chk_vsync):
+		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
 
 
 func _on_update_install_pressed() -> void:
@@ -1180,7 +1433,7 @@ func _refresh_update_ui() -> void:
 		elif post_status == "ok":
 			_ver_stamp.text = "VERSION %s  ·  UPDATED SUCCESSFULLY" % local_ver
 		else:
-			_ver_stamp.text = "VERSION %s  ·  4 JEDI VS 28 501ST" % local_ver
+			_ver_stamp.text = "VERSION %s  ·  28 ON FIELD · FIRST TO %d" % [local_ver, GameConfig.trooper_kill_target]
 
 	if is_instance_valid(_upd_ver_lbl):
 		var latest_disp := ("v%s" % remote_ver) if not remote_ver.is_empty() else "—"
@@ -1354,6 +1607,9 @@ func _make_modal_style(bg: Color, border: Color) -> StyleBoxFlat:
 
 
 func _make_modal_btn_style(bg: Color, border: Color, left_accent: int = 2) -> StyleBoxFlat:
+	var key := "%s|%s|%d" % [bg.to_html(), border.to_html(), left_accent]
+	if _style_cache.has(key):
+		return _style_cache[key] as StyleBoxFlat
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
@@ -1369,6 +1625,7 @@ func _make_modal_btn_style(bg: Color, border: Color, left_accent: int = 2) -> St
 	sb.content_margin_right = 12
 	sb.content_margin_top = 6
 	sb.content_margin_bottom = 6
+	_style_cache[key] = sb
 	return sb
 
 
@@ -1447,6 +1704,7 @@ func _ensure_vr_menu_stage() -> void:
 	var root_parent := get_parent()
 	if root_parent != null:
 		root_parent.add_child(stage)
+		_vr_menu_stage = stage
 		sui.host_control(self)
 		sui.place_in_front_of(cam)
 	XRManager.register_rig_nodes(origin, cam, lc, rc)

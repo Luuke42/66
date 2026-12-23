@@ -24,7 +24,7 @@ const STEALTH_DETECTION_RANGE := 9.0
 const FLASHLIGHT_CONE_DOT := 0.85
 const FLASHLIGHT_CONE_RANGE := 22.0
 const HEARING_RANGE := 6.0
-const FOV_DOT := -0.15
+const FOV_DOT := 0.34
 const ENGAGE_MIN := 10.0
 const ENGAGE_MAX := 22.0
 const EVADE_RANGE := 4.5
@@ -38,16 +38,34 @@ const MEMORY_TIME := 6.0
 const CALLOUT_RANGE := 45.0
 const CALLOUT_TTL := 10.0
 const THINK_INTERVAL := 0.14
+const REPATH_INTERVAL := 0.25
 const ROLL_COOLDOWN := 2.4
 const BOLT_SPEED_GUESS := 46.0 # BlasterBolt.DEFAULT_SPEED
 const LOS_MASK := 1 | 4
 const GRAND_HALL_FALLBACK := Vector3(0.0, 0.0, -8.0)
 const SEPARATION_RADIUS := 1.6
+const MAX_ADVANCERS := 6
 
-## Squad-wide callout shared by all troopers.
+## Squad-wide shared tactical state (reset cleanly between matches via reset_squad()).
 static var _callout_pos: Vector3 = Vector3.ZERO
 static var _callout_time: float = -1000.0
 static var _clock: float = 0.0
+static var _shooter_tokens: Dictionary = {} # target_id -> Array[trooper_id]
+static var _reserved_anchors: Dictionary = {} # trooper_id -> Vector3
+static var _nav_ready_global: bool = false
+
+
+static func reset_squad() -> void:
+	_callout_pos = Vector3.ZERO
+	_callout_time = -1000.0
+	_clock = 0.0
+	_shooter_tokens.clear()
+	_reserved_anchors.clear()
+	_nav_ready_global = false
+
+
+static func set_nav_baked(baked: bool) -> void:
+	_nav_ready_global = baked
 
 var trooper: TrooperController = null
 var level: Node = null
@@ -87,6 +105,11 @@ var _sidestep_t: float = 0.0
 var _sidestep_dir: Vector3 = Vector3.ZERO
 var _separation: Vector3 = Vector3.ZERO
 var _want_move: bool = false
+var _repath_t: float = 0.0
+var _react_delay: float = 0.0
+var _safe_avoid_vel: Vector3 = Vector3.ZERO
+var _has_avoid_vel: bool = false
+var _squad_slot_idx: int = 0
 
 
 func _ready() -> void:
@@ -102,11 +125,51 @@ func _ready() -> void:
 		agent.name = "NavigationAgent3D"
 		agent.path_desired_distance = 0.7
 		agent.target_desired_distance = 0.9
-		agent.radius = 0.4
+		agent.radius = 0.45
 		agent.height = 1.8
+		agent.avoidance_enabled = true
+		agent.max_neighbors = 8
 		trooper.add_child.call_deferred(agent)
+	else:
+		agent.radius = 0.45
+		agent.avoidance_enabled = true
+		agent.max_neighbors = 8
+	if agent != null and not agent.velocity_computed.is_connected(_on_velocity_computed):
+		agent.velocity_computed.connect(_on_velocity_computed)
+	if AudioManager.has_signal("noise_reported") and not AudioManager.noise_reported.is_connected(_on_noise_reported):
+		AudioManager.noise_reported.connect(_on_noise_reported)
+	_squad_slot_idx = abs(trooper.get_instance_id()) % 12
 	_think_t = _rng.randf_range(0.0, THINK_INTERVAL)
 	_stuck_ref = trooper.global_position
+
+
+func _exit_tree() -> void:
+	_release_token()
+	_release_anchor()
+	if AudioManager.has_signal("noise_reported") and AudioManager.noise_reported.is_connected(_on_noise_reported):
+		AudioManager.noise_reported.disconnect(_on_noise_reported)
+	if agent != null and is_instance_valid(agent) and agent.velocity_computed.is_connected(_on_velocity_computed):
+		agent.velocity_computed.disconnect(_on_velocity_computed)
+
+
+func _on_velocity_computed(safe_vel: Vector3) -> void:
+	_safe_avoid_vel = safe_vel
+	_has_avoid_vel = true
+
+
+func _on_noise_reported(pos: Vector3, radius: float, source_team: String) -> void:
+	if trooper == null or not is_instance_valid(trooper) or trooper.is_dead or trooper.is_player_controlled:
+		return
+	if source_team == "trooper":
+		return
+	if trooper.global_position.distance_to(pos) <= radius:
+		_callout_pos = pos
+		_callout_time = _clock
+		if not target_visible:
+			last_known_pos = pos
+			last_seen_time = _clock
+			var diff := clampf(float(GameConfig.difficulty) / 2.0, 0.0, 1.0)
+			_react_delay = maxf(_react_delay, lerpf(0.6, 0.25, diff))
 
 
 func _physics_process(delta: float) -> void:
@@ -114,9 +177,14 @@ func _physics_process(delta: float) -> void:
 		return
 	if trooper.is_player_controlled:
 		return
+	if not MatchManager.match_active:
+		trooper.ai_set_move(Vector3.ZERO)
+		return
 	if trooper.is_dead:
 		if state != State.DEAD:
 			state = State.DEAD
+			_release_token()
+			_release_anchor()
 			trooper.ai_set_move(Vector3.ZERO)
 			trooper.ai_set_flashlight(false)
 		return
@@ -124,7 +192,7 @@ func _physics_process(delta: float) -> void:
 		state = State.PATROL
 	if trooper.is_force_grabbed or trooper.is_force_held:
 		return
-	_clock = Time.get_ticks_msec() / 1000.0
+	_clock += delta
 	_tick(delta)
 	_think_t -= delta
 	if _think_t <= 0.0:
@@ -149,6 +217,8 @@ func _tick(delta: float) -> void:
 	_cover_retry_t = maxf(_cover_retry_t - delta, 0.0)
 	_burst_cd = maxf(_burst_cd - delta, 0.0)
 	_sidestep_t = maxf(_sidestep_t - delta, 0.0)
+	_repath_t = maxf(_repath_t - delta, 0.0)
+	_react_delay = maxf(_react_delay - delta, 0.0)
 	if target_visible:
 		_track_time += delta
 	else:
@@ -185,6 +255,9 @@ func _perceive() -> void:
 			best_d = score
 			best = j
 	if best != null:
+		if not target_visible:
+			var diff := clampf(float(GameConfig.difficulty) / 2.0, 0.0, 1.0)
+			_react_delay = maxf(_react_delay, lerpf(0.6, 0.25, diff))
 		target = best
 		target_visible = true
 		last_known_pos = best.global_position
@@ -194,6 +267,7 @@ func _perceive() -> void:
 	else:
 		target_visible = false
 		if target != null and (not is_instance_valid(target) or _is_dead(target)):
+			_release_token()
 			target = null
 
 
@@ -251,6 +325,11 @@ func _get_troopers() -> Array[Node3D]:
 		if n is Node3D and not _is_dead(n):
 			out.append(n)
 	return out
+
+
+static func _flat(v: Vector3) -> Vector3:
+	var f := Vector3(v.x, 0.0, v.z)
+	return f.normalized() if f.length_squared() > 0.000001 else Vector3.ZERO
 
 
 static func _is_dead(n: Node) -> bool:
@@ -316,22 +395,30 @@ func _decide() -> void:
 		_set_state(State.ENGAGE)
 		return
 	if target != null and _clock - last_seen_time < MEMORY_TIME:
+		if state == State.SEEK_COVER and _cover_travel_t < 6.0:
+			return
 		if state == State.IN_COVER and _clock - last_seen_time < 3.5:
 			return
 		if trooper.is_in_cover():
 			trooper.ai_exit_cover()
+		_release_anchor()
 		_advance_goal = last_known_pos
 		_set_state(State.ADVANCE)
 		return
+	if state == State.SEEK_COVER and _cover_travel_t < 6.0:
+		return
+	_release_token()
 	target = null
 	if _clock - _callout_time < CALLOUT_TTL and trooper.global_position.distance_to(_callout_pos) < CALLOUT_RANGE:
 		if trooper.is_in_cover():
 			trooper.ai_exit_cover()
+		_release_anchor()
 		_advance_goal = _callout_pos
 		_set_state(State.ADVANCE)
 		return
 	if trooper.is_in_cover():
 		trooper.ai_exit_cover()
+	_release_anchor()
 	_set_state(State.PATROL)
 
 
@@ -406,6 +493,8 @@ func _pick_cover() -> bool:
 			continue
 		if _anchor_occupied(a):
 			continue
+		if not _cover_blocks_chest_and_peeks(a, tpos):
+			continue
 		var score := travel + absf(td - 16.0) * 0.35
 		if score < best_score:
 			best_score = score
@@ -413,16 +502,79 @@ func _pick_cover() -> bool:
 	if best_score == INF:
 		return false
 	_cover_goal = best
+	_reserved_anchors[trooper.get_instance_id()] = best
 	return true
 
 
+func _release_anchor() -> void:
+	if trooper != null:
+		_reserved_anchors.erase(trooper.get_instance_id())
+
+
+func _cover_blocks_chest_and_peeks(anchor: Vector3, threat: Vector3) -> bool:
+	var space := trooper.get_world_3d().direct_space_state
+	var low_from := anchor + Vector3.UP * 0.85
+	var low_to := threat + Vector3.UP * 1.1
+	var high_from := anchor + Vector3.UP * 1.55
+	var low_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(low_from, low_to, LOS_MASK, [trooper.get_rid()]))
+	var high_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(high_from, low_to, LOS_MASK, [trooper.get_rid()]))
+	return (not low_hit.is_empty()) or high_hit.is_empty()
+
+
 func _anchor_occupied(a: Vector3) -> bool:
+	var my_id := trooper.get_instance_id()
+	for tid in _reserved_anchors.keys():
+		if int(tid) != my_id and (_reserved_anchors[tid] as Vector3).distance_squared_to(a) < 1.44:
+			return true
 	for t in _get_troopers():
 		if t == trooper:
 			continue
 		if t.global_position.distance_squared_to(a) < 1.44:
 			return true
 	return false
+
+
+func _max_shooters() -> int:
+	match int(GameConfig.difficulty):
+		0:
+			return 3
+		2:
+			return 6
+		_:
+			return 4
+
+
+func _has_attack_token() -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	var tkey := target.get_instance_id()
+	var my_id := trooper.get_instance_id()
+	var list: Array = _shooter_tokens.get(tkey, [])
+	# Prune invalid / dead holders.
+	var i := list.size() - 1
+	while i >= 0:
+		var holder := instance_from_id(int(list[i]))
+		if holder == null or not is_instance_valid(holder) or _is_dead(holder as Node):
+			list.remove_at(i)
+		i -= 1
+	if list.has(my_id):
+		_shooter_tokens[tkey] = list
+		return true
+	if list.size() < _max_shooters():
+		list.append(my_id)
+		_shooter_tokens[tkey] = list
+		return true
+	_shooter_tokens[tkey] = list
+	return false
+
+
+func _release_token() -> void:
+	if trooper == null:
+		return
+	var my_id := trooper.get_instance_id()
+	for k in _shooter_tokens.keys():
+		var list: Array = _shooter_tokens[k]
+		list.erase(my_id)
 
 
 # -----------------------------------------------------------------------------
@@ -469,25 +621,17 @@ func _pick_patrol_goal() -> void:
 		var gh = level.get("grand_hall_position")
 		if gh is Vector3:
 			base = gh
-	var roll := _rng.randf()
-	var jedi := _get_jedi()
-	if roll < 0.45 and not jedi.is_empty():
-		# Hunt toward the nearest Jedi sector (fuzzy, not a wallhack).
-		var nearest: Node3D = jedi[0]
-		var nd := INF
-		for j in jedi:
-			var d := trooper.global_position.distance_to(j.global_position)
-			if d < nd:
-				nd = d
-				nearest = j
-		base = nearest.global_position
-		base += Vector3(_rng.randf_range(-8.0, 8.0), 0.0, _rng.randf_range(-8.0, 8.0))
-	elif roll < 0.8:
-		base += Vector3(_rng.randf_range(-10.0, 10.0), 0.0, _rng.randf_range(-10.0, 10.0))
+	# Callout-only patrol: no live Jedi wallhack.
+	if _clock - _callout_time < CALLOUT_TTL * 2.0:
+		base = _callout_pos + Vector3(_rng.randf_range(-8.0, 8.0), 0.0, _rng.randf_range(-8.0, 8.0))
+	elif _rng.randf() < 0.7:
+		base += Vector3(_rng.randf_range(-12.0, 12.0), 0.0, _rng.randf_range(-12.0, 12.0))
 	else:
 		var ang := _rng.randf() * TAU
 		base = trooper.global_position + Vector3(cos(ang), 0.0, sin(ang)) * _rng.randf_range(5.0, 10.0)
 	base.y = trooper.global_position.y
+	if _nav_ready():
+		base = NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), base)
 	_patrol_goal = base
 
 
@@ -553,12 +697,26 @@ func _act_engage(delta: float) -> void:
 		_strafe_t = _rng.randf_range(1.2, 2.4)
 		_strafe_sign = -_strafe_sign if _rng.randf() < 0.7 else _strafe_sign
 	var side := Vector3.UP.cross(dir).normalized() * _strafe_sign
-	var move := side * 0.75
+	# Fanned firing arc slot so squads spread naturally at 10-16 m rather than clumping.
+	var slot_offset := (float(_squad_slot_idx % MAX_ADVANCERS) - float(MAX_ADVANCERS - 1) * 0.5) * deg_to_rad(35.0)
+	var flank_dist := 13.0
+	var slot_dir := (-dir).rotated(Vector3.UP, slot_offset)
+	var slot_goal := target.global_position + slot_dir * flank_dist
+	if _nav_ready():
+		slot_goal = NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), slot_goal)
+	var move := side * 0.65
 	if d > ENGAGE_MAX:
-		move = dir + side * 0.3
+		move = _flat(slot_goal - my_pos)
 	elif d < ENGAGE_MIN:
 		move = -dir * 0.8 + side * 0.5
-	_steer(move.normalized(), false)
+	elif _nav_ready():
+		var cand := my_pos + move * 1.8
+		var snapped := NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), cand)
+		if snapped.distance_squared_to(cand) > 0.6:
+			_strafe_sign = -_strafe_sign
+			move = -side * 0.65
+	if move.length_squared() > 0.001:
+		_steer(move.normalized(), false)
 	_aim_at_point(_aim_point(target), true)
 	_fire_bursts()
 
@@ -598,7 +756,9 @@ func _act_melee(_delta: float) -> void:
 
 
 func _fire_bursts() -> void:
-	if _burst_cd > 0.0:
+	if _burst_cd > 0.0 or _react_delay > 0.0:
+		return
+	if not _has_attack_token():
 		return
 	if _burst_left <= 0:
 		_burst_left = _rng.randi_range(3, 5)
@@ -640,8 +800,9 @@ func _move_to(goal: Vector3, sprint: bool, arrive_dist: float = 1.0) -> bool:
 		return true
 	var next := goal
 	if _nav_ready():
-		if agent.target_position.distance_squared_to(goal) > 0.5:
+		if _repath_t <= 0.0 and agent.target_position.distance_squared_to(goal) > 0.5:
 			agent.target_position = goal
+			_repath_t = REPATH_INTERVAL
 		if not agent.is_navigation_finished():
 			var np := agent.get_next_path_position()
 			var step := np - pos
@@ -664,6 +825,11 @@ func _steer(dir: Vector3, sprint: bool) -> void:
 	if dir.length_squared() < 0.0001:
 		return
 	dir = _avoid_obstacles(dir.normalized())
+	if _nav_ready() and agent.avoidance_enabled:
+		var spd := TrooperController.SPRINT_SPEED if sprint else TrooperController.WALK_SPEED
+		agent.set_velocity(dir * spd)
+		if _has_avoid_vel and _safe_avoid_vel.length_squared() > 0.01:
+			dir = Vector3(_safe_avoid_vel.x, 0.0, _safe_avoid_vel.z).normalized()
 	_want_move = true
 	trooper.ai_set_move(dir, sprint)
 
@@ -674,7 +840,9 @@ func _nav_ready() -> bool:
 	var map := agent.get_navigation_map()
 	if not map.is_valid() or NavigationServer3D.map_get_iteration_id(map) == 0:
 		return false
-	return not NavigationServer3D.map_get_regions(map).is_empty()
+	if NavigationServer3D.map_get_regions(map).is_empty():
+		return false
+	return true
 
 
 func _avoid_obstacles(dir: Vector3) -> Vector3:

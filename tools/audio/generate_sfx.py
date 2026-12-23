@@ -297,7 +297,123 @@ def gen_flashlight_click() -> None:
     write_wav("flashlight_click", out)
 
 
+def _biquad_bandpass(samples: list[float], center_hz: float, q: float) -> list[float]:
+    """RBJ constant-skirt band-pass biquad (stdlib only)."""
+    w0 = 2.0 * math.pi * center_hz / SAMPLE_RATE
+    alpha = math.sin(w0) / (2.0 * q)
+    cw = math.cos(w0)
+    b0, b1, b2 = alpha, 0.0, -alpha
+    a0, a1, a2 = 1.0 + alpha, -2.0 * cw, 1.0 - alpha
+    b0, b1, b2, a1, a2 = b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0
+    out = []
+    x1 = x2 = y1 = y2 = 0.0
+    for x in samples:
+        y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+        x2, x1 = x1, x
+        y2, y1 = y1, y
+        out.append(y)
+    return out
+
+
+def gen_saber_clash(index: int) -> None:
+    """Cinematic blade-on-blade clash: plasma crack transient, inharmonic metallic ring,
+    pitch-dropping hum bloom and a crackling sizzle tail. Four seeded variants."""
+    dur = 0.82
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(9100 + index * 17)
+    pitch = (0.92, 1.0, 1.07, 0.97)[(index - 1) % 4]
+    white = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    crack_band = _biquad_bandpass(white, 2600.0 * pitch, 0.9)
+    sizzle_band = _biquad_bandpass(white, 5200.0 * pitch, 1.6)
+    low_noise = lowpass(white, 0.05)
+    partials = [
+        (612.0, 0.34, 9.0),
+        (1187.0, 0.26, 11.0),
+        (1733.0, 0.18, 14.0),
+        (2459.0, 0.12, 18.0),
+        (3311.0, 0.07, 24.0),
+    ]
+    crackle_env = 0.0
+    out = []
+    hum_phase = 0.0
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        attack = min(1.0, t / 0.0015)
+        # 1) Broadband plasma crack (very short, bright).
+        crack = crack_band[i] * 3.2 * math.exp(-t * 42.0)
+        # 2) Inharmonic metallic ring (sabers "lock" with a resonant shimmer).
+        ring = 0.0
+        for f, a, d in partials:
+            ring += a * math.sin(2.0 * math.pi * f * pitch * t + f * 0.001) * math.exp(-t * d)
+        # 3) Heavy hum bloom dropping in pitch (the two blades' fields interfering).
+        hum_f = (148.0 * pitch) * (0.62 + 0.38 * math.exp(-t * 9.0))
+        hum_phase += 2.0 * math.pi * hum_f / SAMPLE_RATE
+        hum = (math.sin(hum_phase) + 0.45 * math.sin(hum_phase * 2.03) + 0.22 * math.sin(hum_phase * 3.01))
+        hum *= math.exp(-t * 5.5) * 0.55
+        # 4) Randomised crackle pops that thin out over the tail.
+        if rng.random() < 0.012 * math.exp(-t * 3.0):
+            crackle_env = rng.uniform(0.5, 1.0)
+        crackle_env *= 0.9965
+        sizzle = sizzle_band[i] * crackle_env * 2.4 * math.exp(-t * 4.0)
+        thump = low_noise[i] * 2.2 * math.exp(-t * 18.0)
+        s = crack + ring + hum + sizzle + thump
+        out.append(math.tanh(s * 1.35) * attack * 0.86)
+    # Final gentle fade to avoid clicks at the end.
+    fade = int(SAMPLE_RATE * 0.03)
+    for k in range(fade):
+        out[n - fade + k] *= 1.0 - (k / fade)
+    write_wav(f"saber_clash_{index}", out)
+
+
+def gen_saber_scrape_loop() -> None:
+    """Seamless loop of a blade grinding along stone/metal: buzzing modulated hum,
+    molten sizzle band and irregular spark crackle. Tail is cross-faded into the head."""
+    loop_dur = 1.6
+    xfade_dur = 0.18
+    n = int(SAMPLE_RATE * loop_dur)
+    xf = int(SAMPLE_RATE * xfade_dur)
+    total = n + xf
+    rng = random.Random(7331)
+    white = [rng.uniform(-1.0, 1.0) for _ in range(total)]
+    sizzle = _biquad_bandpass(white, 3900.0, 1.1)
+    grind = _biquad_bandpass(white, 820.0, 2.4)
+    raw = []
+    crackle = 0.0
+    for i in range(total):
+        t = i / SAMPLE_RATE
+        # Buzzing hum rubbing against the surface (slow wobble + 31 Hz roughness).
+        wobble = 1.0 + 0.06 * math.sin(2.0 * math.pi * 1.25 * t)
+        f = 118.0 * wobble
+        buzz = (
+            math.sin(2.0 * math.pi * f * t)
+            + 0.6 * math.sin(2.0 * math.pi * f * 2.0 * t)
+            + 0.3 * math.sin(2.0 * math.pi * f * 3.0 * t)
+        ) * (0.75 + 0.25 * math.sin(2.0 * math.pi * 31.0 * t))
+        if rng.random() < 0.004:
+            crackle = rng.uniform(0.6, 1.0)
+        crackle *= 0.9975
+        s = buzz * 0.42 + sizzle[i] * (0.9 + crackle * 2.2) + grind[i] * 1.4
+        raw.append(math.tanh(s * 1.2) * 0.62)
+    out = raw[:n]
+    # Equal-power cross-fade of the extra tail into the loop head for a click-free loop point.
+    for k in range(xf):
+        u = k / xf
+        a = math.cos(u * math.pi * 0.5)
+        b = math.sin(u * math.pi * 0.5)
+        out[k] = raw[n + k] * a + raw[k] * b
+    write_wav("saber_scrape_loop", out)
+
+
 def main() -> None:
+    import sys
+
+    if "--combat-only" in sys.argv:
+        # Regenerate only the v1.4.0 saber clash / scrape assets (keeps existing WAVs byte-identical).
+        for idx in range(1, 5):
+            gen_saber_clash(idx)
+        gen_saber_scrape_loop()
+        print("[DONE] Saber clash + scrape SFX generated.")
+        return
     gen_saber_hum()
     gen_saber_ignite()
     gen_saber_retract()
@@ -321,6 +437,9 @@ def main() -> None:
     gen_flashlight_click()
     gen_stinger("victory_jedi", [293.66, 369.99, 440.0, 587.33], 2.6)
     gen_stinger("victory_trooper", [146.83, 174.61, 220.0, 293.66], 2.6)
+    for idx in range(1, 5):
+        gen_saber_clash(idx)
+    gen_saber_scrape_loop()
     print("[DONE] All procedural SFX generated.")
 
 

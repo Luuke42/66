@@ -12,6 +12,7 @@ const FINGER_NAMES := ["Thumb", "Index", "Middle", "Ring", "Pinky"]
 
 @export var hand_side: String = "right" # "left" or "right"
 @export var team_style: String = "jedi" # "jedi" or "trooper"
+@export var robed_sleeve: bool = false
 
 var _visual_root: Node3D = null
 var _skeleton: Skeleton3D = null
@@ -19,6 +20,7 @@ var _finger_bones: Array[Dictionary] = []
 var _grip_curl: float = 0.25
 var _trigger_curl: float = 0.15
 var _weapon_grip_mode: bool = false
+var _last_hud_key: String = ""
 
 var _wrist_hud_root: Node3D = null
 var _wrist_viewport: SubViewport = null
@@ -40,11 +42,12 @@ func _ready() -> void:
 	_rebuild()
 
 
-func configure(side: String, style: String) -> void:
-	if hand_side == side and team_style == style and _visual_root != null:
+func configure(side: String, style: String, robed: bool = false) -> void:
+	if hand_side == side and team_style == style and robed_sleeve == robed and _visual_root != null:
 		return
 	hand_side = side
 	team_style = style
+	robed_sleeve = robed
 	if is_node_ready():
 		_rebuild()
 
@@ -60,6 +63,11 @@ func update_wrist_hud(hp_ratio: float, force_ratio: float, is_jedi: bool, cover_
 	if _wrist_hud_root == null:
 		return
 	var hp := clampf(hp_ratio, 0.0, 1.0)
+	var fr := clampf(force_ratio, 0.0, 1.0)
+	var hud_key := "%d|%d|%d|%d|%d" % [int(round(hp * 100.0)), int(round(fr * 100.0)), int(is_jedi), int(cover_anchored), int(flashlight_on)]
+	if hud_key == _last_hud_key:
+		return
+	_last_hud_key = hud_key
 	if _hp_bar != null:
 		_hp_bar.anchor_right = hp
 		if hp > 0.55:
@@ -73,7 +81,6 @@ func update_wrist_hud(hp_ratio: float, force_ratio: float, is_jedi: bool, cover_
 	if _trooper_row != null:
 		_trooper_row.visible = not is_jedi
 	if is_jedi and _force_bar != null:
-		var fr := clampf(force_ratio, 0.0, 1.0)
 		_force_bar.anchor_right = fr
 		_force_bar.color = Color(0.22, 0.80, 1.0, 0.96) if fr > 0.2 else Color(0.95, 0.42, 0.20, 0.96)
 	if not is_jedi:
@@ -87,6 +94,8 @@ func update_wrist_hud(hp_ratio: float, force_ratio: float, is_jedi: bool, cover_
 		if _flash_label != null:
 			_flash_label.text = "LGT"
 			_flash_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72) if flashlight_on else Color(0.55, 0.62, 0.72))
+	if _wrist_viewport != null:
+		_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _rebuild() -> void:
@@ -106,6 +115,10 @@ func _rebuild() -> void:
 	var side_short := "l" if hand_side == "left" else "r"
 	var style_key := "trooper" if team_style == "trooper" else "jedi"
 	var glb_path := "res://assets/characters/vr_hands/vr_hand_%s_%s.glb" % [style_key, side_short]
+	if style_key == "jedi" and robed_sleeve:
+		var robed_path := "res://assets/characters/vr_hands/vr_hand_jedi_robed_%s.glb" % side_short
+		if ResourceLoader.exists(robed_path) or FileAccess.file_exists(robed_path):
+			glb_path = robed_path
 	var model := _instantiate_hand_glb(glb_path)
 	if model != null:
 		model.name = "HandModel"
@@ -113,6 +126,8 @@ func _rebuild() -> void:
 		_visual_root.add_child(model)
 		_skeleton = _find_skeleton(model)
 		_cache_finger_bones()
+	else:
+		push_error("VRHandVisual: missing rigged hand asset %s" % glb_path)
 
 	if hand_side == "left":
 		_build_wrist_hud()
@@ -262,9 +277,9 @@ func _build_wrist_hud() -> void:
 
 	_wrist_viewport = SubViewport.new()
 	_wrist_viewport.name = "WristHUDViewport"
-	_wrist_viewport.size = Vector2i(256, 112)
+	_wrist_viewport.size = Vector2i(320, 140)
 	_wrist_viewport.transparent_bg = true
-	_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_wrist_hud_root.add_child(_wrist_viewport)
 
 	var bg := PanelContainer.new()
@@ -291,8 +306,8 @@ func _build_wrist_hud() -> void:
 	vb.add_child(hp_row)
 	var hp_lbl := Label.new()
 	hp_lbl.text = "HP"
-	hp_lbl.custom_minimum_size = Vector2(36, 0)
-	hp_lbl.add_theme_font_size_override("font_size", 18)
+	hp_lbl.custom_minimum_size = Vector2(48, 0)
+	hp_lbl.add_theme_font_size_override("font_size", 24)
 	hp_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
 	hp_row.add_child(hp_lbl)
 	var hp_track := ColorRect.new()
@@ -311,8 +326,8 @@ func _build_wrist_hud() -> void:
 	vb.add_child(_force_row)
 	var f_lbl := Label.new()
 	f_lbl.text = "FRC"
-	f_lbl.custom_minimum_size = Vector2(36, 0)
-	f_lbl.add_theme_font_size_override("font_size", 18)
+	f_lbl.custom_minimum_size = Vector2(48, 0)
+	f_lbl.add_theme_font_size_override("font_size", 24)
 	f_lbl.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
 	_force_row.add_child(f_lbl)
 	var f_track := ColorRect.new()
@@ -340,7 +355,7 @@ func _build_wrist_hud() -> void:
 	c_box.add_child(_cover_led)
 	_cover_label = Label.new()
 	_cover_label.text = "COV"
-	_cover_label.add_theme_font_size_override("font_size", 18)
+	_cover_label.add_theme_font_size_override("font_size", 24)
 	c_box.add_child(_cover_label)
 
 	var l_box := HBoxContainer.new()
@@ -352,7 +367,7 @@ func _build_wrist_hud() -> void:
 	l_box.add_child(_flash_led)
 	_flash_label = Label.new()
 	_flash_label.text = "LGT"
-	_flash_label.add_theme_font_size_override("font_size", 18)
+	_flash_label.add_theme_font_size_override("font_size", 24)
 	l_box.add_child(_flash_label)
 
 	var screen := MeshInstance3D.new()
@@ -370,6 +385,7 @@ func _build_wrist_hud() -> void:
 	screen.material_override = sm
 	_wrist_hud_root.add_child(screen)
 
+	_last_hud_key = ""
 	update_wrist_hud(1.0, 1.0, team_style == "jedi", false, false)
 
 

@@ -25,4 +25,4 @@ stretch = true
 own_world_3d = true
 msaa_3d = 1
 size = Vector2i(1600, 900)
-render_target_update_mode = 4
+render_target_update_mode = 0

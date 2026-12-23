@@ -51,7 +51,8 @@ const HEAVY_COOLDOWN := 3.5
 const THINK_INTERVAL := 0.12
 const LOS_MASK := 1 | 4
 const DEFAULT_BOLT_SPEED := 46.0
-const JEDI_JUMP_HOLD_MAX := 0.35 # JediController.JUMP_HOLD_MAX
+const MAX_BLOCK_HOLD := 0.6
+const BLOCK_ATTACK_WINDOW := 0.5
 
 var jedi: CharacterBase = null
 var level: Node = null
@@ -79,6 +80,9 @@ var _cluster_count: int = 0
 var _cluster_center: Vector3 = Vector3.ZERO
 var _holding_block: bool = false
 var _block_until: float = 0.0
+var _block_hold_elapsed: float = 0.0
+var _block_cd: float = 0.0
+var _cached_troopers: Array[Node3D] = []
 var _bolt_plans: Dictionary = {} # instance_id -> {"choice": String, "done": bool, "expire": float}
 var _recent_threats: float = 0.0
 var _threat_point: Vector3 = Vector3.ZERO
@@ -125,12 +129,14 @@ func _physics_process(delta: float) -> void:
 		return
 	if "jedi_ai_override" in jedi and not bool(jedi.get("jedi_ai_override")):
 		jedi.set("jedi_ai_override", true)
-	if jedi.is_dead:
+	if jedi.is_dead or not MatchManager.match_active:
 		_set_block(false)
+		_cmd("ai_stop", [])
 		return
 	_time += delta
 	_tick_cooldowns(delta)
 	if jedi.is_force_grabbed or jedi.is_force_held or jedi.is_thrown() or jedi.stun_timer > 0.0:
+		_set_block(false)
 		return
 
 	_scan_bolts(delta)
@@ -161,6 +167,14 @@ func _tick_cooldowns(delta: float) -> void:
 	_retreat_cd = maxf(_retreat_cd - delta, 0.0)
 	_combo_t = maxf(_combo_t - delta, 0.0)
 	_dodge_cd = maxf(_dodge_cd - delta, 0.0)
+	_block_cd = maxf(_block_cd - delta, 0.0)
+	if _holding_block:
+		_block_hold_elapsed += delta
+		if _block_hold_elapsed >= MAX_BLOCK_HOLD:
+			_set_block(false)
+			_block_cd = BLOCK_ATTACK_WINDOW
+	else:
+		_block_hold_elapsed = 0.0
 	_recent_threats = maxf(_recent_threats - delta * 1.5, 0.0)
 
 
@@ -249,9 +263,10 @@ func _handle_threat(bolt: Node3D, tti: float, delta: float) -> void:
 				_cmd("ai_defend_tap", [])
 				plan["done"] = true
 		"hold":
-			_block_until = maxf(_block_until, _time + tti + BLOCK_LINGER)
-			_set_block(true)
-			_face(_threat_point)
+			if _block_cd <= 0.0:
+				_block_until = maxf(_block_until, _time + tti + BLOCK_LINGER)
+				_set_block(true)
+				_face(_threat_point)
 			if tti <= delta * 2.0:
 				plan["done"] = true
 		_:
@@ -279,6 +294,7 @@ func _set_block(active: bool) -> void:
 # -----------------------------------------------------------------------------
 
 func _think() -> void:
+	_cached_troopers = _scan_troopers()
 	target = _choose_target()
 	_update_cluster()
 	var hp_ratio := jedi.health / maxf(jedi.max_health, 1.0)
@@ -374,6 +390,13 @@ func _choose_target() -> Node3D:
 			score -= 1.5
 		if t.get("is_player_controlled") == true:
 			score -= 1.0
+		# Spread 4 Jedi across different troopers instead of dogpiling one target.
+		for other_j in get_tree().get_nodes_in_group("jedi"):
+			if other_j == jedi or not is_instance_valid(other_j):
+				continue
+			var other_ai := other_j.get_node_or_null("JediAI") as JediAI
+			if other_ai != null and other_ai.target == t:
+				score += 3.0
 		if score < best_score:
 			best_score = score
 			best = t
@@ -424,6 +447,8 @@ func _pick_retreat_point() -> Vector3:
 			if score > best_score:
 				best_score = score
 				best = p
+	if _nav_ready():
+		best = NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), best)
 	return best
 
 
@@ -470,7 +495,7 @@ func _act_melee(_delta: float) -> void:
 	if d > MELEE_EXIT_RANGE:
 		_set_state(State.HUNT)
 		return
-	_face(target.global_position)
+	_face(target.global_position, false)
 	if d > MELEE_RANGE * 0.8:
 		_move_dir(_flat(target.global_position - jedi.global_position), false, 0.5)
 	if _holding_block or _combo_t > 0.0:
@@ -495,8 +520,15 @@ func _act_push(_delta: float) -> void:
 		aim = ((_cluster_center + Vector3.UP * 1.0) - (jedi.global_position + Vector3.UP * 1.2)).normalized()
 	_face(jedi.global_position + _push_dir)
 	_set_aim_dir(aim)
+	if jedi.has_method("ai_force_push_charged"):
+		if not _push_released:
+			_push_released = true
+			jedi.call("ai_force_push_charged", aim, PUSH_CHARGE_TIME)
+			_push_cd = PUSH_COOLDOWN
+		if _state_t >= PUSH_CHARGE_TIME + 0.45:
+			_set_state(State.HUNT)
+		return
 	if _argc("ai_force_push") >= 2:
-		# Contract variant: ai_force_push(aim_dir, charge01) releases immediately.
 		if _state_t >= PUSH_CHARGE_TIME:
 			jedi.call("ai_force_push", aim, 1.0)
 			_push_cd = PUSH_COOLDOWN
@@ -584,18 +616,18 @@ func _move_dir(dir: Vector3, sprint: bool, speed_scale: float = 1.0) -> void:
 	_ai_move(dir, speed_scale, sprint)
 
 
-## Calls ai_move on either signature: (dir, speed_scale, sprint) or (dir, sprint).
+## Calls JediController.ai_move(world_dir, sprint, speed_scale).
 func _ai_move(dir: Vector3, speed_scale: float, sprint: bool) -> void:
 	var argc := _argc("ai_move")
 	if argc >= 3:
-		jedi.call("ai_move", dir, speed_scale, sprint)
+		jedi.call("ai_move", dir, sprint, speed_scale)
 	elif argc >= 0:
 		jedi.call("ai_move", dir * speed_scale, sprint)
 
 
-## hold_factor 0..1 -> JediController hold_time 0..0.35 s (2.8 m .. 4.3 m jump).
+## strength 0..1 maps directly to JediController.ai_force_jump(strength) (no double scaling).
 func _force_jump(hold_factor: float) -> void:
-	_cmd("ai_force_jump", [clampf(hold_factor, 0.0, 1.0) * JEDI_JUMP_HOLD_MAX])
+	_cmd("ai_force_jump", [clampf(hold_factor, 0.0, 1.0)])
 	_jump_cd = JUMP_COOLDOWN
 
 
@@ -608,8 +640,8 @@ func _set_aim_dir(dir: Vector3) -> void:
 		jedi.aim_direction_override = dir.normalized()
 
 
-func _face(point: Vector3) -> void:
-	if _time < _threat_face_until:
+func _face(point: Vector3, allow_threat: bool = true) -> void:
+	if allow_threat and _time < _threat_face_until:
 		point = _threat_point
 	var dir := _flat(point - jedi.global_position)
 	if dir == Vector3.ZERO:
@@ -688,7 +720,16 @@ func _argc(method: String) -> int:
 
 
 func _get_troopers() -> Array[Node3D]:
-	# Groups are part of the shared contract and always reflect live spawns/respawns.
+	if not _cached_troopers.is_empty():
+		var valid: Array[Node3D] = []
+		for t in _cached_troopers:
+			if is_instance_valid(t) and not _is_dead(t):
+				valid.append(t)
+		return valid
+	return _scan_troopers()
+
+
+func _scan_troopers() -> Array[Node3D]:
 	var out: Array[Node3D] = []
 	for n in get_tree().get_nodes_in_group("trooper"):
 		if n is Node3D and not _is_dead(n):

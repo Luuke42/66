@@ -1,5 +1,5 @@
 extends Node
-## OpenXR VR session manager for Order 66: Fall of the Temple (v1.3.0).
+## OpenXR VR session manager for Order 66: Fall of the Temple (v1.4.0).
 ##
 ## Supports:
 ## - PCVR (Windows OpenXR: SteamVR, Meta Quest Link / Air Link, Virtual Desktop, WMR)
@@ -110,7 +110,10 @@ func try_enter_vr() -> bool:
 		if xr_interface != null:
 			xr_interface.set("foveation_level", 2)
 			xr_interface.set("foveation_dynamic", true)
-	Engine.physics_ticks_per_second = 60
+	var target_hz := 72.0 if is_quest_standalone() else 90.0
+	if xr_interface != null and xr_interface.display_refresh_rate >= 59.0:
+		target_hz = xr_interface.display_refresh_rate
+	Engine.physics_ticks_per_second = clampi(int(round(target_hz)), 60, 120)
 	_vr_active = true
 	active_platform = PLATFORM_QUEST3 if is_quest_standalone() else PLATFORM_PCVR
 	vr_platform_detected.emit(active_platform)
@@ -127,15 +130,16 @@ func _configure_quest3_refresh_rate() -> void:
 	if rates.is_empty():
 		return
 	var chosen := 0.0
+	# Default Quest 3 standalone to 72 Hz for stable thermal & frame-time headroom.
 	for r_v in rates:
 		var r := float(r_v)
-		if absf(r - 90.0) < 2.0:
+		if absf(r - 72.0) < 2.0:
 			chosen = r
 			break
 	if chosen <= 0.0:
 		for r_v in rates:
 			var r := float(r_v)
-			if absf(r - 72.0) < 2.0:
+			if absf(r - 90.0) < 2.0:
 				chosen = r
 				break
 	if chosen <= 0.0:
@@ -153,6 +157,7 @@ func exit_vr() -> void:
 		xr_interface.uninitialize()
 	if not is_quest_standalone():
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+	Engine.physics_ticks_per_second = 60
 	_vr_active = false
 	_xr_origin = null
 	_xr_camera = null

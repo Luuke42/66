@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Builds, in glTF model space (+Y up, +Z forward, feet at Y = 0):
 ## - Body GLB (`male` / `female`) conformed to the 69-bone Order66Rig.
-## - Head GLB (9 options) mounted on the `Head` bone via BoneAttachment3D (Head-pivot origin by default),
+## - Head GLB (4 options) mounted on the `Head` bone via BoneAttachment3D (Head-pivot origin by default),
 ##   using `res://assets/characters/heads_manifest.json` overrides when present.
 ## - Hood GLB (`up` / `down`) mounted on the `Head` bone (skinned parts are bound to the body skeleton instead).
 ## - Brown robe tint (albedo multiply on robe/cloth surfaces).
@@ -42,6 +42,7 @@ const NON_ROBE_KEYWORDS := [
 	"metal", "leather", "boot", "belt", "buckle", "lekku", "montral", "horn", "mask", "glove",
 ]
 const OUTER_ROBE_KEYWORDS := ["outer rove", "outer_rove", "outer_robe", "outer robe", "jedi_outer_robe_wool"]
+const OUTER_TUNIC_COVERED_KEYWORDS := ["outer tunic covered", "outer_tunic_covered"]
 const BUILTIN_HOOD_KEYWORDS := ["hooddown", "hood_down", "hood-down"]
 
 ## Minimal canonical socket bones (glTF model space) used when rig_spec.json can't be read.
@@ -437,7 +438,7 @@ func _compute_unboned_mount(man: Dictionary, inst: Node3D) -> Transform3D:
 
 func _part_transform(man: Dictionary, origin_model: Vector3) -> Transform3D:
 	var offset := Vector3.ZERO
-	for key in ["offset", "mount_offset", "neck_offset"]:
+	for key in ["mount_offset_godot", "offset", "mount_offset", "neck_offset"]:
 		if man.has(key):
 			offset = _to_vec3(man[key], Vector3.ZERO)
 			break
@@ -537,6 +538,11 @@ func _tint_mesh(mi: MeshInstance3D, tint: Color, require_robe_keyword: bool) -> 
 		if base == null:
 			continue
 		var label := _surface_label(mi, s)
+		# Never let baked hem-weight COLOR_0 darken fallback StandardMaterial3D cloth surfaces.
+		if _matches_keywords(label, ROBE_KEYWORDS):
+			base.vertex_color_use_as_albedo = false
+			if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+				base.cull_mode = BaseMaterial3D.CULL_DISABLED
 		if require_robe_keyword:
 			if not _matches_keywords(label, ROBE_KEYWORDS):
 				mi.set_surface_override_material(s, null)
@@ -551,6 +557,9 @@ func _tint_mesh(mi: MeshInstance3D, tint: Color, require_robe_keyword: bool) -> 
 		var dup: BaseMaterial3D = _tint_cache.get(key, null)
 		if dup == null:
 			dup = base.duplicate() as BaseMaterial3D
+			dup.vertex_color_use_as_albedo = false
+			if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+				dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 			dup.albedo_color = Color(base.albedo_color.r * tint.r, base.albedo_color.g * tint.g, base.albedo_color.b * tint.b, base.albedo_color.a)
 			_tint_cache[key] = dup
 		mi.set_surface_override_material(s, dup)
@@ -589,8 +598,18 @@ func _apply_outer_robe_visibility(wear_robe: bool, effective_hood: String) -> vo
 		if mi.mesh != null:
 			for s in mi.mesh.get_surface_count():
 				label += " " + _surface_label(mi, s)
-		if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+		if _matches_keywords(label, OUTER_TUNIC_COVERED_KEYWORDS):
+			# Hide tunic faces covered by Outer rove when robed (0.0mm poke-through + cuts overdraw),
+			# and show them seamlessly when wear_robe = false.
+			mi.visible = not wear_robe
+		elif _matches_keywords(label, OUTER_ROBE_KEYWORDS):
 			mi.visible = wear_robe
+			if mi.mesh != null:
+				for s in mi.mesh.get_surface_count():
+					var bm := mi.mesh.surface_get_material(s) as BaseMaterial3D
+					if bm != null:
+						bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+						bm.vertex_color_use_as_albedo = false
 		elif _matches_keywords(label, BUILTIN_HOOD_KEYWORDS):
 			mi.visible = wear_robe and effective_hood != "none"
 

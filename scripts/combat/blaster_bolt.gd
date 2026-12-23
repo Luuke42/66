@@ -24,6 +24,15 @@ const SHOOTER_CHEST_OFFSET := Vector3(0.0, 1.25, 0.0)
 const BOLT_COLOR := Color(0.32, 0.6, 1.0)
 const BOLT_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
 const MAX_PASS_THROUGH := 4
+const LIGHT_RANGE_PC := 9.5
+const LIGHT_RANGE_MOBILE := 7.2
+const LIGHT_ENERGY_PC := 5.6
+const LIGHT_ENERGY_MOBILE := 4.4
+const LIGHT_ATTENUATION := 1.25
+const MAX_ACTIVE_LIGHTS_PC := 18
+const MAX_ACTIVE_LIGHTS_MOBILE := 8
+
+static var _active_lit_bolts: Array[BlasterBolt] = []
 
 @export var speed: float = DEFAULT_SPEED
 @export var damage: float = DEFAULT_DAMAGE
@@ -46,6 +55,9 @@ var _core_material: Material
 var _glow_material: Material
 var _light: OmniLight3D
 var _visual: Node3D
+var _base_light_energy: float = LIGHT_ENERGY_PC
+var _flicker_phase: float = 0.0
+var _has_light_slot: bool = true
 
 
 func _ready() -> void:
@@ -61,7 +73,12 @@ func _ready() -> void:
 	if direction.length_squared() < 0.0001:
 		direction = -global_basis.z
 	direction = direction.normalized()
+	_acquire_light_slot()
 	_orient()
+
+
+func _exit_tree() -> void:
+	_release_light_slot()
 
 
 ## Factory: creates, parents, and launches a bolt.
@@ -91,7 +108,10 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 	var body := shooter_node as CollisionObject3D
 	if body != null:
 		_exclude.append(body.get_rid())
+	_acquire_light_slot()
 	_orient()
+	if AudioManager.has_method("report_noise"):
+		AudioManager.report_noise(origin, 35.0, team_name)
 
 
 # ==============================================================================
@@ -105,8 +125,13 @@ func _physics_process(delta: float) -> void:
 	if _age >= lifetime:
 		_expire()
 		return
+	if _light != null and _has_light_slot and _light.visible:
+		_light.light_energy = _base_light_energy * (0.90 + 0.14 * sin(_age * 78.0 + _flicker_phase))
 	var from := global_position
 	var to := from + direction * speed * delta
+	# P0-5: Swept segment-to-segment test against active VR blades BEFORE world/character raycasts.
+	if _try_vr_blade_intercept(from, to):
+		return
 	var world := get_world_3d()
 	if world == null or world.direct_space_state == null:
 		global_position = to
@@ -128,6 +153,39 @@ func _physics_process(delta: float) -> void:
 		_handle_hit(col, hit["position"], hit["normal"])
 		return
 	global_position = to
+
+
+func _try_vr_blade_intercept(from: Vector3, to: Vector3) -> bool:
+	if not is_inside_tree() or team == "jedi" or was_deflected:
+		return false
+	for blade_node in get_tree().get_nodes_in_group("vr_blades"):
+		if blade_node == null or not is_instance_valid(blade_node) or not blade_node.has_method("get_vr_blade_sweep"):
+			continue
+		var sweep: Dictionary = blade_node.call("get_vr_blade_sweep")
+		if not bool(sweep.get("ignited", false)):
+			continue
+		var owner_jedi = sweep.get("jedi", null)
+		if owner_jedi != null and is_instance_valid(owner_jedi) and owner_jedi == shooter:
+			continue
+		var radius := float(sweep.get("radius", 0.12))
+		var cur_base: Vector3 = sweep.get("base", Vector3.ZERO)
+		var cur_tip: Vector3 = sweep.get("tip", Vector3.ZERO)
+		var prev_base: Vector3 = sweep.get("prev_base", cur_base)
+		var prev_tip: Vector3 = sweep.get("prev_tip", cur_tip)
+		var pts_cur := Lightsaber.closest_points_segments(from, to, cur_base, cur_tip)
+		var d_cur := pts_cur[0].distance_to(pts_cur[1])
+		var best_d := d_cur
+		var best_pt := pts_cur[1]
+		var pts_prev := Lightsaber.closest_points_segments(from, to, prev_base, prev_tip)
+		var d_prev := pts_prev[0].distance_to(pts_prev[1])
+		if d_prev < best_d:
+			best_d = d_prev
+			best_pt = pts_prev[1]
+		if best_d <= radius:
+			var res: String = str(blade_node.call("on_swept_bolt_hit", self, best_pt))
+			if res == "perfect" or res == "block":
+				return true
+	return false
 
 
 func _should_pass_through(col: Object) -> bool:
@@ -153,6 +211,7 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		c.set_pending_damage_kind("deflect" if was_deflected else "blaster")
 		c.apply_damage(damage, shooter, pos, kb)
 		VfxManager.spawn_spark_burst(pos, bolt_color.lerp(Color(1, 1, 1), 0.35), 8)
+		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
 		bolt_hit.emit(c, pos)
 		_expire()
 		return
@@ -160,10 +219,12 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 	if prop != null:
 		prop.apply_impulse(direction * 1.6, pos - prop.global_position)
 		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.82, 0.5), 8)
+		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
 		bolt_hit.emit(prop, pos)
 		_expire()
 		return
 	VfxManager.spawn_spark_burst(pos + normal * 0.02, Color(1.0, 0.78, 0.45), 9)
+	VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
 	bolt_hit.emit(col as Node, pos)
 	_expire()
 
@@ -172,15 +233,38 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 # DEFLECTION
 # ==============================================================================
 
-## Direction from `from_pos` straight back to the original shooter's chest.
+## Direction from `from_pos` straight back to the original shooter's chest (or nearest living hostile within 25 deg).
 func compute_perfect_return_dir(from_pos: Vector3) -> Vector3:
 	var target := original_shooter if original_shooter != null and is_instance_valid(original_shooter) else shooter
-	if target != null and is_instance_valid(target) and target.is_inside_tree():
+	var target_char := target as CharacterBase
+	var target_alive := target != null and is_instance_valid(target) and target.is_inside_tree() and (target_char == null or not target_char.is_dead)
+	if target_alive:
 		var aim := target.global_position + SHOOTER_CHEST_OFFSET
 		var d := aim - from_pos
 		if d.length_squared() > 0.0001:
 			return d.normalized()
-	return -direction
+	# P2-9: Original shooter is dead — retarget a living hostile inside a 25 deg cone around -direction.
+	var base_dir := -direction.normalized() if direction.length_squared() > 0.0001 else Vector3.FORWARD
+	if is_inside_tree():
+		var cos_cone := cos(deg_to_rad(25.0))
+		var best_dir := Vector3.ZERO
+		var best_dot := cos_cone
+		for n in get_tree().get_nodes_in_group("trooper"):
+			var c := n as CharacterBase
+			if c == null or c.is_dead or c.team == "jedi":
+				continue
+			var to := (c.get_chest_position() - from_pos)
+			var lsq := to.length_squared()
+			if lsq < 0.25 or lsq > 4900.0:
+				continue
+			var nd := to / sqrt(lsq)
+			var dt := nd.dot(base_dir)
+			if dt > best_dot:
+				best_dot = dt
+				best_dir = nd
+		if best_dir != Vector3.ZERO:
+			return best_dir
+	return base_dir
 
 
 ## Safe held-block deflection: rotated 25..55 deg away from the shooter line (never straight back).
@@ -223,10 +307,12 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 		AudioManager.play_3d("blaster_deflect_perfect", pos, -1.0)
 		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.82, 0.3), 16)
 		VfxManager.spawn_spark_burst(pos, Color(0.4, 0.95, 1.0), 12)
+		VfxManager.spawn_impact_flash(pos, Color(0.55, 0.92, 1.0), 8.0, 9.0, 0.18)
 		_set_color(Color(0.55, 0.85, 1.0), 1.35)
 	else:
 		AudioManager.play_3d("blaster_deflect", pos, -2.0)
 		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.86, 0.5), 10)
+		VfxManager.spawn_impact_flash(pos, Color(0.75, 0.90, 1.0), 5.5, 6.8, 0.13)
 	_orient()
 	bolt_deflected.emit(deflector, perfect)
 
@@ -258,12 +344,7 @@ func _build_visuals() -> void:
 		if child is MeshInstance3D:
 			_light = OmniLight3D.new()
 			_light.name = "BoltLight"
-			_light.shadow_enabled = false
-			_light.omni_range = 3.2
-			_light.light_energy = 1.5
-			_light.light_specular = 0.65
-			_light.light_volumetric_fog_energy = 1.6
-			_light.light_color = bolt_color
+			_configure_bolt_light()
 			add_child(_light)
 			return
 	_visual = Node3D.new()
@@ -327,13 +408,77 @@ func _build_visuals() -> void:
 
 	_light = OmniLight3D.new()
 	_light.name = "BoltLight"
-	_light.shadow_enabled = false
-	_light.omni_range = 3.2
-	_light.light_energy = 1.5
-	_light.light_specular = 0.65
-	_light.light_volumetric_fog_energy = 1.6
+	_configure_bolt_light()
 	_visual.add_child(_light)
 	_set_color(bolt_color, 1.0)
+
+
+func _is_mobile_light_budget() -> bool:
+	return XRManager.is_vr_active or RenderingServer.get_current_rendering_method() == "mobile"
+
+
+func _configure_bolt_light() -> void:
+	if _light == null:
+		return
+	var is_mobile := _is_mobile_light_budget()
+	_light.shadow_enabled = false
+	_light.omni_range = LIGHT_RANGE_MOBILE if is_mobile else LIGHT_RANGE_PC
+	_base_light_energy = LIGHT_ENERGY_MOBILE if is_mobile else LIGHT_ENERGY_PC
+	_light.light_energy = _base_light_energy
+	_light.omni_attenuation = LIGHT_ATTENUATION
+	_light.light_specular = 1.0
+	_light.light_volumetric_fog_energy = 2.6
+	_light.light_color = bolt_color
+	_flicker_phase = _rng.randf_range(0.0, TAU)
+
+
+func _acquire_light_slot() -> void:
+	if _light == null:
+		return
+	var i := _active_lit_bolts.size() - 1
+	while i >= 0:
+		var other := _active_lit_bolts[i]
+		if other == null or not is_instance_valid(other) or not other._alive or other.is_queued_for_deletion():
+			_active_lit_bolts.remove_at(i)
+		i -= 1
+	if _active_lit_bolts.has(self):
+		_has_light_slot = true
+		_light.visible = true
+		return
+	var cap := MAX_ACTIVE_LIGHTS_MOBILE if _is_mobile_light_budget() else MAX_ACTIVE_LIGHTS_PC
+	while _active_lit_bolts.size() >= cap:
+		var evict_idx := 0
+		var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() and get_viewport() != null else null
+		if cam != null:
+			var cam_pos := cam.global_position
+			var worst_dist_sq := -1.0
+			for j in _active_lit_bolts.size():
+				var cand := _active_lit_bolts[j]
+				if cand == null or not is_instance_valid(cand):
+					evict_idx = j
+					break
+				var dsq := cand.global_position.distance_squared_to(cam_pos)
+				if dsq > worst_dist_sq:
+					worst_dist_sq = dsq
+					evict_idx = j
+		var evicted := _active_lit_bolts[evict_idx]
+		_active_lit_bolts.remove_at(evict_idx)
+		if evicted != null and is_instance_valid(evicted):
+			evicted._has_light_slot = false
+			if evicted._light != null and is_instance_valid(evicted._light):
+				evicted._light.visible = false
+	_active_lit_bolts.append(self)
+	_has_light_slot = true
+	_light.visible = true
+
+
+func _release_light_slot() -> void:
+	var idx := _active_lit_bolts.find(self)
+	if idx >= 0:
+		_active_lit_bolts.remove_at(idx)
+	_has_light_slot = false
+	if _light != null and is_instance_valid(_light):
+		_light.visible = false
 
 
 func _set_color(color: Color, energy_scale: float) -> void:
@@ -351,8 +496,12 @@ func _set_color(color: Color, energy_scale: float) -> void:
 	if gs != null:
 		gs.albedo_color = Color(color.r * 2.5, color.g * 2.5, color.b * 2.5, 0.45)
 	if _light != null:
+		var is_mobile := _is_mobile_light_budget()
+		var base_range := LIGHT_RANGE_MOBILE if is_mobile else LIGHT_RANGE_PC
+		_base_light_energy = (LIGHT_ENERGY_MOBILE if is_mobile else LIGHT_ENERGY_PC) * energy_scale
 		_light.light_color = color
-		_light.light_energy = 1.4 * energy_scale
+		_light.light_energy = _base_light_energy
+		_light.omni_range = base_range * (1.15 if energy_scale > 1.1 else 1.0)
 
 
 func _orient() -> void:
@@ -370,5 +519,6 @@ func _expire() -> void:
 	if not _alive:
 		return
 	_alive = false
+	_release_light_slot()
 	set_physics_process(false)
 	queue_free()

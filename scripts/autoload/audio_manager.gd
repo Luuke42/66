@@ -1,15 +1,32 @@
 extends Node
-## Pooled 3D and 2D audio playback manager for procedural SFX.
+## Pooled 3D and 2D audio playback manager for procedural SFX (v1.4.0).
+##
+## - 48-voice direct 3D pool with distance culling, priority voice stealing
+##   (first idle -> lowest priority [footstep 0 .. force 4] -> farthest) and per-sound caps
+##   (trooper footsteps <= 6, DC-15S blasters <= 12).
+## - 3D voices play DRY on "SFX_Direct"; room reverb is added by Area3D acoustic zones on the
+##   dedicated reverb collision layer (1 << 9 = 512) whose buses are pure wet (dry 0 / wet 1).
+## - 16-voice distant echo pool (pause-safe delayed tails).
+## - Master AudioEffectHardLimiter (-0.8 dB ceiling).
+## - 2D UI player (max_polyphony 8) + stinger player + two crossfading music players, all
+##   PROCESS_MODE_ALWAYS so UI clicks and music keep working while the tree is paused.
+## - 1.5 s music crossfade, 10 dB music ducking under stingers, user volume settings.
+## - `noise_reported` signal for AI hearing (blaster fire, saber hits/clashes, Force push).
+
+signal noise_reported(pos: Vector3, radius: float, source_team: String)
 
 const SFX_NAMES := [
 	"saber_hum", "saber_ignite", "saber_retract",
 	"saber_swing_light", "saber_swing_heavy", "saber_hit",
+	"saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4", "saber_scrape_loop",
 	"blaster_dc15s", "blaster_deflect", "blaster_deflect_perfect",
 	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
 	"footstep_jedi", "footstep_trooper", "dodge_roll", "vault_climb",
 	"melee_bash", "fire_crackle", "night_wind", "flashlight_click",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
+
+const SABER_CLASH_SFX := ["saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4"]
 
 const MUSIC_TRACKS := {
 	"beethoven_7_allegretto": "res://assets/audio/beethoven_7_allegretto.mp3",
@@ -25,6 +42,11 @@ const ACOUSTIC_BUS_NAMES := [
 	"SFX_Distant_Echo",
 ]
 
+## Buses fed exclusively by Area3D reverb sends (pure wet).
+const REVERB_BUS_NAMES := ["SFX_Cathedral_Hall", "SFX_Cloister", "SFX_Exterior"]
+## Buses scaled by the user's SFX volume slider.
+const SFX_VOLUME_BUSES := ["SFX_Direct", "SFX_Cathedral_Hall", "SFX_Cloister", "SFX_Exterior", "SFX_Distant_Echo"]
+
 const ECHOING_COMBAT_SFX := [
 	"blaster_dc15s",
 	"blaster_deflect",
@@ -34,22 +56,65 @@ const ECHOING_COMBAT_SFX := [
 	"saber_ignite",
 	"saber_hit",
 	"saber_swing_heavy",
+	"saber_clash_1",
+	"saber_clash_2",
+	"saber_clash_3",
+	"saber_clash_4",
 	"melee_bash",
 ]
+
+const STINGER_SFX := ["victory_jedi", "victory_trooper"]
+
+## Dedicated physics layer used by Area3D acoustic reverb zones (bit 10, value 512).
+const REVERB_AREA_LAYER := 1 << 9
 
 const DIRECT_POOL_SIZE := 48
 const ECHO_POOL_SIZE := 16
 const SPEED_OF_SOUND := 343.0
 const ECHO_COOLDOWN_MSEC := 65
+const ECHO_MAX_DISTANCE := 170.0
+const DIRECT_MAX_DISTANCE := 140.0
+const LOCAL_MAX_DISTANCE := 52.0
+const MASTER_CEILING_DB := -0.8
+const MUSIC_CROSSFADE_SEC := 1.5
+const MUSIC_SILENT_DB := -60.0
+const STINGER_DUCK_DB := -10.0
+
+const PRIORITY_FOOTSTEP := 0
+const PRIORITY_AMBIENT := 1
+const PRIORITY_WEAPON := 2
+const PRIORITY_SABER := 3
+const PRIORITY_FORCE := 4
+
+## Per-sound simultaneous voice caps (0 / missing = uncapped).
+const SOUND_CAPS := {
+	"footstep_trooper": 6,
+	"footstep_jedi": 6,
+	"blaster_dc15s": 12,
+}
 
 var _streams: Dictionary = {}
+var _priority_map: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
+var _voice_name: PackedStringArray = PackedStringArray()
+var _voice_prio: PackedInt32Array = PackedInt32Array()
 var _pool_idx: int = 0
 var _pool_echo: Array[AudioStreamPlayer3D] = []
 var _echo_idx: int = 0
 var _last_echo_msec: int = 0
 var _player_2d: AudioStreamPlayer
-var _music_player: AudioStreamPlayer
+var _stinger_player: AudioStreamPlayer
+var _music_players: Array[AudioStreamPlayer] = []
+var _music_active: int = 0
+var _music_target_db: float = -12.0
+var _music_tween: Tween
+var _duck_tween: Tween
+var _duck_db: float = 0.0
+var _occlusion_query: PhysicsRayQueryParameters3D
+
+var master_volume_linear: float = 1.0
+var music_volume_linear: float = 1.0
+var sfx_volume_linear: float = 1.0
 
 
 func _ready() -> void:
@@ -58,6 +123,7 @@ func _ready() -> void:
 		var path := "res://assets/audio/%s.wav" % sfx
 		if ResourceLoader.exists(path):
 			_streams[sfx] = load(path)
+		_priority_map[sfx] = _compute_priority(str(sfx))
 	for track_name in MUSIC_TRACKS.keys():
 		var mpath: String = MUSIC_TRACKS[track_name]
 		if ResourceLoader.exists(mpath):
@@ -66,21 +132,28 @@ func _ready() -> void:
 				(mstream as AudioStreamMP3).loop = true
 			if mstream != null:
 				_streams[track_name] = mstream
+	_occlusion_query = PhysicsRayQueryParameters3D.new()
+	_occlusion_query.collision_mask = 1
+	_occlusion_query.collide_with_areas = false
+	_voice_name.resize(DIRECT_POOL_SIZE)
+	_voice_prio.resize(DIRECT_POOL_SIZE)
 	for i in DIRECT_POOL_SIZE:
 		var p := AudioStreamPlayer3D.new()
 		p.name = "Pool3D_%d" % i
-		p.max_distance = 140.0
+		p.max_distance = DIRECT_MAX_DISTANCE
 		p.unit_size = 11.5
 		p.attenuation_filter_cutoff_hz = 3200.0
 		p.attenuation_filter_db = -14.0
-		p.area_mask = 1
-		p.bus = "SFX_Cathedral_Hall"
+		p.area_mask = REVERB_AREA_LAYER
+		p.bus = "SFX_Direct"
 		add_child(p)
 		_pool_3d.append(p)
+		_voice_name[i] = ""
+		_voice_prio[i] = 0
 	for i in ECHO_POOL_SIZE:
 		var ep := AudioStreamPlayer3D.new()
 		ep.name = "Echo3D_%d" % i
-		ep.max_distance = 170.0
+		ep.max_distance = ECHO_MAX_DISTANCE
 		ep.unit_size = 24.0
 		ep.attenuation_filter_cutoff_hz = 1800.0
 		ep.attenuation_filter_db = -10.0
@@ -89,15 +162,47 @@ func _ready() -> void:
 		add_child(ep)
 		_pool_echo.append(ep)
 	_player_2d = AudioStreamPlayer.new()
+	_player_2d.name = "UIPlayer2D"
 	_player_2d.bus = "SFX_Direct"
+	_player_2d.max_polyphony = 8
+	_player_2d.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_player_2d)
-	_music_player = AudioStreamPlayer.new()
-	_music_player.bus = "Music"
-	_music_player.finished.connect(func():
-		if is_instance_valid(_music_player) and _music_player.stream != null and DisplayServer.get_name() != "headless":
-			_music_player.play()
-	)
-	add_child(_music_player)
+	_stinger_player = AudioStreamPlayer.new()
+	_stinger_player.name = "StingerPlayer"
+	_stinger_player.bus = "SFX_Direct"
+	_stinger_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_stinger_player)
+	for i in 2:
+		var mp := AudioStreamPlayer.new()
+		mp.name = "MusicPlayer_%d" % i
+		mp.bus = "Music"
+		mp.process_mode = Node.PROCESS_MODE_ALWAYS
+		mp.volume_db = MUSIC_SILENT_DB
+		var idx := i
+		mp.finished.connect(func():
+			_on_music_finished(idx)
+		)
+		add_child(mp)
+		_music_players.append(mp)
+	_init_volume_from_config()
+
+
+func _compute_priority(sfx_name: String) -> int:
+	if sfx_name.begins_with("footstep"):
+		return PRIORITY_FOOTSTEP
+	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "dodge_roll", "vault_climb", "saber_hum"]:
+		return PRIORITY_AMBIENT
+	if sfx_name == "blaster_dc15s" or sfx_name == "melee_bash":
+		return PRIORITY_WEAPON
+	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect"):
+		return PRIORITY_SABER
+	if sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
+		return PRIORITY_FORCE
+	return PRIORITY_WEAPON
+
+
+func get_sound_priority(sfx_name: String) -> int:
+	return int(_priority_map.get(sfx_name, _compute_priority(sfx_name)))
 
 
 func _ensure_bus(bus_name: String, send_to: String = "Master") -> int:
@@ -110,29 +215,47 @@ func _ensure_bus(bus_name: String, send_to: String = "Master") -> int:
 	return idx
 
 
-func _setup_acoustic_buses() -> void:
-	# Gentle master limiter so 28 echoing blasters + Force pushes never clip.
+func _setup_master_limiter() -> void:
 	var master_idx := AudioServer.get_bus_index("Master")
-	if master_idx >= 0 and AudioServer.get_bus_effect_count(master_idx) == 0:
-		var lim := AudioEffectLimiter.new()
-		lim.ceiling_db = -0.8
-		lim.threshold_db = -2.0
+	if master_idx < 0:
+		return
+	var has_hard := false
+	for i in range(AudioServer.get_bus_effect_count(master_idx) - 1, -1, -1):
+		var fx := AudioServer.get_bus_effect(master_idx, i)
+		if fx == null:
+			continue
+		# Remove the deprecated soft limiter (compare by class name: no deprecated type reference).
+		if fx.get_class() == "AudioEffectLimiter":
+			AudioServer.remove_bus_effect(master_idx, i)
+			continue
+		var hl := fx as AudioEffectHardLimiter
+		if hl != null:
+			hl.ceiling_db = MASTER_CEILING_DB
+			has_hard = true
+	if not has_hard:
+		var lim := AudioEffectHardLimiter.new()
+		lim.ceiling_db = MASTER_CEILING_DB
+		lim.pre_gain_db = 0.0
+		lim.release = 0.12
 		AudioServer.add_bus_effect(master_idx, lim)
+
+
+func _setup_acoustic_buses() -> void:
+	# Transparent master brickwall so 28 echoing blasters + Force pushes never clip.
+	_setup_master_limiter()
 
 	# Clean un-reverbed music bus for Beethoven 7 Allegretto.
 	_ensure_bus("Music", "Master")
-	# Punchy dry bus for close-range transients & UI SFX.
+	# Dry bus for ALL direct 3D voices + UI. Room reverb arrives via Area3D sends (layer 512).
 	_ensure_bus("SFX_Direct", "Master")
 
-	# Grand Hall / Archives / High Council cavernous marble acoustics.
+	# Grand Hall / Archives / High Council cavernous marble acoustics (pure wet send bus).
 	var hall_idx := _ensure_bus("SFX_Cathedral_Hall", "Master")
 	if AudioServer.get_bus_effect_count(hall_idx) == 0:
 		var rev := AudioEffectReverb.new()
 		rev.room_size = 0.88
 		rev.damping = 0.28
 		rev.spread = 0.92
-		rev.wet = 0.46
-		rev.dry = 0.74
 		rev.predelay_msec = 38.0
 		rev.predelay_feedback = 0.35
 		rev.hipass = 0.08
@@ -156,8 +279,6 @@ func _setup_acoustic_buses() -> void:
 		crev.room_size = 0.64
 		crev.damping = 0.48
 		crev.spread = 0.80
-		crev.wet = 0.42
-		crev.dry = 0.78
 		crev.predelay_msec = 24.0
 		crev.predelay_feedback = 0.25
 		AudioServer.add_bus_effect(cloister_idx, crev)
@@ -169,8 +290,6 @@ func _setup_acoustic_buses() -> void:
 		erev.room_size = 0.72
 		erev.damping = 0.22
 		erev.spread = 0.95
-		erev.wet = 0.30
-		erev.dry = 0.85
 		erev.predelay_msec = 92.0
 		erev.predelay_feedback = 0.24
 		AudioServer.add_bus_effect(ext_idx, erev)
@@ -182,7 +301,18 @@ func _setup_acoustic_buses() -> void:
 		edel.tap2_active = false
 		AudioServer.add_bus_effect(ext_idx, edel)
 
-	# Dedicated multi-room cross-hall booming echo tail.
+	# Enforce pure-wet reverb on every room send bus (also fixes buses from older layouts).
+	for bus_name in REVERB_BUS_NAMES:
+		var bi := AudioServer.get_bus_index(bus_name)
+		if bi < 0:
+			continue
+		for e in AudioServer.get_bus_effect_count(bi):
+			var rv := AudioServer.get_bus_effect(bi, e) as AudioEffectReverb
+			if rv != null:
+				rv.dry = 0.0
+				rv.wet = 1.0
+
+	# Dedicated multi-room cross-hall booming echo tail (fed directly by the echo pool).
 	var dist_idx := _ensure_bus("SFX_Distant_Echo", "Master")
 	if AudioServer.get_bus_effect_count(dist_idx) == 0:
 		var lpf := AudioEffectLowPassFilter.new()
@@ -213,12 +343,17 @@ func _setup_acoustic_buses() -> void:
 		AudioServer.add_bus_effect(dist_idx, ddel)
 
 
+## Room reverb bus that covers `pos` (used by Area3D acoustic zones / tests).
 func get_acoustic_bus_for_position(pos: Vector3) -> String:
 	if pos.z >= 28.0:
 		return "SFX_Exterior"
 	if pos.x <= -14.0:
 		return "SFX_Cloister"
 	return "SFX_Cathedral_Hall"
+
+
+func get_reverb_area_layer() -> int:
+	return REVERB_AREA_LAYER
 
 
 func compute_echo_delay_sec(distance_m: float) -> float:
@@ -237,58 +372,184 @@ func get_echo_pool_size() -> int:
 	return _pool_echo.size()
 
 
+# ==============================================================================
+# VOLUME SETTINGS
+# ==============================================================================
+
+func _init_volume_from_config() -> void:
+	var m := 1.0
+	var mu := 1.0
+	var s := 1.0
+	var cfg: Node = get_node_or_null("/root/GameConfig")
+	if cfg != null:
+		if "master_volume" in cfg:
+			m = float(cfg.get("master_volume"))
+		if "music_volume" in cfg:
+			mu = float(cfg.get("music_volume"))
+		if "sfx_volume" in cfg:
+			s = float(cfg.get("sfx_volume"))
+	apply_volume_settings(m, mu, s)
+
+
+## Applies linear 0..1 user volumes to Master / Music / all SFX buses.
+func apply_volume_settings(master: float, music: float, sfx: float) -> void:
+	master_volume_linear = clampf(master, 0.0, 1.0)
+	music_volume_linear = clampf(music, 0.0, 1.0)
+	sfx_volume_linear = clampf(sfx, 0.0, 1.0)
+	_set_bus_linear("Master", master_volume_linear, 0.0)
+	_apply_music_bus_volume()
+	for bus_name in SFX_VOLUME_BUSES:
+		_set_bus_linear(bus_name, sfx_volume_linear, 0.0)
+
+
+func _apply_music_bus_volume() -> void:
+	_set_bus_linear("Music", music_volume_linear, _duck_db)
+
+
+func _set_bus_linear(bus_name: String, linear: float, extra_db: float) -> void:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return
+	if linear <= 0.001:
+		AudioServer.set_bus_mute(idx, true)
+		return
+	AudioServer.set_bus_mute(idx, false)
+	AudioServer.set_bus_volume_db(idx, linear_to_db(linear) + extra_db)
+
+
+func _set_duck_db(v: float) -> void:
+	_duck_db = v
+	_apply_music_bus_volume()
+
+
+# ==============================================================================
+# MUSIC (1.5 s two-player crossfade)
+# ==============================================================================
+
 func play_music(track_name: String = "beethoven_7_allegretto", volume_db: float = -12.0) -> void:
-	if DisplayServer.get_name() == "headless":
+	if DisplayServer.get_name() == "headless" or _music_players.is_empty():
 		return
 	var stream: AudioStream = _streams.get(track_name, null)
 	if stream == null and track_name != "temple_ambient_theme":
 		stream = _streams.get("temple_ambient_theme", null)
 	if stream == null:
 		return
-	if _music_player.stream == stream and _music_player.playing:
-		_music_player.volume_db = volume_db
+	_music_target_db = volume_db
+	var cur := _music_players[_music_active]
+	if cur.stream == stream and cur.playing:
+		_kill_music_tween()
+		_music_tween = _make_unpausable_tween()
+		_music_tween.tween_property(cur, "volume_db", volume_db, 0.35)
 		return
-	_music_player.stream = stream
-	_music_player.volume_db = volume_db
-	_music_player.play()
+	var nxt_idx := 1 - _music_active
+	var nxt := _music_players[nxt_idx]
+	nxt.stream = stream
+	nxt.volume_db = MUSIC_SILENT_DB if cur.playing else volume_db
+	nxt.play()
+	var old := cur
+	_music_active = nxt_idx
+	_kill_music_tween()
+	if not old.playing:
+		return
+	_music_tween = _make_unpausable_tween()
+	_music_tween.set_parallel(true)
+	_music_tween.tween_property(nxt, "volume_db", volume_db, MUSIC_CROSSFADE_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_music_tween.tween_property(old, "volume_db", MUSIC_SILENT_DB, MUSIC_CROSSFADE_SEC).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	_music_tween.chain().tween_callback(old.stop)
 
 
-func stop_music() -> void:
-	if is_instance_valid(_music_player):
-		_music_player.stop()
+func stop_music(fade_sec: float = 0.0) -> void:
+	_kill_music_tween()
+	if fade_sec <= 0.0 or not is_inside_tree():
+		for mp in _music_players:
+			if is_instance_valid(mp):
+				mp.stop()
+		return
+	_music_tween = _make_unpausable_tween()
+	_music_tween.set_parallel(true)
+	for mp in _music_players:
+		if is_instance_valid(mp) and mp.playing:
+			_music_tween.tween_property(mp, "volume_db", MUSIC_SILENT_DB, fade_sec)
+	_music_tween.chain().tween_callback(func():
+		for mp2 in _music_players:
+			if is_instance_valid(mp2):
+				mp2.stop()
+	)
 
+
+func _on_music_finished(idx: int) -> void:
+	if idx != _music_active or idx >= _music_players.size():
+		return
+	var mp := _music_players[idx]
+	if is_instance_valid(mp) and mp.stream != null and DisplayServer.get_name() != "headless":
+		mp.play()
+
+
+func _kill_music_tween() -> void:
+	if _music_tween != null and _music_tween.is_valid():
+		_music_tween.kill()
+	_music_tween = null
+
+
+func _make_unpausable_tween() -> Tween:
+	var tw := create_tween()
+	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	return tw
+
+
+# ==============================================================================
+# 3D PLAYBACK
+# ==============================================================================
 
 func get_stream(sfx_name: String) -> AudioStream:
 	return _streams.get(sfx_name, null)
 
 
-func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.06) -> void:
-	if DisplayServer.get_name() == "headless":
+## Random saber clash variant name ("saber_clash_1".."saber_clash_4").
+func pick_saber_clash_sfx() -> String:
+	return str(SABER_CLASH_SFX[randi() % SABER_CLASH_SFX.size()])
+
+
+func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.06, pitch_scale: float = 1.0) -> void:
+	if DisplayServer.get_name() == "headless" or _pool_3d.is_empty():
 		return
 	var stream: AudioStream = _streams.get(sfx_name, null)
 	if stream == null:
 		return
 	var is_echoing: bool = ECHOING_COMBAT_SFX.has(sfx_name)
+	var max_d := DIRECT_MAX_DISTANCE if is_echoing else LOCAL_MAX_DISTANCE
 	var dist := 0.0
 	var occluded := false
+	var has_listener := false
+	var listener_pos := Vector3.ZERO
 	var vp := get_viewport()
 	var cam := vp.get_camera_3d() if vp != null else null
 	if cam != null and cam.is_inside_tree():
-		var cam_pos := cam.global_position
-		dist = cam_pos.distance_to(world_pos)
+		has_listener = true
+		listener_pos = cam.global_position
+		dist = listener_pos.distance_to(world_pos)
+		# Distance culling: never burn a voice on a sound nobody can hear.
+		if dist > max_d:
+			return
 		if is_echoing and dist > 4.0:
 			var world := cam.get_world_3d()
 			if world != null and world.direct_space_state != null:
-				var q := PhysicsRayQueryParameters3D.create(cam_pos, world_pos, 1)
-				var hit := world.direct_space_state.intersect_ray(q)
+				_occlusion_query.from = listener_pos
+				_occlusion_query.to = world_pos
+				var hit := world.direct_space_state.intersect_ray(_occlusion_query)
 				occluded = not hit.is_empty()
 
-	var p: AudioStreamPlayer3D = _pool_3d[_pool_idx]
-	_pool_idx = (_pool_idx + 1) % _pool_3d.size()
+	var prio := get_sound_priority(sfx_name)
+	var idx := _acquire_voice(sfx_name, prio, dist, listener_pos, has_listener)
+	if idx < 0:
+		return
+	var p: AudioStreamPlayer3D = _pool_3d[idx]
+	p.stop()
 	p.global_position = world_pos
 	p.stream = stream
-	p.bus = get_acoustic_bus_for_position(world_pos)
-	p.max_distance = 140.0 if is_echoing else 52.0
+	p.bus = "SFX_Direct"
+	p.area_mask = REVERB_AREA_LAYER
+	p.max_distance = max_d
 	p.unit_size = 11.5 if is_echoing else 6.0
 	if occluded:
 		p.volume_db = volume_db - 5.5
@@ -296,7 +557,9 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	else:
 		p.volume_db = volume_db
 		p.attenuation_filter_cutoff_hz = 3200.0
-	p.pitch_scale = 1.0 + randf_range(-pitch_var, pitch_var)
+	p.pitch_scale = maxf(0.05, pitch_scale * (1.0 + randf_range(-pitch_var, pitch_var)))
+	_voice_name[idx] = sfx_name
+	_voice_prio[idx] = prio
 	p.play()
 
 	if is_echoing and (occluded or dist > 13.0):
@@ -307,9 +570,57 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 			var echo_vol := volume_db - (3.5 if occluded else 5.5) - clampf(dist * 0.04, 0.0, 5.0)
 			var tree := get_tree()
 			if tree != null:
-				tree.create_timer(delay_sec).timeout.connect(func():
+				# process_always = false: echoes pause with the game instead of firing over the menu.
+				tree.create_timer(delay_sec, false).timeout.connect(func():
 					_spawn_echo_tail(stream, world_pos, echo_vol)
 				)
+
+
+## Footstep helper that finally wires the (previously unused) Jedi footstep SFX.
+func play_footstep(team: String, world_pos: Vector3, volume_db: float = -11.0, pitch_var: float = 0.1) -> void:
+	play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, volume_db, pitch_var)
+
+
+## Voice allocation: per-sound cap -> first idle -> lowest priority -> farthest.
+## Returns -1 when the new sound should be dropped.
+func _acquire_voice(sfx_name: String, prio: int, new_dist: float, listener_pos: Vector3, has_listener: bool) -> int:
+	var n := _pool_3d.size()
+	var cap := int(SOUND_CAPS.get(sfx_name, 0))
+	if cap > 0:
+		var same := 0
+		var far_idx := -1
+		var far_d := -1.0
+		for i in n:
+			var vp3 := _pool_3d[i]
+			if not vp3.playing or _voice_name[i] != sfx_name:
+				continue
+			same += 1
+			var d := vp3.global_position.distance_to(listener_pos) if has_listener else 0.0
+			if d > far_d:
+				far_d = d
+				far_idx = i
+		if same >= cap:
+			if far_idx >= 0 and (not has_listener or far_d >= new_dist):
+				return far_idx
+			return -1
+	for k in n:
+		var j := (_pool_idx + k) % n
+		if not _pool_3d[j].playing:
+			_pool_idx = (j + 1) % n
+			return j
+	var best := -1
+	var best_p := 1 << 30
+	var best_d := -1.0
+	for i in n:
+		var pr := _voice_prio[i]
+		var d2 := _pool_3d[i].global_position.distance_to(listener_pos) if has_listener else 0.0
+		if pr < best_p or (pr == best_p and d2 > best_d):
+			best = i
+			best_p = pr
+			best_d = d2
+	if best < 0 or best_p > prio:
+		return -1
+	return best
 
 
 func play_distant_siege_echo(sfx_name: String, world_pos: Vector3, volume_db: float = -13.0) -> void:
@@ -334,8 +645,44 @@ func _spawn_echo_tail(stream: AudioStream, world_pos: Vector3, volume_db: float)
 	ep.play()
 
 
+## Creates a looping 3D player for a registered SFX (saber hum / scrape, Force grab loop) parented to
+## `parent`. Dry on SFX_Direct with reverb-area sends. Returns null in headless mode or if missing.
+func create_looping_player_3d(sfx_name: String, parent: Node, volume_db: float = 0.0, unit_size: float = 5.0, max_distance: float = 38.0) -> AudioStreamPlayer3D:
+	if DisplayServer.get_name() == "headless" or parent == null:
+		return null
+	var wav := _streams.get(sfx_name, null) as AudioStreamWAV
+	if wav == null:
+		return null
+	var looped := wav.duplicate() as AudioStreamWAV
+	var bytes_per_sample := 2 if looped.format == AudioStreamWAV.FORMAT_16_BITS else 1
+	var channels := 2 if looped.stereo else 1
+	var frames := looped.data.size() / maxi(1, bytes_per_sample * channels)
+	if frames <= 0:
+		return null
+	looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	looped.loop_begin = 0
+	looped.loop_end = frames
+	var p := AudioStreamPlayer3D.new()
+	p.name = "Loop_%s" % sfx_name
+	p.stream = looped
+	p.volume_db = volume_db
+	p.unit_size = unit_size
+	p.max_distance = max_distance
+	p.bus = "SFX_Direct"
+	p.area_mask = REVERB_AREA_LAYER
+	parent.add_child(p)
+	return p
+
+
+# ==============================================================================
+# 2D / UI / STINGERS
+# ==============================================================================
+
 func play_2d(sfx_name: String, volume_db: float = 0.0) -> void:
 	if DisplayServer.get_name() == "headless":
+		return
+	if STINGER_SFX.has(sfx_name):
+		play_stinger(sfx_name, volume_db)
 		return
 	var stream: AudioStream = _streams.get(sfx_name, null)
 	if stream == null:
@@ -343,3 +690,34 @@ func play_2d(sfx_name: String, volume_db: float = 0.0) -> void:
 	_player_2d.stream = stream
 	_player_2d.volume_db = volume_db
 	_player_2d.play()
+
+
+## Plays a victory/event stinger on its own player and ducks the music by 10 dB underneath it.
+func play_stinger(sfx_name: String, volume_db: float = 0.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var stream: AudioStream = _streams.get(sfx_name, null)
+	if stream == null:
+		return
+	_stinger_player.stop()
+	_stinger_player.stream = stream
+	_stinger_player.volume_db = volume_db
+	_stinger_player.play()
+	var hold := maxf(0.2, stream.get_length() - 0.4)
+	if _duck_tween != null and _duck_tween.is_valid():
+		_duck_tween.kill()
+	_duck_tween = _make_unpausable_tween()
+	_duck_tween.tween_method(_set_duck_db, _duck_db, STINGER_DUCK_DB, 0.12)
+	_duck_tween.tween_interval(hold)
+	_duck_tween.tween_method(_set_duck_db, STINGER_DUCK_DB, 0.0, 0.8)
+
+
+# ==============================================================================
+# AI HEARING
+# ==============================================================================
+
+## Broadcasts a gameplay noise event (AI hearing). `source_team` = team that made the noise.
+func report_noise(pos: Vector3, radius: float, source_team: String = "") -> void:
+	if radius <= 0.0:
+		return
+	noise_reported.emit(pos, radius, source_team)

@@ -5,13 +5,13 @@
   "libraries": {
     "jedi": {
       "path": "res://assets/animations/jedi_anim_lib.glb",
-      "clip_count": 27,
-      "size_bytes": 2082744
+      "clip_count": 28,
+      "size_bytes": 2025368
     },
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
       "clip_count": 29,
-      "size_bytes": 2195176
+      "size_bytes": 2164232
     }
   },
   "clips": {
@@ -24,17 +24,31 @@
       "apex_sec": null,
       "footsteps_sec": []
     },
-    "jedi_walk_guard": {
-      "duration_sec": 1.1,
-      "frame_count": 66,
+    "jedi_walk": {
+      "duration_sec": 0.7667,
+      "frame_count": 46,
       "fps": 60,
       "loop": true,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.233,
-        0.8
-      ]
+        0.167,
+        0.567
+      ],
+      "ground_speed_mps": 2.248
+    },
+    "jedi_walk_guard": {
+      "duration_sec": 0.8333,
+      "frame_count": 50,
+      "fps": 60,
+      "loop": true,
+      "hit_window": null,
+      "apex_sec": null,
+      "footsteps_sec": [
+        0.183,
+        0.6
+      ],
+      "ground_speed_mps": 2.011
     },
     "jedi_run": {
       "duration_sec": 0.7,
@@ -46,7 +60,8 @@
       "footsteps_sec": [
         0.217,
         0.55
-      ]
+      ],
+      "ground_speed_mps": 4.058
     },
     "jedi_sprint": {
       "duration_sec": 0.6,
@@ -58,7 +73,8 @@
       "footsteps_sec": [
         0.183,
         0.483
-      ]
+      ],
+      "ground_speed_mps": 4.771
     },
     "jedi_strafe_l": {
       "duration_sec": 1.2,
@@ -70,7 +86,8 @@
       "footsteps_sec": [
         0.417,
         1.117
-      ]
+      ],
+      "ground_speed_mps": 1.15
     },
     "jedi_strafe_r": {
       "duration_sec": 1.1,
@@ -82,7 +99,8 @@
       "footsteps_sec": [
         0.433,
         1.017
-      ]
+      ],
+      "ground_speed_mps": 1.262
     },
     "jedi_attack_light_1": {
       "duration_sec": 0.8,
@@ -350,17 +368,17 @@
       "footsteps_sec": []
     },
     "trooper_walk": {
-      "duration_sec": 1.1667,
-      "frame_count": 70,
+      "duration_sec": 0.8,
+      "frame_count": 48,
       "fps": 60,
       "loop": true,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.083,
-        0.317,
-        0.683
-      ]
+        0.167,
+        0.583
+      ],
+      "ground_speed_mps": 2.139
     },
     "trooper_run": {
       "duration_sec": 0.7,
@@ -372,7 +390,8 @@
       "footsteps_sec": [
         0.283,
         0.617
-      ]
+      ],
+      "ground_speed_mps": 3.4
     },
     "trooper_sprint": {
       "duration_sec": 0.5667,
@@ -384,7 +403,8 @@
       "footsteps_sec": [
         0.233,
         0.5
-      ]
+      ],
+      "ground_speed_mps": 4.198
     },
     "trooper_strafe_l": {
       "duration_sec": 1.15,
@@ -397,7 +417,8 @@
         0.583,
         0.833,
         1.117
-      ]
+      ],
+      "ground_speed_mps": 1.82
     },
     "trooper_strafe_r": {
       "duration_sec": 1.15,
@@ -409,7 +430,8 @@
       "footsteps_sec": [
         0.517,
         1.133
-      ]
+      ],
+      "ground_speed_mps": 1.824
     },
     "trooper_crouch_idle": {
       "duration_sec": 1.8,
@@ -430,7 +452,8 @@
       "footsteps_sec": [
         0.317,
         0.9
-      ]
+      ],
+      "ground_speed_mps": 1.225
     },
     "trooper_cover_low_idle_l": {
       "duration_sec": 1.6,
@@ -460,7 +483,8 @@
       "footsteps_sec": [
         0.167,
         0.683
-      ]
+      ],
+      "ground_speed_mps": 1.118
     },
     "trooper_cover_low_move_r": {
       "duration_sec": 1.1,
@@ -472,7 +496,8 @@
       "footsteps_sec": [
         0.167,
         0.7
-      ]
+      ],
+      "ground_speed_mps": 1.108
     },
     "trooper_cover_high_idle_l": {
       "duration_sec": 1.6,

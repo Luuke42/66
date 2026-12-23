@@ -37,6 +37,7 @@ func _run_all() -> void:
 	await _test_jedi_no_robe_option()
 	await _test_self_updater()
 	await _test_vr_mode_and_trooper_regressions()
+	await _test_v140_audit_and_weight_regressions()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -130,15 +131,15 @@ func _test_match_rules_and_respawns() -> void:
 	match_mgr.call("register_jedi_death", false, 1, true)
 	_assert(not bool(match_mgr.get("match_active")) and str(match_mgr.get("winner")) == "troopers", "0 Jedi triggers Trooper victory")
 
-	# Test Trooper death -> respawns as Trooper; >50 (51) Trooper kills -> Jedi win
+	# Test Trooper death -> respawns as Trooper; 50 Trooper kills -> Jedi win
 	respawns.clear()
 	match_mgr.call("start_match", 4, 28, 50)
-	for i in 50:
+	for i in 49:
 		match_mgr.call("register_trooper_death", false, 1, true)
-	_assert(bool(match_mgr.get("match_active")), "At exactly 50 kills, match stays active (>50 required)")
-	_assert(respawns.size() == 50 and respawns[0] == "trooper", "Dead troopers respawn as troopers")
+	_assert(bool(match_mgr.get("match_active")), "At 49 kills, match stays active (50 required)")
+	_assert(respawns.size() == 49 and respawns[0] == "trooper", "Dead troopers respawn as troopers")
 	match_mgr.call("register_trooper_death", false, 1, true)
-	_assert(not bool(match_mgr.get("match_active")) and str(match_mgr.get("winner")) == "jedi", "51 trooper kills triggers Jedi victory")
+	_assert(not bool(match_mgr.get("match_active")) and str(match_mgr.get("winner")) == "jedi", "50 trooper kills triggers Jedi victory")
 	match_mgr.disconnect("respawn_requested", cb)
 
 
@@ -220,9 +221,9 @@ func _test_combat_and_force_mechanics() -> void:
 	var perfect_res: String = jedi.try_deflect_bolt(bolt)
 	_assert(perfect_res == "perfect", "Timed L1 tap just before bolt triggers 'perfect' deflect", "got=" + perfect_res)
 
-	# Simulate holding defend past the 0.22s perfect window
+	# Simulate holding defend past the 0.22s perfect window (physics clock)
 	if jedi.get("_defend_press_time") != null:
-		jedi.set("_defend_press_time", (Time.get_ticks_msec() / 1000.0) - 0.5)
+		jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.5)
 	jedi.is_defending = true
 	var block_res: String = jedi.try_deflect_bolt(bolt)
 	_assert(block_res == "block", "Held L1 past 0.22s window triggers safe 'block' (not perfect return)", "got=" + block_res)
@@ -769,7 +770,7 @@ func _test_jedi_force_economy() -> void:
 	_assert(p_res == "perfect" and is_equal_approx(f.force_energy, 100.0), "Timed Perfect Deflect costs 0 Force", "res=%s energy=%.1f" % [p_res, f.force_energy])
 
 	# 3. Held block drains 10 Force per bolt
-	jedi.set("_defend_press_time", (Time.get_ticks_msec() / 1000.0) - 0.5)
+	jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.5)
 	jedi.is_defending = true
 	jedi._ai_defend_hold = true
 	var b_res: String = jedi.try_deflect_bolt(bolt)
@@ -801,7 +802,7 @@ func _test_jedi_force_economy() -> void:
 	var gb_res := {"broken": false}
 	f.guard_broken.connect(func(): gb_res["broken"] = true)
 	f.force_energy = 5.0
-	jedi.set("_defend_press_time", (Time.get_ticks_msec() / 1000.0) - 0.5)
+	jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.5)
 	jedi.is_defending = true
 	jedi._ai_defend_hold = true
 	var break_res: String = jedi.try_deflect_bolt(gb_bolt)
@@ -930,7 +931,7 @@ func _test_jedi_no_robe_option() -> void:
 	rng.seed = 42
 	var all_no_robe := true
 	for i in 12:
-		var prof: Dictionary = game_cfg.call("generate_random_jedi_profile", rng)
+		var prof: Dictionary = game_cfg.call("generate_random_jedi_profile", rng, bool(game_cfg.get("npc_jedi_no_robes")))
 		if bool(prof.get("wear_robe", true)) or str(prof.get("hood", "up")) != "none":
 			all_no_robe = false
 	game_cfg.set("npc_jedi_no_robes", prev_npc_flag)
@@ -1194,4 +1195,100 @@ func _test_vr_mode_and_trooper_regressions() -> void:
 	sh.queue_free()
 	trooper.queue_free()
 	jedi.queue_free()
+	await process_frame
+
+
+func _test_v140_audit_and_weight_regressions() -> void:
+	print("\n[15] v1.4.0 Audit Remediation & Fallen Order / Division 2 Weight Regressions")
+	_assert(bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "physics_interpolation is enabled in project.godot")
+
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var tints: Array = game_cfg.get("ROBE_TINTS")
+	var tint_sep_ok := tints.size() >= 5
+	for i in range(tints.size() - 1):
+		var a: Color = tints[i]
+		var b: Color = tints[i + 1]
+		if absf(a.get_luminance() - b.get_luminance()) < 0.06:
+			tint_sep_ok = false
+	_assert(tint_sep_ok, "ROBE_TINTS neighbouring shades are clearly separated")
+
+	# Decoupled player randomizer ignores npc_jedi_no_robes when force_no_robes=false
+	var prev_no_robe := bool(game_cfg.get("npc_jedi_no_robes"))
+	game_cfg.set("npc_jedi_no_robes", true)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 140
+	var saw_robe := false
+	for i in 40:
+		var prof: Dictionary = game_cfg.call("generate_random_jedi_profile", rng, false)
+		if bool(prof.get("wear_robe", false)):
+			saw_robe = true
+			break
+	game_cfg.set("npc_jedi_no_robes", prev_no_robe)
+	_assert(saw_robe, "generate_random_jedi_profile(rng, false) ignores npc_jedi_no_robes")
+
+	# AudioManager reverb layer + noise_reported signal + apply_volume_settings
+	var am: Node = root.get_node("/root/AudioManager")
+	_assert(int(am.get("REVERB_AREA_LAYER")) == 512, "AudioManager.REVERB_AREA_LAYER == 512 (1 << 9)")
+	_assert(am.has_method("apply_volume_settings"), "AudioManager exposes apply_volume_settings()")
+	var noise_hit := {"ok": false}
+	var ncb := func(_pos: Vector3, _r: float, _team: String): noise_hit["ok"] = true
+	am.connect("noise_reported", ncb)
+	am.call("report_noise", Vector3.ZERO, 20.0, "jedi")
+	am.disconnect("noise_reported", ncb)
+	_assert(bool(noise_hit["ok"]), "AudioManager.report_noise emits noise_reported")
+
+	# Settings roundtrip (in-memory + sanitize without clobbering user file permanently)
+	var orig_settings: Dictionary = game_cfg.call("get_settings_dict")
+	game_cfg.set("difficulty", 2)
+	game_cfg.set("quality_preset", "Balanced")
+	game_cfg.set("invert_y", true)
+	game_cfg.call("apply_settings")
+	var snap: Dictionary = game_cfg.call("get_settings_dict")
+	_assert(int(snap["difficulty"]) == 2 and str(snap["quality_preset"]) == "Balanced" and bool(snap["invert_y"]), "GameConfig settings apply & read back cleanly")
+	for k in orig_settings.keys():
+		if k != "schema_version":
+			game_cfg.set(k, orig_settings[k])
+	game_cfg.call("apply_settings")
+
+	# Fallen Order (Jedi) & Division 2 (Trooper) weighted feel constants + 1-tick accel ramp
+	var j_script := load("res://scripts/characters/jedi_controller.gd") as Script
+	var t_script := load("res://scripts/characters/trooper_controller.gd") as Script
+	_assert(float(j_script.get("WALK_SPEED")) <= 2.5 and float(j_script.get("GROUND_ACCEL")) <= 20.0 and float(j_script.get("DODGE_TIME")) >= 0.30, "Jedi uses Fallen Order weighted locomotion & dodge tuning")
+	_assert(float(t_script.get("WALK_SPEED")) <= 3.0 and float(t_script.get("GROUND_ACCEL")) <= 14.0 and float(t_script.get("ROLL_DURATION")) >= 0.52 and float(t_script.get("ROLL_RECOVERY")) >= 0.22, "Trooper uses Division 2 armored locomotion & roll tuning")
+
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var jedi: Node3D = (load("res://scenes/characters/jedi.tscn") as PackedScene).instantiate() as Node3D
+	jedi.set("ignite_on_spawn", false)
+	arena.add_child(jedi)
+	var trooper: Node3D = (load("res://scenes/characters/trooper.tscn") as PackedScene).instantiate() as Node3D
+	arena.add_child(trooper)
+	await process_frame
+	_assert(jedi.has_method("ai_force_push_charged") and jedi.has_method("try_block_melee"), "Jedi exposes ai_force_push_charged & try_block_melee")
+	_assert(bool(trooper.call("can_act")), "Trooper.can_act() true when free")
+	trooper.set("is_force_grabbed", true)
+	_assert(not bool(trooper.call("can_act")), "Trooper.can_act() false while Force-grabbed")
+	trooper.set("is_force_grabbed", false)
+
+	var rig_script := load("res://scripts/characters/camera_rig.gd") as Script
+	var rig := rig_script.new() as Node3D
+	arena.add_child(rig)
+	_assert(rig.has_method("add_landing_dip") and rig.has_method("add_recoil") and rig.has_method("add_fov_punch"), "CameraRig exposes weighted landing dip, decaying recoil & FOV punch")
+	rig.call("add_landing_dip", 0.2)
+
+	var t_ai_script := load("res://scripts/ai/trooper_ai.gd") as Script
+	_assert(t_ai_script != null and root.get_node("/root/MatchManager").has_method("stop_match"), "TrooperAI & MatchManager.stop_match exist")
+
+	# Dynamic wall-illuminating blaster bolt & pooled impact flash lights
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+	_assert(vfx_mgr.has_method("spawn_impact_flash"), "VfxManager exposes spawn_impact_flash()")
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var test_bolt := bolt_script.call("create", arena, Vector3(0.0, 20.0, 0.0), Vector3.FORWARD, null, "trooper") as Node3D
+	await process_frame
+	var bolt_light := test_bolt.find_child("BoltLight", true, false) as OmniLight3D
+	_assert(bolt_light != null and bolt_light.omni_range >= 7.0 and bolt_light.light_energy >= 4.0, "BlasterBolt creates high-range wall-illuminating BoltLight")
+	if is_instance_valid(test_bolt):
+		test_bolt.queue_free()
+
+	arena.queue_free()
 	await process_frame

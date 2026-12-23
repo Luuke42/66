@@ -25,6 +25,7 @@ const FPV_FORWARD_OFFSET := 0.1
 @export var aim_shoulder: float = 0.72
 @export var aim_height: float = 1.6
 @export var aim_fov: float = 46.0
+@export var fpv_ads_fov: float = 55.0
 @export var grab_distance: float = 4.8
 @export var grab_shoulder: float = 0.55
 @export var grab_height: float = 1.85
@@ -37,6 +38,9 @@ const FPV_FORWARD_OFFSET := 0.1
 @export var aim_sensitivity_scale: float = 0.6
 @export var capture_mouse_on_activate: bool = true
 
+const WORLD_PROP_MASK := 1 | 4
+const STICK_DEADZONE := 0.12
+
 var target_body: Node3D
 var spring_arm: SpringArm3D
 var camera: Camera3D
@@ -47,6 +51,7 @@ var is_active: bool = false
 var is_first_person: bool = false
 var is_aiming: bool = false
 var is_force_framing: bool = false
+var shoulder_side: float = 1.0
 ## Disable while the right stick / arrow keys steer a Force-grabbed target.
 var stick_look_enabled: bool = true
 var mouse_look_enabled: bool = true
@@ -59,12 +64,22 @@ var _recentering: bool = false
 var _shake: float = 0.0
 var _shake_time: float = 0.0
 var _smoothed_pos: Vector3 = Vector3.ZERO
+var _recoil_pitch_offset: float = 0.0
+var _recoil_yaw_offset: float = 0.0
+var _stick_ramp: float = 0.0
+var _fov_punch: float = 0.0
+var _dip_pos: float = 0.0
+var _dip_vel: float = 0.0
+var _bob_phase: float = 0.0
+var _bob_amp: float = 0.0
 var _excluded_targets: Array[RID] = []
 var _hidden_geometry: Array[GeometryInstance3D] = []
+var _near_faded_nodes: Array[GeometryInstance3D] = []
 
 
 func _ready() -> void:
 	top_level = true
+	process_priority = -10
 	target_body = get_parent() as Node3D
 	_build_nodes()
 	_cur_distance = third_person_distance
@@ -91,7 +106,7 @@ func _build_nodes() -> void:
 	var probe := SphereShape3D.new()
 	probe.radius = 0.2
 	spring_arm.shape = probe
-	spring_arm.collision_mask = WORLD_COLLISION_MASK
+	spring_arm.collision_mask = WORLD_PROP_MASK
 	spring_arm.margin = 0.06
 	spring_arm.spring_length = third_person_distance
 	camera = spring_arm.get_node_or_null("Camera3D") as Camera3D
@@ -105,26 +120,37 @@ func _build_nodes() -> void:
 	camera.current = false
 
 
+func _input_blocked() -> bool:
+	return bool(GameConfig.get("gameplay_input_blocked")) if "gameplay_input_blocked" in GameConfig else false
+
+
 func _process(delta: float) -> void:
 	if target_body == null or not is_instance_valid(target_body) or not is_active:
 		return
-	_handle_stick_look(delta)
-	if InputMap.has_action("camera_center") and Input.is_action_just_pressed("camera_center"):
-		recenter()
+	if not _input_blocked():
+		_handle_stick_look(delta)
+		if InputMap.has_action("camera_center") and Input.is_action_just_pressed("camera_center"):
+			recenter()
+		if InputMap.has_action("shoulder_swap") and Input.is_action_just_pressed("shoulder_swap"):
+			swap_shoulder()
 	_handle_recenter(delta)
 	_update_shake(delta)
+	_update_recoil_and_springs(delta)
 	_update_transforms(delta, false)
+	_update_near_camera_fade()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_active or not mouse_look_enabled:
+	if not is_active or not mouse_look_enabled or _input_blocked():
 		return
 	var motion := event as InputEventMouseMotion
 	if motion == null or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
-	var sens := GameConfig.mouse_sensitivity * (aim_sensitivity_scale if is_aiming else 1.0)
+	var fov_scale := clampf(_cur_fov / maxf(third_person_fov, 30.0), 0.45, 1.2)
+	var sens := GameConfig.mouse_sensitivity * (aim_sensitivity_scale if is_aiming else 1.0) * fov_scale
+	var invert_sign := -1.0 if bool(GameConfig.get("invert_y")) else 1.0
 	yaw -= motion.relative.x * sens
-	pitch -= motion.relative.y * sens
+	pitch -= motion.relative.y * sens * invert_sign
 	_clamp_pitch()
 	if motion.relative.length() > 2.0:
 		_recentering = false
@@ -136,14 +162,61 @@ func _handle_stick_look(delta: float) -> void:
 	if not InputMap.has_action("look_left"):
 		return
 	var look := Input.get_vector("look_left", "look_right", "look_up", "look_down")
-	if look.length_squared() < 0.0001:
+	var mag := look.length()
+	if mag < STICK_DEADZONE:
+		_stick_ramp = maxf(0.0, _stick_ramp - delta * 5.0)
 		return
-	var sens := GameConfig.stick_sensitivity * (aim_sensitivity_scale if is_aiming else 1.0)
-	yaw -= look.x * sens * delta
-	pitch -= look.y * sens * 0.8 * delta
+	# P1-30: Radial deadzone + nonlinear power curve + 0.25 s ramp + FOV scaling.
+	var norm := clampf((mag - STICK_DEADZONE) / (1.0 - STICK_DEADZONE), 0.0, 1.0)
+	var curved := pow(norm, 1.8)
+	_stick_ramp = minf(1.0, _stick_ramp + delta / 0.25)
+	var fov_scale := clampf(_cur_fov / maxf(third_person_fov, 30.0), 0.45, 1.2)
+	var sens := GameConfig.stick_sensitivity * (aim_sensitivity_scale if is_aiming else 1.0) * fov_scale * lerpf(0.55, 1.0, _stick_ramp)
+	var dir := look / mag
+	var invert_sign := -1.0 if bool(GameConfig.get("invert_y")) else 1.0
+	yaw -= dir.x * curved * sens * delta
+	pitch -= dir.y * curved * sens * 0.8 * delta * invert_sign
 	_clamp_pitch()
-	if look.length() > 0.25:
+	if mag > 0.25:
 		_recentering = false
+
+
+func swap_shoulder() -> void:
+	shoulder_side = -shoulder_side
+
+
+func add_recoil(pitch_deg: float, yaw_deg: float = 0.0) -> void:
+	var pr := deg_to_rad(pitch_deg)
+	var yr := deg_to_rad(yaw_deg)
+	# Permanent 30% kick + decaying 70% recoverable muzzle climb.
+	pitch += pr * 0.30
+	yaw += yr * 0.30
+	_recoil_pitch_offset = clampf(_recoil_pitch_offset + pr * 0.70, -0.18, 0.22)
+	_recoil_yaw_offset = clampf(_recoil_yaw_offset + yr * 0.70, -0.14, 0.14)
+	_clamp_pitch()
+
+
+func add_landing_dip(amount: float) -> void:
+	if is_active and XRManager.is_vr_active():
+		return
+	_dip_vel -= clampf(amount, 0.0, 0.35) * 14.5
+
+
+func add_fov_punch(delta_deg: float) -> void:
+	if is_active and XRManager.is_vr_active():
+		return
+	_fov_punch = clampf(_fov_punch + delta_deg, -6.0, 6.0)
+
+
+func _update_recoil_and_springs(delta: float) -> void:
+	var rk := exp(-8.5 * delta)
+	_recoil_pitch_offset *= rk
+	_recoil_yaw_offset *= rk
+	_fov_punch *= exp(-8.0 * delta)
+	# Damped vertical spring for heavy landing / roll thud camera dip.
+	var force := -85.0 * _dip_pos - 14.0 * _dip_vel
+	_dip_vel += force * delta
+	_dip_pos = clampf(_dip_pos + _dip_vel * delta, -0.28, 0.08)
 
 
 func _handle_recenter(delta: float) -> void:
@@ -169,50 +242,84 @@ func _current_eye_height() -> float:
 
 
 func _update_transforms(delta: float, snap: bool) -> void:
+	var cfg_fov := float(GameConfig.get("camera_fov")) if "camera_fov" in GameConfig else third_person_fov
+	var base_tpv_fov := clampf(cfg_fov + 4.0, 62.0, 102.0)
+	var is_jedi: bool = target_body != null and str(target_body.get("team")) == "jedi"
+	var is_sprinting: bool = target_body != null and target_body.get("is_sprinting") == true
 	var want_distance := third_person_distance
-	var want_shoulder := third_person_shoulder
+	var want_shoulder := third_person_shoulder * shoulder_side
 	var want_height := follow_height
-	var want_fov := third_person_fov
+	var want_fov := base_tpv_fov
 	if is_first_person:
 		want_distance = 0.0
 		want_shoulder = 0.0
 		want_height = _current_eye_height()
-		want_fov = first_person_fov
+		want_fov = fpv_ads_fov if is_aiming else clampf(cfg_fov + 8.0, 66.0, 104.0)
 	elif is_aiming:
 		want_distance = aim_distance
-		want_shoulder = aim_shoulder
+		want_shoulder = aim_shoulder * shoulder_side
 		want_height = aim_height
 		want_fov = aim_fov
 	elif is_force_framing:
 		want_distance = grab_distance
-		want_shoulder = grab_shoulder
+		want_shoulder = grab_shoulder * shoulder_side
 		want_height = grab_height
 		want_fov = grab_fov
-	elif target_body != null and target_body.get("is_sprinting") == true:
-		want_fov += 5.0
+	elif is_sprinting:
+		want_fov += 3.5 if is_jedi else 2.5
+		want_distance += 0.25
 	if target_body != null and target_body.get("is_dead") == true:
 		want_height = 0.45
 		want_distance = maxf(want_distance, 3.8)
-	var k := 1.0 if snap else 1.0 - exp(-10.0 * delta)
+	var k := 1.0 if snap else 1.0 - exp(-8.5 * delta)
 	if is_first_person:
-		# Snap the eye height quickly so FPV never shows the inside of the head.
+		# Snap eye height quickly so FPV never clips the inside of the head.
 		k = 1.0 if snap else 1.0 - exp(-22.0 * delta)
-	_cur_distance = lerpf(_cur_distance, want_distance, k)
+	# Instant pull-in when shortening distance, smooth weighted ease-out when widening.
+	var dk := 1.0 if snap else (1.0 - exp(-18.0 * delta) if want_distance < _cur_distance else 1.0 - exp(-5.0 * delta))
+	_cur_distance = lerpf(_cur_distance, want_distance, dk)
 	_cur_shoulder = lerpf(_cur_shoulder, want_shoulder, k)
 	_cur_height = lerpf(_cur_height, want_height, k)
 	_cur_fov = lerpf(_cur_fov, want_fov, k)
 
+	# Subtle grounded locomotion gait bob (muted in ADS, standing still, and VR).
+	var horiz_speed := 0.0
+	var grounded := true
+	if target_body != null and is_instance_valid(target_body):
+		var v: Variant = target_body.get("velocity")
+		if v is Vector3:
+			horiz_speed = Vector2((v as Vector3).x, (v as Vector3).z).length()
+		if target_body.has_method("is_on_floor"):
+			grounded = bool(target_body.call("is_on_floor"))
+	if grounded and horiz_speed > 0.6 and not is_aiming and not (is_active and XRManager.is_vr_active()):
+		_bob_phase += delta * lerpf(5.6, 10.2, clampf(horiz_speed / 7.2, 0.0, 1.0))
+		var target_amp := (0.018 if is_first_person else 0.012) * clampf(horiz_speed / 4.2, 0.3, 1.0)
+		if is_sprinting:
+			target_amp = 0.036 if is_first_person else 0.026
+		_bob_amp = lerpf(_bob_amp, target_amp, 1.0 - exp(-10.0 * delta))
+	else:
+		_bob_amp = lerpf(_bob_amp, 0.0, 1.0 - exp(-10.0 * delta))
+	var bob_y := sin(_bob_phase * 2.0) * _bob_amp
+
 	if target_body != null and is_instance_valid(target_body) and target_body.is_inside_tree():
-		var body_pos: Vector3 = target_body.call("get_camera_follow_position") if target_body.has_method("get_camera_follow_position") else target_body.global_position
+		# P0-8: Read physics-interpolated transform in _process for zero judder on 120/144 Hz screens.
+		var body_pos: Vector3 = target_body.get_global_transform_interpolated().origin if target_body.has_method("get_global_transform_interpolated") else target_body.global_position
 		if snap or is_first_person:
 			_smoothed_pos = body_pos
 		else:
-			var kh := 1.0 - exp(-18.0 * delta)
-			var kv := 1.0 - exp(-9.0 * delta)
+			var h_rate := 13.5 if is_jedi else 11.5
+			var kh := 1.0 - exp(-h_rate * delta)
+			var kv := 1.0 - exp(-9.5 * delta)
 			_smoothed_pos = Vector3(
 				lerpf(_smoothed_pos.x, body_pos.x, kh),
 				lerpf(_smoothed_pos.y, body_pos.y, kv),
 				lerpf(_smoothed_pos.z, body_pos.z, kh))
+			# Clamp horizontal lag <= 0.42 m so heavy rolls/reversals stay framed.
+			var lag_xz := Vector2(_smoothed_pos.x - body_pos.x, _smoothed_pos.z - body_pos.z)
+			if lag_xz.length() > 0.42:
+				lag_xz = lag_xz.normalized() * 0.42
+				_smoothed_pos.x = body_pos.x + lag_xz.x
+				_smoothed_pos.z = body_pos.z + lag_xz.y
 	if is_inside_tree():
 		global_transform = Transform3D(Basis.IDENTITY, _smoothed_pos)
 	var basis_cam := get_camera_basis()
@@ -220,11 +327,39 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	if is_first_person:
 		fpv_offset = get_flat_forward() * FPV_FORWARD_OFFSET
 	if spring_arm != null:
-		var arm_origin := Vector3(0.0, _cur_height, 0.0) + fpv_offset + basis_cam * Vector3(_cur_shoulder, 0.0, 0.0)
+		var arm_origin := Vector3(0.0, _cur_height + _dip_pos + bob_y, 0.0) + fpv_offset + basis_cam * Vector3(_cur_shoulder, 0.0, 0.0)
 		spring_arm.transform = Transform3D(basis_cam, arm_origin)
 		spring_arm.spring_length = _cur_distance
 	if camera != null:
-		camera.fov = _cur_fov
+		camera.fov = clampf(_cur_fov + _fov_punch, 32.0, 110.0)
+
+
+func _update_near_camera_fade() -> void:
+	for gi in _near_faded_nodes:
+		if is_instance_valid(gi):
+			gi.visible = true
+	_near_faded_nodes.clear()
+	if camera == null or not is_inside_tree() or (is_active and XRManager.is_vr_active()):
+		return
+	var cam_pos := camera.global_position
+	var tree := get_tree()
+	if tree == null:
+		return
+	for grp in ["jedi", "trooper"]:
+		for n in tree.get_nodes_in_group(grp):
+			var c := n as Node3D
+			if c == null or c == target_body or not is_instance_valid(c):
+				continue
+			if c.global_position.distance_to(cam_pos) > 2.2:
+				continue
+			var vr := c.get("visual_root") as Node3D
+			if vr == null:
+				continue
+			for child in vr.find_children("*", "GeometryInstance3D", true, false):
+				var gi := child as GeometryInstance3D
+				if gi != null and gi.visible and gi.global_position.distance_to(cam_pos) < 0.6:
+					gi.visible = false
+					_near_faded_nodes.append(gi)
 
 
 func _update_shake(delta: float) -> void:
@@ -253,7 +388,7 @@ func set_active(enabled: bool) -> void:
 		if target_body != null and target_body.is_inside_tree():
 			yaw = target_body.global_rotation.y
 		_update_transforms(0.0, true)
-		if capture_mouse_on_activate and DisplayServer.get_name() != "headless":
+		if capture_mouse_on_activate and DisplayServer.get_name() != "headless" and not _input_blocked():
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -342,7 +477,7 @@ func add_shake(amount: float) -> void:
 func get_camera_basis() -> Basis:
 	if is_active and XRManager.is_vr_active():
 		return XRManager.get_head_basis()
-	return Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
+	return Basis(Vector3.UP, yaw + _recoil_yaw_offset) * Basis(Vector3.RIGHT, clampf(pitch + _recoil_pitch_offset, deg_to_rad(pitch_min_deg), deg_to_rad(pitch_max_deg)))
 
 
 func get_camera_position() -> Vector3:

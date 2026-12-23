@@ -31,9 +31,9 @@ All controls use the **DualShock 4** layout as primary, with full **Keyboard / M
 - **Melee Bash:** `Square` / `F`
 - **Toggle Flashlight:** `Triangle` / `T`
 
-## VR Controls (OpenXR — Meta Quest 3 / PCVR, `v1.3.0`)
+## VR Controls (OpenXR — Meta Quest 3 / PCVR, `v1.4.0`)
 
-Launch PCVR via the **`Order 66 - VR Mode (v1.3.0)`** desktop shortcut (`--xr-mode on`) or **`LAUNCH VR`** in the Main Menu. On Meta Quest 3 128 GB Standalone, install `Order66_Quest3_v1.3.0.apk` with `tools/release/install_quest3.ps1`.
+Launch PCVR via the **`Order 66 - VR Mode (v1.4.0)`** desktop shortcut (`--xr-mode on`) or **`LAUNCH VR`** in the Main Menu. On Meta Quest 3 128 GB Standalone, install `Order66_Quest3_v1.4.0.apk` with `tools/release/install_quest3.ps1`.
 
 ### Shared VR
 - **Move (head-oriented):** Left Thumbstick (Click to toggle sprint)

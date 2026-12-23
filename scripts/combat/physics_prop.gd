@@ -39,6 +39,7 @@ var _saved_angular_damp: float = 0.0
 var _last_speed: float = 0.0
 var _last_velocity: Vector3 = Vector3.ZERO
 var _hit_bodies: Dictionary = {}
+var _hit_cooldowns: Dictionary = {}
 var _tumble: Vector3 = Vector3.ZERO
 
 
@@ -59,32 +60,45 @@ func _physics_process(delta: float) -> void:
 		_thrown_timer = maxf(0.0, _thrown_timer - delta)
 		if _thrown_timer <= 0.0:
 			_hit_bodies.clear()
+	if not _hit_cooldowns.is_empty():
+		var expired: Array = []
+		for k in _hit_cooldowns.keys():
+			var rem := float(_hit_cooldowns[k]) - delta
+			if rem <= 0.0:
+				expired.append(k)
+			else:
+				_hit_cooldowns[k] = rem
+		for ek in expired:
+			_hit_cooldowns.erase(ek)
+			_hit_bodies.erase(ek)
 	if is_force_grabbed and force_holder != null and not is_instance_valid(force_holder):
 		exit_force_grab(Vector3.ZERO)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if is_force_grabbed:
-		var response := clampf(state.step * FORCE_RESPONSE, 0.0, 1.0)
+		var mass_scale := clampf(sqrt(20.0 / maxf(mass, 0.5)), 0.35, 1.2)
+		var response := 1.0 - exp(-FORCE_RESPONSE * mass_scale * state.step)
 		if _has_force_target:
-			var desired := ((force_target_position - state.transform.origin) * FORCE_SPRING_GAIN).limit_length(FORCE_MAX_SPEED)
+			var desired := ((force_target_position - state.transform.origin) * (FORCE_SPRING_GAIN * mass_scale)).limit_length(FORCE_MAX_SPEED)
 			state.linear_velocity = state.linear_velocity.lerp(desired, response)
 		else:
 			state.linear_velocity = state.linear_velocity.lerp(Vector3.ZERO, response)
-		state.angular_velocity = state.angular_velocity.lerp(_tumble, clampf(state.step * 3.0, 0.0, 1.0))
+		state.angular_velocity = state.angular_velocity.lerp(_tumble, 1.0 - exp(-3.0 * state.step))
 	var v := state.linear_velocity
-	if _thrown_timer > 0.0:
+	if _thrown_timer > 0.0 or is_force_grabbed:
 		var impact_speed := maxf(_last_speed, v.length())
 		var impact_vel := _last_velocity if _last_speed >= v.length() else v
-		for i in state.get_contact_count():
-			var obj := state.get_contact_collider_object(i)
-			_try_impact(obj, state.get_contact_collider_position(i), impact_speed, impact_vel)
+		if impact_speed > IMPACT_MIN_SPEED:
+			for i in state.get_contact_count():
+				var obj := state.get_contact_collider_object(i)
+				_try_impact(obj, state.get_contact_collider_position(i), impact_speed, impact_vel)
 	_last_velocity = v
 	_last_speed = v.length()
 
 
 func _on_body_entered(body: Node) -> void:
-	if _thrown_timer <= 0.0:
+	if _thrown_timer <= 0.0 and not is_force_grabbed:
 		return
 	var b3 := body as Node3D
 	var pos := global_position
@@ -99,20 +113,24 @@ func _try_impact(obj: Object, pos: Vector3, impact_speed: float, impact_vel: Vec
 	if impact_speed <= IMPACT_MIN_SPEED:
 		return
 	var c := obj as CharacterBase
-	if c == null or c.is_dead or c == thrower:
+	var attacker := force_holder if (is_force_grabbed and force_holder != null) else thrower
+	if c == null or c.is_dead or c == attacker:
 		return
-	var thrower_char := thrower as CharacterBase
+	var thrower_char := attacker as CharacterBase
 	if thrower_char != null and thrower_char.team == c.team:
 		return
 	var id := c.get_instance_id()
 	if _hit_bodies.has(id):
 		return
 	_hit_bodies[id] = true
+	if is_force_grabbed:
+		_hit_cooldowns[id] = 0.4
 	var dmg := clampf((impact_speed - IMPACT_BASE_SPEED) * IMPACT_DAMAGE_PER_MPS, IMPACT_MIN_DAMAGE, IMPACT_MAX_DAMAGE)
 	var dir := impact_vel.normalized() if impact_vel.length_squared() > 0.0001 else Vector3.ZERO
 	var kb := dir * minf(impact_speed * 0.6, 12.0) + Vector3.UP * 2.0
-	c.apply_damage(dmg, thrower, pos, kb)
-	VfxManager.spawn_spark_burst(pos, Color(1.0, 0.8, 0.45), 16)
+	c.set_pending_damage_kind("force")
+	c.apply_damage(dmg, attacker, pos, kb)
+	VfxManager.spawn_spark_burst(pos, Color(1.0, 0.8, 0.45), 16, -dir if dir.length_squared() > 0.01 else Vector3.UP, 45.0)
 	AudioManager.play_3d("melee_bash", pos, -2.0)
 	prop_impact.emit(c, dmg)
 

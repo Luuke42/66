@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import struct
 import sys
 import time
 from pathlib import Path
@@ -28,9 +29,10 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from anim_lib.core import (
-    CANONICAL_BLEND, FPS, FOOT_SOLE_Z, JEDI_GLB, JEDI_SHEET, META_JSON,
-    RENDER_DIR, REQUIRED_JEDI_CLIPS, REQUIRED_TROOPER_CLIPS, ROBE_BONES,
-    TROOPER_GLB, TROOPER_SHEET, MixamoCache, RigInfo, clamp,
+    CANONICAL_BLEND, FPS, FOOT_SOLE_Z, JEDI_GLB, JEDI_SHEET, LOCOMOTION_CLIPS,
+    META_JSON, RENDER_DIR, REQUIRED_JEDI_CLIPS, REQUIRED_TROOPER_CLIPS,
+    ROBE_BONES, TROOPER_GLB, TROOPER_SHEET, MixamoCache, RigInfo, clamp,
+    measure_ground_speed_mps,
 )
 
 
@@ -44,7 +46,7 @@ def build_clips_from_modules(
         frames, info = mod.build(rig, mixamo)
         fc = len(frames) - 1
         clips[name] = frames
-        meta[name] = {
+        entry = {
             "duration_sec": round(fc / FPS, 4),
             "frame_count": fc,
             "fps": FPS,
@@ -53,6 +55,9 @@ def build_clips_from_modules(
             "apex_sec": info.get("apex_sec", None),
             "footsteps_sec": info.get("footsteps", []) or [],
         }
+        if name in LOCOMOTION_CLIPS:
+            entry["ground_speed_mps"] = measure_ground_speed_mps(rig, frames)
+        meta[name] = entry
     return clips, meta
 
 
@@ -64,6 +69,7 @@ def write_action_to_armature(
     rig: RigInfo,
     clip_name: str,
     frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    skip_bones: Optional[set] = None,
 ) -> Tuple[bpy.types.Action, float]:
     """Write a 60 FPS clip as a Blender 5.3 Slotted Action + NLA Track with hemisphere-continuous quats."""
     act = bpy.data.actions.new(name=clip_name)
@@ -73,6 +79,7 @@ def write_action_to_armature(
     slot = act.slots.new(id_type="OBJECT", name=arm_obj.name)
     cbag = strip.channelbag(slot, ensure=True)
 
+    skip = skip_bones or set()
     n_frames = len(frames)
     # Pre-convert all frames & enforce hemisphere continuity on EVERY bone!
     hips_locs: List[Vector] = []
@@ -89,10 +96,11 @@ def write_action_to_armature(
             if pq is not None:
                 if q.dot(pq) < 0.0:
                     q = -q
-                # Track max frame-to-frame delta for gimbal-flip audit
-                ang = math.degrees(2.0 * math.acos(clamp(abs(q.dot(pq)), 0.0, 1.0)))
-                if ang > max_single_frame_deg:
-                    max_single_frame_deg = ang
+                # Track max frame-to-frame delta for gimbal-flip audit (excluding stripped bones)
+                if bn not in skip:
+                    ang = math.degrees(2.0 * math.acos(clamp(abs(q.dot(pq)), 0.0, 1.0)))
+                    if ang > max_single_frame_deg:
+                        max_single_frame_deg = ang
             prev_q[bn] = q
             bone_quats[bn].append(q)
 
@@ -109,8 +117,10 @@ def write_action_to_armature(
             kp.interpolation = "LINEAR"
         fc.update()
 
-    # Write quaternion curves for all bones that move (or Hips always!)
+    # Write quaternion curves for all bones that move (excluding stripped runtime-driven bones like RobeFront*/RobeBack*)
     for bn in rig.bones_order:
+        if bn in skip:
+            continue
         qs = bone_quats[bn]
         # Skip completely identity static end-bones to keep GLB compact while preserving every animated bone
         if bn != "Hips":
@@ -139,10 +149,58 @@ def write_action_to_armature(
     return act, max_single_frame_deg
 
 
+def _strip_glb_bone_channels(glb_path: Path, skip_bones: set) -> int:
+    """Remove any glTF 2.0 animation channels targeting skip_bones (e.g., runtime-driven RobeFront*/RobeBack*)."""
+    if not skip_bones:
+        return 0
+    raw = glb_path.read_bytes()
+    magic, version, total_len = struct.unpack_from("<III", raw, 0)
+    if magic != 0x46546C67:
+        raise RuntimeError(f"Not a valid GLB file: {glb_path}")
+    json_len, json_type = struct.unpack_from("<II", raw, 12)
+    if json_type != 0x4E4F534A:
+        raise RuntimeError(f"Missing JSON chunk in GLB: {glb_path}")
+    json_start = 20
+    json_end = json_start + json_len
+    gltf = json.loads(raw[json_start:json_end].decode("utf-8"))
+    rest_chunks = raw[json_end:]
+
+    nodes = gltf.get("nodes", [])
+    skip_node_indices = {i for i, nd in enumerate(nodes) if nd.get("name") in skip_bones}
+    if not skip_node_indices:
+        return 0
+
+    removed = 0
+    for anim in gltf.get("animations", []):
+        orig_chs = anim.get("channels", [])
+        kept_chs = []
+        for ch in orig_chs:
+            tgt_node = ch.get("target", {}).get("node")
+            if tgt_node in skip_node_indices:
+                removed += 1
+            else:
+                kept_chs.append(ch)
+        anim["channels"] = kept_chs
+
+    if removed > 0:
+        new_json = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+        pad = (4 - (len(new_json) % 4)) % 4
+        new_json_padded = new_json + (b" " * pad)
+        new_total = 12 + 8 + len(new_json_padded) + len(rest_chunks)
+        out = bytearray()
+        out += struct.pack("<III", magic, version, new_total)
+        out += struct.pack("<II", len(new_json_padded), 0x4E4F534A)
+        out += new_json_padded
+        out += rest_chunks
+        glb_path.write_bytes(bytes(out))
+    return removed
+
+
 def export_library_glb(
     clips: Dict[str, List[Tuple[Vector, Dict[str, Matrix]]]],
     out_path: Path,
     rig: RigInfo,
+    skip_bones: Optional[set] = None,
 ) -> Tuple[int, float]:
     """Open pristine canonical_rig.blend, write all clips as NLA tracks, export .glb."""
     bpy.ops.wm.open_mainfile(filepath=str(CANONICAL_BLEND))
@@ -154,10 +212,13 @@ def export_library_glb(
     arm_obj.animation_data_create()
     for pb in arm_obj.pose.bones:
         pb.rotation_mode = "QUATERNION"
+        pb.location = (0.0, 0.0, 0.0)
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.scale = (1.0, 1.0, 1.0)
 
     worst_jump = 0.0
     for cname, frames in clips.items():
-        _, jump_deg = write_action_to_armature(arm_obj, rig, cname, frames)
+        _, jump_deg = write_action_to_armature(arm_obj, rig, cname, frames, skip_bones=skip_bones)
         if jump_deg > worst_jump:
             worst_jump = jump_deg
 
@@ -181,11 +242,19 @@ def export_library_glb(
         export_optimize_animation_size=True,
         export_rest_position_armature=True,
     )
+    if skip_bones:
+        stripped = _strip_glb_bone_channels(out_path, skip_bones)
+        if stripped > 0:
+            print(f"[EXPORT] Stripped {stripped} residual baked channels for {sorted(skip_bones)} in {out_path.name}")
     size_bytes = out_path.stat().st_size
     return size_bytes, worst_jump
 
 
-def verify_reimport_glb(glb_path: Path, expected_clips: List[str]) -> Dict[str, object]:
+def verify_reimport_glb(
+    glb_path: Path,
+    expected_clips: List[str],
+    forbidden_channel_bones: Optional[set] = None,
+) -> Dict[str, object]:
     """Re-import exported .glb into a fresh 60 FPS Blender scene and assert EVERY action survived!"""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = FPS
@@ -209,6 +278,27 @@ def verify_reimport_glb(glb_path: Path, expected_clips: List[str]) -> Dict[str, 
         raise RuntimeError(f"{glb_path.name}: MISSING animations after glTF re-import: {missing}")
     if size_mb > 10.0:
         raise RuntimeError(f"{glb_path.name}: exceeds 10 MB limit ({size_mb:.2f} MB)")
+
+    if forbidden_channel_bones:
+        leaked: List[str] = []
+        for act in bpy.data.actions:
+            fcs = []
+            if hasattr(act, "layers") and act.layers:
+                for lyr in act.layers:
+                    for st in lyr.strips:
+                        for sl in act.slots:
+                            cb = st.channelbag(sl)
+                            if cb is not None:
+                                fcs.extend(cb.fcurves)
+            elif hasattr(act, "fcurves"):
+                fcs.extend(act.fcurves)
+            for fc in fcs:
+                for fb in forbidden_channel_bones:
+                    if f'pose.bones["{fb}"]' in fc.data_path:
+                        leaked.append(f"{act.name}:{fb}")
+                        break
+        if leaked:
+            raise RuntimeError(f"{glb_path.name}: forbidden animation channels leaked: {leaked[:8]}")
 
     return {
         "file": glb_path.name,
@@ -597,7 +687,7 @@ def render_contact_sheet(
 def main() -> None:
     t_start = time.time()
     print("=" * 72)
-    print("Order 66: Fall of the Temple — Modular 56-Clip Animation Build")
+    print("Order 66: Fall of the Temple — Modular 57-Clip Animation Build")
     print("=" * 72)
 
     bpy.ops.wm.open_mainfile(filepath=str(CANONICAL_BLEND))
@@ -607,25 +697,32 @@ def main() -> None:
 
     mixamo = MixamoCache(rig)
 
-    print("\n[BUILD] Loading & building 27 Jedi clip modules (60 FPS)...")
+    print(f"\n[BUILD] Loading & building {len(REQUIRED_JEDI_CLIPS)} Jedi clip modules (60 FPS)...")
     jedi_clips, jedi_meta = build_clips_from_modules(REQUIRED_JEDI_CLIPS, rig, mixamo)
     assert set(jedi_clips.keys()) == set(REQUIRED_JEDI_CLIPS)
 
-    print("[BUILD] Loading & building 29 Clone Trooper clip modules (60 FPS)...")
+    print(f"[BUILD] Loading & building {len(REQUIRED_TROOPER_CLIPS)} Clone Trooper clip modules (60 FPS)...")
     trooper_clips, trooper_meta = build_clips_from_modules(REQUIRED_TROOPER_CLIPS, rig, mixamo)
     assert set(trooper_clips.keys()) == set(REQUIRED_TROOPER_CLIPS)
 
-    # 4. Export Jedi GLB & Re-import verify
-    print(f"\n[EXPORT] Writing {JEDI_GLB} ...")
-    j_size, j_jump = export_library_glb(jedi_clips, JEDI_GLB, rig)
-    j_ver = verify_reimport_glb(JEDI_GLB, REQUIRED_JEDI_CLIPS)
+    # Print locomotion ground_speed_mps summary table & verify seams/grounding on updated clips
+    print("\n[LOCOMOTION] Measured ground_speed_mps from planted-foot displacement:")
+    for cname in sorted(LOCOMOTION_CLIPS):
+        cm = jedi_meta.get(cname) or trooper_meta.get(cname)
+        if cm:
+            print(f"  {cname:26s} dur={cm['duration_sec']:.3f}s  ground_speed_mps={cm.get('ground_speed_mps', 0.0):.3f} m/s")
+
+    # 4. Export Jedi GLB (stripping unused baked RobeFront*/RobeBack* channels; RobeClothModifier drives them at runtime!)
+    print(f"\n[EXPORT] Writing {JEDI_GLB} (stripping baked {list(ROBE_BONES)} channels)...")
+    j_size, j_jump = export_library_glb(jedi_clips, JEDI_GLB, rig, skip_bones=set(ROBE_BONES))
+    j_ver = verify_reimport_glb(JEDI_GLB, REQUIRED_JEDI_CLIPS, forbidden_channel_bones=set(ROBE_BONES))
     print(f"[VERIFY] {j_ver['file']}: {j_ver['action_count']} actions, {j_ver['bone_count']} bones, "
-          f"{j_ver['size_mb']:.3f} MB, max_single_frame_delta={j_jump:.1f} deg")
+          f"{j_ver['size_mb']:.3f} MB, max_single_frame_delta={j_jump:.1f} deg, robe_channels=0")
 
     # 5. Export Trooper GLB & Re-import verify
     print(f"[EXPORT] Writing {TROOPER_GLB} ...")
-    t_size, t_jump = export_library_glb(trooper_clips, TROOPER_GLB, rig)
-    t_ver = verify_reimport_glb(TROOPER_GLB, REQUIRED_TROOPER_CLIPS)
+    t_size, t_jump = export_library_glb(trooper_clips, TROOPER_GLB, rig, skip_bones=set(ROBE_BONES))
+    t_ver = verify_reimport_glb(TROOPER_GLB, REQUIRED_TROOPER_CLIPS, forbidden_channel_bones=set(ROBE_BONES))
     print(f"[VERIFY] {t_ver['file']}: {t_ver['action_count']} actions, {t_ver['bone_count']} bones, "
           f"{t_ver['size_mb']:.3f} MB, max_single_frame_delta={t_jump:.1f} deg")
 
@@ -654,9 +751,11 @@ def main() -> None:
     print(f"[META] Saved {META_JSON} ({len(all_meta['clips'])} total clips)")
 
     # 7. Render Verification Contact Sheets from actual re-imported GLBs!
-    print("\n[RENDER] Rendering Jedi 10-pose contact sheet...")
+    print("\n[RENDER] Rendering Jedi 12-pose contact sheet...")
     jedi_panels = [
         ("Ready Stance",  "jedi_idle_ready",        0.15, (1.95, -2.75, 1.38), (0.0, -0.08, 0.96)),
+        ("Jedi Walk",     "jedi_walk",              0.25, (2.35, -2.15, 1.32), (0.0, -0.05, 0.92)),
+        ("Walk Guard",    "jedi_walk_guard",        0.25, (2.35, -2.15, 1.30), (0.0, -0.08, 0.92)),
         ("Light 1 Apex",  "jedi_attack_light_1",    0.36, (2.10, -2.85, 1.36), (0.08, -0.15, 0.94)),
         ("Light 2 Apex",  "jedi_attack_light_2",    0.38, (-2.05, -2.85, 1.44), (-0.06, -0.12, 1.00)),
         ("Heavy Cleave",  "jedi_attack_heavy",      0.44, (2.45, -2.55, 1.30), (0.0, -0.22, 0.86)),
@@ -668,13 +767,14 @@ def main() -> None:
         ("Dodge Right",   "jedi_dodge_r",           0.36, (1.80, -2.95, 1.32), (-0.12, -0.05, 0.88)),
     ]
     render_contact_sheet(
-        JEDI_GLB, rig, jedi_panels, "jedi", JEDI_SHEET, grid_cols=5,
-        sheet_title="ORDER 66 — JEDI COMBAT POSE VERIFICATION (27 Clips @ 60 FPS, Order66Rig)",
+        JEDI_GLB, rig, jedi_panels, "jedi", JEDI_SHEET, grid_cols=4,
+        sheet_title=f"ORDER 66 — JEDI COMBAT POSE VERIFICATION ({len(REQUIRED_JEDI_CLIPS)} Clips @ 60 FPS, Order66Rig)",
     )
 
-    print("[RENDER] Rendering Clone Trooper 9-pose contact sheet...")
+    print("[RENDER] Rendering Clone Trooper 10-pose contact sheet...")
     trooper_panels = [
         ("Aim Idle (ADS)",  "trooper_aim_idle",        0.25, (1.80, -2.55, 1.40), (0.0, -0.10, 0.98)),
+        ("Tactical Walk",   "trooper_walk",            0.25, (2.35, -2.15, 1.32), (0.0, -0.06, 0.92)),
         ("Crouch Idle",     "trooper_crouch_idle",     0.25, (1.85, -2.40, 1.18), (0.0, -0.08, 0.72)),
         ("Cover Low Idle",  "trooper_cover_low_idle_l",0.25, (1.85, -2.45, 1.15), (0.0, 0.0, 0.68)),
         ("Cover Peek Top",  "trooper_cover_peek_top",  0.25, (1.85, -2.50, 1.34), (0.0, -0.10, 0.92)),
@@ -685,13 +785,13 @@ def main() -> None:
         ("Force Grabbed",   "trooper_force_grabbed",   0.25, (1.95, -2.65, 1.45), (0.0, 0.0, 1.04)),
     ]
     render_contact_sheet(
-        TROOPER_GLB, rig, trooper_panels, "trooper", TROOPER_SHEET, grid_cols=3,
-        sheet_title="ORDER 66 — 501ST CLONE TROOPER TACTICAL POSES (29 Clips @ 60 FPS, Order66Rig)",
+        TROOPER_GLB, rig, trooper_panels, "trooper", TROOPER_SHEET, grid_cols=5,
+        sheet_title=f"ORDER 66 — 501ST CLONE TROOPER TACTICAL POSES ({len(REQUIRED_TROOPER_CLIPS)} Clips @ 60 FPS, Order66Rig)",
     )
 
     elapsed = time.time() - t_start
     print("=" * 72)
-    print(f"[DONE] All 56 clips built, verified, and rendered in {elapsed:.1f}s!")
+    print(f"[DONE] All {len(REQUIRED_JEDI_CLIPS) + len(REQUIRED_TROOPER_CLIPS)} clips built, verified, and rendered in {elapsed:.1f}s!")
     print(f"       Jedi GLB:    {JEDI_GLB} ({j_ver['size_mb']:.3f} MB, {j_ver['action_count']} clips)")
     print(f"       Trooper GLB: {TROOPER_GLB} ({t_ver['size_mb']:.3f} MB, {t_ver['action_count']} clips)")
     print(f"       Metadata:    {META_JSON}")

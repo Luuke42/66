@@ -37,8 +37,9 @@ float fbm(vec2 p) {
 }
 
 void vertex() {
-	// Y-axis cylindrical billboard toward camera preserving scale.
-	vec3 cam_z = vec3(INV_VIEW_MATRIX[2].x, 0.0, INV_VIEW_MATRIX[2].z);
+	// Y-axis cylindrical billboard toward the *main* camera (stereo-safe: both VR eyes share one
+	// orientation, so the card no longer swims/rotates differently per eye) preserving scale.
+	vec3 cam_z = vec3(MAIN_CAM_INV_VIEW_MATRIX[2].x, 0.0, MAIN_CAM_INV_VIEW_MATRIX[2].z);
 	float cam_len = length(cam_z);
 	vec3 right_axis = vec3(1.0, 0.0, 0.0);
 	vec3 fwd_axis = vec3(0.0, 0.0, 1.0);

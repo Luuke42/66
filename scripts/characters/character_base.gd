@@ -80,6 +80,8 @@ const NON_LOOPING_ANIM_KEYWORDS := [
 ## Authoritative per-clip loop flags written by tools/blender/build_animations.py.
 const ANIM_METADATA_PATH := "res://assets/animations/anim_metadata.json"
 
+static var _anim_meta_cache: Dictionary = {}
+static var _anim_meta_loaded: bool = false
 static var _anim_loop_flags: Dictionary = {}
 static var _anim_loop_flags_loaded: bool = false
 
@@ -131,6 +133,8 @@ var _impact_cooldown: float = 0.0
 var _last_hit_pos: Vector3 = Vector3.ZERO
 var _last_knockback: Vector3 = Vector3.ZERO
 var _pending_damage_kind: String = ""
+var _last_damage_kind: String = ""
+var _root_motion_enabled: bool = false
 var _ragdoll_prev_vel: Vector3 = Vector3.ZERO
 var _ragdoll_vel_prev2: Vector3 = Vector3.ZERO
 var _ragdoll_settle_time: float = 0.0
@@ -243,9 +247,31 @@ func _post_move(_delta: float) -> void:
 	pass
 
 
-func _on_damaged(_amount: float, _attacker: Node, _hit_pos: Vector3, knockback: Vector3) -> void:
+func _on_damaged(_amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	if knockback.length() > 0.5:
-		_play_team_anim(PackedStringArray(["hit_react", "hit"]), 0.06, true)
+		var dir_suffix := _hit_react_direction_suffix(attacker, hit_pos, knockback)
+		_play_team_anim(PackedStringArray(["hit_react_" + dir_suffix, "hit_react", "hit"]), 0.06, true)
+
+
+func _hit_react_direction_suffix(attacker: Node, hit_pos: Vector3, knockback: Vector3) -> String:
+	var incoming := Vector3.ZERO
+	if knockback.length_squared() > 0.04:
+		incoming = -knockback
+	elif attacker != null and attacker is Node3D:
+		incoming = (attacker as Node3D).global_position - global_position
+	elif hit_pos != Vector3.ZERO:
+		incoming = hit_pos - global_position
+	incoming.y = 0.0
+	if incoming.length_squared() < 0.0001:
+		return "f"
+	incoming = incoming.normalized()
+	var fwd := get_facing_direction()
+	var right := fwd.cross(Vector3.UP)
+	var fd := incoming.dot(fwd)
+	var rd := incoming.dot(right)
+	if absf(rd) > absf(fd):
+		return "r" if rd > 0.0 else "l"
+	return "f" if fd >= 0.0 else "b"
 
 
 func _on_death(_killer: Node) -> void:
@@ -449,10 +475,10 @@ func _merge_library(lib: AnimationLibrary) -> int:
 		if src_anim == null:
 			continue
 		var anim := src_anim.duplicate(true) as Animation
-		_prepare_animation(anim)
 		var clean := _clean_anim_name(String(anim_name))
 		if clean.is_empty() or clean == "reset":
 			continue
+		_prepare_animation(anim, clean)
 		if target_lib.has_animation(clean):
 			target_lib.remove_animation(clean)
 		target_lib.add_animation(clean, anim)
@@ -484,20 +510,69 @@ func _apply_loop_mode(anim_name: String, anim: Animation) -> void:
 			return
 
 
-static func _get_anim_loop_flags() -> Dictionary:
-	if _anim_loop_flags_loaded:
-		return _anim_loop_flags
-	_anim_loop_flags_loaded = true
+static func _load_anim_metadata() -> Dictionary:
+	if _anim_meta_loaded:
+		return _anim_meta_cache
+	_anim_meta_loaded = true
 	if not FileAccess.file_exists(ANIM_METADATA_PATH):
-		return _anim_loop_flags
+		return _anim_meta_cache
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(ANIM_METADATA_PATH))
 	if parsed is Dictionary:
 		var clips: Variant = (parsed as Dictionary).get("clips", null)
 		if clips is Dictionary:
 			for clip_name in (clips as Dictionary).keys():
 				var entry: Variant = (clips as Dictionary)[clip_name]
-				if entry is Dictionary and (entry as Dictionary).has("loop"):
-					_anim_loop_flags[str(clip_name).to_lower()] = (entry as Dictionary)["loop"] == true
+				if entry is Dictionary:
+					_anim_meta_cache[str(clip_name).to_lower()] = entry
+	return _anim_meta_cache
+
+
+static func get_clip_metadata(clip_name: String) -> Dictionary:
+	var meta := _load_anim_metadata()
+	var key := clip_name.to_lower()
+	return (meta.get(key, {}) as Dictionary) if meta.has(key) else {}
+
+
+func get_anim_metadata(clip_name: String) -> Dictionary:
+	return get_clip_metadata(clip_name)
+
+
+func get_anim_ground_speed(clip_name: String, fallback: float = 0.0) -> float:
+	var entry := get_clip_metadata(clip_name)
+	if entry.has("ground_speed_mps"):
+		var spd := float(entry["ground_speed_mps"])
+		if spd > 0.05:
+			return spd
+	return fallback
+
+
+func set_root_motion_enabled(enabled: bool) -> void:
+	_root_motion_enabled = enabled
+	if anim_player == null or skeleton == null:
+		return
+	if enabled:
+		var prefix := _get_skeleton_track_prefix()
+		var target_path := NodePath("%s:Hips" % prefix)
+		if anim_player.root_motion_track != target_path:
+			anim_player.root_motion_track = target_path
+	else:
+		if not anim_player.root_motion_track.is_empty():
+			anim_player.root_motion_track = NodePath("")
+
+
+func is_root_motion_enabled() -> bool:
+	return _root_motion_enabled
+
+
+static func _get_anim_loop_flags() -> Dictionary:
+	if _anim_loop_flags_loaded:
+		return _anim_loop_flags
+	_anim_loop_flags_loaded = true
+	var clips := _load_anim_metadata()
+	for clip_name in clips.keys():
+		var entry: Variant = clips[clip_name]
+		if entry is Dictionary and (entry as Dictionary).has("loop"):
+			_anim_loop_flags[str(clip_name).to_lower()] = (entry as Dictionary)["loop"] == true
 	return _anim_loop_flags
 
 
@@ -510,9 +585,12 @@ func _get_skeleton_track_prefix() -> String:
 	return str(anim_root.get_path_to(skeleton))
 
 
-## Keeps only bone transform tracks, points them at our skeleton, and strips horizontal root motion.
-func _prepare_animation(anim: Animation) -> void:
+## Keeps only bone transform tracks, points them at our skeleton, and strips horizontal root motion
+## except on clips flagged with `"root_motion": true` in anim_metadata.json (or attack/dodge clips).
+func _prepare_animation(anim: Animation, raw_name: String = "") -> void:
 	var prefix := _get_skeleton_track_prefix()
+	var clip_meta := get_clip_metadata(raw_name) if not raw_name.is_empty() else {}
+	var keep_xz := bool(clip_meta.get("root_motion", false)) or raw_name.begins_with("jedi_attack_") or raw_name.begins_with("jedi_dodge_")
 	var i := anim.get_track_count() - 1
 	while i >= 0:
 		var ttype := anim.track_get_type(i)
@@ -524,7 +602,7 @@ func _prepare_animation(anim: Animation) -> void:
 			continue
 		var bone := String(path.get_subname(path.get_subname_count() - 1))
 		anim.track_set_path(i, NodePath("%s:%s" % [prefix, bone]))
-		if strip_root_motion and ttype == Animation.TYPE_POSITION_3D and bone == "Hips" and not anim.track_is_compressed(i):
+		if strip_root_motion and not keep_xz and ttype == Animation.TYPE_POSITION_3D and bone == "Hips" and not anim.track_is_compressed(i):
 			var key_count := anim.track_get_key_count(i)
 			if key_count > 0:
 				var first: Vector3 = anim.track_get_key_value(i, 0)
@@ -609,23 +687,24 @@ func set_pending_damage_kind(kind: String) -> void:
 
 
 func apply_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
+	var kind := _pending_damage_kind
+	_pending_damage_kind = ""
 	if is_dead or amount <= 0.0 or invulnerable_timer > 0.0:
-		_pending_damage_kind = ""
 		return
 	match _damage_routing(attacker):
 		1:
-			_pending_damage_kind = ""
-			_forward_damage_to_server(amount, attacker, hit_pos, knockback)
+			_forward_damage_to_server(amount, attacker, hit_pos, knockback, kind)
 			return
 		2:
-			_pending_damage_kind = ""
 			return
+	_pending_damage_kind = kind
 	_apply_damage_local(amount, attacker, hit_pos, knockback)
 
 
 func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	var damage_kind := _pending_damage_kind
 	_pending_damage_kind = ""
+	_last_damage_kind = damage_kind
 	if is_dead:
 		return
 	health = maxf(0.0, health - amount)
@@ -659,11 +738,17 @@ func _damage_routing(attacker: Node) -> int:
 
 
 func _apply_knockback(knockback: Vector3, source: Node) -> void:
-	if knockback.length() >= KNOCKBACK_BALLISTIC_SPEED:
+	var mag := knockback.length()
+	if mag >= KNOCKBACK_BALLISTIC_SPEED:
 		apply_force_impulse(knockback, source)
 	else:
 		velocity += knockback
-		stun_timer = maxf(stun_timer, 0.22)
+		if _last_damage_kind == "heavy" or mag >= 5.0:
+			stun_timer = maxf(stun_timer, 0.80)
+		elif mag >= 2.8:
+			stun_timer = maxf(stun_timer, 0.45)
+		else:
+			stun_timer = maxf(stun_timer, 0.22)
 
 
 func heal(amount: float) -> void:
@@ -733,7 +818,8 @@ func _die(killer: Node, damage_kind: String = "") -> void:
 		var impulse := _last_knockback * 26.0
 		if impulse.length_squared() < 1.0 and launch_vel.length_squared() > 4.0:
 			impulse = launch_vel * 16.0
-		ragdoll_started = ragdoll_system.start_ragdoll(launch_vel, _last_hit_pos, impulse, true, _force_ang_vel)
+		var hit_world := _last_hit_pos if _last_hit_pos.length_squared() > 0.0001 else get_chest_position()
+		ragdoll_started = ragdoll_system.start_ragdoll(launch_vel, hit_world, impulse, true, _force_ang_vel)
 		_ragdoll_prev_vel = launch_vel
 		_ragdoll_vel_prev2 = launch_vel
 		_dead_floor_thud_done = false
@@ -1216,6 +1302,7 @@ func _process_thrown_ragdoll(delta: float) -> void:
 
 	if _ragdoll_settle_time >= 0.45 or _thrown_timer <= 0.0:
 		var stand_pos := _resolve_ragdoll_stand_position(hips_pos)
+		var face_down := ragdoll_system.is_face_down() if ragdoll_system.has_method("is_face_down") else false
 		global_position = stand_pos
 		velocity = Vector3.ZERO
 		collision_layer = LAYER_CHARACTER
@@ -1227,7 +1314,8 @@ func _process_thrown_ragdoll(delta: float) -> void:
 		_ragdoll_settle_time = 0.0
 		thrower = null
 		stun_timer = THROWN_RECOVER_STUN
-		_play_team_anim(PackedStringArray(["getup", "jump_land", "land"]), 0.12, true)
+		var getup_primary := "getup_front" if face_down else "getup_back"
+		_play_team_anim(PackedStringArray([getup_primary, "getup", "jump_land", "land"]), 0.12, true)
 
 
 func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
@@ -1237,13 +1325,14 @@ func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
 	var world := get_world_3d()
 	if world == null or world.direct_space_state == null:
 		return fallback
+	var space := world.direct_space_state
 	var q := PhysicsRayQueryParameters3D.create(hips_pos + Vector3.UP * 0.65, hips_pos + Vector3.DOWN * 2.5, LAYER_WORLD)
-	var hit := world.direct_space_state.intersect_ray(q)
+	var hit := space.intersect_ray(q)
 	var stand_pos: Vector3 = hit["position"] if not hit.is_empty() else fallback
 	# Push slightly away from tight walls so the restored standing capsule doesn't embed.
 	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
 		var wq := PhysicsRayQueryParameters3D.create(stand_pos + Vector3.UP * 0.9, stand_pos + Vector3.UP * 0.9 + dir * (CAPSULE_RADIUS + 0.08), LAYER_WORLD)
-		var whit := world.direct_space_state.intersect_ray(wq)
+		var whit := space.intersect_ray(wq)
 		if not whit.is_empty():
 			var n: Vector3 = whit["normal"]
 			n.y = 0.0
@@ -1251,6 +1340,30 @@ func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
 				var pen := (CAPSULE_RADIUS + 0.08) - stand_pos.distance_to(Vector3(whit["position"].x, stand_pos.y, whit["position"].z))
 				if pen > 0.0:
 					stand_pos += n.normalized() * pen
+	# Full capsule clearance check against world + props with 0.1 m step-out retries.
+	var cap := CapsuleShape3D.new()
+	cap.radius = CAPSULE_RADIUS
+	cap.height = CAPSULE_HEIGHT
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = cap
+	sq.collision_mask = LAYER_WORLD | LAYER_PROP
+	sq.exclude = [get_rid()]
+	var base_pos := stand_pos
+	sq.transform = Transform3D(Basis.IDENTITY, stand_pos + Vector3.UP * (CAPSULE_HEIGHT * 0.5 + 0.05))
+	if not space.intersect_shape(sq, 1).is_empty():
+		var found := false
+		for radius_v in [0.2, 0.4, 0.6]:
+			var radius: float = float(radius_v)
+			for i in 8:
+				var ang := TAU * float(i) / 8.0
+				var cand: Vector3 = base_pos + Vector3(cos(ang), 0.0, sin(ang)) * (radius + 0.1)
+				sq.transform = Transform3D(Basis.IDENTITY, cand + Vector3.UP * (CAPSULE_HEIGHT * 0.5 + 0.05))
+				if space.intersect_shape(sq, 1).is_empty():
+					stand_pos = cand
+					found = true
+					break
+			if found:
+				break
 	return stand_pos
 
 
@@ -1520,23 +1633,26 @@ func _sync_health(hp: float, dead: bool) -> void:
 
 ## Client -> server damage request for hits caused by the client's own player character.
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_damage(amount: float, hit_pos: Vector3, knockback: Vector3, attacker_path: NodePath) -> void:
+func _rpc_request_damage(amount: float, hit_pos: Vector3, knockback: Vector3, attacker_path: NodePath, damage_kind: String = "") -> void:
 	if not multiplayer.is_server():
 		return
-	var attacker: Node = get_node_or_null(attacker_path) if not attacker_path.is_empty() else null
-	var attacker_char := attacker as CharacterBase
-	if attacker_char != null and attacker_char.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+	if attacker_path.is_empty():
 		return
-	_apply_damage_local(clampf(amount, 0.0, 200.0), attacker, hit_pos, knockback)
+	var attacker: Node = get_node_or_null(attacker_path)
+	var attacker_char := attacker as CharacterBase
+	if attacker_char == null or attacker_char.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+		return
+	_pending_damage_kind = damage_kind
+	_apply_damage_local(clampf(amount, 0.0, 200.0), attacker_char, hit_pos, knockback)
 
 
-func _forward_damage_to_server(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
+func _forward_damage_to_server(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3, damage_kind: String = "") -> void:
 	if not is_inside_tree():
 		return
-	var path := NodePath("")
-	if attacker != null and attacker.is_inside_tree():
-		path = get_path_to(attacker)
-	rpc_id(1, "_rpc_request_damage", amount, hit_pos, knockback, path)
+	if attacker == null or not attacker.is_inside_tree():
+		return
+	var path := get_path_to(attacker)
+	rpc_id(1, "_rpc_request_damage", amount, hit_pos, knockback, path, damage_kind)
 
 
 func _net_push_health() -> void:

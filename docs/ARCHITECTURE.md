@@ -1,12 +1,12 @@
 # Order 66: Fall of the Temple -- Architecture Specification
 
-Version: `1.3.0`
+Version: `1.4.0`
 
 ## 1. Engine & Physics Configuration
 
 - **Engine:** Godot 4.8 (Forward+ Vulkan on PC/PCVR; Mobile Vulkan + ETC2/ASTC on Meta Quest 3 Standalone; OpenXR + `godot_openxr_vendors` v5.x)
-- **Quest 3 Mobile Budget:** 18 active 501st Clone Troopers (28 on PC/PCVR), max 3 dynamic fire OmniLights (6 on PC), 40 ambient ash particles (110 on PC), SSAO/SSIL/SSR/volumetric fog disabled on mobile, dynamic foveation level 2, 90 Hz / 72 Hz refresh target.
-- **Physics:** Jolt Physics (`60 Hz` tick rate, `9.81 m/s^2` gravity)
+- **Quest 3 Mobile Budget:** 18 active 501st Clone Troopers (28 on PC/PCVR), max 3 dynamic fire OmniLights (6 on PC), 40 ambient ash particles (110 on PC), SSAO/SSIL/SSR/volumetric fog disabled on mobile, dynamic foveation level 2, **72 Hz Quest 3 default** (90 Hz PCVR), `physics_interpolation=true`, mobile shadow/MSAA overrides.
+- **Physics:** Jolt Physics (`60 Hz` tick rate on PC, synced to XR refresh rate in VR, `9.81 m/s^2` gravity)
 - **Target Hardware Budget:** NVIDIA GeForce GTX 1650 (4 GB VRAM) @ 1600x900
 - **Asset Format:** Binary glTF 2.0 (`.glb`) exported from Blender 5.3.1 with packed PBR textures
 
@@ -28,6 +28,7 @@ Version: `1.3.0`
 | Layer 2 | `2` | Characters (`JediController`, `TrooperController` `CharacterBody3D`) |
 | Layer 3 | `4` | Interactive `PhysicsProp` (`RigidBody3D`, Force-throwable & cover/climb/vault targets) |
 | Layer 4 | `8` | Projectiles (`BlasterBolt` `Area3D` with swept segment raycast) |
+| Layer 10 | `512` | Acoustic reverb `Area3D` zones (`AudioManager.REVERB_AREA_LAYER`) |
 
 Canonical groups: `"jedi"`, `"trooper"`, `"character"`, `"physics_prop"`, `"cover_surface"`, `"temple_level"`.
 

@@ -43,6 +43,16 @@ EXPECTED_GLBS = {
     "assets/environment/props/holo_table.glb": 6.0,
     "assets/environment/props/jedi_statue.glb": 8.0,
     "assets/environment/props/burning_debris.glb": 6.0,
+    "assets/environment/props/holo_orrery.glb": 6.0,
+    "assets/environment/props/temple_debris_chunks.glb": 4.0,
+    "assets/environment/props/customizer_dais.glb": 6.0,
+    # VR Hands
+    "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
+    "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,
+    "assets/characters/vr_hands/vr_hand_trooper_l.glb": 4.0,
+    "assets/characters/vr_hands/vr_hand_trooper_r.glb": 4.0,
+    "assets/characters/vr_hands/vr_hand_jedi_robed_l.glb": 4.0,
+    "assets/characters/vr_hands/vr_hand_jedi_robed_r.glb": 4.0,
     # Environment (Delegate C)
     "assets/environment/temple_grand_hall.glb": 18.0,
     "assets/environment/temple_archives.glb": 18.0,

@@ -21,6 +21,10 @@ const SCATTER_GRAVITY := -14.0
 
 const WISP_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
 const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
+const DEBRIS_GLB_PATH := "res://assets/environment/props/temple_debris_chunks.glb"
+
+static var _debris_meshes_cache: Array[Mesh] = []
+static var _debris_loaded: bool = false
 
 var _shards: Array[Dictionary] = []
 var _wisps: GPUParticles3D = null
@@ -43,34 +47,43 @@ func _ready() -> void:
 		_build_particles_and_light()
 
 
-func _build_debris_shards() -> void:
-	var stone_mat := StandardMaterial3D.new()
-	stone_mat.albedo_color = Color(0.46, 0.41, 0.36)
-	stone_mat.roughness = 0.86
-	stone_mat.metallic = 0.05
+static func _load_sculpted_debris_meshes() -> Array[Mesh]:
+	if _debris_loaded:
+		return _debris_meshes_cache
+	_debris_loaded = true
+	if ResourceLoader.exists(DEBRIS_GLB_PATH):
+		var scene := load(DEBRIS_GLB_PATH) as PackedScene
+		if scene != null:
+			var inst := scene.instantiate()
+			if inst != null:
+				for n in inst.find_children("*", "MeshInstance3D", true, false):
+					var mi := n as MeshInstance3D
+					if mi != null and mi.mesh != null:
+						_debris_meshes_cache.append(mi.mesh)
+				inst.free()
+	return _debris_meshes_cache
 
-	var plaster_mat := StandardMaterial3D.new()
-	plaster_mat.albedo_color = Color(0.62, 0.56, 0.47)
-	plaster_mat.roughness = 0.78
-	plaster_mat.metallic = 0.08
+
+func _build_debris_shards() -> void:
+	var sculpted := _load_sculpted_debris_meshes()
+	if sculpted.is_empty():
+		push_warning("ForceGripAura: sculpted %s not found; using fallback stone shard geometry." % DEBRIS_GLB_PATH)
+	var fallback_stone: StandardMaterial3D = null
+	if sculpted.is_empty():
+		fallback_stone = StandardMaterial3D.new()
+		fallback_stone.albedo_color = Color(0.50, 0.45, 0.39)
+		fallback_stone.roughness = 0.84
+		fallback_stone.metallic = 0.04
 
 	for i in SHARD_COUNT:
 		var mi := MeshInstance3D.new()
 		mi.name = "DebrisShard_%02d" % i
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var sx := _rng.randf_range(0.045, 0.11)
-		var sy := _rng.randf_range(0.035, 0.095)
-		var sz := _rng.randf_range(0.04, 0.105)
-		if i % 2 == 0:
-			var bm := BoxMesh.new()
-			bm.size = Vector3(sx, sy, sz)
-			mi.mesh = bm
-			mi.material_override = stone_mat
+		if not sculpted.is_empty():
+			mi.mesh = sculpted[i % sculpted.size()]
 		else:
-			var pm := PrismMesh.new()
-			pm.size = Vector3(sx * 1.15, sy * 1.05, sz * 0.95)
-			mi.mesh = pm
-			mi.material_override = plaster_mat
+			mi.mesh = _build_fractured_shard_mesh(i)
+			mi.material_override = fallback_stone
 		add_child(mi)
 
 		var axis := Vector3(
@@ -92,12 +105,41 @@ func _build_debris_shards() -> void:
 			"tilt": _rng.randf_range(-0.38, 0.38),
 			"tumble_axis": axis.normalized(),
 			"tumble_speed": _rng.randf_range(1.2, 4.4),
-			"base_scale": Vector3.ONE * _rng.randf_range(0.85, 1.25),
+			"base_scale": Vector3.ONE * _rng.randf_range(0.75, 1.15),
 			"vel": Vector3.ZERO,
 		}
 		mi.scale = entry["base_scale"]
 		mi.position = _compute_orbit_pos(entry, 0.0)
 		_shards.append(entry)
+
+
+func _build_fractured_shard_mesh(seed_i: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lrng := RandomNumberGenerator.new()
+	lrng.seed = 4201 + seed_i * 73
+	var r := lrng.randf_range(0.04, 0.075)
+	var sx := lrng.randf_range(0.85, 1.35)
+	var sy := lrng.randf_range(0.55, 1.05)
+	var sz := lrng.randf_range(0.75, 1.25)
+	var top := Vector3(lrng.randf_range(-0.015, 0.015), r * sy, lrng.randf_range(-0.015, 0.015))
+	var bot := Vector3(lrng.randf_range(-0.015, 0.015), -r * sy, lrng.randf_range(-0.015, 0.015))
+	var ring: Array[Vector3] = []
+	for k in 6:
+		var ang := TAU * float(k) / 6.0 + lrng.randf_range(-0.22, 0.22)
+		var rad := r * lrng.randf_range(0.75, 1.28)
+		ring.append(Vector3(cos(ang) * rad * sx, lrng.randf_range(-r * 0.35, r * 0.35) * sy, sin(ang) * rad * sz))
+	for k in 6:
+		var a := ring[k]
+		var b := ring[(k + 1) % 6]
+		st.add_vertex(top)
+		st.add_vertex(b)
+		st.add_vertex(a)
+		st.add_vertex(bot)
+		st.add_vertex(a)
+		st.add_vertex(b)
+	st.generate_normals()
+	return st.commit()
 
 
 func _build_particles_and_light() -> void:

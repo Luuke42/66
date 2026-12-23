@@ -177,7 +177,7 @@ def _solve_idle_frame(
 
     # --- 5. Relaxed Shoulders & Dignified Two-Handed Jedi Saber Guard (blade clear of face) ---
     hilt_pos = v3(
-        -0.095 + 0.015 * w_hand + 0.004 * fig8_x,
+        -0.055 + 0.015 * w_hand + 0.004 * fig8_x,
         -0.275 - 0.010 * w_hand - 0.008 * b_hand,
         1.065 + 0.016 * b_hand - 0.003 * w_hand + 0.003 * fig8_z,
     )
@@ -203,9 +203,9 @@ def _solve_idle_frame(
 
     lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET - R_rh.col[1] * 0.006
 
-    # Relaxed downward elbows close to ribs (eliminates hunched chicken-wing arms)
+    # Relaxed downward elbows close to ribs (eliminates extreme LeftArm rotation & hunched arms)
     r_elbow_pole = safe_norm(v3(-0.32, 0.45, -0.83 + 0.03 * b_hand))
-    l_elbow_pole = safe_norm(v3(0.38, 0.36, -0.85 + 0.03 * b_hand))
+    l_elbow_pole = safe_norm(v3(0.55, 0.30, -0.78 + 0.03 * b_hand))
     shrug = 0.02 + 0.025 * b_shrug
 
     solve_arm_ik(rig, world_R, p_spine2, "R", hilt_pos, r_elbow_pole, R_rh, shrug)

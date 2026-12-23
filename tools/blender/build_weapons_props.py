@@ -24,10 +24,13 @@ Builds and exports:
     9. holo_table.glb           (~2.20m x 1.10m x 0.95m Jedi Archives reading/holo table)
    10. jedi_statue.glb          (~4.20m hooded Jedi Master statue on stepped octagonal plinth)
    11. burning_debris.glb       (~2.20m x 0.90m shattered Temple masonry, bent girders, ember core)
+   12. holo_orrery.glb          (~2.42m sculpted Jedi Map Room brass & holo planetary orrery, <=4 MB)
+   13. temple_debris_chunks.glb (6 Voronoi-fractured beveled Temple stone debris chunks, <=2 MB)
+   14. customizer_dais.glb      (64-seg multi-tier beveled Temple stone customizer dais, top Y=0.22m, <=3 MB)
 
   Verification Contact Sheets (_renders/):
     - wpn_weapons_hilts.png     (2x3 studio-lit contact sheet)
-    - wpn_props_sheet.png       (3x4 studio-lit contact sheet with scale reference)
+    - wpn_props_sheet.png       (4x4 studio-lit contact sheet with scale reference)
 """
 
 import argparse
@@ -967,6 +970,156 @@ def ground_and_center(objs, target_height=None, target_max_dim=None):
 # ---------------------------------------------------------------------------
 # WEAPON BUILDERS (assets/weapons/)
 # ---------------------------------------------------------------------------
+def _prepare_dc15s_canon_textures(tex_dir: Path, max_dim: int = 1024):
+    """Clean placeholder serial decals ('5555', '7567', '5597', '1409', kill tallies)
+    across BaseColor, Metallic, and Roughness, replacing them with authentic weathered
+    blued gunmetal and canon 501st Legion Republic arsenal markings."""
+    bc_im = _to_rgb(Image.open(tex_dir / "lambert2_Base_color.png"))
+    mt_im = _to_gray(Image.open(tex_dir / "lambert2_Metallic.png"))
+    rg_im = _to_gray(Image.open(tex_dir / "lambert2_Roughness.png"))
+
+    bc = np.array(bc_im, dtype=np.float32)
+    mt = np.array(mt_im, dtype=np.float32)
+    rg = np.array(rg_im, dtype=np.float32)
+    H, W = mt.shape
+
+    # Fine weathered gunmetal grain for seamless inpainting
+    grain = _fbm(512, (8, 16, 32, 64, 128), seed=5011)
+    grain_full = np.array(
+        Image.fromarray(np.clip(grain * 255.0, 0, 255).astype(np.uint8)).resize((W, H), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+
+    # Exact UV boxes (in normalized [0,1] coords) containing the placeholder decals:
+    # '7567' stock, '5555' receiver, upper & mid tally marks, '5597' shroud, '1409' rail
+    decal_boxes = [
+        (0.052, 0.098, 0.700, 0.794),  # 7567 on folded stock
+        (0.138, 0.184, 0.746, 0.854),  # 5555 on main receiver side
+        (0.495, 0.552, 0.320, 0.378),  # upper kill tallies
+        (0.466, 0.524, 0.380, 0.484),  # mid kill tallies
+        (0.690, 0.722, 0.376, 0.454),  # 5597 decal
+        (0.890, 0.922, 0.826, 0.898),  # 1409 decal
+    ]
+
+    for u0, u1, v0, v1 in decal_boxes:
+        x0, x1 = int(u0 * W), int(u1 * W)
+        y0, y1 = int(v0 * H), int(v1 * H)
+        sub_m = mt[y0:y1, x0:x1]
+        sub_b = bc[y0:y1, x0:x1]
+        sub_r = rg[y0:y1, x0:x1]
+        sub_g = grain_full[y0:y1, x0:x1]
+
+        # Detect decal paint pixels (drop in metallic OR bright white paint over dark gunmetal)
+        lum = 0.299 * sub_b[:, :, 0] + 0.587 * sub_b[:, :, 1] + 0.114 * sub_b[:, :, 2]
+        mask = (sub_m < 175.0) | (lum > 115.0)
+        if not np.any(mask):
+            continue
+        # Dilate mask by 3px to clean anti-aliased paint halos cleanly
+        mask_dil = mask.copy()
+        for dy in range(-3, 4):
+            for dx in range(-3, 4):
+                mask_dil |= np.roll(np.roll(mask, dy, axis=0), dx, axis=1)
+
+        # Sample clean surrounding gunmetal statistics from non-decal pixels in the same UV island
+        clean = ~mask_dil
+        if np.count_nonzero(clean) > 32:
+            med_rgb = np.median(sub_b[clean], axis=0)
+            med_m = float(np.median(sub_m[clean]))
+            med_r = float(np.median(sub_r[clean]))
+        else:
+            med_rgb = np.array([56.0, 58.0, 62.0], dtype=np.float32)
+            med_m = 212.0
+            med_r = 138.0
+
+        # Synthesize weathered brushed gunmetal matching surrounding steel grain
+        mod = (sub_g - 0.5) * 2.0
+        for ch in range(3):
+            patch = np.clip(med_rgb[ch] + mod * 16.0, 20.0, 120.0)
+            sub_b[:, :, ch] = np.where(mask_dil, patch, sub_b[:, :, ch])
+        sub_m[:] = np.where(mask_dil, np.clip(med_m + mod * 18.0, 175.0, 240.0), sub_m)
+        sub_r[:] = np.where(mask_dil, np.clip(med_r - mod * 20.0, 95.0, 185.0), sub_r)
+
+    # Upgrade the bright teal-cyan stripe island into authentic weathered 501st Legion cobalt-blue
+    # with subtle worn bare-steel chipping along edges
+    bx0, bx1, by0, by1 = int(0.310 * W), int(0.412 * W), int(0.218 * H), int(0.310 * H)
+    sb = bc[by0:by1, bx0:bx1]
+    sm = mt[by0:by1, bx0:bx1]
+    sr = rg[by0:by1, bx0:bx1]
+    sg = grain_full[by0:by1, bx0:bx1]
+    # Identify teal-cyan painted band (strong blue > red + 22)
+    blue_mask = (sb[:, :, 2] > sb[:, :, 0] + 22.0) & (sb[:, :, 1] > sb[:, :, 0] + 10.0)
+    if np.any(blue_mask):
+        wear = np.clip((sg - 0.64) * 4.5, 0.0, 0.85)
+        col_501 = np.array([24.0, 62.0, 138.0], dtype=np.float32)
+        steel = np.array([105.0, 110.0, 118.0], dtype=np.float32)
+        for ch in range(3):
+            painted = col_501[ch] * (0.84 + 0.30 * sg) * (1.0 - wear * 0.65) + steel[ch] * (wear * 0.65)
+            sb[:, :, ch] = np.where(blue_mask, np.clip(painted, 0.0, 255.0), sb[:, :, ch])
+        sm[:] = np.where(blue_mask, np.clip(48.0 + wear * 165.0, 35.0, 225.0), sm)
+        sr[:] = np.where(blue_mask, np.clip(145.0 - wear * 45.0 + (sg - 0.5) * 28.0, 80.0, 200.0), sr)
+
+    # Stamp a subtle, authentic weathered 501st Legion arsenal stripe + technical tick mark on the
+    # cleaned receiver side panel (replacing placeholder '5555' with canon non-numbered unit marking)
+    rx0, rx1 = int(0.149 * W), int(0.173 * W)
+    ry0, ry1 = int(0.778 * H), int(0.818 * H)
+    rsb = bc[ry0:ry1, rx0:rx1]
+    rsm = mt[ry0:ry1, rx0:rx1]
+    rsr = rg[ry0:ry1, rx0:rx1]
+    rsg = grain_full[ry0:ry1, rx0:rx1]
+    rh, rw = rsm.shape
+    yy_r, xx_r = np.mgrid[0:rh, 0:rw].astype(np.float32)
+    yn = yy_r / max(1.0, float(rh))
+    xn = xx_r / max(1.0, float(rw))
+    # Twin weathered cobalt-blue tactical arsenal bars + narrow matte-grey technical index hash
+    bar_blue = ((yn > 0.14) & (yn < 0.34)) | ((yn > 0.42) & (yn < 0.52))
+    bar_blue &= (xn > 0.12) & (xn < 0.88)
+    bar_tick = (yn > 0.66) & (yn < 0.72) & (xn > 0.24) & (xn < 0.76)
+    chip_r = (rsg > 0.66)
+    bar_blue = bar_blue & (~chip_r)
+    bar_tick = bar_tick & (~chip_r)
+    for ch, val in enumerate((26.0, 68.0, 146.0)):
+        rsb[:, :, ch] = np.where(bar_blue, val * (0.85 + 0.28 * rsg), rsb[:, :, ch])
+    for ch, val in enumerate((132.0, 136.0, 142.0)):
+        rsb[:, :, ch] = np.where(bar_tick, val * (0.88 + 0.22 * rsg), rsb[:, :, ch])
+    rsm[:] = np.where(bar_blue | bar_tick, 58.0, rsm)
+    rsr[:] = np.where(bar_blue | bar_tick, 142.0, rsr)
+
+    # Save cleaned 1024px textures with exact canonical names so glTF packs cleanly
+    bc_out = TEMP_DIR / f"lambert2_Base_color_dc15s_{max_dim}.jpg"
+    mt_out = TEMP_DIR / f"lambert2_Metallic_dc15s_{max_dim}.png"
+    rg_out = TEMP_DIR / f"lambert2_Roughness_dc15s_{max_dim}.png"
+
+    bc_img = Image.fromarray(np.clip(bc, 0, 255).astype(np.uint8), mode="RGB").resize(
+        (max_dim, max_dim), Image.Resampling.LANCZOS
+    )
+    mt_img = Image.fromarray(np.clip(mt, 0, 255).astype(np.uint8), mode="L").resize(
+        (max_dim, max_dim), Image.Resampling.LANCZOS
+    )
+    rg_img = Image.fromarray(np.clip(rg, 0, 255).astype(np.uint8), mode="L").resize(
+        (max_dim, max_dim), Image.Resampling.LANCZOS
+    )
+    bc_img.save(bc_out, format="JPEG", quality=90, optimize=True)
+    mt_img.save(mt_out, format="PNG", optimize=True)
+    rg_img.save(rg_out, format="PNG", optimize=True)
+
+    # Also refresh Godot-extracted companion DC-15S textures in assets/weapons/ if present
+    ext_bc = WEAPONS_DIR / f"dc15s_blaster_lambert2_Base_color_dc15s_{max_dim}.jpg"
+    ext_mr = WEAPONS_DIR / f"dc15s_blaster_lambert2_Metallic_dc15s_{max_dim}-lambert2_Roughness_dc15s_{max_dim}.png"
+    if ext_bc.exists():
+        bc_img.save(ext_bc, format="JPEG", quality=90, optimize=True)
+    if ext_mr.exists():
+        # glTF 2.0 MetallicRoughness texture packing: R=255 (AO unused), G=Roughness, B=Metallic
+        mr_rgb = np.stack(
+            [np.full((max_dim, max_dim), 255, dtype=np.uint8), np.asarray(rg_img, dtype=np.uint8), np.asarray(mt_img, dtype=np.uint8)],
+            axis=-1,
+        )
+        Image.fromarray(mr_rgb, mode="RGB").save(ext_mr, format="PNG", optimize=True)
+
+    nm_out = prepare_image_file(tex_dir / "lambert2_Normal.png", max_dim=max_dim, tag="dc15s")
+    em_out = prepare_image_file(tex_dir / "lambert2_Emissive.png", max_dim=max_dim, tag="dc15s")
+    return bc_out, mt_out, rg_out, nm_out, em_out
+
+
 def build_dc15s():
     print("\n[WEAPON 1/6] Building dc15s_blaster.glb ...")
     reset_scene()
@@ -977,12 +1130,8 @@ def build_dc15s():
     obj = join_objects(meshes, "DC15S_Blaster")
     apply_all_transforms([obj])
 
-    # Wire PBR textures (lambert2_*) cleanly downscaled to 1024px
-    bc = prepare_image_file(tex_dir / "lambert2_Base_color.png", max_dim=1024, as_jpeg=True, tag="dc15s")
-    mt = prepare_image_file(tex_dir / "lambert2_Metallic.png", max_dim=1024, grayscale=True, tag="dc15s")
-    rg = prepare_image_file(tex_dir / "lambert2_Roughness.png", max_dim=1024, grayscale=True, tag="dc15s")
-    nm = prepare_image_file(tex_dir / "lambert2_Normal.png", max_dim=1024, tag="dc15s")
-    em = prepare_image_file(tex_dir / "lambert2_Emissive.png", max_dim=1024, tag="dc15s")
+    # Wire cleaned canon 501st weathered gunmetal PBR textures (zero '5555'/'7567' decals!)
+    bc, mt, rg, nm, em = _prepare_dc15s_canon_textures(tex_dir, max_dim=1024)
     mat_rifle = build_pbr_material(
         "Mat_DC15S",
         base_color_path=bc,
@@ -1090,12 +1239,17 @@ def build_dc15s():
 
     obj = join_objects([obj, fl_obj], "DC15S_Blaster")
     flashlight_loc = Vector((fl_x_center, fl_lens_y + 0.004, fl_z_center))
+    # Exact support-hand handguard palm cradle position (Y=0.270m forward of pistol grip,
+    # verified against DC15S handguard cross-section X=[-0.021,+0.021], Z=[0.050,0.122]).
+    foregrip_loc = Vector((0.0, 0.270, 0.056))
     emp_muzzle = add_empty_marker("Muzzle", muzzle_loc, parent=obj)
     emp_flash = add_empty_marker("Flashlight", flashlight_loc, parent=obj)
+    emp_foregrip = add_empty_marker("Foregrip", foregrip_loc, parent=obj)
+    print(f"    DC-15S Foregrip: Blender={[round(c, 5) for c in foregrip_loc]} | Godot={blender_to_godot(foregrip_loc)}")
 
     mn, mx, sz = world_bbox([obj])
     out_glb = WEAPONS_DIR / "dc15s_blaster.glb"
-    size_mb, tris, nodes = export_glb([obj, emp_muzzle, emp_flash], out_glb, max_mb=5.0)
+    size_mb, tris, nodes = export_glb([obj, emp_muzzle, emp_flash, emp_foregrip], out_glb, max_mb=5.0)
     return {
         "file": "assets/weapons/dc15s_blaster.glb",
         "type": "blaster_rifle",
@@ -1108,6 +1262,8 @@ def build_dc15s():
         "muzzle_godot": blender_to_godot(muzzle_loc),
         "flashlight_blender": [round(float(c), 5) for c in flashlight_loc],
         "flashlight_godot": blender_to_godot(flashlight_loc),
+        "foregrip_blender": [round(float(c), 5) for c in foregrip_loc],
+        "foregrip_godot": blender_to_godot(foregrip_loc),
         "exported_nodes": nodes,
         "axes": "Blender: +Y muzzle, +Z up | Godot (glTF): -Z muzzle, +Y up",
     }
@@ -3000,6 +3156,801 @@ def build_burning_debris():
 
 
 # ---------------------------------------------------------------------------
+# v1.4.0 AGENTS.MD FILM-QUALITY SCULPTED PROPS (12-14)
+# ---------------------------------------------------------------------------
+def _get_proc_astrolabe_brass_mat(name="Mat_Orrery_AstrolabeBrass", seed=711, size=512):
+    """Engraved antique Jedi astrolabe brass with radial calibration ticks & brushed metallic sheen."""
+    cache_key = f"astrolabe_brass_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        fine = _fbm(size, (16, 32, 64, 128), seed=seed + 19)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
+
+        # Engraved calibration tick ruler lines (major + minor ticks + double guide grooves)
+        tick_major = ((xx * 24.0) % 1.0 < 0.06) & (np.abs(yy - 0.5) < 0.28)
+        tick_minor = ((xx * 96.0) % 1.0 < 0.10) & (np.abs(yy - 0.5) < 0.14)
+        rail_groove = (np.abs(yy - 0.16) < 0.018) | (np.abs(yy - 0.84) < 0.018)
+        engrave = (tick_major | tick_minor | rail_groove).astype(np.float32)
+
+        hi = np.array([0.82, 0.65, 0.32], dtype=np.float32)
+        lo = np.array([0.38, 0.28, 0.14], dtype=np.float32)
+        dark_ink = np.array([0.11, 0.085, 0.055], dtype=np.float32)
+        albedo = lo[None, None, :] * (1.0 - n1[:, :, None]) + hi[None, None, :] * n1[:, :, None]
+        albedo = albedo * (1.0 - engrave[:, :, None] * 0.78) + dark_ink[None, None, :] * (engrave[:, :, None] * 0.78)
+
+        metal = np.clip(0.94 - engrave * 0.52 - 0.08 * fine, 0.35, 0.96)
+        rough = np.clip(0.20 + 0.18 * fine + engrave * 0.42, 0.16, 0.72)
+        height = 0.65 + 0.20 * fine - engrave * 0.58
+        TEX_CACHE[cache_key] = _save_pbr_set(cache_key, albedo, height, rough, metal=metal, normal_strength=3.0)
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        normal_strength=1.1,
+    )
+
+
+def _get_proc_orrery_lens_mat(name="Mat_Orrery_CrystalLens", size=512):
+    """Recessed crystal holoprojector optical lens with concentric astrolabe reticle & soft cyan glow."""
+    cache_key = f"orrery_lens_{size}"
+    if cache_key not in TEX_CACHE:
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
+        dx = xx - 0.5
+        dy = yy - 0.5
+        r = np.hypot(dx, dy) * 2.0
+        ang = np.arctan2(dy, dx)
+        rings = (
+            np.exp(-((r - 0.22) / 0.025) ** 2)
+            + np.exp(-((r - 0.48) / 0.022) ** 2) * 0.85
+            + np.exp(-((r - 0.74) / 0.024) ** 2) * 0.75
+            + np.exp(-((r - 0.92) / 0.030) ** 2) * 0.60
+        )
+        spokes = np.power(np.abs(np.cos(ang * 6.0)), 18.0) * np.clip(1.0 - r * 0.85, 0.0, 1.0) * 0.65
+        core = np.exp(-((r / 0.24) ** 2)) * 0.95
+        pat = np.clip(core + rings + spokes, 0.0, 1.0)
+
+        bg = np.array([0.02, 0.07, 0.14], dtype=np.float32)
+        cyan = np.array([0.22, 0.78, 1.00], dtype=np.float32)
+        white_core = np.array([0.82, 0.96, 1.00], dtype=np.float32)
+        albedo = bg[None, None, :] + cyan[None, None, :] * pat[:, :, None] * 0.78
+        emissive = cyan[None, None, :] * (0.14 + pat[:, :, None] * 0.76) + white_core[None, None, :] * (core[:, :, None] * 0.45)
+        emissive = np.clip(emissive, 0.0, 1.0)
+        rough = np.clip(0.10 + 0.08 * (1.0 - pat), 0.08, 0.24)
+        height = 0.5 + 0.35 * rings - 0.15 * spokes
+        TEX_CACHE[cache_key] = _save_pbr_set(cache_key, albedo, height, rough, emissive=emissive, normal_strength=1.6)
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        emissive_path=p["emissive"],
+        emission_strength=2.4,
+        metallic_val=0.05,
+        coat_weight=0.85,
+    )
+
+
+def _get_proc_dais_inlay_mat(name="Mat_Dais_EmissiveInlay", size=256):
+    """Subtle recessed warm-gold & soft-cyan Jedi meditation dais floor inlay strip."""
+    cache_key = f"dais_inlay_{size}"
+    if cache_key not in TEX_CACHE:
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / size
+        # Fine engraved temple filigree modulation along strip
+        pulse = 0.74 + 0.26 * np.sin(xx * 32.0 * math.pi) ** 2
+        center_band = np.exp(-((yy - 0.5) / 0.26) ** 2)
+        gold = np.array([0.96, 0.74, 0.34], dtype=np.float32)
+        cyan = np.array([0.36, 0.78, 0.96], dtype=np.float32)
+        mix_col = gold[None, None, :] * (0.72 + 0.28 * center_band[:, :, None]) + cyan[None, None, :] * (0.28 * (1.0 - center_band[:, :, None]))
+        albedo = np.clip(mix_col * pulse[:, :, None], 0.0, 1.0)
+        emissive = np.clip(albedo * (0.65 + 0.35 * center_band[:, :, None]), 0.0, 1.0)
+        rough = np.full((size, size), 0.22, dtype=np.float32)
+        height = 0.5 + 0.25 * pulse
+        TEX_CACHE[cache_key] = _save_pbr_set(cache_key, albedo, height, rough, emissive=emissive, normal_strength=1.2)
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        emissive_path=p["emissive"],
+        emission_strength=1.55,
+        metallic_val=0.18,
+    )
+
+
+def _bm_add_beveled_gimbal_ring(
+    bm,
+    major_r: float,
+    radial_w: float,
+    axial_h: float,
+    bevel: float = 0.008,
+    segs: int = 64,
+    center=(0.0, 0.0, 0.0),
+    rot=(0.0, 0.0, 0.0),
+    mat_idx: int = 0,
+    tick_count: int = 0,
+    tick_mat_idx: int = 1,
+):
+    """Build a >=64-segment architectural beveled rectangular-section astrolabe gimbal ring
+    with stepped flanges and optional 3D engraved astrolabe degree tick notches."""
+    r0 = major_r - radial_w * 0.5
+    r1 = major_r + radial_w * 0.5
+    hz = axial_h * 0.5
+    b = min(bevel, radial_w * 0.28, axial_h * 0.28)
+    # 12-point chamfered flanged astrolabe cross-section (not a bare torus tube!)
+    prof = [
+        (r0 + b, -hz),
+        (r1 - b, -hz),
+        (r1, -hz + b),
+        (r1, -hz * 0.32),
+        (r1 + b * 0.55, -hz * 0.22),
+        (r1 + b * 0.55, hz * 0.22),
+        (r1, hz * 0.32),
+        (r1, hz - b),
+        (r1 - b, hz),
+        (r0 + b, hz),
+        (r0, hz - b),
+        (r0, -hz + b),
+    ]
+    n_p = len(prof)
+    rot_m = Euler(rot, "XYZ").to_matrix().to_4x4()
+    ctr_v = Vector(center)
+    xf = Matrix.Translation(ctr_v) @ rot_m
+
+    rings = []
+    for i in range(segs):
+        ang = 2.0 * math.pi * i / float(segs)
+        ca, sa = math.cos(ang), math.sin(ang)
+        ring = []
+        for rr, zz in prof:
+            p_local = Vector((rr * ca, rr * sa, zz))
+            ring.append(bm.verts.new(xf @ p_local))
+        rings.append(ring)
+
+    for i in range(segs):
+        ra = rings[i]
+        rb = rings[(i + 1) % segs]
+        for j in range(n_p):
+            jn = (j + 1) % n_p
+            f = bm.faces.new((ra[j], rb[j], rb[jn], ra[jn]))
+            f.material_index = mat_idx
+
+    # Add crisp 3D engraved astrolabe degree tick markers + cardinal index lugs around outer rim
+    if tick_count > 0:
+        for k in range(tick_count):
+            ang = 2.0 * math.pi * k / float(tick_count)
+            is_cardinal = (k % max(1, tick_count // 4) == 0)
+            is_major = (k % max(1, tick_count // 12) == 0)
+            t_rad = radial_w * (0.48 if is_cardinal else (0.34 if is_major else 0.20))
+            t_w = 0.016 if is_cardinal else (0.010 if is_major else 0.0055)
+            t_h = axial_h * (1.24 if is_cardinal else (1.08 if is_major else 0.86))
+            ca, sa = math.cos(ang), math.sin(ang)
+            local_pos = Vector(((r1 + t_rad * 0.38) * ca, (r1 + t_rad * 0.38) * sa, 0.0))
+            t_verts = bm_add_beveled_box(
+                bm,
+                (t_rad, t_w, t_h),
+                center=(0.0, 0.0, 0.0),
+                rot=(0.0, 0.0, ang),
+                bevel=min(0.0025, t_w * 0.32),
+                segments=1,
+                mat_idx=tick_mat_idx if (is_cardinal or is_major) else mat_idx,
+            )
+            bmesh.ops.transform(bm, matrix=xf @ Matrix.Translation(local_pos), verts=t_verts)
+
+
+def build_holo_orrery():
+    """Sculpted Jedi Map Room planetary orrery replacing primitive Torus+Sphere 'atom' (<=4 MB).
+
+    Features >=64-segment beveled brass astrolabe gimbal arcs with engraved ticks, ornate bronze/brass
+    projector base with recessed sapphire crystal lens & greebles, and delicate emissive holo-projection
+    orbital rings, star nodes & spiral galactic core. Base centered cleanly at (0, 0, 0).
+    """
+    print("\n[PROP 12/14] Building holo_orrery.glb ...")
+    reset_scene()
+
+    mat_brass = _get_proc_astrolabe_brass_mat("Mat_Orrery_AstrolabeBrass", seed=711, size=512)
+    mat_bronze = get_proc_bronze_mat("Mat_Orrery_AntiqueBronze", patina="antique", seed=712, size=512)
+    mat_obsidian = get_proc_marble_mat("Mat_Orrery_ObsidianBase", tone="obsidian", seed=713, size=512)
+    mat_lens = _get_proc_orrery_lens_mat("Mat_Orrery_CrystalLens", size=512)
+    mat_holo_cyan = build_pbr_material(
+        "Mat_Orrery_HoloCyan",
+        base_color_val=(0.18, 0.78, 1.0, 1.0),
+        metallic_val=0.0,
+        roughness_val=0.14,
+        emission_color=(0.20, 0.80, 1.0, 1.0),
+        emission_strength=2.3,
+    )
+    mat_holo_gold = build_pbr_material(
+        "Mat_Orrery_HoloAmber",
+        base_color_val=(0.95, 0.76, 0.36, 1.0),
+        metallic_val=0.05,
+        roughness_val=0.16,
+        emission_color=(1.0, 0.76, 0.32, 1.0),
+        emission_strength=1.9,
+    )
+
+    ORRERY_Z = 1.44  # Center height of gimbal & holographic galactic projection
+
+    # 1. Ornate Stepped Bronze/Brass Projector Base with Recessed Crystal Lens & Greebles (64 segs)
+    bm_base = bmesh.new()
+    # Multi-tier chamfered obsidian & antique-bronze stepped base plinth resting flush at Z=0.0
+    base_prof = [
+        (0.76, 0.000),
+        (0.78, 0.018),
+        (0.78, 0.068),
+        (0.74, 0.088),
+        (0.68, 0.095),
+        (0.66, 0.148),
+        (0.60, 0.175),
+        (0.50, 0.220),
+        (0.46, 0.285),
+        (0.56, 0.340),
+        (0.62, 0.388),
+        (0.60, 0.422),
+        (0.46, 0.442),
+        (0.38, 0.398),  # recessed optical emitter dish wall
+        (0.34, 0.392),
+    ]
+    bm_add_lathe(bm_base, base_prof, segs=64, mat_idx=0)
+
+    # Engraved polished brass collar rings circling the projector pedestal
+    for prof_b in (
+        [(0.745, 0.072), (0.768, 0.082), (0.768, 0.104), (0.720, 0.112)],
+        [(0.590, 0.355), (0.638, 0.370), (0.638, 0.415), (0.588, 0.432)],
+        [(0.455, 0.425), (0.478, 0.438), (0.458, 0.460), (0.415, 0.452)],
+    ):
+        bm_add_lathe(bm_base, prof_b, segs=64, cap_bottom=False, cap_top=False, mat_idx=1)
+
+    # Dark obsidian stone recessed waist inlay sleeve
+    obs_prof = [(0.505, 0.205), (0.478, 0.235), (0.478, 0.295), (0.520, 0.325)]
+    bm_add_lathe(bm_base, obs_prof, segs=64, cap_bottom=False, cap_top=False, mat_idx=2)
+
+    # Recessed faceted optical crystal emitter lens dome nestled inside the projector aperture
+    lens_prof = [
+        (0.345, 0.394),
+        (0.320, 0.416),
+        (0.245, 0.440),
+        (0.140, 0.454),
+        (0.045, 0.460),
+    ]
+    bm_add_lathe(bm_base, lens_prof, segs=48, cap_bottom=False, cap_top=True, mat_idx=3)
+
+    # 8 Radial sculpted bronze cooling-fin buttresses, brass greeble housings & optical caliper prongs
+    for k in range(8):
+        ang = 2.0 * math.pi * k / 8.0
+        ca, sa = math.cos(ang), math.sin(ang)
+        # Beveled radial pedestal buttress rib
+        bm_add_beveled_box(
+            bm_base,
+            (0.24, 0.068, 0.26),
+            center=(ca * 0.58, sa * 0.58, 0.21),
+            rot=(0.0, math.radians(-18.0), ang),
+            bevel=0.010,
+            segments=2,
+            mat_idx=0,
+        )
+        # Brass capacitor greeble cylinder & cooling vanes on outer bezel
+        bm_add_cylinder_beveled(
+            bm_base,
+            0.032,
+            0.115,
+            segs=24,
+            bevel=0.005,
+            center=(ca * 0.62, sa * 0.62, 0.34),
+            rot=(0.0, math.radians(28.0), ang),
+            mat_idx=1,
+        )
+        # Recessed cyan alignment indicator jewel on every alternate fin
+        if k % 2 == 0:
+            bm_add_beveled_box(
+                bm_base,
+                (0.055, 0.026, 0.018),
+                center=(ca * 0.53, sa * 0.53, 0.442),
+                rot=(0.0, math.radians(-12.0), ang),
+                bevel=0.003,
+                segments=1,
+                mat_idx=4,
+            )
+        else:
+            # Curved optical brass focusing caliper claw rising slightly around crystal lens
+            bm_add_beveled_box(
+                bm_base,
+                (0.11, 0.030, 0.14),
+                center=(ca * 0.42, sa * 0.42, 0.478),
+                rot=(0.0, math.radians(24.0), ang),
+                bevel=0.006,
+                segments=2,
+                mat_idx=1,
+            )
+
+    # Twin sculpted sweeping meridian support cradle arms rising from base (Z=0.40) to outer gimbal pivots (Z=ORRERY_Z)
+    for side in (-1.0, 1.0):
+        n_arm = 24
+        arm_rings = []
+        cs_arm = [(-0.042, -0.026), (0.042, -0.026), (0.052, 0.0), (0.042, 0.026), (-0.042, 0.026), (-0.052, 0.0)]
+        for i in range(n_arm + 1):
+            t = i / float(n_arm)
+            # Graceful semicircular cradle arc from bottom base collar (theta=-pi/2) up to trunnion bearing (theta=0)
+            theta = -math.pi * 0.42 + t * (math.pi * 0.42)
+            rad_arm = 0.995
+            px = side * rad_arm * math.cos(theta)
+            pz = ORRERY_Z + rad_arm * math.sin(theta)
+            if i == 0:
+                px = side * 0.52
+                pz = 0.38
+            tang = Vector((-side * math.sin(theta), 0.0, math.cos(theta))).normalized()
+            nrm_out = Vector((side * math.cos(theta), 0.0, math.sin(theta))).normalized()
+            binrm = Vector((0.0, 1.0, 0.0))
+            w_scale = 1.25 - 0.35 * t
+            ring = [bm_base.verts.new(Vector((px, 0.0, pz)) + nrm_out * (cx * w_scale) + binrm * (cy * w_scale)) for cx, cy in cs_arm]
+            arm_rings.append(ring)
+        for i in range(n_arm):
+            r0, r1 = arm_rings[i], arm_rings[i + 1]
+            for j in range(len(cs_arm)):
+                jn = (j + 1) % len(cs_arm)
+                bm_base.faces.new((r0[j], r1[j], r1[jn], r0[jn])).material_index = 0
+        # Machined brass pivot trunnion hub at equator (X = ±0.995, Z = ORRERY_Z)
+        bm_add_cylinder_beveled(
+            bm_base, 0.072, 0.145, segs=28, bevel=0.010,
+            center=(side * 0.965, 0.0, ORRERY_Z), rot=(0.0, math.pi * 0.5, 0.0), mat_idx=1,
+        )
+        bm_add_cylinder_beveled(
+            bm_base, 0.044, 0.195, segs=24, bevel=0.006,
+            center=(side * 0.975, 0.0, ORRERY_Z), rot=(0.0, math.pi * 0.5, 0.0), mat_idx=0,
+        )
+
+    base_obj = new_mesh_obj("Orrery_ProjectorBase", bm_base, mat=mat_bronze, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.6)
+    base_obj.data.materials.append(mat_brass)
+    base_obj.data.materials.append(mat_obsidian)
+    base_obj.data.materials.append(mat_lens)
+    base_obj.data.materials.append(mat_holo_cyan)
+
+    # 2. Outer Meridian Gimbal Ring (64 segments, engraved brass + 72 astrolabe ticks)
+    bm_g1 = bmesh.new()
+    _bm_add_beveled_gimbal_ring(
+        bm_g1,
+        major_r=0.90,
+        radial_w=0.056,
+        axial_h=0.044,
+        bevel=0.008,
+        segs=64,
+        center=(0.0, 0.0, ORRERY_Z),
+        rot=(math.radians(90.0), 0.0, math.radians(12.0)),
+        mat_idx=0,
+        tick_count=72,
+        tick_mat_idx=1,
+    )
+    # Top astrolabe crown spire finial atop outer meridian ring
+    finial_prof = [(0.052, 0.0), (0.044, 0.03), (0.022, 0.09), (0.028, 0.12), (0.008, 0.19)]
+    bm_add_lathe(bm_g1, finial_prof, segs=24, center=(0.0, 0.0, ORRERY_Z + 0.925), mat_idx=0)
+    g1_obj = new_mesh_obj("Orrery_GimbalOuter", bm_g1, mat=mat_brass, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=2.2)
+    g1_obj.data.materials.append(mat_bronze)
+
+    # 3. Middle Tilted Ecliptic Gimbal Ring (64 segments, 48 engraved ticks + vernier pivot pins)
+    bm_g2 = bmesh.new()
+    _bm_add_beveled_gimbal_ring(
+        bm_g2,
+        major_r=0.77,
+        radial_w=0.046,
+        axial_h=0.034,
+        bevel=0.007,
+        segs=64,
+        center=(0.0, 0.0, ORRERY_Z),
+        rot=(math.radians(24.0), math.radians(-18.0), math.radians(15.0)),
+        mat_idx=0,
+        tick_count=48,
+        tick_mat_idx=1,
+    )
+    # Internal bronze calibration compass needle pins projecting inward from ecliptic gimbal
+    rot_g2 = Euler((math.radians(24.0), math.radians(-18.0), math.radians(15.0)), "XYZ").to_matrix().to_4x4()
+    for k in range(4):
+        ang = k * math.pi * 0.5
+        p_in = rot_g2 @ Vector((math.cos(ang) * 0.70, math.sin(ang) * 0.70, 0.0)) + Vector((0.0, 0.0, ORRERY_Z))
+        pin_v = bm_add_cylinder_beveled(bm_g2, 0.012, 0.11, segs=24, bevel=0.002, center=(0, 0, 0), rot=(0.0, math.pi * 0.5, ang), mat_idx=1)
+        bmesh.ops.transform(bm_g2, matrix=Matrix.Translation(p_in) @ rot_g2, verts=pin_v)
+    g2_obj = new_mesh_obj("Orrery_GimbalMiddle", bm_g2, mat=mat_brass, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=2.4)
+    g2_obj.data.materials.append(mat_bronze)
+
+    # 4. Inner Counter-Tilted Celestial Equator Gimbal Arc (64 segments, 36 ticks)
+    bm_g3 = bmesh.new()
+    _bm_add_beveled_gimbal_ring(
+        bm_g3,
+        major_r=0.64,
+        radial_w=0.034,
+        axial_h=0.026,
+        bevel=0.005,
+        segs=64,
+        center=(0.0, 0.0, ORRERY_Z),
+        rot=(math.radians(-32.0), math.radians(22.0), math.radians(-18.0)),
+        mat_idx=0,
+        tick_count=36,
+        tick_mat_idx=1,
+    )
+    g3_obj = new_mesh_obj("Orrery_GimbalInner", bm_g3, mat=mat_brass, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=2.6)
+    g3_obj.data.materials.append(mat_bronze)
+
+    # 5. Delicate Emissive Holo-Projection Rings, Star Clusters & Sculpted Galactic Core
+    bm_holo = bmesh.new()
+    # Delicate thin beveled holographic orbital projection tracks (64 segs each, razor-fine profiles!)
+    holo_ring_specs = [
+        (0.55, 0.012, 0.006, (math.radians(14.0), math.radians(-10.0), 0.0), 0),
+        (0.42, 0.010, 0.005, (math.radians(-18.0), math.radians(16.0), math.radians(22.0)), 1),
+        (0.30, 0.009, 0.005, (math.radians(22.0), math.radians(8.0), math.radians(-15.0)), 0),
+        (0.18, 0.008, 0.004, (math.radians(-10.0), math.radians(-20.0), math.radians(30.0)), 0),
+    ]
+    for mr, rw, ah, r_eul, mi in holo_ring_specs:
+        _bm_add_beveled_gimbal_ring(
+            bm_holo, major_r=mr, radial_w=rw, axial_h=ah, bevel=0.0015,
+            segs=64, center=(0.0, 0.0, ORRERY_Z), rot=r_eul, mat_idx=mi, tick_count=0,
+        )
+
+    # Delicate holographic spiral galactic arm ribbons & star-system nodes around core (NOT a crude atom sphere!)
+    for arm_idx in range(3):
+        base_ang = arm_idx * (2.0 * math.pi / 3.0)
+        n_seg = 24
+        prev_ring = None
+        for s in range(n_seg + 1):
+            t = s / float(n_seg)
+            r_sp = 0.055 + 0.44 * t
+            a_sp = base_ang + t * 2.45
+            z_sp = ORRERY_Z + 0.04 * math.sin(t * math.pi * 2.0 + arm_idx)
+            w_sp = 0.010 * (1.0 - 0.55 * t)
+            h_sp = 0.0035
+            ca, sa = math.cos(a_sp), math.sin(a_sp)
+            p_c = Vector((r_sp * ca, r_sp * sa, z_sp))
+            rad_v = Vector((ca, sa, 0.0))
+            ring = [
+                bm_holo.verts.new(p_c - rad_v * w_sp - Vector((0, 0, h_sp))),
+                bm_holo.verts.new(p_c + rad_v * w_sp - Vector((0, 0, h_sp))),
+                bm_holo.verts.new(p_c + rad_v * w_sp + Vector((0, 0, h_sp))),
+                bm_holo.verts.new(p_c - rad_v * w_sp + Vector((0, 0, h_sp))),
+            ]
+            if prev_ring is not None:
+                for j in range(4):
+                    jn = (j + 1) % 4
+                    bm_holo.faces.new((prev_ring[j], prev_ring[jn], ring[jn], ring[j])).material_index = 0
+            prev_ring = ring
+
+    # Central sculpted faceted star-core crystal octa-bipyramid + equatorial holo-compass reticle
+    core_prof = [
+        (0.003, ORRERY_Z - 0.115),
+        (0.042, ORRERY_Z - 0.055),
+        (0.078, ORRERY_Z - 0.012),
+        (0.088, ORRERY_Z),
+        (0.078, ORRERY_Z + 0.012),
+        (0.042, ORRERY_Z + 0.055),
+        (0.003, ORRERY_Z + 0.115),
+    ]
+    bm_add_lathe(bm_holo, core_prof, segs=24, mat_idx=0)
+
+    # Orbiting holographic planetary & star-sector nodes (>=24 segs, varied scales + miniature Saturn rings)
+    rng_o = np.random.default_rng(714)
+    node_orbits = [
+        (0.55, (math.radians(14.0), math.radians(-10.0), 0.0), 7, 0.022),
+        (0.42, (math.radians(-18.0), math.radians(16.0), math.radians(22.0)), 6, 0.019),
+        (0.30, (math.radians(22.0), math.radians(8.0), math.radians(-15.0)), 5, 0.016),
+    ]
+    for mr, r_eul, cnt, nrad in node_orbits:
+        rm = Euler(r_eul, "XYZ").to_matrix().to_4x4()
+        for k in range(cnt):
+            ang = 2.0 * math.pi * k / float(cnt) + float(rng_o.uniform(-0.18, 0.18))
+            pos = Vector((0.0, 0.0, ORRERY_Z)) + (rm @ Vector((mr * math.cos(ang), mr * math.sin(ang), 0.0)))
+            rr = nrad * float(rng_o.uniform(0.75, 1.35))
+            ret = bmesh.ops.create_uvsphere(bm_holo, u_segments=24, v_segments=14, radius=rr, matrix=Matrix.Translation(pos))
+            vset = set(ret["verts"])
+            mi_n = 1 if (k % 3 == 0) else 0
+            for f in bm_holo.faces:
+                if all(v in vset for v in f.verts):
+                    f.material_index = mi_n
+            if k == 0:
+                # Miniature holographic planetary ring around hero planetoid
+                _bm_add_beveled_gimbal_ring(
+                    bm_holo, major_r=rr * 1.95, radial_w=rr * 0.38, axial_h=0.003, bevel=0.0008,
+                    segs=32, center=tuple(pos), rot=(math.radians(26.0), math.radians(-14.0), ang), mat_idx=1,
+                )
+
+    holo_obj = new_mesh_obj("Orrery_HoloProjection", bm_holo, mat=mat_holo_cyan, smooth=True, edge_split_deg=42, uv_mode="box", uv_scale=2.0)
+    holo_obj.data.materials.append(mat_holo_gold)
+
+    parts = [base_obj, g1_obj, g2_obj, g3_obj, holo_obj]
+    mn, mx, sz = world_bbox(parts)
+    # Shift all parts strictly along Z so base rests flush at Z = 0.0, centered at XY = (0, 0)
+    shift = Vector((-(mn.x + mx.x) * 0.5, -(mn.y + mx.y) * 0.5, -mn.z))
+    for p_obj in parts:
+        for v in p_obj.data.vertices:
+            v.co += shift
+        p_obj.data.update()
+
+    mn, mx, sz = world_bbox(parts)
+    print(f"    Holo Orrery dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H (base Z={mn.z:.4f})")
+    return export_glb(parts, PROPS_DIR / "holo_orrery.glb", max_mb=4.0)
+
+
+def build_temple_debris_chunks():
+    """6 Voronoi-chipped beveled fractured Jedi Temple marble/sandstone debris chunks for ForceGripAura (<=2 MB).
+
+    Exports 6 separated mesh nodes named Chunk_01 .. Chunk_06. Each chunk's local mesh vertices are
+    centered at (0, 0, 0) (~0.14-0.22m size) so ForceGripAura can extract meshes cleanly for tumbling.
+    """
+    print("\n[PROP 13/14] Building temple_debris_chunks.glb ...")
+    reset_scene()
+
+    mat_marble = get_proc_marble_mat("Mat_DebrisChunk_TempleMarble", tone="cream", scorch=False, seed=811, size=512)
+    mat_sandstone = get_proc_marble_mat("Mat_DebrisChunk_FracturedStone", tone="fracture", scorch=True, seed=812, size=512)
+    mat_taupe = get_proc_marble_mat("Mat_DebrisChunk_TaupeMarble", tone="taupe", scorch=True, seed=813, size=512)
+
+    # 6 distinct architectural chunk archetypes: (name, seed, base_extents, n_cuts, outer_mat_idx, display_xy)
+    chunk_defs = [
+        ("Chunk_01", 901, (0.19, 0.14, 0.12), 16, 0, (-0.34, -0.18)),  # fractured cream marble cornice corner
+        ("Chunk_02", 902, (0.16, 0.16, 0.11), 15, 2, (0.00, -0.18)),   # chipped taupe pillar shard
+        ("Chunk_03", 903, (0.21, 0.12, 0.09), 14, 0, (0.34, -0.18)),   # cleaved flat temple slab wedge
+        ("Chunk_04", 904, (0.15, 0.13, 0.14), 17, 2, (-0.34, 0.18)),   # chunky fractured masonry block
+        ("Chunk_05", 905, (0.18, 0.11, 0.11), 15, 0, (0.00, 0.18)),    # jagged spalled arch rib shard
+        ("Chunk_06", 906, (0.14, 0.14, 0.10), 16, 2, (0.34, 0.18)),    # scorched faceted sandstone fragment
+    ]
+
+    chunk_objs = []
+    for cname, cseed, (sx, sy, sz), n_cuts, outer_mi, (dx, dy) in chunk_defs:
+        rng = np.random.default_rng(cseed)
+        bm = bmesh.new()
+        # Start from a slightly oversized architectural stone block with carved outer surface (outer_mi)
+        ret = bmesh.ops.create_cube(bm, size=1.0)
+        bmesh.ops.scale(bm, vec=(sx * 1.25, sy * 1.25, sz * 1.25), verts=ret["verts"])
+        for f in bm.faces:
+            f.material_index = outer_mi
+
+        # Perform Voronoi-style half-space plane fractures (cleaving crisp natural rock facets!)
+        for cut_i in range(n_cuts):
+            # Random outward fracture normal on unit sphere
+            nrm = Vector((float(rng.normal()), float(rng.normal()), float(rng.normal())))
+            if nrm.length < 1e-4:
+                nrm = Vector((1.0, 0.0, 0.0))
+            nrm.normalize()
+            # Keep cuts outside inner core radius so volume stays chunky & substantial
+            ellip_r = math.sqrt((nrm.x * sx * 0.5) ** 2 + (nrm.y * sy * 0.5) ** 2 + (nrm.z * sz * 0.5) ** 2)
+            dist = ellip_r * float(rng.uniform(0.68, 1.06))
+            plane_co = nrm * dist
+            geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
+            res = bmesh.ops.bisect_plane(
+                bm,
+                geom=geom,
+                dist=1e-4,
+                plane_co=plane_co,
+                plane_no=nrm,
+                use_snap_center=False,
+                clear_outer=True,
+                clear_inner=False,
+            )
+            # Fill freshly cleaved fracture plane cleanly and assign rough fractured stone material (1)
+            cut_edges = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+            if cut_edges:
+                fill = bmesh.ops.contextual_create(bm, geom=cut_edges)
+                for nf in fill.get("faces", []):
+                    if nf.is_valid:
+                        nf.material_index = 1
+
+        # Clean degenerate micro-edges before beveling so chamfer ridges stay crisp & manifold
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0025)
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+        # Bevel fracture ridges subtly so every stone chip catches specular rim light (NO razor-sharp low-poly boxes!)
+        sharp_edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(24.0)]
+        if sharp_edges:
+            bmesh.ops.bevel(
+                bm,
+                geom=sharp_edges,
+                offset=0.0045,
+                offset_type="OFFSET",
+                segments=2,
+                profile=0.5,
+                affect="EDGES",
+                clamp_overlap=True,
+            )
+
+        # Triangulate n-gons cleanly & center local mesh vertices exactly on centroid (0, 0, 0)
+        bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        if bm.verts:
+            ctr = sum((v.co for v in bm.verts), Vector((0.0, 0.0, 0.0))) / float(len(bm.verts))
+            for v in bm.verts:
+                v.co -= ctr
+
+        min_local_z = min((v.co.z for v in bm.verts), default=0.0)
+        obj = new_mesh_obj(cname, bm, mat=mat_marble, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=4.2)
+        obj.data.materials.append(mat_sandstone)
+        obj.data.materials.append(mat_taupe)
+        # Position object in a clean non-overlapping display row while keeping mesh vertices centered at (0,0,0)!
+        obj.location = Vector((dx, dy, -min_local_z))
+        chunk_objs.append(obj)
+
+    print(f"    Debris chunks built: {[o.name for o in chunk_objs]} (each mesh locally centered at 0,0,0)")
+    return export_glb(chunk_objs, PROPS_DIR / "temple_debris_chunks.glb", max_mb=2.0)
+
+
+def build_customizer_dais():
+    """Sculpted 64-segment multi-tier beveled Jedi Temple stone pedestal for Character Customizer (<=3 MB).
+
+    Base rests flush at Z=0.0 (Godot Y=0.0), top meditation deck dead-flat at exact Z=0.220m (Godot Y=0.220m).
+    Polished carved marble risers, antique-bronze trim collar, recessed subtle warm-gold/soft-cyan emissive inlay.
+    NO floating torus halo! Exports named empty 'TopSurface' at exact top center (0, 0, 0.220).
+    """
+    print("\n[PROP 14/14] Building customizer_dais.glb ...")
+    reset_scene()
+
+    mat_marble_cream = get_proc_marble_mat("Mat_Dais_CarvedMarble", tone="cream", seed=821, size=512)
+    mat_obsidian = get_proc_marble_mat("Mat_Dais_ObsidianSlate", tone="obsidian", seed=822, size=512)
+    mat_marble_taupe = get_proc_marble_mat("Mat_Dais_TaupeRiser", tone="taupe", seed=823, size=512)
+    mat_bronze = get_proc_bronze_mat("Mat_Dais_AntiqueBronze", patina="antique", seed=824, size=512)
+    mat_gold_trim = get_proc_bronze_mat("Mat_Dais_PolishedBrass", patina="gold", seed=825, size=256)
+    mat_inlay = _get_proc_dais_inlay_mat("Mat_Dais_EmissiveInlay", size=256)
+
+    DAIS_TOP_Z = 0.220
+    SEGS = 64  # Exceeds >= 48 segments hero pedestal requirement
+
+    bm = bmesh.new()
+
+    # 1. Tier 1: Wide Chamfered Dark Obsidian-Slate Foundation Plinth (Z = 0.000 .. 0.068m)
+    tier1_prof = [
+        (1.560, 0.000),
+        (1.560, 0.044),
+        (1.535, 0.068),
+        (1.425, 0.068),
+    ]
+    bm_add_lathe(bm, tier1_prof, segs=SEGS, mat_idx=1)
+
+    # 2. Tier 2: Sculpted Carved Coruscant Taupe-Marble Stepped Riser with Molded Shadow Reveal (Z = 0.068 .. 0.148m)
+    tier2_prof = [
+        (1.425, 0.068),
+        (1.410, 0.082),
+        (1.372, 0.090),
+        (1.372, 0.130),
+        (1.350, 0.148),
+        (1.245, 0.148),
+    ]
+    bm_add_lathe(bm, tier2_prof, segs=SEGS, cap_bottom=False, mat_idx=2)
+
+    # Lower antique-bronze step nosing molding ring around Tier 2 riser
+    bronze_low_prof = [
+        (1.402, 0.068),
+        (1.428, 0.076),
+        (1.428, 0.090),
+        (1.392, 0.096),
+    ]
+    bm_add_lathe(bm, bronze_low_prof, segs=SEGS, cap_bottom=False, cap_top=False, mat_idx=3)
+
+    # 3. Tier 3: Hero Polished Carved Cream-Marble Meditation Platform (Z = 0.148 .. 0.220m exact!)
+    # Outer beveled riser + flat recessed channel groove + completely flat inner standing deck at Z = 0.2200m!
+    tier3_prof = [
+        (1.245, 0.148),
+        (1.235, 0.162),
+        (1.205, 0.170),
+        (1.205, 0.206),
+        (1.186, DAIS_TOP_Z),
+        (1.106, DAIS_TOP_Z),       # outer marble rim lip
+        (1.100, DAIS_TOP_Z - 0.007),  # recessed inlay channel outer wall
+        (1.064, DAIS_TOP_Z - 0.007),  # recessed inlay channel floor
+        (1.058, DAIS_TOP_Z),       # recessed inlay channel inner wall
+        (0.760, DAIS_TOP_Z),       # outer meditation deck
+        (0.752, DAIS_TOP_Z - 0.002),  # subtle flush obsidian inlay seam
+        (0.720, DAIS_TOP_Z - 0.002),
+        (0.712, DAIS_TOP_Z),
+    ]
+    bm_add_lathe(bm, tier3_prof, segs=SEGS, cap_bottom=False, cap_top=True, mat_idx=0)
+
+    # Recessed subtle warm-gold & soft-cyan emissive floor inlay ring tucked cleanly inside the machined groove
+    inlay_prof = [
+        (1.099, DAIS_TOP_Z - 0.006),
+        (1.099, DAIS_TOP_Z - 0.0018),
+        (1.065, DAIS_TOP_Z - 0.0018),
+        (1.065, DAIS_TOP_Z - 0.006),
+    ]
+    bm_add_lathe(bm, inlay_prof, segs=SEGS, cap_bottom=False, cap_top=False, mat_idx=5)
+
+    # Flush obsidian & brass Temple compass medallion inlay ring on the standing surface (exact Z = DAIS_TOP_Z!)
+    med_prof = [
+        (0.754, DAIS_TOP_Z - 0.002),
+        (0.752, DAIS_TOP_Z),
+        (0.714, DAIS_TOP_Z),
+        (0.712, DAIS_TOP_Z - 0.002),
+    ]
+    bm_add_lathe(bm, med_prof, segs=SEGS, cap_bottom=False, cap_top=False, mat_idx=1)
+
+    # 4. Machined Antique-Bronze & Polished-Brass Outer Trim Collar Ring wrapping the Tier 3 perimeter
+    trim_prof = [
+        (1.202, 0.166),
+        (1.242, 0.174),
+        (1.248, 0.186),
+        (1.248, 0.208),
+        (1.228, DAIS_TOP_Z),
+        (1.186, DAIS_TOP_Z),
+        (1.196, 0.206),
+        (1.196, 0.172),
+    ]
+    bm_add_lathe(bm, trim_prof, segs=SEGS, cap_bottom=False, cap_top=False, mat_idx=3)
+
+    # Raised polished-brass hairline accent bead along bronze collar waist
+    bead_prof = [
+        (1.246, 0.186),
+        (1.258, 0.191),
+        (1.258, 0.201),
+        (1.246, 0.206),
+    ]
+    bm_add_lathe(bm, bead_prof, segs=SEGS, cap_bottom=False, cap_top=False, mat_idx=4)
+
+    # 5. 16 Sculpted Architectural Radial Buttress Clasp Blocks & Bronze Fastener Studs around tiers
+    for k in range(16):
+        ang = 2.0 * math.pi * k / 16.0
+        ca, sa = math.cos(ang), math.sin(ang)
+        is_cardinal = (k % 4 == 0)
+        # Beveled carved stone clasp buttress bridging Tier 1 -> Tier 2 (base stays >= 0.000m!)
+        bw = 0.16 if is_cardinal else 0.11
+        bm_add_beveled_box(
+            bm,
+            (0.20, bw, 0.104),
+            center=(ca * 1.440, sa * 1.440, 0.078),
+            rot=(0.0, math.radians(-14.0), ang),
+            bevel=0.011,
+            segments=2,
+            mat_idx=0 if is_cardinal else 2,
+        )
+        # Sculpted antique-bronze clasp bracket gripping the Tier 3 bronze trim collar
+        bm_add_beveled_box(
+            bm,
+            (0.085, 0.062 if is_cardinal else 0.044, 0.064),
+            center=(ca * 1.248, sa * 1.248, 0.182),
+            rot=(0.0, 0.0, ang),
+            bevel=0.008,
+            segments=2,
+            mat_idx=3,
+        )
+        # Polished brass calibration stud on cardinal brackets
+        if is_cardinal:
+            bm_add_cylinder_beveled(
+                bm, 0.016, 0.014, segs=24, bevel=0.003,
+                center=(ca * 1.288, sa * 1.288, 0.194), rot=(0.0, math.pi * 0.5, ang), mat_idx=4,
+            )
+            # Subtle radial brass inlay bar flush at top deck from inner compass ring toward outer inlay
+            bm_add_beveled_box(
+                bm,
+                (0.27, 0.024, 0.004),
+                center=(ca * 0.905, sa * 0.905, DAIS_TOP_Z - 0.001),
+                rot=(0.0, 0.0, ang),
+                bevel=0.001,
+                segments=1,
+                mat_idx=4,
+            )
+
+    obj = new_mesh_obj("Customizer_Dais", bm, mat=mat_marble_cream, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=0.85)
+    obj.data.materials.append(mat_obsidian)
+    obj.data.materials.append(mat_marble_taupe)
+    obj.data.materials.append(mat_bronze)
+    obj.data.materials.append(mat_gold_trim)
+    obj.data.materials.append(mat_inlay)
+
+    # Verify exact Z bounds (bottom = 0.000, flat top deck = 0.2200 exact) without shifting top height
+    mn, mx, sz = world_bbox([obj])
+    cx = (mn.x + mx.x) * 0.5
+    cy = (mn.y + mx.y) * 0.5
+    for v in obj.data.vertices:
+        v.co.x -= cx
+        v.co.y -= cy
+        v.co.z = max(0.0, v.co.z)
+    obj.data.update()
+    mn, mx, sz = world_bbox([obj])
+
+    top_loc = Vector((0.0, 0.0, DAIS_TOP_Z))
+    emp_top = add_empty_marker("TopSurface", top_loc, parent=obj)
+    print(f"    Customizer Dais dims: {sz.x:.3f}m W x {sz.y:.3f}m D x {sz.z:.4f}m H (Z=[{mn.z:.4f},{mx.z:.4f}]) | TopSurface Godot={blender_to_godot(top_loc)}")
+    return export_glb([obj, emp_top], PROPS_DIR / "customizer_dais.glb", max_mb=3.0)
+
+
+# ---------------------------------------------------------------------------
 # STUDIO CONTACT SHEET RENDERER (Re-imports final exported .glb files!)
 # ---------------------------------------------------------------------------
 def _setup_studio_scene(res_x=800, res_y=600, bg_color=(0.055, 0.065, 0.085)):
@@ -3104,6 +4055,7 @@ def render_glb_tile(glb_path: Path, out_png: Path, cam_dir, res=(800, 600), show
         for o in meshes:
             o.rotation_euler.x += math.radians(tilt_deg)
     bpy.context.view_layer.update()
+    tri_count = sum(sum(max(0, len(p.vertices) - 2) for p in o.data.polygons) for o in meshes)
 
     mn, mx, sz = world_bbox(meshes)
     ctr = (mn + mx) * 0.5
@@ -3135,7 +4087,7 @@ def render_glb_tile(glb_path: Path, out_png: Path, cam_dir, res=(800, 600), show
 
     scene.render.filepath = str(out_png)
     bpy.ops.render.render(write_still=True)
-    return sz, ref_h
+    return sz, ref_h, tri_count
 
 
 def _load_font(size):
@@ -3177,7 +4129,7 @@ def render_contact_sheets(weapon_stats, prop_stats):
 
     for idx, (label, glb_p, cdir, margin) in enumerate(w_tiles):
         tmp_png = TEMP_DIR / f"tile_w_{idx}.png"
-        sz, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(tw, th), show_ground=False, fov_margin=margin)
+        sz, _, measured_tris = render_glb_tile(glb_p, tmp_png, cdir, res=(tw, th), show_ground=False, fov_margin=margin)
         im = Image.open(tmp_png).convert("RGB")
         x = (idx % 3) * tw
         y = hdr_h + (idx // 3) * th
@@ -3185,7 +4137,7 @@ def render_contact_sheets(weapon_stats, prop_stats):
         # Info overlay bar at bottom of tile
         st = weapon_stats.get(glb_p.stem, {})
         size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
-        tris = st.get("tris", 0)
+        tris = st.get("tris", 0) or measured_tris
         length = st.get("length_m", max(sz.x, sz.y, sz.z))
         dw.rectangle([x, y + th - 56, x + tw, y + th], fill=(10, 13, 20))
         dw.rectangle([x, y, x + tw - 1, y + th - 1], outline=(55, 65, 85), width=2)
@@ -3196,8 +4148,8 @@ def render_contact_sheets(weapon_stats, prop_stats):
     sheet_w.save(out_w, optimize=True)
     print(f"  [SAVED] {out_w}")
 
-    # 2. TEMPLE PROPS 3x4 CONTACT SHEET (11 props + 1 summary metrics tile)
-    print("\n[RENDER] Rendering _renders/wpn_props_sheet.png (3x4) ...")
+    # 2. TEMPLE PROPS 4x4 CONTACT SHEET (14 props + Hero Close-up + Summary Metrics)
+    print("\n[RENDER] Rendering _renders/wpn_props_sheet.png (4x4) ...")
     p_tiles = [
         ("1. Jedi Crest Plaque", PROPS_DIR / "jedi_crest.glb", (0.55, -1.55, 0.35), 1.18),
         ("2. Astromech R2", PROPS_DIR / "astromech_r2.glb", (0.95, -1.35, 0.55), 1.24),
@@ -3210,28 +4162,33 @@ def render_contact_sheets(weapon_stats, prop_stats):
         ("9. Archives Holo Table", PROPS_DIR / "holo_table.glb", (0.95, -1.35, 0.68), 1.18),
         ("10. Monumental Jedi Statue (4.2m)", PROPS_DIR / "jedi_statue.glb", (0.85, -1.50, 0.32), 1.16),
         ("11. Burning Temple Debris", PROPS_DIR / "burning_debris.glb", (1.05, -1.25, 0.68), 1.16),
+        ("12. Sculpted Holo Orrery", PROPS_DIR / "holo_orrery.glb", (0.95, -1.35, 0.48), 1.16),
+        ("13. Temple Debris Chunks (x6)", PROPS_DIR / "temple_debris_chunks.glb", (0.85, -1.30, 0.92), 1.18),
+        ("14. Customizer Meditation Dais", PROPS_DIR / "customizer_dais.glb", (0.95, -1.35, 0.82), 1.16),
     ]
-    pw, ph = 680, 540
-    sheet_p = Image.new("RGB", (pw * 4, ph * 3 + hdr_h), (18, 22, 30))
+    pw, ph = 640, 500
+    sheet_p = Image.new("RGB", (pw * 4, ph * 4 + hdr_h), (18, 22, 30))
     dp = ImageDraw.Draw(sheet_p)
     dp.rectangle([0, 0, pw * 4, hdr_h], fill=(12, 16, 24))
     dp.text(
         (22, 13),
-        "ORDER 66: FALL OF THE TEMPLE  |  11 INTERACTIVE & HERO TEMPLE PROPS (3/4 Studio View + Scale Post: 1.0m / 1.82m)",
+        "ORDER 66: FALL OF THE TEMPLE  |  14 SCULPTED FILM-QUALITY TEMPLE PROPS (3/4 Studio View + Scale Post: 1.0m / 1.82m)",
         fill=(235, 220, 175),
         font=font_hdr,
     )
 
+    measured_prop_tris = {}
     for idx, (label, glb_p, cdir, margin) in enumerate(p_tiles):
         tmp_png = TEMP_DIR / f"tile_p_{idx}.png"
-        sz, ref_h = render_glb_tile(glb_p, tmp_png, cdir, res=(pw, ph), show_ground=True, fov_margin=margin)
+        sz, ref_h, measured_tris = render_glb_tile(glb_p, tmp_png, cdir, res=(pw, ph), show_ground=True, fov_margin=margin)
+        measured_prop_tris[glb_p.stem] = measured_tris
         im = Image.open(tmp_png).convert("RGB")
         x = (idx % 4) * pw
         y = hdr_h + (idx // 4) * ph
         sheet_p.paste(im, (x, y))
         st = prop_stats.get(glb_p.stem, {})
         size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
-        tris = st.get("tris", 0)
+        tris = st.get("tris", 0) or measured_tris
         dp.rectangle([x, y + ph - 54, x + pw, y + ph], fill=(10, 13, 20))
         dp.rectangle([x, y, x + pw - 1, y + ph - 1], outline=(55, 65, 85), width=2)
         dp.text((x + 12, y + ph - 49), label, fill=(245, 232, 190), font=font_title)
@@ -3243,24 +4200,34 @@ def render_contact_sheets(weapon_stats, prop_stats):
             font=font_sub,
         )
 
-    # 12th tile: Summary Table of all 11 Props
-    x0, y0 = 3 * pw, hdr_h + 2 * ph
+    # 15th tile: Close-Up Hero Inspection of Holo Orrery gimbal & projector lens
+    tmp_close = TEMP_DIR / "tile_p_orrery_closeup.png"
+    render_glb_tile(PROPS_DIR / "holo_orrery.glb", tmp_close, (0.65, -1.40, 0.24), res=(pw, ph), show_ground=False, fov_margin=0.82)
+    im_c = Image.open(tmp_close).convert("RGB")
+    xc, yc = 2 * pw, hdr_h + 3 * ph
+    sheet_p.paste(im_c, (xc, yc))
+    dp.rectangle([xc, yc + ph - 54, xc + pw, yc + ph], fill=(10, 13, 20))
+    dp.rectangle([xc, yc, xc + pw - 1, yc + ph - 1], outline=(55, 65, 85), width=2)
+    dp.text((xc + 12, yc + ph - 49), "15. Holo Orrery Detail Close-Up", fill=(245, 232, 190), font=font_title)
+    dp.text((xc + 12, yc + ph - 23), "64-seg brass gimbals, engraved ticks, crystal lens & holo core", fill=(165, 195, 225), font=font_sub)
+
+    # 16th tile: Summary Table of all 14 Props
+    x0, y0 = 3 * pw, hdr_h + 3 * ph
     dp.rectangle([x0, y0, x0 + pw, y0 + ph], fill=(14, 18, 26))
     dp.rectangle([x0, y0, x0 + pw - 1, y0 + ph - 1], outline=(55, 65, 85), width=2)
-    dp.text((x0 + 18, y0 + 18), "ASSET QUALITY & SIZE AUDIT", fill=(245, 215, 145), font=font_title)
-    dp.text((x0 + 18, y0 + 48), "All props grounded at Z=0 (Y=0 Godot), real meters, packed PBR.", fill=(165, 195, 225), font=font_sub)
-    yy = y0 + 84
+    dp.text((x0 + 16, y0 + 12), "ASSET QUALITY & SIZE AUDIT (v1.4.0)", fill=(245, 215, 145), font=font_title)
+    dp.text((x0 + 16, y0 + 38), "Grounded Z=0, real meters, packed PBR, >=24/48/64 segs.", fill=(165, 195, 225), font=font_sub)
+    yy = y0 + 64
     total_mb = 0.0
     for idx, (label, glb_p, _, _) in enumerate(p_tiles):
         st = prop_stats.get(glb_p.stem, {})
         smb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
-        trs = st.get("tris", 0)
+        trs = st.get("tris", 0) or measured_prop_tris.get(glb_p.stem, 0)
         total_mb += smb
-        dp.text((x0 + 18, yy), f"{glb_p.name:28s} {trs:7,d} tris   {smb:5.2f} MB", fill=(220, 228, 240), font=font_sub)
-        yy += 32
-    dp.line([(x0 + 18, yy + 6), (x0 + pw - 18, yy + 6)], fill=(80, 95, 120), width=1)
-    dp.text((x0 + 18, yy + 18), f"TOTAL 11 PROPS: {total_mb:.2f} MB (all <= 8 MB cap)", fill=(130, 235, 165), font=font_title)
-    dp.text((x0 + 18, yy + 50), "Scale Post: 0.25m bands | 1.00m (low) / 1.82m (Trooper height)", fill=(205, 185, 125), font=font_sub)
+        dp.text((x0 + 16, yy), f"{glb_p.name:28s} {trs:6,d}t {smb:5.2f}MB", fill=(220, 228, 240), font=font_sub)
+        yy += 26
+    dp.line([(x0 + 16, yy + 4), (x0 + pw - 16, yy + 4)], fill=(80, 95, 120), width=1)
+    dp.text((x0 + 16, yy + 10), f"TOTAL 14 PROPS: {total_mb:.2f} MB (all in cap)", fill=(130, 235, 165), font=font_title)
 
     out_p = RENDERS_DIR / "wpn_props_sheet.png"
     sheet_p.save(out_p, optimize=True)
@@ -3273,7 +4240,11 @@ def render_contact_sheets(weapon_stats, prop_stats):
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description="Build Order 66 Weapons, Hilts, and Temple Props")
-    parser.add_argument("--only", choices=["all", "weapons", "props", "render"], default="all")
+    parser.add_argument(
+        "--only",
+        choices=["all", "weapons", "props", "render", "dc15s", "new_props", "dc15s_new_props"],
+        default="all",
+    )
     args = parser.parse_args(argv)
 
     WEAPONS_DIR.mkdir(parents=True, exist_ok=True)
@@ -3290,6 +4261,12 @@ def main():
 
     weapon_stats = weapon_manifest.get("weapons", {})
     prop_stats = {}
+
+    if args.only in ("dc15s", "dc15s_new_props"):
+        print("==========================================================")
+        print("  ORDER 66 DELEGATE B: REBUILDING DC-15S BLASTER")
+        print("==========================================================")
+        weapon_stats["dc15s_blaster"] = build_dc15s()
 
     if args.only in ("all", "weapons"):
         print("==========================================================")
@@ -3318,11 +4295,11 @@ def main():
             json.dump(manifest_doc, f, indent=2)
         print(f"\n[MANIFEST] Wrote {MANIFEST_PATH}")
 
-    if args.only in ("all", "props"):
+    if args.only in ("all", "props", "new_props", "dc15s_new_props"):
         print("\n==========================================================")
-        print("  ORDER 66 DELEGATE B: BUILDING 11 TEMPLE PROPS")
+        print("  ORDER 66 DELEGATE B: BUILDING SCULPTED TEMPLE PROPS")
         print("==========================================================")
-        prop_builders = [
+        all_prop_builders = [
             ("jedi_crest", build_jedi_crest),
             ("astromech_r2", build_astromech_r2),
             ("council_chair", build_council_chair),
@@ -3334,12 +4311,19 @@ def main():
             ("holo_table", build_holo_table),
             ("jedi_statue", build_jedi_statue),
             ("burning_debris", build_burning_debris),
+            ("holo_orrery", build_holo_orrery),
+            ("temple_debris_chunks", build_temple_debris_chunks),
+            ("customizer_dais", build_customizer_dais),
         ]
+        if args.only in ("new_props", "dc15s_new_props"):
+            prop_builders = all_prop_builders[-3:]
+        else:
+            prop_builders = all_prop_builders
         for key, fn in prop_builders:
             size_mb, tris, nodes = fn()
             prop_stats[key] = {"size_mb": round(size_mb, 3), "tris": tris, "nodes": nodes}
 
-    if args.only in ("all", "render"):
+    if args.only in ("all", "render", "dc15s_new_props"):
         print("\n==========================================================")
         print("  ORDER 66 DELEGATE B: RENDERING VERIFICATION SHEETS")
         print("==========================================================")

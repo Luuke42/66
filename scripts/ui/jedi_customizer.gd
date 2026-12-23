@@ -41,7 +41,19 @@ var _working_randomize_npcs: bool = false
 var _working_npc_jedi_no_robes: bool = false
 var _auto_spin: bool = true
 var _dragging_turntable: bool = false
-var _last_drag_x: float = 0.0
+var _last_drag_pos: Vector2 = Vector2.ZERO
+var _orbit_yaw: float = 0.0
+var _orbit_pitch_deg: float = 6.0
+var _orbit_dist: float = 3.65
+var _undo_stack: Array[Dictionary] = []
+var _initial_profile: Dictionary = {}
+var _initial_trooper_skin: String = "standard_501st"
+var _initial_randomize_npcs: bool = false
+var _initial_npc_jedi_no_robes: bool = false
+var _vr_stage: Node3D = null
+var _prev_world_camera: Camera3D = null
+var _style_cache: Dictionary = {}
+var _lbl_missing_asset: Label = null
 
 var _turntable: Node3D
 var _jedi_preview_root: Node3D
@@ -95,17 +107,38 @@ func _ready() -> void:
 	_working_trooper_skin = GameConfig.player_trooper_skin
 	_working_randomize_npcs = GameConfig.randomize_npc_trooper_skins
 	_working_npc_jedi_no_robes = GameConfig.npc_jedi_no_robes
+	_initial_profile = _working_profile.duplicate(true)
+	_initial_trooper_skin = _working_trooper_skin
+	_initial_randomize_npcs = _working_randomize_npcs
+	_initial_npc_jedi_no_robes = _working_npc_jedi_no_robes
+	GameConfig.set_gameplay_input_blocked(true, "customizer")
+	if embedded_mode and get_viewport() != null:
+		var wc := get_viewport().get_camera_3d()
+		if wc != null and wc != _studio_camera:
+			_prev_world_camera = wc
+			_prev_world_camera.current = false
 
 	_build_3d_studio()
 	_build_ui()
 	_apply_mode_state(false)
 	_refresh_ui_values()
 	_rebuild_active_preview()
+	_update_studio_camera()
 
 	var focus_target: Button = _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
 	if is_instance_valid(focus_target):
 		focus_target.grab_focus()
 	_ensure_vr_stage()
+
+
+func _exit_tree() -> void:
+	GameConfig.set_gameplay_input_blocked(false, "customizer")
+	if is_instance_valid(_vr_stage):
+		_vr_stage.queue_free()
+		_vr_stage = null
+	if is_instance_valid(_prev_world_camera) and _prev_world_camera.is_inside_tree():
+		_prev_world_camera.current = true
+		_prev_world_camera = null
 
 
 func _ensure_vr_stage() -> void:
@@ -144,6 +177,7 @@ func _ensure_vr_stage() -> void:
 	var root_parent := get_parent()
 	if root_parent != null:
 		root_parent.add_child(stage)
+		_vr_stage = stage
 		sui.host_control(self)
 		sui.place_in_front_of(cam)
 	XRManager.register_rig_nodes(origin, cam, lc, rc)
@@ -165,35 +199,136 @@ func set_mode(mode: String) -> void:
 
 func _process(delta: float) -> void:
 	if is_instance_valid(_turntable):
-		# Right stick horizontal rotation on DualShock 4
+		# Right stick horizontal rotation + vertical orbit pitch on DualShock 4
 		var stick_x := Input.get_axis("look_left", "look_right")
+		var stick_y := Input.get_axis("look_up", "look_down")
 		if absf(stick_x) > 0.12:
-			_turntable.rotate_y(stick_x * 2.1 * delta)
+			_orbit_yaw += stick_x * 2.1 * delta
+			_turntable.rotation.y = _orbit_yaw
 		elif _auto_spin and not _dragging_turntable:
-			_turntable.rotate_y(0.32 * delta)
+			_orbit_yaw += 0.32 * delta
+			_turntable.rotation.y = _orbit_yaw
+		if absf(stick_y) > 0.15:
+			_orbit_pitch_deg = clampf(_orbit_pitch_deg - stick_y * 28.0 * delta, -10.0, 25.0)
+			_update_studio_camera()
+		# L2/R2 zoom
+		var zoom_in := Input.get_action_strength("trooper_aim") if InputMap.has_action("trooper_aim") else 0.0
+		var zoom_out := Input.get_action_strength("trooper_shoot") if InputMap.has_action("trooper_shoot") else 0.0
+		if zoom_in > 0.25 or zoom_out > 0.25:
+			_orbit_dist = clampf(_orbit_dist + (zoom_out - zoom_in) * 1.8 * delta, 1.4, 4.2)
+			_update_studio_camera()
 
 	if is_instance_valid(_holo_ring):
 		_holo_ring.rotate_y(-0.18 * delta)
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed and mb.position.x < size.x * 0.60:
+			if mb.pressed and mb.position.x < size.x * 0.62:
 				_dragging_turntable = true
-				_last_drag_x = mb.position.x
+				_last_drag_pos = mb.position
+				accept_event()
 			elif not mb.pressed:
 				_dragging_turntable = false
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			_orbit_dist = clampf(_orbit_dist - 0.25, 1.4, 4.2)
+			_update_studio_camera()
+			accept_event()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			_orbit_dist = clampf(_orbit_dist + 0.25, 1.4, 4.2)
+			_update_studio_camera()
+			accept_event()
 	elif event is InputEventMouseMotion and _dragging_turntable:
 		var mm := event as InputEventMouseMotion
-		var dx := mm.position.x - _last_drag_x
-		_last_drag_x = mm.position.x
+		var d := mm.position - _last_drag_pos
+		_last_drag_pos = mm.position
+		_orbit_yaw += d.x * 0.01
+		_orbit_pitch_deg = clampf(_orbit_pitch_deg + d.y * 0.14, -10.0, 25.0)
 		if is_instance_valid(_turntable):
-			_turntable.rotate_y(dx * 0.01)
-	elif event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
-		_on_save_and_back()
+			_turntable.rotation.y = _orbit_yaw
+		_update_studio_camera()
+		accept_event()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		var jb := event as InputEventJoypadButton
+		if jb.button_index == JOY_BUTTON_LEFT_SHOULDER:
+			_on_mode_tab_pressed("jedi")
+			get_viewport().set_input_as_handled()
+			return
+		elif jb.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			_on_mode_tab_pressed("trooper")
+			get_viewport().set_input_as_handled()
+			return
+		elif jb.button_index == JOY_BUTTON_RIGHT_STICK:
+			_reset_camera_view()
+			get_viewport().set_input_as_handled()
+			return
+	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
+		_on_cancel_pressed()
 		get_viewport().set_input_as_handled()
+
+
+func _update_studio_camera() -> void:
+	if not is_instance_valid(_studio_camera):
+		return
+	var target := Vector3(0.68, 1.06, 0.0)
+	var pitch_rad := deg_to_rad(_orbit_pitch_deg)
+	var cam_y := target.y + sin(pitch_rad) * _orbit_dist
+	var cam_z := cos(pitch_rad) * _orbit_dist
+	_studio_camera.position = Vector3(0.85, cam_y, cam_z)
+	_studio_camera.look_at(target, Vector3.UP)
+
+
+func _reset_camera_view() -> void:
+	_orbit_yaw = 0.0
+	_orbit_pitch_deg = 6.0
+	_orbit_dist = 3.65
+	if is_instance_valid(_turntable):
+		_turntable.rotation.y = 0.0
+	_update_studio_camera()
+
+
+func _push_undo() -> void:
+	_undo_stack.append(_working_profile.duplicate(true))
+	if _undo_stack.size() > 32:
+		_undo_stack.pop_front()
+
+
+func _on_undo_pressed() -> void:
+	if _undo_stack.is_empty():
+		return
+	_working_profile = _undo_stack.pop_back()
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_preview()
+
+
+func _on_reset_default_pressed() -> void:
+	if _mode == "trooper":
+		_working_trooper_skin = "standard_501st"
+		_working_randomize_npcs = false
+		_refresh_ui_values()
+		_rebuild_trooper_preview()
+		return
+	_push_undo()
+	_working_profile = GameConfig.DEFAULT_JEDI_PROFILE.duplicate(true)
+	_refresh_ui_values()
+	_rebuild_preview()
+
+
+func _on_cancel_pressed() -> void:
+	_working_profile = _initial_profile.duplicate(true)
+	_working_trooper_skin = _initial_trooper_skin
+	_working_randomize_npcs = _initial_randomize_npcs
+	_working_npc_jedi_no_robes = _initial_npc_jedi_no_robes
+	if embedded_mode:
+		closed.emit(false)
+	else:
+		get_tree().change_scene_to_file(MAIN_MENU_SCENE)
 
 
 # ------------------------------------------------------------------------------
@@ -343,8 +478,9 @@ func _build_3d_studio() -> void:
 
 	# Camera framed so Jedi stands proudly in the left 58% open space
 	_studio_camera = Camera3D.new()
+	_studio_camera.name = "StudioCamera"
 	_studio_camera.fov = 38.0
-	_studio_camera.near = 0.08
+	_studio_camera.near = 0.03
 	_studio_camera.far = 120.0
 	_studio_camera.position = Vector3(0.85, 1.38, 3.65)
 	studio.add_child(_studio_camera)
@@ -409,59 +545,18 @@ func _build_3d_studio() -> void:
 
 
 func _build_studio_pedestal(parent: Node3D) -> void:
-	var stone_mat := StandardMaterial3D.new()
-	stone_mat.albedo_color = Color(0.075, 0.085, 0.115)
-	stone_mat.roughness = 0.34
-	stone_mat.metallic = 0.22
-
-	var gold_mat := StandardMaterial3D.new()
-	gold_mat.albedo_color = Color(0.55, 0.44, 0.24)
-	gold_mat.roughness = 0.30
-	gold_mat.metallic = 0.85
-
-	var base_mi := MeshInstance3D.new()
-	var base_cyl := CylinderMesh.new()
-	base_cyl.top_radius = 1.25
-	base_cyl.bottom_radius = 1.42
-	base_cyl.height = 0.14
-	base_cyl.radial_segments = 48
-	base_mi.mesh = base_cyl
-	base_mi.position = Vector3(0.0, 0.07, 0.0)
-	base_mi.material_override = stone_mat
-	parent.add_child(base_mi)
-
-	var trim_mi := MeshInstance3D.new()
-	var trim_torus := TorusMesh.new()
-	trim_torus.inner_radius = 1.22
-	trim_torus.outer_radius = 1.28
-	trim_torus.rings = 48
-	trim_torus.ring_segments = 16
-	trim_mi.mesh = trim_torus
-	trim_mi.position = Vector3(0.0, 0.14, 0.0)
-	trim_mi.material_override = gold_mat
-	parent.add_child(trim_mi)
-
-	# Subtle holographic Jedi emblem halo behind the pedestal
-	if ResourceLoader.exists(HOLOMAP_SHADER_PATH):
-		var hmat := ShaderMaterial.new()
-		hmat.shader = load(HOLOMAP_SHADER_PATH) as Shader
-		hmat.set_shader_parameter("holo_color", Color(0.22, 0.72, 1.0, 1.0))
-		hmat.set_shader_parameter("brightness", 1.8)
-		hmat.set_shader_parameter("base_alpha", 0.28)
-		_holo_ring = Node3D.new()
-		_holo_ring.position = Vector3(0.0, 1.22, -1.15)
-		_holo_ring.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-		parent.add_child(_holo_ring)
-
-		var ring_mi := MeshInstance3D.new()
-		var torus := TorusMesh.new()
-		torus.inner_radius = 1.05
-		torus.outer_radius = 1.10
-		torus.rings = 48
-		torus.ring_segments = 16
-		ring_mi.mesh = torus
-		ring_mi.material_override = hmat
-		_holo_ring.add_child(ring_mi)
+	var dais_path := "res://assets/environment/props/customizer_dais.glb"
+	if ResourceLoader.exists(dais_path):
+		var dais := _try_instance_glb(dais_path, parent)
+		if dais != null:
+			dais.name = "CustomizerDais"
+			var top_node := dais.find_child("TopSurface", true, false) as Node3D
+			dais.position.y = -top_node.position.y if top_node != null else -0.22
+			var ring := dais.find_child("*Holo*", true, false) as Node3D
+			if ring != null:
+				_holo_ring = ring
+			return
+	push_warning("JediCustomizer: %s missing; waiting for sculpted customizer dais GLB (no primitive cylinder/torus fallback)." % dais_path)
 
 
 # ------------------------------------------------------------------------------
@@ -710,7 +805,12 @@ func _build_direct_or_fallback_jedi() -> void:
 		_apply_tint_to_meshes(loaded_hood, robe_tint)
 
 	if loaded_body == null and loaded_head == null:
-		_build_stylized_jedi_mannequin(body_entry, head_entry, hood_entry, robe_tint, wear_robe)
+		push_error("JediCustomizer: Jedi body/head GLBs missing (%s / %s)." % [str(body_entry["path"]), str(head_entry["path"])])
+		if is_instance_valid(_lbl_missing_asset):
+			_lbl_missing_asset.text = "Missing Jedi character GLB asset."
+			_lbl_missing_asset.visible = true
+	elif is_instance_valid(_lbl_missing_asset):
+		_lbl_missing_asset.visible = false
 
 
 func _try_instance_glb(path: String, parent: Node3D) -> Node3D:
@@ -868,8 +968,8 @@ func _rebuild_lightsaber_preview() -> void:
 	var hilt_root := _try_instance_glb(str(hilt_entry["path"]), _saber_anchor)
 	var emitter_pos := Vector3(0.0, 0.136, 0.0)
 	if hilt_root == null:
-		_build_machined_hilt_fallback(hilt_id)
-		emitter_pos = Vector3(0.0, 0.22, 0.0)
+		push_error("JediCustomizer: lightsaber hilt GLB missing: %s" % str(hilt_entry["path"]))
+		return
 	else:
 		var emitter_node := hilt_root.find_child("Emitter", true, false) as Node3D
 		if emitter_node != null:
@@ -1007,6 +1107,15 @@ func _build_ui() -> void:
 	_stage_title.add_theme_color_override("font_color", COL_CYAN)
 	add_child(_stage_title)
 
+	_lbl_missing_asset = Label.new()
+	_lbl_missing_asset.visible = false
+	_lbl_missing_asset.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_lbl_missing_asset.offset_left = 36.0
+	_lbl_missing_asset.offset_top = 52.0
+	_lbl_missing_asset.add_theme_font_size_override("font_size", 13)
+	_lbl_missing_asset.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
+	add_child(_lbl_missing_asset)
+
 	# Bottom-left turntable rotation toolbar
 	var spin_bar := HBoxContainer.new()
 	spin_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -1075,6 +1184,7 @@ func _build_ui() -> void:
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
 	outer.add_child(scroll)
 
 	var scroll_stack := VBoxContainer.new()
@@ -1287,14 +1397,60 @@ func _build_ui() -> void:
 
 	outer.add_child(_make_divider())
 
-	# Bottom Action Bar: Randomize + Save & Apply / Back
+	# Saved Loadouts (3 slots)
+	var loadout_lbl := Label.new()
+	loadout_lbl.text = "SAVED LOADOUTS (L1/R1 SWITCH TABS · R3 RESET CAM)"
+	loadout_lbl.add_theme_font_size_override("font_size", 11)
+	loadout_lbl.add_theme_color_override("font_color", COL_MUTED)
+	outer.add_child(loadout_lbl)
+
+	var slot_row := HBoxContainer.new()
+	slot_row.add_theme_constant_override("separation", 6)
+	outer.add_child(slot_row)
+	for slot_i in GameConfig.LOADOUT_SLOTS:
+		var s_load := _make_small_btn("Load %d" % (slot_i + 1), COL_CYAN)
+		s_load.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s_load.pressed.connect(func():
+			var saved := GameConfig.get_loadout(slot_i)
+			if not saved.is_empty():
+				_push_undo()
+				_working_profile = saved
+				_refresh_ui_values()
+				_rebuild_preview()
+		)
+		slot_row.add_child(s_load)
+		var s_save := _make_small_btn("Save %d" % (slot_i + 1), COL_GOLD_DIM)
+		s_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s_save.pressed.connect(func():
+			GameConfig.save_loadout(slot_i, _working_profile)
+			AudioManager.play_2d("flashlight_click", -9.0)
+		)
+		slot_row.add_child(s_save)
+
+	# Bottom Action Bar: Undo / Reset / Randomize / Cancel / Save
+	var util_row := HBoxContainer.new()
+	util_row.add_theme_constant_override("separation", 8)
+	outer.add_child(util_row)
+	var btn_undo := _make_small_btn("Undo", COL_MUTED)
+	btn_undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_undo.pressed.connect(_on_undo_pressed)
+	util_row.add_child(btn_undo)
+	var btn_reset := _make_small_btn("Reset Default", COL_MUTED)
+	btn_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_reset.pressed.connect(_on_reset_default_pressed)
+	util_row.add_child(btn_reset)
+	var btn_rand := _make_small_btn("Randomize", COL_CYAN)
+	btn_rand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_rand.pressed.connect(_on_randomize_pressed)
+	util_row.add_child(btn_rand)
+
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 10)
 	outer.add_child(actions)
 
-	var btn_rand := _make_action_btn("Randomize", COL_CYAN)
-	btn_rand.pressed.connect(_on_randomize_pressed)
-	actions.add_child(btn_rand)
+	var btn_cancel := _make_action_btn("Cancel", COL_MUTED)
+	btn_cancel.pressed.connect(_on_cancel_pressed)
+	actions.add_child(btn_cancel)
 
 	_btn_save = _make_action_btn("Save & Apply" if embedded_mode else "Save & Back", COL_GOLD)
 	_btn_save.pressed.connect(_on_save_and_back)
@@ -1344,6 +1500,7 @@ func _add_cycle_selector(parent: VBoxContainer, caption: String, on_step: Callab
 func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 	if key == "hood" and not bool(_working_profile.get("wear_robe", true)):
 		return
+	_push_undo()
 	var current_id := str(_working_profile.get(key, catalog[0]["id"]))
 	var idx := 0
 	for i in catalog.size():
@@ -1363,6 +1520,7 @@ func _toggle_wear_robe() -> void:
 
 ## Public helper (also used by capture_views.gd) to toggle the Jedi outer robe live.
 func set_jedi_wear_robe(enabled: bool) -> void:
+	_push_undo()
 	_working_profile["wear_robe"] = enabled
 	if not enabled:
 		_working_profile["hood"] = "none"
@@ -1379,6 +1537,7 @@ func _on_npc_jedi_no_robes_toggled(enabled: bool) -> void:
 
 
 func _select_robe_tint(index: int) -> void:
+	_push_undo()
 	_working_profile["robe_tint_index"] = clampi(index, 0, GameConfig.ROBE_TINTS.size() - 1)
 	AudioManager.play_2d("flashlight_click", -10.0)
 	_refresh_ui_values()
@@ -1386,9 +1545,12 @@ func _select_robe_tint(index: int) -> void:
 
 
 func _select_blade_color(color_id: String) -> void:
+	_push_undo()
 	_working_profile["blade_color"] = color_id
 	AudioManager.play_2d("saber_ignite", -9.0)
 	_refresh_ui_values()
+	if is_instance_valid(_jedi_appearance_node) and _jedi_appearance_node.has_method("apply_profile"):
+		_jedi_appearance_node.call("apply_profile", _working_profile)
 	_rebuild_lightsaber_preview()
 
 
@@ -1469,7 +1631,8 @@ func _on_randomize_pressed() -> void:
 		_refresh_ui_values()
 		_rebuild_trooper_preview()
 		return
-	_working_profile = GameConfig.generate_random_jedi_profile()
+	_push_undo()
+	_working_profile = GameConfig.generate_random_jedi_profile(null, false)
 	AudioManager.play_2d("saber_ignite", -8.0)
 	_refresh_ui_values()
 	_rebuild_preview()
@@ -1586,6 +1749,9 @@ func _make_panel_style(bg: Color, border: Color, left_bar: int = 2) -> StyleBoxF
 
 
 func _make_btn_style(bg: Color, border: Color, border_w: int = 1) -> StyleBoxFlat:
+	var key := "%s|%s|%d" % [bg.to_html(), border.to_html(), border_w]
+	if _style_cache.has(key):
+		return _style_cache[key] as StyleBoxFlat
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
@@ -1601,6 +1767,7 @@ func _make_btn_style(bg: Color, border: Color, border_w: int = 1) -> StyleBoxFla
 	sb.content_margin_right = 10
 	sb.content_margin_top = 6
 	sb.content_margin_bottom = 6
+	_style_cache[key] = sb
 	return sb
 
 

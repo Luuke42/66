@@ -80,15 +80,18 @@ func _capture_all() -> void:
 		var saved_fov := studio_cam.fov
 		var skel_c: Skeleton3D = cust.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D if cust.find_children("*", "Skeleton3D", true, false).size() > 0 else null
 		if skel_c != null:
+			cust.set_process(false)
 			var rh_idx := skel_c.find_bone("RightHand")
 			var lh_idx := skel_c.find_bone("LeftHand")
 			var hands_mid := skel_c.global_transform * ((skel_c.get_bone_global_pose(rh_idx).origin + skel_c.get_bone_global_pose(lh_idx).origin) * 0.5)
+			studio_cam.near = 0.03
 			studio_cam.fov = 34.0
-			studio_cam.global_position = hands_mid + Vector3(0.28, 0.10, 0.42)
+			studio_cam.global_position = hands_mid + Vector3(0.32, 0.14, 0.48)
 			studio_cam.look_at(hands_mid + Vector3(0.0, 0.02, 0.0), Vector3.UP)
 			await _save_shot("08b_jedi_hands_hilt_closeup.png")
 			studio_cam.global_transform = Transform3D(saved_basis, saved_pos)
 			studio_cam.fov = saved_fov
+			cust.set_process(true)
 	if cust.has_method("set_jedi_wear_robe"):
 		cust.call("set_jedi_wear_robe", false)
 		await _wait_frames(8)
@@ -128,7 +131,23 @@ func _capture_all() -> void:
 		cam.fov = float(vdict.get("fov", 62.0))
 		cam.global_position = pos
 		cam.look_at(tgt, Vector3.UP)
+		var demo_bolts: Array[Node] = []
+		if s[0] == "03_grand_hall_battle.png":
+			var bolt_specs := [
+				[Vector3(-4.6, 2.2, 13.5), Vector3(0.35, -0.02, -0.94)],
+				[Vector3(4.8, 3.0, 7.0), Vector3(-0.38, -0.04, -0.92)],
+				[Vector3(-4.2, 2.6, 0.5), Vector3(0.32, -0.02, -0.95)],
+			]
+			var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+			for bs in bolt_specs:
+				var b := bolt_script.call("create", arena, bs[0], bs[1], null, "trooper") as Node3D
+				b.set("speed", 0.25)
+				b.set("lifetime", 10.0)
+				demo_bolts.append(b)
 		await _save_shot(s[0])
+		for b in demo_bolts:
+			if is_instance_valid(b):
+				b.queue_free()
 
 	# 8. Jedi combat close-up (frame first spawned Jedi)
 	cam.fov = 58.0
@@ -140,10 +159,13 @@ func _capture_all() -> void:
 		cam.look_at(j.global_position + Vector3(0, 1.25, 0), Vector3.UP)
 		await _save_shot("08_jedi_combat_closeup.png")
 
-	# 9. Trooper close-up & armor view
+	# 9. Trooper close-up & armor view (bind Trooper HUD so reticle & 501st chips match)
 	var troopers := get_nodes_in_group("trooper")
 	if troopers.size() > 0:
 		var t: Node3D = troopers[0]
+		var hud: Node = arena.get_node_or_null("HUD")
+		if hud != null and hud.has_method("bind_player"):
+			hud.call("bind_player", t, "trooper")
 		var forward: Vector3 = -t.global_transform.basis.z
 		cam.global_position = t.global_position + forward * 3.2 + Vector3(-1.4, 1.65, 0.0)
 		cam.look_at(t.global_position + Vector3(0, 1.15, 0), Vector3.UP)

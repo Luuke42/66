@@ -22,14 +22,30 @@ var _is_open: bool = false
 var _backdrop: ColorRect
 var _menu_card: PanelContainer
 var _controls_card: PanelContainer
+var _settings_card: PanelContainer
 var _customizer_overlay: Control = null
 
 var _btn_resume: Button
 var _btn_customize: Button
+var _btn_settings: Button
 var _btn_controls: Button
 var _btn_main_menu: Button
 var _btn_quit: Button
 var _btn_controls_back: Button
+var _btn_settings_back: Button
+var _set_opt_diff: OptionButton
+var _set_opt_qual: OptionButton
+var _set_opt_win: OptionButton
+var _set_sld_master: HSlider
+var _set_sld_music: HSlider
+var _set_sld_sfx: HSlider
+var _set_sld_mouse: HSlider
+var _set_sld_stick: HSlider
+var _set_sld_fov: HSlider
+var _set_sld_scale: HSlider
+var _set_chk_invert: CheckButton
+var _set_chk_vsync: CheckButton
+var _style_cache: Dictionary = {}
 var _vr_box: VBoxContainer
 var _btn_vr_turn: Button
 var _btn_vr_vig: Button
@@ -44,10 +60,29 @@ func _ready() -> void:
 	add_to_group("pause_menu")
 	_build_ui()
 	_backdrop.visible = false
+	if not MatchManager.match_ended.is_connected(_on_match_ended_close):
+		MatchManager.match_ended.connect(_on_match_ended_close)
+
+
+func _exit_tree() -> void:
+	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
+	if MatchManager.match_ended.is_connected(_on_match_ended_close):
+		MatchManager.match_ended.disconnect(_on_match_ended_close)
+
+
+func _on_match_ended_close(_w: String, _r: String) -> void:
+	if _is_open:
+		close_pause()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not _is_open:
+		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and MatchManager.match_active:
+			open_pause()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not event.is_action_pressed("pause"):
+	if not (event.is_action_pressed("pause") or event.is_action_pressed("ui_cancel")):
 		return
 	# Do not open pause menu over the Match End Victory/Defeat screen
 	if not MatchManager.match_active and not MatchManager.winner.is_empty():
@@ -57,9 +92,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Let customizer handle Escape/Options save-and-close
 		return
 
-	if _is_open and _controls_card.visible:
+	if _is_open and (_controls_card.visible or (is_instance_valid(_settings_card) and _settings_card.visible)):
 		_show_main_pause_card()
 		get_viewport().set_input_as_handled()
+		return
+
+	if event.is_action_pressed("ui_cancel") and not _is_open:
 		return
 
 	toggle_pause()
@@ -76,6 +114,7 @@ func toggle_pause() -> void:
 func open_pause() -> void:
 	_is_open = true
 	_backdrop.visible = true
+	GameConfig.set_gameplay_input_blocked(true, "pause_menu")
 	_show_main_pause_card()
 	if XRManager.is_vr_active():
 		_show_vr_pause_panel()
@@ -92,6 +131,7 @@ func close_pause() -> void:
 	_close_customizer_overlay()
 	_hide_vr_pause_panel()
 	_backdrop.visible = false
+	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
 	get_tree().paused = false
 	if DisplayServer.get_name() != "headless" and MatchManager.match_active:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -133,8 +173,10 @@ func _build_ui() -> void:
 		_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
 		add_child(_backdrop)
 	_backdrop.color = COL_BACKDROP
+	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 
 	_build_pause_card()
+	_build_settings_card()
 	_build_controls_reference_card()
 
 
@@ -176,6 +218,10 @@ func _build_pause_card() -> void:
 	_btn_customize = _make_menu_btn("Customize Appearance", COL_CYAN)
 	_btn_customize.pressed.connect(_on_customize_pressed)
 	vbox.add_child(_btn_customize)
+
+	_btn_settings = _make_menu_btn("Settings", COL_CYAN)
+	_btn_settings.pressed.connect(_show_settings_card)
+	vbox.add_child(_btn_settings)
 
 	_btn_controls = _make_menu_btn("Controls Reference", COL_BLUE_501)
 	_btn_controls.pressed.connect(_show_controls_card)
@@ -316,7 +362,7 @@ func _build_controls_reference_card() -> void:
 	right_col.add_child(deflect_note)
 
 	var match_note := Label.new()
-	match_note.text = "\nMatch Rules:\n• 4 Jedi vs 28 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win when more than 50 Troopers fall."
+	match_note.text = "\nMatch Rules:\n• 4 Jedi vs 28 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % GameConfig.trooper_kill_target
 	match_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	match_note.add_theme_font_size_override("font_size", 12)
 	match_note.add_theme_color_override("font_color", COL_MUTED)
@@ -380,10 +426,164 @@ func _add_control_table(parent: VBoxContainer, title: String, accent: Color, row
 func _show_main_pause_card() -> void:
 	_menu_card.visible = true
 	_controls_card.visible = false
+	if is_instance_valid(_settings_card):
+		_settings_card.visible = false
 	if _vr_box != null:
 		_vr_box.visible = XRManager.is_vr_active()
 	if is_instance_valid(_btn_resume):
 		_btn_resume.grab_focus()
+
+
+func _show_settings_card() -> void:
+	_menu_card.visible = false
+	_controls_card.visible = false
+	if is_instance_valid(_settings_card):
+		_refresh_settings_ui()
+		_settings_card.visible = true
+	if is_instance_valid(_btn_settings_back):
+		_btn_settings_back.grab_focus()
+
+
+func _build_settings_card() -> void:
+	_settings_card = PanelContainer.new()
+	_settings_card.name = "SettingsCard"
+	_settings_card.visible = false
+	_settings_card.set_anchors_preset(Control.PRESET_CENTER)
+	_settings_card.offset_left = -310.0
+	_settings_card.offset_right = 310.0
+	_settings_card.offset_top = -270.0
+	_settings_card.offset_bottom = 270.0
+	_settings_card.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL, COL_CYAN, 3))
+	_backdrop.add_child(_settings_card)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 10)
+	_settings_card.add_child(outer)
+
+	var head := HBoxContainer.new()
+	outer.add_child(head)
+	var title := Label.new()
+	title.text = "SETTINGS"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 20)
+	title.add_theme_color_override("font_color", COL_GOLD)
+	head.add_child(title)
+	_btn_settings_back = _make_menu_btn("Back", COL_CYAN)
+	_btn_settings_back.custom_minimum_size = Vector2(110, 34)
+	_btn_settings_back.pressed.connect(func(): GameConfig.save_settings(); _show_main_pause_card())
+	head.add_child(_btn_settings_back)
+	outer.add_child(_make_divider())
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 8)
+	scroll.add_child(list)
+
+	_set_opt_diff = _add_option_row(list, "AI Difficulty", GameConfig.DIFFICULTY_NAMES, func(idx: int):
+		GameConfig.difficulty = idx; GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_opt_qual = _add_option_row(list, "Graphics Preset", GameConfig.QUALITY_PRESETS, func(idx: int):
+		GameConfig.quality_preset = GameConfig.QUALITY_PRESETS[idx]; GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_opt_win = _add_option_row(list, "Window Mode", ["Windowed", "Borderless", "Fullscreen"], func(idx: int):
+		GameConfig.window_mode = GameConfig.WINDOW_MODES[idx]; GameConfig.apply_settings(); GameConfig.save_settings())
+
+	_set_sld_master = _add_slider_row(list, "Master Volume", 0.0, 1.0, 0.05, func(v: float):
+		GameConfig.master_volume = v; GameConfig.apply_settings())
+	_set_sld_music = _add_slider_row(list, "Music Volume", 0.0, 1.0, 0.05, func(v: float):
+		GameConfig.music_volume = v; GameConfig.apply_settings())
+	_set_sld_sfx = _add_slider_row(list, "SFX Volume", 0.0, 1.0, 0.05, func(v: float):
+		GameConfig.sfx_volume = v; GameConfig.apply_settings())
+	_set_sld_mouse = _add_slider_row(list, "Mouse Sensitivity", GameConfig.MOUSE_SENS_RANGE.x, GameConfig.MOUSE_SENS_RANGE.y, 0.0002, func(v: float):
+		GameConfig.mouse_sensitivity = v; GameConfig.apply_settings())
+	_set_sld_stick = _add_slider_row(list, "Stick Sensitivity", GameConfig.STICK_SENS_RANGE.x, GameConfig.STICK_SENS_RANGE.y, 0.1, func(v: float):
+		GameConfig.stick_sensitivity = v; GameConfig.apply_settings())
+	_set_sld_fov = _add_slider_row(list, "Camera FOV", GameConfig.FOV_RANGE.x, GameConfig.FOV_RANGE.y, 1.0, func(v: float):
+		GameConfig.camera_fov = v; GameConfig.apply_settings())
+	_set_sld_scale = _add_slider_row(list, "UI Scale", GameConfig.UI_SCALE_RANGE.x, GameConfig.UI_SCALE_RANGE.y, 0.05, func(v: float):
+		GameConfig.ui_scale = v; GameConfig.apply_settings())
+
+	_set_chk_invert = CheckButton.new()
+	_set_chk_invert.text = "Invert Y Axis"
+	_set_chk_invert.toggled.connect(func(on: bool): GameConfig.invert_y = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_invert)
+
+	_set_chk_vsync = CheckButton.new()
+	_set_chk_vsync.text = "VSync"
+	_set_chk_vsync.toggled.connect(func(on: bool): GameConfig.vsync_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_vsync)
+
+	var btn_reset := _make_menu_btn("Reset Defaults", COL_GOLD_DIM)
+	btn_reset.pressed.connect(func():
+		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
+	outer.add_child(btn_reset)
+
+
+func _add_option_row(parent: VBoxContainer, label_text: String, items: Array, on_selected: Callable) -> OptionButton:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", COL_TEXT)
+	row.add_child(lbl)
+	var opt := OptionButton.new()
+	opt.custom_minimum_size = Vector2(190, 34)
+	for it in items:
+		opt.add_item(str(it))
+	opt.item_selected.connect(on_selected)
+	row.add_child(opt)
+	parent.add_child(row)
+	return opt
+
+
+func _add_slider_row(parent: VBoxContainer, label_text: String, lo: float, hi: float, step: float, on_changed: Callable) -> HSlider:
+	var row := HBoxContainer.new()
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.custom_minimum_size = Vector2(180, 0)
+	lbl.add_theme_font_size_override("font_size", 14)
+	lbl.add_theme_color_override("font_color", COL_TEXT)
+	row.add_child(lbl)
+	var sld := HSlider.new()
+	sld.min_value = lo
+	sld.max_value = hi
+	sld.step = step
+	sld.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sld.value_changed.connect(on_changed)
+	row.add_child(sld)
+	parent.add_child(row)
+	return sld
+
+
+func _refresh_settings_ui() -> void:
+	if is_instance_valid(_set_opt_diff):
+		_set_opt_diff.selected = clampi(GameConfig.difficulty, 0, GameConfig.DIFFICULTY_NAMES.size() - 1)
+	if is_instance_valid(_set_opt_qual):
+		var qi := GameConfig.QUALITY_PRESETS.find(GameConfig.quality_preset)
+		_set_opt_qual.selected = qi if qi >= 0 else 0
+	if is_instance_valid(_set_opt_win):
+		var wi := GameConfig.WINDOW_MODES.find(GameConfig.window_mode)
+		_set_opt_win.selected = wi if wi >= 0 else 0
+	if is_instance_valid(_set_sld_master):
+		_set_sld_master.set_value_no_signal(GameConfig.master_volume)
+	if is_instance_valid(_set_sld_music):
+		_set_sld_music.set_value_no_signal(GameConfig.music_volume)
+	if is_instance_valid(_set_sld_sfx):
+		_set_sld_sfx.set_value_no_signal(GameConfig.sfx_volume)
+	if is_instance_valid(_set_sld_mouse):
+		_set_sld_mouse.set_value_no_signal(GameConfig.mouse_sensitivity)
+	if is_instance_valid(_set_sld_stick):
+		_set_sld_stick.set_value_no_signal(GameConfig.stick_sensitivity)
+	if is_instance_valid(_set_sld_fov):
+		_set_sld_fov.set_value_no_signal(GameConfig.camera_fov)
+	if is_instance_valid(_set_sld_scale):
+		_set_sld_scale.set_value_no_signal(GameConfig.ui_scale)
+	if is_instance_valid(_set_chk_invert):
+		_set_chk_invert.set_pressed_no_signal(GameConfig.invert_y)
+	if is_instance_valid(_set_chk_vsync):
+		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
 
 
 func _on_toggle_vr_turn() -> void:
@@ -402,6 +602,8 @@ func _on_toggle_vr_vignette() -> void:
 
 func _show_controls_card() -> void:
 	_menu_card.visible = false
+	if is_instance_valid(_settings_card):
+		_settings_card.visible = false
 	_controls_card.visible = true
 	if is_instance_valid(_btn_controls_back):
 		_btn_controls_back.grab_focus()
@@ -505,6 +707,9 @@ func _make_menu_btn(txt: String, accent: Color) -> Button:
 
 
 func _make_btn_style(bg: Color, border: Color, left_bar: int) -> StyleBoxFlat:
+	var key := "%s|%s|%d" % [bg.to_html(), border.to_html(), left_bar]
+	if _style_cache.has(key):
+		return _style_cache[key] as StyleBoxFlat
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
@@ -520,6 +725,7 @@ func _make_btn_style(bg: Color, border: Color, left_bar: int) -> StyleBoxFlat:
 	sb.content_margin_right = 14
 	sb.content_margin_top = 8
 	sb.content_margin_bottom = 8
+	_style_cache[key] = sb
 	return sb
 
 

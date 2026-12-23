@@ -64,9 +64,19 @@ func get_duration() -> float:
 	return _duration
 
 
-func cancel() -> void:
+func cancel(body: CharacterBody3D = null) -> void:
 	if not _active:
 		return
+	# P1-31: Before restoring collision, ensure body isn't trapped inside the obstacle.
+	if body != null and is_instance_valid(body) and body.is_inside_tree():
+		var space := body.get_world_3d().direct_space_state
+		if space != null:
+			_exclude = [body.get_rid()]
+			if _capsule_blocked(space, body.global_position, 1.75):
+				if not _capsule_blocked(space, _p_end, 1.75):
+					body.global_position = _p_end
+				elif not _capsule_blocked(space, _p_start, 1.75):
+					body.global_position = _p_start
 	var finished := _action
 	_active = false
 	_action = "none"

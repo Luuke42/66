@@ -53,7 +53,7 @@ LEFT = Vector((1.0, 0.0, 0.0))
 RIGHT = Vector((-1.0, 0.0, 0.0))
 
 REQUIRED_JEDI_CLIPS = [
-    "jedi_idle_ready", "jedi_walk_guard", "jedi_run", "jedi_sprint",
+    "jedi_idle_ready", "jedi_walk", "jedi_walk_guard", "jedi_run", "jedi_sprint",
     "jedi_strafe_l", "jedi_strafe_r",
     "jedi_attack_light_1", "jedi_attack_light_2", "jedi_attack_light_3",
     "jedi_attack_heavy", "jedi_attack_stab",
@@ -64,6 +64,23 @@ REQUIRED_JEDI_CLIPS = [
     "jedi_jump_launch", "jedi_jump_air", "jedi_jump_land",
     "jedi_hit_react", "jedi_death",
 ]
+
+LOCOMOTION_CLIPS = {
+    "jedi_walk",
+    "jedi_walk_guard",
+    "jedi_run",
+    "jedi_sprint",
+    "jedi_strafe_l",
+    "jedi_strafe_r",
+    "trooper_walk",
+    "trooper_run",
+    "trooper_sprint",
+    "trooper_strafe_l",
+    "trooper_strafe_r",
+    "trooper_crouch_walk",
+    "trooper_cover_low_move_l",
+    "trooper_cover_low_move_r",
+}
 
 REQUIRED_TROOPER_CLIPS = [
     "trooper_idle_rifle", "trooper_aim_idle", "trooper_walk", "trooper_run",
@@ -433,12 +450,14 @@ def get_finger_preset_params(side: str, preset: str) -> List[Tuple[float, float,
     """Return 5x4 finger joint angles (j1, j2, j3, spread_z) in degrees for continuous blending."""
     s = 1.0 if side == "R" else -1.0
     if preset == "grip_saber":
+        # Ergonomic ~3.8cm lightsaber hilt wrap: opposed thumb across index/middle knuckles
+        # and graduated phalange curls around hilt circumference (no clenched-fist core clipping).
         return [
-            (14.0, 16.0, 12.0, 44.0 * s),
-            (84.0, 94.0, 62.0, 0.0),
-            (88.0, 98.0, 66.0, 0.0),
-            (90.0, 98.0, 66.0, 0.0),
-            (92.0, 96.0, 64.0, 0.0),
+            (26.0, 30.0, 22.0, 36.0 * s),
+            (64.0, 78.0, 50.0, -3.0 * s),
+            (68.0, 82.0, 54.0, 0.0),
+            (71.0, 84.0, 56.0, 2.5 * s),
+            (74.0, 82.0, 54.0, 5.0 * s),
         ]
     if preset == "grip_rifle_r":
         return [
@@ -1296,6 +1315,48 @@ def ground_clip_feet(
     return min_all_z, footsteps
 
 
+def measure_ground_speed_mps(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+) -> float:
+    """Measure locomotion clip horizontal ground speed (m/s) directly from planted-foot displacement."""
+    if len(frames) < 3:
+        return 0.0
+    l_pts: List[Vector] = []
+    r_pts: List[Vector] = []
+    for hp, wr in frames:
+        pos = rig.fk_positions(wr, hp)
+        l_pts.append(pos["LeftToeBase"].copy())
+        r_pts.append(pos["RightToeBase"].copy())
+
+    speeds: List[float] = []
+    for pts in (l_pts, r_pts):
+        z_min = min(p.z for p in pts)
+        thresh = z_min + 0.025
+        for i in range(len(pts) - 1):
+            p0, p1 = pts[i], pts[i + 1]
+            if p0.z <= thresh and p1.z <= thresh:
+                v_horiz = math.hypot(p1.x - p0.x, p1.y - p0.y) * FPS
+                if v_horiz > 0.12:
+                    speeds.append(v_horiz)
+
+    if not speeds:
+        # Fallback: relax contact band slightly for crouched/shuffling clips
+        for pts in (l_pts, r_pts):
+            z_min = min(p.z for p in pts)
+            thresh = z_min + 0.055
+            for i in range(len(pts) - 1):
+                p0, p1 = pts[i], pts[i + 1]
+                if p0.z <= thresh and p1.z <= thresh:
+                    v_horiz = math.hypot(p1.x - p0.x, p1.y - p0.y) * FPS
+                    if v_horiz > 0.05:
+                        speeds.append(v_horiz)
+
+    if not speeds:
+        return 0.0
+    return round(float(np.median(speeds)), 3)
+
+
 # ---------------------------------------------------------------------------
 # Keyframe Timeline Evaluator (Authoring Engine)
 # ---------------------------------------------------------------------------
@@ -1929,11 +1990,11 @@ def jedi_ready_pose() -> dict:
         r_foot=v3(-0.145, 0.110, FOOT_SOLE_Z),
         r_foot_yaw=-22.0,
         arm_mode="saber_2h",
-        hilt_pos=v3(-0.095, -0.275, 1.065),
+        hilt_pos=v3(-0.055, -0.275, 1.065),
         blade_dir=safe_norm(v3(-0.34, -0.68, 0.65)),
         hilt_palm_hint=safe_norm(v3(0.68, 0.24, 0.20)),
         r_elbow_pole=safe_norm(v3(-0.32, 0.45, -0.83)),
-        l_elbow_pole=safe_norm(v3(0.38, 0.36, -0.85)),
+        l_elbow_pole=safe_norm(v3(0.55, 0.30, -0.78)),
         r_fingers="grip_saber",
         l_fingers="grip_saber",
     )

@@ -13,7 +13,7 @@ var _laser_line: MeshInstance3D = null
 var _hit_dot: MeshInstance3D = null
 var _right_ctrl: XRController3D = null
 var _left_ctrl: XRController3D = null
-var _last_uv: Vector2 = Vector2(0.5, 0.5)
+var _last_uv: Vector2 = Vector2(VIEWPORT_SIZE.x * 0.5, VIEWPORT_SIZE.y * 0.5)
 var _trigger_down: bool = false
 var _hosted_control: Control = null
 
@@ -138,7 +138,11 @@ func _process(_delta: float) -> void:
 		return
 	var ctrl: XRController3D = _right_ctrl if _right_ctrl != null and is_instance_valid(_right_ctrl) else _left_ctrl
 	if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_inside_tree():
+		_release_trigger_if_held()
 		return
+
+	var trig: float = ctrl.get_float("trigger") if ctrl.has_method("get_float") else 0.0
+	var want_down := trig >= 0.65 if not _trigger_down else trig > 0.45
 
 	var origin := ctrl.global_position
 	var dir := (-ctrl.global_basis.z).normalized()
@@ -147,11 +151,15 @@ func _process(_delta: float) -> void:
 	if absf(denom) < 0.001:
 		_laser_line.visible = false
 		_hit_dot.visible = false
+		if not want_down and _trigger_down:
+			_send_trigger_event(false, _last_uv, ctrl)
 		return
 	var t := (screen_mesh.global_position - origin).dot(plane_n) / denom
 	if t <= 0.05 or t > 8.0:
 		_laser_line.visible = false
 		_hit_dot.visible = false
+		if not want_down and _trigger_down:
+			_send_trigger_event(false, _last_uv, ctrl)
 		return
 	var hit := origin + dir * t
 	var local_hit := screen_mesh.to_local(hit)
@@ -161,36 +169,48 @@ func _process(_delta: float) -> void:
 
 	_laser_line.visible = true
 	_laser_line.global_position = origin.lerp(hit, 0.5)
-	_laser_line.scale = Vector3(1.0, t, 1.0)
 	var ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
 	var x := dir.cross(ref).normalized()
 	var z := x.cross(dir).normalized()
-	_laser_line.global_basis = Basis(x, dir, z)
+	# P1-27: Encode laser length directly in Y basis vector so scale is not reset.
+	_laser_line.global_basis = Basis(x, dir * t, z)
 	_hit_dot.visible = inside
 	if inside:
 		_hit_dot.global_position = hit + plane_n * 0.006
-		_inject_pointer(Vector2(u * VIEWPORT_SIZE.x, v * VIEWPORT_SIZE.y), ctrl)
+		_inject_pointer(Vector2(u * VIEWPORT_SIZE.x, v * VIEWPORT_SIZE.y), want_down, ctrl)
+	elif not want_down and _trigger_down:
+		_send_trigger_event(false, _last_uv, ctrl)
 
 
-func _inject_pointer(vp_pos: Vector2, ctrl: XRController3D) -> void:
+func _release_trigger_if_held() -> void:
+	if _trigger_down:
+		_send_trigger_event(false, _last_uv, null)
+
+
+func _send_trigger_event(down: bool, vp_pos: Vector2, ctrl: XRController3D) -> void:
+	_trigger_down = down
+	if viewport == null:
+		return
+	var btn := InputEventMouseButton.new()
+	btn.button_index = MOUSE_BUTTON_LEFT
+	btn.pressed = down
+	btn.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	btn.position = vp_pos
+	btn.global_position = vp_pos
+	viewport.push_input(btn)
+	if down and ctrl != null:
+		XRManager.trigger_haptic("right" if ctrl == _right_ctrl else "left", 0.25, 0.04)
+
+
+func _inject_pointer(vp_pos: Vector2, want_down: bool, ctrl: XRController3D) -> void:
 	if viewport == null:
 		return
 	var motion := InputEventMouseMotion.new()
 	motion.position = vp_pos
 	motion.global_position = vp_pos
 	motion.relative = vp_pos - _last_uv
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT if _trigger_down else 0
 	_last_uv = vp_pos
 	viewport.push_input(motion)
-
-	var trig: float = ctrl.get_float("trigger") if ctrl.has_method("get_float") else 0.0
-	var down := trig >= 0.65
-	if down != _trigger_down:
-		_trigger_down = down
-		var btn := InputEventMouseButton.new()
-		btn.button_index = MOUSE_BUTTON_LEFT
-		btn.pressed = down
-		btn.position = vp_pos
-		btn.global_position = vp_pos
-		viewport.push_input(btn)
-		if down:
-			XRManager.trigger_haptic("right" if ctrl == _right_ctrl else "left", 0.25, 0.04)
+	if want_down != _trigger_down:
+		_send_trigger_event(want_down, vp_pos, ctrl)

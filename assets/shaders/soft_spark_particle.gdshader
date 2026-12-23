@@ -6,10 +6,11 @@ uniform float core_intensity : hint_range(0.5, 16.0) = 5.5;
 uniform float halo_softness : hint_range(1.0, 6.0) = 2.6;
 
 void vertex() {
-	// Camera-facing billboard preserving particle scale & optional spin.
-	vec3 cam_right = normalize(INV_VIEW_MATRIX[0].xyz);
-	vec3 cam_up = normalize(INV_VIEW_MATRIX[1].xyz);
-	vec3 cam_fwd = normalize(INV_VIEW_MATRIX[2].xyz);
+	// Camera-facing billboard (oriented by the main camera so both VR eyes agree) preserving
+	// particle scale & optional spin.
+	vec3 cam_right = normalize(MAIN_CAM_INV_VIEW_MATRIX[0].xyz);
+	vec3 cam_up = normalize(MAIN_CAM_INV_VIEW_MATRIX[1].xyz);
+	vec3 cam_fwd = normalize(MAIN_CAM_INV_VIEW_MATRIX[2].xyz);
 	vec3 sx = cam_right * length(MODEL_MATRIX[0].xyz);
 	vec3 sy = cam_up * length(MODEL_MATRIX[1].xyz);
 	vec3 sz = cam_fwd * length(MODEL_MATRIX[2].xyz);

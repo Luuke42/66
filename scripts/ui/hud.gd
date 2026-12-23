@@ -53,6 +53,16 @@ var _player_team: String = "jedi"
 var _respawn_total: float = 0.0
 var _respawn_remaining: float = 0.0
 var _reticle_spread: float = 11.0
+var _last_hp_int: int = -1
+var _last_hp_state: int = -1
+var _last_force_low: int = -1
+var _last_push_active: int = -1
+var _last_fpv: int = -1
+var _last_cover: int = -1
+var _last_light: int = -1
+var _last_crouch: int = -1
+var _last_reticle_vis: int = -1
+var _last_reticle_aim: int = -1
 
 var _root: Control
 var _lbl_jedi_alive: Label
@@ -108,10 +118,29 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_disconnect_player_signals()
 	if MatchManager.state_updated.is_connected(_on_match_state_updated):
 		MatchManager.state_updated.disconnect(_on_match_state_updated)
 	if MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.disconnect(_on_match_ended)
+
+
+func _disconnect_player_signals() -> void:
+	if is_instance_valid(_player) and _player.has_signal("health_changed") and _player.is_connected("health_changed", _on_player_health_changed):
+		_player.disconnect("health_changed", _on_player_health_changed)
+
+
+func _on_player_health_changed(current: float, maximum: float) -> void:
+	var max_hp := maxf(1.0, maximum)
+	_hp_bar.max_value = max_hp
+	var hp_int := int(roundf(maxf(0.0, current)))
+	if hp_int != _last_hp_int:
+		_last_hp_int = hp_int
+		_lbl_hp_num.text = "%d" % hp_int
+	var hp_state := 0 if (current / max_hp) <= 0.30 else (1 if _player_team == "jedi" else 2)
+	if hp_state != _last_hp_state:
+		_last_hp_state = hp_state
+		_hp_fill_style.bg_color = COL_HP_LOW if hp_state == 0 else (COL_GOLD if hp_state == 1 else COL_HP_OK)
 
 
 func _process(delta: float) -> void:
@@ -124,8 +153,21 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------------------
 
 func bind_player(player_node: Node3D, team_name: String) -> void:
+	_disconnect_player_signals()
 	_player = player_node
 	_player_team = team_name
+	_last_hp_int = -1
+	_last_hp_state = -1
+	_last_force_low = -1
+	_last_push_active = -1
+	_last_fpv = -1
+	_last_cover = -1
+	_last_light = -1
+	_last_crouch = -1
+	_last_reticle_vis = -1
+	_last_reticle_aim = -1
+	if is_instance_valid(_player) and _player.has_signal("health_changed"):
+		_player.connect("health_changed", _on_player_health_changed)
 	var is_jedi := team_name == "jedi"
 
 	_lbl_role.text = "JEDI KNIGHT" if is_jedi else "501ST CLONE TROOPER"
@@ -133,7 +175,7 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 
 	_jedi_bars_box.visible = is_jedi
 	_trooper_status_panel.visible = not is_jedi
-	_reticle.visible = (not is_jedi) and MatchManager.match_active
+	_reticle.visible = (not is_jedi) and MatchManager.match_active and not get_tree().paused
 	hide_respawn_countdown()
 
 
@@ -205,7 +247,7 @@ func _build_top_counter_pill() -> void:
 	hbox.add_child(sep)
 
 	_lbl_troopers_fallen = Label.new()
-	_lbl_troopers_fallen.text = "501ST FALLEN: 0 / 50"
+	_lbl_troopers_fallen.text = "501ST FALLEN: 0 / %d" % GameConfig.trooper_kill_target
 	_lbl_troopers_fallen.add_theme_font_size_override("font_size", 14)
 	_lbl_troopers_fallen.add_theme_color_override("font_color", COL_BLUE_501)
 	hbox.add_child(_lbl_troopers_fallen)
@@ -235,13 +277,13 @@ func _build_bottom_left_vitals() -> void:
 	_lbl_role = Label.new()
 	_lbl_role.text = "JEDI KNIGHT"
 	_lbl_role.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lbl_role.add_theme_font_size_override("font_size", 11)
+	_lbl_role.add_theme_font_size_override("font_size", 13)
 	_lbl_role.add_theme_color_override("font_color", COL_GOLD)
 	top_row.add_child(_lbl_role)
 
 	_lbl_hp_num = Label.new()
 	_lbl_hp_num.text = "100"
-	_lbl_hp_num.add_theme_font_size_override("font_size", 12)
+	_lbl_hp_num.add_theme_font_size_override("font_size", 14)
 	_lbl_hp_num.add_theme_color_override("font_color", COL_TEXT)
 	top_row.add_child(_lbl_hp_num)
 
@@ -264,7 +306,7 @@ func _build_bottom_left_vitals() -> void:
 
 	var f_lbl := Label.new()
 	f_lbl.text = "FORCE"
-	f_lbl.add_theme_font_size_override("font_size", 10)
+	f_lbl.add_theme_font_size_override("font_size", 13)
 	f_lbl.add_theme_color_override("font_color", COL_CYAN)
 	_jedi_bars_box.add_child(f_lbl)
 
@@ -281,7 +323,7 @@ func _build_bottom_left_vitals() -> void:
 
 	_lbl_push_charge = Label.new()
 	_lbl_push_charge.text = "PUSH CHARGE"
-	_lbl_push_charge.add_theme_font_size_override("font_size", 10)
+	_lbl_push_charge.add_theme_font_size_override("font_size", 13)
 	_lbl_push_charge.add_theme_color_override("font_color", COL_MUTED)
 	_jedi_bars_box.add_child(_lbl_push_charge)
 
@@ -447,8 +489,14 @@ func _update_player_vitals(delta: float) -> void:
 	var hp_ratio := clampf(hp / max_hp, 0.0, 1.0)
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = lerpf(_hp_bar.value, hp, clampf(delta * 14.0, 0.0, 1.0))
-	_lbl_hp_num.text = "%d" % int(roundf(maxf(0.0, hp)))
-	_hp_fill_style.bg_color = COL_HP_LOW if hp_ratio <= 0.30 else (COL_GOLD if _player_team == "jedi" else COL_HP_OK)
+	var hp_int := int(roundf(maxf(0.0, hp)))
+	if hp_int != _last_hp_int:
+		_last_hp_int = hp_int
+		_lbl_hp_num.text = "%d" % hp_int
+	var hp_state := 0 if hp_ratio <= 0.30 else (1 if _player_team == "jedi" else 2)
+	if hp_state != _last_hp_state:
+		_last_hp_state = hp_state
+		_hp_fill_style.bg_color = COL_HP_LOW if hp_state == 0 else (COL_GOLD if hp_state == 1 else COL_HP_OK)
 
 	if _player_team == "jedi":
 		var force_sys := _player.get_node_or_null("ForceSystem")
@@ -474,46 +522,66 @@ func _update_player_vitals(delta: float) -> void:
 			var flash_col := COL_GOLD.lerp(Color.WHITE, 0.35)
 			_force_fill_style.bg_color = base_force_col.lerp(flash_col, refill_flash)
 		else:
-			_force_fill_style.bg_color = base_force_col
+			var fl_state := 1 if force_pct < 0.20 else 0
+			if fl_state != _last_force_low:
+				_last_force_low = fl_state
+				_force_fill_style.bg_color = base_force_col
 		_push_charge_bar.value = lerpf(_push_charge_bar.value, push_pct * 100.0, clampf(delta * 18.0, 0.0, 1.0))
-		_lbl_push_charge.add_theme_color_override("font_color", COL_CYAN if push_pct > 0.05 else COL_MUTED)
+		var push_active := 1 if push_pct > 0.05 else 0
+		if push_active != _last_push_active:
+			_last_push_active = push_active
+			_lbl_push_charge.add_theme_color_override("font_color", COL_CYAN if push_active == 1 else COL_MUTED)
 	else:
-		# Trooper tactical indicators
+		# Trooper tactical indicators (cached so theme overrides only run on state changes)
 		var cam_rig := _player.get_node_or_null("CameraRig")
 		var is_fpv := _read_bool(_player, ["is_first_person", "is_fpv", "fpv_mode"], false)
 		if not is_fpv and cam_rig != null:
 			is_fpv = _read_bool(cam_rig, ["is_first_person", "is_fpv", "fpv_mode"], false)
-		_chip_view.text = "FPV" if is_fpv else "TPV"
-		_chip_view.add_theme_color_override("font_color", COL_GOLD if is_fpv else COL_CYAN)
+		var fpv_i := 1 if is_fpv else 0
+		if fpv_i != _last_fpv:
+			_last_fpv = fpv_i
+			_chip_view.text = "FPV" if is_fpv else "TPV"
+			_chip_view.add_theme_color_override("font_color", COL_GOLD if is_fpv else COL_CYAN)
 
 		var cover_sys := _player.get_node_or_null("CoverSystem")
 		var in_cover := _read_bool(_player, ["in_cover", "is_in_cover"], false)
 		if not in_cover and cover_sys != null:
 			in_cover = _read_bool(cover_sys, ["in_cover", "is_in_cover", "active"], false)
-		_chip_cover.add_theme_color_override("font_color", COL_GOLD if in_cover else COL_MUTED)
+		var cov_i := 1 if in_cover else 0
+		if cov_i != _last_cover:
+			_last_cover = cov_i
+			_chip_cover.add_theme_color_override("font_color", COL_GOLD if in_cover else COL_MUTED)
 
 		var light_on := _read_bool(_player, ["flashlight_on", "is_flashlight_on"], false)
-		_chip_light.text = "FLASHLIGHT ON" if light_on else "FLASHLIGHT OFF"
-		_chip_light.add_theme_color_override("font_color", COL_CYAN if light_on else COL_MUTED)
+		var lit_i := 1 if light_on else 0
+		if lit_i != _last_light:
+			_last_light = lit_i
+			_chip_light.text = "FLASHLIGHT ON" if light_on else "FLASHLIGHT OFF"
+			_chip_light.add_theme_color_override("font_color", COL_CYAN if light_on else COL_MUTED)
 
 		var is_crouch := _read_bool(_player, ["is_crouching", "crouching", "is_crouched"], false)
-		var is_aiming := _read_bool(_player, ["is_aiming", "aiming"], false) or Input.is_action_pressed("trooper_aim")
-		if is_crouch:
-			_chip_stance.text = "CROUCH"
-			_chip_stance.add_theme_color_override("font_color", COL_GOLD)
-		else:
-			_chip_stance.text = "READY"
-			_chip_stance.add_theme_color_override("font_color", COL_TEXT)
+		var cr_i := 1 if is_crouch else 0
+		if cr_i != _last_crouch:
+			_last_crouch = cr_i
+			_chip_stance.text = "CROUCH" if is_crouch else "READY"
+			_chip_stance.add_theme_color_override("font_color", COL_GOLD if is_crouch else COL_TEXT)
 
-		# Center Trooper aiming reticle tightens smoothly when zooming with L2 / RMB
-		var show_reticle := MatchManager.match_active and not _respawn_panel.visible and not get_tree().paused
-		_reticle.visible = show_reticle
+		var is_aiming := _read_bool(_player, ["is_aiming", "aiming"], false) or (not GameConfig.gameplay_input_blocked and Input.is_action_pressed("trooper_aim"))
+		var show_reticle := MatchManager.match_active and not _respawn_panel.visible and not get_tree().paused and not GameConfig.gameplay_input_blocked
+		var rv_i := 1 if show_reticle else 0
+		if rv_i != _last_reticle_vis:
+			_last_reticle_vis = rv_i
+			_reticle.visible = show_reticle
 		if show_reticle:
 			var target_spread := 4.5 if is_aiming else (8.0 if is_crouch else 11.5)
+			var prev_spread := _reticle_spread
 			_reticle_spread = lerpf(_reticle_spread, target_spread, clampf(delta * 16.0, 0.0, 1.0))
-			_reticle.spread_px = _reticle_spread
-			_reticle.aiming_alpha = 0.96 if is_aiming else 0.72
-			_reticle.queue_redraw()
+			var aim_i := 1 if is_aiming else 0
+			if absf(_reticle_spread - prev_spread) > 0.05 or aim_i != _last_reticle_aim:
+				_last_reticle_aim = aim_i
+				_reticle.spread_px = _reticle_spread
+				_reticle.aiming_alpha = 0.96 if is_aiming else 0.72
+				_reticle.queue_redraw()
 
 
 func _update_respawn_countdown(delta: float) -> void:
@@ -563,15 +631,36 @@ func _on_match_ended(winner: String, reason: String) -> void:
 
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if is_instance_valid(_btn_rematch):
-		_btn_rematch.grab_focus()
+		var client_online := NetworkManager.is_online and not multiplayer.is_server()
+		_btn_rematch.disabled = client_online
+		_btn_rematch.text = "Host Controls Rematch" if client_online else "Rematch"
+		if not client_online:
+			_btn_rematch.grab_focus()
+		elif is_instance_valid(_btn_main_menu):
+			_btn_main_menu.grab_focus()
 
 
 func _on_rematch_pressed() -> void:
+	if NetworkManager.is_online and not multiplayer.is_server():
+		return
+	GameConfig.clear_gameplay_input_blocks()
+	get_tree().paused = false
+	if NetworkManager.is_online and multiplayer.is_server():
+		rpc("_rpc_reload_arena")
+	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_reload_arena() -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	GameConfig.clear_gameplay_input_blocks()
 	get_tree().paused = false
 	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
 
 
 func _on_main_menu_pressed() -> void:
+	GameConfig.clear_gameplay_input_blocks()
 	get_tree().paused = false
 	NetworkManager.close_session()
 	get_tree().change_scene_to_file(MAIN_MENU_SCENE)
@@ -598,7 +687,7 @@ func _read_bool(obj: Object, names: Array[String], fallback: bool) -> bool:
 func _make_status_chip(txt: String, col: Color) -> Label:
 	var lbl := Label.new()
 	lbl.text = txt
-	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_font_size_override("font_size", 13)
 	lbl.add_theme_color_override("font_color", col)
 	return lbl
 

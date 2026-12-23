@@ -6,7 +6,7 @@ extends Node
 ## - Dead Jedi respawns as a 501st Clone Trooper after 3.0s.
 ## - Dead Clone Trooper respawns as a 501st Clone Trooper after 4.0s.
 ## - Troopers win when all Jedi are dead (jedi_alive == 0).
-## - Jedi win when more than X troopers are eliminated (trooper_kills > kill_target).
+## - Jedi win when the trooper kill target is reached (trooper_kills >= kill_target).
 
 signal state_updated(jedi_alive: int, trooper_alive: int, trooper_kills: int, kill_target: int)
 signal match_ended(winner: String, reason: String)
@@ -37,6 +37,13 @@ func start_match(initial_jedi: int = 4, initial_troopers: int = 28, target_kills
 	elapsed_time = 0.0
 	_pending_respawns.clear()
 	match_active = true
+	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_sync_state_to_clients()
+
+
+func stop_match() -> void:
+	match_active = false
+	_pending_respawns.clear()
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 
 
@@ -77,6 +84,7 @@ func register_jedi_death(is_player: bool, peer_id: int = 1, instant_respawn_for_
 			"peer_id": peer_id,
 		})
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_sync_state_to_clients()
 
 
 func register_trooper_death(is_player: bool, peer_id: int = 1, instant_respawn_for_test: bool = false) -> void:
@@ -84,8 +92,8 @@ func register_trooper_death(is_player: bool, peer_id: int = 1, instant_respawn_f
 		return
 	trooper_alive = max(0, trooper_alive - 1)
 	trooper_kills += 1
-	if trooper_kills > kill_target:
-		_finish_match("jedi", "More than %d Clone Troopers have fallen." % kill_target)
+	if trooper_kills >= kill_target:
+		_finish_match("jedi", "%d Clone Troopers have fallen." % kill_target)
 		return
 	# Fallen Clone Troopers always respawn as 501st Clone Troopers
 	if instant_respawn_for_test:
@@ -98,6 +106,7 @@ func register_trooper_death(is_player: bool, peer_id: int = 1, instant_respawn_f
 			"peer_id": peer_id,
 		})
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_sync_state_to_clients()
 
 
 func _finish_match(winning_team: String, reason: String) -> void:
@@ -109,6 +118,40 @@ func _finish_match(winning_team: String, reason: String) -> void:
 		AudioManager.play_2d("victory_jedi", -4.0)
 	else:
 		AudioManager.play_2d("victory_trooper", -4.0)
+	match_ended.emit(winning_team, reason)
+	if NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
+		rpc("_rpc_match_ended", winning_team, reason, jedi_alive, trooper_alive, trooper_kills, kill_target)
+
+
+func _sync_state_to_clients() -> void:
+	if NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
+		rpc("_rpc_sync_match_state", jedi_alive, trooper_alive, trooper_kills, kill_target, match_active)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_sync_match_state(ja: int, ta: int, tk: int, kt: int, active: bool) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	jedi_alive = ja
+	trooper_alive = ta
+	trooper_kills = tk
+	kill_target = kt
+	match_active = active
+	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_match_ended(winning_team: String, reason: String, ja: int, ta: int, tk: int, kt: int) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	jedi_alive = ja
+	trooper_alive = ta
+	trooper_kills = tk
+	kill_target = kt
+	match_active = false
+	winner = winning_team
+	_pending_respawns.clear()
+	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 	match_ended.emit(winning_team, reason)
 
 

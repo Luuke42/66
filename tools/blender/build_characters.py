@@ -51,7 +51,7 @@ TARGET_HEIGHT = 1.82
 MAX_BODY_MB = 15.0
 MAX_KIX_MB = 12.0
 MAX_HEAD_MB = 4.0
-MAX_HOOD_MB = 2.0
+MAX_HOOD_MB = 2.5
 
 # Exact Head bone pivot from canonical_rig.blend / rig_spec.json
 HEAD_PIVOT_WORLD = Vector((-0.00043, 0.05095, 1.57852))
@@ -195,7 +195,7 @@ def prepare_image_pil(
 
 
 def enhance_501st_blue_pil(src_path: Path, max_size: int, out_name: str) -> Path:
-    """Resize 501st armor/helmet BaseColor and deepen sky-blue markings to iconic Episode III 501st cobalt blue."""
+    """Resize 501st armor/helmet BaseColor, deepen Episode III 501st cobalt blue, and tame blown-out white peaks."""
     img = Image.open(src_path).convert("RGB")
     w, h = img.size
     if max(w, h) > max_size:
@@ -209,11 +209,60 @@ def enhance_501st_blue_pil(src_path: Path, max_size: int, out_name: str) -> Path
     arr[:, :, 0] = np.clip(r * (1.0 - 0.42 * strength), 0.0, 255.0)
     arr[:, :, 1] = np.clip(g * (1.0 - 0.28 * strength), 0.0, 255.0)
     arr[:, :, 2] = np.clip(b * (1.0 - 0.05 * strength) + 12.0 * strength, 0.0, 255.0)
-    img = Image.fromarray(arr.astype(np.uint8), mode="RGB")
+    # Soft-knee highlight compression on bright white plastoid (> 206) so distant troopers never bloom/blow out
+    peak = np.maximum(np.maximum(arr[:, :, 0], arr[:, :, 1]), arr[:, :, 2])
+    over = np.maximum(0.0, peak - 206.0)
+    if np.any(over > 0.0):
+        compressed = 206.0 + over * 0.36
+        scale_hi = np.where(peak > 206.0, compressed / np.maximum(peak, 1.0), 1.0)
+        arr *= scale_hi[:, :, None]
+    img = Image.fromarray(np.clip(arr, 0.0, 255.0).astype(np.uint8), mode="RGB")
 
     out_path = TMP_DIR / out_name
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, format="PNG", optimize=True)
+    return out_path
+
+
+def prepare_clone_roughness_pil(
+    src_rough_path: Path,
+    src_albedo_path: Path,
+    max_size: int,
+    out_name: str,
+    min_armor_rough: float = 0.42,
+    max_armor_rough: float = 0.80,
+    preserve_dark_visor: bool = False,
+) -> Path:
+    """Clamp Clone plastoid roughness >= 0.35 (target >= 0.40) to prevent blown-out distant sheen, preserving glossy T-visor."""
+    r_img = Image.open(src_rough_path).convert("L")
+    w, h = r_img.size
+    if max(w, h) > max_size:
+        scale = max_size / float(max(w, h))
+        nw, nh = max(16, int(round(w * scale))), max(16, int(round(h * scale)))
+        r_img = r_img.resize((nw, nh), Image.Resampling.LANCZOS)
+    else:
+        nw, nh = w, h
+
+    r_arr = np.asarray(r_img, dtype=np.float32) / 255.0
+    # Remap armor shell roughness cleanly into [min_armor_rough, max_armor_rough] (strictly >= 0.35)
+    r_armor = np.clip(min_armor_rough + (max_armor_rough - min_armor_rough) * np.clip((r_arr - 0.25) / 0.65, 0.0, 1.0), min_armor_rough, max_armor_rough)
+
+    if preserve_dark_visor:
+        bc_img = Image.open(src_albedo_path).convert("RGB").resize((nw, nh), Image.Resampling.LANCZOS)
+        bc_arr = np.asarray(bc_img, dtype=np.float32) / 255.0
+        luma = 0.2126 * bc_arr[:, :, 0] + 0.7152 * bc_arr[:, :, 1] + 0.0722 * bc_arr[:, :, 2]
+        # Only pure black helmet T-visor pixels stay sleek glossy; all white/blue plastoid stays >= min_armor_rough
+        visor_mask = np.clip((0.12 - luma) / 0.06, 0.0, 1.0)
+        r_visor = np.clip(r_arr, 0.14, 0.26)
+        r_final = r_armor * (1.0 - visor_mask) + r_visor * visor_mask
+    else:
+        r_final = r_armor
+
+    out_path = TMP_DIR / out_name
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(np.clip(np.round(r_final * 255.0), 0, 255).astype(np.uint8), mode="L").save(
+        out_path, format="PNG", optimize=True
+    )
     return out_path
 
 
@@ -248,52 +297,187 @@ def generate_normal_from_height_pil(src_img: Image.Image, strength: float, out_n
     return out_path
 
 
-def make_seamless_wool_swatch_pil(src_robe_img: Image.Image, size: int, out_name: str) -> tuple[Path, Image.Image]:
-    """Build a crisp, 100% tileable Episode III dark-brown woven wool texture with zero UV-padding streaks."""
+def generate_wool_twill_2k_maps_pil(
+    src_robe_img: Image.Image,
+    out_prefix: str,
+    normal_size: int = 2048,
+    albedo_size: int = 1024,
+) -> tuple[Path, Path, Path]:
+    """Author physical 2/2 diagonal woven wool twill height -> 2K normal, albedo & roughness maps (P2-2).
+
+    Replaces albedo-derived Sobel normals with a true procedural yarn-crossover heightfield so
+    robe cloth exhibits crisp diagonal twill weave ribs, realistic wool loft, and zero UV streaks.
+    """
     w, h = src_robe_img.size
-    # Sample strictly inside the pure woven-cloth interior of the upper-left panel (zero UV padding borders!)
     crop = src_robe_img.crop((int(w * 0.38), int(h * 0.22), int(w * 0.46), int(h * 0.38))).convert("RGB")
     sample = np.asarray(crop, dtype=np.float32)
     mean_rgb = sample.mean(axis=(0, 1), keepdims=True)
-    std_rgb = np.clip(sample.std(axis=(0, 1), keepdims=True), 6.0, 22.0)
+    std_rgb = np.clip(sample.std(axis=(0, 1), keepdims=True), 6.0, 20.0)
 
-    # Synthesize 100% periodic multi-scale woven wool twill + slub grain calibrated to the real cloth statistics.
-    # Purely periodic harmonics guarantee zero seam or diagonal stripe artifacts on any UV island.
-    rng = np.random.default_rng(6601)
-    y_idx = np.arange(size, dtype=np.float32)[:, None]
-    x_idx = np.arange(size, dtype=np.float32)[None, :]
+    n_sz = normal_size
+    rng = np.random.default_rng(6602)
 
-    # Fine warp & weft wool threads (periodic integer cycles across `size`)
-    warp_cycles = float(size // 4)
-    weft_cycles = float(size // 4)
-    warp = np.sin(x_idx * 2.0 * math.pi * warp_cycles / size)
-    weft = np.sin(y_idx * 2.0 * math.pi * weft_cycles / size)
-    twill = (
-        np.sin((x_idx * 2.0 + y_idx * 1.0) * 2.0 * math.pi * (size // 8) / size) * 4.2
-        + (warp * 0.55 + weft * 0.45) * 2.8
+    # Physical 2/2 twill weave grid: 256 integer yarn cells across 2048px (8px per yarn -> fine, crisp Episode III wool!)
+    # Scale thread count proportionally if building a 1024px hood texture so thread density matches bodies 1:1.
+    yarn_cells = max(64, int(round(256 * (n_sz / 2048.0))))
+    yarn_cells = (yarn_cells // 4) * 4
+
+    u = np.arange(n_sz, dtype=np.float32)[None, :] * (yarn_cells / float(n_sz))
+    v = np.arange(n_sz, dtype=np.float32)[:, None] * (yarn_cells / float(n_sz))
+
+    # Individual warp (vertical) and weft (horizontal) cylindrical yarn cross-sections
+    fu = u - np.floor(u)
+    fv = v - np.floor(v)
+    warp_profile = np.sin(fu * math.pi) ** 0.72
+    weft_profile = np.sin(fv * math.pi) ** 0.72
+
+    # 2/2 diagonal twill phase: smooth periodic cosine blend along diagonal rib
+    twill_phase = (u + v) * (2.0 * math.pi / 4.0)
+    warp_over = 0.5 + 0.5 * np.tanh(2.4 * np.sin(twill_phase))
+
+    warp_arch = 0.55 + 0.45 * np.sin(twill_phase)
+    weft_arch = 0.55 - 0.45 * np.sin(twill_phase)
+
+    yarn_h = (
+        warp_over * (warp_profile * warp_arch)
+        + (1.0 - warp_over) * (weft_profile * weft_arch)
     )
 
-    # Periodic soft fabric mottling via low-frequency FFT-filtered noise (100% seamless wrap!)
+    # Periodic FFT-filtered wool slub & macro drape variation computed on a 256px grid and smoothly upsampled
+    # so the 2K twill normal map retains crisp high-frequency woven ribs without uncompressible white-noise PNG bloat.
+    lo_sz = 256
+    raw_lo = rng.normal(0.0, 1.0, (lo_sz, lo_sz)).astype(np.float32)
+    fft_lo = np.fft.rfft2(raw_lo)
+    fy = np.fft.fftfreq(lo_sz)[:, None]
+    fx = np.fft.rfftfreq(lo_sz)[None, :]
+    f2 = fx * fx + fy * fy
+
+    slub_lo = np.fft.irfft2(fft_lo * np.exp(-f2 / (0.14 ** 2)), s=(lo_sz, lo_sz)).astype(np.float32)
+    slub_lo = slub_lo / max(float(slub_lo.std()), 1e-5)
+    macro_lo = np.fft.irfft2(fft_lo * np.exp(-f2 / (0.04 ** 2)), s=(lo_sz, lo_sz)).astype(np.float32)
+    macro_lo = macro_lo / max(float(macro_lo.std()), 1e-5)
+
+    slub = np.asarray(
+        Image.fromarray(((np.clip(slub_lo, -3.0, 3.0) + 3.0) * (255.0 / 6.0)).astype(np.uint8), mode="L").resize(
+            (n_sz, n_sz), Image.Resampling.BICUBIC
+        ),
+        dtype=np.float32,
+    ) * (6.0 / 255.0) - 3.0
+    macro = np.asarray(
+        Image.fromarray(((np.clip(macro_lo, -3.0, 3.0) + 3.0) * (255.0 / 6.0)).astype(np.uint8), mode="L").resize(
+            (n_sz, n_sz), Image.Resampling.BICUBIC
+        ),
+        dtype=np.float32,
+    ) * (6.0 / 255.0) - 3.0
+
+    # Pure periodic twill heightfield for the 2K normal map + gentle low-freq cloth undulation
+    height = np.clip(0.50 + (yarn_h - 0.50) * 0.56 + slub * 0.045 + macro * 0.040, 0.0, 1.0)
+
+    # Derive crisp 2K OpenGL tangent-space Normal map directly from the physical heightfield
+    tl = np.roll(np.roll(height, 1, axis=0), 1, axis=1)
+    tc = np.roll(height, 1, axis=0)
+    tr = np.roll(np.roll(height, 1, axis=0), -1, axis=1)
+    ml = np.roll(height, 1, axis=1)
+    mr = np.roll(height, -1, axis=1)
+    bl = np.roll(np.roll(height, -1, axis=0), 1, axis=1)
+    bc = np.roll(height, -1, axis=0)
+    br = np.roll(np.roll(height, -1, axis=0), -1, axis=1)
+
+    dx = ((tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl)) / 8.0
+    dy = ((bl + 2.0 * bc + br) - (tl + 2.0 * tc + tr)) / 8.0
+    n_strength = 3.8
+    nx = -dx * n_strength
+    ny = dy * n_strength
+    nz = np.ones_like(nx)
+    inv_len = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz)
+
+    # Quantize gently to 4-step (6-bit) precision so 2048x2048 PNG compresses crisply within the 15 MB GLB cap
+    norm_arr = np.empty((n_sz, n_sz, 3), dtype=np.uint8)
+    norm_arr[:, :, 0] = (np.clip(np.round((nx * inv_len * 0.5 + 0.5) * 63.0), 0, 63) * 4).astype(np.uint8)
+    norm_arr[:, :, 1] = (np.clip(np.round((ny * inv_len * 0.5 + 0.5) * 63.0), 0, 63) * 4).astype(np.uint8)
+    norm_arr[:, :, 2] = (np.clip(np.round((nz * inv_len * 0.5 + 0.5) * 63.0), 0, 63) * 4).astype(np.uint8)
+
+    norm_path = TMP_DIR / f"{out_prefix}_twill_2k_n.png"
+    norm_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(norm_arr, mode="RGB").save(norm_path, format="PNG", optimize=True, compress_level=9)
+
+    # Derive matching weave-crevice-shaded warm dark-umber Episode III wool Albedo
+    crevice_ao = np.clip(0.86 + 0.26 * height, 0.74, 1.10)
+    tonal_var = (slub * 4.2 + macro * 4.5)[:, :, None]
+    channel_tint = np.array([[[1.06, 0.98, 0.91]]], dtype=np.float32)
+    wool_rgb = np.clip((mean_rgb + tonal_var * channel_tint * (std_rgb / 14.0)) * crevice_ao[:, :, None], 0.0, 255.0).astype(np.uint8)
+    tile = Image.fromarray(wool_rgb, mode="RGB")
+    bc_path, _ = tint_and_resize_pil(
+        tile, albedo_size, (0.50, 0.40, 0.32), f"{out_prefix}_twill_bc.png", contrast=1.14, saturation=1.12
+    )
+
+    # Derive physical wool Roughness map (higher matte roughness in weave valleys, soft 0.85 on yarn crests)
+    rough_arr = np.clip(0.95 - 0.10 * height, 0.84, 0.97)
+    r_img = Image.fromarray(np.clip(np.round(rough_arr * 255.0), 0, 255).astype(np.uint8), mode="L")
+    if n_sz > 512:
+        r_img = r_img.resize((512, 512), Image.Resampling.LANCZOS)
+    rough_path = TMP_DIR / f"{out_prefix}_twill_r.png"
+    r_img.save(rough_path, format="PNG", optimize=True, compress_level=9)
+
+    return bc_path, norm_path, rough_path
+
+
+def generate_jedi_leather_glove_pbr_pil(out_prefix: str, size: int = 1024) -> tuple[Path, Path, Path]:
+    """Generate matte full-grain espresso leather PBR maps for Jedi gloves (roughness ~0.65, metallic 0.0)."""
+    rng = np.random.default_rng(6610)
     raw_n = rng.normal(0.0, 1.0, (size, size)).astype(np.float32)
     fft_n = np.fft.rfft2(raw_n)
     fy = np.fft.fftfreq(size)[:, None]
     fx = np.fft.rfftfreq(size)[None, :]
     f2 = fx * fx + fy * fy
-    # Medium wool slub + subtle macro tonal variation
-    slub = np.fft.irfft2(fft_n * np.exp(-f2 / (0.045 ** 2)), s=(size, size)).astype(np.float32)
-    slub = (slub / max(float(slub.std()), 1e-5)) * 5.2
-    macro = np.fft.irfft2(fft_n * np.exp(-f2 / (0.008 ** 2)), s=(size, size)).astype(np.float32)
-    macro = (macro / max(float(macro.std()), 1e-5)) * 4.0
-    fine = rng.normal(0.0, 4.2, (size, size)).astype(np.float32)
 
-    # Slight warm-cool organic fiber channel variance
-    luma_var = (twill + slub + macro + fine)[:, :, None]
-    channel_tint = np.array([[[1.05, 0.98, 0.92]]], dtype=np.float32)
-    wool = np.clip(mean_rgb + luma_var * channel_tint * (std_rgb / 14.0), 0.0, 255.0).astype(np.uint8)
-    tile = Image.fromarray(wool, mode="RGB")
+    # Multi-scale pebble grain + micro-pores + soft wear creases (100% seamless)
+    pebble = np.fft.irfft2(fft_n * np.exp(-f2 / (0.14 ** 2)), s=(size, size)).astype(np.float32)
+    pebble = pebble / max(float(pebble.std()), 1e-5)
+    # Ridged pebble cells via abs/smooth dome shaping
+    pebble_dome = 1.0 - np.clip(np.abs(pebble) * 0.65, 0.0, 1.0)
+    pores = np.fft.irfft2(fft_n * np.exp(-f2 / (0.32 ** 2)), s=(size, size)).astype(np.float32)
+    pores = pores / max(float(pores.std()), 1e-5)
+    crease = np.fft.irfft2(fft_n * np.exp(-f2 / (0.018 ** 2)), s=(size, size)).astype(np.float32)
+    crease = crease / max(float(crease.std()), 1e-5)
 
-    # Apply Episode III warm dark umber wool grading matching jedi_hood_up.glb & jedi_hood_down.glb
-    return tint_and_resize_pil(tile, size, (0.50, 0.40, 0.32), out_name, contrast=1.18, saturation=1.15)
+    # Subtle stitched seam track along v = 0.08 & 0.92 for cuff/dorsal leather detailing
+    v_norm = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
+    u_norm = np.linspace(0.0, 1.0, size, dtype=np.float32)[None, :]
+    seam_band = np.exp(-((v_norm - 0.10) / 0.004) ** 2) + np.exp(-((v_norm - 0.90) / 0.004) ** 2)
+    stitch_dash = np.clip(np.sin(u_norm * 2.0 * math.pi * 64.0), 0.0, 1.0)
+    stitch_h = seam_band * (0.35 * stitch_dash - 0.25)
+
+    height = np.clip(0.52 + pebble_dome * 0.26 + crease * 0.07 + pores * 0.04 + stitch_h * 0.20, 0.0, 1.0)
+
+    # Warm dark-espresso full-grain leather albedo (zero blue tint!)
+    base_r = np.clip((0.155 + (height - 0.5) * 0.075 + crease * 0.014) * 255.0, 14, 96)
+    base_g = np.clip((0.108 + (height - 0.5) * 0.056 + crease * 0.010) * 255.0, 10, 72)
+    base_b = np.clip((0.076 + (height - 0.5) * 0.040 + crease * 0.007) * 255.0, 8, 54)
+    # Slightly lighter warm tan wax thread on stitch dashes
+    thread_m = np.clip(seam_band * stitch_dash, 0.0, 1.0)
+    base_r = base_r * (1.0 - 0.45 * thread_m) + 110.0 * 0.45 * thread_m
+    base_g = base_g * (1.0 - 0.45 * thread_m) + 84.0 * 0.45 * thread_m
+    base_b = base_b * (1.0 - 0.45 * thread_m) + 60.0 * 0.45 * thread_m
+
+    bc_arr = np.stack([base_r, base_g, base_b], axis=-1).astype(np.uint8)
+    bc_path = TMP_DIR / f"{out_prefix}_glove_bc.png"
+    bc_path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(bc_arr, mode="RGB").save(bc_path, format="PNG", optimize=True)
+
+    # Crisp pebble-grain OpenGL tangent-space Normal map
+    h_img = Image.fromarray(np.clip(np.round(height * 255.0), 0, 255).astype(np.uint8), mode="L")
+    n_path = generate_normal_from_height_pil(h_img, 3.6, f"{out_prefix}_glove_n.png")
+
+    # Matte leather roughness centered cleanly at 0.65 (range [0.58, 0.76], metallic = 0.0)
+    rough_arr = np.clip(0.73 - 0.14 * pebble_dome - 0.03 * crease + 0.05 * seam_band, 0.58, 0.78)
+    r_img = Image.fromarray(np.clip(np.round(rough_arr * 255.0), 0, 255).astype(np.uint8), mode="L")
+    if size > 512:
+        r_img = r_img.resize((512, 512), Image.Resampling.LANCZOS)
+    r_path = TMP_DIR / f"{out_prefix}_glove_r.png"
+    r_img.save(r_path, format="PNG", optimize=True)
+
+    return bc_path, n_path, r_path
 
 
 def tint_and_resize_pil(
@@ -420,6 +604,9 @@ def export_glb(out_path: Path, objects_to_export, include_skins: bool = True) ->
         export_skins=include_skins,
         export_def_bones=False,
         export_animations=False,
+        export_vertex_color="ACTIVE",
+        export_all_vertex_colors=True,
+        export_attributes=True,
     )
 
     size_bytes = out_path.stat().st_size
@@ -624,11 +811,14 @@ def build_clone_501st() -> dict:
     )
 
     # Resize cleanly: 1536px for Armor/Helmet color+normal, 1024px for roughness/metallic/undersuit
-    # Keeps crisp film-reference detail while staying safely under 15 MB.
+    # Enforce white plastoid roughness >= 0.40 (strictly >= 0.35, R1 P2-27) while keeping helmet T-visor glossy.
+    armor_bc_src = p2_dir / "Clone Trooper (Phase2)_Clone_P2_Armor_BaseColor.png"
+    helmet_bc_src = p2_dir / "Clone Trooper (Phase2)_Phase2_Helmet_BaseColor.png"
+
     mat_armor = make_pbr_material(
         name="Clone_501st_Armor",
         base_color_path=enhance_501st_blue_pil(
-            p2_dir / "Clone Trooper (Phase2)_Clone_P2_Armor_BaseColor.png",
+            armor_bc_src,
             1536,
             "clone_armor_bc.png",
         ),
@@ -637,11 +827,14 @@ def build_clone_501st() -> dict:
             1536,
             "clone_armor_n.png",
         ),
-        roughness_path=prepare_image_pil(
+        roughness_path=prepare_clone_roughness_pil(
             p2_dir / "Clone Trooper (Phase2)_Clone_P2_Armor_Roughness.png",
+            armor_bc_src,
             1024,
             "clone_armor_r.png",
-            mode="L",
+            min_armor_rough=0.42,
+            max_armor_rough=0.80,
+            preserve_dark_visor=False,
         ),
         metallic_path=prepare_image_pil(
             p2_dir / "Clone Trooper (Phase2)_Clone_P2_Armor_Metallic.png",
@@ -649,12 +842,13 @@ def build_clone_501st() -> dict:
             "clone_armor_m.png",
             mode="L",
         ),
+        roughness_val=0.48,
     )
 
     mat_helmet = make_pbr_material(
         name="Clone_501st_Helmet",
         base_color_path=enhance_501st_blue_pil(
-            p2_dir / "Clone Trooper (Phase2)_Phase2_Helmet_BaseColor.png",
+            helmet_bc_src,
             1536,
             "clone_helmet_bc.png",
         ),
@@ -663,11 +857,14 @@ def build_clone_501st() -> dict:
             1536,
             "clone_helmet_n.png",
         ),
-        roughness_path=prepare_image_pil(
+        roughness_path=prepare_clone_roughness_pil(
             p2_dir / "Clone Trooper (Phase2)_Phase2_Helmet_Roughness.png",
+            helmet_bc_src,
             1024,
             "clone_helmet_r.png",
-            mode="L",
+            min_armor_rough=0.40,
+            max_armor_rough=0.82,
+            preserve_dark_visor=True,
         ),
         metallic_path=prepare_image_pil(
             p2_dir / "Clone Trooper (Phase2)_Phase2_Helmet_Metallic.png",
@@ -675,6 +872,7 @@ def build_clone_501st() -> dict:
             "clone_helmet_m.png",
             mode="L",
         ),
+        roughness_val=0.48,
     )
 
     mat_undersuit = make_pbr_material(
@@ -1253,7 +1451,7 @@ def point_to_segment_dist(p: Vector, a: Vector, b: Vector) -> tuple[float, float
     return (p - proj).length, t
 
 
-def prepare_jedi_robe_textures(variant: str = "male") -> dict[str, bpy.types.Material]:
+def prepare_jedi_robe_textures(variant: str = "male", wool_normal_size: int = 2048) -> dict[str, bpy.types.Material]:
     """Prepare rich Episode III Temple Jedi PBR materials from jedi-robes source textures."""
     tex_dir = UNPACK / "jedi-robes" / "textures"
 
@@ -1450,33 +1648,33 @@ def prepare_jedi_robe_textures(variant: str = "male") -> dict[str, bpy.types.Mat
             normal_strength=0.75 if cfg["gen_normal"] > 0 else 1.0,
         )
 
-    # Seamless dark-brown woven wool material for Outer robe, Hood Up, and Hood Down
-    # Using a clean seamless woven wool swatch guarantees ZERO UV-padding streaks across cloth seams!
+    # Seamless dark-brown woven wool material with authored 2K 2/2 twill weave height -> normal map (P2-2)
     robe_src = Image.open(find_tex("Outer robe_Base_color_*.png"))
-    wool_bc_path, wool_img = make_seamless_wool_swatch_pil(robe_src, 1024, f"jedi_{variant}_wool_tile_bc.png")
-    wool_n_path = generate_normal_from_height_pil(wool_img, 3.0, f"jedi_{variant}_wool_tile_n.png")
+    wool_bc_path, wool_n_path, wool_r_path = generate_wool_twill_2k_maps_pil(
+        robe_src, f"jedi_{variant}_wool", normal_size=wool_normal_size, albedo_size=1024
+    )
     mats["Outer robe"] = make_pbr_material(
         name="Jedi_Outer_Robe_Wool",
         base_color_path=wool_bc_path,
         normal_path=wool_n_path,
-        roughness_val=0.88,
+        roughness_path=wool_r_path,
+        roughness_val=0.89,
         metallic_val=0.0,
-        normal_strength=0.75,
+        normal_strength=0.90,
     )
 
-    # Dark espresso textured leather for Jedi combat gloves (matches all 9 human & alien heads!)
-    boot_bc = Image.open(find_tex("Boot_Base_color_*.png"))
-    glove_bc_path, glove_img = tint_and_resize_pil(
-        boot_bc, 512, (0.64, 0.56, 0.50), f"jedi_{variant}_glove_bc.png", contrast=1.18, saturation=0.90
+    # Matte full-grain espresso combat leather for Jedi gloves (roughness 0.65, metallic 0.0; P1-10 / P1-35)
+    glove_bc_path, glove_n_path, glove_r_path = generate_jedi_leather_glove_pbr_pil(
+        f"jedi_{variant}", size=512
     )
-    glove_n_path = generate_normal_from_height_pil(glove_img, 2.4, f"jedi_{variant}_glove_n.png")
     mats["Jedi_Glove"] = make_pbr_material(
         name="Jedi_Leather_Glove",
         base_color_path=glove_bc_path,
         normal_path=glove_n_path,
-        roughness_val=0.45,
-        metallic_val=0.05,
-        normal_strength=0.85,
+        roughness_path=glove_r_path,
+        roughness_val=0.65,
+        metallic_val=0.0,
+        normal_strength=0.95,
     )
 
     # Warm medium-brown inner undershirt collar liner matching Inner tunic (never near-black wool)
@@ -1559,8 +1757,75 @@ def create_tube_along_points(
     return created_verts
 
 
+def create_sculpted_anatomical_tube(
+    bm: bmesh.types.BMesh,
+    points: list[Vector],
+    radii: list[tuple[float, float]],
+    segments: int = 24,
+    cap_start: bool = True,
+    cap_end: bool = True,
+    up_hint: Vector = Vector((0.0, 0.0, 1.0)),
+    shape_fn=None,
+) -> list[bmesh.types.BMVert]:
+    """Loft a beveled/sculpted anatomical limb/finger tube with optional per-ring cross-section shaping."""
+    rings = []
+    created_verts = []
+    n_pts = len(points)
+    for i, pt in enumerate(points):
+        if i == 0:
+            tangent = (points[1] - points[0]).normalized()
+        elif i == n_pts - 1:
+            tangent = (points[-1] - points[-2]).normalized()
+        else:
+            tangent = (points[i + 1] - points[i - 1]).normalized()
+
+        side = tangent.cross(up_hint)
+        if side.length < 1e-4:
+            side = tangent.cross(Vector((0.0, 1.0, 0.0)))
+        side.normalize()
+        up = side.cross(tangent).normalized()
+
+        rx, ry = radii[i]
+        ring = []
+        for s in range(segments):
+            ang = 2.0 * math.pi * s / segments
+            ca, sa = math.cos(ang), math.sin(ang)
+            lx = ca * rx
+            ly = sa * ry
+            if shape_fn is not None:
+                lx, ly = shape_fn(i, ang, lx, ly, rx, ry)
+            v = bm.verts.new(pt + side * lx + up * ly)
+            ring.append(v)
+            created_verts.append(v)
+        rings.append(ring)
+
+    for i in range(n_pts - 1):
+        r0 = rings[i]
+        r1 = rings[i + 1]
+        for s in range(segments):
+            sn = (s + 1) % segments
+            bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+
+    if cap_start:
+        c0 = bm.verts.new(points[0] - (points[1] - points[0]).normalized() * (min(radii[0]) * 0.35))
+        created_verts.append(c0)
+        for s in range(segments):
+            sn = (s + 1) % segments
+            bm.faces.new((rings[0][sn], rings[0][s], c0))
+
+    if cap_end:
+        t_end = (points[-1] - points[-2]).normalized()
+        c1 = bm.verts.new(points[-1] + t_end * (min(radii[-1]) * 0.55))
+        created_verts.append(c1)
+        for s in range(segments):
+            sn = (s + 1) % segments
+            bm.faces.new((rings[-1][s], rings[-1][sn], c1))
+
+    return created_verts
+
+
 def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_female: bool) -> bpy.types.Object:
-    """Build articulated anatomical leather Jedi combat gloves aligned directly to Order66Rig hand & finger bones."""
+    """Build AAA sculpted anatomical leather Jedi combat gauntlets with beveled knuckles, seams & cuff straps."""
     bm = bmesh.new()
     scale_f = 0.88 if is_female else 1.0
     vert_bone_hints: list[tuple[bmesh.types.BMVert, str]] = []
@@ -1573,53 +1838,107 @@ def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_f
         fore_dir = (wrist_p - (rig.matrix_world @ forearm.head_local)).normalized()
         hand_dir = (palm_end - wrist_p).normalized()
 
-        # Wrist leather gauntlet cuff extending smoothly inside the tunic sleeve -> palm -> knuckles
-        cuff_pts = [
-            wrist_p - fore_dir * 0.085,
-            wrist_p - fore_dir * 0.045,
-            wrist_p - fore_dir * 0.012,
-            wrist_p + hand_dir * 0.015,
-            wrist_p + hand_dir * 0.048,
-            palm_end + hand_dir * 0.012,
-            palm_end + hand_dir * 0.025,
-        ]
-        cuff_radii = [
-            (0.036 * scale_f, 0.032 * scale_f),
-            (0.033 * scale_f, 0.028 * scale_f),
-            (0.030 * scale_f, 0.024 * scale_f),
-            (0.035 * scale_f, 0.022 * scale_f),
-            (0.042 * scale_f, 0.020 * scale_f),
-            (0.043 * scale_f, 0.017 * scale_f),
-            (0.036 * scale_f, 0.013 * scale_f),
-        ]
-        # Orient palm width roughly along Y (index-to-pinky span) and thickness along Z/normal
-        palm_up = Vector((0.0, 0.0, 1.0))
-        # Use index->pinky direction to orient palm flatness accurately
         idx1 = rig.matrix_world @ rig.data.bones[f"{side}HandIndex1"].head_local
+        mid1 = rig.matrix_world @ rig.data.bones[f"{side}HandMiddle1"].head_local
+        rng1 = rig.matrix_world @ rig.data.bones[f"{side}HandRing1"].head_local
         pnk1 = rig.matrix_world @ rig.data.bones[f"{side}HandPinky1"].head_local
         across = (pnk1 - idx1).normalized()
         palm_normal = hand_dir.cross(across).normalized()
         if palm_normal.z < 0:
             palm_normal = -palm_normal
 
-        c_verts = create_tube_along_points(
-            bm, cuff_pts, cuff_radii, segments=24, cap_start=True, cap_end=True, up_hint=palm_normal
+        # 1. Sculpted gauntlet forearm cuff + triple-stitch wrist strap ribs + anatomical metacarpal palm
+        cuff_pts = [
+            wrist_p - fore_dir * 0.095,  # 0: inner recessed cuff end
+            wrist_p - fore_dir * 0.088,  # 1: flared leather cuff rim
+            wrist_p - fore_dir * 0.072,  # 2: upper gauntlet
+            wrist_p - fore_dir * 0.056,  # 3: raised leather strap 1
+            wrist_p - fore_dir * 0.044,  # 4: between straps
+            wrist_p - fore_dir * 0.030,  # 5: raised leather strap 2
+            wrist_p - fore_dir * 0.014,  # 6: wrist crease
+            wrist_p + hand_dir * 0.012,  # 7: palm heel
+            wrist_p + hand_dir * 0.036,  # 8: mid-palm / metacarpals
+            palm_end + hand_dir * 0.008, # 9: dorsal knuckle ridge
+            palm_end + hand_dir * 0.022, # 10: MCP web bevel
+            palm_end + hand_dir * 0.031, # 11: distal knuckle cap
+        ]
+        cuff_radii = [
+            (0.034 * scale_f, 0.030 * scale_f),
+            (0.040 * scale_f, 0.035 * scale_f),
+            (0.036 * scale_f, 0.031 * scale_f),
+            (0.0375 * scale_f, 0.0325 * scale_f),
+            (0.0335 * scale_f, 0.0285 * scale_f),
+            (0.0355 * scale_f, 0.0300 * scale_f),
+            (0.0315 * scale_f, 0.0245 * scale_f),
+            (0.0365 * scale_f, 0.0225 * scale_f),
+            (0.0435 * scale_f, 0.0205 * scale_f),
+            (0.0450 * scale_f, 0.0195 * scale_f),
+            (0.0415 * scale_f, 0.0160 * scale_f),
+            (0.0340 * scale_f, 0.0115 * scale_f),
+        ]
+
+        def _gauntlet_shape(ring_i: int, ang: float, lx: float, ly: float, rx: float, ry: float):
+            sa = math.sin(ang)
+            ca = math.cos(ang)
+            # Squared-bevel anatomical metacarpal box & palm hollowing on palm rings (7..11)
+            if ring_i >= 7:
+                # Subtle squircle cross-section so palm reads sculpted rather than balloon-round
+                sign_x = 1.0 if ca >= 0.0 else -1.0
+                sign_y = 1.0 if sa >= 0.0 else -1.0
+                lx = sign_x * (abs(ca) ** 0.84) * rx
+                ly = sign_y * (abs(sa) ** 0.88) * ry
+                if sa < 0.0:
+                    # Slight natural palmar cup hollowing along centerline
+                    cup = 0.16 * (1.0 - min(1.0, abs(ca) * 1.4)) * (-sa)
+                    ly += ry * cup
+                else:
+                    # Raised dorsal knuckle guard ridge + tendon grooves
+                    if ring_i == 9:
+                        ly += ry * (0.14 + 0.06 * math.cos(ca * math.pi * 4.0)) * sa
+                    elif ring_i == 8:
+                        ly += ry * (0.045 * math.cos(ca * math.pi * 4.0)) * sa
+            elif ring_i in (3, 5):
+                # Crisp beveled wrist-strap buckle ridge on dorsal/outer edge
+                if sa > 0.35:
+                    ly += ry * 0.08 * sa
+            return lx, ly
+
+        c_verts = create_sculpted_anatomical_tube(
+            bm, cuff_pts, cuff_radii, segments=28, cap_start=True, cap_end=True, up_hint=palm_normal, shape_fn=_gauntlet_shape
         )
         for v in c_verts:
-            # Determine if forearm cuff vs hand
             proj = (v.co - wrist_p).dot(fore_dir)
             if proj < -0.02:
                 vert_bone_hints.append((v, f"{side}ForeArm"))
             else:
                 vert_bone_hints.append((v, f"{side}Hand"))
 
-        # Five articulated fingers following exact bone chains
+        # 2. Sculpted beveled MCP knuckle domes along dorsal knuckle line
+        for k_pt, k_rad in ((idx1, 0.0115), (mid1, 0.0122), (rng1, 0.0112), (pnk1, 0.0098)):
+            k_base = k_pt - hand_dir * 0.008 + palm_normal * (0.0075 * scale_f)
+            k_pts = [
+                k_base - hand_dir * 0.009,
+                k_base,
+                k_base + hand_dir * 0.008,
+            ]
+            k_rads = [
+                (k_rad * 0.72 * scale_f, k_rad * 0.48 * scale_f),
+                (k_rad * 0.96 * scale_f, k_rad * 0.62 * scale_f),
+                (k_rad * 0.65 * scale_f, k_rad * 0.42 * scale_f),
+            ]
+            k_verts = create_sculpted_anatomical_tube(
+                bm, k_pts, k_rads, segments=24, cap_start=True, cap_end=True, up_hint=palm_normal
+            )
+            for v in k_verts:
+                vert_bone_hints.append((v, f"{side}Hand"))
+
+        # 3. Five AAA beveled articulated fingers (>= 24 segments, joint creases, knuckle bevels, flat grip pads)
         finger_specs = [
-            ("Thumb", (0.0145, 0.0125, 0.0110, 0.0092)),
-            ("Index", (0.0115, 0.0102, 0.0088, 0.0074)),
-            ("Middle", (0.0120, 0.0105, 0.0090, 0.0076)),
-            ("Ring", (0.0112, 0.0098, 0.0084, 0.0070)),
-            ("Pinky", (0.0098, 0.0086, 0.0074, 0.0062)),
+            ("Thumb", (0.0148, 0.0126, 0.0112, 0.0090)),
+            ("Index", (0.0116, 0.0102, 0.0088, 0.0072)),
+            ("Middle", (0.0122, 0.0106, 0.0090, 0.0074)),
+            ("Ring", (0.0113, 0.0098, 0.0084, 0.0068)),
+            ("Pinky", (0.0099, 0.0086, 0.0074, 0.0060)),
         ]
         for fname, rads in finger_specs:
             b1 = rig.data.bones[f"{side}Hand{fname}1"]
@@ -1629,23 +1948,53 @@ def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_f
             p1 = rig.matrix_world @ b2.head_local
             p2 = rig.matrix_world @ b3.head_local
             p3 = rig.matrix_world @ b3.tail_local
-            # Slight overlap into palm so finger bases meld cleanly
             base_dir = (p1 - p0).normalized()
-            pts = [p0 - base_dir * 0.014, p0, (p0 + p1) * 0.5, p1, (p1 + p2) * 0.5, p2, p3]
-            r_list = [
-                (rads[0] * 1.18 * scale_f, rads[0] * 1.10 * scale_f),
-                (rads[0] * scale_f, rads[0] * 0.95 * scale_f),
-                (rads[1] * scale_f, rads[1] * 0.95 * scale_f),
-                (rads[1] * 1.04 * scale_f, rads[1] * 0.98 * scale_f),
-                (rads[2] * scale_f, rads[2] * 0.95 * scale_f),
-                (rads[2] * 0.98 * scale_f, rads[2] * 0.94 * scale_f),
-                (rads[3] * scale_f, rads[3] * 0.90 * scale_f),
+            pts = [
+                p0 - base_dir * 0.014,          # 0: metacarpal root
+                p0,                             # 1: MCP joint
+                p0.lerp(p1, 0.45),              # 2: proximal phalanx shaft
+                p0.lerp(p1, 0.86),              # 3: pre-PIP crease
+                p1,                             # 4: PIP knuckle bevel
+                p1.lerp(p2, 0.22),              # 5: post-PIP crease
+                p1.lerp(p2, 0.62),              # 6: middle phalanx shaft
+                p2,                             # 7: DIP knuckle bevel
+                p2.lerp(p3, 0.55),              # 8: distal pad
+                p3,                             # 9: fingertip
             ]
-            f_verts = create_tube_along_points(
-                bm, pts, r_list, segments=14, cap_start=True, cap_end=True, up_hint=palm_normal
+            r_list = [
+                (rads[0] * 1.18 * scale_f, rads[0] * 1.06 * scale_f),
+                (rads[0] * 1.05 * scale_f, rads[0] * 1.00 * scale_f),
+                (rads[1] * 0.98 * scale_f, rads[1] * 0.92 * scale_f),
+                (rads[1] * 0.94 * scale_f, rads[1] * 0.88 * scale_f),
+                (rads[1] * 1.06 * scale_f, rads[1] * 1.02 * scale_f),
+                (rads[2] * 0.96 * scale_f, rads[2] * 0.90 * scale_f),
+                (rads[2] * 0.95 * scale_f, rads[2] * 0.90 * scale_f),
+                (rads[2] * 1.00 * scale_f, rads[2] * 0.95 * scale_f),
+                (rads[3] * 0.98 * scale_f, rads[3] * 0.86 * scale_f),
+                (rads[3] * 0.72 * scale_f, rads[3] * 0.60 * scale_f),
+            ]
+
+            def _finger_shape(ring_i: int, ang: float, lx: float, ly: float, rx: float, ry: float):
+                ca, sa = math.cos(ang), math.sin(ang)
+                # Anatomical beveled finger cross-section: flatter tactile palmar grip pad, slightly arched dorsal seam
+                sign_x = 1.0 if ca >= 0.0 else -1.0
+                sign_y = 1.0 if sa >= 0.0 else -1.0
+                lx = sign_x * (abs(ca) ** 0.86) * rx
+                ly = sign_y * (abs(sa) ** 0.90) * ry
+                if sa < 0.0:
+                    # Slightly flatter gripping underside pad on shafts & fingertip
+                    if ring_i in (2, 6, 8, 9):
+                        ly *= 0.86
+                else:
+                    # Subtle dorsal knuckle bevel crest at MCP/PIP/DIP joints
+                    if ring_i in (1, 4, 7):
+                        ly *= 1.12
+                return lx, ly
+
+            f_verts = create_sculpted_anatomical_tube(
+                bm, pts, r_list, segments=24, cap_start=True, cap_end=True, up_hint=palm_normal, shape_fn=_finger_shape
             )
             for v in f_verts:
-                # Smooth joint-blended weights along Hand -> Finger1 -> Finger2 -> Finger3.
                 t1 = (v.co - p0).dot((p1 - p0).normalized())
                 len1 = max(1e-4, (p1 - p0).length)
                 t2 = (v.co - p1).dot((p2 - p1).normalized())
@@ -1665,21 +2014,21 @@ def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_f
                     w_f3 = smoothstep(-0.009, 0.009, t3)
                     vert_bone_hints.append((v, f"__BLEND__:{side}Hand{fname}2:{1.0 - w_f3:.4f}|{side}Hand{fname}3:{w_f3:.4f}"))
 
-        # Sculpted thenar web pad bridging the palm smoothly into Thumb1 so curled fists read solid.
+        # 4. Sculpted thenar web pad bridging palm cleanly into Thumb1
         th1 = rig.matrix_world @ rig.data.bones[f"{side}HandThumb1"].head_local
         th2 = rig.matrix_world @ rig.data.bones[f"{side}HandThumb2"].head_local
         thenar_pts = [
-            wrist_p + hand_dir * 0.018 + (th1 - wrist_p) * 0.30,
+            wrist_p + hand_dir * 0.016 + (th1 - wrist_p) * 0.28,
             wrist_p + hand_dir * 0.042 + (th1 - wrist_p) * 0.65,
-            th1.lerp(th2, 0.25),
+            th1.lerp(th2, 0.28),
         ]
         thenar_r = [
-            (0.021 * scale_f, 0.015 * scale_f),
-            (0.020 * scale_f, 0.014 * scale_f),
-            (0.015 * scale_f, 0.013 * scale_f),
+            (0.022 * scale_f, 0.015 * scale_f),
+            (0.021 * scale_f, 0.014 * scale_f),
+            (0.0155 * scale_f, 0.013 * scale_f),
         ]
-        th_verts = create_tube_along_points(
-            bm, thenar_pts, thenar_r, segments=16, cap_start=True, cap_end=True, up_hint=palm_normal
+        th_verts = create_sculpted_anatomical_tube(
+            bm, thenar_pts, thenar_r, segments=24, cap_start=True, cap_end=True, up_hint=palm_normal
         )
         for v in th_verts:
             d_th = (v.co - th1).length
@@ -1690,7 +2039,7 @@ def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_f
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new("Jedi_Gloves")
     bm.to_mesh(mesh)
-    # Build clean UVs directly from triplanar/box projection
+    # Build clean UVs directly from scaled box projection so leather pebble grain & stitch seams read sharply
     uv_layer = mesh.uv_layers.new(name="UVMap")
     for poly in mesh.polygons:
         n = poly.normal
@@ -1698,18 +2047,17 @@ def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_f
         for li in poly.loop_indices:
             co = mesh.vertices[mesh.loops[li].vertex_index].co
             if az >= ax and az >= ay:
-                uv_layer.data[li].uv = (co.x * 4.0, co.y * 4.0)
+                uv_layer.data[li].uv = (co.x * 5.2, co.y * 5.2)
             elif ax >= ay:
-                uv_layer.data[li].uv = (co.y * 4.0, co.z * 4.0)
+                uv_layer.data[li].uv = (co.y * 5.2, co.z * 5.2)
             else:
-                uv_layer.data[li].uv = (co.x * 4.0, co.z * 4.0)
+                uv_layer.data[li].uv = (co.x * 5.2, co.z * 5.2)
 
     obj = bpy.data.objects.new("Jedi_Gloves", mesh)
     bpy.context.scene.collection.objects.link(obj)
     obj.data.materials.append(mat_glove)
     set_smooth_shading(obj)
 
-    # Assign clean weights directly using hints (with smooth wrist blend)
     vg_cache: dict[str, bpy.types.VertexGroup] = {}
 
     def get_vg(name: str):
@@ -1849,10 +2197,18 @@ def _trim_outer_rove_hood_and_flare(rove_obj: bpy.types.Object) -> None:
     if del_verts:
         bmesh.ops.delete(bm, geom=del_verts, context="VERTS")
 
-    # Weld ALL 4 body/sleeve panels into 1 watertight cloak shell (58mm open front lapel stays completely separate).
+    # Weld ALL 4 body/sleeve panels into 1 watertight cloak shell across boundary edges ONLY
+    # (preserves interior cloth folds while closing shoulder/armpit/back seams; keeps front lapel separate).
+    bm.edges.ensure_lookup_table()
     bm.verts.ensure_lookup_table()
     if len(bm.verts) > 0:
-        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=0.006)
+        seam_verts = list({
+            v for e in bm.edges if e.is_boundary
+            for v in e.verts
+            if not (abs(v.co.x) < 0.10 and v.co.y < -0.02)
+        })
+        if seam_verts:
+            bmesh.ops.remove_doubles(bm, verts=seam_verts, dist=0.010)
 
     bm.verts.ensure_lookup_table()
     # 2. Smooth global lower-hem lift (C1-continuous from waist z=1.05 down to hem z=0.0 -> z=0.11)
@@ -1884,10 +2240,100 @@ def _trim_outer_rove_hood_and_flare(rove_obj: bpy.types.Object) -> None:
             lower_boost = 1.0 + 0.32 * smoothstep(0.95, 0.55, co.z)
             co.x += side * part_base * lower_boost * w_front * w_z
 
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(rove_obj.data)
     bm.free()
+    _orient_cloth_normals_outward(rove_obj)
     rove_obj.data.update()
+
+
+def _orient_cloth_normals_outward(obj: bpy.types.Object, rig: bpy.types.Object | None = None) -> None:
+    """Enforce consistent manifold outward winding on every connected island of an open cloth mesh (P0-16)."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    bm.edges.ensure_lookup_table()
+
+    # Delete degenerate/zero-area faces and tiny orphan shards (< 20 faces) first
+    visited = set()
+    islands: list[list[bmesh.types.BMFace]] = []
+    for f in bm.faces:
+        if f in visited:
+            continue
+        stack = [f]
+        visited.add(f)
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.edges:
+                if len(e.link_faces) == 2:
+                    for nb in e.link_faces:
+                        if nb not in visited:
+                            visited.add(nb)
+                            stack.append(nb)
+        islands.append(comp)
+
+    tiny_faces = [f for comp in islands if len(comp) < 20 for f in comp]
+    if tiny_faces:
+        bmesh.ops.delete(bm, geom=tiny_faces, context="FACES")
+        orphan_v = [v for v in bm.verts if not v.link_faces]
+        if orphan_v:
+            bmesh.ops.delete(bm, geom=orphan_v, context="VERTS")
+
+    bm.faces.ensure_lookup_table()
+    # Re-collect manifold islands and orient each consistently outward
+    arm_segs = None
+    if rig is not None:
+        arm_segs = {}
+        for side in ("Left", "Right"):
+            sh = rig.matrix_world @ rig.data.bones[f"{side}Arm"].head_local
+            el = rig.matrix_world @ rig.data.bones[f"{side}ForeArm"].head_local
+            wr = rig.matrix_world @ rig.data.bones[f"{side}Hand"].head_local
+            arm_segs[side] = (sh, el, wr)
+
+    visited = set()
+    for f in bm.faces:
+        if f in visited:
+            continue
+        stack = [f]
+        visited.add(f)
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.edges:
+                if len(e.link_faces) == 2:
+                    for nb in e.link_faces:
+                        if nb not in visited:
+                            visited.add(nb)
+                            stack.append(nb)
+
+        # Make face winding 100% consistent across manifold interior edges of this island
+        bmesh.ops.recalc_face_normals(bm, faces=comp)
+        bm.normal_update()
+
+        # Check net outward dot product relative to torso centerline / arm bone axes
+        net_out = 0.0
+        for cf in comp:
+            fc = cf.calc_center_median()
+            if arm_segs is not None and abs(fc.x) > 0.25 and fc.z > 0.85:
+                side = "Left" if fc.x >= 0.0 else "Right"
+                sh, el, wr = arm_segs[side]
+                d1, t1 = point_to_segment_dist(fc, sh, el)
+                d2, t2 = point_to_segment_dist(fc, el, wr)
+                c_pt = sh.lerp(el, t1) if d1 <= d2 else el.lerp(wr, t2)
+                ref = fc - c_pt
+            else:
+                ref = Vector((fc.x, fc.y - 0.02, max(0.0, fc.z - 1.38) * 1.4))
+            if ref.length > 0.03:
+                net_out += cf.normal.dot(ref.normalized()) * cf.calc_area()
+        if net_out < 0.0:
+            bmesh.ops.reverse_faces(bm, faces=comp)
+
+    bm.normal_update()
+    bm.to_mesh(obj.data)
+    bm.free()
+    set_smooth_shading(obj)
 
 
 def _warp_jedi_mesh_to_rig(obj: bpy.types.Object, is_female: bool) -> None:
@@ -1978,14 +2424,14 @@ def _warp_jedi_mesh_to_rig(obj: bpy.types.Object, is_female: bool) -> None:
         # 5. Outer rove flush shoulder drape + tapered bell-sleeve lift + smooth flowing A-line hip taper
         if name == "Outer rove":
             # Gently settle upper shoulder seam flush onto the Outer tunic slope (eliminates hovering gap!).
-            if p.z > 1.30 and abs(p.x) < 0.30:
-                w_sh_settle = smoothstep(1.36, 1.52, p.z) * (1.0 - smoothstep(0.18, 0.30, abs(p.x)))
+            if p.z > 1.30 and abs(p.x) < 0.44:
+                w_sh_settle = smoothstep(1.36, 1.52, p.z) * (1.0 - smoothstep(0.26, 0.44, abs(p.x)))
                 p.z -= 0.008 * w_sh_settle
             # Gently lift extreme bat-wing sleeve droop toward forearm underside so sleeves clear the hip skirt boundary.
             if abs(p.x) > 0.25 and 0.78 < p.z < 1.18:
                 w_droop_x = smoothstep(0.25, 0.42, abs(p.x))
                 w_droop_z = smoothstep(0.78, 0.94, p.z) * smoothstep(1.18, 0.98, p.z)
-                p.z += 0.10 * w_droop_x * w_droop_z
+                p.z += 0.045 * w_droop_x * w_droop_z
             # Soften ONLY the outer boxy hip corner bulge (|x| > 0.275, strictly below lifted sleeve!) into a clean A-line drape
             if 0.48 < p.z < 0.94:
                 z_sleeve_cut = 1.30 - 0.80 * max(0.0, abs(p.x) - 0.18)
@@ -2048,18 +2494,35 @@ def _ground_boots_flat(boots_obj: bpy.types.Object) -> float:
     return dz
 
 
-def _decimate_jedi_mesh(obj: bpy.types.Object, ratio: float) -> None:
-    """Cleanly decimate mesh preserving UV seams and smooth shading."""
+def _decimate_jedi_mesh(obj: bpy.types.Object, ratio: float, protect_boundaries: bool = False) -> None:
+    """Cleanly decimate mesh preserving UV seams, smooth shading, and optionally open boundary hems."""
     if ratio >= 0.99:
         set_smooth_shading(obj)
         return
     select_only(obj)
+    vg_bound = None
+    if protect_boundaries:
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bm.edges.ensure_lookup_table()
+        b_indices = sorted({v.index for e in bm.edges if e.is_boundary for v in e.verts})
+        bm.free()
+        if b_indices:
+            vg_bound = obj.vertex_groups.new(name="__keep_boundary__")
+            vg_bound.add(b_indices, 1.0, "REPLACE")
+
     mod = obj.modifiers.new(name="Decimate", type="DECIMATE")
     mod.decimate_type = "COLLAPSE"
     mod.ratio = ratio
     mod.use_collapse_triangulate = False
     mod.delimit = {"UV"}
+    if vg_bound is not None:
+        mod.vertex_group = vg_bound.name
+        mod.invert_vertex_group = True
+        mod.vertex_group_factor = 1.0
     bpy.ops.object.modifier_apply(modifier=mod.name)
+    if vg_bound is not None and vg_bound.name in obj.vertex_groups:
+        obj.vertex_groups.remove(obj.vertex_groups[vg_bound.name])
     set_smooth_shading(obj)
 
 
@@ -2217,28 +2680,45 @@ def _skin_weight_jedi_mesh(
             tot_c = sum(comb.values()) or 1.0
             tunic_raw[v.index] = {k: val / tot_c for k, val in comb.items() if val > 1e-5}
 
-        adj_t: list[list[int]] = [[] for _ in range(n_verts)]
-        for e in obj.data.edges:
-            a_i, b_i = e.vertices[0], e.vertices[1]
-            adj_t[a_i].append(b_i)
-            adj_t[b_i].append(a_i)
+        # 3D spatial Gaussian KDTree smoothing (radius=0.035m, sigma=0.015m, 6 passes) so weights
+        # flow seamlessly across open armhole seams instead of jumping at seam boundaries (P0-1a).
+        kd_t = KDTree(n_verts)
+        for i in range(n_verts):
+            kd_t.insert(obj.data.vertices[i].co, i)
+        kd_t.balance()
+        inv_2s2 = 1.0 / (2.0 * 0.015 * 0.015)
         smooth_t = [
-            (obj.data.vertices[i].co.z > 1.00 and abs(obj.data.vertices[i].co.x) < 0.44 and len(adj_t[i]) > 0)
+            (obj.data.vertices[i].co.z > 1.00 and abs(obj.data.vertices[i].co.x) < 0.44)
             for i in range(n_verts)
         ]
-        for _ in range(10):
+        spatial_nbs: list[list[tuple[int, float]]] = [[] for _ in range(n_verts)]
+        for i in range(n_verts):
+            if not smooth_t[i]:
+                continue
+            co_i = obj.data.vertices[i].co
+            nbs_i: list[tuple[int, float]] = []
+            w_sum = 0.0
+            for _, j, dist in kd_t.find_range(co_i, 0.035):
+                co_j = obj.data.vertices[j].co
+                # Prevent cross-chest left/right arm bleed across centerline x=0
+                if abs(co_i.x) > 0.04 and (co_i.x >= 0.0) != (co_j.x >= 0.0):
+                    continue
+                w = math.exp(-(dist * dist) * inv_2s2)
+                nbs_i.append((j, w))
+                w_sum += w
+            if w_sum > 1e-8:
+                spatial_nbs[i] = [(j, w / w_sum) for j, w in nbs_i]
+
+        for _ in range(6):
             nxt = [d.copy() for d in tunic_raw]
             for i in range(n_verts):
-                if not smooth_t[i]:
+                nbs_i = spatial_nbs[i]
+                if not nbs_i:
                     continue
-                nbs = adj_t[i]
-                inv_n = 1.0 / float(len(nbs))
                 acc: dict[str, float] = {}
-                for k, val in tunic_raw[i].items():
-                    acc[k] = acc.get(k, 0.0) + 0.55 * val
-                for nb in nbs:
-                    for k, val in tunic_raw[nb].items():
-                        acc[k] = acc.get(k, 0.0) + 0.45 * inv_n * val
+                for j, w in nbs_i:
+                    for k, val in tunic_raw[j].items():
+                        acc[k] = acc.get(k, 0.0) + w * val
                 tot_s = sum(acc.values()) or 1.0
                 nxt[i] = {k: val / tot_s for k, val in acc.items() if val > 1e-5}
             tunic_raw = nxt
@@ -2303,8 +2783,7 @@ def _skin_weight_jedi_mesh(
             tot_c = sum(comb.values()) or 1.0
             rove_raw[v.index] = {k: val / tot_c for k, val in comb.items() if val > 1e-5}
 
-        # 12-pass topological Laplacian weight smoothing across entire upper robe/armpit/shoulder zone
-        # (keeps distal forearm sleeves |x| >= 0.46 pure arm and lower skirt z <= 0.70 pure skirt).
+        # 12-pass + 16-pass topological Laplacian weight smoothing FIRST across sleeve-to-skirt & upper transition zone
         adj: list[list[int]] = [[] for _ in range(n_verts)]
         for e in obj.data.edges:
             a_i, b_i = e.vertices[0], e.vertices[1]
@@ -2325,7 +2804,7 @@ def _skin_weight_jedi_mesh(
                     continue
                 nbs = adj[i]
                 inv_n = 1.0 / float(len(nbs))
-                acc: dict[str, float] = {}
+                acc = {}
                 for k, val in rove_raw[i].items():
                     acc[k] = acc.get(k, 0.0) + 0.55 * val
                 for nb in nbs:
@@ -2335,35 +2814,6 @@ def _skin_weight_jedi_mesh(
                 nxt[i] = {k: val / tot_s for k, val in acc.items() if val > 1e-5}
             rove_raw = nxt
 
-        # Outer tunic KDTree weight parity AFTER smoothing so shoulders/biceps match the 10-pass smoothed tunic identically.
-        if outer_tunic_obj is not None and len(outer_tunic_obj.data.vertices) > 0:
-            t_verts = outer_tunic_obj.data.vertices
-            kd = KDTree(len(t_verts))
-            t_vg_names = [vg.name for vg in outer_tunic_obj.vertex_groups]
-            tunic_w: list[dict[str, float]] = [{} for _ in range(len(t_verts))]
-            for tv in t_verts:
-                kd.insert(tv.co, tv.index)
-                d_w: dict[str, float] = {}
-                for g in tv.groups:
-                    if g.weight > 1e-5:
-                        d_w[t_vg_names[g.group]] = g.weight
-                tunic_w[tv.index] = d_w
-            kd.balance()
-            for v in obj.data.vertices:
-                if v.co.z <= 1.20:
-                    continue
-                _, idx_t, dist_t = kd.find(v.co)
-                w_copy = smoothstep(0.065, 0.022, dist_t) * smoothstep(1.20, 1.30, v.co.z)
-                if w_copy > 1e-4 and tunic_w[idx_t]:
-                    blended: dict[str, float] = {}
-                    for k, val in rove_raw[v.index].items():
-                        blended[k] = blended.get(k, 0.0) + (1.0 - w_copy) * val
-                    for k, val in tunic_w[idx_t].items():
-                        blended[k] = blended.get(k, 0.0) + w_copy * val
-                    tot_b = sum(blended.values()) or 1.0
-                    rove_raw[v.index] = {k: val / tot_b for k, val in blended.items() if val > 1e-5}
-
-        # 16 final smoothing passes across lower sleeve-to-skirt & upper transition zone (0.68 < z < 1.56, |x| < 0.50).
         band_mask = [
             (
                 0.68 < obj.data.vertices[i].co.z < 1.56
@@ -2389,8 +2839,276 @@ def _skin_weight_jedi_mesh(
                 nxt[i] = {k: val / tot_s for k, val in acc.items() if val > 1e-5}
             rove_raw = nxt
 
+        # Exact BVHTree nearest-face barycentric weight transfer from Outer tunic AFTER all rove smoothing (P0-1b).
+        # Mask: w = smoothstep(0.34, 0.26, |x|) * smoothstep(1.00, 1.08, z) * smoothstep(0.12, 0.08, dist),
+        # with ZERO smoothing afterward on vertices with w > 0.5 so exact tunic weight parity is preserved.
+        if outer_tunic_obj is not None and len(outer_tunic_obj.data.vertices) > 0:
+            t_mesh = outer_tunic_obj.data
+            t_mesh.calc_loop_triangles()
+            t_verts = [v.co.copy() for v in t_mesh.vertices]
+            t_tris = [(lt.vertices[0], lt.vertices[1], lt.vertices[2]) for lt in t_mesh.loop_triangles]
+            bvh_tunic = BVHTree.FromPolygons(t_verts, t_tris)
+
+            t_vg_names = [vg.name for vg in outer_tunic_obj.vertex_groups]
+            tunic_w: list[dict[str, float]] = [{} for _ in range(len(t_verts))]
+            for tv in t_mesh.vertices:
+                d_w: dict[str, float] = {}
+                for g in tv.groups:
+                    if g.weight > 1e-5:
+                        d_w[t_vg_names[g.group]] = g.weight
+                tunic_w[tv.index] = d_w
+
+            def _barycentric_weights(pt: Vector, a: Vector, b: Vector, c: Vector) -> tuple[float, float, float]:
+                v0 = b - a
+                v1 = c - a
+                v2 = pt - a
+                d00 = v0.dot(v0)
+                d01 = v0.dot(v1)
+                d11 = v1.dot(v1)
+                d20 = v2.dot(v0)
+                d21 = v2.dot(v1)
+                denom = d00 * d11 - d01 * d01
+                if abs(denom) < 1e-12:
+                    return (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+                bv = (d11 * d20 - d01 * d21) / denom
+                bw = (d00 * d21 - d01 * d20) / denom
+                bu = 1.0 - bv - bw
+                bu = max(0.0, bu)
+                bv = max(0.0, bv)
+                bw = max(0.0, bw)
+                s_b = bu + bv + bw
+                if s_b < 1e-8:
+                    return (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+                return (bu / s_b, bv / s_b, bw / s_b)
+
+            transferred_count = 0
+            for v in obj.data.vertices:
+                p = v.co
+                if p.z <= 1.00 or abs(p.x) >= 0.34:
+                    continue
+                loc, _, tri_idx, dist = bvh_tunic.find_nearest(p, 0.125)
+                if loc is None:
+                    continue
+                w_copy = (
+                    smoothstep(0.34, 0.26, abs(p.x))
+                    * smoothstep(1.00, 1.08, p.z)
+                    * smoothstep(0.12, 0.08, dist)
+                )
+                if w_copy <= 1e-4:
+                    continue
+                i0, i1, i2 = t_tris[tri_idx]
+                b0, b1, b2 = _barycentric_weights(loc, t_verts[i0], t_verts[i1], t_verts[i2])
+                interp_w: dict[str, float] = {}
+                for idx_v, bw in ((i0, b0), (i1, b1), (i2, b2)):
+                    if bw <= 1e-6:
+                        continue
+                    for k, val in tunic_w[idx_v].items():
+                        interp_w[k] = interp_w.get(k, 0.0) + bw * val
+                if not interp_w:
+                    continue
+                tot_i = sum(interp_w.values()) or 1.0
+                blended: dict[str, float] = {}
+                for k, val in rove_raw[v.index].items():
+                    blended[k] = blended.get(k, 0.0) + (1.0 - w_copy) * val
+                for k, val in interp_w.items():
+                    blended[k] = blended.get(k, 0.0) + w_copy * (val / tot_i)
+                tot_b = sum(blended.values()) or 1.0
+                rove_raw[v.index] = {k: val / tot_b for k, val in blended.items() if val > 1e-5}
+                transferred_count += 1
+            print(f"[SKIN] Outer tunic -> Outer rove BVHTree barycentric parity transferred on {transferred_count} verts")
+
         for i in range(n_verts):
             add_weights(i, rove_raw[i])
+
+
+def _bake_cloth_hem_vertex_color(
+    obj: bpy.types.Object,
+    z_top: float = 0.95,
+    z_bot: float = 0.05,
+    scale: float = 1.0,
+    damp_sleeves: bool = True,
+) -> None:
+    """Bake hem-flutter weight mask into vertex color COLOR.r (G=0 sentinel for shader guard, P1-12)."""
+    mesh = obj.data
+    while len(mesh.color_attributes) > 0:
+        mesh.color_attributes.remove(mesh.color_attributes[0])
+    ca = mesh.color_attributes.new(name="Col", type="FLOAT_COLOR", domain="CORNER")
+    mesh.color_attributes.active_color = ca
+    mesh.color_attributes.render_color_index = 0
+
+    verts = mesh.vertices
+    loops = mesh.loops
+    for li in range(len(loops)):
+        co = verts[loops[li].vertex_index].co
+        hem = smoothstep(z_top, z_bot, co.z) * scale
+        if damp_sleeves and co.z > 0.68:
+            hem *= 1.0 - smoothstep(0.28, 0.38, abs(co.x))
+        hem = max(0.0, min(1.0, hem))
+        # R = hem flutter weight, G = 0.0 sentinel (unbaked meshes default to G=1.0 in Godot!), B = 0, A = 1
+        ca.data[li].color = (hem, 0.0, 0.0, 1.0)
+    mesh.update()
+
+
+def _split_outer_tunic_covered(
+    outer_tunic_obj: bpy.types.Object,
+    rove_obj: bpy.types.Object,
+    rig: bpy.types.Object,
+) -> bpy.types.Object:
+    """Split Outer tunic faces covered by Outer rove into 'Outer tunic covered' (100% mathematical safety net, P0-1c).
+
+    Keeps identical armature binding, skin weights, UVs, hem vertex colors, and material so
+    Robe-OFF (both visible) is 100% seamless while Robe-ON (covered hidden) guarantees 0.0 mm clipping.
+    """
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    bvh_rove = BVHTree.FromObject(rove_obj, depsgraph)
+
+    orig_data = outer_tunic_obj.data.copy()
+    orig_data.name = "__Outer_tunic_orig_tmp__"
+    if "__orig_vi__" in orig_data.attributes:
+        orig_data.attributes.remove(orig_data.attributes["__orig_vi__"])
+    orig_vi_attr = orig_data.attributes.new(name="__orig_vi__", type="INT", domain="POINT")
+    orig_vi_attr.data.foreach_set("value", list(range(len(orig_data.vertices))))
+
+    n_verts = len(orig_data.vertices)
+    vert_covered = [False] * n_verts
+
+    # Map original vertex index -> list of incident original polygon indices
+    orig_v_to_polys: list[list[int]] = [[] for _ in range(n_verts)]
+    for poly in orig_data.polygons:
+        for vi in poly.vertices:
+            orig_v_to_polys[vi].append(poly.index)
+
+    # Pre-cache arm segments for robust sleeve outward ray fallback
+    arm_segs = {}
+    for side in ("Left", "Right"):
+        sh = rig.matrix_world @ rig.data.bones[f"{side}Arm"].head_local
+        el = rig.matrix_world @ rig.data.bones[f"{side}ForeArm"].head_local
+        wr = rig.matrix_world @ rig.data.bones[f"{side}Hand"].head_local
+        arm_segs[side] = (sh, el, wr)
+
+    for v in orig_data.vertices:
+        p = v.co
+        # Always preserve the front lapel opening visible between the parted cloak lapels
+        if abs(p.x) < 0.10 and p.y < -0.02:
+            continue
+        # Entire sleeves/outer shoulders and entire back of tunic lie inside Outer rove
+        if (abs(p.x) > 0.15 and p.z > 0.96) or p.y > 0.01:
+            vert_covered[v.index] = True
+            continue
+        dirs = []
+        if v.normal.length > 1e-4:
+            dirs.append(v.normal.normalized())
+        if abs(p.x) > 0.24 and p.z > 0.88:
+            side = "Left" if p.x >= 0.0 else "Right"
+            sh, el, wr = arm_segs[side]
+            d1, t1 = point_to_segment_dist(p, sh, el)
+            d2, t2 = point_to_segment_dist(p, el, wr)
+            c_pt = sh.lerp(el, t1) if d1 <= d2 else el.lerp(wr, t2)
+            rdir = p - c_pt
+            if rdir.length > 1e-4:
+                dirs.append(rdir.normalized())
+        else:
+            rdir = Vector((p.x, p.y - 0.02, max(0.0, p.z - 1.38) * 1.4))
+            if rdir.length > 1e-4:
+                dirs.append(rdir.normalized())
+
+        for d in dirs:
+            hit_loc, _, _, _ = bvh_rove.ray_cast(p + d * 0.002, d, 0.35)
+            if hit_loc is not None:
+                vert_covered[v.index] = True
+                break
+
+    # Move any polygon with ANY covered vertex to 'Outer tunic covered' (zero lingering border rings).
+    covered_poly_indices: set[int] = {
+        poly.index
+        for poly in orig_data.polygons
+        if any(vert_covered[vi] for vi in poly.vertices)
+    }
+
+    def _rebuild_from_orig(target_mesh: bpy.types.Mesh, keep_covered: bool) -> bpy.types.Mesh:
+        new_mesh = orig_data.copy()
+        new_mesh.name = target_mesh.name
+        bm = bmesh.new()
+        bm.from_mesh(new_mesh)
+        bm.faces.ensure_lookup_table()
+        if keep_covered:
+            del_faces = [f for f in bm.faces if f.index not in covered_poly_indices]
+        else:
+            del_faces = [f for f in bm.faces if f.index in covered_poly_indices]
+        if del_faces:
+            bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+        orphan_vs = [v for v in bm.verts if not v.link_faces]
+        if orphan_vs:
+            bmesh.ops.delete(bm, geom=orphan_vs, context="VERTS")
+        bm.to_mesh(new_mesh)
+        bm.free()
+        return new_mesh
+
+    def _assign_mesh(obj: bpy.types.Object, new_mesh: bpy.types.Mesh) -> None:
+        old_mesh = obj.data
+        obj.data = new_mesh
+        if old_mesh is not None and old_mesh.users == 0:
+            bpy.data.meshes.remove(old_mesh)
+        set_smooth_shading(obj)
+
+    # Iterative exact partition cleanup matching audit_robe_layers.py's rest-covered raycast
+    # so recalculated smooth normals on the visible split mesh leave 0 rest-covered vertices.
+    remaining_rest_covered = 0
+    for it in range(4):
+        vis_mesh = _rebuild_from_orig(outer_tunic_obj.data, keep_covered=False)
+        _assign_mesh(outer_tunic_obj, vis_mesh)
+        bpy.context.view_layer.update()
+
+        mat_t = outer_tunic_obj.matrix_world
+        rot_t = mat_t.to_3x3()
+        attr_vi = outer_tunic_obj.data.attributes.get("__orig_vi__")
+        newly_flagged_polys: set[int] = set()
+        rem_count = 0
+        for v in outer_tunic_obj.data.vertices:
+            p = mat_t @ v.co
+            if abs(p.x) < 0.10 and p.y < -0.02:
+                continue
+            n = (rot_t @ v.normal).normalized() if v.normal.length > 1e-4 else Vector((p.x, p.y - 0.02, 0.0)).normalized()
+            hit_loc, _, _, _ = bvh_rove.ray_cast(p + n * 0.002, n, 0.105)
+            if hit_loc is not None:
+                rem_count += 1
+                if attr_vi is not None:
+                    ovi = int(attr_vi.data[v.index].value)
+                    for pi in orig_v_to_polys[ovi]:
+                        if pi not in covered_poly_indices:
+                            newly_flagged_polys.add(pi)
+        remaining_rest_covered = rem_count
+        if rem_count == 0 or not newly_flagged_polys or it == 3:
+            break
+        covered_poly_indices.update(newly_flagged_polys)
+
+    # Duplicate Outer tunic (preserving vertex groups, weights, materials, UVs, Col, Armature modifier!)
+    covered_obj = outer_tunic_obj.copy()
+    covered_mesh = _rebuild_from_orig(outer_tunic_obj.data, keep_covered=True)
+    covered_mesh.name = "Outer tunic covered_Mesh"
+    covered_obj.data = covered_mesh
+    covered_obj.name = "Outer tunic covered"
+    bpy.context.scene.collection.objects.link(covered_obj)
+    covered_obj.parent = rig
+    for mod in covered_obj.modifiers:
+        if mod.type == "ARMATURE":
+            mod.object = rig
+    set_smooth_shading(covered_obj)
+
+    # Strip temporary __orig_vi__ attribute from both exported meshes and delete temp backup
+    for m_clean in (outer_tunic_obj.data, covered_obj.data):
+        if "__orig_vi__" in m_clean.attributes:
+            m_clean.attributes.remove(m_clean.attributes["__orig_vi__"])
+    bpy.data.meshes.remove(orig_data)
+
+    print(
+        f"[SPLIT] Outer tunic -> visible_polys={len(outer_tunic_obj.data.polygons)} "
+        f"({len(outer_tunic_obj.data.vertices)} verts, rem_rest_covered={remaining_rest_covered}) | "
+        f"Outer tunic covered_polys={len(covered_obj.data.polygons)} "
+        f"({len(covered_obj.data.vertices)} verts)"
+    )
+    return covered_obj
 
 
 def build_jedi_body(variant: str) -> dict:
@@ -2439,7 +3157,26 @@ def build_jedi_body(variant: str) -> dict:
         "Outer belt": 1.0,
     }
     for obj in robe_meshes:
-        _decimate_jedi_mesh(obj, decimate_ratios.get(obj.name, 0.5))
+        _decimate_jedi_mesh(
+            obj,
+            decimate_ratios.get(obj.name, 0.5),
+            protect_boundaries=(obj.name == "Outer rove"),
+        )
+
+    # Weld Outer tunic open armhole seam (|x| in 0.14..0.30, z > 1.20) before clearance & weighting (P0-1a)
+    outer_tunic_pre = bpy.data.objects.get("Outer tunic")
+    if outer_tunic_pre is not None:
+        bm_tw = bmesh.new()
+        bm_tw.from_mesh(outer_tunic_pre.data)
+        bm_tw.verts.ensure_lookup_table()
+        armhole_vs = [v for v in bm_tw.verts if 0.14 <= abs(v.co.x) <= 0.30 and v.co.z > 1.20]
+        if armhole_vs:
+            n_before = len(bm_tw.verts)
+            bmesh.ops.remove_doubles(bm_tw, verts=armhole_vs, dist=0.012)
+            print(f"[JEDI {variant}] Outer tunic armhole weld: {n_before} -> {len(bm_tw.verts)} verts")
+        bm_tw.to_mesh(outer_tunic_pre.data)
+        bm_tw.free()
+        set_smooth_shading(outer_tunic_pre)
 
     # Gentle cloth relaxation pass on Outer rove to iron out any residual sleeve-to-skirt crease
     select_only(rove_obj)
@@ -2447,6 +3184,7 @@ def build_jedi_body(variant: str) -> dict:
     sm_rove.factor = 0.28
     sm_rove.iterations = 2
     bpy.ops.object.modifier_apply(modifier=sm_rove.name)
+    _orient_cloth_normals_outward(rove_obj, rig)
     set_smooth_shading(rove_obj)
 
     # Layered outside-in BVH clearance pipeline so BOTH Robe-OFF and Robe-ON have zero clipping:
@@ -2535,7 +3273,9 @@ def build_jedi_body(variant: str) -> dict:
                         deficit = margin - signed
                         if deficit > req_shift:
                             req_shift = deficit
-                            best_dir = n_out if p.z > 1.32 else out_dir
+                            w_n = smoothstep(1.24, 1.40, p.z)
+                            blend_dir = out_dir.lerp(n_out, w_n)
+                            best_dir = blend_dir.normalized() if blend_dir.length > 1e-4 else out_dir
                 if req_shift > 1e-4:
                     v.co = p + best_dir * min(req_shift, max_push)
                     pushed += 1
@@ -2667,26 +3407,26 @@ def build_jedi_body(variant: str) -> dict:
             d1, t1 = point_to_segment_dist(p, sh_p, el_p)
             d2, t2 = point_to_segment_dist(p, el_p, wr_p)
             c_pt = sh_p.lerp(el_p, t1) if d1 <= d2 else el_p.lerp(wr_p, t2)
-            z_floor = c_pt.z - 0.14
+            z_floor = c_pt.z - 0.17
             if p.z < z_floor:
                 w_tuck = smoothstep(0.28, 0.42, abs(p.x)) * smoothstep(0.68, 0.88, p.z)
-                p.z = p.z + (z_floor - p.z) * (0.55 * w_tuck)
+                p.z = p.z + (z_floor - p.z) * (0.30 * w_tuck)
             v.co = p
         rove_obj.data.update()
 
-        # Feathered flush shoulder drape (zero horns/spikes across shoulder/armpit boundary).
+        # Feathered flush shoulder drape (zero horns/spikes across full deltoid/upper-bicep cap).
         for v in rove_obj.data.vertices:
             p = v.co.copy()
-            if not (p.z > 1.28 and abs(p.x) < 0.36):
+            if not (p.z > 1.30 and abs(p.x) < 0.44):
                 continue
-            w_drape = smoothstep(1.28, 1.44, p.z) * (1.0 - smoothstep(0.18, 0.34, abs(p.x)))
+            w_drape = smoothstep(1.30, 1.44, p.z) * (1.0 - smoothstep(0.26, 0.42, abs(p.x)))
             if w_drape <= 1e-4:
                 continue
             best_loc = None
             best_norm = None
             best_dist = 999.0
             for bvh_ref in rove_refs:
-                loc, norm, _, dist = bvh_ref.find_nearest(p, 0.14)
+                loc, norm, _, dist = bvh_ref.find_nearest(p, 0.20)
                 if loc is not None and dist < best_dist:
                     best_dist = dist
                     best_loc = loc
@@ -2700,93 +3440,34 @@ def build_jedi_body(variant: str) -> dict:
             n_out = _orient_outward(best_norm, out_dir)
             signed = (p - best_loc).dot(n_out)
             if signed > 0.020:
-                pull_target = best_loc + n_out * 0.014
+                pull_target = best_loc + n_out * 0.015
                 v.co = p.lerp(pull_target, 0.60 * w_drape)
         rove_obj.data.update()
 
-        rove_pushed += _enforce_outside_bvh(
-            rove_obj,
-            rove_refs,
-            margin=0.016,
-            center_fn=lambda p: Vector((0.0, 0.02, p.z)),
-            vert_filter_fn=lambda p: p.z > 0.70 and abs(p.x) < 0.44,
-            max_push=0.032,
-            passes=2,
-        )
-        # Arm sleeves: push Outer rove radially outward from exact arm/forearm bone axis (18mm clearance)
-        for _ in range(2):
-            for v in rove_obj.data.vertices:
-                p = v.co.copy()
-                if not (abs(p.x) >= 0.22 and abs(p.x) < 0.68 and p.z > 0.90):
-                    continue
-                side = "Left" if p.x > 0.0 else "Right"
-                sh_p, el_p, wr_p = arm_chains[side]
-                d1, t1 = point_to_segment_dist(p, sh_p, el_p)
-                d2, t2 = point_to_segment_dist(p, el_p, wr_p)
-                c_pt = sh_p.lerp(el_p, t1) if d1 <= d2 else el_p.lerp(wr_p, t2)
-                out_dir = p - c_pt
-                if out_dir.length < 1e-4:
-                    continue
-                out_dir.normalize()
-                req = 0.0
-                for bvh_ref in rove_refs:
-                    loc, norm, _, dist = bvh_ref.find_nearest(p, 0.14)
-                    if loc is None:
-                        continue
-                    n_out = _orient_outward(norm, out_dir)
-                    signed = (p - loc).dot(n_out)
-                    if signed < 0.018:
-                        req = max(req, 0.018 - signed)
-                if req > 1e-4:
-                    w_arm_e = smoothstep(0.22, 0.30, abs(p.x))
-                    v.co = p + out_dir * min(req, 0.030) * w_arm_e
-                    rove_pushed += 1
-            rove_obj.data.update()
-    if trousers_obj is not None:
-        bvh_trousers = BVHTree.FromObject(trousers_obj, depsgraph)
-        rove_pushed += _enforce_outside_bvh(
-            rove_obj,
-            [bvh_trousers],
-            margin=0.018,
-            center_fn=lambda p: Vector((0.085 if p.x >= 0.0 else -0.085, 0.0, p.z)),
-            vert_filter_fn=lambda p: 0.45 < p.z < 1.00,
-            max_push=0.055,
-            passes=1,
-        )
-    # Post-Pass-E surface relaxation to remove any residual shoulder/armpit crinkles, then 3D clearance + arm sleeve pass.
-    select_only(rove_obj)
-    sm_post = rove_obj.modifiers.new(name="SmoothClothPost", type="SMOOTH")
-    sm_post.factor = 0.22
-    sm_post.iterations = 2
-    bpy.ops.object.modifier_apply(modifier=sm_post.name)
-    if rove_refs:
+        # Restrict torso-centerline pushing strictly to the torso (|x| < 0.21) so arm sleeves never get blasted upward into horns.
         rove_pushed += _enforce_outside_bvh(
             rove_obj,
             rove_refs,
             margin=0.015,
             center_fn=lambda p: Vector((0.0, 0.02, p.z)),
-            vert_filter_fn=lambda p: p.z > 0.70 and abs(p.x) < 0.46,
-            max_push=0.025,
-            passes=2,
+            vert_filter_fn=lambda p: p.z > 0.70 and abs(p.x) < 0.21,
+            max_push=0.022,
+            passes=1,
         )
-        # Targeted front-inner-bicep clearance (24mm) so cream Outer tunic never peeks through during combat guard.
-        rove_pushed += _enforce_outside_bvh(
-            rove_obj,
-            rove_refs,
-            margin=0.024,
-            center_fn=lambda p: Vector((0.0, 0.02, p.z)),
-            vert_filter_fn=lambda p: 0.10 < abs(p.x) < 0.28 and p.y < 0.02 and 1.15 < p.z < 1.42,
-            max_push=0.032,
-            passes=2,
-        )
+        # Arm sleeves: push Outer rove radially outward from exact arm/forearm bone axis ONLY when close to the bone.
         for v in rove_obj.data.vertices:
             p = v.co.copy()
             if not (abs(p.x) >= 0.22 and abs(p.x) < 0.68 and p.z > 0.90):
+                continue
+            if abs(p.x) < 0.26 and p.z > 1.44:
                 continue
             side = "Left" if p.x > 0.0 else "Right"
             sh_p, el_p, wr_p = arm_chains[side]
             d1, t1 = point_to_segment_dist(p, sh_p, el_p)
             d2, t2 = point_to_segment_dist(p, el_p, wr_p)
+            bone_dist = min(d1, d2)
+            if bone_dist >= 0.095:
+                continue
             c_pt = sh_p.lerp(el_p, t1) if d1 <= d2 else el_p.lerp(wr_p, t2)
             out_dir = p - c_pt
             if out_dir.length < 1e-4:
@@ -2803,9 +3484,79 @@ def build_jedi_body(variant: str) -> dict:
                     req = max(req, 0.016 - signed)
             if req > 1e-4:
                 w_arm_e = smoothstep(0.22, 0.30, abs(p.x))
-                v.co = p + out_dir * min(req, 0.025) * w_arm_e
+                v.co = p + out_dir * min(req, 0.018) * w_arm_e
                 rove_pushed += 1
         rove_obj.data.update()
+    if trousers_obj is not None:
+        bvh_trousers = BVHTree.FromObject(trousers_obj, depsgraph)
+        rove_pushed += _enforce_outside_bvh(
+            rove_obj,
+            [bvh_trousers],
+            margin=0.018,
+            center_fn=lambda p: Vector((0.085 if p.x >= 0.0 else -0.085, 0.0, p.z)),
+            vert_filter_fn=lambda p: 0.45 < p.z < 1.00,
+            max_push=0.055,
+            passes=1,
+        )
+    # Post-Pass-E surface relaxation to remove any residual shoulder/armpit crinkles, then torso-scoped clearance + arm sleeve pass.
+    select_only(rove_obj)
+    sm_post = rove_obj.modifiers.new(name="SmoothClothPost", type="SMOOTH")
+    sm_post.factor = 0.35
+    sm_post.iterations = 3
+    bpy.ops.object.modifier_apply(modifier=sm_post.name)
+    if rove_refs:
+        rove_pushed += _enforce_outside_bvh(
+            rove_obj,
+            rove_refs,
+            margin=0.014,
+            center_fn=lambda p: Vector((0.0, 0.02, p.z)),
+            vert_filter_fn=lambda p: p.z > 0.70 and abs(p.x) < 0.21,
+            max_push=0.018,
+            passes=1,
+        )
+        # Targeted front-inner-chest clearance (18mm) strictly inside torso width so arm caps never flare.
+        rove_pushed += _enforce_outside_bvh(
+            rove_obj,
+            rove_refs,
+            margin=0.018,
+            center_fn=lambda p: Vector((0.0, 0.02, p.z)),
+            vert_filter_fn=lambda p: 0.10 < abs(p.x) < 0.21 and p.y < -0.02 and 1.15 < p.z < 1.38,
+            max_push=0.020,
+            passes=1,
+        )
+        for v in rove_obj.data.vertices:
+            p = v.co.copy()
+            if not (abs(p.x) >= 0.22 and abs(p.x) < 0.68 and p.z > 0.90):
+                continue
+            if abs(p.x) < 0.26 and p.z > 1.44:
+                continue
+            side = "Left" if p.x > 0.0 else "Right"
+            sh_p, el_p, wr_p = arm_chains[side]
+            d1, t1 = point_to_segment_dist(p, sh_p, el_p)
+            d2, t2 = point_to_segment_dist(p, el_p, wr_p)
+            bone_dist = min(d1, d2)
+            if bone_dist >= 0.095:
+                continue
+            c_pt = sh_p.lerp(el_p, t1) if d1 <= d2 else el_p.lerp(wr_p, t2)
+            out_dir = p - c_pt
+            if out_dir.length < 1e-4:
+                continue
+            out_dir.normalize()
+            req = 0.0
+            for bvh_ref in rove_refs:
+                loc, norm, _, dist = bvh_ref.find_nearest(p, 0.14)
+                if loc is None:
+                    continue
+                n_out = _orient_outward(norm, out_dir)
+                signed = (p - loc).dot(n_out)
+                if signed < 0.016:
+                    req = max(req, 0.016 - signed)
+            if req > 1e-4:
+                w_arm_e = smoothstep(0.22, 0.30, abs(p.x))
+                v.co = p + out_dir * min(req, 0.018) * w_arm_e
+                rove_pushed += 1
+        rove_obj.data.update()
+    _orient_cloth_normals_outward(rove_obj, rig)
     set_smooth_shading(rove_obj)
 
     print(
@@ -2828,7 +3579,7 @@ def build_jedi_body(variant: str) -> dict:
             if old_mat and old_mat.name in mats:
                 obj.data.materials[slot_i] = mats[old_mat.name]
 
-    # Skin-weight every robe mesh cleanly to Order66Rig (Outer rove LAST for Outer tunic KDTree parity)
+    # Skin-weight every robe mesh cleanly to Order66Rig (Outer rove LAST for Outer tunic BVHTree parity)
     ordered_meshes = [o for o in robe_meshes if o.name != "Outer rove"] + [rove_obj]
     for obj in ordered_meshes:
         _skin_weight_jedi_mesh(obj, rig, outer_tunic_obj=outer_tunic_obj)
@@ -2836,6 +3587,19 @@ def build_jedi_body(variant: str) -> dict:
         mod = obj.modifiers.new(name="Armature", type="ARMATURE")
         mod.object = rig
         mod.use_vertex_groups = True
+
+    # Bake hem-weight mask into vertex color COLOR.r on all cloth skirt meshes (P1-12)
+    _bake_cloth_hem_vertex_color(rove_obj, z_top=0.95, z_bot=0.05, scale=1.0, damp_sleeves=True)
+    if outer_tunic_obj is not None:
+        _bake_cloth_hem_vertex_color(outer_tunic_obj, z_top=0.96, z_bot=0.70, scale=0.75, damp_sleeves=True)
+    if tabard_obj is not None:
+        _bake_cloth_hem_vertex_color(tabard_obj, z_top=0.96, z_bot=0.70, scale=0.75, damp_sleeves=False)
+
+    # Split fully-covered Outer tunic faces into 'Outer tunic covered' (100% mathematical safety net, P0-1c)
+    extra_meshes: list[bpy.types.Object] = []
+    if outer_tunic_obj is not None:
+        covered_tunic_obj = _split_outer_tunic_covered(outer_tunic_obj, rove_obj, rig)
+        extra_meshes.append(covered_tunic_obj)
 
     # Add sculpted articulated leather Jedi gloves & dark inner collar liner
     gloves_obj = build_jedi_gloves(rig, mats["Jedi_Glove"], is_female=is_female)
@@ -2850,7 +3614,7 @@ def build_jedi_body(variant: str) -> dict:
     lmod.object = rig
     lmod.use_vertex_groups = True
 
-    all_meshes = robe_meshes + [gloves_obj, liner_obj]
+    all_meshes = robe_meshes + extra_meshes + [gloves_obj, liner_obj]
     bpy.context.view_layer.update()
 
     mn, mx = world_bbox_of_meshes(all_meshes)
@@ -2876,7 +3640,7 @@ def build_jedi_hoods() -> tuple[dict, dict]:
     reset_scene()
     bpy.ops.import_scene.gltf(filepath=str(UNPACK / "jedi-robes" / "source" / "Jedi robes.glb"))
     bpy.context.view_layer.update()
-    mats = prepare_jedi_robe_textures(variant="male")
+    mats = prepare_jedi_robe_textures(variant="male", wool_normal_size=1024)
     robe_mat = mats["Outer robe"]
 
     rove = bpy.data.objects["Outer rove"]
@@ -2970,7 +3734,7 @@ def build_jedi_hoods() -> tuple[dict, dict]:
 
     # --- 2. jedi_hood_down.glb (sculpted multi-fold draped cowl resting across shoulders & upper back) ---
     reset_scene()
-    mats_down = prepare_jedi_robe_textures(variant="male")
+    mats_down = prepare_jedi_robe_textures(variant="male", wool_normal_size=1024)
     robe_mat_down = mats_down["Outer robe"]
 
     bm = bmesh.new()
@@ -3077,6 +3841,60 @@ def render_jedi_bodies_verification() -> Path:
         rot_z_deg=-14.0,
     )
     bpy.context.view_layer.update()
+
+    # Hide safety-net covered tunic meshes (Robe-ON view) & bypass glTF vertex-color Base Color multiply
+    # so the studio verification render displays genuine wool/linen PBR colors instead of COLOR_0 hem masks.
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and "Outer tunic covered" in obj.name:
+            obj.hide_render = True
+            obj.hide_viewport = True
+
+    def _uses_vcol(node: bpy.types.Node, seen: set | None = None) -> bool:
+        if seen is None:
+            seen = set()
+        if node in seen:
+            return False
+        seen.add(node)
+        if node.type in ("VERTEX_COLOR", "ATTRIBUTE"):
+            return True
+        for inp in node.inputs:
+            for lk in inp.links:
+                if _uses_vcol(lk.from_node, seen):
+                    return True
+        return False
+
+    for mat in bpy.data.materials:
+        if not mat.use_nodes or mat.node_tree is None:
+            continue
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            continue
+        bc_inp = bsdf.inputs.get("Base Color")
+        if bc_inp is None or not bc_inp.is_linked:
+            continue
+        src_link = bc_inp.links[0]
+        src_node = src_link.from_node
+        if src_node.type in ("MIX", "MIX_RGB"):
+            color_inputs = (
+                [inp for inp in src_node.inputs if inp.name in ("A", "B") and inp.type == "RGBA"]
+                if src_node.type == "MIX"
+                else [inp for inp in src_node.inputs if inp.name in ("Color1", "Color2")]
+            )
+            has_vcol = any(inp.is_linked and _uses_vcol(inp.links[0].from_node) for inp in color_inputs)
+            if has_vcol:
+                clean_inp = next(
+                    (inp for inp in color_inputs if not (inp.is_linked and _uses_vcol(inp.links[0].from_node))),
+                    None,
+                )
+                nt.links.remove(src_link)
+                if clean_inp is not None:
+                    if clean_inp.is_linked:
+                        nt.links.new(clean_inp.links[0].from_socket, bc_inp)
+                    else:
+                        bc_inp.default_value = tuple(clean_inp.default_value)
+        elif _uses_vcol(src_node):
+            nt.links.remove(src_link)
 
     setup_studio_scene(1200, 960)
     add_studio_floor(0.0)

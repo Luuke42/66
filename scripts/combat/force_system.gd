@@ -96,6 +96,7 @@ var _grab_carried_vel: Vector3 = Vector3.ZERO
 var _vr_world_target_active: bool = false
 var _vr_world_target: Vector3 = Vector3.ZERO
 var _prop_aura: ForceGripAura = null
+var _grab_loop_player: AudioStreamPlayer3D = null
 var _pull_timer: float = 0.0
 
 
@@ -126,7 +127,7 @@ func _update_regen(delta: float) -> void:
 	if _regen_block > 0.0:
 		_regen_block -= delta
 		return
-	if jedi.is_defending or grabbed_target != null or is_push_charging:
+	if jedi.is_defending or grabbed_target != null or held_trooper != null or is_push_charging:
 		return
 	if force_energy < MAX_ENERGY:
 		force_energy = minf(MAX_ENERGY, force_energy + REGEN_PER_SEC * delta)
@@ -305,10 +306,27 @@ func grab_begin_target(target: Node3D, aim_dir: Vector3 = Vector3.ZERO) -> Node3
 		if _prop_aura != null:
 			target.add_child(_prop_aura)
 	var chest := jedi.get_chest_position()
-	AudioManager.play_3d("force_grab_loop", target.global_position, -3.0)
+	_start_grab_loop_audio(target)
 	VfxManager.spawn_force_ring(chest, _target_point(target) - chest, 1.6)
 	grab_started.emit(target)
 	return target
+
+
+func _start_grab_loop_audio(target: Node3D) -> void:
+	_stop_grab_loop_audio()
+	if target == null or not is_instance_valid(target):
+		return
+	if AudioManager.has_method("create_looping_player_3d"):
+		_grab_loop_player = AudioManager.call("create_looping_player_3d", "force_grab_loop", target, -4.0, 5.0, 32.0) as AudioStreamPlayer3D
+		if _grab_loop_player != null:
+			_grab_loop_player.play()
+
+
+func _stop_grab_loop_audio() -> void:
+	if _grab_loop_player != null and is_instance_valid(_grab_loop_player):
+		_grab_loop_player.stop()
+		_grab_loop_player.queue_free()
+	_grab_loop_player = null
 
 
 ## Steers the grabbed target. Left Stick: X = lateral, Y = depth. Right Stick: Y = height, X = lateral.
@@ -344,18 +362,21 @@ func _update_grab(delta: float) -> void:
 	if grabbed_target == null:
 		return
 	if not is_instance_valid(grabbed_target):
+		_cleanup_grab_state(Vector3.ZERO)
 		grabbed_target = null
 		grab_ended.emit(null, false)
 		return
 	var c := grabbed_target as CharacterBase
 	if c != null and (c.is_dead or not c.is_force_grabbed):
 		var lost := grabbed_target
+		_cleanup_grab_state(Vector3.ZERO)
 		grabbed_target = null
 		grab_ended.emit(lost, false)
 		return
 	var p := grabbed_target as PhysicsProp
 	if p != null and not p.is_force_grabbed:
 		var lost_prop := grabbed_target
+		_cleanup_grab_state(Vector3.ZERO)
 		grabbed_target = null
 		grab_ended.emit(lost_prop, false)
 		return
@@ -376,16 +397,21 @@ func _update_grab(delta: float) -> void:
 	grabbed_target.call("set_force_target_position", get_grab_target_position())
 
 
-func grab_release(throw_vel: Vector3 = Vector3.ZERO, inherit_momentum: bool = false) -> Node3D:
-	var target := grabbed_target
-	grabbed_target = null
-	if inherit_momentum and throw_vel.length_squared() < 0.01 and _grab_carried_vel.length() > 2.2:
-		throw_vel = (_grab_carried_vel * 1.45).limit_length(GRAB_THROW_SPEED)
+func _cleanup_grab_state(throw_vel: Vector3) -> void:
+	_stop_grab_loop_audio()
 	if _prop_aura != null and is_instance_valid(_prop_aura):
 		_prop_aura.scatter_and_free(throw_vel)
 	_prop_aura = null
 	_grab_carried_vel = Vector3.ZERO
 	_vr_world_target_active = false
+
+
+func grab_release(throw_vel: Vector3 = Vector3.ZERO, inherit_momentum: bool = false) -> Node3D:
+	var target := grabbed_target
+	grabbed_target = null
+	if inherit_momentum and throw_vel.length_squared() < 0.01 and _grab_carried_vel.length() > 2.2:
+		throw_vel = (_grab_carried_vel * 1.45).limit_length(GRAB_THROW_SPEED)
+	_cleanup_grab_state(throw_vel)
 	if target != null and is_instance_valid(target):
 		target.call("exit_force_grab", throw_vel)
 	_regen_block = REGEN_DELAY
@@ -404,11 +430,15 @@ func grab_release_with_velocity(vel: Vector3) -> Node3D:
 func grab_throw(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	if grabbed_target == null:
 		return null
-	_spend(minf(force_energy, GRAB_THROW_COST))
+	if not has_energy(GRAB_THROW_COST):
+		return grab_release(Vector3.ZERO, false)
+	_spend(GRAB_THROW_COST)
 	var aim := _resolve_aim(aim_dir)
 	var vel := aim * GRAB_THROW_SPEED + Vector3.UP * 1.5
 	AudioManager.play_3d("force_push_release", grabbed_target.global_position, -2.0)
 	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), aim, 12.0, 12.0)
+	if AudioManager.has_method("report_noise"):
+		AudioManager.report_noise(jedi.get_chest_position(), 28.0, "jedi")
 	return grab_release(vel)
 
 
@@ -505,6 +535,8 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
 		affected.append(node)
 	VfxManager.spawn_force_ring(origin, aim, 3.0 + 3.5 * charge)
 	AudioManager.play_3d("force_push_release", origin, -1.0)
+	if AudioManager.has_method("report_noise"):
+		AudioManager.report_noise(origin, 38.0, "jedi")
 	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), origin, aim, 14.0 + 18.0 * charge, 18.0)
 	if jedi.camera_rig != null:
 		jedi.camera_rig.add_shake(0.2 + 0.35 * charge)
@@ -564,7 +596,13 @@ func _start_hold_window() -> void:
 
 
 func _hold_point() -> Vector3:
-	return jedi.global_position + jedi.get_facing_direction() * HOLD_DISTANCE + Vector3.UP * HOLD_LIFT
+	var fwd := jedi.get_facing_direction()
+	if jedi.get("vr_rig") != null and XRManager.is_vr_active():
+		var hfwd: Vector3 = XRManager.get_head_forward()
+		hfwd.y = 0.0
+		if hfwd.length_squared() > 0.0001:
+			fwd = hfwd.normalized()
+	return jedi.global_position + fwd * HOLD_DISTANCE + Vector3.UP * HOLD_LIFT
 
 
 func _update_hold(delta: float) -> void:

@@ -1,10 +1,19 @@
 extends Node
-## Lightweight pooled spark, blaster impact, Force shockwave, and fire emitter VFX factory.
+## Lightweight pooled spark, blaster impact, Force shockwave, and fire emitter VFX factory (v1.4.0).
+
+const SPARK_POOL_SIZE := 16
+const FLASH_POOL_SIZE := 8
 
 var _force_shader: Shader
 var _fire_shader: Shader
 var _smoke_shader: Shader
 var _spark_shader: Shader
+var _spark_pool: Array[GPUParticles3D] = []
+var _spark_idx: int = 0
+var _spark_parent: Node = null
+var _flash_pool: Array[Dictionary] = []
+var _flash_idx: int = 0
+var _flash_parent: Node = null
 
 
 func _ready() -> void:
@@ -18,34 +27,15 @@ func _ready() -> void:
 		_spark_shader = load("res://assets/shaders/soft_spark_particle.gdshader")
 
 
-func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count: int = 12) -> void:
-	if DisplayServer.get_name() == "headless":
+func _ensure_spark_pool(parent: Node) -> void:
+	if _spark_parent == parent and not _spark_pool.is_empty() and is_instance_valid(_spark_pool[0]):
 		return
-	var parent := get_tree().current_scene
-	if parent == null:
-		return
-	var p := GPUParticles3D.new()
-	p.one_shot = true
-	p.explosiveness = 0.92
-	p.amount = count
-	p.lifetime = 0.34
-	var pm := ParticleProcessMaterial.new()
-	pm.direction = Vector3(0, 1, 0)
-	pm.spread = 82.0
-	pm.initial_velocity_min = 3.0
-	pm.initial_velocity_max = 7.2
-	pm.gravity = Vector3(0, -13.0, 0)
-	pm.damping_min = 2.0
-	pm.damping_max = 4.5
-	pm.scale_min = 0.08
-	pm.scale_max = 0.19
-	var grad := Gradient.new()
-	grad.set_color(0, Color(color.r, color.g, color.b, 1.0))
-	grad.set_color(1, Color(color.r * 0.65, color.g * 0.45, color.b * 0.35, 0.0))
-	var gtex := GradientTexture1D.new()
-	gtex.gradient = grad
-	pm.color_ramp = gtex
-	p.process_material = pm
+	for old in _spark_pool:
+		if is_instance_valid(old):
+			old.queue_free()
+	_spark_pool.clear()
+	_spark_parent = parent
+	_spark_idx = 0
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.14, 0.14)
 	if _spark_shader != null:
@@ -57,20 +47,144 @@ func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count
 	else:
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = color
+		mat.albedo_color = Color(1.0, 0.85, 0.4)
 		mat.emission_enabled = true
-		mat.emission = color
+		mat.emission = Color(1.0, 0.85, 0.4)
 		mat.emission_energy_multiplier = 4.5
 		quad.material = mat
-	p.draw_pass_1 = quad
-	parent.add_child(p)
+	for i in SPARK_POOL_SIZE:
+		var p := GPUParticles3D.new()
+		p.name = "PooledSparkBurst_%d" % i
+		p.one_shot = true
+		p.emitting = false
+		p.explosiveness = 0.92
+		p.amount = 18
+		p.lifetime = 0.34
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0, 1, 0)
+		pm.spread = 35.0
+		pm.initial_velocity_min = 3.2
+		pm.initial_velocity_max = 7.4
+		pm.gravity = Vector3(0, -13.0, 0)
+		pm.damping_min = 2.0
+		pm.damping_max = 4.5
+		pm.scale_min = 0.08
+		pm.scale_max = 0.19
+		var grad := Gradient.new()
+		grad.set_color(0, Color(1.0, 0.85, 0.4, 1.0))
+		grad.set_color(1, Color(0.65, 0.40, 0.20, 0.0))
+		var gtex := GradientTexture1D.new()
+		gtex.gradient = grad
+		pm.color_ramp = gtex
+		p.process_material = pm
+		p.draw_pass_1 = quad
+		parent.add_child(p)
+		_spark_pool.append(p)
+
+
+func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count: int = 12, direction: Vector3 = Vector3.UP, spread_deg: float = 35.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null:
+		return
+	_ensure_spark_pool(parent)
+	if _spark_pool.is_empty():
+		return
+	var p: GPUParticles3D = _spark_pool[_spark_idx]
+	_spark_idx = (_spark_idx + 1) % _spark_pool.size()
+	if not is_instance_valid(p):
+		return
+	var pm := p.process_material as ParticleProcessMaterial
+	if pm != null:
+		var dir := direction.normalized() if direction.length_squared() > 0.0001 else Vector3.UP
+		pm.direction = dir
+		pm.spread = clampf(spread_deg, 10.0, 120.0)
+		var gtex := pm.color_ramp as GradientTexture1D
+		if gtex != null and gtex.gradient != null:
+			gtex.gradient.set_color(0, Color(color.r, color.g, color.b, 1.0))
+			gtex.gradient.set_color(1, Color(color.r * 0.65, color.g * 0.45, color.b * 0.35, 0.0))
+	p.amount = clampi(count, 4, 32)
 	p.global_position = pos
+	p.restart()
 	p.emitting = true
-	var t := get_tree().create_timer(0.65)
-	t.timeout.connect(func():
-		if is_instance_valid(p):
-			p.queue_free()
-	)
+
+
+func _process(delta: float) -> void:
+	for entry in _flash_pool:
+		var timer := float(entry.get("timer", 0.0))
+		if timer <= 0.0:
+			continue
+		var light := entry.get("light", null) as OmniLight3D
+		if light == null or not is_instance_valid(light):
+			entry["timer"] = 0.0
+			continue
+		timer -= delta
+		entry["timer"] = maxf(timer, 0.0)
+		if timer <= 0.0:
+			light.light_energy = 0.0
+			light.visible = false
+		else:
+			var dur := maxf(float(entry.get("duration", 0.16)), 0.04)
+			var k := clampf(timer / dur, 0.0, 1.0)
+			light.light_energy = float(entry.get("peak_energy", 6.5)) * k * k
+
+
+func _ensure_flash_pool(parent: Node) -> void:
+	if _flash_parent == parent and not _flash_pool.is_empty():
+		var first_l := _flash_pool[0].get("light", null) as OmniLight3D
+		if first_l != null and is_instance_valid(first_l):
+			return
+	for entry in _flash_pool:
+		var old_l := entry.get("light", null) as OmniLight3D
+		if old_l != null and is_instance_valid(old_l):
+			old_l.queue_free()
+	_flash_pool.clear()
+	_flash_parent = parent
+	_flash_idx = 0
+	for i in FLASH_POOL_SIZE:
+		var light := OmniLight3D.new()
+		light.name = "PooledImpactFlash_%d" % i
+		light.shadow_enabled = false
+		light.omni_attenuation = 1.3
+		light.light_specular = 1.0
+		light.light_volumetric_fog_energy = 2.2
+		light.light_energy = 0.0
+		light.omni_range = 7.5
+		light.visible = false
+		parent.add_child(light)
+		_flash_pool.append({
+			"light": light,
+			"timer": 0.0,
+			"duration": 0.16,
+			"peak_energy": 6.5,
+		})
+
+
+func spawn_impact_flash(pos: Vector3, color: Color = Color(0.45, 0.78, 1.0), energy: float = 6.5, light_range: float = 7.5, duration: float = 0.16) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null:
+		return
+	_ensure_flash_pool(parent)
+	if _flash_pool.is_empty():
+		return
+	var entry: Dictionary = _flash_pool[_flash_idx]
+	_flash_idx = (_flash_idx + 1) % _flash_pool.size()
+	var light := entry.get("light", null) as OmniLight3D
+	if light == null or not is_instance_valid(light):
+		return
+	var dur := maxf(duration, 0.04)
+	light.global_position = pos
+	light.light_color = color
+	light.omni_range = light_range
+	light.light_energy = energy
+	light.visible = true
+	entry["timer"] = dur
+	entry["duration"] = dur
+	entry["peak_energy"] = energy
 
 
 func spawn_force_ring(pos: Vector3, dir: Vector3, max_radius: float = 4.5) -> void:
@@ -108,31 +222,26 @@ func create_force_grip_aura() -> ForceGripAura:
 func create_fire_node(pos: Vector3, scale_factor: float = 1.0, cast_light: bool = true) -> Node3D:
 	var root := Node3D.new()
 	root.position = pos
-	# Layered turbulent FBM flame cards with varied height/speed & controlled AgX peak intensity.
-	var card_specs := [
-		{"w": 1.45, "h": 2.05, "y": 0.92, "spd": 2.15, "int": 2.15, "yaw": 0.0},
-		{"w": 1.15, "h": 1.72, "y": 0.78, "spd": 2.65, "int": 1.95, "yaw": 58.0},
-	]
-	for spec in card_specs:
-		var mi := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(float(spec["w"]) * scale_factor, float(spec["h"]) * scale_factor)
-		mi.mesh = quad
-		mi.position = Vector3(0.0, float(spec["y"]) * scale_factor, 0.0)
-		mi.rotation_degrees = Vector3(0.0, float(spec["yaw"]), 0.0)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if _fire_shader != null:
-			var sm := ShaderMaterial.new()
-			sm.shader = _fire_shader
-			sm.set_shader_parameter("speed", float(spec["spd"]))
-			sm.set_shader_parameter("intensity", float(spec["int"]))
-			mi.material_override = sm
-		root.add_child(mi)
+	var is_mobile := OS.has_feature("android") or OS.has_feature("mobile")
+	# Single crisp Y-billboard flame card (dropped overlapping duplicate card that doubled overdraw for zero gain).
+	var mi := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.48 * scale_factor, 2.08 * scale_factor)
+	mi.mesh = quad
+	mi.position = Vector3(0.0, 0.94 * scale_factor, 0.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _fire_shader != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = _fire_shader
+		sm.set_shader_parameter("speed", 2.25)
+		sm.set_shader_parameter("intensity", 2.35)
+		mi.material_override = sm
+	root.add_child(mi)
 
 	# Rising incandescent ember particles (soft feathered radial billboards)
 	var embers := GPUParticles3D.new()
 	embers.name = "FireEmbers"
-	embers.amount = 28
+	embers.amount = 14 if is_mobile else 28
 	embers.lifetime = 2.1
 	embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pm := ParticleProcessMaterial.new()
@@ -179,7 +288,7 @@ func create_fire_node(pos: Vector3, scale_factor: float = 1.0, cast_light: bool 
 	if _smoke_shader != null:
 		var smoke := GPUParticles3D.new()
 		smoke.name = "FireSmoke"
-		smoke.amount = 18
+		smoke.amount = 8 if is_mobile else 18
 		smoke.lifetime = 3.6
 		smoke.position = Vector3(0.0, 0.85 * scale_factor, 0.0)
 		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
