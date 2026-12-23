@@ -21,6 +21,5 @@ Per project policy, please review and answer these items when convenient (remind
 - **Files:** `clone-trooper-appo-phase2.zip`, `clone-trooper-dogma-phase2.zip`, `clone-trooper-hardcase-phase2.zip`, `clone-trooper-kix-phase2.zip`, `clone-trooper-tup-phase2.zip`
 - **Resolution:** User confirmed players should be able to choose among all 6 501st Phase II Clone Trooper skins (Standard 501st, Appo, Dogma, Hardcase, Kix, and Tup). All 5 additional skins are being unpacked, integrated into the character customizer, verified, and queued for post-verification zip cleanup.
 
-## 4. GitHub Repository Creation & Sync (`Luuke42/order66`)
-- **Status:** The fine-grained PAT in `Documents/luuke_access.txt` authenticated as `Luuke42`, but returned **HTTP 403** on `POST /user/repos` (missing `Administration: Read and write` / repo-creation permission). All milestone commits are safely saved locally on `main` with `origin` pointing to `https://github.com/Luuke42/order66.git`.
-- **Action Needed:** Create an empty `Luuke42/order66` repository on GitHub (or grant repo-creation permission to the PAT) so `git push -u origin main` can sync everything.
+## 4. GitHub Repository Creation & Sync (`Luuke42/66`) — RESOLVED
+- **Resolution:** User provided `https://github.com/Luuke42/66`. Remote `origin` updated to `https://github.com/Luuke42/66.git` and `main` (v1.0.0) synced to GitHub.
