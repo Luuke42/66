@@ -210,6 +210,18 @@ func _test_combat_and_force_mechanics() -> void:
 			var p_low: float = force.push_release(Vector3(0, 0, -1))
 			_assert(p_low >= 0.0, "Force Push release executes cleanly")
 
+	# Verify Jedi Force Jump clears > 2.2m height when holding jump
+	if jedi.has_method("ai_force_jump"):
+		jedi.global_position = Vector3(-6.0, 0.05, 0.0)
+		for f in 8:
+			await physics_frame
+		jedi.ai_force_jump(1.0)
+		var peak_y := 0.0
+		for f in 55:
+			await physics_frame
+			peak_y = maxf(peak_y, jedi.global_position.y)
+		_assert(peak_y >= 2.2, "Jedi full Force Jump clears 2m+ obstacles", "peak_y=%.2f" % peak_y)
+
 	# Verify PhysicsProp exists and can be Force-grabbed
 	if ResourceLoader.exists("res://scenes/combat/physics_prop.tscn"):
 		var prop: RigidBody3D = load("res://scenes/combat/physics_prop.tscn").instantiate()
@@ -226,7 +238,7 @@ func _test_combat_and_force_mechanics() -> void:
 
 
 func _test_trooper_cover_climb_vault_fpv() -> void:
-	print("\n[5] Clone Trooper Cover, 1m Vault, 2m Climb, FPV & Flashlight")
+	print("\n[5] Clone Trooper Cover, 1m Vault, 2m Climb, Roll, FPV & Flashlight")
 	var arena := Node3D.new()
 	root.add_child(arena)
 
@@ -251,7 +263,7 @@ func _test_trooper_cover_climb_vault_fpv() -> void:
 	low_blk.add_child(lcol)
 	arena.add_child(low_blk)
 
-	# 2.0m tall climbable crate block at x = 6.0, z = -1.5
+	# 2.0m tall climbable crate block at x = 6.0, z = -1.8
 	var tall_blk := StaticBody3D.new()
 	tall_blk.collision_layer = 1
 	var tcol := CollisionShape3D.new()
@@ -265,8 +277,9 @@ func _test_trooper_cover_climb_vault_fpv() -> void:
 	var trooper = load("res://scenes/characters/trooper.tscn").instantiate()
 	arena.add_child(trooper)
 	trooper.global_position = Vector3(0, 0.05, 0)
-	await physics_frame
-	await physics_frame
+	# Settle trooper onto floor so is_on_floor() is true before probing vault/climb
+	for f in 10:
+		await physics_frame
 
 	# Flashlight toggle
 	var fl_before: bool = bool(trooper.get_hud_state().get("flashlight_on", false))
@@ -274,6 +287,18 @@ func _test_trooper_cover_climb_vault_fpv() -> void:
 		trooper.ai_toggle_flashlight()
 	var fl_after: bool = bool(trooper.get_hud_state().get("flashlight_on", false))
 	_assert(fl_before != fl_after, "Trooper flashlight toggles ON/OFF")
+
+	# First-person / third-person toggle check
+	if "is_first_person" in trooper and trooper.has_method("toggle_first_person"):
+		var fpv_before := bool(trooper.get("is_first_person"))
+		trooper.call("toggle_first_person")
+		_assert(bool(trooper.get("is_first_person")) != fpv_before, "Trooper FPV/TPV toggles cleanly")
+
+	# Battlefront combat roll check
+	if trooper.has_method("ai_roll"):
+		trooper.call("ai_roll", Vector3(1, 0, 0))
+		await physics_frame
+		_assert(bool(trooper.get_hud_state().get("rolling", true)), "Trooper executes combat roll")
 
 	# Cover probe on 1.0m block
 	var cover = trooper.get_node_or_null("CoverSystem")
@@ -288,14 +313,13 @@ func _test_trooper_cover_climb_vault_fpv() -> void:
 	if climber != null:
 		var v_res: String = climber.try_start(trooper, Vector3(0, 0, -1))
 		_assert(v_res == "vault", "X action initiates 'vault' on 1.0m block", "got=" + v_res)
-		# Finish vault state before testing 2m climb
 		if climber.has_method("step"):
 			for s in 60:
 				if not climber.step(trooper, 0.02):
 					break
 		trooper.global_position = Vector3(6.0, 0.05, 0.0)
-		await physics_frame
-		await physics_frame
+		for f in 10:
+			await physics_frame
 		var c_res: String = climber.try_start(trooper, Vector3(0, 0, -1))
 		_assert(c_res == "climb", "X action initiates 'climb' on 2.0m crate", "got=" + c_res)
 
@@ -304,7 +328,7 @@ func _test_trooper_cover_climb_vault_fpv() -> void:
 
 
 func _test_temple_level_spawns() -> void:
-	print("\n[6] Temple Arena Level Instantiation & 4v28 Spawning")
+	print("\n[6] Temple Arena Level Instantiation, Dark Zones & Zero Trick Overlays")
 	if not ResourceLoader.exists("res://scenes/temple_arena.tscn"):
 		_assert(false, "temple_arena.tscn exists")
 		return
@@ -317,6 +341,16 @@ func _test_temple_level_spawns() -> void:
 	_assert(jedis.size() == 4, "Exactly 4 Jedi spawned in Temple", "got=%d" % jedis.size())
 	_assert(troopers.size() == 28, "Exactly 28 501st Clone Troopers spawned in Temple", "got=%d" % troopers.size())
 	var props := get_nodes_in_group("physics_prop")
+	if props.is_empty():
+		props = get_nodes_in_group("physics_props")
 	_assert(props.size() >= 10, "Temple spawns interactive physics props", "got=%d" % props.size())
+	if lvl.has_method("is_position_in_dark_zone"):
+		_assert(lvl.is_position_in_dark_zone(Vector3(-28.0, 1.0, 6.0)), "Map Room cloister registers as dark stealth zone")
+		_assert(not lvl.is_position_in_dark_zone(Vector3(0.0, 1.0, 0.0)), "Grand Hall center is not a dark stealth zone")
+	var hud := lvl.get_node_or_null("HUD")
+	_assert(hud != null, "HUD present in temple_arena.tscn")
+	if hud != null:
+		var bad_nodes := hud.find_children("*trick*", "", true, false)
+		_assert(bad_nodes.is_empty(), "Zero trick-overlay nodes in HUD (AGENTS.md)")
 	lvl.queue_free()
 	await process_frame

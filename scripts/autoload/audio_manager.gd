@@ -8,13 +8,14 @@ const SFX_NAMES := [
 	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
 	"footstep_jedi", "footstep_trooper", "dodge_roll", "vault_climb",
 	"melee_bash", "fire_crackle", "night_wind", "flashlight_click",
-	"victory_jedi", "victory_trooper",
+	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
 
 var _streams: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _pool_idx: int = 0
 var _player_2d: AudioStreamPlayer
+var _music_player: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -30,6 +31,30 @@ func _ready() -> void:
 		_pool_3d.append(p)
 	_player_2d = AudioStreamPlayer.new()
 	add_child(_player_2d)
+	_music_player = AudioStreamPlayer.new()
+	_music_player.finished.connect(func():
+		if is_instance_valid(_music_player) and _music_player.stream != null and DisplayServer.get_name() != "headless":
+			_music_player.play()
+	)
+	add_child(_music_player)
+
+
+func play_music(track_name: String = "temple_ambient_theme", volume_db: float = -18.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var stream: AudioStream = _streams.get(track_name, null)
+	if stream == null:
+		return
+	if _music_player.stream == stream and _music_player.playing:
+		return
+	_music_player.stream = stream
+	_music_player.volume_db = volume_db
+	_music_player.play()
+
+
+func stop_music() -> void:
+	if is_instance_valid(_music_player):
+		_music_player.stop()
 
 
 func get_stream(sfx_name: String) -> AudioStream:
