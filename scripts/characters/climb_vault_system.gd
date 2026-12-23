@@ -17,7 +17,7 @@ signal action_finished(action_type: String)
 
 const COLLISION_MASK := 1 | 4
 const PROBE_DISTANCE := 1.25
-const VAULT_MIN_HEIGHT := 0.40
+const VAULT_MIN_HEIGHT := 0.55
 const VAULT_MAX_HEIGHT := 1.32
 const CLIMB_MAX_HEIGHT := 2.35
 const VAULT_LANDING_ROOM := 0.75
@@ -119,6 +119,15 @@ func probe(body: CharacterBody3D, forward: Vector3) -> Dictionary:
 	if wall_dist == INF:
 		return none
 
+	# Reject staircases directly ahead: if a 0.65m ray travels >= 0.28m further back than a 0.36m ray, it is a stair flight.
+	var stair_lo := _ray(space, origin + Vector3.UP * 0.36, origin + Vector3.UP * 0.36 + f * (PROBE_DISTANCE + 0.3))
+	var stair_hi := _ray(space, origin + Vector3.UP * 0.65, origin + Vector3.UP * 0.65 + f * (PROBE_DISTANCE + 0.3))
+	if not stair_lo.is_empty():
+		var d_lo := _flat_len((stair_lo["position"] as Vector3) - origin)
+		var d_hi := INF if stair_hi.is_empty() else _flat_len((stair_hi["position"] as Vector3) - origin)
+		if d_hi >= d_lo + 0.28:
+			return none
+
 	# 2) Measure the obstacle top just behind the face.
 	var top := _find_top(space, origin + f * (wall_dist + 0.2), origin.y)
 	if top.is_empty():
@@ -126,6 +135,8 @@ func probe(body: CharacterBody3D, forward: Vector3) -> Dictionary:
 	var top_y: float = top["position"].y
 	var height := top_y - origin.y
 	if height < VAULT_MIN_HEIGHT or height > CLIMB_MAX_HEIGHT:
+		return none
+	if body.is_on_floor() and body.get_floor_normal().y < 0.96 and height < 0.90:
 		return none
 	# The face must actually end at top_y (rejects walls whose down-ray started inside geometry).
 	var over_from := origin + Vector3.UP * (height + 0.12)

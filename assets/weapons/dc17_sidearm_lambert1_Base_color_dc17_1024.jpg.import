@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://diqm65xksyp1k"
 path.s3tc="res://.godot/imported/dc17_sidearm_lambert1_Base_color_dc17_1024.jpg-76c0027b1d98bcdccbf6593df95b154a.s3tc.ctex"
+path.etc2="res://.godot/imported/dc17_sidearm_lambert1_Base_color_dc17_1024.jpg-76c0027b1d98bcdccbf6593df95b154a.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/dc17_sidearm_lambert1_Base_color_dc17_1024.jpg"
-dest_files=["res://.godot/imported/dc17_sidearm_lambert1_Base_color_dc17_1024.jpg-76c0027b1d98bcdccbf6593df95b154a.s3tc.ctex"]
+dest_files=["res://.godot/imported/dc17_sidearm_lambert1_Base_color_dc17_1024.jpg-76c0027b1d98bcdccbf6593df95b154a.s3tc.ctex", "res://.godot/imported/dc17_sidearm_lambert1_Base_color_dc17_1024.jpg-76c0027b1d98bcdccbf6593df95b154a.etc2.ctex"]
 
 [params]
 

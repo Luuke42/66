@@ -1,0 +1,196 @@
+class_name VRSpatialUI
+extends Node3D
+## Projects a 2D Control UI scene onto a floating 3D VR panel with dual controller laser pointers.
+
+const VIEWPORT_SIZE := Vector2i(1280, 720)
+const PANEL_WIDTH := 2.2
+const PANEL_HEIGHT := 1.2375 # 16:9
+const PANEL_DISTANCE := 2.4
+
+var viewport: SubViewport = null
+var screen_mesh: MeshInstance3D = null
+var _laser_line: MeshInstance3D = null
+var _hit_dot: MeshInstance3D = null
+var _right_ctrl: XRController3D = null
+var _left_ctrl: XRController3D = null
+var _last_uv: Vector2 = Vector2(0.5, 0.5)
+var _trigger_down: bool = false
+var _hosted_control: Control = null
+
+
+func _ready() -> void:
+	_build_panel()
+	_build_laser()
+
+
+func host_control(ctrl: Control) -> void:
+	if viewport == null:
+		_build_panel()
+	if _hosted_control != null and is_instance_valid(_hosted_control):
+		if _hosted_control.get_parent() == viewport:
+			viewport.remove_child(_hosted_control)
+	_hosted_control = ctrl
+	if ctrl != null:
+		if ctrl.get_parent() != null:
+			ctrl.get_parent().remove_child(ctrl)
+		viewport.add_child(ctrl)
+		ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ctrl.size = Vector2(VIEWPORT_SIZE.x, VIEWPORT_SIZE.y)
+
+
+func set_controllers(left_c: XRController3D, right_c: XRController3D) -> void:
+	_left_ctrl = left_c
+	_right_ctrl = right_c
+
+
+func place_in_front_of(cam: Node3D) -> void:
+	if cam == null or not cam.is_inside_tree():
+		position = Vector3(0.0, 1.55, -PANEL_DISTANCE)
+		return
+	var fwd := -cam.global_basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3.FORWARD
+	fwd = fwd.normalized()
+	global_position = cam.global_position + fwd * PANEL_DISTANCE
+	look_at(cam.global_position, Vector3.UP)
+	rotate_object_local(Vector3.UP, PI)
+
+
+func _build_panel() -> void:
+	if viewport != null:
+		return
+	viewport = SubViewport.new()
+	viewport.name = "SpatialUIViewport"
+	viewport.size = VIEWPORT_SIZE
+	viewport.transparent_bg = true
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(viewport)
+
+	# Subtle beveled slate frame behind the screen
+	var frame := MeshInstance3D.new()
+	frame.name = "SpatialUIFrame"
+	var fm := BoxMesh.new()
+	fm.size = Vector3(PANEL_WIDTH + 0.06, PANEL_HEIGHT + 0.06, 0.025)
+	frame.mesh = fm
+	frame.position = Vector3(0.0, 0.0, -0.02)
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(0.05, 0.07, 0.11, 0.92)
+	fmat.roughness = 0.32
+	fmat.metallic = 0.72
+	frame.material_override = fmat
+	add_child(frame)
+
+	screen_mesh = MeshInstance3D.new()
+	screen_mesh.name = "SpatialUIScreen"
+	var qm := QuadMesh.new()
+	qm.size = Vector2(PANEL_WIDTH, PANEL_HEIGHT)
+	screen_mesh.mesh = qm
+	screen_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = viewport.get_texture()
+	screen_mesh.material_override = mat
+	add_child(screen_mesh)
+
+
+func _build_laser() -> void:
+	_laser_line = MeshInstance3D.new()
+	_laser_line.name = "PointerLaser"
+	_laser_line.top_level = true
+	_laser_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.0025
+	cyl.bottom_radius = 0.0025
+	cyl.height = 1.0
+	cyl.radial_segments = 12
+	_laser_line.mesh = cyl
+	var lm := StandardMaterial3D.new()
+	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lm.albedo_color = Color(0.32, 0.85, 1.0, 0.85)
+	_laser_line.material_override = lm
+	_laser_line.visible = false
+	add_child(_laser_line)
+
+	_hit_dot = MeshInstance3D.new()
+	_hit_dot.name = "PointerDot"
+	_hit_dot.top_level = true
+	_hit_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sm := SphereMesh.new()
+	sm.radius = 0.014
+	sm.height = 0.028
+	sm.radial_segments = 16
+	sm.rings = 8
+	_hit_dot.mesh = sm
+	_hit_dot.material_override = lm
+	_hit_dot.visible = false
+	add_child(_hit_dot)
+
+
+func _process(_delta: float) -> void:
+	if not visible or screen_mesh == null or not is_inside_tree():
+		if _laser_line != null:
+			_laser_line.visible = false
+		if _hit_dot != null:
+			_hit_dot.visible = false
+		return
+	var ctrl: XRController3D = _right_ctrl if _right_ctrl != null and is_instance_valid(_right_ctrl) else _left_ctrl
+	if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_inside_tree():
+		return
+
+	var origin := ctrl.global_position
+	var dir := (-ctrl.global_basis.z).normalized()
+	var plane_n := screen_mesh.global_basis.z.normalized()
+	var denom := dir.dot(plane_n)
+	if absf(denom) < 0.001:
+		_laser_line.visible = false
+		_hit_dot.visible = false
+		return
+	var t := (screen_mesh.global_position - origin).dot(plane_n) / denom
+	if t <= 0.05 or t > 8.0:
+		_laser_line.visible = false
+		_hit_dot.visible = false
+		return
+	var hit := origin + dir * t
+	var local_hit := screen_mesh.to_local(hit)
+	var u := (local_hit.x / PANEL_WIDTH) + 0.5
+	var v := 0.5 - (local_hit.y / PANEL_HEIGHT)
+	var inside := u >= 0.0 and u <= 1.0 and v >= 0.0 and v <= 1.0
+
+	_laser_line.visible = true
+	_laser_line.global_position = origin.lerp(hit, 0.5)
+	_laser_line.scale = Vector3(1.0, t, 1.0)
+	var ref := Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+	var x := dir.cross(ref).normalized()
+	var z := x.cross(dir).normalized()
+	_laser_line.global_basis = Basis(x, dir, z)
+	_hit_dot.visible = inside
+	if inside:
+		_hit_dot.global_position = hit + plane_n * 0.006
+		_inject_pointer(Vector2(u * VIEWPORT_SIZE.x, v * VIEWPORT_SIZE.y), ctrl)
+
+
+func _inject_pointer(vp_pos: Vector2, ctrl: XRController3D) -> void:
+	if viewport == null:
+		return
+	var motion := InputEventMouseMotion.new()
+	motion.position = vp_pos
+	motion.global_position = vp_pos
+	motion.relative = vp_pos - _last_uv
+	_last_uv = vp_pos
+	viewport.push_input(motion)
+
+	var trig: float = ctrl.get_float("trigger") if ctrl.has_method("get_float") else 0.0
+	var down := trig >= 0.65
+	if down != _trigger_down:
+		_trigger_down = down
+		var btn := InputEventMouseButton.new()
+		btn.button_index = MOUSE_BUTTON_LEFT
+		btn.pressed = down
+		btn.position = vp_pos
+		btn.global_position = vp_pos
+		viewport.push_input(btn)
+		if down:
+			XRManager.trigger_haptic("right" if ctrl == _right_ctrl else "left", 0.25, 0.04)

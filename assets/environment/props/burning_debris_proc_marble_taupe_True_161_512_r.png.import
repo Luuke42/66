@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://w1molpnhmwpv"
 path.s3tc="res://.godot/imported/burning_debris_proc_marble_taupe_True_161_512_r.png-14bed63aed1ba74fa58e2334f00ee59d.s3tc.ctex"
+path.etc2="res://.godot/imported/burning_debris_proc_marble_taupe_True_161_512_r.png-14bed63aed1ba74fa58e2334f00ee59d.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/burning_debris_proc_marble_taupe_True_161_512_r.png"
-dest_files=["res://.godot/imported/burning_debris_proc_marble_taupe_True_161_512_r.png-14bed63aed1ba74fa58e2334f00ee59d.s3tc.ctex"]
+dest_files=["res://.godot/imported/burning_debris_proc_marble_taupe_True_161_512_r.png-14bed63aed1ba74fa58e2334f00ee59d.s3tc.ctex", "res://.godot/imported/burning_debris_proc_marble_taupe_True_161_512_r.png-14bed63aed1ba74fa58e2334f00ee59d.etc2.ctex"]
 
 [params]
 

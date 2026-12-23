@@ -1,10 +1,11 @@
 # Order 66: Fall of the Temple -- Architecture Specification
 
-Version: `1.2.3`
+Version: `1.3.0`
 
 ## 1. Engine & Physics Configuration
 
-- **Engine:** Godot 4.8 (Forward+, Vulkan rendering on PC)
+- **Engine:** Godot 4.8 (Forward+ Vulkan on PC/PCVR; Mobile Vulkan + ETC2/ASTC on Meta Quest 3 Standalone; OpenXR + `godot_openxr_vendors` v5.x)
+- **Quest 3 Mobile Budget:** 18 active 501st Clone Troopers (28 on PC/PCVR), max 3 dynamic fire OmniLights (6 on PC), 40 ambient ash particles (110 on PC), SSAO/SSIL/SSR/volumetric fog disabled on mobile, dynamic foveation level 2, 90 Hz / 72 Hz refresh target.
 - **Physics:** Jolt Physics (`60 Hz` tick rate, `9.81 m/s^2` gravity)
 - **Target Hardware Budget:** NVIDIA GeForce GTX 1650 (4 GB VRAM) @ 1600x900
 - **Asset Format:** Binary glTF 2.0 (`.glb`) exported from Blender 5.3.1 with packed PBR textures

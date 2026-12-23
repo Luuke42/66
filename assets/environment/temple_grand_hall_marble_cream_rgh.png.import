@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://de0to5e4ihviu"
 path.s3tc="res://.godot/imported/temple_grand_hall_marble_cream_rgh.png-1242c10c7cb7ac7f4020a7b34c7e1344.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_marble_cream_rgh.png-1242c10c7cb7ac7f4020a7b34c7e1344.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_marble_cream_rgh.png"
-dest_files=["res://.godot/imported/temple_grand_hall_marble_cream_rgh.png-1242c10c7cb7ac7f4020a7b34c7e1344.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_marble_cream_rgh.png-1242c10c7cb7ac7f4020a7b34c7e1344.s3tc.ctex", "res://.godot/imported/temple_grand_hall_marble_cream_rgh.png-1242c10c7cb7ac7f4020a7b34c7e1344.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bp52fstdbkyj6"
 path.s3tc="res://.godot/imported/republic_crate_low_proc_repcrate_hardware_522_512_n.png-50d2cab4018a5a03e5af2ed9c29cb2e7.s3tc.ctex"
+path.etc2="res://.godot/imported/republic_crate_low_proc_repcrate_hardware_522_512_n.png-50d2cab4018a5a03e5af2ed9c29cb2e7.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/republic_crate_low_proc_repcrate_hardware_522_512_n.png"
-dest_files=["res://.godot/imported/republic_crate_low_proc_repcrate_hardware_522_512_n.png-50d2cab4018a5a03e5af2ed9c29cb2e7.s3tc.ctex"]
+dest_files=["res://.godot/imported/republic_crate_low_proc_repcrate_hardware_522_512_n.png-50d2cab4018a5a03e5af2ed9c29cb2e7.s3tc.ctex", "res://.godot/imported/republic_crate_low_proc_repcrate_hardware_522_512_n.png-50d2cab4018a5a03e5af2ed9c29cb2e7.etc2.ctex"]
 
 [params]
 

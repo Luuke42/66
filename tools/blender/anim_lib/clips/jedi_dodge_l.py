@@ -49,7 +49,7 @@ TOTAL_FRAMES = 38
 
 # Exact collinear two-handed saber grip matching hilt_guardian attachment on RightHand +X
 HILT_GRIP_SEP = 0.132
-PALM_AXIS_OFFSET = 0.050  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.025 m)
+PALM_AXIS_OFFSET = 0.040  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.020 m)
 
 
 def _smoothstep(edge0: float, edge1: float, x: float) -> float:
@@ -635,7 +635,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         R_lh = build_hand_world_R("L", blade_dir, -palm_hint, prev_palm=prev_l_palm)
 
         # Exact collinear hilt alignment (0.00 mm palm-center separation off RightHand +X)
-        lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET
+        lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET - R_rh.col[1] * 0.006
 
         solve_arm_ik(rig, world_R, p_spine2, "R", hilt_pos, r_ep, R_rh, shrug)
         solve_arm_ik(rig, world_R, p_spine2, "L", lh_pos, l_ep, R_lh, shrug)

@@ -68,6 +68,27 @@ func _capture_all() -> void:
 	var cust = load("res://scenes/ui/jedi_customizer.tscn").instantiate()
 	root.add_child(cust)
 	await _save_shot("02_jedi_customizer.png")
+	# 2d. Close-up of Jedi hands wrapping around the lightsaber hilt inside the live studio viewport
+	var studio_cam := cust.find_child("StudioCamera", true, false) as Camera3D
+	if studio_cam == null:
+		for n in cust.find_children("*", "Camera3D", true, false):
+			studio_cam = n as Camera3D
+			break
+	if studio_cam != null:
+		var saved_pos := studio_cam.global_position
+		var saved_basis := studio_cam.global_transform.basis
+		var saved_fov := studio_cam.fov
+		var skel_c: Skeleton3D = cust.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D if cust.find_children("*", "Skeleton3D", true, false).size() > 0 else null
+		if skel_c != null:
+			var rh_idx := skel_c.find_bone("RightHand")
+			var lh_idx := skel_c.find_bone("LeftHand")
+			var hands_mid := skel_c.global_transform * ((skel_c.get_bone_global_pose(rh_idx).origin + skel_c.get_bone_global_pose(lh_idx).origin) * 0.5)
+			studio_cam.fov = 34.0
+			studio_cam.global_position = hands_mid + Vector3(0.28, 0.10, 0.42)
+			studio_cam.look_at(hands_mid + Vector3(0.0, 0.02, 0.0), Vector3.UP)
+			await _save_shot("08b_jedi_hands_hilt_closeup.png")
+			studio_cam.global_transform = Transform3D(saved_basis, saved_pos)
+			studio_cam.fov = saved_fov
 	if cust.has_method("set_jedi_wear_robe"):
 		cust.call("set_jedi_wear_robe", false)
 		await _wait_frames(8)
@@ -129,5 +150,117 @@ func _capture_all() -> void:
 		await _save_shot("09_trooper_cover_and_fpv.png")
 
 	arena.queue_free()
+	await _wait_frames(3)
+
+	# 10. VR Hands & Weapons Studio Preview (501st Clone gauntlet + DC-15S & Jedi leather gauntlet + ignited hilt + wrist HUD)
+	await _capture_vr_hands_preview()
 	print("[CAPTURE] Complete.")
 	quit(0)
+
+
+func _capture_vr_hands_preview() -> void:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1600, 900)
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+
+	var studio := Node3D.new()
+	vp.add_child(studio)
+
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.032, 0.042, 0.068)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.32, 0.40, 0.56)
+	env.ambient_light_energy = 0.72
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.glow_enabled = true
+	env.glow_intensity = 0.52
+	env.glow_hdr_threshold = 1.15
+	we.environment = env
+	studio.add_child(we)
+
+	var key_l := DirectionalLight3D.new()
+	key_l.rotation_degrees = Vector3(-34.0, 28.0, 0.0)
+	key_l.light_color = Color(1.0, 0.94, 0.86)
+	key_l.light_energy = 2.0
+	studio.add_child(key_l)
+
+	var rim_l := DirectionalLight3D.new()
+	rim_l.rotation_degrees = Vector3(-18.0, -148.0, 0.0)
+	rim_l.light_color = Color(0.45, 0.72, 1.0)
+	rim_l.light_energy = 1.4
+	studio.add_child(rim_l)
+
+	# Left pair: 501st Clone right gauntlet holding DC-15S + left Clone gauntlet showing wrist micro-HUD
+	var hv_script := load("res://scripts/vr/vr_hand_visual.gd") as Script
+	var saber_script := load("res://scripts/combat/lightsaber.gd") as Script
+
+	var clone_grp := Node3D.new()
+	clone_grp.position = Vector3(-0.34, 0.0, 0.0)
+	studio.add_child(clone_grp)
+
+	var c_right := hv_script.new() as Node3D
+	c_right.call("configure", "right", "trooper")
+	c_right.position = Vector3(0.0, 0.06, 0.0)
+	c_right.rotation_degrees = Vector3(6.0, -34.0, -6.0)
+	c_right.call("set_grip_pose", 0.92, 0.45, true)
+	clone_grp.add_child(c_right)
+
+	if ResourceLoader.exists("res://assets/weapons/dc15s_blaster.glb"):
+		var blaster := (load("res://assets/weapons/dc15s_blaster.glb") as PackedScene).instantiate() as Node3D
+		if blaster != null:
+			blaster.transform = Transform3D.IDENTITY
+			c_right.add_child(blaster)
+
+	var c_left := hv_script.new() as Node3D
+	c_left.call("configure", "left", "trooper")
+	c_left.position = Vector3(0.08, -0.17, 0.14)
+	c_left.rotation_degrees = Vector3(8.0, -108.0, 14.0)
+	c_left.call("set_grip_pose", 0.30, 0.15, false)
+	c_left.call("update_wrist_hud", 0.86, 1.0, false, true, true)
+	clone_grp.add_child(c_left)
+
+	# Right pair: Jedi right leather gauntlet holding ignited Guardian lightsaber + left Jedi gauntlet showing HP/Force wrist HUD
+	var jedi_grp := Node3D.new()
+	jedi_grp.position = Vector3(0.32, 0.0, 0.0)
+	studio.add_child(jedi_grp)
+
+	var j_right := hv_script.new() as Node3D
+	j_right.call("configure", "right", "jedi")
+	j_right.position = Vector3(-0.06, 0.04, 0.02)
+	j_right.rotation_degrees = Vector3(8.0, 26.0, 8.0)
+	j_right.call("set_grip_pose", 0.96, 0.90, true)
+	jedi_grp.add_child(j_right)
+
+	var saber := saber_script.new() as Node3D
+	j_right.add_child(saber)
+	saber.call("configure", "res://assets/weapons/hilt_guardian.glb", Color(0.18, 0.56, 1.0))
+	saber.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-24.0)), Vector3(0.0, 0.0, -0.012))
+	saber.call("ignite", true)
+
+	var j_left := hv_script.new() as Node3D
+	j_left.call("configure", "left", "jedi")
+	j_left.position = Vector3(0.04, -0.17, 0.14)
+	j_left.rotation_degrees = Vector3(8.0, -108.0, 14.0)
+	j_left.call("set_grip_pose", 0.30, 0.18, false)
+	j_left.call("update_wrist_hud", 0.92, 0.72, true, false, false)
+	jedi_grp.add_child(j_left)
+
+	var cam := Camera3D.new()
+	cam.fov = 38.0
+	cam.position = Vector3(0.0, 0.24, 1.12)
+	studio.add_child(cam)
+	cam.look_at(Vector3(0.0, 0.02, -0.02), Vector3.UP)
+	cam.current = true
+
+	await _wait_frames(12)
+	var img := vp.get_texture().get_image()
+	var path := OUT_DIR.path_join("10_vr_hands_weapons_preview.png")
+	var err := img.save_png(path)
+	print("[CAPTURE] 10_vr_hands_weapons_preview.png (%dx%d, err=%d)" % [img.get_width(), img.get_height(), err])
+	vp.queue_free()
+	await _wait_frames(2)

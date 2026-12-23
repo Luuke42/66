@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cohio0xciskh8"
 path.s3tc="res://.godot/imported/temple_bench_proc_marble_cream_False_131_512_r.png-c3133f1d5e37d6220f6dd1c64afb7700.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_bench_proc_marble_cream_False_131_512_r.png-c3133f1d5e37d6220f6dd1c64afb7700.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/temple_bench_proc_marble_cream_False_131_512_r.png"
-dest_files=["res://.godot/imported/temple_bench_proc_marble_cream_False_131_512_r.png-c3133f1d5e37d6220f6dd1c64afb7700.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_bench_proc_marble_cream_False_131_512_r.png-c3133f1d5e37d6220f6dd1c64afb7700.s3tc.ctex", "res://.godot/imported/temple_bench_proc_marble_cream_False_131_512_r.png-c3133f1d5e37d6220f6dd1c64afb7700.etc2.ctex"]
 
 [params]
 

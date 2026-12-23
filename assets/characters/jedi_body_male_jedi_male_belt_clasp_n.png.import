@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cxixh80y2jlb1"
 path.s3tc="res://.godot/imported/jedi_body_male_jedi_male_belt_clasp_n.png-f9d8fb87655ce41660422cf346125115.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_male_jedi_male_belt_clasp_n.png-f9d8fb87655ce41660422cf346125115.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_male_jedi_male_belt_clasp_n.png"
-dest_files=["res://.godot/imported/jedi_body_male_jedi_male_belt_clasp_n.png-f9d8fb87655ce41660422cf346125115.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_male_jedi_male_belt_clasp_n.png-f9d8fb87655ce41660422cf346125115.s3tc.ctex", "res://.godot/imported/jedi_body_male_jedi_male_belt_clasp_n.png-f9d8fb87655ce41660422cf346125115.etc2.ctex"]
 
 [params]
 

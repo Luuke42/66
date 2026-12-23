@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://d3b76e4y5k13j"
 path.s3tc="res://.godot/imported/temple_map_room_blast_door_nrm.png-aa887b5fba46fe9d65b472e4044b8390.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_map_room_blast_door_nrm.png-aa887b5fba46fe9d65b472e4044b8390.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_map_room_blast_door_nrm.png"
-dest_files=["res://.godot/imported/temple_map_room_blast_door_nrm.png-aa887b5fba46fe9d65b472e4044b8390.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_map_room_blast_door_nrm.png-aa887b5fba46fe9d65b472e4044b8390.s3tc.ctex", "res://.godot/imported/temple_map_room_blast_door_nrm.png-aa887b5fba46fe9d65b472e4044b8390.etc2.ctex"]
 
 [params]
 

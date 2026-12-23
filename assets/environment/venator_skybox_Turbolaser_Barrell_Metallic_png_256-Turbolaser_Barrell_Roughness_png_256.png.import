@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dunfyd0sftl4b"
 path.s3tc="res://.godot/imported/venator_skybox_Turbolaser_Barrell_Metallic_png_256-Turbolaser_Barrell_Roughness_png_256.png-2ef02ec381c33548b34e7fe2515fe402.s3tc.ctex"
+path.etc2="res://.godot/imported/venator_skybox_Turbolaser_Barrell_Metallic_png_256-Turbolaser_Barrell_Roughness_png_256.png-2ef02ec381c33548b34e7fe2515fe402.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/venator_skybox_Turbolaser_Barrell_Metallic_png_256-Turbolaser_Barrell_Roughness_png_256.png"
-dest_files=["res://.godot/imported/venator_skybox_Turbolaser_Barrell_Metallic_png_256-Turbolaser_Barrell_Roughness_png_256.png-2ef02ec381c33548b34e7fe2515fe402.s3tc.ctex"]
+dest_files=["res://.godot/imported/venator_skybox_Turbolaser_Barrell_Metallic_png_256-Turbolaser_Barrell_Roughness_png_256.png-2ef02ec381c33548b34e7fe2515fe402.s3tc.ctex", "res://.godot/imported/venator_skybox_Turbolaser_Barrell_Metallic_png_256-Turbolaser_Barrell_Roughness_png_256.png-2ef02ec381c33548b34e7fe2515fe402.etc2.ctex"]
 
 [params]
 

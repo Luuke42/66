@@ -431,29 +431,30 @@ def build_hand_world_R(
 
 def get_finger_preset_params(side: str, preset: str) -> List[Tuple[float, float, float, float]]:
     """Return 5x4 finger joint angles (j1, j2, j3, spread_z) in degrees for continuous blending."""
+    s = 1.0 if side == "R" else -1.0
     if preset == "grip_saber":
         return [
-            (38.0, 26.0, 18.0, -18.0 if side == "R" else 18.0),
-            (72.0, 78.0, 52.0, 0.0),
-            (78.0, 82.0, 56.0, 0.0),
-            (80.0, 84.0, 58.0, 0.0),
-            (82.0, 82.0, 56.0, 0.0),
+            (14.0, 16.0, 12.0, 44.0 * s),
+            (84.0, 94.0, 62.0, 0.0),
+            (88.0, 98.0, 66.0, 0.0),
+            (90.0, 98.0, 66.0, 0.0),
+            (92.0, 96.0, 64.0, 0.0),
         ]
     if preset == "grip_rifle_r":
         return [
-            (34.0, 22.0, 14.0, -16.0),
+            (14.0, 14.0, 10.0, 26.0),
             (22.0, 38.0, 24.0, -4.0),
-            (74.0, 80.0, 54.0, 0.0),
-            (78.0, 82.0, 56.0, 0.0),
-            (80.0, 80.0, 54.0, 0.0),
+            (78.0, 86.0, 58.0, 0.0),
+            (82.0, 88.0, 60.0, 0.0),
+            (84.0, 86.0, 58.0, 0.0),
         ]
     if preset == "grip_rifle_l":
         return [
-            (24.0, 16.0, 10.0, 14.0),
-            (46.0, 56.0, 36.0, 2.0),
-            (52.0, 62.0, 40.0, 0.0),
-            (56.0, 64.0, 42.0, -2.0),
-            (58.0, 62.0, 40.0, -4.0),
+            (12.0, 12.0, 10.0, -26.0),
+            (52.0, 64.0, 42.0, 2.0),
+            (58.0, 68.0, 44.0, 0.0),
+            (62.0, 70.0, 46.0, -2.0),
+            (64.0, 68.0, 44.0, -4.0),
         ]
     if preset == "force_open":
         s = 1.0 if side == "L" else -1.0
@@ -511,13 +512,16 @@ def apply_finger_preset(
     else:
         params = get_finger_preset_params(side, str(preset_or_blend))
 
-    for chain, (j1, j2, j3, spz) in zip(chains, params):
+    for chain_idx, (chain, (j1, j2, j3, spz)) in enumerate(zip(chains, params)):
         degs = (j1, j2, j3)
+        # Thumb wraps inward across the palm via local +Z adduction (R: +, L: -) on all 3 phalanges.
+        thumb_z = (spz, spz * 0.727, spz * 0.773) if chain_idx == 0 else (spz, 0.0, 0.0)
         for idx, bname in enumerate(chain):
             p = rig.parent[bname]
             R_curl = Matrix.Rotation(math.radians(degs[idx]), 3, "X")
-            if idx == 0 and abs(spz) > 1e-3:
-                R_curl = Matrix.Rotation(math.radians(spz), 3, "Z") @ R_curl
+            tz = thumb_z[idx]
+            if abs(tz) > 1e-3:
+                R_curl = Matrix.Rotation(math.radians(tz), 3, "Z") @ R_curl
             world_R[bname] = world_R[p] @ rig.local_rest_R[bname] @ R_curl
         end_bone = chain[-1][:-1] + "4"
         if end_bone in rig.parent:
@@ -736,9 +740,12 @@ def compute_spec_hand_Rs(s: dict) -> Tuple[Vector, Matrix, Vector, Matrix]:
     if m == "saber_2h":
         bd = safe_norm(s["blade_dir"])
         ph = safe_norm(s["hilt_palm_hint"])
+        R_rh = build_hand_world_R("R", bd, ph)
+        R_lh = build_hand_world_R("L", bd, -ph)
         rp = s["hilt_pos"].copy()
-        lp = rp - bd * s["hilt_grip_sep"]
-        return rp, build_hand_world_R("R", bd, ph), lp, build_hand_world_R("L", bd, -ph)
+        # Exact coaxial centering of opposing RightHand (+0.080Y, +0.020Z) and LeftHand (+0.086Y, -0.020Z) fists
+        lp = rp - bd * s["hilt_grip_sep"] + R_rh.col[2] * 0.040 - R_rh.col[1] * 0.006
+        return rp, R_rh, lp, R_lh
     if m == "saber_1h":
         bd = safe_norm(s["blade_dir"])
         ph = safe_norm(s["hilt_palm_hint"])

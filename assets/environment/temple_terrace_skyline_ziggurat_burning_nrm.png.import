@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://14aq8hl3pupf"
 path.s3tc="res://.godot/imported/temple_terrace_skyline_ziggurat_burning_nrm.png-a3f3e4ba5ce09ad7c7a8179ecaa8a3c3.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_terrace_skyline_ziggurat_burning_nrm.png-a3f3e4ba5ce09ad7c7a8179ecaa8a3c3.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_terrace_skyline_ziggurat_burning_nrm.png"
-dest_files=["res://.godot/imported/temple_terrace_skyline_ziggurat_burning_nrm.png-a3f3e4ba5ce09ad7c7a8179ecaa8a3c3.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_terrace_skyline_ziggurat_burning_nrm.png-a3f3e4ba5ce09ad7c7a8179ecaa8a3c3.s3tc.ctex", "res://.godot/imported/temple_terrace_skyline_ziggurat_burning_nrm.png-a3f3e4ba5ce09ad7c7a8179ecaa8a3c3.etc2.ctex"]
 
 [params]
 

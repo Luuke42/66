@@ -113,6 +113,11 @@ var is_aiming: bool = false
 var flashlight_on: bool = false
 var in_cover: bool = false
 var is_rolling: bool = false
+var vr_rig: Node3D = null
+var _vr_wall_crouched: bool = false
+var _vr_two_hand_active: bool = false
+var _vr_cover_normal: Vector3 = Vector3.BACK
+var _vr_weapon_saved_parent: Node = null
 ## Extra AI inaccuracy (degrees), driven by TrooperAI.
 var ai_spread_deg: float = 0.0
 
@@ -945,6 +950,12 @@ func _has_local_input() -> bool:
 
 
 func _read_player_input(delta: float) -> void:
+	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_move_input_world"):
+		_move_world = vr_rig.call("get_move_input_world") as Vector3
+		_move_input = Vector2.ZERO
+		_want_fire = bool(vr_rig.call("is_right_trigger_pressed"))
+		_set_aiming(_vr_two_hand_active)
+		return
 	_move_input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var fwd := _view_flat_forward()
 	var right := Vector3.UP.cross(-fwd).normalized()
@@ -1183,7 +1194,10 @@ func _end_roll() -> void:
 	_roll_cd = ROLL_RECOVERY
 	velocity.x *= 0.35
 	velocity.z *= 0.35
+	_current_anim = ""
 	_update_capsule()
+	if not is_dead:
+		_update_animation()
 
 
 func toggle_crouch() -> void:
@@ -1250,6 +1264,78 @@ func _do_melee_hit() -> void:
 			camera_rig.add_shake(0.2)
 
 
+func set_vr_rig(rig: Node3D) -> void:
+	vr_rig = rig
+	if _weapon_pivot != null and is_instance_valid(_weapon_pivot):
+		if vr_rig != null and vr_rig.has_method("get_right_weapon_mount"):
+			if _vr_weapon_saved_parent == null:
+				_vr_weapon_saved_parent = _weapon_pivot.get_parent()
+			var mount := vr_rig.call("get_right_weapon_mount") as Node3D
+			if mount != null and _weapon_pivot.get_parent() != mount:
+				if _weapon_pivot.get_parent() != null:
+					_weapon_pivot.get_parent().remove_child(_weapon_pivot)
+				mount.add_child(_weapon_pivot)
+				_weapon_pivot.transform = Transform3D.IDENTITY
+				_weapon_pivot.add_to_group("fpv_visible")
+		elif _vr_weapon_saved_parent != null and is_instance_valid(_vr_weapon_saved_parent):
+			if _weapon_pivot.get_parent() != _vr_weapon_saved_parent:
+				if _weapon_pivot.get_parent() != null:
+					_weapon_pivot.get_parent().remove_child(_weapon_pivot)
+				_vr_weapon_saved_parent.add_child(_weapon_pivot)
+			_vr_weapon_saved_parent = null
+	_vr_wall_crouched = false
+	_vr_two_hand_active = false
+	if camera_rig != null:
+		camera_rig.refresh_first_person_visibility()
+
+
+func set_vr_wall_crouch(active: bool, cover_normal: Vector3 = Vector3.ZERO) -> void:
+	_vr_wall_crouched = active
+	if active:
+		is_sprinting = false
+		if cover_normal.length_squared() > 0.0001:
+			_vr_cover_normal = cover_normal.normalized()
+	_update_capsule()
+
+
+func is_vr_wall_crouched() -> bool:
+	return _vr_wall_crouched
+
+
+func is_vr_two_handed() -> bool:
+	return _vr_two_hand_active
+
+
+func vr_trigger_hop() -> void:
+	if is_on_floor() and not is_rolling and not climb_vault.is_active():
+		var res := vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
+		if res == "none":
+			velocity.y = 5.4
+
+
+func trigger_vr_mantle_vault(anchor_pos: Vector3, cover_normal: Vector3) -> bool:
+	_vr_wall_crouched = false
+	var fwd := -cover_normal
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		fwd = get_facing_direction()
+	var res := vault_or_climb(fwd.normalized())
+	if res != "none":
+		return true
+	# Fallback gentle hop over grabbed ledge when climb geometry probe missed at oblique VR angle.
+	if is_on_floor():
+		global_position += fwd.normalized() * 0.25
+		velocity = fwd.normalized() * 3.8 + Vector3.UP * 5.8
+		return true
+	return anchor_pos != Vector3.ZERO
+
+
+func get_dc15s_forend_world_pos() -> Vector3:
+	if _weapon_pivot != null and is_instance_valid(_weapon_pivot) and _weapon_pivot.is_inside_tree():
+		return _weapon_pivot.global_position + (-_weapon_pivot.global_basis.z) * 0.26
+	return global_position + Vector3.UP * 1.2
+
+
 func _try_fire() -> bool:
 	if _fire_cd > 0.0 or is_rolling or climb_vault.is_active() or _melee_t > 0.0 or is_dead:
 		return false
@@ -1265,14 +1351,20 @@ func _try_fire() -> bool:
 	is_sprinting = false
 	_fire_cd = FIRE_INTERVAL
 	var origin := _muzzle.global_position if _muzzle != null else get_aim_origin() + _aim_dir * 0.6
-	var dir := _aim_point - origin
-	if dir.length() < 1.2 or dir.normalized().dot(_aim_dir) < 0.5:
-		dir = _aim_dir
+	var dir: Vector3
+	if vr_rig != null and is_instance_valid(vr_rig) and _weapon_pivot != null and _weapon_pivot.is_inside_tree():
+		dir = -_weapon_pivot.global_basis.z.normalized()
+	else:
+		dir = _aim_point - origin
+		if dir.length() < 1.2 or dir.normalized().dot(_aim_dir) < 0.5:
+			dir = _aim_dir
 	dir = _apply_spread(dir.normalized(), _current_spread_deg())
 	_spawn_bolt(origin, dir)
 	_kick = 1.0
 	_muzzle_flash_t = 0.05
-	if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
+	if vr_rig != null and is_instance_valid(vr_rig):
+		XRManager.trigger_haptic("right", 0.42, 0.05, 190.0)
+	elif _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
 		var pitch_k := 0.6 if is_aiming else 1.0
 		var dp := deg_to_rad(RECOIL_PITCH_DEG * randf_range(0.8, 1.2) * pitch_k)
 		var dy := deg_to_rad(randf_range(-RECOIL_YAW_DEG, RECOIL_YAW_DEG))
@@ -1380,6 +1472,23 @@ func _set_aiming(enabled: bool) -> void:
 func _update_weapon_pose() -> void:
 	if _weapon_pivot == null:
 		return
+	if vr_rig != null and is_instance_valid(vr_rig):
+		var right_c: XRController3D = vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null
+		var left_c: XRController3D = vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null
+		if right_c != null and left_c != null:
+			var left_grip := left_c.get_float("grip") if left_c.has_method("get_float") else 0.0
+			var forend := get_dc15s_forend_world_pos()
+			var near_forend := left_c.global_position.distance_to(forend) <= 0.26
+			_vr_two_hand_active = (not _vr_wall_crouched) and left_grip >= 0.65 and near_forend
+			if _vr_two_hand_active:
+				var aim_v := left_c.global_position - right_c.global_position
+				if aim_v.length_squared() > 0.0025:
+					var up_ref := right_c.global_basis.y
+					var target_b := Basis.looking_at(aim_v.normalized(), up_ref if absf(aim_v.normalized().dot(up_ref)) < 0.94 else Vector3.UP)
+					_weapon_pivot.global_basis = _weapon_pivot.global_basis.slerp(target_b, 0.72)
+			else:
+				_weapon_pivot.transform = _weapon_pivot.transform.interpolate_with(Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _kick * 0.032)), 0.45)
+			return
 	if is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held:
 		if _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
 			var hxf := _hand_attach.global_transform.orthonormalized()
@@ -1424,7 +1533,7 @@ func _update_weapon_pose() -> void:
 # -----------------------------------------------------------------------------
 
 func _update_capsule() -> void:
-	var crouch := _crouch_toggle
+	var crouch := _crouch_toggle or _vr_wall_crouched
 	if cover_system != null and cover_system.in_cover and not _cover_res.is_empty():
 		crouch = str(_cover_res.get("stance", "stand")) == "crouch"
 	var want_small := crouch or is_rolling
@@ -1456,10 +1565,12 @@ func _update_animation() -> void:
 		return
 	if _current_anim != "" and anim_player.is_playing() and _is_one_shot(_current_anim):
 		return
+	if is_on_floor() and _current_anim == "trooper_force_thrown":
+		_current_anim = ""
 	var hs := Vector2(velocity.x, velocity.z).length()
 	var names: PackedStringArray
-	if not is_on_floor() and velocity.y < -2.0:
-		names = ["trooper_fall", "trooper_force_thrown", "trooper_idle_rifle"]
+	if not is_on_floor() and velocity.y < -5.5:
+		names = ["trooper_fall", "trooper_run", "trooper_idle_rifle"]
 	elif cover_system.in_cover and not _cover_res.is_empty():
 		var low := str(_cover_res.get("type", "low")) == "low"
 		var peek := str(_cover_res.get("peek", "none"))
@@ -1529,7 +1640,11 @@ func _play_synced(names: Array, duration: float, blend: float = 0.08) -> void:
 
 
 func _is_one_shot(anim_name: String) -> bool:
-	for word in ["dodge_roll", "vault", "climb", "melee", "jump", "hop", "hit_react", "getup", "thrown"]:
+	if anim_player != null and anim_player.has_animation(anim_name):
+		var a: Animation = anim_player.get_animation(anim_name)
+		if a != null and a.loop_mode != Animation.LOOP_NONE:
+			return false
+	for word in ["dodge_roll", "vault", "climb", "melee", "jump", "hop", "hit_react", "getup"]:
 		if anim_name.contains(word):
 			return true
 	return false
@@ -1589,6 +1704,9 @@ func _on_climb_vault_started(action_type: String, info: Dictionary) -> void:
 
 func _on_climb_vault_finished(_action_type: String) -> void:
 	collision_mask = LAYER_WORLD if is_dead else (_climb_saved_mask if _climb_saved_mask != 0 else CHARACTER_COLLISION_MASK)
+	_current_anim = ""
+	if not is_dead:
+		_update_animation()
 
 
 # =============================================================================

@@ -93,6 +93,8 @@ var _grab_forward: Vector3 = Vector3.FORWARD
 var _grab_right: Vector3 = Vector3.RIGHT
 var _grab_prev_pos: Vector3 = Vector3.ZERO
 var _grab_carried_vel: Vector3 = Vector3.ZERO
+var _vr_world_target_active: bool = false
+var _vr_world_target: Vector3 = Vector3.ZERO
 var _prop_aura: ForceGripAura = null
 var _pull_timer: float = 0.0
 
@@ -272,8 +274,20 @@ func grab_begin(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	var target := find_target(aim_dir, GRAB_RANGE, GRAB_MIN_DOT)
 	if target == null:
 		return null
+	return grab_begin_target(target, aim_dir)
+
+
+## Begins a Force Grab on an already-selected target (used by Synapse VR targeting & grab_begin).
+func grab_begin_target(target: Node3D, aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
+	if jedi == null or jedi.is_dead or grabbed_target != null or held_trooper != null:
+		return null
+	if target == null or not is_instance_valid(target):
+		return null
+	if force_energy < GRAB_COST:
+		return null
 	_spend(GRAB_COST)
 	grabbed_target = target
+	_vr_world_target_active = false
 	target.call("enter_force_grab", jedi)
 	var aim := _resolve_aim(aim_dir)
 	_grab_forward = _flat(aim)
@@ -310,7 +324,20 @@ func grab_update(left_stick: Vector2, right_stick: Vector2, cam_basis: Basis, dt
 
 
 func get_grab_target_position() -> Vector3:
+	if _vr_world_target_active:
+		return _vr_world_target
 	return jedi.global_position + _grab_forward * _grab_depth + _grab_right * _grab_lateral + Vector3.UP * _grab_height
+
+
+func set_vr_grab_world_target(world_pos: Vector3) -> void:
+	if jedi == null or not is_instance_valid(jedi):
+		return
+	var origin := jedi.get_chest_position()
+	var offset := (world_pos - origin).limit_length(GRAB_BREAK_DISTANCE - 1.0)
+	var clamped := origin + offset
+	clamped.y = maxf(0.25, clamped.y)
+	_vr_world_target = clamped
+	_vr_world_target_active = true
 
 
 func _update_grab(delta: float) -> void:
@@ -358,11 +385,19 @@ func grab_release(throw_vel: Vector3 = Vector3.ZERO, inherit_momentum: bool = fa
 		_prop_aura.scatter_and_free(throw_vel)
 	_prop_aura = null
 	_grab_carried_vel = Vector3.ZERO
+	_vr_world_target_active = false
 	if target != null and is_instance_valid(target):
 		target.call("exit_force_grab", throw_vel)
 	_regen_block = REGEN_DELAY
 	grab_ended.emit(target, throw_vel.length() > 0.1)
 	return target
+
+
+func grab_release_with_velocity(vel: Vector3) -> Node3D:
+	if grabbed_target != null and vel.length() > 6.0:
+		AudioManager.play_3d("force_push_release", grabbed_target.global_position, -2.5)
+		RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), vel.normalized(), 12.0, 12.0)
+	return grab_release(vel, false)
 
 
 ## R2 while grabbing: violent launch along the aim.

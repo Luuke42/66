@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bphwjgpisvsbj"
 path.s3tc="res://.godot/imported/venator_skybox_Back_Half_Emissive_png_1024.jpg-7a19bb5a13c83c0b7bc36b63cffd41af.s3tc.ctex"
+path.etc2="res://.godot/imported/venator_skybox_Back_Half_Emissive_png_1024.jpg-7a19bb5a13c83c0b7bc36b63cffd41af.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/venator_skybox_Back_Half_Emissive_png_1024.jpg"
-dest_files=["res://.godot/imported/venator_skybox_Back_Half_Emissive_png_1024.jpg-7a19bb5a13c83c0b7bc36b63cffd41af.s3tc.ctex"]
+dest_files=["res://.godot/imported/venator_skybox_Back_Half_Emissive_png_1024.jpg-7a19bb5a13c83c0b7bc36b63cffd41af.s3tc.ctex", "res://.godot/imported/venator_skybox_Back_Half_Emissive_png_1024.jpg-7a19bb5a13c83c0b7bc36b63cffd41af.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bju1gueddttjn"
 path.s3tc="res://.godot/imported/temple_grand_hall_jedi_banner_alb.png-60b74dcb0095e407a357bd49955f4e82.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_jedi_banner_alb.png-60b74dcb0095e407a357bd49955f4e82.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_jedi_banner_alb.png"
-dest_files=["res://.godot/imported/temple_grand_hall_jedi_banner_alb.png-60b74dcb0095e407a357bd49955f4e82.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_jedi_banner_alb.png-60b74dcb0095e407a357bd49955f4e82.s3tc.ctex", "res://.godot/imported/temple_grand_hall_jedi_banner_alb.png-60b74dcb0095e407a357bd49955f4e82.etc2.ctex"]
 
 [params]
 

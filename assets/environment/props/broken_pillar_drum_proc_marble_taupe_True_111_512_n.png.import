@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://v7rx8rx6fdq8"
 path.s3tc="res://.godot/imported/broken_pillar_drum_proc_marble_taupe_True_111_512_n.png-740d3378b9404808a0033d5bea657af5.s3tc.ctex"
+path.etc2="res://.godot/imported/broken_pillar_drum_proc_marble_taupe_True_111_512_n.png-740d3378b9404808a0033d5bea657af5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/broken_pillar_drum_proc_marble_taupe_True_111_512_n.png"
-dest_files=["res://.godot/imported/broken_pillar_drum_proc_marble_taupe_True_111_512_n.png-740d3378b9404808a0033d5bea657af5.s3tc.ctex"]
+dest_files=["res://.godot/imported/broken_pillar_drum_proc_marble_taupe_True_111_512_n.png-740d3378b9404808a0033d5bea657af5.s3tc.ctex", "res://.godot/imported/broken_pillar_drum_proc_marble_taupe_True_111_512_n.png-740d3378b9404808a0033d5bea657af5.etc2.ctex"]
 
 [params]
 

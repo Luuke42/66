@@ -4,18 +4,19 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bqhs0e0iirsep"
 path.s3tc="res://.godot/imported/jedi_hood_up_jedi_male_wool_tile_n.png-29302107368ba74239180a8e1d3e00d5.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_hood_up_jedi_male_wool_tile_n.png-29302107368ba74239180a8e1d3e00d5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "aaaf56603fe92f74a9deb27da1758798"
+"md5": "80577e0a3ba099145963af0e226a80d0"
 }
 
 [deps]
 
 source_file="res://assets/characters/jedi_hood_up_jedi_male_wool_tile_n.png"
-dest_files=["res://.godot/imported/jedi_hood_up_jedi_male_wool_tile_n.png-29302107368ba74239180a8e1d3e00d5.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_hood_up_jedi_male_wool_tile_n.png-29302107368ba74239180a8e1d3e00d5.s3tc.ctex", "res://.godot/imported/jedi_hood_up_jedi_male_wool_tile_n.png-29302107368ba74239180a8e1d3e00d5.etc2.ctex"]
 
 [params]
 

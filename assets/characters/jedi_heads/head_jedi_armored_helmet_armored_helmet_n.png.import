@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dcxg2yfg86i4i"
 path.s3tc="res://.godot/imported/head_jedi_armored_helmet_armored_helmet_n.png-f5f42e991925eb26e492fc1f7a7e28b3.s3tc.ctex"
+path.etc2="res://.godot/imported/head_jedi_armored_helmet_armored_helmet_n.png-f5f42e991925eb26e492fc1f7a7e28b3.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_heads/head_jedi_armored_helmet_armored_helmet_n.png"
-dest_files=["res://.godot/imported/head_jedi_armored_helmet_armored_helmet_n.png-f5f42e991925eb26e492fc1f7a7e28b3.s3tc.ctex"]
+dest_files=["res://.godot/imported/head_jedi_armored_helmet_armored_helmet_n.png-f5f42e991925eb26e492fc1f7a7e28b3.s3tc.ctex", "res://.godot/imported/head_jedi_armored_helmet_armored_helmet_n.png-f5f42e991925eb26e492fc1f7a7e28b3.etc2.ctex"]
 
 [params]
 

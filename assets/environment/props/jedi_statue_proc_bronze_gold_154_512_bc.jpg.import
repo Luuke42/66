@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ca2wpdlu6ucv5"
 path.s3tc="res://.godot/imported/jedi_statue_proc_bronze_gold_154_512_bc.jpg-ae6a1cc0e103fea9da03e6eb41697033.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_statue_proc_bronze_gold_154_512_bc.jpg-ae6a1cc0e103fea9da03e6eb41697033.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/jedi_statue_proc_bronze_gold_154_512_bc.jpg"
-dest_files=["res://.godot/imported/jedi_statue_proc_bronze_gold_154_512_bc.jpg-ae6a1cc0e103fea9da03e6eb41697033.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_statue_proc_bronze_gold_154_512_bc.jpg-ae6a1cc0e103fea9da03e6eb41697033.s3tc.ctex", "res://.godot/imported/jedi_statue_proc_bronze_gold_154_512_bc.jpg-ae6a1cc0e103fea9da03e6eb41697033.etc2.ctex"]
 
 [params]
 

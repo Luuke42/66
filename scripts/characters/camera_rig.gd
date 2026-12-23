@@ -248,7 +248,7 @@ func set_active(enabled: bool) -> void:
 	# Inactive rigs (bots) are fully disabled so 30+ idle spring arms don't raycast every frame.
 	process_mode = Node.PROCESS_MODE_INHERIT if enabled else Node.PROCESS_MODE_DISABLED
 	if camera != null:
-		camera.current = enabled
+		camera.current = enabled and not XRManager.is_vr_active()
 	if enabled:
 		if target_body != null and target_body.is_inside_tree():
 			yaw = target_body.global_rotation.y
@@ -295,7 +295,9 @@ func refresh_first_person_visibility() -> void:
 			gi.cast_shadow = int(gi.get_meta("o66_fpv_shadow", GeometryInstance3D.SHADOW_CASTING_SETTING_ON)) as GeometryInstance3D.ShadowCastingSetting
 			gi.remove_meta("o66_fpv_shadow")
 	_hidden_geometry.clear()
-	if not is_first_person or target_body == null:
+	if not is_first_person and not (is_active and XRManager.is_vr_active()):
+		return
+	if target_body == null:
 		return
 	var vis := target_body.get("visual_root") as Node3D
 	if vis == null:
@@ -338,10 +340,14 @@ func add_shake(amount: float) -> void:
 
 
 func get_camera_basis() -> Basis:
+	if is_active and XRManager.is_vr_active():
+		return XRManager.get_head_basis()
 	return Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch)
 
 
 func get_camera_position() -> Vector3:
+	if is_active and XRManager.is_vr_active():
+		return XRManager.get_head_position()
 	if camera != null and camera.is_inside_tree():
 		return camera.global_position
 	var origin := _smoothed_pos + Vector3(0.0, _cur_height, 0.0)

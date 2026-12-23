@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cglsup2vr52m1"
 path.s3tc="res://.godot/imported/temple_map_room_slate_floor_nrm.png-8352db439be18c07e971664e5ef34853.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_map_room_slate_floor_nrm.png-8352db439be18c07e971664e5ef34853.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_map_room_slate_floor_nrm.png"
-dest_files=["res://.godot/imported/temple_map_room_slate_floor_nrm.png-8352db439be18c07e971664e5ef34853.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_map_room_slate_floor_nrm.png-8352db439be18c07e971664e5ef34853.s3tc.ctex", "res://.godot/imported/temple_map_room_slate_floor_nrm.png-8352db439be18c07e971664e5ef34853.etc2.ctex"]
 
 [params]
 

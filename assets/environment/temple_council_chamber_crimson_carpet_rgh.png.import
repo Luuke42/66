@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://d1dovh3hcl4op"
 path.s3tc="res://.godot/imported/temple_council_chamber_crimson_carpet_rgh.png-bc1d5cabd652f832cc260a6e80b79e35.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_council_chamber_crimson_carpet_rgh.png-bc1d5cabd652f832cc260a6e80b79e35.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_council_chamber_crimson_carpet_rgh.png"
-dest_files=["res://.godot/imported/temple_council_chamber_crimson_carpet_rgh.png-bc1d5cabd652f832cc260a6e80b79e35.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_council_chamber_crimson_carpet_rgh.png-bc1d5cabd652f832cc260a6e80b79e35.s3tc.ctex", "res://.godot/imported/temple_council_chamber_crimson_carpet_rgh.png-bc1d5cabd652f832cc260a6e80b79e35.etc2.ctex"]
 
 [params]
 

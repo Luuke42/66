@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ce8bq7w7h0rtx"
 path.s3tc="res://.godot/imported/temple_archives_archives_floor_alb.jpg-681ec4caaedd3fd11995dddf0cdbddde.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_archives_archives_floor_alb.jpg-681ec4caaedd3fd11995dddf0cdbddde.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_archives_archives_floor_alb.jpg"
-dest_files=["res://.godot/imported/temple_archives_archives_floor_alb.jpg-681ec4caaedd3fd11995dddf0cdbddde.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_archives_archives_floor_alb.jpg-681ec4caaedd3fd11995dddf0cdbddde.s3tc.ctex", "res://.godot/imported/temple_archives_archives_floor_alb.jpg-681ec4caaedd3fd11995dddf0cdbddde.etc2.ctex"]
 
 [params]
 

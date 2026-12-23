@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ccki6powj4kpc"
 path.s3tc="res://.godot/imported/venator_skybox_Hangar_Door_Metallic_png_512-Hangar_Door_Roughness_png_512.png-59268f24c6af5bf026c269856e475591.s3tc.ctex"
+path.etc2="res://.godot/imported/venator_skybox_Hangar_Door_Metallic_png_512-Hangar_Door_Roughness_png_512.png-59268f24c6af5bf026c269856e475591.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/venator_skybox_Hangar_Door_Metallic_png_512-Hangar_Door_Roughness_png_512.png"
-dest_files=["res://.godot/imported/venator_skybox_Hangar_Door_Metallic_png_512-Hangar_Door_Roughness_png_512.png-59268f24c6af5bf026c269856e475591.s3tc.ctex"]
+dest_files=["res://.godot/imported/venator_skybox_Hangar_Door_Metallic_png_512-Hangar_Door_Roughness_png_512.png-59268f24c6af5bf026c269856e475591.s3tc.ctex", "res://.godot/imported/venator_skybox_Hangar_Door_Metallic_png_512-Hangar_Door_Roughness_png_512.png-59268f24c6af5bf026c269856e475591.etc2.ctex"]
 
 [params]
 

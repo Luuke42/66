@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dm7ra8pklttdf"
 path.s3tc="res://.godot/imported/temple_council_chamber_marble_cream_alb.jpg-8b4d99625d4e650e180b96967b5371db.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_council_chamber_marble_cream_alb.jpg-8b4d99625d4e650e180b96967b5371db.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_council_chamber_marble_cream_alb.jpg"
-dest_files=["res://.godot/imported/temple_council_chamber_marble_cream_alb.jpg-8b4d99625d4e650e180b96967b5371db.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_council_chamber_marble_cream_alb.jpg-8b4d99625d4e650e180b96967b5371db.s3tc.ctex", "res://.godot/imported/temple_council_chamber_marble_cream_alb.jpg-8b4d99625d4e650e180b96967b5371db.etc2.ctex"]
 
 [params]
 

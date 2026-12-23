@@ -37,7 +37,7 @@ if (-not $SkipExport) {
     Write-Host "=== EXPORTING WINDOWS RELEASE v$ver ==="
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    & $godot --headless --path $RepoRoot --export-release "Windows Desktop" $exeBuild
+    & $godot --headless --xr-mode off --path $RepoRoot --export-release "Windows Desktop" $exeBuild
     $exportCode = $LASTEXITCODE
     $ErrorActionPreference = $prevPref
     if ($exportCode -ne 0) {
@@ -83,6 +83,10 @@ if ([string]::IsNullOrWhiteSpace($bodyText)) {
         $bodyText = "Order 66: Fall of the Temple release $tag."
     }
 }
+
+$questApkName = "Order66_Quest3_v$ver.apk"
+$questApkPath = Join-Path "C:\Users\roese\AppData\Local\Order66_Build" $questApkName
+$hasQuestApk = Test-Path $questApkPath
 
 $stage = Join-Path $env:TEMP "Order66_Release_$ver"
 $payloadDir = Join-Path $stage "payload"
@@ -134,6 +138,15 @@ try {
         size_bytes = [int64]$zipInfo.Length
         sha256     = $zipSha
         files      = $manifestFiles
+    }
+    if ($hasQuestApk) {
+        $qInfo = Get-Item $questApkPath
+        $qSha = (Get-FileHash -Path $questApkPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifestObj["quest3_apk"] = [ordered]@{
+            name       = $questApkName
+            sha256     = $qSha
+            size_bytes = [int64]$qInfo.Length
+        }
     }
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($manifestPath, ($manifestObj | ConvertTo-Json -Depth 4), $utf8NoBom)
@@ -188,7 +201,7 @@ try {
             throw "Failed updating release $tag (HTTP $($patchRes.Code)): $($patchRes.Body)"
         }
         foreach ($asset in $relObj.assets) {
-            if ($asset.name -eq $zipName -or $asset.name -eq $manifestName) {
+            if ($asset.name -eq $zipName -or $asset.name -eq $manifestName -or ($hasQuestApk -and $asset.name -eq $questApkName)) {
                 $delRes = Invoke-GitHubApi -Method "DELETE" -Url "https://api.github.com/repos/$owner/$repo/releases/assets/$($asset.id)"
                 if ($delRes.Code -lt 200 -or $delRes.Code -ge 300) {
                     throw "Failed deleting old asset $($asset.name) (HTTP $($delRes.Code))"
@@ -218,10 +231,14 @@ try {
     }
 
     Write-Host "=== UPLOADING RELEASE ASSETS ==="
-    foreach ($upload in @(
+    $uploads = @(
         @{ Path = $zipPath; Name = $zipName; ContentType = "application/zip" },
         @{ Path = $manifestPath; Name = $manifestName; ContentType = "application/json" }
-    )) {
+    )
+    if ($hasQuestApk) {
+        $uploads += @{ Path = $questApkPath; Name = $questApkName; ContentType = "application/vnd.android.package-archive" }
+    }
+    foreach ($upload in $uploads) {
         $uploadUrl = "https://uploads.github.com/repos/$owner/$repo/releases/$releaseId/assets?name=$($upload.Name)"
         $upOut = Join-Path $stage "upload_resp.json"
         if (Test-Path $upOut) { Remove-Item $upOut -Force }
@@ -251,10 +268,20 @@ try {
         foreach ($lnkPath in @((Join-Path $desktop "Order 66 - Fall of the Temple ($tag).lnk"), (Join-Path $startMenu "Order 66 - Fall of the Temple ($tag).lnk"))) {
             $sc = $ws.CreateShortcut($lnkPath)
             $sc.TargetPath = $exeInst
+            $sc.Arguments = "--xr-mode off"
             $sc.WorkingDirectory = $install
             $sc.IconLocation = (Join-Path $install "icon.ico") + ",0"
             $sc.Description = "Order 66: Fall of the Temple ($tag)"
             $sc.Save()
+        }
+        foreach ($vrLnkPath in @((Join-Path $desktop "Order 66 - VR Mode ($tag).lnk"), (Join-Path $startMenu "Order 66 - VR Mode ($tag).lnk"))) {
+            $scVr = $ws.CreateShortcut($vrLnkPath)
+            $scVr.TargetPath = $exeInst
+            $scVr.Arguments = "--xr-mode on"
+            $scVr.WorkingDirectory = $install
+            $scVr.IconLocation = (Join-Path $install "icon.ico") + ",0"
+            $scVr.Description = "Order 66: Fall of the Temple VR Mode ($tag)"
+            $scVr.Save()
         }
         & ie4uinit.exe -show | Out-Null
         Write-Host "Installed locally at $exeInst"

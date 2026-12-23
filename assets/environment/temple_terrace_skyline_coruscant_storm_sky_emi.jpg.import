@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cx4ri5xuxu2i5"
 path.s3tc="res://.godot/imported/temple_terrace_skyline_coruscant_storm_sky_emi.jpg-64c9ea70fd16e1081d098694aca4c769.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_terrace_skyline_coruscant_storm_sky_emi.jpg-64c9ea70fd16e1081d098694aca4c769.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_terrace_skyline_coruscant_storm_sky_emi.jpg"
-dest_files=["res://.godot/imported/temple_terrace_skyline_coruscant_storm_sky_emi.jpg-64c9ea70fd16e1081d098694aca4c769.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_terrace_skyline_coruscant_storm_sky_emi.jpg-64c9ea70fd16e1081d098694aca4c769.s3tc.ctex", "res://.godot/imported/temple_terrace_skyline_coruscant_storm_sky_emi.jpg-64c9ea70fd16e1081d098694aca4c769.etc2.ctex"]
 
 [params]
 

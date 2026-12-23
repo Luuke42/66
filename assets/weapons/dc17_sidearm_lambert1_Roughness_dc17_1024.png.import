@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cgo0r1yacw853"
 path.s3tc="res://.godot/imported/dc17_sidearm_lambert1_Roughness_dc17_1024.png-b407783b465eee07746f63d3ba80c0b5.s3tc.ctex"
+path.etc2="res://.godot/imported/dc17_sidearm_lambert1_Roughness_dc17_1024.png-b407783b465eee07746f63d3ba80c0b5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/dc17_sidearm_lambert1_Roughness_dc17_1024.png"
-dest_files=["res://.godot/imported/dc17_sidearm_lambert1_Roughness_dc17_1024.png-b407783b465eee07746f63d3ba80c0b5.s3tc.ctex"]
+dest_files=["res://.godot/imported/dc17_sidearm_lambert1_Roughness_dc17_1024.png-b407783b465eee07746f63d3ba80c0b5.s3tc.ctex", "res://.godot/imported/dc17_sidearm_lambert1_Roughness_dc17_1024.png-b407783b465eee07746f63d3ba80c0b5.etc2.ctex"]
 
 [params]
 

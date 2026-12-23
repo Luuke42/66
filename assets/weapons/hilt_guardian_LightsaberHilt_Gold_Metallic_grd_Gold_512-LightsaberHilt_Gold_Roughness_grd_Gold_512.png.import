@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://edtqu0a7hewu"
 path.s3tc="res://.godot/imported/hilt_guardian_LightsaberHilt_Gold_Metallic_grd_Gold_512-LightsaberHilt_Gold_Roughness_grd_Gold_512.png-806aff8412e07bb23ba0439da16ff132.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_guardian_LightsaberHilt_Gold_Metallic_grd_Gold_512-LightsaberHilt_Gold_Roughness_grd_Gold_512.png-806aff8412e07bb23ba0439da16ff132.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_guardian_LightsaberHilt_Gold_Metallic_grd_Gold_512-LightsaberHilt_Gold_Roughness_grd_Gold_512.png"
-dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_Gold_Metallic_grd_Gold_512-LightsaberHilt_Gold_Roughness_grd_Gold_512.png-806aff8412e07bb23ba0439da16ff132.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_Gold_Metallic_grd_Gold_512-LightsaberHilt_Gold_Roughness_grd_Gold_512.png-806aff8412e07bb23ba0439da16ff132.s3tc.ctex", "res://.godot/imported/hilt_guardian_LightsaberHilt_Gold_Metallic_grd_Gold_512-LightsaberHilt_Gold_Roughness_grd_Gold_512.png-806aff8412e07bb23ba0439da16ff132.etc2.ctex"]
 
 [params]
 

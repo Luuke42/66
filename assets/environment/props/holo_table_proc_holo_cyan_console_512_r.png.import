@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dl72kb6fmiaiw"
 path.s3tc="res://.godot/imported/holo_table_proc_holo_cyan_console_512_r.png-0aeebefca4af8804c115f01defb8dc38.s3tc.ctex"
+path.etc2="res://.godot/imported/holo_table_proc_holo_cyan_console_512_r.png-0aeebefca4af8804c115f01defb8dc38.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/holo_table_proc_holo_cyan_console_512_r.png"
-dest_files=["res://.godot/imported/holo_table_proc_holo_cyan_console_512_r.png-0aeebefca4af8804c115f01defb8dc38.s3tc.ctex"]
+dest_files=["res://.godot/imported/holo_table_proc_holo_cyan_console_512_r.png-0aeebefca4af8804c115f01defb8dc38.s3tc.ctex", "res://.godot/imported/holo_table_proc_holo_cyan_console_512_r.png-0aeebefca4af8804c115f01defb8dc38.etc2.ctex"]
 
 [params]
 

@@ -30,26 +30,26 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Output "`n=== [3/6] GODOT 4.8 HEADLESS IMPORT ==="
-& $godot --headless --path $root --import
+& $godot --headless --xr-mode off --path $root --import
 if ($LASTEXITCODE -ne 0) {
     throw "Godot import failed (exit $LASTEXITCODE)"
 }
 
 Write-Output "`n=== [4/6] AUTOMATED HEADLESS TESTS ==="
-& $godot --headless --path $root --script "res://tools/verify/run_headless_tests.gd"
+& $godot --headless --xr-mode off --path $root --script "res://tools/verify/run_headless_tests.gd"
 if ($LASTEXITCODE -ne 0) {
     throw "Headless tests failed (exit $LASTEXITCODE)"
 }
 
 Write-Output "`n=== [5/6] 32-ACTOR LIVE AI SIMULATION TEST ==="
-& $godot --headless --path $root --script "res://tools/verify/test_gameplay_sim.gd"
+& $godot --headless --xr-mode off --path $root --script "res://tools/verify/test_gameplay_sim.gd"
 if ($LASTEXITCODE -ne 0) {
     throw "Gameplay simulation test failed (exit $LASTEXITCODE)"
 }
 
 if ($CaptureVulkan) {
     Write-Output "`n=== [6/6] VULKAN SCREENSHOT CAPTURE ==="
-    & $godot --path $root --script "res://tools/verify/capture_views.gd"
+    & $godot --xr-mode off --path $root --script "res://tools/verify/capture_views.gd"
     if ($LASTEXITCODE -ne 0) {
         throw "Vulkan capture failed (exit $LASTEXITCODE)"
     }

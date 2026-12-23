@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbi68q7ve1qwb"
 path.s3tc="res://.godot/imported/temple_grand_hall_monolithic_warm_alb.jpg-d643b2c2109ffb1b71a6edb76029d9ee.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_monolithic_warm_alb.jpg-d643b2c2109ffb1b71a6edb76029d9ee.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_monolithic_warm_alb.jpg"
-dest_files=["res://.godot/imported/temple_grand_hall_monolithic_warm_alb.jpg-d643b2c2109ffb1b71a6edb76029d9ee.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_monolithic_warm_alb.jpg-d643b2c2109ffb1b71a6edb76029d9ee.s3tc.ctex", "res://.godot/imported/temple_grand_hall_monolithic_warm_alb.jpg-d643b2c2109ffb1b71a6edb76029d9ee.etc2.ctex"]
 
 [params]
 

@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://hcx8chrkbyky"
 path.s3tc="res://.godot/imported/hardcase_helmet_albedo.png-0d024fb3c27293dc675ecefdadc3d096.s3tc.ctex"
+path.etc2="res://.godot/imported/hardcase_helmet_albedo.png-0d024fb3c27293dc675ecefdadc3d096.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/characters/clone_skins/hardcase_helmet_albedo.png"
-dest_files=["res://.godot/imported/hardcase_helmet_albedo.png-0d024fb3c27293dc675ecefdadc3d096.s3tc.ctex"]
+dest_files=["res://.godot/imported/hardcase_helmet_albedo.png-0d024fb3c27293dc675ecefdadc3d096.s3tc.ctex", "res://.godot/imported/hardcase_helmet_albedo.png-0d024fb3c27293dc675ecefdadc3d096.etc2.ctex"]
 
 [params]
 

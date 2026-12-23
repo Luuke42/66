@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://q06hsfygvjr6"
 path.s3tc="res://.godot/imported/venator_skybox_Tail_Base_Color_png_1024.jpg-539c4a16681577bff8e6da4b730795c1.s3tc.ctex"
+path.etc2="res://.godot/imported/venator_skybox_Tail_Base_Color_png_1024.jpg-539c4a16681577bff8e6da4b730795c1.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/venator_skybox_Tail_Base_Color_png_1024.jpg"
-dest_files=["res://.godot/imported/venator_skybox_Tail_Base_Color_png_1024.jpg-539c4a16681577bff8e6da4b730795c1.s3tc.ctex"]
+dest_files=["res://.godot/imported/venator_skybox_Tail_Base_Color_png_1024.jpg-539c4a16681577bff8e6da4b730795c1.s3tc.ctex", "res://.godot/imported/venator_skybox_Tail_Base_Color_png_1024.jpg-539c4a16681577bff8e6da4b730795c1.etc2.ctex"]
 
 [params]
 

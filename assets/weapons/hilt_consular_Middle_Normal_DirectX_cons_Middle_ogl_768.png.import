@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://y0acg3w58qyc"
 path.s3tc="res://.godot/imported/hilt_consular_Middle_Normal_DirectX_cons_Middle_ogl_768.png-ebcd68199c10a41b532e5f242b942b47.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_consular_Middle_Normal_DirectX_cons_Middle_ogl_768.png-ebcd68199c10a41b532e5f242b942b47.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_consular_Middle_Normal_DirectX_cons_Middle_ogl_768.png"
-dest_files=["res://.godot/imported/hilt_consular_Middle_Normal_DirectX_cons_Middle_ogl_768.png-ebcd68199c10a41b532e5f242b942b47.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_consular_Middle_Normal_DirectX_cons_Middle_ogl_768.png-ebcd68199c10a41b532e5f242b942b47.s3tc.ctex", "res://.godot/imported/hilt_consular_Middle_Normal_DirectX_cons_Middle_ogl_768.png-ebcd68199c10a41b532e5f242b942b47.etc2.ctex"]
 
 [params]
 

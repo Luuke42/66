@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://by5odgehxlrsw"
 path.s3tc="res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts3_Metallic_grd_Strutts3_512-LightsaberHilt_Strutts3_Roughness_grd_Strutts3_512.png-01fb74fd8b226fe57e397d8ce1055a09.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts3_Metallic_grd_Strutts3_512-LightsaberHilt_Strutts3_Roughness_grd_Strutts3_512.png-01fb74fd8b226fe57e397d8ce1055a09.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_guardian_LightsaberHilt_Strutts3_Metallic_grd_Strutts3_512-LightsaberHilt_Strutts3_Roughness_grd_Strutts3_512.png"
-dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts3_Metallic_grd_Strutts3_512-LightsaberHilt_Strutts3_Roughness_grd_Strutts3_512.png-01fb74fd8b226fe57e397d8ce1055a09.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts3_Metallic_grd_Strutts3_512-LightsaberHilt_Strutts3_Roughness_grd_Strutts3_512.png-01fb74fd8b226fe57e397d8ce1055a09.s3tc.ctex", "res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts3_Metallic_grd_Strutts3_512-LightsaberHilt_Strutts3_Roughness_grd_Strutts3_512.png-01fb74fd8b226fe57e397d8ce1055a09.etc2.ctex"]
 
 [params]
 

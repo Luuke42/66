@@ -84,6 +84,7 @@ const CREDITS_SECTIONS := [
 		"heading": "TYPOGRAPHY & ENGINE",
 		"items": [
 			["Cinzel Display Font", "Natanael Gama  ·  SIL\u00A0OFL\u00A01.1"],
+			["Godot OpenXR Vendors Plugin", "GodotVR  ·  MIT License"],
 			["Godot 4.8 & Jolt Physics", "Godot / J. Rouwe  ·  MIT"],
 		],
 	},
@@ -106,6 +107,7 @@ var _credits_y: float = CREDITS_INITIAL_Y
 
 var _btn_play_jedi: Button
 var _btn_play_trooper: Button
+var _btn_launch_vr: Button
 var _btn_customize: Button
 var _btn_multiplayer: Button
 var _btn_controls: Button
@@ -164,6 +166,7 @@ func _ready() -> void:
 
 	_refresh_update_ui()
 	UpdateManager.check_for_updates(false)
+	_ensure_vr_menu_stage()
 
 	if is_instance_valid(_btn_play_jedi):
 		_btn_play_jedi.grab_focus()
@@ -499,6 +502,11 @@ func _build_left_minimal_menu() -> void:
 	_btn_play_trooper = _make_minimal_button("PLAY AS 501ST TROOPER")
 	_btn_play_trooper.pressed.connect(_on_play_trooper_pressed)
 	nav.add_child(_btn_play_trooper)
+
+	_btn_launch_vr = _make_minimal_button("VR MODE ACTIVE" if XRManager.is_vr_active() else "LAUNCH VR", Color(0.56, 0.84, 0.98, 0.96))
+	_btn_launch_vr.name = "LaunchVRButton"
+	_btn_launch_vr.pressed.connect(_on_launch_vr_pressed)
+	nav.add_child(_btn_launch_vr)
 
 	_btn_customize = _make_minimal_button("CUSTOMIZE APPEARANCE")
 	_btn_customize.pressed.connect(_on_customize_pressed)
@@ -1388,6 +1396,60 @@ func _style_line_edit(le: LineEdit) -> void:
 	le.add_theme_color_override("font_placeholder_color", COL_ROTS_MUTED)
 	le.add_theme_stylebox_override("normal", _make_modal_btn_style(Color(0.02, 0.022, 0.030, 0.94), Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.35), 1))
 	le.add_theme_stylebox_override("focus", _make_modal_btn_style(Color(0.04, 0.042, 0.056, 0.98), COL_ROTS_RULE, 2))
+
+
+func _on_launch_vr_pressed() -> void:
+	if XRManager.is_vr_active():
+		_btn_launch_vr.text = "VR MODE ACTIVE"
+		return
+	if XRManager.try_enter_vr():
+		_btn_launch_vr.text = "VR MODE ACTIVE"
+		_ensure_vr_menu_stage()
+		return
+	XRManager.relaunch_in_vr_mode()
+
+
+func _ensure_vr_menu_stage() -> void:
+	if not XRManager.is_vr_active():
+		return
+	if get_parent() is SubViewport:
+		return
+	if get_parent() != null and get_parent().get_node_or_null("VRMenuStage") != null:
+		return
+	var stage := Node3D.new()
+	stage.name = "VRMenuStage"
+	var origin := XROrigin3D.new()
+	origin.name = "XROrigin3D"
+	stage.add_child(origin)
+	var cam := XRCamera3D.new()
+	cam.name = "XRCamera3D"
+	origin.add_child(cam)
+	var lc := XRController3D.new()
+	lc.name = "LeftController"
+	lc.tracker = &"left_hand"
+	lc.pose = &"aim"
+	origin.add_child(lc)
+	var rc := XRController3D.new()
+	rc.name = "RightController"
+	rc.tracker = &"right_hand"
+	rc.pose = &"aim"
+	origin.add_child(rc)
+	var lvis := VRHandVisual.new()
+	lvis.configure("left", "jedi")
+	lc.add_child(lvis)
+	var rvis := VRHandVisual.new()
+	rvis.configure("right", "jedi")
+	rc.add_child(rvis)
+	var sui := VRSpatialUI.new()
+	sui.name = "SpatialMainMenu"
+	stage.add_child(sui)
+	sui.set_controllers(lc, rc)
+	var root_parent := get_parent()
+	if root_parent != null:
+		root_parent.add_child(stage)
+		sui.host_control(self)
+		sui.place_in_front_of(cam)
+	XRManager.register_rig_nodes(origin, cam, lc, rc)
 
 
 func _make_divider() -> ColorRect:

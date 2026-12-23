@@ -30,3 +30,31 @@ All controls use the **DualShock 4** layout as primary, with full **Keyboard / M
 - **Combat Roll (tap) / Crouch Toggle (hold >= 0.25s):** `Circle` / `Left Alt` (roll) & `Ctrl` (crouch)
 - **Melee Bash:** `Square` / `F`
 - **Toggle Flashlight:** `Triangle` / `T`
+
+## VR Controls (OpenXR — Meta Quest 3 / PCVR, `v1.3.0`)
+
+Launch PCVR via the **`Order 66 - VR Mode (v1.3.0)`** desktop shortcut (`--xr-mode on`) or **`LAUNCH VR`** in the Main Menu. On Meta Quest 3 128 GB Standalone, install `Order66_Quest3_v1.3.0.apk` with `tools/release/install_quest3.ps1`.
+
+### Shared VR
+- **Move (head-oriented):** Left Thumbstick (Click to toggle sprint)
+- **Snap / Smooth Turn:** Right Thumbstick X (toggle mode in Pause Menu)
+- **Pause / VR Settings:** Left `Y` / Menu Button
+- **Menu Selection:** Right Controller Laser Pointer + Trigger
+
+### Jedi (VR — *Vader Immortal* + *Synapse*)
+- **Lightsaber Ignition ON / OFF:** Right `A`
+- **Two-Hand Pommel Grip:** Hold Left Grip near lower hilt pommel
+- **Slash (0 Force cost):** Swing Right Controller (`>= 2.2 m/s` Light `34` dmg, `>= 4.8 m/s` Heavy `120` dmg)
+- **Physical Blaster Deflection:** Intercept bolts with the ignited blade (wrist-flick `>= 1.6 m/s` = `0`-Force Perfect Deflect back at shooter; steady hold = `10` Force Block / Guard Break)
+- **Force Jump:** Right `B`
+- **Telekinesis Grab (*Synapse*):** Look/point at target (cyan 3D halo) + hold Left Grip (`3.2×` hand motion amplification; flick release throws; Left Trigger = Force Surge launch)
+- **Force Push:** Hold/release Left Trigger (empty hand) along left palm direction
+- **Force Pull:** Left `X`
+
+### 501st Clone Trooper (VR — *Synapse* Cover)
+- **Fire DC-15S:** Right Trigger (fires straight along physical barrel axis)
+- **Two-Hand Forend Stabilization:** Hold Left Grip near DC-15S forend (tightens spread)
+- **Grab Cover / Auto-Crouch (*Synapse*):** Hold Left Grip on any wall, crate, or pillar (anchors hand, lowers capsule to `1.15 m` & eyes `-0.48 m`; lean out physically to shoot one-handed)
+- **Low-Cover Mantle / Vault:** While grabbing low cover (`0.55–1.35 m`), pull Left Hand down + Left Stick forward
+- **Tactical Hop / Vault:** Right `B`
+- **Flashlight ON / OFF:** Right `A`

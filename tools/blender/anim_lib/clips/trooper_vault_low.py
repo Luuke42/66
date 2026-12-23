@@ -19,8 +19,12 @@ from anim_lib.core import (
     ground_clip_feet,
     safe_norm,
     simulate_robe_bones,
+    slerp_mat3,
     smooth_clip_quats,
+    solve_pose_spec,
+    trooper_low_ready_pose,
     v3,
+    vlerp,
 )
 
 CLIP_NAME = "trooper_vault_low"
@@ -55,10 +59,22 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         rig,
         frames,
         aim_target_dir=safe_norm(v3(0.18, -0.94, -0.22)),
-        aim_blend=0.75,
+        aim_blend=0.85,
         fore_dist=0.270,
         left_weight_fn=_left_weight_fn,
     )
+    # Smoothly recover the final 28% back into upright trooper_low_ready_pose()
+    # so landing never finishes bent forward 90 deg with arms flung behind the hips.
+    hp_ready, wr_ready = solve_pose_spec(rig, trooper_low_ready_pose())
+    n_m1 = max(1, len(frames) - 1)
+    for i in range(len(frames)):
+        u = i / float(n_m1)
+        if u >= 0.72:
+            w = _smoothstep((u - 0.72) / 0.28)
+            hp_i, wr_i = frames[i]
+            hp_new = vlerp(hp_i, hp_ready, w)
+            wr_new = {bn: slerp_mat3(wr_i[bn], wr_ready[bn], w) for bn in wr_i}
+            frames[i] = (hp_new, wr_new)
     smooth_clip_quats(
         rig,
         frames,

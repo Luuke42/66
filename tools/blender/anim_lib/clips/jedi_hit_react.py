@@ -50,7 +50,7 @@ VARIANT = "jedi"
 
 TOTAL_FRAMES = 33  # 0.55s at 60 FPS (+10% vs 30f / 0.50s baseline)
 HILT_GRIP_SEP = 0.132
-PALM_AXIS_OFFSET = 0.048  # Collinear opposing palm centering on RightHand +X hilt shaft
+PALM_AXIS_OFFSET = 0.040  # Collinear opposing palm centering on RightHand +X hilt shaft
 
 
 def _pchip_slopes(xs: Sequence[float], ys: Sequence[float]) -> List[float]:
@@ -623,7 +623,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
 
         R_rh = build_hand_world_R("R", blade_dir, palm_hint, prev_palm=prev_r_palm)
         R_lh_2h = build_hand_world_R("L", blade_dir, -palm_hint, prev_palm=prev_l_palm)
-        lh_2h_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET
+        lh_2h_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET - R_rh.col[1] * 0.006
 
         free_w = clamp(_eval_pchip_scalar(lh_free_w_keys, f), 0.0, 1.0)
         if free_w > 1e-4:

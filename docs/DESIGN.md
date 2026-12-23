@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Design Specification
 
-Version: `1.2.3`
+Version: `1.3.0`
 
 ## Core Loop & Match Rules
 
@@ -11,7 +11,7 @@ Version: `1.2.3`
 - **Victory Conditions:**
   - **501st Victory:** All 4 Jedi are eliminated (`jedi_alive == 0`).
   - **Jedi Victory:** More than `50` Clone Troopers are eliminated (`trooper_kills > 50`, i.e. `51` eliminations; configurable via `GameConfig.trooper_kill_target`).
-- **HUD Philosophy:** Clean, minimal diegetic/HUD presentation. No trick banners, trick-name popups, or combo-line overlays anywhere over the viewport.
+- **HUD Philosophy:** Clean, minimal diegetic/HUD presentation. No trick banners, trick-name popups, or combo-line overlays anywhere over the viewport (including the VR left inner-wrist micro-HUD, which displays only Health + Force/Cover/Flashlight status).
 
 ## Jedi Customization & Procedural NPCs
 

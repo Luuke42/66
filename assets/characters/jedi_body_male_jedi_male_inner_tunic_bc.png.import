@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://de2mqwmchgedh"
 path.s3tc="res://.godot/imported/jedi_body_male_jedi_male_inner_tunic_bc.png-d520ded2f15cd6e932d390a4aed4c710.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_male_jedi_male_inner_tunic_bc.png-d520ded2f15cd6e932d390a4aed4c710.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_male_jedi_male_inner_tunic_bc.png"
-dest_files=["res://.godot/imported/jedi_body_male_jedi_male_inner_tunic_bc.png-d520ded2f15cd6e932d390a4aed4c710.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_male_jedi_male_inner_tunic_bc.png-d520ded2f15cd6e932d390a4aed4c710.s3tc.ctex", "res://.godot/imported/jedi_body_male_jedi_male_inner_tunic_bc.png-d520ded2f15cd6e932d390a4aed4c710.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://b2xxdkj0434db"
 path.s3tc="res://.godot/imported/temple_council_chamber_council_dome_night.jpg-19c4459c1600d282d07e00b9619c4fcf.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_council_chamber_council_dome_night.jpg-19c4459c1600d282d07e00b9619c4fcf.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_council_chamber_council_dome_night.jpg"
-dest_files=["res://.godot/imported/temple_council_chamber_council_dome_night.jpg-19c4459c1600d282d07e00b9619c4fcf.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_council_chamber_council_dome_night.jpg-19c4459c1600d282d07e00b9619c4fcf.s3tc.ctex", "res://.godot/imported/temple_council_chamber_council_dome_night.jpg-19c4459c1600d282d07e00b9619c4fcf.etc2.ctex"]
 
 [params]
 

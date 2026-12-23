@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://437f3tpaw5ca"
 path.s3tc="res://.godot/imported/jedi_body_female_jedi_female_boot_n.png-afe1dd152de9d6ea4cd62e291e1252cb.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_female_jedi_female_boot_n.png-afe1dd152de9d6ea4cd62e291e1252cb.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_female_jedi_female_boot_n.png"
-dest_files=["res://.godot/imported/jedi_body_female_jedi_female_boot_n.png-afe1dd152de9d6ea4cd62e291e1252cb.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_female_jedi_female_boot_n.png-afe1dd152de9d6ea4cd62e291e1252cb.s3tc.ctex", "res://.godot/imported/jedi_body_female_jedi_female_boot_n.png-afe1dd152de9d6ea4cd62e291e1252cb.etc2.ctex"]
 
 [params]
 

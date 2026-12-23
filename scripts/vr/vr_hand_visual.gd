@@ -1,0 +1,404 @@
+class_name VRHandVisual
+extends Node3D
+## Film-reference rigged VR hand & forearm gauntlet (501st Phase II Clone Trooper & Jedi Knight).
+##
+## Loads the real 22-bone Blender-extracted GLBs from res://assets/characters/vr_hands/
+## and drives Skeleton3D finger phalanx rotations directly for authentic grip wrapping.
+## Left hand includes a sleek flush inner-wrist micro-HUD displaying ONLY vital meters
+## (Health + Force Energy for Jedi; Health + Cover Anchor / Flashlight LED for Troopers).
+## Zero trick names, banners, or combo overlays anywhere.
+
+const FINGER_NAMES := ["Thumb", "Index", "Middle", "Ring", "Pinky"]
+
+@export var hand_side: String = "right" # "left" or "right"
+@export var team_style: String = "jedi" # "jedi" or "trooper"
+
+var _visual_root: Node3D = null
+var _skeleton: Skeleton3D = null
+var _finger_bones: Array[Dictionary] = []
+var _grip_curl: float = 0.25
+var _trigger_curl: float = 0.15
+var _weapon_grip_mode: bool = false
+
+var _wrist_hud_root: Node3D = null
+var _wrist_viewport: SubViewport = null
+var _hp_bar: ColorRect = null
+var _force_bar: ColorRect = null
+var _force_row: Control = null
+var _trooper_row: Control = null
+var _cover_led: ColorRect = null
+var _flash_led: ColorRect = null
+var _cover_label: Label = null
+var _flash_label: Label = null
+
+static var _scene_cache: Dictionary = {}
+static var _housing_mat: StandardMaterial3D = null
+
+
+func _ready() -> void:
+	add_to_group("fpv_visible")
+	_rebuild()
+
+
+func configure(side: String, style: String) -> void:
+	if hand_side == side and team_style == style and _visual_root != null:
+		return
+	hand_side = side
+	team_style = style
+	if is_node_ready():
+		_rebuild()
+
+
+func set_grip_pose(grip: float, trigger: float, holding_weapon: bool = false) -> void:
+	_grip_curl = clampf(grip, 0.0, 1.0)
+	_trigger_curl = clampf(trigger, 0.0, 1.0)
+	_weapon_grip_mode = holding_weapon
+	_apply_finger_curls()
+
+
+func update_wrist_hud(hp_ratio: float, force_ratio: float, is_jedi: bool, cover_anchored: bool = false, flashlight_on: bool = false) -> void:
+	if _wrist_hud_root == null:
+		return
+	var hp := clampf(hp_ratio, 0.0, 1.0)
+	if _hp_bar != null:
+		_hp_bar.anchor_right = hp
+		if hp > 0.55:
+			_hp_bar.color = Color(0.24, 0.90, 0.44, 0.95)
+		elif hp > 0.25:
+			_hp_bar.color = Color(0.98, 0.72, 0.18, 0.95)
+		else:
+			_hp_bar.color = Color(0.96, 0.24, 0.20, 0.95)
+	if _force_row != null:
+		_force_row.visible = is_jedi
+	if _trooper_row != null:
+		_trooper_row.visible = not is_jedi
+	if is_jedi and _force_bar != null:
+		var fr := clampf(force_ratio, 0.0, 1.0)
+		_force_bar.anchor_right = fr
+		_force_bar.color = Color(0.22, 0.80, 1.0, 0.96) if fr > 0.2 else Color(0.95, 0.42, 0.20, 0.96)
+	if not is_jedi:
+		if _cover_led != null:
+			_cover_led.color = Color(0.24, 0.86, 1.0, 1.0) if cover_anchored else Color(0.20, 0.26, 0.34, 1.0)
+		if _cover_label != null:
+			_cover_label.text = "COV"
+			_cover_label.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0) if cover_anchored else Color(0.55, 0.62, 0.72))
+		if _flash_led != null:
+			_flash_led.color = Color(1.0, 0.94, 0.62, 1.0) if flashlight_on else Color(0.20, 0.26, 0.34, 1.0)
+		if _flash_label != null:
+			_flash_label.text = "LGT"
+			_flash_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72) if flashlight_on else Color(0.55, 0.62, 0.72))
+
+
+func _rebuild() -> void:
+	if _visual_root != null and is_instance_valid(_visual_root):
+		remove_child(_visual_root)
+		_visual_root.queue_free()
+	_skeleton = null
+	_finger_bones.clear()
+	_wrist_hud_root = null
+	_wrist_viewport = null
+
+	_visual_root = Node3D.new()
+	_visual_root.name = "GauntletRoot"
+	_visual_root.add_to_group("fpv_visible")
+	add_child(_visual_root)
+
+	var side_short := "l" if hand_side == "left" else "r"
+	var style_key := "trooper" if team_style == "trooper" else "jedi"
+	var glb_path := "res://assets/characters/vr_hands/vr_hand_%s_%s.glb" % [style_key, side_short]
+	var model := _instantiate_hand_glb(glb_path)
+	if model != null:
+		model.name = "HandModel"
+		_mark_fpv_recursive(model)
+		_visual_root.add_child(model)
+		_skeleton = _find_skeleton(model)
+		_cache_finger_bones()
+
+	if hand_side == "left":
+		_build_wrist_hud()
+
+	_apply_finger_curls()
+
+
+static func _instantiate_hand_glb(glb_path: String) -> Node3D:
+	if ResourceLoader.exists(glb_path):
+		var ps := load(glb_path) as PackedScene
+		if ps != null:
+			return ps.instantiate() as Node3D
+	if not FileAccess.file_exists(glb_path):
+		return null
+	if _scene_cache.has(glb_path):
+		return (_scene_cache[glb_path] as PackedScene).instantiate() as Node3D
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file(ProjectSettings.globalize_path(glb_path), state) != OK:
+		return null
+	var root := doc.generate_scene(state) as Node3D
+	if root == null:
+		return null
+	_set_owner_recursive(root, root)
+	var packed := PackedScene.new()
+	if packed.pack(root) == OK:
+		_scene_cache[glb_path] = packed
+		root.free()
+		return packed.instantiate() as Node3D
+	return root
+
+
+static func _set_owner_recursive(node: Node, owner_root: Node) -> void:
+	for child in node.get_children():
+		child.owner = owner_root
+		_set_owner_recursive(child, owner_root)
+
+
+static func _mark_fpv_recursive(node: Node) -> void:
+	node.add_to_group("fpv_visible")
+	for child in node.get_children():
+		_mark_fpv_recursive(child)
+
+
+static func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for child in node.get_children():
+		var found := _find_skeleton(child)
+		if found != null:
+			return found
+	return null
+
+
+func _cache_finger_bones() -> void:
+	_finger_bones.clear()
+	if _skeleton == null:
+		return
+	var side_cap := "Left" if hand_side == "left" else "Right"
+	var mirror := -1.0 if hand_side == "left" else 1.0
+	var palm_in := Vector3(1.0, 0.0, 0.0) if hand_side == "left" else Vector3(-1.0, 0.0, 0.0)
+	var thumb_in := Vector3(-0.78 * mirror, -0.52, -0.35).normalized()
+
+	for fn in FINGER_NAMES:
+		for phalanx in [1, 2, 3]:
+			var bname := "%sHand%s%d" % [side_cap, fn, phalanx]
+			var cname := "%sHand%s%d" % [side_cap, fn, phalanx + 1]
+			var b_idx := _skeleton.find_bone(bname)
+			var c_idx := _skeleton.find_bone(cname)
+			if b_idx < 0 or c_idx < 0:
+				continue
+			var b_grest := _skeleton.get_bone_global_rest(b_idx)
+			var c_grest := _skeleton.get_bone_global_rest(c_idx)
+			var bone_dir := (c_grest.origin - b_grest.origin).normalized()
+			if bone_dir.length_squared() < 0.0001:
+				continue
+			var target_in := thumb_in if fn == "Thumb" else palm_in
+			var world_axis := bone_dir.cross(target_in)
+			if world_axis.length_squared() < 0.0001:
+				world_axis = Vector3.UP
+			else:
+				world_axis = world_axis.normalized()
+			var local_axis := (b_grest.basis.inverse() * world_axis).normalized()
+			_finger_bones.append({
+				"idx": b_idx,
+				"finger": fn,
+				"phalanx": phalanx,
+				"rest_q": _skeleton.get_bone_rest(b_idx).basis.get_rotation_quaternion(),
+				"local_axis": local_axis,
+			})
+
+
+func _apply_finger_curls() -> void:
+	if _skeleton == null or _finger_bones.is_empty():
+		return
+	var is_trooper := team_style == "trooper"
+	for entry in _finger_bones:
+		var fn := str(entry["finger"])
+		var ph := int(entry["phalanx"])
+		var ang := 0.0
+		if fn == "Thumb":
+			var tc := clampf(lerpf(0.62 if _weapon_grip_mode else 0.14, 1.0, _grip_curl), 0.10, 1.0)
+			var t_base := 0.42 if ph == 1 else (0.55 if ph == 2 else 0.35)
+			ang = t_base * tc
+		elif fn == "Index":
+			var idx_floor := (0.42 if is_trooper else 0.78) if _weapon_grip_mode else 0.14
+			var ic := clampf(lerpf(idx_floor, 1.0, _trigger_curl), 0.10, 1.0)
+			var i_base := 0.95 if ph == 1 else (1.15 if ph == 2 else 0.85)
+			ang = i_base * ic
+		else:
+			var g_floor := 0.84 if _weapon_grip_mode else 0.14
+			var gc := clampf(lerpf(g_floor, 1.0, _grip_curl), 0.10, 1.0)
+			var g_base := 0.95 if ph == 1 else (1.15 if ph == 2 else 0.85)
+			ang = g_base * gc
+		var rest_q: Quaternion = entry["rest_q"]
+		var local_axis: Vector3 = entry["local_axis"]
+		_skeleton.set_bone_pose_rotation(int(entry["idx"]), rest_q * Quaternion(local_axis, ang))
+
+
+# ------------------------------------------------------------------------------
+# Sleek Flush Left Inner-Wrist Micro-HUD (NO trick names, NO combo lines)
+# ------------------------------------------------------------------------------
+
+func _build_wrist_hud() -> void:
+	if _housing_mat == null:
+		_housing_mat = StandardMaterial3D.new()
+		_housing_mat.albedo_color = Color(0.08, 0.095, 0.12, 1.0)
+		_housing_mat.roughness = 0.30
+		_housing_mat.metallic = 0.82
+
+	_wrist_hud_root = Node3D.new()
+	_wrist_hud_root.name = "WristHUD"
+	_wrist_hud_root.add_to_group("fpv_visible")
+	# Flush on inner left forearm facing +X toward the player's eyes.
+	var hud_x := 0.060 if team_style == "trooper" else 0.052
+	_wrist_hud_root.position = Vector3(hud_x, 0.012, 0.115)
+	_wrist_hud_root.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	_visual_root.add_child(_wrist_hud_root)
+
+	var housing := MeshInstance3D.new()
+	housing.name = "Housing"
+	housing.mesh = _make_rounded_housing_mesh(Vector3(0.068, 0.032, 0.006), 0.002)
+	housing.position = Vector3(0.0, 0.0, -0.0032)
+	housing.material_override = _housing_mat
+	housing.add_to_group("fpv_visible")
+	_wrist_hud_root.add_child(housing)
+
+	_wrist_viewport = SubViewport.new()
+	_wrist_viewport.name = "WristHUDViewport"
+	_wrist_viewport.size = Vector2i(256, 112)
+	_wrist_viewport.transparent_bg = true
+	_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_wrist_hud_root.add_child(_wrist_viewport)
+
+	var bg := PanelContainer.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.035, 0.065, 0.92)
+	sb.border_color = Color(0.28, 0.72, 0.96, 0.70)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
+	bg.add_theme_stylebox_override("panel", sb)
+	_wrist_viewport.add_child(bg)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	bg.add_child(vb)
+
+	# Row 1: Health meter
+	var hp_row := HBoxContainer.new()
+	hp_row.add_theme_constant_override("separation", 8)
+	vb.add_child(hp_row)
+	var hp_lbl := Label.new()
+	hp_lbl.text = "HP"
+	hp_lbl.custom_minimum_size = Vector2(36, 0)
+	hp_lbl.add_theme_font_size_override("font_size", 18)
+	hp_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	hp_row.add_child(hp_lbl)
+	var hp_track := ColorRect.new()
+	hp_track.color = Color(0.12, 0.16, 0.22, 1.0)
+	hp_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hp_track.custom_minimum_size = Vector2(0, 18)
+	hp_row.add_child(hp_track)
+	_hp_bar = ColorRect.new()
+	_hp_bar.color = Color(0.24, 0.90, 0.44, 0.95)
+	_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hp_track.add_child(_hp_bar)
+
+	# Row 2A: Jedi Force meter
+	_force_row = HBoxContainer.new()
+	(_force_row as HBoxContainer).add_theme_constant_override("separation", 8)
+	vb.add_child(_force_row)
+	var f_lbl := Label.new()
+	f_lbl.text = "FRC"
+	f_lbl.custom_minimum_size = Vector2(36, 0)
+	f_lbl.add_theme_font_size_override("font_size", 18)
+	f_lbl.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
+	_force_row.add_child(f_lbl)
+	var f_track := ColorRect.new()
+	f_track.color = Color(0.10, 0.16, 0.24, 1.0)
+	f_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	f_track.custom_minimum_size = Vector2(0, 18)
+	_force_row.add_child(f_track)
+	_force_bar = ColorRect.new()
+	_force_bar.color = Color(0.22, 0.80, 1.0, 0.96)
+	_force_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	f_track.add_child(_force_bar)
+
+	# Row 2B: Trooper Cover Anchor + Flashlight status LEDs
+	_trooper_row = HBoxContainer.new()
+	(_trooper_row as HBoxContainer).add_theme_constant_override("separation", 18)
+	_trooper_row.visible = false
+	vb.add_child(_trooper_row)
+
+	var c_box := HBoxContainer.new()
+	c_box.add_theme_constant_override("separation", 6)
+	_trooper_row.add_child(c_box)
+	_cover_led = ColorRect.new()
+	_cover_led.custom_minimum_size = Vector2(16, 16)
+	_cover_led.color = Color(0.20, 0.26, 0.34, 1.0)
+	c_box.add_child(_cover_led)
+	_cover_label = Label.new()
+	_cover_label.text = "COV"
+	_cover_label.add_theme_font_size_override("font_size", 18)
+	c_box.add_child(_cover_label)
+
+	var l_box := HBoxContainer.new()
+	l_box.add_theme_constant_override("separation", 6)
+	_trooper_row.add_child(l_box)
+	_flash_led = ColorRect.new()
+	_flash_led.custom_minimum_size = Vector2(16, 16)
+	_flash_led.color = Color(0.20, 0.26, 0.34, 1.0)
+	l_box.add_child(_flash_led)
+	_flash_label = Label.new()
+	_flash_label.text = "LGT"
+	_flash_label.add_theme_font_size_override("font_size", 18)
+	l_box.add_child(_flash_label)
+
+	var screen := MeshInstance3D.new()
+	screen.name = "WristHUDScreen"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.062, 0.027)
+	screen.mesh = quad
+	screen.position = Vector3(0.0, 0.0, 0.0004)
+	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	screen.add_to_group("fpv_visible")
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.albedo_texture = _wrist_viewport.get_texture()
+	screen.material_override = sm
+	_wrist_hud_root.add_child(screen)
+
+	update_wrist_hud(1.0, 1.0, team_style == "jedi", false, false)
+
+
+static func _make_rounded_housing_mesh(size: Vector3, bevel: float) -> Mesh:
+	var bm := BoxMesh.new()
+	bm.size = size
+	bm.subdivide_width = 4
+	bm.subdivide_height = 4
+	bm.subdivide_depth = 2
+	var st := SurfaceTool.new()
+	st.create_from(bm, 0)
+	var arr := st.commit()
+	var mdt := MeshDataTool.new()
+	if mdt.create_from_surface(arr, 0) != OK:
+		return bm
+	var half := size * 0.5
+	var r := clampf(bevel, 0.0008, minf(half.x, minf(half.y, half.z)) * 0.90)
+	var inner := half - Vector3(r, r, r)
+	for vi in mdt.get_vertex_count():
+		var v := mdt.get_vertex(vi)
+		var clamped := Vector3(
+			clampf(v.x, -inner.x, inner.x),
+			clampf(v.y, -inner.y, inner.y),
+			clampf(v.z, -inner.z, inner.z)
+		)
+		var d := v - clamped
+		if d.length_squared() > 0.00000001:
+			mdt.set_vertex(vi, clamped + d.normalized() * r)
+			mdt.set_vertex_normal(vi, d.normalized())
+	var out := ArrayMesh.new()
+	mdt.commit_to_surface(out)
+	return out

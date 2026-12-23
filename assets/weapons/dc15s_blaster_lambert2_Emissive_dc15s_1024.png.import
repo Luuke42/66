@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://r53i40hktav"
 path.s3tc="res://.godot/imported/dc15s_blaster_lambert2_Emissive_dc15s_1024.png-e7e727f26921dc731b51bd51b2733ed6.s3tc.ctex"
+path.etc2="res://.godot/imported/dc15s_blaster_lambert2_Emissive_dc15s_1024.png-e7e727f26921dc731b51bd51b2733ed6.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/dc15s_blaster_lambert2_Emissive_dc15s_1024.png"
-dest_files=["res://.godot/imported/dc15s_blaster_lambert2_Emissive_dc15s_1024.png-e7e727f26921dc731b51bd51b2733ed6.s3tc.ctex"]
+dest_files=["res://.godot/imported/dc15s_blaster_lambert2_Emissive_dc15s_1024.png-e7e727f26921dc731b51bd51b2733ed6.s3tc.ctex", "res://.godot/imported/dc15s_blaster_lambert2_Emissive_dc15s_1024.png-e7e727f26921dc731b51bd51b2733ed6.etc2.ctex"]
 
 [params]
 

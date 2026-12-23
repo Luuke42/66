@@ -40,7 +40,7 @@ VARIANT = "jedi"
 TOTAL_FRAMES = 132
 # Exact saber grip geometry (matches hilt_guardian attachment on RightHand +X)
 HILT_GRIP_SEP = 0.124
-PALM_AXIS_OFFSET = 0.050  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.025 m)
+PALM_AXIS_OFFSET = 0.040  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.020 m)
 
 
 def _breath_wave(ph: float) -> float:
@@ -201,7 +201,7 @@ def _solve_idle_frame(
     R_rh = build_hand_world_R("R", blade_dir, hilt_palm_hint, prev_palm=prev_r_palm)
     R_lh = build_hand_world_R("L", blade_dir, -hilt_palm_hint, prev_palm=prev_l_palm)
 
-    lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET
+    lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET - R_rh.col[1] * 0.006
 
     # Relaxed downward elbows close to ribs (eliminates hunched chicken-wing arms)
     r_elbow_pole = safe_norm(v3(-0.32, 0.45, -0.83 + 0.03 * b_hand))

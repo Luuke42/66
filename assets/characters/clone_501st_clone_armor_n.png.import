@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://di7kfrlk07c8d"
 path.s3tc="res://.godot/imported/clone_501st_clone_armor_n.png-029834a8bca08f8e90a15f3db33a69d4.s3tc.ctex"
+path.etc2="res://.godot/imported/clone_501st_clone_armor_n.png-029834a8bca08f8e90a15f3db33a69d4.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/clone_501st_clone_armor_n.png"
-dest_files=["res://.godot/imported/clone_501st_clone_armor_n.png-029834a8bca08f8e90a15f3db33a69d4.s3tc.ctex"]
+dest_files=["res://.godot/imported/clone_501st_clone_armor_n.png-029834a8bca08f8e90a15f3db33a69d4.s3tc.ctex", "res://.godot/imported/clone_501st_clone_armor_n.png-029834a8bca08f8e90a15f3db33a69d4.etc2.ctex"]
 
 [params]
 

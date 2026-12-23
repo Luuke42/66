@@ -50,7 +50,7 @@ TOTAL_FRAMES = 38
 
 # Exact two-handed lightsaber grip geometry (collinear with hilt_guardian on RightHand +X)
 HILT_GRIP_SEP = 0.132
-PALM_AXIS_OFFSET = 0.050  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.025m)
+PALM_AXIS_OFFSET = 0.040  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.020m)
 
 
 # ---------------------------------------------------------------------------
@@ -681,7 +681,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         R_lh = build_hand_world_R("L", blade_dir, -palm_hint, prev_palm=prev_l_palm)
 
         # Exact collinear alignment of both gloved palms on the RightHand +X hilt shaft
-        lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET
+        lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET - R_rh.col[1] * 0.006
 
         r_ep = _eval_pchip_dir(r_elbow_keys, f)
         l_ep = _eval_pchip_dir(l_elbow_keys, f)

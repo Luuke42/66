@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bc7q3522v38kf"
 path.s3tc="res://.godot/imported/hilt_consular_Top_Base_Color_cons_Top_768.jpg-1e7b03d65f70eb7014aef3d8463ea97b.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_consular_Top_Base_Color_cons_Top_768.jpg-1e7b03d65f70eb7014aef3d8463ea97b.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_consular_Top_Base_Color_cons_Top_768.jpg"
-dest_files=["res://.godot/imported/hilt_consular_Top_Base_Color_cons_Top_768.jpg-1e7b03d65f70eb7014aef3d8463ea97b.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_consular_Top_Base_Color_cons_Top_768.jpg-1e7b03d65f70eb7014aef3d8463ea97b.s3tc.ctex", "res://.godot/imported/hilt_consular_Top_Base_Color_cons_Top_768.jpg-1e7b03d65f70eb7014aef3d8463ea97b.etc2.ctex"]
 
 [params]
 

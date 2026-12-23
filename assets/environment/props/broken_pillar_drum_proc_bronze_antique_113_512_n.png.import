@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://c0i7gacbanksi"
 path.s3tc="res://.godot/imported/broken_pillar_drum_proc_bronze_antique_113_512_n.png-e7af2a806ba8749e720e90b79554036d.s3tc.ctex"
+path.etc2="res://.godot/imported/broken_pillar_drum_proc_bronze_antique_113_512_n.png-e7af2a806ba8749e720e90b79554036d.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/broken_pillar_drum_proc_bronze_antique_113_512_n.png"
-dest_files=["res://.godot/imported/broken_pillar_drum_proc_bronze_antique_113_512_n.png-e7af2a806ba8749e720e90b79554036d.s3tc.ctex"]
+dest_files=["res://.godot/imported/broken_pillar_drum_proc_bronze_antique_113_512_n.png-e7af2a806ba8749e720e90b79554036d.s3tc.ctex", "res://.godot/imported/broken_pillar_drum_proc_bronze_antique_113_512_n.png-e7af2a806ba8749e720e90b79554036d.etc2.ctex"]
 
 [params]
 

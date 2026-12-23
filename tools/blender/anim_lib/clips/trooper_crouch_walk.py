@@ -15,6 +15,7 @@ from anim_lib.core import (
     MixamoCache,
     RigInfo,
     align_mocap_rifle_hands,
+    char_rot_matrix,
     ground_clip_feet,
     safe_norm,
     simulate_robe_bones,
@@ -33,6 +34,12 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         in_place=True,
         loop=True,
     )
+    # Upright thoracic correction: ~36 deg tactical crouch instead of +61.5 deg flat-back hunch.
+    for _, wr in frames:
+        wr["Spine"] = char_rot_matrix(-5.0, 0.0, 0.0) @ wr["Spine"]
+        wr["Spine1"] = char_rot_matrix(-8.0, 0.0, 0.0) @ wr["Spine1"]
+        wr["Spine2"] = char_rot_matrix(-9.0, 0.0, 0.0) @ wr["Spine2"]
+        wr["Head"] = char_rot_matrix(16.0, 0.0, 0.0) @ wr["Head"]
     align_mocap_rifle_hands(
         rig,
         frames,

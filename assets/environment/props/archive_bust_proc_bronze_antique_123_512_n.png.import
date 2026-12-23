@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ccbc33hjsybeg"
 path.s3tc="res://.godot/imported/archive_bust_proc_bronze_antique_123_512_n.png-efdf07dc6b313c66a181b8e81399b22a.s3tc.ctex"
+path.etc2="res://.godot/imported/archive_bust_proc_bronze_antique_123_512_n.png-efdf07dc6b313c66a181b8e81399b22a.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/archive_bust_proc_bronze_antique_123_512_n.png"
-dest_files=["res://.godot/imported/archive_bust_proc_bronze_antique_123_512_n.png-efdf07dc6b313c66a181b8e81399b22a.s3tc.ctex"]
+dest_files=["res://.godot/imported/archive_bust_proc_bronze_antique_123_512_n.png-efdf07dc6b313c66a181b8e81399b22a.s3tc.ctex", "res://.godot/imported/archive_bust_proc_bronze_antique_123_512_n.png-efdf07dc6b313c66a181b8e81399b22a.etc2.ctex"]
 
 [params]
 

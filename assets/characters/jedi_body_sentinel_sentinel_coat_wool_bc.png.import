@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://djwaec5kkhsr2"
 path.s3tc="res://.godot/imported/jedi_body_sentinel_sentinel_coat_wool_bc.png-685eaa794f50ea4997a37ad572da20c1.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_sentinel_sentinel_coat_wool_bc.png-685eaa794f50ea4997a37ad572da20c1.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_sentinel_sentinel_coat_wool_bc.png"
-dest_files=["res://.godot/imported/jedi_body_sentinel_sentinel_coat_wool_bc.png-685eaa794f50ea4997a37ad572da20c1.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_sentinel_sentinel_coat_wool_bc.png-685eaa794f50ea4997a37ad572da20c1.s3tc.ctex", "res://.godot/imported/jedi_body_sentinel_sentinel_coat_wool_bc.png-685eaa794f50ea4997a37ad572da20c1.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dikl3cx1bg4go"
 path.s3tc="res://.godot/imported/jedi_crest_proc_bronze_antique_214_256_bc.jpg-dd127d5e0444d2b7436d557a928daccd.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_crest_proc_bronze_antique_214_256_bc.jpg-dd127d5e0444d2b7436d557a928daccd.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/jedi_crest_proc_bronze_antique_214_256_bc.jpg"
-dest_files=["res://.godot/imported/jedi_crest_proc_bronze_antique_214_256_bc.jpg-dd127d5e0444d2b7436d557a928daccd.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_crest_proc_bronze_antique_214_256_bc.jpg-dd127d5e0444d2b7436d557a928daccd.s3tc.ctex", "res://.godot/imported/jedi_crest_proc_bronze_antique_214_256_bc.jpg-dd127d5e0444d2b7436d557a928daccd.etc2.ctex"]
 
 [params]
 

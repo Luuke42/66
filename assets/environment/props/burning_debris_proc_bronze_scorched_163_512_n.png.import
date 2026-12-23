@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bobet2g8fcmpg"
 path.s3tc="res://.godot/imported/burning_debris_proc_bronze_scorched_163_512_n.png-9cadcb5f59a7d3cb83fefafb250cfcf5.s3tc.ctex"
+path.etc2="res://.godot/imported/burning_debris_proc_bronze_scorched_163_512_n.png-9cadcb5f59a7d3cb83fefafb250cfcf5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/burning_debris_proc_bronze_scorched_163_512_n.png"
-dest_files=["res://.godot/imported/burning_debris_proc_bronze_scorched_163_512_n.png-9cadcb5f59a7d3cb83fefafb250cfcf5.s3tc.ctex"]
+dest_files=["res://.godot/imported/burning_debris_proc_bronze_scorched_163_512_n.png-9cadcb5f59a7d3cb83fefafb250cfcf5.s3tc.ctex", "res://.godot/imported/burning_debris_proc_bronze_scorched_163_512_n.png-9cadcb5f59a7d3cb83fefafb250cfcf5.etc2.ctex"]
 
 [params]
 

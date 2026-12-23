@@ -56,14 +56,11 @@ void vertex() {
 
 void fragment() {
 	vec3 base = albedo_color.rgb;
-	float alpha = albedo_color.a;
 	if (use_albedo_tex > 0.5) {
 		vec4 tex = texture(albedo_texture, UV);
 		base *= tex.rgb;
-		alpha *= tex.a;
 	}
 	ALBEDO = base;
-	ALPHA = alpha;
 
 	if (use_normal_tex > 0.5) {
 		NORMAL_MAP = texture(normal_texture, UV).rgb;

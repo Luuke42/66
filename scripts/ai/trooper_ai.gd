@@ -684,13 +684,6 @@ func _avoid_obstacles(dir: Vector3) -> Vector3:
 	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 1.1, LOS_MASK, excl)
 	if space.intersect_ray(q).is_empty():
 		return dir
-	# Blocked: vault/climb if the obstacle allows it.
-	if _vault_cd <= 0.0:
-		var info: Dictionary = trooper.climb_vault.probe(trooper, dir)
-		if str(info.get("type", "none")) != "none":
-			_vault_cd = 1.2
-			trooper.ai_vault_or_climb(dir)
-			return dir
 	for ang in [35.0, -35.0, 70.0, -70.0, 110.0, -110.0]:
 		var alt := dir.rotated(Vector3.UP, deg_to_rad(ang))
 		var q2 := PhysicsRayQueryParameters3D.create(from, from + alt * 1.1, LOS_MASK, excl)
@@ -726,9 +719,14 @@ func _update_stuck(delta: float) -> void:
 	if moved > 0.35:
 		return
 	var fwd := -trooper.global_transform.basis.z
-	if _vault_cd <= 0.0 and trooper.ai_vault_or_climb(fwd) != "none":
-		_vault_cd = 1.2
-		return
+	if _vault_cd <= 0.0:
+		var info: Dictionary = trooper.climb_vault.probe(trooper, fwd)
+		var ptype := str(info.get("type", "none"))
+		var pheight := float(info.get("height", 0.0))
+		if ptype == "vault" or (ptype == "climb" and pheight <= 1.45):
+			if trooper.ai_vault_or_climb(fwd) != "none":
+				_vault_cd = 3.5
+				return
 	var ang := _rng.randf_range(70.0, 130.0) * (1.0 if _rng.randf() < 0.5 else -1.0)
 	_sidestep_dir = fwd.rotated(Vector3.UP, deg_to_rad(ang)).normalized()
 	_sidestep_t = 0.9

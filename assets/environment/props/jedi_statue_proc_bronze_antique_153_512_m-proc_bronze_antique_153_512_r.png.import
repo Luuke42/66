@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://327d0221smpw"
 path.s3tc="res://.godot/imported/jedi_statue_proc_bronze_antique_153_512_m-proc_bronze_antique_153_512_r.png-e0d6c8f30e2cf273cef9a65655a8b1f3.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_statue_proc_bronze_antique_153_512_m-proc_bronze_antique_153_512_r.png-e0d6c8f30e2cf273cef9a65655a8b1f3.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/jedi_statue_proc_bronze_antique_153_512_m-proc_bronze_antique_153_512_r.png"
-dest_files=["res://.godot/imported/jedi_statue_proc_bronze_antique_153_512_m-proc_bronze_antique_153_512_r.png-e0d6c8f30e2cf273cef9a65655a8b1f3.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_statue_proc_bronze_antique_153_512_m-proc_bronze_antique_153_512_r.png-e0d6c8f30e2cf273cef9a65655a8b1f3.s3tc.ctex", "res://.godot/imported/jedi_statue_proc_bronze_antique_153_512_m-proc_bronze_antique_153_512_r.png-e0d6c8f30e2cf273cef9a65655a8b1f3.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dayeqlxrlb2cd"
 path.s3tc="res://.godot/imported/dc15s_blaster_proc_bronze_scorched_512_256_m-proc_bronze_scorched_512_256_r.png-07975f9945f42e7d8b8580901bff14e4.s3tc.ctex"
+path.etc2="res://.godot/imported/dc15s_blaster_proc_bronze_scorched_512_256_m-proc_bronze_scorched_512_256_r.png-07975f9945f42e7d8b8580901bff14e4.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/dc15s_blaster_proc_bronze_scorched_512_256_m-proc_bronze_scorched_512_256_r.png"
-dest_files=["res://.godot/imported/dc15s_blaster_proc_bronze_scorched_512_256_m-proc_bronze_scorched_512_256_r.png-07975f9945f42e7d8b8580901bff14e4.s3tc.ctex"]
+dest_files=["res://.godot/imported/dc15s_blaster_proc_bronze_scorched_512_256_m-proc_bronze_scorched_512_256_r.png-07975f9945f42e7d8b8580901bff14e4.s3tc.ctex", "res://.godot/imported/dc15s_blaster_proc_bronze_scorched_512_256_m-proc_bronze_scorched_512_256_r.png-07975f9945f42e7d8b8580901bff14e4.etc2.ctex"]
 
 [params]
 

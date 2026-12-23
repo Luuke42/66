@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dvselmyiu5edo"
 path.s3tc="res://.godot/imported/temple_bench_proc_walnut_132_512_bc.jpg-1f507b15e4736744bd6181ce8b20ca50.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_bench_proc_walnut_132_512_bc.jpg-1f507b15e4736744bd6181ce8b20ca50.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/temple_bench_proc_walnut_132_512_bc.jpg"
-dest_files=["res://.godot/imported/temple_bench_proc_walnut_132_512_bc.jpg-1f507b15e4736744bd6181ce8b20ca50.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_bench_proc_walnut_132_512_bc.jpg-1f507b15e4736744bd6181ce8b20ca50.s3tc.ctex", "res://.godot/imported/temple_bench_proc_walnut_132_512_bc.jpg-1f507b15e4736744bd6181ce8b20ca50.etc2.ctex"]
 
 [params]
 

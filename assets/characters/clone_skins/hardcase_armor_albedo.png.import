@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bqe3dqejs4hev"
 path.s3tc="res://.godot/imported/hardcase_armor_albedo.png-2eddd9c47c43b2d2b00218a1386382db.s3tc.ctex"
+path.etc2="res://.godot/imported/hardcase_armor_albedo.png-2eddd9c47c43b2d2b00218a1386382db.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/characters/clone_skins/hardcase_armor_albedo.png"
-dest_files=["res://.godot/imported/hardcase_armor_albedo.png-2eddd9c47c43b2d2b00218a1386382db.s3tc.ctex"]
+dest_files=["res://.godot/imported/hardcase_armor_albedo.png-2eddd9c47c43b2d2b00218a1386382db.s3tc.ctex", "res://.godot/imported/hardcase_armor_albedo.png-2eddd9c47c43b2d2b00218a1386382db.etc2.ctex"]
 
 [params]
 

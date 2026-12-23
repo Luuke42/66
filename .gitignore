@@ -1,6 +1,8 @@
 # Godot 4 cache & build outputs
 .godot/
 build/
+android/build/
+android/.build_version
 release-out/
 *.apk
 *.aab

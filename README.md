@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.2.3`
+**Current Version:** `1.3.0`
+
+## Highlights in `v1.3.0`
+
+- **OpenXR VR Mode (PCVR + Meta Quest 3 Standalone APK):** Full OpenXR integration via `XRManager`, `openxr_action_map.tres`, sculpted articulated 501st Clone & Jedi leather VR gauntlets (`VRHandVisual`) with a diegetic left inner-wrist micro-HUD (vital meters only — zero trick/combo overlays), and spatial floating VR menus (`VRSpatialUI`) with laser pointers. Launch directly with `LAUNCH VR` in the Main Menu or via the `Order 66 - VR Mode (v1.3.0)` desktop shortcut (`--xr-mode on`), or sideload `Order66_Quest3_v1.3.0.apk` onto a Meta Quest 3 128 GB (`tools/release/install_quest3.ps1`).
+- ***Vader Immortal VR* Lightsaber Combat:** Right `A` button toggles ignition, optional two-handed pommel grip, controller-velocity slashing (light `34` / heavy `120` dmg, `0` Force cost), and real 3D physical swept-blade deflection (wrist-flick Perfect Deflect `0` Force vs steady block `10` Force drain & Guard Break).
+- ***Synapse* VR Telekinesis & Clone Wall-Grab Crouch:** Jedi off-hand gaze+hand lock with 3D cyan halo, `3.2×` amplified 3D drag/slam/hoist, `120 ms` wrist-flick throw, Force Surge launch, palm Force Push, and Force Pull. 501st Clone Troopers grab walls/crates/pillars with Left Grip to anchor & auto-crouch (`1.15 m`, `-0.48 m` eye drop) with lean/peek and pull-down mantle/vault, plus two-hand DC-15S forend stabilization.
+- **Obi-Wan Robe Fit, Coaxial Hilt Grip & Clone Locomotion Fixes:** Removed transparent alpha queue sorting on `jedi_robe_cloth.gdshader`, matched `Outer rove` shoulder/arm weighting to `Outer tunic` with 6-pass topological Laplacian smoothing, locked Jedi hands coaxially around lightsaber hilts (`0.00 mm` error), eliminated `trooper_force_thrown` loop lock on stair drops, and stopped Clone AI from climbing stairs/pillars.
 
 ## Highlights in `v1.2.3`
 
@@ -78,4 +85,5 @@ Open `project.godot` in Godot 4.8 and run the main scene (`res://scenes/ui/main_
 | **Audio** | *Symphony No. 7 in A major, Op. 92: II. Allegretto* | Ludwig van Beethoven (via `order42`) | Public Domain / CC0 |
 | **Audio** | Procedural Combat & Temple SFX | Order 66 Project | Original |
 | **Typography** | Cinzel Display Font | Natanael Gama | SIL OFL 1.1 |
+| **VR Extensions** | Godot OpenXR Vendors Plugin | GodotVR Contributors | MIT License |
 | **Engine & Physics** | Godot Engine 4.8 & Jolt Physics | Godot Contributors / J. Rouwe | MIT License |

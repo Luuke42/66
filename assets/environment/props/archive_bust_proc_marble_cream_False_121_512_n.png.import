@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://b2uqmri3xxks5"
 path.s3tc="res://.godot/imported/archive_bust_proc_marble_cream_False_121_512_n.png-cb50a12ceba6ba1eff2e2df8ca116787.s3tc.ctex"
+path.etc2="res://.godot/imported/archive_bust_proc_marble_cream_False_121_512_n.png-cb50a12ceba6ba1eff2e2df8ca116787.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/archive_bust_proc_marble_cream_False_121_512_n.png"
-dest_files=["res://.godot/imported/archive_bust_proc_marble_cream_False_121_512_n.png-cb50a12ceba6ba1eff2e2df8ca116787.s3tc.ctex"]
+dest_files=["res://.godot/imported/archive_bust_proc_marble_cream_False_121_512_n.png-cb50a12ceba6ba1eff2e2df8ca116787.s3tc.ctex", "res://.godot/imported/archive_bust_proc_marble_cream_False_121_512_n.png-cb50a12ceba6ba1eff2e2df8ca116787.etc2.ctex"]
 
 [params]
 

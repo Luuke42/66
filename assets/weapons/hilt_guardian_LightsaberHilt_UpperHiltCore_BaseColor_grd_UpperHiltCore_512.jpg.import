@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ctysa8c35ykaj"
 path.s3tc="res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_BaseColor_grd_UpperHiltCore_512.jpg-f2103d54488a8167a29682003606dcc5.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_BaseColor_grd_UpperHiltCore_512.jpg-f2103d54488a8167a29682003606dcc5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_guardian_LightsaberHilt_UpperHiltCore_BaseColor_grd_UpperHiltCore_512.jpg"
-dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_BaseColor_grd_UpperHiltCore_512.jpg-f2103d54488a8167a29682003606dcc5.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_BaseColor_grd_UpperHiltCore_512.jpg-f2103d54488a8167a29682003606dcc5.s3tc.ctex", "res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_BaseColor_grd_UpperHiltCore_512.jpg-f2103d54488a8167a29682003606dcc5.etc2.ctex"]
 
 [params]
 

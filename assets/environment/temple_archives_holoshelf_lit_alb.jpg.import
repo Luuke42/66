@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dxj6mfjcq4dvc"
 path.s3tc="res://.godot/imported/temple_archives_holoshelf_lit_alb.jpg-3a5ae4f6f3ab2c6b9894a55974adf139.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_archives_holoshelf_lit_alb.jpg-3a5ae4f6f3ab2c6b9894a55974adf139.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_archives_holoshelf_lit_alb.jpg"
-dest_files=["res://.godot/imported/temple_archives_holoshelf_lit_alb.jpg-3a5ae4f6f3ab2c6b9894a55974adf139.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_archives_holoshelf_lit_alb.jpg-3a5ae4f6f3ab2c6b9894a55974adf139.s3tc.ctex", "res://.godot/imported/temple_archives_holoshelf_lit_alb.jpg-3a5ae4f6f3ab2c6b9894a55974adf139.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://c2jjwp6a1occ2"
 path.s3tc="res://.godot/imported/jedi_body_armored_armored_neck_seal_n.png-e250995c1d5c1f2f5c9c897bd1c73f3f.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_armored_armored_neck_seal_n.png-e250995c1d5c1f2f5c9c897bd1c73f3f.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_armored_armored_neck_seal_n.png"
-dest_files=["res://.godot/imported/jedi_body_armored_armored_neck_seal_n.png-e250995c1d5c1f2f5c9c897bd1c73f3f.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_armored_armored_neck_seal_n.png-e250995c1d5c1f2f5c9c897bd1c73f3f.s3tc.ctex", "res://.godot/imported/jedi_body_armored_armored_neck_seal_n.png-e250995c1d5c1f2f5c9c897bd1c73f3f.etc2.ctex"]
 
 [params]
 

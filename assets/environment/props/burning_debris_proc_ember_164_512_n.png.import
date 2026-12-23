@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://blallybvwkw84"
 path.s3tc="res://.godot/imported/burning_debris_proc_ember_164_512_n.png-43b544b5d249e1e4a2e4fe4f5b799860.s3tc.ctex"
+path.etc2="res://.godot/imported/burning_debris_proc_ember_164_512_n.png-43b544b5d249e1e4a2e4fe4f5b799860.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/burning_debris_proc_ember_164_512_n.png"
-dest_files=["res://.godot/imported/burning_debris_proc_ember_164_512_n.png-43b544b5d249e1e4a2e4fe4f5b799860.s3tc.ctex"]
+dest_files=["res://.godot/imported/burning_debris_proc_ember_164_512_n.png-43b544b5d249e1e4a2e4fe4f5b799860.s3tc.ctex", "res://.godot/imported/burning_debris_proc_ember_164_512_n.png-43b544b5d249e1e4a2e4fe4f5b799860.etc2.ctex"]
 
 [params]
 

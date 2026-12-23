@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cicvbyig1ygp2"
 path.s3tc="res://.godot/imported/jedi_body_female_jedi_female_wool_tile_n.png-2cac05f111a3524abc0c0bcb83253b0b.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_female_jedi_female_wool_tile_n.png-2cac05f111a3524abc0c0bcb83253b0b.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_female_jedi_female_wool_tile_n.png"
-dest_files=["res://.godot/imported/jedi_body_female_jedi_female_wool_tile_n.png-2cac05f111a3524abc0c0bcb83253b0b.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_female_jedi_female_wool_tile_n.png-2cac05f111a3524abc0c0bcb83253b0b.s3tc.ctex", "res://.godot/imported/jedi_body_female_jedi_female_wool_tile_n.png-2cac05f111a3524abc0c0bcb83253b0b.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dw5e6wihljqal"
 path.s3tc="res://.godot/imported/burning_debris_proc_marble_fracture_True_162_512_n.png-cc24523c6bce0b41ffb6d1661781b953.s3tc.ctex"
+path.etc2="res://.godot/imported/burning_debris_proc_marble_fracture_True_162_512_n.png-cc24523c6bce0b41ffb6d1661781b953.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/burning_debris_proc_marble_fracture_True_162_512_n.png"
-dest_files=["res://.godot/imported/burning_debris_proc_marble_fracture_True_162_512_n.png-cc24523c6bce0b41ffb6d1661781b953.s3tc.ctex"]
+dest_files=["res://.godot/imported/burning_debris_proc_marble_fracture_True_162_512_n.png-cc24523c6bce0b41ffb6d1661781b953.s3tc.ctex", "res://.godot/imported/burning_debris_proc_marble_fracture_True_162_512_n.png-cc24523c6bce0b41ffb6d1661781b953.etc2.ctex"]
 
 [params]
 

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://e0j7vtatbwos"
 path.s3tc="res://.godot/imported/jedi_body_female_jedi_female_outer_tunic_r.png-3937110285902cc311b5ddc9da724946.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_female_jedi_female_outer_tunic_r.png-3937110285902cc311b5ddc9da724946.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_female_jedi_female_outer_tunic_r.png"
-dest_files=["res://.godot/imported/jedi_body_female_jedi_female_outer_tunic_r.png-3937110285902cc311b5ddc9da724946.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_female_jedi_female_outer_tunic_r.png-3937110285902cc311b5ddc9da724946.s3tc.ctex", "res://.godot/imported/jedi_body_female_jedi_female_outer_tunic_r.png-3937110285902cc311b5ddc9da724946.etc2.ctex"]
 
 [params]
 

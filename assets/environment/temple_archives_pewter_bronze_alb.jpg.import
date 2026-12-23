@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://b28o1a8grrtq2"
 path.s3tc="res://.godot/imported/temple_archives_pewter_bronze_alb.jpg-7f362aca28588a76aaeb35bbef765b38.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_archives_pewter_bronze_alb.jpg-7f362aca28588a76aaeb35bbef765b38.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_archives_pewter_bronze_alb.jpg"
-dest_files=["res://.godot/imported/temple_archives_pewter_bronze_alb.jpg-7f362aca28588a76aaeb35bbef765b38.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_archives_pewter_bronze_alb.jpg-7f362aca28588a76aaeb35bbef765b38.s3tc.ctex", "res://.godot/imported/temple_archives_pewter_bronze_alb.jpg-7f362aca28588a76aaeb35bbef765b38.etc2.ctex"]
 
 [params]
 

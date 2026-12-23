@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://7xbq5ht6amq1"
 path.s3tc="res://.godot/imported/temple_grand_hall_antique_bronze_met-antique_bronze_rgh.png-ab32c010c0e47a2cc390958e5aee36c6.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_antique_bronze_met-antique_bronze_rgh.png-ab32c010c0e47a2cc390958e5aee36c6.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_antique_bronze_met-antique_bronze_rgh.png"
-dest_files=["res://.godot/imported/temple_grand_hall_antique_bronze_met-antique_bronze_rgh.png-ab32c010c0e47a2cc390958e5aee36c6.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_antique_bronze_met-antique_bronze_rgh.png-ab32c010c0e47a2cc390958e5aee36c6.s3tc.ctex", "res://.godot/imported/temple_grand_hall_antique_bronze_met-antique_bronze_rgh.png-ab32c010c0e47a2cc390958e5aee36c6.etc2.ctex"]
 
 [params]
 

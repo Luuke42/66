@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bgjiq63fev8qm"
 path.s3tc="res://.godot/imported/temple_grand_hall_red_marble_scorched_rgh.png-15deaaea87846a2b7a75edf258abcf56.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_red_marble_scorched_rgh.png-15deaaea87846a2b7a75edf258abcf56.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_red_marble_scorched_rgh.png"
-dest_files=["res://.godot/imported/temple_grand_hall_red_marble_scorched_rgh.png-15deaaea87846a2b7a75edf258abcf56.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_red_marble_scorched_rgh.png-15deaaea87846a2b7a75edf258abcf56.s3tc.ctex", "res://.godot/imported/temple_grand_hall_red_marble_scorched_rgh.png-15deaaea87846a2b7a75edf258abcf56.etc2.ctex"]
 
 [params]
 

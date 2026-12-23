@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://qgkc2wrg7ero"
 path.s3tc="res://.godot/imported/republic_crate_tall_proc_repcrate_tall_body_531_512_bc.jpg-ab1c587f4efaee2182ca83de779a2ea1.s3tc.ctex"
+path.etc2="res://.godot/imported/republic_crate_tall_proc_repcrate_tall_body_531_512_bc.jpg-ab1c587f4efaee2182ca83de779a2ea1.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/republic_crate_tall_proc_repcrate_tall_body_531_512_bc.jpg"
-dest_files=["res://.godot/imported/republic_crate_tall_proc_repcrate_tall_body_531_512_bc.jpg-ab1c587f4efaee2182ca83de779a2ea1.s3tc.ctex"]
+dest_files=["res://.godot/imported/republic_crate_tall_proc_repcrate_tall_body_531_512_bc.jpg-ab1c587f4efaee2182ca83de779a2ea1.s3tc.ctex", "res://.godot/imported/republic_crate_tall_proc_repcrate_tall_body_531_512_bc.jpg-ab1c587f4efaee2182ca83de779a2ea1.etc2.ctex"]
 
 [params]
 

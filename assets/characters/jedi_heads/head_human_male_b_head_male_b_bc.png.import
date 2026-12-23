@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cf2ab3oflrt82"
 path.s3tc="res://.godot/imported/head_human_male_b_head_male_b_bc.png-f6d73641fcea4967a15a65935cc3ca43.s3tc.ctex"
+path.etc2="res://.godot/imported/head_human_male_b_head_male_b_bc.png-f6d73641fcea4967a15a65935cc3ca43.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_heads/head_human_male_b_head_male_b_bc.png"
-dest_files=["res://.godot/imported/head_human_male_b_head_male_b_bc.png-f6d73641fcea4967a15a65935cc3ca43.s3tc.ctex"]
+dest_files=["res://.godot/imported/head_human_male_b_head_male_b_bc.png-f6d73641fcea4967a15a65935cc3ca43.s3tc.ctex", "res://.godot/imported/head_human_male_b_head_male_b_bc.png-f6d73641fcea4967a15a65935cc3ca43.etc2.ctex"]
 
 [params]
 

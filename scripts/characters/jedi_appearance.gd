@@ -22,9 +22,9 @@ const HEAD_BONE := "Head"
 const RIGHT_HAND_BONE := "RightHand"
 const LEFT_HAND_BONE := "LeftHand"
 const PART_META := "o66_appearance_part"
-## Palm grip: distance along the hand bone and drop toward the palm (meters, model space).
-const GRIP_ALONG_BONE := 0.085
-const GRIP_PALM_DROP := 0.03
+## Bone-local lightsaber hilt grip constants matching Order66Rig curled fists and 0.28m hilts (+Y emitter).
+const RIGHT_GRIP_LOCAL_ORIGIN := Vector3(-0.056, 0.080, 0.020)
+const LEFT_GRIP_LOCAL_ORIGIN := Vector3(0.056, 0.086, 0.020)
 
 const DEFAULT_PROFILE := {
 	"body": "male",
@@ -472,19 +472,20 @@ func _is_pivot_authored(man: Dictionary, inst: Node3D) -> bool:
 
 
 func _compute_grip_transform(bone_name: String) -> Transform3D:
-	if skeleton == null:
-		return Transform3D.IDENTITY
-	var idx := skeleton.find_bone(bone_name)
-	if idx < 0:
-		return Transform3D.IDENTITY
-	var rest_model := _skeleton_to_model() * skeleton.get_bone_global_rest(idx)
-	var bone_dir := rest_model.basis.y.normalized()
-	if bone_dir.length_squared() < 0.0001:
-		bone_dir = Vector3.UP
-	var grip_pos := rest_model.origin + bone_dir * GRIP_ALONG_BONE + Vector3(0.0, -GRIP_PALM_DROP, 0.0)
-	# Hilt +Y -> model +Z (forward), so the blade points ahead of the character in T-pose.
-	var saber_model := Transform3D(Basis(Vector3.RIGHT, PI * 0.5), grip_pos)
-	return rest_model.affine_inverse() * saber_model
+	if bone_name == LEFT_HAND_BONE:
+		# LeftHand bone-local: -X = radial/thumb (blade +Y), +Y = wrist->knuckles (fist at 0.086),
+		# +Z = out of palm (hilt centerline at 0.020).
+		return Transform3D(
+			Basis(Vector3(0.0, 1.0, 0.0), Vector3(-1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0)),
+			LEFT_GRIP_LOCAL_ORIGIN
+		)
+	# RightHand bone-local: +X = radial/thumb (blade +Y), +Y = wrist->knuckles (fist at 0.080),
+	# +Z = out of palm (hilt centerline at 0.020). Offset -0.056 along +X seats RightHand on the
+	# upper half of the 0.28m hilt (+0.056m) and LeftHand cleanly on the lower half (-0.068m).
+	return Transform3D(
+		Basis(Vector3(0.0, -1.0, 0.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0)),
+		RIGHT_GRIP_LOCAL_ORIGIN
+	)
 
 
 ## Transform from skeleton space into body model space (accounts for Armature node transforms).

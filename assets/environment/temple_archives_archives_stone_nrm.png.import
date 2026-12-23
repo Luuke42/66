@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dke1byqseaj64"
 path.s3tc="res://.godot/imported/temple_archives_archives_stone_nrm.png-3948de75065cabd9700cc573ec97f77d.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_archives_archives_stone_nrm.png-3948de75065cabd9700cc573ec97f77d.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_archives_archives_stone_nrm.png"
-dest_files=["res://.godot/imported/temple_archives_archives_stone_nrm.png-3948de75065cabd9700cc573ec97f77d.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_archives_archives_stone_nrm.png-3948de75065cabd9700cc573ec97f77d.s3tc.ctex", "res://.godot/imported/temple_archives_archives_stone_nrm.png-3948de75065cabd9700cc573ec97f77d.etc2.ctex"]
 
 [params]
 

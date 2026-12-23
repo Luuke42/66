@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dxlvj3066s86v"
 path.s3tc="res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_Metallic_grd_UpperHiltCore_512-LightsaberHilt_UpperHiltCore_Roughness_grd_UpperHiltCore_512.png-e80dbc9ab76f36e46a0f60696388b9d1.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_Metallic_grd_UpperHiltCore_512-LightsaberHilt_UpperHiltCore_Roughness_grd_UpperHiltCore_512.png-e80dbc9ab76f36e46a0f60696388b9d1.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_guardian_LightsaberHilt_UpperHiltCore_Metallic_grd_UpperHiltCore_512-LightsaberHilt_UpperHiltCore_Roughness_grd_UpperHiltCore_512.png"
-dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_Metallic_grd_UpperHiltCore_512-LightsaberHilt_UpperHiltCore_Roughness_grd_UpperHiltCore_512.png-e80dbc9ab76f36e46a0f60696388b9d1.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_Metallic_grd_UpperHiltCore_512-LightsaberHilt_UpperHiltCore_Roughness_grd_UpperHiltCore_512.png-e80dbc9ab76f36e46a0f60696388b9d1.s3tc.ctex", "res://.godot/imported/hilt_guardian_LightsaberHilt_UpperHiltCore_Metallic_grd_UpperHiltCore_512-LightsaberHilt_UpperHiltCore_Roughness_grd_UpperHiltCore_512.png-e80dbc9ab76f36e46a0f60696388b9d1.etc2.ctex"]
 
 [params]
 

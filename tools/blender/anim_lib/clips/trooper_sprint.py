@@ -35,10 +35,10 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         loop=True,
     )
     for _, wr in frames:
-        wr["Spine"] = char_rot_matrix(2.5, 0.0, 0.0) @ wr["Spine"]
-        wr["Spine1"] = char_rot_matrix(4.5, 0.0, 0.0) @ wr["Spine1"]
-        wr["Spine2"] = char_rot_matrix(6.0, 0.0, 0.0) @ wr["Spine2"]
-        wr["Head"] = char_rot_matrix(-4.0, 0.0, 0.0) @ wr["Head"]
+        wr["Spine"] = char_rot_matrix(0.8, 0.0, 0.0) @ wr["Spine"]
+        wr["Spine1"] = char_rot_matrix(1.4, 0.0, 0.0) @ wr["Spine1"]
+        wr["Spine2"] = char_rot_matrix(1.8, 0.0, 0.0) @ wr["Spine2"]
+        wr["Head"] = char_rot_matrix(-2.0, 0.0, 0.0) @ wr["Head"]
 
     align_mocap_rifle_hands(
         rig,

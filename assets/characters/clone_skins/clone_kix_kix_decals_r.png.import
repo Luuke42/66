@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://d4mmdim2u47la"
 path.s3tc="res://.godot/imported/clone_kix_kix_decals_r.png-62fe3b6f01263eadf9a6e1eb7a172763.s3tc.ctex"
+path.etc2="res://.godot/imported/clone_kix_kix_decals_r.png-62fe3b6f01263eadf9a6e1eb7a172763.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/clone_skins/clone_kix_kix_decals_r.png"
-dest_files=["res://.godot/imported/clone_kix_kix_decals_r.png-62fe3b6f01263eadf9a6e1eb7a172763.s3tc.ctex"]
+dest_files=["res://.godot/imported/clone_kix_kix_decals_r.png-62fe3b6f01263eadf9a6e1eb7a172763.s3tc.ctex", "res://.godot/imported/clone_kix_kix_decals_r.png-62fe3b6f01263eadf9a6e1eb7a172763.etc2.ctex"]
 
 [params]
 

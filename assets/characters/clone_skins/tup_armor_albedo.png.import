@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://vn8om185fbpy"
 path.s3tc="res://.godot/imported/tup_armor_albedo.png-1122d38b2955929657ad1dbadfb44215.s3tc.ctex"
+path.etc2="res://.godot/imported/tup_armor_albedo.png-1122d38b2955929657ad1dbadfb44215.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/characters/clone_skins/tup_armor_albedo.png"
-dest_files=["res://.godot/imported/tup_armor_albedo.png-1122d38b2955929657ad1dbadfb44215.s3tc.ctex"]
+dest_files=["res://.godot/imported/tup_armor_albedo.png-1122d38b2955929657ad1dbadfb44215.s3tc.ctex", "res://.godot/imported/tup_armor_albedo.png-1122d38b2955929657ad1dbadfb44215.etc2.ctex"]
 
 [params]
 

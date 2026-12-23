@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://lpcan3ialbkf"
 path.s3tc="res://.godot/imported/temple_grand_hall_crimson_carpet_rgh.png-4e7b10ed8a47d9d6c56a3ca71a12d877.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_crimson_carpet_rgh.png-4e7b10ed8a47d9d6c56a3ca71a12d877.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_crimson_carpet_rgh.png"
-dest_files=["res://.godot/imported/temple_grand_hall_crimson_carpet_rgh.png-4e7b10ed8a47d9d6c56a3ca71a12d877.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_crimson_carpet_rgh.png-4e7b10ed8a47d9d6c56a3ca71a12d877.s3tc.ctex", "res://.godot/imported/temple_grand_hall_crimson_carpet_rgh.png-4e7b10ed8a47d9d6c56a3ca71a12d877.etc2.ctex"]
 
 [params]
 

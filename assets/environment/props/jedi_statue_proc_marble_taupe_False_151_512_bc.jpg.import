@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bd4g44mb6k5uc"
 path.s3tc="res://.godot/imported/jedi_statue_proc_marble_taupe_False_151_512_bc.jpg-2379a5a35416cd8b5fd99aa0eede6fc5.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_statue_proc_marble_taupe_False_151_512_bc.jpg-2379a5a35416cd8b5fd99aa0eede6fc5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/jedi_statue_proc_marble_taupe_False_151_512_bc.jpg"
-dest_files=["res://.godot/imported/jedi_statue_proc_marble_taupe_False_151_512_bc.jpg-2379a5a35416cd8b5fd99aa0eede6fc5.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_statue_proc_marble_taupe_False_151_512_bc.jpg-2379a5a35416cd8b5fd99aa0eede6fc5.s3tc.ctex", "res://.godot/imported/jedi_statue_proc_marble_taupe_False_151_512_bc.jpg-2379a5a35416cd8b5fd99aa0eede6fc5.etc2.ctex"]
 
 [params]
 

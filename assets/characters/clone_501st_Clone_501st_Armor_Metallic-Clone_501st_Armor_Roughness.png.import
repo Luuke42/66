@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bvvh4wmjrlau2"
 path.s3tc="res://.godot/imported/clone_501st_Clone_501st_Armor_Metallic-Clone_501st_Armor_Roughness.png-50cbeb39ec48093007ff8c928a696eb5.s3tc.ctex"
+path.etc2="res://.godot/imported/clone_501st_Clone_501st_Armor_Metallic-Clone_501st_Armor_Roughness.png-50cbeb39ec48093007ff8c928a696eb5.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/clone_501st_Clone_501st_Armor_Metallic-Clone_501st_Armor_Roughness.png"
-dest_files=["res://.godot/imported/clone_501st_Clone_501st_Armor_Metallic-Clone_501st_Armor_Roughness.png-50cbeb39ec48093007ff8c928a696eb5.s3tc.ctex"]
+dest_files=["res://.godot/imported/clone_501st_Clone_501st_Armor_Metallic-Clone_501st_Armor_Roughness.png-50cbeb39ec48093007ff8c928a696eb5.s3tc.ctex", "res://.godot/imported/clone_501st_Clone_501st_Armor_Metallic-Clone_501st_Armor_Roughness.png-50cbeb39ec48093007ff8c928a696eb5.etc2.ctex"]
 
 [params]
 

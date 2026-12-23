@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ccjo6ms5h8t3r"
 path.s3tc="res://.godot/imported/temple_map_room_holomap_globe_emi.jpg-65bbad459d6188d5bdd08e53cb120595.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_map_room_holomap_globe_emi.jpg-65bbad459d6188d5bdd08e53cb120595.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_map_room_holomap_globe_emi.jpg"
-dest_files=["res://.godot/imported/temple_map_room_holomap_globe_emi.jpg-65bbad459d6188d5bdd08e53cb120595.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_map_room_holomap_globe_emi.jpg-65bbad459d6188d5bdd08e53cb120595.s3tc.ctex", "res://.godot/imported/temple_map_room_holomap_globe_emi.jpg-65bbad459d6188d5bdd08e53cb120595.etc2.ctex"]
 
 [params]
 

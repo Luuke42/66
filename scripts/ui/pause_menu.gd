@@ -30,11 +30,18 @@ var _btn_controls: Button
 var _btn_main_menu: Button
 var _btn_quit: Button
 var _btn_controls_back: Button
+var _vr_box: VBoxContainer
+var _btn_vr_turn: Button
+var _btn_vr_vig: Button
+var _btn_vr_recenter: Button
+var _btn_vr_exit: Button
+var _spatial_ui: VRSpatialUI = null
 
 
 func _ready() -> void:
 	layer = 20
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	add_to_group("pause_menu")
 	_build_ui()
 	_backdrop.visible = false
 
@@ -70,6 +77,8 @@ func open_pause() -> void:
 	_is_open = true
 	_backdrop.visible = true
 	_show_main_pause_card()
+	if XRManager.is_vr_active():
+		_show_vr_pause_panel()
 	if not NetworkManager.is_online:
 		get_tree().paused = true
 	if DisplayServer.get_name() != "headless":
@@ -81,10 +90,35 @@ func open_pause() -> void:
 func close_pause() -> void:
 	_is_open = false
 	_close_customizer_overlay()
+	_hide_vr_pause_panel()
 	_backdrop.visible = false
 	get_tree().paused = false
 	if DisplayServer.get_name() != "headless" and MatchManager.match_active:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _show_vr_pause_panel() -> void:
+	if _spatial_ui == null or not is_instance_valid(_spatial_ui):
+		_spatial_ui = VRSpatialUI.new()
+		_spatial_ui.name = "VRPausePanel"
+		var lvl := get_tree().get_first_node_in_group("temple_level")
+		if lvl != null:
+			lvl.add_child(_spatial_ui)
+		else:
+			get_tree().root.add_child(_spatial_ui)
+		_spatial_ui.host_control(_backdrop)
+	var lvl2 := get_tree().get_first_node_in_group("temple_level")
+	var rig := lvl2.get_node_or_null("VRPlayerRig") as Node3D if lvl2 != null else null
+	if rig != null and rig.has_method("get_left_controller") and rig.has_method("get_right_controller"):
+		_spatial_ui.set_controllers(rig.call("get_left_controller") as XRController3D, rig.call("get_right_controller") as XRController3D)
+		var cam := rig.get_node_or_null("XROrigin3D/XRCamera3D") as Node3D
+		_spatial_ui.place_in_front_of(cam)
+	_spatial_ui.visible = true
+
+
+func _hide_vr_pause_panel() -> void:
+	if _spatial_ui != null and is_instance_valid(_spatial_ui):
+		_spatial_ui.visible = false
 
 
 # ------------------------------------------------------------------------------
@@ -146,6 +180,36 @@ func _build_pause_card() -> void:
 	_btn_controls = _make_menu_btn("Controls Reference", COL_BLUE_501)
 	_btn_controls.pressed.connect(_show_controls_card)
 	vbox.add_child(_btn_controls)
+
+	_vr_box = VBoxContainer.new()
+	_vr_box.name = "VRSettingsSection"
+	_vr_box.add_theme_constant_override("separation", 6)
+	_vr_box.visible = XRManager.is_vr_active()
+	vbox.add_child(_vr_box)
+
+	_vr_box.add_child(_make_divider())
+	var vr_hdr := Label.new()
+	vr_hdr.text = "VR SETTINGS"
+	vr_hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vr_hdr.add_theme_font_size_override("font_size", 11)
+	vr_hdr.add_theme_color_override("font_color", COL_CYAN)
+	_vr_box.add_child(vr_hdr)
+
+	_btn_vr_turn = _make_menu_btn("Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper(), COL_CYAN)
+	_btn_vr_turn.pressed.connect(_on_toggle_vr_turn)
+	_vr_box.add_child(_btn_vr_turn)
+
+	_btn_vr_vig = _make_menu_btn("Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF"), COL_CYAN)
+	_btn_vr_vig.pressed.connect(_on_toggle_vr_vignette)
+	_vr_box.add_child(_btn_vr_vig)
+
+	_btn_vr_recenter = _make_menu_btn("Recenter View", COL_GOLD_DIM)
+	_btn_vr_recenter.pressed.connect(func(): XRManager.recenter_view())
+	_vr_box.add_child(_btn_vr_recenter)
+
+	_btn_vr_exit = _make_menu_btn("Exit VR Mode", COL_GOLD_DIM)
+	_btn_vr_exit.pressed.connect(func(): XRManager.exit_vr(); _vr_box.visible = false)
+	_vr_box.add_child(_btn_vr_exit)
 
 	vbox.add_child(_make_divider())
 
@@ -316,8 +380,24 @@ func _add_control_table(parent: VBoxContainer, title: String, accent: Color, row
 func _show_main_pause_card() -> void:
 	_menu_card.visible = true
 	_controls_card.visible = false
+	if _vr_box != null:
+		_vr_box.visible = XRManager.is_vr_active()
 	if is_instance_valid(_btn_resume):
 		_btn_resume.grab_focus()
+
+
+func _on_toggle_vr_turn() -> void:
+	GameConfig.vr_turn_mode = "smooth" if GameConfig.vr_turn_mode == "snap" else "snap"
+	GameConfig.save_profile()
+	if is_instance_valid(_btn_vr_turn):
+		_btn_vr_turn.text = "Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper()
+
+
+func _on_toggle_vr_vignette() -> void:
+	GameConfig.vr_comfort_vignette = not GameConfig.vr_comfort_vignette
+	GameConfig.save_profile()
+	if is_instance_valid(_btn_vr_vig):
+		_btn_vr_vig.text = "Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF")
 
 
 func _show_controls_card() -> void:

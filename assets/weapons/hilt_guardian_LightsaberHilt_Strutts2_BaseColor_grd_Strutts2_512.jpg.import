@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://b33iew8rdlt6u"
 path.s3tc="res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts2_BaseColor_grd_Strutts2_512.jpg-38f2db7f12fe989df68b12a6f83cd1cf.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts2_BaseColor_grd_Strutts2_512.jpg-38f2db7f12fe989df68b12a6f83cd1cf.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_guardian_LightsaberHilt_Strutts2_BaseColor_grd_Strutts2_512.jpg"
-dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts2_BaseColor_grd_Strutts2_512.jpg-38f2db7f12fe989df68b12a6f83cd1cf.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts2_BaseColor_grd_Strutts2_512.jpg-38f2db7f12fe989df68b12a6f83cd1cf.s3tc.ctex", "res://.godot/imported/hilt_guardian_LightsaberHilt_Strutts2_BaseColor_grd_Strutts2_512.jpg-38f2db7f12fe989df68b12a6f83cd1cf.etc2.ctex"]
 
 [params]
 

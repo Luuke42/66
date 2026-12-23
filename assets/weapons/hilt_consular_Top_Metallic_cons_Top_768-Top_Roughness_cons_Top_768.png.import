@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://eqn35t774usl"
 path.s3tc="res://.godot/imported/hilt_consular_Top_Metallic_cons_Top_768-Top_Roughness_cons_Top_768.png-23e89014810fa632ffa5989708bf6e60.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_consular_Top_Metallic_cons_Top_768-Top_Roughness_cons_Top_768.png-23e89014810fa632ffa5989708bf6e60.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_consular_Top_Metallic_cons_Top_768-Top_Roughness_cons_Top_768.png"
-dest_files=["res://.godot/imported/hilt_consular_Top_Metallic_cons_Top_768-Top_Roughness_cons_Top_768.png-23e89014810fa632ffa5989708bf6e60.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_consular_Top_Metallic_cons_Top_768-Top_Roughness_cons_Top_768.png-23e89014810fa632ffa5989708bf6e60.s3tc.ctex", "res://.godot/imported/hilt_consular_Top_Metallic_cons_Top_768-Top_Roughness_cons_Top_768.png-23e89014810fa632ffa5989708bf6e60.etc2.ctex"]
 
 [params]
 

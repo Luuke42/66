@@ -2,20 +2,18 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://1a8men5nttj6"
+uid="uid://dfv6h1k7vb0ye"
 path.s3tc="res://.godot/imported/jedi_body_male_jedi_male_tabard_bc.png-0949c93dd619ac953e6bb64fc58cfff0.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_male_jedi_male_tabard_bc.png-0949c93dd619ac953e6bb64fc58cfff0.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
-}
-generator_parameters={
-"md5": "f3ce49926a5e28e89459642818a9dd9b"
 }
 
 [deps]
 
 source_file="res://assets/characters/jedi_body_male_jedi_male_tabard_bc.png"
-dest_files=["res://.godot/imported/jedi_body_male_jedi_male_tabard_bc.png-0949c93dd619ac953e6bb64fc58cfff0.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_male_jedi_male_tabard_bc.png-0949c93dd619ac953e6bb64fc58cfff0.s3tc.ctex", "res://.godot/imported/jedi_body_male_jedi_male_tabard_bc.png-0949c93dd619ac953e6bb64fc58cfff0.etc2.ctex"]
 
 [params]
 
@@ -28,7 +26,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

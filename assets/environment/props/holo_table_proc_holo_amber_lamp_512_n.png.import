@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cq56npvonhb0r"
 path.s3tc="res://.godot/imported/holo_table_proc_holo_amber_lamp_512_n.png-5b4148a2aebe619cb7ba058373e114dd.s3tc.ctex"
+path.etc2="res://.godot/imported/holo_table_proc_holo_amber_lamp_512_n.png-5b4148a2aebe619cb7ba058373e114dd.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/holo_table_proc_holo_amber_lamp_512_n.png"
-dest_files=["res://.godot/imported/holo_table_proc_holo_amber_lamp_512_n.png-5b4148a2aebe619cb7ba058373e114dd.s3tc.ctex"]
+dest_files=["res://.godot/imported/holo_table_proc_holo_amber_lamp_512_n.png-5b4148a2aebe619cb7ba058373e114dd.s3tc.ctex", "res://.godot/imported/holo_table_proc_holo_amber_lamp_512_n.png-5b4148a2aebe619cb7ba058373e114dd.etc2.ctex"]
 
 [params]
 

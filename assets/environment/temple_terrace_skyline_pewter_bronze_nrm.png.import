@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cvdrmgk633lbj"
 path.s3tc="res://.godot/imported/temple_terrace_skyline_pewter_bronze_nrm.png-e494b7c80b22837649bc59eadeabb774.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_terrace_skyline_pewter_bronze_nrm.png-e494b7c80b22837649bc59eadeabb774.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_terrace_skyline_pewter_bronze_nrm.png"
-dest_files=["res://.godot/imported/temple_terrace_skyline_pewter_bronze_nrm.png-e494b7c80b22837649bc59eadeabb774.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_terrace_skyline_pewter_bronze_nrm.png-e494b7c80b22837649bc59eadeabb774.s3tc.ctex", "res://.godot/imported/temple_terrace_skyline_pewter_bronze_nrm.png-e494b7c80b22837649bc59eadeabb774.etc2.ctex"]
 
 [params]
 

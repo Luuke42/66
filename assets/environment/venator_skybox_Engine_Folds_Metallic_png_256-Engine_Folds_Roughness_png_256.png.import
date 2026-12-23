@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ed08hxbs4ik2"
 path.s3tc="res://.godot/imported/venator_skybox_Engine_Folds_Metallic_png_256-Engine_Folds_Roughness_png_256.png-6d703ebc96a730a870f73835e8a84f72.s3tc.ctex"
+path.etc2="res://.godot/imported/venator_skybox_Engine_Folds_Metallic_png_256-Engine_Folds_Roughness_png_256.png-6d703ebc96a730a870f73835e8a84f72.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/venator_skybox_Engine_Folds_Metallic_png_256-Engine_Folds_Roughness_png_256.png"
-dest_files=["res://.godot/imported/venator_skybox_Engine_Folds_Metallic_png_256-Engine_Folds_Roughness_png_256.png-6d703ebc96a730a870f73835e8a84f72.s3tc.ctex"]
+dest_files=["res://.godot/imported/venator_skybox_Engine_Folds_Metallic_png_256-Engine_Folds_Roughness_png_256.png-6d703ebc96a730a870f73835e8a84f72.s3tc.ctex", "res://.godot/imported/venator_skybox_Engine_Folds_Metallic_png_256-Engine_Folds_Roughness_png_256.png-6d703ebc96a730a870f73835e8a84f72.etc2.ctex"]
 
 [params]
 

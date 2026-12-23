@@ -90,6 +90,7 @@ const HEAVY_ATTACK := {"anim": "jedi_attack_heavy", "duration": 1.08, "active_st
 @export var animation_directory: String = "res://assets/animations"
 
 var jedi_ai_override: bool = false
+var vr_rig: Node3D = null
 var appearance: JediAppearance
 var lightsaber: Lightsaber
 var force: ForceSystem
@@ -205,6 +206,18 @@ func _setup_lightsaber() -> void:
 func _mount_lightsaber() -> void:
 	if lightsaber == null:
 		return
+	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_right_weapon_mount"):
+		var vr_mount := vr_rig.call("get_right_weapon_mount") as Node3D
+		if vr_mount != null:
+			if lightsaber.get_parent() != vr_mount:
+				if lightsaber.get_parent() != null:
+					lightsaber.get_parent().remove_child(lightsaber)
+				vr_mount.add_child(lightsaber)
+			lightsaber.transform = Transform3D.IDENTITY
+			lightsaber.add_to_group("fpv_visible")
+			lightsaber.vr_physical_mode = true
+			return
+	lightsaber.vr_physical_mode = false
 	var hand: BoneAttachment3D = appearance.get_right_hand_attachment() if appearance != null else null
 	var parent: Node = hand if hand != null else visual_root
 	if lightsaber.get_parent() != parent:
@@ -267,9 +280,31 @@ func _sync_jedi_profile(profile: Dictionary) -> void:
 # INPUT
 # ==============================================================================
 
+func set_vr_rig(rig: Node3D) -> void:
+	vr_rig = rig
+	if lightsaber != null:
+		_mount_lightsaber()
+	if camera_rig != null:
+		camera_rig.refresh_first_person_visibility()
+
+
+func vr_trigger_jump() -> void:
+	_jump_buffer_timer = JUMP_BUFFER
+	_jump_input_held = true
+
+
 func _gather_input(_delta: float) -> void:
 	if not is_player_controlled or jedi_ai_override:
 		_gather_ai_input()
+		return
+	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_move_input_world"):
+		_move_world = vr_rig.call("get_move_input_world") as Vector3
+		_move_input = Vector2.ZERO
+		_look_input = Vector2.ZERO
+		_defend_input = false
+		_grab_input = false
+		_push_input = false
+		_jump_input_held = false
 		return
 	_move_input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	_look_input = Input.get_vector("look_left", "look_right", "look_up", "look_down")
@@ -483,7 +518,8 @@ func _tick_locomotion(delta: float) -> void:
 	elif aim_direction_override.length_squared() > 0.0001 and (not is_player_controlled or jedi_ai_override):
 		face_direction(aim_direction_override, delta, TURN_SPEED * 0.6)
 	_try_start_jump()
-	_update_locomotion_anim(defending, dir)
+	if vr_rig == null:
+		_update_locomotion_anim(defending, dir)
 	_try_queued_actions()
 
 
@@ -749,6 +785,9 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 	if is_dead or bolt == null:
 		return "none"
 	if stun_timer > 0.0 or is_force_grabbed or is_force_held or _thrown_timer > 0.0:
+		return "none"
+	# In VR mode, physical blade deflection is resolved strictly by VRLightsaberHandler (no cone auto-block).
+	if vr_rig != null and is_instance_valid(vr_rig):
 		return "none"
 	var incoming := Vector3.ZERO
 	var dir_v: Variant = bolt.get("direction")

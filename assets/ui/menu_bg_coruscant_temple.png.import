@@ -4,15 +4,16 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://paxj3gtlgh7q"
 path.s3tc="res://.godot/imported/menu_bg_coruscant_temple.png-78ed775b2da70ed7685d7c1c2216e6e4.s3tc.ctex"
+path.etc2="res://.godot/imported/menu_bg_coruscant_temple.png-78ed775b2da70ed7685d7c1c2216e6e4.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/ui/menu_bg_coruscant_temple.png"
-dest_files=["res://.godot/imported/menu_bg_coruscant_temple.png-78ed775b2da70ed7685d7c1c2216e6e4.s3tc.ctex"]
+dest_files=["res://.godot/imported/menu_bg_coruscant_temple.png-78ed775b2da70ed7685d7c1c2216e6e4.s3tc.ctex", "res://.godot/imported/menu_bg_coruscant_temple.png-78ed775b2da70ed7685d7c1c2216e6e4.etc2.ctex"]
 
 [params]
 

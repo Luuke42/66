@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dbffia1gd6o1t"
 path.s3tc="res://.godot/imported/temple_bench_proc_leather_134_512_r.png-e8736d50c5a2f8cf318927a9abbc9819.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_bench_proc_leather_134_512_r.png-e8736d50c5a2f8cf318927a9abbc9819.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/temple_bench_proc_leather_134_512_r.png"
-dest_files=["res://.godot/imported/temple_bench_proc_leather_134_512_r.png-e8736d50c5a2f8cf318927a9abbc9819.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_bench_proc_leather_134_512_r.png-e8736d50c5a2f8cf318927a9abbc9819.s3tc.ctex", "res://.godot/imported/temple_bench_proc_leather_134_512_r.png-e8736d50c5a2f8cf318927a9abbc9819.etc2.ctex"]
 
 [params]
 

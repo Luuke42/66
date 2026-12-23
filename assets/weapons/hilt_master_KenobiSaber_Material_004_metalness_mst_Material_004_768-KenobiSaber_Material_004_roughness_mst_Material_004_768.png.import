@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://cyvtwui47840j"
 path.s3tc="res://.godot/imported/hilt_master_KenobiSaber_Material_004_metalness_mst_Material_004_768-KenobiSaber_Material_004_roughness_mst_Material_004_768.png-218ee13b4ba1d91d016d1b5905c2dbf8.s3tc.ctex"
+path.etc2="res://.godot/imported/hilt_master_KenobiSaber_Material_004_metalness_mst_Material_004_768-KenobiSaber_Material_004_roughness_mst_Material_004_768.png-218ee13b4ba1d91d016d1b5905c2dbf8.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/weapons/hilt_master_KenobiSaber_Material_004_metalness_mst_Material_004_768-KenobiSaber_Material_004_roughness_mst_Material_004_768.png"
-dest_files=["res://.godot/imported/hilt_master_KenobiSaber_Material_004_metalness_mst_Material_004_768-KenobiSaber_Material_004_roughness_mst_Material_004_768.png-218ee13b4ba1d91d016d1b5905c2dbf8.s3tc.ctex"]
+dest_files=["res://.godot/imported/hilt_master_KenobiSaber_Material_004_metalness_mst_Material_004_768-KenobiSaber_Material_004_roughness_mst_Material_004_768.png-218ee13b4ba1d91d016d1b5905c2dbf8.s3tc.ctex", "res://.godot/imported/hilt_master_KenobiSaber_Material_004_metalness_mst_Material_004_768-KenobiSaber_Material_004_roughness_mst_Material_004_768.png-218ee13b4ba1d91d016d1b5905c2dbf8.etc2.ctex"]
 
 [params]
 

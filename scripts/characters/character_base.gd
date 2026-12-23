@@ -1104,6 +1104,7 @@ func _process_thrown(delta: float) -> void:
 	var h_speed := Vector2(velocity.x, velocity.z).length()
 	if (is_on_floor() and h_speed < THROWN_RECOVER_SPEED and _thrown_elapsed > 0.25) or _thrown_timer <= 0.0:
 		_thrown_timer = 0.0
+		_current_anim = ""
 		thrower = null
 		stun_timer = THROWN_RECOVER_STUN
 		_play_team_anim(PackedStringArray(["getup", "jump_land", "land"]), 0.12, true)
@@ -1222,6 +1223,7 @@ func _process_thrown_ragdoll(delta: float) -> void:
 		ragdoll_system.stop_ragdoll_with_blend(0.35)
 		_reset_visual_root_pose(0.0, true)
 		_thrown_timer = 0.0
+		_current_anim = ""
 		_ragdoll_settle_time = 0.0
 		thrower = null
 		stun_timer = THROWN_RECOVER_STUN

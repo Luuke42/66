@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://crmk4prl1kljs"
 path.s3tc="res://.godot/imported/temple_grand_hall_slate_floor_rgh.png-30c87d83240fd224fc2d17dc8fa2398f.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_grand_hall_slate_floor_rgh.png-30c87d83240fd224fc2d17dc8fa2398f.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_grand_hall_slate_floor_rgh.png"
-dest_files=["res://.godot/imported/temple_grand_hall_slate_floor_rgh.png-30c87d83240fd224fc2d17dc8fa2398f.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_grand_hall_slate_floor_rgh.png-30c87d83240fd224fc2d17dc8fa2398f.s3tc.ctex", "res://.godot/imported/temple_grand_hall_slate_floor_rgh.png-30c87d83240fd224fc2d17dc8fa2398f.etc2.ctex"]
 
 [params]
 

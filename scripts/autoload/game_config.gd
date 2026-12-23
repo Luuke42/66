@@ -119,6 +119,11 @@ var stick_sensitivity: float = 2.6
 var player_trooper_skin: String = "standard_501st"
 var randomize_npc_trooper_skins: bool = false
 var npc_jedi_no_robes: bool = false
+var vr_turn_mode: String = "snap" # "snap" or "smooth"
+var vr_snap_angle_deg: float = 35.0
+var vr_comfort_vignette: bool = true
+var vr_height_offset: float = 0.0
+var vr_dominant_hand: String = "right"
 
 var _clone_skins_manifest_cache: Dictionary = {}
 var _clone_skins_manifest_loaded: bool = false
@@ -230,6 +235,11 @@ func save_profile() -> void:
 	data["player_trooper_skin"] = player_trooper_skin
 	data["randomize_npc_trooper_skins"] = randomize_npc_trooper_skins
 	data["npc_jedi_no_robes"] = npc_jedi_no_robes
+	data["vr_turn_mode"] = vr_turn_mode
+	data["vr_snap_angle_deg"] = vr_snap_angle_deg
+	data["vr_comfort_vignette"] = vr_comfort_vignette
+	data["vr_height_offset"] = vr_height_offset
+	data["vr_dominant_hand"] = vr_dominant_hand
 	f.store_string(JSON.stringify(data, "\t"))
 	f.close()
 
@@ -284,3 +294,15 @@ func load_profile() -> void:
 			randomize_npc_trooper_skins = bool(parsed["randomize_npc_trooper_skins"])
 		if parsed.has("npc_jedi_no_robes"):
 			npc_jedi_no_robes = bool(parsed["npc_jedi_no_robes"])
+		if parsed.has("vr_turn_mode"):
+			var tm := str(parsed["vr_turn_mode"])
+			vr_turn_mode = tm if (tm == "snap" or tm == "smooth") else "snap"
+		if parsed.has("vr_snap_angle_deg"):
+			vr_snap_angle_deg = clampf(float(parsed["vr_snap_angle_deg"]), 15.0, 90.0)
+		if parsed.has("vr_comfort_vignette"):
+			vr_comfort_vignette = bool(parsed["vr_comfort_vignette"])
+		if parsed.has("vr_height_offset"):
+			vr_height_offset = clampf(float(parsed["vr_height_offset"]), -0.5, 0.5)
+		if parsed.has("vr_dominant_hand"):
+			var dh := str(parsed["vr_dominant_hand"])
+			vr_dominant_hand = dh if (dh == "right" or dh == "left") else "right"

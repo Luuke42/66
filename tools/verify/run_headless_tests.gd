@@ -36,6 +36,7 @@ func _run_all() -> void:
 	await _test_jedi_force_economy()
 	await _test_jedi_no_robe_option()
 	await _test_self_updater()
+	await _test_vr_mode_and_trooper_regressions()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1068,3 +1069,129 @@ func _test_self_updater() -> void:
 
 	upd.remove_dir_recursive(tmp_root)
 	_assert(not DirAccess.dir_exists_absolute(tmp_root), "Updater test temp directory cleaned up cleanly")
+
+
+func _test_vr_mode_and_trooper_regressions() -> void:
+	print("\n[14] OpenXR VR Mode, Hands, Lightsaber, Telekinesis, Wall-Cover & Trooper Regressions")
+	var xr: Node = root.get_node("/root/XRManager")
+	_assert(xr != null, "XRManager autoload is mounted")
+	_assert(not bool(xr.call("is_vr_active")), "XRManager stays flatscreen in headless mode")
+
+	var am: Resource = ResourceLoader.load("res://openxr_action_map.tres")
+	_assert(am is OpenXRActionMap, "openxr_action_map.tres loads as OpenXRActionMap")
+	if am is OpenXRActionMap:
+		var oam := am as OpenXRActionMap
+		_assert(oam.get_interaction_profile_count() >= 4, "OpenXR action map has >= 4 controller profiles", str(oam.get_interaction_profile_count()))
+
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var prev_turn := str(game_cfg.get("vr_turn_mode"))
+	game_cfg.set("vr_turn_mode", "smooth")
+	game_cfg.call("save_profile")
+	game_cfg.set("vr_turn_mode", "snap")
+	game_cfg.call("load_profile")
+	_assert(str(game_cfg.get("vr_turn_mode")) == "smooth", "GameConfig persists vr_turn_mode")
+	game_cfg.set("vr_turn_mode", prev_turn)
+	game_cfg.call("save_profile")
+
+	# Dynamic script loading avoids --script bootstrap compile errors before autoloads register
+	var hv_script := load("res://scripts/vr/vr_hand_visual.gd") as Script
+	var sh_script := load("res://scripts/vr/vr_lightsaber_handler.gd") as Script
+	var tk_script := load("res://scripts/vr/vr_telekinesis_handler.gd") as Script
+	var wc_script := load("res://scripts/vr/vr_wall_cover_handler.gd") as Script
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var saber_script := load("res://scripts/combat/lightsaber.gd") as Script
+	var force_script := load("res://scripts/combat/force_system.gd") as Script
+	var cv_script := load("res://scripts/characters/climb_vault_system.gd") as Script
+
+	# VRHandVisual (Clone + Jedi + Wrist micro-HUD, zero trick/combo text)
+	var hv_clone: Node3D = hv_script.new()
+	hv_clone.call("configure", "left", "trooper")
+	root.add_child(hv_clone)
+	var hv_jedi: Node3D = hv_script.new()
+	hv_jedi.call("configure", "left", "jedi")
+	root.add_child(hv_jedi)
+	await process_frame
+	var clone_skel := hv_clone.find_child("Skeleton3D", true, false) as Skeleton3D
+	var jedi_skel := hv_jedi.find_child("Skeleton3D", true, false) as Skeleton3D
+	_assert(hv_clone.find_child("WristHUD", true, false) != null and hv_clone.find_child("HandModel", true, false) != null and clone_skel != null and clone_skel.get_bone_count() == 22, "VRHandVisual builds rigged Clone gauntlet (22 bones) + WristHUD")
+	_assert(hv_jedi.find_child("WristHUD", true, false) != null and hv_jedi.find_child("HandModel", true, false) != null and jedi_skel != null and jedi_skel.get_bone_count() == 22, "VRHandVisual builds rigged Jedi gauntlet (22 bones) + WristHUD")
+	hv_clone.queue_free()
+	hv_jedi.queue_free()
+
+	# VRLightsaberHandler velocity slashing + physical deflection (0 Force on flick, 10 Force block -> Guard Break)
+	var light_dmg := float(saber_script.get("LIGHT_DAMAGE")) if saber_script.get("LIGHT_DAMAGE") != null else 34.0
+	var heavy_dmg := float(saber_script.get("HEAVY_DAMAGE")) if saber_script.get("HEAVY_DAMAGE") != null else 120.0
+	var light_eval: Dictionary = sh_script.call("evaluate_vr_swing_damage", 2.5)
+	var heavy_eval: Dictionary = sh_script.call("evaluate_vr_swing_damage", 5.2)
+	var idle_eval: Dictionary = sh_script.call("evaluate_vr_swing_damage", 0.4)
+	_assert(bool(light_eval["active"]) and is_equal_approx(float(light_eval["damage"]), light_dmg), "VR saber light slash >= 2.2 m/s deals 34 dmg")
+	_assert(bool(heavy_eval["active"]) and is_equal_approx(float(heavy_eval["damage"]), heavy_dmg), "VR saber heavy slash >= 4.8 m/s deals 120 dmg")
+	_assert(not bool(idle_eval["active"]), "VR saber idle speed < 1.3 m/s does not slash")
+
+	var j_scene := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var jedi: Node3D = j_scene.instantiate() as Node3D
+	jedi.set("ignite_on_spawn", false)
+	root.add_child(jedi)
+	await process_frame
+	var saber_node: Node = jedi.get("lightsaber")
+	var force_node: Node = jedi.get("force")
+	saber_node.call("ignite", true)
+	var sh: Node3D = sh_script.new()
+	sh.set("jedi", jedi)
+	sh.set("saber", saber_node)
+	root.add_child(sh)
+	var f_before := float(force_node.get("force_energy"))
+	var block_cost := float(force_script.get("BLOCK_BOLT_COST")) if force_script.get("BLOCK_BOLT_COST") != null else 10.0
+	var b1: Node3D = bolt_script.new()
+	root.add_child(b1)
+	b1.call("launch", Vector3(0, 1.2, -1), Vector3(0, 0, 1), null, "trooper")
+	var r_perf := str(sh.call("try_physical_deflect_bolt", b1, Vector3(0, 1.2, 0), 2.4))
+	_assert(r_perf == "perfect" and is_equal_approx(float(force_node.get("force_energy")), f_before), "VR flick deflect returns perfect at 0 Force cost", r_perf)
+	var b2: Node3D = bolt_script.new()
+	root.add_child(b2)
+	b2.call("launch", Vector3(0, 1.2, -1), Vector3(0, 0, 1), null, "trooper")
+	var r_blk := str(sh.call("try_physical_deflect_bolt", b2, Vector3(0, 1.2, 0), 0.2))
+	_assert(r_blk == "block" and is_equal_approx(float(force_node.get("force_energy")), f_before - block_cost), "VR steady block drains 10 Force", str(force_node.get("force_energy")))
+	force_node.set("force_energy", 2.0)
+	var b3: Node3D = bolt_script.new()
+	root.add_child(b3)
+	b3.call("launch", Vector3(0, 1.2, -1), Vector3(0, 0, 1), null, "trooper")
+	var r_gb := str(sh.call("try_physical_deflect_bolt", b3, Vector3(0, 1.2, 0), 0.2))
+	_assert(r_gb == "guard_break", "VR steady block triggers guard_break when Force depleted", r_gb)
+	b1.queue_free()
+	b2.queue_free()
+	b3.queue_free()
+
+	# VRTelekinesisHandler 3.2x amplification math
+	var amp: Vector3 = tk_script.call("compute_amplified_target", Vector3(0, 2, -5), Vector3(0, 1, 0), Vector3(0.5, 1.2, -0.3))
+	_assert(amp.is_equal_approx(Vector3(1.6, 2.64, -5.96)), "Synapse VR telekinesis applies exact 3.2x displacement amp", str(amp))
+
+	# VRWallCoverHandler + Trooper locomotion regression guard
+	var t_scene := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var trooper: Node3D = t_scene.instantiate() as Node3D
+	root.add_child(trooper)
+	await process_frame
+	var wch: Node3D = wc_script.new()
+	wch.set("trooper", trooper)
+	root.add_child(wch)
+	_assert(bool(wch.call("try_anchor_surface", Vector3(0, 1.0, -0.5), Vector3.BACK, 1.0)) and bool(trooper.call("is_vr_wall_crouched")) and bool(trooper.get("is_crouching")), "Synapse wall grab anchors & auto-crouches Trooper")
+	wch.call("release_anchor")
+	trooper.call("_update_capsule")
+	_assert(not bool(trooper.call("is_vr_wall_crouched")) and not bool(trooper.get("is_crouching")), "Releasing wall grab stands Trooper back up")
+	_assert(not bool(trooper.call("_is_one_shot", "trooper_force_thrown")), "Looping trooper_force_thrown is NOT treated as a blocking one-shot")
+	var vault_min := float(cv_script.get("VAULT_MIN_HEIGHT")) if cv_script.get("VAULT_MIN_HEIGHT") != null else 0.0
+	_assert(vault_min >= 0.55, "ClimbVaultSystem VAULT_MIN_HEIGHT >= 0.55 rejects stair risers", str(vault_min))
+
+	# Main menu exposes LAUNCH VR button
+	OS.set_environment("ORDER66_DISABLE_AUTO_UPDATE", "1")
+	var menu2 = load("res://scenes/ui/main_menu.tscn").instantiate()
+	root.add_child(menu2)
+	await process_frame
+	_assert(menu2.find_child("LaunchVRButton", true, false) != null, "Main Menu mounts LAUNCH VR button")
+
+	menu2.queue_free()
+	wch.queue_free()
+	sh.queue_free()
+	trooper.queue_free()
+	jedi.queue_free()
+	await process_frame

@@ -44,6 +44,7 @@ const ARC_RAY_COUNT := 5
 ## The CharacterBase that swings this saber (set by JediController).
 var wielder: Node3D
 var is_ignited: bool = false
+var vr_physical_mode: bool = false
 
 var hilt_root: Node3D
 var blade_pivot: Node3D
@@ -68,6 +69,7 @@ var _hit_this_swing: Dictionary = {}
 var _has_prev_sample: bool = false
 var _prev_base: Vector3 = Vector3.ZERO
 var _prev_tip: Vector3 = Vector3.ZERO
+var _vr_hit_cooldowns: Dictionary = {}
 var _trail_bases: Array[Vector3] = []
 var _trail_tips: Array[Vector3] = []
 var _trail_fade: float = 0.0
@@ -408,6 +410,28 @@ func end_swing() -> void:
 	_swing_active = false
 
 
+## VR physical velocity-driven swing updater: keeps swing active continuously without clearing hit cooldowns every frame.
+func vr_update_swing(active: bool, damage: float, kind: String = "light", knockback: float = 3.2) -> void:
+	if not active:
+		end_swing()
+		return
+	if not _swing_active:
+		_swing_active = true
+		_hit_this_swing.clear()
+		_trail_fade = 1.0
+	_swing_damage = damage
+	_swing_kind = kind
+	_swing_knockback = knockback
+
+
+func get_prev_blade_base() -> Vector3:
+	return _prev_base if _has_prev_sample else get_blade_base()
+
+
+func get_prev_blade_tip() -> Vector3:
+	return _prev_tip if _has_prev_sample else get_blade_tip()
+
+
 func is_swinging() -> bool:
 	return _swing_active
 
@@ -428,6 +452,17 @@ func _physics_process(delta: float) -> void:
 	if not _built or not is_inside_tree():
 		return
 	_update_flicker(delta)
+	if not _vr_hit_cooldowns.is_empty():
+		var expired: Array = []
+		for k in _vr_hit_cooldowns.keys():
+			var rem := float(_vr_hit_cooldowns[k]) - delta
+			if rem <= 0.0:
+				expired.append(k)
+			else:
+				_vr_hit_cooldowns[k] = rem
+		for ek in expired:
+			_vr_hit_cooldowns.erase(ek)
+			_hit_this_swing.erase(ek)
 	var base := get_blade_base()
 	var tip := get_blade_tip()
 	if _has_prev_sample and delta > 0.0:
@@ -484,7 +519,7 @@ func _sweep_hits(base: Vector3, tip: Vector3) -> void:
 
 
 func _sweep_assist() -> void:
-	if swing_assist_range <= 0.0:
+	if vr_physical_mode or swing_assist_range <= 0.0:
 		return
 	var wc := wielder as CharacterBase
 	if wc == null or not wc.is_inside_tree() or wc.is_dead:
@@ -536,6 +571,8 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 		if wc != null and wc.team == target.team:
 			return
 		_hit_this_swing[id] = true
+		if vr_physical_mode:
+			_vr_hit_cooldowns[id] = 0.26
 		strike_target(target, _swing_damage, point, _swing_kind, _swing_knockback)
 		return
 	var prop := collider as PhysicsProp

@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://bbvxt0finauma"
 path.s3tc="res://.godot/imported/jedi_body_armored_Jedi_Armored_Body_Metallic-Jedi_Armored_Body_Roughness.png-90957ce40a9625d0c785204eb8aeb631.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_body_armored_Jedi_Armored_Body_Metallic-Jedi_Armored_Body_Roughness.png-90957ce40a9625d0c785204eb8aeb631.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/characters/jedi_body_armored_Jedi_Armored_Body_Metallic-Jedi_Armored_Body_Roughness.png"
-dest_files=["res://.godot/imported/jedi_body_armored_Jedi_Armored_Body_Metallic-Jedi_Armored_Body_Roughness.png-90957ce40a9625d0c785204eb8aeb631.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_body_armored_Jedi_Armored_Body_Metallic-Jedi_Armored_Body_Roughness.png-90957ce40a9625d0c785204eb8aeb631.s3tc.ctex", "res://.godot/imported/jedi_body_armored_Jedi_Armored_Body_Metallic-Jedi_Armored_Body_Roughness.png-90957ce40a9625d0c785204eb8aeb631.etc2.ctex"]
 
 [params]
 

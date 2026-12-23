@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://dagygsgh5b3wi"
 path.s3tc="res://.godot/imported/jedi_crest_proc_marble_obsidian_False_216_256_n.png-6cc23d66bc1413e011ffa5ca935c9527.s3tc.ctex"
+path.etc2="res://.godot/imported/jedi_crest_proc_marble_obsidian_False_216_256_n.png-6cc23d66bc1413e011ffa5ca935c9527.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/jedi_crest_proc_marble_obsidian_False_216_256_n.png"
-dest_files=["res://.godot/imported/jedi_crest_proc_marble_obsidian_False_216_256_n.png-6cc23d66bc1413e011ffa5ca935c9527.s3tc.ctex"]
+dest_files=["res://.godot/imported/jedi_crest_proc_marble_obsidian_False_216_256_n.png-6cc23d66bc1413e011ffa5ca935c9527.s3tc.ctex", "res://.godot/imported/jedi_crest_proc_marble_obsidian_False_216_256_n.png-6cc23d66bc1413e011ffa5ca935c9527.etc2.ctex"]
 
 [params]
 

@@ -6,12 +6,12 @@
     "jedi": {
       "path": "res://assets/animations/jedi_anim_lib.glb",
       "clip_count": 27,
-      "size_bytes": 2085548
+      "size_bytes": 2082744
     },
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
       "clip_count": 29,
-      "size_bytes": 2198648
+      "size_bytes": 2195176
     }
   },
   "clips": {
@@ -527,8 +527,8 @@
       "hit_window": null,
       "apex_sec": 0.38,
       "footsteps_sec": [
-        0.067,
-        0.9
+        0.05,
+        0.85
       ]
     },
     "trooper_climb_high": {

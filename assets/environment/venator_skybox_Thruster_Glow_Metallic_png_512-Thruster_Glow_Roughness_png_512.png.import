@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://ctso7h777yhfa"
 path.s3tc="res://.godot/imported/venator_skybox_Thruster_Glow_Metallic_png_512-Thruster_Glow_Roughness_png_512.png-7e122d196776ee2244d206b255aa9a8a.s3tc.ctex"
+path.etc2="res://.godot/imported/venator_skybox_Thruster_Glow_Metallic_png_512-Thruster_Glow_Roughness_png_512.png-7e122d196776ee2244d206b255aa9a8a.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/venator_skybox_Thruster_Glow_Metallic_png_512-Thruster_Glow_Roughness_png_512.png"
-dest_files=["res://.godot/imported/venator_skybox_Thruster_Glow_Metallic_png_512-Thruster_Glow_Roughness_png_512.png-7e122d196776ee2244d206b255aa9a8a.s3tc.ctex"]
+dest_files=["res://.godot/imported/venator_skybox_Thruster_Glow_Metallic_png_512-Thruster_Glow_Roughness_png_512.png-7e122d196776ee2244d206b255aa9a8a.s3tc.ctex", "res://.godot/imported/venator_skybox_Thruster_Glow_Metallic_png_512-Thruster_Glow_Roughness_png_512.png-7e122d196776ee2244d206b255aa9a8a.etc2.ctex"]
 
 [params]
 

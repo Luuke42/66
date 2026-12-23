@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://1yuqny2aj5b0"
 path.s3tc="res://.godot/imported/astromech_r2_Rtwo_lownew_Rtwo_low1_Metallic_r2d2_1024-Rtwo_lownew_Rtwo_low1_Roughness_r2d2_1024.png-211a9f1bf4ca0f7357b836107040f84e.s3tc.ctex"
+path.etc2="res://.godot/imported/astromech_r2_Rtwo_lownew_Rtwo_low1_Metallic_r2d2_1024-Rtwo_lownew_Rtwo_low1_Roughness_r2d2_1024.png-211a9f1bf4ca0f7357b836107040f84e.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/props/astromech_r2_Rtwo_lownew_Rtwo_low1_Metallic_r2d2_1024-Rtwo_lownew_Rtwo_low1_Roughness_r2d2_1024.png"
-dest_files=["res://.godot/imported/astromech_r2_Rtwo_lownew_Rtwo_low1_Metallic_r2d2_1024-Rtwo_lownew_Rtwo_low1_Roughness_r2d2_1024.png-211a9f1bf4ca0f7357b836107040f84e.s3tc.ctex"]
+dest_files=["res://.godot/imported/astromech_r2_Rtwo_lownew_Rtwo_low1_Metallic_r2d2_1024-Rtwo_lownew_Rtwo_low1_Roughness_r2d2_1024.png-211a9f1bf4ca0f7357b836107040f84e.s3tc.ctex", "res://.godot/imported/astromech_r2_Rtwo_lownew_Rtwo_low1_Metallic_r2d2_1024-Rtwo_lownew_Rtwo_low1_Roughness_r2d2_1024.png-211a9f1bf4ca0f7357b836107040f84e.etc2.ctex"]
 
 [params]
 

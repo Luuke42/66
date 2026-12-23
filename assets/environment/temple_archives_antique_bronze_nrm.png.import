@@ -4,8 +4,9 @@ importer="texture"
 type="CompressedTexture2D"
 uid="uid://kleag8s7a74d"
 path.s3tc="res://.godot/imported/temple_archives_antique_bronze_nrm.png-af3b7ae60b2188456127d25aabae7dfc.s3tc.ctex"
+path.etc2="res://.godot/imported/temple_archives_antique_bronze_nrm.png-af3b7ae60b2188456127d25aabae7dfc.etc2.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
 "vram_texture": true
 }
 generator_parameters={
@@ -15,7 +16,7 @@ generator_parameters={
 [deps]
 
 source_file="res://assets/environment/temple_archives_antique_bronze_nrm.png"
-dest_files=["res://.godot/imported/temple_archives_antique_bronze_nrm.png-af3b7ae60b2188456127d25aabae7dfc.s3tc.ctex"]
+dest_files=["res://.godot/imported/temple_archives_antique_bronze_nrm.png-af3b7ae60b2188456127d25aabae7dfc.s3tc.ctex", "res://.godot/imported/temple_archives_antique_bronze_nrm.png-af3b7ae60b2188456127d25aabae7dfc.etc2.ctex"]
 
 [params]
 

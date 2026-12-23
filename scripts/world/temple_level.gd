@@ -68,6 +68,8 @@ const COVER_PROP_TYPES := [
 ]
 
 const MAX_FIRE_LIGHTS := 6
+const MAX_FIRE_LIGHTS_QUEST3 := 3
+const QUEST3_TROOPER_SLOTS := 18
 
 var dark_stealth_zones: Array[AABB] = []
 
@@ -107,6 +109,8 @@ var _siege_echo_timer: float = 3.5
 var _hud: Node = null
 var _pause_menu: Node = null
 var _ambient_players: Array[AudioStreamPlayer] = []
+var _vr_rig: Node3D = null
+var _is_quest_mobile: bool = false
 
 var _jedi_scene: PackedScene
 var _trooper_scene: PackedScene
@@ -118,6 +122,7 @@ var _trooper_ai_script: Script
 func _ready() -> void:
 	add_to_group("temple_level")
 	_rng.randomize()
+	_is_quest_mobile = XRManager.is_quest_standalone()
 
 	_ensure_scene_containers()
 	_preload_runtime_resources()
@@ -310,8 +315,8 @@ func _setup_coruscant_night_atmosphere() -> void:
 	env.tonemap_exposure = 1.18
 	env.tonemap_white = 8.0
 
-	# Real-time Forward+ GI, contact occlusion & honed-marble reflections (GTX 1650 tuned).
-	env.ssao_enabled = true
+	# Real-time Forward+ GI, contact occlusion & honed-marble reflections (disabled on Quest 3 mobile).
+	env.ssao_enabled = not _is_quest_mobile
 	env.ssao_radius = 1.15
 	env.ssao_intensity = 2.1
 	env.ssao_power = 1.6
@@ -319,13 +324,13 @@ func _setup_coruscant_night_atmosphere() -> void:
 	env.ssao_horizon = 0.06
 	env.ssao_light_affect = 0.15
 
-	env.ssil_enabled = true
+	env.ssil_enabled = not _is_quest_mobile
 	env.ssil_radius = 4.2
 	env.ssil_intensity = 0.78
 	env.ssil_sharpness = 0.92
 	env.ssil_normal_rejection = 1.0
 
-	env.ssr_enabled = true
+	env.ssr_enabled = not _is_quest_mobile
 	env.ssr_max_steps = 36
 	env.ssr_fade_in = 0.14
 	env.ssr_fade_out = 2.0
@@ -361,7 +366,7 @@ func _setup_coruscant_night_atmosphere() -> void:
 	env.fog_aerial_perspective = 0.62
 	env.fog_sky_affect = 0.82
 
-	env.volumetric_fog_enabled = true
+	env.volumetric_fog_enabled = not _is_quest_mobile
 	env.volumetric_fog_density = 0.0052
 	env.volumetric_fog_albedo = Color(0.20, 0.24, 0.34)
 	env.volumetric_fog_emission = Color(0.035, 0.024, 0.018)
@@ -1310,10 +1315,11 @@ func _transform_aabb(aabb: AABB, xform: Transform3D) -> AABB:
 
 func _spawn_fire_emitters() -> void:
 	_fire_lights.clear()
+	var max_lights := MAX_FIRE_LIGHTS_QUEST3 if _is_quest_mobile else MAX_FIRE_LIGHTS
 	var lights_used := 0
 	for i in _fire_emitters.size():
 		var spec: Dictionary = _fire_emitters[i]
-		var cast_light := lights_used < MAX_FIRE_LIGHTS
+		var cast_light := lights_used < max_lights
 		if cast_light:
 			lights_used += 1
 		var fire_node: Node3D = VfxManager.create_fire_node(
@@ -1432,7 +1438,7 @@ func _spawn_ambient_ash() -> void:
 		return
 	var ash := GPUParticles3D.new()
 	ash.name = "AmbientTempleAsh"
-	ash.amount = 110
+	ash.amount = 40 if _is_quest_mobile else 110
 	ash.lifetime = 6.5
 	ash.preprocess = 3.0
 	ash.position = Vector3(0.0, 4.0, 10.0)
@@ -1725,10 +1731,11 @@ func _start_new_match() -> void:
 	_player_was_dead = false
 	_player_team = GameConfig.preferred_team
 
+	var trooper_slots := QUEST3_TROOPER_SLOTS if _is_quest_mobile else GameConfig.TOTAL_TROOPER_SLOTS
 	if NetworkManager.is_authority():
 		MatchManager.start_match(
 			GameConfig.TOTAL_JEDI_SLOTS,
-			GameConfig.TOTAL_TROOPER_SLOTS,
+			trooper_slots,
 			GameConfig.trooper_kill_target
 		)
 
@@ -1744,8 +1751,8 @@ func _start_new_match() -> void:
 		if is_local_player and jedi != null:
 			_set_active_player(jedi, "jedi")
 
-	# Spawn 28 501st Phase II Clone Troopers (varied legion skins when enabled)
-	for i in GameConfig.TOTAL_TROOPER_SLOTS:
+	# Spawn 28 501st Phase II Clone Troopers (18 on Quest 3 standalone mobile profile)
+	for i in trooper_slots:
 		var is_local_player := (not player_is_jedi) and i == 0
 		var spawn_data := _get_spawn_entry(_trooper_spawns, i, Vector3(float((i % 7) - 3) * 3.0, 0.1, 24.0 + float(i / 7) * 3.0))
 		var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i)
@@ -1931,6 +1938,16 @@ func _set_active_player(unit: Node3D, team_name: String) -> void:
 	_player_team = team_name
 	_player_was_dead = false
 	_set_character_camera_active(unit, true)
+
+	if XRManager.is_vr_active() and unit is CharacterBase:
+		if _vr_rig == null or not is_instance_valid(_vr_rig):
+			var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+			if rig_script != null:
+				_vr_rig = rig_script.new() as Node3D
+				_vr_rig.name = "VRPlayerRig"
+				add_child(_vr_rig)
+		if _vr_rig != null and _vr_rig.has_method("bind_to_character"):
+			_vr_rig.call("bind_to_character", unit)
 
 	if is_instance_valid(_hud) and _hud.has_method("bind_player"):
 		_hud.call("bind_player", unit, team_name)

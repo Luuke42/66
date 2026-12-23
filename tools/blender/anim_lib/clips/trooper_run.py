@@ -15,6 +15,7 @@ from anim_lib.core import (
     MixamoCache,
     RigInfo,
     align_mocap_rifle_hands,
+    char_rot_matrix,
     ground_clip_feet,
     safe_norm,
     simulate_robe_bones,
@@ -34,6 +35,10 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         in_place=True,
         loop=True,
     )
+    # Upright athletic run posture polish (reduces forward shoulder hunch).
+    for _, wr in frames:
+        wr["Spine2"] = char_rot_matrix(-5.0, 0.0, 0.0) @ wr["Spine2"]
+        wr["Head"] = char_rot_matrix(3.0, 0.0, 0.0) @ wr["Head"]
     align_mocap_rifle_hands(
         rig,
         frames,

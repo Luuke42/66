@@ -105,6 +105,48 @@ func _ready() -> void:
 	var focus_target: Button = _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
 	if is_instance_valid(focus_target):
 		focus_target.grab_focus()
+	_ensure_vr_stage()
+
+
+func _ensure_vr_stage() -> void:
+	if embedded_mode or not XRManager.is_vr_active():
+		return
+	if get_parent() is SubViewport:
+		return
+	if get_parent() != null and get_parent().get_node_or_null("VRCustomizerStage") != null:
+		return
+	var stage := Node3D.new()
+	stage.name = "VRCustomizerStage"
+	var origin := XROrigin3D.new()
+	origin.name = "XROrigin3D"
+	stage.add_child(origin)
+	var cam := XRCamera3D.new()
+	cam.name = "XRCamera3D"
+	origin.add_child(cam)
+	var lc := XRController3D.new()
+	lc.tracker = &"left_hand"
+	lc.pose = &"aim"
+	origin.add_child(lc)
+	var rc := XRController3D.new()
+	rc.tracker = &"right_hand"
+	rc.pose = &"aim"
+	origin.add_child(rc)
+	var lvis := VRHandVisual.new()
+	lvis.configure("left", "jedi" if _mode == "jedi" else "trooper")
+	lc.add_child(lvis)
+	var rvis := VRHandVisual.new()
+	rvis.configure("right", "jedi" if _mode == "jedi" else "trooper")
+	rc.add_child(rvis)
+	var sui := VRSpatialUI.new()
+	sui.name = "SpatialCustomizer"
+	stage.add_child(sui)
+	sui.set_controllers(lc, rc)
+	var root_parent := get_parent()
+	if root_parent != null:
+		root_parent.add_child(stage)
+		sui.host_control(self)
+		sui.place_in_front_of(cam)
+	XRManager.register_rig_nodes(origin, cam, lc, rc)
 
 
 ## Switches the live customizer between "jedi" and "trooper" modes.
