@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Architecture Specification
 
-Version: `1.2.2`
+Version: `1.2.3`
 
 ## 1. Engine & Physics Configuration
 
@@ -38,6 +38,7 @@ Autoloads:
   InputSetup     -> programmatic DualShock 4 + Xbox + KB/M InputMap
   AudioManager   -> pooled 3D & 2D procedural SFX playback (24 WAV assets + Beethoven Symphony No. 7 II. Allegretto MP3, Public Domain / CC0)
   NetworkManager -> ENetMultiplayerPeer (Solo, Host, Join)
+  UpdateManager  -> public GitHub Releases self-updater (SHA-256, Zip-Slip guard, atomic PowerShell swap)
   MatchManager   -> 4v28 authoritative counts, respawn-as-Trooper, victory conditions
   VfxManager     -> sparks, Force distortion rings, fire/ember emitters
 

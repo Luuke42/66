@@ -109,7 +109,9 @@ var _btn_play_trooper: Button
 var _btn_customize: Button
 var _btn_multiplayer: Button
 var _btn_controls: Button
+var _btn_updates: Button
 var _btn_quit: Button
+var _ver_stamp: Label
 
 var _mp_modal: PanelContainer
 var _btn_team_jedi: Button
@@ -123,6 +125,16 @@ var _status_label: Label
 
 var _controls_modal: PanelContainer
 var _btn_controls_close: Button
+
+var _update_modal: PanelContainer
+var _btn_upd_close: Button
+var _upd_ver_lbl: Label
+var _upd_status_lbl: Label
+var _upd_progress: ProgressBar
+var _upd_notes_lbl: Label
+var _btn_upd_check: Button
+var _btn_upd_install: Button
+var _btn_upd_open: Button
 var _ambient_player: AudioStreamPlayer
 
 
@@ -141,6 +153,17 @@ func _ready() -> void:
 		NetworkManager.connection_status_changed.connect(_on_connection_status_changed)
 	if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
 		multiplayer.connected_to_server.connect(_on_connected_to_server)
+	if not UpdateManager.state_changed.is_connected(_on_update_state_changed):
+		UpdateManager.state_changed.connect(_on_update_state_changed)
+	if not UpdateManager.check_finished.is_connected(_on_update_check_finished):
+		UpdateManager.check_finished.connect(_on_update_check_finished)
+	if not UpdateManager.download_progress.is_connected(_on_update_download_progress):
+		UpdateManager.download_progress.connect(_on_update_download_progress)
+	if not UpdateManager.update_failed.is_connected(_on_update_failed):
+		UpdateManager.update_failed.connect(_on_update_failed)
+
+	_refresh_update_ui()
+	UpdateManager.check_for_updates(false)
 
 	if is_instance_valid(_btn_play_jedi):
 		_btn_play_jedi.grab_focus()
@@ -151,11 +174,23 @@ func _exit_tree() -> void:
 		NetworkManager.connection_status_changed.disconnect(_on_connection_status_changed)
 	if multiplayer.connected_to_server.is_connected(_on_connected_to_server):
 		multiplayer.connected_to_server.disconnect(_on_connected_to_server)
+	if UpdateManager.state_changed.is_connected(_on_update_state_changed):
+		UpdateManager.state_changed.disconnect(_on_update_state_changed)
+	if UpdateManager.check_finished.is_connected(_on_update_check_finished):
+		UpdateManager.check_finished.disconnect(_on_update_check_finished)
+	if UpdateManager.download_progress.is_connected(_on_update_download_progress):
+		UpdateManager.download_progress.disconnect(_on_update_download_progress)
+	if UpdateManager.update_failed.is_connected(_on_update_failed):
+		UpdateManager.update_failed.disconnect(_on_update_failed)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
-		if _controls_modal != null and _controls_modal.visible:
+		if _update_modal != null and _update_modal.visible:
+			if UpdateManager.state != UpdateManager.State.APPLYING:
+				_toggle_update_modal(false)
+			get_viewport().set_input_as_handled()
+		elif _controls_modal != null and _controls_modal.visible:
 			_toggle_controls_modal(false)
 			get_viewport().set_input_as_handled()
 		elif _mp_modal != null and _mp_modal.visible:
@@ -317,6 +352,7 @@ func _build_ui() -> void:
 	_build_right_credits_marquee()
 	_build_multiplayer_modal()
 	_build_controls_modal()
+	_build_update_modal()
 
 
 func _build_edge_scrims() -> void:
@@ -476,6 +512,11 @@ func _build_left_minimal_menu() -> void:
 	_btn_controls.pressed.connect(func(): _toggle_controls_modal(true))
 	nav.add_child(_btn_controls)
 
+	_btn_updates = _make_minimal_button("UPDATES")
+	_btn_updates.name = "UpdatesButton"
+	_btn_updates.pressed.connect(func(): _toggle_update_modal(true))
+	nav.add_child(_btn_updates)
+
 	var quit_spacer := Control.new()
 	quit_spacer.custom_minimum_size = Vector2(0, 10)
 	quit_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -486,21 +527,21 @@ func _build_left_minimal_menu() -> void:
 	nav.add_child(_btn_quit)
 
 	# Bottom-left discreet version watermark
-	var ver_stamp := Label.new()
-	ver_stamp.name = "VersionStamp"
-	ver_stamp.text = "VERSION %s  ·  4 JEDI VS 28 501ST" % _read_version_string()
-	ver_stamp.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	ver_stamp.offset_left = 58.0
-	ver_stamp.offset_top = -36.0
-	ver_stamp.offset_right = 460.0
-	ver_stamp.offset_bottom = -14.0
-	ver_stamp.add_theme_font_override("font", _font_credits)
-	ver_stamp.add_theme_font_size_override("font_size", 11)
-	ver_stamp.add_theme_color_override("font_color", COL_ROTS_MUTED)
-	ver_stamp.add_theme_color_override("font_shadow_color", COL_SHADOW)
-	ver_stamp.add_theme_constant_override("shadow_offset_y", 1)
-	ver_stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(ver_stamp)
+	_ver_stamp = Label.new()
+	_ver_stamp.name = "VersionStamp"
+	_ver_stamp.text = "VERSION %s  ·  4 JEDI VS 28 501ST" % _read_version_string()
+	_ver_stamp.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_ver_stamp.offset_left = 58.0
+	_ver_stamp.offset_top = -36.0
+	_ver_stamp.offset_right = 560.0
+	_ver_stamp.offset_bottom = -14.0
+	_ver_stamp.add_theme_font_override("font", _font_credits)
+	_ver_stamp.add_theme_font_size_override("font_size", 11)
+	_ver_stamp.add_theme_color_override("font_color", COL_ROTS_MUTED)
+	_ver_stamp.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	_ver_stamp.add_theme_constant_override("shadow_offset_y", 1)
+	_ver_stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_ver_stamp)
 
 
 func _build_right_credits_marquee() -> void:
@@ -654,6 +695,7 @@ func _build_multiplayer_modal() -> void:
 	_mp_modal.add_child(vbox)
 
 	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 16)
 	vbox.add_child(head)
 
 	var title := Label.new()
@@ -822,6 +864,117 @@ func _build_controls_modal() -> void:
 	right_col.add_child(note)
 
 
+func _build_update_modal() -> void:
+	_update_modal = PanelContainer.new()
+	_update_modal.name = "UpdateModal"
+	_update_modal.visible = false
+	_update_modal.anchor_left = 0.5
+	_update_modal.anchor_right = 0.5
+	_update_modal.anchor_top = 0.5
+	_update_modal.anchor_bottom = 0.5
+	_update_modal.offset_left = -320.0
+	_update_modal.offset_right = 320.0
+	_update_modal.offset_top = -205.0
+	_update_modal.offset_bottom = 205.0
+	_update_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
+	add_child(_update_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	_update_modal.add_child(vbox)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 16)
+	vbox.add_child(head)
+
+	var title := Label.new()
+	title.text = "SOFTWARE UPDATE  ·  GITHUB RELEASES"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_override("font", _font_subtitle)
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	head.add_child(title)
+
+	_btn_upd_close = _make_modal_button("CLOSE", COL_ROTS_RULE, 32)
+	_btn_upd_close.custom_minimum_size = Vector2(96, 32)
+	_btn_upd_close.pressed.connect(func(): _toggle_update_modal(false))
+	head.add_child(_btn_upd_close)
+
+	vbox.add_child(_make_divider())
+
+	_upd_ver_lbl = Label.new()
+	_upd_ver_lbl.add_theme_font_override("font", _font_ui)
+	_upd_ver_lbl.add_theme_font_size_override("font_size", 13)
+	_upd_ver_lbl.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	vbox.add_child(_upd_ver_lbl)
+
+	_upd_status_lbl = Label.new()
+	_upd_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_upd_status_lbl.add_theme_font_override("font", _font_credits)
+	_upd_status_lbl.add_theme_font_size_override("font_size", 12)
+	_upd_status_lbl.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
+	vbox.add_child(_upd_status_lbl)
+
+	_upd_progress = ProgressBar.new()
+	_upd_progress.min_value = 0.0
+	_upd_progress.max_value = 100.0
+	_upd_progress.value = 0.0
+	_upd_progress.show_percentage = true
+	_upd_progress.custom_minimum_size = Vector2(0, 18)
+	_upd_progress.visible = false
+	var pb_bg := StyleBoxFlat.new()
+	pb_bg.bg_color = Color(0.03, 0.032, 0.044, 0.96)
+	pb_bg.border_color = Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.45)
+	pb_bg.border_width_left = 1
+	pb_bg.border_width_top = 1
+	pb_bg.border_width_right = 1
+	pb_bg.border_width_bottom = 1
+	var pb_fill := StyleBoxFlat.new()
+	pb_fill.bg_color = COL_ROTS_RULE
+	_upd_progress.add_theme_stylebox_override("background", pb_bg)
+	_upd_progress.add_theme_stylebox_override("fill", pb_fill)
+	_upd_progress.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	_upd_progress.add_theme_font_size_override("font_size", 11)
+	vbox.add_child(_upd_progress)
+
+	var notes_box := PanelContainer.new()
+	notes_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	notes_box.add_theme_stylebox_override("panel", _make_modal_btn_style(Color(0.018, 0.020, 0.028, 0.90), Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.28), 1))
+	vbox.add_child(notes_box)
+
+	var notes_scroll := ScrollContainer.new()
+	notes_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	notes_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	notes_box.add_child(notes_scroll)
+
+	_upd_notes_lbl = Label.new()
+	_upd_notes_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_upd_notes_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_upd_notes_lbl.add_theme_font_override("font", _font_credits)
+	_upd_notes_lbl.add_theme_font_size_override("font_size", 12)
+	_upd_notes_lbl.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	notes_scroll.add_child(_upd_notes_lbl)
+
+	var action_row := HBoxContainer.new()
+	action_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(action_row)
+
+	_btn_upd_check = _make_modal_button("CHECK NOW", COL_ROTS_SILVER, 38)
+	_btn_upd_check.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_upd_check.pressed.connect(func(): UpdateManager.check_for_updates(true))
+	action_row.add_child(_btn_upd_check)
+
+	_btn_upd_install = _make_modal_button("DOWNLOAD & INSTALL", COL_ROTS_TITLE, 38)
+	_btn_upd_install.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_upd_install.pressed.connect(_on_update_install_pressed)
+	action_row.add_child(_btn_upd_install)
+
+	_btn_upd_open = _make_modal_button("GITHUB RELEASES", COL_BLUE_501, 38)
+	_btn_upd_open.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_upd_open.pressed.connect(func(): UpdateManager.open_releases_page())
+	action_row.add_child(_btn_upd_open)
+
+
 func _populate_controls_section(parent: VBoxContainer, heading: String, accent: Color, rows: Array) -> void:
 	var h := Label.new()
 	h.text = heading
@@ -915,8 +1068,11 @@ func _on_quit_pressed() -> void:
 func _toggle_mp_modal(show_modal: bool) -> void:
 	if _mp_modal == null:
 		return
-	if show_modal and _controls_modal != null:
-		_controls_modal.visible = false
+	if show_modal:
+		if _controls_modal != null:
+			_controls_modal.visible = false
+		if _update_modal != null:
+			_update_modal.visible = false
 	_mp_modal.visible = show_modal
 	if show_modal and is_instance_valid(_btn_host):
 		_btn_host.grab_focus()
@@ -927,13 +1083,137 @@ func _toggle_mp_modal(show_modal: bool) -> void:
 func _toggle_controls_modal(show_modal: bool) -> void:
 	if _controls_modal == null:
 		return
-	if show_modal and _mp_modal != null:
-		_mp_modal.visible = false
+	if show_modal:
+		if _mp_modal != null:
+			_mp_modal.visible = false
+		if _update_modal != null:
+			_update_modal.visible = false
 	_controls_modal.visible = show_modal
 	if show_modal and is_instance_valid(_btn_controls_close):
 		_btn_controls_close.grab_focus()
 	elif not show_modal and is_instance_valid(_btn_controls):
 		_btn_controls.grab_focus()
+
+
+## Public helper (also used by capture_views.gd) to open the Update modal.
+func open_update_modal() -> void:
+	_toggle_update_modal(true)
+
+
+func _toggle_update_modal(show_modal: bool) -> void:
+	if _update_modal == null:
+		return
+	if show_modal:
+		if _mp_modal != null:
+			_mp_modal.visible = false
+		if _controls_modal != null:
+			_controls_modal.visible = false
+		_refresh_update_ui()
+	_update_modal.visible = show_modal
+	if show_modal and is_instance_valid(_btn_upd_check):
+		_btn_upd_check.grab_focus()
+	elif not show_modal and is_instance_valid(_btn_updates):
+		_btn_updates.grab_focus()
+
+
+func _on_update_install_pressed() -> void:
+	if UpdateManager.state == UpdateManager.State.DOWNLOADING:
+		UpdateManager.cancel_download()
+	else:
+		UpdateManager.start_download_and_install()
+
+
+func _on_update_state_changed(_new_state: int, _msg: String) -> void:
+	_refresh_update_ui()
+
+
+func _on_update_check_finished(_found: bool, _info: Dictionary) -> void:
+	_refresh_update_ui()
+
+
+func _on_update_download_progress(downloaded_bytes: int, total_bytes: int, speed_bps: float) -> void:
+	if is_instance_valid(_upd_progress):
+		_upd_progress.visible = true
+		if total_bytes > 0:
+			_upd_progress.value = clampf((float(downloaded_bytes) / float(total_bytes)) * 100.0, 0.0, 100.0)
+			var dl_mb := float(downloaded_bytes) / (1024.0 * 1024.0)
+			var tot_mb := float(total_bytes) / (1024.0 * 1024.0)
+			var spd_mb := speed_bps / (1024.0 * 1024.0)
+			if is_instance_valid(_upd_status_lbl):
+				_upd_status_lbl.text = "Downloading: %.1f / %.1f MB  (%.2f MB/s)" % [dl_mb, tot_mb, spd_mb]
+		else:
+			var dl_only_mb := float(downloaded_bytes) / (1024.0 * 1024.0)
+			if is_instance_valid(_upd_status_lbl):
+				_upd_status_lbl.text = "Downloading: %.1f MB..." % dl_only_mb
+
+
+func _on_update_failed(_err_msg: String) -> void:
+	_refresh_update_ui()
+
+
+func _refresh_update_ui() -> void:
+	var local_ver := UpdateManager.get_local_version()
+	var rel: Dictionary = UpdateManager.latest_release
+	var remote_ver := str(rel.get("version", ""))
+	var has_update := (UpdateManager.state == UpdateManager.State.UPDATE_AVAILABLE) or bool(rel.get("is_newer", false))
+
+	if is_instance_valid(_btn_updates):
+		if has_update and not remote_ver.is_empty():
+			_btn_updates.text = "UPDATE AVAILABLE  ·  v%s" % remote_ver
+			_btn_updates.add_theme_color_override("font_color", Color(0.99, 0.86, 0.56, 1.0))
+		else:
+			_btn_updates.text = "UPDATES"
+			_btn_updates.add_theme_color_override("font_color", COL_ROTS_TITLE)
+
+	if is_instance_valid(_ver_stamp):
+		var post_status := str(UpdateManager.last_update_result.get("status", ""))
+		if has_update and not remote_ver.is_empty():
+			_ver_stamp.text = "VERSION %s  ·  UPDATE v%s AVAILABLE" % [local_ver, remote_ver]
+		elif post_status == "ok":
+			_ver_stamp.text = "VERSION %s  ·  UPDATED SUCCESSFULLY" % local_ver
+		else:
+			_ver_stamp.text = "VERSION %s  ·  4 JEDI VS 28 501ST" % local_ver
+
+	if is_instance_valid(_upd_ver_lbl):
+		var latest_disp := ("v%s" % remote_ver) if not remote_ver.is_empty() else "—"
+		_upd_ver_lbl.text = "Installed: v%s  ·  Latest on GitHub: %s" % [local_ver, latest_disp]
+
+	if is_instance_valid(_upd_status_lbl):
+		if not UpdateManager.status_message.is_empty():
+			_upd_status_lbl.text = UpdateManager.status_message
+		elif not UpdateManager.is_standalone_windows_install():
+			_upd_status_lbl.text = "Running in Editor/Dev mode. Standalone Windows installs update directly in-app."
+		else:
+			_upd_status_lbl.text = "Checks github.com/Luuke42/66 for newer Windows releases."
+
+	if is_instance_valid(_upd_progress):
+		var show_bar := UpdateManager.state in [UpdateManager.State.DOWNLOADING, UpdateManager.State.VERIFYING, UpdateManager.State.EXTRACTING, UpdateManager.State.APPLYING]
+		_upd_progress.visible = show_bar
+		if UpdateManager.state in [UpdateManager.State.VERIFYING, UpdateManager.State.EXTRACTING, UpdateManager.State.APPLYING]:
+			_upd_progress.value = 100.0
+
+	if is_instance_valid(_upd_notes_lbl):
+		var notes := str(rel.get("notes", "")).strip_edges()
+		if not notes.is_empty():
+			_upd_notes_lbl.text = notes
+		elif not UpdateManager.is_standalone_windows_install():
+			_upd_notes_lbl.text = "Updates are downloaded from public GitHub Releases (Luuke42/66), verified by SHA-256, extracted safely, and swapped automatically when running the installed PC executable (Order66_Win64.exe)."
+		else:
+			_upd_notes_lbl.text = "Click CHECK NOW to query github.com/Luuke42/66 for the latest release notes and package."
+
+	if is_instance_valid(_btn_upd_check):
+		_btn_upd_check.disabled = UpdateManager.state in [UpdateManager.State.CHECKING, UpdateManager.State.DOWNLOADING, UpdateManager.State.VERIFYING, UpdateManager.State.EXTRACTING, UpdateManager.State.APPLYING]
+
+	if is_instance_valid(_btn_upd_close):
+		_btn_upd_close.disabled = (UpdateManager.state == UpdateManager.State.APPLYING)
+
+	if is_instance_valid(_btn_upd_install):
+		if UpdateManager.state == UpdateManager.State.DOWNLOADING:
+			_btn_upd_install.text = "CANCEL DOWNLOAD"
+			_btn_upd_install.disabled = false
+		else:
+			_btn_upd_install.text = "DOWNLOAD & INSTALL"
+			_btn_upd_install.disabled = (UpdateManager.state != UpdateManager.State.UPDATE_AVAILABLE)
 
 
 func _set_preferred_team(team: String) -> void:
@@ -1094,6 +1374,7 @@ func _make_modal_button(label_text: String, accent: Color, height: int = 36) -> 
 	btn.add_theme_color_override("font_color", COL_ROTS_TITLE)
 	btn.add_theme_color_override("font_hover_color", COL_ROTS_HOVER)
 	btn.add_theme_color_override("font_focus_color", COL_ROTS_HOVER)
+	btn.add_theme_color_override("font_disabled_color", Color(0.56, 0.50, 0.44, 0.65))
 	btn.add_theme_stylebox_override("normal", _make_modal_btn_style(COL_MODAL_CARD, Color(accent.r, accent.g, accent.b, 0.55), 2))
 	btn.add_theme_stylebox_override("hover", _make_modal_btn_style(Color(0.14, 0.12, 0.10, 0.94), accent, 3))
 	btn.add_theme_stylebox_override("focus", _make_modal_btn_style(Color(0.14, 0.12, 0.10, 0.94), COL_ROTS_SILVER, 3))

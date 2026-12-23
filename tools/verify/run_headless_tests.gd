@@ -35,6 +35,7 @@ func _run_all() -> void:
 	await _test_force_unleashed_grip()
 	await _test_jedi_force_economy()
 	await _test_jedi_no_robe_option()
+	await _test_self_updater()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -936,3 +937,134 @@ func _test_jedi_no_robe_option() -> void:
 
 	arena.queue_free()
 	await process_frame
+
+
+func _test_self_updater() -> void:
+	print("\n[13] Windows In-App Self-Updater (SemVer, GitHub Parser, Zip-Slip, SHA-256 & Swap Helper)")
+	var upd: Node = root.get_node_or_null("/root/UpdateManager")
+	_assert(upd != null, "UpdateManager autoload registered")
+	if upd == null:
+		return
+
+	var local_ver: String = str(upd.call("get_local_version"))
+	_assert(not local_ver.is_empty() and local_ver.contains("."), "UpdateManager reads local version", "ver=%s" % local_ver)
+
+	# Version normalization & comparison
+	_assert(
+		upd.normalize_version("v1.2.3-beta+1") == "1.2.3"
+		and upd.compare_versions("v1.10.0", "1.2.3") == 1
+		and upd.compare_versions("1.2.3", "v1.2.3") == 0
+		and upd.compare_versions("1.2.2", "1.2.3") == -1
+		and upd.compare_versions("2.0.0", "1.9.9") == 1,
+		"SemVer normalization and comparison pass edge cases"
+	)
+
+	# Synthetic GitHub release parsing
+	var fake_sha := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	var fake_payload := {
+		"tag_name": "v9.9.9",
+		"name": "Order 66 v9.9.9",
+		"body": "Test release notes",
+		"published_at": "2026-12-23T14:00:00Z",
+		"html_url": "https://github.com/Luuke42/66/releases/tag/v9.9.9",
+		"assets": [
+			{
+				"name": "Order66_Win64_v9.9.9.zip",
+				"browser_download_url": "https://github.com/Luuke42/66/releases/download/v9.9.9/Order66_Win64_v9.9.9.zip",
+				"size": 123456,
+				"digest": "sha256:" + fake_sha,
+			},
+			{
+				"name": "release_manifest.json",
+				"browser_download_url": "https://github.com/Luuke42/66/releases/download/v9.9.9/release_manifest.json",
+				"size": 512,
+			},
+		],
+	}
+	var parsed_new: Dictionary = upd.parse_github_release(fake_payload, local_ver)
+	_assert(
+		bool(parsed_new.get("is_newer", false))
+		and str(parsed_new.get("version", "")) == "9.9.9"
+		and str(parsed_new.get("asset_digest", "")) == fake_sha
+		and not str(parsed_new.get("manifest_url", "")).is_empty(),
+		"parse_github_release detects newer release, digest, and manifest URL",
+		str(parsed_new)
+	)
+	var parsed_same: Dictionary = upd.parse_github_release({"tag_name": "v" + local_ver, "assets": fake_payload["assets"]}, local_ver)
+	_assert(not bool(parsed_same.get("is_newer", true)), "parse_github_release reports is_newer=false on matching version")
+
+	# Zip-Slip guard
+	_assert(
+		(not upd.is_safe_zip_entry("../escape.exe"))
+		and (not upd.is_safe_zip_entry("/etc/passwd"))
+		and (not upd.is_safe_zip_entry("C:/evil.exe"))
+		and (not upd.is_safe_zip_entry("sub/../../bad"))
+		and upd.is_safe_zip_entry("Order66_Win64.exe")
+		and upd.is_safe_zip_entry("Order66_Win64.pck")
+		and upd.is_safe_zip_entry("icon.ico"),
+		"Zip-Slip path traversal guard blocks unsafe paths and allows valid flat files"
+	)
+
+	# Real ZIP round-trip with SHA-256 verification and per-file manifest check
+	var tmp_root := ProjectSettings.globalize_path("user://_test_updater_tmp")
+	upd.remove_dir_recursive(tmp_root)
+	DirAccess.make_dir_recursive_absolute(tmp_root)
+	var zip_path := tmp_root.path_join("test_pkg.zip")
+	var extract_dir := tmp_root.path_join("extracted")
+	var zp := ZIPPacker.new()
+	var z_open := zp.open(zip_path)
+	_assert(z_open == OK, "ZIPPacker creates local updater test archive")
+	var exe_bytes := "MZ_ORDER66_TEST_EXE".to_utf8_buffer()
+	var pck_bytes := "GDPC_ORDER66_TEST_PCK".to_utf8_buffer()
+	var ico_bytes := "ICO_TEST_BYTES".to_utf8_buffer()
+	for pair in [["Order66_Win64.exe", exe_bytes], ["Order66_Win64.pck", pck_bytes], ["icon.ico", ico_bytes]]:
+		zp.start_file(pair[0])
+		zp.write_file(pair[1])
+		zp.close_file()
+	zp.close()
+
+	var real_zip_sha := FileAccess.get_sha256(zip_path).to_lower()
+	var exe_tmp_file := tmp_root.path_join("ref_exe.bin")
+	var fe := FileAccess.open(exe_tmp_file, FileAccess.WRITE)
+	fe.store_buffer(exe_bytes)
+	fe.close()
+	var real_exe_sha := FileAccess.get_sha256(exe_tmp_file).to_lower()
+
+	var ok_res: Dictionary = upd.verify_and_extract_zip(zip_path, extract_dir, real_zip_sha, [{"name": "Order66_Win64.exe", "sha256": real_exe_sha}], true)
+	_assert(bool(ok_res.get("ok", false)) and FileAccess.file_exists(extract_dir.path_join("Order66_Win64.exe")), "verify_and_extract_zip succeeds on valid SHA-256 and manifest", str(ok_res))
+
+	var bad_sha_res: Dictionary = upd.verify_and_extract_zip(zip_path, tmp_root.path_join("bad_out"), "0".repeat(64), [], true)
+	_assert(not bool(bad_sha_res.get("ok", true)), "verify_and_extract_zip rejects tampered SHA-256 checksum")
+
+	# Apply PowerShell helper source integrity
+	var ps_src: String = upd.build_apply_script_source()
+	_assert(
+		ps_src.contains("ParentPid")
+		and ps_src.contains("_update_backup")
+		and ps_src.contains("rollback")
+		and ps_src.contains("_update_result.json")
+		and ps_src.contains("Start-Process"),
+		"apply_update.ps1 contains PID wait, backup/rollback, result JSON, and relaunch"
+	)
+
+	# Post-update result consumption
+	var res_file := tmp_root.path_join("_update_result.json")
+	var rf := FileAccess.open(res_file, FileAccess.WRITE)
+	rf.store_string('{"status":"ok","version":"1.2.3"}')
+	rf.close()
+	var consumed: Dictionary = upd.consume_post_update_result(tmp_root)
+	_assert(str(consumed.get("status", "")) == "ok" and not FileAccess.file_exists(res_file), "consume_post_update_result reads and deletes result JSON")
+
+	# Main Menu UI presence check (zero trick overlays)
+	OS.set_environment("ORDER66_DISABLE_AUTO_UPDATE", "1")
+	var menu = load("res://scenes/ui/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	var upd_modal: Node = menu.find_child("UpdateModal", true, false)
+	var upd_btn: Node = menu.find_child("UpdatesButton", true, false)
+	_assert(upd_modal != null and upd_btn != null, "Main Menu mounts UpdateModal and UPDATES button")
+	menu.queue_free()
+	await process_frame
+
+	upd.remove_dir_recursive(tmp_root)
+	_assert(not DirAccess.dir_exists_absolute(tmp_root), "Updater test temp directory cleaned up cleanly")

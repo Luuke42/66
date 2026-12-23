@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="Order 66: Fall of the Temple"
-config/version="1.2.2"
+config/version="1.2.3"
 run/main_scene="res://scenes/ui/main_menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://assets/icon.png"
@@ -19,6 +19,7 @@ AudioManager="*res://scripts/autoload/audio_manager.gd"
 NetworkManager="*res://scripts/autoload/network_manager.gd"
 MatchManager="*res://scripts/autoload/match_manager.gd"
 VfxManager="*res://scripts/autoload/vfx_manager.gd"
+UpdateManager="*res://scripts/autoload/update_manager.gd"
 
 [display]
 

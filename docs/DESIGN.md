@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Design Specification
 
-Version: `1.2.2`
+Version: `1.2.3`
 
 ## Core Loop & Match Rules
 

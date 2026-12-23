@@ -1911,22 +1911,22 @@ def layer_upper_body_on_mocap(
 # JEDI CANONICAL STANCE & 27 CLIPS (Ghost of Tsushima Single-Blade Mastery!)
 # ---------------------------------------------------------------------------
 def jedi_ready_pose() -> dict:
-    """Iconic Ghost of Tsushima Chudan / Obi-Wan Jedi single-blade ready stance."""
+    """Composed upright Episode III Obi-Wan / Jedi: Survivor single-blade ready stance."""
     return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.94),
-        hips_rot=(4.0, -14.0, 0.0),
-        spine_rot=(8.0, 6.0, 0.0),
-        head_rot=(2.0, 0.0, 0.0),
-        l_foot=v3(0.18, -0.22, FOOT_SOLE_Z),
-        l_foot_yaw=12.0,
-        r_foot=v3(-0.20, 0.20, FOOT_SOLE_Z),
-        r_foot_yaw=-28.0,
+        hips_pos=v3(0.0, 0.0, 0.992),
+        hips_rot=(1.2, -16.0, -0.5),
+        spine_rot=(0.7, 8.0, 0.45),
+        head_rot=(-0.6, 1.5, -0.15),
+        l_foot=v3(0.130, -0.115, FOOT_SOLE_Z),
+        l_foot_yaw=10.0,
+        r_foot=v3(-0.145, 0.110, FOOT_SOLE_Z),
+        r_foot_yaw=-22.0,
         arm_mode="saber_2h",
-        hilt_pos=v3(-0.08, -0.36, 1.12),
-        blade_dir=safe_norm(v3(0.32, -0.82, 0.48)),
-        hilt_palm_hint=safe_norm(v3(0.65, 0.35, -0.45)),
-        r_elbow_pole=v3(-0.75, 0.55, -0.35),
-        l_elbow_pole=v3(0.75, 0.55, -0.35),
+        hilt_pos=v3(-0.095, -0.275, 1.065),
+        blade_dir=safe_norm(v3(-0.34, -0.68, 0.65)),
+        hilt_palm_hint=safe_norm(v3(0.68, 0.24, 0.20)),
+        r_elbow_pole=safe_norm(v3(-0.32, 0.45, -0.83)),
+        l_elbow_pole=safe_norm(v3(0.38, 0.36, -0.85)),
         r_fingers="grip_saber",
         l_fingers="grip_saber",
     )

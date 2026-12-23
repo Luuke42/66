@@ -7,6 +7,7 @@ const OUT_DIR := "res://_renders/godot"
 
 
 func _initialize() -> void:
+	OS.set_environment("ORDER66_DISABLE_AUTO_UPDATE", "1")
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 	call_deferred("_capture_all")
 
@@ -56,6 +57,10 @@ func _capture_all() -> void:
 	var menu = load("res://scenes/ui/main_menu.tscn").instantiate()
 	root.add_child(menu)
 	await _save_shot("01_main_menu.png")
+	if menu.has_method("open_update_modal"):
+		menu.call("open_update_modal")
+		await _wait_frames(4)
+		await _save_shot("01b_main_menu_update_modal.png")
 	menu.queue_free()
 	await _wait_frames(3)
 

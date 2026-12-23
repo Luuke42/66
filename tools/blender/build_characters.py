@@ -1478,16 +1478,17 @@ def prepare_jedi_robe_textures(variant: str = "male") -> dict[str, bpy.types.Mat
         normal_strength=0.85,
     )
 
-    # Dark inner neck liner material (deep mocha wool)
+    # Warm medium-brown inner undershirt collar liner matching Inner tunic (never near-black wool)
+    inner_src = Image.open(find_tex("Inner tunic_Base_color_*.png"))
     liner_bc_path, liner_img = tint_and_resize_pil(
-        wool_img, 512, (0.72, 0.68, 0.64), f"jedi_{variant}_liner_bc.png", contrast=1.08, saturation=1.0
+        inner_src, 512, (0.76, 0.68, 0.58), f"jedi_{variant}_liner_bc.png", contrast=1.08, saturation=1.05
     )
     liner_n_path = generate_normal_from_height_pil(liner_img, 2.0, f"jedi_{variant}_liner_n.png")
     mats["Jedi_Collar_Liner"] = make_pbr_material(
         name="Jedi_Collar_Liner",
         base_color_path=liner_bc_path,
         normal_path=liner_n_path,
-        roughness_val=0.88,
+        roughness_val=0.86,
         metallic_val=0.0,
         normal_strength=0.65,
     )
@@ -1704,18 +1705,17 @@ def build_jedi_gloves(rig: bpy.types.Object, mat_glove: bpy.types.Material, is_f
 
 
 def build_jedi_neck_liner(mat_liner: bpy.types.Material, is_female: bool) -> bpy.types.Object:
-    """Build a dark inner undershirt collar liner inside the Jedi V-neck so swappable heads never show gaps."""
+    """Build a compact inner collar liner sealing the clavicle base without engulfing swappable head necks."""
     bm = bmesh.new()
     rx_s = 0.90 if is_female else 1.0
-    # Smooth tapered collar tube centered at Neck/Head axis (x=0, y=0.052) from Z=1.39 to Z=1.555
+    # Lowered clavicle collar ring centered at Neck/Head axis (Z=[1.385..1.462]) so real head necks stay exposed
     rings = []
     segs = 32
     profile = [
-        (1.385, 0.105 * rx_s, 0.088, 0.036),
-        (1.435, 0.095 * rx_s, 0.080, 0.042),
-        (1.485, 0.078 * rx_s, 0.072, 0.048),
-        (1.525, 0.066 * rx_s, 0.066, 0.052),
-        (1.555, 0.060 * rx_s, 0.062, 0.053),
+        (1.385, 0.088 * rx_s, 0.076, 0.042),
+        (1.415, 0.078 * rx_s, 0.068, 0.046),
+        (1.442, 0.066 * rx_s, 0.060, 0.050),
+        (1.462, 0.056 * rx_s, 0.054, 0.052),
     ]
     for z, rx, ry, cy in profile:
         ring = []
@@ -1731,8 +1731,8 @@ def build_jedi_neck_liner(mat_liner: bpy.types.Material, is_female: bool) -> bpy
             sn = (s + 1) % segs
             bm.faces.new((rings[i][s], rings[i][sn], rings[i + 1][sn], rings[i + 1][s]))
 
-    # Cap top cleanly just below Head pivot so looking down neck is opaque dark cloth
-    c_top = bm.verts.new((0.0, 0.053, 1.545))
+    # Cap top cleanly right at neck base so looking down V-neck stays opaque without a turtleneck
+    c_top = bm.verts.new((0.0, 0.052, 1.458))
     for s in range(segs):
         sn = (s + 1) % segs
         bm.faces.new((rings[-1][s], rings[-1][sn], c_top))
@@ -1757,7 +1757,7 @@ def build_jedi_neck_liner(mat_liner: bpy.types.Material, is_female: bool) -> bpy
     vg_sp2 = obj.vertex_groups.new(name="Spine2")
     vg_nk = obj.vertex_groups.new(name="Neck")
     for v in obj.data.vertices:
-        w_nk = smoothstep(1.44, 1.54, v.co.z)
+        w_nk = smoothstep(1.41, 1.46, v.co.z)
         if w_nk > 0.01:
             vg_nk.add([v.index], w_nk, "REPLACE")
         if 1.0 - w_nk > 0.01:
@@ -1833,12 +1833,13 @@ def _trim_outer_rove_hood_and_flare(rove_obj: bpy.types.Object) -> None:
                 co.x *= scale_r
                 co.y *= scale_r
 
-        # 3. Gently part the front lapel edges wider so cream tunic, tabards, and leather belt clasp show heroically
-        if co.y < -0.02 and 0.12 < co.z < 1.56:
+        # 3. Part the front lapel edges cleanly open down to the hem so tunic, tabards, belt, and both legs show heroically
+        if co.y < -0.02 and 0.08 < co.z < 1.56:
             side = 1.0 if co.x >= 0.0 else -1.0
-            w_front = smoothstep(-0.02, -0.11, co.y) * (1.0 - smoothstep(0.07, 0.28, abs(co.x)))
-            w_z = smoothstep(1.56, 1.38, co.z) * smoothstep(0.12, 0.35, co.z)
-            co.x += side * 0.058 * w_front * w_z
+            w_front = smoothstep(-0.02, -0.10, co.y) * (1.0 - smoothstep(0.08, 0.32, abs(co.x)))
+            w_z = smoothstep(1.56, 1.34, co.z) * smoothstep(0.08, 0.18, co.z)
+            lower_boost = 1.0 + 0.58 * smoothstep(1.10, 0.65, co.z)
+            co.x += side * 0.080 * lower_boost * w_front * w_z
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(rove_obj.data)
@@ -1880,15 +1881,14 @@ def _warp_jedi_mesh_to_rig(obj: bpy.types.Object, is_female: bool) -> None:
         # 2. Sleeve alignment around shoulder pivots so sleeves wrap Order66Rig Left/RightArm -> ForeArm -> Hand
         if is_sleeve_mesh and abs(p.x) > 0.16 and p.z > 0.68:
             if name == "Outer rove":
-                # Smoothly follow the arm axis downward so wide bell sleeves lift naturally WITHOUT
-                # swinging the loose underarm drape sideways into a hip kink!
-                z_arm_axis = 1.445 - 0.68 * max(0.0, abs(p.x) - 0.165)
-                below_arm = max(0.0, z_arm_axis - p.z)
-                bell_damp = 1.0 - 0.78 * smoothstep(0.14, 0.34, below_arm)
-                torso_x_env = 0.175 + 0.045 * smoothstep(1.32, 0.80, p.z)
-                w_arm = smoothstep(torso_x_env, torso_x_env + 0.11, abs(p.x)) * smoothstep(0.76, 0.92, p.z) * bell_damp
+                # Lift the entire bell sleeve uniformly (no bell_damp pinch knot!), while keeping cloak skirt (z<0.82) untouched
+                z_rove_lo = 0.96 - 0.14 * smoothstep(0.24, 0.40, abs(p.x))
+                w_arm = smoothstep(0.20, 0.31, abs(p.x)) * smoothstep(z_rove_lo, z_rove_lo + 0.12, p.z)
             else:
-                w_arm = smoothstep(0.165, 0.255, abs(p.x)) * smoothstep(0.76, 0.90, p.z)
+                # Armpit envelope: 0.168 at shoulder (z>=1.26) -> 0.263 below armpit (z<=1.08),
+                # sitting cleanly inside the 0.22..0.42 air gap so Outer tunic skirt hips NEVER rotate!
+                x_torso_env = 0.168 + 0.095 * smoothstep(1.26, 1.08, p.z)
+                w_arm = smoothstep(x_torso_env, x_torso_env + 0.075, abs(p.x)) * smoothstep(0.76, 0.88, p.z)
             if w_arm > 0.0:
                 if p.x > 0.0:
                     p_rot = sh_l + (rot_arm_l @ (p - sh_l))
@@ -1906,28 +1906,31 @@ def _warp_jedi_mesh_to_rig(obj: bpy.types.Object, is_female: bool) -> None:
             p_leg = p_r.lerp(p_l, t_lr)
             p = p.lerp(p_leg, w_leg)
 
-        # 4. Keep inner garments (Outer tunic, Inner tunic, Tabard) cleanly tucked inside Outer rove on back, shoulders & wrist cuffs
+        # 4. Tailored tunic & tabard drape: preserve clean natural Episode III tunic silhouette (no hip pinch!)
         if name in ("Outer tunic", "Inner tunic", "Tabard"):
-            if name == "Outer tunic" and p.z < 0.96:
-                w_tuck = smoothstep(0.96, 0.72, p.z) * smoothstep(0.10, 0.22, abs(p.x))
-                p.x *= 1.0 - 0.16 * w_tuck
-                p.y *= 1.0 - 0.08 * w_tuck
-            # Keep inner/outer tunic wrist cuffs tucked slightly shorter & lower inside the brown bell-sleeve mouth
-            if name in ("Outer tunic", "Inner tunic") and abs(p.x) > 0.36 and p.z > 0.90:
-                w_cuff = smoothstep(0.36, 0.56, abs(p.x))
-                p.z -= 0.024 * w_cuff
-                if abs(p.x) > 0.48:
+            if name == "Outer tunic" and p.z < 1.02:
+                w_flare = smoothstep(1.02, 0.72, p.z)
+                p.y *= 1.0 + 0.045 * w_flare
+            elif name == "Tabard" and p.z < 1.02:
+                w_flare = smoothstep(1.02, 0.72, p.z)
+                p.y *= 1.0 + 0.060 * w_flare
+            if name == "Tabard" and p.z > 1.26 and abs(p.x) > 0.145:
+                w_tab_sh = smoothstep(1.26, 1.42, p.z) * smoothstep(0.145, 0.215, abs(p.x))
+                target_x = 0.160 if is_female else 0.178
+                if abs(p.x) > target_x:
                     sign_x = 1.0 if p.x >= 0.0 else -1.0
-                    p.x = sign_x * (0.48 + (abs(p.x) - 0.48) * 0.46)
+                    p.x = p.x + (sign_x * target_x - p.x) * (0.82 * w_tab_sh)
+            # Keep Outer tunic cuffs naturally overlapping the leather glove gauntlets (no shortened stumps)
+            if name == "Outer tunic" and abs(p.x) > 0.36 and p.z > 0.90:
+                w_cuff = smoothstep(0.36, 0.56, abs(p.x))
+                p.z -= 0.012 * w_cuff
             if p.z > 1.26 and abs(p.x) < 0.34:
-                # Smoothly tuck ONLY rear shoulder blades & back upper torso (front chest & V-neck stay 100% intact!)
+                # Minimal rear-blade tuck only so shoulders stay broad, squared, and athletic without robes
                 w_z_sh = smoothstep(1.26, 1.48, p.z)
-                w_back = smoothstep(0.020, 0.085, p.y)
+                w_back = smoothstep(0.030, 0.090, p.y)
                 w_lat = 1.0 - smoothstep(0.24, 0.34, abs(p.x))
                 w_blade = w_z_sh * w_back * w_lat
-                p.y -= 0.036 * w_blade
-                p.z -= 0.022 * w_blade
-                p.x *= 1.0 - 0.075 * w_blade
+                p.y -= 0.008 * w_blade
 
         # 5. Outer rove generous drape over shoulders & back blades + smooth flowing A-line hip taper (no hip bulge!)
         if name == "Outer rove":
@@ -1938,8 +1941,8 @@ def _warp_jedi_mesh_to_rig(obj: bpy.types.Object, is_female: bool) -> None:
                 p.y += 0.036 * w_sh_lift * w_back_r
                 if abs(p.x) > 0.07:
                     p.x *= 1.0 + 0.055 * w_sh_lift * w_back_r * smoothstep(0.07, 0.16, abs(p.x))
-            # Soften ONLY the outer boxy hip corner bulge (|x| > 0.275, well outside inner tunic!) into a clean A-line drape
-            if 0.48 < p.z < 1.14:
+            # Soften ONLY the outer boxy hip corner bulge (|x| > 0.275, strictly below lifted sleeve!) into a clean A-line drape
+            if 0.48 < p.z < 0.94:
                 z_sleeve_cut = 1.30 - 0.80 * max(0.0, abs(p.x) - 0.18)
                 below_sleeve = smoothstep(z_sleeve_cut + 0.04, z_sleeve_cut - 0.10, p.z)
                 w_hip_band = math.exp(-((p.z - 0.86) / 0.17) ** 2) * below_sleeve
@@ -2074,73 +2077,86 @@ def _skin_weight_jedi_mesh(obj: bpy.types.Object, rig: bpy.types.Object) -> None
                 chain = l_leg_chain if p.x >= 0.0 else r_leg_chain
                 add_weights(v.index, chain_weights(p, chain, sigma=0.08))
         elif name in ("Inner tunic", "Outer tunic", "Tabard"):
-            if name != "Tabard" and abs(p.x) > 0.16 and p.z > 0.92:
-                # Sleeve region -> blend smoothly from torso into arm chain
+            x_torso_env = 0.168 + 0.095 * smoothstep(1.26, 1.08, p.z)
+            if (name != "Tabard" and abs(p.x) > x_torso_env and p.z > 0.92) or (
+                name == "Tabard" and abs(p.x) > 0.135 and p.z > 1.26
+            ):
                 arm_c = l_arm_chain if p.x >= 0.0 else r_arm_chain
-                w_arm = smoothstep(0.16, 0.25, abs(p.x))
-                aw = chain_weights(p, arm_c, sigma=0.075)
+                if name == "Tabard":
+                    w_arm = smoothstep(0.135, 0.20, abs(p.x)) * smoothstep(1.26, 1.38, p.z)
+                    aw = chain_weights(p, arm_c[:2], sigma=0.085)
+                else:
+                    w_arm = smoothstep(x_torso_env, x_torso_env + 0.075, abs(p.x))
+                    aw = chain_weights(p, arm_c, sigma=0.075)
                 sw = chain_weights(p, ["Spine1", "Spine2", arm_c[0]], sigma=0.095)
+                atot = sum(aw.values()) or 1.0
+                stot = sum(sw.values()) or 1.0
                 comb = {}
                 for k, val in aw.items():
-                    comb[k] = comb.get(k, 0.0) + val * w_arm
+                    comb[k] = comb.get(k, 0.0) + (val / atot) * w_arm
                 for k, val in sw.items():
-                    comb[k] = comb.get(k, 0.0) + val * (1.0 - w_arm)
+                    comb[k] = comb.get(k, 0.0) + (val / stot) * (1.0 - w_arm)
                 add_weights(v.index, comb)
-            elif p.z < 1.02:
-                # Lower tunic skirt / hanging tabards: blend legs + secondary robe cloth bones!
-                w_sk = smoothstep(1.04, 0.82, p.z)
-                is_left = p.x >= 0.0
+            elif p.z < 1.04:
+                w_sk = smoothstep(1.04, 0.86, p.z)
+                t_lr = smoothstep(-0.075, 0.075, p.x)
                 is_front = p.y < 0.01
-                leg_b = "LeftUpLeg" if is_left else "RightUpLeg"
-                robe_b = (
-                    ("RobeFrontL" if is_left else "RobeFrontR")
-                    if is_front
-                    else ("RobeBackL" if is_left else "RobeBackR")
-                )
+                rf_l = "RobeFrontL" if is_front else "RobeBackL"
+                rf_r = "RobeFrontR" if is_front else "RobeBackR"
+                if name == "Tabard":
+                    leg_share, robe_share, hip_min = 0.82, 0.08, 0.10
+                else:
+                    leg_share, robe_share, hip_min = 0.88, 0.04, 0.08
                 comb = {
-                    "Hips": (1.0 - w_sk) * 0.65 + w_sk * 0.15,
+                    "Hips": (1.0 - w_sk) * 0.65 + w_sk * hip_min,
                     "Spine": (1.0 - w_sk) * 0.35,
-                    leg_b: w_sk * 0.50,
-                    robe_b: w_sk * 0.35,
+                    "LeftUpLeg": w_sk * leg_share * t_lr,
+                    "RightUpLeg": w_sk * leg_share * (1.0 - t_lr),
+                    rf_l: w_sk * robe_share * t_lr,
+                    rf_r: w_sk * robe_share * (1.0 - t_lr),
                 }
                 add_weights(v.index, comb)
             else:
                 add_weights(v.index, chain_weights(p, spine_chain, sigma=0.09))
         elif name == "Outer rove":
-            # Flowing dark-brown outer Jedi cloak
-            if abs(p.x) > 0.20 and p.z > 0.96:
-                arm_c = l_arm_chain if p.x >= 0.0 else r_arm_chain
-                w_arm = smoothstep(0.20, 0.30, abs(p.x)) * smoothstep(0.94, 1.12, p.z)
-                aw = chain_weights(p, arm_c[:3], sigma=0.095)
-                sw = chain_weights(p, ["Spine1", "Spine2", arm_c[0]], sigma=0.11)
-                comb = {}
+            # Continuous 3-region C1 blend: diagonal sleeve-to-skirt boundary so ALL sleeve cuff rims
+            # (|x|>=0.38, z>=0.92) stay 100% bound to the arm chain while cloak skirt (z<=0.84) stays 100% skirt.
+            arm_c = l_arm_chain if p.x >= 0.0 else r_arm_chain
+            z_lo = 1.02 - 0.18 * smoothstep(0.24, 0.38, abs(p.x))  # 1.02 at torso -> 0.84 at sleeve (|x|>=0.38)
+            w_arm = smoothstep(0.22, 0.34, abs(p.x)) * smoothstep(z_lo, z_lo + 0.08, p.z)
+            w_low = smoothstep(1.02, 0.78, p.z) * (1.0 - w_arm)
+            w_torso = max(0.0, 1.0 - w_arm - w_low)
+
+            comb = {}
+            if w_arm > 1e-4:
+                aw = chain_weights(p, arm_c[:3], sigma=0.12)
+                atot = sum(aw.values()) or 1.0
                 for k, val in aw.items():
-                    comb[k] = comb.get(k, 0.0) + val * w_arm
+                    comb[k] = comb.get(k, 0.0) + (val / atot) * w_arm
+            if w_torso > 1e-4:
+                sw = chain_weights(p, spine_chain, sigma=0.11)
+                stot = sum(sw.values()) or 1.0
                 for k, val in sw.items():
-                    comb[k] = comb.get(k, 0.0) + val * (1.0 - w_arm)
-                add_weights(v.index, comb)
-            elif p.z < 1.02:
-                # Lower cloak: smooth quadrant blend across RobeFrontL/R, RobeBackL/R & UpLegs
-                w_low = smoothstep(1.04, 0.72, p.z)
+                    comb[k] = comb.get(k, 0.0) + (val / stot) * w_torso
+            if w_low > 1e-4:
                 t_lr = smoothstep(-0.08, 0.08, p.x)
-                t_fb = smoothstep(-0.06, 0.08, p.y)  # 0 = front (-Y), 1 = back (+Y)
+                t_fb = smoothstep(-0.06, 0.08, p.y)
                 w_fl = t_lr * (1.0 - t_fb)
                 w_fr = (1.0 - t_lr) * (1.0 - t_fb)
                 w_bl = t_lr * t_fb
                 w_br = (1.0 - t_lr) * t_fb
-                comb = {
-                    "Hips": (1.0 - w_low) * 0.65 + w_low * 0.10,
-                    "Spine": (1.0 - w_low) * 0.35,
-                    "RobeFrontL": w_low * 0.55 * w_fl,
-                    "RobeFrontR": w_low * 0.55 * w_fr,
-                    "RobeBackL": w_low * 0.55 * w_bl,
-                    "RobeBackR": w_low * 0.55 * w_br,
-                    "LeftUpLeg": w_low * 0.35 * t_lr,
-                    "RightUpLeg": w_low * 0.35 * (1.0 - t_lr),
+                skirt_w = {
+                    "Hips": 0.12,
+                    "RobeFrontL": 0.54 * w_fl,
+                    "RobeFrontR": 0.54 * w_fr,
+                    "RobeBackL": 0.54 * w_bl,
+                    "RobeBackR": 0.54 * w_br,
+                    "LeftUpLeg": 0.34 * t_lr,
+                    "RightUpLeg": 0.34 * (1.0 - t_lr),
                 }
-                add_weights(v.index, comb)
-            else:
-                add_weights(v.index, chain_weights(p, spine_chain, sigma=0.11))
+                for k, val in skirt_w.items():
+                    comb[k] = comb.get(k, 0.0) + val * w_low
+            add_weights(v.index, comb)
         else:
             add_weights(v.index, chain_weights(p, spine_chain, sigma=0.10))
 
@@ -2201,16 +2217,99 @@ def build_jedi_body(variant: str) -> dict:
     bpy.ops.object.modifier_apply(modifier=sm_rove.name)
     set_smooth_shading(rove_obj)
 
-    # Deterministic BVH clearance pass: guarantee ZERO rear-shoulder, upper-back, OR mid-forearm poke-through
-    # through Outer rove (while preserving front chest tunic, V-neck, lapels, tabards, and wrist cuff tips inside bell sleeves!)
-    bpy.context.view_layer.update()
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    bvh_rove = BVHTree.FromObject(rove_obj, depsgraph)
-    clearance_margin = 0.018
-    total_tucked = 0
-    total_sleeve_tucked = 0
+    # Layered outside-in BVH clearance pipeline so BOTH Robe-OFF and Robe-ON have zero clipping:
+    #   Pass A: Trim hidden Inner tunic sleeves & lower waist (keeps crisp V-neck undershirt chest panel)
+    #   Pass B: Push hidden Inner tunic vertices safely inside Outer tunic (except exposed front V-neck)
+    #   Pass C: Tailor Outer tunic sleeves around arm bones + enforce Outer tunic skirt >= 0.020m over Trousers
+    #   Pass D: Enforce Tabard >= 0.010m outside Outer tunic
+    #   Pass E: Enforce Outer rove >= 0.014m outside Outer tunic, Tabard & Trousers (no crushing inner garments!)
+    inner_tunic_obj = bpy.data.objects.get("Inner tunic")
+    outer_tunic_obj = bpy.data.objects.get("Outer tunic")
+    tabard_obj = bpy.data.objects.get("Tabard")
+    trousers_obj = bpy.data.objects.get("Trousers")
 
-    # Pre-cache arm bone segments for radial sleeve tucking
+    # Pass A: Trim hidden Inner tunic sleeves & lower waist
+    trimmed_inner = 0
+    if inner_tunic_obj is not None:
+        bm_in = bmesh.new()
+        bm_in.from_mesh(inner_tunic_obj.data)
+        bm_in.verts.ensure_lookup_table()
+        del_v = [v for v in bm_in.verts if abs(v.co.x) > 0.115 or v.co.z < 1.26]
+        trimmed_inner = len(del_v)
+        if del_v:
+            bmesh.ops.delete(bm_in, geom=del_v, context="VERTS")
+        bm_in.verts.ensure_lookup_table()
+        visited = set()
+        small_islands = []
+        for v in bm_in.verts:
+            if v in visited:
+                continue
+            stack = [v]
+            visited.add(v)
+            comp = []
+            while stack:
+                cur = stack.pop()
+                comp.append(cur)
+                for e in cur.link_edges:
+                    oth = e.other_vert(cur)
+                    if oth not in visited:
+                        visited.add(oth)
+                        stack.append(oth)
+            if len(comp) < 20:
+                small_islands.extend(comp)
+        if small_islands:
+            trimmed_inner += len(small_islands)
+            bmesh.ops.delete(bm_in, geom=small_islands, context="VERTS")
+        bmesh.ops.recalc_face_normals(bm_in, faces=bm_in.faces)
+        bm_in.to_mesh(inner_tunic_obj.data)
+        bm_in.free()
+        inner_tunic_obj.data.update()
+
+    def _orient_outward(norm: Vector, ref_out: Vector) -> Vector:
+        if norm.dot(ref_out) < 0.0:
+            return -norm
+        return norm
+
+    def _enforce_outside_bvh(
+        moving_obj: bpy.types.Object,
+        bvh_list: list[BVHTree],
+        margin: float,
+        center_fn,
+        vert_filter_fn,
+        max_push: float = 0.085,
+        passes: int = 2,
+    ) -> int:
+        pushed = 0
+        for _ in range(passes):
+            for v in moving_obj.data.vertices:
+                p = v.co.copy()
+                if not vert_filter_fn(p):
+                    continue
+                c = center_fn(p)
+                out_dir = Vector((p.x - c.x, p.y - c.y, 0.0))
+                if out_dir.length < 1e-4:
+                    out_dir = Vector((1.0 if p.x >= 0.0 else -1.0, 0.0, 0.0))
+                else:
+                    out_dir.normalize()
+                req_shift = 0.0
+                for bvh_ref in bvh_list:
+                    loc, norm, _, dist = bvh_ref.find_nearest(p, 0.16)
+                    if loc is None:
+                        continue
+                    n_out = _orient_outward(norm, out_dir)
+                    signed = (p - loc).dot(n_out)
+                    if signed < margin:
+                        # Prefer radial push along outward direction while guaranteeing clearance
+                        deficit = margin - signed
+                        if deficit > req_shift:
+                            req_shift = deficit
+                if req_shift > 1e-4:
+                    v.co = p + out_dir * min(req_shift, max_push)
+                    pushed += 1
+            moving_obj.data.update()
+        return pushed
+
+    # Pre-cache arm bone segments for tailored Outer tunic sleeves
     arm_chains = {}
     for side in ("Left", "Right"):
         sh_p = rig.matrix_world @ rig.data.bones[f"{side}Arm"].head_local
@@ -2218,19 +2317,15 @@ def build_jedi_body(variant: str) -> dict:
         wr_p = rig.matrix_world @ rig.data.bones[f"{side}Hand"].head_local
         arm_chains[side] = (sh_p, el_p, wr_p)
 
-    for inner_name in ("Outer tunic", "Inner tunic", "Tabard"):
-        inner_obj = bpy.data.objects.get(inner_name)
-        if inner_obj is None:
-            continue
-        tucked_here = 0
-        sleeve_here = 0
-        is_tunic = inner_name in ("Outer tunic", "Inner tunic")
-        for v in inner_obj.data.vertices:
+    # Pass C1: Tailor Outer tunic sleeves cleanly around arm bones (athletic silhouette, never squashed noodles)
+    sleeve_tailored = 0
+    if outer_tunic_obj is not None:
+        base_max_r = 0.072 * (0.92 if is_female else 1.0)
+        cuff_max_r = 0.048 * (0.92 if is_female else 1.0)
+        min_arm_r = 0.036 if is_female else 0.040
+        for v in outer_tunic_obj.data.vertices:
             p = v.co.copy()
-            changed = False
-
-            # A. Tailored radial forearm/upper-arm sleeve tuck inside Outer rove bell sleeves (|x| > 0.22, z > 0.88)
-            if is_tunic and abs(p.x) > 0.22 and p.z > 0.88:
+            if abs(p.x) > 0.22 and p.z > 0.88:
                 side = "Left" if p.x > 0.0 else "Right"
                 sh_p, el_p, wr_p = arm_chains[side]
                 d1, t1 = point_to_segment_dist(p, sh_p, el_p)
@@ -2243,72 +2338,147 @@ def build_jedi_body(variant: str) -> dict:
                     arm_t = 0.5 + 0.5 * t2
                 rvec = p - c_pt
                 rdist = rvec.length
-                if rdist > 1e-4 and rdist < 0.30:
+                if 1e-4 < rdist < 0.30:
                     rdir = rvec / rdist
                     w_slv = smoothstep(0.22, 0.29, abs(p.x)) * smoothstep(0.88, 0.98, p.z)
-                    # Smoothly tailor inner/outer tunic sleeve tightly around the arm/forearm bone
-                    # (leaves a clean cream cuff around the 0.036m glove wrist inside the wide brown bell mouth!)
-                    base_max_r = (0.064 if inner_name == "Outer tunic" else 0.056) * (0.92 if is_female else 1.0)
-                    cuff_max_r = (0.044 if inner_name == "Outer tunic" else 0.040) * (0.92 if is_female else 1.0)
                     max_r = base_max_r + (cuff_max_r - base_max_r) * smoothstep(0.15, 0.85, arm_t)
+                    target_r = rdist
                     if rdist > max_r:
                         target_r = rdist + (max_r - rdist) * w_slv
-                        p = c_pt + rdir * target_r
-                        rdist = target_r
-                        changed = True
+                    elif rdist < min_arm_r:
+                        target_r = rdist + (min_arm_r - rdist) * w_slv
+                    if abs(target_r - rdist) > 1e-4:
+                        v.co = c_pt + rdir * target_r
+                        sleeve_tailored += 1
+        outer_tunic_obj.data.update()
 
-                    # Deterministic BVH verification: ensure radial outward ray hits Outer rove with >= 0.022m margin
-                    sleeve_margin = 0.022
-                    loc_out, _, _, dist_out = bvh_rove.ray_cast(p, rdir, 0.32)
-                    if loc_out is None:
-                        loc_in, norm_in, _, _ = bvh_rove.ray_cast(p, -rdir, 0.32)
-                        if loc_in is not None:
-                            safe_r = max(0.036, (loc_in - c_pt).dot(rdir) - sleeve_margin)
-                            if safe_r < rdist:
-                                p = c_pt + rdir * (rdist + (safe_r - rdist) * w_slv)
-                                changed = True
-                    elif dist_out < sleeve_margin:
-                        pull = (sleeve_margin - dist_out) * w_slv
-                        safe_r = max(0.036, rdist - pull)
-                        p = c_pt + rdir * safe_r
-                        changed = True
+    # Pass C2: Enforce Outer tunic skirt >= 0.018m over Trousers without smoothing unwelded side seams
+    skirt_pushed = 0
+    if outer_tunic_obj is not None and trousers_obj is not None:
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        bvh_trousers = BVHTree.FromObject(trousers_obj, depsgraph)
 
-                if changed:
-                    v.co = p
-                    sleeve_here += 1
+        def _leg_center(p: Vector) -> Vector:
+            return Vector((0.085 if p.x >= 0.0 else -0.085, 0.0, p.z))
+
+        skirt_pushed += _enforce_outside_bvh(
+            outer_tunic_obj,
+            [bvh_trousers],
+            margin=0.018,
+            center_fn=_leg_center,
+            vert_filter_fn=lambda p: p.z < 1.06,
+            max_push=0.042,
+            passes=2,
+        )
+
+    # Pass B: Pull hidden Inner tunic vertices safely inside Outer tunic (>= 0.014m inward; keep exposed front V-neck!)
+    inner_tucked = 0
+    if inner_tunic_obj is not None and outer_tunic_obj is not None:
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        bvh_outer = BVHTree.FromObject(outer_tunic_obj, depsgraph)
+        for v in inner_tunic_obj.data.vertices:
+            p = v.co.copy()
+            if p.y < -0.02 and abs(p.x) < 0.068 and p.z > 1.37:
+                continue
+            c = Vector((0.0, 0.03, p.z))
+            in_vec = c - p
+            in_vec.z = 0.0
+            if in_vec.length < 1e-4:
+                continue
+            in_dir = in_vec.normalized()
+            loc, norm, _, dist = bvh_outer.find_nearest(p, 0.14)
+            if loc is not None:
+                n_out = _orient_outward(norm, -in_dir)
+                signed = (p - loc).dot(n_out)
+                if signed > -0.018:
+                    pull = min(0.060, signed + 0.018)
+                    v.co = p + in_dir * pull
+                    inner_tucked += 1
+        inner_tunic_obj.data.update()
+
+    # Pass D: Enforce Tabard >= 0.010m outside Outer tunic so tabards never Z-fight
+    tabard_pushed = 0
+    if tabard_obj is not None and outer_tunic_obj is not None:
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        bvh_outer = BVHTree.FromObject(outer_tunic_obj, depsgraph)
+        tabard_pushed = _enforce_outside_bvh(
+            tabard_obj,
+            [bvh_outer],
+            margin=0.010,
+            center_fn=lambda p: Vector((0.0, 0.02, p.z)),
+            vert_filter_fn=lambda p: p.z < 1.50,
+            max_push=0.045,
+            passes=2,
+        )
+
+    # Pass E: Enforce Outer rove >= 0.014m outside Outer tunic, Tabard & Trousers (preserves full robe-OFF silhouette!)
+    rove_pushed = 0
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    rove_refs = []
+    if outer_tunic_obj is not None:
+        rove_refs.append(BVHTree.FromObject(outer_tunic_obj, depsgraph))
+    if tabard_obj is not None:
+        rove_refs.append(BVHTree.FromObject(tabard_obj, depsgraph))
+    if rove_refs:
+        rove_pushed += _enforce_outside_bvh(
+            rove_obj,
+            rove_refs,
+            margin=0.014,
+            center_fn=lambda p: Vector((0.0, 0.02, p.z)),
+            vert_filter_fn=lambda p: p.z > 0.70 and abs(p.x) < 0.26,
+            max_push=0.060,
+            passes=2,
+        )
+        # Arm sleeves: push Outer rove radially outward from exact arm/forearm bone axis (no step at |x|=0.42!)
+        for _ in range(2):
+            for v in rove_obj.data.vertices:
+                p = v.co.copy()
+                if not (abs(p.x) >= 0.24 and abs(p.x) < 0.68 and p.z > 0.90):
                     continue
+                side = "Left" if p.x > 0.0 else "Right"
+                sh_p, el_p, wr_p = arm_chains[side]
+                d1, t1 = point_to_segment_dist(p, sh_p, el_p)
+                d2, t2 = point_to_segment_dist(p, el_p, wr_p)
+                c_pt = sh_p.lerp(el_p, t1) if d1 <= d2 else el_p.lerp(wr_p, t2)
+                out_dir = p - c_pt
+                if out_dir.length < 1e-4:
+                    continue
+                out_dir.normalize()
+                req = 0.0
+                for bvh_ref in rove_refs:
+                    loc, norm, _, dist = bvh_ref.find_nearest(p, 0.14)
+                    if loc is None:
+                        continue
+                    n_out = _orient_outward(norm, out_dir)
+                    signed = (p - loc).dot(n_out)
+                    if signed < 0.016:
+                        req = max(req, 0.016 - signed)
+                if req > 1e-4:
+                    w_arm_e = smoothstep(0.24, 0.30, abs(p.x))
+                    v.co = p + out_dir * min(req, 0.045) * w_arm_e
+                    rove_pushed += 1
+            rove_obj.data.update()
+    if trousers_obj is not None:
+        bvh_trousers = BVHTree.FromObject(trousers_obj, depsgraph)
+        rove_pushed += _enforce_outside_bvh(
+            rove_obj,
+            [bvh_trousers],
+            margin=0.018,
+            center_fn=lambda p: Vector((0.085 if p.x >= 0.0 else -0.085, 0.0, p.z)),
+            vert_filter_fn=lambda p: 0.45 < p.z < 1.00,
+            max_push=0.055,
+            passes=1,
+        )
+    set_smooth_shading(rove_obj)
 
-            # B. Strictly back & rear-shoulder hidden regions (y > 0.025, z > 1.22, |x| < 0.36)
-            if not (p.y > 0.025 and p.z > 1.22 and abs(p.x) < 0.36):
-                continue
-            ref_pt = Vector((0.0, 0.01, min(p.z, 1.40)))
-            ray_dir = p - ref_pt
-            if ray_dir.length < 1e-4:
-                continue
-            ray_dir.normalize()
-
-            loc_out, _, _, dist_out = bvh_rove.ray_cast(p, ray_dir, 0.22)
-            if loc_out is None:
-                loc_in, norm_in, _, _ = bvh_rove.ray_cast(p, -ray_dir, 0.22)
-                if loc_in is not None and norm_in.dot(ray_dir) > 0.05:
-                    v.co = loc_in - ray_dir * clearance_margin
-                    tucked_here += 1
-                else:
-                    back_up = Vector((0.0, 0.72, 0.69)).normalized()
-                    loc_bu, norm_bu, _, _ = bvh_rove.ray_cast(p, -back_up, 0.22)
-                    if loc_bu is not None and norm_bu.dot(back_up) > 0.05:
-                        v.co = loc_bu - back_up * clearance_margin
-                        tucked_here += 1
-            elif dist_out < clearance_margin:
-                v.co = p - ray_dir * (clearance_margin - dist_out)
-                tucked_here += 1
-        if tucked_here > 0 or sleeve_here > 0:
-            inner_obj.data.update()
-            total_tucked += tucked_here
-            total_sleeve_tucked += sleeve_here
     print(
-        f"[JEDI {variant}] BVH robe clearance pass tucked {total_tucked} rear-shoulder + "
-        f"{total_sleeve_tucked} forearm-sleeve vertices (zero poke-through)"
+        f"[JEDI {variant}] Layered BVH clearance: trimmed_inner={trimmed_inner} "
+        f"inner_tucked={inner_tucked} sleeve_tailored={sleeve_tailored} "
+        f"skirt_pushed={skirt_pushed} tabard_pushed={tabard_pushed} rove_pushed={rove_pushed}"
     )
 
     # Preserve Outer rove's smooth artist-authored cloth-panel UVMap and tile uniformly for seamless wool weave

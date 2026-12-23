@@ -39,7 +39,7 @@ VARIANT = "jedi"
 # 132 frames @ 60 FPS = 2.20 s (+10% vs 120f baseline, calm meditative combat tempo)
 TOTAL_FRAMES = 132
 # Exact saber grip geometry (matches hilt_guardian attachment on RightHand +X)
-HILT_GRIP_SEP = 0.132
+HILT_GRIP_SEP = 0.124
 PALM_AXIS_OFFSET = 0.050  # Compensates opposing RightHand/LeftHand +Z palm offsets (2 * 0.025 m)
 
 
@@ -92,31 +92,30 @@ def _solve_idle_frame(
     fig8_x = math.sin(2.0 * ph - 1.15)
     fig8_z = math.cos(2.0 * ph - 0.65)
 
-    # --- 1. Hips / Pelvis (composed athletic weight shift across knees) ---
-    # Positive w_hip loads lead (left, +X/-Y) leg; negative w_hip coils gently into rear (right, -X/+Y) hip.
-    hips_x = 0.004 + 0.025 * w_hip + 0.004 * fig8_x
-    hips_y = -0.004 - 0.023 * w_hip + 0.006 * b_hip
-    hips_z = 0.942 + 0.014 * b_hip - 0.005 * w_hip - 0.003 * fig8_z
+    # --- 1. Hips / Pelvis (composed upright Jedi Master stance, zero squat/slouch) ---
+    hips_x = 0.004 + 0.016 * w_hip + 0.003 * fig8_x
+    hips_y = -0.002 - 0.012 * w_hip + 0.004 * b_hip
+    hips_z = 0.992 + 0.008 * b_hip - 0.003 * w_hip - 0.002 * fig8_z
     hips_pos = v3(hips_x, hips_y, hips_z)
 
-    hips_pitch = 4.4 - 1.3 * b_hip + 1.4 * w_hip
-    hips_yaw = -13.5 + 3.4 * w_hip - 1.0 * b_hip
-    hips_roll = -0.8 - 2.2 * w_hip
+    hips_pitch = 1.2 - 0.5 * b_hip + 0.4 * w_hip
+    hips_yaw = -16.0 + 2.2 * w_hip - 0.6 * b_hip
+    hips_roll = -0.5 - 1.2 * w_hip
     R_hips = char_rot_matrix(hips_pitch, hips_yaw, hips_roll)
     world_R["Hips"] = R_hips @ rig.rest_R["Hips"]
 
-    # --- 2. Progressive Spine Chain (counter-torque + diaphragmatic rib expansion) ---
-    sp0_pitch = 2.2 - 0.65 * b_sp0 + 0.30 * w_sp0
-    sp0_yaw = 2.0 - 0.75 * w_sp0 + 0.25 * b_sp0
-    sp0_roll = 0.25 + 0.62 * w_sp0
+    # --- 2. Progressive Spine Chain (proud upright posture, lifted chest) ---
+    sp0_pitch = 0.8 - 0.4 * b_sp0 + 0.20 * w_sp0
+    sp0_yaw = 2.5 - 0.5 * w_sp0 + 0.20 * b_sp0
+    sp0_roll = 0.15 + 0.35 * w_sp0
 
-    sp1_pitch = 2.7 - 1.45 * b_sp1 + 0.20 * w_sp1
-    sp1_yaw = 2.8 - 0.95 * w_sp1 + 0.35 * b_sp1
-    sp1_roll = 0.30 + 0.68 * w_sp1
+    sp1_pitch = 0.4 - 0.7 * b_sp1 + 0.15 * w_sp1
+    sp1_yaw = 2.8 - 0.6 * w_sp1 + 0.25 * b_sp1
+    sp1_roll = 0.15 + 0.35 * w_sp1
 
-    sp2_pitch = 2.4 - 1.65 * b_sp2 - 0.15 * w_sp2
-    sp2_yaw = 2.9 - 0.90 * w_sp2 + 0.45 * b_sp2
-    sp2_roll = 0.25 + 0.58 * w_sp2
+    sp2_pitch = -0.5 - 0.8 * b_sp2 - 0.10 * w_sp2
+    sp2_yaw = 2.7 - 0.6 * w_sp2 + 0.25 * b_sp2
+    sp2_roll = 0.15 + 0.30 * w_sp2
 
     R_cum = R_hips
     for sname, (sp, sy, sr) in (
@@ -128,9 +127,9 @@ def _solve_idle_frame(
         world_R[sname] = R_cum @ rig.rest_R[sname]
 
     # --- 3. Neck & Horizon-Locked Level Head Tracking ---
-    head_pitch = 1.4 - 0.95 * b_head + 0.35 * math.sin(ph - 0.68)
-    head_yaw = 0.5 + 2.7 * math.sin(ph - 0.85) + 0.55 * math.sin(2.0 * ph - 0.30)
-    head_roll = -0.25 + 1.05 * math.cos(ph - 0.72)
+    head_pitch = -0.6 - 0.5 * b_head + 0.25 * math.sin(ph - 0.68)
+    head_yaw = 1.5 + 1.8 * math.sin(ph - 0.85) + 0.35 * math.sin(2.0 * ph - 0.30)
+    head_roll = -0.15 + 0.65 * math.cos(ph - 0.72)
     R_head_target = char_rot_matrix(head_pitch, head_yaw, head_roll)
 
     q_sp2 = R_cum.to_quaternion().normalized()
@@ -146,21 +145,20 @@ def _solve_idle_frame(
     p_spine1 = p_spine + world_R["Spine"] @ rig.local_head_offset["Spine1"]
     p_spine2 = p_spine1 + world_R["Spine1"] @ rig.local_head_offset["Spine2"]
 
-    # --- 4. Grounded Chudan Stance Legs (composed lead-left stance matching jedi_ready_pose) ---
-    l_foot_pos = v3(0.185, -0.175, FOOT_SOLE_Z)
-    r_foot_pos = v3(-0.215, 0.145, FOOT_SOLE_Z)
+    # --- 4. Natural Shoulder-Width Athletic Foot Stance (no bow-legged cowboy spread) ---
+    l_foot_pos = v3(0.130, -0.115, FOOT_SOLE_Z)
+    r_foot_pos = v3(-0.145, 0.110, FOOT_SOLE_Z)
 
-    l_foot_yaw = 14.0
-    r_foot_yaw = -26.0
-    # Subtle rear-heel weight lightness when gliding forward onto lead foot (toes flat on Z=0)
-    r_foot_pitch = max(0.0, 1.3 + 1.4 * w_hip)
+    l_foot_yaw = 10.0
+    r_foot_yaw = -22.0
+    r_foot_pitch = max(0.0, 0.8 + 0.8 * w_hip)
     l_foot_pitch = 0.0
-    l_foot_roll = 0.85 * w_hip
-    r_foot_roll = 1.05 * w_hip
+    l_foot_roll = 0.55 * w_hip
+    r_foot_roll = 0.65 * w_hip
 
-    # Knees track cleanly straight over toes with calm outward martial tone
-    l_knee_pole = safe_norm(v3(0.32 + 0.03 * w_hip, -0.94, 0.10))
-    r_knee_pole = safe_norm(v3(-0.54 - 0.03 * (-w_hip), -0.84, 0.10))
+    # Knees track cleanly straight over toes
+    l_knee_pole = safe_norm(v3(0.16 + 0.02 * w_hip, -0.98, 0.05))
+    r_knee_pole = safe_norm(v3(-0.28 - 0.02 * (-w_hip), -0.96, 0.05))
 
     solve_leg_ik(
         rig, world_R, hips_pos, "L",
@@ -177,25 +175,24 @@ def _solve_idle_frame(
         foot_roll_deg=r_foot_roll,
     )
 
-    # --- 5. Clavicle Follow-Through, Arms & Collinear Two-Handed Lightsaber Guard ---
+    # --- 5. Relaxed Shoulders & Dignified Two-Handed Jedi Saber Guard (blade clear of face) ---
     hilt_pos = v3(
-        -0.048 + 0.024 * w_hand + 0.006 * fig8_x,
-        -0.405 - 0.016 * w_hand - 0.013 * b_hand,
-        1.128 + 0.028 * b_hand - 0.005 * w_hand + 0.004 * fig8_z,
+        -0.095 + 0.015 * w_hand + 0.004 * fig8_x,
+        -0.275 - 0.010 * w_hand - 0.008 * b_hand,
+        1.065 + 0.016 * b_hand - 0.003 * w_hand + 0.003 * fig8_z,
     )
 
-    # Classic Chudan guard blade vector with calm delayed wrist tip float
+    # Angled forward-upward-right framing Obi-Wan heroically without cutting across his face/chest
     blade_dir = safe_norm(v3(
-        0.24 + 0.040 * w_wrist + 0.018 * fig8_x,
-        -0.78 - 0.016 * b_wrist,
-        0.58 + 0.058 * b_wrist + 0.012 * fig8_z,
+        -0.34 + 0.025 * w_wrist + 0.012 * fig8_x,
+        -0.68 - 0.014 * b_wrist,
+        0.65 + 0.036 * b_wrist + 0.008 * fig8_z,
     ))
 
-    # Singularity-free palm orientation (~85 deg from blade_dir across entire loop)
     hilt_palm_hint = safe_norm(v3(
-        0.70,
-        0.28 + 0.03 * b_wrist,
-        -0.44 - 0.025 * w_hand,
+        0.68,
+        0.24 + 0.02 * b_wrist,
+        0.20 - 0.02 * w_hand,
     ))
 
     prev_r_palm = prev_wr["RightHand"].col[2] if prev_wr else None
@@ -204,13 +201,12 @@ def _solve_idle_frame(
     R_rh = build_hand_world_R("R", blade_dir, hilt_palm_hint, prev_palm=prev_r_palm)
     R_lh = build_hand_world_R("L", blade_dir, -hilt_palm_hint, prev_palm=prev_l_palm)
 
-    # Exact collinear hilt alignment: shifts LeftHand wrist onto the opposing side of the hilt
-    # shaft so both closed palm centers lie 0.00 mm off the RightHand +X lightsaber axis.
     lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET
 
-    r_elbow_pole = safe_norm(v3(-0.78, 0.44, -0.44 + 0.05 * b_hand))
-    l_elbow_pole = safe_norm(v3(0.76, 0.44, -0.46 + 0.05 * b_hand))
-    shrug = 0.20 + 0.055 * b_shrug
+    # Relaxed downward elbows close to ribs (eliminates hunched chicken-wing arms)
+    r_elbow_pole = safe_norm(v3(-0.32, 0.45, -0.83 + 0.03 * b_hand))
+    l_elbow_pole = safe_norm(v3(0.38, 0.36, -0.85 + 0.03 * b_hand))
+    shrug = 0.02 + 0.025 * b_shrug
 
     solve_arm_ik(rig, world_R, p_spine2, "R", hilt_pos, r_elbow_pole, R_rh, shrug)
     solve_arm_ik(rig, world_R, p_spine2, "L", lh_pos, l_elbow_pole, R_lh, shrug)
@@ -264,22 +260,22 @@ def _refine_idle_robe_clearance(
         l_out_deg = math.degrees(math.asin(clamp(l_th.x, 0.0, 0.80)))
         r_out_deg = math.degrees(math.asin(clamp(-r_th.x, 0.0, 0.80)))
 
-        # Front skirt panels: forward clearance + gentle outward splay + thigh-wrap Y twist
-        fl_pitch = clamp(-(l_fwd_deg + 20.0) + 0.45 * breeze, -48.0, -14.0)
-        fl_roll = clamp(-(l_out_deg + 2.0) - 0.35 * breeze, -22.0, -8.0)
-        fl_twist = 14.0
+        # Natural straight Episode III drape matching upright shoulder-width stance (no tutu flare / wing splay)
+        fl_pitch = clamp(-(l_fwd_deg + 8.0) + 0.30 * breeze, -16.0, -6.0)
+        fl_roll = clamp(-(l_out_deg + 1.5) - 0.25 * breeze, -11.0, -5.0)
+        fl_twist = 6.0
 
-        fr_pitch = clamp(-(r_fwd_deg + 9.0) + 0.45 * breeze, -30.0, -6.0)
-        fr_roll = clamp((r_out_deg + 8.0) - 0.35 * breeze, 8.0, 24.0)
-        fr_twist = -6.0
+        fr_pitch = clamp(-(r_fwd_deg + 4.0) + 0.30 * breeze, -12.0, -4.0)
+        fr_roll = clamp((r_out_deg + 2.5) - 0.25 * breeze, 5.0, 11.0)
+        fr_twist = -4.0
 
-        # Rear/side skirt panels: follow forward left hip cleanly AND sweep behind rear right boot
-        bl_pitch = clamp(l_back_leg_deg + 4.0 - l_fwd_deg * 0.50 + 0.85 * breeze, -16.0, 24.0)
-        bl_roll = clamp(-(l_out_deg + 8.0) - 0.50 * breeze, -28.0, -14.0)
+        # Rear/side skirt panels drape calmly downward with subtle temple breeze
+        bl_pitch = clamp(l_back_leg_deg + 2.0 - l_fwd_deg * 0.35 + 0.55 * breeze, -6.0, 12.0)
+        bl_roll = clamp(-(l_out_deg + 3.0) - 0.30 * breeze, -12.0, -6.0)
         bl_twist = 0.0
 
-        br_pitch = clamp(r_back_leg_deg + 14.0 + 0.85 * breeze, 16.0, 32.0)
-        br_roll = clamp((r_out_deg + 10.0) - 0.50 * breeze, 10.0, 26.0)
+        br_pitch = clamp(r_back_leg_deg + 6.0 + 0.55 * breeze, 6.0, 14.0)
+        br_roll = clamp((r_out_deg + 3.5) - 0.30 * breeze, 6.0, 12.0)
         br_twist = 0.0
 
         targets["RobeFrontL"].append((fl_pitch, fl_roll, fl_twist))

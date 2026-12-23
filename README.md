@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.2.2`
+**Current Version:** `1.2.3`
+
+## Highlights in `v1.2.3`
+
+- **Obi-Wan / Jedi No-Robe Geometry, Skinning & Idle Posture Overhaul:** Trimmed hidden `Inner tunic` sleeves/waist and added layered outside-in BVH clearance passes across `Outer tunic`, `Tabard`, `Trousers`, and `Outer rove`, lowered/warm-tinted `Jedi_Neck_Liner` so real sculpted necks sit naturally above the V-neck collar, strengthened lower tunic/tabard `UpLeg` weighting, and rebuilt `jedi_idle_ready` + `jedi_ready_pose()` as a dignified upright Jedi Master stance with relaxed downward elbows and saber clear of the face.
+- **In-App Windows Self-Updater (GitHub Releases):** Added `UpdateManager` (`res://scripts/autoload/update_manager.gd`) and an *Episode III*-styled **UPDATES** menu item & modal in the Main Menu that checks public GitHub Releases (`Luuke42/66`) on launch, streams the Windows `.zip` with progress & speed readout, verifies SHA-256 checksums + Zip-Slip safety on a background thread, and applies updates atomically with backup/rollback, shortcut & icon refresh, and automatic relaunch.
+- **Release Publisher Script:** Added `tools/release/publish_release.ps1` to export, stamp, package outside the repository, publish `Order66_Win64_vX.Y.Z.zip` + `release_manifest.json` to GitHub Releases, and optionally install locally.
 
 ## Highlights in `v1.2.2`
 
