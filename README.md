@@ -2,7 +2,12 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.2.0`
+**Current Version:** `1.2.1`
+
+## Highlights in `v1.2.1`
+
+- **33 Real 60 FPS Mixamo Mocap Animations (14 Jedi + 19 501st Trooper):** Upgraded combat, deflection, cover, locomotion, vaulting, jumping, and fall/death animations from real 60 FPS Mixamo FBX mocap retargeted onto `Order66Rig` (including T-pose/A-pose rest alignment, smooth rifle/lightsaber two-hand grip blending, mirrored block support, and collinear IK pole stabilization).
+- **New 501st Phase II Helmet & Flames App Icon:** Custom multi-resolution Windows `.ico` and `512×512` RGBA icon embedded into `Order66_Win64.exe` and desktop/Start Menu shortcuts.
 
 ## Highlights in `v1.2.0`
 
@@ -58,7 +63,7 @@ Open `project.godot` in Godot 4.8 and run the main scene (`res://scenes/ui/main_
 | **Temple Props** | R2-D2 low-poly | IgorLethe (`@IgorLethe`) — Sketchfab | CC BY 4.0 |
 | **Temple Props** | Jedi Crest Keychain | Davetheconqueror — Sketchfab | CC BY 4.0 |
 | **Temple Architecture** | Halls, Archives, Map Room & Terrace | Order 66 Project (Blender 5.3) | Original |
-| **Animations** | Base Locomotion Mocap (7 clips) | Adobe Mixamo | Mixamo License |
+| **Animations** | Combat & Locomotion Mocap (33 clips) | Adobe Mixamo | Mixamo License |
 | **Animations** | 56 Combat & Tactical Animations (60 FPS) | Order 66 Project | Original |
 | **Audio** | *Symphony No. 7 in A major, Op. 92: II. Allegretto* | Ludwig van Beethoven (via `order42`) | Public Domain / CC0 |
 | **Audio** | Procedural Combat & Temple SFX | Order 66 Project | Original |

@@ -32,6 +32,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(r"C:\Users\roese\Documents\Modding\order66")
 CANONICAL_BLEND = ROOT / "tools" / "blender" / "canonical_rig.blend"
 FBX_DIR = ROOT / "_tmp_unpack" / "hatch-obi-wan-kenobi" / "source" / "kenobi" / "animations"
+MIXAMO_EXT_DIR = Path(r"C:\Users\roese\Tools\Order66Assets\mixamo_fbx")
 ANIM_OUT_DIR = ROOT / "assets" / "animations"
 JEDI_GLB = ANIM_OUT_DIR / "jedi_anim_lib.glb"
 TROOPER_GLB = ANIM_OUT_DIR / "trooper_anim_lib.glb"
@@ -1349,14 +1350,19 @@ class MixamoCache:
         yaw_offset_deg: float = 0.0,
         in_place: bool = True,
         loop: bool = True,
+        frame_frac: Tuple[float, float] = (0.0, 1.0),
+        mirror_x: bool = False,
     ) -> List[Tuple[Vector, Dict[str, Matrix]]]:
-        key = f"{fbx_name}|{target_frames}|{yaw_offset_deg:.1f}|{in_place}|{loop}"
+        s0 = clamp(float(frame_frac[0]), 0.0, 0.99)
+        s1 = clamp(float(frame_frac[1]), s0 + 0.01, 1.0)
+        key = f"{fbx_name}|{target_frames}|{yaw_offset_deg:.1f}|{in_place}|{loop}|{s0:.4f}:{s1:.4f}|{mirror_x}"
         if key in self.cache:
             return [(hp.copy(), {k: v.copy() for k, v in wr.items()}) for hp, wr in self.cache[key]]
 
-        fpath = FBX_DIR / fbx_name
+        ext_path = MIXAMO_EXT_DIR / fbx_name
+        fpath = ext_path if ext_path.exists() else (FBX_DIR / fbx_name)
         if not fpath.exists():
-            raise FileNotFoundError(f"Mixamo FBX not found: {fpath}")
+            raise FileNotFoundError(f"Mixamo FBX not found: {ext_path} or {FBX_DIR / fbx_name}")
 
         # Import into temporary clean scene so canonical scene stays pristine
         tmp_scene = bpy.data.scenes.new("MixamoTmp")
@@ -1380,8 +1386,10 @@ class MixamoCache:
 
         src_act = src_arm.animation_data.action
         f0, f1 = float(src_act.frame_range[0]), float(src_act.frame_range[1])
+        sub_f0 = f0 + (f1 - f0) * s0
+        sub_f1 = f0 + (f1 - f0) * s1
         src_fps = float(bpy.context.scene.render.fps) / float(bpy.context.scene.render.fps_base or 1.0)
-        src_dur = max(0.1, (f1 - f0) / max(src_fps, 1.0))
+        src_dur = max(0.05, (sub_f1 - sub_f0) / max(src_fps, 1.0))
         if target_frames is None:
             target_frames = max(12, int(round(src_dur * FPS)))
 
@@ -1400,15 +1408,33 @@ class MixamoCache:
         src_toe_z = (src_arm.matrix_world @ next(b for b in src_arm.data.bones if b.name.endswith("LeftToeBase")).head_local).z
         scale_ratio = self.rig.canon_span / max(0.5, src_head_z - src_toe_z)
 
-        # Precompute per-bone rest conversion R_offset[bn] = R_src_rest_aligned^T @ R_canon_rest
+        # Precompute per-bone rest conversion with T-pose <-> A-pose swing alignment so limbs match Mixamo EXACTLY
         bone_map: Dict[str, str] = {}
         R_offset: Dict[str, Matrix] = {}
+        src_by_norm: Dict[str, bpy.types.Bone] = {normalize_bone_name(sb.name): sb for sb in src_arm.data.bones}
+        ALIGN_CHILD_MAP = {
+            "LeftShoulder": "LeftArm", "RightShoulder": "RightArm",
+            "LeftArm": "LeftForeArm", "RightArm": "RightForeArm",
+            "LeftForeArm": "LeftHand", "RightForeArm": "RightHand",
+            "LeftUpLeg": "LeftLeg", "RightUpLeg": "RightLeg",
+            "LeftLeg": "LeftFoot", "RightLeg": "RightFoot",
+            "LeftFoot": "LeftToeBase", "RightFoot": "RightToeBase",
+        }
         for sb in src_arm.data.bones:
             bn = normalize_bone_name(sb.name)
             if bn in self.rig.rest_R:
                 bone_map[bn] = sb.name
                 R_src_rest = R_rest_align @ mw_rot @ sb.matrix_local.to_3x3()
-                R_offset[bn] = R_src_rest.transposed() @ self.rig.rest_R[bn]
+                R_tpose_fix = Matrix.Identity(3)
+                child_bn = ALIGN_CHILD_MAP.get(bn)
+                if child_bn and child_bn in src_by_norm and child_bn in self.rig.rest_P:
+                    p_src_h = R_rest_align @ (src_arm.matrix_world @ sb.head_local)
+                    p_src_c = R_rest_align @ (src_arm.matrix_world @ src_by_norm[child_bn].head_local)
+                    d_src = safe_norm(p_src_c - p_src_h, Vector((0, 0, 0)))
+                    d_can = safe_norm(self.rig.rest_P[child_bn] - self.rig.rest_P[bn], Vector((0, 0, 0)))
+                    if d_src.length > 0.5 and d_can.length > 0.5 and d_can.dot(d_src) > -0.99:
+                        R_tpose_fix = d_can.rotation_difference(d_src).to_matrix()
+                R_offset[bn] = R_src_rest.transposed() @ R_tpose_fix @ self.rig.rest_R[bn]
 
         R_yaw = Matrix.Rotation(math.radians(yaw_offset_deg), 3, "Z")
 
@@ -1417,47 +1443,92 @@ class MixamoCache:
 
         for idx in range(target_frames + 1):
             frac = idx / float(target_frames)
-            if loop and idx == target_frames:
-                frac = 0.0
-            src_f = f0 + frac * (f1 - f0)
+            src_f = sub_f0 + frac * (sub_f1 - sub_f0)
             i_f = int(math.floor(src_f))
             sub_f = src_f - i_f
             bpy.context.scene.frame_set(i_f, subframe=sub_f)
             bpy.context.view_layer.update()
 
             hips_pb = src_arm.pose.bones[bone_map["Hips"]]
-            hp_src = R_yaw @ (src_arm.matrix_world @ hips_pb.head) * scale_ratio
+            hp_src = R_yaw @ (R_rest_align @ (src_arm.matrix_world @ hips_pb.head)) * scale_ratio
             raw_hips.append(hp_src)
 
             wr: Dict[str, Matrix] = {}
             for bn in self.rig.bones_order:
                 if bn in bone_map:
                     pb = src_arm.pose.bones[bone_map[bn]]
-                    R_src_pose = mw_rot @ pb.matrix.to_3x3().normalized()
+                    R_src_pose = R_rest_align @ mw_rot @ pb.matrix.to_3x3().normalized()
                     wr[bn] = R_yaw @ R_src_pose @ R_offset[bn]
                 else:
                     p = self.rig.parent[bn]
                     wr[bn] = (wr[p] @ self.rig.local_rest_R[bn]) if p else self.rig.rest_R[bn].copy()
             raw_frames.append(wr)
 
-        # Strip horizontal drift cleanly so locomotion is strictly in-place
-        if in_place and raw_hips:
-            mean_x = sum(v.x for v in raw_hips) / len(raw_hips)
-            mean_y = sum(v.y for v in raw_hips) / len(raw_hips)
-            # Also remove linear drift from frame 0 to frame N if any
-            if not loop and len(raw_hips) > 1:
-                dx_tot = raw_hips[-1].x - raw_hips[0].x
-                dy_tot = raw_hips[-1].y - raw_hips[0].y
-            else:
-                dx_tot, dy_tot = 0.0, 0.0
+        # Strip linear root motion cleanly before loop seam blending so loops stay strictly in-place
+        if in_place and len(raw_hips) > 1:
+            x0, y0 = raw_hips[0].x, raw_hips[0].y
+            dx_tot = raw_hips[-1].x - x0
+            dy_tot = raw_hips[-1].y - y0
             n_m1 = max(1, len(raw_hips) - 1)
             for i, hp in enumerate(raw_hips):
-                hp.x = (hp.x - raw_hips[0].x - dx_tot * (i / n_m1)) * 0.7 + (raw_hips[0].x - mean_x) * 0.0
-                hp.y = (hp.y - raw_hips[0].y - dy_tot * (i / n_m1)) * 0.7 + (raw_hips[0].y - mean_y) * 0.0
+                hp.x -= x0 + dx_tot * (i / n_m1)
+                hp.y -= y0 + dy_tot * (i / n_m1)
+            mean_x = sum(v.x for v in raw_hips) / len(raw_hips)
+            mean_y = sum(v.y for v in raw_hips) / len(raw_hips)
+            for hp in raw_hips:
+                hp.x -= mean_x
+                hp.y -= mean_y
+
+        # Optional bilateral YZ-plane reflection (proper SO(3) delta reflection + Left/Right swap)
+        if mirror_x:
+            swap_map: Dict[str, str] = {}
+            for bn in self.rig.bones_order:
+                if bn.startswith("Left") and ("Right" + bn[4:]) in self.rig.rest_R:
+                    swap_map[bn] = "Right" + bn[4:]
+                elif bn.startswith("Right") and ("Left" + bn[5:]) in self.rig.rest_R:
+                    swap_map[bn] = "Left" + bn[5:]
+                else:
+                    swap_map[bn] = bn
+            S = Matrix.Diagonal((-1.0, 1.0, 1.0))
+            mir_hips: List[Vector] = []
+            mir_frames: List[Dict[str, Matrix]] = []
+            for hp, wr in zip(raw_hips, raw_frames):
+                mir_hips.append(Vector((-hp.x, hp.y, hp.z)))
+                wr_m: Dict[str, Matrix] = {}
+                for bn in self.rig.bones_order:
+                    src_bn = swap_map[bn]
+                    D_src = wr[src_bn] @ self.rig.rest_R[src_bn].transposed()
+                    wr_m[bn] = (S @ D_src @ S) @ self.rig.rest_R[bn]
+                mir_frames.append(wr_m)
+            raw_hips, raw_frames = mir_hips, mir_frames
 
         result = [(raw_hips[i], raw_frames[i]) for i in range(len(raw_frames))]
-        if loop and len(result) > 1:
-            result[-1] = (result[0][0].copy(), {k: v.copy() for k, v in result[0][1].items()})
+        if loop and len(result) > 4:
+            hp0, wr0 = result[0]
+            hpN, wrN = result[-1]
+            dp = hp0 - hpN
+            dq: Dict[str, Quaternion] = {}
+            for bn in self.rig.bones_order:
+                q0 = wr0[bn].to_quaternion().normalized()
+                qN = wrN[bn].to_quaternion().normalized()
+                d_q = q0 @ qN.conjugated()
+                if d_q.w < 0.0:
+                    d_q = -d_q
+                dq[bn] = d_q
+            blend_n = max(4, min(len(result) // 3, int(round(0.14 * target_frames))))
+            id_q = Quaternion((1.0, 0.0, 0.0, 0.0))
+            for k in range(blend_n):
+                idx = len(result) - 1 - blend_n + k
+                u = (k + 1) / float(blend_n + 1)
+                w = u * u * (3.0 - 2.0 * u)
+                hp_i, wr_i = result[idx]
+                hp_i = hp_i + dp * w
+                wr_new: Dict[str, Matrix] = {}
+                for bn in self.rig.bones_order:
+                    q_fix = id_q.slerp(dq[bn], w).normalized()
+                    wr_new[bn] = (q_fix @ wr_i[bn].to_quaternion().normalized()).to_matrix()
+                result[idx] = (hp_i, wr_new)
+            result[-1] = (hp0.copy(), {k: v.copy() for k, v in wr0.items()})
 
         # Clean up imported temporary FBX objects & scene
         for obj in new_objs:
@@ -1479,6 +1550,236 @@ class MixamoCache:
         return [(hp.copy(), {k: v.copy() for k, v in wr.items()}) for hp, wr in result]
 
 
+def ping_pong_loop(
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    target_frames: int,
+) -> List[Tuple[Vector, Dict[str, Matrix]]]:
+    """Build a seamless C0-continuous looping breathing clip by smoothly ping-ponging a mocap slice."""
+    if len(frames) < 2:
+        return frames
+    half_n = max(4, target_frames // 2)
+    src_len = len(frames) - 1
+    out: List[Tuple[Vector, Dict[str, Matrix]]] = []
+    for i in range(target_frames + 1):
+        phase = i / float(target_frames)
+        # Cosine ping-pong gives smooth zero-velocity turnaround at both ends
+        u = 0.5 * (1.0 - math.cos(2.0 * math.pi * phase))
+        sf = u * src_len
+        i0 = min(src_len, int(math.floor(sf)))
+        i1 = min(src_len, i0 + 1)
+        alpha = sf - i0
+        hp0, wr0 = frames[i0]
+        hp1, wr1 = frames[i1]
+        hp = vlerp(hp0, hp1, alpha)
+        wr = {bn: slerp_mat3(wr0[bn], wr1[bn], alpha) for bn in wr0}
+        out.append((hp, wr))
+    out[-1] = (out[0][0].copy(), {k: v.copy() for k, v in out[0][1].items()})
+    return out
+
+
+def smooth_clip_quats(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    loop: bool = False,
+    strength: float = 0.40,
+    passes: int = 1,
+    bone_filter=None,
+) -> None:
+    """Apply geodesic 3-tap quaternion smoothing across frames (zero gimbal artifacts)."""
+    n = len(frames)
+    if n < 3:
+        return
+    target_bones = [bn for bn in rig.bones_order if (bone_filter is None or bn in bone_filter)]
+    for _ in range(max(1, passes)):
+        src_qs: List[Dict[str, Quaternion]] = [
+            {bn: wr[bn].to_quaternion().normalized() for bn in target_bones}
+            for _, wr in frames
+        ]
+        for i in range(n):
+            if not loop and (i == 0 or i == n - 1):
+                continue
+            i_prev = (i - 1) % (n - 1) if loop else (i - 1)
+            i_next = (i + 1) % (n - 1) if loop else (i + 1)
+            wr = frames[i][1]
+            for bn in target_bones:
+                qp = src_qs[i_prev][bn]
+                qc = src_qs[i][bn]
+                qn = src_qs[i_next][bn]
+                if qp.dot(qc) < 0.0:
+                    qp = -qp
+                if qn.dot(qc) < 0.0:
+                    qn = -qn
+                q_neighbors = qp.slerp(qn, 0.5).normalized()
+                if q_neighbors.dot(qc) < 0.0:
+                    q_neighbors = -q_neighbors
+                q_avg = qc.slerp(q_neighbors, 0.5).normalized()
+                wr[bn] = qc.slerp(q_avg, strength).normalized().to_matrix()
+        if loop:
+            frames[-1] = (frames[0][0].copy(), {k: v.copy() for k, v in frames[0][1].items()})
+
+
+def align_mocap_rifle_hands(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    aim_target_dir: Optional[Vector] = None,
+    aim_blend: float = 0.55,
+    fore_dist: float = 0.270,
+    mode: str = "rifle_2h",
+    shrug: float = 0.20,
+    left_weight_fn=None,
+    rifle_up: Optional[Vector] = None,
+) -> None:
+    """Align mocap arms/hands to exact DC-15S rifle_2h grip convention while preserving mocap pocket motion."""
+    if aim_target_dir is None:
+        aim_target_dir = FWD
+    aim_t = safe_norm(aim_target_dir, FWD)
+    n_m1 = max(1, len(frames) - 1)
+    L_BONES = ("LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand")
+    prev_r_left: Optional[Vector] = None
+    prev_rd: Optional[Vector] = None
+
+    for i, (hp, wr) in enumerate(frames):
+        u = i / n_m1
+        pos = rig.fk_positions(wr, hp)
+        p_sp2 = pos["Spine2"]
+        p_ra = pos["RightArm"]
+        p_rfa = pos["RightForeArm"]
+        p_rh = pos["RightHand"]
+        p_la = pos["LeftArm"]
+        p_lfa = pos["LeftForeArm"]
+        p_lh = pos["LeftHand"]
+
+        if mode == "right_orient_only":
+            fa_dir = safe_norm(p_rh - p_rfa, FWD)
+            if prev_r_left is not None:
+                r_left = prev_r_left - fa_dir * prev_r_left.dot(fa_dir)
+                if r_left.length < 1e-4:
+                    r_left = UP.cross(fa_dir)
+            else:
+                up_ref = UP if abs(fa_dir.dot(UP)) < 0.88 else FWD
+                r_left = up_ref.cross(fa_dir)
+            r_left = safe_norm(r_left, LEFT)
+            prev_r_left = r_left.copy()
+            ru = safe_norm(fa_dir.cross(r_left), UP)
+            wr["RightHand"] = build_hand_world_R("R", safe_norm(fa_dir * 0.88 + ru * 0.45), r_left)
+            apply_finger_preset(rig, wr, "R", "grip_rifle_r")
+            continue
+
+        # Save original mocap left-arm rotations so left_weight_fn can smoothly blend 0..1
+        l_mc_saved = {bn: wr[bn].copy() for bn in L_BONES}
+
+        rd_mc = safe_norm(p_lh - p_rh, aim_t)
+        dot_w = clamp((rd_mc.dot(aim_t) - 0.05) / 0.30, 0.0, 1.0)
+        eff_blend = 1.0 - (1.0 - aim_blend) * dot_w
+        rd = slerp_dir(rd_mc, aim_t, eff_blend)
+        if prev_rd is not None:
+            rd = slerp_dir(prev_rd, rd, 0.80)
+        prev_rd = rd.copy()
+
+        ru = safe_norm(rifle_up, UP) if rifle_up is not None else UP.copy()
+        r_left = safe_norm(ru.cross(rd), LEFT)
+        ru = safe_norm(rd.cross(r_left), UP)
+
+        R_rh = build_hand_world_R("R", safe_norm(rd * 0.92 + ru * 0.38), r_left)
+        R_lh = build_hand_world_R("L", safe_norm(rd * 0.88 - r_left * 0.32), ru)
+
+        r_pole_mc = safe_norm(p_rfa - (p_ra + p_rh) * 0.5, v3(-0.75, 0.50, -0.40))
+        l_pole_mc = safe_norm(p_lfa - (p_la + p_lh) * 0.5, v3(0.55, 0.38, -0.72))
+        r_pole = slerp_dir(r_pole_mc, v3(-0.75, 0.50, -0.40), 0.55)
+        l_pole = slerp_dir(l_pole_mc, v3(0.55, 0.38, -0.72), 0.55)
+
+        rp = p_rh
+        solve_arm_ik(rig, wr, p_sp2, "R", rp, r_pole, R_rh, shrug)
+        apply_finger_preset(rig, wr, "R", "grip_rifle_r")
+
+        lw = float(left_weight_fn(i, u)) if left_weight_fn is not None else (0.0 if mode == "right_only" else 1.0)
+        if lw > 0.001:
+            lp = rp + rd * fore_dist - ru * 0.025 + r_left * 0.015
+            solve_arm_ik(rig, wr, p_sp2, "L", lp, l_pole, R_lh, shrug)
+            if lw < 0.999:
+                for bn in L_BONES:
+                    wr[bn] = slerp_mat3(l_mc_saved[bn], wr[bn], lw)
+        else:
+            for bn in L_BONES:
+                wr[bn] = l_mc_saved[bn]
+        apply_finger_preset(rig, wr, "L", ("force_open", "grip_rifle_l", clamp(lw, 0.0, 1.0)))
+
+
+def align_mocap_saber_2h(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    hilt_sep: float = 0.135,
+    mode: str = "saber_2h",
+    shrug: float = 0.22,
+    two_hand_weight_fn=None,
+    r_finger_preset: str = "grip_saber",
+    l_release_preset: str = "relaxed",
+    mirrored_source: bool = False,
+) -> None:
+    """Align mocap arms/hands to canonical lightsaber grip convention while preserving mocap arcs."""
+    L_BONES = ("LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand")
+    n_m1 = max(1, len(frames) - 1)
+    prev_bd: Optional[Vector] = None
+    prev_palm: Optional[Vector] = None
+    prev_l_pole: Optional[Vector] = None
+
+    for i, (hp, wr) in enumerate(frames):
+        u = i / n_m1
+        pos = rig.fk_positions(wr, hp)
+        lw = (
+            clamp(float(two_hand_weight_fn(i, u)), 0.0, 1.0)
+            if two_hand_weight_fn is not None
+            else (0.0 if mode == "right_orient_only" else 1.0)
+        )
+
+        bd_fallback = prev_bd if prev_bd is not None else safe_norm(v3(0.32, -0.82, 0.48))
+        bd_1h = safe_norm(wr["RightHand"].col[0], bd_fallback)
+        d_hands = (pos["LeftHand"] - pos["RightHand"]) if mirrored_source else (pos["RightHand"] - pos["LeftHand"])
+        bd_2h = d_hands.normalized() if d_hands.length > 0.04 else bd_1h
+
+        bd = slerp_dir(bd_1h, bd_2h, lw)
+        if prev_bd is not None:
+            bd = slerp_dir(prev_bd, bd, 0.85)
+        prev_bd = bd.copy()
+
+        palm_fallback = prev_palm if prev_palm is not None else v3(0.65, 0.35, -0.45)
+        palm_mc = safe_norm(wr["RightHand"].col[2], palm_fallback)
+        R_rh = build_hand_world_R("R", bd, palm_mc, prev_palm=prev_palm)
+        prev_palm = R_rh.col[2].copy()
+
+        if mode == "right_orient_only":
+            wr["RightHand"] = R_rh
+            apply_finger_preset(rig, wr, "R", r_finger_preset)
+            apply_finger_preset(rig, wr, "L", l_release_preset)
+            continue
+
+        l_mc_saved = {bn: wr[bn].copy() for bn in L_BONES}
+        l_off = pos["LeftForeArm"] - (pos["LeftArm"] + pos["LeftHand"]) * 0.5
+        l_fallback = prev_l_pole if prev_l_pole is not None else v3(0.75, 0.55, -0.35)
+        if l_off.length > 0.05:
+            l_pole = l_off.normalized()
+            if prev_l_pole is not None:
+                l_pole = slerp_dir(prev_l_pole, l_pole, 0.55)
+        else:
+            l_pole = l_fallback.copy()
+        prev_l_pole = l_pole.copy()
+
+        wr["RightHand"] = R_rh
+        apply_finger_preset(rig, wr, "R", r_finger_preset)
+
+        if lw > 0.001:
+            lp = pos["RightHand"] - bd * hilt_sep
+            R_lh = build_hand_world_R("L", bd, -R_rh.col[2])
+            solve_arm_ik(rig, wr, pos["Spine2"], "L", lp, l_pole, R_lh, shrug)
+            if lw < 0.999:
+                for bn in L_BONES:
+                    wr[bn] = slerp_mat3(l_mc_saved[bn], wr[bn], lw)
+        else:
+            for bn in L_BONES:
+                wr[bn] = l_mc_saved[bn]
+        apply_finger_preset(rig, wr, "L", (l_release_preset, "grip_saber", lw))
+
+
 def layer_upper_body_on_mocap(
     rig: RigInfo,
     mocap_frames: List[Tuple[Vector, Dict[str, Matrix]]],
@@ -1489,6 +1790,7 @@ def layer_upper_body_on_mocap(
     ground_mode: str = "cycle_shift",
     wind_back: float = 0.0,
     air_updraft: float = 0.0,
+    loop: bool = True,
 ) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], float, List[float]]:
     """Keep organic Mixamo lower-body locomotion + hip bounce while layering crisp weapon/guard upper body!"""
     n = len(mocap_frames)
@@ -1597,10 +1899,10 @@ def layer_upper_body_on_mocap(
 
         out.append((hp.copy(), wr))
 
-    if len(out) > 1:
+    if loop and len(out) > 1:
         out[-1] = (out[0][0].copy(), {k: v.copy() for k, v in out[0][1].items()})
 
-    simulate_robe_bones(rig, out, loop=True, enable_robe=enable_robe, air_updraft=air_updraft, wind_back=wind_back)
+    simulate_robe_bones(rig, out, loop=loop, enable_robe=enable_robe, air_updraft=air_updraft, wind_back=wind_back)
     min_z, footsteps = ground_clip_feet(rig, out, mode=ground_mode)
     return out, min_z, footsteps
 

@@ -74,7 +74,7 @@ const CREDITS_SECTIONS := [
 	{
 		"heading": "ANIMATIONS & AUDIO",
 		"items": [
-			["Locomotion Mocap (7 clips)", "Adobe Mixamo  ·  Mixamo License"],
+			["Combat & Locomotion Mocap (33 clips)", "Adobe Mixamo  ·  Mixamo License"],
 			["56 Combat Animations (60 FPS)", "Order 66 Project  ·  Original"],
 			["Symphony No. 7, II. Allegretto", "L. van Beethoven  ·  CC0 / PD"],
 			["Combat & Temple SFX", "Order 66 Project  ·  Original"],

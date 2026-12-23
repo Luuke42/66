@@ -676,7 +676,7 @@ def render_heads_sheet_1x3(tmp_dir: Path) -> None:
     hdr = 52
     sheet = Image.new("RGB", (cw * 3 + pad * 4, ch + hdr + pad * 2), (16, 20, 28))
     sdraw = ImageDraw.Draw(sheet)
-    sdraw.text((pad, 14), "ORDER 66  |  CURATED JEDI HEADS (v1.2.0 — Obi-Wan, Anakin, Mace Windu)", fill=(235, 198, 108), font=get_font(20))
+    sdraw.text((pad, 14), "ORDER 66  |  CURATED JEDI HEADS (v1.2.1 — Obi-Wan, Anakin, Mace Windu)", fill=(235, 198, 108), font=get_font(20))
     for i, pan in enumerate(panels):
         sheet.paste(pan, (pad + i * (cw + pad), hdr + pad))
     out_sheet = RENDERS_DIR / "char_jedi_heads_sheet.png"
