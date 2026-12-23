@@ -2,7 +2,7 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `0.1.0`
+**Current Version:** `0.2.0`
 
 ## Concept
 

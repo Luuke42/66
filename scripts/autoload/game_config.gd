@@ -1,0 +1,141 @@
+extends Node
+## Global configuration, weighted Jedi randomization tables, customization catalogs, and profile persistence.
+
+const PROFILE_PATH := "user://jedi_profile.json"
+const DEFAULT_TROOPER_KILL_TARGET := 50
+const TOTAL_JEDI_SLOTS := 4
+const TOTAL_TROOPER_SLOTS := 28
+
+## Weighted NPC Jedi lightsaber blade colors:
+## Blue 45%, Green 45%, Yellow 5%, Orange 4%, White 1%
+const BLADE_COLOR_WEIGHTS := [
+	{"id": "blue",   "name": "Guardian Blue",   "weight": 45, "color": Color(0.18, 0.56, 1.00)},
+	{"id": "green",  "name": "Consular Green",  "weight": 45, "color": Color(0.16, 0.96, 0.30)},
+	{"id": "yellow", "name": "Sentinel Yellow", "weight": 5,  "color": Color(1.00, 0.86, 0.14)},
+	{"id": "orange", "name": "Sunset Orange",   "weight": 4,  "color": Color(1.00, 0.42, 0.08)},
+	{"id": "white",  "name": "Ahsoka White",    "weight": 1,  "color": Color(0.92, 0.96, 1.00)},
+]
+
+const HILT_CATALOG := [
+	{"id": "guardian", "name": "Temple Guardian Hilt", "path": "res://assets/weapons/hilt_guardian.glb"},
+	{"id": "sentinel", "name": "Sentinel Ribbed Hilt", "path": "res://assets/weapons/hilt_sentinel.glb"},
+	{"id": "consular", "name": "Consular Emitter Hilt", "path": "res://assets/weapons/hilt_consular.glb"},
+	{"id": "master",   "name": "Master Thin-Neck Hilt", "path": "res://assets/weapons/hilt_master.glb"},
+]
+
+const BODY_CATALOG := [
+	{"id": "male",   "name": "Male Jedi Robes",   "path": "res://assets/characters/jedi_body_male.glb"},
+	{"id": "female", "name": "Female Jedi Robes", "path": "res://assets/characters/jedi_body_female.glb"},
+]
+
+const HEAD_CATALOG := [
+	{"id": "human_male_a",   "name": "Human Male (Bearded)",     "species": "human",   "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
+	{"id": "human_male_b",   "name": "Human Male (Young Knight)","species": "human",   "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
+	{"id": "human_male_c",   "name": "Human Male (Master)",      "species": "human",   "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
+	{"id": "human_female_a", "name": "Human Female (Braided)",   "species": "human",   "gender": "female", "path": "res://assets/characters/jedi_heads/head_human_female_a.glb"},
+	{"id": "human_female_b", "name": "Human Female (Waver)",     "species": "human",   "gender": "female", "path": "res://assets/characters/jedi_heads/head_human_female_b.glb"},
+	{"id": "alien_twilek",   "name": "Twi'lek Knight",           "species": "twilek",  "gender": "female", "path": "res://assets/characters/jedi_heads/head_alien_twilek.glb"},
+	{"id": "alien_zabrak",   "name": "Zabrak Knight",            "species": "zabrak",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_alien_zabrak.glb"},
+	{"id": "alien_togruta",  "name": "Togruta Knight",           "species": "togruta", "gender": "female", "path": "res://assets/characters/jedi_heads/head_alien_togruta.glb"},
+	{"id": "alien_keldor",   "name": "Kel Dor Master",           "species": "keldor",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_alien_keldor.glb"},
+]
+
+const HOOD_CATALOG := [
+	{"id": "up",   "name": "Hood Up",   "path": "res://assets/characters/jedi_hood_up.glb"},
+	{"id": "down", "name": "Hood Down", "path": "res://assets/characters/jedi_hood_down.glb"},
+]
+
+const ROBE_TINTS := [
+	Color(1.00, 1.00, 1.00),
+	Color(0.86, 0.78, 0.70),
+	Color(0.74, 0.65, 0.56),
+	Color(0.92, 0.84, 0.72),
+	Color(0.68, 0.58, 0.50),
+]
+
+var trooper_kill_target: int = DEFAULT_TROOPER_KILL_TARGET
+var preferred_team: String = "jedi" # "jedi" or "trooper"
+var network_mode: String = "solo"   # "solo", "host", or "join"
+var server_ip: String = "127.0.0.1"
+var server_port: int = 7777
+var mouse_sensitivity: float = 0.0024
+var stick_sensitivity: float = 2.6
+
+var player_jedi_profile: Dictionary = {
+	"body": "male",
+	"head": "human_male_a",
+	"hood": "up",
+	"robe_tint_index": 0,
+	"hilt": "guardian",
+	"blade_color": "blue",
+}
+
+
+func _ready() -> void:
+	load_profile()
+
+
+func get_blade_color(color_id: String) -> Color:
+	for entry in BLADE_COLOR_WEIGHTS:
+		if entry["id"] == color_id:
+			return entry["color"]
+	return Color(0.18, 0.56, 1.00)
+
+
+func roll_weighted_blade_color(rng: RandomNumberGenerator = null) -> String:
+	var r: int = rng.randi_range(1, 100) if rng != null else randi_range(1, 100)
+	var acc := 0
+	for entry in BLADE_COLOR_WEIGHTS:
+		acc += int(entry["weight"])
+		if r <= acc:
+			return str(entry["id"])
+	return "blue"
+
+
+func generate_random_jedi_profile(rng: RandomNumberGenerator = null) -> Dictionary:
+	var head_idx: int = rng.randi_range(0, HEAD_CATALOG.size() - 1) if rng != null else randi_range(0, HEAD_CATALOG.size() - 1)
+	var head_entry: Dictionary = HEAD_CATALOG[head_idx]
+	var body_id: String = str(head_entry["gender"])
+	var hood_id: String = "up" if ((rng.randf() if rng != null else randf()) < 0.45) else "down"
+	# Aliens with tall montrals (togruta) default hood down to avoid clipping
+	if head_entry["species"] == "togruta":
+		hood_id = "down"
+	var hilt_idx: int = rng.randi_range(0, HILT_CATALOG.size() - 1) if rng != null else randi_range(0, HILT_CATALOG.size() - 1)
+	var tint_idx: int = rng.randi_range(0, ROBE_TINTS.size() - 1) if rng != null else randi_range(0, ROBE_TINTS.size() - 1)
+	return {
+		"body": body_id,
+		"head": str(head_entry["id"]),
+		"hood": hood_id,
+		"robe_tint_index": tint_idx,
+		"hilt": str(HILT_CATALOG[hilt_idx]["id"]),
+		"blade_color": roll_weighted_blade_color(rng),
+	}
+
+
+func find_entry(catalog: Array, entry_id: String) -> Dictionary:
+	for entry in catalog:
+		if str(entry["id"]) == entry_id:
+			return entry
+	return catalog[0]
+
+
+func save_profile() -> void:
+	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(player_jedi_profile, "\t"))
+	f.close()
+
+
+func load_profile() -> void:
+	if not FileAccess.file_exists(PROFILE_PATH):
+		return
+	var f := FileAccess.open(PROFILE_PATH, FileAccess.READ)
+	if f == null:
+		return
+	var parsed = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(parsed) == TYPE_DICTIONARY:
+		for key in player_jedi_profile.keys():
+			if parsed.has(key):
+				player_jedi_profile[key] = parsed[key]
