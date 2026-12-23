@@ -68,8 +68,8 @@ const DEFLECT_HIGH_HEIGHT := 1.45
 
 const SOFT_LOCK_RANGE := 3.6
 const SOFT_LOCK_DOT := 0.35
-const STAB_STRIKE_TIME := 0.26
-const STAB_DURATION := 0.72
+const STAB_STRIKE_TIME := 0.28
+const STAB_DURATION := 0.78
 const FORCE_CAST_TIME := 0.38
 const AI_MOVE_TIMEOUT := 0.3
 const SMALL_KNOCKBACK_RESIST := 4.0
@@ -186,6 +186,7 @@ func _setup_appearance() -> void:
 		visual_root.add_child(appearance)
 	if not appearance.appearance_changed.is_connected(_on_appearance_changed):
 		appearance.appearance_changed.connect(_on_appearance_changed)
+	appearance.set_cloth_owner(self)
 	appearance.apply_profile(jedi_profile)
 
 
@@ -219,6 +220,8 @@ func _mount_lightsaber() -> void:
 
 func _on_appearance_changed(_profile: Dictionary) -> void:
 	refresh_visual_nodes()
+	if appearance != null:
+		appearance.set_cloth_owner(self)
 	if lightsaber != null and appearance != null:
 		_mount_lightsaber()
 		lightsaber.configure(appearance.get_hilt_scene_path(), appearance.get_blade_color())
@@ -770,11 +773,29 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 		bolt_deflected.emit("perfect")
 		return "perfect"
 	if is_defending:
+		if force != null and not force.consume_block_bolt():
+			is_defending = false
+			_defend_input = false
+			_ai_defend_hold = false
+			_ai_defend_timer = 0.0
+			stun_timer = maxf(stun_timer, ForceSystem.GUARD_BREAK_STUN)
+			AudioManager.play_3d("melee_bash", global_position + Vector3.UP * 1.2, -1.5)
+			VfxManager.spawn_spark_burst(global_position + Vector3.UP * 1.25 + get_facing_direction() * 0.45, Color(1.0, 0.62, 0.22), 14)
+			if camera_rig != null:
+				camera_rig.add_shake(0.28)
+			bolt_deflected.emit("guard_break")
+			return "none"
 		_ensure_saber_ignited()
 		_play_deflect_anim(bolt)
 		bolt_deflected.emit("block")
 		return "block"
 	return "none"
+
+
+func notify_enemy_killed(kind: String = "saber") -> void:
+	if is_dead or force == null:
+		return
+	force.grant_kill_refill(kind)
 
 
 func _play_deflect_anim(bolt: Node3D) -> void:
@@ -825,7 +846,7 @@ func _tick_force_grab(delta: float) -> void:
 			camera_rig.add_shake(0.35)
 		return
 	if not _grab_input:
-		force.grab_release(Vector3.ZERO)
+		force.grab_release(Vector3.ZERO, true)
 		_end_force_grab()
 
 

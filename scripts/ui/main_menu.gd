@@ -1,33 +1,98 @@
 extends Control
-## AAA Sleek Dark Sci-Fi Main Menu for Order 66: Fall of the Temple.
+## Minimalist Episode III: Revenge of the Sith inspired Main Menu for Order 66: Fall of the Temple.
 ##
-## Features a live 3D rotating Coruscant Night Jedi Temple camera preview,
-## Solo (Jedi / 501st Trooper), Customize Appearance, ENet Host/Join multiplayer,
-## full DualShock 4 + KB/M Controls Reference modal, and dynamic VERSION display.
+## Features:
+## - Unobstructed burning Coruscant Jedi Temple vista with animated volumetric smoke & embers
+## - Frameless left-edge Episode III typography lockup (Cinzel OFL Roman Serif, champagne-ivory & bronze)
+## - Clean text-only vertical navigation (Solo Jedi, Solo 501st, Customize, Multiplayer modal, Controls modal, Quit)
+## - Right-edge continuous scrolling asset, author & license credits safely below the Venator silhouette
+## - Full DualShock 4 + KB/M focus navigation and dynamic VERSION readout
 
 const TEMPLE_ARENA_SCENE := "res://scenes/temple_arena.tscn"
 const CUSTOMIZER_SCENE := "res://scenes/ui/jedi_customizer.tscn"
-const LAYOUT_JSON_PATH := "res://assets/environment/temple_layout.json"
 const VERSION_FILE_PATH := "res://VERSION"
 const MENU_BG_IMAGE_PATH := "res://assets/ui/menu_bg_coruscant_temple.png"
 const MENU_SMOKE_SHADER_PATH := "res://assets/shaders/menu_temple_smoke.gdshader"
+const CINZEL_FONT_PATH := "res://assets/fonts/Cinzel-Variable.ttf"
 
-const MENU_GLB_PATHS := [
-	"res://assets/environment/temple_grand_hall.glb",
-	"res://assets/environment/temple_terrace_skyline.glb",
+# Exact Episode III: Revenge of the Sith title-card palette
+const COL_ROTS_SILVER := Color(0.91, 0.90, 0.89, 1.0)
+const COL_ROTS_TITLE := Color(0.90, 0.81, 0.71, 1.0)    # #E5CEB5 warm champagne-ivory
+const COL_ROTS_RULE := Color(0.82, 0.68, 0.56, 0.90)     # #D1AD8F rose-bronze hairline
+const COL_ROTS_SUBTITLE := Color(0.79, 0.65, 0.51, 1.0)  # #C9A682 antique bronze
+const COL_ROTS_HOVER := Color(0.99, 0.94, 0.88, 1.0)     # luminous warm ivory hover/focus
+const COL_ROTS_MUTED := Color(0.72, 0.63, 0.54, 0.84)    # antique bronze muted metadata
+const COL_MODAL_BG := Color(0.024, 0.026, 0.036, 0.95)
+const COL_MODAL_CARD := Color(0.055, 0.058, 0.075, 0.90)
+const COL_BLUE_501 := Color(0.28, 0.56, 0.96, 1.0)
+const COL_SHADOW := Color(0.0, 0.0, 0.0, 0.88)
+
+const CREDITS_SCROLL_SPEED := 26.0
+const CREDITS_FADE_TOP := 32.0
+const CREDITS_FADE_BOTTOM := 54.0
+const CREDITS_INITIAL_Y := 44.0
+
+## Verified asset attributions displayed in the right-edge scrolling marquee.
+const CREDITS_SECTIONS := [
+	{
+		"heading": "501ST CLONE TROOPERS",
+		"items": [
+			["501st Phase II, Appo, Dogma, Hardcase, Kix, Tup", "Marr Velz  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+		],
+	},
+	{
+		"heading": "JEDI CHARACTERS & HEADS",
+		"items": [
+			["Jedi Robes (Male / Female)", "A9908244  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Armored Jedi Knight & Helmet", "photon  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Jedi Sentinel Coat", "dj256  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Obi-Wan Kenobi", "nitwit.friends  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Anakin Skywalker", "rendysix  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Mace Windu", "Mind Mulch  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+		],
+	},
+	{
+		"heading": "WEAPONS & LIGHTSABERS",
+		"items": [
+			["DC-15S Blaster & DC-17 Pistol", "Bucks  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Obi-Wan Kenobi's Lightsaber", "KimMurzin  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Luke's Lightsaber (ROTJ)", "LukeMarsh201  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Jedi Knight Lightsaber Hilt", "JeanStroh  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Jedi Knight Lightsaber", "DMC_RELAX  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+		],
+	},
+	{
+		"heading": "TEMPLE & SKYBOX",
+		"items": [
+			["Jedi Council (baked)", "Elin  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Venator Star Destroyer", "A308 Digital  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["R2-D2 low-poly", "IgorLethe  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["Jedi Crest Keychain", "Davetheconqueror  ·  CC\u00A0BY\u00A04.0"],
+			["Temple Halls, Archives & Terrace", "Order 66 Project  ·  Original"],
+		],
+	},
+	{
+		"heading": "ANIMATIONS & AUDIO",
+		"items": [
+			["Locomotion Mocap (7 clips)", "Adobe Mixamo  ·  Mixamo License"],
+			["56 Combat Animations (60 FPS)", "Order 66 Project  ·  Original"],
+			["Symphony No. 7, II. Allegretto", "L. van Beethoven  ·  CC0 / PD"],
+			["Combat & Temple SFX", "Order 66 Project  ·  Original"],
+		],
+	},
+	{
+		"heading": "TYPOGRAPHY & ENGINE",
+		"items": [
+			["Cinzel Display Font", "Natanael Gama  ·  SIL\u00A0OFL\u00A01.1"],
+			["Godot 4.8 & Jolt Physics", "Godot / J. Rouwe  ·  MIT"],
+		],
+	},
 ]
-const VENATOR_GLB_PATH := "res://assets/environment/venator_skybox.glb"
 
-const COL_BG_PANEL := Color(0.032, 0.042, 0.072, 0.86)
-const COL_BG_CARD := Color(0.055, 0.072, 0.118, 0.90)
-const COL_BG_HOVER := Color(0.105, 0.145, 0.235, 0.95)
-const COL_BG_PRESS := Color(0.065, 0.095, 0.165, 0.98)
-const COL_GOLD := Color(0.92, 0.78, 0.42, 1.0)
-const COL_GOLD_DIM := Color(0.76, 0.62, 0.32, 0.55)
-const COL_CYAN := Color(0.30, 0.76, 1.0, 1.0)
-const COL_BLUE_501 := Color(0.20, 0.50, 0.98, 1.0)
-const COL_TEXT := Color(0.93, 0.95, 0.98, 1.0)
-const COL_MUTED := Color(0.58, 0.66, 0.78, 1.0)
+var _font_title: Font = null
+var _font_subtitle: Font = null
+var _font_ui: Font = null
+var _font_credits: Font = null
 
 var _backdrop_layer: Control
 var _smoke_overlay: ColorRect
@@ -35,19 +100,27 @@ var _smoke_material: ShaderMaterial
 var _menu_embers: CPUParticles2D
 var _orbit_time: float = 0.0
 
+var _credits_viewport: Control
+var _credits_track: VBoxContainer
+var _credits_y: float = CREDITS_INITIAL_Y
+
 var _btn_play_jedi: Button
 var _btn_play_trooper: Button
 var _btn_customize: Button
+var _btn_multiplayer: Button
+var _btn_controls: Button
+var _btn_quit: Button
+
+var _mp_modal: PanelContainer
 var _btn_team_jedi: Button
 var _btn_team_trooper: Button
 var _btn_host: Button
 var _btn_join: Button
-var _btn_controls: Button
-var _btn_quit: Button
+var _btn_mp_close: Button
 var _ip_input: LineEdit
 var _port_input: LineEdit
 var _status_label: Label
-var _version_label: Label
+
 var _controls_modal: PanelContainer
 var _btn_controls_close: Button
 var _ambient_player: AudioStreamPlayer
@@ -57,10 +130,11 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = false
 
+	_init_fonts()
 	_build_3d_backdrop()
 	_build_ui()
 	if AudioManager.has_method("play_music"):
-		AudioManager.play_music("temple_ambient_theme", -18.0)
+		AudioManager.play_music("beethoven_7_allegretto", -11.0)
 	_setup_ambient_audio()
 
 	if not NetworkManager.connection_status_changed.is_connected(_on_connection_status_changed):
@@ -80,9 +154,12 @@ func _exit_tree() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _controls_modal != null and _controls_modal.visible:
-		if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
+	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
+		if _controls_modal != null and _controls_modal.visible:
 			_toggle_controls_modal(false)
+			get_viewport().set_input_as_handled()
+		elif _mp_modal != null and _mp_modal.visible:
+			_toggle_mp_modal(false)
 			get_viewport().set_input_as_handled()
 
 
@@ -94,6 +171,39 @@ func _process(delta: float) -> void:
 		_backdrop_layer.pivot_offset = _backdrop_layer.size * 0.5
 		_backdrop_layer.scale = Vector2(breath, breath)
 		_backdrop_layer.position = Vector2(sin(_orbit_time * 0.11) * 8.0, cos(_orbit_time * 0.09) * 4.0)
+	_update_credits_scroll(delta)
+
+
+# ------------------------------------------------------------------------------
+# Fonts (Cinzel Roman Serif — SIL OFL 1.1)
+# ------------------------------------------------------------------------------
+
+func _init_fonts() -> void:
+	var base: Font = null
+	if ResourceLoader.exists(CINZEL_FONT_PATH):
+		base = load(CINZEL_FONT_PATH) as Font
+	elif FileAccess.file_exists(CINZEL_FONT_PATH):
+		var ff := FontFile.new()
+		if ff.load_dynamic_font(ProjectSettings.globalize_path(CINZEL_FONT_PATH)) == OK:
+			base = ff
+	if base == null:
+		var sys := SystemFont.new()
+		sys.font_names = PackedStringArray(["Cinzel", "Palatino Linotype", "Constantia", "Georgia", "Times New Roman"])
+		base = sys
+
+	_font_title = _make_font_variation(base, 500, 6)
+	_font_subtitle = _make_font_variation(base, 500, 6)
+	_font_ui = _make_font_variation(base, 500, 3)
+	_font_credits = _make_font_variation(base, 500, 0)
+
+
+func _make_font_variation(base: Font, wght: int, glyph_spacing: int) -> FontVariation:
+	var fv := FontVariation.new()
+	fv.base_font = base
+	fv.spacing_glyph = glyph_spacing
+	if base is FontFile:
+		fv.variation_opentype = {"wght": wght}
+	return fv
 
 
 # ------------------------------------------------------------------------------
@@ -170,7 +280,6 @@ func _build_3d_backdrop() -> void:
 	_menu_embers.color_ramp = ember_grad
 	_backdrop_layer.add_child(_menu_embers)
 
-	# Position embers proportionally whenever the viewport resizes
 	resized.connect(_reposition_menu_embers)
 	call_deferred("_reposition_menu_embers")
 
@@ -198,102 +307,381 @@ func _reposition_menu_embers() -> void:
 	_menu_embers.emission_rect_extents = Vector2(s.x * 0.13, s.y * 0.035)
 
 
-func _build_fallback_menu_vista() -> void:
-	pass
-
-
 # ------------------------------------------------------------------------------
-# Sleek Dark Sci-Fi UI Construction
+# Minimalist Episode III UI Construction
 # ------------------------------------------------------------------------------
 
 func _build_ui() -> void:
-	# Subtle left dark scrim so text stays crystal clear over live 3D fire & skyline
-	var scrim := ColorRect.new()
-	scrim.name = "LeftScrim"
-	scrim.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	scrim.offset_right = 520.0
-	scrim.color = Color(0.012, 0.016, 0.030, 0.62)
-	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(scrim)
+	_build_edge_scrims()
+	_build_left_minimal_menu()
+	_build_right_credits_marquee()
+	_build_multiplayer_modal()
+	_build_controls_modal()
 
-	var nav_panel := PanelContainer.new()
-	nav_panel.name = "CommandColumn"
-	nav_panel.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	nav_panel.offset_left = 40.0
-	nav_panel.offset_top = 34.0
-	nav_panel.offset_right = 472.0
-	nav_panel.offset_bottom = -34.0
-	nav_panel.add_theme_stylebox_override("panel", _make_panel_style(COL_BG_PANEL, COL_GOLD_DIM, 3))
-	add_child(nav_panel)
 
-	var scroll := ScrollContainer.new()
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	nav_panel.add_child(scroll)
+func _build_edge_scrims() -> void:
+	# Feathered left gradient keeps the burning Temple completely unobstructed.
+	var left_scrim := TextureRect.new()
+	left_scrim.name = "LeftFeatheredScrim"
+	left_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	left_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	left_scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	left_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lg := Gradient.new()
+	lg.offsets = PackedFloat32Array([0.0, 0.24, 0.40, 1.0])
+	lg.colors = PackedColorArray([
+		Color(0.01, 0.012, 0.018, 0.78),
+		Color(0.01, 0.012, 0.018, 0.42),
+		Color(0.01, 0.012, 0.018, 0.0),
+		Color(0.01, 0.012, 0.018, 0.0),
+	])
+	var ltex := GradientTexture2D.new()
+	ltex.gradient = lg
+	ltex.fill_from = Vector2(0.0, 0.5)
+	ltex.fill_to = Vector2(1.0, 0.5)
+	ltex.width = 256
+	ltex.height = 4
+	left_scrim.texture = ltex
+	add_child(left_scrim)
 
-	var vbox := VBoxContainer.new()
-	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_theme_constant_override("separation", 10)
-	scroll.add_child(vbox)
+	# Feathered right gradient softly backs the scrolling credits below the Venator.
+	var right_scrim := TextureRect.new()
+	right_scrim.name = "RightFeatheredScrim"
+	right_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	right_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	right_scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	right_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rg := Gradient.new()
+	rg.offsets = PackedFloat32Array([0.0, 0.72, 0.81, 0.91, 1.0])
+	rg.colors = PackedColorArray([
+		Color(0.01, 0.012, 0.018, 0.0),
+		Color(0.01, 0.012, 0.018, 0.0),
+		Color(0.01, 0.012, 0.018, 0.56),
+		Color(0.01, 0.012, 0.018, 0.82),
+		Color(0.01, 0.012, 0.018, 0.90),
+	])
+	var rtex := GradientTexture2D.new()
+	rtex.gradient = rg
+	rtex.fill_from = Vector2(0.0, 0.5)
+	rtex.fill_to = Vector2(1.0, 0.5)
+	rtex.width = 256
+	rtex.height = 4
+	right_scrim.texture = rtex
+	add_child(right_scrim)
 
-	# Title Block
+
+func _build_left_minimal_menu() -> void:
+	# Frameless floating left column (zero opaque boxes/cards).
+	var col := VBoxContainer.new()
+	col.name = "EpisodeIIIMenuColumn"
+	col.anchor_left = 0.0
+	col.anchor_right = 0.0
+	col.anchor_top = 0.0
+	col.anchor_bottom = 1.0
+	col.offset_left = 58.0
+	col.offset_right = 446.0
+	col.offset_top = 0.0
+	col.offset_bottom = 0.0
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 0)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(col)
+
+	# --- Episode III Title Lockup ---
+	var lockup := VBoxContainer.new()
+	lockup.name = "TitleLockup"
+	lockup.add_theme_constant_override("separation", 6)
+	lockup.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(lockup)
+
+	# Top kicker + crisp silver horizontal rule extending to right edge
+	var kicker_row := HBoxContainer.new()
+	kicker_row.add_theme_constant_override("separation", 10)
+	kicker_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	kicker_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lockup.add_child(kicker_row)
+
 	var kicker := Label.new()
-	kicker.text = "CORUSCANT  •  JEDI TEMPLE  •  NIGHT"
-	kicker.add_theme_font_size_override("font_size", 11)
-	kicker.add_theme_color_override("font_color", COL_CYAN)
-	vbox.add_child(kicker)
+	kicker.text = "CORUSCANT"
+	kicker.add_theme_font_override("font", _font_subtitle)
+	kicker.add_theme_font_size_override("font_size", 12)
+	kicker.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	kicker.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	kicker.add_theme_constant_override("shadow_offset_x", 0)
+	kicker.add_theme_constant_override("shadow_offset_y", 2)
+	kicker_row.add_child(kicker)
+
+	var top_rule := ColorRect.new()
+	top_rule.custom_minimum_size = Vector2(0, 2)
+	top_rule.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top_rule.color = COL_ROTS_SILVER
+	top_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kicker_row.add_child(top_rule)
 
 	var title := Label.new()
 	title.text = "ORDER 66"
-	title.add_theme_font_size_override("font_size", 42)
-	title.add_theme_color_override("font_color", COL_TEXT)
-	vbox.add_child(title)
+	title.add_theme_font_override("font", _font_title)
+	title.add_theme_font_size_override("font_size", 54)
+	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	title.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	title.add_theme_constant_override("shadow_offset_x", 0)
+	title.add_theme_constant_override("shadow_offset_y", 3)
+	lockup.add_child(title)
+
+	var mid_rule := ColorRect.new()
+	mid_rule.custom_minimum_size = Vector2(0, 2)
+	mid_rule.color = COL_ROTS_RULE
+	mid_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lockup.add_child(mid_rule)
 
 	var subtitle := Label.new()
 	subtitle.text = "FALL OF THE TEMPLE"
+	subtitle.add_theme_font_override("font", _font_subtitle)
 	subtitle.add_theme_font_size_override("font_size", 16)
-	subtitle.add_theme_color_override("font_color", COL_GOLD)
-	vbox.add_child(subtitle)
+	subtitle.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
+	subtitle.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	subtitle.add_theme_constant_override("shadow_offset_x", 0)
+	subtitle.add_theme_constant_override("shadow_offset_y", 2)
+	lockup.add_child(subtitle)
 
-	_version_label = Label.new()
-	_version_label.text = "Version %s  •  4 Jedi vs 28 501st Troopers" % _read_version_string()
-	_version_label.add_theme_font_size_override("font_size", 12)
-	_version_label.add_theme_color_override("font_color", COL_MUTED)
-	vbox.add_child(_version_label)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 38)
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(spacer)
 
-	vbox.add_child(_make_divider())
+	# --- Minimalist Text-Only Menu List ---
+	var nav := VBoxContainer.new()
+	nav.name = "MinimalNavList"
+	nav.add_theme_constant_override("separation", 6)
+	col.add_child(nav)
 
-	# Solo Play Buttons
-	_btn_play_jedi = _make_menu_button("Play as Jedi (Solo)", COL_GOLD, 44)
+	_btn_play_jedi = _make_minimal_button("PLAY AS JEDI")
 	_btn_play_jedi.pressed.connect(_on_play_jedi_pressed)
-	vbox.add_child(_btn_play_jedi)
+	nav.add_child(_btn_play_jedi)
 
-	_btn_play_trooper = _make_menu_button("Play as 501st Trooper (Solo)", COL_BLUE_501, 44)
+	_btn_play_trooper = _make_minimal_button("PLAY AS 501ST TROOPER")
 	_btn_play_trooper.pressed.connect(_on_play_trooper_pressed)
-	vbox.add_child(_btn_play_trooper)
+	nav.add_child(_btn_play_trooper)
 
-	_btn_customize = _make_menu_button("Customize Appearance", COL_CYAN, 42)
+	_btn_customize = _make_minimal_button("CUSTOMIZE APPEARANCE")
 	_btn_customize.pressed.connect(_on_customize_pressed)
-	vbox.add_child(_btn_customize)
+	nav.add_child(_btn_customize)
+
+	_btn_multiplayer = _make_minimal_button("MULTIPLAYER")
+	_btn_multiplayer.pressed.connect(func(): _toggle_mp_modal(true))
+	nav.add_child(_btn_multiplayer)
+
+	_btn_controls = _make_minimal_button("CONTROLS")
+	_btn_controls.pressed.connect(func(): _toggle_controls_modal(true))
+	nav.add_child(_btn_controls)
+
+	var quit_spacer := Control.new()
+	quit_spacer.custom_minimum_size = Vector2(0, 10)
+	quit_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nav.add_child(quit_spacer)
+
+	_btn_quit = _make_minimal_button("QUIT", Color(0.84, 0.56, 0.48, 0.92))
+	_btn_quit.pressed.connect(_on_quit_pressed)
+	nav.add_child(_btn_quit)
+
+	# Bottom-left discreet version watermark
+	var ver_stamp := Label.new()
+	ver_stamp.name = "VersionStamp"
+	ver_stamp.text = "VERSION %s  ·  4 JEDI VS 28 501ST" % _read_version_string()
+	ver_stamp.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	ver_stamp.offset_left = 58.0
+	ver_stamp.offset_top = -36.0
+	ver_stamp.offset_right = 460.0
+	ver_stamp.offset_bottom = -14.0
+	ver_stamp.add_theme_font_override("font", _font_credits)
+	ver_stamp.add_theme_font_size_override("font_size", 11)
+	ver_stamp.add_theme_color_override("font_color", COL_ROTS_MUTED)
+	ver_stamp.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	ver_stamp.add_theme_constant_override("shadow_offset_y", 1)
+	ver_stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(ver_stamp)
+
+
+func _build_right_credits_marquee() -> void:
+	# Positioned below the Venator Star Destroyer silhouette in the upper-right sky.
+	var box := VBoxContainer.new()
+	box.name = "RightCreditsPanel"
+	box.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	box.offset_left = -332.0
+	box.offset_right = -24.0
+	box.offset_top = 252.0
+	box.offset_bottom = -28.0
+	box.add_theme_constant_override("separation", 6)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(box)
+
+	var header := Label.new()
+	header.text = "CREDITS & LICENSES"
+	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	header.add_theme_font_override("font", _font_subtitle)
+	header.add_theme_font_size_override("font_size", 11)
+	header.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	header.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	header.add_theme_constant_override("shadow_offset_y", 1)
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(header)
+
+	var hrule := ColorRect.new()
+	hrule.custom_minimum_size = Vector2(0, 1)
+	hrule.color = Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.62)
+	hrule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(hrule)
+
+	_credits_viewport = Control.new()
+	_credits_viewport.name = "CreditsMarqueeViewport"
+	_credits_viewport.clip_contents = true
+	_credits_viewport.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_credits_viewport.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_credits_viewport.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_credits_viewport)
+
+	_credits_track = VBoxContainer.new()
+	_credits_track.name = "CreditsTrack"
+	_credits_track.add_theme_constant_override("separation", 10)
+	_credits_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_credits_viewport.add_child(_credits_track)
+
+	for sec in CREDITS_SECTIONS:
+		var sec_box := VBoxContainer.new()
+		sec_box.add_theme_constant_override("separation", 6)
+		sec_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_credits_track.add_child(sec_box)
+
+		var sh := Label.new()
+		sh.text = str(sec["heading"])
+		sh.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		sh.add_theme_font_override("font", _font_ui)
+		sh.add_theme_font_size_override("font_size", 11)
+		sh.add_theme_color_override("font_color", COL_ROTS_TITLE)
+		sh.add_theme_color_override("font_shadow_color", COL_SHADOW)
+		sh.add_theme_constant_override("shadow_offset_y", 1)
+		sh.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sec_box.add_child(sh)
+
+		for item in sec["items"]:
+			var entry := VBoxContainer.new()
+			entry.add_theme_constant_override("separation", 1)
+			entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sec_box.add_child(entry)
+
+			var lbl_asset := Label.new()
+			lbl_asset.text = str(item[0])
+			lbl_asset.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			lbl_asset.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl_asset.add_theme_font_override("font", _font_credits)
+			lbl_asset.add_theme_font_size_override("font_size", 11)
+			lbl_asset.add_theme_color_override("font_color", COL_ROTS_SILVER)
+			lbl_asset.add_theme_color_override("font_shadow_color", COL_SHADOW)
+			lbl_asset.add_theme_constant_override("shadow_offset_y", 1)
+			lbl_asset.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			entry.add_child(lbl_asset)
+
+			var lbl_meta := Label.new()
+			lbl_meta.text = str(item[1])
+			lbl_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			lbl_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			lbl_meta.add_theme_font_override("font", _font_credits)
+			lbl_meta.add_theme_font_size_override("font_size", 10)
+			lbl_meta.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
+			lbl_meta.add_theme_color_override("font_shadow_color", COL_SHADOW)
+			lbl_meta.add_theme_constant_override("shadow_offset_y", 1)
+			lbl_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			entry.add_child(lbl_meta)
+
+		var gap := Control.new()
+		gap.custom_minimum_size = Vector2(0, 6)
+		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		sec_box.add_child(gap)
+
+	_credits_y = CREDITS_INITIAL_Y
+	call_deferred("_update_credits_scroll", 0.0)
+
+
+func _update_credits_scroll(delta: float) -> void:
+	if not is_instance_valid(_credits_viewport) or not is_instance_valid(_credits_track):
+		return
+	var vw := maxf(_credits_viewport.size.x, 300.0)
+	var vh := maxf(_credits_viewport.size.y, 120.0)
+	_credits_track.size.x = vw
+	var track_h := maxf(_credits_track.get_combined_minimum_size().y, _credits_track.size.y)
+
+	_credits_y -= CREDITS_SCROLL_SPEED * delta
+	if _credits_y < -track_h:
+		_credits_y = vh
+	_credits_track.position = Vector2(0.0, _credits_y)
+
+	# Smooth top/bottom fade per section/entry directly in viewport space.
+	for sec_node in _credits_track.get_children():
+		var sec := sec_node as Control
+		if sec == null:
+			continue
+		for item_node in sec.get_children():
+			var item := item_node as Control
+			if item == null:
+				continue
+			var cy := _credits_y + sec.position.y + item.position.y + item.size.y * 0.5
+			var alpha := 1.0
+			if cy < CREDITS_FADE_TOP:
+				alpha = smoothstep(0.0, CREDITS_FADE_TOP, clampf(cy, 0.0, CREDITS_FADE_TOP))
+			elif cy > vh - CREDITS_FADE_BOTTOM:
+				alpha = smoothstep(0.0, CREDITS_FADE_BOTTOM, clampf(vh - cy, 0.0, CREDITS_FADE_BOTTOM))
+			item.modulate.a = alpha
+
+
+func _build_multiplayer_modal() -> void:
+	_mp_modal = PanelContainer.new()
+	_mp_modal.name = "MultiplayerModal"
+	_mp_modal.visible = false
+	_mp_modal.anchor_left = 0.5
+	_mp_modal.anchor_right = 0.5
+	_mp_modal.anchor_top = 0.5
+	_mp_modal.anchor_bottom = 0.5
+	_mp_modal.offset_left = -240.0
+	_mp_modal.offset_right = 240.0
+	_mp_modal.offset_top = -170.0
+	_mp_modal.offset_bottom = 170.0
+	_mp_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
+	add_child(_mp_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	_mp_modal.add_child(vbox)
+
+	var head := HBoxContainer.new()
+	vbox.add_child(head)
+
+	var title := Label.new()
+	title.text = "MULTIPLAYER  ·  ENET UDP"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_override("font", _font_subtitle)
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	head.add_child(title)
+
+	_btn_mp_close = _make_modal_button("CLOSE", COL_ROTS_RULE, 32)
+	_btn_mp_close.custom_minimum_size = Vector2(96, 32)
+	_btn_mp_close.pressed.connect(func(): _toggle_mp_modal(false))
+	head.add_child(_btn_mp_close)
 
 	vbox.add_child(_make_divider())
-
-	# Multiplayer Section (Host / Join)
-	var mp_header := Label.new()
-	mp_header.text = "MULTIPLAYER  (ENET UDP)"
-	mp_header.add_theme_font_size_override("font_size", 11)
-	mp_header.add_theme_color_override("font_color", COL_GOLD)
-	vbox.add_child(mp_header)
 
 	var team_row := HBoxContainer.new()
 	team_row.add_theme_constant_override("separation", 8)
 	vbox.add_child(team_row)
 
-	_btn_team_jedi = _make_compact_toggle("Team: Jedi", COL_GOLD)
+	_btn_team_jedi = _make_modal_button("TEAM: JEDI", COL_ROTS_TITLE, 36)
+	_btn_team_jedi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_team_jedi.pressed.connect(func(): _set_preferred_team("jedi"))
 	team_row.add_child(_btn_team_jedi)
 
-	_btn_team_trooper = _make_compact_toggle("Team: 501st", COL_BLUE_501)
+	_btn_team_trooper = _make_modal_button("TEAM: 501ST", COL_BLUE_501, 36)
+	_btn_team_trooper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_team_trooper.pressed.connect(func(): _set_preferred_team("trooper"))
 	team_row.add_child(_btn_team_trooper)
 
@@ -305,64 +693,40 @@ func _build_ui() -> void:
 	_ip_input.text = GameConfig.server_ip
 	_ip_input.placeholder_text = "Server IP (127.0.0.1)"
 	_ip_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ip_input.custom_minimum_size = Vector2(0, 34)
+	_ip_input.custom_minimum_size = Vector2(0, 36)
 	_style_line_edit(_ip_input)
 	addr_row.add_child(_ip_input)
 
 	_port_input = LineEdit.new()
 	_port_input.text = str(GameConfig.server_port)
 	_port_input.placeholder_text = "Port"
-	_port_input.custom_minimum_size = Vector2(92, 34)
+	_port_input.custom_minimum_size = Vector2(96, 36)
 	_style_line_edit(_port_input)
 	addr_row.add_child(_port_input)
 
-	var mp_btn_row := HBoxContainer.new()
-	mp_btn_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(mp_btn_row)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(btn_row)
 
-	_btn_host = _make_menu_button("Host Match", COL_CYAN, 38)
+	_btn_host = _make_modal_button("HOST MATCH", COL_ROTS_TITLE, 40)
 	_btn_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_host.pressed.connect(_on_host_pressed)
-	mp_btn_row.add_child(_btn_host)
+	btn_row.add_child(_btn_host)
 
-	_btn_join = _make_menu_button("Join Match", COL_CYAN, 38)
+	_btn_join = _make_modal_button("JOIN MATCH", COL_ROTS_SILVER, 40)
 	_btn_join.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_join.pressed.connect(_on_join_pressed)
-	mp_btn_row.add_child(_btn_join)
+	btn_row.add_child(_btn_join)
 
 	_status_label = Label.new()
-	_status_label.text = "Ready  •  Solo or Online Match"
+	_status_label.text = "Ready  ·  Host or Join Online Match"
+	_status_label.add_theme_font_override("font", _font_credits)
 	_status_label.add_theme_font_size_override("font_size", 12)
-	_status_label.add_theme_color_override("font_color", COL_MUTED)
+	_status_label.add_theme_color_override("font_color", COL_ROTS_MUTED)
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(_status_label)
 
-	vbox.add_child(_make_divider())
-
-	_btn_controls = _make_menu_button("Controls", COL_GOLD_DIM, 38)
-	_btn_controls.pressed.connect(func(): _toggle_controls_modal(true))
-	vbox.add_child(_btn_controls)
-
-	_btn_quit = _make_menu_button("Quit", Color(0.85, 0.30, 0.22, 0.85), 38)
-	_btn_quit.pressed.connect(_on_quit_pressed)
-	vbox.add_child(_btn_quit)
-
 	_refresh_team_toggles()
-
-	# Bottom-right crisp version & navigation watermark
-	var footer := Label.new()
-	footer.text = "v%s  •  DUALSHOCK 4 & KB/M SUPPORTED" % _read_version_string()
-	footer.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	footer.offset_left = -380.0
-	footer.offset_top = -36.0
-	footer.offset_right = -24.0
-	footer.offset_bottom = -12.0
-	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	footer.add_theme_font_size_override("font_size", 11)
-	footer.add_theme_color_override("font_color", Color(0.68, 0.74, 0.84, 0.78))
-	add_child(footer)
-
-	_build_controls_modal()
 
 
 func _build_controls_modal() -> void:
@@ -374,7 +738,7 @@ func _build_controls_modal() -> void:
 	_controls_modal.offset_top = 48.0
 	_controls_modal.offset_right = -110.0
 	_controls_modal.offset_bottom = -48.0
-	_controls_modal.add_theme_stylebox_override("panel", _make_panel_style(Color(0.025, 0.035, 0.062, 0.96), COL_GOLD, 2))
+	_controls_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
 	add_child(_controls_modal)
 
 	var outer := VBoxContainer.new()
@@ -385,13 +749,14 @@ func _build_controls_modal() -> void:
 	outer.add_child(head_row)
 
 	var title := Label.new()
-	title.text = "CONTROLS REFERENCE  —  DUALSHOCK 4 & KEYBOARD / MOUSE"
+	title.text = "CONTROLS REFERENCE  ·  DUALSHOCK 4 & KEYBOARD / MOUSE"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 18)
-	title.add_theme_color_override("font_color", COL_GOLD)
+	title.add_theme_font_override("font", _font_subtitle)
+	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
 	head_row.add_child(title)
 
-	_btn_controls_close = _make_menu_button("Close", COL_CYAN, 34)
+	_btn_controls_close = _make_modal_button("CLOSE", COL_ROTS_RULE, 34)
 	_btn_controls_close.custom_minimum_size = Vector2(110, 34)
 	_btn_controls_close.pressed.connect(func(): _toggle_controls_modal(false))
 	head_row.add_child(_btn_controls_close)
@@ -417,7 +782,7 @@ func _build_controls_modal() -> void:
 	right_col.add_theme_constant_override("separation", 6)
 	cols.add_child(right_col)
 
-	_populate_controls_section(left_col, "SHARED CONTROLS", COL_CYAN, [
+	_populate_controls_section(left_col, "SHARED CONTROLS", COL_ROTS_SILVER, [
 		["Move", "Left Stick", "WASD"],
 		["Look", "Right Stick", "Mouse"],
 		["Sprint Toggle", "L3 (Left Stick Click)", "Left Shift"],
@@ -425,7 +790,7 @@ func _build_controls_modal() -> void:
 		["Pause / Controls", "Options", "Escape"],
 	])
 	left_col.add_child(_make_divider())
-	_populate_controls_section(left_col, "JEDI CONTROLS (THIRD-PERSON)", COL_GOLD, [
+	_populate_controls_section(left_col, "JEDI CONTROLS (THIRD-PERSON)", COL_ROTS_TITLE, [
 		["Force Jump (hold higher)", "X (Cross)", "Space"],
 		["Light Attack (3 hits to kill)", "Square", "Left Mouse"],
 		["Heavy Attack (1 hit to kill)", "Triangle", "Q"],
@@ -451,15 +816,17 @@ func _build_controls_modal() -> void:
 	var note := Label.new()
 	note.text = "Deflect Rule: Holding L1 safely deflects frontal bolts away at defensive walk speed. Tapping L1 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the firing Trooper."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_font_override("font", _font_credits)
 	note.add_theme_font_size_override("font_size", 12)
-	note.add_theme_color_override("font_color", COL_MUTED)
+	note.add_theme_color_override("font_color", COL_ROTS_MUTED)
 	right_col.add_child(note)
 
 
 func _populate_controls_section(parent: VBoxContainer, heading: String, accent: Color, rows: Array) -> void:
 	var h := Label.new()
 	h.text = heading
-	h.add_theme_font_size_override("font_size", 14)
+	h.add_theme_font_override("font", _font_ui)
+	h.add_theme_font_size_override("font_size", 13)
 	h.add_theme_color_override("font_color", accent)
 	parent.add_child(h)
 
@@ -472,7 +839,7 @@ func _populate_controls_section(parent: VBoxContainer, heading: String, accent: 
 		l_act.text = str(row[0])
 		l_act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l_act.add_theme_font_size_override("font_size", 12)
-		l_act.add_theme_color_override("font_color", COL_TEXT)
+		l_act.add_theme_color_override("font_color", COL_ROTS_SILVER)
 		line.add_child(l_act)
 
 		var l_ds4 := Label.new()
@@ -480,7 +847,7 @@ func _populate_controls_section(parent: VBoxContainer, heading: String, accent: 
 		l_ds4.custom_minimum_size = Vector2(140, 0)
 		l_ds4.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		l_ds4.add_theme_font_size_override("font_size", 12)
-		l_ds4.add_theme_color_override("font_color", COL_GOLD)
+		l_ds4.add_theme_color_override("font_color", COL_ROTS_TITLE)
 		line.add_child(l_ds4)
 
 		var l_kb := Label.new()
@@ -488,7 +855,7 @@ func _populate_controls_section(parent: VBoxContainer, heading: String, accent: 
 		l_kb.custom_minimum_size = Vector2(120, 0)
 		l_kb.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		l_kb.add_theme_font_size_override("font_size", 12)
-		l_kb.add_theme_color_override("font_color", COL_CYAN)
+		l_kb.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
 		line.add_child(l_kb)
 
 
@@ -545,9 +912,23 @@ func _on_quit_pressed() -> void:
 	get_tree().quit()
 
 
+func _toggle_mp_modal(show_modal: bool) -> void:
+	if _mp_modal == null:
+		return
+	if show_modal and _controls_modal != null:
+		_controls_modal.visible = false
+	_mp_modal.visible = show_modal
+	if show_modal and is_instance_valid(_btn_host):
+		_btn_host.grab_focus()
+	elif not show_modal and is_instance_valid(_btn_multiplayer):
+		_btn_multiplayer.grab_focus()
+
+
 func _toggle_controls_modal(show_modal: bool) -> void:
 	if _controls_modal == null:
 		return
+	if show_modal and _mp_modal != null:
+		_mp_modal.visible = false
 	_controls_modal.visible = show_modal
 	if show_modal and is_instance_valid(_btn_controls_close):
 		_btn_controls_close.grab_focus()
@@ -563,9 +944,15 @@ func _set_preferred_team(team: String) -> void:
 func _refresh_team_toggles() -> void:
 	var is_jedi := GameConfig.preferred_team == "jedi"
 	if is_instance_valid(_btn_team_jedi):
-		_btn_team_jedi.add_theme_stylebox_override("normal", _make_btn_style(COL_BG_HOVER if is_jedi else COL_BG_CARD, COL_GOLD if is_jedi else Color(0.25, 0.30, 0.40, 0.5), 2))
+		_btn_team_jedi.add_theme_stylebox_override("normal", _make_modal_btn_style(
+			Color(0.14, 0.12, 0.10, 0.94) if is_jedi else COL_MODAL_CARD,
+			COL_ROTS_TITLE if is_jedi else Color(0.32, 0.28, 0.25, 0.5), 2
+		))
 	if is_instance_valid(_btn_team_trooper):
-		_btn_team_trooper.add_theme_stylebox_override("normal", _make_btn_style(COL_BG_HOVER if not is_jedi else COL_BG_CARD, COL_BLUE_501 if not is_jedi else Color(0.25, 0.30, 0.40, 0.5), 2))
+		_btn_team_trooper.add_theme_stylebox_override("normal", _make_modal_btn_style(
+			Color(0.08, 0.12, 0.20, 0.94) if not is_jedi else COL_MODAL_CARD,
+			COL_BLUE_501 if not is_jedi else Color(0.32, 0.28, 0.25, 0.5), 2
+		))
 
 
 func _launch_arena() -> void:
@@ -586,59 +973,7 @@ func _read_version_string() -> String:
 			f.close()
 			if not txt.is_empty():
 				return txt
-	return str(ProjectSettings.get_setting("application/config/version", "0.1.0"))
-
-
-func _load_venator_placement() -> Dictionary:
-	var result := {
-		"pos": Vector3(146.0, 88.0, -28.0),
-		"rot_deg": Vector3(9.0, -14.0, 134.0),
-		"scale": Vector3.ONE * 1.38,
-	}
-	if not FileAccess.file_exists(LAYOUT_JSON_PATH):
-		return result
-	var f := FileAccess.open(LAYOUT_JSON_PATH, FileAccess.READ)
-	if f == null:
-		return result
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
-	if not (parsed is Dictionary):
-		return result
-	var zones: Variant = (parsed as Dictionary).get("zones", null)
-	if not (zones is Dictionary):
-		return result
-	var v_zone: Variant = (zones as Dictionary).get("venator_skybox", null)
-	if not (v_zone is Dictionary):
-		return result
-	var placement: Variant = (v_zone as Dictionary).get("recommended_skybox_placement", null)
-	if not (placement is Dictionary):
-		return result
-	var pdict := placement as Dictionary
-	if pdict.has("pos"):
-		result["pos"] = _parse_vec3(pdict["pos"], result["pos"])
-	if pdict.has("rot_deg"):
-		result["rot_deg"] = _parse_vec3(pdict["rot_deg"], result["rot_deg"])
-	if pdict.has("scale"):
-		var sv: Variant = pdict["scale"]
-		if sv is float or sv is int:
-			result["scale"] = Vector3.ONE * float(sv)
-		else:
-			result["scale"] = _parse_vec3(sv, result["scale"])
-	return result
-
-
-func _parse_vec3(raw: Variant, fallback: Vector3) -> Vector3:
-	if raw is Vector3:
-		return raw
-	if raw is Array and (raw as Array).size() >= 3:
-		return Vector3(float(raw[0]), float(raw[1]), float(raw[2]))
-	if raw is Dictionary:
-		return Vector3(
-			float(raw.get("x", fallback.x)),
-			float(raw.get("y", fallback.y)),
-			float(raw.get("z", fallback.z))
-		)
-	return fallback
+	return str(ProjectSettings.get_setting("application/config/version", "1.1.0"))
 
 
 func _setup_ambient_audio() -> void:
@@ -661,29 +996,76 @@ func _setup_ambient_audio() -> void:
 
 
 # ------------------------------------------------------------------------------
-# UI Styling Helpers
+# UI Styling Helpers (Episode III Minimalist + Obsidian-Bronze Modals)
 # ------------------------------------------------------------------------------
 
-func _make_panel_style(bg: Color, border: Color, left_bar: int = 2) -> StyleBoxFlat:
+func _make_minimal_button(label_text: String, normal_col: Color = COL_ROTS_TITLE) -> Button:
+	var btn := Button.new()
+	btn.text = label_text
+	btn.custom_minimum_size = Vector2(0, 38)
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn.focus_mode = Control.FOCUS_ALL
+	btn.add_theme_font_override("font", _font_ui)
+	btn.add_theme_font_size_override("font_size", 16)
+	btn.add_theme_color_override("font_color", normal_col)
+	btn.add_theme_color_override("font_hover_color", COL_ROTS_HOVER)
+	btn.add_theme_color_override("font_focus_color", COL_ROTS_HOVER)
+	btn.add_theme_color_override("font_pressed_color", COL_ROTS_SILVER)
+
+	var normal_sb := StyleBoxFlat.new()
+	normal_sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	normal_sb.border_width_left = 2
+	normal_sb.border_color = Color(0.0, 0.0, 0.0, 0.0)
+	normal_sb.content_margin_left = 12
+	normal_sb.content_margin_right = 12
+	normal_sb.content_margin_top = 6
+	normal_sb.content_margin_bottom = 6
+
+	var hover_sb := StyleBoxFlat.new()
+	hover_sb.bg_color = Color(0.90, 0.78, 0.64, 0.10)
+	hover_sb.border_width_left = 2
+	hover_sb.border_color = COL_ROTS_RULE
+	hover_sb.content_margin_left = 12
+	hover_sb.content_margin_right = 12
+	hover_sb.content_margin_top = 6
+	hover_sb.content_margin_bottom = 6
+
+	var press_sb := StyleBoxFlat.new()
+	press_sb.bg_color = Color(0.90, 0.78, 0.64, 0.18)
+	press_sb.border_width_left = 2
+	press_sb.border_color = COL_ROTS_SILVER
+	press_sb.content_margin_left = 12
+	press_sb.content_margin_right = 12
+	press_sb.content_margin_top = 6
+	press_sb.content_margin_bottom = 6
+
+	btn.add_theme_stylebox_override("normal", normal_sb)
+	btn.add_theme_stylebox_override("hover", hover_sb)
+	btn.add_theme_stylebox_override("focus", hover_sb)
+	btn.add_theme_stylebox_override("pressed", press_sb)
+	return btn
+
+
+func _make_modal_style(bg: Color, border: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
-	sb.border_color = border
-	sb.border_width_left = left_bar
+	sb.border_color = Color(border.r, border.g, border.b, 0.68)
+	sb.border_width_left = 2
 	sb.border_width_top = 1
 	sb.border_width_right = 1
 	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 4
-	sb.corner_radius_top_right = 4
-	sb.corner_radius_bottom_left = 4
-	sb.corner_radius_bottom_right = 4
-	sb.content_margin_left = 20
-	sb.content_margin_right = 20
+	sb.corner_radius_top_left = 2
+	sb.corner_radius_top_right = 2
+	sb.corner_radius_bottom_left = 2
+	sb.corner_radius_bottom_right = 2
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
 	sb.content_margin_top = 18
 	sb.content_margin_bottom = 18
 	return sb
 
 
-func _make_btn_style(bg: Color, border: Color, left_accent: int = 3) -> StyleBoxFlat:
+func _make_modal_btn_style(bg: Color, border: Color, left_accent: int = 2) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
@@ -691,52 +1073,44 @@ func _make_btn_style(bg: Color, border: Color, left_accent: int = 3) -> StyleBox
 	sb.border_width_top = 1
 	sb.border_width_right = 1
 	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 3
-	sb.corner_radius_top_right = 3
-	sb.corner_radius_bottom_left = 3
-	sb.corner_radius_bottom_right = 3
-	sb.content_margin_left = 14
-	sb.content_margin_right = 14
-	sb.content_margin_top = 8
-	sb.content_margin_bottom = 8
+	sb.corner_radius_top_left = 2
+	sb.corner_radius_top_right = 2
+	sb.corner_radius_bottom_left = 2
+	sb.corner_radius_bottom_right = 2
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
 	return sb
 
 
-func _make_menu_button(label_text: String, accent: Color, height: int = 40) -> Button:
+func _make_modal_button(label_text: String, accent: Color, height: int = 36) -> Button:
 	var btn := Button.new()
 	btn.text = label_text
 	btn.custom_minimum_size = Vector2(0, height)
-	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	btn.focus_mode = Control.FOCUS_ALL
-	btn.add_theme_font_size_override("font_size", 15)
-	btn.add_theme_color_override("font_color", COL_TEXT)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_focus_color", COL_GOLD)
-	btn.add_theme_stylebox_override("normal", _make_btn_style(COL_BG_CARD, Color(accent.r, accent.g, accent.b, 0.58), 3))
-	btn.add_theme_stylebox_override("hover", _make_btn_style(COL_BG_HOVER, accent, 4))
-	btn.add_theme_stylebox_override("pressed", _make_btn_style(COL_BG_PRESS, COL_GOLD, 4))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(COL_BG_HOVER, COL_GOLD, 4))
-	return btn
-
-
-func _make_compact_toggle(label_text: String, accent: Color) -> Button:
-	var btn := _make_menu_button(label_text, accent, 34)
-	btn.alignment = HORIZONTAL_ALIGNMENT_CENTER
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.add_theme_font_size_override("font_size", 13)
+	btn.add_theme_font_override("font", _font_ui)
+	btn.add_theme_font_size_override("font_size", 12)
+	btn.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	btn.add_theme_color_override("font_hover_color", COL_ROTS_HOVER)
+	btn.add_theme_color_override("font_focus_color", COL_ROTS_HOVER)
+	btn.add_theme_stylebox_override("normal", _make_modal_btn_style(COL_MODAL_CARD, Color(accent.r, accent.g, accent.b, 0.55), 2))
+	btn.add_theme_stylebox_override("hover", _make_modal_btn_style(Color(0.14, 0.12, 0.10, 0.94), accent, 3))
+	btn.add_theme_stylebox_override("focus", _make_modal_btn_style(Color(0.14, 0.12, 0.10, 0.94), COL_ROTS_SILVER, 3))
+	btn.add_theme_stylebox_override("pressed", _make_modal_btn_style(Color(0.18, 0.15, 0.12, 0.98), COL_ROTS_SILVER, 3))
 	return btn
 
 
 func _style_line_edit(le: LineEdit) -> void:
 	le.add_theme_font_size_override("font_size", 13)
-	le.add_theme_color_override("font_color", COL_TEXT)
-	le.add_theme_color_override("font_placeholder_color", COL_MUTED)
-	le.add_theme_stylebox_override("normal", _make_btn_style(Color(0.025, 0.032, 0.055, 0.92), Color(0.28, 0.36, 0.50, 0.65), 1))
-	le.add_theme_stylebox_override("focus", _make_btn_style(Color(0.04, 0.055, 0.095, 0.96), COL_CYAN, 2))
+	le.add_theme_color_override("font_color", COL_ROTS_SILVER)
+	le.add_theme_color_override("font_placeholder_color", COL_ROTS_MUTED)
+	le.add_theme_stylebox_override("normal", _make_modal_btn_style(Color(0.02, 0.022, 0.030, 0.94), Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.35), 1))
+	le.add_theme_stylebox_override("focus", _make_modal_btn_style(Color(0.04, 0.042, 0.056, 0.98), COL_ROTS_RULE, 2))
 
 
 func _make_divider() -> ColorRect:
 	var line := ColorRect.new()
 	line.custom_minimum_size = Vector2(0, 1)
-	line.color = Color(0.76, 0.62, 0.32, 0.25)
+	line.color = Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.32)
 	return line

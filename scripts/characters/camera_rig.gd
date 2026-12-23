@@ -17,10 +17,10 @@ const WORLD_COLLISION_MASK := 1
 const RECENTER_PITCH := -0.18
 const FPV_FORWARD_OFFSET := 0.1
 
-@export var follow_height: float = 1.55
-@export var third_person_distance: float = 3.4
+@export var follow_height: float = 1.48
+@export var third_person_distance: float = 3.55
 @export var third_person_shoulder: float = 0.42
-@export var third_person_fov: float = 70.0
+@export var third_person_fov: float = 74.0
 @export var aim_distance: float = 1.55
 @export var aim_shoulder: float = 0.72
 @export var aim_height: float = 1.6
@@ -188,6 +188,11 @@ func _update_transforms(delta: float, snap: bool) -> void:
 		want_shoulder = grab_shoulder
 		want_height = grab_height
 		want_fov = grab_fov
+	elif target_body != null and target_body.get("is_sprinting") == true:
+		want_fov += 5.0
+	if target_body != null and target_body.get("is_dead") == true:
+		want_height = 0.45
+		want_distance = maxf(want_distance, 3.8)
 	var k := 1.0 if snap else 1.0 - exp(-10.0 * delta)
 	if is_first_person:
 		# Snap the eye height quickly so FPV never shows the inside of the head.
@@ -198,7 +203,7 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	_cur_fov = lerpf(_cur_fov, want_fov, k)
 
 	if target_body != null and is_instance_valid(target_body) and target_body.is_inside_tree():
-		var body_pos := target_body.global_position
+		var body_pos: Vector3 = target_body.call("get_camera_follow_position") if target_body.has_method("get_camera_follow_position") else target_body.global_position
 		if snap or is_first_person:
 			_smoothed_pos = body_pos
 		else:

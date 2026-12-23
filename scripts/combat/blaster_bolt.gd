@@ -150,6 +150,7 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 				deflect(compute_block_deflect_dir(pos), c, false)
 				return
 		var kb := direction * (6.0 if damage >= 50.0 else 1.6)
+		c.set_pending_damage_kind("deflect" if was_deflected else "blaster")
 		c.apply_damage(damage, shooter, pos, kb)
 		VfxManager.spawn_spark_burst(pos, bolt_color.lerp(Color(1, 1, 1), 0.35), 8)
 		bolt_hit.emit(c, pos)
@@ -258,8 +259,10 @@ func _build_visuals() -> void:
 			_light = OmniLight3D.new()
 			_light.name = "BoltLight"
 			_light.shadow_enabled = false
-			_light.omni_range = 2.6
-			_light.light_energy = 1.4
+			_light.omni_range = 3.2
+			_light.light_energy = 1.5
+			_light.light_specular = 0.65
+			_light.light_volumetric_fog_energy = 1.6
 			_light.light_color = bolt_color
 			add_child(_light)
 			return
@@ -273,8 +276,8 @@ func _build_visuals() -> void:
 	var core := MeshInstance3D.new()
 	core.name = "Core"
 	var core_mesh := CapsuleMesh.new()
-	core_mesh.radius = 0.024
-	core_mesh.height = 0.58
+	core_mesh.radius = 0.011
+	core_mesh.height = 0.82
 	core_mesh.radial_segments = 24
 	core_mesh.rings = 6
 	core.mesh = core_mesh
@@ -285,8 +288,8 @@ func _build_visuals() -> void:
 	var glow := MeshInstance3D.new()
 	glow.name = "Glow"
 	var glow_mesh := CapsuleMesh.new()
-	glow_mesh.radius = 0.065
-	glow_mesh.height = 0.78
+	glow_mesh.radius = 0.027
+	glow_mesh.height = 0.98
 	glow_mesh.radial_segments = 24
 	glow_mesh.rings = 6
 	glow.mesh = glow_mesh
@@ -325,8 +328,10 @@ func _build_visuals() -> void:
 	_light = OmniLight3D.new()
 	_light.name = "BoltLight"
 	_light.shadow_enabled = false
-	_light.omni_range = 2.6
-	_light.light_energy = 1.4
+	_light.omni_range = 3.2
+	_light.light_energy = 1.5
+	_light.light_specular = 0.65
+	_light.light_volumetric_fog_energy = 1.6
 	_visual.add_child(_light)
 	_set_color(bolt_color, 1.0)
 

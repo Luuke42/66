@@ -148,6 +148,10 @@ var _roll_btn_down: bool = false
 var _roll_btn_t: float = 0.0
 var _roll_btn_consumed: bool = false
 var _footstep_t: float = 0.0
+var _grab_panic_burst_cd: float = 0.0
+var _grab_panic_shots_left: int = 0
+var _grab_panic_shot_cd: float = 0.0
+var _grab_panic_shots_fired: int = 0
 
 var _move_input: Vector2 = Vector2.ZERO
 var _move_world: Vector3 = Vector3.ZERO
@@ -801,8 +805,12 @@ func _always_tick(delta: float) -> void:
 	_update_aim_target()
 	if not _has_local_input():
 		aim_direction_override = _aim_dir
-	# Knockback / stagger interrupts kinematic actions so the base state machine owns the body.
-	if is_thrown() or stun_timer > 0.0:
+	if is_force_grabbed and not is_dead:
+		_tick_force_grab_panic_fire(delta)
+	# Knockback / stagger / ragdoll interrupts kinematic actions so the base state machine owns the body.
+	if is_thrown() or stun_timer > 0.0 or is_ragdoll_active():
+		if cover_system != null and cover_system.in_cover:
+			cover_system.exit_cover("interrupted")
 		if climb_vault != null and climb_vault.is_active():
 			climb_vault.cancel()
 		if is_rolling:
@@ -845,6 +853,62 @@ func _on_force_state_changed() -> void:
 	super()
 	if is_force_grabbed or is_force_held:
 		_interrupt_actions()
+	if is_force_grabbed:
+		_grab_panic_burst_cd = randf_range(0.25, 0.50)
+		_grab_panic_shots_left = 0
+		_grab_panic_shot_cd = 0.0
+
+
+func _tick_force_grab_panic_fire(delta: float) -> void:
+	if _has_local_input():
+		if _want_fire and _fire_cd <= 0.0:
+			_fire_force_grab_panic_shot()
+		return
+	if _grab_panic_shots_left > 0:
+		_grab_panic_shot_cd -= delta
+		if _grab_panic_shot_cd <= 0.0 and _fire_cd <= 0.0:
+			_fire_force_grab_panic_shot()
+			_grab_panic_shots_left -= 1
+			_grab_panic_shot_cd = randf_range(0.15, 0.22)
+	else:
+		_grab_panic_burst_cd -= delta
+		if _grab_panic_burst_cd <= 0.0:
+			_grab_panic_shots_left = randi_range(2, 4)
+			_grab_panic_shot_cd = 0.0
+			_grab_panic_burst_cd = randf_range(0.55, 1.05)
+
+
+func _fire_force_grab_panic_shot() -> bool:
+	_update_weapon_pose()
+	var origin: Vector3
+	if _muzzle != null and is_instance_valid(_muzzle) and _muzzle.is_inside_tree():
+		origin = _muzzle.global_position
+	else:
+		var vbasis := visual_root.global_basis if visual_root != null else global_basis
+		origin = get_chest_position() + (vbasis * Vector3(-0.35, 0.05, 0.45))
+	var raw_dir: Vector3
+	if _weapon_pivot != null and is_instance_valid(_weapon_pivot) and _weapon_pivot.is_inside_tree():
+		raw_dir = -_weapon_pivot.global_transform.basis.z.normalized()
+	else:
+		var vbasis2 := visual_root.global_basis if visual_root != null else global_basis
+		raw_dir = (vbasis2 * Vector3(-0.15, 0.12, 1.0)).normalized()
+	var dir := _apply_spread(raw_dir, 7.5)
+	_spawn_bolt(origin, dir)
+	# Force Unleashed physical recoil torque whips and spins the levitating trooper.
+	var lever := origin - get_chest_position()
+	var recoil := -dir
+	var phys_torque := lever.cross(recoil)
+	var yaw_sign := 1.0 if phys_torque.y >= 0.0 else -1.0
+	var spin_kick := phys_torque * 10.0 + Vector3(randf_range(-1.8, 1.8), yaw_sign * 3.8, randf_range(-1.5, 1.5))
+	add_force_spin_impulse(spin_kick, recoil * 1.65)
+	_fire_cd = FIRE_INTERVAL
+	_kick = 1.0
+	_muzzle_flash_t = 0.06
+	_grab_panic_shots_fired += 1
+	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
+	VfxManager.spawn_spark_burst(origin, MUZZLE_FLASH_COLOR, 4)
+	weapon_fired.emit(origin, dir)
+	return true
 
 
 func get_hud_state() -> Dictionary:
@@ -1315,6 +1379,14 @@ func _set_aiming(enabled: bool) -> void:
 
 func _update_weapon_pose() -> void:
 	if _weapon_pivot == null:
+		return
+	if is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held:
+		if _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
+			var hxf := _hand_attach.global_transform.orthonormalized()
+			var hbasis := hxf.basis.rotated(hxf.basis.x.normalized(), -PI * 0.5)
+			var hpos := hxf.origin + hbasis.z * (_kick * 0.045)
+			hbasis = hbasis.rotated(hbasis.x.normalized(), _kick * 0.05)
+			_weapon_pivot.global_transform = Transform3D(hbasis, hpos)
 		return
 	var aim := _aim_dir if _aim_dir.length_squared() > 0.0001 else get_facing_direction()
 	var climbing := climb_vault != null and climb_vault.is_active()

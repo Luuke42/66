@@ -173,42 +173,64 @@ func _build_3d_studio() -> void:
 	studio.name = "Studio3D"
 	vp.add_child(studio)
 
-	# Dark Jedi Temple Chamber Studio Environment with HDR Glow for Lightsaber Blade
+	# Dark Jedi Temple Chamber Studio Environment with AgX, SSAO, SSR & nocturnal sky reflections.
 	var world_env := WorldEnvironment.new()
 	var env := Environment.new()
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.014, 0.022, 0.052)
-	sky_mat.sky_horizon_color = Color(0.095, 0.062, 0.052)
-	sky_mat.ground_bottom_color = Color(0.012, 0.014, 0.024)
-	sky_mat.ground_horizon_color = Color(0.06, 0.045, 0.04)
-	sky.sky_material = sky_mat
+	var sky_shader_path := "res://assets/shaders/coruscant_night_sky.gdshader"
+	if ResourceLoader.exists(sky_shader_path):
+		var sky_sm := ShaderMaterial.new()
+		sky_sm.shader = load(sky_shader_path) as Shader
+		sky.sky_material = sky_sm
+	else:
+		var sky_mat := ProceduralSkyMaterial.new()
+		sky_mat.sky_top_color = Color(0.014, 0.022, 0.052)
+		sky_mat.sky_horizon_color = Color(0.095, 0.062, 0.052)
+		sky_mat.ground_bottom_color = Color(0.012, 0.014, 0.024)
+		sky_mat.ground_horizon_color = Color(0.06, 0.045, 0.04)
+		sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.42
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.08
+	env.ambient_light_energy = 0.44
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.02
+	env.tonemap_white = 8.0
+	env.ssao_enabled = true
+	env.ssao_radius = 0.9
+	env.ssao_intensity = 1.85
+	env.ssr_enabled = true
+	env.ssr_max_steps = 32
 	env.glow_enabled = true
-	env.glow_intensity = 0.92
-	env.glow_strength = 1.12
-	env.glow_bloom = 0.28
-	env.glow_hdr_threshold = 1.0
+	env.glow_normalized = true
+	env.glow_intensity = 0.62
+	env.glow_strength = 0.98
+	env.glow_bloom = 0.14
+	env.glow_hdr_threshold = 1.2
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.008
+	env.volumetric_fog_albedo = Color(0.18, 0.22, 0.34)
+	env.volumetric_fog_length = 24.0
 	world_env.environment = env
 	studio.add_child(world_env)
 
-	# Cinematic 3-point studio lighting
+	# Cinematic 3-point studio lighting with crisp specular reflections.
 	var key_light := DirectionalLight3D.new()
-	key_light.light_color = Color(0.84, 0.90, 1.0)
-	key_light.light_energy = 0.95
+	key_light.light_color = Color(0.86, 0.91, 1.0)
+	key_light.light_energy = 0.92
+	key_light.light_specular = 0.62
 	key_light.shadow_enabled = true
+	key_light.directional_shadow_blend_splits = true
+	key_light.shadow_blur = 1.4
 	key_light.rotation_degrees = Vector3(-32.0, 28.0, 0.0)
 	studio.add_child(key_light)
 
 	var warm_rim := OmniLight3D.new()
-	warm_rim.light_color = Color(1.0, 0.62, 0.28)
-	warm_rim.light_energy = 2.6
+	warm_rim.light_color = Color(1.0, 0.56, 0.22)
+	warm_rim.light_energy = 2.8
+	warm_rim.light_specular = 0.75
 	warm_rim.omni_range = 8.0
 	warm_rim.position = Vector3(-2.1, 2.2, -1.6)
 	warm_rim.shadow_enabled = false
@@ -216,11 +238,59 @@ func _build_3d_studio() -> void:
 
 	var cool_fill := OmniLight3D.new()
 	cool_fill.light_color = Color(0.28, 0.66, 1.0)
-	cool_fill.light_energy = 1.5
+	cool_fill.light_energy = 1.65
+	cool_fill.light_specular = 0.65
 	cool_fill.omni_range = 8.0
 	cool_fill.position = Vector3(2.2, 1.5, 1.4)
 	cool_fill.shadow_enabled = false
 	studio.add_child(cool_fill)
+
+	if DisplayServer.get_name() != "headless":
+		var srp := ReflectionProbe.new()
+		srp.name = "StudioReflectionProbe"
+		srp.position = Vector3(0.0, 1.6, 0.0)
+		srp.size = Vector3(12.0, 8.0, 12.0)
+		srp.box_projection = true
+		srp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+		srp.intensity = 0.9
+		srp.update_mode = ReflectionProbe.UPDATE_ONCE
+		studio.add_child(srp)
+
+		var spark_path := "res://assets/shaders/soft_spark_particle.gdshader"
+		if ResourceLoader.exists(spark_path):
+			var ash := GPUParticles3D.new()
+			ash.name = "StudioAshMotes"
+			ash.amount = 36
+			ash.lifetime = 5.0
+			ash.preprocess = 2.0
+			ash.position = Vector3(0.0, 1.4, 0.0)
+			ash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var pm := ParticleProcessMaterial.new()
+			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+			pm.emission_box_extents = Vector3(2.4, 1.6, 2.4)
+			pm.direction = Vector3(0.15, 0.35, 0.0)
+			pm.spread = 50.0
+			pm.initial_velocity_min = 0.12
+			pm.initial_velocity_max = 0.35
+			pm.gravity = Vector3(0.0, 0.02, 0.0)
+			pm.scale_min = 0.025
+			pm.scale_max = 0.055
+			var g := Gradient.new()
+			g.set_color(0, Color(1.0, 0.65, 0.3, 0.0))
+			g.add_point(0.3, Color(1.0, 0.58, 0.24, 0.55))
+			g.set_color(g.get_point_count() - 1, Color(0.8, 0.45, 0.2, 0.0))
+			var gt := GradientTexture1D.new()
+			gt.gradient = g
+			pm.color_ramp = gt
+			ash.process_material = pm
+			var q := QuadMesh.new()
+			q.size = Vector2(0.06, 0.06)
+			var asm := ShaderMaterial.new()
+			asm.shader = load(spark_path) as Shader
+			asm.set_shader_parameter("core_intensity", 3.0)
+			q.material = asm
+			ash.draw_pass_1 = q
+			studio.add_child(ash)
 
 	# Camera framed so Jedi stands proudly in the left 58% open space
 	_studio_camera = Camera3D.new()

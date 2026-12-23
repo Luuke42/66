@@ -66,6 +66,7 @@ var _lbl_hp_num: Label
 
 var _jedi_bars_box: VBoxContainer
 var _force_bar: ProgressBar
+var _force_fill_style: StyleBoxFlat
 var _push_charge_bar: ProgressBar
 var _lbl_push_charge: Label
 
@@ -273,8 +274,9 @@ func _build_bottom_left_vitals() -> void:
 	_force_bar.min_value = 0.0
 	_force_bar.max_value = 100.0
 	_force_bar.value = 100.0
+	_force_fill_style = _make_bar_fill(COL_CYAN)
 	_force_bar.add_theme_stylebox_override("background", _make_bar_bg())
-	_force_bar.add_theme_stylebox_override("fill", _make_bar_fill(COL_CYAN))
+	_force_bar.add_theme_stylebox_override("fill", _force_fill_style)
 	_jedi_bars_box.add_child(_force_bar)
 
 	_lbl_push_charge = Label.new()
@@ -452,6 +454,7 @@ func _update_player_vitals(delta: float) -> void:
 		var force_sys := _player.get_node_or_null("ForceSystem")
 		var force_pct := 1.0
 		var push_pct := 0.0
+		var refill_flash := 0.0
 		if force_sys != null:
 			var f_cur := _read_float(force_sys, ["force_energy", "force_power", "energy", "stamina"], 100.0)
 			var f_max := maxf(1.0, _read_float(force_sys, ["max_force_energy", "max_force_power", "max_energy", "max_stamina"], 100.0))
@@ -462,7 +465,16 @@ func _update_player_vitals(delta: float) -> void:
 			else:
 				push_pct = clampf(_read_float(force_sys, ["push_charge_ratio", "charge_ratio", "push_charge", "charge_progress"], 0.0), 0.0, 1.0)
 
+			if force_sys.has_method("get_refill_flash_ratio"):
+				refill_flash = clampf(float(force_sys.call("get_refill_flash_ratio")), 0.0, 1.0)
+
 		_force_bar.value = lerpf(_force_bar.value, force_pct * 100.0, clampf(delta * 12.0, 0.0, 1.0))
+		var base_force_col := Color(0.96, 0.56, 0.18, 1.0) if force_pct < 0.20 else COL_CYAN
+		if refill_flash > 0.01:
+			var flash_col := COL_GOLD.lerp(Color.WHITE, 0.35)
+			_force_fill_style.bg_color = base_force_col.lerp(flash_col, refill_flash)
+		else:
+			_force_fill_style.bg_color = base_force_col
 		_push_charge_bar.value = lerpf(_push_charge_bar.value, push_pct * 100.0, clampf(delta * 18.0, 0.0, 1.0))
 		_lbl_push_charge.add_theme_color_override("font_color", COL_CYAN if push_pct > 0.05 else COL_MUTED)
 	else:

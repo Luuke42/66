@@ -29,6 +29,11 @@ func _run_all() -> void:
 	await _test_combat_and_force_mechanics()
 	await _test_trooper_cover_climb_vault_fpv()
 	await _test_temple_level_spawns()
+	await _test_jedi_robe_cloth_physics()
+	await _test_ragdoll_physics()
+	await _test_cathedral_acoustics()
+	await _test_force_unleashed_grip()
+	await _test_jedi_force_economy()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -258,6 +263,7 @@ func _test_combat_and_force_mechanics() -> void:
 	await process_frame
 
 
+
 func _test_trooper_cover_climb_vault_fpv() -> void:
 	print("\n[5] Clone Trooper Cover, 1m Vault, 2m Climb, Roll, FPV & Flashlight")
 	var arena := Node3D.new()
@@ -348,6 +354,7 @@ func _test_trooper_cover_climb_vault_fpv() -> void:
 	await process_frame
 
 
+
 func _test_temple_level_spawns() -> void:
 	print("\n[6] Temple Arena Level Instantiation, Dark Zones & Zero Trick Overlays")
 	if not ResourceLoader.exists("res://scenes/temple_arena.tscn"):
@@ -374,4 +381,459 @@ func _test_temple_level_spawns() -> void:
 		var bad_nodes: Array = hud.find_children("*trick*", "", true, false)
 		_assert(bad_nodes.is_empty(), "Zero trick-overlay nodes in HUD (AGENTS.md)")
 	lvl.queue_free()
+	await process_frame
+
+
+func _test_jedi_robe_cloth_physics() -> void:
+	print("\n[7] Jedi Robe Cloth Physics (Verlet Bones + Hem-Flutter Shader)")
+	var arena := Node3D.new()
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(60, 1, 60)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+
+	# Male Jedi: 4 robe bones + cloth shader bound
+	var jm = jedi_scene.instantiate()
+	jm.jedi_profile = {"body": "male", "head": "human_male_a", "hood": "down", "robe_tint_index": 1, "hilt": "guardian", "blade_color": "blue"}
+	arena.add_child(jm)
+	jm.global_position = Vector3(0, 0.05, 0)
+	for i in 6:
+		await physics_frame
+		await process_frame
+
+	var rc_m = jm.appearance.robe_cloth if jm.appearance != null else null
+	_assert(rc_m != null, "Male Jedi attaches RobeClothModifier")
+	if rc_m != null:
+		var bones_m: PackedStringArray = rc_m.get_tracked_bone_names()
+		_assert(bones_m.size() == 4, "RobeClothModifier tracks all 4 canonical robe bones", str(bones_m))
+		_assert(rc_m.get_cloth_mesh_count() >= 1, "Male Jedi binds Layer 2 cloth ShaderMaterial", "meshes=%d" % rc_m.get_cloth_mesh_count())
+		# Apply a strong Force Push wind gust and step frames to verify measurable deflection with zero NaN
+		rc_m.apply_wind_impulse(Vector3(0.0, 0.0, 16.0))
+		for i in 12:
+			await process_frame
+			await physics_frame
+		var defl: float = rc_m.get_max_deflection_deg()
+		_assert(not is_nan(defl) and defl > 2.0, "Jedi robe deflects measurably under Force gust", "defl=%.2f deg" % defl)
+		var skel_m: Skeleton3D = jm.skeleton
+		if skel_m != null:
+			_assert(rc_m.get_index() == skel_m.get_child_count() - 1, "RobeClothModifier is last Skeleton3D modifier")
+
+	# Sentinel Jedi: shader bound
+	var js = jedi_scene.instantiate()
+	js.jedi_profile = {"body": "sentinel", "head": "human_male_b", "hood": "down", "robe_tint_index": 0, "hilt": "sentinel", "blade_color": "yellow"}
+	arena.add_child(js)
+	js.global_position = Vector3(3.0, 0.05, 0)
+	for i in 4:
+		await process_frame
+	var rc_s = js.appearance.robe_cloth if js.appearance != null else null
+	_assert(rc_s != null and rc_s.get_cloth_mesh_count() >= 1, "Sentinel Jedi binds Layer 2 cloth ShaderMaterial")
+
+	# Armored Jedi: bone physics ONLY, zero vertex shader ripple on armor mesh
+	var ja = jedi_scene.instantiate()
+	ja.jedi_profile = {"body": "armored", "head": "jedi_armored_helmet", "hood": "down", "robe_tint_index": 0, "hilt": "guardian", "blade_color": "blue"}
+	arena.add_child(ja)
+	ja.global_position = Vector3(-3.0, 0.05, 0)
+	for i in 4:
+		await process_frame
+	var rc_a = ja.appearance.robe_cloth if ja.appearance != null else null
+	_assert(rc_a != null and rc_a.get_tracked_bone_names().size() == 4, "Armored Jedi runs bone cloth physics on kama")
+	_assert(rc_a != null and rc_a.get_cloth_mesh_count() == 0, "Armored Jedi disables vertex cloth shader on combined armor mesh", "meshes=%d" % (rc_a.get_cloth_mesh_count() if rc_a != null else -1))
+
+	arena.queue_free()
+	await process_frame
+
+
+
+func _test_ragdoll_physics() -> void:
+	print("\n[8] Jolt Physics Ragdoll (Fallen Death, Wall Slam & Living Recovery)")
+	var arena := Node3D.new()
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80, 1, 80)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	# Wall at z = -4.0 for high-speed thrown slam test
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var wcol := CollisionShape3D.new()
+	var wbox := BoxShape3D.new()
+	wbox.size = Vector3(12, 6, 1)
+	wcol.shape = wbox
+	wcol.position = Vector3(0, 3, -4.0)
+	wall.add_child(wcol)
+	arena.add_child(wall)
+
+	var trooper_scene: PackedScene = load("res://scenes/characters/trooper.tscn")
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+
+	# 1. Lethal trooper hit -> permanent 11-limb ragdoll settling on floor
+	var t_dead = trooper_scene.instantiate()
+	arena.add_child(t_dead)
+	t_dead.global_position = Vector3(4.0, 0.05, 0.0)
+	for i in 6:
+		await physics_frame
+	_assert(t_dead.ragdoll_system != null and t_dead.ragdoll_system.get_bone_count() >= 10, "Trooper builds 10+ limb PhysicalBone3D ragdoll", "bones=%d" % (t_dead.ragdoll_system.get_bone_count() if t_dead.ragdoll_system != null else 0))
+	t_dead.apply_damage(120.0, null, Vector3(4.0, 1.2, 0.0), Vector3(0.0, 1.5, 5.0))
+	_assert(t_dead.is_dead and t_dead.is_ragdoll_active(), "Lethal hit activates Trooper ragdoll")
+	_assert(t_dead.collision_layer == 0 and t_dead.collision_mask == 0, "Standing capsule disabled during dead ragdoll")
+	for i in 50:
+		await physics_frame
+	var hips_y: float = t_dead.ragdoll_system.get_hips_world_position().y
+	_assert(hips_y > -0.2 and hips_y < 1.2, "Dead Trooper ragdoll settles onto Temple floor", "hips_y=%.2f" % hips_y)
+
+	# 2. Living trooper thrown moderately -> ragdolls, lands, recovers standing + restores collision
+	var t_throw = trooper_scene.instantiate()
+	arena.add_child(t_throw)
+	t_throw.global_position = Vector3(-6.0, 0.05, 0.0)
+	for i in 6:
+		await physics_frame
+	t_throw.apply_force_impulse(Vector3(0.0, 2.5, 7.2), null)
+	_assert(t_throw.is_ragdoll_active() and not t_throw.is_dead, "Force-thrown living Trooper enters live ragdoll")
+	for i in 220:
+		await physics_frame
+		if not t_throw.is_ragdoll_active():
+			break
+	_assert(t_throw.is_dead or not t_throw.is_ragdoll_active(), "Thrown Trooper either dies from impact or recovers cleanly")
+	if not t_throw.is_dead:
+		_assert(t_throw.collision_layer == 2, "Recovered Trooper restores standing capsule collision layer", "layer=%d" % t_throw.collision_layer)
+
+	# 3. High-speed Force throw into wall registers slam impact damage
+	var t_slam = trooper_scene.instantiate()
+	arena.add_child(t_slam)
+	t_slam.global_position = Vector3(0.0, 0.2, -1.2)
+	for i in 6:
+		await physics_frame
+	var slam_hp_before: float = t_slam.health
+	t_slam.apply_force_impulse(Vector3(0.0, 1.5, -22.0), null)
+	var impact_seen := false
+	for i in 45:
+		await physics_frame
+		if t_slam.health < slam_hp_before or t_slam.is_dead:
+			impact_seen = true
+			break
+	_assert(impact_seen, "High-speed Force-thrown ragdoll deals wall slam impact damage", "hp=%.1f dead=%s" % [t_slam.health, str(t_slam.is_dead)])
+
+	# 4. Jedi death activates ragdoll while RobeClothModifier remains last on Skeleton3D
+	var j_dead = jedi_scene.instantiate()
+	arena.add_child(j_dead)
+	j_dead.global_position = Vector3(8.0, 0.05, 0.0)
+	for i in 6:
+		await physics_frame
+	j_dead.apply_damage(999.0, null, Vector3(8.0, 1.2, 0.0), Vector3(0.0, 1.5, 6.0))
+	_assert(j_dead.is_dead and j_dead.is_ragdoll_active(), "Lethal hit activates Jedi ragdoll")
+	if j_dead.skeleton != null and j_dead.appearance != null and j_dead.appearance.robe_cloth != null:
+		_assert(j_dead.appearance.robe_cloth.get_index() == j_dead.skeleton.get_child_count() - 1, "RobeClothModifier remains after PhysicalBoneSimulator3D on fallen Jedi")
+	for i in 30:
+		await physics_frame
+	var j_hips_y: float = j_dead.ragdoll_system.get_hips_world_position().y
+	_assert(j_hips_y > -0.2 and j_hips_y < 1.3, "Fallen Jedi ragdoll stays above floor", "hips_y=%.2f" % j_hips_y)
+
+	arena.queue_free()
+	await process_frame
+
+
+
+func _test_cathedral_acoustics() -> void:
+	print("\n[9] Multi-Room Cathedral Acoustics & Temple Scale")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var req_buses: PackedStringArray = audio_mgr.call("get_acoustic_bus_names")
+	for bus_name in req_buses:
+		_assert(AudioServer.get_bus_index(bus_name) >= 0, "AudioServer bus registered: %s" % bus_name)
+	var hall_idx := AudioServer.get_bus_index("SFX_Cathedral_Hall")
+	_assert(hall_idx >= 0 and AudioServer.get_bus_effect_count(hall_idx) >= 2, "SFX_Cathedral_Hall carries Reverb + Delay")
+	var dist_idx := AudioServer.get_bus_index("SFX_Distant_Echo")
+	_assert(dist_idx >= 0 and AudioServer.get_bus_effect_count(dist_idx) >= 3, "SFX_Distant_Echo carries LowPass + Reverb + Delay")
+	var direct_sz: int = int(audio_mgr.call("get_direct_pool_size"))
+	var echo_sz: int = int(audio_mgr.call("get_echo_pool_size"))
+	_assert(direct_sz >= 48 and echo_sz >= 16, "Expanded 3D audio pools ready (48 direct, 16 echo)", "direct=%d echo=%d" % [direct_sz, echo_sz])
+	var first_p := audio_mgr.get_node_or_null("Pool3D_0") as AudioStreamPlayer3D
+	_assert(first_p != null and first_p.max_distance >= 130.0, "Direct 3D pool max_distance spans multi-room hall (>=130m)")
+	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(0.0, 1.0, 38.0))) == "SFX_Exterior", "Terrace routes to SFX_Exterior")
+	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(-28.0, 1.0, 0.0))) == "SFX_Cloister", "Map Room routes to SFX_Cloister")
+	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(0.0, 1.0, 0.0))) == "SFX_Cathedral_Hall", "Grand Hall routes to SFX_Cathedral_Hall")
+	var delay_68m: float = float(audio_mgr.call("compute_echo_delay_sec", 68.6))
+	_assert(absf(delay_68m - 0.20) < 0.01, "Speed-of-sound echo delay ~0.20s at 68.6m", "got=%.3f" % delay_68m)
+
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	await process_frame
+	var az_root: Node = lvl.get_node_or_null("AcousticZones")
+	_assert(az_root != null and az_root.get_child_count() == 5, "Temple spawns all 5 Area3D acoustic reverb zones", "got=%d" % (az_root.get_child_count() if az_root != null else 0))
+	lvl.queue_free()
+	await process_frame
+
+
+func _test_force_unleashed_grip() -> void:
+	print("\n[10] Force Unleashed Grip (Spin, Orbiting Debris, Panic-Fire Recoil, 100% Wall Slam & Fall Damage)")
+	var arena := Node3D.new()
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80, 1, 80)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	# Wide solid wall at z = -5.0 for Force-Grip wall slam tests.
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var wcol := CollisionShape3D.new()
+	var wbox := BoxShape3D.new()
+	wbox.size = Vector3(40, 10, 1)
+	wcol.shape = wbox
+	wcol.position = Vector3(0, 5, -5.0)
+	wall.add_child(wcol)
+	arena.add_child(wall)
+
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+	var trooper_scene: PackedScene = load("res://scenes/characters/trooper.tscn")
+
+	# A. Grab aura + orbiting debris + lateral movement spin + panic-fire recoil spin
+	var jedi = jedi_scene.instantiate()
+	var t = trooper_scene.instantiate()
+	arena.add_child(jedi)
+	arena.add_child(t)
+	jedi.global_position = Vector3(0.0, 0.05, 2.0)
+	t.global_position = Vector3(0.0, 0.05, -1.0)
+	for i in 6:
+		await physics_frame
+
+	var grabbed = jedi.force.grab_begin(Vector3(0.0, 0.0, -1.0))
+	_assert(grabbed == t and t.is_force_grabbed, "Force Grip suspends target Trooper")
+	var aura = t.get_force_grip_aura()
+	_assert(aura != null and aura.get_shard_count() >= 10, "ForceGripAura attaches 10+ orbiting debris shards", "count=%d" % (aura.get_shard_count() if aura != null else -1))
+
+	for i in 35:
+		jedi.force.restore_energy(100.0)
+		jedi.force.grab_update(Vector2(1.0, 0.0), Vector2(0.0, -0.5), Basis.IDENTITY, 1.0 / 60.0)
+		await physics_frame
+	var spin_vel: float = t.get_force_angular_velocity().length()
+	var spin_ang: float = t.get_force_spin_angle()
+	_assert(spin_vel > 0.5 and spin_ang > 0.08, "Moving Force-gripped Trooper induces 3D spin", "ang_vel=%.2f rad/s angle=%.2f rad" % [spin_vel, spin_ang])
+
+	for i in 80:
+		jedi.force.restore_energy(100.0)
+		if int(t._grab_panic_shots_fired) >= 1:
+			break
+		await physics_frame
+	_assert(int(t._grab_panic_shots_fired) >= 1, "Grabbed AI Trooper panic-fires DC-15S", "shots=%d" % int(t._grab_panic_shots_fired))
+	_assert(t.get_force_angular_velocity().length() > 0.5, "Panic-fire recoil keeps Force-gripped Trooper spinning", "ang_vel=%.2f" % t.get_force_angular_velocity().length())
+
+	# B. 100% lethal Force-Grip throw into wall + aura cleanup
+	var wall_res := {"seen": false, "dmg": 0.0}
+	t.thrown_impact.connect(func(_spd: float, dmg: float):
+		wall_res["seen"] = true
+		wall_res["dmg"] = maxf(float(wall_res["dmg"]), dmg)
+	)
+	jedi.force.grab_throw(Vector3(0.0, 0.05, -1.0))
+	_assert(t.get_force_grip_aura() == null, "ForceGripAura detaches/scatters cleanly on throw")
+	for i in 45:
+		await physics_frame
+		if t.is_dead:
+			break
+	_assert(bool(wall_res["seen"]), "Force-Grip wall throw triggers thrown_impact", "dmg=%.1f" % float(wall_res["dmg"]))
+	_assert(t.is_dead and t.health <= 0.0, "Force-Grip wall throw deals 100% lethal slam damage", "hp=%.1f dead=%s" % [t.health, str(t.is_dead)])
+
+	# C1. Guaranteed fall damage from 3.8 m Force-Grip drop
+	var t_fall = trooper_scene.instantiate()
+	arena.add_child(t_fall)
+	t_fall.global_position = Vector3(8.0, 0.05, 0.0)
+	for i in 4:
+		await physics_frame
+	var fall_res := {"seen": false, "dmg": 0.0}
+	t_fall.thrown_impact.connect(func(_spd: float, dmg: float):
+		fall_res["seen"] = true
+		fall_res["dmg"] = maxf(float(fall_res["dmg"]), dmg)
+	)
+	t_fall.enter_force_grab(jedi)
+	t_fall.global_position = Vector3(8.0, 3.8, 0.0)
+	t_fall.set_force_target_position(Vector3(8.0, 3.8, 0.0))
+	for i in 4:
+		await physics_frame
+	t_fall.exit_force_grab(Vector3.ZERO)
+	for i in 90:
+		await physics_frame
+		if bool(fall_res["seen"]) and t_fall.health < t_fall.max_health:
+			break
+	_assert(bool(fall_res["seen"]) and t_fall.health < t_fall.max_health, "3.8m Force-Grip drop deals fall damage", "hp=%.1f/%.1f dmg=%.1f" % [t_fall.health, t_fall.max_health, float(fall_res["dmg"])])
+
+	# C2. 100% lethal fall damage from 5.8 m Force-Grip drop
+	var t_fall_lethal = trooper_scene.instantiate()
+	arena.add_child(t_fall_lethal)
+	t_fall_lethal.global_position = Vector3(12.0, 0.05, 0.0)
+	for i in 4:
+		await physics_frame
+	t_fall_lethal.enter_force_grab(jedi)
+	t_fall_lethal.global_position = Vector3(12.0, 5.8, 0.0)
+	t_fall_lethal.set_force_target_position(Vector3(12.0, 5.8, 0.0))
+	for i in 4:
+		await physics_frame
+	t_fall_lethal.exit_force_grab(Vector3.ZERO)
+	for i in 110:
+		await physics_frame
+		if t_fall_lethal.is_dead:
+			break
+	_assert(t_fall_lethal.is_dead, "5.8m Force-Grip drop deals 100% lethal fall damage", "hp=%.1f dead=%s" % [t_fall_lethal.health, str(t_fall_lethal.is_dead)])
+
+	# D. Direct slam into wall while still held in Force Grip
+	var t_held_slam = trooper_scene.instantiate()
+	arena.add_child(t_held_slam)
+	t_held_slam.global_position = Vector3(0.0, 1.5, -3.4)
+	for i in 4:
+		await physics_frame
+	t_held_slam.enter_force_grab(jedi)
+	t_held_slam.set_force_target_position(Vector3(0.0, 1.5, -8.5))
+	for i in 30:
+		await physics_frame
+		if t_held_slam.health < t_held_slam.max_health or t_held_slam.is_dead:
+			break
+	_assert(t_held_slam.health < t_held_slam.max_health or t_held_slam.is_dead, "Slamming held Trooper directly into wall deals slam damage", "hp=%.1f dead=%s" % [t_held_slam.health, str(t_held_slam.is_dead)])
+
+	arena.queue_free()
+	await process_frame
+
+
+func _test_jedi_force_economy() -> void:
+	print("\n[11] Jedi Force Energy Economy (Zero-Cost Saber, Block Drain, Guard Break, Regen Pause & Kill Refills)")
+	var arena := Node3D.new()
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80, 1, 80)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+	var trooper_scene: PackedScene = load("res://scenes/characters/trooper.tscn")
+	var bolt_scene: PackedScene = load("res://scenes/combat/blaster_bolt.tscn")
+
+	var jedi = jedi_scene.instantiate()
+	var shooter = trooper_scene.instantiate()
+	arena.add_child(jedi)
+	arena.add_child(shooter)
+	jedi.global_position = Vector3(0.0, 0.05, 0.0)
+	shooter.global_position = Vector3(0.0, 0.05, -30.0)
+	var shooter_ai := shooter.get_node_or_null("TrooperAI")
+	if shooter_ai != null:
+		shooter_ai.queue_free()
+	for i in 4:
+		await physics_frame
+
+	var f = jedi.force
+	_assert(is_equal_approx(f.force_energy, 100.0), "Jedi starts with 100 Force energy")
+
+	# 1. Saber swings (light & heavy) cost 0 Force
+	jedi._start_light_attack()
+	var e_after_light: float = f.force_energy
+	jedi._end_attack()
+	jedi._start_heavy_attack()
+	var e_after_heavy: float = f.force_energy
+	jedi._end_attack()
+	_assert(is_equal_approx(e_after_light, 100.0) and is_equal_approx(e_after_heavy, 100.0), "Light and heavy saber attacks cost 0 Force", "light=%.1f heavy=%.1f" % [e_after_light, e_after_heavy])
+
+	# 2. Timed Perfect Deflect costs 0 Force
+	var bolt = bolt_scene.instantiate()
+	arena.add_child(bolt)
+	bolt.launch(Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, 1.0), shooter, "trooper")
+	bolt.set_physics_process(false)
+	jedi.ai_defend_tap(0.5)
+	var p_res: String = jedi.try_deflect_bolt(bolt)
+	_assert(p_res == "perfect" and is_equal_approx(f.force_energy, 100.0), "Timed Perfect Deflect costs 0 Force", "res=%s energy=%.1f" % [p_res, f.force_energy])
+
+	# 3. Held block drains 10 Force per bolt
+	jedi.set("_defend_press_time", (Time.get_ticks_msec() / 1000.0) - 0.5)
+	jedi.is_defending = true
+	jedi._ai_defend_hold = true
+	var b_res: String = jedi.try_deflect_bolt(bolt)
+	_assert(b_res == "block" and is_equal_approx(f.force_energy, 90.0), "Held L1 block drains 10 Force per bolt", "res=%s energy=%.1f" % [b_res, f.force_energy])
+	bolt.free()
+
+	# 4. Regen pauses while defending
+	for i in 60:
+		await physics_frame
+	_assert(is_equal_approx(f.force_energy, 90.0), "Force regen pauses while holding L1 defend", "energy=%.1f" % f.force_energy)
+
+	# 5. Regen waits 0.75 s delay after spending, then resumes
+	jedi.ai_defend_hold(false)
+	jedi._ai_defend_timer = 0.0
+	jedi.is_defending = false
+	f._spend(10.0)
+	for i in 18:
+		await physics_frame
+	var e_delay: float = f.force_energy
+	for i in 60:
+		await physics_frame
+	_assert(is_equal_approx(e_delay, 80.0) and f.force_energy > 88.0, "Force regens after guard drops and 0.75s delay expires", "delay=%.1f end=%.1f" % [e_delay, f.force_energy])
+
+	# 6. Guard Break at < 10 Force
+	var gb_bolt = bolt_scene.instantiate()
+	arena.add_child(gb_bolt)
+	gb_bolt.launch(Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, 1.0), shooter, "trooper")
+	gb_bolt.set_physics_process(false)
+	var gb_res := {"broken": false}
+	f.guard_broken.connect(func(): gb_res["broken"] = true)
+	f.force_energy = 5.0
+	jedi.set("_defend_press_time", (Time.get_ticks_msec() / 1000.0) - 0.5)
+	jedi.is_defending = true
+	jedi._ai_defend_hold = true
+	var break_res: String = jedi.try_deflect_bolt(gb_bolt)
+	gb_bolt.free()
+	_assert(break_res == "none" and bool(gb_res["broken"]), "Held block below 10 Force triggers Guard Break", "res=%s broken=%s" % [break_res, str(gb_res["broken"])])
+	_assert(is_equal_approx(f.force_energy, 0.0) and not jedi.is_defending and jedi.stun_timer > 0.0, "Guard Break zeroes Force, drops guard, and stuns Jedi", "e=%.1f def=%s stun=%.2f" % [f.force_energy, str(jedi.is_defending), jedi.stun_timer])
+
+	# 7. Kill refills (+25 saber, +20 deflect, +15 force) and clears regen delay
+	f.force_energy = 20.0
+	f._regen_block = 0.75
+	var t_saber = trooper_scene.instantiate()
+	arena.add_child(t_saber)
+	t_saber.global_position = Vector3(2.0, 0.05, -2.0)
+	await physics_frame
+	t_saber.apply_damage(120.0, jedi)
+	_assert(is_equal_approx(f.force_energy, 45.0) and is_equal_approx(f._regen_block, 0.0), "Saber kill refills +25 Force and clears regen delay", "e=%.1f delay=%.2f" % [f.force_energy, f._regen_block])
+
+	f._regen_block = 0.75
+	var t_deflect = trooper_scene.instantiate()
+	arena.add_child(t_deflect)
+	t_deflect.global_position = Vector3(4.0, 0.05, -2.0)
+	await physics_frame
+	t_deflect.set_pending_damage_kind("deflect")
+	t_deflect.apply_damage(120.0, jedi)
+	_assert(is_equal_approx(f.force_energy, 65.0) and is_equal_approx(f._regen_block, 0.0), "Deflect kill refills +20 Force and clears regen delay", "e=%.1f delay=%.2f" % [f.force_energy, f._regen_block])
+
+	f._regen_block = 0.75
+	var t_force = trooper_scene.instantiate()
+	arena.add_child(t_force)
+	t_force.global_position = Vector3(6.0, 0.05, -2.0)
+	await physics_frame
+	t_force.set_pending_damage_kind("force")
+	t_force.apply_damage(120.0, jedi)
+	_assert(is_equal_approx(f.force_energy, 80.0) and is_equal_approx(f._regen_block, 0.0), "Force kill refills +15 Force and clears regen delay", "e=%.1f delay=%.2f" % [f.force_energy, f._regen_block])
+	_assert(f.get_refill_flash_ratio() > 0.5, "Kill refill triggers HUD bar pulse flash", "flash=%.2f" % f.get_refill_flash_ratio())
+
+	arena.queue_free()
 	await process_frame

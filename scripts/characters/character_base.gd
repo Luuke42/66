@@ -27,7 +27,9 @@ const LAYER_WORLD := 1
 const LAYER_CHARACTER := 2
 const LAYER_PROP := 4
 const LAYER_PROJECTILE := 8
+const LAYER_RAGDOLL := 16
 const CHARACTER_COLLISION_MASK := LAYER_WORLD | LAYER_CHARACTER | LAYER_PROP
+const RAGDOLL_LAUNCH_SPEED := 6.5
 
 const CAPSULE_RADIUS := 0.36
 const CAPSULE_HEIGHT := 1.80
@@ -37,9 +39,16 @@ const AIM_ORIGIN_HEIGHT := 1.45
 const AIM_ORIGIN_HEIGHT_CROUCH := 1.0
 const CHEST_HEIGHT := 1.2
 
-const THROWN_LETHAL_SPEED := 8.5
-const THROWN_DAMAGE_BASE_SPEED := 6.0
-const THROWN_DAMAGE_PER_MPS := 14.0
+const THROWN_LETHAL_SPEED := 6.5
+const THROWN_DAMAGE_BASE_SPEED := 4.0
+const THROWN_DAMAGE_PER_MPS := 16.0
+const FORCE_THROW_WALL_LETHAL_SPEED := 12.5
+const FORCE_GRAB_SLAM_SPEED := 5.5
+const FALL_DAMAGE_MIN_HEIGHT := 2.0
+const FALL_DAMAGE_LETHAL_HEIGHT := 5.2
+const FALL_DAMAGE_MIN_SPEED := 5.2
+const FORCE_SPIN_MAX_RAD_S := 11.0
+const FORCE_SPIN_PIVOT := Vector3(0.0, 0.95, 0.0)
 const THROWN_MAX_TIME := 4.0
 const THROWN_GROUND_FRICTION := 14.0
 const THROWN_RECOVER_SPEED := 2.2
@@ -100,6 +109,7 @@ var skeleton: Skeleton3D
 var anim_player: AnimationPlayer
 var camera_rig: CameraRig
 var collision_shape: CollisionShape3D
+var ragdoll_system: RagdollSystem
 
 ## Generic state shared with subclasses / AI.
 var invulnerable_timer: float = 0.0
@@ -118,6 +128,21 @@ var _force_has_target: bool = false
 var _thrown_timer: float = 0.0
 var _thrown_elapsed: float = 0.0
 var _impact_cooldown: float = 0.0
+var _last_hit_pos: Vector3 = Vector3.ZERO
+var _last_knockback: Vector3 = Vector3.ZERO
+var _pending_damage_kind: String = ""
+var _ragdoll_prev_vel: Vector3 = Vector3.ZERO
+var _ragdoll_vel_prev2: Vector3 = Vector3.ZERO
+var _ragdoll_settle_time: float = 0.0
+var _force_spin_basis: Basis = Basis.IDENTITY
+var _force_ang_vel: Vector3 = Vector3.ZERO
+var _force_prev_vel: Vector3 = Vector3.ZERO
+var _force_float_time: float = 0.0
+var _force_aura: ForceGripAura = null
+var _thrown_peak_y: float = 0.0
+var _wall_impact_taken: bool = false
+var _fall_impact_taken: bool = false
+var _dead_floor_thud_done: bool = false
 var _hitstop_timer: float = 0.0
 var _anim_speed_before_hitstop: float = 1.0
 var _current_anim: String = ""
@@ -180,8 +205,10 @@ func _physics_process(delta: float) -> void:
 	elif _thrown_timer > 0.0:
 		_process_thrown(delta)
 	elif stun_timer > 0.0:
+		_reset_visual_root_pose(delta)
 		_process_stunned(delta)
 	else:
+		_reset_visual_root_pose(delta)
 		_physics_tick(delta)
 		move_and_slide()
 		_post_move(delta)
@@ -295,6 +322,18 @@ func refresh_visual_nodes() -> void:
 		anim_player.add_animation_library("", AnimationLibrary.new())
 	_absorb_embedded_animation_players()
 	_retarget_library_to_skeleton()
+	_ensure_ragdoll_system()
+
+
+func _ensure_ragdoll_system() -> void:
+	if ragdoll_system == null or not is_instance_valid(ragdoll_system):
+		ragdoll_system = get_node_or_null("RagdollSystem") as RagdollSystem
+	if ragdoll_system == null:
+		ragdoll_system = RagdollSystem.new()
+		ragdoll_system.name = "RagdollSystem"
+		add_child(ragdoll_system)
+	if skeleton != null and not ragdoll_system.is_active():
+		ragdoll_system.bind_skeleton(skeleton, self)
 
 
 func _find_first_skeleton(root: Node) -> Skeleton3D:
@@ -565,30 +604,39 @@ func _play_team_anim(suffixes: PackedStringArray, blend: float = 0.1, force_rest
 # DAMAGE, HIT-STOP & DEATH
 # ==============================================================================
 
+func set_pending_damage_kind(kind: String) -> void:
+	_pending_damage_kind = kind
+
+
 func apply_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
-	if is_dead or amount <= 0.0:
-		return
-	if invulnerable_timer > 0.0:
+	if is_dead or amount <= 0.0 or invulnerable_timer > 0.0:
+		_pending_damage_kind = ""
 		return
 	match _damage_routing(attacker):
 		1:
+			_pending_damage_kind = ""
 			_forward_damage_to_server(amount, attacker, hit_pos, knockback)
 			return
 		2:
+			_pending_damage_kind = ""
 			return
 	_apply_damage_local(amount, attacker, hit_pos, knockback)
 
 
 func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
+	var damage_kind := _pending_damage_kind
+	_pending_damage_kind = ""
 	if is_dead:
 		return
 	health = maxf(0.0, health - amount)
 	last_attacker = attacker
+	_last_hit_pos = hit_pos
+	_last_knockback = knockback
 	health_changed.emit(health, max_health)
 	if health <= 0.0:
 		if knockback.length_squared() > 0.01:
 			velocity += knockback
-		_die(attacker)
+		_die(attacker, damage_kind)
 	else:
 		if knockback.length_squared() > 0.01:
 			_apply_knockback(knockback, attacker)
@@ -654,12 +702,18 @@ func kill(killer: Node = null) -> void:
 		_apply_damage_local(health + 1.0, killer, global_position, Vector3.ZERO)
 
 
-func _die(killer: Node) -> void:
+func _die(killer: Node, damage_kind: String = "") -> void:
 	if is_dead:
 		return
 	is_dead = true
 	health = 0.0
 	var was_suspended := is_force_grabbed or is_force_held
+	var kill_kind := damage_kind
+	if kill_kind == "":
+		if _wall_impact_taken or _fall_impact_taken or _thrown_timer > 0.0 or was_suspended:
+			kill_kind = "force"
+		else:
+			kill_kind = "saber"
 	is_force_grabbed = false
 	is_force_held = false
 	force_holder = null
@@ -668,12 +722,38 @@ func _die(killer: Node) -> void:
 	is_sprinting = false
 	stun_timer = 0.0
 	if was_suspended:
+		_release_force_aura(velocity)
 		force_state_changed.emit(false, false)
-	# Corpses keep colliding with the world only.
-	collision_layer = 0
-	collision_mask = LAYER_WORLD
 	_end_hitstop()
+	if is_player_controlled and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.is_first_person:
+		camera_rig.set_first_person(false)
+	var ragdoll_started := false
+	if ragdoll_system != null and is_instance_valid(ragdoll_system):
+		var launch_vel := velocity.limit_length(28.0)
+		var impulse := _last_knockback * 26.0
+		if impulse.length_squared() < 1.0 and launch_vel.length_squared() > 4.0:
+			impulse = launch_vel * 16.0
+		ragdoll_started = ragdoll_system.start_ragdoll(launch_vel, _last_hit_pos, impulse, true, _force_ang_vel)
+		_ragdoll_prev_vel = launch_vel
+		_ragdoll_vel_prev2 = launch_vel
+		_dead_floor_thud_done = false
+		_reset_visual_root_pose(0.0, true)
+	if ragdoll_started:
+		# Disable the standing capsule completely so corpses never block living actors or float.
+		collision_layer = 0
+		collision_mask = 0
+	else:
+		# Fallback when no full skeleton is present (keeps colliding with the world only).
+		collision_layer = 0
+		collision_mask = LAYER_WORLD
 	_on_death(killer)
+	if ragdoll_started and anim_player != null and is_instance_valid(anim_player):
+		# _on_death() may call play_anim("death"); keep anim paused while ragdoll owns the skeleton.
+		anim_player.pause()
+	if killer != null and is_instance_valid(killer) and killer != self and killer.has_method("notify_enemy_killed"):
+		var killer_char := killer as CharacterBase
+		if killer_char == null or killer_char.team != team:
+			killer.call("notify_enemy_killed", kill_kind)
 	_register_death_with_match()
 	died.emit(self, killer)
 	_net_push_health()
@@ -741,31 +821,122 @@ func set_force_target_velocity(vel: Vector3) -> void:
 	_force_has_target = false
 
 
-## Launches the character ballistically (Force Push, big knockback). Impacts above 8.5 m/s deal damage.
+## Launches the character ballistically (Force Push, big knockback). Impacts above 6.5 m/s deal damage.
 func apply_force_impulse(vel: Vector3, source: Node = null) -> void:
-	if is_force_grabbed or is_force_held:
+	var was_suspended := is_force_grabbed or is_force_held
+	if was_suspended:
 		is_force_grabbed = false
 		is_force_held = false
 		force_holder = null
 		_force_has_target = false
+		_release_force_aura(vel)
 		force_state_changed.emit(false, false)
 	velocity = vel
 	thrower = source
 	_thrown_timer = THROWN_MAX_TIME
 	_thrown_elapsed = 0.0
-	_impact_cooldown = 0.05
+	_impact_cooldown = 0.0
+	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y) if was_suspended else global_position.y
+	_wall_impact_taken = false
+	_fall_impact_taken = false
+	_dead_floor_thud_done = false
 	stun_timer = 0.0
 	is_sprinting = false
 	is_defending = false
+	if vel.length() >= RAGDOLL_LAUNCH_SPEED and ragdoll_system != null and is_instance_valid(ragdoll_system):
+		var carry_ang := _force_ang_vel
+		_reset_visual_root_pose(0.0, true)
+		var started := ragdoll_system.start_ragdoll(vel, get_chest_position(), vel * 22.0, is_dead, carry_ang)
+		if started:
+			collision_layer = 0
+			collision_mask = 0
+			_ragdoll_prev_vel = vel
+			_ragdoll_vel_prev2 = vel
+			_ragdoll_settle_time = 0.0
+			return
 	if not is_dead:
 		_play_team_anim(PackedStringArray(["force_thrown", "thrown", "force_grabbed"]), 0.08, true)
+
+
+## Adds angular spin (and optional linear recoil kick) while suspended in Force Grip.
+func add_force_spin_impulse(ang_impulse: Vector3, linear_kick: Vector3 = Vector3.ZERO) -> void:
+	_force_ang_vel = (_force_ang_vel + ang_impulse).limit_length(FORCE_SPIN_MAX_RAD_S)
+	if linear_kick.length_squared() > 0.0001:
+		velocity += linear_kick
+
+
+func get_force_angular_velocity() -> Vector3:
+	return _force_ang_vel
+
+
+func get_force_spin_angle() -> float:
+	return Basis.IDENTITY.get_rotation_quaternion().angle_to(_force_spin_basis.get_rotation_quaternion())
+
+
+func get_force_grip_aura() -> ForceGripAura:
+	return _force_aura
+
+
+func _attach_force_aura() -> void:
+	if _force_aura != null and is_instance_valid(_force_aura):
+		_force_aura.scatter_and_free(Vector3.ZERO)
+		_force_aura = null
+	var aura := VfxManager.create_force_grip_aura()
+	if aura == null:
+		return
+	aura.position = Vector3(0.0, 1.05, 0.0)
+	add_child(aura)
+	_force_aura = aura
+
+
+func _release_force_aura(throw_vel: Vector3) -> void:
+	if _force_aura != null and is_instance_valid(_force_aura):
+		_force_aura.scatter_and_free(throw_vel)
+	_force_aura = null
+
+
+func _reset_visual_root_pose(delta: float, instant: bool = false) -> void:
+	if visual_root == null or not is_instance_valid(visual_root):
+		return
+	var base_basis := Basis(Vector3.UP, PI)
+	if instant:
+		_force_spin_basis = Basis.IDENTITY
+		_force_ang_vel = Vector3.ZERO
+		visual_root.basis = base_basis
+		visual_root.position = Vector3.ZERO
+		return
+	if _force_spin_basis.get_rotation_quaternion().angle_to(Quaternion.IDENTITY) < 0.002 and visual_root.position.length_squared() < 0.00001:
+		if _force_ang_vel.length_squared() > 0.0001:
+			_force_ang_vel = Vector3.ZERO
+		return
+	var t := 1.0 - exp(-10.0 * maxf(delta, 0.0))
+	var q := _force_spin_basis.get_rotation_quaternion().slerp(Quaternion.IDENTITY, t).normalized()
+	_force_spin_basis = Basis(q).orthonormalized()
+	_force_ang_vel = _force_ang_vel.lerp(Vector3.ZERO, t)
+	visual_root.basis = _force_spin_basis * base_basis
+	visual_root.position = FORCE_SPIN_PIVOT - (_force_spin_basis * FORCE_SPIN_PIVOT)
 
 
 func is_thrown() -> bool:
 	return _thrown_timer > 0.0
 
 
+func is_ragdoll_active() -> bool:
+	return ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.is_active()
+
+
+func get_camera_follow_position() -> Vector3:
+	if is_ragdoll_active():
+		return ragdoll_system.get_hips_world_position()
+	return global_position
+
+
 func _enter_force_suspension(holder: Node3D) -> void:
+	if is_ragdoll_active():
+		ragdoll_system.stop_ragdoll_with_blend(0.18)
+		collision_layer = LAYER_CHARACTER
+		collision_mask = CHARACTER_COLLISION_MASK
+		_reset_visual_root_pose(0.0, true)
 	force_holder = holder
 	thrower = holder
 	_force_has_target = false
@@ -775,6 +946,15 @@ func _enter_force_suspension(holder: Node3D) -> void:
 	is_sprinting = false
 	is_defending = false
 	velocity = velocity * 0.25 + Vector3.UP * 1.6
+	_force_spin_basis = Basis.IDENTITY
+	_force_ang_vel = Vector3(randf_range(-0.5, 0.5), randf_range(-1.6, 1.6), randf_range(-0.5, 0.5))
+	_force_prev_vel = velocity
+	_force_float_time = 0.0
+	_thrown_peak_y = global_position.y
+	_wall_impact_taken = false
+	_fall_impact_taken = false
+	_dead_floor_thud_done = false
+	_attach_force_aura()
 	_on_force_state_changed()
 	force_state_changed.emit(is_force_grabbed, is_force_held)
 
@@ -785,12 +965,27 @@ func _release_from_force(throw_vel: Vector3) -> void:
 	_force_has_target = false
 	velocity = throw_vel
 	thrower = holder
+	_release_force_aura(throw_vel)
 	# Always ballistic after release so drops from height and throws both deal impact damage.
 	_thrown_timer = THROWN_MAX_TIME
 	_thrown_elapsed = 0.0
-	_impact_cooldown = 0.06
+	_impact_cooldown = 0.0
+	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
+	_wall_impact_taken = false
+	_fall_impact_taken = false
+	_dead_floor_thud_done = false
 	force_state_changed.emit(false, false)
 	_on_force_state_changed()
+	if throw_vel.length() >= RAGDOLL_LAUNCH_SPEED and ragdoll_system != null and is_instance_valid(ragdoll_system):
+		var carry_ang := _force_ang_vel
+		_reset_visual_root_pose(0.0, true)
+		if ragdoll_system.start_ragdoll(throw_vel, get_chest_position(), throw_vel * 22.0, false, carry_ang):
+			collision_layer = 0
+			collision_mask = 0
+			_ragdoll_prev_vel = throw_vel
+			_ragdoll_vel_prev2 = throw_vel
+			_ragdoll_settle_time = 0.0
+			return
 	if throw_vel.length() > 1.0:
 		_play_team_anim(PackedStringArray(["force_thrown", "thrown", "force_grabbed"]), 0.08, true)
 
@@ -802,23 +997,105 @@ func _process_force_suspended(delta: float) -> void:
 		else:
 			exit_force_hold(Vector3.ZERO)
 		return
+	_force_float_time += delta
+	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
 	var response := 1.0 - exp(-FORCE_VELOCITY_RESPONSE * delta)
 	if _force_has_target:
 		var desired := ((force_target_position - global_position) * FORCE_SPRING_GAIN).limit_length(FORCE_MAX_SPEED)
 		velocity = velocity.lerp(desired, response)
 	else:
 		velocity = velocity.lerp(force_target_velocity, response)
+	var pre_vel := velocity
 	move_and_slide()
+
+	# Direct wall slam while still holding the enemy in Force Grip.
+	if _impact_cooldown <= 0.0:
+		for i in get_slide_collision_count():
+			var col := get_slide_collision(i)
+			if col == null:
+				continue
+			var n := col.get_normal()
+			var into := pre_vel.dot(-n)
+			if into < FORCE_GRAB_SLAM_SPEED:
+				continue
+			var slam_dmg := max_health if into >= 10.5 else clampf((into - 3.5) * 14.5, 25.0, max_health)
+			var pos := col.get_position()
+			_impact_cooldown = 0.25
+			var other := col.get_collider() as CharacterBase
+			if other != null and other != force_holder and not other.is_dead:
+				other.set_pending_damage_kind("force")
+				other.apply_damage(slam_dmg * 0.65, force_holder, pos, pre_vel * 0.45)
+			VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 10)
+			AudioManager.play_3d("melee_bash", pos, -3.0)
+			var holder_char := force_holder as CharacterBase
+			if holder_char != null and holder_char.camera_rig != null:
+				holder_char.camera_rig.add_shake(0.38)
+			add_force_spin_impulse(Vector3(n.z * 4.0, randf_range(-3.0, 3.0), -n.x * 4.0))
+			thrown_impact.emit(into, slam_dmg)
+			set_pending_damage_kind("force")
+			apply_damage(slam_dmg, force_holder, pos, n * into * 0.35)
+			if is_dead:
+				return
+			break
+
+	# Dynamic 3D spin driven by sweeping/accelerating the floating target + subtle zero-G drift.
+	var safe_dt := maxf(delta, 0.001)
+	var accel := ((velocity - _force_prev_vel) / safe_dt).limit_length(35.0)
+	var sweep := 0.0
+	if force_holder != null and is_instance_valid(force_holder):
+		var rel := global_position - force_holder.global_position
+		rel.y = 0.0
+		var r_len := rel.length()
+		if r_len > 0.2:
+			var flat_v := Vector3(velocity.x, 0.0, velocity.z)
+			sweep = clampf(rel.cross(flat_v).y / r_len, -6.0, 6.0)
+	_force_ang_vel.y += sweep * 2.4 * delta
+	_force_ang_vel += Vector3.UP.cross(velocity) * 0.65 * delta + Vector3.UP.cross(accel) * 0.14 * delta
+	if velocity.length() < 1.2:
+		_force_ang_vel += Vector3(
+			sin(_force_float_time * 1.9) * 0.45,
+			sin(_force_float_time * 1.1) * 0.85,
+			cos(_force_float_time * 1.6) * 0.45
+		) * delta
+	_force_ang_vel *= exp(-1.85 * delta)
+	_force_ang_vel = _force_ang_vel.limit_length(FORCE_SPIN_MAX_RAD_S)
+
+	var ang_speed := _force_ang_vel.length()
+	if ang_speed > 0.001:
+		var axis := _force_ang_vel / ang_speed
+		_force_spin_basis = (Basis(axis, ang_speed * delta) * _force_spin_basis).orthonormalized()
+	if visual_root != null and is_instance_valid(visual_root):
+		var base_basis := Basis(Vector3.UP, PI)
+		visual_root.basis = _force_spin_basis * base_basis
+		visual_root.position = FORCE_SPIN_PIVOT - (_force_spin_basis * FORCE_SPIN_PIVOT)
+	if _force_aura != null and is_instance_valid(_force_aura):
+		_force_aura.set_kinetic_intensity(velocity.length(), ang_speed)
+	_force_prev_vel = velocity
 
 
 func _process_thrown(delta: float) -> void:
 	_thrown_elapsed += delta
 	_thrown_timer -= delta
+	if is_ragdoll_active():
+		_process_thrown_ragdoll(delta)
+		return
+	_reset_visual_root_pose(delta)
+	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
 	velocity.y -= _gravity * delta
 	if is_on_floor():
 		var h := Vector3(velocity.x, 0.0, velocity.z).move_toward(Vector3.ZERO, THROWN_GROUND_FRICTION * delta)
 		velocity.x = h.x
 		velocity.z = h.z
+	if velocity.length() >= RAGDOLL_LAUNCH_SPEED and _thrown_elapsed > 0.15 and ragdoll_system != null and is_instance_valid(ragdoll_system):
+		var carry_ang := _force_ang_vel
+		_reset_visual_root_pose(0.0, true)
+		if ragdoll_system.start_ragdoll(velocity, get_chest_position(), velocity * 14.0, false, carry_ang):
+			collision_layer = 0
+			collision_mask = 0
+			_ragdoll_prev_vel = velocity
+			_ragdoll_vel_prev2 = velocity
+			_ragdoll_settle_time = 0.0
+			return
 	var pre_vel := velocity
 	move_and_slide()
 	_check_thrown_impacts(pre_vel)
@@ -832,43 +1109,212 @@ func _process_thrown(delta: float) -> void:
 		_play_team_anim(PackedStringArray(["getup", "jump_land", "land"]), 0.12, true)
 
 
+func _process_thrown_ragdoll(delta: float) -> void:
+	var hips_pos := ragdoll_system.get_hips_world_position()
+	var cur_vel := ragdoll_system.get_hips_linear_velocity()
+	velocity = cur_vel
+	global_position = Vector3(hips_pos.x, maxf(hips_pos.y - 0.85, -1.5), hips_pos.z)
+	_thrown_peak_y = maxf(_thrown_peak_y, hips_pos.y - 0.85)
+
+	var pre_speed := _ragdoll_prev_vel.length()
+	var pre_speed2 := _ragdoll_vel_prev2.length()
+	var dv1 := (_ragdoll_prev_vel - cur_vel).length()
+	var dv2 := (_ragdoll_vel_prev2 - cur_vel).length()
+	var horiz_prev1 := Vector2(_ragdoll_prev_vel.x, _ragdoll_prev_vel.z).length()
+	var horiz_prev2 := Vector2(_ragdoll_vel_prev2.x, _ragdoll_vel_prev2.z).length()
+	var horiz_dv1 := Vector2(_ragdoll_prev_vel.x - cur_vel.x, _ragdoll_prev_vel.z - cur_vel.z).length()
+	var horiz_dv2 := Vector2(_ragdoll_vel_prev2.x - cur_vel.x, _ragdoll_vel_prev2.z - cur_vel.z).length()
+
+	var floor_hit: Dictionary = {}
+	var is_pure_floor_hit := false
+	if is_inside_tree():
+		var world := get_world_3d()
+		if world != null and world.direct_space_state != null:
+			var space := world.direct_space_state
+			var fq := PhysicsRayQueryParameters3D.create(hips_pos, hips_pos + Vector3.DOWN * 0.95, LAYER_WORLD | LAYER_PROP, [get_rid()])
+			floor_hit = space.intersect_ray(fq)
+			if not floor_hit.is_empty() and horiz_dv1 < 3.0 and absf(_ragdoll_prev_vel.y - cur_vel.y) > 4.0:
+				is_pure_floor_hit = true
+			if pre_speed >= THROWN_LETHAL_SPEED and dv1 >= 4.0:
+				var wq := PhysicsRayQueryParameters3D.create(hips_pos, hips_pos + _ragdoll_prev_vel.normalized() * 0.65, LAYER_WORLD | LAYER_PROP, [get_rid()])
+				var whit := space.intersect_ray(wq)
+				if not whit.is_empty() and float((whit["normal"] as Vector3).y) <= 0.65:
+					is_pure_floor_hit = false
+
+	# Wall / pillar / ceiling slam damage (100% lethal at >= FORCE_THROW_WALL_LETHAL_SPEED).
+	var wall_trigger := (horiz_prev1 >= THROWN_LETHAL_SPEED and horiz_dv1 >= 4.2) \
+		or (horiz_prev2 >= THROWN_LETHAL_SPEED and horiz_dv2 >= 5.5) \
+		or (pre_speed >= THROWN_LETHAL_SPEED and dv1 >= 5.0 and not is_pure_floor_hit)
+	if _impact_cooldown <= 0.0 and wall_trigger:
+		var impact := maxf(maxf(dv1, dv2 * 0.9), maxf(pre_speed, pre_speed2) * 0.92)
+		var dmg := max_health if impact >= FORCE_THROW_WALL_LETHAL_SPEED else clampf((impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS, 25.0, max_health)
+		_wall_impact_taken = true
+		_impact_cooldown = 0.22
+		VfxManager.spawn_spark_burst(hips_pos, Color(0.85, 0.82, 0.78), 12)
+		AudioManager.play_3d("melee_bash", hips_pos, -2.5)
+		if camera_rig != null:
+			camera_rig.add_shake(0.5)
+		thrown_impact.emit(impact, dmg)
+		set_pending_damage_kind("force")
+		apply_damage(dmg, thrower, hips_pos, Vector3.ZERO)
+		if is_dead:
+			_ragdoll_vel_prev2 = _ragdoll_prev_vel
+			_ragdoll_prev_vel = cur_vel
+			return
+
+	# Fall damage on floor landing (independent of wall slam cooldown).
+	if not _fall_impact_taken and _thrown_elapsed > 0.10 and not floor_hit.is_empty():
+		var down_spd := maxf(-_ragdoll_prev_vel.y, -_ragdoll_vel_prev2.y)
+		var drop_h := maxf(0.0, _thrown_peak_y - float((floor_hit["position"] as Vector3).y))
+		var vel_arrested := cur_vel.y > -down_spd + 3.0 or absf(cur_vel.y) < 1.8
+		if vel_arrested and (drop_h >= FALL_DAMAGE_MIN_HEIGHT or down_spd >= THROWN_LETHAL_SPEED):
+			var h_dmg := ((drop_h - 1.4) / (FALL_DAMAGE_LETHAL_HEIGHT - 1.4)) * max_health if drop_h >= FALL_DAMAGE_MIN_HEIGHT else 0.0
+			var v_dmg := (down_spd - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS if down_spd >= THROWN_LETHAL_SPEED else 0.0
+			var fall_dmg := clampf(maxf(h_dmg, v_dmg), 20.0, max_health)
+			var fpos: Vector3 = floor_hit["position"]
+			_fall_impact_taken = true
+			VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 10)
+			AudioManager.play_3d("melee_bash", fpos, -3.0)
+			if camera_rig != null:
+				camera_rig.add_shake(0.38)
+			thrown_impact.emit(maxf(down_spd, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
+			if not is_dead:
+				set_pending_damage_kind("force")
+				apply_damage(fall_dmg, thrower, hips_pos, Vector3.ZERO)
+			if is_dead:
+				_ragdoll_vel_prev2 = _ragdoll_prev_vel
+				_ragdoll_prev_vel = cur_vel
+				return
+
+	# Domino bowling: flying ragdolls knock down and damage other living fighters.
+	var cur_speed := cur_vel.length()
+	if _impact_cooldown <= 0.0 and cur_speed > THROWN_LETHAL_SPEED and is_inside_tree():
+		var impact_dmg := (cur_speed - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS * 0.75
+		for n in get_tree().get_nodes_in_group("character"):
+			var other := n as CharacterBase
+			if other == null or other == self or other == thrower or other.is_dead:
+				continue
+			if other.global_position.distance_squared_to(hips_pos) <= 0.75 * 0.75 + 0.85 * 0.85:
+				if Vector2(other.global_position.x - hips_pos.x, other.global_position.z - hips_pos.z).length() <= 0.75 and absf((other.global_position.y + 0.9) - hips_pos.y) <= 1.0:
+					_impact_cooldown = 0.22
+					other.set_pending_damage_kind("force")
+					other.apply_damage(impact_dmg, thrower, hips_pos, cur_vel * 0.55)
+					VfxManager.spawn_spark_burst(hips_pos, Color(0.85, 0.82, 0.78), 8)
+					AudioManager.play_3d("melee_bash", hips_pos, -4.0)
+					break
+
+	_ragdoll_vel_prev2 = _ragdoll_prev_vel
+	_ragdoll_prev_vel = cur_vel
+	if is_dead:
+		return
+
+	if cur_speed < 1.35 and _thrown_elapsed > 0.35:
+		_ragdoll_settle_time += delta
+	else:
+		_ragdoll_settle_time = 0.0
+
+	if _ragdoll_settle_time >= 0.45 or _thrown_timer <= 0.0:
+		var stand_pos := _resolve_ragdoll_stand_position(hips_pos)
+		global_position = stand_pos
+		velocity = Vector3.ZERO
+		collision_layer = LAYER_CHARACTER
+		collision_mask = CHARACTER_COLLISION_MASK
+		ragdoll_system.stop_ragdoll_with_blend(0.35)
+		_reset_visual_root_pose(0.0, true)
+		_thrown_timer = 0.0
+		_ragdoll_settle_time = 0.0
+		thrower = null
+		stun_timer = THROWN_RECOVER_STUN
+		_play_team_anim(PackedStringArray(["getup", "jump_land", "land"]), 0.12, true)
+
+
+func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
+	var fallback := Vector3(hips_pos.x, maxf(hips_pos.y - 0.2, 0.05), hips_pos.z)
+	if not is_inside_tree():
+		return fallback
+	var world := get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return fallback
+	var q := PhysicsRayQueryParameters3D.create(hips_pos + Vector3.UP * 0.65, hips_pos + Vector3.DOWN * 2.5, LAYER_WORLD)
+	var hit := world.direct_space_state.intersect_ray(q)
+	var stand_pos: Vector3 = hit["position"] if not hit.is_empty() else fallback
+	# Push slightly away from tight walls so the restored standing capsule doesn't embed.
+	for dir in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		var wq := PhysicsRayQueryParameters3D.create(stand_pos + Vector3.UP * 0.9, stand_pos + Vector3.UP * 0.9 + dir * (CAPSULE_RADIUS + 0.08), LAYER_WORLD)
+		var whit := world.direct_space_state.intersect_ray(wq)
+		if not whit.is_empty():
+			var n: Vector3 = whit["normal"]
+			n.y = 0.0
+			if n.length_squared() > 0.01:
+				var pen := (CAPSULE_RADIUS + 0.08) - stand_pos.distance_to(Vector3(whit["position"].x, stand_pos.y, whit["position"].z))
+				if pen > 0.0:
+					stand_pos += n.normalized() * pen
+	return stand_pos
+
+
 func _check_thrown_impacts(pre_vel: Vector3) -> void:
-	if _impact_cooldown > 0.0:
-		return
 	var speed := pre_vel.length()
-	if speed < THROWN_LETHAL_SPEED:
-		return
 	for i in get_slide_collision_count():
 		var col := get_slide_collision(i)
 		if col == null:
 			continue
 		var n := col.get_normal()
 		var into := pre_vel.dot(-n)
-		var impact := 0.0
-		if n.y > 0.65:
-			# Floor: only the velocity component into the ground counts (skids don't kill).
-			impact = into
-		else:
-			# Walls, ceilings, props, characters: non-grazing hits count with full speed.
-			impact = speed if into > speed * 0.25 else into
-		if impact <= THROWN_LETHAL_SPEED:
-			continue
-		var dmg := (impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS
 		var pos := col.get_position()
+		if n.y > 0.65:
+			if _fall_impact_taken:
+				continue
+			var drop_h := maxf(0.0, _thrown_peak_y - global_position.y)
+			if drop_h < FALL_DAMAGE_MIN_HEIGHT and into < FALL_DAMAGE_MIN_SPEED:
+				continue
+			var h_dmg := ((drop_h - 1.4) / (FALL_DAMAGE_LETHAL_HEIGHT - 1.4)) * max_health if drop_h >= FALL_DAMAGE_MIN_HEIGHT else 0.0
+			var v_dmg := (into - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS if into >= THROWN_LETHAL_SPEED else 0.0
+			var fall_dmg := clampf(maxf(h_dmg, v_dmg), 20.0, max_health)
+			_fall_impact_taken = true
+			VfxManager.spawn_spark_burst(pos + Vector3.UP * 0.06, Color(0.72, 0.66, 0.58), 10)
+			AudioManager.play_3d("melee_bash", pos, -3.0)
+			if camera_rig != null:
+				camera_rig.add_shake(0.38)
+			thrown_impact.emit(maxf(into, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
+			set_pending_damage_kind("force")
+			apply_damage(fall_dmg, thrower, pos, Vector3.ZERO)
+			return
+		# Walls, ceilings, props, characters: non-grazing hits count with full speed.
+		if _impact_cooldown > 0.0 or speed < THROWN_LETHAL_SPEED:
+			continue
+		var impact := speed if into > speed * 0.25 else into
+		if impact < THROWN_LETHAL_SPEED:
+			continue
+		var dmg := max_health if impact >= FORCE_THROW_WALL_LETHAL_SPEED else clampf((impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS, 25.0, max_health)
+		_wall_impact_taken = true
 		_impact_cooldown = 0.2
 		var other := col.get_collider() as CharacterBase
 		if other != null and other != thrower and not other.is_dead:
+			other.set_pending_damage_kind("force")
 			other.apply_damage(dmg * 0.75, thrower, pos, pre_vel * 0.45)
-		VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 10)
-		AudioManager.play_3d("melee_bash", pos, -3.0)
+		VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 12)
+		AudioManager.play_3d("melee_bash", pos, -2.5)
 		if camera_rig != null:
-			camera_rig.add_shake(0.45)
+			camera_rig.add_shake(0.5)
 		thrown_impact.emit(impact, dmg)
+		set_pending_damage_kind("force")
 		apply_damage(dmg, thrower, pos, Vector3.ZERO)
 		return
 
 
 func _process_dead(delta: float) -> void:
+	if is_ragdoll_active():
+		var hips_pos := ragdoll_system.get_hips_world_position()
+		var cur_vel := ragdoll_system.get_hips_linear_velocity()
+		if not _dead_floor_thud_done and _ragdoll_prev_vel.y < -5.5 and absf(cur_vel.y) < 1.5:
+			_dead_floor_thud_done = true
+			AudioManager.play_3d("melee_bash", hips_pos, -4.0)
+			VfxManager.spawn_spark_burst(hips_pos + Vector3.DOWN * 0.25, Color(0.72, 0.66, 0.58), 8)
+		_ragdoll_vel_prev2 = _ragdoll_prev_vel
+		_ragdoll_prev_vel = cur_vel
+		global_position = Vector3(hips_pos.x, maxf(hips_pos.y - 0.85, -1.5), hips_pos.z)
+		velocity = cur_vel
+		return
 	velocity.y -= _gravity * delta
 	if is_on_floor():
 		var h := Vector3(velocity.x, 0.0, velocity.z).move_toward(Vector3.ZERO, THROWN_GROUND_FRICTION * delta)

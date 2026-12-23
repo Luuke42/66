@@ -1,0 +1,297 @@
+class_name ForceGripAura
+extends Node3D
+## Telekinetic debris, swirling Temple dust, Force wisps, and cyan underglow surrounding
+## a Force-gripped character or physics prop.
+##
+## Features:
+## - 12 faceted 3D Temple stone/plaster debris shards orbiting in inclined 3D ellipses.
+##   Always created (including headless mode) so unit tests verify shard count/lifecycle.
+## - When running with a renderer (non-headless):
+##   - ForceWisps (GPUParticles3D, pale cyan-blue glowing wisps with orbit + turbulence)
+##   - ForceDust (GPUParticles3D, lifted Temple dust/ash swirling around the victim)
+##   - ForceAuraLight (OmniLight3D, shadowless cyan telekinetic glow)
+## - `set_kinetic_intensity(linear_speed, spin_speed)` speeds up the orbiting debris and glow
+##   when swinging or recoil-spinning the victim.
+## - `scatter_and_free(throw_vel)` detaches safely to `current_scene`, disables particle emission,
+##   flings shards ballistically under gravity while shrinking them over 0.85 s, then frees itself.
+
+const SHARD_COUNT := 12
+const SCATTER_DURATION := 0.85
+const SCATTER_GRAVITY := -14.0
+
+const WISP_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
+const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
+
+var _shards: Array[Dictionary] = []
+var _wisps: GPUParticles3D = null
+var _dust: GPUParticles3D = null
+var _light: OmniLight3D = null
+var _orbit_mult: float = 1.0
+var _target_orbit_mult: float = 1.0
+var _target_light_energy: float = 1.45
+var _time: float = 0.0
+var _scattering: bool = false
+var _scatter_elapsed: float = 0.0
+var _rng := RandomNumberGenerator.new()
+
+
+func _ready() -> void:
+	name = "ForceGripAura"
+	_rng.randomize()
+	_build_debris_shards()
+	if DisplayServer.get_name() != "headless":
+		_build_particles_and_light()
+
+
+func _build_debris_shards() -> void:
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color(0.46, 0.41, 0.36)
+	stone_mat.roughness = 0.86
+	stone_mat.metallic = 0.05
+
+	var plaster_mat := StandardMaterial3D.new()
+	plaster_mat.albedo_color = Color(0.62, 0.56, 0.47)
+	plaster_mat.roughness = 0.78
+	plaster_mat.metallic = 0.08
+
+	for i in SHARD_COUNT:
+		var mi := MeshInstance3D.new()
+		mi.name = "DebrisShard_%02d" % i
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var sx := _rng.randf_range(0.045, 0.11)
+		var sy := _rng.randf_range(0.035, 0.095)
+		var sz := _rng.randf_range(0.04, 0.105)
+		if i % 2 == 0:
+			var bm := BoxMesh.new()
+			bm.size = Vector3(sx, sy, sz)
+			mi.mesh = bm
+			mi.material_override = stone_mat
+		else:
+			var pm := PrismMesh.new()
+			pm.size = Vector3(sx * 1.15, sy * 1.05, sz * 0.95)
+			mi.mesh = pm
+			mi.material_override = plaster_mat
+		add_child(mi)
+
+		var axis := Vector3(
+			_rng.randf_range(-1.0, 1.0),
+			_rng.randf_range(-1.0, 1.0),
+			_rng.randf_range(-1.0, 1.0)
+		)
+		if axis.length_squared() < 0.01:
+			axis = Vector3.UP
+		var entry := {
+			"node": mi,
+			"radius": _rng.randf_range(0.55, 1.35),
+			"angle": (TAU * float(i) / float(SHARD_COUNT)) + _rng.randf_range(-0.22, 0.22),
+			"angular_speed": _rng.randf_range(1.4, 3.2) * (1.0 if i % 3 != 0 else -1.0),
+			"y_offset": _rng.randf_range(-0.55, 0.75),
+			"bob_amp": _rng.randf_range(0.06, 0.18),
+			"bob_freq": _rng.randf_range(1.2, 2.8),
+			"bob_phase": _rng.randf_range(0.0, TAU),
+			"tilt": _rng.randf_range(-0.38, 0.38),
+			"tumble_axis": axis.normalized(),
+			"tumble_speed": _rng.randf_range(1.2, 4.4),
+			"base_scale": Vector3.ONE * _rng.randf_range(0.85, 1.25),
+			"vel": Vector3.ZERO,
+		}
+		mi.scale = entry["base_scale"]
+		mi.position = _compute_orbit_pos(entry, 0.0)
+		_shards.append(entry)
+
+
+func _build_particles_and_light() -> void:
+	# Pale cyan-blue Force wisps orbiting the victim.
+	_wisps = GPUParticles3D.new()
+	_wisps.name = "ForceWisps"
+	_wisps.amount = 36
+	_wisps.lifetime = 1.4
+	_wisps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var wpm := ParticleProcessMaterial.new()
+	wpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	wpm.emission_sphere_radius = 0.85
+	wpm.direction = Vector3(0.0, 1.0, 0.0)
+	wpm.spread = 180.0
+	wpm.initial_velocity_min = 0.18
+	wpm.initial_velocity_max = 0.75
+	wpm.orbit_velocity_min = 0.6
+	wpm.orbit_velocity_max = 1.8
+	wpm.gravity = Vector3(0.0, 0.65, 0.0)
+	wpm.turbulence_enabled = true
+	wpm.turbulence_noise_strength = 1.35
+	wpm.turbulence_noise_scale = 1.8
+	wpm.scale_min = 0.06
+	wpm.scale_max = 0.16
+	var wg := Gradient.new()
+	wg.set_color(0, Color(0.55, 0.86, 1.0, 0.0))
+	wg.add_point(0.22, Color(0.45, 0.82, 1.0, 0.9))
+	wg.set_color(wg.get_point_count() - 1, Color(0.28, 0.65, 1.0, 0.0))
+	var wg_tex := GradientTexture1D.new()
+	wg_tex.gradient = wg
+	wpm.color_ramp = wg_tex
+	_wisps.process_material = wpm
+	var wquad := QuadMesh.new()
+	wquad.size = Vector2(0.16, 0.16)
+	if ResourceLoader.exists(WISP_SHADER_PATH):
+		var wsm := ShaderMaterial.new()
+		wsm.shader = load(WISP_SHADER_PATH)
+		wsm.set_shader_parameter("core_intensity", 3.8)
+		wsm.set_shader_parameter("halo_softness", 2.6)
+		wquad.material = wsm
+	else:
+		var wm := StandardMaterial3D.new()
+		wm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		wm.albedo_color = Color(0.48, 0.82, 1.0, 0.85)
+		wm.emission_enabled = true
+		wm.emission = Color(0.45, 0.78, 1.0)
+		wm.emission_energy_multiplier = 3.2
+		wm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		wquad.material = wm
+	_wisps.draw_pass_1 = wquad
+	add_child(_wisps)
+
+	# Lifted Temple dust/ash swirling around the suspended target.
+	_dust = GPUParticles3D.new()
+	_dust.name = "ForceDust"
+	_dust.amount = 22
+	_dust.lifetime = 1.8
+	_dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var dpm := ParticleProcessMaterial.new()
+	dpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	dpm.emission_sphere_radius = 1.05
+	dpm.direction = Vector3(0.0, 1.0, 0.0)
+	dpm.spread = 140.0
+	dpm.initial_velocity_min = 0.25
+	dpm.initial_velocity_max = 0.85
+	dpm.orbit_velocity_min = 0.35
+	dpm.orbit_velocity_max = 1.15
+	dpm.gravity = Vector3(0.0, 0.32, 0.0)
+	dpm.angular_velocity_min = -45.0
+	dpm.angular_velocity_max = 45.0
+	dpm.scale_min = 0.45
+	dpm.scale_max = 1.05
+	var dg := Gradient.new()
+	dg.set_color(0, Color(0.62, 0.58, 0.54, 0.0))
+	dg.add_point(0.25, Color(0.60, 0.56, 0.52, 0.36))
+	dg.set_color(dg.get_point_count() - 1, Color(0.46, 0.44, 0.44, 0.0))
+	var dg_tex := GradientTexture1D.new()
+	dg_tex.gradient = dg
+	dpm.color_ramp = dg_tex
+	_dust.process_material = dpm
+	var dquad := QuadMesh.new()
+	dquad.size = Vector2(0.85, 0.85)
+	if ResourceLoader.exists(SMOKE_SHADER_PATH):
+		var dsm := ShaderMaterial.new()
+		dsm.shader = load(SMOKE_SHADER_PATH)
+		dsm.set_shader_parameter("opacity", 0.24)
+		dsm.set_shader_parameter("underglow_strength", 0.15)
+		dquad.material = dsm
+	else:
+		var dm := StandardMaterial3D.new()
+		dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		dm.albedo_color = Color(0.58, 0.55, 0.52, 0.22)
+		dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		dquad.material = dm
+	_dust.draw_pass_1 = dquad
+	add_child(_dust)
+
+	# Shadowless telekinetic cyan glow illuminating orbiting debris and armor.
+	_light = OmniLight3D.new()
+	_light.name = "ForceAuraLight"
+	_light.light_color = Color(0.45, 0.78, 1.0)
+	_light.light_energy = 1.45
+	_light.omni_range = 4.2
+	_light.omni_attenuation = 1.25
+	_light.shadow_enabled = false
+	add_child(_light)
+
+
+func _compute_orbit_pos(entry: Dictionary, t: float) -> Vector3:
+	var r := float(entry["radius"])
+	var ang := float(entry["angle"])
+	var y_off := float(entry["y_offset"])
+	var bob := sin(t * float(entry["bob_freq"]) + float(entry["bob_phase"])) * float(entry["bob_amp"])
+	var tilt := float(entry["tilt"])
+	var x := cos(ang) * r
+	var z := sin(ang) * r
+	var y := y_off + bob + sin(ang) * r * sin(tilt) * 0.45
+	return Vector3(x, y, z)
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if _scattering:
+		_scatter_elapsed += delta
+		var k := clampf(1.0 - (_scatter_elapsed / SCATTER_DURATION), 0.0, 1.0)
+		for entry in _shards:
+			var mi := entry["node"] as MeshInstance3D
+			if mi == null or not is_instance_valid(mi):
+				continue
+			var v: Vector3 = entry["vel"]
+			v.y += SCATTER_GRAVITY * delta
+			entry["vel"] = v
+			mi.position += v * delta
+			mi.rotate(entry["tumble_axis"], float(entry["tumble_speed"]) * 1.9 * delta)
+			mi.scale = (entry["base_scale"] as Vector3) * k
+		if _light != null and is_instance_valid(_light):
+			_light.light_energy = lerpf(_light.light_energy, 0.0, minf(1.0, delta * 6.5))
+		if _scatter_elapsed >= SCATTER_DURATION:
+			queue_free()
+		return
+
+	_orbit_mult = lerpf(_orbit_mult, _target_orbit_mult, minf(1.0, delta * 8.0))
+	if _light != null and is_instance_valid(_light):
+		_light.light_energy = lerpf(_light.light_energy, _target_light_energy, minf(1.0, delta * 8.0))
+	for entry in _shards:
+		var mi := entry["node"] as MeshInstance3D
+		if mi == null or not is_instance_valid(mi):
+			continue
+		entry["angle"] = float(entry["angle"]) + float(entry["angular_speed"]) * _orbit_mult * delta
+		mi.position = _compute_orbit_pos(entry, _time)
+		mi.rotate(entry["tumble_axis"], float(entry["tumble_speed"]) * _orbit_mult * delta)
+
+
+## Adjusts orbital debris velocity and cyan glow energy based on victim motion and spin.
+func set_kinetic_intensity(linear_speed: float, spin_speed: float) -> void:
+	var combined := clampf((linear_speed * 0.14) + (spin_speed * 0.22), 0.0, 2.2)
+	_target_orbit_mult = clampf(1.0 + combined, 1.0, 3.2)
+	_target_light_energy = clampf(1.3 + combined * 0.5, 1.3, 2.4)
+
+
+func get_shard_count() -> int:
+	return _shards.size()
+
+
+## Releases the aura from its host, stops particle emission, flings shards outward under
+## gravity while shrinking them over SCATTER_DURATION seconds, and frees the node.
+func scatter_and_free(throw_vel: Vector3 = Vector3.ZERO) -> void:
+	if _scattering:
+		return
+	_scattering = true
+	_scatter_elapsed = 0.0
+
+	if is_inside_tree():
+		var saved_pos := global_position
+		var scene_root: Node = get_tree().current_scene
+		if scene_root != null and is_instance_valid(scene_root) and get_parent() != scene_root:
+			if get_parent() != null:
+				get_parent().remove_child(self)
+			scene_root.add_child(self)
+			global_position = saved_pos
+
+	if _wisps != null and is_instance_valid(_wisps):
+		_wisps.emitting = false
+	if _dust != null and is_instance_valid(_dust):
+		_dust.emitting = false
+
+	for entry in _shards:
+		var mi := entry["node"] as MeshInstance3D
+		if mi == null or not is_instance_valid(mi):
+			continue
+		var outward := mi.position
+		if outward.length_squared() < 0.001:
+			outward = Vector3(_rng.randf_range(-1.0, 1.0), 0.2, _rng.randf_range(-1.0, 1.0))
+		outward = outward.normalized()
+		entry["vel"] = throw_vel * 0.42 + outward * _rng.randf_range(1.5, 4.2) + Vector3.UP * _rng.randf_range(0.6, 2.2)

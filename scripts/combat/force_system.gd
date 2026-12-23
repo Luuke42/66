@@ -2,18 +2,22 @@ class_name ForceSystem
 extends Node
 ## Jedi Force powers (child of JediController, node name "ForceSystem").
 ##
-## - Energy 0..100, regenerates 16/s (short delay after spending, paused while grabbing/charging).
+## - Energy 0..100, regenerates 18/s (0.75 s delay after spending, paused while defending/grabbing/charging).
+## - Held L1 block drains 10 Force/bolt (Guard Break when depleted); timed Perfect Deflect costs 0.
+## - Kills refill energy immediately (+25 saber, +20 deflect, +15 Force) and clear regen delay.
 ## - L2 Force Grab: nearest Trooper / PhysicsProp in a 16 m forward cone (dot > 0.55). Suspended with a
 ##   spring-damper; Left Stick = lateral (X) + depth (forward/back), Right Stick = height (Y) + lateral.
-##   R2 while grabbing launches the target at 28 m/s along the aim.
+##   R2 while grabbing launches the target at 30 m/s along the aim (10 Force).
 ## - R2 Force Push: hold up to 1.2 s (charge 0.25..1.0); blasts Troopers & props in a 12 m / 55 deg cone
-##   at 12 + 24 * charge m/s.
-## - R1 Force Pull: nearest Trooper / prop in a 16 m cone. Troopers within 3.2 m (or once pulled inside 3.2 m)
+##   at 12 + 24 * charge m/s (18..38 Force).
+## - R1 Force Pull: nearest Trooper / prop in a 16 m cone (15 Force). Troopers within 3.2 m (or once pulled inside 3.2 m)
 ##   enter a 2.5 s Close Force Hold floating 1.85 m in front of the Jedi (stab with Square/Triangle, throw with R2).
 ##
 ## Stick vectors follow Godot convention (up = -Y), e.g. Input.get_vector(left, right, up, down).
 
 signal energy_changed(current: float, maximum: float)
+signal kill_refill_granted(amount: float, kind: String)
+signal guard_broken()
 signal grab_started(target: Node3D)
 signal grab_ended(target: Node3D, thrown: bool)
 signal push_released(charge: float, affected: Array)
@@ -22,14 +26,23 @@ signal hold_started(target: Node3D)
 signal hold_ended(target: Node3D)
 
 const MAX_ENERGY := 100.0
-const REGEN_PER_SEC := 16.0
-const REGEN_DELAY := 0.5
+const REGEN_PER_SEC := 18.0
+const REGEN_DELAY := 0.75
+
+const BLOCK_BOLT_COST := 10.0
+const PERFECT_DEFLECT_COST := 0.0
+const GUARD_BREAK_STUN := 0.35
+
+const KILL_REFILL_SABER := 25.0
+const KILL_REFILL_DEFLECT := 20.0
+const KILL_REFILL_FORCE := 15.0
 
 const GRAB_RANGE := 16.0
 const GRAB_MIN_DOT := 0.55
-const GRAB_COST := 12.0
-const GRAB_DRAIN_PER_SEC := 6.0
-const GRAB_THROW_SPEED := 28.0
+const GRAB_COST := 14.0
+const GRAB_DRAIN_PER_SEC := 7.0
+const GRAB_THROW_COST := 10.0
+const GRAB_THROW_SPEED := 30.0
 const GRAB_STEER_SPEED := 5.0
 const GRAB_HEIGHT_SPEED := 4.0
 const GRAB_DEPTH_MIN := 2.2
@@ -46,11 +59,11 @@ const PUSH_RANGE := 12.0
 const PUSH_HALF_ANGLE_DEG := 55.0
 const PUSH_BASE_SPEED := 12.0
 const PUSH_CHARGE_SPEED := 24.0
-const PUSH_BASE_COST := 14.0
-const PUSH_CHARGE_COST := 22.0
+const PUSH_BASE_COST := 18.0
+const PUSH_CHARGE_COST := 20.0
 
 const PULL_RANGE := 16.0
-const PULL_COST := 12.0
+const PULL_COST := 15.0
 const PULL_TIMEOUT := 1.4
 
 const HOLD_RANGE := 3.2
@@ -72,11 +85,15 @@ var is_push_charging: bool = false
 var push_charge_time: float = 0.0
 
 var _regen_block: float = 0.0
+var _kill_refill_flash: float = 0.0
 var _grab_depth: float = 4.0
 var _grab_lateral: float = 0.0
 var _grab_height: float = 1.6
 var _grab_forward: Vector3 = Vector3.FORWARD
 var _grab_right: Vector3 = Vector3.RIGHT
+var _grab_prev_pos: Vector3 = Vector3.ZERO
+var _grab_carried_vel: Vector3 = Vector3.ZERO
+var _prop_aura: ForceGripAura = null
 var _pull_timer: float = 0.0
 
 
@@ -92,6 +109,8 @@ func _physics_process(delta: float) -> void:
 		return
 	if jedi.is_in_hitstop():
 		return
+	if _kill_refill_flash > 0.0:
+		_kill_refill_flash = maxf(0.0, _kill_refill_flash - delta)
 	_update_regen(delta)
 	_update_grab(delta)
 	_update_hold(delta)
@@ -105,7 +124,7 @@ func _update_regen(delta: float) -> void:
 	if _regen_block > 0.0:
 		_regen_block -= delta
 		return
-	if grabbed_target != null or is_push_charging:
+	if jedi.is_defending or grabbed_target != null or is_push_charging:
 		return
 	if force_energy < MAX_ENERGY:
 		force_energy = minf(MAX_ENERGY, force_energy + REGEN_PER_SEC * delta)
@@ -116,6 +135,38 @@ func _spend(amount: float) -> void:
 	force_energy = maxf(0.0, force_energy - amount)
 	_regen_block = REGEN_DELAY
 	energy_changed.emit(force_energy, MAX_ENERGY)
+
+
+func consume_block_bolt() -> bool:
+	if force_energy < BLOCK_BOLT_COST:
+		force_energy = 0.0
+		_regen_block = REGEN_DELAY
+		energy_changed.emit(force_energy, MAX_ENERGY)
+		guard_broken.emit()
+		return false
+	_spend(BLOCK_BOLT_COST)
+	return true
+
+
+func grant_kill_refill(kind: String = "saber") -> float:
+	var amount := KILL_REFILL_SABER
+	match kind:
+		"deflect":
+			amount = KILL_REFILL_DEFLECT
+		"force":
+			amount = KILL_REFILL_FORCE
+		_:
+			amount = KILL_REFILL_SABER
+	_regen_block = 0.0
+	_kill_refill_flash = 0.55
+	force_energy = minf(MAX_ENERGY, force_energy + amount)
+	energy_changed.emit(force_energy, MAX_ENERGY)
+	kill_refill_granted.emit(amount, kind)
+	return amount
+
+
+func get_refill_flash_ratio() -> float:
+	return clampf(_kill_refill_flash / 0.55, 0.0, 1.0)
 
 
 func has_energy(amount: float) -> bool:
@@ -231,6 +282,14 @@ func grab_begin(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	_grab_depth = clampf(rel.dot(_grab_forward), GRAB_DEPTH_MIN, GRAB_DEPTH_MAX)
 	_grab_lateral = clampf(rel.dot(_grab_right), -GRAB_LATERAL_MAX, GRAB_LATERAL_MAX)
 	_grab_height = clampf(rel.y + GRAB_INITIAL_LIFT, GRAB_HEIGHT_MIN + 0.5, GRAB_HEIGHT_MAX)
+	_grab_prev_pos = target.global_position
+	_grab_carried_vel = Vector3.ZERO
+	if target is PhysicsProp:
+		if _prop_aura != null and is_instance_valid(_prop_aura):
+			_prop_aura.scatter_and_free(Vector3.ZERO)
+		_prop_aura = VfxManager.create_force_grip_aura()
+		if _prop_aura != null:
+			target.add_child(_prop_aura)
 	var chest := jedi.get_chest_position()
 	AudioManager.play_3d("force_grab_loop", target.global_position, -3.0)
 	VfxManager.spawn_force_ring(chest, _target_point(target) - chest, 1.6)
@@ -281,12 +340,24 @@ func _update_grab(delta: float) -> void:
 	if force_energy <= 0.0:
 		grab_release(Vector3.ZERO)
 		return
+	var cur_pos := grabbed_target.global_position
+	var raw_v := (cur_pos - _grab_prev_pos) / maxf(delta, 0.001)
+	_grab_carried_vel = _grab_carried_vel.lerp(raw_v, 1.0 - exp(-10.0 * delta))
+	_grab_prev_pos = cur_pos
+	if _prop_aura != null and is_instance_valid(_prop_aura):
+		_prop_aura.set_kinetic_intensity(_grab_carried_vel.length(), 1.5)
 	grabbed_target.call("set_force_target_position", get_grab_target_position())
 
 
-func grab_release(throw_vel: Vector3 = Vector3.ZERO) -> Node3D:
+func grab_release(throw_vel: Vector3 = Vector3.ZERO, inherit_momentum: bool = false) -> Node3D:
 	var target := grabbed_target
 	grabbed_target = null
+	if inherit_momentum and throw_vel.length_squared() < 0.01 and _grab_carried_vel.length() > 2.2:
+		throw_vel = (_grab_carried_vel * 1.45).limit_length(GRAB_THROW_SPEED)
+	if _prop_aura != null and is_instance_valid(_prop_aura):
+		_prop_aura.scatter_and_free(throw_vel)
+	_prop_aura = null
+	_grab_carried_vel = Vector3.ZERO
 	if target != null and is_instance_valid(target):
 		target.call("exit_force_grab", throw_vel)
 	_regen_block = REGEN_DELAY
@@ -298,9 +369,11 @@ func grab_release(throw_vel: Vector3 = Vector3.ZERO) -> Node3D:
 func grab_throw(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	if grabbed_target == null:
 		return null
+	_spend(minf(force_energy, GRAB_THROW_COST))
 	var aim := _resolve_aim(aim_dir)
 	var vel := aim * GRAB_THROW_SPEED + Vector3.UP * 1.5
 	AudioManager.play_3d("force_push_release", grabbed_target.global_position, -2.0)
+	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), aim, 12.0, 12.0)
 	return grab_release(vel)
 
 
@@ -397,6 +470,7 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
 		affected.append(node)
 	VfxManager.spawn_force_ring(origin, aim, 3.0 + 3.5 * charge)
 	AudioManager.play_3d("force_push_release", origin, -1.0)
+	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), origin, aim, 14.0 + 18.0 * charge, 18.0)
 	if jedi.camera_rig != null:
 		jedi.camera_rig.add_shake(0.2 + 0.35 * charge)
 	push_released.emit(charge, affected)
@@ -425,6 +499,7 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	var tp := _target_point(target)
 	AudioManager.play_3d("force_pull", tp, -2.0)
 	VfxManager.spawn_force_ring(tp, chest - tp, 1.4)
+	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), tp, (chest - tp).normalized(), 10.0, 12.0)
 	var c := target as CharacterBase
 	if c != null:
 		held_trooper = c
@@ -498,6 +573,7 @@ func hold_throw(aim_dir: Vector3 = Vector3.ZERO) -> CharacterBase:
 		return null
 	var vel := _resolve_aim(aim_dir) * HOLD_THROW_SPEED + Vector3.UP * 2.0
 	AudioManager.play_3d("force_push_release", held_trooper.global_position, -2.0)
+	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), _resolve_aim(aim_dir), 12.0, 12.0)
 	return release_hold(vel)
 
 
@@ -534,4 +610,6 @@ func get_hud_state() -> Dictionary:
 		"force_grabbing": is_grabbing(),
 		"force_holding": is_holding(),
 		"force_hold_time_left": hold_timer if can_stab() else 0.0,
+		"force_low": force_energy < MAX_ENERGY * 0.20,
+		"force_refill_flash": get_refill_flash_ratio(),
 	}

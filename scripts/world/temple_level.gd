@@ -18,6 +18,8 @@ const PREBAKED_NAVMESH_PATH := "res://assets/environment/temple_navmesh.tres"
 const VENATOR_GLB_PATH := "res://assets/environment/venator_skybox.glb"
 const HOLOMAP_SHADER_PATH := "res://assets/shaders/hologram_map.gdshader"
 const WINDOWS_SHADER_PATH := "res://assets/shaders/coruscant_windows.gdshader"
+const NIGHT_SKY_SHADER_PATH := "res://assets/shaders/coruscant_night_sky.gdshader"
+const SPARK_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
 
 const TEMPLE_ZONE_GLBS := [
 	{"id": "grand_hall", "path": "res://assets/environment/temple_grand_hall.glb"},
@@ -99,6 +101,9 @@ var _has_venator_placement: bool = false
 var _holomap_root: Node3D
 var _holomap_rings: Array[Node3D] = []
 var _holomap_time: float = 0.0
+var _fire_lights: Array[Dictionary] = []
+var _traffic_vehicles: Array[Dictionary] = []
+var _siege_echo_timer: float = 3.5
 var _hud: Node = null
 var _pause_menu: Node = null
 var _ambient_players: Array[AudioStreamPlayer] = []
@@ -123,9 +128,14 @@ func _ready() -> void:
 	_spawn_holomap()
 	_spawn_physics_props()
 	_spawn_fire_emitters()
+	_setup_acoustic_zones()
+	_setup_reflection_probes()
+	_spawn_coruscant_traffic_lanes()
+	_spawn_ambient_ash()
+	_setup_vignette_overlay()
 	_setup_navigation()
 	if AudioManager.has_method("play_music"):
-		AudioManager.play_music("temple_ambient_theme", -18.0)
+		AudioManager.play_music("beethoven_7_allegretto", -15.0)
 	_setup_ambient_audio()
 
 	_hud = get_node_or_null("HUD")
@@ -150,6 +160,9 @@ func _process(delta: float) -> void:
 	_holomap_time += delta
 	_animate_holomap(delta)
 	_animate_venator()
+	_animate_fires()
+	_animate_traffic(delta)
+	_tick_distant_siege_audio(delta)
 	_monitor_player_vitality()
 
 
@@ -269,81 +282,137 @@ func _preload_runtime_resources() -> void:
 func _setup_coruscant_night_atmosphere() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.014, 0.024, 0.062)
-	sky_mat.sky_horizon_color = Color(0.145, 0.082, 0.058)
-	sky_mat.sky_curve = 0.22
-	sky_mat.ground_bottom_color = Color(0.012, 0.014, 0.025)
-	sky_mat.ground_horizon_color = Color(0.11, 0.062, 0.048)
-	sky_mat.ground_curve = 0.08
-	sky_mat.sun_angle_max = 10.0
-	sky.sky_material = sky_mat
+	if ResourceLoader.exists(NIGHT_SKY_SHADER_PATH):
+		var sky_sm := ShaderMaterial.new()
+		sky_sm.shader = load(NIGHT_SKY_SHADER_PATH) as Shader
+		sky_sm.set_shader_parameter("moon_dir", Vector3(-0.42, 0.56, -0.71).normalized())
+		sky.sky_material = sky_sm
+	else:
+		var sky_mat := ProceduralSkyMaterial.new()
+		sky_mat.sky_top_color = Color(0.014, 0.024, 0.062)
+		sky_mat.sky_horizon_color = Color(0.145, 0.082, 0.058)
+		sky_mat.sky_curve = 0.22
+		sky_mat.ground_bottom_color = Color(0.012, 0.014, 0.025)
+		sky_mat.ground_horizon_color = Color(0.11, 0.062, 0.048)
+		sky_mat.ground_curve = 0.08
+		sky_mat.sun_angle_max = 10.0
+		sky.sky_material = sky_mat
 
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_color = Color(0.14, 0.18, 0.28)
-	env.ambient_light_energy = 0.50
+	env.ambient_light_color = Color(0.16, 0.20, 0.32)
+	env.ambient_light_energy = 0.56
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	# ACES Filmic tonemapping + punchy HDR Glow/Bloom for lightsabers & blue bolts
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.05
-	env.tonemap_white = 6.0
+	# Cinema AgX filmic tonemapping preserves rich lightsaber/fire hues without clipping.
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.18
+	env.tonemap_white = 8.0
 
+	# Real-time Forward+ GI, contact occlusion & honed-marble reflections (GTX 1650 tuned).
+	env.ssao_enabled = true
+	env.ssao_radius = 1.15
+	env.ssao_intensity = 2.1
+	env.ssao_power = 1.6
+	env.ssao_detail = 0.65
+	env.ssao_horizon = 0.06
+	env.ssao_light_affect = 0.15
+
+	env.ssil_enabled = true
+	env.ssil_radius = 4.2
+	env.ssil_intensity = 0.78
+	env.ssil_sharpness = 0.92
+	env.ssil_normal_rejection = 1.0
+
+	env.ssr_enabled = true
+	env.ssr_max_steps = 36
+	env.ssr_fade_in = 0.14
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.25
+
+	# Multi-octave normalized cinema bloom for lightsabers, bolts & flames.
 	env.glow_enabled = true
-	env.glow_intensity = 0.82
-	env.glow_strength = 1.02
-	env.glow_bloom = 0.14
-	env.glow_hdr_threshold = 1.05
-	env.glow_hdr_scale = 2.0
+	env.glow_normalized = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 0.95
+	env.glow_bloom = 0.10
+	env.glow_hdr_threshold = 1.25
+	env.glow_hdr_scale = 2.2
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.set("glow_levels/1", 0.20)
+	env.set("glow_levels/2", 0.65)
+	env.set("glow_levels/3", 1.00)
+	env.set("glow_levels/4", 0.85)
+	env.set("glow_levels/5", 0.45)
+	env.set("glow_levels/6", 0.20)
 
-	# Subtle nocturnal Coruscant haze & volumetric mist
+	# Filmic contrast & saturation grade.
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.01
+	env.adjustment_contrast = 1.07
+	env.adjustment_saturation = 1.06
+
+	# Atmospheric aerial perspective + volumetric Coruscant storm mist.
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.07, 0.08, 0.13)
-	env.fog_light_energy = 0.55
-	env.fog_density = 0.0015
+	env.fog_light_color = Color(0.06, 0.08, 0.14)
+	env.fog_light_energy = 0.65
+	env.fog_density = 0.0018
+	env.fog_aerial_perspective = 0.62
+	env.fog_sky_affect = 0.82
 
 	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.0045
-	env.volumetric_fog_albedo = Color(0.16, 0.20, 0.30)
-	env.volumetric_fog_emission = Color(0.04, 0.028, 0.022)
-	env.volumetric_fog_emission_energy = 0.32
-	env.volumetric_fog_anisotropy = 0.55
-	env.volumetric_fog_length = 140.0
+	env.volumetric_fog_density = 0.0052
+	env.volumetric_fog_albedo = Color(0.20, 0.24, 0.34)
+	env.volumetric_fog_emission = Color(0.035, 0.024, 0.018)
+	env.volumetric_fog_emission_energy = 0.26
+	env.volumetric_fog_anisotropy = 0.62
+	env.volumetric_fog_length = 125.0
+	env.volumetric_fog_ambient_inject = 0.25
 
 	_world_env.environment = env
 
-	# Single shadow-casting cool Coruscant moonlight directional light
-	_moon_light.light_color = Color(0.68, 0.78, 1.0)
-	_moon_light.light_energy = 0.45
-	_moon_light.light_specular = 0.08
+	# Gentle optical far-field bokeh (0-220 m keeps gameplay & hovering Venator razor sharp).
+	var cam_attr := CameraAttributesPractical.new()
+	cam_attr.exposure_multiplier = 1.0
+	cam_attr.dof_blur_far_enabled = true
+	cam_attr.dof_blur_far_distance = 220.0
+	cam_attr.dof_blur_far_transition = 140.0
+	cam_attr.dof_blur_amount = 0.018
+	_world_env.camera_attributes = cam_attr
+
+	# Single shadow-casting cool Coruscant moonlight directional light with specular & soft splits.
+	_moon_light.light_color = Color(0.66, 0.78, 1.0)
+	_moon_light.light_energy = 0.62
+	_moon_light.light_specular = 0.58
+	_moon_light.light_volumetric_fog_energy = 1.4
 	_moon_light.shadow_enabled = true
 	_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_moon_light.directional_shadow_blend_splits = true
 	_moon_light.directional_shadow_max_distance = 115.0
-	_moon_light.shadow_bias = 0.03
-	_moon_light.shadow_normal_bias = 1.2
+	_moon_light.shadow_blur = 1.6
+	_moon_light.shadow_bias = 0.025
+	_moon_light.shadow_normal_bias = 1.1
 	_moon_light.rotation_degrees = Vector3(-42.0, -34.0, 0.0)
 
-	# Budgeted shadowless architectural accent OmniLight3Ds (GTX 1650 safe)
+	# Budgeted shadowless architectural accents with restored PBR specular highlights.
 	var accent_root := _get_or_create_node("ArchitecturalLights", Node3D) as Node3D
 	if accent_root.get_child_count() == 0:
 		var accents := [
 			# Grand Hall (3 warm amber)
-			{"pos": Vector3(0.0, 8.8, -14.0), "color": Color(1.0, 0.72, 0.42), "energy": 4.2, "range": 28.0, "atten": 1.15},
-			{"pos": Vector3(0.0, 8.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 4.2, "range": 28.0, "atten": 1.15},
-			{"pos": Vector3(0.0, 8.8, 18.0),  "color": Color(1.0, 0.72, 0.42), "energy": 4.2, "range": 28.0, "atten": 1.15},
+			{"pos": Vector3(0.0, 8.8, -14.0), "color": Color(1.0, 0.72, 0.42), "energy": 3.4, "range": 28.0, "atten": 1.20},
+			{"pos": Vector3(0.0, 8.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 3.4, "range": 28.0, "atten": 1.20},
+			{"pos": Vector3(0.0, 8.8, 18.0),  "color": Color(1.0, 0.72, 0.42), "energy": 3.4, "range": 28.0, "atten": 1.20},
 			# Archives (2 cool cyan moonlight)
-			{"pos": Vector3(26.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 3.6, "range": 28.0, "atten": 1.15},
-			{"pos": Vector3(38.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 3.6, "range": 28.0, "atten": 1.15},
-			# High Council Chamber (3 Ref #21 stormy moonlight + ember accents)
-			{"pos": Vector3(0.0, 5.8, -48.0), "color": Color(0.44, 0.60, 0.92), "energy": 3.8, "range": 24.0, "atten": 1.10},
-			{"pos": Vector3(0.0, 6.2, -55.0), "color": Color(0.54, 0.72, 1.0),  "energy": 5.2, "range": 28.0, "atten": 1.00},
-			{"pos": Vector3(0.0, 1.1, -46.5), "color": Color(1.0, 0.56, 0.22),  "energy": 1.2, "range": 9.0,  "atten": 1.40},
+			{"pos": Vector3(26.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 2.9, "range": 28.0, "atten": 1.20},
+			{"pos": Vector3(38.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 2.9, "range": 28.0, "atten": 1.20},
+			# High Council Chamber (Ref #21 moody storm moonlight + warm amber city bounce)
+			{"pos": Vector3(0.0, 5.8, -48.0), "color": Color(0.48, 0.66, 0.98), "energy": 4.4, "range": 26.0, "atten": 1.05},
+			{"pos": Vector3(0.0, 6.4, -55.0), "color": Color(0.58, 0.76, 1.0),  "energy": 5.6, "range": 30.0, "atten": 0.98},
+			{"pos": Vector3(0.0, 2.4, -44.0), "color": Color(1.0, 0.56, 0.24),  "energy": 2.2, "range": 18.0, "atten": 1.18},
 			# Exterior Terrace (2 warm lantern/facade fills)
-			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.76, 0.52), "energy": 3.6, "range": 30.0, "atten": 1.10},
-			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.76, 0.52), "energy": 3.6, "range": 30.0, "atten": 1.10},
+			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.74, 0.48), "energy": 3.8, "range": 34.0, "atten": 1.12},
+			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.74, 0.48), "energy": 3.8, "range": 34.0, "atten": 1.12},
 		]
 		for i in accents.size():
 			var spec: Dictionary = accents[i]
@@ -354,9 +423,60 @@ func _setup_coruscant_night_atmosphere() -> void:
 			omni.light_energy = float(spec["energy"])
 			omni.omni_range = float(spec["range"])
 			omni.omni_attenuation = float(spec.get("atten", 1.2))
-			omni.light_specular = 0.0
+			omni.light_specular = 0.68
+			omni.light_volumetric_fog_energy = 0.65
 			omni.shadow_enabled = false
 			accent_root.add_child(omni)
+
+		# 3 budgeted hero shadow-casting SpotLight3Ds for cinematic key shafts & grounded shadows.
+		var hero_spots := [
+			{
+				"name": "HeroSpot_GrandHall",
+				"pos": Vector3(0.0, 12.5, 4.0),
+				"target": Vector3(0.0, 0.0, -4.0),
+				"color": Color(1.0, 0.74, 0.46),
+				"energy": 9.5,
+				"range": 34.0,
+				"angle": 48.0,
+				"fog": 1.6,
+			},
+			{
+				"name": "HeroSpot_ArchivesRose",
+				"pos": Vector3(30.0, 11.5, -16.0),
+				"target": Vector3(30.0, 0.5, 2.0),
+				"color": Color(0.48, 0.80, 1.0),
+				"energy": 11.0,
+				"range": 38.0,
+				"angle": 44.0,
+				"fog": 2.2,
+			},
+			{
+				"name": "HeroSpot_CouncilStorm",
+				"pos": Vector3(0.0, 8.6, -52.5),
+				"target": Vector3(0.0, 0.4, -42.5),
+				"color": Color(0.56, 0.76, 1.0),
+				"energy": 9.8,
+				"range": 28.0,
+				"angle": 58.0,
+				"fog": 1.6,
+				"spec": 0.22,
+			},
+		]
+		for hs in hero_spots:
+			var spot := SpotLight3D.new()
+			spot.name = str(hs["name"])
+			spot.position = hs["pos"]
+			spot.light_color = hs["color"]
+			spot.light_energy = float(hs["energy"])
+			spot.light_specular = float(hs.get("spec", 0.78))
+			spot.light_volumetric_fog_energy = float(hs["fog"])
+			spot.spot_range = float(hs["range"])
+			spot.spot_angle = float(hs["angle"])
+			spot.spot_angle_attenuation = 1.15
+			spot.shadow_enabled = true
+			spot.shadow_bias = 0.03
+			accent_root.add_child(spot)
+			spot.look_at(hs["target"], Vector3.UP)
 
 
 # ------------------------------------------------------------------------------
@@ -653,6 +773,7 @@ func _build_temple_environment() -> void:
 				var inst := packed.instantiate()
 				inst.name = "Zone_%s" % zone["id"]
 				_environment_root.add_child(inst)
+				_enhance_temple_pbr_materials(inst, str(zone["id"]))
 				_ensure_zone_static_collisions(inst)
 				loaded_zones += 1
 
@@ -888,24 +1009,26 @@ func _spawn_venator_skybox() -> void:
 
 	_venator_node = venator
 
-	# Shadow-free hull illumination so the hovering Venator reads crisply against the night sky
+	# Dramatic crisp rim-lighting so the hovering Republic Venator pops cleanly against storm clouds.
 	var city_glow := OmniLight3D.new()
 	city_glow.name = "VenatorCityGlow"
 	city_glow.position = _venator_base_pos + Vector3(-28.0, -34.0, 24.0)
-	city_glow.light_color = Color(0.98, 0.86, 0.72)
-	city_glow.light_energy = 14.0
+	city_glow.light_color = Color(1.0, 0.70, 0.45)
+	city_glow.light_energy = 9.5
+	city_glow.light_specular = 0.48
 	city_glow.omni_range = 240.0
-	city_glow.omni_attenuation = 0.45
+	city_glow.omni_attenuation = 0.62
 	city_glow.shadow_enabled = false
 	_vfx_root.add_child(city_glow)
 
 	var moon_rim := OmniLight3D.new()
 	moon_rim.name = "VenatorMoonRim"
 	moon_rim.position = _venator_base_pos + Vector3(18.0, 52.0, 38.0)
-	moon_rim.light_color = Color(0.64, 0.80, 1.0)
-	moon_rim.light_energy = 9.0
+	moon_rim.light_color = Color(0.62, 0.80, 1.0)
+	moon_rim.light_energy = 7.8
+	moon_rim.light_specular = 0.56
 	moon_rim.omni_range = 240.0
-	moon_rim.omni_attenuation = 0.50
+	moon_rim.omni_attenuation = 0.65
 	moon_rim.shadow_enabled = false
 	_vfx_root.add_child(moon_rim)
 
@@ -1186,6 +1309,7 @@ func _transform_aabb(aabb: AABB, xform: Transform3D) -> AABB:
 # ------------------------------------------------------------------------------
 
 func _spawn_fire_emitters() -> void:
+	_fire_lights.clear()
 	var lights_used := 0
 	for i in _fire_emitters.size():
 		var spec: Dictionary = _fire_emitters[i]
@@ -1199,6 +1323,325 @@ func _spawn_fire_emitters() -> void:
 		)
 		fire_node.name = "TempleFire_%d" % i
 		_vfx_root.add_child(fire_node)
+		var fl := fire_node.get_node_or_null("FireLight") as OmniLight3D
+		if fl != null:
+			_fire_lights.append({
+				"light": fl,
+				"base_energy": fl.light_energy,
+				"phase": float(i) * 1.93,
+				"speed": 6.5 + fmod(float(i) * 1.37, 2.8),
+			})
+
+
+func _animate_fires() -> void:
+	if _fire_lights.is_empty():
+		return
+	var t := _holomap_time
+	for entry in _fire_lights:
+		var fl := entry["light"] as OmniLight3D
+		if fl == null or not is_instance_valid(fl):
+			continue
+		var ph := float(entry["phase"])
+		var spd := float(entry["speed"])
+		var base := float(entry["base_energy"])
+		var wave := 1.0 + 0.14 * sin(t * spd + ph) + 0.08 * sin(t * spd * 2.13 + ph * 0.7) + 0.05 * cos(t * spd * 3.41 + ph * 1.3)
+		fl.light_energy = maxf(0.4, base * wave)
+
+
+# ------------------------------------------------------------------------------
+# Photorealism Pass: PBR Calibration, Static ReflectionProbes, Ash & Vignette
+# ------------------------------------------------------------------------------
+
+func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
+	var meshes: Array[MeshInstance3D] = []
+	_collect_nodes_of_type(zone_root, MeshInstance3D, meshes)
+	for mi in meshes:
+		if mi.mesh == null:
+			continue
+		var mname := String(mi.name).to_lower()
+		for s in mi.mesh.get_surface_count():
+			var base := mi.mesh.surface_get_material(s) as StandardMaterial3D
+			if base == null:
+				continue
+			var label := (mname + " " + base.resource_name).to_lower()
+			var needs_dup := false
+			var dup: StandardMaterial3D = null
+
+			var is_floor := label.contains("floor") or label.contains("marble") or label.contains("terrace") or label.contains("stone") or label.contains("slab") or label.contains("tile")
+			var is_metal := label.contains("bronze") or label.contains("metal") or label.contains("gold") or label.contains("brass") or label.contains("statue") or label.contains("collar")
+			var is_fixture := label.contains("lamp") or label.contains("lantern") or label.contains("sconce") or label.contains("window") or label.contains("light")
+
+			if is_floor and (base.roughness < 0.24 or (zone_id == "council_chamber" and base.roughness < 0.44)):
+				dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
+				if zone_id == "council_chamber":
+					dup.roughness = clampf(maxf(base.roughness, 0.46), 0.42, 0.56)
+					dup.metallic_specular = 0.30
+				else:
+					dup.roughness = clampf(maxf(base.roughness, 0.26), 0.24, 0.34)
+					dup.metallic_specular = 0.55
+				needs_dup = true
+			if is_metal and (base.roughness < 0.24 or base.roughness > 0.48 or base.metallic_specular < 0.58):
+				dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
+				dup.roughness = clampf(base.roughness, 0.24, 0.44)
+				dup.metallic_specular = 0.60
+				needs_dup = true
+			if is_fixture and base.emission_enabled and base.emission_energy_multiplier > 3.2:
+				dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
+				dup.emission_energy_multiplier = 2.6
+				needs_dup = true
+			if zone_id == "council_chamber" and base.emission_enabled and (label.contains("debris") or label.contains("ember") or label.contains("speck") or label.contains("spark") or label.contains("floor")):
+				if base.emission_energy_multiplier > 1.8:
+					dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
+					dup.emission_energy_multiplier = 1.35
+					dup.emission = base.emission.lerp(Color(1.0, 0.52, 0.18), 0.65)
+					needs_dup = true
+
+			if needs_dup and dup != null:
+				mi.set_surface_override_material(s, dup)
+
+
+func _setup_reflection_probes() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var probe_root := _get_or_create_node("ReflectionProbes", Node3D) as Node3D
+	if probe_root.get_child_count() > 0:
+		return
+	var specs := [
+		{"name": "Probe_GrandHall", "pos": Vector3(0.0, 5.5, 2.0), "size": Vector3(28.0, 14.0, 54.0)},
+		{"name": "Probe_Archives", "pos": Vector3(30.0, 5.5, 0.0), "size": Vector3(32.0, 14.0, 42.0)},
+		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -45.0), "size": Vector3(26.0, 12.0, 26.0)},
+		{"name": "Probe_MapRoom", "pos": Vector3(-28.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0)},
+		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 38.0), "size": Vector3(54.0, 16.0, 28.0)},
+	]
+	for spec in specs:
+		var rp := ReflectionProbe.new()
+		rp.name = str(spec["name"])
+		rp.position = spec["pos"]
+		rp.size = spec["size"]
+		rp.box_projection = true
+		rp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+		rp.intensity = 0.92
+		rp.blend_distance = 3.0
+		rp.enable_shadows = false
+		rp.update_mode = ReflectionProbe.UPDATE_ONCE
+		probe_root.add_child(rp)
+
+
+func _spawn_ambient_ash() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var ash := GPUParticles3D.new()
+	ash.name = "AmbientTempleAsh"
+	ash.amount = 110
+	ash.lifetime = 6.5
+	ash.preprocess = 3.0
+	ash.position = Vector3(0.0, 4.0, 10.0)
+	ash.visibility_aabb = AABB(Vector3(-42.0, -8.0, -45.0), Vector3(84.0, 24.0, 96.0))
+	ash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(24.0, 5.5, 34.0)
+	pm.direction = Vector3(0.25, 0.35, 0.15)
+	pm.spread = 65.0
+	pm.initial_velocity_min = 0.25
+	pm.initial_velocity_max = 0.9
+	pm.gravity = Vector3(0.06, -0.08, 0.04)
+	pm.turbulence_enabled = true
+	pm.turbulence_noise_strength = 0.85
+	pm.turbulence_noise_scale = 3.2
+	pm.scale_min = 0.03
+	pm.scale_max = 0.085
+	var g := Gradient.new()
+	g.set_color(0, Color(1.0, 0.62, 0.26, 0.0))
+	g.add_point(0.25, Color(1.0, 0.56, 0.22, 0.72))
+	g.add_point(0.75, Color(0.86, 0.44, 0.18, 0.55))
+	g.set_color(g.get_point_count() - 1, Color(0.65, 0.36, 0.20, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	ash.process_material = pm
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.09, 0.09)
+	if ResourceLoader.exists(SPARK_SHADER_PATH):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(SPARK_SHADER_PATH) as Shader
+		sm.set_shader_parameter("core_intensity", 3.4)
+		sm.set_shader_parameter("halo_softness", 2.8)
+		quad.material = sm
+	ash.draw_pass_1 = quad
+	_vfx_root.add_child(ash)
+
+
+func _setup_vignette_overlay() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if get_node_or_null("OpticalVignette") != null:
+		return
+	var cl := CanvasLayer.new()
+	cl.name = "OpticalVignette"
+	cl.layer = 1
+	var rect := ColorRect.new()
+	rect.name = "VignetteRect"
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+void fragment() {
+	vec2 d = (UV - vec2(0.5)) * vec2(1.15, 1.0);
+	float r = length(d) * 1.414;
+	float vig = smoothstep(0.58, 1.18, r);
+	COLOR = vec4(0.008, 0.012, 0.024, vig * 0.28);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	rect.material = sm
+	cl.add_child(rect)
+	add_child(cl)
+
+
+# ------------------------------------------------------------------------------
+# Cathedral Multi-Room Acoustic Zones, Distant Siege Ambience & Traffic Scale
+# ------------------------------------------------------------------------------
+
+func _setup_acoustic_zones() -> void:
+	var zone_root := _get_or_create_node("AcousticZones", Node3D) as Node3D
+	if zone_root.get_child_count() > 0:
+		return
+	var specs := [
+		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 8.0, 0.0), "size": Vector3(28.0, 16.0, 56.0), "bus": "SFX_Cathedral_Hall", "amount": 0.58, "uniformity": 0.75},
+		{"name": "AcousticZone_Archives", "center": Vector3(29.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.52, "uniformity": 0.70},
+		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -40.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.64, "uniformity": 0.85},
+		{"name": "AcousticZone_MapRoom", "center": Vector3(-28.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.48, "uniformity": 0.60},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 39.0), "size": Vector3(52.0, 18.0, 22.0), "bus": "SFX_Exterior", "amount": 0.34, "uniformity": 0.40},
+	]
+	for spec in specs:
+		var area := Area3D.new()
+		area.name = str(spec["name"])
+		area.position = spec["center"]
+		area.monitoring = false
+		area.monitorable = false
+		area.collision_layer = 0
+		area.collision_mask = 0
+		area.audio_bus_override = false
+		area.reverb_bus_enabled = true
+		area.reverb_bus_name = str(spec["bus"])
+		area.reverb_bus_amount = float(spec["amount"])
+		area.reverb_bus_uniformity = float(spec["uniformity"])
+		var col := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = spec["size"]
+		col.shape = box
+		area.add_child(col)
+		zone_root.add_child(area)
+
+
+func _tick_distant_siege_audio(delta: float) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_siege_echo_timer -= delta
+	if _siege_echo_timer > 0.0:
+		return
+	_siege_echo_timer = _rng.randf_range(3.8, 8.5)
+	var wing_anchors := [
+		Vector3(-85.0, 6.0, -40.0),
+		Vector3(90.0, 8.0, -35.0),
+		Vector3(0.0, 14.0, -95.0),
+		Vector3(-75.0, 4.0, 55.0),
+		Vector3(85.0, 5.0, 50.0),
+	]
+	var anchor: Vector3 = wing_anchors[_rng.randi() % wing_anchors.size()]
+	var roll := _rng.randf()
+	if roll < 0.55:
+		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-16.0, -11.5))
+		var tree := get_tree()
+		if tree != null:
+			tree.create_timer(0.18).timeout.connect(func():
+				if is_instance_valid(self):
+					AudioManager.play_distant_siege_echo("blaster_dc15s", anchor + Vector3(1.5, 0.0, -1.0), -14.5)
+			)
+	elif roll < 0.80:
+		AudioManager.play_distant_siege_echo("force_push_release", anchor, -13.0)
+	else:
+		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -14.0)
+
+
+func _spawn_coruscant_traffic_lanes() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var traffic_root := _get_or_create_node("CoruscantTrafficLanes", Node3D) as Node3D
+	if traffic_root.get_child_count() > 0:
+		return
+	_traffic_vehicles.clear()
+
+	var tail_mat := StandardMaterial3D.new()
+	tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tail_mat.albedo_color = Color(1.0, 0.42, 0.16)
+	tail_mat.emission_enabled = true
+	tail_mat.emission = Color(1.0, 0.36, 0.12)
+	tail_mat.emission_energy_multiplier = 4.2
+
+	var head_mat := StandardMaterial3D.new()
+	head_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	head_mat.albedo_color = Color(0.82, 0.94, 1.0)
+	head_mat.emission_enabled = true
+	head_mat.emission = Color(0.68, 0.88, 1.0)
+	head_mat.emission_energy_multiplier = 3.8
+
+	var lanes := [
+		# Exterior Terrace chasm traffic streams
+		{"z": 86.0, "y": -14.0, "dir": 1.0, "speed": 34.0, "count": 9, "span": 260.0, "mat": tail_mat},
+		{"z": 122.0, "y": 4.0, "dir": -1.0, "speed": 28.0, "count": 10, "span": 280.0, "mat": head_mat},
+		# High Council panoramic window sky-lanes
+		{"z": -108.0, "y": -6.0, "dir": 1.0, "speed": 38.0, "count": 9, "span": 260.0, "mat": tail_mat},
+		{"z": -146.0, "y": 14.0, "dir": -1.0, "speed": 26.0, "count": 10, "span": 290.0, "mat": head_mat},
+	]
+	var streak_mesh := BoxMesh.new()
+	streak_mesh.size = Vector3(2.8, 0.28, 0.55)
+	streak_mesh.material = null
+
+	for l_idx in lanes.size():
+		var lane: Dictionary = lanes[l_idx]
+		var count: int = int(lane["count"])
+		var span: float = float(lane["span"])
+		var half_span: float = span * 0.5
+		var dir: float = float(lane["dir"])
+		var base_speed: float = float(lane["speed"])
+		for s in count:
+			var mi := MeshInstance3D.new()
+			mi.name = "Speeder_%d_%d" % [l_idx, s]
+			mi.mesh = streak_mesh
+			mi.material_override = lane["mat"]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var start_x := -half_span + (span / float(count)) * float(s) + _rng.randf_range(-8.0, 8.0)
+			var y_off := float(lane["y"]) + _rng.randf_range(-6.0, 6.0)
+			var z_off := float(lane["z"]) + _rng.randf_range(-6.0, 6.0)
+			mi.position = Vector3(start_x, y_off, z_off)
+			traffic_root.add_child(mi)
+			_traffic_vehicles.append({
+				"node": mi,
+				"dir": dir,
+				"speed": base_speed * _rng.randf_range(0.84, 1.18),
+				"half_span": half_span,
+			})
+
+
+func _animate_traffic(delta: float) -> void:
+	if _traffic_vehicles.is_empty():
+		return
+	for entry in _traffic_vehicles:
+		var n := entry["node"] as Node3D
+		if n == null or not is_instance_valid(n):
+			continue
+		var dir := float(entry["dir"])
+		var spd := float(entry["speed"])
+		var half_span := float(entry["half_span"])
+		n.position.x += dir * spd * delta
+		if n.position.x > half_span:
+			n.position.x = -half_span
+		elif n.position.x < -half_span:
+			n.position.x = half_span
 
 
 # ------------------------------------------------------------------------------

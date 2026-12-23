@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Architecture Specification
 
-Version: `1.1.0`
+Version: `1.2.0`
 
 ## 1. Engine & Physics Configuration
 
@@ -36,7 +36,7 @@ Canonical groups: `"jedi"`, `"trooper"`, `"character"`, `"physics_prop"`, `"cove
 Autoloads:
   GameConfig     -> weighted Jedi randomization (45/45/5/4/1), customization profile, settings
   InputSetup     -> programmatic DualShock 4 + Xbox + KB/M InputMap
-  AudioManager   -> pooled 3D & 2D procedural SFX playback (24 WAV assets incl. ambient theme)
+  AudioManager   -> pooled 3D & 2D procedural SFX playback (24 WAV assets + Beethoven Symphony No. 7 II. Allegretto MP3, Public Domain / CC0)
   NetworkManager -> ENetMultiplayerPeer (Solo, Host, Join)
   MatchManager   -> 4v28 authoritative counts, respawn-as-Trooper, victory conditions
   VfxManager     -> sparks, Force distortion rings, fire/ember emitters

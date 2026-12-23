@@ -2,7 +2,15 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.1.0`
+**Current Version:** `1.2.0`
+
+## Highlights in `v1.2.0`
+
+- **56 Upgraded 60 FPS Animations:** Full kinematic overhaul across all 27 Jedi & 29 501st Clone Trooper clips (with 1.0x real-time showcase GIFs and cleaned 69-bone `Order66Rig` clone armor/undersuit skins).
+- ***Force Unleashed* Force Grip & Jedi Force Energy Economy:** 3D spinning telekinesis with orbiting debris shards, panic-firing grabbed troopers with recoil torque, 100% lethal wall slams & fall damage, zero-cost saber swings, held-block Force drain with Guard Break, timed zero-cost Perfect Deflects, and immediate kill refills with HUD bar pulse.
+- **Jedi Robe Cloth & Jolt Ragdolls:** Verlet cloth physics + hem-flutter shader on Jedi robes and 11-limb Jolt Physics ragdolls with wall slams and living recovery.
+- **Photorealism, Multi-Room Cathedral Echo & Live Speeder Traffic:** AgX Forward+ overhaul, SSAO/SSIL/SSR, volumetric fog, 6-bus `AudioServer` reverb/delay cathedral acoustics with speed-of-sound echoes, and Coruscant traffic lanes.
+- **Minimalist *Episode III* Main Menu & Soundtrack:** `Cinzel` display typography (SIL OFL 1.1), right-edge scrolling Asset Credits & Licenses, and Beethoven's *Symphony No. 7: II. Allegretto*.
 
 ## Concept
 
@@ -28,3 +36,31 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the complete control scheme, gameplay m
 ## Building & Running
 
 Open `project.godot` in Godot 4.8 and run the main scene (`res://scenes/ui/main_menu.tscn`).
+
+## Asset Credits & Licenses
+
+| Category | Asset | Author / Source | License |
+|---|---|---|---|
+| **501st Clone Troopers** | Clone Trooper Phase II (501st, Appo, Dogma, Hardcase, Kix, Tup) | Marr Velz (`@marr_velz`) — Sketchfab | CC BY 4.0 |
+| **Jedi Characters** | Jedi Robes (Male / Female Base) | A9908244 (`@A9908244`) — Sketchfab | CC BY 4.0 |
+| **Jedi Characters** | Armored Jedi Knight & Helmet | photon (`@Professor_E12`) — Sketchfab | CC BY 4.0 |
+| **Jedi Characters** | Jedi Sentinel Coat | dj256 (`@dj256`) — Sketchfab | CC BY 4.0 |
+| **Jedi Heads** | Obi-Wan Kenobi | nitwit.friends (`@nitwit.friends`) — Sketchfab | CC BY 4.0 |
+| **Jedi Heads** | Anakin Skywalker | rendysix (`@rendysix`) — Sketchfab | CC BY 4.0 |
+| **Jedi Heads** | Mace Windu | Mind Mulch for The Masses — Sketchfab | CC BY 4.0 |
+| **Weapons** | DC-15S Blaster Rifle & DC-17 Side Arm | Bucks (`@Its_Bucks`) — Sketchfab | CC BY 4.0 |
+| **Lightsabers** | Obi-Wan Kenobi's Lightsaber | KimMurzin (`@KimMurzin`) — Sketchfab | CC BY 4.0 |
+| **Lightsabers** | Luke Skywalker's Lightsaber (ROTJ) | LukeMarsh201 (`@LukeMarsh201`) — Sketchfab | CC BY 4.0 |
+| **Lightsabers** | Jedi Knight Lightsaber Hilt | JeanStroh (`@JeanStroh`) — Sketchfab | CC BY 4.0 |
+| **Lightsabers** | Jedi Knight Lightsaber | DMC_RELAX (`@WhamGallion`) — Sketchfab | CC BY 4.0 |
+| **Temple & Skybox** | Jedi Council (baked) | Elin (`@ElinHohler`) — Sketchfab | CC BY 4.0 |
+| **Temple & Skybox** | Venator-Class Star Destroyer | A308 Digital (`@A308`) — Sketchfab | CC BY 4.0 |
+| **Temple Props** | R2-D2 low-poly | IgorLethe (`@IgorLethe`) — Sketchfab | CC BY 4.0 |
+| **Temple Props** | Jedi Crest Keychain | Davetheconqueror — Sketchfab | CC BY 4.0 |
+| **Temple Architecture** | Halls, Archives, Map Room & Terrace | Order 66 Project (Blender 5.3) | Original |
+| **Animations** | Base Locomotion Mocap (7 clips) | Adobe Mixamo | Mixamo License |
+| **Animations** | 56 Combat & Tactical Animations (60 FPS) | Order 66 Project | Original |
+| **Audio** | *Symphony No. 7 in A major, Op. 92: II. Allegretto* | Ludwig van Beethoven (via `order42`) | Public Domain / CC0 |
+| **Audio** | Procedural Combat & Temple SFX | Order 66 Project | Original |
+| **Typography** | Cinzel Display Font | Natanael Gama | SIL OFL 1.1 |
+| **Engine & Physics** | Godot Engine 4.8 & Jolt Physics | Godot Contributors / J. Rouwe | MIT License |

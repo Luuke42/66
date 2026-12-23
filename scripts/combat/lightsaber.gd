@@ -30,8 +30,8 @@ const ARC_RAY_COUNT := 5
 @export var hilt_scene_path: String = ""
 @export var blade_color: Color = Color(0.18, 0.56, 1.0)
 @export var blade_length: float = BLADE_LENGTH
-@export var core_radius: float = 0.013
-@export var glow_radius: float = 0.032
+@export var core_radius: float = 0.011
+@export var glow_radius: float = 0.036
 @export var light_range: float = 6.5
 @export var light_energy: float = 2.4
 @export var hit_radius: float = 0.09
@@ -165,7 +165,8 @@ func _build_light() -> void:
 	blade_light.omni_range = light_range
 	blade_light.omni_attenuation = 1.4
 	blade_light.light_energy = 0.0
-	blade_light.light_specular = 0.6
+	blade_light.light_specular = 0.85
+	blade_light.light_volumetric_fog_energy = 2.2
 	blade_light.position = Vector3(0.0, blade_length * 0.5, 0.0)
 	blade_pivot.add_child(blade_light)
 
@@ -209,8 +210,9 @@ func _build_hum() -> void:
 	_hum_player.name = "Hum"
 	_hum_player.stream = looped
 	_hum_player.volume_db = -15.0
-	_hum_player.unit_size = 3.0
-	_hum_player.max_distance = 22.0
+	_hum_player.unit_size = 5.0
+	_hum_player.max_distance = 38.0
+	_hum_player.bus = "SFX_Cathedral_Hall"
 	_hum_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_player)
 

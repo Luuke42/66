@@ -63,9 +63,11 @@ var skeleton: Skeleton3D
 var head_attachment: BoneAttachment3D
 var right_hand_attachment: BoneAttachment3D
 var left_hand_attachment: BoneAttachment3D
+var robe_cloth: RobeClothModifier
 var preview_lightsaber: Lightsaber
 var using_fallback_body: bool = false
 var using_fallback_head: bool = false
+var cloth_owner_body: Node3D = null
 
 var _body_id: String = ""
 var _head_id: String = ""
@@ -118,6 +120,7 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_tint_index = -1
 	if tint_idx != _tint_index:
 		_apply_robe_tint(tint_idx)
+	_setup_robe_cloth()
 	_update_preview_lightsaber()
 	appearance_changed.emit(profile)
 
@@ -213,6 +216,7 @@ func _build_body(body_id: String) -> void:
 	if skeleton == null:
 		skeleton = _build_fallback_skeleton()
 		body_root.add_child(skeleton)
+	robe_cloth = null
 	_body_id = body_id
 
 	head_attachment = _get_or_create_attachment(HEAD_BONE)
@@ -548,6 +552,32 @@ func _matches_keywords(label: String, words: Array) -> bool:
 		if label.contains(str(w)):
 			return true
 	return false
+
+
+func _setup_robe_cloth() -> void:
+	if skeleton == null or body_root == null:
+		return
+	if robe_cloth == null or not is_instance_valid(robe_cloth) or robe_cloth.get_parent() != skeleton:
+		if robe_cloth != null and is_instance_valid(robe_cloth):
+			if robe_cloth.get_parent() != null:
+				robe_cloth.get_parent().remove_child(robe_cloth)
+			robe_cloth.queue_free()
+		robe_cloth = RobeClothModifier.new()
+		robe_cloth.name = "RobeClothModifier"
+		robe_cloth.set_meta(PART_META, "cloth")
+		skeleton.add_child(robe_cloth)
+		robe_cloth.setup(skeleton, body_root, _body_id, cloth_owner_body)
+	else:
+		robe_cloth.owner_body = cloth_owner_body
+		robe_cloth.bind_cloth_meshes(body_root, _body_id)
+	if robe_cloth.get_parent() == skeleton:
+		skeleton.move_child(robe_cloth, skeleton.get_child_count() - 1)
+
+
+func set_cloth_owner(owner_node: Node3D) -> void:
+	cloth_owner_body = owner_node
+	if robe_cloth != null and is_instance_valid(robe_cloth):
+		robe_cloth.owner_body = owner_node
 
 
 # ==============================================================================

@@ -198,6 +198,20 @@ def main() -> int:
             mb = p.stat().st_size / (1024 * 1024)
             print(f"  [OK]   {rel} ({mb:.2f} MB)")
 
+    print("\n=== MUSIC TRACKS ===")
+    for rel in ("assets/audio/beethoven_7_allegretto.mp3",):
+        p = ROOT / rel
+        if not p.exists():
+            missing.append(rel)
+            print(f"  [MISS] {rel}")
+        else:
+            mb = p.stat().st_size / (1024 * 1024)
+            if mb < 1.0:
+                invalid.append((rel, f"unexpectedly small ({mb:.2f} MB)"))
+                print(f"  [BAD]  {rel} ({mb:.2f} MB < 1.0 MB)")
+            else:
+                print(f"  [OK]   {rel} ({mb:.2f} MB)")
+
     print(f"\nSUMMARY: missing={len(missing)}, oversized={len(oversized)}, invalid={len(invalid)}")
     return 0 if not (missing or oversized or invalid) else 1
 

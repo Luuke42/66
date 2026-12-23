@@ -8,15 +8,15 @@ height = 0.95
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_core"]
 shading_mode = 0
-albedo_color = Color(0.75, 0.94, 1, 1)
+albedo_color = Color(0.95, 0.98, 1, 1)
 emission_enabled = true
-emission = Color(0.24, 0.68, 1, 1)
-emission_energy_multiplier = 8.0
+emission = Color(0.75, 0.93, 1, 1)
+emission_energy_multiplier = 11.0
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_core"]
 material = SubResource("StandardMaterial3D_core")
-radius = 0.028
-height = 0.96
+radius = 0.011
+height = 0.88
 radial_segments = 24
 rings = 8
 
@@ -25,15 +25,15 @@ transparency = 1
 blend_mode = 1
 cull_mode = 2
 shading_mode = 0
-albedo_color = Color(0.14, 0.56, 1, 0.52)
+albedo_color = Color(0.14, 0.56, 1, 0.36)
 emission_enabled = true
-emission = Color(0.16, 0.6, 1, 1)
-emission_energy_multiplier = 4.2
+emission = Color(0.16, 0.62, 1, 1)
+emission_energy_multiplier = 4.6
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_halo"]
 material = SubResource("StandardMaterial3D_halo")
-radius = 0.062
-height = 1.08
+radius = 0.027
+height = 1.02
 radial_segments = 24
 rings = 8
 
