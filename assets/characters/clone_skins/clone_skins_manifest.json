@@ -1,5 +1,5 @@
 {
-  "version": "1.2.1",
+  "version": "1.2.2",
   "base_glb": "res://assets/characters/clone_501st.glb",
   "base_materials": {
     "armor": "Clone_501st_Armor",

@@ -40,6 +40,12 @@ const HEAD_CATALOG := [
 const HOOD_CATALOG := [
 	{"id": "up",   "name": "Hood Up",   "path": "res://assets/characters/jedi_hood_up.glb"},
 	{"id": "down", "name": "Hood Down", "path": "res://assets/characters/jedi_hood_down.glb"},
+	{"id": "none", "name": "No Hood",   "path": ""},
+]
+
+const OUTER_ROBE_CATALOG := [
+	{"id": "on",  "name": "Worn (Full Cloak)",    "wear_robe": true},
+	{"id": "off", "name": "No Robe (Tunic Only)", "wear_robe": false},
 ]
 
 const CLONE_SKINS_MANIFEST_PATH := "res://assets/characters/clone_skins/clone_skins_manifest.json"
@@ -112,6 +118,7 @@ var mouse_sensitivity: float = 0.0024
 var stick_sensitivity: float = 2.6
 var player_trooper_skin: String = "standard_501st"
 var randomize_npc_trooper_skins: bool = false
+var npc_jedi_no_robes: bool = false
 
 var _clone_skins_manifest_cache: Dictionary = {}
 var _clone_skins_manifest_loaded: bool = false
@@ -120,6 +127,7 @@ var player_jedi_profile: Dictionary = {
 	"body": "male",
 	"head": "human_male_a",
 	"hood": "up",
+	"wear_robe": true,
 	"robe_tint_index": 0,
 	"hilt": "guardian",
 	"blade_color": "blue",
@@ -159,16 +167,20 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null) -> Dictiona
 		body_pool = ["male", "male", "armored", "sentinel"]
 	var body_idx: int = rng.randi_range(0, body_pool.size() - 1) if rng != null else randi_range(0, body_pool.size() - 1)
 	var body_id: String = body_pool[body_idx]
-	var hood_id: String = "up" if ((rng.randf() if rng != null else randf()) < 0.45) else "down"
-	# Aliens with tall montrals (togruta) default hood down to avoid clipping
-	if head_entry["species"] == "togruta":
-		hood_id = "down"
+	var wear_robe: bool = false if npc_jedi_no_robes else ((rng.randf() if rng != null else randf()) < 0.60)
+	var hood_id: String = "none"
+	if wear_robe and body_id != "armored":
+		hood_id = "up" if ((rng.randf() if rng != null else randf()) < 0.45) else "down"
+		# Aliens with tall montrals (togruta) default hood down to avoid clipping
+		if head_entry["species"] == "togruta":
+			hood_id = "down"
 	var hilt_idx: int = rng.randi_range(0, HILT_CATALOG.size() - 1) if rng != null else randi_range(0, HILT_CATALOG.size() - 1)
 	var tint_idx: int = rng.randi_range(0, ROBE_TINTS.size() - 1) if rng != null else randi_range(0, ROBE_TINTS.size() - 1)
 	return {
 		"body": body_id,
 		"head": str(head_entry["id"]),
 		"hood": hood_id,
+		"wear_robe": wear_robe,
 		"robe_tint_index": tint_idx,
 		"hilt": str(HILT_CATALOG[hilt_idx]["id"]),
 		"blade_color": roll_weighted_blade_color(rng),
@@ -217,6 +229,7 @@ func save_profile() -> void:
 	var data: Dictionary = player_jedi_profile.duplicate(true)
 	data["player_trooper_skin"] = player_trooper_skin
 	data["randomize_npc_trooper_skins"] = randomize_npc_trooper_skins
+	data["npc_jedi_no_robes"] = npc_jedi_no_robes
 	f.store_string(JSON.stringify(data, "\t"))
 	f.close()
 
@@ -250,6 +263,15 @@ func load_profile() -> void:
 				break
 		if not head_found:
 			player_jedi_profile["head"] = "human_male_a"
+		player_jedi_profile["wear_robe"] = bool(player_jedi_profile.get("wear_robe", true))
+		var saved_hood := str(player_jedi_profile.get("hood", "up"))
+		var hood_found := false
+		for hd_entry in HOOD_CATALOG:
+			if str(hd_entry["id"]) == saved_hood:
+				hood_found = true
+				break
+		if not hood_found:
+			player_jedi_profile["hood"] = "up"
 		if parsed.has("player_trooper_skin"):
 			var candidate_skin := str(parsed["player_trooper_skin"])
 			var found := false
@@ -260,3 +282,5 @@ func load_profile() -> void:
 			player_trooper_skin = candidate_skin if found else "standard_501st"
 		if parsed.has("randomize_npc_trooper_skins"):
 			randomize_npc_trooper_skins = bool(parsed["randomize_npc_trooper_skins"])
+		if parsed.has("npc_jedi_no_robes"):
+			npc_jedi_no_robes = bool(parsed["npc_jedi_no_robes"])

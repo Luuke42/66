@@ -2,7 +2,11 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.2.1`
+**Current Version:** `1.2.2`
+
+## Highlights in `v1.2.2`
+
+- **Jedi "No Outer Robe (Tunic Only)" Customization & AI Toggle:** Players can now remove the outer Jedi cloak and hood in the Customizer (`OUTER ROBE` -> `No Robe (Tunic Only)`) across Male, Female, Armored, and Sentinel bodies while keeping full tunic/tabard/belt/glove fidelity and tunic-hem Verlet cloth physics. Added a persisted **AI Jedi Wear No Outer Robes** toggle (`npc_jedi_no_robes`) so all AI Jedi fight in tunics without outer cloaks when enabled.
 
 ## Highlights in `v1.2.1`
 

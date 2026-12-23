@@ -63,6 +63,10 @@ func _capture_all() -> void:
 	var cust = load("res://scenes/ui/jedi_customizer.tscn").instantiate()
 	root.add_child(cust)
 	await _save_shot("02_jedi_customizer.png")
+	if cust.has_method("set_jedi_wear_robe"):
+		cust.call("set_jedi_wear_robe", false)
+		await _wait_frames(8)
+		await _save_shot("02c_jedi_customizer_no_robe.png")
 	if cust.has_method("set_mode"):
 		cust.call("set_mode", "trooper")
 		await _wait_frames(8)

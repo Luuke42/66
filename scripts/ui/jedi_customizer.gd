@@ -38,6 +38,7 @@ var _mode: String = "jedi"
 var _working_profile: Dictionary = {}
 var _working_trooper_skin: String = "standard_501st"
 var _working_randomize_npcs: bool = false
+var _working_npc_jedi_no_robes: bool = false
 var _auto_spin: bool = true
 var _dragging_turntable: bool = false
 var _last_drag_x: float = 0.0
@@ -68,7 +69,10 @@ var _trooper_fields: VBoxContainer
 var _lbl_body_val: Label
 var _lbl_head_val: Label
 var _lbl_head_species: Label
+var _lbl_robe_val: Label
 var _lbl_hood_val: Label
+var _btn_hood_prev: Button
+var _btn_hood_next: Button
 var _lbl_hilt_val: Label
 var _lbl_blade_val: Label
 var _lbl_trooper_active: Label
@@ -76,6 +80,7 @@ var _lbl_trooper_asset_status: Label
 var _btn_auto_spin: Button
 var _btn_save: Button
 var _btn_randomize_npcs: CheckButton
+var _btn_npc_jedi_no_robes: CheckButton
 var _robe_swatch_btns: Array[Button] = []
 var _blade_color_btns: Array[Button] = []
 var _trooper_skin_btns: Array[Button] = []
@@ -86,8 +91,10 @@ var _first_trooper_focus_btn: Button
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_working_profile = GameConfig.player_jedi_profile.duplicate(true)
+	_working_profile["wear_robe"] = bool(_working_profile.get("wear_robe", true))
 	_working_trooper_skin = GameConfig.player_trooper_skin
 	_working_randomize_npcs = GameConfig.randomize_npc_trooper_skins
+	_working_npc_jedi_no_robes = GameConfig.npc_jedi_no_robes
 
 	_build_3d_studio()
 	_build_ui()
@@ -643,13 +650,17 @@ func _mount_trooper_preview_rifle(model_root: Node3D) -> bool:
 func _build_direct_or_fallback_jedi() -> void:
 	var body_entry := GameConfig.find_entry(GameConfig.BODY_CATALOG, str(_working_profile.get("body", "male")))
 	var head_entry := GameConfig.find_entry(GameConfig.HEAD_CATALOG, str(_working_profile.get("head", "human_male_a")))
+	var wear_robe := bool(_working_profile.get("wear_robe", true))
 	var hood_entry := GameConfig.find_entry(GameConfig.HOOD_CATALOG, str(_working_profile.get("hood", "up")))
 	var tint_idx := clampi(int(_working_profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
 	var robe_tint: Color = GameConfig.ROBE_TINTS[tint_idx]
 
 	var loaded_body := _try_instance_glb(str(body_entry["path"]), _fallback_character_root)
 	var loaded_head := _try_instance_glb(str(head_entry["path"]), _fallback_character_root)
-	var loaded_hood := _try_instance_glb(str(hood_entry["path"]), _fallback_character_root)
+	var hood_path := str(hood_entry.get("path", ""))
+	var loaded_hood: Node3D = null
+	if wear_robe and not hood_path.is_empty():
+		loaded_hood = _try_instance_glb(hood_path, _fallback_character_root)
 
 	if loaded_body != null:
 		_apply_tint_to_meshes(loaded_body, robe_tint)
@@ -657,7 +668,7 @@ func _build_direct_or_fallback_jedi() -> void:
 		_apply_tint_to_meshes(loaded_hood, robe_tint)
 
 	if loaded_body == null and loaded_head == null:
-		_build_stylized_jedi_mannequin(body_entry, head_entry, hood_entry, robe_tint)
+		_build_stylized_jedi_mannequin(body_entry, head_entry, hood_entry, robe_tint, wear_robe)
 
 
 func _try_instance_glb(path: String, parent: Node3D) -> Node3D:
@@ -686,7 +697,7 @@ func _apply_tint_to_meshes(root: Node, tint: Color) -> void:
 		_apply_tint_to_meshes(child, tint)
 
 
-func _build_stylized_jedi_mannequin(body_entry: Dictionary, head_entry: Dictionary, hood_entry: Dictionary, robe_tint: Color) -> void:
+func _build_stylized_jedi_mannequin(body_entry: Dictionary, head_entry: Dictionary, hood_entry: Dictionary, robe_tint: Color, wear_robe: bool = true) -> void:
 	# Clean layered sculpted mannequin fallback shown only until Blender character GLBs land
 	var is_female := str(body_entry["id"]) == "female"
 	var shoulder_scale := 0.88 if is_female else 1.0
@@ -719,17 +730,18 @@ func _build_stylized_jedi_mannequin(body_entry: Dictionary, head_entry: Dictiona
 			skin_mat.albedo_color = Color(0.76, 0.60, 0.49)
 	skin_mat.roughness = 0.55
 
-	# Lower draped robe skirt
-	var skirt := MeshInstance3D.new()
-	var skirt_mesh := CylinderMesh.new()
-	skirt_mesh.top_radius = 0.19 * shoulder_scale
-	skirt_mesh.bottom_radius = 0.34
-	skirt_mesh.height = 0.96
-	skirt_mesh.radial_segments = 24
-	skirt.mesh = skirt_mesh
-	skirt.position = Vector3(0.0, 0.48, 0.0)
-	skirt.material_override = outer_robe_mat
-	_fallback_character_root.add_child(skirt)
+	# Lower draped robe skirt (omitted when wearing tunic only)
+	if wear_robe:
+		var skirt := MeshInstance3D.new()
+		var skirt_mesh := CylinderMesh.new()
+		skirt_mesh.top_radius = 0.19 * shoulder_scale
+		skirt_mesh.bottom_radius = 0.34
+		skirt_mesh.height = 0.96
+		skirt_mesh.radial_segments = 24
+		skirt.mesh = skirt_mesh
+		skirt.position = Vector3(0.0, 0.48, 0.0)
+		skirt.material_override = outer_robe_mat
+		_fallback_character_root.add_child(skirt)
 
 	# Upper tunic torso
 	var torso := MeshInstance3D.new()
@@ -755,17 +767,18 @@ func _build_stylized_jedi_mannequin(body_entry: Dictionary, head_entry: Dictiona
 	belt.material_override = belt_mat
 	_fallback_character_root.add_child(belt)
 
-	# Cloak shoulder mantle
-	var mantle := MeshInstance3D.new()
-	var mantle_mesh := CylinderMesh.new()
-	mantle_mesh.top_radius = 0.16
-	mantle_mesh.bottom_radius = 0.29 * shoulder_scale
-	mantle_mesh.height = 0.24
-	mantle_mesh.radial_segments = 24
-	mantle.mesh = mantle_mesh
-	mantle.position = Vector3(0.0, 1.42, -0.02)
-	mantle.material_override = outer_robe_mat
-	_fallback_character_root.add_child(mantle)
+	# Cloak shoulder mantle (omitted when wearing tunic only)
+	if wear_robe:
+		var mantle := MeshInstance3D.new()
+		var mantle_mesh := CylinderMesh.new()
+		mantle_mesh.top_radius = 0.16
+		mantle_mesh.bottom_radius = 0.29 * shoulder_scale
+		mantle_mesh.height = 0.24
+		mantle_mesh.radial_segments = 24
+		mantle.mesh = mantle_mesh
+		mantle.position = Vector3(0.0, 1.42, -0.02)
+		mantle.material_override = outer_robe_mat
+		_fallback_character_root.add_child(mantle)
 
 	# Sculpted Head
 	var head := MeshInstance3D.new()
@@ -779,26 +792,27 @@ func _build_stylized_jedi_mannequin(body_entry: Dictionary, head_entry: Dictiona
 	head.material_override = skin_mat
 	_fallback_character_root.add_child(head)
 
-	# Hood Up or Hood Down collar
-	var hood := MeshInstance3D.new()
-	if str(hood_entry["id"]) == "up":
-		var hood_mesh := SphereMesh.new()
-		hood_mesh.radius = 0.165
-		hood_mesh.height = 0.34
-		hood_mesh.radial_segments = 24
-		hood_mesh.rings = 16
-		hood.mesh = hood_mesh
-		hood.position = Vector3(0.0, 1.68, -0.04)
-	else:
-		var collar_mesh := TorusMesh.new()
-		collar_mesh.inner_radius = 0.12
-		collar_mesh.outer_radius = 0.21
-		collar_mesh.rings = 24
-		collar_mesh.ring_segments = 12
-		hood.mesh = collar_mesh
-		hood.position = Vector3(0.0, 1.52, -0.03)
-	hood.material_override = outer_robe_mat
-	_fallback_character_root.add_child(hood)
+	# Hood Up or Hood Down collar (omitted when wearing tunic only or No Hood)
+	if wear_robe and str(hood_entry["id"]) != "none":
+		var hood := MeshInstance3D.new()
+		if str(hood_entry["id"]) == "up":
+			var hood_mesh := SphereMesh.new()
+			hood_mesh.radius = 0.165
+			hood_mesh.height = 0.34
+			hood_mesh.radial_segments = 24
+			hood_mesh.rings = 16
+			hood.mesh = hood_mesh
+			hood.position = Vector3(0.0, 1.68, -0.04)
+		else:
+			var collar_mesh := TorusMesh.new()
+			collar_mesh.inner_radius = 0.12
+			collar_mesh.outer_radius = 0.21
+			collar_mesh.rings = 24
+			collar_mesh.ring_segments = 12
+			hood.mesh = collar_mesh
+			hood.position = Vector3(0.0, 1.52, -0.03)
+		hood.material_override = outer_robe_mat
+		_fallback_character_root.add_child(hood)
 
 
 func _rebuild_lightsaber_preview() -> void:
@@ -1045,13 +1059,19 @@ func _build_ui() -> void:
 	_lbl_head_species.add_theme_color_override("font_color", COL_CYAN)
 	_jedi_fields.add_child(_lbl_head_species)
 
-	# 3. Hood Up / Down
+	# 3. Outer Robe (Full Cloak / Tunic Only)
+	var robe_mode_row := _add_cycle_selector(_jedi_fields, "OUTER ROBE", func(_dir: int): _toggle_wear_robe())
+	_lbl_robe_val = robe_mode_row["label"]
+
+	# 4. Hood Up / Down / No Hood
 	var hood_row := _add_cycle_selector(_jedi_fields, "JEDI HOOD", func(dir: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, dir))
 	_lbl_hood_val = hood_row["label"]
+	_btn_hood_prev = hood_row["prev_btn"]
+	_btn_hood_next = hood_row["next_btn"]
 
-	# 4. Robe Shade Swatches (5 browns)
+	# 5. Robe & Tunic Shade Swatches (5 browns)
 	var robe_lbl := Label.new()
-	robe_lbl.text = "ROBE SHADE (BROWN PALETTE)"
+	robe_lbl.text = "ROBE & TUNIC SHADE"
 	robe_lbl.add_theme_font_size_override("font_size", 11)
 	robe_lbl.add_theme_color_override("font_color", COL_MUTED)
 	_jedi_fields.add_child(robe_lbl)
@@ -1111,6 +1131,33 @@ func _build_ui() -> void:
 		_style_blade_button(b_btn, col, false)
 		blade_grid.add_child(b_btn)
 		_blade_color_btns.append(b_btn)
+
+	_jedi_fields.add_child(_make_divider())
+
+	_btn_npc_jedi_no_robes = CheckButton.new()
+	_btn_npc_jedi_no_robes.name = "NpcJediNoRobesToggle"
+	_btn_npc_jedi_no_robes.text = "AI Jedi Wear No Outer Robes"
+	_btn_npc_jedi_no_robes.button_pressed = _working_npc_jedi_no_robes
+	_btn_npc_jedi_no_robes.custom_minimum_size = Vector2(0, 42)
+	_btn_npc_jedi_no_robes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_npc_jedi_no_robes.focus_mode = Control.FOCUS_ALL
+	_btn_npc_jedi_no_robes.add_theme_font_size_override("font_size", 13)
+	_btn_npc_jedi_no_robes.add_theme_color_override("font_color", COL_TEXT)
+	_btn_npc_jedi_no_robes.add_theme_color_override("font_pressed_color", Color.WHITE)
+	_btn_npc_jedi_no_robes.add_theme_color_override("font_focus_color", COL_GOLD)
+	_btn_npc_jedi_no_robes.add_theme_stylebox_override("normal", _make_btn_style(COL_CARD, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.45), 1))
+	_btn_npc_jedi_no_robes.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, COL_CYAN, 2))
+	_btn_npc_jedi_no_robes.add_theme_stylebox_override("pressed", _make_btn_style(Color(0.14, 0.12, 0.06, 0.96), COL_GOLD, 2))
+	_btn_npc_jedi_no_robes.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
+	_btn_npc_jedi_no_robes.toggled.connect(_on_npc_jedi_no_robes_toggled)
+	_jedi_fields.add_child(_btn_npc_jedi_no_robes)
+
+	var npc_robe_hint := Label.new()
+	npc_robe_hint.text = "When enabled, all AI Jedi fight in tunics without outer cloaks."
+	npc_robe_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	npc_robe_hint.add_theme_font_size_override("font_size", 11)
+	npc_robe_hint.add_theme_color_override("font_color", COL_MUTED)
+	_jedi_fields.add_child(npc_robe_hint)
 
 	# --- 501ST CLONE TROOPER SKIN FIELDS ---
 	_trooper_fields = VBoxContainer.new()
@@ -1253,6 +1300,8 @@ func _add_cycle_selector(parent: VBoxContainer, caption: String, on_step: Callab
 # ------------------------------------------------------------------------------
 
 func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
+	if key == "hood" and not bool(_working_profile.get("wear_robe", true)):
+		return
 	var current_id := str(_working_profile.get(key, catalog[0]["id"]))
 	var idx := 0
 	for i in catalog.size():
@@ -1264,6 +1313,27 @@ func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 	AudioManager.play_2d("flashlight_click", -10.0)
 	_refresh_ui_values()
 	_rebuild_preview()
+
+
+func _toggle_wear_robe() -> void:
+	set_jedi_wear_robe(not bool(_working_profile.get("wear_robe", true)))
+
+
+## Public helper (also used by capture_views.gd) to toggle the Jedi outer robe live.
+func set_jedi_wear_robe(enabled: bool) -> void:
+	_working_profile["wear_robe"] = enabled
+	if not enabled:
+		_working_profile["hood"] = "none"
+	elif str(_working_profile.get("hood", "up")) == "none":
+		_working_profile["hood"] = "up"
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_preview()
+
+
+func _on_npc_jedi_no_robes_toggled(enabled: bool) -> void:
+	_working_npc_jedi_no_robes = enabled
+	AudioManager.play_2d("flashlight_click", -10.0)
 
 
 func _select_robe_tint(index: int) -> void:
@@ -1368,6 +1438,7 @@ func _on_save_and_back() -> void:
 		GameConfig.player_jedi_profile[k] = _working_profile[k]
 	GameConfig.player_trooper_skin = _working_trooper_skin
 	GameConfig.randomize_npc_trooper_skins = _working_randomize_npcs
+	GameConfig.npc_jedi_no_robes = _working_npc_jedi_no_robes
 	GameConfig.save_profile()
 	AudioManager.play_2d("saber_retract", -9.0)
 	if embedded_mode:
@@ -1401,7 +1472,19 @@ func _refresh_ui_values() -> void:
 		str(head_entry.get("species", "human")).to_upper(),
 		str(head_entry.get("gender", "male")).to_upper(),
 	]
-	_lbl_hood_val.text = str(hood_entry["name"])
+	var wear_robe := bool(_working_profile.get("wear_robe", true))
+	if is_instance_valid(_lbl_robe_val):
+		_lbl_robe_val.text = "Worn (Full Cloak)" if wear_robe else "No Robe (Tunic Only)"
+	if wear_robe:
+		_lbl_hood_val.text = str(hood_entry["name"])
+	else:
+		_lbl_hood_val.text = "None (No Robe)"
+	if is_instance_valid(_btn_hood_prev):
+		_btn_hood_prev.disabled = not wear_robe
+	if is_instance_valid(_btn_hood_next):
+		_btn_hood_next.disabled = not wear_robe
+	if is_instance_valid(_btn_npc_jedi_no_robes) and _btn_npc_jedi_no_robes.button_pressed != _working_npc_jedi_no_robes:
+		_btn_npc_jedi_no_robes.set_pressed_no_signal(_working_npc_jedi_no_robes)
 	_lbl_hilt_val.text = str(hilt_entry["name"])
 	_lbl_blade_val.text = str(blade_entry["name"])
 

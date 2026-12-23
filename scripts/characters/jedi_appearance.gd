@@ -30,6 +30,7 @@ const DEFAULT_PROFILE := {
 	"body": "male",
 	"head": "human_male_a",
 	"hood": "up",
+	"wear_robe": true,
 	"robe_tint_index": 0,
 	"hilt": "guardian",
 	"blade_color": "blue",
@@ -40,6 +41,8 @@ const NON_ROBE_KEYWORDS := [
 	"skin", "face", "head", "eye", "hair", "hand", "teeth", "tongue", "lash", "brow", "beard",
 	"metal", "leather", "boot", "belt", "buckle", "lekku", "montral", "horn", "mask", "glove",
 ]
+const OUTER_ROBE_KEYWORDS := ["outer rove", "outer_rove", "outer_robe", "outer robe", "jedi_outer_robe_wool"]
+const BUILTIN_HOOD_KEYWORDS := ["hooddown", "hood_down", "hood-down"]
 
 ## Minimal canonical socket bones (glTF model space) used when rig_spec.json can't be read.
 const FALLBACK_BONES := [
@@ -73,6 +76,8 @@ var _body_id: String = ""
 var _head_id: String = ""
 var _hood_id: String = ""
 var _tint_index: int = -1
+var _wear_robe: bool = true
+var _robe_vis_applied: bool = false
 var _attachments: Dictionary = {}
 var _parts: Dictionary = {}
 
@@ -93,7 +98,7 @@ func _ready() -> void:
 # ==============================================================================
 
 ## Applies (or incrementally updates) a Jedi profile:
-## {"body", "head", "hood", "robe_tint_index", "hilt", "blade_color"}. Missing keys use defaults.
+## {"body", "head", "hood", "wear_robe", "robe_tint_index", "hilt", "blade_color"}. Missing keys use defaults.
 func apply_profile(new_profile: Dictionary) -> void:
 	var merged: Dictionary = DEFAULT_PROFILE.duplicate()
 	for key in new_profile.keys():
@@ -101,7 +106,10 @@ func apply_profile(new_profile: Dictionary) -> void:
 	profile = merged
 	var body_id := str(profile["body"])
 	var head_id := str(profile["head"])
+	var wear_robe := bool(profile.get("wear_robe", true))
 	var hood_id := str(profile["hood"])
+	if not wear_robe:
+		hood_id = "none"
 	var tint_idx := int(profile["robe_tint_index"])
 
 	if body_root == null or not is_instance_valid(body_root) or body_id != _body_id:
@@ -109,18 +117,23 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_head_id = ""
 		_hood_id = ""
 		_tint_index = -1
+		_robe_vis_applied = false
 	if head_id != _head_id:
 		_build_head(head_id)
 		_hood_id = ""
 	var head_entry := _get_manifest_entry(head_id)
-	if hood_id == "up" and not _manifest_bool(head_entry, ["hood_compatible", "hood_up_allowed", "allows_hood"], true):
+	if wear_robe and hood_id == "up" and not _manifest_bool(head_entry, ["hood_compatible", "hood_up_allowed", "allows_hood"], true):
 		hood_id = "down"
-	if hood_id != _hood_id:
+	var hood_changed := (hood_id != _hood_id)
+	if hood_changed:
 		_build_hood(hood_id)
+		_tint_index = -1
+	if not _robe_vis_applied or wear_robe != _wear_robe or hood_changed:
+		_apply_outer_robe_visibility(wear_robe, hood_id)
 		_tint_index = -1
 	if tint_idx != _tint_index:
 		_apply_robe_tint(tint_idx)
-	_setup_robe_cloth()
+	_setup_robe_cloth(wear_robe)
 	_update_preview_lightsaber()
 	appearance_changed.emit(profile)
 
@@ -217,6 +230,7 @@ func _build_body(body_id: String) -> void:
 		skeleton = _build_fallback_skeleton()
 		body_root.add_child(skeleton)
 	robe_cloth = null
+	_robe_vis_applied = false
 	_body_id = body_id
 
 	head_attachment = _get_or_create_attachment(HEAD_BONE)
@@ -352,8 +366,13 @@ func _build_head(head_id: String) -> void:
 func _build_hood(hood_id: String) -> void:
 	_clear_slot("hood")
 	_hood_id = hood_id
+	if hood_id == "none" or hood_id.is_empty():
+		return
 	var entry: Dictionary = GameConfig.find_entry(GameConfig.HOOD_CATALOG, hood_id)
-	var inst := _instantiate_glb(str(entry.get("path", "")))
+	var hood_path := str(entry.get("path", ""))
+	if hood_path.is_empty():
+		return
+	var inst := _instantiate_glb(hood_path)
 	if inst == null:
 		return
 	inst.name = "Hood_%s" % hood_id
@@ -554,7 +573,52 @@ func _matches_keywords(label: String, words: Array) -> bool:
 	return false
 
 
-func _setup_robe_cloth() -> void:
+func _apply_outer_robe_visibility(wear_robe: bool, effective_hood: String) -> void:
+	_wear_robe = wear_robe
+	_robe_vis_applied = true
+	if body_root == null:
+		return
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(body_root, meshes)
+	for mi in meshes:
+		var slot := str(mi.get_meta(PART_META, "body"))
+		if slot == "head" or slot == "hood":
+			continue
+		var label := String(mi.name).to_lower()
+		if mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				label += " " + _surface_label(mi, s)
+		if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+			mi.visible = wear_robe
+		elif _matches_keywords(label, BUILTIN_HOOD_KEYWORDS):
+			mi.visible = wear_robe and effective_hood != "none"
+
+
+func is_wearing_outer_robe() -> bool:
+	return _wear_robe
+
+
+func has_visible_outer_robe_mesh() -> bool:
+	if body_root == null:
+		return false
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(body_root, meshes)
+	for mi in meshes:
+		if not mi.visible:
+			continue
+		var slot := str(mi.get_meta(PART_META, "body"))
+		if slot == "head" or slot == "hood":
+			continue
+		var label := String(mi.name).to_lower()
+		if mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				label += " " + _surface_label(mi, s)
+		if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+			return true
+	return false
+
+
+func _setup_robe_cloth(wear_robe: bool = true) -> void:
 	if skeleton == null or body_root == null:
 		return
 	if robe_cloth == null or not is_instance_valid(robe_cloth) or robe_cloth.get_parent() != skeleton:
@@ -566,10 +630,10 @@ func _setup_robe_cloth() -> void:
 		robe_cloth.name = "RobeClothModifier"
 		robe_cloth.set_meta(PART_META, "cloth")
 		skeleton.add_child(robe_cloth)
-		robe_cloth.setup(skeleton, body_root, _body_id, cloth_owner_body)
+		robe_cloth.setup(skeleton, body_root, _body_id, cloth_owner_body, wear_robe)
 	else:
 		robe_cloth.owner_body = cloth_owner_body
-		robe_cloth.bind_cloth_meshes(body_root, _body_id)
+		robe_cloth.bind_cloth_meshes(body_root, _body_id, wear_robe)
 	if robe_cloth.get_parent() == skeleton:
 		skeleton.move_child(robe_cloth, skeleton.get_child_count() - 1)
 

@@ -34,6 +34,7 @@ func _run_all() -> void:
 	await _test_cathedral_acoustics()
 	await _test_force_unleashed_grip()
 	await _test_jedi_force_economy()
+	await _test_jedi_no_robe_option()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -834,6 +835,104 @@ func _test_jedi_force_economy() -> void:
 	t_force.apply_damage(120.0, jedi)
 	_assert(is_equal_approx(f.force_energy, 80.0) and is_equal_approx(f._regen_block, 0.0), "Force kill refills +15 Force and clears regen delay", "e=%.1f delay=%.2f" % [f.force_energy, f._regen_block])
 	_assert(f.get_refill_flash_ratio() > 0.5, "Kill refill triggers HUD bar pulse flash", "flash=%.2f" % f.get_refill_flash_ratio())
+
+	arena.queue_free()
+	await process_frame
+
+
+func _test_jedi_no_robe_option() -> void:
+	print("\n[12] Jedi No Outer Robe (Tunic Only) Option & AI Toggle")
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(60, 1, 60)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+
+	# 1. Male Jedi with wear_robe=false hides Outer rove, unmounts hood, keeps tunic/tabard, binds tunic_only preset
+	var jm = jedi_scene.instantiate()
+	jm.jedi_profile = {"body": "male", "head": "human_male_a", "hood": "up", "wear_robe": false, "robe_tint_index": 0, "hilt": "guardian", "blade_color": "blue"}
+	arena.add_child(jm)
+	jm.global_position = Vector3(0, 0.05, 0)
+	for i in 4:
+		await process_frame
+	var app_m = jm.appearance
+	_assert(app_m != null and not app_m.is_wearing_outer_robe(), "Male no-robe profile sets is_wearing_outer_robe() = false")
+	_assert(app_m != null and not app_m.has_visible_outer_robe_mesh(), "Male no-robe hides Outer rove mesh")
+	var hood_nodes_found := 0
+	var tunic_visible := false
+	var tabard_visible := false
+	if app_m != null and app_m.body_root != null:
+		for n in app_m.body_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := n as MeshInstance3D
+			var slot := str(mi.get_meta("o66_appearance_part", "body"))
+			if slot == "hood" and mi.visible:
+				hood_nodes_found += 1
+			var low := String(mi.name).to_lower()
+			if low.contains("outer tunic") and mi.visible:
+				tunic_visible = true
+			if low.contains("tabard") and mi.visible:
+				tabard_visible = true
+	_assert(hood_nodes_found == 0, "Male no-robe unmounts/hides hood meshes", "found=%d" % hood_nodes_found)
+	_assert(tunic_visible and tabard_visible, "Male no-robe keeps Outer tunic and Tabard visible", "tunic=%s tabard=%s" % [str(tunic_visible), str(tabard_visible)])
+	var rc_m = app_m.robe_cloth if app_m != null else null
+	var hem_y_m: float = float(rc_m._preset.get("hem_y", 0.0)) if rc_m != null else 0.0
+	_assert(rc_m != null and hem_y_m > 0.5 and rc_m.get_cloth_mesh_count() >= 1, "Male no-robe binds tunic_only cloth preset", "hem_y=%.2f meshes=%d" % [hem_y_m, rc_m.get_cloth_mesh_count() if rc_m != null else -1])
+
+	# 2. Re-applying wear_robe=true restores Outer rove mesh
+	if app_m != null:
+		app_m.apply_profile({"body": "male", "head": "human_male_a", "hood": "up", "wear_robe": true, "robe_tint_index": 0, "hilt": "guardian", "blade_color": "blue"})
+		await process_frame
+	_assert(app_m != null and app_m.is_wearing_outer_robe() and app_m.has_visible_outer_robe_mesh(), "Re-applying wear_robe=true restores Male Outer rove mesh")
+
+	# 3. Female Jedi with wear_robe=false hides Outer rove
+	var jf = jedi_scene.instantiate()
+	jf.jedi_profile = {"body": "female", "head": "human_male_b", "hood": "down", "wear_robe": false, "robe_tint_index": 1, "hilt": "consular", "blade_color": "green"}
+	arena.add_child(jf)
+	jf.global_position = Vector3(3.0, 0.05, 0)
+	for i in 4:
+		await process_frame
+	_assert(jf.appearance != null and not jf.appearance.has_visible_outer_robe_mesh(), "Female no-robe hides Outer rove mesh")
+
+	# 4. Sentinel Jedi with wear_robe=false hides built-in hooddown collar while keeping Playerjeditempleout_005 visible
+	var js = jedi_scene.instantiate()
+	js.jedi_profile = {"body": "sentinel", "head": "human_male_c", "hood": "down", "wear_robe": false, "robe_tint_index": 0, "hilt": "sentinel", "blade_color": "yellow"}
+	arena.add_child(js)
+	js.global_position = Vector3(-3.0, 0.05, 0)
+	for i in 4:
+		await process_frame
+	var sent_hood_hidden := true
+	var sent_body_visible := false
+	if js.appearance != null and js.appearance.body_root != null:
+		for n in js.appearance.body_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := n as MeshInstance3D
+			var low := String(mi.name).to_lower()
+			if low.contains("hooddown") and mi.visible:
+				sent_hood_hidden = false
+			if low.contains("playerjeditempleout") and mi.visible:
+				sent_body_visible = true
+	_assert(sent_hood_hidden and sent_body_visible, "Sentinel no-robe hides hooddown collar while keeping main body visible", "hood_hidden=%s body_vis=%s" % [str(sent_hood_hidden), str(sent_body_visible)])
+
+	# 5. Global NPC toggle forces 12/12 generated profiles to wear_robe=false and hood="none"
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var prev_npc_flag := bool(game_cfg.get("npc_jedi_no_robes"))
+	game_cfg.set("npc_jedi_no_robes", true)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	var all_no_robe := true
+	for i in 12:
+		var prof: Dictionary = game_cfg.call("generate_random_jedi_profile", rng)
+		if bool(prof.get("wear_robe", true)) or str(prof.get("hood", "up")) != "none":
+			all_no_robe = false
+	game_cfg.set("npc_jedi_no_robes", prev_npc_flag)
+	_assert(all_no_robe, "npc_jedi_no_robes=true forces 12/12 random NPC Jedi profiles to wear_robe=false and hood='none'")
 
 	arena.queue_free()
 	await process_frame

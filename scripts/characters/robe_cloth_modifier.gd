@@ -73,6 +73,17 @@ const PRESETS := {
 		"waist_y": 0.95,
 		"hem_y": 0.64,
 	},
+	"tunic_only": {
+		"panel_len": 0.42,
+		"stiffness": 22.0,
+		"damping": 5.8,
+		"drag": 0.38,
+		"spin_flare": 0.26,
+		"max_angle_deg": 40.0,
+		"shader_enabled": true,
+		"waist_y": 0.96,
+		"hem_y": 0.68,
+	},
 }
 
 const GRAVITY := Vector3(0.0, -9.81, 0.0)
@@ -84,6 +95,7 @@ const WORLD_FLOOR_MASK := 1
 
 var owner_body: Node3D = null
 var body_id: String = "male"
+var wear_robe: bool = true
 
 var _preset: Dictionary = PRESETS["male"]
 var _skeleton: Skeleton3D = null
@@ -121,13 +133,20 @@ func _exit_tree() -> void:
 		remove_from_group(GROUP_NAME)
 
 
+func _resolve_preset_key(p_body_id: String, p_wear_robe: bool) -> String:
+	if not p_wear_robe and (p_body_id == "male" or p_body_id == "female"):
+		return "tunic_only"
+	return p_body_id if PRESETS.has(p_body_id) else "male"
+
+
 ## Configures the modifier for a given skeleton, body hierarchy, and Jedi body preset.
-func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node3D = null) -> void:
+func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node3D = null, p_wear_robe: bool = true) -> void:
 	_skeleton = skel
 	if p_owner != null:
 		owner_body = p_owner
 	body_id = p_body_id if PRESETS.has(p_body_id) else "male"
-	_preset = PRESETS[body_id]
+	wear_robe = p_wear_robe
+	_preset = PRESETS[_resolve_preset_key(body_id, wear_robe)]
 	active = true
 	influence = 1.0
 	_initialized = false
@@ -173,14 +192,15 @@ func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node
 			"deflection_deg": 0.0,
 		})
 
-	bind_cloth_meshes(body_root, body_id)
+	bind_cloth_meshes(body_root, body_id, wear_robe)
 
 
-## Rebinds Layer 2 PBR cloth ShaderMaterials after body or robe-tint changes.
-func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "") -> void:
+## Rebinds Layer 2 PBR cloth ShaderMaterials after body, robe-visibility, or robe-tint changes.
+func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: bool = true) -> void:
 	if not p_body_id.is_empty():
 		body_id = p_body_id if PRESETS.has(p_body_id) else "male"
-		_preset = PRESETS[body_id]
+	wear_robe = p_wear_robe
+	_preset = PRESETS[_resolve_preset_key(body_id, wear_robe)]
 	_cloth_materials.clear()
 	_cloth_mesh_count = 0
 	if body_root == null:
@@ -197,6 +217,8 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "") -> void:
 	_collect_meshes(body_root, meshes)
 	for mi in meshes:
 		if mi.mesh == null:
+			continue
+		if not mi.visible:
 			continue
 		var slot := str(mi.get_meta("o66_appearance_part", "body"))
 		if slot == "head" or slot == "hood":

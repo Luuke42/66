@@ -1,6 +1,6 @@
 # Order 66: Fall of the Temple -- Design Specification
 
-Version: `1.2.1`
+Version: `1.2.2`
 
 ## Core Loop & Match Rules
 
@@ -18,8 +18,9 @@ Version: `1.2.1`
 - Players can customize:
   - Body (`male`, `female`, `armored` Armored Jedi Knight, `sentinel` Jedi Sentinel Coat)
   - Head (`human_male_a` Obi-Wan Kenobi, `human_male_b` Anakin Skywalker, `human_male_c` Mace Windu, `jedi_armored_helmet` Armored Jedi Helmet)
-  - Hood (`up`, `down`)
-  - Robe shade (brown palette variants)
+  - Outer Robe (`on` Worn / Full Cloak, `off` No Robe / Tunic Only — also available as a global AI Jedi toggle)
+  - Hood (`up`, `down`, `none`)
+  - Robe & tunic shade (brown palette variants)
   - Lightsaber hilt (`guardian`, `sentinel`, `consular`, `master`)
   - Lightsaber blade color
 - NPC Jedi are randomly generated with weighted blade colors:
