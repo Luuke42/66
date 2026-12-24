@@ -76,6 +76,7 @@ const PULL_TIMEOUT := 1.4
 const HOLD_RANGE := 3.2
 const HOLD_DURATION := 2.5
 const HOLD_DISTANCE := 1.85
+const VR_HOLD_DISTANCE := 1.35
 const HOLD_LIFT := 0.45
 const HOLD_THROW_SPEED := 28.0
 
@@ -200,11 +201,11 @@ func restore_energy(amount: float = MAX_ENERGY) -> void:
 
 ## Nearest valid Trooper / PhysicsProp inside `max_range` whose direction from the Jedi chest has
 ## dot(aim) > `min_dot`, with a clear line of sight through world geometry.
-func find_target(aim_dir: Vector3, max_range: float = GRAB_RANGE, min_dot: float = GRAB_MIN_DOT, include_troopers: bool = true, include_props: bool = true) -> Node3D:
+func find_target(aim_dir: Vector3, max_range: float = GRAB_RANGE, min_dot: float = GRAB_MIN_DOT, include_troopers: bool = true, include_props: bool = true, custom_origin: Vector3 = Vector3.INF) -> Node3D:
 	if jedi == null or not jedi.is_inside_tree():
 		return null
 	var aim := _resolve_aim(aim_dir)
-	var origin := jedi.get_chest_position()
+	var origin := custom_origin if custom_origin.is_finite() else jedi.get_chest_position()
 	var best: Node3D = null
 	var best_score := INF
 	for n in _candidates(include_troopers, include_props):
@@ -726,12 +727,14 @@ func _start_hold_window() -> void:
 
 func _hold_point() -> Vector3:
 	var fwd := jedi.get_facing_direction()
+	var dist := HOLD_DISTANCE
 	if jedi.get("vr_rig") != null and XRManager.is_vr_active():
 		var hfwd: Vector3 = XRManager.get_head_forward()
 		hfwd.y = 0.0
 		if hfwd.length_squared() > 0.0001:
 			fwd = hfwd.normalized()
-	return jedi.global_position + fwd * HOLD_DISTANCE + Vector3.UP * HOLD_LIFT
+		dist = VR_HOLD_DISTANCE
+	return jedi.global_position + fwd * dist + Vector3.UP * HOLD_LIFT
 
 
 func _update_hold(delta: float) -> void:

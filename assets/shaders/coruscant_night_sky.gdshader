@@ -9,6 +9,7 @@ uniform vec3 ground_glow_color : source_color = vec3(0.042, 0.028, 0.022);
 uniform vec3 moon_dir = vec3(-0.42, 0.56, -0.71);
 uniform vec3 moon_color : source_color = vec3(0.72, 0.84, 1.0);
 uniform float cloud_speed = 0.008;
+uniform int fbm_octaves = 5;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -32,6 +33,7 @@ float fbm(vec2 p) {
 	float a = 0.5;
 	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
 	for (int i = 0; i < 5; i++) {
+		if (i >= fbm_octaves) break;
 		v += a * vnoise(p);
 		p = rot * p * 2.03 + vec2(17.1, 31.7);
 		a *= 0.5;

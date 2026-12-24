@@ -125,6 +125,10 @@ var _vr_wall_crouched: bool = false
 var _vr_two_hand_active: bool = false
 var _vr_cover_normal: Vector3 = Vector3.BACK
 var _vr_weapon_saved_parent: Node = null
+var _vr_muzzle_rise: float = 0.0
+var _vr_prev_rifle_local: Vector3 = Vector3.ZERO
+var _vr_has_prev_rifle: bool = false
+var _vr_melee_cd: float = 0.0
 ## Extra AI inaccuracy (degrees), driven by TrooperAI.
 var ai_spread_deg: float = 0.0
 
@@ -1000,18 +1004,20 @@ func set_ai_flashlight_budget_allowed(allowed: bool) -> void:
 
 func _process(delta: float) -> void:
 	_lod_frame_idx = (_lod_frame_idx + 1) % 6
+	_vr_melee_cd = maxf(0.0, _vr_melee_cd - delta)
+	_vr_muzzle_rise = move_toward(_vr_muzzle_rise, 0.0, delta * 0.45)
 	if perf_lod_tier >= 1 and anim_player != null and is_instance_valid(anim_player) and not is_dead and not is_ragdoll_active():
 		_lod_anim_accum += delta
 		var stride := 2 if perf_lod_tier == 1 else 3
 		if (_lod_frame_idx % stride) == 0:
 			anim_player.advance(_lod_anim_accum)
 			_lod_anim_accum = 0.0
-			_update_weapon_pose()
+			_update_weapon_pose(delta)
 	else:
 		if anim_player != null and is_instance_valid(anim_player) and anim_player.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
 			anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 			_lod_anim_accum = 0.0
-		_update_weapon_pose()
+		_update_weapon_pose(delta)
 	_kick = move_toward(_kick, 0.0, delta * 9.0)
 	if _muzzle_flash != null:
 		_muzzle_flash_t = maxf(_muzzle_flash_t - delta, 0.0)
@@ -1402,6 +1408,7 @@ func set_vr_rig(rig: Node3D) -> void:
 			if mount != null and _weapon_pivot.get_parent() != mount:
 				if _weapon_pivot.get_parent() != null:
 					_weapon_pivot.get_parent().remove_child(_weapon_pivot)
+				_weapon_pivot.top_level = false
 				mount.add_child(_weapon_pivot)
 				_weapon_pivot.transform = Transform3D.IDENTITY
 				_weapon_pivot.add_to_group("fpv_visible")
@@ -1410,11 +1417,20 @@ func set_vr_rig(rig: Node3D) -> void:
 				if _weapon_pivot.get_parent() != null:
 					_weapon_pivot.get_parent().remove_child(_weapon_pivot)
 				_vr_weapon_saved_parent.add_child(_weapon_pivot)
+			_weapon_pivot.top_level = true
 			_vr_weapon_saved_parent = null
 	_vr_wall_crouched = false
 	_vr_two_hand_active = false
+	_vr_has_prev_rifle = false
 	if camera_rig != null:
 		camera_rig.refresh_first_person_visibility()
+
+
+func vr_toggle_crouch() -> void:
+	_crouch_toggle = not _crouch_toggle
+	if _crouch_toggle:
+		is_sprinting = false
+	_update_capsule()
 
 
 func set_vr_wall_crouch(active: bool, cover_normal: Vector3 = Vector3.ZERO) -> void:
@@ -1489,7 +1505,12 @@ func _try_fire() -> bool:
 	_kick = 1.0
 	_muzzle_flash_t = 0.05
 	if vr_rig != null and is_instance_valid(vr_rig):
-		XRManager.trigger_haptic("right", 0.42, 0.05, 190.0)
+		var dom_hand := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
+		var off_hand := str(vr_rig.call("get_off_hand_name")) if vr_rig.has_method("get_off_hand_name") else "left"
+		_vr_muzzle_rise = minf(0.14, _vr_muzzle_rise + (0.025 if _vr_two_hand_active else 0.05))
+		XRManager.trigger_haptic(dom_hand, 0.34 if _vr_two_hand_active else 0.44, 0.05, 190.0)
+		if _vr_two_hand_active:
+			XRManager.trigger_haptic(off_hand, 0.28, 0.05, 180.0)
 	elif _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
 		var pitch_k := 0.6 if is_aiming else 1.0
 		var dp := deg_to_rad(RECOIL_PITCH_DEG * randf_range(0.8, 1.2) * pitch_k)
@@ -1582,7 +1603,7 @@ func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float) -> void:
 func _current_spread_deg() -> float:
 	var s := HIP_SPREAD_DEG
 	if is_aiming:
-		s = FPV_ADS_SPREAD_DEG if is_first_person else ADS_SPREAD_DEG
+		s = FPV_ADS_SPREAD_DEG if (is_first_person or _vr_two_hand_active) else ADS_SPREAD_DEG
 	if is_crouching:
 		s *= 0.75
 	s += Vector2(velocity.x, velocity.z).length() * 0.12
@@ -1647,25 +1668,68 @@ func _set_aiming(enabled: bool) -> void:
 # Weapon pose (aim-aligned, follows the RightHand bone)
 # -----------------------------------------------------------------------------
 
-func _update_weapon_pose() -> void:
+func _update_weapon_pose(delta: float = -1.0) -> void:
 	if _weapon_pivot == null:
 		return
+	var dt := delta if delta > 0.0 else get_physics_process_delta_time()
+	dt = maxf(dt, 0.001)
 	if vr_rig != null and is_instance_valid(vr_rig):
-		var right_c: XRController3D = vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null
-		var left_c: XRController3D = vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null
-		if right_c != null and left_c != null:
-			var left_grip := left_c.get_float("grip") if left_c.has_method("get_float") else 0.0
+		var dom_c: XRController3D = vr_rig.call("get_dominant_grip_controller") if vr_rig.has_method("get_dominant_grip_controller") else (vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null)
+		var off_c: XRController3D = vr_rig.call("get_off_grip_controller") if vr_rig.has_method("get_off_grip_controller") else (vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null)
+		if dom_c != null and off_c != null:
+			var off_grip := off_c.get_float("grip") if off_c.has_method("get_float") else 0.0
 			var forend := get_dc15s_forend_world_pos()
-			var near_forend := left_c.global_position.distance_to(forend) <= 0.26
-			_vr_two_hand_active = (not _vr_wall_crouched) and left_grip >= 0.65 and near_forend
+			var max_d := 0.38 if _vr_two_hand_active else 0.26
+			var min_g := 0.35 if _vr_two_hand_active else 0.65
+			var near_forend := off_c.global_position.distance_to(forend) <= max_d
+			_vr_two_hand_active = (not _vr_wall_crouched) and off_grip >= min_g and near_forend
+			var sm_k := 1.0 - exp(-24.0 * dt)
+			var recoil_xf := Transform3D(Basis.from_euler(Vector3(_vr_muzzle_rise, 0.0, 0.0)), Vector3(0.0, 0.0, _kick * (0.018 if _vr_two_hand_active else 0.036)))
 			if _vr_two_hand_active:
-				var aim_v := left_c.global_position - right_c.global_position
+				var aim_v := off_c.global_position - dom_c.global_position
 				if aim_v.length_squared() > 0.0025:
-					var up_ref := right_c.global_basis.y
+					var up_ref := dom_c.global_basis.y
 					var target_b := Basis.looking_at(aim_v.normalized(), up_ref if absf(aim_v.normalized().dot(up_ref)) < 0.94 else Vector3.UP)
-					_weapon_pivot.global_basis = _weapon_pivot.global_basis.slerp(target_b, 0.72)
+					target_b = target_b * Basis.from_euler(Vector3(_vr_muzzle_rise * 0.5, 0.0, 0.0))
+					_weapon_pivot.global_basis = _weapon_pivot.global_basis.slerp(target_b, sm_k)
+					_weapon_pivot.position = _weapon_pivot.position.lerp(recoil_xf.origin, sm_k)
 			else:
-				_weapon_pivot.transform = _weapon_pivot.transform.interpolate_with(Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, _kick * 0.032)), 0.45)
+				_weapon_pivot.transform = _weapon_pivot.transform.interpolate_with(recoil_xf, sm_k)
+			# Physical VR rifle-butt melee swing
+			var origin_n: Node3D = vr_rig.get("xr_origin") as Node3D if "xr_origin" in vr_rig else null
+			var rifle_loc := origin_n.to_local(_weapon_pivot.global_position) if origin_n != null else _weapon_pivot.global_position
+			if _vr_has_prev_rifle and _vr_melee_cd <= 0.0 and can_act():
+				var r_spd := rifle_loc.distance_to(_vr_prev_rifle_local) / dt
+				if r_spd >= 2.6:
+					var world := get_world_3d()
+					if world != null and world.direct_space_state != null:
+						var q := PhysicsShapeQueryParameters3D.new()
+						var sph := SphereShape3D.new()
+						sph.radius = 0.24
+						q.shape = sph
+						q.transform = Transform3D(Basis.IDENTITY, get_dc15s_forend_world_pos())
+						q.collision_mask = LAYER_CHARACTER
+						q.exclude = [get_rid()]
+						for h in world.direct_space_state.intersect_shape(q, 4):
+							var body = h.get("collider")
+							if body is CharacterBase and body != self and (body as CharacterBase).team != team and not (body as CharacterBase).is_dead:
+								_vr_melee_cd = 0.55
+								var fwd_m := -_weapon_pivot.global_basis.z.normalized()
+								var kb_m := fwd_m * MELEE_KNOCKBACK + Vector3.UP * 1.4
+								if body.has_method("try_block_melee"):
+									var br := str(body.call("try_block_melee", self, MELEE_DAMAGE, kb_m))
+									if br == "perfect" or br == "block":
+										var dom_h := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
+										XRManager.trigger_haptic(dom_h, 0.72, 0.09, 170.0)
+										break
+								(body as CharacterBase).apply_damage(MELEE_DAMAGE, self, get_dc15s_forend_world_pos(), kb_m)
+								AudioManager.play_3d("melee_bash", get_dc15s_forend_world_pos(), -2.0)
+								VfxManager.spawn_spark_burst(get_dc15s_forend_world_pos(), Color(1.0, 0.85, 0.5), 8)
+								var dom_h2 := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
+								XRManager.trigger_haptic(dom_h2, 0.65, 0.07, 160.0)
+								break
+			_vr_prev_rifle_local = rifle_loc
+			_vr_has_prev_rifle = true
 			return
 	if is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held:
 		if _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():

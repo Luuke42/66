@@ -8,6 +8,7 @@ uniform vec4 mid_color : source_color = vec4(1.0, 0.30, 0.04, 1.0);
 uniform vec4 tip_color : source_color = vec4(0.32, 0.035, 0.008, 1.0);
 uniform float speed : hint_range(0.5, 6.0) = 2.3;
 uniform float intensity : hint_range(0.5, 6.0) = 2.15;
+uniform int fbm_octaves = 5;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -29,6 +30,7 @@ float fbm(vec2 p) {
 	float a = 0.5;
 	mat2 r = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
 	for (int i = 0; i < 5; i++) {
+		if (i >= fbm_octaves) break;
 		v += a * noise(p);
 		p = r * p * 2.06;
 		a *= 0.5;

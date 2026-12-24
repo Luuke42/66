@@ -52,7 +52,13 @@ var _style_cache: Dictionary = {}
 var _vr_box: VBoxContainer
 var _mp_info_lbl: Label
 var _btn_vr_turn: Button
+var _btn_vr_snap: Button
+var _btn_vr_hand: Button
 var _btn_vr_vig: Button
+var _sld_vr_height: HSlider
+var _lbl_vr_height: Label
+var _sld_vr_pitch: HSlider
+var _lbl_vr_pitch: Label
 var _btn_vr_recenter: Button
 var _btn_vr_exit: Button
 var _spatial_ui: VRSpatialUI = null
@@ -66,12 +72,50 @@ func _ready() -> void:
 	_backdrop.visible = false
 	if not MatchManager.match_ended.is_connected(_on_match_ended_close):
 		MatchManager.match_ended.connect(_on_match_ended_close)
+	if not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.connect(_on_vr_state_changed)
 
 
 func _exit_tree() -> void:
 	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
 	if MatchManager.match_ended.is_connected(_on_match_ended_close):
 		MatchManager.match_ended.disconnect(_on_match_ended_close)
+	if XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.disconnect(_on_vr_state_changed)
+	_teardown_vr_pause_panel()
+
+
+func _on_vr_state_changed(active: bool) -> void:
+	if _vr_box != null and is_instance_valid(_vr_box):
+		_vr_box.visible = active
+	if not active:
+		_teardown_vr_pause_panel()
+	elif _is_open:
+		_show_vr_pause_panel()
+
+
+func _teardown_vr_pause_panel() -> void:
+	if _spatial_ui != null and is_instance_valid(_spatial_ui):
+		_spatial_ui.visible = false
+	if is_instance_valid(_backdrop) and _backdrop.get_parent() != self:
+		if _backdrop.get_parent() != null:
+			_backdrop.get_parent().remove_child(_backdrop)
+		add_child(_backdrop)
+		_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_backdrop.offset_left = 0.0
+		_backdrop.offset_top = 0.0
+		_backdrop.offset_right = 0.0
+		_backdrop.offset_bottom = 0.0
+	if _spatial_ui != null and is_instance_valid(_spatial_ui):
+		_spatial_ui.queue_free()
+		_spatial_ui = null
+
+
+func _on_exit_vr_pressed() -> void:
+	_teardown_vr_pause_panel()
+	XRManager.exit_vr()
+	if _vr_box != null and is_instance_valid(_vr_box):
+		_vr_box.visible = false
 
 
 func _on_match_ended_close(_w: String, _r: String) -> void:
@@ -265,6 +309,30 @@ func _build_pause_card() -> void:
 	_btn_vr_turn.pressed.connect(_on_toggle_vr_turn)
 	_vr_box.add_child(_btn_vr_turn)
 
+	_btn_vr_snap = _make_menu_btn("Snap Angle: %d°" % int(roundf(GameConfig.vr_snap_angle_deg)), COL_CYAN)
+	_btn_vr_snap.pressed.connect(_on_cycle_vr_snap_angle)
+	_vr_box.add_child(_btn_vr_snap)
+
+	_btn_vr_hand = _make_menu_btn("Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper(), COL_CYAN)
+	_btn_vr_hand.pressed.connect(_on_toggle_vr_hand)
+	_vr_box.add_child(_btn_vr_hand)
+
+	var h_row := _add_slider_value_row(_vr_box, "Height Offset", -0.25, 0.25, 0.02, func(v: float):
+		GameConfig.vr_height_offset = v
+		if is_instance_valid(_lbl_vr_height):
+			_lbl_vr_height.text = "%+.2f" % v
+		GameConfig.save_profile())
+	_sld_vr_height = h_row["slider"] as HSlider
+	_lbl_vr_height = h_row["label"] as Label
+
+	var p_row := _add_slider_value_row(_vr_box, "Saber Pitch", -45.0, 45.0, 1.0, func(v: float):
+		GameConfig.vr_saber_pitch_deg = v
+		if is_instance_valid(_lbl_vr_pitch):
+			_lbl_vr_pitch.text = "%+.0f°" % v
+		GameConfig.save_profile())
+	_sld_vr_pitch = p_row["slider"] as HSlider
+	_lbl_vr_pitch = p_row["label"] as Label
+
 	_btn_vr_vig = _make_menu_btn("Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF"), COL_CYAN)
 	_btn_vr_vig.pressed.connect(_on_toggle_vr_vignette)
 	_vr_box.add_child(_btn_vr_vig)
@@ -274,7 +342,7 @@ func _build_pause_card() -> void:
 	_vr_box.add_child(_btn_vr_recenter)
 
 	_btn_vr_exit = _make_menu_btn("Exit VR Mode", COL_GOLD_DIM)
-	_btn_vr_exit.pressed.connect(func(): XRManager.exit_vr(); _vr_box.visible = false)
+	_btn_vr_exit.pressed.connect(_on_exit_vr_pressed)
 	_vr_box.add_child(_btn_vr_exit)
 
 	vbox.add_child(_make_divider())
@@ -396,6 +464,16 @@ func _build_controls_reference_card() -> void:
 	_lbl_controls_match_note.add_theme_color_override("font_color", COL_MUTED)
 	right_col.add_child(_lbl_controls_match_note)
 
+	left_col.add_child(_make_divider())
+	_add_control_table(left_col, "VR CONTROLS (OPENXR / META QUEST 3)", COL_GOLD, [
+		["Move / Turn", "Left Stick / Right Stick", "Menu: Left Y / Menu"],
+		["Ignite Saber / Flashlight", "Dominant A", "Recenter: Pause Menu"],
+		["Force Jump / Vault Hop", "Dominant B", "Sprint: Left Stick Click"],
+		["Force Dash (Jedi) / Fire (Clone)", "Dominant Trigger", "Crouch: Right Stick Click"],
+		["2H Grip / Wall Cover Anchor", "Off-Hand Grip", "Swing >=2.2 / 4.0 m/s"],
+		["Telekinesis / Pull->Throw", "Off-Hand Grip + Trigger", "Cross-Body Flick Deflect"],
+	])
+
 
 func _add_control_table(parent: VBoxContainer, title: String, accent: Color, rows: Array) -> void:
 	var header := Label.new()
@@ -474,6 +552,7 @@ func _show_main_pause_card() -> void:
 		_settings_card.visible = false
 	if _vr_box != null:
 		_vr_box.visible = XRManager.is_vr_active()
+		_refresh_vr_settings_ui()
 	if is_instance_valid(_btn_resume):
 		_btn_resume.grab_focus()
 
@@ -669,18 +748,48 @@ func _refresh_settings_ui() -> void:
 		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
 
 
+func _refresh_vr_settings_ui() -> void:
+	if is_instance_valid(_btn_vr_turn):
+		_btn_vr_turn.text = "Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper()
+	if is_instance_valid(_btn_vr_snap):
+		_btn_vr_snap.text = "Snap Angle: %d°" % int(roundf(GameConfig.vr_snap_angle_deg))
+	if is_instance_valid(_btn_vr_hand):
+		_btn_vr_hand.text = "Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper()
+	if is_instance_valid(_btn_vr_vig):
+		_btn_vr_vig.text = "Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF")
+	if is_instance_valid(_sld_vr_height):
+		_sld_vr_height.set_value_no_signal(GameConfig.vr_height_offset)
+	if is_instance_valid(_lbl_vr_height):
+		_lbl_vr_height.text = "%+.2f" % GameConfig.vr_height_offset
+	if is_instance_valid(_sld_vr_pitch):
+		_sld_vr_pitch.set_value_no_signal(GameConfig.vr_saber_pitch_deg)
+	if is_instance_valid(_lbl_vr_pitch):
+		_lbl_vr_pitch.text = "%+.0f°" % GameConfig.vr_saber_pitch_deg
+
+
 func _on_toggle_vr_turn() -> void:
 	GameConfig.vr_turn_mode = "smooth" if GameConfig.vr_turn_mode == "snap" else "snap"
 	GameConfig.save_profile()
-	if is_instance_valid(_btn_vr_turn):
-		_btn_vr_turn.text = "Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper()
+	_refresh_vr_settings_ui()
+
+
+func _on_cycle_vr_snap_angle() -> void:
+	var cur := int(roundf(GameConfig.vr_snap_angle_deg))
+	GameConfig.vr_snap_angle_deg = 45.0 if cur < 40 else (60.0 if cur < 55 else 30.0)
+	GameConfig.save_profile()
+	_refresh_vr_settings_ui()
+
+
+func _on_toggle_vr_hand() -> void:
+	GameConfig.vr_dominant_hand = "left" if GameConfig.vr_dominant_hand == "right" else "right"
+	GameConfig.save_profile()
+	_refresh_vr_settings_ui()
 
 
 func _on_toggle_vr_vignette() -> void:
 	GameConfig.vr_comfort_vignette = not GameConfig.vr_comfort_vignette
 	GameConfig.save_profile()
-	if is_instance_valid(_btn_vr_vig):
-		_btn_vr_vig.text = "Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF")
+	_refresh_vr_settings_ui()
 
 
 func _show_controls_card() -> void:

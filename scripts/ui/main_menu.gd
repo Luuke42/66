@@ -121,6 +121,7 @@ var _btn_quit: Button
 var _ver_stamp: Label
 var _modal_blocker: ColorRect
 var _vr_menu_stage: Node3D = null
+var _reparenting_to_vr: bool = false
 var _join_connecting: bool = false
 var _join_timeout_t: float = 0.0
 
@@ -203,11 +204,13 @@ func _ready() -> void:
 		UpdateManager.update_failed.connect(_on_update_failed)
 	if not GameConfig.settings_changed.is_connected(_refresh_trooper_count_ui):
 		GameConfig.settings_changed.connect(_refresh_trooper_count_ui)
+	if not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.connect(_on_vr_state_changed)
 
 	_refresh_trooper_count_ui()
 	_refresh_update_ui()
 	UpdateManager.check_for_updates(false)
-	_ensure_vr_menu_stage()
+	call_deferred("_ensure_vr_menu_stage")
 
 	if not NetworkManager.last_disconnect_reason.is_empty() and is_instance_valid(_status_label):
 		_status_label.text = NetworkManager.last_disconnect_reason
@@ -217,10 +220,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _reparenting_to_vr:
+		return
 	NetworkManager.stop_lan_discovery()
 	if is_instance_valid(_vr_menu_stage):
 		_vr_menu_stage.queue_free()
 		_vr_menu_stage = null
+	if XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.disconnect(_on_vr_state_changed)
 	if NetworkManager.connection_status_changed.is_connected(_on_connection_status_changed):
 		NetworkManager.connection_status_changed.disconnect(_on_connection_status_changed)
 	if NetworkManager.connection_failed_signal.is_connected(_on_connection_failed):
@@ -1005,6 +1012,16 @@ func _build_controls_modal() -> void:
 	note.add_theme_font_size_override("font_size", 12)
 	note.add_theme_color_override("font_color", COL_ROTS_MUTED)
 	right_col.add_child(note)
+
+	left_col.add_child(_make_divider())
+	_populate_controls_section(left_col, "VR CONTROLS (OPENXR / META QUEST 3)", COL_ROTS_TITLE, [
+		["Move / Smooth or Snap Turn", "Left Stick / Right Stick", "Menu: Left Y / Menu"],
+		["Ignite Saber / Flashlight", "Dominant A", "Recenter: Pause Menu"],
+		["Force Jump / Vault Hop", "Dominant B", "Sprint: Left Stick Click"],
+		["Force Dash (Jedi) / Fire (Clone)", "Dominant Trigger", "Crouch: Right Stick Click"],
+		["2H Grip / Wall Cover Anchor", "Off-Hand Grip", "Swing >=2.2/4.0 m/s"],
+		["Telekinesis / Force Pull->Throw", "Off-Hand Grip + Trigger", "Cross-Body Flick Deflect"],
+	])
 
 
 func _build_explore_modal() -> void:
@@ -1992,20 +2009,61 @@ func _on_launch_vr_pressed() -> void:
 	XRManager.relaunch_in_vr_mode()
 
 
+func _on_vr_state_changed(active: bool) -> void:
+	if active:
+		call_deferred("_ensure_vr_menu_stage")
+		if is_instance_valid(_btn_launch_vr):
+			_btn_launch_vr.text = "VR MODE ACTIVE"
+	else:
+		if is_instance_valid(_btn_launch_vr):
+			_btn_launch_vr.text = "LAUNCH VR"
+		if is_instance_valid(_vr_menu_stage):
+			var tree := get_tree()
+			if tree != null and tree.root != null and get_parent() != tree.root:
+				_reparenting_to_vr = true
+				if get_parent() != null:
+					get_parent().remove_child(self)
+				tree.root.add_child(self)
+				tree.current_scene = self
+				set_anchors_preset(Control.PRESET_FULL_RECT)
+				_reparenting_to_vr = false
+			_vr_menu_stage.queue_free()
+			_vr_menu_stage = null
+
+
 func _ensure_vr_menu_stage() -> void:
 	if not XRManager.is_vr_active():
 		return
 	if get_parent() is SubViewport:
 		return
-	if get_parent() != null and get_parent().get_node_or_null("VRMenuStage") != null:
+	var root_parent := get_parent()
+	if root_parent == null or root_parent.get_node_or_null("VRMenuStage") != null:
 		return
 	var stage := Node3D.new()
 	stage.name = "VRMenuStage"
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.025, 0.032, 0.056)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.36, 0.44, 0.62)
+	env.ambient_light_energy = 0.55
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	we.environment = env
+	stage.add_child(we)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-34.0, 28.0, 0.0)
+	fill.light_color = Color(1.0, 0.92, 0.84)
+	fill.light_energy = 1.65
+	fill.shadow_enabled = false
+	stage.add_child(fill)
 	var origin := XROrigin3D.new()
 	origin.name = "XROrigin3D"
 	stage.add_child(origin)
 	var cam := XRCamera3D.new()
 	cam.name = "XRCamera3D"
+	cam.near = 0.05
+	cam.far = 200.0
 	origin.add_child(cam)
 	var lc := XRController3D.new()
 	lc.name = "LeftController"
@@ -2027,12 +2085,15 @@ func _ensure_vr_menu_stage() -> void:
 	sui.name = "SpatialMainMenu"
 	stage.add_child(sui)
 	sui.set_controllers(lc, rc)
-	var root_parent := get_parent()
-	if root_parent != null:
-		root_parent.add_child(stage)
-		_vr_menu_stage = stage
-		sui.host_control(self)
-		sui.place_in_front_of(cam)
+	root_parent.add_child(stage)
+	_vr_menu_stage = stage
+	cam.make_current()
+	_reparenting_to_vr = true
+	sui.host_control(self)
+	_reparenting_to_vr = false
+	if get_tree() != null and root_parent == get_tree().root:
+		get_tree().current_scene = stage
+	sui.place_in_front_of(cam)
 	XRManager.register_rig_nodes(origin, cam, lc, rc)
 
 

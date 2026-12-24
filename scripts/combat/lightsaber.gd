@@ -84,6 +84,7 @@ var _flicker_time: float = 0.0
 var _hum_player: AudioStreamPlayer3D
 var _tip_speed: float = 0.0
 var _external_vr_speed: float = -1.0
+var _vr_swing_vel: Vector3 = Vector3.ZERO
 var _built: bool = false
 var _scrape_player: AudioStreamPlayer3D = null
 var _scraping_wall: bool = false
@@ -452,6 +453,16 @@ func set_vr_tip_speed(spd: float) -> void:
 	_tip_speed = _external_vr_speed
 
 
+func set_vr_swing_velocity(vel: Vector3) -> void:
+	_vr_swing_vel = vel
+
+
+func get_unclipped_blade_tip() -> Vector3:
+	if blade_pivot == null or not blade_pivot.is_inside_tree():
+		return _safe_global_position() + Vector3.UP * (_emitter_height + blade_length)
+	return blade_pivot.global_position + blade_pivot.global_basis.y.normalized() * blade_length
+
+
 func _trigger_vr_emissive_boost() -> void:
 	_emissive_boost_timer = 0.055
 	var core_sm := _core_material as ShaderMaterial
@@ -560,7 +571,7 @@ func _physics_process(delta: float) -> void:
 			_vr_hit_cooldowns.erase(ek)
 			_hit_this_swing.erase(ek)
 	var base := get_blade_base()
-	var full_tip := blade_pivot.global_transform * Vector3(0.0, blade_length, 0.0) if (blade_pivot != null and blade_pivot.is_inside_tree()) else get_blade_tip()
+	var full_tip := get_unclipped_blade_tip()
 	var tip := full_tip
 	if is_ignited:
 		tip = _check_wall_scrape(base, full_tip, delta)
@@ -832,6 +843,8 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 		pos = target.global_position + Vector3.UP * 1.15
 	var from := wielder.global_position if wielder != null and is_instance_valid(wielder) else _safe_global_position()
 	var kb_dir := target.global_position - from
+	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.25:
+		kb_dir = _vr_swing_vel
 	kb_dir.y = 0.0
 	kb_dir = kb_dir.normalized() if kb_dir.length_squared() > 0.0001 else Vector3.ZERO
 	var was_alive := not target.is_dead
@@ -874,8 +887,9 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 # ==============================================================================
 
 func _sample_trail(base: Vector3, tip: Vector3, _delta: float) -> void:
-	if _swing_active and is_ignited:
-		_trail_fade = 1.0
+	var trail_active := (_swing_active or (vr_physical_mode and _tip_speed >= 1.2)) and is_ignited
+	if trail_active:
+		_trail_fade = 1.0 if _swing_active else clampf(_tip_speed / 4.0, 0.25, 1.0)
 		_trail_bases.append(base)
 		_trail_tips.append(tip)
 		_trail_times.append(_trail_clock)
@@ -887,7 +901,7 @@ func _sample_trail(base: Vector3, tip: Vector3, _delta: float) -> void:
 		_trail_bases.remove_at(0)
 		_trail_tips.remove_at(0)
 		_trail_times.remove_at(0)
-	if not (_swing_active and is_ignited) and _trail_times.is_empty():
+	if not trail_active and _trail_times.is_empty():
 		_trail_fade = 0.0
 
 
@@ -912,10 +926,11 @@ func _rebuild_trail_mesh() -> void:
 	var n := bases.size()
 	if n == 0 or not is_ignited:
 		return
-	var use_live := _swing_active
+	var use_live := _swing_active or (vr_physical_mode and _tip_speed >= 1.2)
 	var total := n + (1 if use_live else 0)
 	if total < 2:
 		return
+	var alpha_scale := clampf(_tip_speed / 4.0, 0.25, 1.0) if (vr_physical_mode and not _swing_active) else 1.0
 	var pts_b: Array[Vector3] = []
 	var pts_t: Array[Vector3] = []
 	var pts_age: Array[float] = []
@@ -941,7 +956,7 @@ func _rebuild_trail_mesh() -> void:
 			var t := float(s) / float(steps)
 			var age := lerpf(pts_age[i1], pts_age[i2], t)
 			var life := clampf(1.0 - age / TRAIL_FADE_TIME, 0.0, 1.0)
-			var a := life * life * 0.88
+			var a := life * life * 0.88 * alpha_scale
 			var vb := _catmull_rom(pts_b[i0], pts_b[i1], pts_b[i2], pts_b[i3], t)
 			var vt := _catmull_rom(pts_t[i0], pts_t[i1], pts_t[i2], pts_t[i3], t)
 			_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, a * 0.55))
@@ -949,7 +964,7 @@ func _rebuild_trail_mesh() -> void:
 			_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, a))
 			_trail_mesh.surface_add_vertex(vt)
 	var last_life := clampf(1.0 - pts_age[cnt - 1] / TRAIL_FADE_TIME, 0.0, 1.0)
-	var la := last_life * last_life * 0.88
+	var la := last_life * last_life * 0.88 * alpha_scale
 	_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, la * 0.55))
 	_trail_mesh.surface_add_vertex(pts_b[cnt - 1])
 	_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, la))

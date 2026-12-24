@@ -101,6 +101,9 @@ var _lbl_end_reason: Label
 var _lbl_end_stats: Label
 var _btn_rematch: Button
 var _btn_main_menu: Button
+var _vr_overlay_ui: VRSpatialUI = null
+var _vr_hosted_panel: Control = null
+var _vr_saved_offsets: Dictionary = {}
 
 
 func _ready() -> void:
@@ -111,6 +114,8 @@ func _ready() -> void:
 		MatchManager.state_updated.connect(_on_match_state_updated)
 	if not MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.connect(_on_match_ended)
+	if not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.connect(_on_vr_state_changed)
 
 	_on_match_state_updated(
 		MatchManager.jedi_alive,
@@ -126,6 +131,76 @@ func _exit_tree() -> void:
 		MatchManager.state_updated.disconnect(_on_match_state_updated)
 	if MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.disconnect(_on_match_ended)
+	if XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.disconnect(_on_vr_state_changed)
+	_sync_vr_overlay(null, false)
+	if _vr_overlay_ui != null and is_instance_valid(_vr_overlay_ui):
+		_vr_overlay_ui.queue_free()
+		_vr_overlay_ui = null
+
+
+func _on_vr_state_changed(active: bool) -> void:
+	if not active:
+		_sync_vr_overlay(null, false)
+		if _vr_overlay_ui != null and is_instance_valid(_vr_overlay_ui):
+			_vr_overlay_ui.queue_free()
+			_vr_overlay_ui = null
+	elif is_instance_valid(_end_overlay) and _end_overlay.visible:
+		_sync_vr_overlay(_end_overlay, true)
+	elif is_instance_valid(_respawn_panel) and _respawn_panel.visible:
+		_sync_vr_overlay(_respawn_panel, true)
+
+
+func _sync_vr_overlay(panel: Control, show_panel: bool) -> void:
+	if not show_panel or panel == null or not is_instance_valid(panel):
+		if _vr_hosted_panel != null and is_instance_valid(_vr_hosted_panel) and (panel == null or _vr_hosted_panel == panel):
+			var prev := _vr_hosted_panel
+			if _vr_overlay_ui != null and is_instance_valid(_vr_overlay_ui):
+				_vr_overlay_ui.visible = false
+			if is_instance_valid(_root) and prev.get_parent() != _root:
+				if prev.get_parent() != null:
+					prev.get_parent().remove_child(prev)
+				_root.add_child(prev)
+				if _vr_saved_offsets.has(prev.get_instance_id()):
+					var s: Dictionary = _vr_saved_offsets[prev.get_instance_id()]
+					prev.anchor_left = float(s["al"])
+					prev.anchor_top = float(s["at"])
+					prev.anchor_right = float(s["ar"])
+					prev.anchor_bottom = float(s["ab"])
+					prev.offset_left = float(s["ol"])
+					prev.offset_top = float(s["ot"])
+					prev.offset_right = float(s["or"])
+					prev.offset_bottom = float(s["ob"])
+			_vr_hosted_panel = null
+		return
+	if not XRManager.is_vr_active():
+		return
+	if _vr_hosted_panel != null and _vr_hosted_panel != panel:
+		_sync_vr_overlay(_vr_hosted_panel, false)
+	if not _vr_saved_offsets.has(panel.get_instance_id()):
+		_vr_saved_offsets[panel.get_instance_id()] = {
+			"al": panel.anchor_left, "at": panel.anchor_top,
+			"ar": panel.anchor_right, "ab": panel.anchor_bottom,
+			"ol": panel.offset_left, "ot": panel.offset_top,
+			"or": panel.offset_right, "ob": panel.offset_bottom,
+		}
+	if _vr_overlay_ui == null or not is_instance_valid(_vr_overlay_ui):
+		_vr_overlay_ui = VRSpatialUI.new()
+		_vr_overlay_ui.name = "VRHudOverlay"
+		var lvl := get_tree().get_first_node_in_group("temple_level")
+		if lvl != null:
+			lvl.add_child(_vr_overlay_ui)
+		else:
+			get_tree().root.add_child(_vr_overlay_ui)
+	_vr_overlay_ui.host_control(panel)
+	_vr_hosted_panel = panel
+	var lvl2 := get_tree().get_first_node_in_group("temple_level")
+	var rig := lvl2.get_node_or_null("VRPlayerRig") as Node3D if lvl2 != null else null
+	if rig != null and rig.has_method("get_left_controller") and rig.has_method("get_right_controller"):
+		_vr_overlay_ui.set_controllers(rig.call("get_left_controller") as XRController3D, rig.call("get_right_controller") as XRController3D)
+		var cam := rig.get_node_or_null("XROrigin3D/XRCamera3D") as Node3D
+		_vr_overlay_ui.place_in_front_of(cam)
+	_vr_overlay_ui.visible = true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -204,6 +279,7 @@ func show_respawn_countdown(delay_seconds: float) -> void:
 	_respawn_panel.visible = true
 	_reticle.visible = false
 	_update_respawn_label()
+	_sync_vr_overlay(_respawn_panel, true)
 
 
 func hide_respawn_countdown() -> void:
@@ -211,6 +287,8 @@ func hide_respawn_countdown() -> void:
 	_respawn_total = 0.0
 	if is_instance_valid(_respawn_panel):
 		_respawn_panel.visible = false
+	if _vr_hosted_panel == _respawn_panel:
+		_sync_vr_overlay(_respawn_panel, false)
 
 
 # ------------------------------------------------------------------------------
@@ -529,9 +607,10 @@ func _update_explore_hud(delta: float) -> void:
 			_lbl_troopers_fallen.text = zone_name
 			_lbl_troopers_fallen.add_theme_color_override("font_color", COL_CYAN)
 	if _player_team == "jedi" and is_instance_valid(_explore_saber_chip) and is_instance_valid(_player):
-		var s := _player.get_node_or_null("Lightsaber")
+		var s: Node = (_player.get("lightsaber") as Node) if "lightsaber" in _player else _player.find_child("Lightsaber", true, false)
 		var lit := s != null and "is_ignited" in s and bool(s.get("is_ignited"))
-		_explore_saber_chip.text = "T: LIGHTSABER ON" if lit else "T: LIGHTSABER OFF"
+		var key_lbl := "A" if XRManager.is_vr_active() else "T"
+		_explore_saber_chip.text = ("%s: LIGHTSABER ON" % key_lbl) if lit else ("%s: LIGHTSABER OFF" % key_lbl)
 		_explore_saber_chip.add_theme_color_override("font_color", COL_CYAN if lit else COL_MUTED)
 
 
@@ -609,10 +688,11 @@ func _update_player_vitals(delta: float) -> void:
 			_chip_cover.add_theme_color_override("font_color", COL_GOLD if in_cover else COL_MUTED)
 
 		var light_on := _read_bool(_player, ["flashlight_on", "is_flashlight_on"], false)
-		var lit_i := 1 if light_on else 0
+		var lit_i := (2 if XRManager.is_vr_active() else 0) + (1 if light_on else 0)
 		if lit_i != _last_light:
 			_last_light = lit_i
-			_chip_light.text = "FLASHLIGHT ON" if light_on else "FLASHLIGHT OFF"
+			var l_pfx := "A: " if (GameConfig.is_explore_mode() and XRManager.is_vr_active()) else ""
+			_chip_light.text = ("%sFLASHLIGHT ON" % l_pfx) if light_on else ("%sFLASHLIGHT OFF" % l_pfx)
 			_chip_light.add_theme_color_override("font_color", COL_CYAN if light_on else COL_MUTED)
 
 		var is_crouch := _read_bool(_player, ["is_crouching", "crouching", "is_crouched"], false)
@@ -673,6 +753,7 @@ func _on_match_ended(winner: String, reason: String) -> void:
 	hide_respawn_countdown()
 	_reticle.visible = false
 	_end_overlay.visible = true
+	_sync_vr_overlay(_end_overlay, true)
 
 	var jedi_won := (winner == "jedi")
 	_lbl_end_title.text = "JEDI VICTORY" if jedi_won else "501ST VICTORY"
@@ -703,6 +784,7 @@ func _on_match_ended(winner: String, reason: String) -> void:
 func _on_rematch_pressed() -> void:
 	if NetworkManager.is_online and not multiplayer.is_server():
 		return
+	_sync_vr_overlay(null, false)
 	NetworkManager.broadcast_rematch()
 
 

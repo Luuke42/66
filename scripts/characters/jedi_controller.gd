@@ -306,6 +306,18 @@ func set_vr_rig(rig: Node3D) -> void:
 
 func vr_trigger_jump() -> void:
 	_jump_buffer_timer = JUMP_BUFFER
+
+
+func vr_trigger_dodge(world_dir: Vector3 = Vector3.ZERO) -> void:
+	if is_dead or state == JediState.DODGE or stun_timer > 0.0:
+		return
+	var dir := _flat(world_dir)
+	if dir.length_squared() < 0.04:
+		dir = _flat(vr_rig.call("get_move_input_world") as Vector3) if (vr_rig != null and vr_rig.has_method("get_move_input_world")) else Vector3.ZERO
+	if dir.length_squared() < 0.04:
+		dir = get_facing_direction()
+	_move_world = dir.normalized()
+	_queue_action("dodge")
 	_jump_input_held = true
 
 
@@ -349,7 +361,7 @@ func _gather_input(_delta: float) -> void:
 		_defend_input = false
 		_grab_input = false
 		_push_input = false
-		_jump_input_held = false
+		_jump_input_held = bool(vr_rig.call("is_vr_jump_held")) if vr_rig.has_method("is_vr_jump_held") else false
 		return
 	if GameConfig.gameplay_input_blocked:
 		_move_input = Vector2.ZERO
@@ -921,6 +933,9 @@ func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> S
 	if is_dead or stun_timer > 0.0 or is_force_grabbed or is_force_held or _thrown_timer > 0.0:
 		return "none"
 	if vr_rig != null and is_instance_valid(vr_rig):
+		var sh = vr_rig.get("saber_handler")
+		if sh != null and sh.has_method("try_block_melee"):
+			return str(sh.call("try_block_melee", attacker, _damage, _knockback))
 		return "none"
 	if attacker != null:
 		var incoming := _flat(attacker.global_position - global_position)

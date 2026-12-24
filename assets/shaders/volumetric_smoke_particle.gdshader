@@ -9,6 +9,7 @@ uniform vec4 ember_tint_color : source_color = vec4(0.88, 0.34, 0.09, 1.0);
 uniform vec4 ambient_lift_color : source_color = vec4(0.10, 0.11, 0.13, 1.0);
 uniform float opacity : hint_range(0.0, 1.0) = 0.48;
 uniform float underglow_strength : hint_range(0.0, 2.5) = 0.75;
+uniform int fbm_octaves = 4;
 
 float hash21(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -29,6 +30,7 @@ float fbm(vec2 p) {
 	float v = 0.0;
 	float a = 0.5;
 	for (int i = 0; i < 4; i++) {
+		if (i >= fbm_octaves) break;
 		v += a * vnoise(p);
 		p *= 2.04;
 		a *= 0.5;

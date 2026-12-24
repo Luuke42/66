@@ -6,6 +6,7 @@ const VIEWPORT_SIZE := Vector2i(1280, 720)
 const PANEL_WIDTH := 2.2
 const PANEL_HEIGHT := 1.2375 # 16:9
 const PANEL_DISTANCE := 2.4
+const MISS_LASER_LENGTH := 2.8
 
 var viewport: SubViewport = null
 var screen_mesh: MeshInstance3D = null
@@ -13,12 +14,14 @@ var _laser_line: MeshInstance3D = null
 var _hit_dot: MeshInstance3D = null
 var _right_ctrl: XRController3D = null
 var _left_ctrl: XRController3D = null
+var _active_ctrl: XRController3D = null
 var _last_uv: Vector2 = Vector2(VIEWPORT_SIZE.x * 0.5, VIEWPORT_SIZE.y * 0.5)
 var _trigger_down: bool = false
 var _hosted_control: Control = null
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_panel()
 	_build_laser()
 
@@ -64,20 +67,18 @@ func _build_panel() -> void:
 	viewport.name = "SpatialUIViewport"
 	viewport.size = VIEWPORT_SIZE
 	viewport.transparent_bg = true
-	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if visible else SubViewport.UPDATE_DISABLED
 	add_child(viewport)
 
-	# Subtle beveled slate frame behind the screen
+	# Beveled metallic slate frame behind the screen
 	var frame := MeshInstance3D.new()
 	frame.name = "SpatialUIFrame"
-	var fm := BoxMesh.new()
-	fm.size = Vector3(PANEL_WIDTH + 0.06, PANEL_HEIGHT + 0.06, 0.025)
-	frame.mesh = fm
-	frame.position = Vector3(0.0, 0.0, -0.02)
+	frame.mesh = VRHandVisual._make_rounded_housing_mesh(Vector3(PANEL_WIDTH + 0.08, PANEL_HEIGHT + 0.08, 0.028), 0.010)
+	frame.position = Vector3(0.0, 0.0, -0.022)
 	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.05, 0.07, 0.11, 0.92)
-	fmat.roughness = 0.32
-	fmat.metallic = 0.72
+	fmat.albedo_color = Color(0.05, 0.07, 0.11, 0.94)
+	fmat.roughness = 0.30
+	fmat.metallic = 0.78
 	frame.material_override = fmat
 	add_child(frame)
 
@@ -129,14 +130,60 @@ func _build_laser() -> void:
 	add_child(_hit_dot)
 
 
+func _choose_pointer_controller() -> XRController3D:
+	var candidates: Array[XRController3D] = []
+	if _right_ctrl != null and is_instance_valid(_right_ctrl) and _right_ctrl.is_inside_tree():
+		candidates.append(_right_ctrl)
+	if _left_ctrl != null and is_instance_valid(_left_ctrl) and _left_ctrl.is_inside_tree():
+		candidates.append(_left_ctrl)
+	if candidates.is_empty():
+		return null
+	if candidates.size() == 1:
+		return candidates[0]
+	if _trigger_down and _active_ctrl != null and is_instance_valid(_active_ctrl) and candidates.has(_active_ctrl):
+		return _active_ctrl
+	for c in candidates:
+		var tv: float = c.get_float("trigger") if c.has_method("get_float") else 0.0
+		if tv >= 0.55:
+			return c
+	var best_ctrl: XRController3D = null
+	var best_score := INF
+	var plane_n := screen_mesh.global_basis.z.normalized()
+	for c in candidates:
+		var origin := c.global_position
+		var dir := (-c.global_basis.z).normalized()
+		var denom := dir.dot(plane_n)
+		if absf(denom) < 0.001:
+			continue
+		var t := (screen_mesh.global_position - origin).dot(plane_n) / denom
+		if t <= 0.05 or t > 8.0:
+			continue
+		var lh := screen_mesh.to_local(origin + dir * t)
+		var u := (lh.x / PANEL_WIDTH) + 0.5
+		var v := 0.5 - (lh.y / PANEL_HEIGHT)
+		var inside := u >= 0.0 and u <= 1.0 and v >= 0.0 and v <= 1.0
+		var score := Vector2(u - 0.5, v - 0.5).length() + (0.0 if inside else 10.0)
+		if score < best_score:
+			best_score = score
+			best_ctrl = c
+	if best_ctrl != null:
+		return best_ctrl
+	return _active_ctrl if (_active_ctrl != null and candidates.has(_active_ctrl)) else candidates[0]
+
+
 func _process(_delta: float) -> void:
+	if viewport != null:
+		var want_mode := SubViewport.UPDATE_ALWAYS if visible else SubViewport.UPDATE_DISABLED
+		if viewport.render_target_update_mode != want_mode:
+			viewport.render_target_update_mode = want_mode
 	if not visible or screen_mesh == null or not is_inside_tree():
 		if _laser_line != null:
 			_laser_line.visible = false
 		if _hit_dot != null:
 			_hit_dot.visible = false
 		return
-	var ctrl: XRController3D = _right_ctrl if _right_ctrl != null and is_instance_valid(_right_ctrl) else _left_ctrl
+	var ctrl := _choose_pointer_controller()
+	_active_ctrl = ctrl
 	if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_inside_tree():
 		_release_trigger_if_held()
 		return
@@ -148,24 +195,25 @@ func _process(_delta: float) -> void:
 	var dir := (-ctrl.global_basis.z).normalized()
 	var plane_n := screen_mesh.global_basis.z.normalized()
 	var denom := dir.dot(plane_n)
-	if absf(denom) < 0.001:
-		_laser_line.visible = false
-		_hit_dot.visible = false
-		if not want_down and _trigger_down:
-			_send_trigger_event(false, _last_uv, ctrl)
-		return
-	var t := (screen_mesh.global_position - origin).dot(plane_n) / denom
-	if t <= 0.05 or t > 8.0:
-		_laser_line.visible = false
-		_hit_dot.visible = false
-		if not want_down and _trigger_down:
-			_send_trigger_event(false, _last_uv, ctrl)
-		return
+	var t := MISS_LASER_LENGTH
 	var hit := origin + dir * t
-	var local_hit := screen_mesh.to_local(hit)
-	var u := (local_hit.x / PANEL_WIDTH) + 0.5
-	var v := 0.5 - (local_hit.y / PANEL_HEIGHT)
-	var inside := u >= 0.0 and u <= 1.0 and v >= 0.0 and v <= 1.0
+	var inside := false
+	var u := 0.5
+	var v := 0.5
+	if absf(denom) >= 0.001:
+		var raw_t := (screen_mesh.global_position - origin).dot(plane_n) / denom
+		if raw_t > 0.05 and raw_t <= 8.0:
+			var cand_hit := origin + dir * raw_t
+			var local_hit := screen_mesh.to_local(cand_hit)
+			u = (local_hit.x / PANEL_WIDTH) + 0.5
+			v = 0.5 - (local_hit.y / PANEL_HEIGHT)
+			inside = u >= 0.0 and u <= 1.0 and v >= 0.0 and v <= 1.0
+			if inside:
+				t = raw_t
+				hit = cand_hit
+			else:
+				t = minf(raw_t, MISS_LASER_LENGTH)
+				hit = origin + dir * t
 
 	_laser_line.visible = true
 	_laser_line.global_position = origin.lerp(hit, 0.5)

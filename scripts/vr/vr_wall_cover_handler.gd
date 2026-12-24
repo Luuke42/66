@@ -29,17 +29,21 @@ var _anchor_cover_height: float = 1.0
 var _probe_hit: Dictionary = {}
 var _prev_hand_local: Vector3 = Vector3.ZERO
 var _has_prev_hand: bool = false
+var _grip_held_prev: bool = false
+var off_hand_side: String = "left"
 
 var _ring_mesh: MeshInstance3D = null
 var _ring_mat: StandardMaterial3D = null
 
 
-func setup(trooper_node: TrooperController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D = null) -> void:
+func setup(trooper_node: TrooperController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D = null, hand_name: String = "left") -> void:
 	trooper = trooper_node
 	left_ctrl = left_c
 	xr_cam = cam
 	xr_origin = origin
+	off_hand_side = hand_name
 	_has_prev_hand = false
+	_grip_held_prev = false
 	_build_anchor_ring()
 
 
@@ -56,6 +60,14 @@ func is_anchored() -> bool:
 
 func get_anchor_position() -> Vector3:
 	return _anchor_pos
+
+
+func get_anchor_world_transform() -> Transform3D:
+	var n := _anchor_normal.normalized() if _anchor_normal.length_squared() > 0.0001 else Vector3.BACK
+	var ref := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+	var x := ref.cross(n).normalized()
+	var z := x.cross(n).normalized()
+	return Transform3D(Basis(x, z, n), _anchor_pos)
 
 
 func _build_anchor_ring() -> void:
@@ -99,6 +111,8 @@ func _physics_process(delta: float) -> void:
 	_has_prev_hand = true
 
 	var grip_now: bool = (left_ctrl.get_float("grip") if left_ctrl.has_method("get_float") else 0.0) >= GRIP_THRESHOLD
+	var grip_just_pressed := grip_now and not _grip_held_prev
+	_grip_held_prev = grip_now
 	var stick_y: float = left_ctrl.get_vector2("primary").y if left_ctrl.has_method("get_vector2") else 0.0
 
 	if trooper.is_vr_two_handed():
@@ -114,17 +128,19 @@ func _physics_process(delta: float) -> void:
 			var hp: Vector3 = _probe_hit["position"]
 			var hn: Vector3 = _probe_hit["normal"]
 			_show_ring(hp + hn * 0.015, hn, false)
-			if grip_now:
-				var h_est := hp.y - trooper.global_position.y
-				try_anchor_surface(hp, hn, maxf(0.6, h_est))
-				XRManager.trigger_haptic("left", 0.45, 0.06, 150.0)
+			if grip_just_pressed:
+				var h_est := _probe_cover_height(hp, hn)
+				try_anchor_surface(hp, hn, h_est)
+				XRManager.trigger_haptic(off_hand_side, 0.45, 0.06, 150.0)
 		else:
 			if _ring_mesh != null:
 				_ring_mesh.visible = false
 	else:
 		_show_ring(_anchor_pos + _anchor_normal * 0.015, _anchor_normal, true)
-		var dist := hand_pos.distance_to(_anchor_pos)
-		if not grip_now or dist > TETHER_MAX_DIST:
+		var diff := hand_pos - _anchor_pos
+		var horiz_dist := Vector2(diff.x, diff.z).length()
+		var vert_ok := absf(diff.y) <= (TETHER_MAX_DIST + 0.50)
+		if not grip_now or horiz_dist > TETHER_MAX_DIST or not vert_ok:
 			release_anchor()
 			return
 		# Low-cover pull-down mantle/vault gesture
@@ -152,6 +168,22 @@ func release_anchor() -> void:
 	_anchored = false
 	if trooper != null and is_instance_valid(trooper):
 		trooper.set_vr_wall_crouch(false)
+
+
+func _probe_cover_height(hp: Vector3, hn: Vector3) -> float:
+	var fallback := maxf(0.6, hp.y - trooper.global_position.y) if trooper != null else 1.0
+	var world := get_world_3d()
+	if world == null or world.direct_space_state == null or trooper == null:
+		return fallback
+	var n := hn.normalized() if hn.length_squared() > 0.0001 else Vector3.BACK
+	var top_start := Vector3(hp.x - n.x * 0.25, trooper.global_position.y + 2.4, hp.z - n.z * 0.25)
+	var top_end := Vector3(top_start.x, trooper.global_position.y - 0.1, top_start.z)
+	var q := PhysicsRayQueryParameters3D.create(top_start, top_end, PROBE_MASK, [trooper.get_rid()])
+	var hit := world.direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return 2.4 # High wall / obstructed top -> disallow vault-into-wall
+	var top_pos: Vector3 = hit["position"]
+	return maxf(0.0, top_pos.y - trooper.global_position.y)
 
 
 func _probe_surface(hand_pos: Vector3) -> Dictionary:

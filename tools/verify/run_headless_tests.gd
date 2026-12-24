@@ -43,6 +43,7 @@ func _run_all() -> void:
 	await _test_v160_expanded_map_black_vault_and_explore()
 	await _test_v170_expanded_exterior_and_upright_venator()
 	await _test_v171_funnel_force_push()
+	await _test_v180_vr_overhaul()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1777,5 +1778,102 @@ func _test_v171_funnel_force_push() -> void:
 	vfx_mgr.call("spawn_force_push_funnel", Vector3(0.0, 1.2, 0.0), Vector3(0.0, 0.0, -1.0), 17.0, 38.0, 1.0)
 	_assert(true, "VfxManager.spawn_force_push_funnel() executes cleanly in headless mode")
 
+	arena.queue_free()
+	await process_frame
+
+
+func _test_v180_vr_overhaul() -> void:
+	print("\n[21] v1.8.0 AAA VR Overhaul (Boot, Synapse TK, Vader Immortal Saber, Trooper VR & Comfort)")
+	# 1. OpenXR action map hygiene: no right system/click conflict + Vive/WMR float grip bindings
+	var am_txt := FileAccess.get_file_as_string("res://openxr_action_map.tres")
+	_assert(not am_txt.contains("/user/hand/right/input/system/click"), "openxr_action_map.tres removes right system/click conflict")
+	_assert(am_txt.contains("/user/hand/left/input/squeeze/click") and am_txt.contains("/user/hand/right/input/squeeze/click"), "openxr_action_map.tres binds Vive/WMR squeeze grip")
+
+	# 2. MainMenu & JediCustomizer reparent guards exist
+	var mm_txt := FileAccess.get_file_as_string("res://scripts/ui/main_menu.gd")
+	var jc_txt := FileAccess.get_file_as_string("res://scripts/ui/jedi_customizer.gd")
+	_assert(mm_txt.contains("_reparenting_to_vr") and mm_txt.contains("VR CONTROLS (OPENXR / META QUEST 3)"), "MainMenu guards VR reparent and shows VR Controls table")
+	_assert(jc_txt.contains("_reparenting_to_vr") and jc_txt.contains("is_mobile_renderer"), "JediCustomizer guards VR reparent and disables mobile heavy FX")
+
+	# 3. GameConfig vr_saber_pitch_deg persistence & Quest standalone cap
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var saved_pitch := float(game_cfg.get("vr_saber_pitch_deg"))
+	game_cfg.set("vr_saber_pitch_deg", -14.0)
+	game_cfg.call("save_profile")
+	game_cfg.set("vr_saber_pitch_deg", 0.0)
+	game_cfg.call("load_profile")
+	_assert(is_equal_approx(float(game_cfg.get("vr_saber_pitch_deg")), -14.0), "GameConfig persists vr_saber_pitch_deg")
+	game_cfg.set("vr_saber_pitch_deg", saved_pitch)
+	game_cfg.call("save_profile")
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("trooper_count", 28)
+	_assert(int(game_cfg.call("get_effective_trooper_count", true)) <= 14, "Quest standalone trooper count capped at <= 14")
+	game_cfg.set("trooper_count", saved_tc)
+
+	# 4. ForceSystem VR hold distance
+	var force_script := load("res://scripts/combat/force_system.gd") as Script
+	_assert(float(force_script.get("VR_HOLD_DISTANCE")) <= 1.4, "ForceSystem.VR_HOLD_DISTANCE <= 1.4 m")
+
+	# 5. VRSpatialUI process_mode & disabled viewport when hidden
+	var sui_script := load("res://scripts/vr/vr_spatial_ui.gd") as Script
+	var sui = sui_script.new()
+	root.add_child(sui)
+	await process_frame
+	_assert(sui.process_mode == Node.PROCESS_MODE_ALWAYS, "VRSpatialUI runs with PROCESS_MODE_ALWAYS")
+	sui.visible = false
+	await process_frame
+	var svp := sui.find_child("*Viewport*", true, false) as SubViewport
+	_assert(svp == null or svp.render_target_update_mode == SubViewport.UPDATE_DISABLED, "VRSpatialUI disables SubViewport updates when hidden")
+	sui.queue_free()
+
+	# 6. VRPlayerRig process_mode & fixed comfort vignette shader sign
+	var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var rig_src := str(rig_script.get("COMFORT_VIGNETTE_SHADER"))
+	_assert(rig_src.contains("clamp(vdir.z, -1.0, 1.0)"), "VRPlayerRig comfort vignette uses positive vdir.z")
+	var rig = rig_script.new()
+	root.add_child(rig)
+	await process_frame
+	_assert(rig.process_mode == Node.PROCESS_MODE_ALWAYS, "VRPlayerRig runs with PROCESS_MODE_ALWAYS")
+	_assert(rig.has_method("is_vr_jump_held") and rig.has_method("get_dominant_grip_controller"), "VRPlayerRig exposes jump-hold and dominant-grip APIs")
+
+	# 7. Synapse VRTelekinesisHandler distance amp & default 3.2x
+	var tk_script := load("res://scripts/vr/vr_telekinesis_handler.gd") as Script
+	_assert(is_equal_approx(float(tk_script.get("DISPLACEMENT_AMP")), 3.2), "VRTelekinesisHandler default DISPLACEMENT_AMP == 3.2")
+	var amp_near := float(tk_script.call("compute_distance_amplification", 2.0))
+	var amp_far := float(tk_script.call("compute_distance_amplification", 14.0))
+	_assert(amp_far > amp_near and amp_near >= 2.5 and amp_far <= 6.5, "VRTelekinesisHandler scales displacement amp with distance", "near=%.2f far=%.2f" % [amp_near, amp_far])
+
+	# 8. Vader Immortal VRLightsaberHandler evaluations
+	var sh_script := load("res://scripts/vr/vr_lightsaber_handler.gd") as Script
+	_assert(float(sh_script.get("FLICK_TOWARD_DOT")) <= -0.1, "VRLightsaberHandler allows cross-body flick deflects")
+	var ev_2h: Dictionary = sh_script.call("evaluate_vr_swing_damage", 4.2, false, true, 0.0)
+	var ev_1h: Dictionary = sh_script.call("evaluate_vr_swing_damage", 4.2, false, false, 0.0)
+	var ev_stab: Dictionary = sh_script.call("evaluate_vr_swing_damage", 1.8, false, false, 1.6)
+	_assert(str(ev_2h["kind"]) == "heavy" and str(ev_1h["kind"]) == "light", "2H grip lowers heavy swing threshold (4.0 vs 4.8 m/s)")
+	_assert(str(ev_stab["kind"]) == "stab" and float(ev_stab["damage"]) >= 120.0, "Axial thrust triggers 120 dmg stab")
+
+	# 9. Lightsaber.get_unclipped_blade_tip & Trooper top_level mount fix
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+	var trooper_scene: PackedScene = load("res://scenes/characters/trooper.tscn")
+	var jedi = jedi_scene.instantiate()
+	var trooper = trooper_scene.instantiate()
+	arena.add_child(jedi)
+	arena.add_child(trooper)
+	await process_frame
+	var saber = jedi.get("lightsaber")
+	_assert(saber != null and saber.has_method("get_unclipped_blade_tip"), "Lightsaber exposes get_unclipped_blade_tip()")
+	if saber != null:
+		var tip_u: Vector3 = saber.call("get_unclipped_blade_tip")
+		_assert(tip_u.distance_to(saber.call("get_blade_base")) >= float(saber.get("blade_length")) * 0.95, "Unclipped blade tip matches full blade length")
+	var wp := trooper.find_child("WeaponPivot", true, false) as Node3D
+	rig.call("bind_to_character", trooper)
+	await process_frame
+	_assert(wp != null and not wp.top_level, "Trooper WeaponPivot clears top_level when mounted on VR rig")
+	rig.call("unbind")
+	await process_frame
+	_assert(wp != null and wp.top_level, "Trooper WeaponPivot restores top_level when unbinding VR rig")
+	rig.queue_free()
 	arena.queue_free()
 	await process_frame

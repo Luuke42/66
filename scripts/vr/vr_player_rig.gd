@@ -1,11 +1,12 @@
 class_name VRPlayerRig
 extends Node3D
-## Complete OpenXR player rig for Order 66: Fall of the Temple (v1.4.0).
+## Complete OpenXR player rig for Order 66: Fall of the Temple (v1.8.0).
 ##
-## Owns XROrigin3D -> XRCamera3D (+ view-angle comfort vignette & snap blink fade),
+## Owns XROrigin3D -> XRCamera3D (+ view-angle comfort vignette, wall-clip & ragdoll fade),
 ## separate "aim" XRController3D pair (UI laser / telekinesis) and "grip" XRController3D pair
 ## (sculpted VRHandVisual gauntlets & weapons), VRLightsaberHandler + VRTelekinesisHandler (Jedi),
-## VRWallCoverHandler (Clone Trooper), room-scale follow, and interpolated physics sync.
+## VRWallCoverHandler (Clone Trooper), dominant-hand routing, off-hand visual locking,
+## wall-slide + stair step-up room-scale follow, and internal character interpolation.
 
 const COMFORT_VIGNETTE_SHADER := """
 shader_type spatial;
@@ -14,7 +15,7 @@ uniform float amount : hint_range(0.0, 1.0) = 0.0;
 uniform float blink : hint_range(0.0, 1.0) = 0.0;
 void fragment() {
 	vec3 vdir = normalize(VIEW);
-	float ang = acos(clamp(-vdir.z, -1.0, 1.0));
+	float ang = acos(clamp(vdir.z, -1.0, 1.0));
 	float inner = mix(radians(70.0), radians(30.0), amount);
 	float edge = smoothstep(inner, inner + radians(20.0), ang);
 	ALBEDO = vec3(0.0);
@@ -27,6 +28,9 @@ const SNAP_COOLDOWN := 0.24
 const SNAP_REARM_THRESH := 0.25
 const SNAP_BLINK_SEC := 0.08
 const CROUCH_EYE_DROP := -0.48
+const REAL_CROUCH_HEIGHT_M := 1.25
+const STAIR_STEP_HEIGHT := 0.28
+const HEAD_WALL_RADIUS := 0.14
 
 var xr_origin: XROrigin3D = null
 var xr_camera: XRCamera3D = null
@@ -47,19 +51,33 @@ var bound_character: CharacterBase = null
 var _snap_cd: float = 0.0
 var _snap_armed: bool = true
 var _blink_timer: float = 0.0
+var _wall_fade: float = 0.0
 var _yaw_offset: float = 0.0
 var _cur_eye_drop: float = 0.0
 var _prev_cam_local_xz: Vector2 = Vector2.ZERO
 var _has_prev_cam_xz: bool = false
+var _prev_char_pos: Vector3 = Vector3.ZERO
+var _cur_char_pos: Vector3 = Vector3.ZERO
+var _has_char_pos: bool = false
+var _vignette_mesh: MeshInstance3D = null
 var _vignette_mat: ShaderMaterial = null
 var _rig_built: bool = false
+var _last_dom_hand: String = "right"
+var _head_query: PhysicsShapeQueryParameters3D = null
+var _head_sphere: SphereShape3D = null
+var _dom_trigger_prev: bool = false
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_rig()
+	if not XRManager.recenter_requested.is_connected(_on_recenter_requested):
+		XRManager.recenter_requested.connect(_on_recenter_requested)
 
 
 func _exit_tree() -> void:
+	if XRManager.recenter_requested.is_connected(_on_recenter_requested):
+		XRManager.recenter_requested.disconnect(_on_recenter_requested)
 	unbind()
 	if xr_origin != null:
 		XRManager.clear_rig_nodes(xr_origin)
@@ -80,24 +98,28 @@ func _build_rig() -> void:
 	xr_camera.near = 0.05
 	xr_camera.far = 900.0
 	xr_origin.add_child(xr_camera)
+	if XRManager.is_vr_active():
+		xr_camera.make_current()
 
-	# Subtle comfort vignette sphere around head
-	var vig := MeshInstance3D.new()
-	vig.name = "ComfortVignette"
+	# Comfort vignette / blink / wall-clip fade sphere around head
+	_vignette_mesh = MeshInstance3D.new()
+	_vignette_mesh.name = "ComfortVignette"
 	var sm := SphereMesh.new()
 	sm.radius = 0.28
 	sm.height = 0.56
 	sm.radial_segments = 24
 	sm.rings = 12
-	vig.mesh = sm
-	vig.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_vignette_mesh.mesh = sm
+	_vignette_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var sh := Shader.new()
 	sh.code = COMFORT_VIGNETTE_SHADER
 	_vignette_mat = ShaderMaterial.new()
 	_vignette_mat.shader = sh
 	_vignette_mat.set_shader_parameter("amount", 0.0)
-	vig.material_override = _vignette_mat
-	xr_camera.add_child(vig)
+	_vignette_mat.set_shader_parameter("blink", 0.0)
+	_vignette_mesh.material_override = _vignette_mat
+	_vignette_mesh.visible = false
+	xr_camera.add_child(_vignette_mesh)
 
 	left_ctrl = XRController3D.new()
 	left_ctrl.name = "LeftController"
@@ -111,7 +133,6 @@ func _build_rig() -> void:
 	right_ctrl.pose = &"aim"
 	xr_origin.add_child(right_ctrl)
 
-	# P1-23: Dedicated "grip" pose controllers seat hands and weapon hilts cleanly in the palm.
 	left_grip_ctrl = XRController3D.new()
 	left_grip_ctrl.name = "LeftGripController"
 	left_grip_ctrl.tracker = &"left_hand"
@@ -144,15 +165,67 @@ func _build_rig() -> void:
 	left_weapon_mount.add_to_group("fpv_visible")
 	left_grip_ctrl.add_child(left_weapon_mount)
 
+	_head_sphere = SphereShape3D.new()
+	_head_sphere.radius = HEAD_WALL_RADIUS
+	_head_query = PhysicsShapeQueryParameters3D.new()
+	_head_query.shape = _head_sphere
+	_head_query.collision_mask = 1
+	_head_query.collide_with_areas = false
+
 	left_ctrl.button_pressed.connect(_on_left_ctrl_btn)
 	right_ctrl.button_pressed.connect(_on_right_ctrl_btn)
 
 	XRManager.register_rig_nodes(xr_origin, xr_camera, left_ctrl, right_ctrl)
 
 
+func _on_recenter_requested() -> void:
+	_has_prev_cam_xz = false
+	if xr_origin != null:
+		xr_origin.position.x = 0.0
+		xr_origin.position.z = 0.0
+
+
+func get_dominant_hand_name() -> String:
+	return "left" if GameConfig.vr_dominant_hand == "left" else "right"
+
+
+func get_off_hand_name() -> String:
+	return "right" if get_dominant_hand_name() == "left" else "left"
+
+
+func get_dominant_controller() -> XRController3D:
+	_build_rig()
+	return left_ctrl if get_dominant_hand_name() == "left" else right_ctrl
+
+
+func get_off_controller() -> XRController3D:
+	_build_rig()
+	return right_ctrl if get_dominant_hand_name() == "left" else left_ctrl
+
+
+func get_dominant_grip_controller() -> XRController3D:
+	_build_rig()
+	return left_grip_ctrl if get_dominant_hand_name() == "left" else right_grip_ctrl
+
+
+func get_off_grip_controller() -> XRController3D:
+	_build_rig()
+	return right_grip_ctrl if get_dominant_hand_name() == "left" else left_grip_ctrl
+
+
+func get_dominant_hand_visual() -> VRHandVisual:
+	_build_rig()
+	return left_hand_vis if get_dominant_hand_name() == "left" else right_hand_vis
+
+
+func get_off_hand_visual() -> VRHandVisual:
+	_build_rig()
+	return right_hand_vis if get_dominant_hand_name() == "left" else left_hand_vis
+
+
 func get_right_weapon_mount() -> Node3D:
 	_build_rig()
-	return right_weapon_mount
+	return left_weapon_mount if get_dominant_hand_name() == "left" else right_weapon_mount
 
 
 func get_left_controller() -> XRController3D:
@@ -163,6 +236,11 @@ func get_left_controller() -> XRController3D:
 func get_right_controller() -> XRController3D:
 	_build_rig()
 	return right_ctrl
+
+
+func is_vr_jump_held() -> bool:
+	var dom := get_dominant_controller()
+	return dom != null and dom.is_button_pressed("by_button")
 
 
 func is_two_handing() -> bool:
@@ -179,17 +257,47 @@ func bind_to_character(actor: CharacterBase) -> void:
 	bound_character = actor
 	if actor == null:
 		return
+	if XRManager.is_vr_active() and xr_camera != null:
+		xr_camera.make_current()
+	_last_dom_hand = get_dominant_hand_name()
 	var team_style := "jedi" if actor.team == "jedi" else "trooper"
 	var robed := false
+	var robe_tint := Color(0.42, 0.28, 0.16, 1.0)
+	var skin_id := "standard_501st"
 	if actor is JediController:
 		var app = (actor as JediController).appearance
-		if app != null and app.has_method("is_wearing_outer_robe"):
-			robed = bool(app.call("is_wearing_outer_robe"))
+		if app != null:
+			if app.has_method("is_wearing_outer_robe"):
+				robed = bool(app.call("is_wearing_outer_robe"))
+			if "robe_color" in app:
+				robe_tint = app.get("robe_color")
+			elif (actor as JediController).jedi_profile.has("robe_tint_index"):
+				var ti := clampi(int((actor as JediController).jedi_profile["robe_tint_index"]), 0, GameConfig.ROBE_TINTS.size() - 1)
+				robe_tint = GameConfig.ROBE_TINTS[ti]
+	elif actor is TrooperController:
+		skin_id = str((actor as TrooperController).trooper_skin_id)
 	left_hand_vis.configure("left", team_style, robed)
 	right_hand_vis.configure("right", team_style, robed)
+	left_hand_vis.apply_appearance_tint(robe_tint, skin_id)
+	right_hand_vis.apply_appearance_tint(robe_tint, skin_id)
 	_yaw_offset = actor.global_rotation.y if actor.is_inside_tree() else actor.rotation.y
 	_has_prev_cam_xz = false
+	_dom_trigger_prev = false
+	if actor.is_inside_tree():
+		_prev_char_pos = actor.global_position
+		_cur_char_pos = actor.global_position
+		_has_char_pos = true
+	else:
+		_has_char_pos = false
 	_sync_origin_transform(0.0, true)
+
+	var dom_name := get_dominant_hand_name()
+	var off_name := get_off_hand_name()
+	var dom_grip := get_dominant_grip_controller()
+	var off_grip := get_off_grip_controller()
+	var off_aim := get_off_controller()
+	var off_vis := get_off_hand_visual()
+	var dom_mount := get_right_weapon_mount()
 
 	if actor is JediController:
 		var jc := actor as JediController
@@ -197,22 +305,28 @@ func bind_to_character(actor: CharacterBase) -> void:
 		saber_handler = VRLightsaberHandler.new()
 		saber_handler.name = "VRLightsaberHandler"
 		add_child(saber_handler)
-		saber_handler.setup(jc, right_grip_ctrl, left_grip_ctrl, right_weapon_mount, xr_origin)
+		saber_handler.setup(jc, dom_grip, off_grip, dom_mount, xr_origin, dom_name, off_vis)
 		tk_handler = VRTelekinesisHandler.new()
 		tk_handler.name = "VRTelekinesisHandler"
 		tk_handler.saber_handler = saber_handler
 		add_child(tk_handler)
-		tk_handler.setup(jc, left_ctrl, xr_camera, xr_origin)
+		tk_handler.setup(jc, off_aim, xr_camera, xr_origin, off_grip, off_name, off_vis)
 	elif actor is TrooperController:
 		var tc := actor as TrooperController
 		tc.set_vr_rig(self)
 		wall_cover_handler = VRWallCoverHandler.new()
 		wall_cover_handler.name = "VRWallCoverHandler"
 		add_child(wall_cover_handler)
-		wall_cover_handler.setup(tc, left_grip_ctrl, xr_camera, xr_origin)
+		wall_cover_handler.setup(tc, off_grip, xr_camera, xr_origin, off_name)
 
 
 func unbind() -> void:
+	if left_hand_vis != null and is_instance_valid(left_hand_vis):
+		left_hand_vis.transform = Transform3D.IDENTITY
+		left_hand_vis.set_force_pose("none")
+	if right_hand_vis != null and is_instance_valid(right_hand_vis):
+		right_hand_vis.transform = Transform3D.IDENTITY
+		right_hand_vis.set_force_pose("none")
 	if saber_handler != null and is_instance_valid(saber_handler):
 		saber_handler.teardown()
 		saber_handler.queue_free()
@@ -229,6 +343,7 @@ func unbind() -> void:
 		if bound_character.has_method("set_vr_rig"):
 			bound_character.call("set_vr_rig", null)
 	bound_character = null
+	_has_char_pos = false
 
 
 func get_move_input_world() -> Vector3:
@@ -245,20 +360,34 @@ func get_move_input_world() -> Vector3:
 
 
 func is_right_trigger_pressed() -> bool:
-	return right_ctrl != null and right_ctrl.get_float("trigger") >= 0.55
+	var dom := get_dominant_controller()
+	return dom != null and dom.get_float("trigger") >= 0.55
 
 
 func _on_left_ctrl_btn(btn_name: String) -> void:
-	if btn_name == "by_button" or btn_name == "menu_button":
-		var pm := get_tree().get_first_node_in_group("pause_menu")
-		if pm != null and pm.has_method("toggle_pause"):
-			pm.call("toggle_pause")
-	elif btn_name == "primary_click" and bound_character != null and not _input_blocked():
-		bound_character.is_sprinting = not bound_character.is_sprinting
+	_handle_ctrl_btn("left", btn_name)
 
 
 func _on_right_ctrl_btn(btn_name: String) -> void:
+	_handle_ctrl_btn("right", btn_name)
+
+
+func _handle_ctrl_btn(side: String, btn_name: String) -> void:
+	var is_dom := (side == get_dominant_hand_name())
+	if btn_name == "menu_button" or (btn_name == "by_button" and not is_dom):
+		var pm := get_tree().get_first_node_in_group("pause_menu")
+		if pm != null and pm.has_method("toggle_pause"):
+			pm.call("toggle_pause")
+		return
 	if _input_blocked() or bound_character == null or bound_character.is_dead:
+		return
+	if btn_name == "primary_click":
+		if side == "left":
+			bound_character.is_sprinting = not bound_character.is_sprinting
+		elif bound_character is TrooperController:
+			(bound_character as TrooperController).vr_toggle_crouch()
+		return
+	if not is_dom:
 		return
 	if btn_name == "by_button":
 		if bound_character is JediController:
@@ -276,22 +405,50 @@ func _input_blocked() -> bool:
 func _process(delta: float) -> void:
 	if bound_character == null or not is_instance_valid(bound_character):
 		return
+	if get_dominant_hand_name() != _last_dom_hand:
+		bind_to_character(bound_character)
+		return
 	if _blink_timer > 0.0:
 		_blink_timer = maxf(0.0, _blink_timer - delta)
-		if _vignette_mat != null:
-			_vignette_mat.set_shader_parameter("blink", clampf(_blink_timer / SNAP_BLINK_SEC, 0.0, 1.0))
-	elif _vignette_mat != null:
-		_vignette_mat.set_shader_parameter("blink", 0.0)
-	# P0-8: Smoothly follow interpolated character transform at HMD display rate.
+	var blink_v := clampf(_blink_timer / SNAP_BLINK_SEC, 0.0, 1.0)
 	_sync_origin_transform(delta, false)
+	_update_vignette_visibility(blink_v)
 	_update_hands_and_hud()
+
+
+func _update_vignette_visibility(blink_v: float) -> void:
+	var vig_amt := maxf(XRManager.get_vignette_amount(), _wall_fade)
+	var total := vig_amt + blink_v + _wall_fade
+	if _vignette_mat != null:
+		_vignette_mat.set_shader_parameter("amount", vig_amt)
+		_vignette_mat.set_shader_parameter("blink", maxf(blink_v, _wall_fade * 0.85))
+	if _vignette_mesh != null:
+		_vignette_mesh.visible = total > 0.001
 
 
 func _physics_process(delta: float) -> void:
 	if bound_character == null or not is_instance_valid(bound_character):
 		return
-	if _input_blocked():
+	if bound_character.is_inside_tree():
+		var bp := bound_character.global_position
+		if not _has_char_pos or bp.distance_squared_to(_cur_char_pos) > 4.0:
+			_prev_char_pos = bp
+			_cur_char_pos = bp
+			_has_char_pos = true
+		else:
+			_prev_char_pos = _cur_char_pos
+			_cur_char_pos = bp
+
+	if get_tree().paused or _input_blocked():
+		_dom_trigger_prev = false
 		return
+
+	# Dominant trigger edge on Jedi -> Force Dash / Dodge
+	var trig_now := is_right_trigger_pressed()
+	if trig_now and not _dom_trigger_prev and bound_character is JediController and not bound_character.is_dead:
+		(bound_character as JediController).vr_trigger_dodge(get_move_input_world())
+	_dom_trigger_prev = trig_now
+
 	_snap_cd = maxf(0.0, _snap_cd - delta)
 	var turn_vec := right_ctrl.get_vector2("primary") if right_ctrl != null else Vector2.ZERO
 	var turning := false
@@ -311,7 +468,7 @@ func _physics_process(delta: float) -> void:
 			_blink_timer = SNAP_BLINK_SEC
 			turning = true
 
-	# Room-scale follow: shift character capsule by physical HMD XZ movement via move_and_collide.
+	# Room-scale follow with wall-slide remainder + stair step-up check.
 	if xr_camera != null and xr_origin != null and not bound_character.is_dead:
 		var cam_loc := xr_camera.position
 		var cam_xz := Vector2(cam_loc.x, cam_loc.z)
@@ -320,18 +477,57 @@ func _physics_process(delta: float) -> void:
 			if d_loc.length_squared() > 0.00001 and d_loc.length() < 0.8:
 				var world_d := xr_origin.global_basis * Vector3(d_loc.x, 0.0, d_loc.y)
 				world_d.y = 0.0
-				bound_character.move_and_collide(world_d)
-				xr_origin.position -= Vector3(d_loc.x, 0.0, d_loc.y)
+				var before_pos := bound_character.global_position
+				var col := bound_character.move_and_collide(world_d)
+				if col != null:
+					var rem := col.get_remainder()
+					rem.y = 0.0
+					if rem.length_squared() > 0.00001:
+						var slide := rem.slide(col.get_normal())
+						slide.y = 0.0
+						if slide.length_squared() > 0.00001:
+							var col2 := bound_character.move_and_collide(slide)
+							if col2 != null and absf(col2.get_normal().y) < 0.35:
+								_try_stair_step_up(rem)
+				var actual_world := bound_character.global_position - before_pos
+				actual_world.y = 0.0
+				var actual_local := xr_origin.global_basis.inverse() * actual_world
+				xr_origin.position -= Vector3(actual_local.x, 0.0, actual_local.z)
 				cam_xz = Vector2(xr_camera.position.x, xr_camera.position.z)
 		_prev_cam_local_xz = cam_xz
 		_has_prev_cam_xz = true
+
+	# Head-in-wall sphere check & Trooper ragdoll comfort fade
+	var want_wall := 0.0
+	if xr_camera != null and xr_camera.is_inside_tree() and _head_query != null:
+		var world := get_world_3d()
+		if world != null and world.direct_space_state != null:
+			_head_query.transform = Transform3D(Basis.IDENTITY, xr_camera.global_position)
+			_head_query.exclude = [bound_character.get_rid()]
+			if not world.direct_space_state.intersect_shape(_head_query, 1).is_empty():
+				want_wall = 0.92
+	if bound_character is TrooperController and bound_character.is_ragdoll_active():
+		want_wall = maxf(want_wall, 0.72)
+	_wall_fade = lerpf(_wall_fade, want_wall, 1.0 - exp(-18.0 * delta))
 
 	var moving := get_move_input_world().length() > 0.25
 	var want_vig := (0.42 if turning else 0.22) if (GameConfig.vr_comfort_vignette and (moving or turning)) else 0.0
 	var cur_vig := lerpf(XRManager.get_vignette_amount(), want_vig, 1.0 - exp(-10.0 * delta))
 	XRManager.set_vignette_amount(cur_vig)
-	if _vignette_mat != null:
-		_vignette_mat.set_shader_parameter("amount", cur_vig)
+
+
+func _try_stair_step_up(horiz_motion: Vector3) -> void:
+	if bound_character == null or horiz_motion.length_squared() < 0.00001:
+		return
+	var saved := bound_character.global_position
+	var up_hit := bound_character.move_and_collide(Vector3.UP * STAIR_STEP_HEIGHT)
+	if up_hit != null:
+		bound_character.global_position = saved
+		return
+	bound_character.move_and_collide(horiz_motion)
+	var down_hit := bound_character.move_and_collide(Vector3.DOWN * STAIR_STEP_HEIGHT)
+	if down_hit == null or down_hit.get_normal().y < 0.6:
+		bound_character.global_position = saved
 
 
 func _pivot_yaw_around_camera(delta_yaw: float) -> void:
@@ -353,12 +549,15 @@ func _sync_origin_transform(delta: float, snap: bool) -> void:
 	if bound_character == null or not is_instance_valid(bound_character) or not bound_character.is_inside_tree():
 		return
 	var target_drop := 0.0
-	if bound_character is TrooperController and (bound_character as TrooperController).is_vr_wall_crouched():
-		target_drop = CROUCH_EYE_DROP
-	elif bound_character.is_crouching:
-		target_drop = CROUCH_EYE_DROP
+	var physically_crouched := xr_camera != null and xr_camera.position.y < REAL_CROUCH_HEIGHT_M
+	if not physically_crouched:
+		if bound_character is TrooperController and (bound_character as TrooperController).is_vr_wall_crouched():
+			target_drop = CROUCH_EYE_DROP
+		elif bound_character.is_crouching:
+			target_drop = CROUCH_EYE_DROP
 	_cur_eye_drop = target_drop if snap else lerpf(_cur_eye_drop, target_drop, 1.0 - exp(-14.0 * delta))
-	var char_pos: Vector3 = bound_character.get_global_transform_interpolated().origin if bound_character.has_method("get_global_transform_interpolated") else bound_character.global_position
+	var frac := Engine.get_physics_interpolation_fraction()
+	var char_pos := _prev_char_pos.lerp(_cur_char_pos, frac) if _has_char_pos else bound_character.global_position
 	global_position = char_pos + Vector3(0.0, GameConfig.vr_height_offset + _cur_eye_drop, 0.0)
 	global_rotation = Vector3(0.0, _yaw_offset, 0.0)
 
@@ -366,13 +565,28 @@ func _sync_origin_transform(delta: float, snap: bool) -> void:
 func _update_hands_and_hud() -> void:
 	if bound_character == null or left_ctrl == null or right_ctrl == null:
 		return
+	var dom_name := get_dominant_hand_name()
 	var lg := left_ctrl.get_float("grip")
 	var lt := left_ctrl.get_float("trigger")
 	var rg := right_ctrl.get_float("grip")
 	var rt := right_ctrl.get_float("trigger")
 	var is_jedi := bound_character is JediController
-	left_hand_vis.set_grip_pose(lg, lt, false)
-	right_hand_vis.set_grip_pose(rg, rt, true)
+	left_hand_vis.set_grip_pose(lg, lt, dom_name == "left")
+	right_hand_vis.set_grip_pose(rg, rt, dom_name == "right")
+
+	# Visual off-hand locking onto saber pommel, DC-15S forend, or cover wall anchor.
+	var off_vis := get_off_hand_visual()
+	if off_vis != null:
+		if saber_handler != null and is_instance_valid(saber_handler) and saber_handler.is_two_handed and saber_handler.saber != null:
+			var sb := saber_handler.saber
+			var pommel := sb.global_position - sb.global_basis.y * 0.12
+			off_vis.global_position = pommel
+		elif bound_character is TrooperController and (bound_character as TrooperController).is_vr_two_handed():
+			off_vis.global_position = (bound_character as TrooperController).get_dc15s_forend_world_pos()
+		elif wall_cover_handler != null and is_instance_valid(wall_cover_handler) and wall_cover_handler.is_anchored():
+			off_vis.global_transform = wall_cover_handler.get_anchor_world_transform()
+		else:
+			off_vis.transform = Transform3D.IDENTITY
 
 	var hp_ratio := bound_character.health / maxf(1.0, bound_character.max_health)
 	var frc_ratio := 1.0

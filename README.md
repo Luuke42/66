@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.7.1`
+**Current Version:** `1.8.0`
+
+## Highlights in `v1.8.0`
+
+- **AAA VR Lifecycle, UI & Stereo Comfort Overhaul:** Fixed OpenXR boot/reparent lifecycle across `MainMenu`, `JediCustomizer`, `PauseMenu`, and `HUD` (preserving world `WorldEnvironment`/`Camera3D`, adding `_reparenting_to_vr` guards, full-rect backdrop restoration on VR exit, `PROCESS_MODE_ALWAYS` spatial UI with disabled `SubViewport` when hidden, dual-hand laser pointer, rounded beveled frames, and full VR Settings + Controls Reference in Menu & Pause). Fixed Comfort Vignette shader sign (`vdir.z`), added real-crouch suppression, head-in-wall / Trooper ragdoll fade, wall-slide + `0.28 m` stair step-up room-scale follow, and internal character position interpolation (keeping `project.godot` `physics_interpolation = false`).
+- **Synapse-Grade Off-Hand VR Telekinesis:** Eye-level LOS targeting with sticky lock-on hysteresis, pre-grab micro-haptic tick, distance-scaled `2.5×..6.5×` displacement amplification anchored in origin-local space, 95 ms peak-velocity wrist-flick throw filter with `14°` enemy aim-assist, seamless Force Pull → `1.35 m` VR Hold → Trigger throw / Grip takeover, cyan Force tether ribbon, rising charge/drag haptics, and articulated Force hand poses on `VRHandVisual`.
+- **Vader Immortal Lightsaber & 501st Trooper VR Combat:** Switched to unclipped finite-difference blade tip velocity (when two-handing or pose velocity is unavailable), `4.0 m/s` two-handed heavy threshold, `1.35 m/s` axial stab (`120` dmg), anti-waggle arc gate, continuous motion trails & swing haptics, cross-body flick perfect deflect (`-0.15` dot, `28°` aim assist), non-lethal off-angle steady blocks, physical VR melee parry, `openxr_action_map.tres` cleanup (removed right `system/click` conflict, added Vive/WMR squeeze grip bindings), and Trooper `top_level = false` VR mount fix with dominant-hand support, 2H grip hysteresis, recoil muzzle-rise, `FPV_ADS_SPREAD_DEG` stabilization, and physical rifle-butt bash.
+- **Meta Quest 3 Mobile Performance Hygiene:** Capped Quest standalone squad size at `14` (`<= 14`), distance-culled architectural lights (max `6` within `34 m`), cached PBR material duplicates, restricted mobile `ReflectionProbe` to `Probe_BlackVault` with upper-zone culling inside the vault, added `fbm_octaves` shader uniforms across sky/fire/smoke shaders, lowered mobile flash pool to `3` and blaster active lights to `4`, and disabled single-view `SSR`/`SSIL`/`DoF` whenever VR is active.
 
 ## Highlights in `v1.7.1`
 

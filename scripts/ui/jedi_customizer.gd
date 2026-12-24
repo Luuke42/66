@@ -51,6 +51,7 @@ var _initial_trooper_skin: String = "standard_501st"
 var _initial_randomize_npcs: bool = false
 var _initial_npc_jedi_no_robes: bool = false
 var _vr_stage: Node3D = null
+var _reparenting_to_vr: bool = false
 var _prev_world_camera: Camera3D = null
 var _style_cache: Dictionary = {}
 var _lbl_missing_asset: Label = null
@@ -112,7 +113,7 @@ func _ready() -> void:
 	_initial_randomize_npcs = _working_randomize_npcs
 	_initial_npc_jedi_no_robes = _working_npc_jedi_no_robes
 	GameConfig.set_gameplay_input_blocked(true, "customizer")
-	if embedded_mode and get_viewport() != null:
+	if embedded_mode and not XRManager.is_vr_active() and get_viewport() != null:
 		var wc := get_viewport().get_camera_3d()
 		if wc != null and wc != _studio_camera:
 			_prev_world_camera = wc
@@ -125,14 +126,20 @@ func _ready() -> void:
 	_rebuild_active_preview()
 	_update_studio_camera()
 
+	if not embedded_mode and not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.connect(_on_vr_state_changed)
 	var focus_target: Button = _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
 	if is_instance_valid(focus_target):
 		focus_target.grab_focus()
-	_ensure_vr_stage()
+	call_deferred("_ensure_vr_stage")
 
 
 func _exit_tree() -> void:
+	if _reparenting_to_vr:
+		return
 	GameConfig.set_gameplay_input_blocked(false, "customizer")
+	if XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.disconnect(_on_vr_state_changed)
 	if is_instance_valid(_vr_stage):
 		_vr_stage.queue_free()
 		_vr_stage = null
@@ -141,20 +148,58 @@ func _exit_tree() -> void:
 		_prev_world_camera = null
 
 
+func _on_vr_state_changed(active: bool) -> void:
+	if embedded_mode:
+		return
+	if active:
+		call_deferred("_ensure_vr_stage")
+	elif is_instance_valid(_vr_stage):
+		var tree := get_tree()
+		if tree != null and tree.root != null and get_parent() != tree.root:
+			_reparenting_to_vr = true
+			if get_parent() != null:
+				get_parent().remove_child(self)
+			tree.root.add_child(self)
+			tree.current_scene = self
+			set_anchors_preset(Control.PRESET_FULL_RECT)
+			_reparenting_to_vr = false
+		_vr_stage.queue_free()
+		_vr_stage = null
+
+
 func _ensure_vr_stage() -> void:
 	if embedded_mode or not XRManager.is_vr_active():
 		return
 	if get_parent() is SubViewport:
 		return
-	if get_parent() != null and get_parent().get_node_or_null("VRCustomizerStage") != null:
+	var root_parent := get_parent()
+	if root_parent == null or root_parent.get_node_or_null("VRCustomizerStage") != null:
 		return
 	var stage := Node3D.new()
 	stage.name = "VRCustomizerStage"
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.025, 0.032, 0.056)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.36, 0.44, 0.62)
+	env.ambient_light_energy = 0.55
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	we.environment = env
+	stage.add_child(we)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-34.0, 28.0, 0.0)
+	fill.light_color = Color(1.0, 0.92, 0.84)
+	fill.light_energy = 1.65
+	fill.shadow_enabled = false
+	stage.add_child(fill)
 	var origin := XROrigin3D.new()
 	origin.name = "XROrigin3D"
 	stage.add_child(origin)
 	var cam := XRCamera3D.new()
 	cam.name = "XRCamera3D"
+	cam.near = 0.05
+	cam.far = 200.0
 	origin.add_child(cam)
 	var lc := XRController3D.new()
 	lc.tracker = &"left_hand"
@@ -174,12 +219,15 @@ func _ensure_vr_stage() -> void:
 	sui.name = "SpatialCustomizer"
 	stage.add_child(sui)
 	sui.set_controllers(lc, rc)
-	var root_parent := get_parent()
-	if root_parent != null:
-		root_parent.add_child(stage)
-		_vr_stage = stage
-		sui.host_control(self)
-		sui.place_in_front_of(cam)
+	root_parent.add_child(stage)
+	_vr_stage = stage
+	cam.make_current()
+	_reparenting_to_vr = true
+	sui.host_control(self)
+	_reparenting_to_vr = false
+	if get_tree() != null and root_parent == get_tree().root:
+		get_tree().current_scene = stage
+	sui.place_in_front_of(cam)
 	XRManager.register_rig_nodes(origin, cam, lc, rc)
 
 
@@ -381,10 +429,11 @@ func _build_3d_studio() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.02
 	env.tonemap_white = 8.0
-	env.ssao_enabled = true
+	var mobile_studio := GameConfig.is_mobile_renderer()
+	env.ssao_enabled = not mobile_studio
 	env.ssao_radius = 0.9
 	env.ssao_intensity = 1.85
-	env.ssr_enabled = true
+	env.ssr_enabled = not mobile_studio
 	env.ssr_max_steps = 32
 	env.glow_enabled = true
 	env.glow_normalized = true
@@ -393,7 +442,7 @@ func _build_3d_studio() -> void:
 	env.glow_bloom = 0.14
 	env.glow_hdr_threshold = 1.2
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	env.volumetric_fog_enabled = true
+	env.volumetric_fog_enabled = not mobile_studio
 	env.volumetric_fog_density = 0.008
 	env.volumetric_fog_albedo = Color(0.18, 0.22, 0.34)
 	env.volumetric_fog_length = 24.0
@@ -405,7 +454,7 @@ func _build_3d_studio() -> void:
 	key_light.light_color = Color(0.86, 0.91, 1.0)
 	key_light.light_energy = 0.92
 	key_light.light_specular = 0.62
-	key_light.shadow_enabled = true
+	key_light.shadow_enabled = not mobile_studio
 	key_light.directional_shadow_blend_splits = true
 	key_light.shadow_blur = 1.4
 	key_light.rotation_degrees = Vector3(-32.0, 28.0, 0.0)

@@ -1172,8 +1172,13 @@ func _process_force_suspended(delta: float) -> void:
 			VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 10)
 			AudioManager.play_3d("melee_bash", pos, -3.0)
 			var holder_char := force_holder as CharacterBase
-			if holder_char != null and holder_char.camera_rig != null:
-				holder_char.camera_rig.add_shake(0.38)
+			if holder_char != null:
+				if holder_char.camera_rig != null:
+					holder_char.camera_rig.add_shake(0.38)
+				var h_rig_v: Variant = holder_char.get("vr_rig")
+				if h_rig_v is Node3D and is_instance_valid(h_rig_v) and XRManager.is_vr_active():
+					var off_hand := str((h_rig_v as Node3D).call("get_off_hand_name")) if (h_rig_v as Node3D).has_method("get_off_hand_name") else "left"
+					XRManager.trigger_haptic(off_hand, 0.85, 0.14, 95.0)
 			add_force_spin_impulse(Vector3(n.z * 4.0, randf_range(-3.0, 3.0), -n.x * 4.0))
 			thrown_impact.emit(into, slam_dmg)
 			set_pending_damage_kind("force")

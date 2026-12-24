@@ -179,6 +179,7 @@ var vr_snap_angle_deg: float = 35.0
 var vr_comfort_vignette: bool = true
 var vr_height_offset: float = 0.0
 var vr_dominant_hand: String = "right"
+var vr_saber_pitch_deg: float = -22.0
 
 var _clone_skins_manifest_cache: Dictionary = {}
 var _clone_skins_manifest_loaded: bool = false
@@ -248,7 +249,7 @@ func is_explore_mode() -> bool:
 
 
 func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:
-	var cap := 18 if is_quest_mobile else MAX_TROOPER_COUNT
+	var cap := 14 if is_quest_mobile else MAX_TROOPER_COUNT
 	return clampi(trooper_count, MIN_TROOPER_COUNT, cap)
 
 
@@ -603,6 +604,7 @@ func save_profile() -> void:
 	data["vr_comfort_vignette"] = vr_comfort_vignette
 	data["vr_height_offset"] = vr_height_offset
 	data["vr_dominant_hand"] = vr_dominant_hand
+	data["vr_saber_pitch_deg"] = clampf(vr_saber_pitch_deg, -45.0, 45.0)
 	_write_json_atomic(PROFILE_PATH, data)
 
 
@@ -648,3 +650,5 @@ func load_profile() -> void:
 	if parsed.has("vr_dominant_hand"):
 		var dh := str(parsed["vr_dominant_hand"])
 		vr_dominant_hand = dh if (dh == "right" or dh == "left") else "right"
+	if parsed.has("vr_saber_pitch_deg"):
+		vr_saber_pitch_deg = clampf(float(_num(parsed, "vr_saber_pitch_deg", -22.0)), -45.0, 45.0)

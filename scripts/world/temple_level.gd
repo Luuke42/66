@@ -130,6 +130,10 @@ var _vr_rig: Node3D = null
 var _is_quest_mobile: bool = false
 var _shadow_cull_t: float = 0.0
 var _hero_spots: Array[SpotLight3D] = []
+var _arch_lights: Array[OmniLight3D] = []
+var _zone_roots: Dictionary = {}
+var _pbr_mat_cache: Dictionary = {}
+var _traffic_root: Node3D = null
 var _char_mesh_cache: Dictionary = {}
 var _next_respawn_uid: int = 0
 var _peer_assigned_actor: Dictionary = {}
@@ -181,6 +185,8 @@ func _ready() -> void:
 		NetworkManager.peer_left.connect(_on_peer_left)
 	if not NetworkManager.server_disconnected_signal.is_connected(_on_server_disconnected):
 		NetworkManager.server_disconnected_signal.connect(_on_server_disconnected)
+	if not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.connect(_on_vr_state_changed)
 
 	_apply_quality_preset()
 	_start_new_match()
@@ -203,6 +209,35 @@ func _exit_tree() -> void:
 		NetworkManager.peer_left.disconnect(_on_peer_left)
 	if NetworkManager.server_disconnected_signal.is_connected(_on_server_disconnected):
 		NetworkManager.server_disconnected_signal.disconnect(_on_server_disconnected)
+	if XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
+		XRManager.vr_state_changed.disconnect(_on_vr_state_changed)
+	if _vr_rig != null and is_instance_valid(_vr_rig):
+		if _vr_rig.has_method("unbind"):
+			_vr_rig.call("unbind")
+		_vr_rig.queue_free()
+		_vr_rig = null
+
+
+func _on_vr_state_changed(active: bool) -> void:
+	if active and is_instance_valid(_player_node) and _player_node is CharacterBase:
+		_set_character_camera_active(_player_node, false)
+		if _vr_rig == null or not is_instance_valid(_vr_rig):
+			var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+			if rig_script != null:
+				_vr_rig = rig_script.new() as Node3D
+				_vr_rig.name = "VRPlayerRig"
+				add_child(_vr_rig)
+		if _vr_rig != null and _vr_rig.has_method("bind_to_character"):
+			_vr_rig.call("bind_to_character", _player_node)
+	elif not active:
+		if _vr_rig != null and is_instance_valid(_vr_rig):
+			if _vr_rig.has_method("unbind"):
+				_vr_rig.call("unbind")
+			_vr_rig.queue_free()
+			_vr_rig = null
+		if is_instance_valid(_player_node):
+			_set_character_camera_active(_player_node, true)
+	_apply_quality_preset()
 
 
 func _process(delta: float) -> void:
@@ -219,6 +254,8 @@ func _process(delta: float) -> void:
 	if _shadow_cull_t <= 0.0:
 		_shadow_cull_t = 0.15
 		_update_character_shadow_culling()
+		if _is_quest_mobile or GameConfig.is_mobile_renderer():
+			_update_mobile_arch_light_culling()
 
 
 # ------------------------------------------------------------------------------
@@ -386,6 +423,7 @@ func _setup_coruscant_night_atmosphere() -> void:
 		var sky_sm := ShaderMaterial.new()
 		sky_sm.shader = load(NIGHT_SKY_SHADER_PATH) as Shader
 		sky_sm.set_shader_parameter("moon_dir", Vector3(-0.42, 0.56, -0.71).normalized())
+		sky_sm.set_shader_parameter("fbm_octaves", 2 if (_is_quest_mobile or GameConfig.is_mobile_renderer()) else 5)
 		sky.sky_material = sky_sm
 	else:
 		var sky_mat := ProceduralSkyMaterial.new()
@@ -540,6 +578,7 @@ func _setup_coruscant_night_atmosphere() -> void:
 			omni.light_volumetric_fog_energy = 0.65
 			omni.shadow_enabled = false
 			accent_root.add_child(omni)
+			_arch_lights.append(omni)
 
 		# 3 budgeted hero shadow-casting SpotLight3Ds for cinematic key shafts & grounded shadows.
 		var hero_spots := [
@@ -660,7 +699,11 @@ func _apply_quality_preset() -> void:
 				_moon_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 				_moon_light.directional_shadow_max_distance = 115.0
 	if _world_env.camera_attributes is CameraAttributesPractical:
-		(_world_env.camera_attributes as CameraAttributesPractical).dof_blur_far_enabled = (preset == "Ultra")
+		(_world_env.camera_attributes as CameraAttributesPractical).dof_blur_far_enabled = (preset == "Ultra") and not XRManager.is_vr_active()
+	if XRManager.is_vr_active():
+		# PCVR stereo hygiene: disable single-view screen-space effects that swim or double-cost in HMD.
+		env.ssr_enabled = false
+		env.ssil_enabled = false
 	var cam_now := get_viewport().get_camera_3d() if get_viewport() != null else null
 	for sp in _hero_spots:
 		if is_instance_valid(sp):
@@ -1093,6 +1136,7 @@ func _build_temple_environment() -> void:
 				var inst := packed.instantiate()
 				inst.name = "Zone_%s" % zone["id"]
 				_environment_root.add_child(inst)
+				_zone_roots[str(zone["id"])] = inst as Node3D
 				_enhance_temple_pbr_materials(inst, str(zone["id"]))
 				_ensure_zone_static_collisions(inst)
 				var vis_end := 70.0 if _is_quest_mobile else 95.0
@@ -1813,31 +1857,37 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 			var is_fixture := label.contains("lamp") or label.contains("lantern") or label.contains("sconce") or label.contains("window") or label.contains("light")
 
 			if is_floor and (base.roughness < 0.24 or (zone_id == "council_chamber" and base.roughness < 0.44)):
-				dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
-				if zone_id == "council_chamber":
-					dup.roughness = clampf(maxf(base.roughness, 0.46), 0.42, 0.56)
-					dup.metallic_specular = 0.30
-				else:
-					dup.roughness = clampf(maxf(base.roughness, 0.26), 0.24, 0.34)
-					dup.metallic_specular = 0.55
 				needs_dup = true
 			if is_metal and (base.roughness < 0.24 or base.roughness > 0.48 or base.metallic_specular < 0.58):
-				dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
-				dup.roughness = clampf(base.roughness, 0.24, 0.44)
-				dup.metallic_specular = 0.60
 				needs_dup = true
 			if is_fixture and base.emission_enabled and base.emission_energy_multiplier > 3.2:
-				dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
-				dup.emission_energy_multiplier = 2.6
 				needs_dup = true
 			if zone_id == "council_chamber" and base.emission_enabled and (label.contains("debris") or label.contains("ember") or label.contains("speck") or label.contains("spark") or label.contains("floor")):
 				if base.emission_energy_multiplier > 1.8:
-					dup = dup if dup != null else (base.duplicate() as StandardMaterial3D)
-					dup.emission_energy_multiplier = 1.35
-					dup.emission = base.emission.lerp(Color(1.0, 0.52, 0.18), 0.65)
 					needs_dup = true
-
-			if needs_dup and dup != null:
+			if needs_dup:
+				var pkey := "%d|%s|%d|%d|%d" % [base.get_instance_id(), zone_id, int(is_floor), int(is_metal), int(is_fixture)]
+				if _pbr_mat_cache.has(pkey):
+					dup = _pbr_mat_cache[pkey] as StandardMaterial3D
+				else:
+					dup = base.duplicate() as StandardMaterial3D
+					if is_floor and (base.roughness < 0.24 or (zone_id == "council_chamber" and base.roughness < 0.44)):
+						if zone_id == "council_chamber":
+							dup.roughness = clampf(maxf(base.roughness, 0.46), 0.42, 0.56)
+							dup.metallic_specular = 0.30
+						else:
+							dup.roughness = clampf(maxf(base.roughness, 0.26), 0.24, 0.34)
+							dup.metallic_specular = 0.55
+					if is_metal and (base.roughness < 0.24 or base.roughness > 0.48 or base.metallic_specular < 0.58):
+						dup.roughness = clampf(base.roughness, 0.24, 0.44)
+						dup.metallic_specular = 0.60
+					if is_fixture and base.emission_enabled and base.emission_energy_multiplier > 3.2:
+						dup.emission_energy_multiplier = 2.6
+					if zone_id == "council_chamber" and base.emission_enabled and (label.contains("debris") or label.contains("ember") or label.contains("speck") or label.contains("spark") or label.contains("floor")):
+						if base.emission_energy_multiplier > 1.8:
+							dup.emission_energy_multiplier = 1.35
+							dup.emission = base.emission.lerp(Color(1.0, 0.52, 0.18), 0.65)
+					_pbr_mat_cache[pkey] = dup
 				mi.set_surface_override_material(s, dup)
 
 
@@ -1856,18 +1906,19 @@ func _setup_reflection_probes() -> void:
 		{"name": "Probe_EastTraining", "pos": Vector3(54.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 68.0)},
 		{"name": "Probe_WestSanctum", "pos": Vector3(-48.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 66.0)},
 	]
-	for spec in specs:
-		var rp := ReflectionProbe.new()
-		rp.name = str(spec["name"])
-		rp.position = spec["pos"]
-		rp.size = spec["size"]
-		rp.box_projection = true
-		rp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
-		rp.intensity = 0.92
-		rp.blend_distance = 3.0
-		rp.enable_shadows = false
-		rp.update_mode = ReflectionProbe.UPDATE_ONCE
-		probe_root.add_child(rp)
+	if not (_is_quest_mobile or GameConfig.is_mobile_renderer()):
+		for spec in specs:
+			var rp := ReflectionProbe.new()
+			rp.name = str(spec["name"])
+			rp.position = spec["pos"]
+			rp.size = spec["size"]
+			rp.box_projection = true
+			rp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+			rp.intensity = 0.92
+			rp.blend_distance = 3.0
+			rp.enable_shadows = false
+			rp.update_mode = ReflectionProbe.UPDATE_ONCE
+			probe_root.add_child(rp)
 	var bv := ReflectionProbe.new()
 	bv.name = "Probe_BlackVault"
 	bv.position = Vector3(-47.0, -3.8, 7.0)
@@ -2031,6 +2082,7 @@ func _spawn_coruscant_traffic_lanes() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var traffic_root := _get_or_create_node("CoruscantTrafficLanes", Node3D) as Node3D
+	_traffic_root = traffic_root
 	if traffic_root.get_child_count() > 0:
 		return
 	_traffic_vehicles.clear()
@@ -2127,6 +2179,38 @@ func _update_black_vault_atmosphere(delta: float) -> void:
 		var ul := entry["light"] as Light3D
 		if is_instance_valid(ul):
 			ul.light_energy = float(entry["base_energy"]) * upper_scale
+	if _is_quest_mobile or GameConfig.is_mobile_renderer():
+		var show_upper := _black_vault_blend < 0.99
+		for zid in _zone_roots.keys():
+			if str(zid) != "black_vault":
+				var zn := _zone_roots[zid] as Node3D
+				if is_instance_valid(zn) and zn.visible != show_upper:
+					zn.visible = show_upper
+		if is_instance_valid(_venator_node) and _venator_node.visible != show_upper:
+			_venator_node.visible = show_upper
+		if is_instance_valid(_traffic_root) and _traffic_root.visible != show_upper:
+			_traffic_root.visible = show_upper
+
+
+func _update_mobile_arch_light_culling() -> void:
+	if _arch_lights.is_empty():
+		return
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if cam == null:
+		return
+	var ref_pos := cam.global_position
+	var scored: Array[Dictionary] = []
+	for l in _arch_lights:
+		if not is_instance_valid(l):
+			continue
+		var d2 := l.global_position.distance_squared_to(ref_pos)
+		if d2 <= 34.0 * 34.0:
+			scored.append({"light": l, "d2": d2})
+		else:
+			l.visible = false
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
+	for i in scored.size():
+		(scored[i]["light"] as OmniLight3D).visible = (i < 6)
 
 
 func _start_explore_mode() -> void:
@@ -2485,7 +2569,7 @@ func _on_server_disconnected() -> void:
 func _serialize_actor(node: Node3D) -> Dictionary:
 	var ut := str(node.get("team"))
 	var saber_lit := false
-	var saber := node.get_node_or_null("Lightsaber")
+	var saber: Node = (node.get("lightsaber") as Node) if "lightsaber" in node else node.find_child("Lightsaber", true, false)
 	if saber != null and "is_ignited" in saber:
 		saber_lit = bool(saber.get("is_ignited"))
 	return {
@@ -2524,7 +2608,7 @@ func _instantiate_snapshot_actor(data: Dictionary) -> Node3D:
 		var prof: Dictionary = data.get("jedi_profile", {})
 		unit = _spawn_jedi(pos, yaw, prof, human, pid, 0, aname)
 		if unit != null and bool(data.get("saber_ignited", false)):
-			var s := unit.get_node_or_null("Lightsaber")
+			var s: Node = (unit.get("lightsaber") as Node) if "lightsaber" in unit else unit.find_child("Lightsaber", true, false)
 			if s != null and s.has_method("ignite"):
 				s.call("ignite", true)
 	else:
@@ -2829,7 +2913,7 @@ func _apply_jedi_profile(jedi: Node3D, profile: Dictionary) -> void:
 		elif appearance.has_method("apply_customization"):
 			appearance.call("apply_customization", profile)
 
-	var saber := jedi.get_node_or_null("Lightsaber")
+	var saber: Node = (jedi.get("lightsaber") as Node) if "lightsaber" in jedi else jedi.find_child("Lightsaber", true, false)
 	if saber != null:
 		if saber.has_method("apply_profile"):
 			saber.call("apply_profile", profile)
@@ -2859,18 +2943,19 @@ func _attach_ai(unit: Node3D, ai_script: Script, ai_node_name: String) -> void:
 func _set_character_camera_active(unit: Node3D, active: bool) -> void:
 	if not is_instance_valid(unit):
 		return
+	var cam_active := active and not XRManager.is_vr_active()
 	var rig := unit.get_node_or_null("CameraRig")
 	if rig != null:
 		if rig.has_method("set_active"):
-			rig.call("set_active", active)
+			rig.call("set_active", cam_active)
 		elif "active" in rig:
-			rig.set("active", active)
+			rig.set("active", cam_active)
 		elif "enabled" in rig:
-			rig.set("enabled", active)
+			rig.set("enabled", cam_active)
 	var cam := unit.get_node_or_null("CameraRig/SpringArm3D/Camera3D") as Camera3D
 	if cam != null:
-		cam.current = active
-		if active:
+		cam.current = cam_active
+		if cam_active:
 			cam.make_current()
 
 

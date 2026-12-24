@@ -20,6 +20,9 @@ var _finger_bones: Array[Dictionary] = []
 var _grip_curl: float = 0.25
 var _trigger_curl: float = 0.15
 var _weapon_grip_mode: bool = false
+var _force_pose_mode: String = "none"
+var _robe_tint: Color = Color(1.0, 1.0, 1.0, 1.0)
+var _clone_skin_id: String = "standard_501st"
 var _last_hud_key: String = ""
 
 var _wrist_hud_root: Node3D = null
@@ -57,6 +60,43 @@ func set_grip_pose(grip: float, trigger: float, holding_weapon: bool = false) ->
 	_trigger_curl = clampf(trigger, 0.0, 1.0)
 	_weapon_grip_mode = holding_weapon
 	_apply_finger_curls()
+
+
+func set_force_pose(mode: String) -> void:
+	if _force_pose_mode == mode:
+		return
+	_force_pose_mode = mode
+	_apply_finger_curls()
+
+
+func apply_appearance_tint(robe_tint: Color, clone_skin_id: String = "standard_501st") -> void:
+	_robe_tint = robe_tint
+	_clone_skin_id = clone_skin_id
+	if _visual_root == null:
+		return
+	for n in _visual_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null or String(mi.name).begins_with("WristHUD") or String(mi.name) == "Housing":
+			continue
+		for s in mi.mesh.get_surface_count():
+			var base := mi.get_surface_override_material(s) as StandardMaterial3D
+			if base == null:
+				base = mi.mesh.surface_get_material(s) as StandardMaterial3D
+			if base == null:
+				continue
+			var mname := (String(mi.name) + " " + base.resource_name).to_lower()
+			if team_style == "jedi" and robed_sleeve and (mname.contains("robe") or mname.contains("cloak") or mname.contains("sleeve")):
+				var dup := base.duplicate() as StandardMaterial3D
+				dup.albedo_color = Color(_robe_tint.r, _robe_tint.g, _robe_tint.b, 1.0)
+				mi.set_surface_override_material(s, dup)
+			elif team_style == "trooper" and (mname.contains("armor") or mname.contains("plastoid") or mname.contains("white") or mname.contains("gauntlet")):
+				var dup2 := base.duplicate() as StandardMaterial3D
+				var c := dup2.albedo_color
+				if c.get_luminance() > 0.84:
+					var scale_l := 0.84 / maxf(c.get_luminance(), 0.001)
+					dup2.albedo_color = Color(c.r * scale_l, c.g * scale_l, c.b * scale_l, c.a)
+				dup2.roughness = maxf(dup2.roughness, 0.42)
+				mi.set_surface_override_material(s, dup2)
 
 
 func update_wrist_hud(hp_ratio: float, force_ratio: float, is_jedi: bool, cover_anchored: bool = false, flashlight_on: bool = false) -> void:
@@ -132,6 +172,7 @@ func _rebuild() -> void:
 	if hand_side == "left":
 		_build_wrist_hud()
 
+	apply_appearance_tint(_robe_tint, _clone_skin_id)
 	_apply_finger_curls()
 
 
@@ -228,12 +269,18 @@ func _apply_finger_curls() -> void:
 		var fn := str(entry["finger"])
 		var ph := int(entry["phalanx"])
 		var ang := 0.0
-		if fn == "Thumb":
+		if _force_pose_mode == "force_push_charge":
+			var splay := 0.06 if fn == "Thumb" else 0.08
+			ang = splay * (0.6 if ph == 1 else (0.8 if ph == 2 else 0.5))
+		elif _force_pose_mode == "force_grip":
+			var claw := 0.58 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
+			ang = claw * lerpf(0.75, 1.0, _grip_curl)
+		elif fn == "Thumb":
 			var tc := clampf(lerpf(0.62 if _weapon_grip_mode else 0.14, 1.0, _grip_curl), 0.10, 1.0)
 			var t_base := 0.42 if ph == 1 else (0.55 if ph == 2 else 0.35)
 			ang = t_base * tc
 		elif fn == "Index":
-			var idx_floor := (0.42 if is_trooper else 0.78) if _weapon_grip_mode else 0.14
+			var idx_floor := (0.42 if is_trooper else 0.88) if _weapon_grip_mode else 0.14
 			var ic := clampf(lerpf(idx_floor, 1.0, _trigger_curl), 0.10, 1.0)
 			var i_base := 0.95 if ph == 1 else (1.15 if ph == 2 else 0.85)
 			ang = i_base * ic

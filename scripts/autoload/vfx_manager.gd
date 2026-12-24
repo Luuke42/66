@@ -3,6 +3,7 @@ extends Node
 
 const SPARK_POOL_SIZE := 16
 const FLASH_POOL_SIZE := 8
+const FLASH_POOL_SIZE_MOBILE := 3
 
 var _force_shader: Shader
 var _force_funnel_shader: Shader
@@ -147,7 +148,8 @@ func _ensure_flash_pool(parent: Node) -> void:
 	_flash_pool.clear()
 	_flash_parent = parent
 	_flash_idx = 0
-	for i in FLASH_POOL_SIZE:
+	var pool_n := FLASH_POOL_SIZE_MOBILE if (OS.has_feature("android") or OS.has_feature("mobile")) else FLASH_POOL_SIZE
+	for i in pool_n:
 		var light := OmniLight3D.new()
 		light.name = "PooledImpactFlash_%d" % i
 		light.shadow_enabled = false
@@ -498,6 +500,7 @@ func create_fire_node(pos: Vector3, scale_factor: float = 1.0, cast_light: bool 
 		sm.shader = _fire_shader
 		sm.set_shader_parameter("speed", 2.25)
 		sm.set_shader_parameter("intensity", 2.35)
+		sm.set_shader_parameter("fbm_octaves", 3 if is_mobile else 5)
 		mi.material_override = sm
 	root.add_child(mi)
 
@@ -589,6 +592,7 @@ func create_fire_node(pos: Vector3, scale_factor: float = 1.0, cast_light: bool 
 		ssm.shader = _smoke_shader
 		ssm.set_shader_parameter("opacity", 0.46)
 		ssm.set_shader_parameter("underglow_strength", 0.85)
+		ssm.set_shader_parameter("fbm_octaves", 2 if is_mobile else 4)
 		sq.material = ssm
 		smoke.draw_pass_1 = sq
 		root.add_child(smoke)

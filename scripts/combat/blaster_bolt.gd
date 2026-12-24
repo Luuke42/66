@@ -30,7 +30,7 @@ const LIGHT_ENERGY_PC := 5.6
 const LIGHT_ENERGY_MOBILE := 4.4
 const LIGHT_ATTENUATION := 1.25
 const MAX_ACTIVE_LIGHTS_PC := 18
-const MAX_ACTIVE_LIGHTS_MOBILE := 8
+const MAX_ACTIVE_LIGHTS_MOBILE := 4
 
 static var _active_lit_bolts: Array[BlasterBolt] = []
 
@@ -182,6 +182,13 @@ func _try_vr_blade_intercept(from: Vector3, to: Vector3) -> bool:
 		if d_prev < best_d:
 			best_d = d_prev
 			best_pt = pts_prev[1]
+		var mid_base := prev_base.lerp(cur_base, 0.5)
+		var mid_tip := prev_tip.lerp(cur_tip, 0.5)
+		var pts_mid := Lightsaber.closest_points_segments(from, to, mid_base, mid_tip)
+		var d_mid := pts_mid[0].distance_to(pts_mid[1])
+		if d_mid < best_d:
+			best_d = d_mid
+			best_pt = pts_mid[1]
 		if best_d <= radius:
 			var res: String = str(blade_node.call("on_swept_bolt_hit", self, best_pt))
 			if res == "perfect" or res == "block":
