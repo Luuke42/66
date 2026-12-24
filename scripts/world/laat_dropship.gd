@@ -79,14 +79,14 @@ const LAAT_BOLT_LIFETIME: float = 2.4
 const MUZZLE_FLASH_DURATION: float = 0.15
 
 # Lighting, VFX, audio & camera trauma
-const SEARCHLIGHT_COLOR: Color = Color(0.84, 0.94, 1.0)
-const SEARCHLIGHT_RANGE: float = 42.0
-const SEARCHLIGHT_ANGLE_DEG: float = 26.0
-const SEARCHLIGHT_ENERGY_PC: float = 8.5
-const SEARCHLIGHT_ENERGY_MOBILE: float = 5.5
-const SEARCHLIGHT_CONE_LENGTH: float = 24.0
-const SEARCHLIGHT_CONE_NEAR_R: float = 0.18
-const SEARCHLIGHT_CONE_FAR_R: float = 5.1
+const SEARCHLIGHT_COLOR: Color = Color(0.90, 0.96, 1.0)
+const SEARCHLIGHT_RANGE: float = 54.0
+const SEARCHLIGHT_ANGLE_DEG: float = 21.0
+const SEARCHLIGHT_ENERGY_PC: float = 24.0
+const SEARCHLIGHT_ENERGY_MOBILE: float = 13.0
+const SEARCHLIGHT_CONE_LENGTH: float = 26.0
+const SEARCHLIGHT_CONE_NEAR_R: float = 0.14
+const SEARCHLIGHT_CONE_FAR_R: float = 3.2
 
 const CABIN_LIGHT_COLOR: Color = Color(1.0, 0.68, 0.32)
 const CABIN_LIGHT_RANGE: float = 8.5
@@ -126,20 +126,29 @@ const VOLUMETRIC_BEAM_SHADER_CODE: String = """
 shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
 
-uniform vec4 beam_color : source_color = vec4(0.84, 0.94, 1.0, 1.0);
-uniform float intensity : hint_range(0.0, 2.5) = 0.42;
+uniform sampler2D depth_tex : hint_depth_texture, filter_linear;
+uniform vec4 beam_color : source_color = vec4(0.90, 0.96, 1.0, 1.0);
+uniform float intensity : hint_range(0.0, 2.5) = 0.14;
 
 void fragment() {
 	float v = clamp(UV.y, 0.0, 1.0);
 	float ndotv = abs(dot(normalize(NORMAL), normalize(VIEW)));
-	float edge_fade = pow(clamp(ndotv, 0.0, 1.0), 1.65);
-	float near_fade = smoothstep(0.0, 0.045, v);
-	float far_fade = pow(1.0 - v, 1.75);
-	float dust = 0.86 + 0.14 * sin(UV.x * 18.84955 + TIME * 0.65) * sin(v * 11.0 - TIME * 1.35);
-	float lens_hot = exp(-v * 16.0) * 0.55;
-	float alpha = (near_fade * far_fade * edge_fade * dust + lens_hot * edge_fade) * intensity;
-	ALBEDO = beam_color.rgb * (1.25 + lens_hot * 1.4);
-	ALPHA = clamp(alpha, 0.0, 0.92);
+	float edge_fade = pow(clamp(ndotv, 0.0, 1.0), 2.5);
+	float near_fade = smoothstep(0.0, 0.055, v);
+	float far_fade = pow(1.0 - v, 2.0);
+	float dust = 0.88 + 0.12 * sin(UV.x * 18.84955 + TIME * 0.65) * sin(v * 11.0 - TIME * 1.35);
+	float lens_hot = exp(-v * 18.0) * 0.25;
+	// Soft-depth fade prevents hard geometric intersection lines against the wet stone Terrace.
+	float raw_d = texture(depth_tex, SCREEN_UV).r;
+	vec3 ndc_scene = vec3(SCREEN_UV * 2.0 - 1.0, raw_d);
+	vec4 view_scene = INV_PROJECTION_MATRIX * vec4(ndc_scene, 1.0);
+	view_scene.xyz /= view_scene.w;
+	float linear_scene = -view_scene.z;
+	float linear_frag = -VERTEX.z;
+	float soft_depth = clamp((linear_scene - linear_frag) * 0.42, 0.0, 1.0);
+	float alpha = (near_fade * far_fade * edge_fade * dust + lens_hot * edge_fade) * intensity * soft_depth;
+	ALBEDO = beam_color.rgb * (1.20 + lens_hot * 1.3);
+	ALPHA = clamp(alpha, 0.0, 0.65);
 }
 """
 
@@ -183,6 +192,7 @@ var _overwatch_start_pos: Vector3 = Vector3.ZERO
 var _overwatch_start_yaw: float = 0.0
 var _overwatch_target_yaw: float = 0.0
 var _overwatch_max_lift: float = 0.0
+var _max_liftoff_yaw_delta_deg: float = 0.0
 
 # Cubic Hermite spline state (Approach & Extract)
 var _spline_p0: Vector3 = Vector3.ZERO
@@ -310,6 +320,7 @@ func start_insertion(
 	_fire_cover_bursts = fire_cover_bursts
 	_deploy_side = deploy_side
 	_overwatch_max_lift = 0.0
+	_max_liftoff_yaw_delta_deg = 0.0
 
 	_phase_time = 0.0
 	_hover_time = 0.0
@@ -437,6 +448,10 @@ func get_door_open_t() -> float:
 
 func get_overwatch_lift_y() -> float:
 	return _overwatch_max_lift
+
+
+func get_max_liftoff_yaw_delta_deg() -> float:
+	return _max_liftoff_yaw_delta_deg
 
 
 func get_door_offsets() -> Dictionary:
@@ -643,15 +658,33 @@ func _create_searchlight_unit(local_pos: Vector3, spot_name: String, cone_name: 
 	spot.shadow_enabled = false
 	spot.spot_range = SEARCHLIGHT_RANGE
 	spot.spot_angle = SEARCHLIGHT_ANGLE_DEG
-	spot.spot_angle_attenuation = 1.55
-	spot.spot_attenuation = 1.15
+	spot.spot_angle_attenuation = 1.75
+	spot.spot_attenuation = 0.85
 	spot.light_color = SEARCHLIGHT_COLOR
 	spot.light_energy = 0.0
-	spot.light_specular = 0.85
-	spot.light_volumetric_fog_energy = 2.6
-	spot.rotation = Vector3(deg_to_rad(-34.0), 0.0, 0.0)
+	spot.light_specular = 1.1
+	spot.light_volumetric_fog_energy = 3.2
+	spot.rotation = Vector3(deg_to_rad(-11.0), 0.0, 0.0)
 	spot.visible = false
 	_model_root.add_child(spot)
+
+	var lens := MeshInstance3D.new()
+	lens.name = "HeadlampLens"
+	var l_sph := SphereMesh.new()
+	l_sph.radius = 0.11
+	l_sph.height = 0.22
+	l_sph.radial_segments = 16
+	l_sph.rings = 8
+	lens.mesh = l_sph
+	var l_mat := StandardMaterial3D.new()
+	l_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	l_mat.albedo_color = Color(0.96, 0.99, 1.0, 1.0)
+	l_mat.emission_enabled = true
+	l_mat.emission = SEARCHLIGHT_COLOR
+	l_mat.emission_energy_multiplier = 6.5
+	lens.material_override = l_mat
+	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	spot.add_child(lens)
 
 	var cone: MeshInstance3D = MeshInstance3D.new()
 	cone.name = cone_name
@@ -927,17 +960,15 @@ func _setup_extract_spline() -> void:
 	var chord_dir: Vector3 = chord / dist if dist > 0.01 else (start_fwd + Vector3(0.0, 0.45, 0.0)).normalized()
 	dist = maxf(dist, 18.0)
 
-	var lift_dir: Vector3 = (start_fwd * 0.68 + Vector3(0.0, 0.52, 0.0) + chord_dir * 0.28)
-	lift_dir = lift_dir.normalized() if lift_dir.length_squared() > 0.0001 else Vector3.UP
-	var climb_dir: Vector3 = (chord_dir * 0.90 + Vector3(0.0, 0.28, 0.0))
-	climb_dir = climb_dir.normalized() if climb_dir.length_squared() > 0.0001 else Vector3.UP
+	var lift_dir: Vector3 = (start_fwd * 0.65 + Vector3(0.0, 0.76, 0.0)).normalized()
+	var climb_dir: Vector3 = (start_fwd * 0.86 + Vector3(0.0, 0.51, 0.0)).normalized()
 
 	_spline_p0 = p0
 	_spline_p1 = p1
 	_spline_m0 = lift_dir * (dist * 0.55)
 	_spline_m1 = climb_dir * (dist * 1.45)
 	_spline_chord_len = dist
-	_extract_start_yaw = _cur_yaw
+	_extract_start_yaw = _hover_yaw
 	_extract_start_pitch = _cur_pitch
 
 
@@ -1135,16 +1166,16 @@ func _step_overwatch_cover_fire(dt: float) -> void:
 	_hover_time += dt
 	_door_open_t = 1.0
 	_searchlight_intensity = 1.0
-	# Lift clear of sprinting clones and smoothly pivot nose toward the Temple breach / Jedi before firing.
+	# Spin-free vertical liftoff: keep exact landing heading while turret gimbals fire toward the breach.
 	var lift_t: float = smoothstep(0.0, 0.85, _phase_time)
-	var pivot_t: float = smoothstep(0.10, 0.80, _phase_time)
 	var cur_lift: float = OVERWATCH_LIFT_Y * lift_t
 	_overwatch_max_lift = maxf(_overwatch_max_lift, cur_lift)
-	var bob_y: float = HOVER_BOB_AMP * 0.5 * sin(_hover_time * 2.15)
+	var bob_y: float = HOVER_BOB_AMP * 0.45 * sin(_hover_time * 2.15)
 	_cur_pos = _overwatch_start_pos + Vector3(0.0, cur_lift + bob_y, 0.0)
-	_cur_yaw = lerp_angle(_overwatch_start_yaw, _overwatch_target_yaw, pivot_t)
-	_cur_pitch = lerpf(deg_to_rad(HOVER_BASE_PITCH_DEG), deg_to_rad(-5.0), pivot_t)
+	_cur_yaw = _hover_yaw
+	_cur_pitch = lerpf(deg_to_rad(HOVER_BASE_PITCH_DEG), deg_to_rad(-2.0), lift_t)
 	_cur_roll = lerpf(_cur_roll, 0.0, 1.0 - exp(-6.0 * dt))
+	_max_liftoff_yaw_delta_deg = maxf(_max_liftoff_yaw_delta_deg, rad_to_deg(absf(angle_difference(_hover_yaw, _cur_yaw))))
 	_apply_pose_transform()
 
 	while _bursts_fired < OVERWATCH_BURST_COUNT:
@@ -1171,34 +1202,19 @@ func _step_extract_ascent(dt: float, from_test_tick: bool) -> void:
 	_door_open_t = maxf(0.0, _door_open_t - dt / DOOR_CLOSE_DURATION)
 	_searchlight_intensity = 1.0 - smoothstep(0.10, 0.50, t)
 
-	# Ease-in power curve for dramatic thruster climb-out acceleration.
+	# Ease-in power curve for dramatic straight-ahead thruster climb-out with ZERO yaw spin.
 	var u: float = pow(t, 1.85)
 	_cur_pos = _eval_hermite_pos(u)
 	var tan_v: Vector3 = _eval_hermite_tangent(u)
-	var acc_v: Vector3 = _eval_hermite_accel(u)
-
 	var horiz_tan: Vector3 = Vector3(tan_v.x, 0.0, tan_v.z)
-	var target_yaw: float = _extract_start_yaw
-	if horiz_tan.length_squared() > 0.0001:
-		target_yaw = atan2(-horiz_tan.x, -horiz_tan.z)
-	var yaw_blend: float = smoothstep(0.06, 0.65, t)
-	var prev_yaw: float = _cur_yaw
-	_cur_yaw = lerp_angle(_extract_start_yaw, target_yaw, yaw_blend)
+	_cur_yaw = _hover_yaw
+	_max_liftoff_yaw_delta_deg = maxf(_max_liftoff_yaw_delta_deg, rad_to_deg(absf(angle_difference(_hover_yaw, _cur_yaw))))
 
 	var horiz_len: float = horiz_tan.length()
-	var climb_pitch: float = clampf(atan2(tan_v.y, maxf(horiz_len, 0.001)), deg_to_rad(-8.0), deg_to_rad(18.0))
-	var pitch_target: float = lerpf(_extract_start_pitch, climb_pitch, smoothstep(0.0, 0.45, t))
-	_cur_pitch = lerpf(_cur_pitch, pitch_target, 1.0 - exp(-6.0 * dt))
-
-	# Hard bank out driven by both turn yaw-rate and spline lateral curvature.
-	var yaw_rate: float = angle_difference(prev_yaw, _cur_yaw) / maxf(dt, 0.001)
-	var right_vec: Vector3 = Vector3(cos(_cur_yaw), 0.0, -sin(_cur_yaw))
-	var lat_curv: float = acc_v.dot(right_vec) / maxf(_spline_chord_len, 18.0)
-	var max_bank: float = deg_to_rad(MAX_BANK_DEG)
-	var bank_env: float = smoothstep(0.05, 0.35, t) * (1.0 - smoothstep(0.85, 1.0, t) * 0.35)
-	var raw_roll: float = (yaw_rate * 0.55 - lat_curv * 0.65) * bank_env
-	var roll_target: float = clampf(raw_roll, -max_bank, max_bank)
-	_cur_roll = lerpf(_cur_roll, roll_target, 1.0 - exp(-5.5 * dt))
+	var climb_pitch: float = clampf(atan2(tan_v.y, maxf(horiz_len, 0.001)) * 0.45, deg_to_rad(0.0), deg_to_rad(14.0))
+	var pitch_target: float = lerpf(_extract_start_pitch, climb_pitch, smoothstep(0.0, 0.55, t))
+	_cur_pitch = lerpf(_cur_pitch, pitch_target, 1.0 - exp(-5.0 * dt))
+	_cur_roll = lerpf(_cur_roll, 0.0, 1.0 - exp(-6.0 * dt))
 
 	if _phase_time >= EXTRACT_DURATION:
 		_finish_mission(from_test_tick)
@@ -1431,16 +1447,19 @@ func _update_vfx(dt: float) -> void:
 		_cabin_light.light_energy = cabin_e
 		_cabin_light.visible = cabin_e > 0.02
 
-	# 2. Twin volumetric nose searchlights + terrace sweep
+	# 2. Twin nose searchlights with altitude-aware pitch & soft atmospheric shafts
 	var sl_max_e: float = SEARCHLIGHT_ENERGY_MOBILE if _is_mobile else SEARCHLIGHT_ENERGY_PC
 	var sl_active: bool = _searchlight_intensity > 0.01 and _phase != Phase.IDLE_PARKED and _phase != Phase.FINISHED
-	var sweep_yaw_l: float = deg_to_rad(-8.0 + 13.0 * sin(_elapsed_time * 0.85))
-	var sweep_yaw_r: float = deg_to_rad(8.0 + 13.0 * sin(_elapsed_time * 0.85 + 1.35))
-	var sweep_pitch: float = deg_to_rad(-34.0 + 5.0 * sin(_elapsed_time * 0.62))
+	var alt: float = maxf(_cur_pos.y, 0.0)
+	var high_t: float = smoothstep(0.8, 12.0, alt)
+	var base_pitch_deg: float = lerpf(-9.5, -28.0, high_t)
+	var sweep_yaw_l: float = deg_to_rad(-5.0 + 7.5 * sin(_elapsed_time * 0.75))
+	var sweep_yaw_r: float = deg_to_rad(5.0 + 7.5 * sin(_elapsed_time * 0.75 + 1.2))
+	var sweep_pitch: float = deg_to_rad(base_pitch_deg + 2.2 * sin(_elapsed_time * 0.55))
 	if _showcase_hover_locked:
-		sweep_yaw_l = deg_to_rad(-6.5 + 3.5 * sin(_elapsed_time * 0.55))
-		sweep_yaw_r = deg_to_rad(6.5 - 3.5 * sin(_elapsed_time * 0.55))
-		sweep_pitch = deg_to_rad(-32.0)
+		sweep_yaw_l = deg_to_rad(-4.5)
+		sweep_yaw_r = deg_to_rad(4.5)
+		sweep_pitch = deg_to_rad(base_pitch_deg)
 
 	if _spot_l != null:
 		_spot_l.visible = sl_active
@@ -1455,7 +1474,7 @@ func _update_vfx(dt: float) -> void:
 	if _beam_mesh_r != null:
 		_beam_mesh_r.visible = sl_active
 	if _beam_mat != null:
-		var beam_amp: float = (0.34 if _is_mobile else 0.46) * _searchlight_intensity
+		var beam_amp: float = (0.09 if _is_mobile else 0.14) * _searchlight_intensity
 		_beam_mat.set_shader_parameter("intensity", beam_amp if sl_active else 0.0)
 
 	# 3. Repulsor downdraft dust/ash ring

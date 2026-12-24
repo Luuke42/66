@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.12.1`
+**Current Version:** `1.12.2`
+
+## Highlights in `v1.12.2`
+
+- **Pure 501st Legion White & Blue LAAT/i Livery (`laat_gunship.glb`):** Remapped all crimson/burgundy markings across every source gunship texture (`material_1..4`) and interior blast-door accents to weathered 501st Cobalt Blue (`#24529B`) while preserving crisp off-white hull panels, gunmetal grates, panel-line AO, and the Republic Cog emblem — zero red remaining.
+- **Spin-Free Liftoff & Straight-Ahead Ascent (`LaatDropship`):** Removed yaw rotation during both `OVERWATCH_COVER_FIRE` and `EXTRACT_ASCENT` so the broadside LAAT lifts vertically clear of sprinting troopers and climbs straight forward along its heading with zero spin.
+- **Real Working Nose Searchlights:** Upgraded the twin nose `SpotLight3D` lamps (`24.0` energy PC / `13.0` mobile, `54 m` range, `21°` beam) with glowing `HeadlampLens` emitters, altitude-aware pitch (`-9.5°` at touchdown sweeping across the wet stone instead of stabbing into the floor), and a soft-depth `hint_depth_texture` atmospheric beam shader.
 
 ## Highlights in `v1.12.1`
 

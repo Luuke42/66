@@ -111,7 +111,7 @@ const LAAT_DROP_ZONES := [
 		"yaw_deg": 78.0,
 		"deploy_side": "right",
 		"approach": Vector3(68.0, 38.0, 108.0),
-		"extract": Vector3(-68.0, 38.0, 118.0),
+		"extract": Vector3(-78.0, 36.0, 40.0),
 	},
 	{
 		"name": "EastLaatPad",
@@ -119,7 +119,7 @@ const LAAT_DROP_ZONES := [
 		"yaw_deg": 12.0,
 		"deploy_side": "left",
 		"approach": Vector3(112.0, 42.0, 124.0),
-		"extract": Vector3(22.0, 40.0, 138.0),
+		"extract": Vector3(47.0, 44.0, -10.0),
 	},
 	{
 		"name": "EastTerrace",
@@ -127,7 +127,7 @@ const LAAT_DROP_ZONES := [
 		"yaw_deg": 76.0,
 		"deploy_side": "right",
 		"approach": Vector3(88.0, 38.0, 108.0),
-		"extract": Vector3(-28.0, 38.0, 126.0),
+		"extract": Vector3(-52.0, 38.0, 35.0),
 	},
 ]
 
@@ -3929,11 +3929,11 @@ func spawn_laat_showcase_for_capture() -> Node3D:
 			tr.rotation.y = float(drop_poses[i]["yaw"])
 			_postconfigure_character(tr, false, false)
 
-	# Freeze two glowing green LAAT chin-turret laser bolts firing toward the burning breach.
+	# Freeze two glowing green LAAT chin-turret laser bolts cleanly ahead of the broadside nose.
 	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
 	if bolt_script != null:
 		var muzzle_names := ["TurretMuzzleL", "TurretMuzzleR"]
-		var aim_targets := [Vector3(-3.2, 2.2, 37.5), Vector3(3.0, 2.8, 37.5)]
+		var aim_targets := [Vector3(-24.0, 1.8, 52.5), Vector3(-24.0, 2.0, 49.0)]
 		for i in muzzle_names.size():
 			var mz := ship.find_child(muzzle_names[i], true, false) as Node3D
 			var origin: Vector3 = mz.global_position if mz != null else (ship.global_position + Vector3(-0.7 + float(i) * 1.4, 0.95, -8.5))

@@ -2575,6 +2575,8 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 		_assert(sides_ok and alt_ok and sep_ok, "Broadside LAAT deployed 3 staggered troopers on right side at low altitude <= 1.0m", "count=%d sides_ok=%s alt_ok=%s sep_ok=%s" % [deploys.size(), str(sides_ok), str(alt_ok), str(sep_ok)])
 		var ow_lift := float(ship.call("get_overwatch_lift_y"))
 		_assert(ow_lift >= 2.0, "OVERWATCH_COVER_FIRE lifts >= 2.0m clear of charging troopers", "lift=%.2f" % ow_lift)
+		var yaw_delta := float(ship.call("get_max_liftoff_yaw_delta_deg"))
+		_assert(yaw_delta <= 2.0, "Spin-free liftoff & ascent keeps heading locked (<= 2.0 deg yaw delta)", "delta=%.2f" % yaw_delta)
 		var final_door_t := float(ship.call("get_door_open_t"))
 		_assert(max_door_t >= 0.99 and max_out_x >= 0.30 and max_back_z >= 2.5 and final_door_t <= 0.05,
 			"DoorLeft/Right slide cleanly open (>=0.30m out, >=2.5m back) and close before extraction",

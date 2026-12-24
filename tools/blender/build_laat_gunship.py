@@ -48,8 +48,8 @@ JPEG_QUALITY = 88
 DOOR_SLIDE_REAR_M = 2.65
 DOOR_SLIDE_OUT_M = 0.32
 
-# 501st Legion cobalt-blue (#254D8E sRGB)
-COBALT_501_SRGB = np.array([0x25 / 255.0, 0x4D / 255.0, 0x8E / 255.0], dtype=np.float32)
+# 501st Legion cobalt-blue (#24529B sRGB) — pure white & blue livery, zero red!
+COBALT_501_SRGB = np.array([0x24 / 255.0, 0x52 / 255.0, 0x9B / 255.0], dtype=np.float32)
 
 TEMP_DIR = Path(tempfile.mkdtemp(prefix="order66_laat_"))
 
@@ -730,34 +730,50 @@ def _rasterize_501st_mask_on_hull(hull_obj: bpy.types.Object, tex_size: int = 10
     return np.clip(dil, 0.0, 1.0)
 
 
+def _remap_red_to_501st_blue(arr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Remap all crimson/maroon/burgundy Republic markings cleanly to weathered 501st cobalt blue,
+    preserving off-white hull panels, gunmetal mechanical details, panel lines, AO & grime."""
+    r = arr[:, :, 0]
+    g = arr[:, :, 1]
+    b = arr[:, :, 2]
+    max_gb = np.maximum(g, b)
+    # Catch saturated reds AND dark weathered burgundy/oxide reds while leaving warm grays/whites untouched
+    redness = r - max_gb
+    w_sat = np.clip((redness - 0.022) / 0.085, 0.0, 1.0)
+    ratio_g = r / np.maximum(g, 0.015)
+    ratio_b = r / np.maximum(b, 0.015)
+    w_ratio = np.clip((np.minimum(ratio_g - 1.13, ratio_b - 1.18)) / 0.25, 0.0, 1.0) * np.clip((r - 0.08) / 0.14, 0.0, 1.0)
+    red_w = np.maximum(w_sat, w_ratio)
+    # Preserve exact panel-line crevices, scratches & ambient occlusion via source luminance
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    detail = np.clip(lum / 0.28, 0.25, 1.38)
+    blue_rgb = np.clip(COBALT_501_SRGB[None, None, :] * detail[:, :, None], 0.0, 1.0)
+    out = arr * (1.0 - red_w[:, :, None]) + blue_rgb * red_w[:, :, None]
+    return out, red_w
+
+
 def process_and_compress_source_materials(hull_obj: bpy.types.Object):
-    """Downscale 2048px source textures -> 1024px (JPEG Q88 BC, PNG Normal/ORM) + paint 501st cobalt trim."""
-    mask_501 = _rasterize_501st_mask_on_hull(hull_obj, tex_size=TEX_MAX_DIM)
-    cov_pct = float(mask_501.mean() * 100.0)
-    print(f"  [501st LIVERY] Rasterized cobalt-blue #254D8E mask on material_4: {cov_pct:.2f}% texels")
-
-    # Weathering chip noise for 501st paint
-    chip_fbm = _fbm(TEX_MAX_DIM, (8, 16, 32, 64), seed=501)
-    wear_mask = np.clip((chip_fbm - 0.24) / 0.16, 0.0, 1.0)  # keeps ~88% paint intact, 12% micro-scuffs
-
-    # Rebind each source material's textures cleanly
+    """Downscale 2048px source textures -> 1024px (JPEG Q88 BC, PNG Normal/ORM) + pure 501st blue-white livery."""
+    _ = hull_obj
+    # Rebind each source material's textures cleanly, remapping ALL red markings across mat_1..4 -> 501st blue
     for mat in bpy.data.materials:
         if mat.name == "material":
             continue  # Cockpit glass replaced separately
         if not mat.node_tree:
             continue
-        is_mat4 = (mat.name == "material_4")
         # Keep material_2 (tiling grate) at 512px ORM/N to save MBs while looking razor sharp
         target_dim = 512 if mat.name == "material_2" else TEX_MAX_DIM
+        red_mask_for_mat = None
 
-        for node in mat.node_tree.nodes:
-            if node.type != "TEX_IMAGE" or not node.image:
-                continue
+        # Process BaseColor first so we know exact remapped paint mask for ORM
+        tex_nodes = [n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE" and n.image]
+        tex_nodes.sort(key=lambda n: 0 if (("_bc_" in n.image.name.lower()) or n.image.colorspace_settings.name == "sRGB") else 1)
+
+        for node in tex_nodes:
             orig_img = node.image
             name_low = orig_img.name.lower()
             is_bc = ("_bc_" in name_low) or (orig_img.colorspace_settings.name == "sRGB")
             is_orm = "_orm_" in name_low
-            is_norm = "_n_" in name_low
 
             pil_im = _extract_blender_image_to_pil(orig_img)
             if pil_im.mode != "RGB":
@@ -765,24 +781,19 @@ def process_and_compress_source_materials(hull_obj: bpy.types.Object):
             if max(pil_im.size) != target_dim:
                 pil_im = pil_im.resize((target_dim, target_dim), Image.Resampling.LANCZOS)
 
-            if is_mat4 and is_bc:
+            if is_bc:
                 arr = np.asarray(pil_im, dtype=np.float32) / 255.0
-                # Preserve original panel lines, AO & grime via local luminance modulation
-                lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
-                detail = np.clip(lum / 0.52, 0.28, 1.24)
-                # Subtle micro-weathering variation on the 501st cobalt paint
-                paint_rgb = COBALT_501_SRGB[None, None, :] * detail[:, :, None] * (0.90 + 0.20 * chip_fbm[:, :, None])
-                paint_rgb = np.clip(paint_rgb, 0.0, 1.0)
-                alpha = (mask_501 * (0.86 * wear_mask + 0.14))[:, :, None]
-                arr = arr * (1.0 - alpha) + paint_rgb * alpha
-                pil_im = Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+                remapped, red_w = _remap_red_to_501st_blue(arr)
+                red_mask_for_mat = red_w
+                pct = float((red_w > 0.25).mean() * 100.0)
+                if pct > 0.05:
+                    print(f"  [501st LIVERY] Remapped {mat.name} red->501st blue: {pct:.2f}% texels")
+                pil_im = Image.fromarray(np.clip(remapped * 255.0, 0, 255).astype(np.uint8), mode="RGB")
 
-            if is_mat4 and is_orm:
+            if is_orm and red_mask_for_mat is not None:
                 arr = np.asarray(pil_im, dtype=np.float32) / 255.0
-                # Painted 501st enamel has slightly richer satin sheen (roughness -0.07) and slightly lower metallic
-                m_eff = mask_501 * wear_mask
-                arr[:, :, 1] = np.clip(arr[:, :, 1] - 0.07 * m_eff, 0.18, 0.95)
-                arr[:, :, 2] = np.clip(arr[:, :, 2] * (1.0 - 0.25 * m_eff), 0.0, 0.95)
+                arr[:, :, 1] = np.clip(arr[:, :, 1] - 0.06 * red_mask_for_mat, 0.18, 0.95)
+                arr[:, :, 2] = np.clip(arr[:, :, 2] * (1.0 - 0.20 * red_mask_for_mat), 0.0, 0.95)
                 pil_im = Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8), mode="RGB")
 
             if is_bc:
@@ -790,8 +801,6 @@ def process_and_compress_source_materials(hull_obj: bpy.types.Object):
                 pil_im.save(out_p, format="JPEG", quality=JPEG_QUALITY, optimize=True)
                 new_img = load_blender_image(out_p, "sRGB")
             else:
-                # Subtle 2-step quantization on ORM & Normal PNGs dramatically boosts PNG deflate compression
-                # with visually imperceptible (< 0.8%) delta, keeping GLB well within 3.0-5.0 MB!
                 q_arr = np.asarray(pil_im, dtype=np.uint16)
                 q_step = 4 if is_orm else 2
                 q_arr = ((q_arr + (q_step // 2)) // q_step * q_step).clip(0, 255).astype(np.uint8)
@@ -800,7 +809,6 @@ def process_and_compress_source_materials(hull_obj: bpy.types.Object):
                 new_img = load_blender_image(out_p, "Non-Color")
 
             node.image = new_img
-            # Also ensure alpha/blend is OPAQUE for solid armor materials
             if hasattr(mat, "blend_method"):
                 mat.blend_method = "OPAQUE"
 
@@ -1140,10 +1148,10 @@ def build_troop_bay_interior(pbr_maps: dict):
         normal_strength=0.65,
     )
     mat_accent_red = build_pbr_material(
-        "Mat_LAAT_BayRepublicRed",
-        base_color_val=(0.36, 0.085, 0.09, 1.0),
+        "Mat_LAAT_Bay501stBlue",
+        base_color_val=(0.085, 0.215, 0.56, 1.0),
         metallic_val=0.22,
-        roughness_val=0.46,
+        roughness_val=0.44,
     )
     mat_status_grn = build_pbr_material(
         "Mat_LAAT_StatusGreen",
@@ -1895,7 +1903,7 @@ def render_audit_sheet(stats: dict):
     tiles = [
         (
             "1. 3/4 Front-Port — Doors Closed (501st Livery & Grounded Z=0)",
-            "Full 18.62m wingspan, 1.82m trooper scale post, weathered #254D8E cobalt trim",
+            "Full 18.62m wingspan, 1.82m trooper scale post, weathered #24529B blue & white livery",
             (-16.5, 16.5, 7.6), (0.0, 0.2, 2.8), 38.0, False, False, True, 0.20,
         ),
         (
@@ -1925,7 +1933,7 @@ def render_audit_sheet(stats: dict):
     draw.rectangle([0, 0, sheet_w, hdr_h], fill=(9, 13, 21))
     draw.text(
         (24, 16),
-        f"ORDER 66: FALL OF THE TEMPLE ({VERSION})  |  REPUBLIC LAAT/i GUNSHIP (501st LEGION)  |  "
+        f"ORDER 66: FALL OF THE TEMPLE (v1.12.2)  |  REPUBLIC LAAT/i GUNSHIP (501st BLUE/WHITE)  |  "
         f"{d[0]:.2f}x{d[1]:.2f}x{d[2]:.2f}m  |  {stats['tris']:,} tris  |  {stats['size_mb']:.2f} MB  |  Z0={stats['z_min']:.4f}",
         fill=(244, 224, 170),
         font=font_hdr,
