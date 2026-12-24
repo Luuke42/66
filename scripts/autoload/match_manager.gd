@@ -47,6 +47,27 @@ func stop_match() -> void:
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 
 
+func cancel_pending_respawns_for_peer(left_peer_id: int) -> void:
+	if left_peer_id <= 0:
+		return
+	for i in _pending_respawns.size():
+		if int(_pending_respawns[i].get("peer_id", 0)) == left_peer_id:
+			# Convert disconnecting player's pending respawn into an AI trooper so roster stays balanced.
+			_pending_respawns[i]["is_player"] = false
+			_pending_respawns[i]["peer_id"] = 0
+
+
+func apply_remote_snapshot(ja: int, ta: int, tk: int, kt: int, active: bool, elapsed: float) -> void:
+	jedi_alive = ja
+	trooper_alive = ta
+	trooper_kills = tk
+	kill_target = kt
+	match_active = active
+	elapsed_time = elapsed
+	_pending_respawns.clear()
+	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+
+
 func adjust_trooper_alive(delta: int) -> void:
 	if not match_active or delta == 0:
 		return

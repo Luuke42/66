@@ -67,6 +67,9 @@ const NET_FLAG_DEFEND := 4
 const NET_FLAG_GRABBED := 8
 const NET_FLAG_HELD := 16
 const NET_FLAG_DEAD := 32
+const NET_FLAG_AIMING := 64
+const NET_FLAG_FLASHLIGHT := 128
+const NET_FLAG_SABER_LIT := 256
 
 const LOOPING_ANIM_KEYWORDS := [
 	"idle", "walk", "run", "sprint", "loop", "guard", "hold", "fall", "crouch",
@@ -158,6 +161,9 @@ var _net_pos: Vector3 = Vector3.ZERO
 var _net_vel: Vector3 = Vector3.ZERO
 var _net_yaw: float = 0.0
 var _net_anim: String = ""
+var _net_anim_seq: int = 0
+var _net_last_anim_seq: int = -1
+var _net_force_target_timer: float = 0.0
 
 
 # ==============================================================================
@@ -198,7 +204,10 @@ func _physics_process(delta: float) -> void:
 			_end_hitstop()
 		return
 	if not local:
-		_process_remote_interpolation(delta)
+		if is_dead:
+			_process_dead(delta)
+		else:
+			_process_remote_interpolation(delta)
 		return
 	_tick_base_timers(delta)
 	if not is_dead:
@@ -687,6 +696,7 @@ func play_anim(anim_name: String, blend: float = 0.14, force_restart: bool = fal
 	anim_player.play(anim_name, blend)
 	if force_restart:
 		anim_player.seek(0.0, true)
+		_net_anim_seq += 1
 	_current_anim = anim_name
 
 
@@ -759,7 +769,7 @@ func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockb
 		if knockback.length_squared() > 0.01:
 			_apply_knockback(knockback, attacker)
 		_on_damaged(amount, attacker, hit_pos, knockback)
-	_net_push_health()
+	_net_push_health(hit_pos, knockback)
 
 
 ## 0 = apply locally, 1 = forward to server, 2 = ignore (server will receive the owning client's request).
@@ -875,13 +885,17 @@ func _die(killer: Node, damage_kind: String = "") -> void:
 	if ragdoll_started and anim_player != null and is_instance_valid(anim_player):
 		# _on_death() may call play_anim("death"); keep anim paused while ragdoll owns the skeleton.
 		anim_player.pause()
-	if killer != null and is_instance_valid(killer) and killer != self and killer.has_method("notify_enemy_killed"):
+	if killer != null and is_instance_valid(killer) and killer != self:
 		var killer_char := killer as CharacterBase
-		if killer_char == null or killer_char.team != team:
-			killer.call("notify_enemy_killed", kill_kind)
+		var enemy := killer_char == null or killer_char.team != team
+		if enemy:
+			if killer.has_method("notify_enemy_killed"):
+				killer.call("notify_enemy_killed", kill_kind)
+			if _net_online() and multiplayer.is_server() and killer_char != null and killer_char.is_player_controlled and killer_char.peer_id > 1 and killer.is_inside_tree():
+				killer.rpc_id(killer_char.peer_id, "_rpc_notify_enemy_killed", kill_kind)
 	_register_death_with_match()
 	died.emit(self, killer)
-	_net_push_health()
+	_net_push_health(_last_hit_pos, _last_knockback)
 	if corpse_cleanup_delay > 0.0 and is_inside_tree():
 		get_tree().create_timer(corpse_cleanup_delay).timeout.connect(_on_corpse_timeout)
 
@@ -1633,6 +1647,15 @@ func _get_net_flags() -> int:
 	return flags
 
 
+func _get_extra_net_flags() -> int:
+	return 0
+
+
+func _apply_remote_net_state(_flags: int, aim_dir: Vector3) -> void:
+	if aim_dir.length_squared() > 0.0001:
+		aim_direction_override = aim_dir.normalized()
+
+
 func _net_broadcast(delta: float) -> void:
 	if not _net_online() or not is_inside_tree():
 		return
@@ -1640,12 +1663,14 @@ func _net_broadcast(delta: float) -> void:
 	if _net_send_timer > 0.0:
 		return
 	_net_send_timer = NET_SEND_INTERVAL
-	rpc("_sync_remote_state", global_position, rotation.y, velocity, _net_anim, _get_net_flags())
+	var flags := _get_net_flags() | _get_extra_net_flags()
+	var aim_dir := get_aim_direction()
+	rpc("_sync_remote_state", global_position, rotation.y, velocity, _net_anim, _net_anim_seq, flags, aim_dir)
 
 
-## Unreliable transform/animation sync from the simulating peer to everyone else.
+## Unreliable transform/animation/aim sync from the simulating peer to everyone else.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: String, flags: int) -> void:
+func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: String, anim_seq: int, flags: int, aim_dir: Vector3) -> void:
 	if multiplayer.get_remote_sender_id() != get_simulation_peer_id():
 		return
 	_net_has_state = true
@@ -1657,19 +1682,110 @@ func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: Strin
 	is_defending = (flags & NET_FLAG_DEFEND) != 0
 	is_force_grabbed = (flags & NET_FLAG_GRABBED) != 0
 	is_force_held = (flags & NET_FLAG_HELD) != 0
-	if anim_name != "" and anim_name != _current_anim:
-		play_anim(anim_name)
+	_apply_remote_net_state(flags, aim_dir)
+	if anim_name != "" and (anim_name != _current_anim or anim_seq != _net_last_anim_seq):
+		var restarted := (anim_seq != _net_last_anim_seq and anim_name == _current_anim)
+		_net_last_anim_seq = anim_seq
+		play_anim(anim_name, 0.12, restarted)
 
 
 ## Reliable authoritative health sync (server -> clients).
 @rpc("any_peer", "call_remote", "reliable")
-func _sync_health(hp: float, dead: bool) -> void:
+func _sync_health(hp: float, dead: bool, hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
 	if multiplayer.get_remote_sender_id() != 1:
 		return
+	var prev_hp := health
 	health = hp
+	_last_hit_pos = hit_pos
+	_last_knockback = knockback
 	health_changed.emit(health, max_health)
 	if dead and not is_dead:
+		if knockback.length_squared() > 0.01:
+			velocity += knockback
 		_die(null)
+	elif hp < prev_hp and not is_dead and knockback.length_squared() > 0.04:
+		_on_damaged(prev_hp - hp, null, hit_pos, knockback)
+
+
+## Client -> server Force power RPC helpers.
+func request_network_force_impulse(vel: Vector3, source: Node) -> void:
+	if not _net_online() or multiplayer.is_server() or not is_inside_tree() or source == null or not source.is_inside_tree():
+		return
+	rpc_id(1, "_rpc_request_force_impulse", vel, get_path_to(source))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_force_impulse(vel: Vector3, source_path: NodePath) -> void:
+	if not multiplayer.is_server() or source_path.is_empty():
+		return
+	var src := get_node_or_null(source_path) as CharacterBase
+	if src == null or src.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+		return
+	apply_force_impulse(vel.limit_length(38.0), src)
+
+
+func request_network_force_grab(holder: Node3D, is_hold: bool) -> void:
+	if not _net_online() or multiplayer.is_server() or not is_inside_tree() or holder == null or not holder.is_inside_tree():
+		return
+	rpc_id(1, "_rpc_request_force_grab", get_path_to(holder), is_hold)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_force_grab(holder_path: NodePath, is_hold: bool) -> void:
+	if not multiplayer.is_server() or holder_path.is_empty():
+		return
+	var holder := get_node_or_null(holder_path) as CharacterBase
+	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+		return
+	if is_hold:
+		enter_force_hold(holder)
+	else:
+		enter_force_grab(holder)
+
+
+func request_network_force_target(target_pos: Vector3, delta: float) -> void:
+	if not _net_online() or multiplayer.is_server() or not is_inside_tree():
+		return
+	_net_force_target_timer -= delta
+	if _net_force_target_timer > 0.0:
+		return
+	_net_force_target_timer = NET_SEND_INTERVAL
+	rpc_id(1, "_rpc_request_force_target", target_pos)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _rpc_request_force_target(target_pos: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	var holder := force_holder as CharacterBase
+	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+		return
+	set_force_target_position(target_pos)
+
+
+func request_network_force_release(throw_vel: Vector3, is_hold: bool) -> void:
+	if not _net_online() or multiplayer.is_server() or not is_inside_tree():
+		return
+	rpc_id(1, "_rpc_request_force_release", throw_vel.limit_length(38.0), is_hold)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_force_release(throw_vel: Vector3, is_hold: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var holder := force_holder as CharacterBase
+	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+		return
+	if is_hold:
+		exit_force_hold(throw_vel)
+	else:
+		exit_force_grab(throw_vel)
+
+
+## Fallback receiver if notify RPC lands on a non-Jedi subclass.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_notify_enemy_killed(_kill_kind: String) -> void:
+	pass
 
 
 ## Client -> server damage request for hits caused by the client's own player character.
@@ -1696,9 +1812,9 @@ func _forward_damage_to_server(amount: float, attacker: Node, hit_pos: Vector3, 
 	rpc_id(1, "_rpc_request_damage", amount, hit_pos, knockback, path, damage_kind)
 
 
-func _net_push_health() -> void:
+func _net_push_health(hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
 	if _net_online() and multiplayer.is_server() and is_inside_tree():
-		rpc("_sync_health", health, is_dead)
+		rpc("_sync_health", health, is_dead, hit_pos, knockback)
 
 
 func _process_remote_interpolation(delta: float) -> void:

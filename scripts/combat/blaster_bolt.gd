@@ -46,6 +46,7 @@ var deflected_by: Node3D
 var team: String = "trooper"
 var was_deflected: bool = false
 var is_perfect_deflect: bool = false
+var is_remote_visual: bool = false
 
 var _age: float = 0.0
 var _alive: bool = true
@@ -196,6 +197,12 @@ func _should_pass_through(col: Object) -> bool:
 
 
 func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
+	if is_remote_visual:
+		VfxManager.spawn_spark_burst(pos + normal * 0.02, bolt_color.lerp(Color(1.0, 0.82, 0.45), 0.35), 8)
+		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 5.6, 7.0, 0.14)
+		bolt_hit.emit(col as Node, pos)
+		_expire()
+		return
 	var c := col as CharacterBase
 	if c != null:
 		if c.is_in_group("jedi") and team != "jedi":
@@ -315,6 +322,10 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 		VfxManager.spawn_impact_flash(pos, Color(0.75, 0.90, 1.0), 5.5, 6.8, 0.13)
 	_orient()
 	bolt_deflected.emit(deflector, perfect)
+	if not is_remote_visual and NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
+		var lvl := get_tree().get_first_node_in_group("temple_level")
+		if lvl != null and lvl.has_method("broadcast_deflected_bolt") and deflector != null:
+			lvl.call("broadcast_deflected_bolt", pos, direction, String(deflector.name), perfect)
 
 
 # ==============================================================================

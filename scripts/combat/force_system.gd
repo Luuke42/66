@@ -290,6 +290,8 @@ func grab_begin_target(target: Node3D, aim_dir: Vector3 = Vector3.ZERO) -> Node3
 	grabbed_target = target
 	_vr_world_target_active = false
 	target.call("enter_force_grab", jedi)
+	if not NetworkManager.is_authority() and jedi.is_locally_simulated() and target is CharacterBase:
+		(target as CharacterBase).request_network_force_grab(jedi, false)
 	var aim := _resolve_aim(aim_dir)
 	_grab_forward = _flat(aim)
 	_grab_right = _grab_forward.cross(Vector3.UP).normalized()
@@ -394,7 +396,10 @@ func _update_grab(delta: float) -> void:
 	_grab_prev_pos = cur_pos
 	if _prop_aura != null and is_instance_valid(_prop_aura):
 		_prop_aura.set_kinetic_intensity(_grab_carried_vel.length(), 1.5)
-	grabbed_target.call("set_force_target_position", get_grab_target_position())
+	var goal_pos := get_grab_target_position()
+	grabbed_target.call("set_force_target_position", goal_pos)
+	if not NetworkManager.is_authority() and jedi.is_locally_simulated() and grabbed_target is CharacterBase:
+		(grabbed_target as CharacterBase).request_network_force_target(goal_pos, delta)
 
 
 func _cleanup_grab_state(throw_vel: Vector3) -> void:
@@ -414,6 +419,8 @@ func grab_release(throw_vel: Vector3 = Vector3.ZERO, inherit_momentum: bool = fa
 	_cleanup_grab_state(throw_vel)
 	if target != null and is_instance_valid(target):
 		target.call("exit_force_grab", throw_vel)
+		if not NetworkManager.is_authority() and jedi.is_locally_simulated() and target is CharacterBase:
+			(target as CharacterBase).request_network_force_release(throw_vel, false)
 	_regen_block = REGEN_DELAY
 	grab_ended.emit(target, throw_vel.length() > 0.1)
 	return target
@@ -530,6 +537,8 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
 			var c := node as CharacterBase
 			if c != null:
 				c.apply_force_impulse(vel, jedi)
+				if not NetworkManager.is_authority() and jedi.is_locally_simulated():
+					c.request_network_force_impulse(vel, jedi)
 			else:
 				(node as PhysicsProp).apply_force_push(vel, jedi)
 		affected.append(node)
@@ -571,6 +580,8 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	if c != null:
 		held_trooper = c
 		c.enter_force_hold(jedi)
+		if not NetworkManager.is_authority() and jedi.is_locally_simulated():
+			c.request_network_force_grab(jedi, true)
 		var flat_d := Vector2(c.global_position.x - jedi.global_position.x, c.global_position.z - jedi.global_position.z).length()
 		if flat_d <= HOLD_RANGE:
 			_start_hold_window()
@@ -615,7 +626,10 @@ func _update_hold(delta: float) -> void:
 		hold_timer = 0.0
 		hold_ended.emit(lost)
 		return
-	held_trooper.set_force_target_position(_hold_point())
+	var hpt := _hold_point()
+	held_trooper.set_force_target_position(hpt)
+	if not NetworkManager.is_authority() and jedi.is_locally_simulated():
+		held_trooper.request_network_force_target(hpt, delta)
 	if is_hold_pulling:
 		_pull_timer -= delta
 		var flat_d := Vector2(held_trooper.global_position.x - jedi.global_position.x, held_trooper.global_position.z - jedi.global_position.z).length()
@@ -636,6 +650,8 @@ func release_hold(throw_vel: Vector3 = Vector3.ZERO) -> CharacterBase:
 	hold_timer = 0.0
 	if t != null and is_instance_valid(t) and t.is_force_held:
 		t.exit_force_hold(throw_vel)
+		if not NetworkManager.is_authority() and jedi.is_locally_simulated():
+			t.request_network_force_release(throw_vel, true)
 	hold_ended.emit(t)
 	return t
 

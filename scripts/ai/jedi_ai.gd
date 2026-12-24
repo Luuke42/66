@@ -121,6 +121,8 @@ func _exit_tree() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if not NetworkManager.is_authority():
+		return
 	if jedi == null or not is_instance_valid(jedi):
 		return
 	if jedi.is_player_controlled:

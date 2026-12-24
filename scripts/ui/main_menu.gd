@@ -150,6 +150,8 @@ var _btn_mp_close: Button
 var _ip_input: LineEdit
 var _port_input: LineEdit
 var _status_label: Label
+var _lan_ip_label: Label
+var _lan_list_box: VBoxContainer
 
 var _controls_modal: PanelContainer
 var _btn_controls_close: Button
@@ -179,6 +181,10 @@ func _ready() -> void:
 
 	if not NetworkManager.connection_status_changed.is_connected(_on_connection_status_changed):
 		NetworkManager.connection_status_changed.connect(_on_connection_status_changed)
+	if not NetworkManager.connection_failed_signal.is_connected(_on_connection_failed):
+		NetworkManager.connection_failed_signal.connect(_on_connection_failed)
+	if not NetworkManager.lan_servers_updated.is_connected(_refresh_lan_servers_list):
+		NetworkManager.lan_servers_updated.connect(_refresh_lan_servers_list)
 	if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
 		multiplayer.connected_to_server.connect(_on_connected_to_server)
 	if not UpdateManager.state_changed.is_connected(_on_update_state_changed):
@@ -197,16 +203,24 @@ func _ready() -> void:
 	UpdateManager.check_for_updates(false)
 	_ensure_vr_menu_stage()
 
+	if not NetworkManager.last_disconnect_reason.is_empty() and is_instance_valid(_status_label):
+		_status_label.text = NetworkManager.last_disconnect_reason
+
 	if is_instance_valid(_btn_play_jedi):
 		_btn_play_jedi.grab_focus()
 
 
 func _exit_tree() -> void:
+	NetworkManager.stop_lan_discovery()
 	if is_instance_valid(_vr_menu_stage):
 		_vr_menu_stage.queue_free()
 		_vr_menu_stage = null
 	if NetworkManager.connection_status_changed.is_connected(_on_connection_status_changed):
 		NetworkManager.connection_status_changed.disconnect(_on_connection_status_changed)
+	if NetworkManager.connection_failed_signal.is_connected(_on_connection_failed):
+		NetworkManager.connection_failed_signal.disconnect(_on_connection_failed)
+	if NetworkManager.lan_servers_updated.is_connected(_refresh_lan_servers_list):
+		NetworkManager.lan_servers_updated.disconnect(_refresh_lan_servers_list)
 	if multiplayer.connected_to_server.is_connected(_on_connected_to_server):
 		multiplayer.connected_to_server.disconnect(_on_connected_to_server)
 	if UpdateManager.state_changed.is_connected(_on_update_state_changed):
@@ -767,10 +781,10 @@ func _build_multiplayer_modal() -> void:
 	_mp_modal.anchor_right = 0.5
 	_mp_modal.anchor_top = 0.5
 	_mp_modal.anchor_bottom = 0.5
-	_mp_modal.offset_left = -240.0
-	_mp_modal.offset_right = 240.0
-	_mp_modal.offset_top = -170.0
-	_mp_modal.offset_bottom = 170.0
+	_mp_modal.offset_left = -260.0
+	_mp_modal.offset_right = 260.0
+	_mp_modal.offset_top = -245.0
+	_mp_modal.offset_bottom = 245.0
 	_mp_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
 	add_child(_mp_modal)
 
@@ -845,13 +859,42 @@ func _build_multiplayer_modal() -> void:
 	btn_row.add_child(_btn_join)
 
 	_status_label = Label.new()
-	_status_label.text = "Ready  ·  Host or Join Online Match"
+	_status_label.text = "Ready  ·  Host or Join LAN / Online Match"
 	_status_label.add_theme_font_override("font", _font_credits)
 	_status_label.add_theme_font_size_override("font_size", 12)
 	_status_label.add_theme_color_override("font_color", COL_ROTS_MUTED)
 	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(_status_label)
 
+	_lan_ip_label = Label.new()
+	_lan_ip_label.add_theme_font_override("font", _font_credits)
+	_lan_ip_label.add_theme_font_size_override("font_size", 11)
+	_lan_ip_label.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
+	_lan_ip_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_lan_ip_label)
+
+	vbox.add_child(_make_divider())
+
+	var lan_hdr := Label.new()
+	lan_hdr.text = "LAN GAMES (AUTO-DISCOVERY)"
+	lan_hdr.add_theme_font_override("font", _font_ui)
+	lan_hdr.add_theme_font_size_override("font_size", 11)
+	lan_hdr.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	vbox.add_child(lan_hdr)
+
+	var lan_scroll := ScrollContainer.new()
+	lan_scroll.custom_minimum_size = Vector2(0, 96)
+	lan_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lan_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(lan_scroll)
+
+	_lan_list_box = VBoxContainer.new()
+	_lan_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lan_list_box.add_theme_constant_override("separation", 4)
+	lan_scroll.add_child(_lan_list_box)
+
+	_refresh_lan_ip_label()
+	_refresh_lan_servers_list([])
 	_refresh_team_toggles()
 
 
@@ -1166,7 +1209,61 @@ func _cancel_join(msg: String) -> void:
 
 func _on_connected_to_server() -> void:
 	_join_connecting = false
+	NetworkManager.stop_lan_discovery()
 	_launch_arena()
+
+
+func _on_connection_failed() -> void:
+	_join_connecting = false
+	_join_timeout_t = 0.0
+	if is_instance_valid(_btn_join):
+		_btn_join.text = "JOIN MATCH"
+	if is_instance_valid(_btn_host):
+		_btn_host.disabled = false
+	if is_instance_valid(_status_label):
+		_status_label.text = NetworkManager.last_disconnect_reason if not NetworkManager.last_disconnect_reason.is_empty() else "Connection failed."
+
+
+func _refresh_lan_ip_label() -> void:
+	if not is_instance_valid(_lan_ip_label):
+		return
+	var ips := NetworkManager.get_local_ipv4_addresses()
+	var port_txt := _port_input.text.strip_edges() if is_instance_valid(_port_input) else "7777"
+	if port_txt.is_empty():
+		port_txt = "7777"
+	_lan_ip_label.text = "Your LAN IP: %s  ·  UDP Port %s" % [", ".join(ips), port_txt]
+
+
+func _refresh_lan_servers_list(servers: Array) -> void:
+	if not is_instance_valid(_lan_list_box):
+		return
+	for c in _lan_list_box.get_children():
+		c.queue_free()
+	if servers.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "Scanning local network (UDP %d)..." % NetworkManager.LAN_DISCOVERY_PORT
+		empty_lbl.add_theme_font_override("font", _font_credits)
+		empty_lbl.add_theme_font_size_override("font_size", 11)
+		empty_lbl.add_theme_color_override("font_color", COL_ROTS_MUTED)
+		_lan_list_box.add_child(empty_lbl)
+		return
+	for s in servers:
+		if not (s is Dictionary):
+			continue
+		var sip := str(s.get("ip", "127.0.0.1"))
+		var sport := int(s.get("port", 7777))
+		var hname := str(s.get("host_name", sip))
+		var players := int(s.get("players", 1))
+		var troopers := int(s.get("troopers", GameConfig.DEFAULT_TROOPER_COUNT))
+		var btn := _make_modal_button("JOIN  %s  (%s:%d  ·  %dp  ·  %dT)" % [hname, sip, sport, players, troopers], COL_BLUE_501, 30)
+		btn.pressed.connect(func():
+			if is_instance_valid(_ip_input):
+				_ip_input.text = sip
+			if is_instance_valid(_port_input):
+				_port_input.text = str(sport)
+			_on_join_pressed()
+		)
+		_lan_list_box.add_child(btn)
 
 
 func _on_connection_status_changed(status_text: String) -> void:
@@ -1194,8 +1291,15 @@ func _toggle_mp_modal(show_modal: bool) -> void:
 			_update_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
-	elif _join_connecting:
-		_cancel_join("Join cancelled.")
+		_refresh_lan_ip_label()
+		if not NetworkManager.last_disconnect_reason.is_empty() and is_instance_valid(_status_label):
+			_status_label.text = NetworkManager.last_disconnect_reason
+		NetworkManager.start_lan_discovery()
+		_refresh_lan_servers_list(NetworkManager.get_discovered_lan_servers())
+	else:
+		NetworkManager.stop_lan_discovery()
+		if _join_connecting:
+			_cancel_join("Join cancelled.")
 	_mp_modal.visible = show_modal
 	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_host):

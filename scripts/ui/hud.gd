@@ -650,20 +650,7 @@ func _on_match_ended(winner: String, reason: String) -> void:
 func _on_rematch_pressed() -> void:
 	if NetworkManager.is_online and not multiplayer.is_server():
 		return
-	GameConfig.clear_gameplay_input_blocks()
-	get_tree().paused = false
-	if NetworkManager.is_online and multiplayer.is_server():
-		rpc("_rpc_reload_arena")
-	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func _rpc_reload_arena() -> void:
-	if multiplayer.get_remote_sender_id() != 1:
-		return
-	GameConfig.clear_gameplay_input_blocks()
-	get_tree().paused = false
-	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
+	NetworkManager.broadcast_rematch()
 
 
 func _on_main_menu_pressed() -> void:

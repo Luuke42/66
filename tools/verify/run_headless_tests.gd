@@ -39,6 +39,7 @@ func _run_all() -> void:
 	await _test_vr_mode_and_trooper_regressions()
 	await _test_v140_audit_and_weight_regressions()
 	await _test_v150_playtest_feedback_regressions()
+	await _test_v151_multiplayer_regressions()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1492,3 +1493,55 @@ func _test_v150_playtest_feedback_regressions() -> void:
 	lvl.queue_free()
 	await process_frame
 	game_cfg.set("trooper_count", saved_tc2)
+
+
+func _test_v151_multiplayer_regressions() -> void:
+	print("\n[17] v1.5.1 ENet Multiplayer Repair, LAN Discovery & Deterministic Naming")
+	var net_mgr: Node = root.get_node("/root/NetworkManager")
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	_assert(int(net_mgr.get("LAN_DISCOVERY_PORT")) == 7778, "NetworkManager.LAN_DISCOVERY_PORT is 7778")
+	for m in ["start_lan_discovery", "stop_lan_discovery", "get_discovered_lan_servers", "get_local_ipv4_addresses", "notify_arena_ready", "consume_pending_arena_peer", "consume_all_pending_arena_peers", "broadcast_rematch"]:
+		_assert(net_mgr.has_method(m), "NetworkManager exposes %s()" % m)
+	var local_ips: PackedStringArray = net_mgr.call("get_local_ipv4_addresses")
+	_assert(local_ips.size() >= 1 and not str(local_ips[0]).is_empty(), "get_local_ipv4_addresses() returns at least one IPv4", "ips=%s" % str(local_ips))
+
+	_assert(match_mgr.has_method("cancel_pending_respawns_for_peer"), "MatchManager exposes cancel_pending_respawns_for_peer()")
+	_assert(match_mgr.has_method("apply_remote_snapshot"), "MatchManager exposes apply_remote_snapshot()")
+
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var bolt: Node = bolt_script.new()
+	_assert("is_remote_visual" in bolt and not bool(bolt.get("is_remote_visual")), "BlasterBolt exposes is_remote_visual flag (default false)")
+	bolt.free()
+
+	var char_base_script := load("res://scripts/characters/character_base.gd") as Script
+	var cb: Node = char_base_script.new()
+	for cm in ["request_network_force_impulse", "request_network_force_grab", "request_network_force_target", "request_network_force_release", "_rpc_notify_enemy_killed"]:
+		_assert(cb.has_method(cm), "CharacterBase exposes %s()" % cm)
+	cb.free()
+
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("trooper_count", 4)
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	await process_frame
+	var actors_root: Node = lvl.get_node_or_null("ActorsRoot")
+	_assert(actors_root != null, "TempleLevel creates ActorsRoot")
+	var det_ok := true
+	var missing_names: Array[String] = []
+	if actors_root != null:
+		for i in 4:
+			if actors_root.get_node_or_null("Jedi_%d" % i) == null:
+				det_ok = false
+				missing_names.append("Jedi_%d" % i)
+			if actors_root.get_node_or_null("Trooper_%d" % i) == null:
+				det_ok = false
+				missing_names.append("Trooper_%d" % i)
+	_assert(det_ok, "TempleLevel spawns deterministic Jedi_0..3 and Trooper_0..3", "missing=%s" % str(missing_names))
+	var pause_menu: Node = lvl.get_node_or_null("PauseMenu")
+	var mp_lbl: Label = pause_menu.find_child("MultiplayerInfoLabel", true, false) as Label if pause_menu != null else null
+	_assert(mp_lbl != null, "PauseMenu mounts MultiplayerInfoLabel")
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("trooper_count", saved_tc)

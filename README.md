@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.5.0`
+**Current Version:** `1.5.1`
+
+## Highlights in `v1.5.1`
+
+- **End-to-End ENet Multiplayer Repair:** Fixed all 10 root causes breaking Host/Client play — deterministic actor node naming (`Jedi_0..3`, `Trooper_0..N-1`, `Trooper_R_<uid>`), autoload reliable arena-ready handshake, full join-in-progress authoritative snapshot (`remove_child()` before `queue_free()` to prevent `@` name mangling), server-side `JediAI`/`TrooperAI` authority gating, and seamless client respawn & live trooper-count replication.
+- **Full Combat, Force & Visual Replication:** Added reliable/ordered sync for lightsaber ignite/retract, trooper aim/flashlight/aim-dir, repeated one-shot animation restarts (`anim_seq`), DC-15S remote bolts & deflected bolts, timed defend-tap perfect deflects, client->server Force push/grab/hold/target/release RPCs, remote hit-reacts & dead-body ragdolls, remote Jedi kill refills, and autoload reliable rematch (`NetworkManager.broadcast_rematch()`).
+- **LAN Auto-Discovery & Online Session UX:** Added zero-config UDP port `7778` LAN beacon broadcasting and discovery (`O66_LAN_V1`) with a scrollable 1-click **LAN GAMES** list and local IPv4 readout in the Multiplayer modal, clean disconnect/connection-failed handling (`last_disconnect_reason`), and a Pause Menu online status bar showing Host LAN IP/port/player count or Client connection state.
 
 ## Highlights in `v1.5.0`
 

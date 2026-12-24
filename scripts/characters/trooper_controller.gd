@@ -1505,12 +1505,47 @@ func _try_fire() -> bool:
 	return true
 
 
-func _spawn_bolt(origin: Vector3, dir: Vector3) -> void:
+func _get_extra_net_flags() -> int:
+	var f := 0
+	if is_aiming:
+		f |= NET_FLAG_AIMING
+	if flashlight_on:
+		f |= NET_FLAG_FLASHLIGHT
+	return f
+
+
+func _apply_remote_net_state(flags: int, aim_dir: Vector3) -> void:
+	super(flags, aim_dir)
+	is_aiming = (flags & NET_FLAG_AIMING) != 0
+	var want_light := (flags & NET_FLAG_FLASHLIGHT) != 0
+	if want_light != flashlight_on:
+		set_flashlight(want_light, false)
+	if aim_dir.length_squared() > 0.0001:
+		_aim_dir = aim_dir.normalized()
+		_aim_point = get_aim_origin() + _aim_dir * 20.0
+
+
+func _broadcast_trooper_skin() -> void:
+	if _net_online() and is_inside_tree():
+		rpc("_sync_trooper_skin", _current_skin_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _sync_trooper_skin(skin_id: String) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != get_simulation_peer_id() and sender != 1:
+		return
+	apply_clone_skin(skin_id)
+
+
+func _spawn_bolt(origin: Vector3, dir: Vector3, remote_visual: bool = false) -> void:
 	if _bolt_scene == null:
 		return
 	var bolt := _bolt_scene.instantiate() as Node3D
 	if bolt == null:
 		return
+	if "is_remote_visual" in bolt:
+		bolt.set("is_remote_visual", remote_visual)
 	var parent: Node = get_tree().current_scene
 	if parent == null or not parent.is_inside_tree():
 		parent = get_parent()
@@ -1530,6 +1565,18 @@ func _spawn_bolt(origin: Vector3, dir: Vector3) -> void:
 		bolt.look_at(origin + dir, up)
 	if bolt_damage > 0.0 and "damage" in bolt:
 		bolt.set("damage", bolt_damage)
+	if not remote_visual and _net_online() and is_locally_simulated() and is_inside_tree():
+		rpc("_rpc_spawn_remote_bolt", origin, dir, bolt_damage)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float) -> void:
+	if multiplayer.get_remote_sender_id() != get_simulation_peer_id():
+		return
+	_spawn_bolt(origin, dir, true)
+	_kick = 1.0
+	_muzzle_flash_t = 0.05
+	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
 
 
 func _current_spread_deg() -> float:

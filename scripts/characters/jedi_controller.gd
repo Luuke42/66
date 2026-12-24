@@ -309,9 +309,29 @@ func vr_trigger_jump() -> void:
 	_jump_input_held = true
 
 
+func _has_local_input() -> bool:
+	return is_player_controlled and not jedi_ai_override and is_locally_simulated()
+
+
+func _get_extra_net_flags() -> int:
+	return NET_FLAG_SABER_LIT if (lightsaber != null and lightsaber.is_ignited) else 0
+
+
+func _apply_remote_net_state(flags: int, aim_dir: Vector3) -> void:
+	super(flags, aim_dir)
+	var lit := (flags & NET_FLAG_SABER_LIT) != 0
+	if lightsaber != null:
+		if lit and not lightsaber.is_ignited:
+			lightsaber.ignite()
+		elif not lit and lightsaber.is_ignited:
+			lightsaber.retract()
+
+
 func _gather_input(_delta: float) -> void:
 	if not is_player_controlled or jedi_ai_override:
 		_gather_ai_input()
+		return
+	if not is_locally_simulated():
 		return
 	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_move_input_world"):
 		if GameConfig.gameplay_input_blocked:
@@ -384,7 +404,7 @@ func _queue_action(action: String) -> void:
 
 
 func _get_control_basis() -> Basis:
-	if is_player_controlled and not jedi_ai_override and camera_rig != null:
+	if _has_local_input() and camera_rig != null:
 		return camera_rig.get_camera_basis()
 	var f := get_facing_direction()
 	if aim_direction_override.length_squared() > 0.0001:
@@ -395,7 +415,7 @@ func _get_control_basis() -> Basis:
 
 
 func _get_aim_flat() -> Vector3:
-	if is_player_controlled and not jedi_ai_override and camera_rig != null:
+	if _has_local_input() and camera_rig != null:
 		return camera_rig.get_flat_forward()
 	if aim_direction_override.length_squared() > 0.0001:
 		return _flat(aim_direction_override)
@@ -877,8 +897,20 @@ func _on_defend_pressed() -> void:
 	if _defend_whiff_lockout <= 0.0:
 		_defend_press_time = _now()
 		_defend_whiff_lockout = DEFEND_WHIFF_LOCKOUT
+		if _net_online() and not multiplayer.is_server() and _has_local_input() and is_inside_tree():
+			rpc_id(1, "_rpc_remote_defend_tap")
 	if state == JediState.ATTACK and not _attack_window_open:
 		_end_attack()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_remote_defend_tap() -> void:
+	if not multiplayer.is_server():
+		return
+	if multiplayer.get_remote_sender_id() != get_simulation_peer_id():
+		return
+	_defend_press_time = _now()
+	_defend_whiff_lockout = DEFEND_WHIFF_LOCKOUT
 
 
 ## Called by TrooperController._do_melee_hit() when a rifle-butt bash reaches this Jedi.
@@ -897,7 +929,7 @@ func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> S
 		trigger_hitstop(0.05)
 		AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), global_position + Vector3.UP * 1.2, -1.0)
 		VfxManager.spawn_spark_burst(global_position + Vector3.UP * 1.2 + get_facing_direction() * 0.45, Color(0.85, 0.95, 1.0), 14)
-		if camera_rig != null:
+		if _has_local_input() and camera_rig != null:
 			camera_rig.add_shake(0.24)
 		bolt_deflected.emit("perfect")
 		return "perfect"
@@ -954,7 +986,7 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 		_ensure_saber_ignited()
 		trigger_hitstop(PERFECT_DEFLECT_HITSTOP)
 		_play_deflect_anim(bolt)
-		if camera_rig != null:
+		if _has_local_input() and camera_rig != null:
 			camera_rig.add_shake(0.18)
 		bolt_deflected.emit("perfect")
 		return "perfect"
@@ -964,7 +996,7 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 			stun_timer = maxf(stun_timer, ForceSystem.GUARD_BREAK_STUN)
 			AudioManager.play_3d("melee_bash", global_position + Vector3.UP * 1.2, -1.5)
 			VfxManager.spawn_spark_burst(global_position + Vector3.UP * 1.25 + get_facing_direction() * 0.45, Color(1.0, 0.62, 0.22), 14)
-			if camera_rig != null:
+			if _has_local_input() and camera_rig != null:
 				camera_rig.add_shake(0.28)
 			bolt_deflected.emit("guard_break")
 			return "none"
@@ -979,6 +1011,13 @@ func notify_enemy_killed(kind: String = "saber") -> void:
 	if is_dead or force == null:
 		return
 	force.grant_kill_refill(kind)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_notify_enemy_killed(kill_kind: String) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	notify_enemy_killed(kill_kind)
 
 
 func _play_deflect_anim(bolt: Node3D) -> void:
@@ -1006,7 +1045,7 @@ func _start_force_grab() -> Node3D:
 	is_defending = false
 	is_sprinting = false
 	play_first_available(PackedStringArray(["jedi_force_grab_hold", "jedi_force_grab"]), 0.1, true)
-	if camera_rig != null:
+	if _has_local_input() and camera_rig != null:
 		camera_rig.set_force_grab_framing(true, t)
 		camera_rig.stick_look_enabled = false
 	return t
@@ -1056,13 +1095,13 @@ func _tick_force_push(delta: float) -> void:
 	var desired := _flat(_move_world) * PUSH_CHARGE_WALK_SPEED * mag if mag > 0.08 else Vector3.ZERO
 	_accelerate_horizontal(desired, delta)
 	var charge := force.push_charge(delta)
-	if camera_rig != null:
+	if _has_local_input() and camera_rig != null:
 		camera_rig.add_shake(0.5 * charge * delta)
 	if not _push_input:
 		_ai_push_charging = false
 		var used := force.push_release(get_aim_direction())
 		_start_force_cast("jedi_force_push_release")
-		if used > 0.0 and camera_rig != null:
+		if used > 0.0 and _has_local_input() and camera_rig != null:
 			camera_rig.add_shake(0.25 + 0.3 * used)
 
 
@@ -1161,7 +1200,7 @@ func _on_damaged(_amount: float, _attacker: Node, _hit_pos: Vector3, knockback: 
 	if knockback.length() >= SMALL_KNOCKBACK_RESIST or stun_timer > 0.0 or _thrown_timer > 0.0:
 		_interrupt_actions()
 		play_anim("jedi_hit_react", 0.06, true)
-	if camera_rig != null:
+	if _has_local_input() and camera_rig != null:
 		camera_rig.add_shake(0.22)
 
 

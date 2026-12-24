@@ -201,6 +201,8 @@ func _on_noise_reported(pos: Vector3, radius: float, source_team: String) -> voi
 
 
 func _physics_process(delta: float) -> void:
+	if not NetworkManager.is_authority():
+		return
 	if trooper == null or not is_instance_valid(trooper):
 		return
 	if trooper.is_player_controlled:

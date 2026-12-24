@@ -50,6 +50,7 @@ var _set_chk_invert: CheckButton
 var _set_chk_vsync: CheckButton
 var _style_cache: Dictionary = {}
 var _vr_box: VBoxContainer
+var _mp_info_lbl: Label
 var _btn_vr_turn: Button
 var _btn_vr_vig: Button
 var _btn_vr_recenter: Button
@@ -120,6 +121,7 @@ func open_pause() -> void:
 	_is_open = true
 	_backdrop.visible = true
 	GameConfig.set_gameplay_input_blocked(true, "pause_menu")
+	_refresh_mp_info()
 	_show_main_pause_card()
 	if XRManager.is_vr_active():
 		_show_vr_pause_panel()
@@ -213,6 +215,14 @@ func _build_pause_card() -> void:
 	title.add_theme_font_size_override("font_size", 28)
 	title.add_theme_color_override("font_color", COL_GOLD)
 	vbox.add_child(title)
+
+	_mp_info_lbl = Label.new()
+	_mp_info_lbl.name = "MultiplayerInfoLabel"
+	_mp_info_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mp_info_lbl.add_theme_font_size_override("font_size", 11)
+	_mp_info_lbl.add_theme_color_override("font_color", COL_CYAN)
+	_mp_info_lbl.visible = false
+	vbox.add_child(_mp_info_lbl)
 
 	vbox.add_child(_make_divider())
 
@@ -434,6 +444,22 @@ func _add_control_table(parent: VBoxContainer, title: String, accent: Color, row
 # ------------------------------------------------------------------------------
 # Actions & Sub-Panels
 # ------------------------------------------------------------------------------
+
+func _refresh_mp_info() -> void:
+	if not is_instance_valid(_mp_info_lbl):
+		return
+	if not NetworkManager.is_online:
+		_mp_info_lbl.visible = false
+		return
+	_mp_info_lbl.visible = true
+	var pcount := maxi(1, NetworkManager.connected_peers.size())
+	if multiplayer.is_server():
+		var ips := NetworkManager.get_local_ipv4_addresses()
+		var ip_txt := ips[0] if not ips.is_empty() else "127.0.0.1"
+		_mp_info_lbl.text = "HOSTING  ·  LAN %s:%d  ·  %d Player(s)" % [ip_txt, NetworkManager.host_port, pcount]
+	else:
+		_mp_info_lbl.text = "CONNECTED TO HOST  ·  %d Player(s)" % pcount
+
 
 func _show_main_pause_card() -> void:
 	_menu_card.visible = true

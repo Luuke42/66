@@ -116,6 +116,8 @@ var _is_quest_mobile: bool = false
 var _shadow_cull_t: float = 0.0
 var _hero_spots: Array[SpotLight3D] = []
 var _char_mesh_cache: Dictionary = {}
+var _next_respawn_uid: int = 0
+var _peer_assigned_actor: Dictionary = {}
 
 var _jedi_scene: PackedScene
 var _trooper_scene: PackedScene
@@ -157,6 +159,12 @@ func _ready() -> void:
 		MatchManager.match_ended.connect(_on_match_ended)
 	if not GameConfig.settings_changed.is_connected(_on_game_settings_changed):
 		GameConfig.settings_changed.connect(_on_game_settings_changed)
+	if not NetworkManager.peer_arena_ready.is_connected(_on_peer_arena_ready):
+		NetworkManager.peer_arena_ready.connect(_on_peer_arena_ready)
+	if not NetworkManager.peer_left.is_connected(_on_peer_left):
+		NetworkManager.peer_left.connect(_on_peer_left)
+	if not NetworkManager.server_disconnected_signal.is_connected(_on_server_disconnected):
+		NetworkManager.server_disconnected_signal.connect(_on_server_disconnected)
 
 	_apply_quality_preset()
 	_start_new_match()
@@ -166,12 +174,19 @@ func _exit_tree() -> void:
 	MatchManager.stop_match()
 	TrooperAI.reset_squad()
 	_char_mesh_cache.clear()
+	_peer_assigned_actor.clear()
 	if GameConfig.settings_changed.is_connected(_on_game_settings_changed):
 		GameConfig.settings_changed.disconnect(_on_game_settings_changed)
 	if MatchManager.respawn_requested.is_connected(_on_respawn_requested):
 		MatchManager.respawn_requested.disconnect(_on_respawn_requested)
 	if MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.disconnect(_on_match_ended)
+	if NetworkManager.peer_arena_ready.is_connected(_on_peer_arena_ready):
+		NetworkManager.peer_arena_ready.disconnect(_on_peer_arena_ready)
+	if NetworkManager.peer_left.is_connected(_on_peer_left):
+		NetworkManager.peer_left.disconnect(_on_peer_left)
+	if NetworkManager.server_disconnected_signal.is_connected(_on_server_disconnected):
+		NetworkManager.server_disconnected_signal.disconnect(_on_server_disconnected)
 
 
 func _process(delta: float) -> void:
@@ -252,12 +267,16 @@ func get_holomap_center() -> Vector3:
 func refresh_player_jedi_appearance() -> void:
 	if is_instance_valid(_player_node) and _player_team == "jedi":
 		_apply_jedi_profile(_player_node, GameConfig.player_jedi_profile)
+		if NetworkManager.is_online and _player_node.has_method("_broadcast_profile"):
+			_player_node.call("_broadcast_profile")
 
 
 func refresh_player_trooper_appearance() -> void:
 	if is_instance_valid(_player_node) and (_player_team == "trooper" or _player_node.is_in_group("trooper")):
 		if _player_node.has_method("apply_clone_skin"):
 			_player_node.call("apply_clone_skin", GameConfig.player_trooper_skin)
+		if NetworkManager.is_online and _player_node.has_method("_broadcast_trooper_skin"):
+			_player_node.call("_broadcast_trooper_skin")
 
 
 # ------------------------------------------------------------------------------
@@ -1857,9 +1876,17 @@ func _start_new_match() -> void:
 	TrooperAI.reset_squad()
 	_jedi_nodes.clear()
 	_trooper_nodes.clear()
+	_char_mesh_cache.clear()
+	_peer_assigned_actor.clear()
+	_next_respawn_uid = 0
 	_player_node = null
 	_player_was_dead = false
 	_player_team = GameConfig.preferred_team
+
+	# Online clients wait for the Host's authoritative match snapshot instead of spawning local bots.
+	if NetworkManager.is_online and not multiplayer.is_server():
+		call_deferred("_request_client_join_snapshot")
+		return
 
 	var trooper_slots := GameConfig.get_effective_trooper_count(_is_quest_mobile)
 	if NetworkManager.is_authority():
@@ -1872,26 +1899,352 @@ func _start_new_match() -> void:
 	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
 	var player_is_jedi: bool = (GameConfig.preferred_team == "jedi")
 
-	# Spawn 4 Jedi (Slot 0 = Player if preferred_team == "jedi", remaining = procedural NPC Jedi)
+	# Spawn 4 Jedi with deterministic names Jedi_0..Jedi_3 across Host & Clients.
 	for i in GameConfig.TOTAL_JEDI_SLOTS:
 		var is_local_player := player_is_jedi and i == 0
 		var spawn_data := _get_spawn_entry(_jedi_spawns, i, Vector3(float(i - 1) * 3.0, 0.1, -6.0))
 		var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local_player else GameConfig.generate_random_jedi_profile(_rng, GameConfig.npc_jedi_no_robes)
-		var jedi := _spawn_jedi(spawn_data["pos"], float(spawn_data["yaw"]), profile, is_local_player, local_peer_id if is_local_player else 0, i)
+		var jedi := _spawn_jedi(spawn_data["pos"], float(spawn_data["yaw"]), profile, is_local_player, local_peer_id if is_local_player else 0, i, "Jedi_%d" % i)
 		if is_local_player and jedi != null:
+			_peer_assigned_actor[local_peer_id] = jedi
 			_set_active_player(jedi, "jedi")
 
-	# Spawn configurable 501st Phase II Clone Troopers (default 4, range 4..28; capped to 18 on Quest 3 standalone)
+	# Spawn configurable 501st Phase II Clone Troopers (Trooper_0..Trooper_N-1).
 	for i in trooper_slots:
 		var is_local_player := (not player_is_jedi) and i == 0
 		var spawn_slot: int = ALPHA_CENTER_ORDER[i] if i < ALPHA_CENTER_ORDER.size() else i
 		var spawn_data := _get_spawn_entry(_trooper_spawns, spawn_slot, Vector3(float((i % 7) - 3) * 3.0, 0.1, 30.5 + float(i / 7) * 4.0))
-		var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i)
+		var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i, "Trooper_%d" % i)
 		if is_local_player and trooper != null:
+			_peer_assigned_actor[local_peer_id] = trooper
 			_set_active_player(trooper, "trooper")
+
+	# Drain any clients that finished loading before Host finished spawning.
+	if NetworkManager.is_online and multiplayer.is_server():
+		var waiting: Dictionary = NetworkManager.consume_all_pending_arena_peers()
+		for cid_key in waiting.keys():
+			_on_peer_arena_ready(int(cid_key), waiting[cid_key] as Dictionary)
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _request_client_join_snapshot() -> void:
+	if not is_inside_tree() or not NetworkManager.is_online or multiplayer.is_server():
+		return
+	NetworkManager.notify_arena_ready(
+		GameConfig.preferred_team,
+		GameConfig.player_jedi_profile,
+		GameConfig.player_trooper_skin
+	)
+
+
+func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
+	if not NetworkManager.is_online or not multiplayer.is_server() or cid <= 1:
+		return
+	var consumed := NetworkManager.consume_pending_arena_peer(cid)
+	var use_prefs := prefs if not prefs.is_empty() else consumed
+	var pref_team := str(use_prefs.get("team", "trooper"))
+	var pref_jedi_profile: Dictionary = GameConfig.sanitize_jedi_profile(use_prefs.get("jedi_profile", {}))
+	var pref_skin := str(use_prefs.get("trooper_skin", "standard_501st"))
+
+	var assigned: Node3D = null
+	if _peer_assigned_actor.has(cid):
+		var existing := _peer_assigned_actor[cid] as Node3D
+		if is_instance_valid(existing) and _is_character_alive(existing):
+			assigned = existing
+
+	if assigned == null:
+		if pref_team == "jedi":
+			for j in _jedi_nodes:
+				if is_instance_valid(j) and _is_character_alive(j) and not bool(j.get("is_player_controlled")) and int(j.get("peer_id")) == 0:
+					assigned = j
+					break
+		if assigned == null:
+			for t in _trooper_nodes:
+				if is_instance_valid(t) and _is_character_alive(t) and not bool(t.get("is_player_controlled")) and int(t.get("peer_id")) == 0:
+					assigned = t
+					break
+		if assigned == null:
+			_next_respawn_uid += 1
+			var spawn_data := _pick_safe_trooper_spawn()
+			assigned = _spawn_trooper(
+				spawn_data["pos"],
+				float(spawn_data["yaw"]),
+				true,
+				cid,
+				_next_respawn_uid,
+				"Trooper_R_%d" % _next_respawn_uid,
+				pref_skin
+			)
+			if assigned != null:
+				MatchManager.adjust_trooper_alive(1)
+				for other_id in NetworkManager.connected_peers:
+					if other_id != 1 and other_id != cid:
+						rpc_id(other_id, "_rpc_spawn_actor", _serialize_actor(assigned))
+
+	if assigned != null:
+		var assigned_team := str(assigned.get("team"))
+		_detach_ai(assigned)
+		assigned.set("peer_id", cid)
+		assigned.set("is_player_controlled", true)
+		if "is_player" in assigned:
+			assigned.set("is_player", true)
+		if "is_local_player" in assigned:
+			assigned.set("is_local_player", false)
+		if "is_bot" in assigned:
+			assigned.set("is_bot", false)
+		if "jedi_ai_override" in assigned:
+			assigned.set("jedi_ai_override", false)
+		if assigned.has_method("set_player_controlled"):
+			assigned.call("set_player_controlled", true)
+		_set_character_camera_active(assigned, false)
+		var out_profile: Dictionary = {}
+		var out_skin := ""
+		if assigned_team == "jedi":
+			out_profile = pref_jedi_profile
+			_apply_jedi_profile(assigned, out_profile)
+		else:
+			out_skin = pref_skin
+			if assigned.has_method("apply_clone_skin"):
+				assigned.call("apply_clone_skin", out_skin)
+		_peer_assigned_actor[cid] = assigned
+		for other_id in NetworkManager.connected_peers:
+			if other_id != 1 and other_id != cid:
+				rpc_id(other_id, "_rpc_assign_actor_owner", String(assigned.name), cid, true, out_profile, out_skin)
+
+	var match_state := {
+		"jedi_alive": MatchManager.jedi_alive,
+		"trooper_alive": MatchManager.trooper_alive,
+		"trooper_kills": MatchManager.trooper_kills,
+		"kill_target": MatchManager.kill_target,
+		"match_active": MatchManager.match_active,
+		"elapsed_time": MatchManager.elapsed_time,
+	}
+	var actors_arr: Array = []
+	for child in _actors_root.get_children():
+		if child is Node3D and is_instance_valid(child) and not child.is_queued_for_deletion():
+			actors_arr.append(_serialize_actor(child as Node3D))
+	rpc_id(cid, "_rpc_receive_match_snapshot", match_state, actors_arr)
+
+
+func _on_peer_left(left_peer_id: int) -> void:
+	if not NetworkManager.is_authority():
+		return
+	MatchManager.cancel_pending_respawns_for_peer(left_peer_id)
+	if not _peer_assigned_actor.has(left_peer_id):
+		return
+	var unit := _peer_assigned_actor[left_peer_id] as Node3D
+	_peer_assigned_actor.erase(left_peer_id)
+	if unit == null or not is_instance_valid(unit) or unit.is_queued_for_deletion():
+		return
+	unit.set("peer_id", 0)
+	unit.set("is_player_controlled", false)
+	if "is_player" in unit:
+		unit.set("is_player", false)
+	if "is_local_player" in unit:
+		unit.set("is_local_player", false)
+	if "is_bot" in unit:
+		unit.set("is_bot", true)
+	if unit.has_method("set_player_controlled"):
+		unit.call("set_player_controlled", false)
+	if _is_character_alive(unit):
+		var ut := str(unit.get("team"))
+		if ut == "jedi":
+			_attach_ai(unit, _jedi_ai_script, "JediAI")
+		else:
+			_attach_ai(unit, _trooper_ai_script, "TrooperAI")
+	if NetworkManager.is_online:
+		rpc("_rpc_assign_actor_owner", String(unit.name), 0, false, {}, "")
+
+
+func _on_server_disconnected() -> void:
+	GameConfig.clear_gameplay_input_blocks()
+	get_tree().paused = false
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().change_scene_to_file("res://scenes/ui/main_menu.tscn")
+
+
+func _serialize_actor(node: Node3D) -> Dictionary:
+	var ut := str(node.get("team"))
+	var saber_lit := false
+	var saber := node.get_node_or_null("Lightsaber")
+	if saber != null and "is_ignited" in saber:
+		saber_lit = bool(saber.get("is_ignited"))
+	return {
+		"name": String(node.name),
+		"team": ut,
+		"pos": node.global_position,
+		"yaw": node.rotation.y,
+		"hp": float(node.get("health")) if "health" in node else 100.0,
+		"is_dead": bool(node.get("is_dead")) if "is_dead" in node else false,
+		"is_player_controlled": bool(node.get("is_player_controlled")) if "is_player_controlled" in node else false,
+		"peer_id": int(node.get("peer_id")) if "peer_id" in node else 0,
+		"jedi_profile": (node.get("jedi_profile") as Dictionary).duplicate(true) if (ut == "jedi" and node.get("jedi_profile") is Dictionary) else {},
+		"trooper_skin_id": str(node.get("trooper_skin_id")) if ut == "trooper" else "",
+		"saber_ignited": saber_lit,
+	}
+
+
+func _instantiate_snapshot_actor(data: Dictionary) -> Node3D:
+	var aname := str(data.get("name", ""))
+	if aname.is_empty():
+		return null
+	var existing := _actors_root.get_node_or_null(aname) as Node3D
+	if existing != null:
+		return existing
+	var ut := str(data.get("team", "trooper"))
+	var pos: Vector3 = data.get("pos", Vector3.ZERO)
+	var yaw := float(data.get("yaw", 0.0))
+	var hp := float(data.get("hp", 100.0))
+	var dead := bool(data.get("is_dead", false))
+	var human := bool(data.get("is_player_controlled", false))
+	var pid := int(data.get("peer_id", 0))
+	var local_id := multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local := human and pid == local_id
+	var unit: Node3D = null
+	if ut == "jedi":
+		var prof: Dictionary = data.get("jedi_profile", {})
+		unit = _spawn_jedi(pos, yaw, prof, human, pid, 0, aname)
+		if unit != null and bool(data.get("saber_ignited", false)):
+			var s := unit.get_node_or_null("Lightsaber")
+			if s != null and s.has_method("ignite"):
+				s.call("ignite", true)
+	else:
+		var skin := str(data.get("trooper_skin_id", "standard_501st"))
+		unit = _spawn_trooper(pos, yaw, human, pid, 0, aname, skin)
+	if unit == null:
+		return null
+	unit.set("health", hp)
+	if dead:
+		unit.set("is_dead", true)
+		unit.collision_layer = 0
+		unit.collision_mask = 0
+	if is_local and not dead:
+		_set_active_player(unit, ut)
+	return unit
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_receive_match_snapshot(match_state: Dictionary, actors_arr: Array) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	for child in _actors_root.get_children():
+		_actors_root.remove_child(child)
+		child.queue_free()
+	_jedi_nodes.clear()
+	_trooper_nodes.clear()
+	_char_mesh_cache.clear()
+	_player_node = null
+	_player_was_dead = false
+
+	MatchManager.apply_remote_snapshot(
+		int(match_state.get("jedi_alive", 4)),
+		int(match_state.get("trooper_alive", GameConfig.DEFAULT_TROOPER_COUNT)),
+		int(match_state.get("trooper_kills", 0)),
+		int(match_state.get("kill_target", GameConfig.trooper_kill_target)),
+		bool(match_state.get("match_active", true)),
+		float(match_state.get("elapsed_time", 0.0))
+	)
+	for entry in actors_arr:
+		if entry is Dictionary:
+			_instantiate_snapshot_actor(entry)
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_spawn_actor(data: Dictionary) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var unit := _instantiate_snapshot_actor(data)
+	if unit != null:
+		var local_id := multiplayer.get_unique_id() if NetworkManager.is_online else 1
+		if bool(data.get("is_player_controlled", false)) and int(data.get("peer_id", 0)) == local_id:
+			if is_instance_valid(_hud) and _hud.has_method("hide_respawn_countdown"):
+				_hud.call("hide_respawn_countdown")
+			AudioManager.play_2d("flashlight_click", -8.0)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_despawn_actor(actor_name: String) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var node := _actors_root.get_node_or_null(actor_name) as Node3D
+	if node == null or not is_instance_valid(node):
+		return
+	_jedi_nodes.erase(node)
+	_trooper_nodes.erase(node)
+	_char_mesh_cache.erase(node.get_instance_id())
+	var rs: Variant = node.get("ragdoll_system")
+	if rs != null and is_instance_valid(rs):
+		rs.call("cleanup")
+	node.queue_free()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_assign_actor_owner(actor_name: String, new_peer_id: int, human: bool, jedi_profile: Dictionary, skin_id: String) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var node := _actors_root.get_node_or_null(actor_name) as Node3D
+	if node == null or not is_instance_valid(node):
+		return
+	_detach_ai(node)
+	var local_id := multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local := human and new_peer_id == local_id
+	node.set("peer_id", new_peer_id)
+	node.set("is_player_controlled", human)
+	if "is_player" in node:
+		node.set("is_player", human)
+	if "is_local_player" in node:
+		node.set("is_local_player", is_local)
+	if "is_bot" in node:
+		node.set("is_bot", not human)
+	if node.has_method("set_player_controlled"):
+		node.call("set_player_controlled", human)
+	if str(node.get("team")) == "jedi" and not jedi_profile.is_empty():
+		_apply_jedi_profile(node, jedi_profile)
+	elif str(node.get("team")) == "trooper" and not skin_id.is_empty() and node.has_method("apply_clone_skin"):
+		node.call("apply_clone_skin", skin_id)
+	if is_local:
+		_set_active_player(node, str(node.get("team")))
+	else:
+		_set_character_camera_active(node, false)
+
+
+func broadcast_deflected_bolt(origin: Vector3, new_dir: Vector3, deflector_name: String, perfect: bool) -> void:
+	if NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
+		rpc("_rpc_spawn_deflected_bolt", origin, new_dir, deflector_name, perfect)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_spawn_deflected_bolt(origin: Vector3, new_dir: Vector3, deflector_name: String, perfect: bool) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var deflector := _actors_root.get_node_or_null(deflector_name) as Node3D
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	if bolt_script == null:
+		return
+	var bolt := bolt_script.call("create", self, origin, new_dir, deflector, "jedi") as Node3D
+	if bolt == null:
+		return
+	bolt.set("is_remote_visual", true)
+	bolt.set("was_deflected", true)
+	bolt.set("is_perfect_deflect", perfect)
+	if perfect:
+		bolt.set("speed", float(bolt_script.get("PERFECT_SPEED")))
+		AudioManager.play_3d("blaster_deflect_perfect", origin, -1.0)
+	else:
+		AudioManager.play_3d("blaster_deflect", origin, -2.0)
+
+
+func _detach_ai(unit: Node3D) -> void:
+	for ai_name in ["JediAI", "TrooperAI"]:
+		var ai_node := unit.get_node_or_null(ai_name)
+		if ai_node != null:
+			unit.remove_child(ai_node)
+			ai_node.queue_free()
 
 
 func _sync_trooper_count_live() -> void:
@@ -1904,11 +2257,13 @@ func _sync_trooper_count_live() -> void:
 		var to_add := desired - current
 		var added := 0
 		for k in to_add:
+			_next_respawn_uid += 1
 			var spawn_data := _pick_safe_trooper_spawn()
-			var slot_idx := Time.get_ticks_msec() % 100000 + k
-			var t := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), false, 0, slot_idx)
+			var t := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), false, 0, _next_respawn_uid, "Trooper_R_%d" % _next_respawn_uid)
 			if t != null:
 				added += 1
+				if NetworkManager.is_online and multiplayer.is_server():
+					rpc("_rpc_spawn_actor", _serialize_actor(t))
 		if added > 0:
 			MatchManager.adjust_trooper_alive(added)
 	elif desired < current:
@@ -1916,7 +2271,7 @@ func _sync_trooper_count_live() -> void:
 		var ref_pos := _player_node.global_position if is_instance_valid(_player_node) else Vector3.ZERO
 		var candidates: Array[Dictionary] = []
 		for t in alive_troopers:
-			if t != _player_node and is_instance_valid(t):
+			if t != _player_node and int(t.get("peer_id")) == 0 and is_instance_valid(t):
 				candidates.append({"node": t, "d2": t.global_position.distance_squared_to(ref_pos)})
 		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) > float(b["d2"]))
 		var removed := 0
@@ -1924,12 +2279,15 @@ func _sync_trooper_count_live() -> void:
 			var victim := candidates[i]["node"] as Node3D
 			if victim == null or not is_instance_valid(victim):
 				continue
+			var vname := String(victim.name)
 			_trooper_nodes.erase(victim)
 			_char_mesh_cache.erase(victim.get_instance_id())
 			var rs: Variant = victim.get("ragdoll_system")
 			if rs != null and is_instance_valid(rs):
 				rs.call("cleanup")
 			victim.queue_free()
+			if NetworkManager.is_online and multiplayer.is_server():
+				rpc("_rpc_despawn_actor", vname)
 			removed += 1
 		if removed > 0:
 			MatchManager.adjust_trooper_alive(-removed)
@@ -1948,15 +2306,17 @@ func _get_spawn_entry(spawns: Array[Dictionary], index: int, fallback_pos: Vecto
 	return {"pos": pos, "yaw": float(base.get("yaw", 0.0))}
 
 
-func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_player_unit: bool, peer_id: int, slot_idx: int) -> Node3D:
+func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_unit: bool, peer_id: int, slot_idx: int, forced_name: String = "") -> Node3D:
 	if _jedi_scene == null:
 		return null
 	var jedi := _jedi_scene.instantiate() as Node3D
 	if jedi == null:
 		return null
 
-	jedi.name = "Jedi_Player" if is_player_unit else "Jedi_Bot_%d" % slot_idx
-	_preconfigure_character(jedi, "jedi", is_player_unit, peer_id)
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local_unit := is_human_unit and (not NetworkManager.is_online or peer_id == local_peer_id)
+	jedi.name = forced_name if not forced_name.is_empty() else "Jedi_%d" % slot_idx
+	_preconfigure_character(jedi, "jedi", is_human_unit, is_local_unit, peer_id)
 	if "jedi_profile" in jedi:
 		jedi.set("jedi_profile", profile)
 	if "profile" in jedi:
@@ -1969,25 +2329,27 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_player_
 	jedi.add_to_group("character")
 	jedi.add_to_group("characters")
 
-	_postconfigure_character(jedi, is_player_unit)
+	_postconfigure_character(jedi, is_human_unit, is_local_unit)
 	_apply_jedi_profile(jedi, profile)
 
-	if not is_player_unit:
+	if NetworkManager.is_authority() and not is_human_unit:
 		_attach_ai(jedi, _jedi_ai_script, "JediAI")
 
 	_jedi_nodes.append(jedi)
 	return jedi
 
 
-func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_player_unit: bool, peer_id: int, slot_idx: int) -> Node3D:
+func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id: int, slot_idx: int, forced_name: String = "", forced_skin_id: String = "") -> Node3D:
 	if _trooper_scene == null:
 		return null
 	var trooper := _trooper_scene.instantiate() as Node3D
 	if trooper == null:
 		return null
 
-	trooper.name = "Trooper_Player_%d" % slot_idx if is_player_unit else "Trooper_Bot_%d" % slot_idx
-	_preconfigure_character(trooper, "trooper", is_player_unit, peer_id)
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local_unit := is_human_unit and (not NetworkManager.is_online or peer_id == local_peer_id)
+	trooper.name = forced_name if not forced_name.is_empty() else "Trooper_%d" % slot_idx
+	_preconfigure_character(trooper, "trooper", is_human_unit, is_local_unit, peer_id, forced_skin_id)
 
 	_actors_root.add_child(trooper)
 	trooper.global_position = spawn_pos
@@ -1997,30 +2359,32 @@ func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_player_unit: bool, peer_i
 	trooper.add_to_group("character")
 	trooper.add_to_group("characters")
 
-	_postconfigure_character(trooper, is_player_unit)
+	_postconfigure_character(trooper, is_human_unit, is_local_unit)
 
-	if not is_player_unit:
+	if NetworkManager.is_authority() and not is_human_unit:
 		_attach_ai(trooper, _trooper_ai_script, "TrooperAI")
 
 	_trooper_nodes.append(trooper)
 	return trooper
 
 
-func _preconfigure_character(unit: Node3D, team_name: String, is_player_unit: bool, peer_id: int) -> void:
+func _preconfigure_character(unit: Node3D, team_name: String, is_human_unit: bool, is_local_unit: bool, peer_id: int, forced_skin_id: String = "") -> void:
 	if "team" in unit:
 		unit.set("team", team_name)
 	if "is_player_controlled" in unit:
-		unit.set("is_player_controlled", is_player_unit)
+		unit.set("is_player_controlled", is_human_unit)
 	if "is_player" in unit:
-		unit.set("is_player", is_player_unit)
+		unit.set("is_player", is_human_unit)
 	if "is_local_player" in unit:
-		unit.set("is_local_player", is_player_unit)
+		unit.set("is_local_player", is_local_unit)
 	if "is_bot" in unit:
-		unit.set("is_bot", not is_player_unit)
+		unit.set("is_bot", not is_human_unit)
 	if "peer_id" in unit:
 		unit.set("peer_id", peer_id)
 	if team_name == "trooper" and "trooper_skin_id" in unit:
-		if is_player_unit:
+		if not forced_skin_id.is_empty():
+			unit.set("trooper_skin_id", forced_skin_id)
+		elif is_local_unit:
 			unit.set("trooper_skin_id", GameConfig.player_trooper_skin)
 		elif GameConfig.randomize_npc_trooper_skins and not GameConfig.CLONE_SKIN_CATALOG.is_empty():
 			var skin_idx := _rng.randi_range(0, GameConfig.CLONE_SKIN_CATALOG.size() - 1)
@@ -2029,12 +2393,12 @@ func _preconfigure_character(unit: Node3D, team_name: String, is_player_unit: bo
 			unit.set("trooper_skin_id", "standard_501st")
 
 
-func _postconfigure_character(unit: Node3D, is_player_unit: bool) -> void:
+func _postconfigure_character(unit: Node3D, is_human_unit: bool, is_local_unit: bool) -> void:
 	if unit.has_method("set_is_player"):
-		unit.call("set_is_player", is_player_unit)
+		unit.call("set_is_player", is_human_unit)
 	if unit.has_method("set_player_controlled"):
-		unit.call("set_player_controlled", is_player_unit)
-	_set_character_camera_active(unit, is_player_unit)
+		unit.call("set_player_controlled", is_human_unit)
+	_set_character_camera_active(unit, is_local_unit)
 
 
 func _apply_jedi_profile(jedi: Node3D, profile: Dictionary) -> void:
@@ -2139,20 +2503,27 @@ func _monitor_player_vitality() -> void:
 
 
 func _on_respawn_requested(_team_to_spawn: String, is_player_respawn: bool, peer_id: int) -> void:
-	if not MatchManager.match_active:
+	if not MatchManager.match_active or not NetworkManager.is_authority():
 		return
 	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
 	var is_local := is_player_respawn and (not NetworkManager.is_online or peer_id == local_peer_id)
 
 	var spawn_data := _pick_safe_trooper_spawn()
-	var respawn_idx := Time.get_ticks_msec() % 100000
+	_next_respawn_uid += 1
+	var skin_override := GameConfig.player_trooper_skin if is_local else ""
 	var new_trooper := _spawn_trooper(
 		spawn_data["pos"],
 		float(spawn_data["yaw"]),
-		is_local,
+		is_player_respawn,
 		peer_id if is_player_respawn else 0,
-		respawn_idx
+		_next_respawn_uid,
+		"Trooper_R_%d" % _next_respawn_uid,
+		skin_override
 	)
+	if is_player_respawn and new_trooper != null and peer_id > 0:
+		_peer_assigned_actor[peer_id] = new_trooper
+	if NetworkManager.is_online and multiplayer.is_server() and new_trooper != null:
+		rpc("_rpc_spawn_actor", _serialize_actor(new_trooper))
 
 	if is_local and new_trooper != null:
 		# Dead Jedi (or dead Trooper) seamlessly takes control of their newly spawned 501st Clone Trooper
