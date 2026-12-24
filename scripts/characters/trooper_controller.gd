@@ -40,6 +40,7 @@ const WEAPONS_MANIFEST_PATH := "res://assets/weapons/weapons_manifest.json"
 const BOLT_SCENE_PATH := "res://scenes/combat/blaster_bolt.tscn"
 const CLONE_MODEL_NODE_NAME := "Clone501st"
 const DEFAULT_SKIN_ID := "standard_501st"
+const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 ## Accepted key aliases for per-material texture overrides in skin entries.
 const SKIN_TEXTURE_SLOT_ALIASES := {
@@ -888,6 +889,16 @@ func _post_move(delta: float) -> void:
 	_update_footsteps(delta)
 
 
+func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
+	super(amount, attacker, hit_pos, knockback)
+	if NetworkManager.is_authority():
+		BattleDirectorScript.report_event("damage", global_position)
+		if not is_player_controlled:
+			var ai := get_node_or_null("TrooperAI")
+			if ai != null and ai.has_method("on_damaged"):
+				ai.call("on_damaged", attacker)
+
+
 func _on_death(killer: Node) -> void:
 	super(killer)
 	_interrupt_actions()
@@ -1522,6 +1533,8 @@ func _try_fire() -> bool:
 	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.call("report_noise", origin, 35.0, team)
+	if NetworkManager.is_authority():
+		BattleDirectorScript.report_event("gunfire", origin)
 	weapon_fired.emit(origin, dir)
 	return true
 
@@ -2024,7 +2037,12 @@ func ai_set_flashlight(enabled: bool) -> void:
 
 
 func ai_take_cover(preferred_dir: Vector3 = Vector3.ZERO) -> bool:
-	return take_cover(preferred_dir)
+	var ok := take_cover(preferred_dir)
+	if ok:
+		_ai_move = Vector3.ZERO
+		_ai_sprint = false
+		_move_input = Vector2.ZERO
+	return ok
 
 
 func ai_exit_cover() -> void:

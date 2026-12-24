@@ -92,9 +92,9 @@ func probe_cover(body: CharacterBody3D, forward: Vector3) -> Dictionary:
 		fwd = Vector3.FORWARD
 	var origin := body.global_position
 	var best_score := INF
-	# Preference order: forward, +/-45, +/-90, +/-135, back.
-	var offsets: Array[float] = [0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
-	for i in PROBE_DIRECTIONS:
+	# Preference order: forward, +/-22.5, +/-45, +/-90, +/-135, back for crisp pillar/prop acquisition.
+	var offsets: Array[float] = [0.0, 22.5, -22.5, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0]
+	for i in offsets.size():
 		var dir := fwd.rotated(Vector3.UP, deg_to_rad(offsets[i])).normalized()
 		var candidate := _probe_direction(space, origin, dir)
 		if candidate["type"] == "none":
@@ -240,10 +240,10 @@ func update_cover(body: CharacterBody3D, move_input: Vector2, is_aiming: bool, d
 		var goal := cover_point + cover_normal * SURFACE_OFFSET
 		var to_goal := goal - body.global_position
 		to_goal.y = 0.0
-		if to_goal.length() <= 0.14 or _approach_timer > 0.9:
+		if to_goal.length() <= 0.16 or _approach_timer > 1.15:
 			_approaching = false
 			_anchor = body.global_position
-			if to_goal.length() > 0.6:
+			if to_goal.length() > 0.95:
 				exit_cover("blocked_approach")
 				return {"active": false, "detach": true, "velocity": Vector3.ZERO}
 		else:
@@ -428,7 +428,7 @@ func _set_peek(state: String) -> void:
 
 func _surface_at(space: PhysicsDirectSpaceState3D, pos: Vector3, height: float) -> Dictionary:
 	var from := pos + Vector3.UP * height + cover_normal * 0.05
-	var hit := _ray(space, from, from - cover_normal * (SURFACE_OFFSET + 0.75))
+	var hit := _ray(space, from, from - cover_normal * (SURFACE_OFFSET + 0.95))
 	if hit.is_empty():
 		return {}
 	if absf((hit["normal"] as Vector3).y) > MAX_NORMAL_Y:

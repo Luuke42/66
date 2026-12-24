@@ -22,6 +22,7 @@ const NIGHT_SKY_SHADER_PATH := "res://assets/shaders/coruscant_night_sky.gdshade
 const SKYBOX_PANO_PATH := "res://assets/environment/coruscant_skybox_360.jpg"
 const SKYLINE_TOWER_SHADER_PATH := "res://assets/shaders/coruscant_skyline_tower.gdshader"
 const BEACON_SHADER_PATH := "res://assets/shaders/coruscant_beacon.gdshader"
+const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
 const SPARK_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
 
@@ -47,21 +48,27 @@ const PROP_MASS_TABLE := {
 	"republic_crate_tall": 38.0,
 	"holo_table": 44.0,
 	"jedi_statue": 85.0,
-	"burning_debris": 30.0,
+	"burning_debris": 38.0,
+	"burning_arch_keystone": 74.0,
+	"burning_holo_wreck": 46.0,
+	"scorched_gunship_panel": 58.0,
 }
 
 const PROP_FALLBACK_SIZES := {
 	"jedi_crest": Vector3(1.1, 0.22, 1.1),
 	"astromech_r2": Vector3(0.62, 1.02, 0.62),
 	"council_chair": Vector3(0.95, 1.15, 0.92),
-	"broken_pillar_drum": Vector3(1.45, 1.05, 1.45),
+	"broken_pillar_drum": Vector3(1.43, 1.18, 1.37),
 	"archive_bust": Vector3(0.46, 0.72, 0.46),
 	"temple_bench": Vector3(2.2, 0.62, 0.78),
 	"republic_crate_low": Vector3(1.2, 0.88, 0.95),
 	"republic_crate_tall": Vector3(1.25, 1.78, 1.1),
 	"holo_table": Vector3(1.8, 0.96, 1.8),
 	"jedi_statue": Vector3(1.2, 2.3, 1.2),
-	"burning_debris": Vector3(1.4, 0.72, 1.2),
+	"burning_debris": Vector3(2.36, 1.18, 1.53),
+	"burning_arch_keystone": Vector3(2.57, 1.48, 1.76),
+	"burning_holo_wreck": Vector3(2.48, 1.04, 1.33),
+	"scorched_gunship_panel": Vector3(2.73, 1.32, 1.66),
 }
 
 const COVER_PROP_TYPES := [
@@ -72,6 +79,9 @@ const COVER_PROP_TYPES := [
 	"council_chair",
 	"holo_table",
 	"burning_debris",
+	"burning_arch_keystone",
+	"burning_holo_wreck",
+	"scorched_gunship_panel",
 ]
 
 const MAX_FIRE_LIGHTS := 6
@@ -146,6 +156,9 @@ var _traffic_root: Node3D = null
 var _char_mesh_cache: Dictionary = {}
 var _next_respawn_uid: int = 0
 var _peer_assigned_actor: Dictionary = {}
+var _battle_director: Node = null
+var _jedi_hiding_spots: Array[Dictionary] = []
+var _patrol_waypoints: Array[Dictionary] = []
 
 var _jedi_scene: PackedScene
 var _trooper_scene: PackedScene
@@ -207,6 +220,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	MatchManager.stop_match()
 	TrooperAI.reset_squad()
+	BattleDirectorScript.reset()
 	_char_mesh_cache.clear()
 	_peer_assigned_actor.clear()
 	if GameConfig.settings_changed.is_connected(_on_game_settings_changed):
@@ -336,6 +350,30 @@ func get_nearest_cover_anchor(pos: Vector3) -> Vector3:
 	return best_anchor
 
 
+func get_cover_anchors_in_radius(pos: Vector3, radius: float) -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	if _cover_anchors.is_empty() or radius <= 0.0:
+		return result
+	var r2 := radius * radius
+	for i in _cover_anchors.size():
+		var candidate: Vector3 = _cover_anchors[i]
+		if pos.distance_squared_to(candidate) <= r2:
+			result.append(candidate)
+	return result
+
+
+func get_jedi_hiding_spots() -> Array[Dictionary]:
+	return _jedi_hiding_spots.duplicate(true)
+
+
+func get_patrol_waypoints() -> Array[Dictionary]:
+	return _patrol_waypoints.duplicate(true)
+
+
+func get_battle_director() -> Node:
+	return _battle_director
+
+
 func get_jedi_nodes() -> Array[Node3D]:
 	var alive: Array[Node3D] = []
 	for i in range(_jedi_nodes.size() - 1, -1, -1):
@@ -399,6 +437,7 @@ func _ensure_scene_containers() -> void:
 	_actors_root = _get_or_create_node("ActorsRoot", Node3D) as Node3D
 	_world_env = _get_or_create_node("WorldEnvironment", WorldEnvironment) as WorldEnvironment
 	_moon_light = _get_or_create_node("MoonDirectionalLight", DirectionalLight3D) as DirectionalLight3D
+	_battle_director = _get_or_create_node("BattleDirector", BattleDirectorScript)
 
 
 func _get_or_create_node(node_name: String, node_class, parent: Node = self) -> Node:
@@ -877,6 +916,8 @@ func _load_layout_data() -> void:
 				_parse_dark_zones(fallback["dark_stealth_zones"])
 
 	_add_architectural_cover_anchors()
+	_populate_jedi_hiding_spots()
+	_populate_patrol_waypoints()
 
 
 func _parse_layout_dict(data: Dictionary) -> void:
@@ -931,11 +972,17 @@ func _parse_layout_dict(data: Dictionary) -> void:
 				_fire_emitters.append({
 					"pos": _parse_vec3(raw.get("pos", raw.get("position", [0.0, 0.0, 0.0]))),
 					"scale": float(raw.get("scale", raw.get("intensity", 1.0))),
+					"smoke": bool(raw.get("smoke", true)),
+					"radius": float(raw.get("radius", 1.0)),
+					"zone": str(raw.get("zone", "grand_hall")),
 				})
 			else:
 				_fire_emitters.append({
 					"pos": _parse_vec3(raw),
 					"scale": 1.0,
+					"smoke": true,
+					"radius": 1.0,
+					"zone": "grand_hall",
 				})
 
 	if data.has("dark_stealth_zones") and data["dark_stealth_zones"] is Array:
@@ -1151,15 +1198,209 @@ func _build_fallback_layout_dict() -> Dictionary:
 
 
 func _add_architectural_cover_anchors() -> void:
-	# Colonnade pillar cover positions along Grand Hall + wing entries
-	for z_val in [-18.0, -10.0, -2.0, 6.0, 14.0]:
-		_cover_anchors.append(Vector3(-8.2, 0.0, z_val))
-		_cover_anchors.append(Vector3(8.2, 0.0, z_val))
-	_cover_anchors.append(Vector3(-18.0, 0.0, -4.0))
-	_cover_anchors.append(Vector3(18.0, 0.0, -4.0))
-	_cover_anchors.append(Vector3(0.0, 0.0, -28.0))
-	_cover_anchors.append(Vector3(-12.0, 0.0, 28.0))
-	_cover_anchors.append(Vector3(12.0, 0.0, 28.0))
+	# Multi-zone stand-off cover anchors (~1.05 m outside colliders, clear of solid geometry)
+	# 1. Enlarged Grand Hall (40x76m): 16 hero columns (X=+/-6.15, walkway Y=0.40, side aisles Y=0.0)
+	for z_val in [-30.0, -21.4, -12.8, -4.2, 4.2, 12.8, 21.4, 30.0]:
+		_cover_anchors.append(Vector3(-4.45, 0.40, z_val))
+		_cover_anchors.append(Vector3(4.45, 0.40, z_val))
+		_cover_anchors.append(Vector3(-7.85, 0.0, z_val))
+		_cover_anchors.append(Vector3(7.85, 0.0, z_val))
+
+	# Grand Hall 8 Jedi Statues (X=+/-10.05, plinth radius 1.18) -> north/south stand-off
+	for z_val in [-23.0, -9.0, 9.0, 23.0]:
+		_cover_anchors.append(Vector3(-10.05, 0.0, z_val + 1.95))
+		_cover_anchors.append(Vector3(10.05, 0.0, z_val + 1.95))
+		_cover_anchors.append(Vector3(-10.05, 0.0, z_val - 1.95))
+		_cover_anchors.append(Vector3(10.05, 0.0, z_val - 1.95))
+
+	# Grand Hall outer colonnade piers (X=+/-13.05) -> inward stand-off
+	for z_val in [-25.5, -14.5, 14.5, 25.5]:
+		_cover_anchors.append(Vector3(-11.65, 0.0, z_val))
+		_cover_anchors.append(Vector3(11.65, 0.0, z_val))
+
+	# 2. South Breach rubble flanks (clear of rubble colliders)
+	for pt in [
+		Vector3(-5.6, 0.0, 32.5), Vector3(5.8, 0.0, 32.1),
+		Vector3(-9.8, 0.0, 31.0), Vector3(9.6, 0.0, 30.4),
+		Vector3(-4.5, 0.40, 27.9), Vector3(8.4, 0.0, 25.4),
+		Vector3(-5.6, 0.0, 36.8), Vector3(5.8, 0.0, 36.4),
+	]:
+		_cover_anchors.append(pt)
+
+	# 3. Exterior Terrace & Processional Causeway low cover walls
+	for pt in [
+		Vector3(-18.5, 0.0, 45.2), Vector3(18.5, 0.0, 45.2),
+		Vector3(-18.5, 0.0, 47.8), Vector3(18.5, 0.0, 47.8),
+		Vector3(-5.6, -2.40, 77.2), Vector3(5.6, -2.40, 77.2),
+		Vector3(-5.6, -2.40, 79.8), Vector3(5.6, -2.40, 79.8),
+		Vector3(-5.6, -2.40, 85.7), Vector3(5.6, -2.40, 85.7),
+		Vector3(-5.6, -2.40, 88.3), Vector3(5.6, -2.40, 88.3),
+	]:
+		_cover_anchors.append(pt)
+
+	# 4. Jedi Archives (Library): central reading islands + nave colonnade piers
+	for rx in [28.0, 34.4, 40.6]:
+		_cover_anchors.append(Vector3(rx, 0.0, -2.25))
+		_cover_anchors.append(Vector3(rx, 0.0, 2.25))
+	for cx in [27.5, 35.5, 43.5]:
+		_cover_anchors.append(Vector3(cx, 0.0, -4.15))
+		_cover_anchors.append(Vector3(cx, 0.0, 4.15))
+
+	# 5. High Council Chamber bridge piers & portal jambs
+	for pt in [
+		Vector3(-3.55, 0.80, -39.5), Vector3(3.55, 0.80, -39.5),
+		Vector3(-3.55, 1.10, -43.0), Vector3(3.55, 1.10, -43.0),
+		Vector3(-4.20, 1.20, -46.8), Vector3(4.20, 1.20, -46.8),
+		Vector3(-5.80, 1.20, -52.0), Vector3(5.80, 1.20, -52.0),
+	]:
+		_cover_anchors.append(pt)
+
+	# 6. Map Room & Dark Meditation Cloisters low partitions + north amphitheater columns
+	for pt in [
+		Vector3(-28.2, 0.0, 11.9), Vector3(-34.0, 0.0, 11.9),
+		Vector3(-39.8, 0.0, 6.6), Vector3(-39.8, 0.0, 9.0),
+		Vector3(-34.0, 0.0, 2.0), Vector3(-34.0, 0.0, 4.4),
+		Vector3(-25.5, 0.0, -5.2), Vector3(-31.0, 0.0, -5.2),
+		Vector3(-37.0, 0.0, -5.2), Vector3(-42.5, 0.0, -5.2),
+	]:
+		_cover_anchors.append(pt)
+
+	# 7. East Training Wing (Dojo ring columns + SE Guardhouse half-walls)
+	for k in 8:
+		var ang := float(k) * PI * 0.25
+		_cover_anchors.append(Vector3(64.0 + cos(ang) * 8.2, 0.0, sin(ang) * 8.2))
+	for pt in [
+		Vector3(26.5, 0.0, 23.3), Vector3(33.5, 0.0, 23.3), Vector3(45.5, 0.0, 23.3),
+		Vector3(30.0, 0.0, 31.0), Vector3(37.5, 0.0, 31.0), Vector3(48.5, 0.0, 31.0),
+	]:
+		_cover_anchors.append(pt)
+
+	# 8. West Sanctum & Healing Halls + NW Reflection Rotunda
+	for pt in [
+		Vector3(-54.0, 0.0, -8.0), Vector3(-66.0, 0.0, -8.0), Vector3(-72.0, 0.0, -8.0),
+		Vector3(-54.0, 0.0, -12.0), Vector3(-66.0, 0.0, -12.0),
+		Vector3(-40.0, 0.0, -26.2), Vector3(-40.0, 0.0, -36.8),
+		Vector3(-34.7, 0.0, -31.5), Vector3(-45.3, 0.0, -31.5),
+	]:
+		_cover_anchors.append(pt)
+
+	# 9. Black Vault (Darkened Training Chamber, Y=-6.8): colonnade pillars around dueling circle
+	for pt in [
+		Vector3(-62.5, -6.8, 15.5), Vector3(-62.5, -6.8, 7.0),
+		Vector3(-58.5, -6.8, 14.0), Vector3(-46.0, -6.8, 15.5),
+		Vector3(-46.0, -6.8, 7.0), Vector3(-46.0, -6.8, -1.5),
+		Vector3(-55.5, -6.8, 0.0), Vector3(-48.0, -6.8, 0.0),
+	]:
+		_cover_anchors.append(pt)
+
+
+func _populate_jedi_hiding_spots() -> void:
+	# Curated shadow sanctuary spots verified clear of shelves, baffles, columns, and training dummies.
+	_jedi_hiding_spots = [
+		{
+			"id": "archives_damaged_west_stacks",
+			"zone": "archives",
+			"pos": Vector3(29.5, 0.0, 8.1),
+			"ambush_dir": Vector3(0.0, 0.0, -1.0),
+		},
+		{
+			"id": "archives_damaged_mid_stacks",
+			"zone": "archives",
+			"pos": Vector3(33.5, 0.0, 8.1),
+			"ambush_dir": Vector3(0.0, 0.0, -1.0),
+		},
+		{
+			"id": "archives_east_glowing_stacks",
+			"zone": "archives",
+			"pos": Vector3(45.2, 0.0, -7.8),
+			"ambush_dir": Vector3(0.0, 0.0, 1.0),
+		},
+		{
+			"id": "archives_north_mezzanine_alcove",
+			"zone": "archives",
+			"pos": Vector3(37.5, 4.6, -7.8),
+			"ambush_dir": Vector3(0.0, 0.0, 1.0),
+		},
+		{
+			"id": "black_vault_dueling_south",
+			"zone": "black_vault",
+			"pos": Vector3(-52.0, -6.8, 12.2),
+			"ambush_dir": Vector3(0.0, 0.0, -1.0),
+		},
+		{
+			"id": "black_vault_west_colonnade",
+			"zone": "black_vault",
+			"pos": Vector3(-64.5, -6.8, 3.2),
+			"ambush_dir": Vector3(0.0, 0.0, 1.0),
+		},
+		{
+			"id": "black_vault_south_alcove",
+			"zone": "black_vault",
+			"pos": Vector3(-55.0, -6.8, 11.5),
+			"ambush_dir": Vector3(0.3, 0.0, -0.95).normalized(),
+		},
+		{
+			"id": "map_room_dark_cloister",
+			"zone": "map_room",
+			"pos": Vector3(-39.8, 0.0, 10.4),
+			"ambush_dir": Vector3(1.0, 0.0, 0.0),
+		},
+		{
+			"id": "map_room_west_bypass",
+			"zone": "map_room",
+			"pos": Vector3(-44.8, 0.0, -2.5),
+			"ambush_dir": Vector3(1.0, 0.0, 0.0),
+		},
+		{
+			"id": "west_sanctum_shadow_gallery",
+			"zone": "west_sanctum",
+			"pos": Vector3(-36.0, 0.0, 29.0),
+			"ambush_dir": Vector3(0.0, 0.0, -1.0),
+		},
+	]
+
+
+func _validate_jedi_hiding_spots_on_navmesh() -> void:
+	if _nav_region == null or not is_instance_valid(_nav_region) or not _nav_region.is_inside_tree():
+		return
+	if DisplayServer.get_name() == "headless":
+		return
+	var map_rid := _nav_region.get_navigation_map()
+	if not map_rid.is_valid() or NavigationServer3D.map_get_iteration_id(map_rid) == 0:
+		return
+	for i in _jedi_hiding_spots.size():
+		var spot: Dictionary = _jedi_hiding_spots[i]
+		var orig: Vector3 = spot["pos"]
+		var snapped := NavigationServer3D.map_get_closest_point(map_rid, orig)
+		# Keep multi-floor elevation integrity (Black Vault Y=-6.8, Mezzanine Y=4.6).
+		if absf(snapped.y - orig.y) <= 1.0 and Vector2(snapped.x - orig.x, snapped.z - orig.z).length() <= 2.2:
+			spot["pos"] = snapped
+			_jedi_hiding_spots[i] = spot
+
+
+func _populate_patrol_waypoints() -> void:
+	# Multi-wing sweep routes for 501st Clone Trooper teams, explicitly including Archives & Black Vault.
+	_patrol_waypoints = [
+		{"zone": "grand_hall", "pos": Vector3(0.0, 0.4, 8.0)},
+		{"zone": "grand_hall", "pos": Vector3(-8.5, 0.0, -6.0)},
+		{"zone": "grand_hall", "pos": Vector3(8.5, 0.0, -14.0)},
+		{"zone": "grand_hall", "pos": Vector3(0.0, 0.4, -26.0)},
+		{"zone": "archives", "pos": Vector3(24.5, 0.0, 0.0)},
+		{"zone": "archives", "pos": Vector3(31.5, 0.0, 5.2)},
+		{"zone": "archives", "pos": Vector3(38.0, 0.0, -3.5)},
+		{"zone": "archives", "pos": Vector3(44.0, 0.0, 3.5)},
+		{"zone": "map_room", "pos": Vector3(-26.0, 0.0, -4.0)},
+		{"zone": "map_room", "pos": Vector3(-34.0, 0.0, 8.5)},
+		{"zone": "map_room", "pos": Vector3(-42.5, 0.0, 0.0)},
+		{"zone": "black_vault", "pos": Vector3(-59.5, -3.4, 4.0)},
+		{"zone": "black_vault", "pos": Vector3(-51.5, -6.8, 7.0)},
+		{"zone": "black_vault", "pos": Vector3(-58.0, -6.8, 11.5)},
+		{"zone": "council", "pos": Vector3(0.0, 1.2, -46.0)},
+		{"zone": "east_training", "pos": Vector3(56.0, 0.0, 0.0)},
+		{"zone": "east_training", "pos": Vector3(36.0, 0.0, 27.5)},
+		{"zone": "west_sanctum", "pos": Vector3(-58.0, 0.0, -9.5)},
+		{"zone": "west_sanctum", "pos": Vector3(-38.0, 0.0, 27.0)},
+	]
 
 
 # ------------------------------------------------------------------------------
@@ -1569,7 +1810,17 @@ func _spawn_physics_props() -> void:
 		prop_node.rotation.y = float(anchor.get("yaw", 0.0))
 
 		if COVER_PROP_TYPES.has(prop_type):
-			_cover_anchors.append(spawn_pos)
+			var yaw_rad := float(anchor.get("yaw", 0.0))
+			var basis_y := Basis(Vector3.UP, yaw_rad)
+			var standoff_x := maxf(1.15, box.size.x * 0.5 + 0.58)
+			var standoff_z := maxf(1.15, box.size.z * 0.5 + 0.58)
+			for local_off in [
+				Vector3(standoff_x, 0.0, 0.0),
+				Vector3(-standoff_x, 0.0, 0.0),
+				Vector3(0.0, 0.0, standoff_z),
+				Vector3(0.0, 0.0, -standoff_z),
+			]:
+				_cover_anchors.append(spawn_pos + basis_y * local_off)
 
 
 func _attach_fallback_prop_mesh(parent: Node3D, prop_type: String, size: Vector3) -> void:
@@ -1654,10 +1905,14 @@ func _spawn_fire_emitters() -> void:
 		var cast_light := lights_used < max_lights
 		if cast_light:
 			lights_used += 1
+		var is_exterior := str(spec.get("zone", "grand_hall")) == "terrace_skyline"
 		var fire_node: Node3D = VfxManager.create_fire_node(
 			spec["pos"],
 			float(spec.get("scale", 1.0)),
-			cast_light
+			cast_light,
+			bool(spec.get("smoke", true)),
+			float(spec.get("radius", 1.0)),
+			is_exterior
 		)
 		fire_node.name = "TempleFire_%d" % i
 		_vfx_root.add_child(fire_node)
@@ -2262,7 +2517,10 @@ func _tick_distant_siege_audio(delta: float) -> void:
 	_siege_echo_timer -= delta
 	if _siege_echo_timer > 0.0:
 		return
-	_siege_echo_timer = _rng.randf_range(6.5, 13.0)
+	var phase_params := BattleDirectorScript.get_phase_params()
+	var echo_min := float(phase_params.get("echo_interval_min", 8.0))
+	var echo_max := float(phase_params.get("echo_interval_max", 14.0))
+	_siege_echo_timer = _rng.randf_range(echo_min, echo_max)
 	var wing_anchors := [
 		Vector3(-85.0, 6.0, -40.0),
 		Vector3(90.0, 8.0, -35.0),
@@ -2678,6 +2936,7 @@ func _setup_navigation() -> void:
 
 func _on_nav_bake_finished() -> void:
 	TrooperAI.set_nav_baked(true)
+	_validate_jedi_hiding_spots_on_navmesh()
 
 
 func _bake_navmesh_deferred() -> void:
@@ -2720,6 +2979,7 @@ func _add_looping_ambient(sfx_name: String, volume_db: float) -> void:
 
 func _start_new_match() -> void:
 	TrooperAI.reset_squad()
+	BattleDirectorScript.reset()
 	_jedi_nodes.clear()
 	_trooper_nodes.clear()
 	_char_mesh_cache.clear()
@@ -3167,6 +3427,8 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_u
 	var is_local_unit := is_human_unit and (not NetworkManager.is_online or peer_id == local_peer_id)
 	jedi.name = forced_name if not forced_name.is_empty() else "Jedi_%d" % slot_idx
 	_preconfigure_character(jedi, "jedi", is_human_unit, is_local_unit, peer_id)
+	if not is_human_unit and (slot_idx % 4 == 1 or slot_idx % 4 == 3) and "ignite_on_spawn" in jedi:
+		jedi.set("ignite_on_spawn", false)
 	if "jedi_profile" in jedi:
 		jedi.set("jedi_profile", profile)
 	if "profile" in jedi:
@@ -3181,9 +3443,13 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_u
 
 	_postconfigure_character(jedi, is_human_unit, is_local_unit)
 	_apply_jedi_profile(jedi, profile)
+	if jedi.has_signal("died") and not jedi.is_connected("died", _on_actor_died):
+		jedi.connect("died", _on_actor_died)
 
 	if NetworkManager.is_authority() and not is_human_unit:
-		_attach_ai(jedi, _jedi_ai_script, "JediAI")
+		var ai_node := _attach_ai(jedi, _jedi_ai_script, "JediAI")
+		if ai_node != null and ai_node.has_method("configure_slot"):
+			ai_node.call("configure_slot", slot_idx)
 
 	_jedi_nodes.append(jedi)
 	return jedi
@@ -3210,6 +3476,8 @@ func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id
 	trooper.add_to_group("characters")
 
 	_postconfigure_character(trooper, is_human_unit, is_local_unit)
+	if trooper.has_signal("died") and not trooper.is_connected("died", _on_actor_died):
+		trooper.connect("died", _on_actor_died)
 
 	if NetworkManager.is_authority() and not is_human_unit:
 		_attach_ai(trooper, _trooper_ai_script, "TrooperAI")
@@ -3279,15 +3547,24 @@ func _apply_jedi_profile(jedi: Node3D, profile: Dictionary) -> void:
 				saber.call("set_blade_color", blade_col)
 
 
-func _attach_ai(unit: Node3D, ai_script: Script, ai_node_name: String) -> void:
+func _attach_ai(unit: Node3D, ai_script: Script, ai_node_name: String) -> Node:
 	if ai_script == null:
-		return
-	if unit.get_node_or_null(ai_node_name) != null:
-		return
+		return null
+	var existing := unit.get_node_or_null(ai_node_name)
+	if existing != null:
+		return existing
 	var ai := Node.new()
 	ai.name = ai_node_name
 	ai.set_script(ai_script)
 	unit.add_child(ai)
+	return ai
+
+
+func _on_actor_died(actor: Node, _killer: Node) -> void:
+	if not NetworkManager.is_authority():
+		return
+	var pos := (actor as Node3D).global_position if (actor is Node3D and is_instance_valid(actor)) else Vector3.ZERO
+	BattleDirectorScript.report_event("kill", pos)
 
 
 func _set_character_camera_active(unit: Node3D, active: bool) -> void:

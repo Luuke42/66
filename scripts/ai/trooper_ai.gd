@@ -25,15 +25,17 @@ const FLASHLIGHT_CONE_DOT := 0.85
 const FLASHLIGHT_CONE_RANGE := 22.0
 const HEARING_RANGE := 6.0
 const FOV_DOT := 0.34
-const ENGAGE_MIN := 12.0
-const ENGAGE_MAX := 25.0
+const ENGAGE_MIN := 10.0
+const ENGAGE_MAX := 24.0
 const EVADE_RANGE := 4.5
 const EVADE_EXIT_RANGE := 7.0
 const MELEE_RANGE := 1.7
-const COVER_MAX_TRAVEL := 16.0
-const COVER_MIN_TARGET_DIST := 8.0
+const COVER_MAX_TRAVEL := 18.0
+const COVER_MIN_TARGET_DIST := 6.5
 const COVER_MAX_TARGET_DIST := 26.0
-const COVER_ABORT_DIST := 7.0
+const COVER_IDEAL_MIN := 9.0
+const COVER_IDEAL_MAX := 24.0
+const COVER_ABORT_DIST := 5.5
 const MEMORY_TIME := 6.0
 const CALLOUT_RANGE := 45.0
 const CALLOUT_TTL := 10.0
@@ -45,6 +47,7 @@ const LOS_MASK := 1 | 4
 const GRAND_HALL_FALLBACK := Vector3(0.0, 0.0, -8.0)
 const SEPARATION_RADIUS := 1.6
 const MAX_ADVANCERS := 6
+const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 ## Squad-wide shared tactical state (reset cleanly between matches via reset_squad()).
 static var _callout_pos: Vector3 = Vector3.ZERO
@@ -91,9 +94,16 @@ var _melee_cd: float = 0.0
 var _vault_cd: float = 0.0
 var _cover_retry_t: float = 0.0
 var _cover_goal: Vector3 = Vector3.ZERO
+var _cover_wall_dir: Vector3 = Vector3.FORWARD
 var _cover_travel_t: float = 0.0
 var _cover_phase: String = "hide"
 var _cover_phase_t: float = 0.0
+var _cover_wait_t: float = 0.0
+var _under_fire_t: float = 0.0
+var _last_hp: float = -1.0
+var _bound_t: float = 0.0
+var _patrol_wing_cursor: int = 0
+var _patrol_overwatch_cover: bool = false
 var _burst_left: int = 0
 var _burst_cd: float = 0.0
 var _no_los_t: float = 0.0
@@ -154,6 +164,9 @@ func _ready() -> void:
 	if AudioManager.has_signal("noise_reported") and not AudioManager.noise_reported.is_connected(_on_noise_reported):
 		AudioManager.noise_reported.connect(_on_noise_reported)
 	_squad_slot_idx = abs(trooper.get_instance_id()) % 12
+	_patrol_wing_cursor = (_squad_slot_idx / 2) * 3
+	_last_hp = trooper.health
+	_bound_t = _rng.randf_range(1.5, 3.5)
 	_think_t = _rng.randf_range(0.0, THINK_INTERVAL)
 	_stuck_ref = trooper.global_position
 	call_deferred("_init_opening_wave_hold")
@@ -258,8 +271,14 @@ func _tick(delta: float) -> void:
 	_obs_cd = maxf(_obs_cd - delta, 0.0)
 	_engage_nav_cd = maxf(_engage_nav_cd - delta, 0.0)
 	_nav_probe_cd = maxf(_nav_probe_cd - delta, 0.0)
+	_under_fire_t = maxf(_under_fire_t - delta, 0.0)
+	_bound_t = maxf(_bound_t - delta, 0.0)
+	# Bulletproof taking-fire cover reflex even if health drops directly.
+	if _last_hp >= 0.0 and trooper.health < _last_hp - 0.1:
+		on_damaged(null)
+	_last_hp = trooper.health
 	if _opening_hold_t > 0.0:
-		if target_visible or trooper.health < trooper.max_health:
+		if target_visible or trooper.health < trooper.max_health or _under_fire_t > 0.0:
 			_opening_hold_t = 0.0
 		else:
 			_opening_hold_t = maxf(_opening_hold_t - delta, 0.0)
@@ -267,6 +286,45 @@ func _tick(delta: float) -> void:
 		_track_time += delta
 	else:
 		_track_time = maxf(_track_time - delta * 2.0, 0.0)
+
+
+## Immediate taking-fire / ally-hit cover reflex: drops retry timer and snaps squadmates toward cover.
+func on_damaged(attacker: Node = null) -> void:
+	if trooper == null or not is_instance_valid(trooper) or trooper.is_dead:
+		return
+	_cover_retry_t = 0.0
+	_under_fire_t = 4.0
+	_opening_hold_t = 0.0
+	_patrol_pause_t = 0.0
+	if attacker is Node3D and is_instance_valid(attacker) and str(attacker.get("team")) == "jedi" and not _is_dead(attacker):
+		target = attacker as Node3D
+		last_known_pos = target.global_position
+		last_seen_time = _clock
+		_callout_pos = last_known_pos
+		_callout_time = _clock
+	# Alert nearby squadmates within 10 m so they also duck for cover immediately.
+	var my_pos := trooper.global_position
+	for ally in _get_troopers():
+		if ally == trooper or ally.global_position.distance_squared_to(my_pos) > 100.0:
+			continue
+		var ally_ai := ally.get_node_or_null("TrooperAI")
+		if ally_ai != null and ally_ai.has_method("on_ally_hit_nearby"):
+			ally_ai.call("on_ally_hit_nearby", my_pos, attacker)
+	if state != State.IN_COVER and state != State.EVADE and state != State.MELEE and state != State.SEEK_COVER:
+		if target != null and is_instance_valid(target) and _pick_cover():
+			_set_state(State.SEEK_COVER)
+
+
+func on_ally_hit_nearby(_ally_pos: Vector3, attacker: Node = null) -> void:
+	if trooper == null or not is_instance_valid(trooper) or trooper.is_dead:
+		return
+	_cover_retry_t = 0.0
+	_under_fire_t = maxf(_under_fire_t, 2.8)
+	_opening_hold_t = 0.0
+	if target == null and attacker is Node3D and is_instance_valid(attacker) and str(attacker.get("team")) == "jedi" and not _is_dead(attacker):
+		target = attacker as Node3D
+		last_known_pos = target.global_position
+		last_seen_time = _clock
 
 
 # -----------------------------------------------------------------------------
@@ -302,6 +360,7 @@ func _perceive() -> void:
 		if not target_visible:
 			var diff := clampf(float(GameConfig.difficulty) / 2.0, 0.0, 1.0)
 			_react_delay = maxf(_react_delay, lerpf(0.6, 0.25, diff))
+			BattleDirectorScript.report_event("contact", best.global_position)
 		target = best
 		target_visible = true
 		last_known_pos = best.global_position
@@ -316,10 +375,16 @@ func _perceive() -> void:
 
 
 func _detection_range_for(j: Node3D, dist: float) -> float:
+	var in_dark := false
 	if level != null and level.has_method("is_position_in_dark_zone"):
-		if bool(level.call("is_position_in_dark_zone", j.global_position)):
-			if not _saber_ignited(j) and not _illuminated_by_flashlight(j, dist):
-				return STEALTH_DETECTION_RANGE
+		in_dark = bool(level.call("is_position_in_dark_zone", j.global_position))
+	var jedi_ai := j.get_node_or_null("JediAI")
+	var hiding_stealth := jedi_ai != null and jedi_ai.has_method("get_state_name") and str(jedi_ai.call("get_state_name")) == "HIDE_AMBUSH"
+	var lit_by_beam := _illuminated_by_flashlight(j, dist)
+	if lit_by_beam and hiding_stealth and _has_los(j) and jedi_ai.has_method("on_flashlight_spotted"):
+		jedi_ai.call("on_flashlight_spotted", trooper)
+	if (in_dark or hiding_stealth) and not _saber_ignited(j) and not lit_by_beam:
+		return STEALTH_DETECTION_RANGE
 	return DETECTION_RANGE
 
 
@@ -466,14 +531,15 @@ func _decide() -> void:
 		return
 	_release_token()
 	target = null
-	if _clock - _callout_time < CALLOUT_TTL and trooper.global_position.distance_to(_callout_pos) < CALLOUT_RANGE:
+	var callout_radius := float(BattleDirectorScript.get_phase_params().get("callout_radius", CALLOUT_RANGE))
+	if _clock - _callout_time < CALLOUT_TTL and trooper.global_position.distance_to(_callout_pos) < callout_radius:
 		if trooper.is_in_cover():
 			trooper.ai_exit_cover()
 		_release_anchor()
 		_advance_goal = _callout_pos
 		_set_state(State.ADVANCE)
 		return
-	if trooper.is_in_cover():
+	if trooper.is_in_cover() and not _patrol_overwatch_cover:
 		trooper.ai_exit_cover()
 	_release_anchor()
 	_set_state(State.PATROL)
@@ -482,11 +548,16 @@ func _decide() -> void:
 func _set_state(s: State) -> void:
 	if s == state:
 		return
+	if state == State.PATROL and _patrol_overwatch_cover:
+		_patrol_overwatch_cover = false
+		if trooper != null and trooper.is_in_cover() and s != State.IN_COVER:
+			trooper.ai_exit_cover()
 	state = s
 	match s:
 		State.IN_COVER:
 			_cover_phase = "hide"
-			_cover_phase_t = _rng.randf_range(0.5, 1.1)
+			_cover_phase_t = _rng.randf_range(0.55, 1.05)
+			_cover_wait_t = 0.0
 		State.SEEK_COVER:
 			_cover_travel_t = 0.0
 		State.ENGAGE:
@@ -505,62 +576,122 @@ func _is_flanked() -> bool:
 	return (-trooper.cover_system.cover_normal).dot(to_t.normalized()) < -0.1
 
 
-func _pick_cover() -> bool:
-	if target == null:
+func _pick_cover(threat_override: Vector3 = Vector3.ZERO) -> bool:
+	var has_override := threat_override != Vector3.ZERO
+	if target == null and not has_override:
 		return false
 	var my_pos := trooper.global_position
-	var tpos := target.global_position
+	var tpos := threat_override if has_override else target.global_position
 	var to_t := tpos - my_pos
 	to_t.y = 0.0
 	var dir := to_t.normalized() if to_t.length_squared() > 0.01 else Vector3.FORWARD
-	# 1) Usable cover right here, facing the threat.
+
+	# 1) Usable cover right here via local physics probe, facing the threat.
 	var here: Dictionary = trooper.cover_system.probe_cover(trooper, dir)
 	if str(here.get("type", "none")) != "none":
 		var n: Vector3 = here["normal"]
-		if (-n).dot(dir) > 0.3:
+		if (-n).dot(dir) > 0.25 and my_pos.distance_to(tpos) >= COVER_ABORT_DIST:
 			_cover_goal = my_pos
+			_cover_wall_dir = (-n).normalized()
+			_reserved_anchors[trooper.get_instance_id()] = my_pos
 			return true
-	# 2) Level cover anchors sampled around the trooper.
-	if level == null or not level.has_method("get_nearest_cover_anchor"):
-		return false
-	var side := Vector3.UP.cross(dir).normalized()
-	var samples: Array[Vector3] = [
-		my_pos, my_pos + side * 6.0, my_pos - side * 6.0,
-		my_pos + dir * 5.0, my_pos - dir * 5.0, my_pos + (side + dir).normalized() * 7.0,
-		my_pos + (dir - side).normalized() * 7.0,
-	]
+
+	# 2) Gather ALL level cover anchors in travel radius (multi-zone stand-off points).
+	var candidates: Array[Vector3] = []
+	if level != null and level.has_method("get_cover_anchors_in_radius"):
+		candidates = level.call("get_cover_anchors_in_radius", my_pos, COVER_MAX_TRAVEL)
+	elif level != null and level.has_method("get_nearest_cover_anchor"):
+		var side := Vector3.UP.cross(dir).normalized()
+		for s in [
+			my_pos, my_pos + side * 6.0, my_pos - side * 6.0,
+			my_pos + dir * 5.0, my_pos - dir * 5.0,
+			my_pos + (side + dir).normalized() * 7.0,
+			my_pos + (dir - side).normalized() * 7.0,
+		]:
+			var a: Vector3 = level.call("get_nearest_cover_anchor", s)
+			if not a.is_equal_approx(s):
+				candidates.append(a)
+
+	# 3) Local physics-wall fallback probes (handles moved props or minimal test arenas).
+	if candidates.is_empty():
+		candidates = _probe_local_cover_candidates(my_pos, dir)
+
 	var best := Vector3.ZERO
+	var best_wall := dir
 	var best_score := INF
-	var seen: Array[Vector3] = []
-	for s in samples:
-		var a: Vector3 = level.call("get_nearest_cover_anchor", s)
-		if a.is_equal_approx(s):
-			continue # Level returned the query point: no anchors.
-		var dup := false
-		for p in seen:
-			if p.distance_squared_to(a) < 0.25:
-				dup = true
-				break
-		if dup:
+	var min_td := COVER_ABORT_DIST if (_under_fire_t > 0.0 or candidates.size() <= 8) else COVER_MIN_TARGET_DIST
+	var troopers := _get_troopers()
+
+	for a in candidates:
+		if absf(a.y - my_pos.y) > 2.2:
 			continue
-		seen.append(a)
 		var travel := my_pos.distance_to(a)
 		var td := a.distance_to(tpos)
-		if travel > COVER_MAX_TRAVEL or td < COVER_MIN_TARGET_DIST or td > COVER_MAX_TARGET_DIST:
+		if travel > COVER_MAX_TRAVEL or td < min_td or td > COVER_MAX_TARGET_DIST:
 			continue
 		if _anchor_occupied(a):
 			continue
-		if not _cover_blocks_chest_and_peeks(a, tpos):
+		var eval := _evaluate_cover_point(a, tpos)
+		if not bool(eval["ok"]):
 			continue
-		var score := travel + absf(td - 16.0) * 0.35
+		var wall_dir: Vector3 = eval["wall_dir"]
+		# Score: travel cost + ideal range (9..24 m, sweet spot 15.5 m) + squad crossfire spread.
+		var score := travel * 0.85 + absf(td - 15.5) * 0.42
+		if td < COVER_IDEAL_MIN:
+			score += (COVER_IDEAL_MIN - td) * 1.4
+		elif td > COVER_IDEAL_MAX:
+			score += (td - COVER_IDEAL_MAX) * 1.2
+		if travel < 3.5:
+			score -= 2.2
+		# Crossfire spread bonus / bunching penalty relative to squadmates engaging the same threat.
+		var vec_a := _flat(a - tpos)
+		var has_crossfire := false
+		var crowded_line := false
+		for ally in troopers:
+			if ally == trooper or ally.global_position.distance_squared_to(tpos) > 30.0 * 30.0:
+				continue
+			var vec_b := _flat(ally.global_position - tpos)
+			var align := vec_a.dot(vec_b)
+			if align > 0.92:
+				crowded_line = true
+			elif align >= -0.35 and align <= 0.65:
+				has_crossfire = true
+		if has_crossfire:
+			score -= 2.4
+		if crowded_line:
+			score += 3.6
 		if score < best_score:
 			best_score = score
 			best = a
+			best_wall = wall_dir
+
 	if best_score == INF:
 		return false
 	_cover_goal = best
+	_cover_wall_dir = best_wall
 	_reserved_anchors[trooper.get_instance_id()] = best
 	return true
+
+
+func _probe_local_cover_candidates(origin: Vector3, threat_dir: Vector3) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	var space := trooper.get_world_3d().direct_space_state
+	var excl: Array[RID] = [trooper.get_rid()]
+	for ang in [0.0, 30.0, -30.0, 60.0, -60.0, 90.0, -90.0, 135.0, -135.0]:
+		var ray_dir := threat_dir.rotated(Vector3.UP, deg_to_rad(ang)).normalized()
+		var from := origin + Vector3.UP * 0.85
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + ray_dir * 8.0, LOS_MASK, excl))
+		if hit.is_empty():
+			continue
+		var n: Vector3 = hit["normal"]
+		if absf(n.y) > 0.55:
+			continue
+		var fn := _flat(n)
+		if fn == Vector3.ZERO:
+			continue
+		var hp: Vector3 = hit["position"]
+		out.append(Vector3(hp.x, origin.y, hp.z) + fn * 0.85)
+	return out
 
 
 func _release_anchor() -> void:
@@ -568,14 +699,40 @@ func _release_anchor() -> void:
 		_reserved_anchors.erase(trooper.get_instance_id())
 
 
-func _cover_blocks_chest_and_peeks(anchor: Vector3, threat: Vector3) -> bool:
+func _evaluate_cover_point(anchor: Vector3, threat: Vector3) -> Dictionary:
 	var space := trooper.get_world_3d().direct_space_state
-	var low_from := anchor + Vector3.UP * 0.85
-	var low_to := threat + Vector3.UP * 1.1
-	var high_from := anchor + Vector3.UP * 1.55
-	var low_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(low_from, low_to, LOS_MASK, [trooper.get_rid()]))
-	var high_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(high_from, low_to, LOS_MASK, [trooper.get_rid()]))
-	return (not low_hit.is_empty()) or high_hit.is_empty()
+	var excl: Array[RID] = [trooper.get_rid()]
+	if target is CollisionObject3D:
+		excl.append((target as CollisionObject3D).get_rid())
+	var threat_aim := threat + Vector3.UP * 1.15
+	var chest_from := anchor + Vector3.UP * 0.85
+	var low_hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(chest_from, threat_aim, LOS_MASK, excl))
+	if low_hit.is_empty():
+		# Check knee-height cover (crates/railings 0.60..0.85 m).
+		low_hit = space.intersect_ray(PhysicsRayQueryParameters3D.create(anchor + Vector3.UP * 0.62, threat_aim, LOS_MASK, excl))
+	if low_hit.is_empty():
+		return {"ok": false, "wall_dir": Vector3.ZERO}
+	var hit_pos: Vector3 = low_hit["position"]
+	var wall_dist := Vector2(hit_pos.x - anchor.x, hit_pos.z - anchor.z).length()
+	if wall_dist > 2.35:
+		return {"ok": false, "wall_dir": Vector3.ZERO}
+	var hit_n := _flat(low_hit["normal"] as Vector3)
+	var to_threat := _flat(threat - anchor)
+	var wall_dir := (-hit_n) if hit_n != Vector3.ZERO else to_threat
+	if wall_dir.dot(to_threat) < 0.25:
+		return {"ok": false, "wall_dir": Vector3.ZERO}
+	# Verify trooper can peek over top (low cover) OR lean out left/right (high cover / pillar).
+	var top_clear := space.intersect_ray(PhysicsRayQueryParameters3D.create(anchor + Vector3.UP * 1.62, threat_aim, LOS_MASK, excl)).is_empty()
+	if top_clear:
+		return {"ok": true, "wall_dir": wall_dir}
+	var side := Vector3.UP.cross(wall_dir).normalized()
+	var left_clear := space.intersect_ray(PhysicsRayQueryParameters3D.create(anchor - side * 0.88 + Vector3.UP * 1.35, threat_aim, LOS_MASK, excl)).is_empty()
+	var right_clear := space.intersect_ray(PhysicsRayQueryParameters3D.create(anchor + side * 0.88 + Vector3.UP * 1.35, threat_aim, LOS_MASK, excl)).is_empty()
+	return {"ok": left_clear or right_clear, "wall_dir": wall_dir}
+
+
+func _cover_blocks_chest_and_peeks(anchor: Vector3, threat: Vector3) -> bool:
+	return bool(_evaluate_cover_point(anchor, threat)["ok"])
 
 
 func _anchor_occupied(a: Vector3) -> bool:
@@ -592,13 +749,7 @@ func _anchor_occupied(a: Vector3) -> bool:
 
 
 func _max_shooters() -> int:
-	match int(GameConfig.difficulty):
-		0:
-			return 3
-		2:
-			return 6
-		_:
-			return 4
+	return BattleDirectorScript.get_shooter_cap(int(GameConfig.difficulty))
 
 
 func _has_attack_token() -> bool:
@@ -643,11 +794,7 @@ func _act(delta: float) -> void:
 		State.PATROL:
 			_act_patrol(delta)
 		State.ADVANCE:
-			_aim_at_point(_advance_goal + Vector3.UP * 1.2, false)
-			if _move_to(_advance_goal, false, 1.8):
-				if not target_visible:
-					target = null
-					_set_state(State.PATROL)
+			_act_advance(delta)
 		State.SEEK_COVER:
 			_act_seek_cover(delta)
 		State.IN_COVER:
@@ -660,90 +807,200 @@ func _act(delta: float) -> void:
 			_act_melee(delta)
 
 
+func _act_advance(delta: float) -> void:
+	var phase_params := BattleDirectorScript.get_phase_params()
+	var spd_scale := clampf(float(phase_params.get("speed_scale", 1.0)), 0.65, 1.0)
+	var sprint_bound := bool(phase_params.get("bound_sprint", false))
+	var dist_to_goal := trooper.global_position.distance_to(_advance_goal)
+	# Tactical cover-to-cover bounding during ADVANCE toward known threat sectors.
+	if _bound_t <= 0.0 and _cover_retry_t <= 0.0 and dist_to_goal > 10.5 and dist_to_goal < 32.0:
+		_bound_t = float(phase_params.get("cover_bound_interval", 3.0)) + _rng.randf_range(0.0, 1.2)
+		if _pick_cover(_advance_goal):
+			_set_state(State.SEEK_COVER)
+			return
+	_aim_at_point(_advance_goal + Vector3.UP * 1.2, false)
+	if _move_to(_advance_goal, sprint_bound and dist_to_goal > 8.5, 1.8, spd_scale):
+		if not target_visible:
+			target = null
+			_set_state(State.PATROL)
+
+
 func _act_patrol(delta: float) -> void:
 	if _opening_hold_t > 0.0:
 		trooper.ai_clear_aim()
 		return
+	var phase := BattleDirectorScript.get_phase()
+	var phase_params := BattleDirectorScript.get_phase_params()
+	var sweep_scale := clampf(float(phase_params.get("speed_scale", 0.72)), 0.65, 1.0)
 	if _patrol_pause_t > 0.0:
+		# During QUIET_HUNT pauses at doorways/corners, take brief cover overwatch if available.
+		if phase == BattleDirectorScript.Phase.QUIET_HUNT and not trooper.is_in_cover():
+			var fwd := -trooper.global_transform.basis.z
+			var overwatch := trooper.cover_system.probe_cover(trooper, fwd)
+			if str(overwatch.get("type", "none")) != "none":
+				if trooper.ai_take_cover(-(overwatch["normal"] as Vector3)):
+					_patrol_overwatch_cover = true
 		trooper.ai_clear_aim()
 		return
+	if _patrol_overwatch_cover and trooper.is_in_cover():
+		trooper.ai_exit_cover()
+		_patrol_overwatch_cover = false
 	_patrol_t -= delta
 	if not _has_patrol_goal or _patrol_t <= 0.0:
 		_pick_patrol_goal()
 	trooper.ai_clear_aim()
-	if _move_to(_patrol_goal, false, 2.0):
+	var move_goal := _patrol_goal
+	# In QUIET_HUNT, pair odd-slot troopers into 2-man room-clearing sweep teams with their partner.
+	if phase == BattleDirectorScript.Phase.QUIET_HUNT and (_squad_slot_idx % 2) == 1:
+		var partner := _find_sweep_partner()
+		if partner != null:
+			var p_ai := partner.get_node_or_null("TrooperAI") as TrooperAI
+			if p_ai != null and p_ai.state == State.PATROL and p_ai._has_patrol_goal:
+				var partner_to_goal := _flat(p_ai._patrol_goal - partner.global_position)
+				var flank := Vector3.UP.cross(partner_to_goal).normalized() if partner_to_goal != Vector3.ZERO else Vector3.RIGHT
+				move_goal = partner.global_position + flank * 1.9 - partner_to_goal * 1.6
+				_patrol_goal = p_ai._patrol_goal
+	var sprint_patrol := (phase == BattleDirectorScript.Phase.HECTIC_ASSAULT and trooper.global_position.distance_to(move_goal) > 14.0)
+	if _move_to(move_goal, sprint_patrol, 2.1, sweep_scale):
 		_has_patrol_goal = false
-		_patrol_pause_t = _rng.randf_range(1.2, 2.6)
+		_patrol_pause_t = _rng.randf_range(1.6, 3.0) if phase == BattleDirectorScript.Phase.QUIET_HUNT else _rng.randf_range(0.7, 1.5)
+
+
+func _find_sweep_partner() -> Node3D:
+	var my_pair := _squad_slot_idx / 2
+	var my_pos := trooper.global_position
+	var best: Node3D = null
+	var best_d2 := 16.0 * 16.0
+	for ally in _get_troopers():
+		if ally == trooper:
+			continue
+		var ally_ai := ally.get_node_or_null("TrooperAI") as TrooperAI
+		if ally_ai == null or (ally_ai._squad_slot_idx / 2) != my_pair or (ally_ai._squad_slot_idx % 2) != 0:
+			continue
+		var d2 := my_pos.distance_squared_to(ally.global_position)
+		if d2 < best_d2:
+			best_d2 = d2
+			best = ally
+	return best
 
 
 func _pick_patrol_goal() -> void:
 	_has_patrol_goal = true
-	_patrol_t = _rng.randf_range(8.0, 14.0)
+	_patrol_t = _rng.randf_range(10.0, 16.0)
 	var base := GRAND_HALL_FALLBACK
 	if level != null:
 		var gh = level.get("grand_hall_position")
 		if gh is Vector3:
 			base = gh
+	var callout_radius := float(BattleDirectorScript.get_phase_params().get("callout_radius", CALLOUT_RANGE))
 	# Callout-only patrol: no live Jedi wallhack.
-	if _clock - _callout_time < CALLOUT_TTL * 2.0:
-		base = _callout_pos + Vector3(_rng.randf_range(-8.0, 8.0), 0.0, _rng.randf_range(-8.0, 8.0))
+	if _clock - _callout_time < CALLOUT_TTL * 2.0 and trooper.global_position.distance_to(_callout_pos) < callout_radius * 1.35:
+		base = _callout_pos + Vector3(_rng.randf_range(-7.0, 7.0), 0.0, _rng.randf_range(-7.0, 7.0))
+	elif level != null and level.has_method("get_patrol_waypoints"):
+		var waypoints: Array = level.call("get_patrol_waypoints")
+		if not waypoints.is_empty():
+			# Methodically sweep ALL Temple wings — explicitly including Archives & Black Vault!
+			var wp_idx := _patrol_wing_cursor % waypoints.size()
+			_patrol_wing_cursor += 1
+			var wp: Dictionary = waypoints[wp_idx]
+			base = wp.get("pos", base) as Vector3
+			base += Vector3(_rng.randf_range(-2.2, 2.2), 0.0, _rng.randf_range(-2.2, 2.2))
 	elif _rng.randf() < 0.7:
 		base += Vector3(_rng.randf_range(-12.0, 12.0), 0.0, _rng.randf_range(-12.0, 12.0))
 	else:
 		var ang := _rng.randf() * TAU
 		base = trooper.global_position + Vector3(cos(ang), 0.0, sin(ang)) * _rng.randf_range(5.0, 10.0)
-	base.y = trooper.global_position.y
 	if _nav_ready():
-		base = NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), base)
+		var snapped := NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), base)
+		if absf(snapped.y - base.y) <= 1.8:
+			base = snapped
 	_patrol_goal = base
 
 
 func _act_seek_cover(delta: float) -> void:
 	_cover_travel_t += delta
-	if target != null:
+	var to_goal_flat := _cover_goal - trooper.global_position
+	var dy := absf(to_goal_flat.y)
+	to_goal_flat.y = 0.0
+	var dist_h := to_goal_flat.length()
+	var threat_dir := Vector3.ZERO
+	if target != null and is_instance_valid(target):
+		threat_dir = _flat(target.global_position - trooper.global_position)
+	var wall_dir := _cover_wall_dir if _cover_wall_dir.length_squared() > 0.01 else threat_dir
+
+	# Face the cover wall on final approach so probe_cover locks with >= 85% reliability.
+	if dist_h <= 2.4 and wall_dir != Vector3.ZERO:
+		_aim_at_point(trooper.global_position + Vector3.UP * 1.2 + wall_dir * 3.0, false)
+	elif target != null and is_instance_valid(target):
 		_aim_at_point(_aim_point(target), false)
-	var arrived := _move_to(_cover_goal, trooper.global_position.distance_to(_cover_goal) > 9.5, 1.1)
+
+	var arrived := (dist_h <= 1.25 and dy < 1.35)
+	if not arrived:
+		arrived = _move_to(_cover_goal, dist_h > 6.0 or _under_fire_t > 0.0, 1.25)
+		# Opportunistic early snap when right next to the destination wall.
+		if not arrived and dist_h <= 2.0 and dy < 1.2:
+			var early := trooper.cover_system.probe_cover(trooper, wall_dir)
+			if str(early.get("type", "none")) != "none" and (threat_dir == Vector3.ZERO or (-(early["normal"] as Vector3)).dot(threat_dir) > 0.2):
+				arrived = true
+
 	if arrived or _cover_travel_t > 6.0:
-		var dir := Vector3.ZERO
-		if target != null:
-			dir = target.global_position - trooper.global_position
-			dir.y = 0.0
-		if arrived and trooper.ai_take_cover(dir):
+		var locked := false
+		if arrived:
+			trooper.ai_set_move(Vector3.ZERO)
+			if wall_dir != Vector3.ZERO:
+				trooper.face_direction(wall_dir, 0.25, 40.0)
+				locked = trooper.ai_take_cover(wall_dir)
+			if not locked and threat_dir != Vector3.ZERO:
+				locked = trooper.ai_take_cover(threat_dir)
+			if not locked:
+				locked = trooper.ai_take_cover(Vector3.ZERO)
+		if locked:
 			_set_state(State.IN_COVER)
 		else:
-			_cover_retry_t = 4.0
-			_set_state(State.ENGAGE)
+			_release_anchor()
+			_cover_retry_t = 2.0
+			_set_state(State.ENGAGE if target != null else State.ADVANCE)
 
 
 func _act_in_cover(delta: float) -> void:
 	if not trooper.is_in_cover():
-		_cover_retry_t = 2.0
-		_set_state(State.ENGAGE)
+		_release_anchor()
+		_cover_retry_t = 1.6
+		_set_state(State.ENGAGE if target != null else State.PATROL)
 		return
 	var aim_pt := _aim_point(target) if target != null and is_instance_valid(target) else last_known_pos + Vector3.UP * 1.2
 	_cover_phase_t -= delta
 	match _cover_phase:
 		"hide":
 			_aim_at_point(aim_pt, false)
-			if _cover_phase_t <= 0.0 and (target_visible or _clock - last_seen_time < 3.0):
-				_cover_phase = "peek"
-				_cover_phase_t = _rng.randf_range(0.28, 0.42)
+			_cover_wait_t += delta
+			if _cover_phase_t <= 0.0 and (target_visible or _clock - last_seen_time < 3.5):
+				if _has_attack_token() or _cover_wait_t >= 1.35:
+					_cover_phase = "peek"
+					_cover_phase_t = _rng.randf_range(0.26, 0.38)
+					_cover_wait_t = 0.0
+				else:
+					_cover_phase_t = 0.25
 		"peek":
 			_aim_at_point(aim_pt, true)
-			if _cover_phase_t <= 0.0:
+			if _cover_phase_t <= 0.0 and trooper.cover_system.peek_blend >= 0.55:
 				_cover_phase = "burst"
-				_burst_left = _rng.randi_range(3, 4)
-				_cover_phase_t = 2.0
+				_burst_left = _rng.randi_range(3, 5)
+				_cover_phase_t = 1.9
 				_no_los_t = 0.0
+			elif _cover_phase_t <= -0.6:
+				# Fallback if peek blend was obstructed: duck back into cover.
+				_cover_phase = "hide"
+				_cover_phase_t = _rng.randf_range(0.75, 1.35)
 		"burst":
 			_aim_at_point(aim_pt, true)
 			if not target_visible:
 				_no_los_t += delta
 			if trooper.ai_try_fire():
 				_burst_left -= 1
-			if _burst_left <= 0 or _cover_phase_t <= 0.0 or _no_los_t > 0.6:
+			if _burst_left <= 0 or _cover_phase_t <= 0.0 or _no_los_t > 0.55:
 				_cover_phase = "hide"
-				_cover_phase_t = _rng.randf_range(1.0, 1.9)
+				_cover_phase_t = _rng.randf_range(0.75, 1.45)
 
 
 func _act_engage(delta: float) -> void:
@@ -862,7 +1119,7 @@ func _aim_at_point(p: Vector3, aiming: bool) -> void:
 # -----------------------------------------------------------------------------
 
 ## Moves toward goal. Returns true when within arrive_dist (horizontal).
-func _move_to(goal: Vector3, sprint: bool, arrive_dist: float = 1.0) -> bool:
+func _move_to(goal: Vector3, sprint: bool, arrive_dist: float = 1.0, speed_scale: float = 1.0) -> bool:
 	var pos := trooper.global_position
 	var flat := goal - pos
 	flat.y = 0.0
@@ -883,11 +1140,11 @@ func _move_to(goal: Vector3, sprint: bool, arrive_dist: float = 1.0) -> bool:
 	dir.y = 0.0
 	if dir.length_squared() < 0.0001:
 		return true
-	_steer(dir.normalized(), sprint)
+	_steer(dir.normalized(), sprint, speed_scale)
 	return false
 
 
-func _steer(dir: Vector3, sprint: bool) -> void:
+func _steer(dir: Vector3, sprint: bool, speed_scale: float = 1.0) -> void:
 	if _sidestep_t > 0.0:
 		dir = (dir * 0.3 + _sidestep_dir).normalized()
 	dir = (dir + _separation * 0.6)
@@ -900,13 +1157,14 @@ func _steer(dir: Vector3, sprint: bool) -> void:
 		_obs_cached_out = _avoid_obstacles(norm_dir)
 		_obs_cd = 0.12 + _rng.randf_range(0.0, 0.04)
 	dir = _obs_cached_out
+	var clamped_scale := clampf(speed_scale, 0.45, 1.0)
 	if _nav_ready() and agent.avoidance_enabled:
-		var spd := TrooperController.SPRINT_SPEED if sprint else TrooperController.WALK_SPEED
+		var spd := (TrooperController.SPRINT_SPEED if sprint else TrooperController.WALK_SPEED) * clamped_scale
 		agent.set_velocity(dir * spd)
 		if _has_avoid_vel and _safe_avoid_vel.length_squared() > 0.01:
 			dir = Vector3(_safe_avoid_vel.x, 0.0, _safe_avoid_vel.z).normalized()
 	_want_move = true
-	trooper.ai_set_move(dir, sprint)
+	trooper.ai_set_move(dir * clamped_scale, sprint)
 
 
 func _nav_ready() -> bool:

@@ -20,6 +20,7 @@ signal bolt_deflected(result: String)
 signal state_changed(new_state: String)
 
 enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST }
+const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 const WALK_SPEED := 2.3
 const RUN_SPEED := 5.1
@@ -148,6 +149,9 @@ var _ai_push_charge_target: float = 0.0
 var _ai_push_charging: bool = false
 var _ai_grab_timer: float = 0.0
 var _ai_grab_throw: bool = true
+var _ai_grab_target: Node3D = null
+var _ai_grab_target_height: float = 2.4
+var _ai_grab_floor_y: float = 0.0
 var _cast_duration: float = FORCE_CAST_TIME
 var _stab_target: CharacterBase = null
 var _stab_struck: bool = false
@@ -259,7 +263,7 @@ func _on_appearance_changed(_profile: Dictionary) -> void:
 
 
 func _on_spawn_ignite() -> void:
-	if is_instance_valid(self) and not is_dead and lightsaber != null:
+	if ignite_on_spawn and is_instance_valid(self) and not is_dead and lightsaber != null:
 		lightsaber.ignite()
 
 
@@ -1056,13 +1060,21 @@ func _play_deflect_anim(bolt: Node3D) -> void:
 func _start_force_grab() -> Node3D:
 	if force == null:
 		return null
-	var t := force.grab_begin(get_aim_direction())
+	var t: Node3D = null
+	if _ai_grab_target != null and is_instance_valid(_ai_grab_target):
+		t = force.grab_begin_target(_ai_grab_target, get_aim_direction())
+		_ai_grab_target = null
+	if t == null:
+		t = force.grab_begin(get_aim_direction())
 	if t == null:
 		return null
+	_ai_grab_floor_y = t.global_position.y
 	_set_state(JediState.FORCE_GRAB)
 	is_defending = false
 	is_sprinting = false
 	play_first_available(PackedStringArray(["jedi_force_grab_hold", "jedi_force_grab"]), 0.1, true)
+	if NetworkManager.is_authority():
+		BattleDirectorScript.report_event("force_power", global_position)
 	if _has_local_input() and camera_rig != null:
 		camera_rig.set_force_grab_framing(true, t)
 		camera_rig.stick_look_enabled = false
@@ -1074,9 +1086,19 @@ func _tick_force_grab(delta: float) -> void:
 	if force == null or not force.is_grabbing():
 		_end_force_grab()
 		return
-	face_direction(force.grabbed_target.global_position - global_position, delta, 8.0)
-	force.grab_update(_move_input, _look_input, _get_control_basis(), delta)
+	var grabbed := force.grabbed_target
+	face_direction(grabbed.global_position - global_position, delta, 8.0)
 	var ai_driven := not is_player_controlled or jedi_ai_override
+	if ai_driven:
+		# Smoothly levitate the grabbed target to 2.2-2.6 m above floor without orbiting sideways.
+		var to_grab := _flat(grabbed.global_position - global_position)
+		var lift_basis := Basis.looking_at(to_grab if to_grab.length_squared() > 0.001 else get_facing_direction(), Vector3.UP)
+		var desired_y := _ai_grab_floor_y + _ai_grab_target_height
+		var cur_goal_y := force.get_grab_target_position().y
+		var lift_stick_y := clampf(-(desired_y - cur_goal_y) * 1.8, -1.0, 1.0)
+		force.grab_update(Vector2.ZERO, Vector2(0.0, lift_stick_y), lift_basis, delta)
+	else:
+		force.grab_update(_move_input, _look_input, _get_control_basis(), delta)
 	if _queued_action == "push" or (ai_driven and not _grab_input and _ai_grab_throw):
 		_queued_action = ""
 		force.grab_throw(get_aim_direction())
@@ -1091,6 +1113,7 @@ func _tick_force_grab(delta: float) -> void:
 
 
 func _end_force_grab() -> void:
+	_ai_grab_target = null
 	if camera_rig != null:
 		camera_rig.set_force_grab_framing(false)
 		camera_rig.stick_look_enabled = true
@@ -1103,6 +1126,8 @@ func _start_force_push() -> bool:
 		return false
 	_set_state(JediState.FORCE_PUSH)
 	is_sprinting = false
+	if NetworkManager.is_authority():
+		BattleDirectorScript.report_event("force_power", global_position)
 	play_first_available(PackedStringArray(["jedi_force_push_charge", "jedi_force_push_release"]), 0.1, true)
 	return true
 
@@ -1148,6 +1173,8 @@ func _start_force_pull() -> Node3D:
 	if t == null:
 		return null
 	is_sprinting = false
+	if NetworkManager.is_authority():
+		BattleDirectorScript.report_event("force_power", global_position)
 	if force.is_holding():
 		_set_state(JediState.FORCE_HOLD)
 		play_first_available(PackedStringArray(["jedi_force_pull", "jedi_force_grab_hold"]), 0.08, true)
@@ -1232,7 +1259,13 @@ func _apply_knockback(knockback: Vector3, source: Node) -> void:
 	super._apply_knockback(knockback, source)
 
 
-func _on_damaged(_amount: float, _attacker: Node, _hit_pos: Vector3, knockback: Vector3) -> void:
+func _on_damaged(_amount: float, attacker: Node, _hit_pos: Vector3, knockback: Vector3) -> void:
+	if NetworkManager.is_authority():
+		BattleDirectorScript.report_event("damage", global_position)
+		if not is_player_controlled or jedi_ai_override:
+			var ai := get_node_or_null("JediAI")
+			if ai != null and ai.has_method("on_damaged"):
+				ai.call("on_damaged", attacker)
 	if knockback.length() >= SMALL_KNOCKBACK_RESIST or stun_timer > 0.0 or _thrown_timer > 0.0:
 		_interrupt_actions()
 		play_anim("jedi_hit_react", 0.06, true)
@@ -1360,6 +1393,8 @@ func ai_force_push(aim_dir: Vector3 = Vector3.ZERO, charge: float = 0.0) -> floa
 			return 0.0
 		force.push_charge_time = charge_time
 		var used := force.push_release(get_aim_direction())
+		if NetworkManager.is_authority():
+			BattleDirectorScript.report_event("force_power", global_position)
 		_start_force_cast("jedi_force_push_release")
 		return used
 	_ai_push_charge_target = charge_time
@@ -1394,10 +1429,19 @@ func ai_force_jump(strength: float = 1.0) -> void:
 
 
 ## Force Grab for `hold_time` seconds, then throw along the aim (or drop when throw_after = false).
-func ai_force_grab(hold_time: float = 1.2, throw_after: bool = true) -> void:
-	_ai_grab_timer = hold_time
+## Optional `target_node` explicitly locks onto an intended target and levitates them `lift_height` m above floor.
+func ai_force_grab(hold_time: float = 1.2, throw_after: bool = true, target_node: Node3D = null, lift_height: float = 2.4) -> Node3D:
+	_ai_grab_timer = maxf(hold_time, 0.25)
 	_ai_grab_throw = throw_after
+	_ai_grab_target = target_node
+	_ai_grab_target_height = clampf(lift_height, 1.8, 3.2)
+	if target_node != null and is_instance_valid(target_node):
+		ai_set_aim((target_node.global_position + Vector3.UP * 1.1) - get_aim_origin())
+	if state == JediState.LOCOMOTION and not is_dead and stun_timer <= 0.0 and _thrown_timer <= 0.0:
+		_grab_input = true
+		return _start_force_grab()
 	_queue_action("grab")
+	return null
 
 
 ## During Close Force Hold: lethal saber stab (same as Square/Triangle).

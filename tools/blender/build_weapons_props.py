@@ -452,39 +452,101 @@ def _height_to_normal(height: np.ndarray, strength: float = 2.0) -> np.ndarray:
     return np.clip(out * 255.0, 0, 255).astype(np.uint8)
 
 
+def _voronoi_cracks(size: int, cells: int = 10, seed: int = 42, warp_strength: float = 0.16) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized tileable Voronoi cellular distance (f2 - f1) for sharp volcanic slag & stone crack networks.
+    Returns (edge_dist, cell_id_norm) in [0, 1]."""
+    rng = np.random.default_rng(seed)
+    pts_x = (np.arange(cells, dtype=np.float32)[None, :] + rng.uniform(0.14, 0.86, (cells, cells)).astype(np.float32))
+    pts_y = (np.arange(cells, dtype=np.float32)[:, None] + rng.uniform(0.14, 0.86, (cells, cells)).astype(np.float32))
+    cell_vals = rng.random((cells, cells), dtype=np.float32)
+
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+    if warp_strength > 0.0:
+        wx = _fbm(size, (4, 8, 16, 32), seed=seed + 101) - 0.5
+        wy = _fbm(size, (4, 8, 16, 32), seed=seed + 202) - 0.5
+        xx = (xx + wx * warp_strength) % 1.0
+        yy = (yy + wy * warp_strength) % 1.0
+
+    gx = xx * cells
+    gy = yy * cells
+    ix = np.floor(gx).astype(np.int32) % cells
+    iy = np.floor(gy).astype(np.int32) % cells
+
+    d1 = np.full((size, size), 1e9, dtype=np.float32)
+    d2 = np.full((size, size), 1e9, dtype=np.float32)
+    cid = np.zeros((size, size), dtype=np.float32)
+
+    for dy in (-1, 0, 1):
+        ny = (iy + dy) % cells
+        for dx in (-1, 0, 1):
+            nx = (ix + dx) % cells
+            px = pts_x[ny, nx]
+            py = pts_y[ny, nx]
+            # Periodic difference in cell space
+            ddx = gx - px
+            ddx -= np.round(ddx / cells) * cells
+            ddy = gy - py
+            ddy -= np.round(ddy / cells) * cells
+            dist = np.sqrt(ddx * ddx + ddy * ddy)
+            closer = dist < d1
+            d2 = np.where(closer, d1, np.minimum(d2, dist))
+            cid = np.where(closer, cell_vals[ny, nx], cid)
+            d1 = np.where(closer, dist, d1)
+
+    edge_dist = np.clip(d2 - d1, 0.0, 1.0)
+    return edge_dist, cid
+
+
 def _save_pbr_set(prefix: str, albedo: np.ndarray, height: np.ndarray, rough: np.ndarray,
-                  metal: np.ndarray = None, emissive: np.ndarray = None, normal_strength: float = 2.4):
+                  metal: np.ndarray = None, emissive: np.ndarray = None, normal_strength: float = 2.4,
+                  compact_png: bool = False):
     paths = {}
     bc_path = TEMP_DIR / f"proc_{prefix}_bc.jpg"
     Image.fromarray(np.clip(albedo * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(
-        bc_path, format="JPEG", quality=91, optimize=True
+        bc_path, format="JPEG", quality=90, optimize=True
     )
     paths["base_color"] = bc_path
 
+    n_arr = _height_to_normal(height, strength=normal_strength)
+    if compact_png:
+        # 32-level quantization per axis (~2.8 deg precision) cuts 1024px PNG size 4-5x with zero banding
+        n_arr = ((n_arr.astype(np.uint16) + 4) // 8 * 8).clip(0, 255).astype(np.uint8)
     n_path = TEMP_DIR / f"proc_{prefix}_n.png"
-    Image.fromarray(_height_to_normal(height, strength=normal_strength), mode="RGB").save(
-        n_path, format="PNG", optimize=True
+    Image.fromarray(n_arr, mode="RGB").save(
+        n_path, format="PNG", optimize=True, compress_level=9
     )
     paths["normal"] = n_path
 
+    r_arr = np.clip(rough * 255.0, 0, 255).astype(np.uint8)
+    if compact_png:
+        r_arr = ((r_arr.astype(np.uint16) + 4) // 8 * 8).clip(0, 255).astype(np.uint8)
     r_path = TEMP_DIR / f"proc_{prefix}_r.png"
-    Image.fromarray(np.clip(rough * 255.0, 0, 255).astype(np.uint8), mode="L").save(
-        r_path, format="PNG", optimize=True
+    Image.fromarray(r_arr, mode="L").save(
+        r_path, format="PNG", optimize=True, compress_level=9
     )
     paths["roughness"] = r_path
 
     if metal is not None:
+        m_arr = np.clip(metal * 255.0, 0, 255).astype(np.uint8)
+        if compact_png:
+            m_arr = ((m_arr.astype(np.uint16) + 4) // 8 * 8).clip(0, 255).astype(np.uint8)
         m_path = TEMP_DIR / f"proc_{prefix}_m.png"
-        Image.fromarray(np.clip(metal * 255.0, 0, 255).astype(np.uint8), mode="L").save(
-            m_path, format="PNG", optimize=True
+        Image.fromarray(m_arr, mode="L").save(
+            m_path, format="PNG", optimize=True, compress_level=9
         )
         paths["metallic"] = m_path
 
     if emissive is not None:
-        e_path = TEMP_DIR / f"proc_{prefix}_e.png"
-        Image.fromarray(np.clip(emissive * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(
-            e_path, format="PNG", optimize=True
-        )
+        if compact_png:
+            e_path = TEMP_DIR / f"proc_{prefix}_e.jpg"
+            Image.fromarray(np.clip(emissive * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(
+                e_path, format="JPEG", quality=92, optimize=True
+            )
+        else:
+            e_path = TEMP_DIR / f"proc_{prefix}_e.png"
+            Image.fromarray(np.clip(emissive * 255.0, 0, 255).astype(np.uint8), mode="RGB").save(
+                e_path, format="PNG", optimize=True, compress_level=9
+            )
         paths["emissive"] = e_path
 
     return paths
@@ -810,6 +872,627 @@ def get_proc_ember_mat(name="Mat_EmberFissure", seed=606, size=512):
 
 
 # ---------------------------------------------------------------------------
+# v1.10.0 Film-Reference 1024px Destruction & Wreckage PBR Generators
+# ---------------------------------------------------------------------------
+def get_proc_crimson_porphyry_mat(name="Mat_Pillar_CrimsonPorphyryScorched", scorch=True, seed=911, size=1024):
+    """Exact Grand Hall cathedral crimson-burgundy veined porphyry marble with optional blast soot."""
+    cache_key = f"porphyry1024_{scorch}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        n2 = _fbm(size, (6, 12, 24, 48), seed=seed + 19)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 37)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+
+        # Flowing baroque crimson porphyry veins + warm golden-ivory calcite fissures
+        v1 = np.power(1.0 - np.abs(np.sin((xx * 5.0 + yy * 2.5 + n1 * 4.2 + n2 * 1.6) * math.pi)), 5.0)
+        v2 = np.power(1.0 - np.abs(np.sin((yy * 7.0 - xx * 3.0 + n2 * 4.6) * math.pi)), 7.0)
+        deep_crimson = np.array([0.24, 0.048, 0.042], dtype=np.float32)
+        rich_porph = np.array([0.36, 0.082, 0.072], dtype=np.float32)
+        gold_vein = np.array([0.58, 0.43, 0.34], dtype=np.float32)
+        dark_vein = np.array([0.11, 0.028, 0.026], dtype=np.float32)
+
+        albedo = deep_crimson[None, None, :] * (1.0 - n1[:, :, None]) + rich_porph[None, None, :] * n1[:, :, None]
+        albedo = albedo * (1.0 - v2[:, :, None] * 0.55) + dark_vein[None, None, :] * (v2[:, :, None] * 0.55)
+        albedo = albedo * (1.0 - v1[:, :, None] * 0.62) + gold_vein[None, None, :] * (v1[:, :, None] * 0.62)
+
+        rough = np.clip(0.24 + 0.14 * fine + 0.16 * v1, 0.20, 0.52)
+        height = 0.55 * fine + 0.30 * n2 - 0.35 * v1 + 0.15 * v2
+
+        if scorch:
+            soot_n = _fbm(size, (4, 8, 16, 32), seed=seed + 71)
+            pits, _ = _voronoi_cracks(size, cells=14, seed=seed + 83, warp_strength=0.12)
+            pit_mask = np.clip((0.12 - pits) * 6.5, 0.0, 1.0)
+            soot = np.clip((soot_n - 0.50) * 2.4 + pit_mask * 0.22, 0.0, 0.85)
+            char_col = np.array([0.04, 0.038, 0.036], dtype=np.float32)
+            albedo = albedo * (1.0 - soot[:, :, None] * 0.82) + char_col[None, None, :] * (soot[:, :, None] * 0.82)
+            rough = np.clip(rough + soot * 0.58, 0.22, 0.92)
+            height = height - soot * 0.28 - pit_mask * 0.24
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, normal_strength=3.4 if scorch else 2.2, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_val=0.0,
+        normal_strength=1.15,
+        coat_weight=0.16 if not scorch else 0.08,
+    )
+
+
+def get_proc_scorched_travertine_mat(name="Mat_Debris_ScorchedTravertine", tone="travertine", seed=912, size=1024):
+    """1024px Coruscant Temple stone (travertine, warm monolith, cream archives, fracture core, obsidian)."""
+    cache_key = f"trav1024_{tone}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        n2 = _fbm(size, (6, 12, 24, 48), seed=seed + 23)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 41)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        vein = np.power(1.0 - np.abs(np.sin((xx * 5.0 + yy * 2.0 + n1 * 3.6) * math.pi)), 4.5)
+        edge_v, _ = _voronoi_cracks(size, cells=12, seed=seed + 61, warp_strength=0.14)
+        cracks = np.clip((0.08 - edge_v) * 11.0, 0.0, 1.0)
+
+        scorch_amt = 0.72
+        if tone == "travertine":
+            base = np.array([0.58, 0.53, 0.46], dtype=np.float32)
+            vcol = np.array([0.38, 0.34, 0.29], dtype=np.float32)
+            r_lo, r_hi, nst = 0.40, 0.68, 3.0
+        elif tone == "warm_monolith":
+            base = np.array([0.62, 0.56, 0.48], dtype=np.float32)
+            vcol = np.array([0.42, 0.37, 0.31], dtype=np.float32)
+            r_lo, r_hi, nst = 0.36, 0.64, 3.0
+        elif tone == "cream_archives":
+            base = np.array([0.74, 0.70, 0.63], dtype=np.float32)
+            vcol = np.array([0.48, 0.45, 0.40], dtype=np.float32)
+            r_lo, r_hi, nst = 0.26, 0.52, 2.4
+            scorch_amt = 0.55
+        elif tone == "fracture_core":
+            base = np.array([0.48, 0.44, 0.39], dtype=np.float32)
+            vcol = np.array([0.28, 0.25, 0.22], dtype=np.float32)
+            r_lo, r_hi, nst = 0.80, 0.96, 4.6
+            scorch_amt = 0.58
+        elif tone == "obsidian":
+            base = np.array([0.11, 0.12, 0.14], dtype=np.float32)
+            vcol = np.array([0.24, 0.22, 0.19], dtype=np.float32)
+            r_lo, r_hi, nst = 0.22, 0.44, 2.2
+            scorch_amt = 0.35
+        else:  # basalt terrace skid
+            base = np.array([0.18, 0.19, 0.21], dtype=np.float32)
+            vcol = np.array([0.09, 0.10, 0.11], dtype=np.float32)
+            r_lo, r_hi, nst = 0.34, 0.84, 3.4
+            scorch_amt = 0.78
+
+        albedo = base[None, None, :] * (0.86 + 0.24 * n1[:, :, None])
+        albedo = albedo * (1.0 - vein[:, :, None] * 0.45) + vcol[None, None, :] * (vein[:, :, None] * 0.45)
+        rough = r_lo + (r_hi - r_lo) * (0.55 * fine + 0.45 * vein)
+        height = 0.48 * fine + 0.32 * n2 - 0.25 * vein - 0.42 * cracks
+
+        soot_n = _fbm(size, (4, 8, 16, 32), seed=seed + 91)
+        soot = np.clip((soot_n - 0.44) * 2.5 + cracks * 0.35, 0.0, 0.90) * scorch_amt
+        char_col = np.array([0.04, 0.038, 0.036], dtype=np.float32)
+        albedo = albedo * (1.0 - soot[:, :, None]) + char_col[None, None, :] * soot[:, :, None]
+        rough = np.clip(rough + soot * 0.42, 0.22, 0.96)
+        height = height - soot * 0.22
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, normal_strength=nst, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_val=0.0,
+        normal_strength=1.15,
+    )
+
+
+def get_proc_scorched_durasteel_mat(name="Mat_Debris_ScorchedDurasteel", hot_tips=False, seed=913, size=1024):
+    """1024px brushed dark gunmetal durasteel with heat-oxidized rust/bluing & optional hot shear glow."""
+    cache_key = f"dsteel1024_{hot_tips}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 29)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        brush = 0.5 * fine + 0.5 * np.roll(fine, 3, axis=1)
+
+        steel = np.array([0.14, 0.15, 0.17], dtype=np.float32)
+        bright_edge = np.array([0.36, 0.38, 0.41], dtype=np.float32)
+        rust = np.array([0.34, 0.18, 0.10], dtype=np.float32)
+        soot_c = np.array([0.045, 0.044, 0.046], dtype=np.float32)
+
+        rust_m = np.clip((n1 - 0.56) * 2.8, 0.0, 0.72)
+        soot_m = np.clip((0.40 - n1) * 2.6, 0.0, 0.68)
+        wear_m = np.clip((fine - 0.64) * 3.2, 0.0, 0.65)
+
+        albedo = steel[None, None, :] * (0.85 + 0.28 * brush[:, :, None])
+        albedo = albedo * (1.0 - wear_m[:, :, None]) + bright_edge[None, None, :] * wear_m[:, :, None]
+        albedo = albedo * (1.0 - rust_m[:, :, None]) + rust[None, None, :] * rust_m[:, :, None]
+        albedo = albedo * (1.0 - soot_m[:, :, None] * 0.75) + soot_c[None, None, :] * (soot_m[:, :, None] * 0.75)
+
+        metal = np.clip(0.88 - rust_m * 0.52 - soot_m * 0.45, 0.18, 0.92)
+        rough = np.clip(0.28 + 0.16 * brush + rust_m * 0.42 + soot_m * 0.36 - wear_m * 0.12, 0.22, 0.90)
+        seam = ((np.abs((xx * 4.0) % 1.0 - 0.5) < 0.006) | (np.abs((yy * 4.0) % 1.0 - 0.5) < 0.006)).astype(np.float32)
+        height = 0.55 * brush + 0.25 * n1 - seam * 0.40
+
+        emissive = None
+        if hot_tips:
+            # Incandescent hot cherry-orange shear tip glow concentrated at top edge / fractures
+            hot = np.clip(1.0 - yy * 1.4 + (n1 - 0.5) * 0.35, 0.0, 1.0) ** 2.2
+            emissive = np.zeros((size, size, 3), dtype=np.float32)
+            emissive[:, :, 0] = hot * 1.0
+            emissive[:, :, 1] = hot * 0.26 + (hot ** 2.5) * 0.42
+            emissive[:, :, 2] = (hot ** 3.0) * 0.12
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, emissive=emissive,
+            normal_strength=2.5, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        emissive_path=p.get("emissive"),
+        emission_strength=2.8 if hot_tips else 0.0,
+        normal_strength=1.05,
+    )
+
+
+def get_proc_pewter_bronze_mat(name="Mat_Pillar_PewterBronzeCollar", variant="pewter_collar", seed=914, size=1024):
+    """1024px Temple architectural metals: dark pewter-bronze collar, teal-slate verdigris rim,
+    charred bronze, gilded crest, raw copper conduit."""
+    cache_key = f"pbronze1024_{variant}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 31)
+        brush = 0.55 * fine + 0.45 * np.roll(fine, 4, axis=1)
+
+        if variant == "pewter_collar":
+            hi = np.array([0.30, 0.25, 0.19], dtype=np.float32)
+            lo = np.array([0.16, 0.13, 0.10], dtype=np.float32)
+            albedo = lo[None, None, :] * (1.0 - n1[:, :, None]) + hi[None, None, :] * n1[:, :, None]
+            metal = np.clip(0.88 - 0.10 * (1.0 - n1), 0.72, 0.94)
+            rough = np.clip(0.28 + 0.24 * brush + 0.08 * (1.0 - n1), 0.24, 0.58)
+            nst = 2.0
+        elif variant == "verdigris_rim":
+            hi = np.array([0.24, 0.36, 0.32], dtype=np.float32)
+            lo = np.array([0.15, 0.24, 0.22], dtype=np.float32)
+            albedo = lo[None, None, :] * (1.0 - n1[:, :, None]) + hi[None, None, :] * n1[:, :, None]
+            metal = np.clip(0.42 + 0.14 * brush, 0.28, 0.58)
+            rough = np.clip(0.48 + 0.16 * fine, 0.40, 0.68)
+            nst = 2.2
+        elif variant == "gilded_crest":
+            hi = np.array([0.84, 0.66, 0.29], dtype=np.float32)
+            lo = np.array([0.46, 0.34, 0.14], dtype=np.float32)
+            soot_c = np.array([0.12, 0.09, 0.05], dtype=np.float32)
+            soot = np.clip((0.44 - n1) * 2.5, 0.0, 0.72)
+            albedo = lo[None, None, :] * (1.0 - n1[:, :, None]) + hi[None, None, :] * n1[:, :, None]
+            albedo = albedo * (1.0 - soot[:, :, None]) + soot_c[None, None, :] * soot[:, :, None]
+            metal = np.clip(0.94 - soot * 0.62, 0.28, 0.96)
+            rough = np.clip(0.20 + 0.14 * brush + soot * 0.48, 0.18, 0.78)
+            nst = 2.2
+        elif variant == "raw_copper":
+            hi = np.array([0.82, 0.43, 0.21], dtype=np.float32)
+            lo = np.array([0.46, 0.22, 0.11], dtype=np.float32)
+            albedo = lo[None, None, :] * (1.0 - n1[:, :, None]) + hi[None, None, :] * n1[:, :, None]
+            metal = np.clip(0.92 - 0.10 * (1.0 - n1), 0.78, 0.96)
+            rough = np.clip(0.22 + 0.22 * brush, 0.18, 0.48)
+            nst = 2.0
+        else:  # charred_bronze
+            hi = np.array([0.56, 0.41, 0.22], dtype=np.float32)
+            lo = np.array([0.14, 0.11, 0.08], dtype=np.float32)
+            verd = np.array([0.16, 0.25, 0.21], dtype=np.float32)
+            copp = np.array([0.72, 0.36, 0.18], dtype=np.float32)
+            pat = np.clip((0.46 - n1) * 2.6, 0.0, 0.68)
+            soot = np.clip((fine - 0.58) * 2.5, 0.0, 0.72)
+            albedo = lo[None, None, :] * (1.0 - n1[:, :, None]) + hi[None, None, :] * n1[:, :, None]
+            albedo = albedo * (1.0 - pat[:, :, None] * 0.50) + verd[None, None, :] * (pat[:, :, None] * 0.50)
+            albedo = albedo * (1.0 - soot[:, :, None] * 0.55) + np.array([0.05, 0.046, 0.042], dtype=np.float32)[None, None, :] * (soot[:, :, None] * 0.55)
+            scrape = np.clip((brush - 0.72) * 3.8, 0.0, 0.55)
+            albedo = albedo * (1.0 - scrape[:, :, None]) + copp[None, None, :] * scrape[:, :, None]
+            metal = np.clip(0.90 - pat * 0.40 - soot * 0.45 + scrape * 0.25, 0.25, 0.94)
+            rough = np.clip(0.24 + 0.18 * brush + pat * 0.26 + soot * 0.42, 0.22, 0.88)
+            nst = 2.4
+
+        height = 0.50 * brush + 0.32 * fine + 0.18 * n1
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, normal_strength=nst, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        normal_strength=1.05,
+    )
+
+
+def get_proc_molten_slag_mat(name="Mat_Debris_MoltenSlag", emission_strength=6.8, seed=915, size=1024):
+    """1024px black basaltic charcoal crust fractured by deep Voronoi incandescent molten fissures."""
+    cache_key = f"moltenslag1024_{int(emission_strength * 10)}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        edge_lo, cid = _voronoi_cracks(size, cells=9, seed=seed, warp_strength=0.16)
+        edge_hi, _ = _voronoi_cracks(size, cells=18, seed=seed + 41, warp_strength=0.12)
+        fine = _fbm(size, (8, 16, 32, 64), seed=seed + 73)
+
+        # Sharp incandescent fissures along Voronoi boundaries + secondary cooling fracture hairlines
+        fiss_main = np.power(np.clip(1.0 - edge_lo / 0.145, 0.0, 1.0), 1.65)
+        fiss_sub = np.power(np.clip(1.0 - edge_hi / 0.095, 0.0, 1.0), 2.10) * 0.72
+        glow = np.clip(np.maximum(fiss_main, fiss_sub) * (0.72 + 0.42 * fine), 0.0, 1.0)
+
+        cherry = np.array([0.85, 0.08, 0.01], dtype=np.float32)
+        orange = np.array([1.00, 0.30, 0.03], dtype=np.float32)
+        gold = np.array([1.00, 0.86, 0.36], dtype=np.float32)
+
+        t_mid = np.clip((glow - 0.18) / 0.45, 0.0, 1.0)[:, :, None]
+        t_hot = np.clip((glow - 0.62) / 0.38, 0.0, 1.0)[:, :, None]
+        emissive = cherry[None, None, :] * np.clip(glow * 1.4, 0.0, 1.0)[:, :, None]
+        emissive = emissive * (1.0 - t_mid) + orange[None, None, :] * t_mid
+        emissive = emissive * (1.0 - t_hot) + gold[None, None, :] * t_hot
+        emissive *= (glow > 0.06)[:, :, None].astype(np.float32)
+
+        charcoal = np.array([0.035, 0.032, 0.030], dtype=np.float32) * (0.75 + 0.45 * cid[:, :, None] + 0.25 * fine[:, :, None])
+        albedo = charcoal * (1.0 - glow[:, :, None] * 0.82) + emissive * 0.48
+        rough = np.clip(0.94 - glow * 0.52 - cid * 0.08, 0.36, 0.96)
+        height = np.clip((1.0 - glow * 0.85) * (0.45 + 0.35 * fine + 0.20 * cid), 0.0, 1.0)
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, emissive=emissive, normal_strength=4.6, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        emissive_path=p["emissive"],
+        emission_strength=emission_strength,
+        metallic_val=0.0,
+        normal_strength=1.2,
+    )
+
+
+def get_proc_charred_timber_mat(name="Mat_Debris_CharredTimber", seed=916, size=1024):
+    """1024px blackened blistered walnut Temple ceiling coffer timber with alligator-char coal cracks."""
+    cache_key = f"chartimber1024_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32), seed=seed)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 17)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        grain = 0.5 + 0.5 * np.sin((yy * 32.0 + n1 * 4.5) * math.pi)
+        char_crack = np.power(np.clip(1.0 - np.abs(np.sin((xx * 18.0 + n1 * 2.5) * math.pi)), 0.0, 1.0), 6.0)
+        ember_m = np.clip(char_crack * np.clip((n1 - 0.52) * 3.5, 0.0, 1.0), 0.0, 1.0)
+
+        walnut = np.array([0.11, 0.06, 0.032], dtype=np.float32)
+        char_b = np.array([0.028, 0.025, 0.024], dtype=np.float32)
+        albedo = char_b[None, None, :] * (1.0 - grain[:, :, None] * 0.45) + walnut[None, None, :] * (grain[:, :, None] * 0.45)
+        emissive = np.zeros((size, size, 3), dtype=np.float32)
+        emissive[:, :, 0] = ember_m * 1.0
+        emissive[:, :, 1] = ember_m * 0.24
+        emissive[:, :, 2] = ember_m * 0.02
+        albedo = np.clip(albedo + emissive * 0.4, 0.0, 1.0)
+        rough = np.clip(0.86 - 0.14 * grain - ember_m * 0.30, 0.48, 0.96)
+        height = 0.55 * grain + 0.30 * fine - 0.45 * char_crack
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, emissive=emissive, normal_strength=3.6, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        emissive_path=p["emissive"],
+        emission_strength=4.2,
+        metallic_val=0.0,
+    )
+
+
+def get_proc_charred_banner_mat(name="Mat_Keystone_CharredBanner", seed=917, size=1024):
+    """1024px UV-mapped Jedi Order deep indigo woven twill banner with gold trim, charred ash & burning hem."""
+    cache_key = f"charbanner1024_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32), seed=seed)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 29)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        # Note: in PIL row 0 = top (v=1 in Blender UV), row size-1 = bottom (v=0 in Blender UV)!
+        v_uv = 1.0 - yy
+
+        twill = 0.5 + 0.5 * np.sin((xx * 96.0 + yy * 96.0) * math.pi)
+        indigo = np.array([0.07, 0.11, 0.24], dtype=np.float32) * (0.86 + 0.26 * twill[:, :, None])
+        gold = np.array([0.78, 0.60, 0.23], dtype=np.float32)
+
+        # Woven antique-gold side border stripes + subtle central Jedi emblem diamond
+        border = ((np.abs(xx - 0.10) < 0.026) | (np.abs(xx - 0.90) < 0.026) |
+                  (np.abs(xx - 0.15) < 0.008) | (np.abs(xx - 0.85) < 0.008)).astype(np.float32)
+        diamond = ((np.abs(xx - 0.50) * 1.4 + np.abs(v_uv - 0.58) < 0.18) &
+                   (np.abs(xx - 0.50) * 1.4 + np.abs(v_uv - 0.58) > 0.155)).astype(np.float32)
+        trim_m = np.clip(border + diamond * 0.9, 0.0, 1.0)
+        albedo = indigo * (1.0 - trim_m[:, :, None]) + gold[None, None, :] * trim_m[:, :, None]
+
+        # Organic fire-eaten char band near lower hem (v_uv < 0.26) & right edge singeing
+        hem_line = 0.12 + 0.08 * np.sin(xx * 9.0 + 0.6) + 0.09 * (n1 - 0.5)
+        dist_hem = v_uv - hem_line
+        char_m = np.clip(1.0 - dist_hem / 0.16, 0.0, 1.0)
+        # Additional soot blotches higher up the banner
+        soot_hi = np.clip((n1 - 0.54) * 2.2, 0.0, 0.55)
+        ash_col = np.array([0.03, 0.028, 0.028], dtype=np.float32)
+        albedo = albedo * (1.0 - np.maximum(char_m, soot_hi)[:, :, None]) + ash_col[None, None, :] * np.maximum(char_m, soot_hi)[:, :, None]
+
+        # Glowing incandescent ember burn seam hugging right along the fire-eaten lower hem!
+        ember_band = np.exp(-((dist_hem - 0.015) / 0.032) ** 2) * (0.65 + 0.55 * fine)
+        ember_hot = np.exp(-((dist_hem - 0.006) / 0.014) ** 2) * (0.70 + 0.50 * fine)
+        emissive = np.zeros((size, size, 3), dtype=np.float32)
+        emissive[:, :, 0] = np.clip(ember_band * 1.0 + ember_hot * 0.5, 0.0, 1.0)
+        emissive[:, :, 1] = np.clip(ember_band * 0.28 + ember_hot * 0.58, 0.0, 1.0)
+        emissive[:, :, 2] = np.clip(ember_hot * 0.18, 0.0, 1.0)
+
+        metal = np.clip(trim_m * 0.72 * (1.0 - char_m), 0.0, 0.80)
+        rough = np.clip(0.84 - trim_m * 0.42 + char_m * 0.14, 0.30, 0.96)
+        height = 0.45 * twill + 0.35 * fine + trim_m * 0.20 - char_m * 0.25
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, emissive=emissive,
+            normal_strength=2.2, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        emissive_path=p["emissive"],
+        emission_strength=4.6,
+        normal_strength=1.0,
+    )
+
+
+def get_proc_cracked_console_mat(name="Mat_HoloWreck_CrackedScreen", seed=918, size=1024):
+    """1024px shattered dark-glass Jedi Archives touch-screen with spiderweb cracks & dim cyan edge glow."""
+    cache_key = f"crackscreen1024_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        dx = xx - 0.38
+        dy = yy - 0.54
+        r = np.hypot(dx, dy)
+        ang = np.arctan2(dy, dx)
+        n1 = _fbm(size, (8, 16, 32), seed=seed)
+        spokes = np.power(np.abs(np.cos(ang * 7.0 + n1 * 1.4)), 28.0) * np.clip(1.0 - r * 1.4, 0.0, 1.0)
+        rings = (np.exp(-((r - 0.14) / 0.010) ** 2) + np.exp(-((r - 0.29) / 0.012) ** 2)) * 0.85
+        cracks = np.clip(spokes + rings, 0.0, 1.0)
+
+        # Dim flickering cyan diagnostic bars near surviving screen border
+        border_glow = np.clip((0.14 - np.minimum(np.minimum(xx, 1.0 - xx), np.minimum(yy, 1.0 - yy))) * 10.0, 0.0, 1.0)
+        scanlines = 0.65 + 0.35 * np.sin(yy * 120.0 * math.pi)
+        cyan = np.array([0.12, 0.80, 1.0], dtype=np.float32)
+        glass = np.array([0.02, 0.04, 0.06], dtype=np.float32)
+        crack_col = np.array([0.32, 0.44, 0.50], dtype=np.float32)
+
+        emissive = cyan[None, None, :] * (border_glow * 0.65 + cracks * 0.45)[:, :, None] * scanlines[:, :, None]
+        albedo = glass[None, None, :] + crack_col[None, None, :] * cracks[:, :, None] * 0.6 + emissive * 0.4
+        rough = np.clip(0.10 + cracks * 0.72 + (1.0 - scanlines) * 0.08, 0.08, 0.90)
+        height = 0.50 - cracks * 0.45
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, emissive=emissive, normal_strength=3.6, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        emissive_path=p["emissive"],
+        emission_strength=2.2,
+        metallic_val=0.08,
+        coat_weight=0.75,
+    )
+
+
+def get_proc_data_crystal_mat(name="Mat_HoloWreck_DataCrystalCyan", color_mode="cyan", seed=919, size=512):
+    """Faceted glowing kyber/data-crystal material (Archive cyan or holocron amber)."""
+    cache_key = f"datacrystal_{color_mode}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32), seed=seed)
+        if color_mode == "cyan":
+            col = np.array([0.12, 0.80, 1.00], dtype=np.float32)
+            core = np.array([0.74, 0.96, 1.00], dtype=np.float32)
+        else:
+            col = np.array([1.00, 0.66, 0.18], dtype=np.float32)
+            core = np.array([1.00, 0.92, 0.62], dtype=np.float32)
+        albedo = col[None, None, :] * (0.72 + 0.28 * n1[:, :, None])
+        emissive = np.clip(col[None, None, :] * 0.72 + core[None, None, :] * (n1[:, :, None] ** 1.6) * 0.55, 0.0, 1.0)
+        rough = np.clip(0.10 + 0.10 * (1.0 - n1), 0.08, 0.24)
+        height = 0.5 + 0.35 * n1
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, emissive=emissive, normal_strength=1.4, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        emissive_path=p["emissive"],
+        emission_strength=4.2 if color_mode == "cyan" else 3.8,
+        metallic_val=0.06,
+        coat_weight=0.88,
+    )
+
+
+def get_proc_laat_hull_mat(name="Mat_LAAT_HullArmor", seed=920, size=1024):
+    """1024px Republic LAAT/i Gunship hull armor: off-white composite, olive trim, 501st cobalt stripe &
+    battered Republic 8-spoke cog stencil, amber-black hazard chevrons, chipped bare durasteel & blast soot."""
+    cache_key = f"laathull1024_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        scratches = _fbm(size, (16, 32, 64), seed=seed + 31)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+
+        white_c = np.array([0.76, 0.77, 0.74], dtype=np.float32)
+        olive_c = np.array([0.24, 0.29, 0.22], dtype=np.float32)
+        blue_501 = np.array([0.09, 0.25, 0.58], dtype=np.float32)
+        amber_c = np.array([0.82, 0.56, 0.08], dtype=np.float32)
+        black_c = np.array([0.06, 0.065, 0.07], dtype=np.float32)
+        steel_c = np.array([0.50, 0.52, 0.55], dtype=np.float32)
+        soot_c = np.array([0.04, 0.04, 0.042], dtype=np.float32)
+
+        albedo = white_c[None, None, :] * (0.90 + 0.16 * n1[:, :, None])
+
+        # Olive-green Republic armored trim bands (top & bottom sections)
+        olive_m = ((yy < 0.19) | ((yy > 0.78) & (xx < 0.62))).astype(np.float32)
+        albedo = albedo * (1.0 - olive_m[:, :, None]) + olive_c[None, None, :] * olive_m[:, :, None]
+
+        # Bold 501st Legion Cobalt-Blue tactical stripe across center + twin flanking hash stripes
+        blue_band = ((np.abs(yy - 0.44) < 0.075) | (np.abs(yy - 0.56) < 0.020)).astype(np.float32)
+        albedo = albedo * (1.0 - blue_band[:, :, None]) + blue_501[None, None, :] * blue_band[:, :, None]
+
+        # Battered 8-spoke Galactic Republic cog stencil centered at (0.34, 0.44)
+        cdx, cdy = xx - 0.34, yy - 0.44
+        cr = np.hypot(cdx, cdy)
+        cang = np.arctan2(cdy, cdx)
+        cog_ring = ((np.abs(cr - 0.105) < 0.014) | (cr < 0.032))
+        cog_spokes = ((cr >= 0.032) & (cr <= 0.105) & (np.abs(np.cos(cang * 4.0)) > 0.88))
+        cog_m = (cog_ring | cog_spokes).astype(np.float32)
+        albedo = albedo * (1.0 - cog_m[:, :, None] * 0.88) + white_c[None, None, :] * (cog_m[:, :, None] * 0.88)
+
+        # Industrial amber-black diagonal hazard chevron strip along lower-right inspection bay
+        haz_zone = (yy > 0.80) & (yy < 0.93) & (xx > 0.64) & (xx < 0.96)
+        haz_stripe = (((xx * 18.0 + yy * 18.0) % 1.0) < 0.5)
+        albedo = np.where((haz_zone & haz_stripe)[:, :, None], amber_c[None, None, :], albedo)
+        albedo = np.where((haz_zone & (~haz_stripe))[:, :, None], black_c[None, None, :], albedo)
+
+        # Panel seam grooves & recessed rivet grid
+        seam_x = (np.abs((xx * 3.0) % 1.0 - 0.5) < 0.0045)
+        seam_y = (np.abs((yy * 3.0) % 1.0 - 0.5) < 0.0045)
+        seams = (seam_x | seam_y).astype(np.float32)
+        riv_u = np.abs((xx * 36.0) % 1.0 - 0.5)
+        riv_v = np.abs((yy * 36.0) % 1.0 - 0.5)
+        near_seam = (np.abs((xx * 3.0) % 1.0 - 0.5) < 0.025) | (np.abs((yy * 3.0) % 1.0 - 0.5) < 0.025)
+        rivets = (near_seam & (~(seam_x | seam_y)) & ((riv_u * riv_u + riv_v * riv_v) < 0.04)).astype(np.float32)
+        albedo *= 1.0 - seams[:, :, None] * 0.45
+
+        # Chipped paint revealing bare brushed durasteel along panel wear & scratch streaks
+        chip = np.clip((scratches - 0.63) * 4.2 + seams * 0.30, 0.0, 0.88)
+        albedo = albedo * (1.0 - chip[:, :, None] * 0.78) + steel_c[None, None, :] * (chip[:, :, None] * 0.78)
+
+        # Radial carbonized blast soot plumes
+        soot_a = np.exp(-(((xx - 0.62) / 0.24) ** 2 + ((yy - 0.36) / 0.22) ** 2))
+        soot_b = np.exp(-(((xx - 0.22) / 0.18) ** 2 + ((yy - 0.70) / 0.18) ** 2))
+        soot = np.clip((soot_a + soot_b * 0.85) * (0.55 + 0.65 * n1) + np.clip((n1 - 0.62) * 2.0, 0.0, 0.55), 0.0, 0.90)
+        albedo = albedo * (1.0 - soot[:, :, None] * 0.86) + soot_c[None, None, :] * (soot[:, :, None] * 0.86)
+
+        metal = np.clip(0.18 + chip * 0.72 - soot * 0.18, 0.10, 0.92)
+        rough = np.clip(0.36 + 0.18 * n1 - chip * 0.16 + soot * 0.44, 0.24, 0.90)
+        height = 0.55 + 0.18 * scratches + 0.12 * n1 - seams * 0.42 + rivets * 0.26 - soot * 0.14
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, normal_strength=2.8, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        normal_strength=1.1,
+    )
+
+
+def get_proc_laat_internal_mat(name="Mat_LAAT_InternalFrame", seed=921, size=1024):
+    """1024px dark gunmetal aviation frame & heat-blued titanium turbine cowling."""
+    cache_key = f"laatint1024_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 19)
+        brush = 0.5 * fine + 0.5 * np.roll(fine, 4, axis=1)
+        gunmetal = np.array([0.15, 0.16, 0.18], dtype=np.float32)
+        ti_blue = np.array([0.26, 0.22, 0.30], dtype=np.float32)
+        heat_m = np.clip((n1 - 0.52) * 2.4, 0.0, 0.65)
+        albedo = gunmetal[None, None, :] * (0.84 + 0.28 * brush[:, :, None])
+        albedo = albedo * (1.0 - heat_m[:, :, None]) + ti_blue[None, None, :] * heat_m[:, :, None]
+        metal = np.clip(0.86 - 0.14 * (1.0 - n1), 0.68, 0.94)
+        rough = np.clip(0.28 + 0.26 * brush + 0.12 * (1.0 - n1), 0.22, 0.64)
+        height = 0.55 * brush + 0.25 * n1
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, normal_strength=2.2, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        normal_strength=1.0,
+    )
+
+
+def get_proc_laat_hot_vents_mat(name="Mat_LAAT_HotCoolingVents", seed=922, size=1024):
+    """1024px scorched baffle steel transitioning to red-hot / molten orange-yellow turbine glow."""
+    cache_key = f"laatvents1024_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32), seed=seed)
+        fine = _fbm(size, (16, 32, 64), seed=seed + 27)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        # Concentrated incandescent core fading toward scorched baffle frame edges
+        radial = np.clip(1.0 - np.hypot((xx - 0.5) * 1.45, (yy - 0.5) * 1.45), 0.0, 1.0)
+        heat = np.clip(radial * (0.68 + 0.55 * n1) + 0.22 * fine, 0.0, 1.0)
+
+        baffle = np.array([0.08, 0.05, 0.04], dtype=np.float32)
+        red_hot = np.array([1.00, 0.18, 0.015], dtype=np.float32)
+        yel_hot = np.array([1.00, 0.64, 0.14], dtype=np.float32)
+
+        t_hot = np.clip((heat - 0.55) / 0.45, 0.0, 1.0)[:, :, None]
+        emissive = red_hot[None, None, :] * np.clip(heat * 1.25, 0.0, 1.0)[:, :, None]
+        emissive = emissive * (1.0 - t_hot) + yel_hot[None, None, :] * t_hot
+        emissive *= (heat > 0.12)[:, :, None].astype(np.float32)
+
+        albedo = baffle[None, None, :] * (1.0 - heat[:, :, None] * 0.65) + emissive * 0.55
+        metal = np.clip(0.75 - heat * 0.55, 0.15, 0.82)
+        rough = np.clip(0.58 - heat * 0.22 + 0.14 * fine, 0.28, 0.80)
+        height = 0.50 * fine + 0.30 * n1
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, emissive=emissive,
+            normal_strength=2.4, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        emissive_path=p["emissive"],
+        emission_strength=6.2,
+        normal_strength=1.0,
+    )
+
+
+# ---------------------------------------------------------------------------
 # BMesh AAA Geometry Primitives (ZERO bare boxes/cylinders — all beveled/layered)
 # ---------------------------------------------------------------------------
 def new_mesh_obj(name: str, bm: bmesh.types.BMesh, mat=None, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=1.0):
@@ -825,6 +1508,7 @@ def new_mesh_obj(name: str, bm: bmesh.types.BMesh, mat=None, smooth=True, edge_s
         box_uv_project(obj, scale=uv_scale)
     elif uv_mode == "cyl":
         cylindrical_uv_project(obj, z_scale=uv_scale, u_repeats=2.0)
+    # uv_mode == "keep" preserves explicit parametric UVs written directly onto bm loops
     set_mesh_shading(obj, smooth=smooth, edge_split_deg=edge_split_deg)
     return obj
 
@@ -965,6 +1649,409 @@ def ground_and_center(objs, target_height=None, target_max_dim=None):
                 v.co.z = (v.co.z - min_z) * scale
             o.data.update()
     return world_bbox(objs)
+
+
+# ---------------------------------------------------------------------------
+# v1.10.0 AAA Destruction BMesh Sculpting Helpers (Voronoi, Tubes, Buckled I-Beams)
+# ---------------------------------------------------------------------------
+def _bm_merge_from(dst_bm: bmesh.types.BMesh, src_bm: bmesh.types.BMesh, matrix=None, min_z_clamp=None):
+    """Copy all geometry & material indices from src_bm into dst_bm cleanly, then free src_bm."""
+    bmesh.ops.recalc_face_normals(src_bm, faces=list(src_bm.faces))
+    vmap = {}
+    for v in src_bm.verts:
+        co = (matrix @ v.co) if matrix is not None else v.co.copy()
+        if min_z_clamp is not None and co.z < min_z_clamp:
+            co.z = min_z_clamp
+        vmap[v] = dst_bm.verts.new(co)
+    for f in src_bm.faces:
+        try:
+            nf = dst_bm.faces.new([vmap[v] for v in f.verts])
+            nf.material_index = f.material_index
+            nf.smooth = f.smooth
+        except ValueError:
+            pass
+    src_bm.free()
+
+
+def _bm_make_voronoi_rock(
+    extents,
+    n_cuts,
+    rng,
+    outer_mat=0,
+    fracture_mat=1,
+    bevel=0.006,
+    bevel_segs=2,
+    keep_range=(0.64, 1.04),
+    preserve_half=None,
+):
+    """Create a Voronoi half-space cleaved, cleanly beveled stone/slag BMesh centered near (0,0,0).
+    If preserve_half is a Vector (e.g. (0, -1, 0)), cleavage planes avoid slicing that intact face."""
+    sx, sy, sz = extents
+    tmp = bmesh.new()
+    ret = bmesh.ops.create_cube(tmp, size=1.0)
+    bmesh.ops.scale(tmp, vec=(sx * 1.18, sy * 1.18, sz * 1.18), verts=ret["verts"])
+    for f in tmp.faces:
+        f.material_index = outer_mat
+
+    p_vec = Vector(preserve_half).normalized() if preserve_half is not None else None
+    for _ in range(n_cuts):
+        nrm = Vector((float(rng.normal()), float(rng.normal()), float(rng.normal())))
+        if nrm.length < 1e-4:
+            nrm = Vector((1.0, 0.0, 0.0))
+        nrm.normalize()
+        if p_vec is not None and nrm.dot(p_vec) > 0.35:
+            nrm = -nrm
+        ellip_r = math.sqrt((nrm.x * sx * 0.5) ** 2 + (nrm.y * sy * 0.5) ** 2 + (nrm.z * sz * 0.5) ** 2)
+        dist = ellip_r * float(rng.uniform(keep_range[0], keep_range[1]))
+        geom = list(tmp.verts) + list(tmp.edges) + list(tmp.faces)
+        res = bmesh.ops.bisect_plane(
+            tmp,
+            geom=geom,
+            dist=1e-4,
+            plane_co=nrm * dist,
+            plane_no=nrm,
+            use_snap_center=False,
+            clear_outer=True,
+            clear_inner=False,
+        )
+        cut_edges = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if cut_edges:
+            fill = bmesh.ops.contextual_create(tmp, geom=cut_edges)
+            for nf in fill.get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = fracture_mat
+
+    bmesh.ops.remove_doubles(tmp, verts=list(tmp.verts), dist=0.0022)
+    bmesh.ops.recalc_face_normals(tmp, faces=list(tmp.faces))
+    if bevel > 0.0:
+        sharp = [e for e in tmp.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(22.0)]
+        if sharp:
+            bmesh.ops.bevel(
+                tmp,
+                geom=sharp,
+                offset=bevel,
+                offset_type="OFFSET",
+                segments=bevel_segs,
+                profile=0.5,
+                affect="EDGES",
+                clamp_overlap=True,
+            )
+    bmesh.ops.triangulate(tmp, faces=list(tmp.faces))
+    return tmp
+
+
+def _bm_add_swept_tube(
+    bm: bmesh.types.BMesh,
+    points,
+    radius: float,
+    segs: int = 24,
+    mat_idx: int = 0,
+    cap_start: bool = True,
+    cap_end: bool = True,
+    end_shear: float = 0.0,
+    end_mat_idx=None,
+    wall_thickness: float = 0.0,
+    rib_fracs=None,
+    rib_mat_idx=None,
+):
+    """Sweep a >=24-segment circular or hollow tube along a 3D polyline using parallel-transport frames."""
+    pts = [Vector(p) for p in points]
+    if len(pts) < 2:
+        return
+    # Compute smooth tangents + Bishop frame (zero twist kinks!)
+    tangents = []
+    for i in range(len(pts)):
+        if i == 0:
+            t = pts[1] - pts[0]
+        elif i == len(pts) - 1:
+            t = pts[-1] - pts[-2]
+        else:
+            t = pts[i + 1] - pts[i - 1]
+        tangents.append(t.normalized() if t.length > 1e-6 else Vector((0, 0, 1)))
+
+    up_ref = Vector((0, 0, 1)) if abs(tangents[0].z) < 0.92 else Vector((1, 0, 0))
+    n_vec = tangents[0].cross(up_ref).normalized()
+    b_vec = tangents[0].cross(n_vec).normalized()
+    frames = [(n_vec, b_vec)]
+    for i in range(1, len(pts)):
+        rot_q = tangents[i - 1].rotation_difference(tangents[i])
+        n_vec = (rot_q @ n_vec).normalized()
+        b_vec = tangents[i].cross(n_vec).normalized()
+        frames.append((n_vec, b_vec))
+
+    outer_rings = []
+    inner_rings = []
+    for i, (pt, tang, (nv, bv)) in enumerate(zip(pts, tangents, frames)):
+        o_ring = []
+        i_ring = []
+        for k in range(segs):
+            ang = 2.0 * math.pi * k / float(segs)
+            ca, sa = math.cos(ang), math.sin(ang)
+            sh = (end_shear * ca) if (i == len(pts) - 1 and end_shear != 0.0) else 0.0
+            dir_r = nv * ca + bv * sa
+            o_ring.append(bm.verts.new(pt + dir_r * radius + tang * sh))
+            if wall_thickness > 0.0:
+                r_in = max(0.002, radius - wall_thickness)
+                i_ring.append(bm.verts.new(pt + dir_r * r_in + tang * sh))
+        outer_rings.append(o_ring)
+        if wall_thickness > 0.0:
+            inner_rings.append(i_ring)
+
+    n_st = len(pts) - 1
+    for i in range(n_st):
+        r0, r1 = outer_rings[i], outer_rings[i + 1]
+        mi_seg = end_mat_idx if (end_mat_idx is not None and i == n_st - 1) else mat_idx
+        for k in range(segs):
+            kn = (k + 1) % segs
+            bm.faces.new((r0[k], r0[kn], r1[kn], r1[k])).material_index = mi_seg
+        if wall_thickness > 0.0:
+            ir0, ir1 = inner_rings[i], inner_rings[i + 1]
+            for k in range(segs):
+                kn = (k + 1) % segs
+                bm.faces.new((ir0[kn], ir0[k], ir1[k], ir1[kn])).material_index = mat_idx
+
+    if wall_thickness > 0.0:
+        # Rim caps between outer and inner bore
+        for o_r, i_r, flip in ((outer_rings[0], inner_rings[0], True), (outer_rings[-1], inner_rings[-1], False)):
+            for k in range(segs):
+                kn = (k + 1) % segs
+                verts_f = (o_r[kn], o_r[k], i_r[k], i_r[kn]) if flip else (o_r[k], o_r[kn], i_r[kn], i_r[k])
+                bm.faces.new(verts_f).material_index = end_mat_idx if (not flip and end_mat_idx is not None) else mat_idx
+    else:
+        if cap_start:
+            c0 = bm.verts.new(pts[0])
+            for k in range(segs):
+                kn = (k + 1) % segs
+                bm.faces.new((c0, outer_rings[0][kn], outer_rings[0][k])).material_index = mat_idx
+        if cap_end:
+            c1 = bm.verts.new(pts[-1])
+            em = end_mat_idx if end_mat_idx is not None else mat_idx
+            for k in range(segs):
+                kn = (k + 1) % segs
+                bm.faces.new((c1, outer_rings[-1][k], outer_rings[-1][kn])).material_index = em
+
+    # Optional 24-segment ribbed armored compression collars along tube
+    if rib_fracs:
+        rmi = rib_mat_idx if rib_mat_idx is not None else mat_idx
+        for rf in rib_fracs:
+            idx_f = max(0, min(len(pts) - 2, int(rf * (len(pts) - 1))))
+            sub_t = rf * (len(pts) - 1) - idx_f
+            c_pt = pts[idx_f].lerp(pts[idx_f + 1], sub_t)
+            tang = tangents[idx_f]
+            rot_m = tang.to_track_quat("Z", "Y").to_matrix().to_4x4()
+            r_out = radius * 1.24
+            r_bevel = min(0.003, radius * 0.25)
+            h_rib = max(0.018, radius * 0.95)
+            prof = [
+                (radius * 1.02, -h_rib * 0.5),
+                (r_out, -h_rib * 0.5 + r_bevel),
+                (r_out, h_rib * 0.5 - r_bevel),
+                (radius * 1.02, h_rib * 0.5),
+            ]
+            v_rib = bm_add_lathe(bm, prof, segs=max(24, segs), cap_bottom=False, cap_top=False, mat_idx=rmi)
+            bmesh.ops.transform(bm, matrix=Matrix.Translation(c_pt) @ rot_m, verts=v_rib)
+
+
+def _bm_add_buckled_ibeam(
+    bm: bmesh.types.BMesh,
+    start,
+    end,
+    kink_t: float = 0.46,
+    kink_vec=(0.06, -0.09, 0.14),
+    twist_rad: float = 0.72,
+    width: float = 0.14,
+    height: float = 0.17,
+    flange: float = 0.022,
+    web: float = 0.018,
+    stations: int = 20,
+    mat_idx: int = 0,
+    add_gussets: bool = True,
+    bolt_mat_idx=None,
+):
+    """True 20-point chamfered flanged H/I-beam swept over 20 stations with localized plastic compression
+    kink, axial twist, jagged sheared flange ends, and optional riveted L-angle gusset plates + 16 hex bolts."""
+    hw, hh = width * 0.5, height * 0.5
+    hw_w = web * 0.5
+    ch = min(0.004, flange * 0.25)
+    # 20-point chamfered H/I-section (beveled outer flange corners so highlights catch crisply!)
+    cs = [
+        (-hw + ch, -hh), (hw - ch, -hh),
+        (hw, -hh + ch), (hw, -hh + flange - ch),
+        (hw - ch, -hh + flange), (hw_w + ch, -hh + flange),
+        (hw_w, -hh + flange + ch), (hw_w, hh - flange - ch),
+        (hw_w + ch, hh - flange), (hw - ch, hh - flange),
+        (hw, hh - flange + ch), (hw, hh - ch),
+        (hw - ch, hh), (-hw + ch, hh),
+        (-hw, hh - ch), (-hw, hh - flange + ch),
+        (-hw + ch, hh - flange), (-hw_w - ch, hh - flange),
+        (-hw_w, hh - flange - ch), (-hw_w, -hh + flange + ch),
+        (-hw_w - ch, -hh + flange), (-hw + ch, -hh + flange),
+        (-hw, -hh + flange - ch), (-hw, -hh + ch),
+    ]
+    s_v, e_v, k_v = Vector(start), Vector(end), Vector(kink_vec)
+    beam_dir = (e_v - s_v).normalized()
+    up_ref = Vector((0, 0, 1)) if abs(beam_dir.z) < 0.85 else Vector((1, 0, 0))
+    bx = beam_dir.cross(up_ref).normalized()
+    by = bx.cross(beam_dir).normalized()
+
+    def _station_pos_frame(t: float):
+        # Smooth plastic compression kink (bent knee + subtle global bow)
+        kink_w = math.exp(-((t - kink_t) / 0.16) ** 2)
+        bend_after = max(0.0, t - kink_t) ** 1.25
+        pos = s_v.lerp(e_v, t) + k_v * (0.48 * kink_w + 0.55 * bend_after)
+        ang = twist_rad * (0.35 * t + 0.65 * max(0.0, t - kink_t * 0.5))
+        ca, sa = math.cos(ang), math.sin(ang)
+        rx = bx * ca + by * sa
+        ry = -bx * sa + by * ca
+        return pos, rx, ry, kink_w
+
+    rings = []
+    for k in range(stations + 1):
+        t = k / float(stations)
+        pos, rx, ry, kink_w = _station_pos_frame(t)
+        ring = []
+        for px, py in cs:
+            # Localized flange crimp/buckling wave right at the plastic compression kink!
+            crimp_x = 1.0 + 0.14 * kink_w * (1.0 if py > 0 else -0.6)
+            crimp_y = 1.0 - 0.12 * kink_w * (abs(px) / max(hw, 1e-4))
+            shear = 0.0
+            if k == stations:
+                # Jagged torn structural steel tip
+                shear = 0.055 * math.sin(px * 32.0 + py * 24.0) + 0.025 * math.cos(px * 58.0)
+            elif k == stations - 1:
+                shear = 0.022 * math.sin(px * 32.0 + py * 24.0)
+            ring.append(bm.verts.new(pos + rx * (px * crimp_x) + ry * (py * crimp_y) + beam_dir * shear))
+        rings.append(ring)
+
+    nc = len(cs)
+    for k in range(stations):
+        r0, r1 = rings[k], rings[k + 1]
+        for j in range(nc):
+            jn = (j + 1) % nc
+            bm.faces.new((r0[j], r1[j], r1[jn], r0[jn])).material_index = mat_idx
+    bm.faces.new(list(reversed(rings[0]))).material_index = mat_idx
+    bm.faces.new(rings[-1]).material_index = mat_idx
+
+    if add_gussets:
+        bmi = bolt_mat_idx if bolt_mat_idx is not None else mat_idx
+        for gt in (0.22, 0.58):
+            pos, rx, ry, _ = _station_pos_frame(gt)
+            basis = Matrix((
+                (rx.x, ry.x, beam_dir.x, pos.x),
+                (rx.y, ry.y, beam_dir.y, pos.y),
+                (rx.z, ry.z, beam_dir.z, pos.z),
+                (0.0, 0.0, 0.0, 1.0),
+            ))
+            # Riveted L-angle steel gusset plates hugging both sides of web
+            for side in (-1.0, 1.0):
+                gv = bm_add_beveled_box(
+                    bm, (0.014, height * 0.64, 0.16),
+                    center=(side * (hw_w + 0.008), 0.0, 0.0),
+                    bevel=0.003, segments=2, mat_idx=mat_idx,
+                )
+                bmesh.ops.transform(bm, matrix=basis, verts=gv)
+                # 2 beveled 12-segment hex bolt heads per gusset side (8 bolts per beam -> 16 total across 2 beams!)
+                for by_o in (-height * 0.19, height * 0.19):
+                    bv = bm_add_cylinder_beveled(
+                        bm, 0.0095, 0.014, segs=12, bevel=0.002,
+                        center=(side * (hw_w + 0.018), by_o, 0.0),
+                        rot=(0.0, math.pi * 0.5, 0.0), mat_idx=bmi,
+                    )
+                    bmesh.ops.transform(bm, matrix=basis, verts=bv)
+
+
+def _bm_add_sculpted_scorch_apron(
+    bm: bmesh.types.BMesh,
+    rx: float,
+    ry: float,
+    segs: int = 48,
+    rings: int = 10,
+    crater_xy=(-0.12, -0.05),
+    crater_z: float = 0.08,
+    berm_z: float = 0.29,
+    seed: int = 661,
+    outer_mat: int = 0,
+    inner_mat: int = 0,
+):
+    """48-seg x 10-ring irregular concave-crater blast apron locked strictly flush at Z = 0.000 m."""
+    rng = np.random.default_rng(seed)
+    cx_c, cy_c = crater_xy
+    m_rings = []
+    for ir in range(1, rings + 1):
+        frac = ir / float(rings)
+        ring = []
+        for iu in range(segs):
+            ang = 2.0 * math.pi * iu / float(segs)
+            outline = (
+                1.0
+                + 0.14 * math.sin(3.0 * ang + 0.6)
+                + 0.08 * math.cos(5.0 * ang - 0.9)
+                + 0.045 * math.sin(7.0 * ang + 1.4)
+            )
+            px = rx * frac * outline * math.cos(ang)
+            py = ry * frac * outline * math.sin(ang)
+            if ir == rings:
+                z = 0.0
+            else:
+                # Raised scorched berm around frac ~ 0.44, concave 10 deg skirt to Z = 0.0 at frac = 1.0
+                d_cr = math.hypot((px - cx_c) / max(rx * 0.44, 0.1), (py - cy_c) / max(ry * 0.44, 0.1))
+                berm_env = math.exp(-((frac - 0.44) / 0.25) ** 2) * berm_z
+                skirt_env = ((1.0 - frac) ** 1.75) * (berm_z * 0.72)
+                crater_dip = (1.0 - math.exp(-(d_cr ** 2) * 1.8))
+                z_base = crater_z + (max(berm_env, skirt_env) - crater_z * 0.5) * crater_dip
+                # Subtle organic rubble micro-relief tapering strictly to 0 at perimeter
+                micro = (0.022 * math.sin(4.0 * ang + frac * 6.0) + float(rng.uniform(-0.010, 0.012))) * (1.0 - frac)
+                z = max(0.004, z_base * (1.0 - frac ** 3.2) + micro)
+            ring.append(bm.verts.new((px, py, z)))
+        m_rings.append(ring)
+
+    ctr_top = bm.verts.new((cx_c, cy_c, crater_z))
+    ctr_bot = bm.verts.new((0.0, 0.0, 0.0))
+    for iu in range(segs):
+        ni = (iu + 1) % segs
+        bm.faces.new((ctr_top, m_rings[0][iu], m_rings[0][ni])).material_index = inner_mat
+        bm.faces.new((ctr_bot, m_rings[-1][ni], m_rings[-1][iu])).material_index = outer_mat
+    for k in range(len(m_rings) - 1):
+        r0, r1 = m_rings[k], m_rings[k + 1]
+        mi = inner_mat if k <= 2 else outer_mat
+        for iu in range(segs):
+            ni = (iu + 1) % segs
+            bm.faces.new((r0[iu], r0[ni], r1[ni], r1[iu])).material_index = mi
+
+
+def _ground_parts_and_parent(root_name: str, parts, anchors=None, target_height=None, scale_factor=1.0):
+    """Center XY, ground strictly to Z_min == 0.000 m, scale uniformly, and parent parts + empties under root."""
+    apply_all_transforms(parts)
+    mn, mx, sz = world_bbox(parts)
+    sc = scale_factor
+    if target_height is not None and sz.z > 1e-6:
+        sc = target_height / sz.z
+    cx = (mn.x + mx.x) * 0.5
+    cy = (mn.y + mx.y) * 0.5
+    min_z = mn.z
+    for o in parts:
+        if o.type == "MESH":
+            for v in o.data.vertices:
+                v.co.x = (v.co.x - cx) * sc
+                v.co.y = (v.co.y - cy) * sc
+                v.co.z = max(0.0, (v.co.z - min_z) * sc)
+            o.data.update()
+
+    root_emp = bpy.data.objects.new(root_name, None)
+    root_emp.empty_display_type = "PLAIN_AXES"
+    root_emp.empty_display_size = 0.08
+    bpy.context.scene.collection.objects.link(root_emp)
+    for o in parts:
+        o.parent = root_emp
+
+    export_list = [root_emp] + list(parts)
+    if anchors:
+        for aname, aloc in anchors:
+            adj = Vector(((aloc[0] - cx) * sc, (aloc[1] - cy) * sc, max(0.0, (aloc[2] - min_z) * sc)))
+            emp = add_empty_marker(aname, adj, parent=root_emp)
+            export_list.append(emp)
+    mn2, mx2, sz2 = world_bbox(parts)
+    return export_list, mn2, mx2, sz2
 
 
 # ---------------------------------------------------------------------------
@@ -1845,181 +2932,406 @@ def build_council_chair():
 # PROCEDURAL FILM-REFERENCE AAA TEMPLE PROPS (4-11)
 # ---------------------------------------------------------------------------
 def build_broken_pillar_drum():
-    """~1.10m tall fractured Jedi Temple column drum with fluted marble, angled bronze collar, jagged core & soot."""
-    print("\n[PROP 4/11] Building broken_pillar_drum.glb ...")
+    """v1.10.0 Film-Reference sheared Grand Hall crimson-burgundy porphyry & dark pewter-bronze column drum.
+    Target: 1.36m W x 1.32m D x 1.18m H, grounded Z=0.000m, 1024px PBR, <= 4.5 MB."""
+    print("\n[PROP 4/17] Building broken_pillar_drum.glb (v1.10.0 Crimson Porphyry + Pewter-Bronze) ...")
     reset_scene()
 
-    mat_marble = get_proc_marble_mat("Mat_Pillar_Marble", tone="taupe", scorch=True, seed=111, size=512)
-    mat_fracture = get_proc_marble_mat("Mat_Pillar_FractureCore", tone="fracture", scorch=True, seed=112, size=512)
-    mat_bronze = get_proc_bronze_mat("Mat_Pillar_BronzeCollar", patina="antique", seed=113, size=512)
+    mat_porph = get_proc_crimson_porphyry_mat("Mat_Pillar_CrimsonPorphyryScorched", scorch=True, seed=911, size=1024)
+    mat_fracture = get_proc_scorched_travertine_mat("Mat_Pillar_FractureCore", tone="fracture_core", seed=912, size=1024)
+    mat_pewter = get_proc_pewter_bronze_mat("Mat_Pillar_PewterBronzeCollar", variant="pewter_collar", seed=913, size=1024)
+    mat_verdigris = get_proc_pewter_bronze_mat("Mat_Pillar_VerdigrisRim", variant="verdigris_rim", seed=914, size=512)
+    mat_rebar = get_proc_scorched_durasteel_mat("Mat_Pillar_DurasteelRebar", hot_tips=False, seed=915, size=512)
+    mat_rebar_hot = get_proc_scorched_durasteel_mat("Mat_Pillar_DurasteelRebarHot", hot_tips=True, seed=916, size=256)
+    mat_copper = get_proc_pewter_bronze_mat("Mat_Pillar_CopperWire", variant="raw_copper", seed=917, size=256)
 
-    # 1. Main fluted column drum with jagged diagonal sheared fracture top (Refs 13, 14, 16, 23)
-    bm = bmesh.new()
-    segs = 48
-    z_rings = 18
-    base_r = 0.43
-    rng = np.random.default_rng(1414)
+    rng = np.random.default_rng(141466)
+    SEGS = 48
 
-    def top_height_at(ang):
-        # Diagonal shear plane from ~0.76m on back-right to ~1.10m on front-left + multi-harmonic jagged fracture
-        plane = 0.93 + 0.145 * math.cos(ang - 0.7) + 0.045 * math.sin(2.0 * ang + 0.4)
-        jagged = 0.032 * math.sin(5.0 * ang + 1.1) + 0.018 * math.cos(9.0 * ang - 0.5) + 0.011 * math.sin(13.0 * ang)
-        return plane + jagged
-
-    # Stepped beveled architectural collar plinth at base (Z = 0.00 .. 0.14m)
+    # 1. PillarDrum_SteppedPlinth (Z = 0.000..0.24m, 48 segs, blasted 55 deg front-right notch, 12 hex bolts + conduit)
+    bm_pl = bmesh.new()
     plinth_prof = [
-        (0.495, 0.000),
-        (0.505, 0.012),
-        (0.505, 0.055),
-        (0.488, 0.070),
-        (0.472, 0.075),
-        (0.468, 0.115),
-        (0.445, 0.138),
+        (0.620, 0.000),
+        (0.625, 0.014),
+        (0.620, 0.042),
+        (0.590, 0.056),
+        (0.585, 0.114),
+        (0.570, 0.132),
+        (0.565, 0.192),
+        (0.540, 0.228),
+        (0.505, 0.242),
     ]
-    bm_add_lathe(bm, plinth_prof, segs=40, mat_idx=0)
-
-    # Fluted column shaft rising from Z=0.135 to jagged top_height_at(ang)
-    rings = []
-    for rz in range(z_rings + 1):
-        t = rz / float(z_rings)
+    p_rings = []
+    notch_a0, notch_a1 = math.radians(-55.0), math.radians(0.0)
+    for r_p, z_p in plinth_prof:
         ring = []
-        for i in range(segs):
-            ang = 2.0 * math.pi * i / segs
-            z_top = top_height_at(ang)
-            z = 0.135 + t * (z_top - 0.135)
-            # 16 subtle architectural concave flutes fading near base & chipped near top edge
-            flute = max(0.0, math.cos(16.0 * ang)) ** 2.0
-            fade = min(1.0, t * 6.0)
-            chip = 0.018 * max(0.0, (t - 0.85) / 0.15) * (0.5 + 0.5 * math.sin(11.0 * ang + 0.3))
-            r = base_r - 0.014 * flute * fade - chip
-            v = bm.verts.new((r * math.cos(ang), r * math.sin(ang), z))
-            ring.append(v)
-        rings.append(ring)
+        for i in range(SEGS):
+            ang = -math.pi + (2.0 * math.pi * i) / float(SEGS)
+            r_eff = r_p
+            if notch_a0 <= ang <= notch_a1 and z_p > 0.015:
+                u_n = (ang - notch_a0) / (notch_a1 - notch_a0)
+                env = math.sin(u_n * math.pi) ** 0.75
+                jagged = 0.018 * math.sin(u_n * 19.0 + z_p * 28.0) + 0.010 * math.cos(u_n * 31.0)
+                r_eff = max(0.43, r_p - env * (0.115 + jagged))
+            ring.append(bm_pl.verts.new((r_eff * math.cos(ang), r_eff * math.sin(ang), z_p)))
+        p_rings.append(ring)
 
-    for k in range(z_rings):
-        r0, r1 = rings[k], rings[k + 1]
-        for i in range(segs):
-            ni = (i + 1) % segs
-            f = bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
-            f.material_index = 0
+    for k in range(len(p_rings) - 1):
+        r0, r1 = p_rings[k], p_rings[k + 1]
+        for i in range(SEGS):
+            ni = (i + 1) % SEGS
+            ang = -math.pi + (2.0 * math.pi * (i + 0.5)) / float(SEGS)
+            in_notch = (notch_a0 <= ang <= notch_a1) and (k >= 1)
+            f = bm_pl.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
+            if in_notch:
+                f.material_index = 1  # rough travertine under-bedding exposed in blasted notch
+            elif k in (2, 3, 4):
+                f.material_index = 2  # recessed dark pewter anchor collar band
+            else:
+                f.material_index = 0  # crimson porphyry plinth
+    c_bot = bm_pl.verts.new((0.0, 0.0, 0.0))
+    c_top = bm_pl.verts.new((0.0, 0.0, 0.242))
+    for i in range(SEGS):
+        ni = (i + 1) % SEGS
+        bm_pl.faces.new((c_bot, p_rings[0][ni], p_rings[0][i])).material_index = 0
+        bm_pl.faces.new((c_top, p_rings[-1][i], p_rings[-1][ni])).material_index = 1
 
-    # Multi-ring jagged interior fractured stone cap (radial rings to center so it's a real 3D rock fracture!)
-    cap_rings = [rings[-1]]
-    for rr_frac in (0.78, 0.52, 0.25):
-        cring = []
-        for i in range(segs):
-            ang = 2.0 * math.pi * i / segs
-            r = base_r * rr_frac
-            z_base = 0.93 + 0.145 * math.cos(ang - 0.7) * rr_frac
-            # Stepped rocky fracture strata inside broken marble core
-            strata = (
-                0.042 * math.sin(3.0 * ang + rr_frac * 4.5)
-                + 0.025 * math.cos(7.0 * ang - rr_frac * 6.0)
-                + float(rng.uniform(-0.014, 0.014))
+    # 12 beveled 12-segment hex anchor bolts around recessed pewter collar (skipping blasted notch)
+    for k in range(14):
+        ang = -math.pi + (2.0 * math.pi * k) / 14.0
+        if notch_a0 - 0.06 <= ang <= notch_a1 + 0.06:
+            continue
+        bm_add_cylinder_beveled(
+            bm_pl, 0.015, 0.022, segs=12, bevel=0.003,
+            center=(0.592 * math.cos(ang), 0.592 * math.sin(ang), 0.084),
+            rot=(0.0, math.pi * 0.5, ang), mat_idx=3,
+        )
+    # 1 severed 24-segment bronze floor conduit stub exiting at Z = 0.05m beside notch
+    _bm_add_swept_tube(
+        bm_pl,
+        [(0.48, -0.22, 0.052), (0.58, -0.27, 0.052), (0.67, -0.30, 0.044)],
+        radius=0.022, segs=24, mat_idx=2, end_shear=0.014, wall_thickness=0.005, rib_fracs=[0.48], rib_mat_idx=3,
+    )
+    plinth_obj = new_mesh_obj("PillarDrum_SteppedPlinth", bm_pl, mat=mat_porph, smooth=True, edge_split_deg=34, uv_mode="cyl", uv_scale=1.1)
+    for _m in (mat_fracture, mat_pewter, mat_rebar):
+        plinth_obj.data.materials.append(_m)
+
+    # 2. PillarDrum_PorphyryShaft (Z = 0.22..1.18m, 48x22 thick-walled shell, 16 flutes, 3 blaster craters, stepped brittle top shear)
+    bm_sh = bmesh.new()
+    Z_RINGS = 22
+    R_OUT = 0.500
+    R_IN = 0.415
+
+    # Discrete terraced brittle top fracture heights (quantized angular plateaus + sharp cleavage risers — zero sine wave!)
+    plateau_steps = [
+        (-math.pi, -2.35, 1.04),
+        (-2.35, -1.55, 1.15),
+        (-1.55, -0.78, 1.07),
+        (-0.78, -0.08, 0.94),
+        (-0.08, 0.72, 0.80),
+        (0.72, 1.55, 0.73),
+        (1.55, 2.38, 0.86),
+        (2.38, math.pi + 0.01, 0.98),
+    ]
+
+    def _stepped_top_z(ang):
+        a = ((ang + math.pi) % (2.0 * math.pi)) - math.pi
+        for a0, a1, zh in plateau_steps:
+            if a0 <= a < a1:
+                # Sharp transition within 0.07 rad of step boundaries + slight crystalline bevel slope
+                u_s = (a - a0) / max(a1 - a0, 1e-4)
+                micro = 0.014 * math.sin(a * 17.0) + 0.008 * math.cos(a * 29.0)
+                return zh + (u_s - 0.5) * 0.032 + micro
+        return 0.96
+
+    craters = [
+        (math.radians(-28.0), 0.52, 0.105, 0.036),
+        (math.radians(118.0), 0.68, 0.095, 0.030),
+        (math.radians(-112.0), 0.44, 0.085, 0.028),
+    ]
+
+    outer_rings = []
+    inner_rings = []
+    crater_mask_grid = []
+    for rz in range(Z_RINGS + 1):
+        t = rz / float(Z_RINGS)
+        o_ring = []
+        i_ring = []
+        c_row = []
+        for i in range(SEGS):
+            ang = -math.pi + (2.0 * math.pi * i) / float(SEGS)
+            zt = _stepped_top_z(ang)
+            z = 0.22 + t * (zt - 0.22)
+            flute = (max(0.0, math.cos(16.0 * ang)) ** 2.0) * min(1.0, t * 5.0)
+            r_o = R_OUT - 0.011 * flute
+            # Edge spall chip near top cleavage
+            if t > 0.88:
+                r_o -= 0.012 * ((t - 0.88) / 0.12) * (0.5 + 0.5 * math.sin(13.0 * ang + 0.4))
+            # 3 Indented Blaster-Cannon Scorch Craters with raised chipped rim rings
+            in_crater = False
+            for ca, cz, crad, cdep in craters:
+                da = abs(((ang - ca + math.pi) % (2.0 * math.pi)) - math.pi)
+                arc_d = da * R_OUT
+                dd = math.hypot(arc_d, z - cz)
+                if dd < crad * 1.25:
+                    u_c = dd / crad
+                    if u_c < 0.85:
+                        r_o -= cdep * ((1.0 - (u_c / 0.85) ** 2) ** 1.35)
+                        in_crater = True
+                    else:
+                        rim_k = math.sin(((u_c - 0.85) / 0.40) * math.pi)
+                        r_o += 0.0085 * max(0.0, rim_k)
+                        if u_c < 1.08:
+                            in_crater = True
+            o_ring.append(bm_sh.verts.new((r_o * math.cos(ang), r_o * math.sin(ang), z)))
+            # Inner shell wall descends cleanly to core shelf (beveled inner lip)
+            z_in = z - (0.016 if rz == Z_RINGS else 0.0)
+            r_in_eff = R_IN + 0.008 * math.sin(9.0 * ang + t * 5.0)
+            i_ring.append(bm_sh.verts.new((r_in_eff * math.cos(ang), r_in_eff * math.sin(ang), z_in)))
+            c_row.append(in_crater)
+        outer_rings.append(o_ring)
+        inner_rings.append(i_ring)
+        crater_mask_grid.append(c_row)
+
+    for k in range(Z_RINGS):
+        for i in range(SEGS):
+            ni = (i + 1) % SEGS
+            f_out = bm_sh.faces.new((outer_rings[k][i], outer_rings[k][ni], outer_rings[k + 1][ni], outer_rings[k + 1][i]))
+            hit_c = crater_mask_grid[k][i] or crater_mask_grid[k + 1][i] or crater_mask_grid[k][ni]
+            f_out.material_index = 1 if hit_c else 0
+            # Inner core recess visible at top 5 rings
+            if k >= Z_RINGS - 5:
+                f_in = bm_sh.faces.new((inner_rings[k][ni], inner_rings[k][i], inner_rings[k + 1][i], inner_rings[k + 1][ni]))
+                f_in.material_index = 1
+
+    # Beveled top brittle rim thickness ring connecting outer_rings[-1] to inner_rings[-1]
+    mid_rim = []
+    for i in range(SEGS):
+        p_o = outer_rings[-1][i].co
+        p_i = inner_rings[-1][i].co
+        mid_pt = p_o.lerp(p_i, 0.48) + Vector((0.0, 0.0, 0.012 + 0.006 * math.sin(i * 1.9)))
+        mid_rim.append(bm_sh.verts.new(mid_pt))
+    for i in range(SEGS):
+        ni = (i + 1) % SEGS
+        bm_sh.faces.new((outer_rings[-1][i], outer_rings[-1][ni], mid_rim[ni], mid_rim[i])).material_index = 1
+        bm_sh.faces.new((mid_rim[i], mid_rim[ni], inner_rings[-1][ni], inner_rings[-1][i])).material_index = 1
+
+    shaft_obj = new_mesh_obj("PillarDrum_PorphyryShaft", bm_sh, mat=mat_porph, smooth=True, edge_split_deg=34, uv_mode="cyl", uv_scale=1.15)
+    shaft_obj.data.materials.append(mat_fracture)
+
+    # 3. PillarDrum_FracturedCoreAndRebar (ZERO center-pole pinch: 5 Voronoi strata shelves + 7 bent rebar + hollow conduit + copper wires)
+    bm_core = bmesh.new()
+    # 5 overlapping Voronoi-bisected horizontal strata shelves seated inside R <= 0.425m
+    shelf_specs = [
+        ((-0.14, -0.14, 0.88), (0.50, 0.48, 0.34), (0.08, -0.14, 0.30)),
+        ((0.15, -0.12, 0.78), (0.48, 0.46, 0.30), (-0.10, 0.16, 1.15)),
+        ((-0.12, 0.16, 0.84), (0.46, 0.46, 0.32), (0.14, 0.12, 2.20)),
+        ((0.16, 0.14, 0.70), (0.44, 0.44, 0.28), (-0.16, -0.10, 3.05)),
+        ((0.00, 0.00, 0.74), (0.56, 0.56, 0.26), (0.04, -0.06, 0.75)),
+    ]
+    for s_ctr, s_ext, s_rot in shelf_specs:
+        rock = _bm_make_voronoi_rock(s_ext, n_cuts=11, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.006, bevel_segs=2)
+        m_tr = Matrix.Translation(Vector(s_ctr)) @ Euler(s_rot, "XYZ").to_matrix().to_4x4()
+        # Clamp radial extent so core strata lock inside outer porphyry wall cleanly
+        for v in rock.verts:
+            wc = m_tr @ v.co
+            rr = math.hypot(wc.x, wc.y)
+            if rr > R_IN + 0.015:
+                scale_r = (R_IN + 0.015) / rr
+                wc.x *= scale_r
+                wc.y *= scale_r
+            v.co = wc
+        _bm_merge_from(bm_core, rock, matrix=None)
+
+    # 7 Exposed Bent 24-segment Durasteel Rebar Rods (Ø0.026m), 2 with glowing freshly-sheared tips!
+    rebar_specs = [
+        (-2.25, 0.31, 0.96, 0.24, 28.0, True),
+        (-1.40, 0.28, 0.98, 0.26, 42.0, False),
+        (-0.55, 0.33, 0.84, 0.22, 35.0, False),
+        (0.28, 0.26, 0.74, 0.20, 48.0, True),
+        (1.12, 0.30, 0.68, 0.19, 32.0, False),
+        (2.02, 0.32, 0.78, 0.21, 52.0, False),
+        (2.85, 0.24, 0.88, 0.18, 22.0, False),
+    ]
+    for r_ang, r_rad, z0, r_len, bend_deg, is_hot in rebar_specs:
+        ca, sa = math.cos(r_ang), math.sin(r_ang)
+        rad_dir = Vector((ca, sa, 0.0))
+        tan_dir = Vector((-sa, ca, 0.0))
+        bend_r = math.radians(bend_deg)
+        pts_rb = []
+        for s_i in range(7):
+            u = s_i / 6.0
+            curv = u * u * math.sin(bend_r) * r_len
+            pts_rb.append(
+                Vector((r_rad * ca, r_rad * sa, z0 - 0.10))
+                + Vector((0.0, 0.0, (0.10 + r_len * math.cos(bend_r * 0.65)) * u))
+                + rad_dir * curv
+                + tan_dir * (0.03 * math.sin(u * math.pi) * (1.0 if is_hot else -1.0))
             )
-            cring.append(bm.verts.new((r * math.cos(ang), r * math.sin(ang), z_base + strata)))
-        cap_rings.append(cring)
+        _bm_add_swept_tube(
+            bm_core, pts_rb, radius=0.013, segs=24, mat_idx=1,
+            end_shear=0.012, end_mat_idx=2 if is_hot else 1,
+        )
 
-    for k in range(len(cap_rings) - 1):
-        r0, r1 = cap_rings[k], cap_rings[k + 1]
-        for i in range(segs):
-            ni = (i + 1) % segs
-            f = bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
-            f.material_index = 1
+    # 1 Central Severed Hollow Utility Conduit (Ø0.13m, 28 segs, wall 0.014m) + 4 curled copper wires
+    conduit_pts = [
+        Vector((0.01, -0.02, 0.68)),
+        Vector((0.03, -0.04, 0.82)),
+        Vector((0.06, -0.07, 0.94)),
+        Vector((0.09, -0.09, 1.02)),
+    ]
+    _bm_add_swept_tube(
+        bm_core, conduit_pts, radius=0.065, segs=28, mat_idx=1,
+        wall_thickness=0.014, end_shear=0.024, rib_fracs=[0.55], rib_mat_idx=1,
+    )
+    for w_i in range(4):
+        wa = w_i * 1.55 + 0.4
+        w_pts = [
+            Vector((0.06 + 0.025 * math.cos(wa), -0.07 + 0.025 * math.sin(wa), 0.92)),
+            Vector((0.09 + 0.040 * math.cos(wa), -0.09 + 0.040 * math.sin(wa), 1.02)),
+            Vector((0.10 + 0.085 * math.cos(wa + 0.35), -0.10 + 0.085 * math.sin(wa + 0.35), 1.07 + 0.02 * (w_i % 2))),
+            Vector((0.11 + 0.125 * math.cos(wa + 0.70), -0.11 + 0.125 * math.sin(wa + 0.70), 1.03 - 0.02 * w_i)),
+        ]
+        _bm_add_swept_tube(bm_core, w_pts, radius=0.0055, segs=24, mat_idx=3)
 
-    ctr_v = bm.verts.new((0.0, 0.0, 0.95))
-    inner = cap_rings[-1]
-    for i in range(segs):
-        ni = (i + 1) % segs
-        f = bm.faces.new((inner[i], inner[ni], ctr_v))
-        f.material_index = 1
+    core_obj = new_mesh_obj("PillarDrum_FracturedCoreAndRebar", bm_core, mat=mat_fracture, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=1.6)
+    for _m in (mat_rebar, mat_rebar_hot, mat_copper):
+        core_obj.data.materials.append(_m)
 
-    drum_obj = new_mesh_obj("PillarDrum_Body", bm, mat=mat_marble, smooth=True, edge_split_deg=36, uv_mode="cyl", uv_scale=1.1)
-    drum_obj.data.materials.append(mat_fracture)
-
-    # 2. Iconic Jedi Temple angled helical bronze collar band (Refs 16 & 23), spanning across front 3/4 view!
+    # 4. PillarDrum_HelicalBronzeCollar (48 arc segs, 285 deg wrap, 28 deg helical tilt, verdigris upper bevel rim + 24 rivets + peeled ends!)
     bm_br = bmesh.new()
-    band_segs = 44
-    band_arc = 0.80 * 2.0 * math.pi  # broken open gap on back-left (+Y), full bronze band gleaming on front!
-    # Cross-section profile of beveled bronze collar with upper & lower trim flanges
-    cs = [
-        (0.432, -0.105),
-        (0.468, -0.105),
-        (0.474, -0.096),
-        (0.474, -0.072),
-        (0.459, -0.065),
-        (0.459, 0.065),
-        (0.474, 0.072),
-        (0.474, 0.096),
-        (0.468, 0.105),
-        (0.432, 0.105),
+    ARC_SEGS = 48
+    band_arc = math.radians(285.0)
+    start_ang = math.radians(-222.0)  # wraps boldly across front 3/4 view, ripped open at back-left
+    # Cross-section profile (r_offset_from_shaft, dz, face_mat_idx): upper diagonal bevel gets verdigris rim (mat_idx=1)!
+    cs_col = [
+        (0.502, -0.130, 0),
+        (0.548, -0.130, 0),
+        (0.556, -0.118, 0),
+        (0.556, -0.086, 0),
+        (0.536, -0.076, 0),
+        (0.536, 0.056, 0),
+        (0.552, 0.068, 0),
+        (0.558, 0.092, 1),  # bold verdigris upper diagonal bevel rim (matches GrandHall_Pillars!)
+        (0.546, 0.124, 1),
+        (0.514, 0.136, 1),
+        (0.502, 0.126, 0),
     ]
     b_rings = []
-    for i in range(band_segs + 1):
-        u = i / float(band_segs)
-        ang = -3.85 + u * band_arc
-        # Helical slant just like Temple Grand Hall columns in Refs 16 & 23!
-        z_mid = 0.44 + 0.17 * math.cos(ang + 0.95)
-        # Outward curl/peel right at the torn metal ends!
+    for i in range(ARC_SEGS + 1):
+        u = i / float(ARC_SEGS)
+        ang = start_ang + u * band_arc
+        # 28 deg helical slant around shaft matching Grand Hall cathedral pillars!
+        z_mid = 0.54 + 0.24 * math.cos(ang + 0.85)
         peel = 0.0
-        if u < 0.08:
-            peel = (1.0 - u / 0.08) ** 2 * 0.036
-        elif u > 0.92:
-            peel = ((u - 0.92) / 0.08) ** 2 * 0.044
+        rip_z = 0.0
+        if u < 0.10:
+            k_p = (1.0 - u / 0.10)
+            peel = (k_p ** 2) * 0.048
+            rip_z = k_p * 0.018 * math.sin(u * 60.0)
+        elif u > 0.90:
+            k_p = (u - 0.90) / 0.10
+            peel = (k_p ** 2) * 0.052
+            rip_z = k_p * 0.020 * math.cos(u * 55.0)
         ring = []
-        for rr, dz in cs:
+        for rr, dz, _ in cs_col:
             r_eff = rr + peel
-            ring.append(bm_br.verts.new((r_eff * math.cos(ang), r_eff * math.sin(ang), z_mid + dz)))
+            ring.append(bm_br.verts.new((r_eff * math.cos(ang), r_eff * math.sin(ang), z_mid + dz + rip_z)))
         b_rings.append(ring)
 
-    n_cs = len(cs)
-    for k in range(band_segs):
+    nc_c = len(cs_col)
+    for k in range(ARC_SEGS):
         r0, r1 = b_rings[k], b_rings[k + 1]
-        for j in range(n_cs):
-            nj = (j + 1) % n_cs
-            f = bm_br.faces.new((r0[j], r1[j], r1[nj], r0[nj]))
-            f.material_index = 0
-    # Cap both torn ends
+        for j in range(nc_c):
+            jn = (j + 1) % nc_c
+            f = bm_br.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
+            f.material_index = cs_col[j][2]
     bm_br.faces.new(list(reversed(b_rings[0]))).material_index = 0
     bm_br.faces.new(b_rings[-1]).material_index = 0
 
-    # Rivet studs along the upper & lower bronze band ribs
-    for i in range(2, band_segs - 1, 4):
-        u = i / float(band_segs)
-        ang = -3.85 + u * band_arc
-        z_mid = 0.44 + 0.17 * math.cos(ang + 0.95)
-        for dz in (-0.084, 0.084):
-            pos = (0.476 * math.cos(ang), 0.476 * math.sin(ang), z_mid + dz)
-            bm_add_cylinder_beveled(bm_br, 0.0085, 0.011, segs=10, bevel=0.002, center=pos, rot=(0, math.pi / 2, ang), mat_idx=0)
+    # Recessed dark-steel mounting channel exposed inside the open gap behind peeled collar ends
+    gap_segs = 14
+    gap_start = start_ang + band_arc - 0.08
+    gap_span = (2.0 * math.pi - band_arc) + 0.16
+    g_rings = []
+    for i in range(gap_segs + 1):
+        ang = gap_start + (gap_span * i / float(gap_segs))
+        zm = 0.54 + 0.24 * math.cos(ang + 0.85)
+        g_rings.append([
+            bm_br.verts.new((0.498 * math.cos(ang), 0.498 * math.sin(ang), zm - 0.055)),
+            bm_br.verts.new((0.512 * math.cos(ang), 0.512 * math.sin(ang), zm - 0.055)),
+            bm_br.verts.new((0.512 * math.cos(ang), 0.512 * math.sin(ang), zm + 0.055)),
+            bm_br.verts.new((0.498 * math.cos(ang), 0.498 * math.sin(ang), zm + 0.055)),
+        ])
+    for k in range(gap_segs):
+        for j in range(4):
+            jn = (j + 1) % 4
+            bm_br.faces.new((g_rings[k][j], g_rings[k + 1][j], g_rings[k + 1][jn], g_rings[k][jn])).material_index = 2
 
-    collar_obj = new_mesh_obj("PillarDrum_BronzeCollar", bm_br, mat=mat_bronze, smooth=True, edge_split_deg=34, uv_mode="cyl", uv_scale=1.6)
+    # 24 recessed rivet studs (12 upper, 12 lower) along the helical bronze collar flanges
+    for r_i in range(12):
+        u = 0.07 + 0.86 * (r_i / 11.0)
+        ang = start_ang + u * band_arc
+        z_mid = 0.54 + 0.24 * math.cos(ang + 0.85)
+        for dz in (-0.102, 0.048):
+            bm_add_cylinder_beveled(
+                bm_br, 0.0095, 0.014, segs=12, bevel=0.002,
+                center=(0.556 * math.cos(ang), 0.556 * math.sin(ang), z_mid + dz),
+                rot=(0.0, math.pi * 0.5, ang), mat_idx=2,
+            )
 
-    # 3. Fractured marble rubble chunks settled cleanly at base Z=0
-    bm_rb = bmesh.new()
-    chunk_specs = [
-        ((0.48, -0.26, 0.06), (0.22, 0.16, 0.12), (0.12, -0.18, 0.6)),
-        ((-0.44, -0.32, 0.05), (0.19, 0.15, 0.10), (-0.1, 0.15, 1.4)),
-        ((0.26, 0.46, 0.045), (0.17, 0.13, 0.09), (0.08, 0.12, 2.2)),
-        ((-0.38, 0.36, 0.065), (0.24, 0.17, 0.13), (-0.15, -0.1, 0.9)),
-        ((0.12, -0.50, 0.035), (0.14, 0.11, 0.07), (0.05, -0.06, 0.2)),
-    ]
-    for ctr, sz, rot in chunk_specs:
-        verts = bm_add_beveled_box(bm_rb, sz, center=(0, 0, 0), bevel=0.018, segments=1, mat_idx=0)
-        for v in verts:
-            v.co.x *= float(rng.uniform(0.84, 1.18))
-            v.co.y *= float(rng.uniform(0.84, 1.18))
-            v.co.z *= float(rng.uniform(0.82, 1.16))
-        m_tr = Matrix.Translation(Vector(ctr)) @ Euler(rot, "XYZ").to_matrix().to_4x4()
-        bmesh.ops.transform(bm_rb, matrix=m_tr, verts=verts)
-        # Flatten bottom to Z >= 0.002 so rubble sits flush on floor
-        for v in verts:
-            if v.co.z < 0.002:
-                v.co.z = 0.002
-    rubble_obj = new_mesh_obj("PillarDrum_Rubble", bm_rb, mat=mat_fracture, smooth=False, uv_mode="box", uv_scale=1.8)
+    collar_obj = new_mesh_obj("PillarDrum_HelicalBronzeCollar", bm_br, mat=mat_pewter, smooth=True, edge_split_deg=34, uv_mode="cyl", uv_scale=1.5)
+    for _m in (mat_verdigris, mat_rebar):
+        collar_obj.data.materials.append(_m)
 
-    obj = join_objects([drum_obj, collar_obj, rubble_obj], "Broken_Pillar_Drum")
-    ground_and_center([obj], target_height=1.10)
-    return export_glb([obj], PROPS_DIR / "broken_pillar_drum.glb", max_mb=5.0)
+    # 5. PillarDrum_BaseSpallRing (Z = 0.000..0.24m, 36-seg dust collar + 10 Voronoi spalls + torn bronze fragment)
+    bm_sp = bmesh.new()
+    _bm_add_sculpted_scorch_apron(
+        bm_sp, rx=0.63, ry=0.61, segs=36, rings=5, crater_xy=(0.0, 0.0),
+        crater_z=0.025, berm_z=0.048, seed=1421, outer_mat=1, inner_mat=1,
+    )
+    # 10 interlocking Voronoi-cleaved porphyry & travertine spall wedges grounded at Z >= 0.002m
+    for k in range(10):
+        ang = -math.pi + (2.0 * math.pi * k) / 10.0 + float(rng.uniform(-0.18, 0.18))
+        rad = float(rng.uniform(0.55, 0.67))
+        ext = (float(rng.uniform(0.14, 0.24)), float(rng.uniform(0.11, 0.19)), float(rng.uniform(0.08, 0.15)))
+        rk = _bm_make_voronoi_rock(ext, n_cuts=10, rng=rng, outer_mat=(0 if k % 2 == 0 else 1), fracture_mat=1, bevel=0.006, bevel_segs=2)
+        m_tr = Matrix.Translation(Vector((rad * math.cos(ang), rad * math.sin(ang), ext[2] * 0.42))) @ Euler(
+            (float(rng.uniform(-0.35, 0.35)), float(rng.uniform(-0.35, 0.35)), ang), "XYZ"
+        ).to_matrix().to_4x4()
+        _bm_merge_from(bm_sp, rk, matrix=m_tr, min_z_clamp=0.002)
+
+    # 1 torn curved 24-segment bronze collar fragment resting on floor beside blasted plinth notch
+    frag_segs = 24
+    frag_rings = []
+    for i in range(frag_segs + 1):
+        u = i / float(frag_segs)
+        fa = math.radians(-58.0) + u * math.radians(52.0)
+        fr = 0.56 + 0.025 * math.sin(u * math.pi)
+        fx0 = 0.24 + fr * math.cos(fa) * 0.45
+        fy0 = -0.34 + fr * math.sin(fa) * 0.45
+        fz0 = 0.018 + 0.028 * math.sin(u * math.pi)
+        frag_rings.append([
+            bm_sp.verts.new((fx0, fy0, max(0.003, fz0))),
+            bm_sp.verts.new((fx0 + 0.055 * math.cos(fa), fy0 + 0.055 * math.sin(fa), max(0.003, fz0 + 0.015))),
+            bm_sp.verts.new((fx0 + 0.055 * math.cos(fa), fy0 + 0.055 * math.sin(fa), fz0 + 0.088)),
+            bm_sp.verts.new((fx0, fy0, fz0 + 0.072)),
+        ])
+    for k in range(frag_segs):
+        for j in range(4):
+            jn = (j + 1) % 4
+            bm_sp.faces.new((frag_rings[k][j], frag_rings[k + 1][j], frag_rings[k + 1][jn], frag_rings[k][jn])).material_index = 2
+    bm_sp.faces.new(list(reversed(frag_rings[0]))).material_index = 2
+    bm_sp.faces.new(frag_rings[-1]).material_index = 2
+
+    spall_obj = new_mesh_obj("PillarDrum_BaseSpallRing", bm_sp, mat=mat_porph, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=1.8)
+    for _m in (mat_fracture, mat_pewter):
+        spall_obj.data.materials.append(_m)
+
+    parts = [plinth_obj, shaft_obj, core_obj, collar_obj, spall_obj]
+    export_objs, mn, mx, sz = _ground_parts_and_parent("Broken_Pillar_Drum", parts, target_height=1.18)
+    print(f"    Broken Pillar Drum dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H (Z_min={mn.z:.4f})")
+    return export_glb(export_objs, PROPS_DIR / "broken_pillar_drum.glb", max_mb=4.5)
 
 
 def _build_sculpted_jedi_head(bm, center_z, center_y=0.0, scale=1.0, with_beard=True, with_hair=True, mat_idx=0):
@@ -2983,176 +4295,342 @@ def build_jedi_statue():
 
 
 def build_burning_debris():
-    """~2.20m wide x 0.90m tall fallen Temple masonry, twisted bronze girders & glowing ember fissures."""
-    print("\n[PROP 11/11] Building burning_debris.glb ...")
+    """v1.10.0 Film-Reference shattered Temple breach wreckage & molten slag pit.
+    Target: 2.40m W x 1.65m D x 1.18m H, grounded Z=0.000m, FireAnchor empty, 1024px PBR, <= 4.5 MB."""
+    print("\n[PROP 11/17] Building burning_debris.glb (v1.10.0 Molten Crater + Cornice + Buckled I-Beams) ...")
     reset_scene()
 
-    mat_stone = get_proc_marble_mat("Mat_Debris_ScorchedStone", tone="taupe", scorch=True, seed=161, size=512)
-    mat_fracture = get_proc_marble_mat("Mat_Debris_FracturedAsh", tone="fracture", scorch=True, seed=162, size=512)
-    mat_girder = get_proc_bronze_mat("Mat_Debris_TwistedGirder", patina="scorched", seed=163, size=512)
-    mat_ember = get_proc_ember_mat("Mat_Debris_EmberFissure", seed=164, size=512)
+    mat_trav = get_proc_scorched_travertine_mat("Mat_Debris_ScorchedTravertine", tone="travertine", seed=921, size=1024)
+    mat_frac = get_proc_scorched_travertine_mat("Mat_Debris_FractureCore", tone="fracture_core", seed=922, size=512)
+    mat_porph = get_proc_crimson_porphyry_mat("Mat_Debris_PorphyryFracture", scorch=True, seed=923, size=512)
+    mat_steel = get_proc_scorched_durasteel_mat("Mat_Debris_ScorchedDurasteel", hot_tips=False, seed=924, size=512)
+    mat_bronze = get_proc_pewter_bronze_mat("Mat_Debris_CharredBronze", variant="charred_bronze", seed=925, size=512)
+    mat_slag = get_proc_molten_slag_mat("Mat_Debris_MoltenSlag", emission_strength=6.8, seed=926, size=1024)
+    mat_timber = get_proc_charred_timber_mat("Mat_Debris_CharredTimber", seed=927, size=512)
+    mat_copper = get_proc_pewter_bronze_mat("Mat_Debris_RawCopper", variant="raw_copper", seed=928, size=256)
 
-    rng = np.random.default_rng(66066)
+    rng = np.random.default_rng(660661)
 
-    # 1. Sculpted organic ash & rubble mound base (footprint ~2.15m x 1.45m, flush at Z=0!)
-    bm_mound = bmesh.new()
-    m_rad_rings = 10
-    m_segs = 36
-    m_rings = []
-    for ir in range(1, m_rad_rings + 1):
-        frac = ir / float(m_rad_rings)
-        ring = []
-        for iu in range(m_segs):
-            ang = 2.0 * math.pi * iu / float(m_segs)
-            # Irregular elliptical debris pile outline
-            outline = 1.0 + 0.16 * math.sin(3.0 * ang + 0.5) + 0.09 * math.cos(5.0 * ang - 0.8)
-            rx = 1.04 * frac * outline
-            ry = 0.72 * frac * outline
-            # Dome height tapering cleanly to Z = 0.0 at outer rim (frac = 1.0)
-            dome = 0.34 * ((1.0 - frac * frac) ** 1.35)
-            bump = (0.045 * math.sin(4.0 * ang + frac * 5.0) + float(rng.uniform(-0.015, 0.015))) * (1.0 - frac)
-            z = max(0.0, dome + bump) if ir < m_rad_rings else 0.0
-            ring.append(bm_mound.verts.new((rx * math.cos(ang), ry * math.sin(ang), z)))
-        m_rings.append(ring)
-
-    ctr_top = bm_mound.verts.new((0.0, 0.0, 0.36))
-    ctr_bot = bm_mound.verts.new((0.0, 0.0, 0.0))
-    for iu in range(m_segs):
-        ni = (iu + 1) % m_segs
-        bm_mound.faces.new((ctr_top, m_rings[0][iu], m_rings[0][ni])).material_index = 0
-        bm_mound.faces.new((ctr_bot, m_rings[-1][ni], m_rings[-1][iu])).material_index = 0
-    for k in range(len(m_rings) - 1):
-        r0, r1 = m_rings[k], m_rings[k + 1]
-        for iu in range(m_segs):
-            ni = (iu + 1) % m_segs
-            # Central crater faces get ember fissure material!
-            mi = 1 if k <= 3 else 0
-            bm_mound.faces.new((r0[iu], r0[ni], r1[ni], r1[iu])).material_index = mi
-
-    mound_obj = new_mesh_obj("Debris_AshMound", bm_mound, mat=mat_fracture, smooth=True, edge_split_deg=55, uv_mode="box", uv_scale=1.1)
-    mound_obj.data.materials.append(mat_ember)
-
-    # 2. Large shattered Temple architectural masonry slabs (cornice blocks, fractured arch stones)
-    bm_stone = bmesh.new()
-    masonry_specs = [
-        # (size, center, rot, has_molding)
-        ((0.74, 0.44, 0.36), (-0.42, -0.14, 0.30), (0.28, -0.35, 0.32), True),
-        ((0.68, 0.38, 0.32), (0.46, 0.12, 0.28), (-0.22, 0.42, -0.48), True),
-        ((0.56, 0.42, 0.28), (-0.08, 0.34, 0.36), (0.48, 0.18, 0.85), False),
-        ((0.52, 0.34, 0.24), (0.24, -0.34, 0.22), (-0.34, -0.22, -0.25), False),
-        ((0.40, 0.30, 0.20), (-0.76, 0.18, 0.12), (0.14, -0.28, 1.15), False),
-        ((0.36, 0.28, 0.18), (0.78, -0.16, 0.11), (-0.18, 0.24, 0.62), False),
-    ]
-    for sz, ctr, rot, has_mold in masonry_specs:
-        verts = bm_add_beveled_box(bm_stone, sz, center=(0, 0, 0), bevel=0.024, segments=2, mat_idx=0)
-        if has_mold:
-            # Architectural Temple stepped cornice lip on one side of shattered masonry block
-            mv = bm_add_beveled_box(bm_stone, (sz[0] * 0.96, sz[1] * 0.35, 0.085), center=(0, -sz[1] * 0.42, sz[2] * 0.36), bevel=0.012, segments=2, mat_idx=0)
-            verts = list(set(verts) | set(mv))
-        # Apply jagged stone spall perturbation on broken end (+X end)
-        for v in verts:
-            if v.co.x > sz[0] * 0.22:
-                v.co.x += float(rng.uniform(-0.055, 0.045))
-                v.co.y += float(rng.uniform(-0.03, 0.03))
-                v.co.z += float(rng.uniform(-0.04, 0.035))
-        m_tr = Matrix.Translation(Vector(ctr)) @ Euler(rot, "XYZ").to_matrix().to_4x4()
-        bmesh.ops.transform(bm_stone, matrix=m_tr, verts=verts)
-        for v in verts:
-            if v.co.z < 0.004:
-                v.co.z = 0.004
-
-    # Smaller scattered broken stone chunks around base
-    for i in range(11):
-        ang = 2.0 * math.pi * i / 11.0 + float(rng.uniform(-0.2, 0.2))
-        rad = float(rng.uniform(0.55, 0.96))
-        csz = (float(rng.uniform(0.14, 0.26)), float(rng.uniform(0.11, 0.20)), float(rng.uniform(0.08, 0.15)))
-        ctr = (rad * math.cos(ang), rad * 0.68 * math.sin(ang), csz[2] * 0.48)
-        rot = (float(rng.uniform(-0.3, 0.3)), float(rng.uniform(-0.3, 0.3)), float(rng.uniform(0, 3.14)))
-        verts = bm_add_beveled_box(bm_stone, csz, center=(0, 0, 0), bevel=0.018, segments=1, mat_idx=1)
-        for v in verts:
-            v.co.x *= float(rng.uniform(0.85, 1.18))
-            v.co.y *= float(rng.uniform(0.85, 1.18))
-        bmesh.ops.transform(bm_stone, matrix=Matrix.Translation(Vector(ctr)) @ Euler(rot, "XYZ").to_matrix().to_4x4(), verts=verts)
-        for v in verts:
-            if v.co.z < 0.002:
-                v.co.z = 0.002
-
-    # Fallen shattered fluted Temple column drum fragment wedged on left flank of debris
-    bm_add_lathe(
-        bm_stone,
-        [(0.17, -0.22), (0.19, -0.18), (0.19, 0.18), (0.15, 0.24)],
-        segs=24,
-        center=(-0.64, -0.26, 0.20),
-        rot=(0.42, 1.15, 0.35),
-        mat_idx=0,
-        flute_count=10,
-        flute_depth=0.012,
+    # 1. Debris_ScorchApron (48-seg x 10-ring irregular concave blast crater skirt locked flush at Z=0.000m)
+    bm_ap = bmesh.new()
+    _bm_add_sculpted_scorch_apron(
+        bm_ap, rx=1.02, ry=0.74, segs=48, rings=10,
+        crater_xy=(-0.10, -0.05), crater_z=0.08, berm_z=0.29, seed=6601, outer_mat=0, inner_mat=1,
     )
+    apron_obj = new_mesh_obj("Debris_ScorchApron", bm_ap, mat=mat_frac, smooth=True, edge_split_deg=55, uv_mode="box", uv_scale=1.15)
+    apron_obj.data.materials.append(mat_slag)
 
-    stone_obj = new_mesh_obj("Debris_Masonry", bm_stone, mat=mat_stone, smooth=False, uv_mode="box", uv_scale=1.0)
-    stone_obj.data.materials.append(mat_fracture)
+    # 2. Debris_MoltenSlagBed (7 interlocking Voronoi basaltic slag crusts + glowing sub-crust + 3 charred walnut timbers)
+    bm_sl = bmesh.new()
+    # Glowing sub-crust liner seated inside crater floor so V-fissures between basalt plates blaze authentically!
+    liner_prof = [(0.48, 0.085), (0.44, 0.135), (0.28, 0.155), (0.04, 0.165)]
+    bm_add_lathe(bm_sl, liner_prof, segs=28, center=(-0.08, -0.04, 0.0), mat_idx=0)
+    slag_plates = [
+        ((-0.24, -0.14, 0.21), (0.34, 0.28, 0.13), (0.14, -0.18, 0.35)),
+        ((0.18, -0.16, 0.19), (0.32, 0.26, 0.12), (-0.12, 0.20, 1.10)),
+        ((-0.02, 0.14, 0.22), (0.36, 0.26, 0.14), (0.22, 0.10, 2.05)),
+        ((-0.34, 0.10, 0.23), (0.28, 0.24, 0.12), (-0.18, -0.22, 0.85)),
+        ((0.28, 0.08, 0.20), (0.30, 0.24, 0.11), (0.16, 0.24, 2.75)),
+        ((-0.05, -0.24, 0.18), (0.26, 0.22, 0.10), (-0.20, -0.08, 1.65)),
+        ((0.02, -0.02, 0.24), (0.29, 0.24, 0.11), (0.08, -0.14, 0.50)),
+    ]
+    for p_ctr, p_ext, p_rot in slag_plates:
+        plate = _bm_make_voronoi_rock(p_ext, n_cuts=10, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.008, bevel_segs=2)
+        m_tr = Matrix.Translation(Vector(p_ctr)) @ Euler(p_rot, "XYZ").to_matrix().to_4x4()
+        _bm_merge_from(bm_sl, plate, matrix=m_tr, min_z_clamp=0.08)
 
-    # 3. Two twisted/bent Temple bronze structural I-beam girders jutting dramatically up to Z ~ 0.90m!
-    bm_g = bmesh.new()
+    # 3 Charred splintered dark-walnut Temple ceiling coffer timbers wedged diagonally across molten pit
+    timber_specs = [
+        ((-0.44, -0.26, 0.16), (0.34, 0.18, 0.38), (0.86, 0.11, 0.09)),
+        ((0.40, -0.20, 0.15), (-0.28, 0.22, 0.34), (0.78, 0.10, 0.085)),
+        ((-0.18, 0.28, 0.18), (0.22, -0.24, 0.31), (0.68, 0.105, 0.085)),
+    ]
+    for p0, p1, (tl, tw, th) in timber_specs:
+        v0, v1 = Vector(p0), Vector(p1)
+        mid = (v0 + v1) * 0.5
+        tdir = (v1 - v0).normalized()
+        q_rot = tdir.to_track_quat("X", "Z").to_matrix().to_4x4()
+        t_bm = bmesh.new()
+        tv = bm_add_beveled_box(t_bm, (tl, tw, th), center=(0, 0, 0), bevel=0.008, segments=2, mat_idx=1)
+        # Cleave jagged splintered ends with 3 oblique cuts exposing glowing coal notches (mat_idx=0)
+        for sign_x in (-1.0, 1.0):
+            for c_i in range(2):
+                nrm = Vector((sign_x, float(rng.uniform(-0.6, 0.6)), float(rng.uniform(-0.5, 0.6)))).normalized()
+                res = bmesh.ops.bisect_plane(
+                    t_bm, geom=list(t_bm.verts) + list(t_bm.edges) + list(t_bm.faces),
+                    dist=1e-4, plane_co=Vector((sign_x * tl * 0.42, 0.0, 0.0)), plane_no=nrm,
+                    clear_outer=True, clear_inner=False,
+                )
+                ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+                if ce:
+                    fl = bmesh.ops.contextual_create(t_bm, geom=ce)
+                    for nf in fl.get("faces", []):
+                        if nf.is_valid:
+                            nf.material_index = 0
+        bmesh.ops.triangulate(t_bm, faces=list(t_bm.faces))
+        _bm_merge_from(bm_sl, t_bm, matrix=Matrix.Translation(mid) @ q_rot, min_z_clamp=0.06)
 
-    def add_twisted_ibeam(start, end, bend_vec, twist_rad, width=0.13, height=0.16, flange=0.024, web=0.020):
-        # 12-point I-beam cross-section
-        hw, hh = width * 0.5, height * 0.5
-        hw_w = web * 0.5
-        cs = [
-            (-hw, -hh), (hw, -hh), (hw, -hh + flange), (hw_w, -hh + flange),
-            (hw_w, hh - flange), (hw, hh - flange), (hw, hh), (-hw, hh),
-            (-hw, hh - flange), (-hw_w, hh - flange), (-hw_w, -hh + flange), (-hw, -hh + flange),
+    slag_obj = new_mesh_obj("Debris_MoltenSlagBed", bm_sl, mat=mat_slag, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=1.9)
+    slag_obj.data.materials.append(mat_timber)
+
+    # 3. Debris_TempleCorniceSlabs (Hero Left 3-Step Cornice + Hero Right Balustrade w/ Bronze Runner + Rear 24-Seg Voussoir + 2 Ashlar + 12 Micro-Spalls)
+    bm_st = bmesh.new()
+
+    # 3a. Hero Left 3-Step Coruscant Cornice Block (0.96 x 0.54 x 0.44m, pitched 24 deg overhanging crater)
+    bm_c1 = bmesh.new()
+    bm_add_beveled_box(bm_c1, (0.96, 0.54, 0.44), center=(0, 0, 0), bevel=0.014, segments=2, mat_idx=0)
+    # 3-step Coruscant Temple entablature molding along intact front face (-Y)
+    bm_add_beveled_box(bm_c1, (0.94, 0.14, 0.11), center=(0, -0.28, 0.175), bevel=0.012, segments=2, mat_idx=0)  # upper cyma
+    bm_add_beveled_box(bm_c1, (0.90, 0.06, 0.06), center=(0, -0.26, 0.085), bevel=0.008, segments=2, mat_idx=0)  # shadow reveal step
+    bm_add_beveled_box(bm_c1, (0.86, 0.10, 0.16), center=(0, -0.27, -0.05), bevel=0.010, segments=2, mat_idx=0)  # flat fascia
+    # Recessed rectangular relief panel frame on fascia
+    bm_add_beveled_box(bm_c1, (0.58, 0.04, 0.085), center=(-0.10, -0.315, -0.05), bevel=0.006, segments=2, mat_idx=2)
+    # Cleave broken +X end with 5 Voronoi oblique fracture planes exposing mat_frac (1)
+    for n_cut in (
+        Vector((0.88, 0.28, 0.35)), Vector((0.82, -0.45, 0.22)), Vector((0.76, 0.15, -0.58)),
+        Vector((0.68, -0.35, -0.48)), Vector((0.92, 0.38, -0.12)),
+    ):
+        nrm = n_cut.normalized()
+        res = bmesh.ops.bisect_plane(
+            bm_c1, geom=list(bm_c1.verts) + list(bm_c1.edges) + list(bm_c1.faces),
+            dist=1e-4, plane_co=Vector((0.30, 0.0, 0.0)) + nrm * 0.08, plane_no=nrm,
+            clear_outer=True, clear_inner=False,
+        )
+        ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce:
+            fl = bmesh.ops.contextual_create(bm_c1, geom=ce)
+            for nf in fl.get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 1
+    bmesh.ops.remove_doubles(bm_c1, verts=list(bm_c1.verts), dist=0.0025)
+    bmesh.ops.triangulate(bm_c1, faces=list(bm_c1.faces))
+    m_c1 = Matrix.Translation(Vector((-0.56, -0.14, 0.34))) @ Euler((math.radians(16.0), math.radians(-24.0), math.radians(24.0)), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_st, bm_c1, matrix=m_c1, min_z_clamp=0.003)
+
+    # 3b. Hero Right Balustrade Plinth Slab (0.88 x 0.50 x 0.38m, pitched -28 deg) with snapped oxidized bronze runner!
+    bm_c2 = bmesh.new()
+    bm_add_beveled_box(bm_c2, (0.88, 0.50, 0.38), center=(0, 0, 0), bevel=0.014, segments=2, mat_idx=0)
+    bm_add_beveled_box(bm_c2, (0.86, 0.09, 0.042), center=(0, -0.16, 0.205), bevel=0.008, segments=2, mat_idx=2)  # inlaid bronze runner
+    bm_add_beveled_box(bm_c2, (0.86, 0.06, 0.032), center=(0, 0.17, 0.198), bevel=0.006, segments=2, mat_idx=2)
+    # Clean oblique 34 deg snapped break on -X end
+    for n_cut in (Vector((-0.82, 0.44, 0.32)), Vector((-0.78, -0.52, -0.25)), Vector((-0.90, 0.10, -0.42))):
+        nrm = n_cut.normalized()
+        res = bmesh.ops.bisect_plane(
+            bm_c2, geom=list(bm_c2.verts) + list(bm_c2.edges) + list(bm_c2.faces),
+            dist=1e-4, plane_co=Vector((-0.26, 0.0, 0.0)) + nrm * 0.06, plane_no=nrm,
+            clear_outer=True, clear_inner=False,
+        )
+        ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce:
+            fl = bmesh.ops.contextual_create(bm_c2, geom=ce)
+            for nf in fl.get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 1
+    bmesh.ops.remove_doubles(bm_c2, verts=list(bm_c2.verts), dist=0.0025)
+    bmesh.ops.triangulate(bm_c2, faces=list(bm_c2.faces))
+    m_c2 = Matrix.Translation(Vector((0.58, 0.10, 0.32))) @ Euler((math.radians(-14.0), math.radians(28.0), math.radians(-26.0)), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_st, bm_c2, matrix=m_c2, min_z_clamp=0.003)
+
+    # 3c. Rear Curved 24-Segment Arch Voussoir Wedge (0.78 x 0.46 x 0.42m, tilted 38 deg at rear crest!)
+    bm_v = bmesh.new()
+    v_segs = 24
+    r_in_v, r_out_v = 0.85, 1.24
+    half_d = 0.23
+    a_span = math.radians(44.0)
+    v_rings = []
+    # 8-point stepped arch voussoir cross-section with bronze inner soffit trim
+    v_prof = [
+        (r_in_v, -half_d + 0.03), (r_in_v + 0.035, -half_d),
+        (r_out_v - 0.025, -half_d), (r_out_v, -half_d + 0.025),
+        (r_out_v, half_d - 0.025), (r_out_v - 0.025, half_d),
+        (r_in_v + 0.035, half_d), (r_in_v, half_d - 0.03),
+    ]
+    for i in range(v_segs + 1):
+        u = i / float(v_segs)
+        ang = -a_span * 0.5 + u * a_span
+        ca, sa = math.cos(ang), math.sin(ang)
+        # Slight jagged end fracture on u==0 and u==1
+        j_off = 0.022 * math.sin(u * 25.0) if (i == 0 or i == v_segs) else 0.0
+        ring = []
+        for rr, yy in v_prof:
+            ring.append(bm_v.verts.new(((rr + j_off) * sa, yy, (rr + j_off) * ca - 1.05)))
+        v_rings.append(ring)
+    for k in range(v_segs):
+        r0, r1 = v_rings[k], v_rings[k + 1]
+        for j in range(len(v_prof)):
+            jn = (j + 1) % len(v_prof)
+            f = bm_v.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
+            f.material_index = 2 if j in (0, 7) else 0  # bronze soffit trim along intrados
+    bm_v.faces.new(list(reversed(v_rings[0]))).material_index = 1
+    bm_v.faces.new(v_rings[-1]).material_index = 1
+    bmesh.ops.triangulate(bm_v, faces=list(bm_v.faces))
+    m_v = Matrix.Translation(Vector((0.02, 0.34, 0.50))) @ Euler((math.radians(38.0), math.radians(10.0), math.radians(-16.0)), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_st, bm_v, matrix=m_v, min_z_clamp=0.004)
+
+    # 3d. 2 Secondary Fractured Ashlar Slabs + 12 Voronoi micro-spalls (0.09-0.24m) grounded Z >= 0.002m
+    sec_specs = [
+        ((0.58, 0.42, 0.22), (0.30, -0.44, 0.16), (-0.28, -0.18, -0.35)),
+        ((0.52, 0.38, 0.19), (-0.82, 0.22, 0.14), (0.18, -0.26, 0.92)),
+    ]
+    for s_ext, s_ctr, s_rot in sec_specs:
+        rk = _bm_make_voronoi_rock(s_ext, n_cuts=9, rng=rng, outer_mat=0, fracture_mat=1, bevel=0.008, bevel_segs=2)
+        m_tr = Matrix.Translation(Vector(s_ctr)) @ Euler(s_rot, "XYZ").to_matrix().to_4x4()
+        _bm_merge_from(bm_st, rk, matrix=m_tr, min_z_clamp=0.002)
+
+    for k in range(12):
+        ang = 2.0 * math.pi * k / 12.0 + float(rng.uniform(-0.20, 0.20))
+        rad = float(rng.uniform(0.58, 1.06))
+        ext = (float(rng.uniform(0.11, 0.24)), float(rng.uniform(0.09, 0.19)), float(rng.uniform(0.06, 0.14)))
+        rk = _bm_make_voronoi_rock(ext, n_cuts=10, rng=rng, outer_mat=(0 if k % 3 == 0 else 1), fracture_mat=1, bevel=0.006, bevel_segs=2)
+        m_tr = Matrix.Translation(Vector((rad * math.cos(ang), rad * 0.68 * math.sin(ang), ext[2] * 0.44))) @ Euler(
+            (float(rng.uniform(-0.35, 0.35)), float(rng.uniform(-0.35, 0.35)), float(rng.uniform(0.0, 3.14))), "XYZ"
+        ).to_matrix().to_4x4()
+        _bm_merge_from(bm_st, rk, matrix=m_tr, min_z_clamp=0.002)
+
+    slabs_obj = new_mesh_obj("Debris_TempleCorniceSlabs", bm_st, mat=mat_trav, smooth=True, edge_split_deg=36, uv_mode="box", uv_scale=1.1)
+    for _m in (mat_frac, mat_bronze):
+        slabs_obj.data.materials.append(_m)
+
+    # 4. Debris_PorphyryDrumShard (28 segs over 115 deg broken arc, R_out=0.38, R_in=0.29, L=0.56, 5 concave flutes)
+    bm_po = bmesh.new()
+    p_arc_segs = 28
+    p_z_segs = 8
+    arc_deg = math.radians(115.0)
+    po_out, po_in = [], []
+    for iz in range(p_z_segs + 1):
+        uz = iz / float(p_z_segs)
+        ro_r, ri_r = [], []
+        for ia in range(p_arc_segs + 1):
+            ua = ia / float(p_arc_segs)
+            ang = -arc_deg * 0.5 + ua * arc_deg
+            # Jagged sheared end edges at uz=0 & uz=1
+            z_j = 0.045 * math.sin(ua * 9.0 + 0.5) if iz == p_z_segs else (-0.035 * math.cos(ua * 7.0) if iz == 0 else 0.0)
+            z_v = (uz - 0.5) * 0.56 + z_j
+            fl = (max(0.0, math.cos(5.0 * ua * math.pi * 2.0)) ** 2.0) * 0.012
+            r_o = 0.38 - fl
+            r_i = 0.29 + 0.008 * math.sin(ua * 14.0 + uz * 6.0)
+            ro_r.append(bm_po.verts.new((r_o * math.cos(ang) - 0.32, r_o * math.sin(ang), z_v)))
+            ri_r.append(bm_po.verts.new((r_i * math.cos(ang) - 0.32, r_i * math.sin(ang), z_v)))
+        po_out.append(ro_r)
+        po_in.append(ri_r)
+    for iz in range(p_z_segs):
+        for ia in range(p_arc_segs):
+            bm_po.faces.new((po_out[iz][ia], po_out[iz][ia + 1], po_out[iz + 1][ia + 1], po_out[iz + 1][ia])).material_index = 0
+            bm_po.faces.new((po_in[iz][ia + 1], po_in[iz][ia], po_in[iz + 1][ia], po_in[iz + 1][ia + 1])).material_index = 1
+        # Side sheared walls
+        bm_po.faces.new((po_in[iz][0], po_out[iz][0], po_out[iz + 1][0], po_in[iz + 1][0])).material_index = 1
+        bm_po.faces.new((po_out[iz][-1], po_in[iz][-1], po_in[iz + 1][-1], po_out[iz + 1][-1])).material_index = 1
+    for ia in range(p_arc_segs):
+        bm_po.faces.new((po_in[0][ia], po_in[0][ia + 1], po_out[0][ia + 1], po_out[0][ia])).material_index = 1
+        bm_po.faces.new((po_out[-1][ia], po_out[-1][ia + 1], po_in[-1][ia + 1], po_in[-1][ia])).material_index = 1
+    m_po = Matrix.Translation(Vector((-0.74, -0.34, 0.22))) @ Euler((math.radians(28.0), math.radians(66.0), math.radians(32.0)), "XYZ").to_matrix().to_4x4()
+    bmesh.ops.transform(bm_po, matrix=m_po, verts=list(bm_po.verts))
+    for v in bm_po.verts:
+        if v.co.z < 0.008:
+            v.co.z = 0.008
+    porph_obj = new_mesh_obj("Debris_PorphyryDrumShard", bm_po, mat=mat_porph, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.35)
+    porph_obj.data.materials.append(mat_frac)
+
+    # 5. Debris_StructuralIBeamsAndRebar (2 heavy buckled H/I-beams w/ gussets+bolts + 6 bent 24-seg rebar rods)
+    bm_ib = bmesh.new()
+    _bm_add_buckled_ibeam(
+        bm_ib, start=(-0.58, -0.18, 0.16), end=(0.36, 0.16, 1.06),
+        kink_t=0.46, kink_vec=(0.06, -0.12, 0.16), twist_rad=0.75,
+        width=0.14, height=0.17, flange=0.022, web=0.018, stations=20,
+        mat_idx=0, add_gussets=True, bolt_mat_idx=1,
+    )
+    _bm_add_buckled_ibeam(
+        bm_ib, start=(0.66, -0.14, 0.14), end=(-0.26, 0.26, 0.86),
+        kink_t=0.52, kink_vec=(-0.05, 0.10, 0.12), twist_rad=-0.58,
+        width=0.12, height=0.15, flange=0.020, web=0.016, stations=20,
+        mat_idx=0, add_gussets=True, bolt_mat_idx=1,
+    )
+    # 6 Bent 24-segment durasteel rebar rods (Ø0.022m) protruding directly from cornice & balustrade fracture cores
+    rebar_paths = [
+        [(-0.26, -0.08, 0.42), (-0.12, -0.06, 0.54), (0.04, -0.12, 0.62), (0.14, -0.18, 0.58)],
+        [(-0.30, -0.22, 0.30), (-0.16, -0.28, 0.38), (-0.02, -0.34, 0.42), (0.08, -0.38, 0.36)],
+        [(0.32, 0.04, 0.38), (0.18, 0.02, 0.50), (0.04, 0.08, 0.58), (-0.08, 0.12, 0.55)],
+        [(0.34, 0.18, 0.28), (0.20, 0.24, 0.36), (0.06, 0.30, 0.40), (-0.06, 0.33, 0.34)],
+        [(0.06, 0.32, 0.58), (0.14, 0.26, 0.72), (0.24, 0.18, 0.82), (0.30, 0.12, 0.78)],
+        [(-0.14, 0.34, 0.54), (-0.24, 0.28, 0.66), (-0.36, 0.20, 0.72), (-0.44, 0.14, 0.67)],
+    ]
+    for pts_r in rebar_paths:
+        # Subdivide polyline to 8 smooth spine stations
+        smooth_pts = []
+        for idx_s in range(8):
+            u = idx_s / 7.0 * (len(pts_r) - 1)
+            i0 = min(len(pts_r) - 2, int(u))
+            ft = u - i0
+            smooth_pts.append(Vector(pts_r[i0]).lerp(Vector(pts_r[i0 + 1]), ft))
+        _bm_add_swept_tube(bm_ib, smooth_pts, radius=0.011, segs=24, mat_idx=0, end_shear=0.014)
+
+    ibeam_obj = new_mesh_obj("Debris_StructuralIBeamsAndRebar", bm_ib, mat=mat_steel, smooth=True, edge_split_deg=32, uv_mode="box", uv_scale=1.5)
+    ibeam_obj.data.materials.append(mat_bronze)
+
+    # 6. Debris_BronzeFriezeAndConduits (Warped double-chevron antique-bronze frieze + 3 armored conduits + 5 copper strands)
+    bm_br = bmesh.new()
+    # Heat-warped 14 deg antique-bronze wall frieze plate (0.54 x 0.32 x 0.032m) with recessed Jedi double-chevron channels
+    bm_fr = bmesh.new()
+    bm_add_beveled_box(bm_fr, (0.54, 0.32, 0.024), center=(0, 0, 0), bevel=0.006, segments=2, mat_idx=0)
+    # Raised outer beveled border rails
+    for sy_b in (-0.14, 0.14):
+        bm_add_beveled_box(bm_fr, (0.52, 0.034, 0.016), center=(0, sy_b, 0.016), bevel=0.004, segments=2, mat_idx=0)
+    for sx_b in (-0.25, 0.25):
+        bm_add_beveled_box(bm_fr, (0.034, 0.30, 0.016), center=(sx_b, 0, 0.016), bevel=0.004, segments=2, mat_idx=0)
+    # Jedi geometric double-chevron relief ribs across face
+    for cx_ch in (-0.12, 0.06):
+        for s_y in (-1.0, 1.0):
+            bm_add_beveled_box(
+                bm_fr, (0.14, 0.022, 0.014),
+                center=(cx_ch, s_y * 0.048, 0.016),
+                rot=(0.0, 0.0, s_y * math.radians(32.0)),
+                bevel=0.003, segments=2, mat_idx=0,
+            )
+    # Apply 14 deg heat warp along X before placing on right berm
+    for v in bm_fr.verts:
+        warp_a = math.radians(14.0) * (v.co.x / 0.27)
+        v.co.z += 0.032 * (v.co.x / 0.27) ** 2 + 0.018 * math.sin(warp_a)
+    m_fr = Matrix.Translation(Vector((0.68, -0.42, 0.14))) @ Euler((math.radians(24.0), math.radians(-18.0), math.radians(-38.0)), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_br, bm_fr, matrix=m_fr, min_z_clamp=0.012)
+
+    # 3 Torn 24-segment armored power/data conduits with ribbed compression collars + 5 splayed copper strands
+    conduit_paths = [
+        ([(-0.42, -0.36, 0.18), (-0.24, -0.46, 0.14), (-0.06, -0.52, 0.09), (0.12, -0.48, 0.12)], 0.019),
+        ([(-0.34, -0.42, 0.16), (-0.16, -0.54, 0.11), (0.06, -0.56, 0.07), (0.24, -0.50, 0.08)], 0.013),
+        ([(0.44, -0.26, 0.20), (0.30, -0.40, 0.15), (0.18, -0.48, 0.11), (0.04, -0.46, 0.14)], 0.013),
+    ]
+    for c_pts, c_rad in conduit_paths:
+        _bm_add_swept_tube(
+            bm_br, c_pts, radius=c_rad, segs=24, mat_idx=1,
+            wall_thickness=c_rad * 0.28, end_shear=0.010, rib_fracs=[0.28, 0.62], rib_mat_idx=0,
+        )
+    # 5 Splayed bare-copper core strands (24 segs, Ø0.008m) curling out from torn conduit mouths near pit rim
+    strand_origins = [
+        (0.12, -0.48, 0.12), (0.12, -0.48, 0.12), (0.24, -0.50, 0.08),
+        (0.24, -0.50, 0.08), (0.04, -0.46, 0.14),
+    ]
+    for si, orig in enumerate(strand_origins):
+        ov = Vector(orig)
+        ang = si * 1.15 - 0.8
+        s_pts = [
+            ov,
+            ov + Vector((0.06 * math.cos(ang), 0.06 * math.sin(ang), 0.035)),
+            ov + Vector((0.12 * math.cos(ang + 0.4), 0.12 * math.sin(ang + 0.4), 0.018)),
+            ov + Vector((0.17 * math.cos(ang + 0.8), 0.17 * math.sin(ang + 0.8), -0.015)),
         ]
-        n_steps = 16
-        s_v, e_v, b_v = Vector(start), Vector(end), Vector(bend_vec)
-        beam_dir = (e_v - s_v).normalized()
-        up_ref = Vector((0, 0, 1)) if abs(beam_dir.z) < 0.85 else Vector((1, 0, 0))
-        bx = beam_dir.cross(up_ref).normalized()
-        by = bx.cross(beam_dir).normalized()
-        rings = []
-        for k in range(n_steps + 1):
-            t = k / float(n_steps)
-            pos = s_v.lerp(e_v, t) + b_v * math.sin(t * math.pi)
-            ang = twist_rad * t
-            ca, sa = math.cos(ang), math.sin(ang)
-            rx = bx * ca + by * sa
-            ry = -bx * sa + by * ca
-            # Jagged sheared tip at t==1
-            ring = []
-            for px, py in cs:
-                shear = (0.045 * math.sin(px * 25.0 + py * 18.0)) if k == n_steps else 0.0
-                ring.append(bm_g.verts.new(pos + rx * px + ry * py + beam_dir * shear))
-            rings.append(ring)
-        nc = len(cs)
-        for k in range(n_steps):
-            r0, r1 = rings[k], rings[k + 1]
-            for j in range(nc):
-                nj = (j + 1) % nc
-                bm_g.faces.new((r0[j], r1[j], r1[nj], r0[nj])).material_index = 0
-        bm_g.faces.new(list(reversed(rings[0]))).material_index = 0
-        bm_g.faces.new(rings[-1]).material_index = 0
+        s_pts = [Vector((p.x, p.y, max(0.012, p.z))) for p in s_pts]
+        _bm_add_swept_tube(bm_br, s_pts, radius=0.004, segs=24, mat_idx=2)
 
-    add_twisted_ibeam((-0.62, -0.18, 0.14), (0.38, 0.16, 0.88), (0.05, -0.09, 0.12), twist_rad=0.65)
-    add_twisted_ibeam((0.68, -0.12, 0.12), (-0.28, 0.24, 0.72), (-0.04, 0.08, 0.09), twist_rad=-0.52, width=0.11, height=0.14)
+    br_obj = new_mesh_obj("Debris_BronzeFriezeAndConduits", bm_br, mat=mat_bronze, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.6)
+    for _m in (mat_steel, mat_copper):
+        br_obj.data.materials.append(_m)
 
-    girder_obj = new_mesh_obj("Debris_TwistedGirders", bm_g, mat=mat_girder, smooth=True, edge_split_deg=32, uv_mode="box", uv_scale=1.2)
-
-    # 4. Glowing charred timber & molten ember chunks nestled inside the central crater
-    bm_em = bmesh.new()
-    for ex, ey, ez, er in ((0.0, 0.0, 0.30, 0.28), (-0.18, -0.08, 0.26, 0.20), (0.20, 0.06, 0.25, 0.21)):
-        ret = bmesh.ops.create_icosphere(bm_em, subdivisions=2, radius=er)
-        for v in ret["verts"]:
-            v.co.x = ex + v.co.x * 1.15 * float(rng.uniform(0.85, 1.15))
-            v.co.y = ey + v.co.y * 0.90 * float(rng.uniform(0.85, 1.15))
-            v.co.z = max(0.06, ez + v.co.z * 0.42 * float(rng.uniform(0.82, 1.18)))
-    ember_obj = new_mesh_obj("Debris_EmberCore", bm_em, mat=mat_ember, smooth=True, edge_split_deg=None, uv_mode="box", uv_scale=2.2)
-
-    obj = join_objects([mound_obj, stone_obj, girder_obj, ember_obj], "Burning_Debris")
-    # Ensure width ~2.20m and height ~0.90m (scale by height 0.90m, check width)
-    mn, mx, sz = ground_and_center([obj], target_height=0.90)
-    print(f"    Burning debris dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H")
-    return export_glb([obj], PROPS_DIR / "burning_debris.glb", max_mb=5.0)
+    parts = [apron_obj, slag_obj, slabs_obj, porph_obj, ibeam_obj, br_obj]
+    export_objs, mn, mx, sz = _ground_parts_and_parent(
+        "Burning_Debris", parts, anchors=[("FireAnchor", (0.00, -0.05, 0.26))], target_height=1.18
+    )
+    print(f"    Burning debris dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H (Z_min={mn.z:.4f})")
+    return export_glb(export_objs, PROPS_DIR / "burning_debris.glb", max_mb=4.5)
 
 
 # ---------------------------------------------------------------------------
@@ -3674,103 +5152,151 @@ def build_holo_orrery():
 
 
 def build_temple_debris_chunks():
-    """6 Voronoi-chipped beveled fractured Jedi Temple marble/sandstone debris chunks for ForceGripAura (<=2 MB).
-
-    Exports 6 separated mesh nodes named Chunk_01 .. Chunk_06. Each chunk's local mesh vertices are
-    centered at (0, 0, 0) (~0.14-0.22m size) so ForceGripAura can extract meshes cleanly for tumbling.
-    """
-    print("\n[PROP 13/14] Building temple_debris_chunks.glb ...")
+    """v1.10.0 6 Distinct Multi-Material Architectural Temple Debris Chunks for ForceGripAura (<= 3.0 MB).
+    Exports 6 separated mesh nodes Chunk_01..Chunk_06, each locally centered at (0,0,0), arranged in a 3x2 grid."""
+    print("\n[PROP 13/17] Building temple_debris_chunks.glb (v1.10.0 6 Distinct Architectural Archetypes) ...")
     reset_scene()
 
-    mat_marble = get_proc_marble_mat("Mat_DebrisChunk_TempleMarble", tone="cream", scorch=False, seed=811, size=512)
-    mat_sandstone = get_proc_marble_mat("Mat_DebrisChunk_FracturedStone", tone="fracture", scorch=True, seed=812, size=512)
-    mat_taupe = get_proc_marble_mat("Mat_DebrisChunk_TaupeMarble", tone="taupe", scorch=True, seed=813, size=512)
+    # Shared 1024px PBR suite (zero duplicate texture blobs in GLB!)
+    mat_cream = get_proc_scorched_travertine_mat("Mat_Chunk_CreamMarble", tone="cream_archives", seed=931, size=1024)
+    mat_frac = get_proc_scorched_travertine_mat("Mat_Chunk_FractureCore", tone="fracture_core", seed=932, size=512)
+    mat_porph = get_proc_crimson_porphyry_mat("Mat_Chunk_CrimsonPorphyry", scorch=True, seed=933, size=1024)
+    mat_bronze = get_proc_pewter_bronze_mat("Mat_Chunk_AntiqueBronze", variant="charred_bronze", seed=934, size=512)
+    mat_ember = get_proc_molten_slag_mat("Mat_Chunk_ScorchedEmber", emission_strength=3.6, seed=935, size=512)
+    # Compact solid/satin accents reusing low-entropy maps so GLB stays comfortably <= 2.5 MB
+    mat_obsidian = get_proc_scorched_travertine_mat("Mat_Chunk_ObsidianSlate", tone="obsidian", seed=936, size=256)
+    mat_steel = get_proc_scorched_durasteel_mat("Mat_Chunk_Durasteel", hot_tips=False, seed=937, size=256)
 
-    # 6 distinct architectural chunk archetypes: (name, seed, base_extents, n_cuts, outer_mat_idx, display_xy)
-    chunk_defs = [
-        ("Chunk_01", 901, (0.19, 0.14, 0.12), 16, 0, (-0.34, -0.18)),  # fractured cream marble cornice corner
-        ("Chunk_02", 902, (0.16, 0.16, 0.11), 15, 2, (0.00, -0.18)),   # chipped taupe pillar shard
-        ("Chunk_03", 903, (0.21, 0.12, 0.09), 14, 0, (0.34, -0.18)),   # cleaved flat temple slab wedge
-        ("Chunk_04", 904, (0.15, 0.13, 0.14), 17, 2, (-0.34, 0.18)),   # chunky fractured masonry block
-        ("Chunk_05", 905, (0.18, 0.11, 0.11), 15, 0, (0.00, 0.18)),    # jagged spalled arch rib shard
-        ("Chunk_06", 906, (0.14, 0.14, 0.10), 16, 2, (0.34, 0.18)),    # scorched faceted sandstone fragment
-    ]
+    all_mats = [mat_cream, mat_frac, mat_porph, mat_bronze, mat_ember, mat_obsidian, mat_steel]
+    # Mat indices: 0=cream, 1=frac, 2=porph, 3=bronze, 4=ember, 5=obsidian, 6=steel
 
-    chunk_objs = []
-    for cname, cseed, (sx, sy, sz), n_cuts, outer_mi, (dx, dy) in chunk_defs:
-        rng = np.random.default_rng(cseed)
-        bm = bmesh.new()
-        # Start from a slightly oversized architectural stone block with carved outer surface (outer_mi)
-        ret = bmesh.ops.create_cube(bm, size=1.0)
-        bmesh.ops.scale(bm, vec=(sx * 1.25, sy * 1.25, sz * 1.25), verts=ret["verts"])
-        for f in bm.faces:
-            f.material_index = outer_mi
-
-        # Perform Voronoi-style half-space plane fractures (cleaving crisp natural rock facets!)
-        for cut_i in range(n_cuts):
-            # Random outward fracture normal on unit sphere
-            nrm = Vector((float(rng.normal()), float(rng.normal()), float(rng.normal())))
-            if nrm.length < 1e-4:
-                nrm = Vector((1.0, 0.0, 0.0))
-            nrm.normalize()
-            # Keep cuts outside inner core radius so volume stays chunky & substantial
-            ellip_r = math.sqrt((nrm.x * sx * 0.5) ** 2 + (nrm.y * sy * 0.5) ** 2 + (nrm.z * sz * 0.5) ** 2)
-            dist = ellip_r * float(rng.uniform(0.68, 1.06))
-            plane_co = nrm * dist
-            geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
-            res = bmesh.ops.bisect_plane(
-                bm,
-                geom=geom,
-                dist=1e-4,
-                plane_co=plane_co,
-                plane_no=nrm,
-                use_snap_center=False,
-                clear_outer=True,
-                clear_inner=False,
-            )
-            # Fill freshly cleaved fracture plane cleanly and assign rough fractured stone material (1)
-            cut_edges = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
-            if cut_edges:
-                fill = bmesh.ops.contextual_create(bm, geom=cut_edges)
-                for nf in fill.get("faces", []):
-                    if nf.is_valid:
-                        nf.material_index = 1
-
-        # Clean degenerate micro-edges before beveling so chamfer ridges stay crisp & manifold
-        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0025)
+    def _finish_chunk(cname, bm, display_xy, do_bevel=True):
+        bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=0.0020)
         bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
-
-        # Bevel fracture ridges subtly so every stone chip catches specular rim light (NO razor-sharp low-poly boxes!)
-        sharp_edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(24.0)]
-        if sharp_edges:
-            bmesh.ops.bevel(
-                bm,
-                geom=sharp_edges,
-                offset=0.0045,
-                offset_type="OFFSET",
-                segments=2,
-                profile=0.5,
-                affect="EDGES",
-                clamp_overlap=True,
-            )
-
-        # Triangulate n-gons cleanly & center local mesh vertices exactly on centroid (0, 0, 0)
+        if do_bevel:
+            sharp = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(24.0)]
+            if sharp:
+                bmesh.ops.bevel(
+                    bm, geom=sharp, offset=0.0038, offset_type="OFFSET",
+                    segments=2, profile=0.5, affect="EDGES", clamp_overlap=True,
+                )
         bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        # Center local mesh vertices STRICTLY on centroid (0, 0, 0) for balanced ForceGripAura tumbling!
         if bm.verts:
             ctr = sum((v.co for v in bm.verts), Vector((0.0, 0.0, 0.0))) / float(len(bm.verts))
             for v in bm.verts:
                 v.co -= ctr
+        min_lz = min((v.co.z for v in bm.verts), default=0.0)
+        obj = new_mesh_obj(cname, bm, mat=all_mats[0], smooth=True, edge_split_deg=36, uv_mode="box", uv_scale=4.0)
+        for m in all_mats[1:]:
+            obj.data.materials.append(m)
+        obj.location = Vector((display_xy[0], display_xy[1], -min_lz))
+        return obj
 
-        min_local_z = min((v.co.z for v in bm.verts), default=0.0)
-        obj = new_mesh_obj(cname, bm, mat=mat_marble, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=4.2)
-        obj.data.materials.append(mat_sandstone)
-        obj.data.materials.append(mat_taupe)
-        # Position object in a clean non-overlapping display row while keeping mesh vertices centered at (0,0,0)!
-        obj.location = Vector((dx, dy, -min_local_z))
-        chunk_objs.append(obj)
+    chunk_objs = []
+
+    # Chunk_01: Stepped Cream-Marble Cornice Corner (0.21 x 0.15 x 0.13m) — 2-step concave cove + bronze bead + Voronoi back cuts
+    rng1 = np.random.default_rng(9011)
+    bm1 = bmesh.new()
+    bm_add_beveled_box(bm1, (0.21, 0.15, 0.13), center=(0, 0, 0), bevel=0.006, segments=2, mat_idx=0)
+    # 2-step overhanging Temple cornice molding & recessed bronze inlay bead on intact (-Y, +Z) corner
+    bm_add_beveled_box(bm1, (0.19, 0.055, 0.036), center=(-0.01, -0.072, 0.048), bevel=0.004, segments=2, mat_idx=0)
+    bm_add_beveled_box(bm1, (0.17, 0.034, 0.022), center=(-0.01, -0.068, 0.016), bevel=0.003, segments=2, mat_idx=0)
+    bm_add_beveled_box(bm1, (0.16, 0.018, 0.012), center=(-0.01, -0.074, 0.028), bevel=0.002, segments=1, mat_idx=3)
+    # 9 Voronoi cleavage cuts strictly along back/right broken faces (+X/+Y/-Z)
+    for _ in range(9):
+        nrm = Vector((float(rng1.uniform(0.1, 1.0)), float(rng1.uniform(0.1, 1.0)), float(rng1.uniform(-0.9, 0.3)))).normalized()
+        res = bmesh.ops.bisect_plane(
+            bm1, geom=list(bm1.verts) + list(bm1.edges) + list(bm1.faces),
+            dist=1e-4, plane_co=nrm * float(rng1.uniform(0.062, 0.088)), plane_no=nrm,
+            clear_outer=True, clear_inner=False,
+        )
+        ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce:
+            for nf in bmesh.ops.contextual_create(bm1, geom=ce).get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 1
+    chunk_objs.append(_finish_chunk("Chunk_01", bm1, (-0.38, -0.22), do_bevel=True))
+
+    # Chunk_02: Fluted Crimson Porphyry Column Shard (0.18 x 0.16 x 0.12m, 24-seg arc, 2 concave flutes + pewter collar tab)
+    bm2 = bmesh.new()
+    segs2 = 24
+    z_st2 = 6
+    arc2 = math.radians(66.0)
+    r_out2, r_in2 = 0.24, 0.175
+    o_g2, i_g2 = [], []
+    for iz in range(z_st2 + 1):
+        uz = iz / float(z_st2)
+        orow, irow = [], []
+        for ia in range(segs2 + 1):
+            ua = ia / float(segs2)
+            ang = -arc2 * 0.5 + ua * arc2
+            fl = (max(0.0, math.cos(2.0 * ua * math.pi * 2.0 + 0.3)) ** 2.2) * 0.011
+            z_j = (0.018 * math.sin(ua * 8.0)) if iz == z_st2 else (-0.014 * math.cos(ua * 6.0) if iz == 0 else 0.0)
+            zv = (uz - 0.5) * 0.125 + z_j
+            ro = r_out2 - fl
+            ri = r_in2 + 0.008 * math.sin(ua * 11.0 + uz * 4.0)
+            orow.append(bm2.verts.new((ro * math.sin(ang), -(ro * math.cos(ang) - 0.21), zv)))
+            irow.append(bm2.verts.new((ri * math.sin(ang), -(ri * math.cos(ang) - 0.21), zv)))
+        o_g2.append(orow)
+        i_g2.append(irow)
+    for iz in range(z_st2):
+        for ia in range(segs2):
+            bm2.faces.new((o_g2[iz][ia], o_g2[iz][ia + 1], o_g2[iz + 1][ia + 1], o_g2[iz + 1][ia])).material_index = 2
+            bm2.faces.new((i_g2[iz][ia + 1], i_g2[iz][ia], i_g2[iz + 1][ia], i_g2[iz + 1][ia + 1])).material_index = 1
+        bm2.faces.new((i_g2[iz][0], o_g2[iz][0], o_g2[iz + 1][0], i_g2[iz + 1][0])).material_index = 1
+        bm2.faces.new((o_g2[iz][-1], i_g2[iz][-1], i_g2[iz + 1][-1], o_g2[iz + 1][-1])).material_index = 1
+    for ia in range(segs2):
+        bm2.faces.new((i_g2[0][ia], i_g2[0][ia + 1], o_g2[0][ia + 1], o_g2[0][ia])).material_index = 1
+        bm2.faces.new((o_g2[-1][ia], o_g2[-1][ia + 1], i_g2[-1][ia + 1], i_g2[-1][ia])).material_index = 1
+    # Sheared bronze/pewter collar tab clinging to lower-left rim
+    bm_add_beveled_box(bm2, (0.095, 0.022, 0.036), center=(-0.035, -0.028, -0.042), rot=(0.0, 0.14, 0.22), bevel=0.004, segments=2, mat_idx=3)
+    chunk_objs.append(_finish_chunk("Chunk_02", bm2, (0.00, -0.22), do_bevel=False))
+
+    # Chunk_03: Scorched Arch Rib & 2 Tiny Bent 24-Seg Durasteel Rebar Stubs (0.23 x 0.13 x 0.11m)
+    rng3 = np.random.default_rng(9033)
+    bm3 = _bm_make_voronoi_rock((0.18, 0.12, 0.10), n_cuts=12, rng=rng3, outer_mat=4, fracture_mat=1, bevel=0.004, bevel_segs=2)
+    _bm_add_swept_tube(
+        bm3, [(0.04, 0.01, 0.01), (0.085, 0.015, 0.022), (0.125, 0.028, 0.010)],
+        radius=0.006, segs=24, mat_idx=6, end_shear=0.005,
+    )
+    _bm_add_swept_tube(
+        bm3, [(0.03, -0.025, -0.012), (0.075, -0.038, -0.005), (0.105, -0.046, -0.022)],
+        radius=0.0055, segs=24, mat_idx=6, end_shear=0.005,
+    )
+    chunk_objs.append(_finish_chunk("Chunk_03", bm3, (0.38, -0.22), do_bevel=False))
+
+    # Chunk_04: Chipped Antique-Bronze Relief Tile on Obsidian-Slate Backing (0.16 x 0.15 x 0.10m)
+    rng4 = np.random.default_rng(9044)
+    bm4 = _bm_make_voronoi_rock((0.16, 0.15, 0.082), n_cuts=10, rng=rng4, outer_mat=5, fracture_mat=1, bevel=0.004, bevel_segs=2, preserve_half=(0, 0, 1))
+    # Bonded beveled antique-bronze wall relief plate + recessed geometric trim ribs on top (+Z) face
+    bm_add_beveled_box(bm4, (0.125, 0.115, 0.018), center=(-0.008, 0.005, 0.036), bevel=0.004, segments=2, mat_idx=3)
+    bm_add_beveled_box(bm4, (0.105, 0.016, 0.012), center=(-0.008, -0.032, 0.046), bevel=0.002, segments=2, mat_idx=3)
+    bm_add_beveled_box(bm4, (0.105, 0.016, 0.012), center=(-0.008, 0.038, 0.046), bevel=0.002, segments=2, mat_idx=3)
+    bm_add_beveled_box(bm4, (0.055, 0.055, 0.012), center=(-0.008, 0.003, 0.046), rot=(0, 0, math.radians(45.0)), bevel=0.003, segments=2, mat_idx=3)
+    chunk_objs.append(_finish_chunk("Chunk_04", bm4, (-0.38, 0.22), do_bevel=False))
+
+    # Chunk_05: Molten-Vein Blast Crater Masonry (0.19 x 0.14 x 0.13m) — two halves split by recessed glowing amber-orange fissure!
+    rng5 = np.random.default_rng(9055)
+    bm5 = bmesh.new()
+    left5 = _bm_make_voronoi_rock((0.105, 0.135, 0.125), n_cuts=11, rng=rng5, outer_mat=5, fracture_mat=1, bevel=0.004, bevel_segs=2)
+    right5 = _bm_make_voronoi_rock((0.095, 0.130, 0.118), n_cuts=11, rng=rng5, outer_mat=5, fracture_mat=1, bevel=0.004, bevel_segs=2)
+    core5 = _bm_make_voronoi_rock((0.068, 0.112, 0.102), n_cuts=8, rng=rng5, outer_mat=4, fracture_mat=4, bevel=0.003, bevel_segs=2)
+    _bm_merge_from(bm5, left5, matrix=Matrix.Translation(Vector((-0.048, -0.006, 0.004))) @ Euler((0.05, -0.08, 0.06), "XYZ").to_matrix().to_4x4())
+    _bm_merge_from(bm5, right5, matrix=Matrix.Translation(Vector((0.048, 0.006, -0.004))) @ Euler((-0.06, 0.10, -0.08), "XYZ").to_matrix().to_4x4())
+    _bm_merge_from(bm5, core5, matrix=Matrix.Translation(Vector((0.0, 0.0, -0.002))))
+    chunk_objs.append(_finish_chunk("Chunk_05", bm5, (0.00, 0.22), do_bevel=False))
+
+    # Chunk_06: Inlaid Temple Floor Tile & Gold/Bronze Trim Shard (0.18 x 0.17 x 0.08m)
+    rng6 = np.random.default_rng(9066)
+    bm6 = _bm_make_voronoi_rock((0.18, 0.17, 0.068), n_cuts=10, rng=rng6, outer_mat=0, fracture_mat=1, bevel=0.004, bevel_segs=2, preserve_half=(0, 0, 1))
+    # Recessed beveled bronze runner strip across top marble floor plane
+    bm_add_beveled_box(bm6, (0.155, 0.026, 0.012), center=(-0.005, 0.012, 0.033), rot=(0, 0, math.radians(14.0)), bevel=0.0025, segments=2, mat_idx=3)
+    bm_add_beveled_box(bm6, (0.130, 0.010, 0.008), center=(0.008, -0.030, 0.032), rot=(0, 0, math.radians(14.0)), bevel=0.0018, segments=1, mat_idx=3)
+    chunk_objs.append(_finish_chunk("Chunk_06", bm6, (0.38, 0.22), do_bevel=False))
 
     print(f"    Debris chunks built: {[o.name for o in chunk_objs]} (each mesh locally centered at 0,0,0)")
-    return export_glb(chunk_objs, PROPS_DIR / "temple_debris_chunks.glb", max_mb=2.0)
+    return export_glb(chunk_objs, PROPS_DIR / "temple_debris_chunks.glb", max_mb=3.0)
 
 
 def build_customizer_dais():
@@ -3951,9 +5477,1119 @@ def build_customizer_dais():
 
 
 # ---------------------------------------------------------------------------
+# v1.10.0 NEW ICONIC ORDER 66 BURNING & WRECKAGE HERO GLBs (15-17)
+# ---------------------------------------------------------------------------
+def _bm_add_jedi_crest_relief(bm: bmesh.types.BMesh, radius: float = 0.42, mat_gold: int = 0, mat_obsidian: int = 1):
+    """Build a crisp high-relief Jedi Order Winged Starburst Crest in local XZ plane (protruding toward -Y)."""
+    # 1. Dark scorched obsidian-slate medallion backing disc (36 segs, recessed 0.025m behind gold emblem)
+    disc_prof = [
+        (radius * 0.94, -0.022),
+        (radius * 0.96, -0.012),
+        (radius * 0.96, 0.016),
+        (radius * 0.93, 0.024),
+    ]
+    bm_add_lathe(bm, disc_prof, segs=36, center=(0.0, 0.016, 0.0), rot=(math.pi * 0.5, 0.0, 0.0), mat_idx=mat_obsidian)
+
+    # 2. Chamfered 36-seg outer gilded bronze ceremonial bezel ring
+    r_in, r_out = radius * 0.86, radius * 1.00
+    bezel_prof = [
+        (r_in, -0.024), (r_out - 0.012, -0.024), (r_out, -0.012),
+        (r_out, 0.022), (r_out - 0.014, 0.032), (r_in + 0.012, 0.032),
+        (r_in, 0.020), (r_in, -0.014),
+    ]
+    b_rings = []
+    for i in range(36):
+        ang = 2.0 * math.pi * i / 36.0
+        ca, sa = math.cos(ang), math.sin(ang)
+        ring = [bm.verts.new((rr * ca, -yy, rr * sa)) for rr, yy in bezel_prof]
+        b_rings.append(ring)
+    np_b = len(bezel_prof)
+    for i in range(36):
+        ra, rb = b_rings[i], b_rings[(i + 1) % 36]
+        for j in range(np_b):
+            jn = (j + 1) % np_b
+            bm.faces.new((ra[j], rb[j], rb[jn], ra[jn])).material_index = mat_gold
+
+    # 3. Sculpted 3-tier feathered curving Jedi Order wings (left & right symmetrical swept diamond blades!)
+    def _add_curved_wing_blade(side: float, ctrl_pts, widths, depth_y=0.030):
+        # Sweeps a 6-point chamfered-relief blade along a 2D XZ curve protruding cleanly toward -Y
+        n_st = len(ctrl_pts)
+        rings = []
+        for idx, ((px, pz), hw) in enumerate(zip(ctrl_pts, widths)):
+            if idx == 0:
+                tx, tz = ctrl_pts[1][0] - px, ctrl_pts[1][1] - pz
+            elif idx == n_st - 1:
+                tx, tz = px - ctrl_pts[-2][0], pz - ctrl_pts[-2][1]
+            else:
+                tx, tz = ctrl_pts[idx + 1][0] - ctrl_pts[idx - 1][0], ctrl_pts[idx + 1][1] - ctrl_pts[idx - 1][1]
+            tl = max(1e-5, math.hypot(tx, tz))
+            nx, nz = -tz / tl, tx / tl
+            d_eff = depth_y * (0.45 + 0.55 * math.sin((idx / float(max(1, n_st - 1))) * math.pi * 0.85 + 0.15))
+            # 6-point raised beveled rib section (flat back y=+0.008 -> crisp front spine y=-d_eff)
+            sec = [
+                (px - nx * hw, 0.008, pz - nz * hw),
+                (px - nx * hw * 0.65, -d_eff * 0.72, pz - nz * hw * 0.65),
+                (px, -d_eff, pz),
+                (px + nx * hw * 0.65, -d_eff * 0.72, pz + nz * hw * 0.65),
+                (px + nx * hw, 0.008, pz + nz * hw),
+            ]
+            rings.append([bm.verts.new((side * sx, sy, sz)) for sx, sy, sz in sec])
+        for k in range(n_st - 1):
+            r0, r1 = rings[k], rings[k + 1]
+            for j in range(5):
+                jn = (j + 1) % 5
+                verts_f = (r0[j], r1[j], r1[jn], r0[jn]) if side > 0 else (r0[jn], r1[jn], r1[j], r0[j])
+                bm.faces.new(verts_f).material_index = mat_gold
+        # Cap root & pointed tip
+        bm.faces.new(list(reversed(rings[0])) if side > 0 else rings[0]).material_index = mat_gold
+        bm.faces.new(rings[-1] if side > 0 else list(reversed(rings[-1]))).material_index = mat_gold
+
+    # 3 nested concentric curved wing feathers per side
+    wing_tiers = [
+        # Outer sweeping wing feather
+        (
+            [(0.06, -0.25), (0.18, -0.21), (0.28, -0.11), (0.33, 0.03), (0.31, 0.16), (0.23, 0.27), (0.15, 0.32)],
+            [0.020, 0.032, 0.036, 0.034, 0.028, 0.018, 0.004],
+            0.034,
+        ),
+        # Middle wing feather
+        (
+            [(0.05, -0.20), (0.15, -0.15), (0.23, -0.05), (0.25, 0.07), (0.21, 0.18), (0.14, 0.24)],
+            [0.016, 0.026, 0.028, 0.024, 0.016, 0.004],
+            0.030,
+        ),
+        # Inner wing feather
+        (
+            [(0.04, -0.14), (0.12, -0.08), (0.17, 0.02), (0.16, 0.11), (0.11, 0.16)],
+            [0.014, 0.022, 0.022, 0.015, 0.004],
+            0.026,
+        ),
+    ]
+    for side in (-1.0, 1.0):
+        for pts_w, widths_w, dy_w in wing_tiers:
+            _add_curved_wing_blade(side, pts_w, widths_w, depth_y=dy_w)
+
+    # 4. Central vertical Jedi Lightsaber-Starburst Spire + 6 radial starburst rays
+    spire_rings = [
+        (0.004, -0.31, 0.018),
+        (0.024, -0.22, 0.032),
+        (0.036, -0.14, 0.038),  # starburst core hub
+        (0.026, -0.06, 0.034),
+        (0.020, 0.14, 0.032),
+        (0.012, 0.26, 0.026),
+        (0.003, 0.34, 0.014),
+    ]
+    sp_r = []
+    for hw, zp, dy in spire_rings:
+        sp_r.append([
+            bm.verts.new((-hw, 0.008, zp)),
+            bm.verts.new((0.0, -dy, zp)),
+            bm.verts.new((hw, 0.008, zp)),
+        ])
+    for k in range(len(sp_r) - 1):
+        r0, r1 = sp_r[k], sp_r[k + 1]
+        for j in range(3):
+            jn = (j + 1) % 3
+            bm.faces.new((r0[j], r0[jn], r1[jn], r1[j])).material_index = mat_gold
+    # 6 Starburst rays radiating from hub (0, -0.14)
+    for ray_deg in (-135.0, -45.0, 0.0, 45.0, 135.0, 180.0):
+        ra = math.radians(ray_deg)
+        rl = 0.095 if abs(ray_deg) in (0.0, 180.0) else 0.072
+        bm_add_beveled_box(
+            bm, (rl, 0.026, 0.016),
+            center=(math.cos(ra) * rl * 0.55, -0.018, -0.14 + math.sin(ra) * rl * 0.55),
+            rot=(0.0, -ra, 0.0), bevel=0.003, segments=1, mat_idx=mat_gold,
+        )
+
+
+def build_burning_arch_keystone():
+    """v1.10.0 NEW Hero Prop 15/17: Fractured Temple Portal Arch Keystone & Split Gilded Jedi Crest.
+    Target: 2.45m W x 1.55m D x 1.48m H, grounded Z=0.000m, FireAnchor empty, 1024px PBR, <= 4.5 MB."""
+    print("\n[PROP 15/17] Building burning_arch_keystone.glb (v1.10.0 NEW HERO PROP) ...")
+    reset_scene()
+
+    mat_mono = get_proc_scorched_travertine_mat("Mat_Keystone_WarmMonolith", tone="warm_monolith", seed=941, size=1024)
+    mat_frac = get_proc_scorched_travertine_mat("Mat_Keystone_FractureCore", tone="fracture_core", seed=942, size=512)
+    mat_gold = get_proc_pewter_bronze_mat("Mat_Keystone_GildedCrest", variant="gilded_crest", seed=943, size=512)
+    mat_bronze = get_proc_pewter_bronze_mat("Mat_Keystone_BronzeBrackets", variant="charred_bronze", seed=944, size=512)
+    mat_obsidian = get_proc_scorched_travertine_mat("Mat_Keystone_ObsidianBacking", tone="obsidian", seed=945, size=256)
+    mat_banner = get_proc_charred_banner_mat("Mat_Keystone_CharredBanner", seed=946, size=1024)
+    mat_slag = get_proc_molten_slag_mat("Mat_Keystone_MoltenFissure", emission_strength=5.8, seed=947, size=1024)
+    mat_steel = get_proc_scorched_durasteel_mat("Mat_Keystone_RebarSteel", hot_tips=False, seed=948, size=256)
+
+    rng = np.random.default_rng(661501)
+
+    # 1. Keystone_ImpactBed (48-seg blasted floor-impact crater rim + 10 nested Voronoi spalls, flush Z=0.000m)
+    bm_bed = bmesh.new()
+    _bm_add_sculpted_scorch_apron(
+        bm_bed, rx=1.22, ry=0.78, segs=48, rings=10,
+        crater_xy=(0.0, -0.06), crater_z=0.06, berm_z=0.25, seed=6615, outer_mat=1, inner_mat=1,
+    )
+    for k in range(10):
+        ang = 2.0 * math.pi * k / 10.0 + float(rng.uniform(-0.18, 0.18))
+        rad = float(rng.uniform(0.62, 1.08))
+        ext = (float(rng.uniform(0.14, 0.28)), float(rng.uniform(0.12, 0.22)), float(rng.uniform(0.08, 0.16)))
+        rk = _bm_make_voronoi_rock(ext, n_cuts=10, rng=rng, outer_mat=(0 if k % 2 == 0 else 1), fracture_mat=1, bevel=0.007, bevel_segs=2)
+        m_tr = Matrix.Translation(Vector((rad * math.cos(ang), rad * 0.62 * math.sin(ang), ext[2] * 0.44))) @ Euler(
+            (float(rng.uniform(-0.32, 0.32)), float(rng.uniform(-0.32, 0.32)), float(rng.uniform(0.0, 3.14))), "XYZ"
+        ).to_matrix().to_4x4()
+        _bm_merge_from(bm_bed, rk, matrix=m_tr, min_z_clamp=0.002)
+    bed_obj = new_mesh_obj("Keystone_ImpactBed", bm_bed, mat=mat_mono, smooth=True, edge_split_deg=44, uv_mode="box", uv_scale=1.1)
+    bed_obj.data.materials.append(mat_frac)
+
+    # Shared transformation for the monumental canted keystone (tilted 26 deg backward & rolled 12 deg so crest faces combatants!)
+    ks_origin = Vector((0.02, 0.08, 0.78))
+    ks_rot = Euler((math.radians(-26.0), math.radians(12.0), math.radians(-5.0)), "XYZ").to_matrix().to_4x4()
+    ks_mat = Matrix.Translation(ks_origin) @ ks_rot
+
+    # Diagonal structural split plane in keystone local space (top-left to bottom-right!)
+    split_no = Vector((0.76, 0.0, 0.65)).normalized()
+    split_co = Vector((0.00, 0.0, 0.04))
+    right_shift = Matrix.Translation(Vector((0.088, -0.028, -0.072))) @ Euler((math.radians(4.0), math.radians(-11.0), math.radians(-5.0)), "XYZ").to_matrix().to_4x4()
+
+    # Helper: construct base monolithic keystone body with stepped arched Temple archivolts (24-seg curved shoulders)
+    def _make_keystone_monolith_half(keep_right: bool):
+        bm_k = bmesh.new()
+        # Trapezoidal tapered keystone prism (1.58m top, 1.12m base, 1.18m tall, 0.78m deep) with 24-seg curved side archivolts
+        n_arc = 24
+        y_half = 0.39
+        tiers = [
+            # (y_front, y_back, scale_xz) — multi-tiered stepped Temple archivolt profile
+            (-y_half - 0.045, -y_half + 0.015, 0.90),  # proud beveled front reveal frame
+            (-y_half, y_half, 1.00),                   # main monolithic keystone block
+            (y_half - 0.02, y_half + 0.045, 0.92),     # rear stepped masonry boss
+        ]
+        for y0, y1, sc in tiers:
+            # Build 24-step curved side contour from bottom z=-0.58 to top z=+0.60
+            l_f, r_f, l_b, r_b = [], [], [], []
+            for i in range(n_arc + 1):
+                u = i / float(n_arc)
+                z_v = (-0.58 + 1.18 * u) * sc
+                # Concave curved arch-voussoir shoulders widening smoothly toward crown
+                x_half = (0.56 + 0.23 * (u ** 1.25) - 0.035 * math.sin(u * math.pi)) * sc
+                l_f.append(bm_k.verts.new((-x_half, y0, z_v)))
+                r_f.append(bm_k.verts.new((x_half, y0, z_v)))
+                l_b.append(bm_k.verts.new((-x_half, y1, z_v)))
+                r_b.append(bm_k.verts.new((x_half, y1, z_v)))
+            for i in range(n_arc):
+                bm_k.faces.new((l_f[i], r_f[i], r_f[i + 1], l_f[i + 1])).material_index = 0
+                bm_k.faces.new((r_b[i], l_b[i], l_b[i + 1], r_b[i + 1])).material_index = 0
+                bm_k.faces.new((l_b[i], l_f[i], l_f[i + 1], l_b[i + 1])).material_index = 0
+                bm_k.faces.new((r_f[i], r_b[i], r_b[i + 1], r_f[i + 1])).material_index = 0
+            # Cap bottom & top
+            bm_k.faces.new((l_b[0], r_b[0], r_f[0], l_f[0])).material_index = 0
+            bm_k.faces.new((l_f[-1], r_f[-1], r_b[-1], l_b[-1])).material_index = 0
+
+        # Bevel intact outer edges crisply BEFORE diagonal fracture cleavage
+        bmesh.ops.remove_doubles(bm_k, verts=list(bm_k.verts), dist=0.002)
+        sharp0 = [e for e in bm_k.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(28.0)]
+        if sharp0:
+            bmesh.ops.bevel(bm_k, geom=sharp0, offset=0.014, segments=2, profile=0.5, affect="EDGES", clamp_overlap=True)
+
+        # Cleave strictly along diagonal split plane (exposing rough fracture interior wall!)
+        p_no = -split_no if keep_right else split_no
+        res = bmesh.ops.bisect_plane(
+            bm_k, geom=list(bm_k.verts) + list(bm_k.edges) + list(bm_k.faces),
+            dist=1e-4, plane_co=split_co + p_no * (-0.012), plane_no=p_no,
+            clear_outer=True, clear_inner=False,
+        )
+        ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce:
+            for nf in bmesh.ops.contextual_create(bm_k, geom=ce).get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 1
+        # Add 2 chipped corner spall cuts on outer upper/rear edges for realistic battle trauma
+        corner_n = Vector((0.80 if keep_right else -0.82, 0.45, 0.35)).normalized()
+        res2 = bmesh.ops.bisect_plane(
+            bm_k, geom=list(bm_k.verts) + list(bm_k.edges) + list(bm_k.faces),
+            dist=1e-4, plane_co=corner_n * 0.72, plane_no=corner_n,
+            clear_outer=True, clear_inner=False,
+        )
+        ce2 = [g for g in res2.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce2:
+            for nf in bmesh.ops.contextual_create(bm_k, geom=ce2).get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 1
+        bmesh.ops.triangulate(bm_k, faces=list(bm_k.faces))
+        return bm_k
+
+    # 2. Keystone_MonolithicBody (Left + shifted Right split halves + glowing molten fissure core + 2 bronze brackets + 4 bent rebar)
+    bm_body = bmesh.new()
+    _bm_merge_from(bm_body, _make_keystone_monolith_half(False), matrix=ks_mat, min_z_clamp=0.02)
+    _bm_merge_from(bm_body, _make_keystone_monolith_half(True), matrix=ks_mat @ right_shift, min_z_clamp=0.02)
+
+    # Recessed glowing molten-slag fissure core tucked right inside the 0.05-0.09m diagonal crack (visible cleanly across front face!)
+    bm_crack = bmesh.new()
+    for c_i in range(5):
+        u = -0.44 + c_i * 0.22
+        # Tangential vector along split line in XZ
+        t_split = Vector((-split_no.z, 0.0, split_no.x)).normalized()
+        c_pt = split_co + t_split * u + Vector((0.042, -0.10, -0.036))
+        rk = _bm_make_voronoi_rock((0.12, 0.72, 0.24), n_cuts=8, rng=rng, outer_mat=3, fracture_mat=3, bevel=0.006, bevel_segs=2)
+        _bm_merge_from(bm_crack, rk, matrix=Matrix.Translation(c_pt) @ Euler((0.0, math.radians(-40.0), 0.0), "XYZ").to_matrix().to_4x4())
+    _bm_merge_from(bm_body, bm_crack, matrix=ks_mat, min_z_clamp=0.05)
+
+    # 2 Heavy stepped bronze arch-rib mounting brackets bolted to upper flanks
+    for side in (-1.0, 1.0):
+        b_m = ks_mat @ (right_shift if side > 0 else Matrix.Identity(4))
+        bm_bk = bmesh.new()
+        bm_add_beveled_box(bm_bk, (0.14, 0.56, 0.28), center=(side * 0.72, 0.02, 0.34), rot=(0.0, side * math.radians(-14.0), 0.0), bevel=0.014, segments=2, mat_idx=2)
+        for bz_o in (0.26, 0.42):
+            for by_o in (-0.16, 0.18):
+                bm_add_cylinder_beveled(
+                    bm_bk, 0.018, 0.032, segs=12, bevel=0.004,
+                    center=(side * 0.79, by_o, bz_o), rot=(0.0, math.pi * 0.5, 0.0), mat_idx=4,
+                )
+        _bm_merge_from(bm_body, bm_bk, matrix=b_m)
+
+    # 4 Exposed bent 24-segment structural rebar dowels protruding from sheared rear masonry face
+    for ri, (rx_o, rz_o, bend_z) in enumerate(((-0.34, 0.28, 0.10), (-0.12, 0.42, 0.14), (0.20, 0.32, -0.08), (0.38, 0.12, 0.06))):
+        b_m = ks_mat @ (right_shift if rx_o > 0 else Matrix.Identity(4))
+        r_pts = [
+            b_m @ Vector((rx_o, 0.32, rz_o)),
+            b_m @ Vector((rx_o, 0.52, rz_o + 0.02)),
+            b_m @ Vector((rx_o + 0.06 * (1 if ri % 2 == 0 else -1), 0.68, rz_o + bend_z)),
+            b_m @ Vector((rx_o + 0.12 * (1 if ri % 2 == 0 else -1), 0.78, rz_o + bend_z * 1.45)),
+        ]
+        _bm_add_swept_tube(bm_body, r_pts, radius=0.014, segs=24, mat_idx=4, end_shear=0.015)
+
+    body_obj = new_mesh_obj("Keystone_MonolithicBody", bm_body, mat=mat_mono, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.0)
+    for _m in (mat_frac, mat_bronze, mat_slag, mat_steel):
+        body_obj.data.materials.append(_m)
+
+    # 3. Keystone_SplitJediCrest (Ø0.84m high-relief winged starburst crest split diagonally across fracture!)
+    bm_cr = bmesh.new()
+    for keep_r in (False, True):
+        bm_ch = bmesh.new()
+        _bm_add_jedi_crest_relief(bm_ch, radius=0.42, mat_gold=0, mat_obsidian=1)
+        p_no = -split_no if keep_r else split_no
+        res = bmesh.ops.bisect_plane(
+            bm_ch, geom=list(bm_ch.verts) + list(bm_ch.edges) + list(bm_ch.faces),
+            dist=1e-4, plane_co=Vector((0.00, 0.0, 0.00)) + p_no * (-0.008), plane_no=p_no,
+            clear_outer=True, clear_inner=False,
+        )
+        ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce:
+            for nf in bmesh.ops.contextual_create(bm_ch, geom=ce).get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 2
+        bmesh.ops.triangulate(bm_ch, faces=list(bm_ch.faces))
+        # Mount flush onto front face (-Y = -0.448) of the canted keystone
+        crest_local = Matrix.Translation(Vector((0.0, -0.452, 0.04)))
+        m_final = (ks_mat @ right_shift @ crest_local) if keep_r else (ks_mat @ crest_local)
+        _bm_merge_from(bm_cr, bm_ch, matrix=m_final, min_z_clamp=0.05)
+
+    crest_obj = new_mesh_obj("Keystone_SplitJediCrest", bm_cr, mat=mat_gold, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.6)
+    crest_obj.data.materials.append(mat_obsidian)
+    crest_obj.data.materials.append(mat_bronze)
+
+    # 4. Keystone_CharredBannerAndBar (Bent snapped 24-seg bronze crossbar + 28-seg finial + 18x26 solidified torn indigo-gold banner!)
+    bm_bar = bmesh.new()
+    # Bent 24-seg antique-bronze banner crossbar (L=1.65m, Ø0.062m) draped visibly across upper-left front shoulder!
+    bar_pts = [
+        Vector((-1.16, -0.40, 0.56)),
+        Vector((-0.90, -0.36, 0.86)),
+        Vector((-0.66, -0.30, 1.12)),
+        Vector((-0.44, -0.22, 1.24)),
+        Vector((-0.22, -0.14, 1.28)),
+        Vector((0.02, -0.06, 1.22)),
+    ]
+    _bm_add_swept_tube(bm_bar, bar_pts, radius=0.031, segs=24, mat_idx=0, end_shear=0.022, rib_fracs=[0.22, 0.56, 0.82], rib_mat_idx=1)
+    # Turned 28-segment lathe finial cap on surviving left end of crossbar
+    fin_dir = (bar_pts[0] - bar_pts[1]).normalized()
+    fin_rot = fin_dir.to_track_quat("Z", "Y").to_matrix().to_4x4()
+    fin_prof = [(0.032, 0.0), (0.048, 0.022), (0.052, 0.045), (0.036, 0.072), (0.044, 0.092), (0.018, 0.132), (0.005, 0.155)]
+    fv = bm_add_lathe(bm_bar, fin_prof, segs=28, mat_idx=1)
+    bmesh.ops.transform(bm_bar, matrix=Matrix.Translation(bar_pts[0]) @ fin_rot, verts=fv)
+    # Snapped loose right crossbar stub lying on the right impact apron
+    _bm_add_swept_tube(
+        bm_bar, [Vector((0.76, -0.34, 0.08)), Vector((0.98, -0.44, 0.055)), Vector((1.16, -0.50, 0.045))],
+        radius=0.030, segs=24, mat_idx=0, end_shear=0.020,
+    )
+    bar_obj = new_mesh_obj("Keystone_BannerCrossbar", bm_bar, mat=mat_bronze, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.5)
+    bar_obj.data.materials.append(mat_gold)
+
+    # 18 x 26 Solidified Torn & Charred Deep-Indigo Jedi Banner Cloth draped visibly across front-left shoulder onto ash bed!
+    bm_cl = bmesh.new()
+    uv_cl = bm_cl.loops.layers.uv.verify()
+    nu_c, nv_c = 18, 26
+    thick_c = 0.010
+    front_grid = []
+    back_grid = []
+    # Parametric drape: u in [0,1] along front-left crossbar (-1.04 .. -0.36), v in [0,1] from jagged glowing hem to bar top!
+    for iv in range(nv_c + 1):
+        v = iv / float(nv_c)  # 0 = torn burning bottom hem on ash bed, 1 = top wrapped on bar
+        frow, brow = [], []
+        for iu in range(nu_c + 1):
+            u = iu / float(nu_c)
+            x_top = -1.04 + 0.64 * u
+            y_top = -0.40 + 0.14 * u
+            z_top = 0.68 + 0.56 * u
+            # Cascade prominently forward (-Y) across the front-left shoulder down onto ash bed with rich gravity folds!
+            drop = 1.0 - v
+            fold = 0.042 * math.sin(u * math.pi * 4.5 + drop * 2.4) * (0.22 + 0.78 * drop)
+            x_p = x_top - 0.12 * (drop ** 1.15) + 0.03 * math.sin(drop * 5.0)
+            y_p = y_top - 0.34 * (drop ** 0.85) - 0.10 * math.sin(drop * math.pi) + fold
+            z_p = max(0.028, z_top * (v ** 1.08) + 0.035 * math.sin(u * 7.0) * drop)
+            n_off = Vector((0.0, -thick_c * 0.88, thick_c * 0.48))
+            frow.append((bm_cl.verts.new((x_p, y_p, z_p)), u, v))
+            brow.append((bm_cl.verts.new((x_p - n_off.x, y_p - n_off.y, max(0.014, z_p - n_off.z))), u, v))
+        front_grid.append(frow)
+        back_grid.append(brow)
+
+    def _hem_cutoff(u_val):
+        return 0.10 + 0.075 * math.sin(u_val * 9.0 + 0.6) + 0.035 * math.cos(u_val * 17.0)
+
+    active_cells = {}
+    for iv in range(nv_c):
+        for iu in range(nu_c):
+            um = (iu + 0.5) / float(nu_c)
+            vm = (iv + 0.5) / float(nv_c)
+            # Fire-eaten jagged hem & 1 charred ember hole near lower-right edge!
+            if vm < _hem_cutoff(um):
+                continue
+            if math.hypot((um - 0.74) * 1.4, vm - 0.24) < 0.065:
+                continue
+            active_cells[(iu, iv)] = True
+            f00, u00, v00 = front_grid[iv][iu]
+            f10, u10, v10 = front_grid[iv][iu + 1]
+            f11, u11, v11 = front_grid[iv + 1][iu + 1]
+            f01, u01, v01 = front_grid[iv + 1][iu]
+            b00, _, _ = back_grid[iv][iu]
+            b10, _, _ = back_grid[iv][iu + 1]
+            b11, _, _ = back_grid[iv + 1][iu + 1]
+            b01, _, _ = back_grid[iv + 1][iu]
+            ff = bm_cl.faces.new((f00, f10, f11, f01))
+            fb = bm_cl.faces.new((b10, b00, b01, b11))
+            for lp, (uu, vv) in zip(ff.loops, [(u00, v00), (u10, v10), (u11, v11), (u01, v01)]):
+                lp[uv_cl].uv = (uu, vv)
+            for lp, (uu, vv) in zip(fb.loops, [(u10, v10), (u00, v00), (u01, v01), (u11, v11)]):
+                lp[uv_cl].uv = (uu, vv)
+
+    # Stitch rim edges around all active cloth boundaries so banner has true solid 9mm thickness
+    for (iu, iv) in active_cells:
+        f00, u00, v00 = front_grid[iv][iu]
+        f10, u10, v10 = front_grid[iv][iu + 1]
+        f11, u11, v11 = front_grid[iv + 1][iu + 1]
+        f01, u01, v01 = front_grid[iv + 1][iu]
+        b00, _, _ = back_grid[iv][iu]
+        b10, _, _ = back_grid[iv][iu + 1]
+        b11, _, _ = back_grid[iv + 1][iu + 1]
+        b01, _, _ = back_grid[iv + 1][iu]
+        for (di, dj, quad, uvs) in (
+            (0, -1, (b00, b10, f10, f00), [(u00, v00), (u10, v10), (u10, v10), (u00, v00)]),
+            (0, 1, (f01, f11, b11, b01), [(u01, v01), (u11, v11), (u11, v11), (u01, v01)]),
+            (-1, 0, (b01, b00, f00, f01), [(u01, v01), (u00, v00), (u00, v00), (u01, v01)]),
+            (1, 0, (f10, b10, b11, f11), [(u10, v10), (u10, v10), (u11, v11), (u11, v11)]),
+        ):
+            if (iu + di, iv + dj) not in active_cells:
+                try:
+                    fe = bm_cl.faces.new(quad)
+                    for lp, uv_p in zip(fe.loops, uvs):
+                        lp[uv_cl].uv = uv_p
+                except ValueError:
+                    pass
+    loose_v = [v for v in bm_cl.verts if not v.link_faces]
+    if loose_v:
+        bmesh.ops.delete(bm_cl, geom=loose_v, context="VERTS")
+    banner_obj = new_mesh_obj("Keystone_CharredBannerAndBar", bm_cl, mat=mat_banner, smooth=True, edge_split_deg=50, uv_mode="keep")
+
+    # 5. Keystone_EmberPocketAndCables (Glowing slag plates nestled beneath tilted soffit + 2 severed armored sconce conduits)
+    bm_em = bmesh.new()
+    for p_ctr, p_ext, p_rot in (
+        ((-0.14, -0.26, 0.14), (0.34, 0.26, 0.13), (0.14, -0.12, 0.4)),
+        ((0.18, -0.22, 0.15), (0.32, 0.24, 0.12), (-0.12, 0.18, 1.2)),
+        ((0.00, -0.08, 0.18), (0.36, 0.28, 0.14), (0.08, 0.10, 2.1)),
+        ((0.36, -0.32, 0.12), (0.24, 0.20, 0.10), (-0.15, -0.14, 0.7)),
+    ):
+        pl = _bm_make_voronoi_rock(p_ext, n_cuts=9, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.007, bevel_segs=2)
+        _bm_merge_from(bm_em, pl, matrix=Matrix.Translation(Vector(p_ctr)) @ Euler(p_rot, "XYZ").to_matrix().to_4x4(), min_z_clamp=0.02)
+    # 2 Severed 24-segment armored sconce power conduits hanging from broken archivolt housing
+    _bm_add_swept_tube(
+        bm_em, [(0.62, -0.18, 0.64), (0.76, -0.32, 0.44), (0.84, -0.44, 0.22), (0.78, -0.56, 0.08)],
+        radius=0.018, segs=24, mat_idx=1, wall_thickness=0.005, end_shear=0.012, rib_fracs=[0.35, 0.72], rib_mat_idx=2,
+    )
+    _bm_add_swept_tube(
+        bm_em, [(-0.56, -0.24, 0.56), (-0.64, -0.42, 0.34), (-0.54, -0.56, 0.14), (-0.40, -0.60, 0.07)],
+        radius=0.015, segs=24, mat_idx=1, wall_thickness=0.004, end_shear=0.010, rib_fracs=[0.42], rib_mat_idx=2,
+    )
+    ember_obj = new_mesh_obj("Keystone_EmberPocketAndCables", bm_em, mat=mat_slag, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=1.8)
+    for _m in (mat_steel, mat_bronze):
+        ember_obj.data.materials.append(_m)
+
+    parts = [bed_obj, body_obj, crest_obj, bar_obj, banner_obj, ember_obj]
+    export_objs, mn, mx, sz = _ground_parts_and_parent(
+        "Burning_Arch_Keystone", parts, anchors=[("FireAnchor", (0.00, -0.10, 0.28))], target_height=1.48
+    )
+    print(f"    Burning Arch Keystone dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H (Z_min={mn.z:.4f})")
+    return export_glb(export_objs, PROPS_DIR / "burning_arch_keystone.glb", max_mb=4.5)
+
+
+def build_burning_holo_wreck():
+    """v1.10.0 NEW Hero Prop 16/17: Blasted Jedi Archives Bronze Holo-Console Wreck.
+    Target: 2.28m W x 1.24m D x 1.04m H, grounded Z=0.000m, FireAnchor empty, 1024px PBR, <= 4.5 MB."""
+    print("\n[PROP 16/17] Building burning_holo_wreck.glb (v1.10.0 NEW HERO PROP) ...")
+    reset_scene()
+
+    mat_marble = get_proc_scorched_travertine_mat("Mat_HoloWreck_ScorchedMarble", tone="cream_archives", seed=951, size=1024)
+    mat_frac = get_proc_scorched_travertine_mat("Mat_HoloWreck_FractureMarble", tone="fracture_core", seed=952, size=256)
+    mat_obsidian = get_proc_scorched_travertine_mat("Mat_HoloWreck_ObsidianPlinth", tone="obsidian", seed=953, size=256)
+    mat_bronze = get_proc_pewter_bronze_mat("Mat_HoloWreck_CharredBronze", variant="charred_bronze", seed=954, size=512)
+    mat_walnut = get_proc_charred_timber_mat("Mat_HoloWreck_BlisteredWalnut", seed=955, size=512)
+    mat_copper = get_proc_pewter_bronze_mat("Mat_HoloWreck_RawCopper", variant="raw_copper", seed=956, size=256)
+    mat_screen = get_proc_cracked_console_mat("Mat_HoloWreck_CrackedScreen", seed=957, size=512)
+    mat_amber_lamp = get_proc_holo_mat("Mat_HoloWreck_AmberLamp", style="amber_lamp", size=256)
+    mat_crys_cyan = get_proc_data_crystal_mat("Mat_HoloWreck_DataCrystalCyan", color_mode="cyan", seed=958, size=256)
+    mat_crys_amber = get_proc_data_crystal_mat("Mat_HoloWreck_DataCrystalAmber", color_mode="amber", seed=959, size=256)
+    mat_ember = get_proc_molten_slag_mat("Mat_HoloWreck_EmberCore", emission_strength=5.6, seed=960, size=1024)
+
+    rng = np.random.default_rng(661602)
+
+    # 1. HoloWreck_BasePlinthAndPedestals (Cracked stadium plinth + intact left fluted column + sheared right pedestal + fallen top)
+    bm_pl = bmesh.new()
+    # Left plinth half (X in [-0.89, +0.08]) intact
+    bm_add_beveled_box(bm_pl, (0.97, 0.74, 0.056), center=(-0.405, 0.0, 0.028), bevel=0.012, segments=2, mat_idx=1)
+    bm_add_beveled_box(bm_pl, (0.90, 0.64, 0.036), center=(-0.39, 0.0, 0.068), bevel=0.008, segments=2, mat_idx=2)
+    # Right plinth half (X in [+0.10, +0.92]) cracked & buckled 6 deg outward!
+    r_pl_rot = (math.radians(-2.0), math.radians(4.0), math.radians(-6.0))
+    bm_add_beveled_box(bm_pl, (0.82, 0.74, 0.056), center=(0.52, -0.03, 0.034), rot=r_pl_rot, bevel=0.012, segments=2, mat_idx=1)
+    bm_add_beveled_box(bm_pl, (0.76, 0.64, 0.036), center=(0.51, -0.03, 0.072), rot=r_pl_rot, bevel=0.008, segments=2, mat_idx=2)
+
+    # Left Pedestal (X = -0.52m): Intact 32-seg fluted cream-marble Archives column + bronze waist ring
+    col_prof = [(0.22, 0.080), (0.23, 0.105), (0.18, 0.145), (0.155, 0.380), (0.175, 0.620), (0.24, 0.695), (0.26, 0.725)]
+    bm_add_lathe(bm_pl, col_prof, segs=32, center=(-0.52, 0.0, 0.0), mat_idx=0, flute_count=12, flute_depth=0.010)
+    bm_add_lathe(bm_pl, [(0.160, 0.355), (0.178, 0.365), (0.178, 0.395), (0.160, 0.405)], segs=32, center=(-0.52, 0.0, 0.0), mat_idx=2)
+
+    # Right Pedestal (X = +0.56m): Sheared diagonally at Z = 0.34m exposing hollow 24-seg bronze cable chase!
+    bm_rp = bmesh.new()
+    bm_add_lathe(bm_rp, col_prof, segs=32, center=(0.0, 0.0, 0.0), mat_idx=0, flute_count=12, flute_depth=0.010)
+    res_rp = bmesh.ops.bisect_plane(
+        bm_rp, geom=list(bm_rp.verts) + list(bm_rp.edges) + list(bm_rp.faces),
+        dist=1e-4, plane_co=Vector((0.0, 0.0, 0.34)), plane_no=Vector((0.46, -0.22, 0.86)).normalized(),
+        clear_outer=True, clear_inner=False,
+    )
+    ce_rp = [g for g in res_rp.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+    if ce_rp:
+        for nf in bmesh.ops.contextual_create(bm_rp, geom=ce_rp).get("faces", []):
+            if nf.is_valid:
+                nf.material_index = 3
+    bmesh.ops.triangulate(bm_rp, faces=list(bm_rp.faces))
+    _bm_merge_from(bm_pl, bm_rp, matrix=Matrix.Translation(Vector((0.56, -0.02, 0.0))), min_z_clamp=0.0)
+    # Hollow 24-seg bronze cable chase protruding up out of sheared right pedestal stump
+    _bm_add_swept_tube(
+        bm_pl, [(0.56, -0.02, 0.22), (0.55, -0.01, 0.38), (0.52, 0.02, 0.46)],
+        radius=0.048, segs=24, mat_idx=2, wall_thickness=0.009, end_shear=0.014,
+    )
+
+    # Collapsed upper half of right pedestal resting cleanly off to front-right beside plinth
+    bm_top = bmesh.new()
+    bm_add_lathe(bm_top, [(0.15, 0.0), (0.165, 0.11), (0.21, 0.19), (0.22, 0.22)], segs=32, mat_idx=0, flute_count=12, flute_depth=0.010)
+    res_tp = bmesh.ops.bisect_plane(
+        bm_top, geom=list(bm_top.verts) + list(bm_top.edges) + list(bm_top.faces),
+        dist=1e-4, plane_co=Vector((0.0, 0.0, 0.04)), plane_no=Vector((-0.44, 0.20, -0.88)).normalized(),
+        clear_outer=True, clear_inner=False,
+    )
+    ce_tp = [g for g in res_tp.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+    if ce_tp:
+        for nf in bmesh.ops.contextual_create(bm_top, geom=ce_tp).get("faces", []):
+            if nf.is_valid:
+                nf.material_index = 3
+    bmesh.ops.triangulate(bm_top, faces=list(bm_top.faces))
+    m_fell = Matrix.Translation(Vector((0.96, -0.46, 0.14))) @ Euler((math.radians(84.0), math.radians(-16.0), math.radians(52.0)), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_pl, bm_top, matrix=m_fell, min_z_clamp=0.004)
+
+    # Fractured marble pedestal chunks around base
+    for p_c in ((0.42, -0.36, 0.06), (0.68, 0.28, 0.05), (0.18, -0.34, 0.05)):
+        rk = _bm_make_voronoi_rock((0.18, 0.15, 0.11), n_cuts=9, rng=rng, outer_mat=0, fracture_mat=3, bevel=0.005, bevel_segs=2)
+        _bm_merge_from(bm_pl, rk, matrix=Matrix.Translation(Vector(p_c)) @ Euler((0.2, -0.3, p_c[0] * 3.0), "XYZ").to_matrix().to_4x4(), min_z_clamp=0.002)
+
+    plinth_obj = new_mesh_obj("HoloWreck_BasePlinthAndPedestals", bm_pl, mat=mat_marble, smooth=True, edge_split_deg=35, uv_mode="box", uv_scale=1.1)
+    for _m in (mat_obsidian, mat_bronze, mat_frac):
+        plinth_obj.data.materials.append(_m)
+
+    # 2. HoloWreck_CrackedTabletop (Level left stadium half + 31 deg collapsed right half + blistered/sheared walnut wings)
+    bm_tt = bmesh.new()
+
+    def _make_stadium_half(is_right: bool):
+        bm_s = bmesh.new()
+        semi_r = 0.54
+        half_st = 0.55
+        n_arc = 36
+        perim = []
+        for i in range(n_arc + 1):
+            ang = -math.pi * 0.5 + math.pi * i / float(n_arc)
+            perim.append((half_st + semi_r * math.cos(ang), semi_r * math.sin(ang)))
+        for i in range(n_arc + 1):
+            ang = math.pi * 0.5 + math.pi * i / float(n_arc)
+            perim.append((-half_st + semi_r * math.cos(ang), semi_r * math.sin(ang)))
+        layers = [(0.955, -0.036), (0.992, -0.020), (1.006, -0.002), (1.006, 0.022), (0.990, 0.038)]
+        rings = [[bm_s.verts.new((px * sc, py * sc, zv)) for px, py in perim] for sc, zv in layers]
+        np_s = len(perim)
+        for k in range(len(rings) - 1):
+            mi = 2 if k == 2 else 0  # proud bronze perimeter inlay strip!
+            for i in range(np_s):
+                ni = (i + 1) % np_s
+                bm_s.faces.new((rings[k][i], rings[k][ni], rings[k + 1][ni], rings[k + 1][i])).material_index = mi
+        cb = bm_s.verts.new((0, 0, -0.036))
+        ct = bm_s.verts.new((0, 0, 0.038))
+        for i in range(np_s):
+            ni = (i + 1) % np_s
+            bm_s.faces.new((cb, rings[0][ni], rings[0][i])).material_index = 0
+            bm_s.faces.new((ct, rings[-1][i], rings[-1][ni])).material_index = 0
+        # Cleave cleanly at jagged diagonal fault line near X = +0.06m
+        p_no = Vector((-0.94, 0.34, 0.0)).normalized() if is_right else Vector((0.94, -0.34, 0.0)).normalized()
+        res = bmesh.ops.bisect_plane(
+            bm_s, geom=list(bm_s.verts) + list(bm_s.edges) + list(bm_s.faces),
+            dist=1e-4, plane_co=Vector((0.06, 0.0, 0.0)), plane_no=p_no,
+            clear_outer=True, clear_inner=False,
+        )
+        ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if ce:
+            for nf in bmesh.ops.contextual_create(bm_s, geom=ce).get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = 3
+        bmesh.ops.triangulate(bm_s, faces=list(bm_s.faces))
+        return bm_s
+
+    # Left half level at Z = 0.755m (slight 2 deg sag toward central crack)
+    m_left_tt = Matrix.Translation(Vector((0.0, 0.0, 0.755))) @ Euler((0.0, math.radians(2.0), 0.0), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_tt, _make_stadium_half(False), matrix=m_left_tt)
+    # Right half collapsed downward at dramatic 31 deg tilt resting outer nose on floor (Z = 0.02m)!
+    # Pivot near the fracture hinge (0.08, 0.0, 0.64)
+    m_right_tt = (
+        Matrix.Translation(Vector((0.08, 0.02, 0.64)))
+        @ Euler((math.radians(5.0), math.radians(31.0), math.radians(-5.0)), "XYZ").to_matrix().to_4x4()
+        @ Matrix.Translation(Vector((-0.08, 0.0, 0.0)))
+    )
+    _bm_merge_from(bm_tt, _make_stadium_half(True), matrix=m_right_tt, min_z_clamp=0.015)
+
+    # Flanking dark-walnut & bronze reading privacy wings: left cracked & heat-blistered, right sheared & tilted 18 deg!
+    bm_add_beveled_box(bm_tt, (0.075, 0.74, 0.76), center=(-0.94, 0.0, 0.43), bevel=0.020, segments=2, mat_idx=1)
+    bm_add_beveled_box(bm_tt, (0.092, 0.76, 0.045), center=(-0.94, 0.0, 0.82), bevel=0.010, segments=2, mat_idx=2)
+    bm_add_beveled_box(bm_tt, (0.092, 0.76, 0.045), center=(-0.94, 0.0, 0.08), bevel=0.010, segments=2, mat_idx=2)
+
+    bm_rw = bmesh.new()
+    bm_add_beveled_box(bm_rw, (0.075, 0.72, 0.62), center=(0, 0, 0), bevel=0.018, segments=2, mat_idx=1)
+    bm_add_beveled_box(bm_rw, (0.090, 0.74, 0.042), center=(0, 0, -0.29), bevel=0.008, segments=2, mat_idx=2)
+    res_rw = bmesh.ops.bisect_plane(
+        bm_rw, geom=list(bm_rw.verts) + list(bm_rw.edges) + list(bm_rw.faces),
+        dist=1e-4, plane_co=Vector((0.0, 0.05, 0.16)), plane_no=Vector((0.15, -0.52, 0.84)).normalized(),
+        clear_outer=True, clear_inner=False,
+    )
+    ce_rw = [g for g in res_rw.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+    if ce_rw:
+        for nf in bmesh.ops.contextual_create(bm_rw, geom=ce_rw).get("faces", []):
+            if nf.is_valid:
+                nf.material_index = 1
+    bmesh.ops.triangulate(bm_rw, faces=list(bm_rw.faces))
+    m_rw = Matrix.Translation(Vector((0.92, 0.06, 0.28))) @ Euler((math.radians(8.0), math.radians(18.0), math.radians(-10.0)), "XYZ").to_matrix().to_4x4()
+    _bm_merge_from(bm_tt, bm_rw, matrix=m_rw, min_z_clamp=0.008)
+
+    # Arched structural spine under left tabletop
+    bm_add_beveled_box(bm_tt, (0.58, 0.24, 0.14), center=(-0.24, 0.0, 0.64), bevel=0.016, segments=2, mat_idx=1)
+
+    tt_obj = new_mesh_obj("HoloWreck_CrackedTabletop", bm_tt, mat=mat_marble, smooth=True, edge_split_deg=35, uv_mode="box", uv_scale=1.0)
+    for _m in (mat_walnut, mat_bronze, mat_frac):
+        tt_obj.data.materials.append(_m)
+
+    # 3. HoloWreck_ConsoleAndConduitGuts (Split bronze terminal + copper busbars + cooling fins + 9 sinuous 24-seg conduits + 4 cracked screens + 28-seg tilted gimbal!)
+    bm_cg = bmesh.new()
+    # Left & right split brushed-bronze console housing trays
+    bm_add_beveled_box(bm_cg, (0.72, 0.36, 0.052), center=(-0.34, 0.0, 0.805), bevel=0.010, segments=2, mat_idx=0)
+    bm_add_beveled_box(bm_cg, (0.64, 0.34, 0.048), center=(0.48, 0.02, 0.45), rot=(math.radians(5.0), math.radians(31.0), math.radians(-5.0)), bevel=0.010, segments=2, mat_idx=0)
+
+    # Exposed internal ribbed copper busbars, recessed dark circuit chassis trays & buckled cooling fins inside the central rupture!
+    bm_add_beveled_box(bm_cg, (0.34, 0.28, 0.09), center=(0.04, 0.0, 0.68), rot=(0.0, math.radians(14.0), 0.0), bevel=0.006, segments=2, mat_idx=3)
+    for fi in range(7):
+        fy = -0.11 + fi * 0.036
+        bm_add_beveled_box(bm_cg, (0.28, 0.009, 0.068), center=(0.06, fy, 0.72), rot=(math.radians(fi * 3.0 - 9.0), math.radians(18.0), 0.0), bevel=0.002, segments=1, mat_idx=0)
+    for bi in range(4):
+        bm_add_beveled_box(bm_cg, (0.32, 0.022, 0.016), center=(0.08, -0.09 + bi * 0.06, 0.75 - bi * 0.01), rot=(0.0, math.radians(22.0), math.radians(bi * 4.0 - 6.0)), bevel=0.003, segments=1, mat_idx=1)
+
+    # 9 Sinuous burnt copper & braided-steel power/fiber-data conduits (24-seg curved tubes Ø0.016-0.032m) spilling down onto floor!
+    conduit_defs = [
+        ([(0.02, -0.10, 0.70), (0.14, -0.22, 0.56), (0.22, -0.34, 0.34), (0.30, -0.44, 0.14), (0.44, -0.48, 0.05)], 0.015, 1),
+        ([(0.06, -0.04, 0.68), (0.16, -0.18, 0.48), (0.12, -0.30, 0.24), (0.04, -0.42, 0.08), (-0.08, -0.46, 0.04)], 0.012, 0),
+        ([(-0.02, -0.12, 0.66), (0.04, -0.26, 0.44), (-0.04, -0.38, 0.20), (-0.18, -0.44, 0.06)], 0.011, 1),
+        ([(0.10, 0.08, 0.66), (0.22, 0.20, 0.48), (0.28, 0.34, 0.24), (0.38, 0.42, 0.07)], 0.014, 1),
+        ([(0.04, 0.12, 0.68), (0.10, 0.26, 0.42), (0.02, 0.38, 0.18), (-0.12, 0.44, 0.05)], 0.010, 0),
+        ([(0.16, 0.00, 0.60), (0.26, -0.06, 0.42), (0.38, -0.14, 0.24), (0.48, -0.20, 0.09)], 0.016, 0),
+        ([(0.12, -0.02, 0.64), (0.24, 0.04, 0.46), (0.36, 0.14, 0.26), (0.50, 0.24, 0.08)], 0.010, 1),
+        ([(0.52, 0.02, 0.44), (0.42, -0.08, 0.34), (0.34, -0.18, 0.18), (0.26, -0.26, 0.06)], 0.009, 1),
+        ([(0.54, 0.00, 0.42), (0.46, 0.10, 0.30), (0.38, 0.22, 0.14), (0.28, 0.32, 0.04)], 0.008, 1),
+    ]
+    for c_pts, c_r, c_mi in conduit_defs:
+        _bm_add_swept_tube(
+            bm_cg, c_pts, radius=c_r, segs=24, mat_idx=c_mi,
+            end_shear=0.008, rib_fracs=[0.32, 0.68] if c_r >= 0.013 else None, rib_mat_idx=0,
+        )
+
+    # 4 Angled Cracked Touch-Screen Reader Bezels (2 on intact left, 1 on collapsed right, 1 dangling crookedly by conduit!)
+    screen_specs = [
+        ((-0.30, -0.23, 0.81), (math.radians(-16.0), 0.0, 0.0)),
+        ((-0.30, 0.23, 0.81), (math.radians(16.0), 0.0, 0.0)),
+        ((0.46, 0.22, 0.47), (math.radians(22.0), math.radians(31.0), math.radians(-5.0))),
+        # Dislodged bronze screen bezel hanging crookedly down off front-right edge!
+        ((0.28, -0.44, 0.34), (math.radians(-68.0), math.radians(18.0), math.radians(-22.0))),
+    ]
+    for s_pos, s_rot in screen_specs:
+        bm_add_beveled_box(bm_cg, (0.42, 0.23, 0.026), center=s_pos, rot=s_rot, bevel=0.006, segments=2, mat_idx=0)
+        # Inset dark cracked screen glass
+        rm = Euler(s_rot, "XYZ").to_matrix().to_4x4()
+        g_off = Vector(s_pos) + (rm @ Vector((0.0, 0.0, 0.013)))
+        bm_add_beveled_box(bm_cg, (0.36, 0.17, 0.008), center=tuple(g_off), rot=s_rot, bevel=0.002, segments=1, mat_idx=2)
+
+    # Shattered open central holoprojector cavity exposing 28-seg tilted brass octagonal hololens gimbal ring!
+    _bm_add_beveled_gimbal_ring(
+        bm_cg, major_r=0.145, radial_w=0.028, axial_h=0.022, bevel=0.004, segs=28,
+        center=(0.04, 0.0, 0.82), rot=(math.radians(18.0), math.radians(24.0), math.radians(-12.0)),
+        mat_idx=0, tick_count=8, tick_mat_idx=1,
+    )
+    bm_add_lathe(
+        bm_cg, [(0.11, 0.77), (0.14, 0.79), (0.13, 0.81), (0.09, 0.81)],
+        segs=28, center=(-0.02, 0.0, 0.0), rot=(0.0, math.radians(12.0), 0.0), mat_idx=0,
+    )
+
+    guts_obj = new_mesh_obj("HoloWreck_ConsoleAndConduitGuts", bm_cg, mat=mat_bronze, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.8)
+    for _m in (mat_copper, mat_screen, mat_obsidian):
+        guts_obj.data.materials.append(_m)
+
+    # 4. HoloWreck_HololampsAndCrystals (Bent left amber hololamp + snapped right debris + 14 glowing cyan & amber data-crystals!)
+    bm_lc = bmesh.new()
+    # Left Amber Archives Hololamp (X = -0.60, Z = 0.79..1.04m, 28 segs) bent 11 deg!
+    lamp_m = Matrix.Translation(Vector((-0.60, 0.0, 0.785))) @ Euler((math.radians(4.0), math.radians(11.0), 0.0), "XYZ").to_matrix().to_4x4()
+    lv = bm_add_lathe(bm_lc, [(0.088, 0.0), (0.092, 0.016), (0.075, 0.030), (0.068, 0.042)], segs=28, mat_idx=0)
+    lv += bm_add_lathe(bm_lc, [(0.064, 0.040), (0.058, 0.115), (0.048, 0.190)], segs=28, mat_idx=1)
+    lv += bm_add_lathe(bm_lc, [(0.056, 0.188), (0.064, 0.198), (0.046, 0.215), (0.022, 0.232), (0.008, 0.248)], segs=28, mat_idx=0)
+    bmesh.ops.transform(bm_lc, matrix=lamp_m, verts=lv)
+
+    # Snapped right hololamp bronze cap & glass collar resting in floor debris at (+0.78, +0.34, 0.04)
+    m_rl = Matrix.Translation(Vector((0.78, 0.34, 0.052))) @ Euler((math.radians(78.0), math.radians(-22.0), math.radians(52.0)), "XYZ").to_matrix().to_4x4()
+    rv = bm_add_lathe(bm_lc, [(0.062, -0.06), (0.054, 0.02)], segs=28, mat_idx=1)
+    rv += bm_add_lathe(bm_lc, [(0.056, 0.018), (0.062, 0.028), (0.042, 0.046), (0.012, 0.068)], segs=28, mat_idx=0)
+    bmesh.ops.transform(bm_lc, matrix=m_rl, verts=rv)
+
+    # 14 Faceted Hexagonal/Prismatic Glowing Cyan & Amber Kyber-Data Crystal Shards (0.04-0.15m)
+    crystal_specs = [
+        # Inside ruptured central holo-projector tray
+        ((-0.02, 0.02, 0.84), 0.024, 0.13, (0.35, -0.25, 0.4), 2),
+        ((0.06, -0.05, 0.80), 0.020, 0.11, (-0.42, 0.38, 1.2), 3),
+        ((0.12, 0.06, 0.74), 0.022, 0.12, (0.28, 0.55, 2.1), 2),
+        ((-0.09, -0.04, 0.82), 0.018, 0.09, (-0.52, -0.30, 0.8), 2),
+        # Sliding down collapsed right tabletop slab
+        ((0.32, -0.08, 0.56), 0.020, 0.11, (0.65, 0.45, 0.5), 2),
+        ((0.48, 0.10, 0.46), 0.018, 0.10, (-0.30, 0.62, 1.8), 3),
+        ((0.64, -0.14, 0.34), 0.021, 0.12, (0.72, 0.38, 2.5), 2),
+        ((0.76, 0.04, 0.25), 0.016, 0.08, (0.85, 0.20, 1.1), 3),
+        # Scattered across marble floor & scorch apron
+        ((0.26, -0.42, 0.032), 0.019, 0.12, (1.42, 0.18, 0.6), 2),
+        ((0.46, -0.46, 0.028), 0.016, 0.10, (1.50, -0.14, 1.9), 3),
+        ((0.08, -0.48, 0.025), 0.015, 0.09, (1.46, 0.22, 2.7), 2),
+        ((0.58, 0.38, 0.028), 0.018, 0.11, (1.48, -0.25, 0.9), 2),
+        ((0.88, 0.14, 0.030), 0.017, 0.10, (1.44, 0.30, 2.1), 3),
+        ((-0.14, 0.40, 0.026), 0.015, 0.085, (1.52, -0.10, 1.4), 2),
+    ]
+    for c_pos, c_rad, c_len, c_rot, c_mi in crystal_specs:
+        c_prof = [(0.002, -c_len * 0.5), (c_rad, -c_len * 0.26), (c_rad * 0.92, c_len * 0.24), (0.002, c_len * 0.5)]
+        bm_add_lathe(bm_lc, c_prof, segs=6, center=c_pos, rot=c_rot, mat_idx=c_mi)
+
+    lc_obj = new_mesh_obj("HoloWreck_HololampsAndCrystals", bm_lc, mat=mat_bronze, smooth=True, edge_split_deg=28, uv_mode="box", uv_scale=2.2)
+    for _m in (mat_amber_lamp, mat_crys_cyan, mat_crys_amber):
+        lc_obj.data.materials.append(_m)
+
+    # 5. HoloWreck_EmberBedAndScorchSkirt (Compact 36-seg soot/glass dust skirt + smoldering molten ember core)
+    bm_es = bmesh.new()
+    _bm_add_sculpted_scorch_apron(
+        bm_es, rx=1.10, ry=0.61, segs=36, rings=7,
+        crater_xy=(0.24, -0.02), crater_z=0.018, berm_z=0.042, seed=6616, outer_mat=1, inner_mat=1,
+    )
+    # Recessed smoldering molten insulation & slag pocket tucked inside central console core + floor drip
+    for e_pos, e_ext, e_rot in (
+        ((0.12, 0.00, 0.42), (0.34, 0.26, 0.14), (0.12, 0.22, 0.4)),
+        ((0.18, -0.08, 0.22), (0.28, 0.24, 0.11), (-0.10, 0.16, 1.3)),
+        ((0.06, 0.10, 0.12), (0.26, 0.20, 0.09), (0.08, -0.14, 2.2)),
+    ):
+        rk = _bm_make_voronoi_rock(e_ext, n_cuts=8, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.006, bevel_segs=2)
+        _bm_merge_from(bm_es, rk, matrix=Matrix.Translation(Vector(e_pos)) @ Euler(e_rot, "XYZ").to_matrix().to_4x4(), min_z_clamp=0.012)
+    es_obj = new_mesh_obj("HoloWreck_EmberBedAndScorchSkirt", bm_es, mat=mat_ember, smooth=True, edge_split_deg=42, uv_mode="box", uv_scale=1.9)
+    es_obj.data.materials.append(mat_obsidian)
+
+    parts = [plinth_obj, tt_obj, guts_obj, lc_obj, es_obj]
+    export_objs, mn, mx, sz = _ground_parts_and_parent(
+        "Burning_Holo_Wreck", parts, anchors=[("FireAnchor", (0.12, 0.00, 0.42))], target_height=1.04
+    )
+    print(f"    Burning Holo Wreck dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H (Z_min={mn.z:.4f})")
+    return export_glb(export_objs, PROPS_DIR / "burning_holo_wreck.glb", max_mb=4.5)
+
+
+def build_scorched_gunship_panel():
+    """v1.10.0 NEW Hero Prop 17/17: Blasted Republic LAAT/i Hull Armor Plate & Smoking Turbine Cowling.
+    Target: 2.85m W x 1.95m D x 1.32m H, grounded Z=0.000m, FireAnchor empty, 1024px PBR, <= 4.5 MB."""
+    print("\n[PROP 17/17] Building scorched_gunship_panel.glb (v1.10.0 NEW HERO PROP) ...")
+    reset_scene()
+
+    mat_hull = get_proc_laat_hull_mat("Mat_LAAT_HullArmor", seed=961, size=1024)
+    mat_frame = get_proc_laat_internal_mat("Mat_LAAT_InternalFrame", seed=962, size=512)
+    mat_vents = get_proc_laat_hot_vents_mat("Mat_LAAT_HotCoolingVents", seed=963, size=1024)
+    mat_basalt = get_proc_scorched_travertine_mat("Mat_LAAT_TerraceBasaltSkid", tone="basalt", seed=964, size=512)
+    mat_copper = get_proc_pewter_bronze_mat("Mat_LAAT_BrassUnions", variant="charred_bronze", seed=965, size=256)
+    mat_led = get_proc_data_crystal_mat("Mat_LAAT_FaultLEDAmber", color_mode="amber", seed=966, size=256)
+
+    rng = np.random.default_rng(661703)
+
+    # 1. Gunship_ImpactSkidAndScorch (Directional 44-seg elongated skid-gouge apron + leading furrow + 8 chipped basalt shards)
+    bm_sk = bmesh.new()
+    _bm_add_sculpted_scorch_apron(
+        bm_sk, rx=1.40, ry=0.96, segs=44, rings=9,
+        crater_xy=(0.05, -0.10), crater_z=0.022, berm_z=0.145, seed=6617, outer_mat=0, inner_mat=0,
+    )
+    # Pushed-up leading-edge stone impact furrow along +Y bow edge where the wing-root plate plowed in!
+    for fi in range(6):
+        fx = -0.82 + fi * 0.34
+        rk = _bm_make_voronoi_rock((0.36, 0.24, 0.14), n_cuts=9, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.007, bevel_segs=2)
+        _bm_merge_from(
+            bm_sk, rk,
+            matrix=Matrix.Translation(Vector((fx, 0.52 + 0.08 * math.sin(fi * 1.4), 0.075)))
+            @ Euler((math.radians(-24.0), float(rng.uniform(-0.2, 0.2)), float(rng.uniform(-0.3, 0.3))), "XYZ").to_matrix().to_4x4(),
+            min_z_clamp=0.002,
+        )
+    # 8 Chipped basalt terrace deck shards flanking the skid trough
+    for si in range(8):
+        ang = -math.pi + (2.0 * math.pi * si) / 8.0 + float(rng.uniform(-0.2, 0.2))
+        rad = float(rng.uniform(0.75, 1.24))
+        rk = _bm_make_voronoi_rock((float(rng.uniform(0.16, 0.30)), float(rng.uniform(0.12, 0.22)), float(rng.uniform(0.06, 0.12))), n_cuts=9, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.006, bevel_segs=2)
+        _bm_merge_from(
+            bm_sk, rk,
+            matrix=Matrix.Translation(Vector((rad * math.cos(ang), rad * 0.66 * math.sin(ang), 0.048)))
+            @ Euler((float(rng.uniform(-0.3, 0.3)), float(rng.uniform(-0.3, 0.3)), ang), "XYZ").to_matrix().to_4x4(),
+            min_z_clamp=0.002,
+        )
+    skid_obj = new_mesh_obj("Gunship_ImpactSkidAndScorch", bm_sk, mat=mat_basalt, smooth=True, edge_split_deg=42, uv_mode="box", uv_scale=1.0)
+
+    # Master combat cant for the jammed LAAT/i wing-root hull plate (canted 38 deg off horizontal, rolled 11 deg!)
+    hull_mat = Matrix.Translation(Vector((0.02, 0.04, 0.60))) @ Euler((math.radians(38.0), math.radians(-11.0), math.radians(-6.0)), "XYZ").to_matrix().to_4x4()
+
+    # 2. Gunship_ArmoredHullPlate (Subdivided trapezoidal LAAT/i armor slab w/ explicit clean UV mapping, 4 blaster craters,
+    #    0.58m glowing diagonal saber slash gouge across 501st stripe, raised hatch w/ 4 Dzus fasteners, jagged torn edge & internal rib spars!)
+    bm_hl = bmesh.new()
+    uv_hl = bm_hl.loops.layers.uv.verify()
+
+    nx_h, ny_h = 34, 22
+    hx_w, hy_h = 2.64, 1.46
+    thick_h = 0.095
+    top_g, bot_g = [], []
+
+    # 4 Heavy blaster impact craters in normalized (u, v) slab coords
+    blaster_hits = [
+        (0.24, 0.64, 0.078, 0.044),
+        (0.56, 0.32, 0.092, 0.052),
+        (0.72, 0.58, 0.070, 0.038),
+        (0.38, 0.24, 0.065, 0.034),
+    ]
+    # Diagonal lightsaber slash gouge (0.58m long) cutting right across the 501st cobalt stripe!
+    saber_p0 = Vector((0.30, 0.34))
+    saber_p1 = Vector((0.52, 0.56))
+    saber_dir = saber_p1 - saber_p0
+    saber_len2 = saber_dir.length_squared
+
+    def _hull_torn_cut(u, v):
+        # Iconic LAAT/i tapered wing-root trapezoid + jagged torn structural shear along rear/right (+X, +Y)!
+        if u < 0.06 and v > 0.72:
+            return True
+        tear_u = 0.86 + 0.11 * math.sin(v * 14.0 + 0.4) + 0.05 * math.cos(v * 27.0)
+        if u > tear_u:
+            return True
+        # Tapered leading nose cut on left-front corner
+        if v < 0.18 * max(0.0, 0.35 - u) / 0.35:
+            return True
+        return False
+
+    slash_mask = {}
+    for iy in range(ny_h + 1):
+        v = iy / float(ny_h)
+        trow, brow = [], []
+        for ix in range(nx_h + 1):
+            u = ix / float(nx_h)
+            lx = (u - 0.5) * hx_w
+            ly = (v - 0.5) * hy_h
+            # Slight aerodynamic wing-root hull camber + impact warp toward torn right edge
+            camber = 0.055 * math.sin(v * math.pi) - 0.045 * max(0.0, u - 0.68) ** 1.5
+            dz_top = 0.0
+            is_hot = False
+            # 4 3D indented blaster craters with curled petaled metal rims
+            for bu, bv, brad, bdep in blaster_hits:
+                d = math.hypot((u - bu) * 1.45, v - bv)
+                if d < brad * 1.35:
+                    k = d / brad
+                    if k < 0.85:
+                        dz_top -= bdep * ((1.0 - (k / 0.85) ** 2) ** 1.2)
+                    else:
+                        dz_top += 0.016 * math.sin(((k - 0.85) / 0.50) * math.pi)
+            # 0.58m Diagonal molten-rimmed lightsaber V-trough slash gouge across the 501st cobalt stripe!
+            pv = Vector((u, v))
+            proj = max(0.0, min(1.0, (pv - saber_p0).dot(saber_dir) / max(saber_len2, 1e-6)))
+            closest = saber_p0 + saber_dir * proj
+            d_saber = (pv - closest).length
+            if d_saber < 0.038:
+                sk = 1.0 - d_saber / 0.038
+                dz_top -= 0.052 * (sk ** 1.15)
+                is_hot = True
+            elif d_saber < 0.054:
+                dz_top += 0.013 * (1.0 - (d_saber - 0.038) / 0.016)
+
+            slash_mask[(ix, iy)] = is_hot
+            p_top = hull_mat @ Vector((lx, ly, camber + thick_h * 0.5 + dz_top))
+            p_bot = hull_mat @ Vector((lx, ly, camber - thick_h * 0.5 + dz_top * 0.35))
+            if p_top.z < 0.015:
+                p_top.z = 0.015
+            if p_bot.z < 0.008:
+                p_bot.z = 0.008
+            trow.append((bm_hl.verts.new(p_top), u, 1.0 - v))
+            brow.append((bm_hl.verts.new(p_bot), u, 1.0 - v))
+        top_g.append(trow)
+        bot_g.append(brow)
+
+    active_h = {}
+    for iy in range(ny_h):
+        for ix in range(nx_h):
+            um = (ix + 0.5) / float(nx_h)
+            vm = (iy + 0.5) / float(ny_h)
+            if _hull_torn_cut(um, vm):
+                continue
+            active_h[(ix, iy)] = True
+            t00, u00, v00 = top_g[iy][ix]
+            t10, u10, v10 = top_g[iy][ix + 1]
+            t11, u11, v11 = top_g[iy + 1][ix + 1]
+            t01, u01, v01 = top_g[iy + 1][ix]
+            b00, _, _ = bot_g[iy][ix]
+            b10, _, _ = bot_g[iy][ix + 1]
+            b11, _, _ = bot_g[iy + 1][ix + 1]
+            b01, _, _ = bot_g[iy + 1][ix]
+            hot_f = slash_mask[(ix, iy)] or slash_mask[(ix + 1, iy + 1)]
+            ft = bm_hl.faces.new((t00, t10, t11, t01))
+            ft.material_index = 2 if hot_f else 0
+            fb = bm_hl.faces.new((b10, b00, b01, b11))
+            fb.material_index = 1
+            for lp, uv_p in zip(ft.loops, [(u00, v00), (u10, v10), (u11, v11), (u01, v01)]):
+                lp[uv_hl].uv = uv_p
+            for lp, uv_p in zip(fb.loops, [(u10, v10), (u00, v00), (u01, v01), (u11, v11)]):
+                lp[uv_hl].uv = uv_p
+
+    # Perimeter armor thickness edges (torn right shear gets dark structural metal mat_idx=1)
+    for (ix, iy) in active_h:
+        t00, u00, v00 = top_g[iy][ix]
+        t10, u10, v10 = top_g[iy][ix + 1]
+        t11, u11, v11 = top_g[iy + 1][ix + 1]
+        t01, u01, v01 = top_g[iy + 1][ix]
+        b00, _, _ = bot_g[iy][ix]
+        b10, _, _ = bot_g[iy][ix + 1]
+        b11, _, _ = bot_g[iy + 1][ix + 1]
+        b01, _, _ = bot_g[iy + 1][ix]
+        for (di, dj, quad, uvs) in (
+            (0, -1, (b00, b10, t10, t00), [(u00, v00), (u10, v10), (u10, v10), (u00, v00)]),
+            (0, 1, (t01, t11, b11, b01), [(u01, v01), (u11, v11), (u11, v11), (u01, v01)]),
+            (-1, 0, (b01, b00, t00, t01), [(u01, v01), (u00, v00), (u00, v00), (u01, v01)]),
+            (1, 0, (t10, b10, b11, t11), [(u10, v10), (u10, v10), (u11, v11), (u11, v11)]),
+        ):
+            if (ix + di, iy + dj) not in active_h:
+                try:
+                    fe = bm_hl.faces.new(quad)
+                    fe.material_index = 1
+                    for lp, uv_p in zip(fe.loops, uvs):
+                        lp[uv_hl].uv = uv_p
+                except ValueError:
+                    pass
+    loose_hl = [v for v in bm_hl.verts if not v.link_faces]
+    if loose_hl:
+        bmesh.ops.delete(bm_hl, geom=loose_hl, context="VERTS")
+
+    # Raised beveled maintenance hatch with 4 recessed Dzus fasteners + exposed riveted internal rib spars & honeycomb webs!
+    bm_det = bmesh.new()
+    bm_add_beveled_box(bm_det, (0.56, 0.40, 0.026), center=(-0.58, -0.18, 0.095), bevel=0.008, segments=2, mat_idx=0)
+    for fx in (-0.80, -0.36):
+        for fy in (-0.32, -0.04):
+            bm_add_cylinder_beveled(bm_det, 0.016, 0.014, segs=12, bevel=0.003, center=(fx, fy, 0.112), mat_idx=1)
+    # Torn protruding internal aluminum-durasteel rib spars & bulkhead cross-webs sticking past the sheared +X edge!
+    for ry_sp in (-0.48, -0.14, 0.22, 0.50):
+        bm_add_beveled_box(bm_det, (0.64, 0.036, 0.072), center=(1.04, ry_sp, -0.035), rot=(0.0, math.radians(-6.0), math.radians(ry_sp * 14.0)), bevel=0.006, segments=2, mat_idx=1)
+    for rx_web in (0.72, 0.96, 1.18):
+        bm_add_beveled_box(bm_det, (0.026, 0.96, 0.056), center=(rx_web, 0.02, -0.042), bevel=0.005, segments=2, mat_idx=1)
+    # Apply hull_mat + box UVs on detail add-ons and merge cleanly into bm_hl
+    uv_det = bm_det.loops.layers.uv.verify()
+    for f in bm_det.faces:
+        for lp in f.loops:
+            lp[uv_det].uv = ((lp.vert.co.x + 1.32) / 2.64, 1.0 - (lp.vert.co.y + 0.73) / 1.46)
+    vmap_d = {}
+    for v in bm_det.verts:
+        wc = hull_mat @ v.co
+        if wc.z < 0.010:
+            wc.z = 0.010
+        vmap_d[v] = bm_hl.verts.new(wc)
+    for f in bm_det.faces:
+        try:
+            nf = bm_hl.faces.new([vmap_d[v] for v in f.verts])
+            nf.material_index = f.material_index
+            for lp_s, lp_d in zip(f.loops, nf.loops):
+                lp_d[uv_hl].uv = lp_s[uv_det].uv
+        except ValueError:
+            pass
+    bm_det.free()
+
+    hull_obj = new_mesh_obj("Gunship_ArmoredHullPlate", bm_hl, mat=mat_hull, smooth=True, edge_split_deg=34, uv_mode="keep")
+    for _m in (mat_frame, mat_vents):
+        hull_obj.data.materials.append(_m)
+
+    # 3. Gunship_TurbineCowlingAndVents (36-seg half-crushed LAAT/i turbine shroud peaking at Z=1.32m +
+    #    recessed 9-vane red-hot cooling louver bay + 16 twisted compressor fan blades + armored intake scoop!)
+    bm_tb = bmesh.new()
+    turb_mat = hull_mat @ Matrix.Translation(Vector((-0.24, 0.24, 0.38))) @ Euler((math.radians(-12.0), math.radians(14.0), math.radians(-18.0)), "XYZ").to_matrix().to_4x4()
+
+    # 36-segment half-crushed cylindrical-to-trapezoidal turbine cowling shroud (R=0.45m, L=1.18m along local X)
+    T_SEGS = 36
+    T_ST = 14
+    t_out, t_in = [], []
+    for ix in range(T_ST + 1):
+        u = ix / float(T_ST)
+        lx = (u - 0.5) * 1.18
+        # Slight aerodynamic taper toward rear exhaust + upper-right crush dent!
+        r_base = 0.45 - 0.08 * (u ** 1.4) + 0.025 * math.sin(u * math.pi)
+        ro_r, ri_r = [], []
+        for ia in range(T_SEGS):
+            ang = 2.0 * math.pi * ia / float(T_SEGS)
+            # Flatten bottom slightly into trapezoidal nacelle fairing + impact crush dent on upper-rear quadrant
+            ca, sa = math.cos(ang), math.sin(ang)
+            crush = 0.09 * math.exp(-(((u - 0.62) / 0.28) ** 2 + ((ang - 1.15) / 0.72) ** 2))
+            r_eff = max(0.24, r_base - crush)
+            ly = r_eff * ca
+            lz = r_eff * sa * (0.78 if sa < 0 else 1.0)
+            # Jagged torn rear exhaust edge (u==1)
+            lx_j = lx + (0.06 * math.sin(ang * 5.0 + 0.3) if ix == T_ST else 0.0)
+            ro_r.append(bm_tb.verts.new((lx_j, ly, lz)))
+            ri_r.append(bm_tb.verts.new((lx_j, ly * 0.86, lz * 0.86)))
+        t_out.append(ro_r)
+        t_in.append(ri_r)
+    for ix in range(T_ST):
+        for ia in range(T_SEGS):
+            ian = (ia + 1) % T_SEGS
+            # Outer cowling skin gets hull armor on front/top, heat-blued metal on rear exhaust
+            f_o = bm_tb.faces.new((t_out[ix][ia], t_out[ix + 1][ia], t_out[ix + 1][ian], t_out[ix][ian]))
+            f_o.material_index = 1 if ix >= T_ST - 4 else 0
+            f_i = bm_tb.faces.new((t_in[ix][ian], t_in[ix + 1][ian], t_in[ix + 1][ia], t_in[ix][ia]))
+            f_i.material_index = 2 if ix >= 4 else 1
+    # Front intake lip & rear torn thickness rim
+    for ia in range(T_SEGS):
+        ian = (ia + 1) % T_SEGS
+        bm_tb.faces.new((t_in[0][ia], t_out[0][ia], t_out[0][ian], t_in[0][ian])).material_index = 1
+        bm_tb.faces.new((t_out[-1][ia], t_in[-1][ia], t_in[-1][ian], t_out[-1][ian])).material_index = 1
+
+    # 36-seg intake reinforcement lip ring + 16 twisted pitched compressor fan blades inside front intake mouth!
+    intake_v = bm_add_lathe(
+        bm_tb, [(0.38, -0.60), (0.46, -0.58), (0.48, -0.52), (0.44, -0.49)],
+        segs=36, rot=(0.0, math.pi * 0.5, 0.0), cap_bottom=False, cap_top=False, mat_idx=1,
+    )
+    # Central spinner hub cone
+    bm_add_lathe(
+        bm_tb, [(0.004, -0.58), (0.065, -0.52), (0.115, -0.44), (0.115, -0.34)],
+        segs=24, rot=(0.0, math.pi * 0.5, 0.0), mat_idx=1,
+    )
+    for fb_i in range(16):
+        ang = 2.0 * math.pi * fb_i / 16.0
+        # Slight impact damage twist on 3 blades
+        bend = math.radians(16.0) if fb_i in (2, 3, 4) else 0.0
+        bm_add_beveled_box(
+            bm_tb, (0.014, 0.056, 0.27),
+            center=(-0.44, math.cos(ang) * 0.22, math.sin(ang) * 0.22),
+            rot=(ang + math.pi * 0.5, math.radians(28.0) + bend, math.radians(12.0)),
+            bevel=0.0025, segments=1, mat_idx=1,
+        )
+
+    # Recessed Multi-Slatted Cooling Louver Bay (9 angled beveled metal vanes glowing intensely red-hot behind slats!)
+    # Positioned prominently on the upper front-facing flank of the turbine shroud angled toward camera!
+    bm_add_beveled_box(bm_tb, (0.68, 0.11, 0.30), center=(0.04, -0.34, 0.24), rot=(math.radians(36.0), 0.0, 0.0), bevel=0.012, segments=2, mat_idx=1)
+    # Glowing red-hot recessed turbine core backplate directly behind the 9 louvered metal vanes!
+    bm_add_beveled_box(bm_tb, (0.58, 0.026, 0.23), center=(0.04, -0.38, 0.27), rot=(math.radians(36.0), 0.0, 0.0), bevel=0.004, segments=1, mat_idx=2)
+    for lv_i in range(9):
+        lx_v = -0.24 + lv_i * 0.068
+        bm_add_beveled_box(
+            bm_tb, (0.018, 0.055, 0.23),
+            center=(lx_v, -0.415, 0.295),
+            rot=(math.radians(36.0), 0.0, math.radians(32.0)),
+            bevel=0.003, segments=2, mat_idx=1,
+        )
+
+    # External armored dorsal intake scoop with 24-seg riveted mounting flange
+    bm_add_beveled_box(bm_tb, (0.42, 0.26, 0.16), center=(-0.12, 0.02, 0.45), rot=(0.0, math.radians(-12.0), 0.0), bevel=0.014, segments=2, mat_idx=0)
+    bm_add_cylinder_beveled(bm_tb, 0.12, 0.04, segs=24, bevel=0.006, center=(-0.34, 0.02, 0.44), rot=(0.0, math.pi * 0.5, 0.0), mat_idx=1)
+
+    bmesh.ops.transform(bm_tb, matrix=turb_mat, verts=list(bm_tb.verts))
+    turb_obj = new_mesh_obj("Gunship_TurbineCowlingAndVents", bm_tb, mat=mat_hull, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.1)
+    for _m in (mat_frame, mat_vents):
+        turb_obj.data.materials.append(_m)
+
+    # 4. Gunship_HydraulicTubesAndGreebles (7 torn 24-seg hydraulic lines w/ hex compression unions + sheared door-rail actuator + 2 antenna fins + junction box w/ amber fault LEDs)
+    bm_hy = bmesh.new()
+    hose_paths = [
+        ([(0.54, -0.04, 0.56), (0.78, -0.20, 0.42), (0.98, -0.34, 0.22), (1.12, -0.44, 0.08)], 0.020),
+        ([(0.48, 0.12, 0.62), (0.72, 0.02, 0.44), (0.92, -0.10, 0.20), (1.06, -0.18, 0.06)], 0.016),
+        ([(0.42, 0.26, 0.68), (0.66, 0.24, 0.46), (0.88, 0.20, 0.22), (1.08, 0.14, 0.06)], 0.014),
+        ([(-0.46, -0.14, 0.58), (-0.64, -0.34, 0.36), (-0.78, -0.50, 0.16), (-0.94, -0.58, 0.05)], 0.018),
+        ([(-0.36, -0.20, 0.52), (-0.50, -0.42, 0.30), (-0.58, -0.58, 0.12), (-0.64, -0.66, 0.04)], 0.013),
+        ([(0.10, -0.24, 0.46), (0.18, -0.46, 0.28), (0.28, -0.64, 0.10), (0.42, -0.70, 0.04)], 0.015),
+        ([(-0.10, 0.34, 0.86), (0.12, 0.46, 0.62), (0.34, 0.54, 0.34), (0.56, 0.56, 0.10)], 0.012),
+    ]
+    for h_pts, h_rad in hose_paths:
+        _bm_add_swept_tube(
+            bm_hy, h_pts, radius=h_rad, segs=24, mat_idx=0,
+            wall_thickness=h_rad * 0.25, end_shear=0.010, rib_fracs=[0.28, 0.62], rib_mat_idx=1,
+        )
+
+    # 1 Sheared Republic Door-Rail Hydraulic Actuator & Mounting Strut (24-seg piston cylinder + clevis yoke)
+    act_p0, act_p1 = Vector((0.36, -0.26, 0.78)), Vector((0.92, -0.44, 0.30))
+    _bm_add_swept_tube(bm_hy, [act_p0, act_p0.lerp(act_p1, 0.58)], radius=0.042, segs=24, mat_idx=0, rib_fracs=[0.18, 0.85], rib_mat_idx=1)
+    _bm_add_swept_tube(bm_hy, [act_p0.lerp(act_p1, 0.54), act_p1], radius=0.024, segs=24, mat_idx=1, end_shear=0.018)
+    bm_add_beveled_box(bm_hy, (0.12, 0.10, 0.09), center=tuple(act_p0), rot=(0.2, 0.5, -0.4), bevel=0.008, segments=2, mat_idx=0)
+
+    # 2 Crushed dorsal sensor/antenna fins + bulkhead instrument junction box with flickering amber fault LEDs
+    for fx, fy, fz, frot in (
+        (-0.84, 0.24, 0.86, (0.35, -0.42, 0.25)),
+        (-0.62, 0.38, 0.94, (-0.28, 0.50, -0.40)),
+    ):
+        bm_add_beveled_box(bm_hy, (0.24, 0.022, 0.22), center=(fx, fy, fz), rot=frot, bevel=0.004, segments=2, mat_idx=0)
+
+    jb_pos = hull_mat @ Vector((0.44, -0.28, 0.10))
+    jb_rot = hull_mat.to_euler()
+    bm_add_beveled_box(bm_hy, (0.28, 0.22, 0.09), center=tuple(jb_pos), rot=tuple(jb_rot), bevel=0.008, segments=2, mat_idx=0)
+    for li in range(3):
+        l_p = hull_mat @ Vector((0.36 + li * 0.075, -0.31, 0.15))
+        bm_add_cylinder_beveled(bm_hy, 0.012, 0.012, segs=16, bevel=0.002, center=tuple(l_p), rot=tuple(jb_rot), mat_idx=2)
+
+    hy_obj = new_mesh_obj("Gunship_HydraulicTubesAndGreebles", bm_hy, mat=mat_frame, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=1.6)
+    for _m in (mat_copper, mat_led):
+        hy_obj.data.materials.append(_m)
+
+    # 5. Gunship_MoltenCoreInsert (Internal glowing ruptured turbine manifold & under-cowling slag pocket)
+    bm_mc = bmesh.new()
+    for m_pos, m_ext, m_rot in (
+        ((-0.22, 0.12, 0.52), (0.42, 0.32, 0.18), (0.24, -0.18, 0.3)),
+        ((0.06, 0.04, 0.36), (0.36, 0.28, 0.15), (-0.18, 0.22, 1.1)),
+        ((-0.14, -0.16, 0.20), (0.32, 0.24, 0.12), (0.12, 0.10, 2.0)),
+    ):
+        rk = _bm_make_voronoi_rock(m_ext, n_cuts=9, rng=rng, outer_mat=0, fracture_mat=0, bevel=0.007, bevel_segs=2)
+        _bm_merge_from(bm_mc, rk, matrix=Matrix.Translation(Vector(m_pos)) @ Euler(m_rot, "XYZ").to_matrix().to_4x4(), min_z_clamp=0.02)
+    mc_obj = new_mesh_obj("Gunship_MoltenCoreInsert", bm_mc, mat=mat_vents, smooth=True, edge_split_deg=38, uv_mode="box", uv_scale=1.8)
+
+    parts = [skid_obj, hull_obj, turb_obj, hy_obj, mc_obj]
+    export_objs, mn, mx, sz = _ground_parts_and_parent(
+        "Scorched_Gunship_Panel", parts, anchors=[("FireAnchor", (-0.22, 0.14, 0.52))], target_height=1.32
+    )
+    print(f"    Scorched Gunship Panel dims: {sz.x:.2f}m W x {sz.y:.2f}m D x {sz.z:.2f}m H (Z_min={mn.z:.4f})")
+    return export_glb(export_objs, PROPS_DIR / "scorched_gunship_panel.glb", max_mb=4.5)
+
+
+# ---------------------------------------------------------------------------
 # STUDIO CONTACT SHEET RENDERER (Re-imports final exported .glb files!)
 # ---------------------------------------------------------------------------
-def _setup_studio_scene(res_x=800, res_y=600, bg_color=(0.055, 0.065, 0.085)):
+def _setup_studio_scene(res_x=800, res_y=600, bg_color=(0.055, 0.065, 0.085), bg_strength=1.15, exposure=0.25):
     reset_scene()
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
@@ -3962,7 +6598,7 @@ def _setup_studio_scene(res_x=800, res_y=600, bg_color=(0.055, 0.065, 0.085)):
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.view_settings.view_transform = "AgX" if "AgX" in [i.identifier for i in scene.view_settings.bl_rna.properties["view_transform"].enum_items] else "Filmic"
-    scene.view_settings.exposure = 0.25
+    scene.view_settings.exposure = exposure
 
     # Studio gradient world lighting (essential for metallic PBR weapons/hilts/bronze!)
     world = bpy.data.worlds.new("StudioWorld")
@@ -3973,7 +6609,7 @@ def _setup_studio_scene(res_x=800, res_y=600, bg_color=(0.055, 0.065, 0.085)):
     wnt.nodes.clear()
     w_out = wnt.nodes.new("ShaderNodeOutputWorld")
     w_bg = wnt.nodes.new("ShaderNodeBackground")
-    w_bg.inputs["Strength"].default_value = 1.15
+    w_bg.inputs["Strength"].default_value = bg_strength
     w_tc = wnt.nodes.new("ShaderNodeTexCoord")
     w_sep = wnt.nodes.new("ShaderNodeSeparateXYZ")
     w_ramp = wnt.nodes.new("ShaderNodeValToRGB")
@@ -3991,13 +6627,16 @@ def _setup_studio_scene(res_x=800, res_y=600, bg_color=(0.055, 0.065, 0.085)):
     return scene
 
 
-def _add_studio_lights(center: Vector, radius: float):
-    # 3-point + top softbox studio rig scaled to asset radius
+def _add_studio_lights(center: Vector, radius: float, nocturnal: bool = False):
+    # 3-point + top softbox studio rig scaled to asset radius (nocturnal mode lowers key/ambient for emissive HDR audit!)
+    key_mult = 0.45 if nocturnal else 1.0
+    fill_mult = 0.42 if nocturnal else 1.0
+    rim_mult = 0.72 if nocturnal else 1.0
     specs = [
-        ("KeyLight", (2.2, -2.5, 2.4), (1.0, 0.93, 0.84), 85.0 * (radius ** 2 + 0.08), 1.8 * radius),
-        ("FillLight", (-2.6, -1.8, 1.2), (0.72, 0.84, 1.0), 38.0 * (radius ** 2 + 0.08), 2.4 * radius),
-        ("RimLight", (-1.0, 2.6, 2.0), (0.65, 0.85, 1.0), 65.0 * (radius ** 2 + 0.08), 1.5 * radius),
-        ("TopSoft", (0.2, -0.4, 3.0), (1.0, 0.98, 0.95), 32.0 * (radius ** 2 + 0.08), 2.8 * radius),
+        ("KeyLight", (2.2, -2.5, 2.4), (1.0, 0.93, 0.84), 85.0 * key_mult * (radius ** 2 + 0.08), 1.8 * radius),
+        ("FillLight", (-2.6, -1.8, 1.2), (0.72, 0.84, 1.0), 38.0 * fill_mult * (radius ** 2 + 0.08), 2.4 * radius),
+        ("RimLight", (-1.0, 2.6, 2.0), (0.65, 0.85, 1.0), 65.0 * rim_mult * (radius ** 2 + 0.08), 1.5 * radius),
+        ("TopSoft", (0.2, -0.4, 3.0), (1.0, 0.98, 0.95), 32.0 * fill_mult * (radius ** 2 + 0.08), 2.8 * radius),
     ]
     for name, offset, col, energy, size in specs:
         ld = bpy.data.lights.new(name, type="AREA")
@@ -4047,8 +6686,13 @@ def _add_ground_and_scale_bar(center_xy, span, max_z, show_scale_ref=True):
     return None
 
 
-def render_glb_tile(glb_path: Path, out_png: Path, cam_dir, res=(800, 600), show_ground=False, tilt_deg=0.0, fov_margin=1.32):
-    scene = _setup_studio_scene(res[0], res[1])
+def render_glb_tile(glb_path: Path, out_png: Path, cam_dir, res=(800, 600), show_ground=False, tilt_deg=0.0, fov_margin=1.32, nocturnal=False):
+    scene = _setup_studio_scene(
+        res[0], res[1],
+        bg_color=(0.015, 0.020, 0.032) if nocturnal else (0.055, 0.065, 0.085),
+        bg_strength=0.25 if nocturnal else 1.15,
+        exposure=0.12 if nocturnal else 0.25,
+    )
     bpy.ops.import_scene.gltf(filepath=str(glb_path))
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
     if tilt_deg != 0.0:
@@ -4065,7 +6709,7 @@ def render_glb_tile(glb_path: Path, out_png: Path, cam_dir, res=(800, 600), show
     if show_ground:
         ref_h = _add_ground_and_scale_bar((ctr.x, ctr.y), max(sz.x, sz.y), mx.z, show_scale_ref=True)
 
-    _add_studio_lights(ctr, radius)
+    _add_studio_lights(ctr, radius, nocturnal=nocturnal)
 
     cam_d = bpy.data.cameras.new("RenderCam")
     cam_d.lens = 52.0
@@ -4087,7 +6731,7 @@ def render_glb_tile(glb_path: Path, out_png: Path, cam_dir, res=(800, 600), show
 
     scene.render.filepath = str(out_png)
     bpy.ops.render.render(write_still=True)
-    return sz, ref_h, tri_count
+    return sz, ref_h, tri_count, mn.z
 
 
 def _load_font(size):
@@ -4129,7 +6773,7 @@ def render_contact_sheets(weapon_stats, prop_stats):
 
     for idx, (label, glb_p, cdir, margin) in enumerate(w_tiles):
         tmp_png = TEMP_DIR / f"tile_w_{idx}.png"
-        sz, _, measured_tris = render_glb_tile(glb_p, tmp_png, cdir, res=(tw, th), show_ground=False, fov_margin=margin)
+        sz, _, measured_tris, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(tw, th), show_ground=False, fov_margin=margin)
         im = Image.open(tmp_png).convert("RGB")
         x = (idx % 3) * tw
         y = hdr_h + (idx // 3) * th
@@ -4180,7 +6824,7 @@ def render_contact_sheets(weapon_stats, prop_stats):
     measured_prop_tris = {}
     for idx, (label, glb_p, cdir, margin) in enumerate(p_tiles):
         tmp_png = TEMP_DIR / f"tile_p_{idx}.png"
-        sz, ref_h, measured_tris = render_glb_tile(glb_p, tmp_png, cdir, res=(pw, ph), show_ground=True, fov_margin=margin)
+        sz, ref_h, measured_tris, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(pw, ph), show_ground=True, fov_margin=margin)
         measured_prop_tris[glb_p.stem] = measured_tris
         im = Image.open(tmp_png).convert("RGB")
         x = (idx % 4) * pw
@@ -4215,7 +6859,198 @@ def render_contact_sheets(weapon_stats, prop_stats):
     x0, y0 = 3 * pw, hdr_h + 3 * ph
     dp.rectangle([x0, y0, x0 + pw, y0 + ph], fill=(14, 18, 26))
     dp.rectangle([x0, y0, x0 + pw - 1, y0 + ph - 1], outline=(55, 65, 85), width=2)
-    dp.text((x0 + 16, y0 + 12), "ASSET QUALITY & SIZE AUDIT (v1.4.0)", fill=(245, 215, 145), font=font_title)
+    dp.text((x0 + 16, y0 + 12), "ASSET QUALITY & SIZE AUDIT (v1.10.0)", fill=(245, 215, 145), font=font_title)
+    dp.text((x0 + 16, y0 + 38), "Grounded Z=0, real meters, packed PBR, >=24/48/64 segs.", fill=(165, 195, 225), font=font_sub)
+    yy = y0 + 64
+    total_mb = 0.0
+    for idx, (label, glb_p, _, _) in enumerate(p_tiles):
+        st = prop_stats.get(glb_p.stem, {})
+        smb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
+        trs = st.get("tris", 0) or measured_prop_tris.get(glb_p.stem, 0)
+        total_mb += smb
+        dp.text((x0 + 16, yy), f"{glb_p.name:28s} {trs:6,d}t {smb:5.2f}MB", fill=(220, 228, 240), font=font_sub)
+        yy += 26
+    dp.line([(x0 + 16, yy + 4), (x0 + pw - 16, yy + 4)], fill=(80, 95, 120), width=1)
+    dp.text((x0 + 16, yy + 10), f"TOTAL 14 PROPS: {total_mb:.2f} MB (all in cap)", fill=(130, 235, 165), font=font_title)
+
+    out_p = RENDERS_DIR / "wpn_props_sheet.png"
+    sheet_p.save(out_p, optimize=True)
+    print(f"  [SAVED] {out_p}")
+
+
+def render_destruction_sheet(prop_stats):
+    """v1.10.0 Dedicated 4x3 Studio + Nocturnal Emissive Audit Sheet (_renders/wpn_destruction_sheet.png, 2880x1744 px)."""
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    font_title = _load_font(22)
+    font_sub = _load_font(15)
+    font_hdr = _load_font(28)
+
+    print("\n[RENDER] Rendering _renders/wpn_destruction_sheet.png (4x3, 2880x1744 px) ...")
+    # Exact 11 camera tiles from Spec Section 6.1 + Tile 12 Audit Summary Card
+    d_tiles = [
+        # (title, glb_path, cam_dir, fov_margin, show_ground, nocturnal, subtitle_note)
+        ("1. Burning Temple Debris (Hero 3/4)", PROPS_DIR / "burning_debris.glb", (1.05, -1.30, 0.62), 1.18, True, False, ""),
+        ("2. Broken Pillar Drum (Hero 3/4)", PROPS_DIR / "broken_pillar_drum.glb", (1.00, -1.25, 0.58), 1.20, True, False, ""),
+        ("3. Temple Debris Chunks x6 (Array)", PROPS_DIR / "temple_debris_chunks.glb", (0.75, -1.20, 0.85), 1.16, True, False, ""),
+        ("4. Close-Up A: Pillar Stepped Core & Rebar", PROPS_DIR / "broken_pillar_drum.glb", (0.60, -1.35, 0.78), 0.68, False, False, "Macro: zero pole pinch, 7 rebar, conduit, craters"),
+        ("5. Burning Arch Keystone (Hero 3/4)", PROPS_DIR / "burning_arch_keystone.glb", (0.85, -1.40, 0.48), 1.18, True, False, ""),
+        ("6. Burning Holo Wreck (Hero 3/4)", PROPS_DIR / "burning_holo_wreck.glb", (0.95, -1.35, 0.62), 1.18, True, False, ""),
+        ("7. Scorched Gunship Panel (Hero 3/4)", PROPS_DIR / "scorched_gunship_panel.glb", (1.05, -1.30, 0.52), 1.18, True, False, ""),
+        ("8. Close-Up B: Molten Slag & I-Beams [Night]", PROPS_DIR / "burning_debris.glb", (0.45, -1.15, 0.68), 0.62, False, True, "Nocturnal HDR: Voronoi slag, gusset bolts, copper"),
+        ("9. Close-Up C: Split Crest & Banner [Night]", PROPS_DIR / "burning_arch_keystone.glb", (0.35, -1.45, 0.30), 0.64, False, True, "Nocturnal HDR: split gold crest, molten crack, hem"),
+        ("10. Close-Up D: Console Guts & Crystals [Night]", PROPS_DIR / "burning_holo_wreck.glb", (0.55, -1.30, 0.58), 0.62, False, True, "Nocturnal HDR: copper busbars, cyan/amber crystals"),
+        ("11. Close-Up E: Hot Louvers & Slash [Night]", PROPS_DIR / "scorched_gunship_panel.glb", (0.70, -1.25, 0.44), 0.64, False, True, "Nocturnal HDR: red-hot louvers, 16 fan blades, slash"),
+    ]
+
+    dw_t, dh_t = 720, 560
+    hdr_h = 64
+    sheet_d = Image.new("RGB", (dw_t * 4, dh_t * 3 + hdr_h), (14, 18, 26))
+    dd = ImageDraw.Draw(sheet_d)
+    dd.rectangle([0, 0, dw_t * 4, hdr_h], fill=(10, 14, 22))
+    dd.text(
+        (24, 16),
+        "ORDER 66: FALL OF THE TEMPLE (v1.10.0)  |  FILM-REFERENCE DESTRUCTION & WRECKAGE AUDIT (Studio 3/4 + Nocturnal Emissive Macro)",
+        fill=(242, 222, 168),
+        font=font_hdr,
+    )
+
+    audit_rows = {}
+    for idx, (label, glb_p, cdir, margin, show_g, noct, note) in enumerate(d_tiles):
+        tmp_png = TEMP_DIR / f"tile_d_{idx}.png"
+        sz, ref_h, measured_tris, min_z = render_glb_tile(
+            glb_p, tmp_png, cdir, res=(dw_t, dh_t), show_ground=show_g, fov_margin=margin, nocturnal=noct
+        )
+        im = Image.open(tmp_png).convert("RGB")
+        x = (idx % 4) * dw_t
+        y = hdr_h + (idx // 4) * dh_t
+        sheet_d.paste(im, (x, y))
+        st = prop_stats.get(glb_p.stem, {})
+        size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
+        tris = st.get("tris", 0) or measured_tris
+        if show_g:
+            audit_rows[glb_p.name] = (sz, tris, size_mb, min_z)
+        dd.rectangle([x, y + dh_t - 58, x + dw_t, y + dh_t], fill=(9, 12, 19))
+        dd.rectangle([x, y, x + dw_t - 1, y + dh_t - 1], outline=(58, 70, 92), width=2)
+        dd.text((x + 14, y + dh_t - 52), label, fill=(248, 232, 188), font=font_title)
+        if note:
+            sub_txt = note
+        else:
+            ref_tag = f"Post={ref_h:.2f}m" if ref_h else ""
+            sub_txt = f"{sz.x:.2f}x{sz.y:.2f}x{sz.z:.2f}m | {tris:,} tris | {size_mb:.2f} MB | Z0={min_z:.3f} | {ref_tag}"
+        dd.text((x + 14, y + dh_t - 24), sub_txt, fill=(168, 200, 230), font=font_sub)
+
+    # Tile 12: Destruction Audit Summary Card
+    x0, y0 = 3 * dw_t, hdr_h + 2 * dh_t
+    dd.rectangle([x0, y0, x0 + dw_t, y0 + dh_t], fill=(12, 16, 24))
+    dd.rectangle([x0, y0, x0 + dw_t - 1, y0 + dh_t - 1], outline=(58, 70, 92), width=2)
+    dd.text((x0 + 18, y0 + 16), "DESTRUCTION HERO AUDIT SUMMARY (v1.10.0)", fill=(248, 218, 142), font=font_title)
+    dd.text((x0 + 18, y0 + 46), "AGENTS.md Gate: 1024px PBR | >=24/48 segs | Z_min=0.000 | <=4.5 MB", fill=(165, 198, 228), font=font_sub)
+    dd.line([(x0 + 18, y0 + 72), (x0 + dw_t - 18, y0 + 72)], fill=(75, 92, 118), width=1)
+
+    yy = y0 + 88
+    total_mb = 0.0
+    total_tris = 0
+    order_names = [
+        "burning_debris.glb",
+        "broken_pillar_drum.glb",
+        "temple_debris_chunks.glb",
+        "burning_arch_keystone.glb",
+        "burning_holo_wreck.glb",
+        "scorched_gunship_panel.glb",
+    ]
+    for gname in order_names:
+        if gname not in audit_rows:
+            continue
+        sz, trs, smb, mz = audit_rows[gname]
+        total_mb += smb
+        total_tris += trs
+        ok_sz = smb <= 4.5
+        col = (145, 238, 175) if ok_sz else (255, 115, 115)
+        dd.text((x0 + 18, yy), f"{gname}", fill=(242, 234, 210), font=font_title)
+        dd.text(
+            (x0 + 18, yy + 26),
+            f"  {sz.x:.2f}x{sz.y:.2f}x{sz.z:.2f}m  |  {trs:6,d} tris  |  {smb:.2f} MB  |  Z_min={mz:.4f}",
+            fill=col,
+            font=font_sub,
+        )
+        yy += 56
+
+    dd.line([(x0 + 18, yy + 8), (x0 + dw_t - 18, yy + 8)], fill=(75, 92, 118), width=1)
+    dd.text((x0 + 18, yy + 20), f"TOTAL 6 DESTRUCTION PROPS: {total_tris:,} tris | {total_mb:.2f} MB", fill=(135, 238, 170), font=font_title)
+    dd.text((x0 + 18, yy + 52), "Breach Rubble Overhaul: Voronoi slabs + 28-seg drums + 24-seg rebar", fill=(180, 206, 232), font=font_sub)
+    dd.text((x0 + 18, yy + 74), "Fire VFX: 5-Layer (EmberBed + 3/2 blend_mix Tongues + Oil Soot)", fill=(180, 206, 232), font=font_sub)
+
+    out_d = RENDERS_DIR / "wpn_destruction_sheet.png"
+    sheet_d.save(out_d, optimize=True)
+    print(f"  [SAVED] {out_d}")
+
+
+def _render_props_sheet_only(prop_stats):
+    """Refresh _renders/wpn_props_sheet.png (4x4) without re-rendering weapons."""
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    font_title = _load_font(22)
+    font_sub = _load_font(15)
+    font_hdr = _load_font(28)
+    print("\n[RENDER] Refreshing _renders/wpn_props_sheet.png (4x4) ...")
+    p_tiles = [
+        ("1. Jedi Crest Plaque", PROPS_DIR / "jedi_crest.glb", (0.55, -1.55, 0.35), 1.18),
+        ("2. Astromech R2", PROPS_DIR / "astromech_r2.glb", (0.95, -1.35, 0.55), 1.24),
+        ("3. Jedi Council Chair", PROPS_DIR / "council_chair.glb", (0.95, -1.35, 0.55), 1.24),
+        ("4. Broken Pillar Drum", PROPS_DIR / "broken_pillar_drum.glb", (1.00, -1.25, 0.58), 1.20),
+        ("5. Archive Bust", PROPS_DIR / "archive_bust.glb", (0.85, -1.45, 0.42), 1.18),
+        ("6. Temple Bench", PROPS_DIR / "temple_bench.glb", (0.95, -1.35, 0.55), 1.16),
+        ("7. Republic Crate Low (1.0m)", PROPS_DIR / "republic_crate_low.glb", (1.05, -1.30, 0.62), 1.22),
+        ("8. Republic Crate Tall (2.0m)", PROPS_DIR / "republic_crate_tall.glb", (1.05, -1.30, 0.52), 1.20),
+        ("9. Archives Holo Table", PROPS_DIR / "holo_table.glb", (0.95, -1.35, 0.68), 1.18),
+        ("10. Monumental Jedi Statue (4.2m)", PROPS_DIR / "jedi_statue.glb", (0.85, -1.50, 0.32), 1.16),
+        ("11. Burning Temple Debris", PROPS_DIR / "burning_debris.glb", (1.05, -1.30, 0.62), 1.18),
+        ("12. Sculpted Holo Orrery", PROPS_DIR / "holo_orrery.glb", (0.95, -1.35, 0.48), 1.16),
+        ("13. Temple Debris Chunks (x6)", PROPS_DIR / "temple_debris_chunks.glb", (0.75, -1.20, 0.85), 1.16),
+        ("14. Customizer Meditation Dais", PROPS_DIR / "customizer_dais.glb", (0.95, -1.35, 0.82), 1.16),
+    ]
+    pw, ph = 640, 500
+    hdr_h = 56
+    sheet_p = Image.new("RGB", (pw * 4, ph * 4 + hdr_h), (18, 22, 30))
+    dp = ImageDraw.Draw(sheet_p)
+    dp.rectangle([0, 0, pw * 4, hdr_h], fill=(12, 16, 24))
+    dp.text(
+        (22, 13),
+        "ORDER 66: FALL OF THE TEMPLE (v1.10.0)  |  14 SCULPTED FILM-QUALITY TEMPLE PROPS (3/4 Studio View + Scale Post: 1.0m / 1.82m)",
+        fill=(235, 220, 175),
+        font=font_hdr,
+    )
+    measured_prop_tris = {}
+    for idx, (label, glb_p, cdir, margin) in enumerate(p_tiles):
+        tmp_png = TEMP_DIR / f"tile_p_ref_{idx}.png"
+        sz, ref_h, measured_tris, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(pw, ph), show_ground=True, fov_margin=margin)
+        measured_prop_tris[glb_p.stem] = measured_tris
+        im = Image.open(tmp_png).convert("RGB")
+        x = (idx % 4) * pw
+        y = hdr_h + (idx // 4) * ph
+        sheet_p.paste(im, (x, y))
+        st = prop_stats.get(glb_p.stem, {})
+        size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
+        tris = st.get("tris", 0) or measured_tris
+        dp.rectangle([x, y + ph - 54, x + pw, y + ph], fill=(10, 13, 20))
+        dp.rectangle([x, y, x + pw - 1, y + ph - 1], outline=(55, 65, 85), width=2)
+        dp.text((x + 12, y + ph - 49), label, fill=(245, 232, 190), font=font_title)
+        ref_tag = f"Post={ref_h:.2f}m" if ref_h else ""
+        dp.text((x + 12, y + ph - 23), f"{sz.x:.2f}x{sz.y:.2f}x{sz.z:.2f}m | {tris:,} tris | {size_mb:.2f} MB | {ref_tag}", fill=(165, 195, 225), font=font_sub)
+
+    tmp_close = TEMP_DIR / "tile_p_ref_orrery.png"
+    render_glb_tile(PROPS_DIR / "holo_orrery.glb", tmp_close, (0.65, -1.40, 0.24), res=(pw, ph), show_ground=False, fov_margin=0.82)
+    im_c = Image.open(tmp_close).convert("RGB")
+    xc, yc = 2 * pw, hdr_h + 3 * ph
+    sheet_p.paste(im_c, (xc, yc))
+    dp.rectangle([xc, yc + ph - 54, xc + pw, yc + ph], fill=(10, 13, 20))
+    dp.rectangle([xc, yc, xc + pw - 1, yc + ph - 1], outline=(55, 65, 85), width=2)
+    dp.text((xc + 12, yc + ph - 49), "15. Holo Orrery Detail Close-Up", fill=(245, 232, 190), font=font_title)
+    dp.text((xc + 12, yc + ph - 23), "64-seg brass gimbals, engraved ticks, crystal lens & holo core", fill=(165, 195, 225), font=font_sub)
+
+    x0, y0 = 3 * pw, hdr_h + 3 * ph
+    dp.rectangle([x0, y0, x0 + pw, y0 + ph], fill=(14, 18, 26))
+    dp.rectangle([x0, y0, x0 + pw - 1, y0 + ph - 1], outline=(55, 65, 85), width=2)
+    dp.text((x0 + 16, y0 + 12), "ASSET QUALITY & SIZE AUDIT (v1.10.0)", fill=(245, 215, 145), font=font_title)
     dp.text((x0 + 16, y0 + 38), "Grounded Z=0, real meters, packed PBR, >=24/48/64 segs.", fill=(165, 195, 225), font=font_sub)
     yy = y0 + 64
     total_mb = 0.0
@@ -4242,7 +7077,7 @@ def main():
     parser = argparse.ArgumentParser(description="Build Order 66 Weapons, Hilts, and Temple Props")
     parser.add_argument(
         "--only",
-        choices=["all", "weapons", "props", "render", "dc15s", "new_props", "dc15s_new_props"],
+        choices=["all", "weapons", "props", "render", "dc15s", "new_props", "dc15s_new_props", "destruction", "destruction_render"],
         default="all",
     )
     args = parser.parse_args(argv)
@@ -4295,7 +7130,7 @@ def main():
             json.dump(manifest_doc, f, indent=2)
         print(f"\n[MANIFEST] Wrote {MANIFEST_PATH}")
 
-    if args.only in ("all", "props", "new_props", "dc15s_new_props"):
+    if args.only in ("all", "props", "new_props", "dc15s_new_props", "destruction"):
         print("\n==========================================================")
         print("  ORDER 66 DELEGATE B: BUILDING SCULPTED TEMPLE PROPS")
         print("==========================================================")
@@ -4314,9 +7149,24 @@ def main():
             ("holo_orrery", build_holo_orrery),
             ("temple_debris_chunks", build_temple_debris_chunks),
             ("customizer_dais", build_customizer_dais),
+            ("burning_arch_keystone", build_burning_arch_keystone),
+            ("burning_holo_wreck", build_burning_holo_wreck),
+            ("scorched_gunship_panel", build_scorched_gunship_panel),
         ]
         if args.only in ("new_props", "dc15s_new_props"):
-            prop_builders = all_prop_builders[-3:]
+            prop_builders = [b for b in all_prop_builders if b[0] in ("holo_orrery", "temple_debris_chunks", "customizer_dais")]
+        elif args.only == "destruction":
+            prop_builders = [
+                b for b in all_prop_builders
+                if b[0] in (
+                    "broken_pillar_drum",
+                    "burning_debris",
+                    "temple_debris_chunks",
+                    "burning_arch_keystone",
+                    "burning_holo_wreck",
+                    "scorched_gunship_panel",
+                )
+            ]
         else:
             prop_builders = all_prop_builders
         for key, fn in prop_builders:
@@ -4328,6 +7178,13 @@ def main():
         print("  ORDER 66 DELEGATE B: RENDERING VERIFICATION SHEETS")
         print("==========================================================")
         render_contact_sheets(weapon_stats, prop_stats)
+        render_destruction_sheet(prop_stats)
+    elif args.only in ("destruction", "destruction_render"):
+        print("\n==========================================================")
+        print("  ORDER 66 DELEGATE B: RENDERING DESTRUCTION & PROPS SHEETS")
+        print("==========================================================")
+        render_destruction_sheet(prop_stats)
+        _render_props_sheet_only(prop_stats)
 
     # Clean up temporary working texture directory
     try:

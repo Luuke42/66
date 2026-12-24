@@ -60,6 +60,9 @@ EXPECTED_GLBS = {
     "assets/environment/props/holo_orrery.glb": 6.0,
     "assets/environment/props/temple_debris_chunks.glb": 4.0,
     "assets/environment/props/customizer_dais.glb": 6.0,
+    "assets/environment/props/burning_arch_keystone.glb": 5.0,
+    "assets/environment/props/burning_holo_wreck.glb": 5.0,
+    "assets/environment/props/scorched_gunship_panel.glb": 5.0,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,
@@ -100,6 +103,7 @@ EXPECTED_RENDERS = [
     "_renders/char_new_jedi_preview.png",
     "_renders/wpn_weapons_hilts.png",
     "_renders/wpn_props_sheet.png",
+    "_renders/wpn_destruction_sheet.png",
     "_renders/env_grand_hall.png",
     "_renders/env_archives.png",
     "_renders/env_council.png",

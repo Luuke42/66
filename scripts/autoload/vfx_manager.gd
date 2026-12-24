@@ -9,6 +9,10 @@ var _force_shader: Shader
 var _force_funnel_shader: Shader
 var _force_funnel_mesh: ArrayMesh
 var _fire_shader: Shader
+var _fire_softdepth_shader: Shader
+var _ember_bed_shader: Shader
+var _heat_shimmer_shader: Shader
+var _ember_bed_mesh: ArrayMesh
 var _smoke_shader: Shader
 var _spark_shader: Shader
 var _spark_pool: Array[GPUParticles3D] = []
@@ -26,6 +30,12 @@ func _ready() -> void:
 		_force_funnel_shader = load("res://assets/shaders/force_funnel_wave.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/fire_embers.gdshader"):
 		_fire_shader = load("res://assets/shaders/fire_embers.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/fire_embers_softdepth.gdshader"):
+		_fire_softdepth_shader = load("res://assets/shaders/fire_embers_softdepth.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/fire_ember_bed.gdshader"):
+		_ember_bed_shader = load("res://assets/shaders/fire_ember_bed.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/fire_heat_shimmer.gdshader"):
+		_heat_shimmer_shader = load("res://assets/shaders/fire_heat_shimmer.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/volumetric_smoke_particle.gdshader"):
 		_smoke_shader = load("res://assets/shaders/volumetric_smoke_particle.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/soft_spark_particle.gdshader"):
@@ -484,59 +494,214 @@ func create_force_grip_aura() -> ForceGripAura:
 	return ForceGripAura.new()
 
 
-func create_fire_node(pos: Vector3, scale_factor: float = 1.0, cast_light: bool = true) -> Node3D:
+func _is_mobile_perf_tier() -> bool:
+	if OS.has_feature("android") or OS.has_feature("mobile"):
+		return true
+	var gcfg := get_node_or_null("/root/GameConfig")
+	if gcfg != null and gcfg.has_method("is_mobile_renderer") and bool(gcfg.call("is_mobile_renderer")):
+		return true
+	var xrm := get_node_or_null("/root/XRManager")
+	if xrm != null and xrm.has_method("is_quest_standalone") and bool(xrm.call("is_quest_standalone")):
+		return true
+	return false
+
+
+func _get_or_build_ember_bed_mesh() -> ArrayMesh:
+	if _ember_bed_mesh != null:
+		return _ember_bed_mesh
+	# Cached 24-segment low domed circular skirt (R=1.0, center y=0.11, outer rim y=0.015)
+	const SEGS := 24
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: Array[Vector2] = [
+		Vector2(0.00, 0.110),
+		Vector2(0.45, 0.088),
+		Vector2(0.78, 0.052),
+		Vector2(1.00, 0.015),
+	]
+	# Vertex 0: center apex
+	st.set_uv(Vector2(0.5, 0.5))
+	st.set_normal(Vector3.UP)
+	st.add_vertex(Vector3(0.0, rings[0].y, 0.0))
+	for r_idx in range(1, rings.size()):
+		var rad: float = rings[r_idx].x
+		var yv: float = rings[r_idx].y
+		for s in SEGS:
+			var ang: float = TAU * float(s) / float(SEGS)
+			var cx: float = cos(ang) * rad
+			var cz: float = sin(ang) * rad
+			st.set_uv(Vector2(0.5 + 0.5 * cx, 0.5 + 0.5 * cz))
+			st.set_normal(Vector3(cx * 0.25, 1.0, cz * 0.25).normalized())
+			st.add_vertex(Vector3(cx, yv, cz))
+	# Inner fan around center apex
+	for s in SEGS:
+		var sn := (s + 1) % SEGS
+		st.add_index(0)
+		st.add_index(1 + sn)
+		st.add_index(1 + s)
+	# Concentric quad strips out to rim
+	for r_idx in range(1, rings.size() - 1):
+		var base0 := 1 + (r_idx - 1) * SEGS
+		var base1 := 1 + r_idx * SEGS
+		for s in SEGS:
+			var sn := (s + 1) % SEGS
+			st.add_index(base0 + s)
+			st.add_index(base0 + sn)
+			st.add_index(base1 + s)
+			st.add_index(base0 + sn)
+			st.add_index(base1 + sn)
+			st.add_index(base1 + s)
+	var mesh := st.commit()
+	mesh.custom_aabb = AABB(Vector3(-1.1, 0.0, -1.1), Vector3(2.2, 0.25, 2.2))
+	_ember_bed_mesh = mesh
+	return _ember_bed_mesh
+
+
+## Order 66 (v1.10.0) 5-Layer Organic Real-Time Fire Cluster Factory.
+## Backward-compatible with 3-arg callers (pos, scale_factor, cast_light) and supports both
+## Vector2 wind_dir (Spec 5.1) and bool is_exterior (true -> storm wind, false -> interior draft).
+func create_fire_node(
+	pos: Vector3,
+	scale_factor: float = 1.0,
+	cast_light: bool = true,
+	enable_smoke: bool = true,
+	radius: float = 1.0,
+	wind_dir: Variant = Vector2(0.18, 0.08)
+) -> Node3D:
 	var root := Node3D.new()
 	root.position = pos
-	var is_mobile := OS.has_feature("android") or OS.has_feature("mobile")
-	# Single crisp Y-billboard flame card (dropped overlapping duplicate card that doubled overdraw for zero gain).
-	var mi := MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.48 * scale_factor, 2.08 * scale_factor)
-	mi.mesh = quad
-	mi.position = Vector3(0.0, 0.94 * scale_factor, 0.0)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if _fire_shader != null:
-		var sm := ShaderMaterial.new()
-		sm.shader = _fire_shader
-		sm.set_shader_parameter("speed", 2.25)
-		sm.set_shader_parameter("intensity", 2.35)
-		sm.set_shader_parameter("fbm_octaves", 3 if is_mobile else 5)
-		mi.material_override = sm
-	root.add_child(mi)
+	var s := maxf(scale_factor, 0.25)
+	var is_mobile := _is_mobile_perf_tier()
+	var r_mult := 1.0
+	if radius > 0.0:
+		r_mult = clampf(radius / 2.2, 0.65, 2.25) if radius > 2.5 else clampf(radius, 0.65, 1.85)
+	var wind := Vector2(0.18, 0.08)
+	if wind_dir is Vector2:
+		wind = wind_dir
+	elif wind_dir is bool:
+		wind = Vector2(0.42, 0.18) if bool(wind_dir) else Vector2(0.14, 0.06)
 
-	# Rising incandescent ember particles (soft feathered radial billboards)
+	# Deterministic per-instance phase seed derived from world position (no two fires animate in sync!)
+	var phase_seed := fmod(absf(pos.x * 13.37 + pos.z * 29.71 + pos.y * 7.13), 100.0)
+
+	# Layer 1: Grounded Domed Molten Ember Bed (EmberBedMesh)
+	var bed := MeshInstance3D.new()
+	bed.name = "EmberBedMesh"
+	bed.mesh = _get_or_build_ember_bed_mesh()
+	bed.scale = Vector3(0.78 * s * r_mult, s, 0.78 * s * r_mult)
+	bed.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _ember_bed_shader != null:
+		var bsm := ShaderMaterial.new()
+		bsm.shader = _ember_bed_shader
+		bsm.set_shader_parameter("intensity", 2.6)
+		bsm.set_shader_parameter("seed_offset", phase_seed)
+		bsm.set_shader_parameter("fbm_octaves", 2 if is_mobile else 3)
+		bed.material_override = bsm
+	root.add_child(bed)
+
+	# Layer 2: Multi-Tongue Flame Cluster (3 varied-height angled/offset cards on PC; 2 depth-copy-free cards on Quest 3)
+	var flame_shader := _fire_shader if (is_mobile or _fire_softdepth_shader == null) else _fire_softdepth_shader
+	var use_softdepth := (not is_mobile) and (_fire_softdepth_shader != null)
+	var tongue_specs: Array[Dictionary] = [
+		{
+			"name": "FlameCore",
+			"size": Vector2(1.34 * s, 2.22 * s),
+			"pos": Vector3(0.0, 0.94 * s, 0.0),
+			"tilt": 0.0,
+			"intensity": 1.95,
+			"speed": 2.35,
+			"width": 1.00,
+			"seed": phase_seed,
+		},
+		{
+			"name": "FlameSideA",
+			"size": Vector2(1.04 * s, 1.62 * s),
+			"pos": Vector3(-0.34 * s, 0.66 * s, 0.22 * s),
+			"tilt": -0.19,
+			"intensity": 1.65,
+			"speed": 2.65,
+			"width": 1.12,
+			"seed": phase_seed + 19.3,
+		},
+	]
+	if not is_mobile:
+		tongue_specs.append({
+			"name": "FlameSideB",
+			"size": Vector2(0.94 * s, 1.30 * s),
+			"pos": Vector3(0.36 * s, 0.52 * s, -0.24 * s),
+			"tilt": 0.23,
+			"intensity": 1.50,
+			"speed": 2.95,
+			"width": 1.18,
+			"seed": phase_seed + 41.7,
+		})
+
+	for tspec in tongue_specs:
+		var mi := MeshInstance3D.new()
+		mi.name = str(tspec["name"])
+		var quad := QuadMesh.new()
+		quad.size = tspec["size"]
+		mi.mesh = quad
+		mi.position = tspec["pos"]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if flame_shader != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = flame_shader
+			sm.set_shader_parameter("speed", float(tspec["speed"]))
+			sm.set_shader_parameter("intensity", float(tspec["intensity"]))
+			sm.set_shader_parameter("seed_offset", float(tspec["seed"]))
+			sm.set_shader_parameter("fbm_octaves", 3 if is_mobile else 5)
+			sm.set_shader_parameter("billboard_tilt", float(tspec["tilt"]))
+			sm.set_shader_parameter("wind_lean", wind)
+			sm.set_shader_parameter("tongue_width", float(tspec["width"]))
+			sm.set_shader_parameter("flicker_amp", 0.14)
+			if use_softdepth:
+				sm.set_shader_parameter("soft_fade_distance", 0.35)
+			mi.material_override = sm
+		root.add_child(mi)
+
+	# Layer 4: Helical Swirling Spark Embers (FireEmbers)
 	var embers := GPUParticles3D.new()
 	embers.name = "FireEmbers"
-	embers.amount = 14 if is_mobile else 28
-	embers.lifetime = 2.1
+	embers.amount = 12 if is_mobile else 30
+	embers.lifetime = 1.8 if is_mobile else 2.2
 	embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var pm := ParticleProcessMaterial.new()
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	pm.emission_sphere_radius = 0.48 * scale_factor
-	pm.direction = Vector3(0, 1, 0)
-	pm.spread = 24.0
-	pm.initial_velocity_min = 0.9
-	pm.initial_velocity_max = 2.4
-	pm.gravity = Vector3(0, 0.45, 0)
+	pm.emission_sphere_radius = 0.52 * s * r_mult
+	pm.direction = Vector3(wind.x * 1.1, 1.0, wind.y * 1.1).normalized()
+	pm.spread = 26.0
+	pm.initial_velocity_min = 1.0
+	pm.initial_velocity_max = 2.6
+	pm.orbit_velocity_min = -0.55
+	pm.orbit_velocity_max = 0.55
+	pm.gravity = Vector3(wind.x * 0.9, 0.50, wind.y * 0.9)
 	pm.turbulence_enabled = true
-	pm.turbulence_noise_strength = 1.4
-	pm.turbulence_noise_scale = 2.2
+	pm.turbulence_noise_strength = 1.9
+	pm.turbulence_noise_scale = 2.4
 	pm.scale_min = 0.05
-	pm.scale_max = 0.13
+	pm.scale_max = 0.12
+	var esc := Curve.new()
+	esc.add_point(Vector2(0.0, 0.45))
+	esc.add_point(Vector2(0.25, 1.0))
+	esc.add_point(Vector2(1.0, 0.05))
+	var esc_tex := CurveTexture.new()
+	esc_tex.curve = esc
+	pm.scale_curve = esc_tex
 	var eg := Gradient.new()
-	eg.set_color(0, Color(1.0, 0.78, 0.34, 0.0))
-	eg.add_point(0.18, Color(1.0, 0.62, 0.18, 1.0))
-	eg.set_color(eg.get_point_count() - 1, Color(0.95, 0.25, 0.04, 0.0))
+	eg.set_color(0, Color(1.0, 0.84, 0.38, 0.0))
+	eg.add_point(0.16, Color(1.0, 0.64, 0.18, 1.0))
+	eg.set_color(eg.get_point_count() - 1, Color(0.95, 0.22, 0.03, 0.0))
 	var eg_tex := GradientTexture1D.new()
 	eg_tex.gradient = eg
 	pm.color_ramp = eg_tex
 	embers.process_material = pm
 	var eq := QuadMesh.new()
-	eq.size = Vector2(0.085, 0.085)
+	eq.size = Vector2(0.08, 0.08)
 	if _spark_shader != null:
 		var esm := ShaderMaterial.new()
 		esm.shader = _spark_shader
-		esm.set_shader_parameter("core_intensity", 5.2)
+		esm.set_shader_parameter("core_intensity", 5.4)
 		esm.set_shader_parameter("halo_softness", 2.5)
 		eq.material = esm
 	else:
@@ -550,63 +715,85 @@ func create_fire_node(pos: Vector3, scale_factor: float = 1.0, cast_light: bool 
 	embers.draw_pass_1 = eq
 	root.add_child(embers)
 
-	# Billowing dark volumetric smoke plume catching warm fire underglow near the base
-	if _smoke_shader != null:
+	# Layer 3: Episode III Dark Oil-Soot Smoke Plume (FireSmoke, gated by enable_smoke)
+	if enable_smoke and _smoke_shader != null:
 		var smoke := GPUParticles3D.new()
 		smoke.name = "FireSmoke"
-		smoke.amount = 8 if is_mobile else 18
-		smoke.lifetime = 3.6
-		smoke.position = Vector3(0.0, 0.85 * scale_factor, 0.0)
+		smoke.amount = 7 if is_mobile else 18
+		smoke.lifetime = 3.2 if is_mobile else 3.8
+		smoke.position = Vector3(0.0, 1.05 * s, 0.0)
 		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var spm := ParticleProcessMaterial.new()
 		spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		spm.emission_sphere_radius = 0.36 * scale_factor
-		spm.direction = Vector3(0.10, 1.0, 0.04)
+		spm.emission_sphere_radius = 0.38 * s * r_mult
+		spm.direction = Vector3(wind.x * 1.4, 1.0, wind.y * 1.4).normalized()
 		spm.spread = 18.0
 		spm.initial_velocity_min = 0.95
-		spm.initial_velocity_max = 1.65
-		spm.gravity = Vector3(0.15, 0.22, 0.05)
-		spm.angular_velocity_min = -18.0
-		spm.angular_velocity_max = 18.0
-		spm.scale_min = 1.0 * scale_factor
-		spm.scale_max = 2.4 * scale_factor
+		spm.initial_velocity_max = 1.70
+		spm.gravity = Vector3(wind.x * 1.15, 0.24, wind.y * 1.15)
+		spm.angular_velocity_min = -20.0
+		spm.angular_velocity_max = 20.0
+		var mobile_sc := 0.85 if is_mobile else 1.0
+		spm.scale_min = 1.05 * s * mobile_sc
+		spm.scale_max = 2.45 * s * mobile_sc
 		var sc := Curve.new()
-		sc.add_point(Vector2(0.0, 0.45))
-		sc.add_point(Vector2(0.45, 0.95))
-		sc.add_point(Vector2(1.0, 1.45))
+		sc.add_point(Vector2(0.0, 0.42))
+		sc.add_point(Vector2(0.42, 0.96))
+		sc.add_point(Vector2(1.0, 1.52))
 		var sc_tex := CurveTexture.new()
 		sc_tex.curve = sc
 		spm.scale_curve = sc_tex
+		# High-contrast Episode III burning-Temple dark oil-soot ramp (Spec Section 5.4)
 		var sg := Gradient.new()
-		sg.set_color(0, Color(0.95, 0.42, 0.12, 0.0))
-		sg.add_point(0.18, Color(0.85, 0.36, 0.12, 0.62))
-		sg.add_point(0.55, Color(0.28, 0.24, 0.24, 0.48))
-		sg.set_color(sg.get_point_count() - 1, Color(0.16, 0.18, 0.22, 0.0))
+		sg.set_color(0, Color(0.85, 0.30, 0.06, 0.00))
+		sg.add_point(0.14, Color(0.55, 0.22, 0.07, 0.52))
+		sg.add_point(0.38, Color(0.08, 0.075, 0.082, 0.64))
+		sg.add_point(0.78, Color(0.055, 0.058, 0.068, 0.36))
+		sg.set_color(sg.get_point_count() - 1, Color(0.04, 0.045, 0.055, 0.00))
 		var sg_tex := GradientTexture1D.new()
 		sg_tex.gradient = sg
 		spm.color_ramp = sg_tex
 		smoke.process_material = spm
 		var sq := QuadMesh.new()
-		sq.size = Vector2(1.35, 1.35)
+		sq.size = Vector2(1.45, 1.45)
 		var ssm := ShaderMaterial.new()
 		ssm.shader = _smoke_shader
-		ssm.set_shader_parameter("opacity", 0.46)
-		ssm.set_shader_parameter("underglow_strength", 0.85)
+		ssm.set_shader_parameter("opacity", 0.56)
+		ssm.set_shader_parameter("underglow_strength", 0.65)
+		ssm.set_shader_parameter("smoke_dark_color", Color(0.045, 0.048, 0.058, 1.0))
 		ssm.set_shader_parameter("fbm_octaves", 2 if is_mobile else 4)
 		sq.material = ssm
 		smoke.draw_pass_1 = sq
 		root.add_child(smoke)
 
+	# Layer 5: PC-Only Subtle Heat-Shimmer Refraction Card (STRICTLY GATED OFF ON QUEST 3 / MOBILE!)
+	if not is_mobile and _heat_shimmer_shader != null:
+		var shimmer := MeshInstance3D.new()
+		shimmer.name = "HeatShimmer"
+		var hq := QuadMesh.new()
+		hq.size = Vector2(1.75 * s, 2.55 * s)
+		shimmer.mesh = hq
+		shimmer.position = Vector3(0.0, 1.35 * s, 0.0)
+		shimmer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var hsm := ShaderMaterial.new()
+		hsm.shader = _heat_shimmer_shader
+		hsm.set_shader_parameter("shimmer_strength", 0.0085)
+		hsm.set_shader_parameter("speed", 2.6)
+		hsm.set_shader_parameter("seed_offset", phase_seed)
+		hsm.set_shader_parameter("wind_lean", wind)
+		shimmer.material_override = hsm
+		root.add_child(shimmer)
+
 	if cast_light:
 		var light := OmniLight3D.new()
 		light.name = "FireLight"
-		light.light_color = Color(1.0, 0.46, 0.14)
-		light.light_energy = 2.5 * scale_factor
+		light.light_color = Color(1.0, 0.44, 0.12)
+		light.light_energy = 2.5 * s
 		light.light_specular = 0.55
 		light.light_volumetric_fog_energy = 1.6
-		light.omni_range = 12.0 * scale_factor
+		light.omni_range = 12.0 * s
 		light.omni_attenuation = 1.35
 		light.shadow_enabled = false # Keep dynamic shadow budget lean for GTX 1650
-		light.position = Vector3(0.0, 1.25 * scale_factor, 0.0)
+		light.position = Vector3(0.0, 1.25 * s, 0.0)
 		root.add_child(light)
 	return root

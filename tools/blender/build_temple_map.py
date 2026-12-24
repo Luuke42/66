@@ -77,6 +77,86 @@ def shift_scene_meshes(dx: float, dy: float, dz: float = 0.0) -> None:
     bpy.context.view_layer.update()
 
 
+def _bm_merge_sub(dst_bm: bmesh.types.BMesh, src_bm: bmesh.types.BMesh, matrix=None, min_z_clamp=None) -> None:
+    """Merge a temporary BMesh cleanly into dst_bm with optional transform & floor Z clamp, then free src_bm."""
+    bmesh.ops.recalc_face_normals(src_bm, faces=list(src_bm.faces))
+    vmap = {}
+    for v in src_bm.verts:
+        co = (matrix @ v.co) if matrix is not None else v.co.copy()
+        if min_z_clamp is not None and co.z < min_z_clamp:
+            co.z = min_z_clamp
+        vmap[v] = dst_bm.verts.new(co)
+    for f in src_bm.faces:
+        try:
+            nf = dst_bm.faces.new([vmap[v] for v in f.verts])
+            nf.material_index = f.material_index
+            nf.smooth = f.smooth
+        except ValueError:
+            pass
+    src_bm.free()
+
+
+def _bm_add_ash_apron(
+    bm: bmesh.types.BMesh,
+    cx: float,
+    cy: float,
+    bz: float,
+    sc: float,
+    mat_scorch: int,
+    rng: random.Random,
+) -> None:
+    """Layer 1: 36-seg x 5-ring asymmetric scorched plaster-dust & ash apron feathered flush to bz + 0.004m."""
+    segs = 36
+    phi1 = rng.uniform(0.0, math.tau)
+    phi2 = rng.uniform(0.0, math.tau)
+    phi3 = rng.uniform(0.0, math.tau)
+    yaw = rng.uniform(0.0, math.tau)
+    cyaw, syaw = math.cos(yaw), math.sin(yaw)
+
+    fracs = (0.25, 0.55, 0.82, 1.00)
+    rings: list[list[bmesh.types.BMVert]] = []
+    for frac in fracs:
+        ring = []
+        for i in range(segs):
+            th = math.tau * i / float(segs)
+            r_lobe = (
+                1.0
+                + 0.24 * math.sin(2.0 * th + phi1)
+                + 0.15 * math.cos(3.0 * th + phi2)
+                + 0.08 * math.sin(5.0 * th + phi3)
+            )
+            lx = 2.35 * sc * frac * r_lobe * math.cos(th)
+            ly = 1.85 * sc * frac * r_lobe * math.sin(th)
+            wx = cx + lx * cyaw - ly * syaw
+            wy = cy + lx * syaw + ly * cyaw
+            if frac >= 0.999:
+                wz = bz + 0.004  # Locked flat at floor + 4mm (zero cliff step, zero Z-fighting)
+            elif frac >= 0.80:
+                wz = bz + max(0.012, 0.055 * sc + rng.uniform(-0.012, 0.018) * sc)
+            elif frac >= 0.50:
+                trough = 0.032 * math.sin(3.0 * th + phi2)
+                wz = bz + max(0.04, 0.21 * sc + trough * sc + rng.uniform(-0.025, 0.035) * sc)
+            else:
+                trough = 0.028 * math.cos(2.0 * th + phi1)
+                wz = bz + max(0.08, 0.28 * sc + trough * sc + rng.uniform(-0.025, 0.035) * sc)
+            ring.append(bm.verts.new((wx, wy, wz)))
+        rings.append(ring)
+
+    ctr_v = bm.verts.new((cx + rng.uniform(-0.15, 0.15) * sc, cy + rng.uniform(-0.12, 0.12) * sc, bz + rng.uniform(0.20, 0.30) * sc))
+    for i in range(segs):
+        ni = (i + 1) % segs
+        f_c = bm.faces.new((ctr_v, rings[0][i], rings[0][ni]))
+        f_c.material_index = mat_scorch
+        f_c.smooth = True
+    for k in range(len(rings) - 1):
+        r0, r1 = rings[k], rings[k + 1]
+        for i in range(segs):
+            ni = (i + 1) % segs
+            f = bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
+            f.material_index = mat_scorch
+            f.smooth = True
+
+
 def _bm_add_fractured_block(
     bm: bmesh.types.BMesh,
     center: tuple[float, float, float],
@@ -84,35 +164,271 @@ def _bm_add_fractured_block(
     rot_euler: tuple[float, float, float],
     mat_idx: int,
     rng: random.Random,
-    bevel: float = 0.06,
+    bevel: float = 0.022,
+    mat_fracture: int | None = None,
+    mat_trim: int | None = None,
+    with_cornice: bool = False,
+    n_cuts: int = 4,
+    min_z_clamp: float | None = None,
 ) -> None:
-    """Add an asymmetric chiseled stone block with beveled fracture facets (zero bare cubes)."""
+    """Layer 2: Voronoi half-space cleaved architectural masonry slab (cleave FIRST, bevel SECOND — zero lumpy cubes!)."""
     sx, sy, sz = size
-    mat = Matrix.Translation(Vector(center)) @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
-    ret = bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Diagonal((sx, sy, sz, 1.0)))
-    verts = ret["verts"]
-    vset = set(verts)
-    for f in bm.faces:
-        if all(v in vset for v in f.verts):
-            f.material_index = mat_idx
-    edges = [e for e in bm.edges if e.verts[0] in vset and e.verts[1] in vset]
-    if bevel > 0.0 and edges:
-        b = min(bevel, min(sx, sy, sz) * 0.28)
-        b_ret = bmesh.ops.bevel(
-            bm, geom=edges, offset=b, offset_type="OFFSET", segments=2, profile=0.5, affect="EDGES", clamp_overlap=True
-        )
-        all_v = {v for v in (list(vset) + list(b_ret.get("verts", []))) if v.is_valid}
-        for f in b_ret.get("faces", []):
-            if f.is_valid:
+    frac_mi = mat_fracture if mat_fracture is not None else mat_idx
+    tmp = bmesh.new()
+    ret = bmesh.ops.create_cube(tmp, size=1.0, matrix=Matrix.Diagonal((sx, sy, sz, 1.0)))
+    for f in tmp.faces:
+        f.material_index = mat_idx
+
+    if with_cornice:
+        # 2-step Coruscant Temple cornice lip + thin 0.045m bronze trim reveal strip on intact -Y face
+        c_ret1 = bmesh.ops.create_cube(tmp, size=1.0, matrix=Matrix.Translation((0.0, -sy * 0.44, sz * 0.36)) @ Matrix.Diagonal((sx * 0.96, sy * 0.24, sz * 0.26, 1.0)))
+        v1 = set(c_ret1["verts"])
+        for f in tmp.faces:
+            if all(v in v1 for v in f.verts):
                 f.material_index = mat_idx
-    else:
-        all_v = vset
-    for v in all_v:
-        if v.is_valid:
-            v.co.x += rng.uniform(-0.10, 0.10) * sx
-            v.co.y += rng.uniform(-0.10, 0.10) * sy
-            v.co.z += rng.uniform(-0.08, 0.08) * sz
-            v.co = mat @ v.co
+        c_ret2 = bmesh.ops.create_cube(tmp, size=1.0, matrix=Matrix.Translation((0.0, -sy * 0.50, sz * 0.14)) @ Matrix.Diagonal((sx * 0.94, 0.045, sz * 0.14, 1.0)))
+        v2 = set(c_ret2["verts"])
+        trim_mi = mat_trim if mat_trim is not None else mat_idx
+        for f in tmp.faces:
+            if all(v in v2 for v in f.verts):
+                f.material_index = trim_mi
+
+    # Voronoi half-space cleavage FIRST on broken end (+X / oblique edges) so faces stay crisp architectural planes
+    for cut_i in range(n_cuts):
+        if with_cornice:
+            # Keep -Y cornice intact; cleave opposite +X broken end & rear corners
+            nrm = Vector((rng.uniform(0.45, 1.0), rng.uniform(-0.25, 0.75), rng.uniform(-0.65, 0.65)))
+        else:
+            nrm = Vector((rng.gauss(0.0, 1.0), rng.gauss(0.0, 1.0), rng.gauss(0.0, 0.75)))
+        if nrm.length < 1e-4:
+            nrm = Vector((1.0, 0.2, 0.1))
+        nrm.normalize()
+        ellip = math.sqrt((nrm.x * sx * 0.5) ** 2 + (nrm.y * sy * 0.5) ** 2 + (nrm.z * sz * 0.5) ** 2)
+        dist = ellip * rng.uniform(0.68, 0.98)
+        geom = list(tmp.verts) + list(tmp.edges) + list(tmp.faces)
+        res = bmesh.ops.bisect_plane(
+            tmp, geom=geom, dist=1e-4, plane_co=nrm * dist, plane_no=nrm,
+            use_snap_center=False, clear_outer=True, clear_inner=False,
+        )
+        cut_edges = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+        if cut_edges:
+            fill = bmesh.ops.contextual_create(tmp, geom=cut_edges)
+            for nf in fill.get("faces", []):
+                if nf.is_valid:
+                    nf.material_index = frac_mi
+
+    bmesh.ops.remove_doubles(tmp, verts=list(tmp.verts), dist=0.004)
+    bmesh.ops.recalc_face_normals(tmp, faces=list(tmp.faces))
+
+    # Crisp 2-segment bevel AFTER cleavage so fracture ridges & cornice edges catch rim light cleanly
+    if bevel > 0.0:
+        b_amt = min(bevel, min(sx, sy, sz) * 0.22)
+        sharp_edges = [e for e in tmp.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > math.radians(24.0)]
+        if sharp_edges:
+            bmesh.ops.bevel(
+                tmp, geom=sharp_edges, offset=b_amt, offset_type="OFFSET",
+                segments=2, profile=0.5, affect="EDGES", clamp_overlap=True,
+            )
+    bmesh.ops.triangulate(tmp, faces=list(tmp.faces))
+
+    mat = Matrix.Translation(Vector(center)) @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    _bm_merge_sub(bm, tmp, matrix=mat, min_z_clamp=min_z_clamp)
+
+
+def _bm_add_rubble_ibeam(
+    bm: bmesh.types.BMesh,
+    p0: Vector,
+    p1: Vector,
+    bend_vec: Vector,
+    twist: float,
+    w: float,
+    h: float,
+    mat_idx: int,
+) -> None:
+    """Layer 4a: True 12-point flanged H/I-beam swept across 8 stations with oblique sheared tip."""
+    hw, hh = w * 0.5, h * 0.5
+    fl = max(0.014, h * 0.16)
+    hw_w = max(0.008, w * 0.11)
+    cs = [
+        (-hw, -hh), (hw, -hh), (hw, -hh + fl), (hw_w, -hh + fl),
+        (hw_w, hh - fl), (hw, hh - fl), (hw, hh), (-hw, hh),
+        (-hw, hh - fl), (-hw_w, hh - fl), (-hw_w, -hh + fl), (-hw, -hh + fl),
+    ]
+    bdir = (p1 - p0).normalized()
+    up_ref = Vector((0.0, 0.0, 1.0)) if abs(bdir.z) < 0.85 else Vector((1.0, 0.0, 0.0))
+    bx = bdir.cross(up_ref).normalized()
+    by = bx.cross(bdir).normalized()
+    stations = 8
+    rings = []
+    for k in range(stations + 1):
+        t = k / float(stations)
+        pos = p0.lerp(p1, t) + bend_vec * math.sin(t * math.pi)
+        ang = twist * t
+        ca, sa = math.cos(ang), math.sin(ang)
+        rx = bx * ca + by * sa
+        ry = -bx * sa + by * ca
+        ring = []
+        for px, py in cs:
+            sh = (0.045 * math.sin(px * 26.0 + py * 20.0)) if k == stations else 0.0
+            ring.append(bm.verts.new(pos + rx * px + ry * py + bdir * sh))
+        rings.append(ring)
+    nc = len(cs)
+    for k in range(stations):
+        r0, r1 = rings[k], rings[k + 1]
+        for j in range(nc):
+            jn = (j + 1) % nc
+            bm.faces.new((r0[j], r1[j], r1[jn], r0[jn])).material_index = mat_idx
+    bm.faces.new(list(reversed(rings[0]))).material_index = mat_idx
+    bm.faces.new(rings[-1]).material_index = mat_idx
+
+
+def _bm_add_rubble_rebar(
+    bm: bmesh.types.BMesh,
+    points: list[Vector],
+    radius: float,
+    mat_idx: int,
+    segs: int = 24,
+) -> None:
+    """Layer 4b: Bent 24-segment circular rebar rod swept over bend stations."""
+    if len(points) < 2:
+        return
+    tangs = []
+    for i in range(len(points)):
+        if i == 0:
+            t = points[1] - points[0]
+        elif i == len(points) - 1:
+            t = points[-1] - points[-2]
+        else:
+            t = points[i + 1] - points[i - 1]
+        tangs.append(t.normalized() if t.length > 1e-6 else Vector((0.0, 0.0, 1.0)))
+    up_ref = Vector((0.0, 0.0, 1.0)) if abs(tangs[0].z) < 0.90 else Vector((1.0, 0.0, 0.0))
+    nv = tangs[0].cross(up_ref).normalized()
+    bv = tangs[0].cross(nv).normalized()
+    rings = []
+    for i, (pt, tg) in enumerate(zip(points, tangs)):
+        if i > 0:
+            q = tangs[i - 1].rotation_difference(tg)
+            nv = (q @ nv).normalized()
+            bv = tg.cross(nv).normalized()
+        ring = []
+        for s in range(segs):
+            a = math.tau * s / float(segs)
+            sh = (0.012 * math.cos(a)) if i == len(points) - 1 else 0.0
+            ring.append(bm.verts.new(pt + (nv * math.cos(a) + bv * math.sin(a)) * radius + tg * sh))
+        rings.append(ring)
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for s in range(segs):
+            sn = (s + 1) % segs
+            bm.faces.new((r0[s], r0[sn], r1[sn], r1[s])).material_index = mat_idx
+    c_end = bm.verts.new(points[-1])
+    for s in range(segs):
+        sn = (s + 1) % segs
+        bm.faces.new((c_end, rings[-1][s], rings[-1][sn])).material_index = mat_idx
+
+
+def _bm_add_sheared_porphyry_drum(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    rot_euler: tuple[float, float, float],
+    dr: float,
+    dh: float,
+    mat_porphyry: int,
+    mat_stone: int,
+    mat_bronze: int,
+    min_z_clamp: float,
+) -> None:
+    """Layer 3 (Even): Half-buried 28-seg porphyry column drum obliquely sheared at 32 deg + split 210 deg flanged bronze collar."""
+    tmp = bmesh.new()
+    ret = bmesh.ops.create_cone(tmp, cap_ends=True, cap_tris=False, segments=28, radius1=dr, radius2=dr * 0.96, depth=dh)
+    for f in tmp.faces:
+        f.material_index = mat_porphyry
+    # Oblique 32 deg fracture shear on exposed +Z end (replaces flat cylinder cap with rough stone fracture core!)
+    shear_no = Vector((math.sin(math.radians(32.0)), 0.14, math.cos(math.radians(32.0)))).normalized()
+    res = bmesh.ops.bisect_plane(
+        tmp, geom=list(tmp.verts) + list(tmp.edges) + list(tmp.faces),
+        dist=1e-4, plane_co=Vector((0.0, 0.0, dh * 0.26)), plane_no=shear_no,
+        use_snap_center=False, clear_outer=True, clear_inner=False,
+    )
+    ce = [g for g in res.get("geom_cut", []) if isinstance(g, bmesh.types.BMEdge) and g.is_valid]
+    if ce:
+        for nf in bmesh.ops.contextual_create(tmp, geom=ce).get("faces", []):
+            if nf.is_valid:
+                nf.material_index = mat_stone
+    bmesh.ops.triangulate(tmp, faces=list(tmp.faces))
+
+    # Split 210 deg open bronze collar band with beveled upper/lower flanges
+    arc_segs = 24
+    arc_span = math.radians(210.0)
+    col_cs = [
+        (dr * 1.00, -0.105 * (dr / 0.52)),
+        (dr * 1.09, -0.105 * (dr / 0.52)),
+        (dr * 1.11, -0.082 * (dr / 0.52)),
+        (dr * 1.07, -0.068 * (dr / 0.52)),
+        (dr * 1.07, 0.068 * (dr / 0.52)),
+        (dr * 1.11, 0.082 * (dr / 0.52)),
+        (dr * 1.09, 0.105 * (dr / 0.52)),
+        (dr * 1.00, 0.105 * (dr / 0.52)),
+    ]
+    c_rings = []
+    for i in range(arc_segs + 1):
+        u = i / float(arc_segs)
+        ang = -arc_span * 0.5 + u * arc_span
+        peel = (0.045 * (1.0 - u / 0.12) ** 2) if u < 0.12 else ((0.045 * ((u - 0.88) / 0.12) ** 2) if u > 0.88 else 0.0)
+        c_rings.append([tmp.verts.new(((rr + peel) * math.cos(ang), (rr + peel) * math.sin(ang), zz - dh * 0.06)) for rr, zz in col_cs])
+    nc = len(col_cs)
+    for k in range(arc_segs):
+        for j in range(nc):
+            jn = (j + 1) % nc
+            tmp.faces.new((c_rings[k][j], c_rings[k + 1][j], c_rings[k + 1][jn], c_rings[k][jn])).material_index = mat_bronze
+    tmp.faces.new(list(reversed(c_rings[0]))).material_index = mat_bronze
+    tmp.faces.new(c_rings[-1]).material_index = mat_bronze
+
+    mat = Matrix.Translation(Vector(center)) @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    _bm_merge_sub(bm, tmp, matrix=mat, min_z_clamp=min_z_clamp)
+
+
+def _bm_add_shattered_arch_voussoir(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    rot_euler: tuple[float, float, float],
+    sc: float,
+    mat_stone: int,
+    mat_scorch: int,
+    mat_bronze: int,
+    min_z_clamp: float,
+) -> None:
+    """Layer 3 (Odd): Shattered 24-segment curved Temple arch voussoir rib (68 deg arc, R=1.85*sc) w/ bronze soffit trim."""
+    tmp = bmesh.new()
+    segs = 24
+    r_in = 1.43 * sc
+    r_out = 1.85 * sc
+    hd = 0.28 * sc
+    span = math.radians(68.0)
+    prof = [
+        (r_in, -hd + 0.04 * sc), (r_in + 0.045 * sc, -hd),
+        (r_out - 0.04 * sc, -hd), (r_out, -hd + 0.04 * sc),
+        (r_out, hd - 0.04 * sc), (r_out - 0.04 * sc, hd),
+        (r_in + 0.045 * sc, hd), (r_in, hd - 0.04 * sc),
+    ]
+    rings = []
+    for i in range(segs + 1):
+        u = i / float(segs)
+        ang = -span * 0.5 + u * span
+        ca, sa = math.cos(ang), math.sin(ang)
+        j_off = (0.045 * sc * math.sin(u * 22.0)) if (i == 0 or i == segs) else 0.0
+        rings.append([tmp.verts.new(((rr + j_off) * sa, yy, (rr + j_off) * ca - 1.64 * sc)) for rr, yy in prof])
+    np_p = len(prof)
+    for k in range(segs):
+        for j in range(np_p):
+            jn = (j + 1) % np_p
+            f = tmp.faces.new((rings[k][j], rings[k + 1][j], rings[k + 1][jn], rings[k][jn]))
+            f.material_index = mat_bronze if j in (0, 7) else mat_stone
+    tmp.faces.new(list(reversed(rings[0]))).material_index = mat_scorch
+    tmp.faces.new(rings[-1]).material_index = mat_scorch
+    bmesh.ops.triangulate(tmp, faces=list(tmp.faces))
+    mat = Matrix.Translation(Vector(center)) @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    _bm_merge_sub(bm, tmp, matrix=mat, min_z_clamp=min_z_clamp)
 
 
 def bm_add_breach_rubble(
@@ -126,65 +442,133 @@ def bm_add_breach_rubble(
     mat_scorch: int,
     seed: int = 6619,
 ) -> None:
-    """Populate multi-layered beveled masonry rubble, fallen column drums, ash mounds & twisted bronze trim.
-    Each cluster is (cx, cy, base_z, scale). Keeps center lanes clear when placed outside [-3.8, +3.8]."""
+    """v1.10.0 5-Layer Film-Reference Architectural Breach Rubble Builder.
+    Zero icospheres, zero lumpy jittered cubes, zero intact flat cylinders, zero plain stick boxes."""
     rng = random.Random(seed)
+    # On dark nocturnal wet-stone Exterior Terrace (mat_porphyry == mat_stone), bias slabs 70% dark stone/scorch
+    is_dark_terrace = (mat_porphyry == mat_stone)
     for idx, (cx, cy, bz, sc) in enumerate(clusters):
-        # 1. Low scorched ash/plaster rubble mound hugging floor cleanly
-        mound_ret = bmesh.ops.create_icosphere(bm_vis, subdivisions=3, radius=1.0)
-        mverts = mound_ret["verts"]
-        mvset = set(mverts)
-        for f in bm_vis.faces:
-            if all(v in mvset for v in f.verts):
-                f.material_index = mat_scorch
-        for v in mverts:
-            v.co.x *= 2.05 * sc + rng.uniform(-0.18, 0.18) * sc
-            v.co.y *= 1.65 * sc + rng.uniform(-0.16, 0.16) * sc
-            if v.co.z < 0.0:
-                v.co.z = 0.0
+        # Layer 1: Feathered 36-seg x 5-ring scorched plaster-dust & ash apron locked flush to bz + 0.004m
+        _bm_add_ash_apron(bm_vis, cx, cy, bz, sc, mat_scorch, rng)
+
+        # Layer 2: Multi-scale Voronoi-cleaved architectural slabs (3 size tiers = 12 stones)
+        # 2a. 2 Hero Architectural Cornice Slabs (1.05-1.55 x 0.55-0.92 x 0.24-0.44m * sc) pitched 14-36 deg
+        hero_anchors = []
+        for h_i in range(2):
+            hang = (idx * 1.15) + h_i * math.pi + rng.uniform(-0.45, 0.45)
+            hrad = rng.uniform(0.38, 0.86) * sc
+            sx_h = rng.uniform(1.05, 1.50) * sc
+            sy_h = rng.uniform(0.56, 0.90) * sc
+            sz_h = rng.uniform(0.26, 0.42) * sc
+            px = cx + math.cos(hang) * hrad
+            py = cy + math.sin(hang) * hrad
+            pz = bz + sz_h * 0.55 + rng.uniform(0.08, 0.22) * sc
+            pitch = rng.uniform(math.radians(14.0), math.radians(34.0)) * (1.0 if h_i == 0 else -1.0)
+            roll = rng.uniform(math.radians(-22.0), math.radians(22.0))
+            rot = (pitch, roll, hang + rng.uniform(-0.4, 0.4))
+            mi_h = mat_stone if (is_dark_terrace or h_i == 1) else mat_marble
+            _bm_add_fractured_block(
+                bm_vis, (px, py, pz), (sx_h, sy_h, sz_h), rot, mi_h, rng,
+                bevel=0.022 * sc, mat_fracture=mat_scorch, mat_trim=mat_bronze,
+                with_cornice=True, n_cuts=4, min_z_clamp=bz + 0.006,
+            )
+            hero_anchors.append((Vector((px, py, pz + sz_h * 0.22)), hang))
+
+        # 2b. 4 Medium Layered Wall/Flagstone Slabs nested in overlapping courses
+        for m_i in range(4):
+            mang = (idx * 0.7 + math.tau * m_i / 4.0) + rng.uniform(-0.42, 0.42)
+            mrad = rng.uniform(0.55, 1.38) * sc
+            sx_m = rng.uniform(0.52, 0.88) * sc
+            sy_m = rng.uniform(0.40, 0.70) * sc
+            sz_m = rng.uniform(0.14, 0.27) * sc
+            px = cx + math.cos(mang) * mrad
+            py = cy + math.sin(mang) * mrad
+            pz = bz + sz_m * 0.45 + rng.uniform(0.02, 0.16) * sc
+            rot = (rng.uniform(-0.36, 0.36), rng.uniform(-0.32, 0.32), rng.uniform(0.0, math.tau))
+            if is_dark_terrace:
+                mi_m = mat_scorch if (m_i % 3 == 0) else (mat_stone if m_i % 3 == 1 else mat_marble)
             else:
-                v.co.z = (v.co.z ** 1.15) * 0.44 * sc + rng.uniform(0.0, 0.09) * sc
-            v.co += Vector((cx, cy, bz - 0.02))
+                mi_m = mat_stone if (m_i % 3 == 0) else (mat_marble if m_i % 3 == 1 else mat_porphyry)
+            _bm_add_fractured_block(
+                bm_vis, (px, py, pz), (sx_m, sy_m, sz_m), rot, mi_m, rng,
+                bevel=0.020 * sc, mat_fracture=mat_scorch, with_cornice=False,
+                n_cuts=4, min_z_clamp=bz + 0.005,
+            )
 
-        # 2. Chiseled fractured marble & wall-stone slabs stacked naturally over the mound
-        slab_count = 6
-        for s_i in range(slab_count):
-            ang = (2.0 * math.pi * s_i / slab_count) + rng.uniform(-0.35, 0.35)
-            rad = rng.uniform(0.35, 1.45) * sc
-            sx_l = rng.uniform(0.55, 1.35) * sc
-            sy_l = rng.uniform(0.42, 1.05) * sc
-            sz_l = rng.uniform(0.22, 0.56) * sc
-            px = cx + math.cos(ang) * rad
-            py = cy + math.sin(ang) * rad
-            pz = bz + sz_l * 0.36 + rng.uniform(0.02, 0.24) * sc
-            rot = (rng.uniform(-0.42, 0.42), rng.uniform(-0.38, 0.38), rng.uniform(0.0, math.pi * 2.0))
-            mi = mat_marble if (s_i % 3 == 0) else (mat_stone if s_i % 3 == 1 else mat_scorch)
-            _bm_add_fractured_block(bm_vis, (px, py, pz), (sx_l, sy_l, sz_l), rot, mi, rng, bevel=0.05 * sc)
+        # 2c. 6 Angular Micro-Spall Wedges scattered along 0.60-0.95 radius apron rim
+        for sp_i in range(6):
+            sang = math.tau * sp_i / 6.0 + rng.uniform(-0.30, 0.30)
+            srad = rng.uniform(1.10, 1.92) * sc
+            sx_s = rng.uniform(0.20, 0.40) * sc
+            sy_s = rng.uniform(0.16, 0.34) * sc
+            sz_s = rng.uniform(0.10, 0.20) * sc
+            px = cx + math.cos(sang) * srad
+            py = cy + math.sin(sang) * srad * 0.82
+            pz = bz + sz_s * 0.38
+            rot = (rng.uniform(-0.4, 0.4), rng.uniform(-0.4, 0.4), rng.uniform(0.0, math.tau))
+            mi_s = mat_scorch if (sp_i % 2 == 0) else mat_stone
+            _bm_add_fractured_block(
+                bm_vis, (px, py, pz), (sx_s, sy_s, sz_s), rot, mi_s, rng,
+                bevel=0.012 * sc, mat_fracture=mat_scorch, with_cornice=False,
+                n_cuts=5, min_z_clamp=bz + 0.004,
+            )
 
-        # 3. Shattered 28-segment porphyry column drum remnant with chipped bronze collar ring on primary mounds
+        # Layer 3: Alternating Architectural Hero Remnant (Even = Sheared 28-seg Porphyry Drum; Odd = Shattered 24-seg Arch Voussoir!)
         if idx % 2 == 0:
             dyaw = rng.uniform(0.0, math.pi)
             dpitch = math.pi * 0.5 + rng.uniform(-0.14, 0.14)
-            dr = 0.56 * sc
-            dh = 1.25 * sc
-            dcx = cx + rng.uniform(-0.45, 0.45) * sc
-            dcy = cy + rng.uniform(-0.35, 0.35) * sc
-            dcz = bz + dr * 0.72
-            bm_add_cylinder(bm_vis, (dcx, dcy, dcz), dr, dr * 0.94, dh, segments=28, mat_idx=mat_porphyry, rot_euler=(dpitch, 0.0, dyaw))
-            bm_add_cylinder(bm_vis, (dcx, dcy, dcz), dr * 1.06, dr * 1.06, 0.16 * sc, segments=28, mat_idx=mat_bronze, rot_euler=(dpitch, 0.0, dyaw))
+            dr = 0.52 * sc
+            dh = 1.28 * sc
+            dcx = cx + rng.uniform(-0.35, 0.35) * sc
+            dcy = cy + rng.uniform(-0.28, 0.28) * sc
+            dcz = bz + dr * 0.48  # Sunken 35% into ash bed cleanly!
+            _bm_add_sheared_porphyry_drum(
+                bm_vis, (dcx, dcy, dcz), (dpitch, 0.0, dyaw), dr, dh,
+                mat_porphyry=mat_porphyry, mat_stone=mat_stone, mat_bronze=mat_bronze,
+                min_z_clamp=bz + 0.005,
+            )
+        else:
+            vyaw = rng.uniform(0.0, math.tau)
+            vpitch = rng.uniform(math.radians(24.0), math.radians(48.0))
+            vroll = rng.uniform(math.radians(-22.0), math.radians(22.0))
+            vcx = cx + rng.uniform(-0.30, 0.30) * sc
+            vcy = cy + rng.uniform(-0.25, 0.25) * sc
+            vcz = bz + 0.34 * sc
+            _bm_add_shattered_arch_voussoir(
+                bm_vis, (vcx, vcy, vcz), (vpitch, vroll, vyaw), sc,
+                mat_stone=mat_stone, mat_scorch=mat_scorch, mat_bronze=mat_bronze,
+                min_z_clamp=bz + 0.005,
+            )
 
-        # 4. Twisted dark pewter-bronze architectural molding shards & rebar protruding from ash
-        for b_i in range(3):
-            bang = rng.uniform(0.0, math.pi * 2.0)
-            blen = rng.uniform(0.9, 1.9) * sc
-            bx = cx + math.cos(bang) * 0.55 * sc
-            by = cy + math.sin(bang) * 0.45 * sc
-            bz_b = bz + rng.uniform(0.20, 0.52) * sc
-            rot_b = (rng.uniform(-0.75, 0.75), rng.uniform(-0.65, 0.65), bang)
-            bm_add_box(bm_vis, (bx, by, bz_b), (blen, 0.07 * sc, 0.09 * sc), bevel=0.015 * sc, mat_idx=mat_bronze, rot_euler=rot_b)
+        # Layer 4: 1-2 True Flanged H/I-Beams + 4-5 Bent 24-Seg Rebar Rods
+        n_beams = 2 if (idx % 2 == 0) else 1
+        for b_i in range(n_beams):
+            bang = rng.uniform(0.0, math.tau)
+            blen = rng.uniform(0.85, 1.35) * sc
+            p0 = Vector((cx + math.cos(bang) * 0.25 * sc, cy + math.sin(bang) * 0.22 * sc, bz + 0.14 * sc))
+            p1 = p0 + Vector((math.cos(bang) * blen * 0.72, math.sin(bang) * blen * 0.72, rng.uniform(0.55, 0.92) * sc))
+            bvec = Vector((-math.sin(bang) * 0.08 * sc, math.cos(bang) * 0.08 * sc, 0.10 * sc))
+            _bm_add_rubble_ibeam(
+                bm_vis, p0, p1, bvec, twist=rng.uniform(-0.65, 0.65),
+                w=0.11 * sc, h=0.14 * sc, mat_idx=mat_bronze,
+            )
 
-        # Clean low convex-like collider box so actors step around or vault cleanly without snagging
-        bm_add_box(bm_col, (cx, cy, bz + 0.42 * sc), (2.75 * sc, 2.25 * sc, 0.84 * sc), bevel=0.0, mat_idx=0)
+        n_rebar = 5 if (idx % 2 == 0) else 4
+        for r_i in range(n_rebar):
+            anchor_pt, anchor_ang = hero_anchors[r_i % len(hero_anchors)]
+            rang = anchor_ang + rng.uniform(-0.95, 0.95)
+            rlen = rng.uniform(0.32, 0.62) * sc
+            splay = math.radians(rng.uniform(18.0, 52.0))
+            rdir = Vector((math.cos(rang) * math.sin(splay), math.sin(rang) * math.sin(splay), math.cos(splay)))
+            bside = Vector((-math.sin(rang), math.cos(rang), -0.35)).normalized()
+            rpts = []
+            for st_i in range(5):
+                u = st_i / 4.0
+                rpts.append(anchor_pt + rdir * (rlen * u) + bside * (0.09 * sc * (u * u)))
+            _bm_add_rubble_rebar(bm_vis, rpts, radius=0.012 * sc, mat_idx=mat_bronze, segs=24)
+
+        # Layer 5: Clean low traversal collider inset 0.25-0.40m inside the feathered plaster-dust skirt
+        bm_add_box(bm_col, (cx, cy, bz + 0.39 * sc), (2.35 * sc, 1.85 * sc, 0.78 * sc), bevel=0.0, mat_idx=0)
 
 
 def to_godot(x: float, y: float, z: float) -> list[float]:
@@ -6938,6 +7322,8 @@ def build_layout_manifest() -> dict:
         ("burning_debris", "grand_hall", 5.4, -32.4, 0.00, -40.0),
         ("burning_debris", "grand_hall", -8.8, -29.0, 0.00, 15.0),
         ("burning_debris", "grand_hall", 8.8, -26.5, 0.00, -28.0),
+        ("burning_debris", "grand_hall", -9.20, 18.50, 0.00, 32.0),  # grounds fire_gh_north_w
+        ("burning_arch_keystone", "grand_hall", 8.80, -14.50, 0.00, -35.0),  # v1.10.0 hero keystone beneath fire_gh_aisle_e
         # --- Jedi Archives (+6 X) ---
         ("archive_bust", "archives", 27.5, 7.60, 4.60, 0.0),
         ("archive_bust", "archives", 31.5, 7.60, 4.60, 0.0),
@@ -6956,6 +7342,8 @@ def build_layout_manifest() -> dict:
         ("republic_crate_tall", "archives", 36.2, 11.0, 0.00, 0.0),
         ("astromech_r2", "archives", 40.2, 1.8, 0.00, -120.0),
         ("burning_debris", "archives", 31.0, -9.2, 0.00, 45.0),
+        ("burning_holo_wreck", "archives", 33.50, -4.15, 0.00, 18.0),   # v1.10.0 hero holo wreck (clear of X=29.5 ambush test lane)
+        ("burning_holo_wreck", "archives", 29.50, -13.40, 0.00, 82.0),  # v1.10.0 deep SW Archives bay cover
         # --- High Council Chamber & Bridge (+10 Y) ---
         ("council_chair", "council_chamber", -2.8, 44.0, 1.20, 35.0),
         ("republic_crate_low", "council_chamber", 2.4, 40.2, 0.55, -12.0),
@@ -6980,6 +7368,9 @@ def build_layout_manifest() -> dict:
         ("burning_debris", "terrace_skyline", -6.5, -49.5, 0.00, 0.0),
         ("burning_debris", "terrace_skyline", 8.5, -54.0, 0.00, 75.0),
         ("burning_debris", "terrace_skyline", -17.5, -55.5, 0.00, -30.0),
+        ("burning_arch_keystone", "terrace_skyline", -11.80, -49.20, 0.00, 28.0),    # v1.10.0 hero keystone on Terrace
+        ("scorched_gunship_panel", "terrace_skyline", -13.20, -56.40, 0.00, 32.0),   # v1.10.0 downed LAAT/i hull armor on Terrace
+        ("scorched_gunship_panel", "terrace_skyline", 55.20, -63.40, 0.00, -142.0),  # v1.10.0 downed LAAT/i panel on East LAAT Pad
     ]
     prop_anchors = [
         {"type": ptype, "zone": z, "pos": to_godot(x, y, zb), "yaw_deg": yaw}
@@ -7005,6 +7396,10 @@ def build_layout_manifest() -> dict:
         ("fire_archives_dmg2", "archives", 27.8, -13.8, 0.15, 1.6, 0.95, True),
         ("fire_council_bridge", "council_chamber", -3.2, 41.4, 0.90, 1.4, 0.85, False),
         ("fire_ziggurat_crown", "terrace_skyline", 0.0, -14.0, 53.4, 16.0, 2.80, True),
+        # v1.10.0 Hero Wreckage Paired Emitters (after primary light-budget fires so MAX_FIRE_LIGHTS stays capped!)
+        ("fire_terrace_keystone", "terrace_skyline", -11.80, -49.20, 0.28, 1.9, 1.05, True),
+        ("fire_archives_holo_wreck", "archives", 33.62, -4.15, 0.42, 1.4, 0.72, True),
+        ("fire_terrace_gunship", "terrace_skyline", -13.40, -56.25, 0.52, 2.1, 1.12, True),
     ]
     fire_emitters = [
         {

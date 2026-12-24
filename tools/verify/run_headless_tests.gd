@@ -46,6 +46,8 @@ func _run_all() -> void:
 	await _test_v180_vr_overhaul()
 	await _test_v190_menu_grand_hall_and_heads_hair()
 	await _test_v1100_coruscant_skyline_upgrade()
+	await _test_v1100_ai_npc_overhaul()
+	await _test_v1100_destruction_assets_and_fire_vfx()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -2042,3 +2044,370 @@ func _test_v1100_coruscant_skyline_upgrade() -> void:
 	var vr_src := FileAccess.get_file_as_string("res://scripts/vr/vr_player_rig.gd")
 	_assert(cam_src.contains("far = 1400.0"), "camera_rig.gd sets far = 1400.0")
 	_assert(vr_src.contains("far = 1400.0"), "vr_player_rig.gd sets far = 1400.0")
+
+
+func _test_v1100_ai_npc_overhaul() -> void:
+	print("\n[24] v1.10.0 AI & NPC Ecosystem Overhaul (BattleDirector, Cover, Force-Lift, Stealth Ambush)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+	var bd_script := load("res://scripts/ai/battle_director.gd") as Script
+	var jedi_ai_script := load("res://scripts/ai/jedi_ai.gd") as Script
+	var trooper_ai_script := load("res://scripts/ai/trooper_ai.gd") as Script
+	var jedi_scene := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_scene := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_diff := int(game_cfg.get("difficulty"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "jedi")
+	game_cfg.set("difficulty", 1)
+
+	# 1. BattleDirector transitions across QUIET_HUNT -> SKIRMISH -> HECTIC_ASSAULT -> QUIET_HUNT
+	_assert(bd_script != null, "BattleDirector script loads cleanly")
+	bd_script.call("reset")
+	var p_quiet: Dictionary = bd_script.call("get_phase_params")
+	_assert(str(bd_script.call("get_phase_name")) == "QUIET_HUNT", "BattleDirector resets into QUIET_HUNT")
+	_assert(float(p_quiet["speed_scale"]) <= 0.75 and float(p_quiet["callout_radius"]) <= 25.0 and int(p_quiet["shooter_cap"]) <= 3 and float(p_quiet["echo_interval_min"]) >= 12.0,
+		"QUIET_HUNT modulates sweep speed, callout radius, shooter cap, and siege echo intervals",
+		"speed=%.2f callout=%.1f cap=%d echo_min=%.1f" % [float(p_quiet["speed_scale"]), float(p_quiet["callout_radius"]), int(p_quiet["shooter_cap"]), float(p_quiet["echo_interval_min"])])
+
+	bd_script.call("report_event", "contact", Vector3(0.0, 0.0, 0.0))
+	bd_script.call("report_event", "gunfire", Vector3(2.0, 0.0, 0.0))
+	var p_skirmish: Dictionary = bd_script.call("get_phase_params")
+	_assert(str(bd_script.call("get_phase_name")) == "SKIRMISH", "BattleDirector escalates QUIET_HUNT -> SKIRMISH on contact/gunfire", "got=%s" % str(bd_script.call("get_phase_name")))
+	_assert(int(p_skirmish["shooter_cap"]) > int(p_quiet["shooter_cap"]) and float(p_skirmish["callout_radius"]) > float(p_quiet["callout_radius"]) and float(p_skirmish["speed_scale"]) > float(p_quiet["speed_scale"]),
+		"SKIRMISH raises shooter cap, callout radius, and pace over QUIET_HUNT")
+
+	bd_script.call("report_event", "kill", Vector3(3.0, 0.0, 0.0))
+	bd_script.call("report_event", "force_power", Vector3(3.0, 0.0, 0.0))
+	bd_script.call("report_event", "ambush", Vector3(3.0, 0.0, 0.0))
+	var p_assault: Dictionary = bd_script.call("get_phase_params")
+	_assert(str(bd_script.call("get_phase_name")) == "HECTIC_ASSAULT", "BattleDirector escalates SKIRMISH -> HECTIC_ASSAULT under heavy combat", "got=%s" % str(bd_script.call("get_phase_name")))
+	_assert(int(p_assault["shooter_cap"]) >= 5 and float(p_assault["callout_radius"]) >= 50.0 and float(p_assault["echo_interval_max"]) <= 9.0,
+		"HECTIC_ASSAULT expands shooter cap, callout radius, and tightens echo intervals",
+		"cap=%d callout=%.1f echo_max=%.1f" % [int(p_assault["shooter_cap"]), float(p_assault["callout_radius"]), float(p_assault["echo_interval_max"])])
+
+	bd_script.call("simulate_intensity", 4.0)
+	_assert(str(bd_script.call("get_phase_name")) == "QUIET_HUNT", "BattleDirector cools back down into QUIET_HUNT when combat subsides", "got=%s" % str(bd_script.call("get_phase_name")))
+
+	# 2. TempleLevel exposes >= 45 multi-zone stand-off cover anchors and >= 6 Jedi hiding spots (archives + black_vault)
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+	_assert(lvl.get_node_or_null("BattleDirector") != null, "TempleLevel mounts BattleDirector child node")
+	var anchors: Array = lvl.call("get_cover_anchors_in_radius", Vector3.ZERO, 160.0)
+	var has_archives_cover := false
+	var has_vault_cover := false
+	for a in anchors:
+		var v: Vector3 = a
+		if v.x > 22.0 and absf(v.z) < 16.0:
+			has_archives_cover = true
+		if v.y < -5.0:
+			has_vault_cover = true
+	_assert(anchors.size() >= 45 and has_archives_cover and has_vault_cover,
+		"TempleLevel exposes >= 45 multi-zone stand-off cover anchors via get_cover_anchors_in_radius()",
+		"count=%d archives=%s vault=%s" % [anchors.size(), str(has_archives_cover), str(has_vault_cover)])
+
+	var hiding_spots: Array = lvl.call("get_jedi_hiding_spots")
+	var has_archives_hide := false
+	var has_vault_hide := false
+	for hs in hiding_spots:
+		if hs is Dictionary:
+			var z := str((hs as Dictionary).get("zone", ""))
+			if z == "archives":
+				has_archives_hide = true
+			elif z == "black_vault":
+				has_vault_hide = true
+	_assert(hiding_spots.size() >= 6 and has_archives_hide and has_vault_hide,
+		"TempleLevel exposes >= 6 Jedi hiding spots covering archives and black_vault",
+		"count=%d archives=%s black_vault=%s" % [hiding_spots.size(), str(has_archives_hide), str(has_vault_hide)])
+
+	# 5. Stealth Jedi (ARCHIVIST_STALKER & SHADOW_LURKER) hide with retracted blade in Archives / Black Vault and ambush on approach
+	bd_script.call("force_phase", 0, 12.0) # QUIET_HUNT
+	var actors_root: Node = lvl.get_node_or_null("ActorsRoot")
+	var j1: Node3D = actors_root.get_node_or_null("Jedi_1") as Node3D if actors_root != null else null
+	var j3: Node3D = actors_root.get_node_or_null("Jedi_3") as Node3D if actors_root != null else null
+	# Move existing troopers far to South Terrace so they do not prematurely trigger stealth Jedi.
+	for t_node in lvl.call("get_trooper_nodes"):
+		if t_node is Node3D:
+			(t_node as Node3D).global_position = Vector3(0.0, 0.1, 46.0)
+	if j1 != null:
+		j1.global_position = Vector3(29.5, 0.05, 8.1) # Archives damaged stacks sanctuary
+	if j3 != null:
+		j3.global_position = Vector3(-52.0, -6.75, 12.2) # Black Vault dark sanctuary
+	for _i in 24:
+		await physics_frame
+	var j1_ai: Node = j1.get_node_or_null("JediAI") if j1 != null else null
+	var j3_ai: Node = j3.get_node_or_null("JediAI") if j3 != null else null
+	var j1_saber = j1.get("lightsaber") if j1 != null else null
+	var j3_saber = j3.get("lightsaber") if j3 != null else null
+	var j1_hiding := j1_ai != null and str(j1_ai.call("get_state_name")) == "HIDE_AMBUSH" and j1_saber != null and not bool(j1_saber.get("is_ignited"))
+	var j3_hiding := j3_ai != null and str(j3_ai.call("get_state_name")) == "HIDE_AMBUSH" and j3_saber != null and not bool(j3_saber.get("is_ignited"))
+	_assert(j1_hiding and j3_hiding,
+		"ARCHIVIST_STALKER (Archives) and SHADOW_LURKER (Black Vault) enter HIDE_AMBUSH with retracted lightsabers",
+		"j1=%s/%s j3=%s/%s" % [
+			str(j1_ai.call("get_state_name")) if j1_ai != null else "null",
+			str(j1_saber.get("is_ignited")) if j1_saber != null else "null",
+			str(j3_ai.call("get_state_name")) if j3_ai != null else "null",
+			str(j3_saber.get("is_ignited")) if j3_saber != null else "null",
+		])
+
+	# Bring a Clone Trooper into ambush range (<= 8.5 m) of ARCHIVIST_STALKER in Archives -> must ignite and ambush!
+	var ambush_trooper: Node3D = null
+	var t_nodes: Array = lvl.call("get_trooper_nodes")
+	if not t_nodes.is_empty():
+		ambush_trooper = t_nodes[0] as Node3D
+	if ambush_trooper != null and j1 != null:
+		ambush_trooper.global_position = Vector3(29.5, 0.05, 3.0)
+	var ambushed := false
+	for _i in 45:
+		await physics_frame
+		if j1_ai != null and j1_saber != null:
+			if bool(j1_saber.get("is_ignited")) and str(j1_ai.call("get_state_name")) != "HIDE_AMBUSH":
+				ambushed = true
+				break
+	_assert(ambushed, "Hidden stealth Jedi ignites lightsaber and launches ambush when trooper closes within 8.5 m",
+		"state=%s ignited=%s" % [
+			str(j1_ai.call("get_state_name")) if j1_ai != null else "null",
+			str(j1_saber.get("is_ignited")) if j1_saber != null else "null",
+		])
+
+	lvl.queue_free()
+	await process_frame
+	await process_frame
+
+	# 3. Trooper AI actively enters IN_COVER (trooper.is_in_cover() == true) when engaging near cover
+	trooper_ai_script.call("reset_squad")
+	bd_script.call("reset")
+	bd_script.call("force_phase", 1, 12.0) # SKIRMISH
+	match_mgr.call("start_match", 1, 1, 10)
+	var cover_arena := Node3D.new()
+	cover_arena.name = "V1100CoverTestArena"
+	root.add_child(cover_arena)
+	var floor_sb := StaticBody3D.new()
+	floor_sb.collision_layer = 1
+	floor_sb.collision_mask = 0
+	var floor_cs := CollisionShape3D.new()
+	var floor_box := BoxShape3D.new()
+	floor_box.size = Vector3(40.0, 1.0, 40.0)
+	floor_cs.shape = floor_box
+	floor_cs.position = Vector3(0.0, -0.5, 0.0)
+	floor_sb.add_child(floor_cs)
+	cover_arena.add_child(floor_sb)
+	var wall_sb := StaticBody3D.new()
+	wall_sb.collision_layer = 1
+	wall_sb.collision_mask = 0
+	var wall_cs := CollisionShape3D.new()
+	var wall_box := BoxShape3D.new()
+	wall_box.size = Vector3(4.2, 1.05, 0.6)
+	wall_cs.shape = wall_box
+	wall_cs.position = Vector3(0.0, 0.525, 0.0)
+	wall_sb.add_child(wall_cs)
+	cover_arena.add_child(wall_sb)
+
+	var test_trooper := trooper_scene.instantiate() as CharacterBody3D
+	test_trooper.set("is_player_controlled", false)
+	test_trooper.set("team", "trooper")
+	cover_arena.add_child(test_trooper)
+	test_trooper.add_to_group("trooper")
+	test_trooper.add_to_group("character")
+	test_trooper.global_position = Vector3(0.0, 0.05, 1.45)
+	test_trooper.rotation.y = 0.0 # Faces -Z toward wall & Jedi
+	var t_ai := Node.new()
+	t_ai.name = "TrooperAI"
+	t_ai.set_script(trooper_ai_script)
+	test_trooper.add_child(t_ai)
+
+	var target_jedi := jedi_scene.instantiate() as CharacterBody3D
+	target_jedi.set("is_player_controlled", false)
+	target_jedi.set("ignite_on_spawn", true)
+	target_jedi.set("team", "jedi")
+	cover_arena.add_child(target_jedi)
+	target_jedi.add_to_group("jedi")
+	target_jedi.add_to_group("character")
+	target_jedi.global_position = Vector3(0.0, 0.05, -11.0)
+
+	var entered_cover := false
+	for _i in 140:
+		await physics_frame
+		if bool(test_trooper.call("is_in_cover")) and str(t_ai.call("get_state_name")) == "IN_COVER":
+			entered_cover = true
+			break
+	_assert(entered_cover, "TrooperAI actively enters IN_COVER (is_in_cover == true) when engaging target near cover",
+		"state=%s in_cover=%s" % [str(t_ai.call("get_state_name")), str(test_trooper.call("is_in_cover"))])
+	cover_arena.queue_free()
+	await process_frame
+	await process_frame
+
+	# 4. Jedi AI enters FORCE_LIFT and lifts a Clone Trooper airborne
+	trooper_ai_script.call("reset_squad")
+	bd_script.call("force_phase", 2, 12.0) # HECTIC_ASSAULT
+	match_mgr.call("start_match", 1, 1, 10)
+	var lift_arena := Node3D.new()
+	lift_arena.name = "V1100ForceLiftTestArena"
+	root.add_child(lift_arena)
+	var lfloor_sb := StaticBody3D.new()
+	lfloor_sb.collision_layer = 1
+	lfloor_sb.collision_mask = 0
+	var lfloor_cs := CollisionShape3D.new()
+	var lfloor_box := BoxShape3D.new()
+	lfloor_box.size = Vector3(40.0, 1.0, 40.0)
+	lfloor_cs.shape = lfloor_box
+	lfloor_cs.position = Vector3(0.0, -0.5, 0.0)
+	lfloor_sb.add_child(lfloor_cs)
+	lift_arena.add_child(lfloor_sb)
+
+	var lift_jedi := jedi_scene.instantiate() as CharacterBody3D
+	lift_jedi.name = "Jedi_0"
+	lift_jedi.set("is_player_controlled", false)
+	lift_jedi.set("ignite_on_spawn", true)
+	lift_jedi.set("team", "jedi")
+	lift_arena.add_child(lift_jedi)
+	lift_jedi.add_to_group("jedi")
+	lift_jedi.add_to_group("character")
+	lift_jedi.global_position = Vector3(0.0, 0.05, 0.0)
+	var j_ai := Node.new()
+	j_ai.name = "JediAI"
+	j_ai.set_script(jedi_ai_script)
+	lift_jedi.add_child(j_ai)
+	j_ai.call("configure_slot", 0)
+
+	var lift_trooper := trooper_scene.instantiate() as CharacterBody3D
+	lift_trooper.set("is_player_controlled", false)
+	lift_trooper.set("team", "trooper")
+	lift_arena.add_child(lift_trooper)
+	lift_trooper.add_to_group("trooper")
+	lift_trooper.add_to_group("character")
+	lift_trooper.global_position = Vector3(0.0, 0.05, -8.5)
+	var start_y := lift_trooper.global_position.y
+	var max_y := start_y
+	var entered_force_lift := false
+	var was_grabbed_airborne := false
+	for _i in 150:
+		await physics_frame
+		if str(j_ai.call("get_state_name")) == "FORCE_LIFT":
+			entered_force_lift = true
+		max_y = maxf(max_y, lift_trooper.global_position.y)
+		if (bool(lift_trooper.get("is_force_grabbed")) or bool(lift_trooper.get("is_force_held"))) and lift_trooper.global_position.y >= start_y + 1.2:
+			was_grabbed_airborne = true
+			break
+	_assert(entered_force_lift and was_grabbed_airborne and max_y >= start_y + 1.2,
+		"JediAI enters FORCE_LIFT and lifts Clone Trooper visibly airborne (y >= start_y + 1.2 m)",
+		"lift_state=%s airborne=%s max_y=%.2f start_y=%.2f" % [str(entered_force_lift), str(was_grabbed_airborne), max_y, start_y])
+
+	lift_arena.queue_free()
+	await process_frame
+	match_mgr.call("stop_match")
+	bd_script.call("reset")
+	trooper_ai_script.call("reset_squad")
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("difficulty", saved_diff)
+
+
+func _test_v1100_destruction_assets_and_fire_vfx() -> void:
+	print("\n[25] v1.10.0 Destruction Hero Assets, Breach Rubble & 5-Layer Fire VFX")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+
+	# 1. Verify all 6 destruction GLBs exist, instantiate cleanly, and expose required anchor/detail nodes.
+	var glb_specs := [
+		{"name": "burning_debris", "nodes": ["FireAnchor"]},
+		{"name": "broken_pillar_drum", "nodes": ["PillarDrum_HelicalBronzeCollar"]},
+		{"name": "temple_debris_chunks", "nodes": ["Chunk_01", "Chunk_02", "Chunk_03", "Chunk_04", "Chunk_05", "Chunk_06"]},
+		{"name": "burning_arch_keystone", "nodes": ["FireAnchor"]},
+		{"name": "burning_holo_wreck", "nodes": ["FireAnchor"]},
+		{"name": "scorched_gunship_panel", "nodes": ["FireAnchor"]},
+	]
+	for spec in glb_specs:
+		var prop_id: String = str(spec["name"])
+		var glb_path := "res://assets/environment/props/%s.glb" % prop_id
+		var exists := ResourceLoader.exists(glb_path)
+		_assert(exists, "Destruction GLB exists: %s.glb" % prop_id)
+		if not exists:
+			continue
+		var packed := load(glb_path) as PackedScene
+		_assert(packed != null, "Destruction GLB loads as PackedScene: %s.glb" % prop_id)
+		if packed == null:
+			continue
+		var inst := packed.instantiate()
+		_assert(inst != null, "Destruction GLB instantiates: %s.glb" % prop_id)
+		if inst != null:
+			for req_node in spec["nodes"]:
+				var found := inst.find_child(str(req_node), true, false)
+				_assert(found != null, "%s.glb contains node %s" % [prop_id, str(req_node)])
+			inst.free()
+
+	# 2. Verify all 4 fire shaders exist & load cleanly.
+	for sh_path in [
+		"res://assets/shaders/fire_embers.gdshader",
+		"res://assets/shaders/fire_embers_softdepth.gdshader",
+		"res://assets/shaders/fire_ember_bed.gdshader",
+		"res://assets/shaders/fire_heat_shimmer.gdshader",
+	]:
+		var sh_ok := ResourceLoader.exists(sh_path) and (load(sh_path) as Shader) != null
+		_assert(sh_ok, "Fire shader loads cleanly: %s" % sh_path.get_file())
+
+	# 3. Verify VfxManager.create_fire_node() 5-layer cluster, flags, and 3-arg legacy compat.
+	var fire_full := vfx_mgr.call("create_fire_node", Vector3(1.0, 0.0, 2.0), 1.2, true, true, 2.0, true) as Node3D
+	_assert(fire_full != null, "create_fire_node (6-arg full) returns Node3D")
+	if fire_full != null:
+		var expected_nodes := ["EmberBedMesh", "FlameCore", "FlameSideA", "FireEmbers", "FireSmoke", "FireLight"]
+		var is_mobile: bool = bool(game_cfg.call("is_mobile_renderer")) or OS.has_feature("mobile")
+		if not is_mobile:
+			expected_nodes.append("FlameSideB")
+			expected_nodes.append("HeatShimmer")
+		for cname in expected_nodes:
+			_assert(fire_full.get_node_or_null(cname) != null, "Full fire node includes child: %s" % cname)
+		fire_full.free()
+
+	var fire_minimal := vfx_mgr.call("create_fire_node", Vector3.ZERO, 1.0, false, false, 1.0, false) as Node3D
+	_assert(fire_minimal != null and fire_minimal.get_node_or_null("FireLight") == null and fire_minimal.get_node_or_null("FireSmoke") == null,
+		"create_fire_node omits FireLight and FireSmoke when disabled")
+	if fire_minimal != null:
+		fire_minimal.free()
+
+	var fire_legacy := vfx_mgr.call("create_fire_node", Vector3.ZERO, 1.0, false) as Node3D
+	_assert(fire_legacy != null and fire_legacy.get_node_or_null("EmberBedMesh") != null,
+		"create_fire_node preserves 3-arg legacy compatibility")
+	if fire_legacy != null:
+		fire_legacy.free()
+
+	# 4. Verify live Temple arena spawns all 3 new hero wreckage props as cover_surface and >= 16 TempleFire_* nodes.
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "jedi")
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+	var props_root: Node = lvl.get_node_or_null("PropsRoot")
+	for new_prop in ["burning_arch_keystone", "burning_holo_wreck", "scorched_gunship_panel"]:
+		var spawned_ok := false
+		var in_cover_group := false
+		if props_root != null:
+			for ch in props_root.get_children():
+				if ch.name.begins_with("Prop_%s_" % new_prop):
+					spawned_ok = true
+					in_cover_group = ch.is_in_group("cover_surface")
+					break
+		_assert(spawned_ok and in_cover_group, "temple_arena spawns %s in cover_surface group" % new_prop,
+			"spawned=%s cover=%s" % [str(spawned_ok), str(in_cover_group)])
+	var vfx_root: Node = lvl.get_node_or_null("VfxRoot")
+	var fire_count := 0
+	var bed_count := 0
+	if vfx_root != null:
+		for ch in vfx_root.get_children():
+			if ch.name.begins_with("TempleFire_"):
+				fire_count += 1
+				if ch.get_node_or_null("EmberBedMesh") != null:
+					bed_count += 1
+	_assert(fire_count >= 16 and bed_count == fire_count,
+		"temple_arena spawns >= 16 TempleFire_* nodes with EmberBedMesh",
+		"fires=%d beds=%d" % [fire_count, bed_count])
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
