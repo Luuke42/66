@@ -70,7 +70,8 @@ const CREDITS_SECTIONS := [
 			["Venator Star Destroyer", "A308 Digital  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["R2-D2 low-poly", "IgorLethe  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["Jedi Crest Keychain", "Davetheconqueror  ·  CC\u00A0BY\u00A04.0"],
-			["Temple Halls, Archives & Terrace", "Order 66 Project  ·  Original"],
+			["Eta-2 Actis Interceptors & Liveries (7 variants)", "Omega Squadrons (Luuke42/omegasquadrons)  ·  Fall of the Galaxy"],
+			["Temple Halls, Archives, Terrace & Hangar", "Order 66 Project  ·  Original"],
 		],
 	},
 	{

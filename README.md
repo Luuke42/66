@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.10.0`
+**Current Version:** `1.11.0`
+
+## Highlights in `v1.11.0`
+
+- **Jedi Temple Starfighter Hangar Bay (`+2,650 m²`, `19,270 m²` total):** Added monumental vaulted Zone 9 (`temple_hangar.glb`) featuring 6 arched bronze-and-stone roof ribs, 7 illuminated octagonal starfighter landing bays with a central raised launch turntable, contoured West Flight-Control Mezzanine & cantilevered observation bridge with twin walkable stairs, overhead maintenance crane, East Coruscant skyline launch aperture with translucent cyan containment mag-field (`FX_Hangar_MagField` + invisible boundary collider), and 2 seamless `0.000 m` portals linked to the East Training Dojo and SE Guardhouse Access Corridor (`AcousticZone_Hangar`, `Probe_Hangar`, Hangar cover anchors, hiding spots, patrol waypoints, and 2 peaceful Explore NPCs).
+- **7 Parked Eta-2 Actis-Class Light Interceptors (`Omega Squadrons`):** Imported and re-built 7 color-variant starfighters from `Luuke42/omegasquadrons` (`eta2_anakin` Yellow/R2, `eta2_obiwan` Crimson/R4, `eta2_utapau` Royal Blue/R4-G9, `eta2_mustafar` Emerald/R2, `eta2_mace` Amethyst/R2, `eta2_ahsoka` Burgundy & Cream/R7-A7, and Grand Master `eta2_yoda` compact `4.20 m` Lime Green) with folded flush S-foils, raycast-seated 24-segment tripod landing gear (`Z_min = 0.0000`), glossy blue-smoke canopy glass, compound fuselage/wing cover collisions, and perimeter cover anchors.
+- **6 Colored Astromech Droids Across Hangar & Temple:** Added 5 new weathered HSV-remapped astromech variants alongside classic blue `astromech_r2`: `astromech_r2_red` (R4-P17 Crimson), `astromech_r2_gold` (R2-A6 Sunburst Gold), `astromech_r2_green` (R2-C4 Consular Emerald), `astromech_r2_black` (R2-Q5 Obsidian & Copper-Bronze), and `astromech_r2_purple` (R2-M5 Royal Amethyst), deployed across the Hangar bays, Flight-Control Mezzanine, Grand Hall, Dojo, Fountains, SE Access Corridor, and East LAAT Pad (`14` droids total).
 
 ## Highlights in `v1.10.0`
 

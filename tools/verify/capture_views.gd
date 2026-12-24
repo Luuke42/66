@@ -138,6 +138,8 @@ func _capture_all() -> void:
 		["18_coruscant_skyline_vista.png", {"pos": [0.0, 5.2, 68.0], "target": [28.0, 10.0, 160.0], "fov": 68.0}, Vector3(0.0, 5.2, 68.0), Vector3(28.0, 10.0, 160.0)],
 		["11_east_training_fountains.png",   views.get("east_training", {}),    Vector3(52.5, 3.4, 10.5),   Vector3(67.0, 2.2, -3.5)],
 		["12_west_sanctum_cloister.png",    views.get("west_sanctum", {}),      Vector3(-44.4, 3.0, -20.9), Vector3(-40.0, 1.6, -31.5)],
+		["19_hangar_starfighters.png",      views.get("hangar_hero", {}),       Vector3(82.5, 5.4, 11.5),   Vector3(114.0, 2.2, -2.5)],
+		["20_hangar_droids_closeup.png",    views.get("hangar_bays_closeup", {}), Vector3(96.5, 2.6, -6.2), Vector3(106.5, 1.1, -14.5)],
 	]
 	for s in shots:
 		var vdict: Dictionary = s[1] if typeof(s[1]) == TYPE_DICTIONARY else {}

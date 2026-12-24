@@ -48,6 +48,7 @@ func _run_all() -> void:
 	await _test_v1100_coruscant_skyline_upgrade()
 	await _test_v1100_ai_npc_overhaul()
 	await _test_v1100_destruction_assets_and_fire_vfx()
+	await _test_v1110_hangar_eta2_and_astromechs()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -604,7 +605,7 @@ func _test_cathedral_acoustics() -> void:
 	root.add_child(lvl)
 	await process_frame
 	var az_root: Node = lvl.get_node_or_null("AcousticZones")
-	_assert(az_root != null and az_root.get_child_count() == 8, "Temple spawns all 8 Area3D acoustic reverb zones", "got=%d" % (az_root.get_child_count() if az_root != null else 0))
+	_assert(az_root != null and az_root.get_child_count() >= 9, "Temple spawns all 9 Area3D acoustic reverb zones", "got=%d" % (az_root.get_child_count() if az_root != null else 0))
 	lvl.queue_free()
 	await process_frame
 
@@ -2407,6 +2408,85 @@ func _test_v1100_destruction_assets_and_fire_vfx() -> void:
 	_assert(fire_count >= 16 and bed_count == fire_count,
 		"temple_arena spawns >= 16 TempleFire_* nodes with EmberBedMesh",
 		"fires=%d beds=%d" % [fire_count, bed_count])
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+
+
+func _test_v1110_hangar_eta2_and_astromechs() -> void:
+	print("\n[26] v1.11.0 Jedi Temple Starfighter Hangar, 7 Eta-2 Interceptors & 6 Astromech Colors")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Verify Hangar zone GLB, all 6 Astromech GLBs, and all 7 Eta-2 GLBs exist & load as PackedScene.
+	var required_glbs := [
+		"res://assets/environment/temple_hangar.glb",
+		"res://assets/environment/props/astromech_r2.glb",
+		"res://assets/environment/props/astromech_r2_red.glb",
+		"res://assets/environment/props/astromech_r2_gold.glb",
+		"res://assets/environment/props/astromech_r2_green.glb",
+		"res://assets/environment/props/astromech_r2_black.glb",
+		"res://assets/environment/props/astromech_r2_purple.glb",
+		"res://assets/environment/props/eta2_anakin.glb",
+		"res://assets/environment/props/eta2_obiwan.glb",
+		"res://assets/environment/props/eta2_utapau.glb",
+		"res://assets/environment/props/eta2_mustafar.glb",
+		"res://assets/environment/props/eta2_mace.glb",
+		"res://assets/environment/props/eta2_ahsoka.glb",
+		"res://assets/environment/props/eta2_yoda.glb",
+	]
+	for gpath in required_glbs:
+		var ok := ResourceLoader.exists(gpath) and (load(gpath) as PackedScene) != null
+		_assert(ok, "v1.11.0 GLB loads as PackedScene: %s" % gpath.get_file())
+
+	# 2. Instantiate live Temple arena and verify Hangar bay, ships, colored droids, acoustics, label & waypoints.
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "jedi")
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+
+	var env_root: Node = lvl.get_node_or_null("TempleNavigation/EnvironmentRoot")
+	_assert(env_root != null and env_root.get_node_or_null("Zone_hangar") != null, "TempleNavigation/EnvironmentRoot mounts Zone_hangar")
+
+	var props_root: Node = lvl.get_node_or_null("PropsRoot")
+	var ships_root: Node = props_root.get_node_or_null("HangarShipsRoot") if props_root != null else null
+	var ship_count := 0
+	var ships_all_cover := true
+	if ships_root != null:
+		for ch in ships_root.get_children():
+			if ch is StaticBody3D:
+				ship_count += 1
+				if not (ch.is_in_group("hangar_ship") and ch.is_in_group("cover_surface")):
+					ships_all_cover = false
+	_assert(ships_root != null and ship_count >= 7 and ships_all_cover,
+		"HangarShipsRoot spawns >= 7 StaticBody3D Eta-2s in hangar_ship & cover_surface groups",
+		"ships=%d all_cover=%s" % [ship_count, str(ships_all_cover)])
+
+	var astro_types := {}
+	if props_root != null:
+		for ch in props_root.get_children():
+			var cname := String(ch.name)
+			if cname.begins_with("Prop_astromech_r2"):
+				var last_us := cname.rfind("_")
+				if last_us > 5:
+					astro_types[cname.substr(5, last_us - 5)] = true
+	_assert(astro_types.size() >= 6, "PropsRoot spawns >= 6 distinct astromech_r2* colors", "got=%s" % str(astro_types.keys()))
+
+	var zone_lbl := str(lvl.call("get_zone_display_name", Vector3(102.0, 0.5, 0.0)))
+	_assert(zone_lbl == "JEDI TEMPLE STARFIGHTER HANGAR", "get_zone_display_name returns Hangar title", "got=%s" % zone_lbl)
+	_assert(lvl.get_node_or_null("AcousticZones/AcousticZone_Hangar") != null, "AcousticZones/AcousticZone_Hangar mounted")
+
+	var wps: Array = lvl.call("get_patrol_waypoints")
+	var hangar_wps := 0
+	for wp in wps:
+		if wp is Dictionary and str((wp as Dictionary).get("zone", "")) == "hangar":
+			hangar_wps += 1
+	_assert(hangar_wps >= 2, "get_patrol_waypoints includes >= 2 hangar sweep waypoints", "got=%d" % hangar_wps)
+
 	lvl.queue_free()
 	await process_frame
 	game_cfg.set("game_mode", saved_mode)

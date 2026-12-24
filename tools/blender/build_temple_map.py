@@ -1685,6 +1685,7 @@ class TextureLibrary:
         self._gen_holomap_globe_tex()
         self._gen_fire_smoke_plume()
         self._gen_volumetric_beam_tex()
+        self._gen_hangar_magfield()
         print(f"[TEX] Generated {len(self.maps)} film-reference PBR texture sets.")
 
     def _gen_marble_cream_inlay(self) -> None:
@@ -2858,6 +2859,32 @@ class TextureLibrary:
             "emissive": _save_tex(self.tex_dir, "vol_beam_rib_emi", emi_cone, quality=86),
         }
 
+    def _gen_hangar_magfield(self) -> None:
+        """Translucent Coruscant Starfighter Hangar atmospheric magnetic containment force-field texture."""
+        W, H = 512, 256
+        n1 = _fbm_noise(H, W, 1901, 4, 12)
+        yy, xx = np.mgrid[0:H, 0:W]
+        u = xx / float(W)
+        v = yy / float(H)  # 0 = top blast lintel, 1 = deck threshold
+        # Subtle fine sci-fi horizontal harmonic plasma scanlines + faint vertical energy ripples
+        scan = 0.65 + 0.35 * (np.sin(yy * 0.92) * 0.5 + 0.5)
+        ripple = 0.78 + 0.22 * (np.sin(xx * 0.16 + n1 * 3.8) * 0.5 + 0.5)
+        # Concentrated cyan containment emitter rim ONLY along outer frame border (3% width)
+        edge_u = np.exp(-((u) / 0.024) ** 2) + np.exp(-((1.0 - u) / 0.024) ** 2)
+        edge_v = np.exp(-((v) / 0.032) ** 2) + np.exp(-((1.0 - v) / 0.032) ** 2)
+        rim = np.clip(edge_u + edge_v * 0.90, 0.0, 1.0)
+        # Crystal-clear center alpha (0.022..0.052) so nocturnal Coruscant skyline & 3D spires stay razor-sharp!
+        alpha = np.clip((0.022 + 0.026 * n1 * scan * ripple) + 0.38 * rim, 0.020, 0.44)
+        r = np.clip(0.10 + 0.38 * rim + 0.04 * scan, 0.0, 1.0)
+        g = np.clip(0.62 + 0.32 * rim + 0.08 * scan, 0.0, 1.0)
+        b = np.clip(0.96 + 0.04 * rim, 0.0, 1.0)
+        rgba = Image.fromarray((np.clip(np.stack([r, g, b, alpha], -1), 0, 1) * 255).astype(np.uint8), mode="RGBA")
+        emi = Image.fromarray((np.clip(np.stack([r * (0.28 + 0.72 * rim), g * (0.34 + 0.66 * rim), b * (0.42 + 0.58 * rim)], -1), 0, 1) * 255).astype(np.uint8), mode="RGB")
+        self.maps["hangar_magfield"] = {
+            "albedo": _save_tex(self.tex_dir, "hangar_magfield_alb", rgba, fmt="PNG"),
+            "emissive": _save_tex(self.tex_dir, "hangar_magfield_emi", emi, quality=88),
+        }
+
 
 # =============================================================================
 # Blender PBR Material Factory
@@ -3258,6 +3285,15 @@ def build_shared_materials(tex: TextureLibrary) -> dict[str, bpy.types.Material]
             base_color=(0.16, 0.065, 0.055, 1.0),
             roughness=0.72,
             metallic=0.04,
+        ),
+        "hangar_magfield": make_pbr_material(
+            "Mat_HangarMagField",
+            tex.maps["hangar_magfield"],
+            roughness=0.58,
+            metallic=0.0,
+            emission_strength=1.35,
+            alpha_blend=True,
+            double_sided=True,
         ),
         "collider": make_pbr_material("Mat_InvisibleCollider", invisible_collider=True),
     }
@@ -5961,7 +5997,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         rad = rng.uniform(96.0, 420.0)
         bx = math.cos(ang) * rad
         by = math.sin(ang) * rad
-        if -92.0 <= bx <= 92.0 and -102.0 <= by <= 76.0:
+        if (-92.0 <= bx <= 92.0 and -102.0 <= by <= 76.0) or (72.0 <= bx <= 150.0 and -46.0 <= by <= 46.0):
             continue
         bw = rng.uniform(18.0, 42.0)
         bd = rng.uniform(18.0, 40.0)
@@ -5981,7 +6017,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         rad = rng.uniform(122.0, 355.0)
         ax = math.cos(ang) * rad
         ay = math.sin(ang) * rad
-        if -96.0 <= ax <= 96.0 and -108.0 <= ay <= 80.0:
+        if (-96.0 <= ax <= 96.0 and -108.0 <= ay <= 80.0) or (72.0 <= ax <= 150.0 and -48.0 <= ay <= 48.0):
             continue
         av_len = rng.uniform(44.0, 108.0)
         av_z = rng.uniform(-48.0, -34.0)
@@ -5995,6 +6031,8 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         d = math.hypot(x1 - x0, y1 - y0)
         if 26.0 <= d <= 72.0:
             mx, my, mz = (x0 + x1) * 0.5, (y0 + y1) * 0.5, min(z0, z1)
+            if (-92.0 <= mx <= 92.0 and -102.0 <= my <= 76.0) or (72.0 <= mx <= 148.0 and -46.0 <= my <= 46.0):
+                continue
             ba = math.atan2(y1 - y0, x1 - x0)
             bm_add_box(bm_floor, (mx, my, mz), (d, 2.6, 1.4), bevel=0.2, mat_idx=10, rot_euler=(0, 0, ba))
             bm_add_box(bm_floor, (mx, my, mz - 0.55), (d, 2.9, 0.45), bevel=0.0, mat_idx=5, rot_euler=(0, 0, ba))
@@ -6014,6 +6052,9 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         rad = rng.uniform(148.0, 236.0)
         tx = math.cos(ang) * rad
         ty = math.sin(ang) * rad
+        # Keep East Starfighter Hangar & launch flight corridor (X <= 154, |Y| <= 44) clear!
+        if 72.0 <= tx <= 158.0 and abs(ty) <= 44.0:
+            tx = 166.0 + rng.uniform(0.0, 22.0)
         is_north_council_arc = ty > 52.0 and abs(tx) < 215.0
         if is_north_council_arc:
             if i % 3 == 1:
@@ -6239,7 +6280,7 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_box(bm_arch, (64.4, y_leg, 0.16), (0.82, 0.56, 0.32), bevel=0.03, mat_idx=3)
             bm_add_box(bm_arch, (64.4, y_leg, 3.06), (0.80, 0.52, 0.24), bevel=0.03, mat_idx=3)
             bm_add_box(bm_col, (64.4, y_leg, 1.60), (0.68, 0.44, 3.20), bevel=0.0, mat_idx=0)
-    for y_low in (-8.8, 0.0, 8.8):
+    for y_low in (-8.8, 8.8):
         bm_add_box(bm_arch, (67.2, y_low, 0.55), (0.50, 2.8, 1.10), bevel=0.04, mat_idx=0)
         bm_add_box(bm_col, (67.2, y_low, 0.55), (0.56, 2.85, 1.12), bevel=0.0, mat_idx=0)
 
@@ -6250,9 +6291,17 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
         bm_add_box(bm_col, (44.35, 0.5 * (y0 + y1), 6.75), (0.70, y1 - y0, 13.5), bevel=0.0, mat_idx=0)
     bm_add_box(bm_arch, (44.35, 0.0, 8.825), (0.70, 4.1, 9.35), bevel=0.02, mat_idx=2)
     bm_add_box(bm_col, (44.35, 0.0, 8.825), (0.70, 4.1, 9.35), bevel=0.0, mat_idx=0)
-    # East solid wall (X=72.0)
-    bm_add_box(bm_arch, (72.35, 0.0, 6.75), (0.70, 36.8, 13.5), bevel=0.02, mat_idx=2)
-    bm_add_box(bm_col, (72.35, 0.0, 6.75), (0.70, 36.8, 13.5), bevel=0.0, mat_idx=0)
+    # East wall (X=72.0 -> post-shift X=78.0): Portal 1 into Starfighter Hangar Bay Y=[-2.3, +2.3], Z=[0.0, 4.5]
+    for y0, y1 in ((-18.4, -2.3), (2.3, 18.4)):
+        bm_add_box(bm_arch, (72.35, 0.5 * (y0 + y1), 6.75), (0.70, y1 - y0, 13.5), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_col, (72.35, 0.5 * (y0 + y1), 6.75), (0.70, y1 - y0, 13.5), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (72.35, 0.0, 9.00), (0.70, 4.7, 9.00), bevel=0.02, mat_idx=2)
+    bm_add_box(bm_col, (72.35, 0.0, 9.00), (0.70, 4.7, 9.00), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(
+        bm_arch, bm_col, (72.0, 0.0, 0.0),
+        width=4.6, height=4.5, wall_thick=0.76, normal_axis="X",
+        mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
+    )
     # North wall (Y=18.0): open X=[48.0, 52.0], Z=[0, 4.15] into Fountains Wing
     for x0, x1 in ((44.0, 48.0), (52.0, 72.4)):
         bm_add_box(bm_arch, (0.5 * (x0 + x1), 18.35, 6.75), (x1 - x0, 0.70, 13.5), bevel=0.02, mat_idx=2)
@@ -6328,9 +6377,17 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     bm_add_box(bm_arch, (35.5, -37.2, 5.175), (3.7, 0.68, 2.05), bevel=0.02, mat_idx=9)
     bm_add_box(bm_col, (35.5, -37.2, 5.175), (3.7, 0.68, 2.05), bevel=0.0, mat_idx=0)
     bm_add_temple_portal_frame(bm_arch, bm_col, (35.5, -37.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
-    # East closure wall X=50.0 spanning Y=[-37.2, -18.0]
-    bm_add_box(bm_arch, (50.35, -27.6, 3.1), (0.70, 19.8, 6.2), bevel=0.02, mat_idx=9)
-    bm_add_box(bm_col, (50.35, -27.6, 3.1), (0.70, 19.8, 6.2), bevel=0.0, mat_idx=0)
+    # East closure wall (X=50.0 -> post-shift X=56.0): Portal 2 into SE Hangar Access Corridor Y=[-26.5, -22.5], Z=[0.0, 4.15]
+    for y0, y1 in ((-37.5, -26.5), (-22.5, -17.7)):
+        bm_add_box(bm_arch, (50.35, 0.5 * (y0 + y1), 3.1), (0.70, y1 - y0, 6.2), bevel=0.02, mat_idx=9)
+        bm_add_box(bm_col, (50.35, 0.5 * (y0 + y1), 3.1), (0.70, y1 - y0, 6.2), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (50.35, -24.5, 5.175), (0.70, 4.1, 2.05), bevel=0.02, mat_idx=9)
+    bm_add_box(bm_col, (50.35, -24.5, 5.175), (0.70, 4.1, 2.05), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(
+        bm_arch, bm_col, (50.0, -24.5, 0.0),
+        width=4.0, height=4.15, wall_thick=0.76, normal_axis="X",
+        mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
+    )
     # Tactical half-cover walls & armory weapon racks along extended guardhouse corridor
     for cx_g in (20.5, 27.5, 39.5):
         bm_add_box(bm_arch, (cx_g, -24.5, 0.56), (0.48, 2.8, 1.12), bevel=0.04, mat_idx=3)
@@ -6957,6 +7014,803 @@ def build_black_vault(tex: TextureLibrary) -> tuple[float, int]:
 
 
 # =============================================================================
+# Zone 9: Monumental Jedi Temple Starfighter Hangar Bay & SE Access Corridor
+# (temple_hangar.glb) — v1.11.0
+# Main Bay: X=[78.0, 126.0] (48m), Y=[-26.0, +26.0] (52m), Z=[0.0, 18.5]
+# SE Access Corridor: X=[56.0, 78.0] (22m), Y=[-28.0, -21.0] (7m), Z=[0.0, 5.8]
+# =============================================================================
+
+
+def _bm_add_hangar_umbilical_pylon(
+    bm: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    pos_xy: tuple[float, float],
+    yaw: float,
+    mat_steel: int,
+    mat_bronze: int,
+    mat_amber: int,
+    mat_cyan: int,
+) -> None:
+    """Film-reference beveled starfighter fuel/power umbilical pylon (~0.95m tall tactical cover)."""
+    cx, cy = pos_xy
+    rot_m = Matrix.Rotation(yaw, 4, "Z")
+
+    def to_w(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        v = rot_m @ Vector((lx, ly, lz))
+        return (cx + v.x, cy + v.y, v.z)
+
+    # Heavy chamfered deck anchor plinth
+    bm_add_box(bm, to_w(0.0, 0.0, 0.065), (0.78, 1.48, 0.13), bevel=0.035, mat_idx=mat_steel, rot_euler=(0.0, 0.0, yaw))
+    bm_add_box(bm, to_w(0.0, 0.0, 0.155), (0.68, 1.36, 0.06), bevel=0.02, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, yaw))
+    # Armored tapered central manifold housing
+    bm_add_box(bm, to_w(0.0, 0.0, 0.50), (0.56, 1.20, 0.64), bevel=0.04, mat_idx=mat_steel, rot_euler=(0.0, 0.0, yaw))
+    # Side cooling louver fins & bronze bumper rails
+    for sy_fin in (-0.42, -0.14, 0.14, 0.42):
+        bm_add_box(bm, to_w(0.0, sy_fin, 0.50), (0.62, 0.08, 0.46), bevel=0.015, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, yaw))
+    # Cantilevered sloped top telemetry hood (~0.95m total height)
+    bm_add_box(bm, to_w(0.0, 0.0, 0.875), (0.64, 1.28, 0.14), bevel=0.035, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, yaw))
+    # Backlit cyan diagnostic telemetry bar + warm amber status beacons on both ends
+    for sx_s in (-1.0, 1.0):
+        bm_add_box(bm, to_w(sx_s * 0.305, 0.0, 0.875), (0.04, 0.72, 0.055), bevel=0.008, mat_idx=mat_cyan, rot_euler=(0.0, 0.0, yaw))
+    for sy_b in (-0.54, 0.54):
+        bm_add_cylinder(bm, to_w(0.0, sy_b, 0.955), 0.055, 0.045, 0.04, segments=24, mat_idx=mat_steel)
+        bm_add_cylinder(bm, to_w(0.0, sy_b, 0.980), 0.038, 0.030, 0.025, segments=24, mat_idx=mat_amber)
+        # Flanged circular fuel/power coupler port + curved 24-seg umbilical hose loop
+        bm_add_cylinder(
+            bm, to_w(0.0, sy_b * 1.14, 0.56), 0.085, 0.072, 0.12, segments=24,
+            mat_idx=mat_bronze, rot_euler=(math.pi * 0.5, 0.0, yaw),
+        )
+        hose_pts = [
+            to_w(0.0, sy_b * 1.18, 0.56),
+            to_w(0.18, sy_b * 1.32, 0.50),
+            to_w(0.26, sy_b * 1.26, 0.30),
+            to_w(0.18, sy_b * 1.14, 0.16),
+            to_w(0.06, sy_b * 1.04, 0.12),
+        ]
+        _bm_add_tube_polyline(bm, hose_pts, radius=0.034, segments=24, mat_idx=mat_steel)
+    # Clean solid cover collider
+    bm_add_box(bm_col, to_w(0.0, 0.0, 0.48), (0.80, 1.50, 0.96), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, yaw))
+
+
+def _bm_add_hangar_flight_console(
+    bm: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    center_xyz: tuple[float, float, float],
+    yaw: float,
+    mat_steel: int,
+    mat_bronze: int,
+    mat_cyan: int,
+    mat_amber: int,
+) -> None:
+    """Sculpted Flight-Control Observation Bridge holo-tactical terminal station."""
+    cx, cy, cz = center_xyz
+    rot_m = Matrix.Rotation(yaw, 4, "Z")
+
+    def to_w(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        v = rot_m @ Vector((lx, ly, lz))
+        return (cx + v.x, cy + v.y, cz + v.z)
+
+    # Pedestal & angled bronze cheek panels
+    bm_add_box(bm, to_w(0.0, 0.0, 0.06), (0.92, 2.30, 0.12), bevel=0.025, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, yaw))
+    bm_add_box(bm, to_w(-0.08, 0.0, 0.46), (0.68, 2.08, 0.72), bevel=0.035, mat_idx=mat_steel, rot_euler=(0.0, 0.0, yaw))
+    for sy_c in (-1.04, 1.04):
+        bm_add_box(bm, to_w(0.0, sy_c, 0.56), (0.86, 0.14, 0.94), bevel=0.03, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, yaw))
+    # Sloped upper control desk facing East (+X) + backlit cyan tactical flight screen
+    eul_desk = (Euler((0.0, 0.0, yaw), "XYZ").to_matrix() @ Euler((0.0, math.radians(24.0), 0.0), "XYZ").to_matrix()).to_euler("XYZ")
+    bm_add_box(bm, to_w(0.04, 0.0, 0.92), (0.72, 2.18, 0.12), bevel=0.025, mat_idx=mat_steel, rot_euler=(eul_desk.x, eul_desk.y, eul_desk.z))
+    bm_add_box(bm, to_w(0.09, 0.0, 0.99), (0.44, 1.84, 0.035), bevel=0.008, mat_idx=mat_cyan, rot_euler=(eul_desk.x, eul_desk.y, eul_desk.z))
+    # Amber landing-clearance status pips flanking the main holo readout
+    for sy_p in (-0.86, 0.86):
+        bm_add_box(bm, to_w(-0.18, sy_p, 1.04), (0.10, 0.18, 0.04), bevel=0.008, mat_idx=mat_amber, rot_euler=(eul_desk.x, eul_desk.y, eul_desk.z))
+    # Vertical twin stanchions + hovering upper cyan holographic status visor
+    for sy_st in (-0.84, 0.84):
+        bm_add_cylinder(bm, to_w(0.28, sy_st, 1.18), 0.032, 0.026, 0.48, segments=24, mat_idx=mat_bronze)
+    bm_add_box(bm, to_w(0.28, 0.0, 1.40), (0.06, 1.76, 0.24), bevel=0.015, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, yaw))
+    bm_add_box(bm, to_w(0.24, 0.0, 1.40), (0.04, 1.62, 0.16), bevel=0.008, mat_idx=mat_cyan, rot_euler=(0.0, 0.0, yaw))
+    bm_add_box(bm_col, to_w(0.0, 0.0, 0.62), (0.96, 2.34, 1.24), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, yaw))
+
+
+def _bm_add_hangar_landing_bay(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    yaw_deg: float,
+    mat_wet: int,
+    mat_bronze: int,
+    mat_antique: int,
+    mat_steel: int,
+    mat_amber: int,
+    mat_scorch: int,
+    is_hero: bool = False,
+) -> None:
+    """Build an illuminated chamfered octagonal starfighter landing bay or raised hero launch turntable."""
+    cx, cy = center_xy
+    # Convert Godot yaw_deg (nose = +Z Godot -> Blender (sin(y), -cos(y))) into Blender XY heading angle
+    yr = math.radians(yaw_deg)
+    fwd_ang = math.atan2(-math.cos(yr), math.sin(yr))
+
+    if is_hero:
+        # Center Hero Launch Turntable (raised 0.04m chamfered octagonal bronze-rimmed dark-slate turntable + 8 beacons!)
+        bm_add_cylinder(bm, (cx, cy, 0.017), 5.62, 5.32, 0.034, segments=8, mat_idx=mat_antique, rot_euler=(0.0, 0.0, math.pi / 8.0))
+        bm_add_cylinder(bm, (cx, cy, 0.019), 5.08, 5.04, 0.038, segments=32, mat_idx=mat_bronze)
+        bm_add_cylinder(bm, (cx, cy, 0.0205), 4.68, 4.68, 0.041, segments=32, mat_idx=mat_wet)
+        # Subtle thruster scorch wear ring
+        bm_add_cylinder(bm, (cx - 0.55, cy, 0.043), 2.85, 2.45, 0.006, segments=28, mat_idx=mat_scorch)
+        # Radial bronze turntable alignment ribs
+        for k_sp in range(4):
+            ang_sp = k_sp * (math.pi * 0.25)
+            bm_add_box(bm, (cx, cy, 0.044), (9.1, 0.14, 0.008), bevel=0.003, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, ang_sp))
+        # Flanking glowing amber launch guide strips aligned straight East (+X)
+        for sy_g in (-2.55, 2.55):
+            bm_add_box(bm, (cx, cy + sy_g, 0.046), (6.4, 0.18, 0.012), bevel=0.004, mat_idx=mat_steel)
+            bm_add_box(bm, (cx, cy + sy_g, 0.050), (6.1, 0.09, 0.010), bevel=0.0, mat_idx=mat_amber)
+        # 8 Perimeter 24-segment Amber Approach Beacons!
+        for k_b in range(8):
+            ang_b = k_b * (math.pi * 0.25) + math.pi / 8.0
+            bx = cx + math.cos(ang_b) * 5.64
+            by = cy + math.sin(ang_b) * 5.64
+            bm_add_cylinder(bm, (bx, by, 0.035), 0.22, 0.16, 0.070, segments=24, mat_idx=mat_steel)
+            bm_add_cylinder(bm, (bx, by, 0.072), 0.115, 0.090, 0.032, segments=24, mat_idx=mat_amber)
+    else:
+        # Recessed chamfered octagonal brushed-bronze deck inlay & dark wet-slate pad
+        bm_add_cylinder(bm, (cx, cy, 0.006), 4.62, 4.54, 0.012, segments=8, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, fwd_ang + math.pi / 8.0))
+        bm_add_cylinder(bm, (cx, cy, 0.009), 4.24, 4.22, 0.012, segments=8, mat_idx=mat_wet, rot_euler=(0.0, 0.0, fwd_ang + math.pi / 8.0))
+        # Subtle thruster scorch wear apron
+        bm_add_cylinder(bm, (cx, cy, 0.013), 2.65, 2.25, 0.008, segments=28, mat_idx=mat_scorch)
+        # Parallel glowing amber guide lines aligned with the bay's launch vector
+        cf, sf = math.cos(fwd_ang), math.sin(fwd_ang)
+        rx_v, ry_v = -sf, cf
+        for lat in (-2.15, 2.15):
+            gx = cx + rx_v * lat
+            gy = cy + ry_v * lat
+            bm_add_box(bm, (gx, gy, 0.014), (5.8, 0.14, 0.010), bevel=0.003, mat_idx=mat_steel, rot_euler=(0.0, 0.0, fwd_ang))
+            bm_add_box(bm, (gx, gy, 0.018), (5.5, 0.075, 0.008), bevel=0.0, mat_idx=mat_amber, rot_euler=(0.0, 0.0, fwd_ang))
+        # Nose-out forward chevron marker
+        nx_c = cx + cf * 3.55
+        ny_c = cy + sf * 3.55
+        bm_add_box(bm, (nx_c, ny_c, 0.017), (0.28, 1.65, 0.010), bevel=0.004, mat_idx=mat_amber, rot_euler=(0.0, 0.0, fwd_ang))
+        # 4 Low-profile 24-seg corner deck tie-down approach beacons
+        for k_c in range(4):
+            ca = fwd_ang + k_c * (math.pi * 0.5) + math.pi * 0.25
+            bx = cx + math.cos(ca) * 4.52
+            by = cy + math.sin(ca) * 4.52
+            bm_add_cylinder(bm, (bx, by, 0.024), 0.16, 0.12, 0.048, segments=24, mat_idx=mat_steel)
+            bm_add_cylinder(bm, (bx, by, 0.050), 0.085, 0.068, 0.022, segments=24, mat_idx=mat_amber)
+
+
+def _bm_add_hangar_crane_bridge(
+    bm: bmesh.types.BMesh,
+    x_pos: float,
+    z_rail: float,
+    mat_steel: int,
+    mat_bronze: int,
+    mat_antique: int,
+    mat_amber: int,
+    mat_red: int,
+) -> None:
+    """High overhead Starfighter Maintenance Crane Bridge with wheeled hoist trolley & hazard strobes (visual only)."""
+    # Twin longitudinal crane runway I-beam rails hugging North/South walls (X=[85.5, 123.5], Y=±23.8)
+    for sy in (-1.0, 1.0):
+        ry = sy * 23.8
+        bm_add_box(bm, (104.5, ry, z_rail), (38.0, 0.52, 0.58), bevel=0.03, mat_idx=mat_steel)
+        bm_add_box(bm, (104.5, ry, z_rail + 0.30), (38.0, 0.68, 0.10), bevel=0.02, mat_idx=mat_bronze)
+        bm_add_box(bm, (104.5, ry, z_rail - 0.30), (38.0, 0.68, 0.10), bevel=0.02, mat_idx=mat_bronze)
+        # Cantilevered support corbels anchoring rail to wall piers
+        for px in (86.0, 94.0, 102.0, 110.0, 118.0, 123.0):
+            bm_add_box(bm, (px, sy * 24.8, z_rail - 0.52), (0.85, 2.2, 0.55), bevel=0.04, mat_idx=mat_bronze)
+        # End-truck bogie riding the runway rail at x_pos
+        bm_add_box(bm, (x_pos, ry, z_rail + 0.62), (3.4, 0.72, 0.52), bevel=0.04, mat_idx=mat_steel)
+        bm_add_box(bm, (x_pos, ry, z_rail + 0.90), (3.5, 0.78, 0.10), bevel=0.02, mat_idx=mat_antique)
+        for wx_off in (-1.25, 1.25):
+            bm_add_cylinder(
+                bm, (x_pos + wx_off, ry, z_rail + 0.44), 0.24, 0.24, 0.30, segments=24,
+                mat_idx=mat_bronze, rot_euler=(math.pi * 0.5, 0.0, 0.0),
+            )
+        # Aviation red warning strobe at each crane bogie end
+        bm_add_cylinder(bm, (x_pos, sy * 22.8, z_rail + 0.24), 0.12, 0.10, 0.18, segments=24, mat_idx=mat_red)
+
+    # Twin main steel bridge box-girders spanning Y=[-23.8, +23.8] at x_pos ± 0.95
+    z_girder = z_rail + 0.88
+    for sx_g in (-0.95, 0.95):
+        bm_add_box(bm, (x_pos + sx_g, 0.0, z_girder), (0.46, 48.2, 0.86), bevel=0.035, mat_idx=mat_steel)
+        bm_add_box(bm, (x_pos + sx_g, 0.0, z_girder + 0.46), (0.62, 48.2, 0.10), bevel=0.02, mat_idx=mat_bronze)
+        bm_add_box(bm, (x_pos + sx_g, 0.0, z_girder - 0.46), (0.62, 48.2, 0.10), bevel=0.02, mat_idx=mat_bronze)
+    # Cross-tie truss diaphragms & glowing amber underside hazard strips every 4.0m
+    for ty in range(-20, 21, 4):
+        bm_add_box(bm, (x_pos, float(ty), z_girder), (1.65, 0.26, 0.58), bevel=0.02, mat_idx=mat_bronze)
+        if ty % 8 == 0:
+            bm_add_box(bm, (x_pos, float(ty), z_girder - 0.50), (0.95, 0.22, 0.08), bevel=0.01, mat_idx=mat_amber)
+
+    # Sculpted Wheeled Hoist Trolley centered at (x_pos, +4.5) with 24-seg cable drum & suspended lifter beam
+    ty_tr = 4.5
+    z_tr = z_girder + 0.52
+    bm_add_box(bm, (x_pos, ty_tr, z_tr), (2.55, 3.20, 0.64), bevel=0.05, mat_idx=mat_steel)
+    bm_add_box(bm, (x_pos, ty_tr, z_tr + 0.36), (2.25, 2.70, 0.22), bevel=0.04, mat_idx=mat_antique)
+    # 4 flanged 24-seg trolley bogie wheels resting on the twin girders
+    for sx_w in (-0.95, 0.95):
+        for sy_w in (-1.20, 1.20):
+            bm_add_cylinder(
+                bm, (x_pos + sx_w, ty_tr + sy_w, z_girder + 0.54), 0.22, 0.22, 0.24, segments=24,
+                mat_idx=mat_bronze, rot_euler=(0.0, math.pi * 0.5, 0.0),
+            )
+    # 24-segment ribbed cable hoist drum & bronze drive motor housing underneath trolley
+    bm_add_cylinder(
+        bm, (x_pos, ty_tr, z_girder - 0.05), 0.34, 0.34, 1.65, segments=24,
+        mat_idx=mat_steel, rot_euler=(math.pi * 0.5, 0.0, 0.0),
+    )
+    bm_add_cylinder(
+        bm, (x_pos, ty_tr + 1.15, z_girder - 0.05), 0.28, 0.24, 0.52, segments=24,
+        mat_idx=mat_antique, rot_euler=(math.pi * 0.5, 0.0, 0.0),
+    )
+    # Twin steel hoist cables descending to magnetic starfighter lifting spreader bar (Z=10.9m, well above ships!)
+    z_spread = 10.90
+    cable_h = (z_girder - 0.32) - (z_spread + 0.22)
+    for sy_cb in (-0.65, 0.65):
+        bm_add_cylinder(bm, (x_pos, ty_tr + sy_cb, z_spread + 0.22 + cable_h * 0.5), 0.032, 0.032, cable_h, segments=24, mat_idx=mat_steel)
+        bm_add_cylinder(bm, (x_pos, ty_tr + sy_cb, z_spread + 0.24), 0.11, 0.09, 0.18, segments=24, mat_idx=mat_bronze)
+    bm_add_box(bm, (x_pos, ty_tr, z_spread), (0.68, 2.40, 0.34), bevel=0.04, mat_idx=mat_steel)
+    bm_add_box(bm, (x_pos, ty_tr, z_spread - 0.19), (0.76, 2.52, 0.08), bevel=0.02, mat_idx=mat_bronze)
+    for sy_l in (-0.95, 0.95):
+        bm_add_cylinder(bm, (x_pos, ty_tr + sy_l, z_spread - 0.24), 0.11, 0.09, 0.06, segments=24, mat_idx=mat_amber)
+
+
+def build_hangar(tex: TextureLibrary) -> tuple[float, int]:
+    print("\n=== Building Zone 9: Jedi Temple Starfighter Hangar Bay & SE Access Corridor (v1.11.0) ===")
+    clear_scene()
+    mats = build_shared_materials(tex)
+    mat_list = [
+        mats["slate_floor"],      # 0  Honed dark slate hangar deck
+        mats["terrace_deck"],     # 1  Glossy dark wet-stone landing bay pads & launch apron
+        mats["monolithic_warm"],  # 2  Warm monolithic Coruscant Temple stone interior walls
+        mats["terrace_facade"],   # 3  Dark weathered battered exterior Temple facade cladding
+        mats["bronze_gold"],      # 4  Dark brushed pewter-bronze ribs, arches, inlays & mullions
+        mats["antique_bronze"],   # 5  Warm antique bronze turntable bezel, crane & accent trim
+        mats["dark_steel"],       # 6  Gunmetal crane rails, blast lintel, louvers & umbilical manifolds
+        mats["marble_cream"],     # 7  Honed travertine stair treads, walkway inlays & mezzanine trim
+        mats["cloister_stone"],   # 8  Dark basalt SE Access Corridor stonework & vaulted ceiling coffers
+        mats["scorched_stone"],   # 9  Subtle thruster scorch aprons & battle scorch patches
+        mats["sconce_amber"],     # 10 Glowing amber guide lines, beacons, threshold strobes & sconces
+        mats["slit_crisp_white"], # 11 Overhead warm-white hangar bay luminaire strips
+        mats["holo_cyan_trim"],   # 12 Glowing cyan flight-control holo-tactical displays
+        mats["beacon_red"],       # 13 Red aviation hazard strobes on crane & launch aperture
+        mats["blast_door"],       # 14 Carved Temple blast doors inside portals
+        mats["red_marble"],       # 15 Crimson porphyry architectural pier accents
+    ]
+
+    bm_arch = bmesh.new()
+    bm_col = bmesh.new()
+    bm_st_vis = bmesh.new()
+    bm_st_col = bmesh.new()
+
+    # =========================================================================
+    # A. Honed Dark Slate Main Deck (X=[78.3, 126.4], Y=[-26.4, +26.4], Z=0.0)
+    #    + Cantilevered Exterior Launch Lip (X=[126.0, 129.2], Y=[-21.5, +21.5])
+    # =========================================================================
+    bm_add_box(bm_arch, (102.35, 0.0, -0.35), (48.10, 52.80, 0.70), bevel=0.02, mat_idx=0)
+    bm_add_box(bm_col, (102.35, 0.0, -0.35), (48.10, 52.80, 0.70), bevel=0.0, mat_idx=0)
+    # Monumental cantilevered structural under-plinth visible from Coruscant skyline & LAAT Pad
+    bm_add_box(bm_arch, (102.5, 0.0, -3.45), (45.8, 49.4, 5.50), bevel=0.28, mat_idx=3)
+    bm_add_box(bm_arch, (102.5, 0.0, -0.78), (48.4, 53.0, 0.24), bevel=0.04, mat_idx=4)
+
+    # Cantilevered Exterior Launch Lip (X=[126.0, 129.2], Y=[-21.6, +21.6], Z=0.0)
+    bm_add_box(bm_arch, (127.6, 0.0, -0.42), (3.4, 43.2, 0.84), bevel=0.06, mat_idx=1)
+    bm_add_box(bm_arch, (127.3, 0.0, -1.65), (2.6, 40.8, 1.70), bevel=0.14, mat_idx=3)
+    bm_add_box(bm_arch, (129.26, 0.0, -0.10), (0.20, 43.3, 0.26), bevel=0.03, mat_idx=4)
+    # Launch threshold bronze deck plate & 15 flush glowing amber threshold approach strobes along X=125.0
+    bm_add_box(bm_arch, (125.15, 0.0, 0.008), (1.30, 41.2, 0.016), bevel=0.004, mat_idx=6)
+    for k_st in range(15):
+        sy_st = -19.6 + k_st * 2.8
+        bm_add_box(bm_arch, (125.0, sy_st, 0.018), (0.58, 0.42, 0.022), bevel=0.008, mat_idx=4)
+        bm_add_box(bm_arch, (125.0, sy_st, 0.026), (0.38, 0.26, 0.016), bevel=0.004, mat_idx=10)
+
+    # Central Processional Launch Spine from Dojo Portal 1 (X=78.3) straight to Hero Launch Pad & Aperture
+    bm_add_box(bm_arch, (94.0, 0.0, 0.005), (30.8, 5.20, 0.010), bevel=0.0, mat_idx=1)
+    for sy_sp in (-2.68, 2.68):
+        bm_add_box(bm_arch, (101.8, sy_sp, 0.008), (46.2, 0.26, 0.014), bevel=0.005, mat_idx=4)
+        bm_add_box(bm_arch, (93.2, sy_sp * 0.72, 0.011), (13.4, 0.085, 0.010), bevel=0.0, mat_idx=10)
+    # Forward launch centerline strobe dashes from Hero Pad (X=114.6) to East Threshold (X=124.4)
+    for dx_dash in (115.6, 117.8, 120.0, 122.2, 124.0):
+        bm_add_box(bm_arch, (dx_dash, 0.0, 0.011), (1.35, 0.26, 0.012), bevel=0.004, mat_idx=6)
+        bm_add_box(bm_arch, (dx_dash, 0.0, 0.015), (1.15, 0.11, 0.008), bevel=0.0, mat_idx=10)
+    # Beveled bronze threshold strips bridging Zone seams at X=78.30 & X=56.30 (zero Z-fighting!)
+    bm_add_box(bm_arch, (78.32, 0.0, 0.006), (0.78, 4.72, 0.012), bevel=0.004, mat_idx=4)
+    bm_add_box(bm_arch, (78.32, -23.5, 0.006), (0.78, 4.12, 0.012), bevel=0.004, mat_idx=4)
+    bm_add_box(bm_arch, (56.32, -24.5, 0.006), (0.78, 4.12, 0.012), bevel=0.004, mat_idx=4)
+
+    # 7 Illuminated Starfighter Landing Bays (6 Flank Bays + Center Hero Launch Turntable!)
+    flank_bays = [
+        ((91.0, 15.0), 62.0),
+        ((103.5, 15.0), 66.0),
+        ((115.5, 14.2), 72.0),
+        ((91.0, -15.0), 118.0),
+        ((103.5, -15.0), 114.0),
+        ((115.5, -14.2), 108.0),
+    ]
+    for b_xy, b_yaw in flank_bays:
+        _bm_add_hangar_landing_bay(
+            bm_arch, b_xy, b_yaw,
+            mat_wet=1, mat_bronze=4, mat_antique=5, mat_steel=6, mat_amber=10, mat_scorch=9, is_hero=False,
+        )
+    _bm_add_hangar_landing_bay(
+        bm_arch, (108.5, 0.0), 90.0,
+        mat_wet=1, mat_bronze=4, mat_antique=5, mat_steel=6, mat_amber=10, mat_scorch=9, is_hero=True,
+    )
+
+    # Subtle battle scorch floor patches beneath Hangar fire anchors (SW Bay & North Crate bay)
+    bm_add_cylinder(bm_arch, (84.5, -18.5, 0.010), 2.45, 2.05, 0.012, segments=24, mat_idx=9)
+    bm_add_cylinder(bm_arch, (97.8, 22.0, 0.010), 1.90, 1.55, 0.012, segments=24, mat_idx=9)
+
+    # 10 Low Sculpted Fuel/Power Umbilical Pylons (~0.95m tall tactical cover, safely clear of ships, droids & stairs!)
+    umbilical_specs = [
+        ((97.25, 19.4), 0.0),
+        ((109.5, 19.4), 0.0),
+        ((121.2, 18.2), math.radians(-18.0)),
+        ((97.25, -19.4), math.pi),
+        ((109.5, -19.4), math.pi),
+        ((121.2, -18.2), math.radians(198.0)),
+        ((101.2, 5.8), math.pi * 0.5),
+        ((101.2, -5.8), -math.pi * 0.5),
+        ((116.5, 5.6), math.pi * 0.5),
+        ((116.5, -5.6), -math.pi * 0.5),
+    ]
+    for u_xy, u_yaw in umbilical_specs:
+        _bm_add_hangar_umbilical_pylon(
+            bm_arch, bm_col, u_xy, u_yaw,
+            mat_steel=6, mat_bronze=4, mat_amber=10, mat_cyan=12,
+        )
+
+    # =========================================================================
+    # B. Vaulted Cathedral-Hangar Roof (Z=14.5..18.5), 6 Arched 24-Seg Ribs,
+    #    Side Buttressed Walls (Y=±26.0) & Exterior Battered Facade Cladding
+    # =========================================================================
+    # North & South Perimeter Walls (interior monolithic_warm + exterior battered terrace_facade)
+    for sy in (-1.0, 1.0):
+        # Interior wall shell (Y = ±26.35, Z = [0.0, 15.2])
+        bm_add_box(bm_arch, (102.2, sy * 26.35, 7.60), (48.4, 0.70, 15.2), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_col, (102.2, sy * 26.35, 7.60), (48.4, 0.78, 15.2), bevel=0.0, mat_idx=0)
+        # Exterior dark weathered battered Temple facade cladding + cornice (cohesive from Terrace & skyline!)
+        bm_add_box(bm_arch, (102.2, sy * 27.10, 8.00), (49.2, 0.90, 16.0), bevel=0.08, mat_idx=3)
+        bm_add_box(bm_arch, (102.2, sy * 27.25, 16.05), (49.6, 1.35, 0.72), bevel=0.06, mat_idx=4)
+        # Continuous lower armored steel & bronze bumper dado along interior side walls (Z=0..1.55)
+        bm_add_box(bm_arch, (102.2, sy * 25.86, 0.78), (47.4, 0.30, 1.56), bevel=0.03, mat_idx=6)
+        bm_add_box(bm_arch, (102.2, sy * 25.72, 1.58), (47.4, 0.36, 0.14), bevel=0.02, mat_idx=4)
+        # Upper warm horizontal architectural cornice & indirect bronze frieze (Z=10.8)
+        bm_add_box(bm_arch, (102.2, sy * 25.78, 10.80), (47.4, 0.44, 0.38), bevel=0.03, mat_idx=4)
+        # Sloped exterior Temple buttress ribs every 8.0m along North & South facades
+        for bx_ext in (82.0, 90.0, 98.0, 106.0, 114.0, 122.0):
+            bm_add_box(
+                bm_arch, (bx_ext, sy * 28.05, 7.80), (1.20, 1.65, 15.6),
+                bevel=0.08, mat_idx=3, rot_euler=(sy * math.radians(5.5), 0.0, 0.0),
+            )
+            bm_add_box(bm_arch, (bx_ext, sy * 28.65, 0.55), (1.42, 1.60, 1.10), bevel=0.05, mat_idx=4)
+
+        # Recessed architectural wall ventilation louver bays & amber sconce headers between piers
+        for bay_x in (90.0, 98.0, 106.0, 114.0, 121.5):
+            # Framed steel louver recess (Z=3.2..8.6)
+            bm_add_box(bm_arch, (bay_x, sy * 25.92, 5.90), (5.20, 0.24, 5.40), bevel=0.03, mat_idx=8)
+            for s_post in (-2.55, 0.0, 2.55):
+                bm_add_box(bm_arch, (bay_x + s_post, sy * 25.78, 5.90), (0.24, 0.28, 5.50), bevel=0.02, mat_idx=4)
+            # Real 3D angled dark-steel ventilation louver slats
+            for lz_i in range(9):
+                lz = 3.55 + lz_i * 0.58
+                bm_add_box(
+                    bm_arch, (bay_x, sy * 25.82, lz), (4.86, 0.20, 0.14),
+                    bevel=0.012, mat_idx=6, rot_euler=(sy * math.radians(24.0), 0.0, 0.0),
+                )
+            # Glowing warm-amber horizontal architectural valance bar above each bay
+            bm_add_box(bm_arch, (bay_x, sy * 25.74, 9.25), (4.80, 0.14, 0.22), bevel=0.015, mat_idx=10)
+
+    # 6 Monumental 24-Segment Vaulted Arched Brushed-Bronze & Stone Roof Ribs + Grounded Wall Piers
+    rib_xs = (86.0, 94.0, 102.0, 110.0, 118.0, 125.0)
+    for rx in rib_xs:
+        for sy in (-1.0, 1.0):
+            # Multi-layered interior structural wall pier supporting arch spring
+            bm_add_box(bm_arch, (rx, sy * 25.45, 7.00), (1.35, 1.25, 14.0), bevel=0.06, mat_idx=2)
+            bm_add_box(bm_col, (rx, sy * 25.45, 7.00), (1.40, 1.30, 14.0), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_arch, (rx, sy * 25.20, 0.65), (1.62, 1.65, 1.30), bevel=0.05, mat_idx=4)
+            # Crimson porphyry Temple accent pilaster inset echoing Grand Hall & Dojo!
+            bm_add_box(bm_arch, (rx, sy * 24.80, 7.20), (0.68, 0.22, 11.4), bevel=0.03, mat_idx=15)
+            # Vertical glowing amber wall-wash sconce strips on pier faces (Z=2.6..5.6)
+            bm_add_box(bm_arch, (rx, sy * 24.66, 4.10), (0.20, 0.10, 2.85), bevel=0.015, mat_idx=10)
+            # Bronze upper corbel capital flaring into vaulted rib spring
+            bm_add_box(bm_arch, (rx, sy * 25.05, 13.45), (1.68, 1.85, 0.90), bevel=0.06, mat_idx=4)
+
+        # Monumental 24-segment curved stone & nested brushed-bronze roof arch ribs spanning Y=[-26, +26]
+        bm_add_arch_rib(
+            bm_arch, (rx, 0.0, 13.80), span_x=52.0, rise_z=4.40,
+            depth_y=1.28, thickness=0.78, axis="Y", segments=24, pointed=False, mat_idx=2,
+        )
+        bm_add_arch_rib(
+            bm_arch, (rx, 0.0, 13.72), span_x=51.5, rise_z=4.22,
+            depth_y=0.68, thickness=0.28, axis="Y", segments=24, pointed=False, mat_idx=4,
+        )
+        bm_add_arch_rib(
+            bm_arch, (rx, 0.0, 13.66), span_x=51.2, rise_z=4.14,
+            depth_y=0.24, thickness=0.14, axis="Y", segments=24, pointed=False, mat_idx=6,
+        )
+
+    # Watertight 24-Segment Curved Vaulted Roof Shell (interior dark coffered stone + exterior battered Temple roof!)
+    vault_segs = 24
+    x0_v, x1_v = 78.0, 126.4
+    inner_0, inner_1 = [], []
+    outer_0, outer_1 = [], []
+    for i in range(vault_segs + 1):
+        t = i / float(vault_segs)
+        ang = math.pi * (1.0 - t)  # pi (-Y) -> 0 (+Y)
+        yi = math.cos(ang) * 26.20
+        zi = 14.38 + math.sin(ang) * 4.36
+        # Smooth stepped battered exterior roof silhouette (parapet Z=16.0 sloping up to flat Temple crown Z=19.25)
+        yo = math.cos(ang) * 27.35
+        if abs(yo) >= 14.5:
+            frac = (27.35 - abs(yo)) / (27.35 - 14.5)
+            zo = 16.05 + frac * 3.20
+        else:
+            zo = 19.25
+        inner_0.append(bm_arch.verts.new((x0_v, yi, zi)))
+        inner_1.append(bm_arch.verts.new((x1_v, yi, zi)))
+        outer_0.append(bm_arch.verts.new((x0_v, yo, zo)))
+        outer_1.append(bm_arch.verts.new((x1_v, yo, zo)))
+    for i in range(vault_segs):
+        # Interior vaulted ceiling soffit (faces downward into Hangar)
+        f_in = bm_arch.faces.new((inner_0[i], inner_1[i], inner_1[i + 1], inner_0[i + 1]))
+        f_in.material_index = 8
+        # Exterior Temple battered roof cladding (faces upward/outward to Coruscant sky)
+        f_out = bm_arch.faces.new((outer_0[i], outer_0[i + 1], outer_1[i + 1], outer_1[i]))
+        f_out.material_index = 3
+        # West & East watertight vault gable end-caps between inner arch & outer roof
+        f_w = bm_arch.faces.new((inner_0[i], inner_0[i + 1], outer_0[i + 1], outer_0[i]))
+        f_w.material_index = 3
+        f_e = bm_arch.faces.new((inner_1[i], outer_1[i], outer_1[i + 1], inner_1[i + 1]))
+        f_e.material_index = 3
+    # Close side wall roof soffit ledges at i=0 (-Y) and i=vault_segs (+Y)
+    bm_arch.faces.new((inner_0[0], outer_0[0], outer_1[0], inner_1[0])).material_index = 3
+    bm_arch.faces.new((inner_0[-1], inner_1[-1], outer_1[-1], outer_0[-1])).material_index = 3
+    # Exterior bronze crown trim rails running along roof ridge (Y=±14.5, Z=19.25)
+    for sy_r in (-14.5, 14.5):
+        bm_add_box(bm_arch, (102.2, sy_r, 19.32), (48.8, 0.55, 0.30), bevel=0.04, mat_idx=4)
+
+    # Longitudinal Coffered Purlin Beams & Overhead Glowing Hangar Strip Luminaires + Exhaust Grilles
+    for py_p in (-17.5, -9.2, 0.0, 9.2, 17.5):
+        p_ang = math.acos(max(-1.0, min(1.0, py_p / 26.0)))
+        pz = 14.20 + math.sin(p_ang) * 4.30
+        bm_add_box(bm_arch, (102.2, py_p, pz), (47.4, 0.62, 0.52), bevel=0.03, mat_idx=4)
+    # Glowing recessed warm-white & amber overhead hangar luminaire bays + exhaust grilles
+    for bay_x in (82.0, 90.0, 98.0, 106.0, 114.0, 121.5):
+        for ly_l in (-13.4, 0.0, 13.4):
+            l_ang = math.acos(max(-1.0, min(1.0, ly_l / 26.0)))
+            lz = 14.28 + math.sin(l_ang) * 4.32
+            tilt_x = math.atan2(-ly_l, 26.0 * max(0.2, math.sin(l_ang))) * 0.45
+            # Dark steel luminaire housing frame
+            bm_add_box(bm_arch, (bay_x, ly_l, lz), (5.6, 1.45, 0.28), bevel=0.03, mat_idx=6, rot_euler=(tilt_x, 0.0, 0.0))
+            # Crisp glowing overhead hangar strip diffuser + warm amber twin accent bars
+            bm_add_box(bm_arch, (bay_x, ly_l, lz - 0.14), (5.1, 0.72, 0.08), bevel=0.01, mat_idx=11, rot_euler=(tilt_x, 0.0, 0.0))
+            for sy_acc in (-0.54, 0.54):
+                bm_add_box(bm_arch, (bay_x, ly_l + sy_acc, lz - 0.12), (5.2, 0.10, 0.06), bevel=0.008, mat_idx=10, rot_euler=(tilt_x, 0.0, 0.0))
+        # Recessed ceiling ventilation exhaust grilles at Y=±4.6
+        for gy_v in (-4.6, 4.6):
+            g_ang = math.acos(max(-1.0, min(1.0, gy_v / 26.0)))
+            gz = 14.32 + math.sin(g_ang) * 4.32
+            bm_add_box(bm_arch, (bay_x, gy_v, gz), (4.4, 2.2, 0.22), bevel=0.02, mat_idx=6)
+            for gs_i in range(-2, 3):
+                bm_add_box(bm_arch, (bay_x + gs_i * 0.76, gy_v, gz - 0.12), (0.14, 1.95, 0.10), bevel=0.01, mat_idx=4)
+
+    # High Overhead Starfighter Maintenance Crane Bridge at X=102.0, Z=13.4m (visual only!)
+    _bm_add_hangar_crane_bridge(
+        bm_arch, x_pos=102.0, z_rail=13.40,
+        mat_steel=6, mat_bronze=4, mat_antique=5, mat_amber=10, mat_red=13,
+    )
+
+    # =========================================================================
+    # C. West Wall (X=78.40), Dual Seamless Portals, West Flight-Control
+    #    Mezzanine (X=[78.76, 86.2], Z=4.60), Overhead Bridge & Twin Stairs
+    # =========================================================================
+    # West wall spans X=[78.04, 78.76] (zero Z-fighting with Dojo East wall [78.00, 78.70]!)
+    # Open at Portal 1 (Dojo: Y=[-2.3, +2.3], Z=[0, 4.5]) and SE Corridor Portal (Y=[-25.5, -21.5], Z=[0, 4.15])
+    for y0_w, y1_w in ((-26.4, -25.5), (-21.5, -2.3), (2.3, 26.4)):
+        bm_add_box(bm_arch, (78.40, 0.5 * (y0_w + y1_w), 7.20), (0.72, y1_w - y0_w, 14.40), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_col, (78.40, 0.5 * (y0_w + y1_w), 7.20), (0.72, y1_w - y0_w, 14.40), bevel=0.0, mat_idx=0)
+    # Lintel above Portal 1 (Dojo: Z=4.50..14.40) & Lintel above SE Corridor Portal (Z=4.15..14.40)
+    bm_add_box(bm_arch, (78.40, 0.0, 9.45), (0.72, 4.70, 9.90), bevel=0.02, mat_idx=2)
+    bm_add_box(bm_col, (78.40, 0.0, 9.45), (0.72, 4.70, 9.90), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (78.40, -23.5, 9.275), (0.72, 4.10, 10.25), bevel=0.02, mat_idx=2)
+    bm_add_box(bm_col, (78.40, -23.5, 9.275), (0.72, 4.10, 10.25), bevel=0.0, mat_idx=0)
+    # Watertight closed-manifold West gable prism closing Z=[14.00 .. outer_roof(Y)] with ZERO leaks & outward normals!
+    g_segs = 24
+    g_bot_w, g_top_w, g_bot_e, g_top_e = [], [], [], []
+    for i in range(g_segs + 1):
+        ang = math.pi * (1.0 - i / float(g_segs))
+        gy = math.cos(ang) * 26.85
+        if abs(gy) >= 14.5:
+            frac = max(0.0, (27.35 - abs(gy)) / (27.35 - 14.5))
+            gz = 16.05 + frac * 3.15
+        else:
+            gz = 19.20
+        g_bot_w.append(bm_arch.verts.new((78.00, gy, 13.90)))
+        g_top_w.append(bm_arch.verts.new((78.00, gy, gz)))
+        g_bot_e.append(bm_arch.verts.new((78.76, gy, 13.90)))
+        g_top_e.append(bm_arch.verts.new((78.76, gy, gz)))
+    for i in range(g_segs):
+        bm_arch.faces.new((g_bot_e[i], g_bot_e[i + 1], g_top_e[i + 1], g_top_e[i])).material_index = 2
+        bm_arch.faces.new((g_bot_w[i], g_top_w[i], g_top_w[i + 1], g_bot_w[i + 1])).material_index = 3
+        bm_arch.faces.new((g_top_w[i], g_top_e[i], g_top_e[i + 1], g_top_w[i + 1])).material_index = 3
+        bm_arch.faces.new((g_bot_w[i], g_bot_w[i + 1], g_bot_e[i + 1], g_bot_e[i])).material_index = 2
+    bm_arch.faces.new((g_bot_w[0], g_bot_e[0], g_top_e[0], g_top_w[0])).material_index = 3
+    bm_arch.faces.new((g_bot_w[-1], g_top_w[-1], g_top_e[-1], g_bot_e[-1])).material_index = 3
+    # Cohesive dark weathered exterior Temple cladding on exposed West flank wings (outside Dojo Y=[-18.4,+18.4] & Corridor!)
+    bm_add_box(bm_arch, (77.96, 22.8, 8.0), (0.16, 8.8, 16.0), bevel=0.04, mat_idx=3)
+    bm_add_box(bm_arch, (77.96, -22.8, 11.0), (0.16, 8.8, 10.0), bevel=0.04, mat_idx=3)
+    bm_add_box(bm_arch, (77.96, -19.6, 3.0), (0.16, 2.4, 6.0), bevel=0.04, mat_idx=3)
+
+    # Hangar-side Monumental Arched Surround framing Dojo Portal 1 (X=78.76..79.28, clear Y=[-2.3,+2.3], Z=[0,4.32])
+    for sy_p1 in (-1.0, 1.0):
+        bm_add_box(bm_arch, (79.00, sy_p1 * 2.66, 2.15), (0.52, 0.72, 4.30), bevel=0.05, mat_idx=2)
+        bm_add_box(bm_arch, (79.02, sy_p1 * 2.38, 2.15), (0.56, 0.18, 4.30), bevel=0.025, mat_idx=4)
+        bm_add_box(bm_arch, (79.06, sy_p1 * 2.66, 0.36), (0.64, 0.90, 0.72), bevel=0.04, mat_idx=4)
+        bm_add_box(bm_arch, (79.28, sy_p1 * 2.70, 2.25), (0.12, 0.24, 1.15), bevel=0.02, mat_idx=10)
+    bm_add_arch_rib(bm_arch, (79.00, 0.0, 2.68), span_x=4.60, rise_z=1.64, depth_y=0.52, thickness=0.52, axis="Y", segments=24, mat_idx=4)
+    # Full Temple Portal Frame on SE Hangar Access Corridor Portal (X=78.40, Y=-23.5, width=4.0, height=4.15)
+    bm_add_temple_portal_frame(
+        bm_arch, bm_col, (78.40, -23.5, 0.0),
+        width=4.0, height=4.15, wall_thick=0.76, normal_axis="X",
+        mat_stone=2, mat_bronze=4, mat_door=14, mat_sconce=10, open_doors=True,
+    )
+
+    # Upper West Wall Cathedral Articulation (pilasters + warm amber vertical light slits Z=6.2..13.5)
+    for wy_sl in (-19.0, -13.0, -7.0, 0.0, 7.0, 13.0, 19.0):
+        bm_add_box(bm_arch, (78.92, wy_sl, 10.6), (0.44, 0.92, 9.6), bevel=0.04, mat_idx=4)
+        if abs(wy_sl) > 1.0:
+            bm_add_box(bm_arch, (78.88, wy_sl - (3.0 if wy_sl > 0 else -3.0), 10.8), (0.14, 0.26, 4.8), bevel=0.015, mat_idx=10)
+    # Grand Jedi Hangar Wing Emblem Wall Frame high on West Wall center (Z=11.6)
+    bm_add_torus_ring(bm_arch, (78.95, 0.0, 12.2), 2.35, 0.16, major_segs=36, minor_segs=24, mat_idx=5, rot_euler=(0.0, math.pi * 0.5, 0.0))
+    bm_add_torus_ring(bm_arch, (78.98, 0.0, 12.2), 1.65, 0.10, major_segs=36, minor_segs=24, mat_idx=4, rot_euler=(0.0, math.pi * 0.5, 0.0))
+
+    # West Flight-Control Mezzanine Deck (Z=4.60) with Contoured Central Observation Bridge Prow:
+    # - Central Flight-Control Bridge Prow: X=[78.76, 86.20], Y=[-7.6, +7.6] (cantilevered proud over Hangar Bay!)
+    # - Recessed Side Gallery Walkways: X=[78.76, 81.80], Y=[-18.2, -7.6] & [+7.6, +19.4] (3.04m wide walkable!)
+    # - North & South Stair Landing Wings: X=[78.76, 86.20], Y=[-25.8, -18.2] & [+19.4, +25.8]
+    mezz_decks = [
+        (78.76, 86.20, -25.8, -18.2, 0.40),  # South stair landing wing
+        (78.76, 81.80, -18.2, -7.6,  0.40),  # South recessed gallery walkway
+        (78.76, 86.20, -7.6,   7.6,  0.28),  # Central Flight-Control Bridge prow (sleek 0.28m span over Dojo portal!)
+        (78.76, 81.80,  7.6,  19.4,  0.40),  # North recessed gallery walkway
+        (78.76, 86.20,  19.4, 25.8,  0.40),  # North stair landing wing
+    ]
+    for x0_m, x1_m, y0_m, y1_m, th_m in mezz_decks:
+        cx_m, sx_m = 0.5 * (x0_m + x1_m), x1_m - x0_m
+        cy_m, sy_m = 0.5 * (y0_m + y1_m), y1_m - y0_m
+        bm_add_box(bm_arch, (cx_m, cy_m, 4.60 - th_m * 0.5), (sx_m, sy_m, th_m), bevel=0.03, mat_idx=0)
+        bm_add_box(bm_col, (cx_m, cy_m, 4.60 - th_m * 0.5), (sx_m, sy_m, th_m), bevel=0.0, mat_idx=0)
+        # Beveled brushed-bronze fascia cornice along exposed East deck lip
+        bm_add_box(bm_arch, (x1_m + 0.06, cy_m, 4.44), (0.32, sy_m + 0.16, 0.40), bevel=0.035, mat_idx=4)
+    # Recessed honed travertine central walkway strip running along the West gallery spine (X=[79.6, 81.2])
+    bm_add_box(bm_arch, (80.40, 0.0, 4.606), (1.60, 50.6, 0.012), bevel=0.0, mat_idx=7)
+    bm_add_box(bm_arch, (83.40, 0.0, 4.606), (3.80, 14.2, 0.012), bevel=0.0, mat_idx=7)
+
+    # Sculpted Mezzanine Support Columns (wide open under Y=[-6.5,+6.5] Dojo portal, Y=[-25.8,-20.5] SE Corridor exit & burning_debris!)
+    mezz_cols = [
+        (85.65, -7.2),
+        (85.65,  7.2),
+        (81.40, -13.0),
+        (81.40, -18.4),
+        (81.40,  13.5),
+        (85.65,  19.8),
+    ]
+    for cx_col, cy_col in mezz_cols:
+        bm_add_revolved_profile(
+            bm_arch, (cx_col, cy_col),
+            [(0.58, 0.0), (0.52, 0.36), (0.40, 0.72), (0.36, 3.85), (0.50, 4.22)],
+            segments=24, mat_idx=4,
+        )
+        bm_add_cylinder(bm_arch, (cx_col, cy_col, 2.25), 0.38, 0.36, 2.95, segments=24, mat_idx=15)
+        bm_add_cylinder(bm_col, (cx_col, cy_col, 2.15), 0.48, 0.42, 4.30, segments=12, mat_idx=0)
+        bm_add_cylinder(bm_arch, (cx_col - 0.42, cy_col, 3.30), 0.06, 0.12, 0.24, segments=24, mat_idx=10)
+    # Grand bronze archway soffit frame marking the central Dojo->Hangar opening under the Flight Control Bridge!
+    bm_add_arch_rib(bm_arch, (85.95, 0.0, 2.85), span_x=13.6, rise_z=1.45, depth_y=0.68, thickness=0.34, axis="Y", segments=24, mat_idx=4)
+
+    # Flight-Control Observation Bridge Overhead Structure (Y=[-7.6, +7.6], X=[78.8, 86.7], Z=[4.60, 8.75])
+    # Cantilevered forward observation deck brow & low beveled console bulkhead
+    bm_add_box(bm_arch, (86.42, 0.0, 4.50), (0.64, 15.6, 0.34), bevel=0.04, mat_idx=6)
+    bm_add_box(bm_arch, (86.52, 0.0, 5.04), (0.34, 15.4, 0.88), bevel=0.04, mat_idx=4)
+    bm_add_box(bm_col, (86.52, 0.0, 5.15), (0.42, 15.4, 1.10), bevel=0.0, mat_idx=0)
+    # Overhanging brushed-bronze control bridge roof canopy (Z=8.35..8.82)
+    bm_add_box(bm_arch, (83.15, 0.0, 8.58), (8.60, 16.0, 0.46), bevel=0.05, mat_idx=4)
+    bm_add_box(bm_arch, (83.20, 0.0, 8.32), (7.80, 15.0, 0.10), bevel=0.02, mat_idx=6)
+    bm_add_box(bm_arch, (84.60, 0.0, 8.26), (0.32, 13.6, 0.06), bevel=0.01, mat_idx=11)
+    # 7 Angled outward-raked brushed-bronze structural window mullions spanning bulkhead to canopy brow
+    for my_m in (-7.2, -4.8, -2.4, 0.0, 2.4, 4.8, 7.2):
+        bm_add_box(
+            bm_arch, (86.88, my_m, 6.95), (0.28, 0.24, 3.25),
+            bevel=0.025, mat_idx=4, rot_euler=(0.0, math.radians(12.0), 0.0),
+        )
+        bm_add_box(
+            bm_arch, (86.72, my_m, 6.95), (0.10, 0.10, 3.10),
+            bevel=0.01, mat_idx=6, rot_euler=(0.0, math.radians(12.0), 0.0),
+        )
+    # Open glazed-style bronze flank mullions on North & South prow sides (X=[81.8, 86.5], Y=±7.60 — ZERO opaque wall blocking views!)
+    for sy_br in (-7.60, 7.60):
+        bm_add_box(bm_arch, (84.15, sy_br, 5.04), (4.70, 0.28, 0.88), bevel=0.03, mat_idx=4)
+        bm_add_box(bm_col, (84.15, sy_br, 5.14), (4.75, 0.34, 1.08), bevel=0.0, mat_idx=0)
+        for mx_fl in (82.0, 84.3):
+            bm_add_box(bm_arch, (mx_fl, sy_br, 6.90), (0.22, 0.22, 3.30), bevel=0.02, mat_idx=4)
+        # Subtle glowing cyan prow accent stripe along exterior bridge fascia
+        bm_add_box(bm_arch, (84.20, sy_br + (0.15 if sy_br > 0 else -0.15), 4.46), (4.40, 0.06, 0.10), bevel=0.01, mat_idx=12)
+    # 3 Glowing Cyan Holo-Tactical Flight Control Consoles inside the Observation Bridge (clear of gold droid at (83.2, 5.2, 4.6)!)
+    for cy_con in (-4.4, 0.0, 4.4):
+        _bm_add_hangar_flight_console(
+            bm_arch, bm_col, (85.10, cy_con, 4.60), yaw=0.0,
+            mat_steel=6, mat_bronze=4, mat_cyan=12, mat_amber=10,
+        )
+
+    # Open-Rail Brushed-Bronze Mezzanine Gallery Balustrades hugging exact contoured deck edges (+ solid colliders!)
+    # Gaps strictly at North stair top landing Y=[+21.4, +24.2] & South stair top landing Y=[-21.2, -18.8]
+    def _add_mezz_rail_y(rx_rail: float, y0_b: float, y1_b: float) -> None:
+        seg_len = y1_b - y0_b
+        ym = 0.5 * (y0_b + y1_b)
+        bm_add_box(bm_arch, (rx_rail, ym, 4.72), (0.26, seg_len, 0.24), bevel=0.03, mat_idx=4)
+        bm_add_box(bm_arch, (rx_rail, ym, 5.16), (0.09, seg_len, 0.07), bevel=0.012, mat_idx=6)
+        bm_add_box(bm_arch, (rx_rail, ym, 5.54), (0.16, seg_len + 0.08, 0.09), bevel=0.02, mat_idx=4)
+        n_st = max(2, int(round(seg_len / 2.6)) + 1)
+        for ks in range(n_st):
+            ys = y0_b + (seg_len * ks / max(1, n_st - 1))
+            bm_add_box(bm_arch, (rx_rail, ys, 5.10), (0.13, 0.13, 0.86), bevel=0.02, mat_idx=4)
+        bm_add_box(bm_col, (rx_rail, ym, 5.14), (0.32, seg_len, 1.08), bevel=0.0, mat_idx=0)
+
+    def _add_mezz_rail_x(ry_rail: float, x0_b: float, x1_b: float) -> None:
+        seg_len = x1_b - x0_b
+        xm = 0.5 * (x0_b + x1_b)
+        bm_add_box(bm_arch, (xm, ry_rail, 4.72), (seg_len, 0.26, 0.24), bevel=0.03, mat_idx=4)
+        bm_add_box(bm_arch, (xm, ry_rail, 5.16), (seg_len, 0.09, 0.07), bevel=0.012, mat_idx=6)
+        bm_add_box(bm_arch, (xm, ry_rail, 5.54), (seg_len + 0.08, 0.16, 0.09), bevel=0.02, mat_idx=4)
+        for xs in (x0_b, 0.5 * (x0_b + x1_b), x1_b):
+            bm_add_box(bm_arch, (xs, ry_rail, 5.10), (0.13, 0.13, 0.86), bevel=0.02, mat_idx=4)
+        bm_add_box(bm_col, (xm, ry_rail, 5.14), (seg_len, 0.32, 1.08), bevel=0.0, mat_idx=0)
+
+    _add_mezz_rail_y(86.10, -25.6, -21.25)   # South landing edge (South of South stair)
+    _add_mezz_rail_y(86.10, -18.75, -18.20)  # South landing short return corner
+    _add_mezz_rail_x(-18.20, 81.70, 86.10)   # Step-in return rail to South recessed gallery
+    _add_mezz_rail_y(81.70, -18.20, -7.65)   # South recessed gallery railing (leaves (82.5,-11.5,5.4) 100% clear!)
+    _add_mezz_rail_y(81.70,  7.65,  19.40)   # North recessed gallery railing
+    _add_mezz_rail_x(19.40,  81.70, 86.10)   # Step-out return rail to North landing wing
+    _add_mezz_rail_y(86.10,  19.40, 21.45)   # North landing edge (South of North stair)
+    _add_mezz_rail_y(86.10,  24.15, 25.60)   # North landing edge (North of North stair)
+
+    # Twin Walkable Stone-and-Bronze Mezzanine Stairs (X=95.0, Z=0.0 -> X=86.2, Z=4.60)
+    # North Stair hugs North wall at Y=+22.8; South Stair at Y=-20.0 (100% clear of SE Corridor Portal Y=[-25.5,-21.5] & Ship Bay S1!)
+    bm_add_stair_flight(
+        bm_st_vis, bm_st_col,
+        (95.0, 22.8, 0.0), (86.2, 22.8, 4.60),
+        width=2.4, step_count=16, mat_tread=7, mat_trim=4,
+        add_balustrades=True, balustrade_height=0.98, balustrade_thick=0.26,
+    )
+    bm_add_stair_flight(
+        bm_st_vis, bm_st_col,
+        (95.0, -20.0, 0.0), (86.2, -20.0, 4.60),
+        width=2.2, step_count=16, mat_tread=7, mat_trim=4,
+        add_balustrades=True, balustrade_height=0.98, balustrade_thick=0.24,
+    )
+
+    # =========================================================================
+    # D. Monumental East Coruscant Skyline Launch Aperture (X=126.0, Y=[-20.5, +20.5], Z=[0.0, 14.0])
+    # =========================================================================
+    for sy in (-1.0, 1.0):
+        # Massive battered flanking Temple stone buttresses (Y=±[20.5, 26.8], Z=[0, 18.8])
+        bm_add_box(bm_arch, (126.2, sy * 23.65, 9.40), (3.80, 6.30, 18.80), bevel=0.14, mat_idx=3)
+        bm_add_box(bm_col, (126.2, sy * 23.65, 9.40), (3.80, 6.30, 18.80), bevel=0.0, mat_idx=0)
+        # Sloped outer battered shoulder fin facing East Coruscant skyline
+        bm_add_box(
+            bm_arch, (127.8, sy * 24.4, 9.0), (2.2, 3.8, 18.4),
+            bevel=0.12, mat_idx=3, rot_euler=(0.0, math.radians(-7.5), 0.0),
+        )
+        # Bronze monumental plinth & inner dark-steel magnetic containment emitter channel at Y=±20.5
+        bm_add_box(bm_arch, (126.2, sy * 23.4, 0.72), (4.30, 6.60, 1.44), bevel=0.06, mat_idx=4)
+        bm_add_box(bm_arch, (125.6, sy * 20.42, 7.00), (1.15, 0.42, 14.0), bevel=0.04, mat_idx=6)
+        # Glowing cyan magnetic field emitter bar & warm vertical amber guide lights
+        bm_add_box(bm_arch, (125.6, sy * 20.18, 7.00), (0.20, 0.10, 13.6), bevel=0.01, mat_idx=12)
+        for az_l in (2.2, 5.4, 8.6, 11.8):
+            bm_add_box(bm_arch, (124.25, sy * 21.8, az_l), (0.16, 0.48, 1.45), bevel=0.02, mat_idx=10)
+        # Outer red aviation warning beacons flanking the East launch aperture
+        bm_add_cylinder(bm_arch, (128.4, sy * 21.2, 13.8), 0.24, 0.20, 0.42, segments=24, mat_idx=6)
+        bm_add_cylinder(bm_arch, (128.4, sy * 21.2, 14.12), 0.18, 0.14, 0.24, segments=24, mat_idx=13)
+
+    # Massive Beveled Bronze & Dark-Steel Blast Lintel spanning Y=[-26.8, +26.8], Z=[14.0, 18.8]
+    bm_add_box(bm_arch, (126.1, 0.0, 16.40), (3.40, 53.6, 4.80), bevel=0.14, mat_idx=3)
+    bm_add_box(bm_col, (126.1, 0.0, 16.40), (3.40, 53.6, 4.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (126.1, 0.0, 14.18), (3.75, 42.4, 0.65), bevel=0.06, mat_idx=4)
+    bm_add_box(bm_arch, (126.4, 0.0, 18.85), (4.10, 54.4, 0.85), bevel=0.08, mat_idx=4)
+    # Retracted armored dark-steel blast-shutter teeth + overhead cyan mag-field emitter bar at Z=13.85
+    for ty_sh in range(-18, 19, 3):
+        bm_add_box(bm_arch, (126.3, float(ty_sh), 13.94), (1.35, 2.20, 0.34), bevel=0.04, mat_idx=6)
+    bm_add_box(bm_arch, (125.6, 0.0, 13.84), (0.24, 40.6, 0.14), bevel=0.01, mat_idx=12)
+    bm_add_box(bm_arch, (124.35, 0.0, 14.35), (0.14, 38.0, 0.20), bevel=0.015, mat_idx=10)
+
+    # =========================================================================
+    # E. SE Hangar Access Corridor (X=[56.3, 78.3], Y=[-28.0, -21.0], Z=[0.0, 5.8])
+    #    Connects SE Guardhouse Portal 2 (X=56.0, Y=[-26.5,-22.5]) to Hangar West Portal (X=78.0, Y=[-25.5,-21.5])
+    # =========================================================================
+    # Corridor floor & structural under-plinth
+    bm_add_box(bm_arch, (67.30, -24.5, -0.35), (22.00, 7.60, 0.70), bevel=0.02, mat_idx=0)
+    bm_add_box(bm_col, (67.30, -24.5, -0.35), (22.00, 7.60, 0.70), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (67.30, -24.5, -2.60), (21.60, 7.20, 3.80), bevel=0.14, mat_idx=3)
+    # Recessed honed travertine central walkway strip & bronze floor borders
+    bm_add_box(bm_arch, (67.30, -24.5, 0.005), (21.40, 2.60, 0.010), bevel=0.0, mat_idx=7)
+    for sy_tr in (-25.88, -23.12):
+        bm_add_box(bm_arch, (67.30, sy_tr, 0.008), (21.40, 0.18, 0.012), bevel=0.004, mat_idx=4)
+
+    # Corridor North wall (Y=-21.0..-20.3) & South wall (Y=-28.7..-28.0) with exterior Temple facade cladding
+    bm_add_box(bm_arch, (67.20, -20.65, 2.95), (22.40, 0.70, 5.90), bevel=0.02, mat_idx=8)
+    bm_add_box(bm_col, (67.20, -20.65, 2.95), (22.40, 0.74, 5.90), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (67.20, -28.35, 2.95), (22.40, 0.70, 5.90), bevel=0.02, mat_idx=8)
+    bm_add_box(bm_col, (67.20, -28.35, 2.95), (22.40, 0.74, 5.90), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (67.20, -28.90, 3.15), (22.60, 0.55, 6.30), bevel=0.06, mat_idx=3)
+    # Corridor West closure wall at X=[56.04, 56.74] matching Portal 2 opening Y=[-26.5, -22.5], Z=[0.0, 4.15]
+    for y0_c, y1_c in ((-28.7, -26.5), (-22.5, -20.3)):
+        bm_add_box(bm_arch, (56.39, 0.5 * (y0_c + y1_c), 2.95), (0.70, y1_c - y0_c, 5.90), bevel=0.02, mat_idx=8)
+        bm_add_box(bm_col, (56.39, 0.5 * (y0_c + y1_c), 2.95), (0.70, y1_c - y0_c, 5.90), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (56.39, -24.5, 5.025), (0.70, 4.10, 1.75), bevel=0.02, mat_idx=8)
+    bm_add_box(bm_col, (56.39, -24.5, 5.025), (0.70, 4.10, 1.75), bevel=0.0, mat_idx=0)
+    # Corridor-side bronze reveal trim framing Portal 2
+    for sy_p2 in (-26.62, -22.38):
+        bm_add_box(bm_arch, (56.86, sy_p2, 2.08), (0.28, 0.28, 4.16), bevel=0.025, mat_idx=4)
+    bm_add_arch_rib(bm_arch, (56.86, -24.5, 2.45), span_x=4.0, rise_z=1.70, depth_y=0.28, thickness=0.28, axis="Y", segments=24, mat_idx=4)
+
+    # Corridor East end-cap closing Y=[-28.7, -25.5] at X=78.40 cleanly into Hangar South wall (100% watertight!)
+    bm_add_box(bm_arch, (78.40, -27.10, 2.95), (0.72, 3.20, 5.90), bevel=0.02, mat_idx=8)
+    bm_add_box(bm_col, (78.40, -27.10, 2.95), (0.74, 3.20, 5.90), bevel=0.0, mat_idx=0)
+
+    # Watertight Coffered Corridor Ceiling Slab (Z=5.80..6.45) + exterior dark roof
+    bm_add_box(bm_arch, (67.20, -24.5, 6.125), (22.60, 8.60, 0.65), bevel=0.04, mat_idx=3)
+    bm_add_box(bm_col, (67.20, -24.5, 6.125), (22.60, 8.60, 0.65), bevel=0.0, mat_idx=0)
+
+    # 5 Sculpted 24-Segment Ribbed Bronze Corridor Archways + Wall Sconces + Overhead Light Strips
+    for cx_rib in (59.5, 63.5, 67.5, 71.5, 75.5):
+        for sy_c in (-1.0, 1.0):
+            py_c = -24.5 + sy_c * 3.32
+            bm_add_box(bm_arch, (cx_rib, py_c, 1.95), (0.56, 0.44, 3.90), bevel=0.03, mat_idx=2)
+            bm_add_box(bm_arch, (cx_rib, py_c, 0.22), (0.72, 0.58, 0.44), bevel=0.03, mat_idx=4)
+            bm_add_box(bm_col, (cx_rib, py_c, 1.95), (0.60, 0.48, 3.90), bevel=0.0, mat_idx=0)
+            bm_add_cylinder(bm_arch, (cx_rib, py_c - sy_c * 0.28, 2.65), 0.06, 0.12, 0.26, segments=24, mat_idx=10)
+        bm_add_arch_rib(bm_arch, (cx_rib, -24.5, 3.85), span_x=6.64, rise_z=1.78, depth_y=0.52, thickness=0.32, axis="Y", segments=24, mat_idx=4)
+    for cx_lit in (58.0, 61.5, 65.5, 69.5, 73.5, 76.8):
+        bm_add_box(bm_arch, (cx_lit, -24.5, 5.74), (1.76, 0.56, 0.14), bevel=0.02, mat_idx=6)
+        bm_add_box(bm_arch, (cx_lit, -24.5, 5.66), (1.56, 0.24, 0.05), bevel=0.0, mat_idx=11)
+
+    # 3 Sculpted Low Tactical Cover Half-Walls inside SE Access Corridor (clear of portals & black droid at (63.5, -23.0)!)
+    for bx_cov, by_cov in ((61.5, -26.55), (67.8, -22.45), (73.2, -26.55)):
+        bm_add_box(bm_arch, (bx_cov, by_cov, 0.48), (1.85, 0.54, 0.96), bevel=0.04, mat_idx=6)
+        bm_add_box(bm_arch, (bx_cov, by_cov, 1.00), (1.96, 0.64, 0.10), bevel=0.025, mat_idx=4)
+        bm_add_box(bm_arch, (bx_cov, by_cov, 0.06), (2.02, 0.68, 0.12), bevel=0.02, mat_idx=4)
+        bm_add_box(bm_col, (bx_cov, by_cov, 0.54), (1.98, 0.64, 1.08), bevel=0.0, mat_idx=0)
+
+    # Finalize Main Hangar Architecture, Colliders & Walkable Stairs
+    apply_box_uv(bm_arch, 0.20)
+    apply_box_uv(bm_st_vis, 0.28)
+    finalize_bmesh_object("Hangar_Architecture", bm_arch, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("Hangar_Architecture-colonly", bm_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object("Hangar_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
+    finalize_bmesh_object("Hangar_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+
+    # =========================================================================
+    # F. Separate FX_Hangar_MagField (FX_ prefix -> Godot skips auto-collision!)
+    #    + Separate Invisible Boundary Collider Hangar_MagField-colonly at X=125.4
+    # =========================================================================
+    bm_mf = bmesh.new()
+    # Dual closely spaced translucent plasma veil sheets covering exact open aperture X=125.6, Y=[-20.5,+20.5], Z=[0,14.0]
+    v0 = bm_mf.verts.new((125.60, -20.50, 0.00))
+    v1 = bm_mf.verts.new((125.60, 20.50, 0.00))
+    v2 = bm_mf.verts.new((125.60, 20.50, 14.00))
+    v3 = bm_mf.verts.new((125.60, -20.50, 14.00))
+    f_mf = bm_mf.faces.new((v0, v1, v2, v3))
+    f_mf.material_index = 0
+    apply_planar_uv(bm_mf, "YZ", -20.50, 20.50, 0.00, 14.00)
+    finalize_bmesh_object("FX_Hangar_MagField", bm_mf, material=mats["hangar_magfield"], smooth_angle_deg=180.0, uv_scale=None)
+
+    bm_mf_col = bmesh.new()
+    bm_add_box(bm_mf_col, (125.40, 0.0, 7.25), (0.40, 42.0, 14.50), bevel=0.0, mat_idx=0)
+    finalize_bmesh_object("Hangar_MagField-colonly", bm_mf_col, material=mats["collider"], hide_render=True)
+
+    return export_glb(ENV_DIR / "temple_hangar.glb")
+
+
+# =============================================================================
 # Venator Star Destroyer Skybox
 # =============================================================================
 
@@ -7371,6 +8225,26 @@ def build_layout_manifest() -> dict:
         ("burning_arch_keystone", "terrace_skyline", -11.80, -49.20, 0.00, 28.0),    # v1.10.0 hero keystone on Terrace
         ("scorched_gunship_panel", "terrace_skyline", -13.20, -56.40, 0.00, 32.0),   # v1.10.0 downed LAAT/i hull armor on Terrace
         ("scorched_gunship_panel", "terrace_skyline", 55.20, -63.40, 0.00, -142.0),  # v1.10.0 downed LAAT/i panel on East LAAT Pad
+        # --- v1.11.0 Starfighter Hangar Bay & Colored Astromech Droids across Temple ---
+        ("astromech_r2", "hangar", 104.2, 3.6, 0.00, 40.0),
+        ("astromech_r2_red", "hangar", 89.2, 10.2, 0.00, -35.0),
+        ("astromech_r2_gold", "hangar", 101.8, 10.2, 0.00, -15.0),
+        ("astromech_r2_black", "hangar", 113.8, 9.6, 0.00, -55.0),
+        ("astromech_r2_green", "hangar", 89.2, -10.2, 0.00, 35.0),
+        ("astromech_r2_purple", "hangar", 101.8, -10.2, 0.00, 20.0),
+        ("astromech_r2_gold", "hangar", 83.2, 5.2, 4.60, 95.0),
+        ("astromech_r2_gold", "grand_hall", 11.8, 17.5, 0.00, -110.0),
+        ("astromech_r2_red", "east_training", 74.2, 4.6, 0.00, -140.0),
+        ("astromech_r2_green", "east_training", 34.5, 29.5, 0.00, 180.0),
+        ("astromech_r2_black", "hangar", 63.5, -23.0, 0.00, 90.0),
+        ("astromech_r2_purple", "terrace_skyline", 54.0, -56.5, 0.00, -30.0),
+        ("republic_crate_low", "hangar", 92.8, 4.2, 0.00, 14.0),
+        ("republic_crate_low", "hangar", 92.8, -4.4, 0.00, -18.0),
+        ("republic_crate_tall", "hangar", 97.8, 22.0, 0.00, 8.0),
+        ("republic_crate_low", "hangar", 99.6, 22.4, 0.00, -24.0),
+        ("republic_crate_tall", "hangar", 118.2, -22.2, 0.00, 165.0),
+        ("republic_crate_low", "hangar", 80.4, -14.2, 4.60, 10.0),
+        ("burning_debris", "hangar", 84.5, -18.5, 0.00, 25.0),
     ]
     prop_anchors = [
         {"type": ptype, "zone": z, "pos": to_godot(x, y, zb), "yaw_deg": yaw}
@@ -7400,6 +8274,9 @@ def build_layout_manifest() -> dict:
         ("fire_terrace_keystone", "terrace_skyline", -11.80, -49.20, 0.28, 1.9, 1.05, True),
         ("fire_archives_holo_wreck", "archives", 33.62, -4.15, 0.42, 1.4, 0.72, True),
         ("fire_terrace_gunship", "terrace_skyline", -13.40, -56.25, 0.52, 2.1, 1.12, True),
+        # v1.11.0 Starfighter Hangar Bay fire emitters
+        ("fire_hangar_sw_bay", "hangar", 84.50, -18.50, 0.25, 2.2, 1.25, True),
+        ("fire_hangar_north_crate", "hangar", 97.80, 22.00, 0.35, 1.8, 1.05, True),
     ]
     fire_emitters = [
         {
@@ -7507,6 +8384,19 @@ def build_layout_manifest() -> dict:
         {"id": "npc_processional_guard", "team": "trooper", "pos": to_godot(0.0, -82.0, -2.40), "yaw_deg": 180.0, "skin": "standard_501st", "flashlight": False},
         {"id": "npc_laat_commander", "team": "trooper", "pos": to_godot(60.0, -58.0, 0.00), "yaw_deg": -45.0, "skin": "appo", "flashlight": False},
         {"id": "npc_memorial_master", "team": "jedi", "pos": to_godot(-54.5, -59.0, 0.00), "yaw_deg": 90.0, "body": "sentinel", "head": "mh_male_elder", "saber_ignited": False},
+        {"id": "npc_hangar_pilot_jedi", "team": "jedi", "pos": to_godot(102.5, -3.5, 0.00), "yaw_deg": 45.0, "body": "male", "head": "human_male_b", "saber_ignited": False},
+        {"id": "npc_hangar_deck_trooper", "team": "trooper", "pos": to_godot(87.5, 4.5, 0.00), "yaw_deg": 120.0, "skin": "standard_501st", "flashlight": False},
+    ]
+
+    # v1.11.0 7 Parked Jedi Eta-2 Actis-Class Starfighter Interceptors (nose-out toward +X East launch aperture)
+    hangar_ships = [
+        {"id": "hangar_eta2_anakin", "model": "eta2_anakin", "name": "Anakin's Eta-2 (Yellow)", "zone": "hangar", "pos": to_godot(108.5, 0.0, 0.0), "yaw_deg": 90.0},
+        {"id": "hangar_eta2_obiwan", "model": "eta2_obiwan", "name": "Obi-Wan's Eta-2 (Crimson)", "zone": "hangar", "pos": to_godot(91.0, 15.0, 0.0), "yaw_deg": 62.0},
+        {"id": "hangar_eta2_utapau", "model": "eta2_utapau", "name": "Utapau Eta-2 (Royal Blue)", "zone": "hangar", "pos": to_godot(103.5, 15.0, 0.0), "yaw_deg": 66.0},
+        {"id": "hangar_eta2_ahsoka", "model": "eta2_ahsoka", "name": "Ahsoka's Eta-2 (Burgundy)", "zone": "hangar", "pos": to_godot(115.5, 14.2, 0.0), "yaw_deg": 72.0},
+        {"id": "hangar_eta2_mustafar", "model": "eta2_mustafar", "name": "Consular Eta-2 (Emerald)", "zone": "hangar", "pos": to_godot(91.0, -15.0, 0.0), "yaw_deg": 118.0},
+        {"id": "hangar_eta2_mace", "model": "eta2_mace", "name": "Mace Windu's Eta-2 (Amethyst)", "zone": "hangar", "pos": to_godot(103.5, -15.0, 0.0), "yaw_deg": 114.0},
+        {"id": "hangar_eta2_yoda", "model": "eta2_yoda", "name": "Yoda's Eta-2 (Lime Green)", "zone": "hangar", "pos": to_godot(115.5, -14.2, 0.0), "yaw_deg": 108.0},
     ]
 
     holomap_center = {
@@ -7568,6 +8458,16 @@ def build_layout_manifest() -> dict:
             "b_target": (12.0, -44.0, 13.5),
             "fov": 70.0,
         },
+        "hangar_hero": {
+            "b_pos": (82.5, -11.5, 5.4),
+            "b_target": (114.0, 2.5, 2.2),
+            "fov": 68.0,
+        },
+        "hangar_bays_closeup": {
+            "b_pos": (96.5, 6.2, 2.6),
+            "b_target": (106.5, 14.5, 1.1),
+            "fov": 58.0,
+        },
     }
     camera_views = {
         k: {
@@ -7593,19 +8493,19 @@ def build_layout_manifest() -> dict:
             })
 
     manifest = {
-        "version": "1.10.0",
+        "version": "1.11.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,
-            "expanded_area_m2": 16620,
-            "expansion_ratio": 3.11,
+            "expanded_area_m2": 19270,
+            "expansion_ratio": 3.60,
             "grand_hall_m": [40.0, 76.0, 27.4],
         },
         "coordinate_system": {
             "space": "Godot 4.8 Y-up right-handed",
             "conversion_from_blender": "godot(x, y, z) = blender(x, z, -y)",
             "shared_origin": [0.0, 0.0, 0.0],
-            "note": "Instantiate all 8 temple_*.glb scenes at (0,0,0); doorways align within 0.01m.",
+            "note": "Instantiate all 9 temple_*.glb scenes at (0,0,0); doorways align within 0.01m.",
         },
         "zones": {
             "grand_hall": {
@@ -7640,6 +8540,10 @@ def build_layout_manifest() -> dict:
                 "glb": "res://assets/environment/temple_black_vault.glb",
                 "aabb": to_godot_aabb((-76.0, -28.0, -6.8), (-30.0, 14.0, -0.85)),
                 "description": "Darkened subterranean Jedi training chamber with power outage, severed sparking conduits, dueling circle, training dummies, weapon racks, and tethered Marksman-H remotes.",
+            },
+            "hangar": {
+                "glb": "res://assets/environment/temple_hangar.glb",
+                "aabb": to_godot_aabb((78.0, -26.0, 0.0), (126.0, 26.0, 18.5)),
             },
             "venator_skybox": {
                 "glb": "res://assets/environment/venator_skybox.glb",
@@ -7680,9 +8584,13 @@ def build_layout_manifest() -> dict:
             {"connects": ["terrace", "processional_causeway"], "center": to_godot(0.0, -60.0, 0.0), "width": 18.0, "height": 6.0},
             {"connects": ["east_promenade", "east_laat_pad"], "center": to_godot(52.0, -56.0, 0.0), "width": 8.0, "height": 6.0},
             {"connects": ["west_promenade", "west_memorial_courtyard"], "center": to_godot(-52.0, -56.0, 0.0), "width": 8.0, "height": 6.0},
+            {"connects": ["east_training_dojo", "hangar"], "center": to_godot(78.0, 0.0, 0.0), "width": 4.6, "height": 4.5},
+            {"connects": ["se_guardhouse", "hangar_access_corridor"], "center": to_godot(56.0, -24.5, 0.0), "width": 4.0, "height": 4.15},
+            {"connects": ["hangar_access_corridor", "hangar"], "center": to_godot(78.0, -23.5, 0.0), "width": 4.0, "height": 4.15},
         ],
         "jedi_spawns": jedi_spawns,
         "trooper_spawns": trooper_spawns,
+        "hangar_ships": hangar_ships,
         "prop_anchors": prop_anchors,
         "fire_emitters": fire_emitters,
         "fallen_casualties": fallen_casualties,
@@ -7860,7 +8768,7 @@ def _import_glb_clean(glb_path: Path) -> list[bpy.types.Object]:
                 if mat is None:
                     continue
                 mlow = mat.name.lower()
-                if any(k in mlow for k in ("beam", "ribbon", "holomap", "plume", "mist", "cone", "ring")):
+                if any(k in mlow for k in ("beam", "ribbon", "holomap", "plume", "mist", "cone", "ring", "magfield")):
                     if hasattr(mat, "surface_render_method"):
                         mat.surface_render_method = "BLENDED"
                     mat.use_backface_culling = False
@@ -7891,7 +8799,7 @@ def _import_glb_clean(glb_path: Path) -> list[bpy.types.Object]:
 def render_verification_shots(selected_renders: set[str] | None = None) -> None:
     """Render all 5 cinema-grade 1600x900 night verification screenshots directly from the exported GLBs."""
     RENDERS_DIR.mkdir(parents=True, exist_ok=True)
-    all_shots = {"grand_hall", "archives", "council", "map_room", "terrace_venator", "east_training", "west_sanctum", "black_vault"}
+    all_shots = {"grand_hall", "archives", "council", "map_room", "terrace_venator", "east_training", "west_sanctum", "black_vault", "hangar"}
     shots = all_shots if not selected_renders else (all_shots & selected_renders)
 
     # 1. Grand Processional Hall (Refs #16, #17, #24 — warm amber sconces on dark brushed pewter collars + moody smoky haze!)
@@ -8091,15 +8999,18 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_terrace_skyline.png")
         bpy.ops.render.render(write_still=True)
 
-    # 6. East Training Dojo & Fountains
+    # 6. East Training Dojo & Fountains (+ seamless Portal 1 look-through into Starfighter Hangar Bay!)
     if "east_training" in shots and (ENV_DIR / "temple_east_training.glb").exists():
         print("\n[RENDER] Rendering 1600x900 _renders/env_east_training.png ...")
         clear_scene()
         _import_glb_clean(ENV_DIR / "temple_east_training.glb")
+        if (ENV_DIR / "temple_hangar.glb").exists():
+            _import_glb_clean(ENV_DIR / "temple_hangar.glb")
         _setup_night_world_and_camera((52.5, -10.5, 3.4), (67.0, 3.5, 2.2), 64.0, bg_col=(0.012, 0.018, 0.032), bg_strength=0.16, exposure=0.22, vol_density=0.0028, vol_color=(0.68, 0.60, 0.48), vol_end=65.0)
         _add_light("DojoKey", "POINT", (64.0, 0.0, 9.5), (1.0, 0.80, 0.56), 2800.0, 3.2, cast_shadow=True)
         _add_light("DojoRimE", "POINT", (72.5, 0.0, 4.2), (0.62, 0.82, 1.0), 1100.0, 1.6, cast_shadow=False)
         _add_light("DojoFillS", "POINT", (58.0, -9.0, 3.8), (1.0, 0.72, 0.42), 750.0, 1.2, cast_shadow=False)
+        _add_light("HangarPortalGlow", "POINT", (85.0, 0.0, 3.4), (0.62, 0.82, 1.0), 1600.0, 2.2, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_east_training.png")
         bpy.ops.render.render(write_still=True)
 
@@ -8126,6 +9037,43 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_black_vault.png")
         bpy.ops.render.render(write_still=True)
 
+    # 9. Monumental Jedi Temple Starfighter Hangar Bay + Open East Coruscant Skyline Launch Aperture!
+    if "hangar" in shots and (ENV_DIR / "temple_hangar.glb").exists():
+        print("\n[RENDER] Rendering 1600x900 _renders/env_hangar.png ...")
+        clear_scene()
+        _import_glb_clean(ENV_DIR / "temple_hangar.glb")
+        if (ENV_DIR / "temple_terrace_skyline.glb").exists():
+            _import_glb_clean(ENV_DIR / "temple_terrace_skyline.glb")
+        _setup_night_world_and_camera(
+            (82.5, -11.5, 5.4),
+            (114.0, 2.5, 2.2),
+            68.0,
+            bg_col=(0.012, 0.018, 0.032),
+            bg_strength=0.40,
+            exposure=0.22,
+            vol_density=0.0018,
+            vol_color=(0.48, 0.62, 0.82),
+            vol_anisotropy=0.60,
+            vol_end=140.0,
+            bloom_strength=0.30,
+            pano_path=ENV_DIR / "coruscant_skybox_360.jpg",
+        )
+        # Overhead warm cathedral-hangar luminaire key lights along the vaulted bay ceiling
+        for hx in (90.0, 102.0, 114.0):
+            _add_light(f"HangarVaultKey_{hx}", "AREA", (hx, 0.0, 15.2), (1.0, 0.84, 0.62), 6200.0, 6.5, (0.0, 0.0, 0.0), cast_shadow=(hx == 102.0))
+            _add_light(f"HangarBayN_{hx}", "POINT", (hx, 14.5, 9.8), (1.0, 0.78, 0.50), 2200.0, 2.6, cast_shadow=False)
+            _add_light(f"HangarBayS_{hx}", "POINT", (hx, -14.5, 9.8), (1.0, 0.78, 0.50), 2200.0, 2.6, cast_shadow=False)
+        # Cool Coruscant night skyline rim light streaming in through the East magnetic launch aperture!
+        ap_light = _add_light("CoruscantApertureRim", "AREA", (128.5, 0.0, 9.6), (0.46, 0.74, 1.0), 7500.0, 12.0, cast_shadow=True)
+        ap_light.rotation_euler = (Vector((92.0, 0.0, 1.5)) - ap_light.location).to_track_quat("-Z", "Y").to_euler()
+        # Center Hero Launch Turntable pool + Flight-Control Bridge cyan console glow + SW Bay ember glow
+        _add_light("HeroPadPool", "POINT", (108.5, 0.0, 4.8), (1.0, 0.72, 0.36), 2400.0, 2.2, cast_shadow=False)
+        _add_light("ControlBridgeCyan", "POINT", (84.2, 0.0, 6.2), (0.18, 0.78, 1.0), 1500.0, 1.6, cast_shadow=False)
+        _add_light("MezzanineFillS", "POINT", (83.0, -14.0, 7.2), (1.0, 0.74, 0.44), 680.0, 1.4, cast_shadow=False)
+        _add_light("SWBayEmber", "POINT", (84.5, -18.5, 1.6), (1.0, 0.38, 0.10), 1450.0, 1.1, cast_shadow=False)
+        bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_hangar.png")
+        bpy.ops.render.render(write_still=True)
+
 
 # =============================================================================
 # Main Entrypoint
@@ -8143,7 +9091,7 @@ def parse_args() -> argparse.Namespace:
         "--only",
         type=str,
         default="",
-        help="Comma-separated subset of zones to build: grand_hall,archives,council,map_room,terrace,venator,layout",
+        help="Comma-separated subset of zones to build: grand_hall,archives,council,map_room,terrace,east_training,west_sanctum,black_vault,hangar,venator,layout",
     )
     parser.add_argument("--skip-renders", action="store_true", help="Skip Blender EEVEE verification renders")
     return parser.parse_args(argv)
@@ -8154,7 +9102,7 @@ def main() -> None:
     ENV_DIR.mkdir(parents=True, exist_ok=True)
     RENDERS_DIR.mkdir(parents=True, exist_ok=True)
 
-    all_targets = {"grand_hall", "archives", "council", "map_room", "terrace", "east_training", "west_sanctum", "black_vault", "venator", "layout"}
+    all_targets = {"grand_hall", "archives", "council", "map_room", "terrace", "east_training", "west_sanctum", "black_vault", "hangar", "venator", "layout"}
     targets = {t.strip() for t in args.only.split(",") if t.strip()} if args.only else all_targets
 
     stats: dict[str, dict] = {}
@@ -8162,7 +9110,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="order66_temple_tex_") as tmp_str:
         scratch_dir = Path(tmp_str)
         tex = TextureLibrary(scratch_dir / "pbr")
-        if targets & {"grand_hall", "archives", "council", "map_room", "terrace", "east_training", "west_sanctum", "black_vault"}:
+        if targets & {"grand_hall", "archives", "council", "map_room", "terrace", "east_training", "west_sanctum", "black_vault", "hangar"}:
             tex.generate_all()
 
         if "grand_hall" in targets:
@@ -8189,6 +9137,9 @@ def main() -> None:
         if "black_vault" in targets:
             mb, tris = build_black_vault(tex)
             stats["temple_black_vault.glb"] = {"size_mb": round(mb, 2), "tris": tris}
+        if "hangar" in targets:
+            mb, tris = build_hangar(tex)
+            stats["temple_hangar.glb"] = {"size_mb": round(mb, 2), "tris": tris}
         if "venator" in targets:
             mb, tris = build_venator_skybox(scratch_dir)
             stats["venator_skybox.glb"] = {"size_mb": round(mb, 2), "tris": tris}
@@ -8198,11 +9149,13 @@ def main() -> None:
             layout_path = ENV_DIR / "temple_layout.json"
             layout_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
             print(
-                f"\n[LAYOUT] Wrote {layout_path.name}: "
+                f"\n[LAYOUT] Wrote {layout_path.name} (v{manifest['version']}): "
                 f"{len(manifest['jedi_spawns'])} Jedi spawns, "
                 f"{len(manifest['trooper_spawns'])} Trooper spawns, "
+                f"{len(manifest['hangar_ships'])} Hangar ships, "
                 f"{len(manifest['prop_anchors'])} Prop anchors, "
                 f"{len(manifest['fire_emitters'])} Fire emitters, "
+                f"{len(manifest['explore_npcs'])} Explore NPCs, "
                 f"{len(manifest['dark_stealth_zones'])} Dark stealth zones."
             )
 
@@ -8217,6 +9170,7 @@ def main() -> None:
                 "east_training": "east_training",
                 "west_sanctum": "west_sanctum",
                 "black_vault": "black_vault",
+                "hangar": "hangar",
             }
             selected_shots = {shot_map[t] for t in targets if t in shot_map} if args.only else None
             render_verification_shots(selected_shots)

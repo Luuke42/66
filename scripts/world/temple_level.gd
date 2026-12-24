@@ -35,11 +35,17 @@ const TEMPLE_ZONE_GLBS := [
 	{"id": "east_training", "path": "res://assets/environment/temple_east_training.glb"},
 	{"id": "west_sanctum", "path": "res://assets/environment/temple_west_sanctum.glb"},
 	{"id": "black_vault", "path": "res://assets/environment/temple_black_vault.glb"},
+	{"id": "hangar", "path": "res://assets/environment/temple_hangar.glb"},
 ]
 
 const PROP_MASS_TABLE := {
 	"jedi_crest": 20.0,
 	"astromech_r2": 34.0,
+	"astromech_r2_red": 34.0,
+	"astromech_r2_gold": 34.0,
+	"astromech_r2_green": 34.0,
+	"astromech_r2_black": 34.0,
+	"astromech_r2_purple": 34.0,
 	"council_chair": 18.0,
 	"broken_pillar_drum": 68.0,
 	"archive_bust": 12.0,
@@ -57,6 +63,11 @@ const PROP_MASS_TABLE := {
 const PROP_FALLBACK_SIZES := {
 	"jedi_crest": Vector3(1.1, 0.22, 1.1),
 	"astromech_r2": Vector3(0.62, 1.02, 0.62),
+	"astromech_r2_red": Vector3(0.62, 1.02, 0.62),
+	"astromech_r2_gold": Vector3(0.62, 1.02, 0.62),
+	"astromech_r2_green": Vector3(0.62, 1.02, 0.62),
+	"astromech_r2_black": Vector3(0.62, 1.02, 0.62),
+	"astromech_r2_purple": Vector3(0.62, 1.02, 0.62),
 	"council_chair": Vector3(0.95, 1.15, 0.92),
 	"broken_pillar_drum": Vector3(1.43, 1.18, 1.37),
 	"archive_bust": Vector3(0.46, 0.72, 0.46),
@@ -111,6 +122,7 @@ var _cover_anchors: Array[Vector3] = []
 var _jedi_spawns: Array[Dictionary] = []
 var _trooper_spawns: Array[Dictionary] = []
 var _prop_anchors: Array[Dictionary] = []
+var _hangar_ships: Array[Dictionary] = []
 var _fire_emitters: Array[Dictionary] = []
 var _camera_views: Array[Dictionary] = []
 var _holomap_center: Vector3 = Vector3(-34.0, 1.35, -9.2)
@@ -180,6 +192,7 @@ func _ready() -> void:
 	_spawn_venator_skybox()
 	_spawn_holomap()
 	_spawn_physics_props()
+	_spawn_hangar_ships()
 	_spawn_fire_emitters()
 	_spawn_fallen_battlefield_casualties()
 	_spawn_sparking_cables()
@@ -315,6 +328,8 @@ func get_zone_display_name(pos: Vector3) -> String:
 		return "EXTERIOR NIGHT TERRACE"
 	if pos.z <= -38.0 and absf(pos.x) <= 14.0:
 		return "HIGH COUNCIL CHAMBER"
+	if pos.x >= 78.0 or (pos.x >= 56.0 and pos.z >= 21.0 and pos.z <= 28.0):
+		return "JEDI TEMPLE STARFIGHTER HANGAR"
 	if pos.x >= 50.0 and pos.z >= -18.0 and pos.z <= 18.0:
 		return "EAST TRAINING DOJO"
 	if pos.x >= 20.0 and pos.z <= -18.0:
@@ -624,6 +639,12 @@ func _setup_coruscant_night_atmosphere() -> void:
 			# West Sanctum Healing Halls & NW Reflection Rotunda (-6 X, ranges clear of Black Vault below Y=-1.0!)
 			{"pos": Vector3(-64.0, 6.8, -10.5),"color": Color(0.94, 0.84, 0.68), "energy": 4.6, "range": 14.0, "atten": 1.25},
 			{"pos": Vector3(-40.0, 7.2, -31.5),"color": Color(0.52, 0.78, 1.0),  "energy": 5.4, "range": 22.0, "atten": 1.18},
+			# Jedi Temple Starfighter Hangar Bay (X=[78,126], Z=[-26,26])
+			{"pos": Vector3(92.0, 9.6, 0.0),   "color": Color(1.0, 0.80, 0.56),  "energy": 6.4, "range": 38.0, "atten": 1.12},
+			{"pos": Vector3(110.0, 9.8, 0.0),  "color": Color(0.96, 0.82, 0.64), "energy": 6.6, "range": 42.0, "atten": 1.10},
+			{"pos": Vector3(103.0, 7.6, -15.0),"color": Color(0.95, 0.78, 0.56), "energy": 4.8, "range": 30.0, "atten": 1.16},
+			{"pos": Vector3(103.0, 7.6, 15.0), "color": Color(0.95, 0.78, 0.56), "energy": 4.8, "range": 30.0, "atten": 1.16},
+			{"pos": Vector3(121.0, 7.2, 0.0),  "color": Color(0.42, 0.78, 1.0),  "energy": 4.2, "range": 32.0, "atten": 1.15},
 		]
 		for i in accents.size():
 			var spec: Dictionary = accents[i]
@@ -985,6 +1006,18 @@ func _parse_layout_dict(data: Dictionary) -> void:
 					"zone": "grand_hall",
 				})
 
+	if data.has("hangar_ships") and data["hangar_ships"] is Array:
+		for raw_ship in data["hangar_ships"]:
+			if raw_ship is Dictionary:
+				var yaw_s := deg_to_rad(float(raw_ship["yaw_deg"])) if raw_ship.has("yaw_deg") else float(raw_ship.get("yaw", 0.0))
+				_hangar_ships.append({
+					"id": str(raw_ship.get("id", "hangar_ship_%d" % _hangar_ships.size())),
+					"model": str(raw_ship.get("model", "eta2_obiwan")),
+					"name": str(raw_ship.get("name", "Eta-2 Interceptor")),
+					"pos": _parse_vec3(raw_ship.get("pos", [108.5, 0.0, 0.0])),
+					"yaw": yaw_s,
+				})
+
 	if data.has("dark_stealth_zones") and data["dark_stealth_zones"] is Array:
 		_parse_dark_zones(data["dark_stealth_zones"])
 
@@ -1293,6 +1326,16 @@ func _add_architectural_cover_anchors() -> void:
 	]:
 		_cover_anchors.append(pt)
 
+	# 10. Jedi Temple Starfighter Hangar Bay & SE Access Corridor
+	for pt in [
+		Vector3(62.0, 0.0, 24.5), Vector3(70.5, 0.0, 24.5),
+		Vector3(84.0, 0.0, -7.5), Vector3(84.0, 0.0, 7.5),
+		Vector3(96.5, 0.0, -7.0), Vector3(96.5, 0.0, 7.0),
+		Vector3(114.0, 0.0, -6.5), Vector3(114.0, 0.0, 6.5),
+		Vector3(82.0, 4.6, 0.0), Vector3(82.0, 4.6, -12.0), Vector3(82.0, 4.6, 12.0),
+	]:
+		_cover_anchors.append(pt)
+
 
 func _populate_jedi_hiding_spots() -> void:
 	# Curated shadow sanctuary spots verified clear of shelves, baffles, columns, and training dummies.
@@ -1357,6 +1400,18 @@ func _populate_jedi_hiding_spots() -> void:
 			"pos": Vector3(-36.0, 0.0, 29.0),
 			"ambush_dir": Vector3(0.0, 0.0, -1.0),
 		},
+		{
+			"id": "hangar_mezzanine_alcove",
+			"zone": "hangar",
+			"pos": Vector3(81.5, 4.6, -14.0),
+			"ambush_dir": Vector3(1.0, 0.0, 0.0),
+		},
+		{
+			"id": "hangar_north_wing_shadow",
+			"zone": "hangar",
+			"pos": Vector3(86.5, 0.0, -19.5),
+			"ambush_dir": Vector3(0.6, 0.0, 0.8).normalized(),
+		},
 	]
 
 
@@ -1400,6 +1455,10 @@ func _populate_patrol_waypoints() -> void:
 		{"zone": "east_training", "pos": Vector3(36.0, 0.0, 27.5)},
 		{"zone": "west_sanctum", "pos": Vector3(-58.0, 0.0, -9.5)},
 		{"zone": "west_sanctum", "pos": Vector3(-38.0, 0.0, 27.0)},
+		{"zone": "hangar", "pos": Vector3(67.0, 0.0, 24.5)},
+		{"zone": "hangar", "pos": Vector3(89.0, 0.0, 0.0)},
+		{"zone": "hangar", "pos": Vector3(103.5, 0.0, -8.5)},
+		{"zone": "hangar", "pos": Vector3(103.5, 0.0, 8.5)},
 	]
 
 
@@ -1429,7 +1488,7 @@ func _build_temple_environment() -> void:
 					if is_distant_sky:
 						zmi.visibility_range_end = 0.0
 						zmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					elif not (zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall")):
+					elif not (zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall") or zn.contains("hangar")):
 						zmi.visibility_range_end = vis_end
 				loaded_zones += 1
 
@@ -1823,6 +1882,80 @@ func _spawn_physics_props() -> void:
 				_cover_anchors.append(spawn_pos + basis_y * local_off)
 
 
+func _spawn_hangar_ships() -> void:
+	if _hangar_ships.is_empty():
+		return
+	var ships_root := _get_or_create_node("HangarShipsRoot", Node3D, _props_root) as Node3D
+	for idx in _hangar_ships.size():
+		var entry: Dictionary = _hangar_ships[idx]
+		var ship_id := str(entry.get("id", "hangar_ship_%d" % idx))
+		var model_id := str(entry.get("model", "eta2_obiwan"))
+		var ship_body := StaticBody3D.new()
+		ship_body.name = ship_id
+		ship_body.collision_layer = 1
+		ship_body.collision_mask = 0
+		ship_body.set_meta("ship_model", model_id)
+		ship_body.set_meta("ship_name", str(entry.get("name", model_id)))
+		ship_body.add_to_group("hangar_ship")
+		ship_body.add_to_group("cover_surface")
+		ships_root.add_child(ship_body)
+
+		var visual_anchor := Node3D.new()
+		visual_anchor.name = "VisualAnchor"
+		ship_body.add_child(visual_anchor)
+
+		var glb_path := "res://assets/environment/props/%s.glb" % model_id
+		var bounds := AABB()
+		if ResourceLoader.exists(glb_path):
+			var packed := load(glb_path) as PackedScene
+			if packed != null:
+				var mesh_inst := packed.instantiate() as Node3D
+				if mesh_inst != null:
+					visual_anchor.add_child(mesh_inst)
+					bounds = _compute_hierarchy_aabb(visual_anchor)
+
+		if bounds.size.length_squared() < 0.001:
+			var fallback_sz := Vector3(4.67, 2.09, 5.47)
+			bounds = AABB(Vector3(-fallback_sz.x * 0.5, 0.0, -fallback_sz.z * 0.5), fallback_sz)
+
+		if absf(bounds.position.y) > 0.001:
+			visual_anchor.position.y -= bounds.position.y
+			bounds.position.y = 0.0
+
+		var b_center := bounds.get_center()
+		var fuse_col := CollisionShape3D.new()
+		fuse_col.name = "FuselageCollision"
+		var fuse_box := BoxShape3D.new()
+		fuse_box.size = Vector3(bounds.size.x * 0.42, maxf(0.85, bounds.size.y * 0.92), bounds.size.z * 0.92)
+		fuse_col.shape = fuse_box
+		fuse_col.position = Vector3(b_center.x, bounds.size.y * 0.48, b_center.z)
+		ship_body.add_child(fuse_col)
+
+		var wing_col := CollisionShape3D.new()
+		wing_col.name = "WingDeckCollision"
+		var wing_box := BoxShape3D.new()
+		wing_box.size = Vector3(bounds.size.x * 0.94, maxf(0.65, bounds.size.y * 0.46), bounds.size.z * 0.56)
+		wing_col.shape = wing_box
+		wing_col.position = Vector3(b_center.x, bounds.size.y * 0.52, b_center.z)
+		ship_body.add_child(wing_col)
+
+		var spawn_pos: Vector3 = entry.get("pos", Vector3(108.5, 0.0, 0.0))
+		var yaw_rad := float(entry.get("yaw", 0.0))
+		ship_body.global_position = spawn_pos
+		ship_body.rotation.y = yaw_rad
+
+		var basis_y := Basis(Vector3.UP, yaw_rad)
+		var standoff_x := maxf(2.4, bounds.size.x * 0.5 + 0.72)
+		var standoff_z := maxf(2.8, bounds.size.z * 0.5 + 0.72)
+		for local_off in [
+			Vector3(standoff_x, 0.0, 0.0),
+			Vector3(-standoff_x, 0.0, 0.0),
+			Vector3(0.0, 0.0, standoff_z),
+			Vector3(0.0, 0.0, -standoff_z),
+		]:
+			_cover_anchors.append(spawn_pos + basis_y * local_off)
+
+
 func _attach_fallback_prop_mesh(parent: Node3D, prop_type: String, size: Vector3) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.roughness = 0.45
@@ -1837,7 +1970,7 @@ func _attach_fallback_prop_mesh(parent: Node3D, prop_type: String, size: Vector3
 		mat.albedo_color = Color(0.32, 0.24, 0.19)
 
 	var mi := MeshInstance3D.new()
-	if prop_type == "broken_pillar_drum" or prop_type == "astromech_r2":
+	if prop_type == "broken_pillar_drum" or prop_type.begins_with("astromech_r2"):
 		var cyl := CylinderMesh.new()
 		cyl.top_radius = minf(size.x, size.z) * 0.48
 		cyl.bottom_radius = minf(size.x, size.z) * 0.5
@@ -2312,6 +2445,19 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 					mi.set_surface_override_material(s, t_mat)
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					continue
+			if mname.contains("magfield"):
+				var mf := StandardMaterial3D.new()
+				mf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mf.cull_mode = BaseMaterial3D.CULL_DISABLED
+				mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				mf.albedo_color = Color(0.14, 0.60, 1.0, 0.08)
+				mf.emission_enabled = true
+				mf.emission = Color(0.18, 0.76, 1.0)
+				mf.emission_energy_multiplier = 0.65
+				mf.disable_fog = true
+				mi.set_surface_override_material(s, mf)
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
 			var needs_dup := false
 			var dup: StandardMaterial3D = null
 
@@ -2368,6 +2514,7 @@ func _setup_reflection_probes() -> void:
 		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 66.0), "size": Vector3(152.0, 20.0, 68.0)},
 		{"name": "Probe_EastTraining", "pos": Vector3(60.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 78.0)},
 		{"name": "Probe_WestSanctum", "pos": Vector3(-54.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 78.0)},
+		{"name": "Probe_Hangar", "pos": Vector3(102.0, 9.0, 0.0), "size": Vector3(52.0, 19.0, 54.0)},
 	]
 	if not (_is_quest_mobile or GameConfig.is_mobile_renderer()):
 		for spec in specs:
@@ -2489,6 +2636,7 @@ func _setup_acoustic_zones() -> void:
 		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.17, "uniformity": 0.22},
 		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.16, "uniformity": 0.20},
 		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.22, "uniformity": 0.24},
+		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.21, "uniformity": 0.25},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -2594,7 +2742,7 @@ func _spawn_coruscant_traffic_lanes() -> void:
 		{"cx": 0.0, "cz": 0.0, "rx": 302.0, "rz": 244.0, "y": 22.0,  "dir": -1.0, "spd": 0.075},
 		{"cx": 0.0, "cz": 18.0, "rx": 348.0, "rz": 288.0, "y": 38.0, "dir": 1.0, "spd": 0.062},
 		{"cx": 0.0, "cz": 12.0, "rx": 162.0, "rz": 160.0, "y": -28.0, "dir": -1.0, "spd": 0.155},
-		{"cx": 0.0, "cz": -24.0, "rx": 145.0, "rz": 118.0, "y": 4.0, "dir": 1.0, "spd": 0.165},
+		{"cx": 0.0, "cz": -24.0, "rx": 156.0, "rz": 118.0, "y": 4.0, "dir": 1.0, "spd": 0.165},
 		{"cx": 0.0, "cz": -28.0, "rx": 195.0, "rz": 142.0, "y": 16.0, "dir": -1.0, "spd": 0.12},
 		{"cx": 0.0, "cz": -10.0, "rx": 240.0, "rz": 180.0, "y": 32.0, "dir": 1.0, "spd": 0.088},
 		{"cx": 0.0, "cz": 8.0, "rx": 388.0, "rz": 318.0, "y": 46.0, "dir": -1.0, "spd": 0.055},
