@@ -41,6 +41,7 @@ func _run_all() -> void:
 	await _test_v150_playtest_feedback_regressions()
 	await _test_v151_multiplayer_regressions()
 	await _test_v160_expanded_map_black_vault_and_explore()
+	await _test_v170_expanded_exterior_and_upright_venator()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1638,6 +1639,58 @@ func _test_v160_expanded_map_black_vault_and_explore() -> void:
 		var hp_before := float(sample_npc.get("health"))
 		sample_npc.call("apply_damage", 100.0, null, sample_npc.global_position, Vector3.UP)
 		_assert(float(sample_npc.get("health")) == hp_before and not bool(sample_npc.get("is_dead")), "Peaceful Explore NPC ignores damage cleanly")
+
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+
+
+func _test_v170_expanded_exterior_and_upright_venator() -> void:
+	print("\n[19] v1.7.0 Expanded Exterior Grounds & Upright Venator Star Destroyer")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	var f := FileAccess.open("res://assets/environment/temple_layout.json", FileAccess.READ)
+	_assert(f != null, "temple_layout.json readable for v1.7.0")
+	var layout: Dictionary = {}
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) == TYPE_DICTIONARY:
+			layout = parsed
+	var metrics: Dictionary = layout.get("map_metrics", {})
+	var ratio := float(metrics.get("expansion_ratio", 0.0))
+	_assert(ratio >= 2.5, "v1.7.0 map expansion ratio >= 2.5x", "ratio=%.2f" % ratio)
+	var doors: Array = layout.get("doorway_thresholds", [])
+	_assert(doors.size() >= 25, "v1.7.0 doorway_thresholds >= 25", "got=%d" % doors.size())
+
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	game_cfg.set("game_mode", "explore")
+	game_cfg.set("preferred_team", "jedi")
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+
+	var ven := lvl.find_child("VenatorStarDestroyer", true, false) as Node3D
+	_assert(ven != null, "VenatorStarDestroyer mounted in TempleLevel")
+	if ven != null:
+		var up_y := ven.global_transform.basis.y.y
+		var roll_abs := absf(ven.rotation_degrees.z)
+		_assert(up_y >= 0.85 and roll_abs < 30.0, "Venator flies upright (basis.y.y >= 0.85, |rot_z| < 30°)", "up_y=%.3f rot_deg=%s" % [up_y, str(ven.rotation_degrees)])
+
+	_assert(str(lvl.call("get_zone_display_name", Vector3(0.0, -2.0, 70.0))) == "PROCESSIONAL CAUSEWAY", "Zone label PROCESSIONAL CAUSEWAY")
+	_assert(str(lvl.call("get_zone_display_name", Vector3(54.0, 0.5, 50.0))) == "EAST LAAT LANDING PAD", "Zone label EAST LAAT LANDING PAD")
+	_assert(str(lvl.call("get_zone_display_name", Vector3(-54.0, 0.5, 49.0))) == "WEST MEMORIAL COURTYARD", "Zone label WEST MEMORIAL COURTYARD")
+
+	var actors_root: Node = lvl.get_node_or_null("ActorsRoot")
+	var peaceful_count := 0
+	if actors_root != null:
+		for c in actors_root.get_children():
+			if "is_peaceful_npc" in c and bool(c.get("is_peaceful_npc")):
+				peaceful_count += 1
+	_assert(peaceful_count >= 14, "v1.7.0 Explore mode spawns >= 14 peaceful NPCs (incl. 3 exterior)", "got=%d" % peaceful_count)
 
 	lvl.queue_free()
 	await process_frame

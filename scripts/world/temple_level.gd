@@ -114,7 +114,7 @@ var _world_env: WorldEnvironment
 var _moon_light: DirectionalLight3D
 var _venator_node: Node3D
 var _venator_base_pos: Vector3 = Vector3(146.0, 88.0, -28.0)
-var _venator_rot_deg: Vector3 = Vector3(9.0, -14.0, 134.0)
+var _venator_rot_deg: Vector3 = Vector3(8.73, 136.19, 14.17)
 var _venator_scale: Vector3 = Vector3.ONE * 1.38
 var _has_venator_placement: bool = false
 var _holomap_root: Node3D
@@ -242,6 +242,12 @@ func is_position_in_black_vault(pos: Vector3) -> bool:
 func get_zone_display_name(pos: Vector3) -> String:
 	if is_position_in_black_vault(pos):
 		return "DARKENED TRAINING CHAMBER (POWER OUT)"
+	if pos.z >= 52.0 and absf(pos.x) <= 16.0:
+		return "PROCESSIONAL CAUSEWAY"
+	if pos.z >= 28.0 and pos.x >= 26.0:
+		return "EAST LAAT LANDING PAD"
+	if pos.z >= 28.0 and pos.x <= -26.0:
+		return "WEST MEMORIAL COURTYARD"
 	if pos.z >= 28.0:
 		return "EXTERIOR NIGHT TERRACE"
 	if pos.z <= -28.0 and absf(pos.x) <= 14.0:
@@ -507,9 +513,12 @@ func _setup_coruscant_night_atmosphere() -> void:
 			# Map Room / Dark Cloisters (subtle cool fill keeps dark stealth atmospheric without crushing blacks)
 			{"pos": Vector3(-26.0, 6.2, -9.0), "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
 			{"pos": Vector3(-26.0, 6.2, 9.0),  "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
-			# Exterior Terrace (2 warm lantern/facade fills)
+			# Exterior Terrace + expanded Causeway, East LAAT Pad & West Memorial Courtyard warm fills
 			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
 			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
+			{"pos": Vector3(0.0, 6.2, 70.0),   "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
+			{"pos": Vector3(54.0, 6.8, 50.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
+			{"pos": Vector3(-54.0, 6.8, 49.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
 			# East Training Dojo & Room of a Thousand Fountains
 			{"pos": Vector3(58.0, 8.2, 0.0),   "color": Color(1.0, 0.78, 0.52),  "energy": 6.2, "range": 28.0, "atten": 1.15},
 			{"pos": Vector3(25.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
@@ -1843,7 +1852,7 @@ func _setup_reflection_probes() -> void:
 		{"name": "Probe_Archives", "pos": Vector3(30.0, 5.5, 0.0), "size": Vector3(32.0, 14.0, 42.0)},
 		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -45.0), "size": Vector3(26.0, 12.0, 26.0)},
 		{"name": "Probe_MapRoom", "pos": Vector3(-28.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0)},
-		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 38.0), "size": Vector3(54.0, 16.0, 28.0)},
+		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 56.0), "size": Vector3(140.0, 20.0, 66.0)},
 		{"name": "Probe_EastTraining", "pos": Vector3(54.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 68.0)},
 		{"name": "Probe_WestSanctum", "pos": Vector3(-48.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 66.0)},
 	]
@@ -1962,7 +1971,7 @@ func _setup_acoustic_zones() -> void:
 		{"name": "AcousticZone_Archives", "center": Vector3(29.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.16, "uniformity": 0.20},
 		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -40.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.25},
 		{"name": "AcousticZone_MapRoom", "center": Vector3(-28.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.15, "uniformity": 0.18},
-		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 39.0), "size": Vector3(52.0, 18.0, 22.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 56.0), "size": Vector3(138.0, 22.0, 64.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
 		{"name": "AcousticZone_EastTraining", "center": Vector3(44.0, 6.5, -7.0), "size": Vector3(58.0, 13.5, 70.0), "bus": "SFX_Cathedral_Hall", "amount": 0.17, "uniformity": 0.22},
 		{"name": "AcousticZone_WestSanctum", "center": Vector3(-44.0, 6.0, -7.0), "size": Vector3(58.0, 12.0, 70.0), "bus": "SFX_Cloister", "amount": 0.16, "uniformity": 0.20},
 		{"name": "AcousticZone_BlackVault", "center": Vector3(-47.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.22, "uniformity": 0.24},
@@ -2041,9 +2050,9 @@ func _spawn_coruscant_traffic_lanes() -> void:
 	head_mat.emission_energy_multiplier = 3.8
 
 	var lanes := [
-		# Exterior Terrace chasm traffic streams
-		{"z": 86.0, "y": -14.0, "dir": 1.0, "speed": 34.0, "count": 9, "span": 260.0, "mat": tail_mat},
-		{"z": 122.0, "y": 4.0, "dir": -1.0, "speed": 28.0, "count": 10, "span": 280.0, "mat": head_mat},
+		# Exterior Terrace chasm traffic streams (pushed south clear of Processional Causeway Z=84m)
+		{"z": 112.0, "y": -14.0, "dir": 1.0, "speed": 34.0, "count": 9, "span": 260.0, "mat": tail_mat},
+		{"z": 144.0, "y": 4.0, "dir": -1.0, "speed": 28.0, "count": 10, "span": 280.0, "mat": head_mat},
 		# High Council panoramic window sky-lanes
 		{"z": -108.0, "y": -6.0, "dir": 1.0, "speed": 38.0, "count": 9, "span": 260.0, "mat": tail_mat},
 		{"z": -146.0, "y": 14.0, "dir": -1.0, "speed": 26.0, "count": 10, "span": 290.0, "mat": head_mat},
@@ -2221,8 +2230,8 @@ func _setup_navigation() -> void:
 		nav_mesh.vertices = PackedVector3Array([
 			Vector3(-76.0, 0.05, -56.0),
 			Vector3(76.0, 0.05, -56.0),
-			Vector3(76.0, 0.05, 52.0),
-			Vector3(-76.0, 0.05, 52.0),
+			Vector3(76.0, 0.05, 88.0),
+			Vector3(-76.0, 0.05, 88.0),
 		])
 		nav_mesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))
 		TrooperAI.set_nav_baked(true)

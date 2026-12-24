@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.6.0`
+**Current Version:** `1.7.0`
+
+## Highlights in `v1.7.0`
+
+- **Expanded Exterior Jedi Temple Grounds (`14,430 m²` / `2.70×` vs `v1.5`, zero scaling):** Kept the original `52 × 22 m` Upper Forecourt Terrace intact at 1:1 scale and added 3 interconnected exterior zones: the Episode III **Monumental Processional Causeway** (`18 m` wide 12-step staircase, `6` sculpted Jedi Guardian statues, deep chasm viaduct piers & tactical cover walls), the **East Promenade, Stepped Sky-Bridge & Cantilevered Circular LAAT Landing Pad** (`R=13 m`, recessed amber deck beacons & blast scorch), and the **West Promenade, Stepped Sky-Bridge & Jedi Memorial Courtyard** (sunken turquoise reflection basin, heroic Jedi Master statue & skyline-framing colonnade arches). Added `2` new exterior-to-interior side portals (SE Guardhouse & SW Shadow Gallery -> `27` total thresholds) and `3` additional peaceful Explore NPCs (`15` total).
+- **Upright Venator Star Destroyer Orientation Fix:** Converted the Blender XYZ skybox rotation `[9.0, -14.0, 134.0]` into its exact Godot YXZ Euler equivalent `[8.73, 136.19, 14.17]` (`+Y` bridge up = `+0.958`), so the hovering Venator now flies cleanly right-side up in live Vulkan and Quest 3.
+- **Exterior Traffic, Lighting & Acoustics Calibration:** Added `3` shadowless warm exterior fill lights, expanded `Probe_Terrace` & `AcousticZone_Terrace`, and shifted South chasm speeder streams clear of the Processional Causeway (`Z = 112/144 m`).
 
 ## Highlights in `v1.6.0`
 

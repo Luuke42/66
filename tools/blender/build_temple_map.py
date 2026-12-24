@@ -5043,6 +5043,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         mats["beacon_red"],            # 16 Tiny red Temple facade security indicator dots (Ref #1!)
         mats["terrace_bollard_glass"], # 17 Recessed warm-amber bollard lantern fluted glass slits
         mats["antique_bronze"],        # 18 Sculpted Coruscant antique-bronze bollard body & finial crown
+        mats["fountain_water"],        # 19 West Memorial Courtyard reflection basin water
     ]
 
     # -------------------------------------------------------------------------
@@ -5127,78 +5128,261 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_box(bm_deck, (side * dx, -28.13, 1.68), (0.28, 0.06, 2.85), bevel=0.01, mat_idx=4)
             bm_add_box(bm_deck, (side * dx, -28.26, 3.92), (0.76, 0.10, 0.14), bevel=0.02, mat_idx=4)
 
-    # Sleek low dark tactical cover curb/parapet along open drop-off edges (keeping open Coruscant skyline view!)
-    bm_add_box(bm_deck, (0.0, -49.68, 0.42), (51.8, 0.58, 0.84), bevel=0.05, mat_idx=1)
-    bm_add_box(bm_deck, (0.0, -49.68, 0.88), (52.0, 0.68, 0.10), bevel=0.025, mat_idx=2)
-    bm_add_box(bm_deck_col, (0.0, -49.68, 0.90), (52.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    # Sleek low dark tactical cover curb/parapet along open drop-off edges (OPEN South stair & East/West Promenades!)
+    for x0_c, x1_c in ((-26.0, -9.5), (9.5, 26.0)):
+        bm_add_box(bm_deck, (0.5 * (x0_c + x1_c), -49.68, 0.42), (x1_c - x0_c, 0.58, 0.84), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (0.5 * (x0_c + x1_c), -49.68, 0.88), (x1_c - x0_c + 0.16, 0.68, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (0.5 * (x0_c + x1_c), -49.68, 0.90), (x1_c - x0_c + 0.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
     for side in (-1.0, 1.0):
-        bm_add_box(bm_deck, (side * 25.68, -39.0, 0.42), (0.58, 22.0, 0.84), bevel=0.05, mat_idx=1)
-        bm_add_box(bm_deck, (side * 25.68, -39.0, 0.88), (0.68, 22.2, 0.10), bevel=0.025, mat_idx=2)
-        bm_add_box(bm_deck_col, (side * 25.68, -39.0, 0.90), (0.80, 22.4, 1.80), bevel=0.0, mat_idx=0)
+        # Short return stub only (Y=[-50.0, -45.5]); Y=[-45.5, -31.0] opens onto East & West Promenades!
+        bm_add_box(bm_deck, (side * 25.68, -47.75, 0.42), (0.58, 4.5, 0.84), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (side * 25.68, -47.75, 0.88), (0.68, 4.7, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 25.68, -47.75, 0.90), (0.80, 4.7, 1.80), bevel=0.0, mat_idx=0)
         # Mid-terrace low cover walls flanking the approach steps (1.05m tactical cover)
         bm_add_box(bm_deck, (side * 15.5, -36.5, 0.50), (5.0, 0.50, 1.00), bevel=0.05, mat_idx=1)
         bm_add_box(bm_deck, (side * 15.5, -36.5, 1.04), (5.15, 0.60, 0.10), bevel=0.025, mat_idx=2)
         bm_add_box(bm_deck_col, (side * 15.5, -36.5, 0.58), (5.2, 0.62, 1.16), bevel=0.0, mat_idx=0)
 
-    # 10 Sculpted Beveled Coruscant Bronze Bollard Lanterns (>=28 segs, ribbed bronze cage + recessed warm-amber glass slits!)
-    lamp_coords = [
-        (-24.2, -33.5), (24.2, -33.5),
-        (-24.2, -41.5), (24.2, -41.5),
-        (-16.5, -48.6), (16.5, -48.6),
-        (-7.0, -48.6),  (7.0, -48.6),
-        (-7.4, -36.2),  (7.4, -36.2),
+    # Extended Outer South Facade Wings (X = ±[26.2, 50.4], portals CLEANLY OPEN at X=+35.5 & X=-44.0!)
+    facade_segs = [
+        # East wing (open X=[33.7, 37.3], Z=[0, 4.15] into SE Guardhouse)
+        (29.95, 7.5, 9.6, 19.2),
+        (43.85, 13.1, 9.6, 19.2),
+        (35.50, 3.6, 11.675, 15.05),
+        # West wing (open X=[-45.8, -42.2], Z=[0, 4.15] into SW Shadow Gallery)
+        (-34.20, 16.0, 9.6, 19.2),
+        (-48.10, 4.6, 9.6, 19.2),
+        (-44.00, 3.6, 11.675, 15.05),
     ]
-    for lx, ly in lamp_coords:
-        # 1. Stepped turned dark-steel & pewter-bronze base plinth (Z=0.00..0.34, 28 segs)
+    for fx_c, fw_s, fz_c, fh_s in facade_segs:
+        bm_add_box(bm_deck, (fx_c, -26.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.08, mat_idx=1)
+        bm_add_box(bm_deck_col, (fx_c, -26.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.0, mat_idx=0)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_deck, (side * 38.3, -26.0, 19.2), (24.4, 2.2, 1.15), bevel=0.08, mat_idx=2)
+        for bx_ext in (30.0, 40.5, 49.5):
+            bm_add_box(bm_deck, (side * bx_ext, -27.4, 9.4), (1.06, 1.85, 18.8), bevel=0.08, mat_idx=1)
+            bm_add_box(bm_deck, (side * bx_ext, -28.4, 0.48), (1.32, 1.65, 0.96), bevel=0.06, mat_idx=2)
+            bm_add_box(bm_deck_col, (side * bx_ext, -27.8, 4.5), (1.24, 1.85, 9.0), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_deck, (side * bx_ext, -28.35, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
+
+    # -------------------------------------------------------------------------
+    # A2. Episode III Monumental Processional Causeway (X=[-14,14], Y=[-84,-50], Z=-2.40..0.00)
+    # -------------------------------------------------------------------------
+    bm_add_stair_flight(
+        bm_st_vis, bm_st_col,
+        (0.0, -58.0, -2.40), (0.0, -50.0, 0.00),
+        width=18.0, step_count=12, mat_tread=0, mat_trim=2,
+        add_balustrades=True, balustrade_height=0.90, balustrade_thick=0.44,
+    )
+    # Architectural stair wing cheeks anchoring the wide descending stairs
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_deck, (side * 11.6, -54.0, -1.20), (4.8, 8.2, 2.40), bevel=0.06, mat_idx=1)
+        bm_add_box(bm_deck, (side * 11.6, -54.0, 0.04), (5.0, 8.4, 0.12), bevel=0.03, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 11.6, -54.0, -1.20), (4.8, 8.2, 2.40), bevel=0.0, mat_idx=0)
+    # Lower wet-stone causeway deck + battered sub-plinth + 4 deep chasm viaduct piers
+    bm_add_box(bm_deck, (0.0, -71.0, -2.95), (28.4, 26.4, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (0.0, -71.0, -6.20), (25.6, 23.6, 5.40), bevel=0.20, mat_idx=1)
+    bm_add_box(bm_deck_col, (0.0, -71.0, -2.95), (28.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
+    for px_v in (-10.5, 10.5):
+        for py_v in (-62.0, -80.0):
+            bm_add_box(bm_deck, (px_v, py_v, -18.0), (2.8, 2.8, 28.0), bevel=0.14, mat_idx=1)
+            bm_add_box(bm_deck, (px_v, py_v, -4.6), (3.4, 3.4, 1.2), bevel=0.08, mat_idx=2)
+    # Recessed bronze ceremonial spine & low tactical cover walls
+    bm_add_box(bm_deck, (0.0, -70.5, -2.39), (5.4, 24.0, 0.025), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -70.5, -2.382), (4.6, 23.2, 0.025), bevel=0.0, mat_idx=8)
+    for side in (-1.0, 1.0):
+        for cy_cw in (-68.5, -77.0):
+            bm_add_box(bm_deck, (side * 5.6, cy_cw, -1.90), (3.6, 0.52, 1.00), bevel=0.05, mat_idx=1)
+            bm_add_box(bm_deck, (side * 5.6, cy_cw, -1.36), (3.76, 0.62, 0.10), bevel=0.02, mat_idx=2)
+            bm_add_box(bm_deck_col, (side * 5.6, cy_cw, -1.82), (3.8, 0.64, 1.16), bevel=0.0, mat_idx=0)
+    # 6 Monumental Jedi Guardian Statues flanking the Processional Causeway
+    for side in (-1.0, 1.0):
+        for sy_st in (-64.0, -72.0, -80.0):
+            bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (side * 11.4, sy_st, -2.40), -side * math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.32)
+    # Causeway perimeter curbs (leaving Y=[-66, -60] open onto East & West Stepped Sky-Bridges!)
+    bm_add_box(bm_deck, (0.0, -83.68, -1.98), (28.0, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, -83.68, -1.52), (28.2, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (0.0, -83.68, -1.50), (28.4, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    for side in (-1.0, 1.0):
+        for y0_p, y1_p in ((-83.8, -66.0), (-60.0, -57.8)):
+            bm_add_box(bm_deck, (side * 13.68, 0.5 * (y0_p + y1_p), -1.98), (0.58, y1_p - y0_p, 0.84), bevel=0.05, mat_idx=1)
+            bm_add_box(bm_deck, (side * 13.68, 0.5 * (y0_p + y1_p), -1.52), (0.68, y1_p - y0_p + 0.12, 0.10), bevel=0.025, mat_idx=2)
+            bm_add_box(bm_deck_col, (side * 13.68, 0.5 * (y0_p + y1_p), -1.50), (0.80, y1_p - y0_p + 0.16, 1.80), bevel=0.0, mat_idx=0)
+
+    # -------------------------------------------------------------------------
+    # A3. East Promenade, Stepped Sky-Bridge & Cantilevered Circular LAAT Landing Pad (Z=0.00)
+    # -------------------------------------------------------------------------
+    bm_add_box(bm_deck, (38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (38.0, -36.6, -3.50), (22.0, 17.0, 4.80), bevel=0.22, mat_idx=1)
+    bm_add_box(bm_deck_col, (38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.0, mat_idx=0)
+    # East Promenade open-to-pad safety curbs (open South X=[41.2, 50.0] & East Y=[-46.0, -37.0] into LAAT Pad)
+    bm_add_box(bm_deck, (33.6, -45.68, 0.42), (15.2, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (33.6, -45.68, 0.88), (15.4, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (33.6, -45.68, 0.90), (15.4, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (49.68, -32.1, 0.42), (0.58, 9.8, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (49.68, -32.1, 0.88), (0.68, 10.0, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (49.68, -32.1, 0.90), (0.80, 10.0, 1.80), bevel=0.0, mat_idx=0)
+    # Cantilevered 36-segment Circular Republic LAAT Landing Pad at (+54.0, -50.0, 0.0), R=13.0m
+    PX, PY, PR = 54.0, -50.0, 13.0
+    bm_add_cylinder(bm_deck, (PX, PY, -0.55), PR, PR, 1.10, segments=36, mat_idx=0)
+    bm_add_cylinder(bm_deck, (PX, PY, -12.55), 3.4, 11.4, 22.9, segments=36, mat_idx=1)
+    bm_add_cylinder(bm_deck_col, (PX, PY, -0.55), PR, PR, 1.10, segments=24, mat_idx=0)
+    # Pad markings, scorch & 8 recessed amber deck beacons
+    bm_add_cylinder(bm_deck, (PX, PY, 0.012), 9.8, 9.8, 0.020, segments=36, mat_idx=2)
+    bm_add_cylinder(bm_deck, (PX, PY, 0.016), 9.2, 9.2, 0.020, segments=36, mat_idx=0)
+    bm_add_cylinder(bm_deck, (PX, PY, 0.020), 6.2, 6.2, 0.020, segments=36, mat_idx=2)
+    bm_add_cylinder(bm_deck, (PX, PY, 0.024), 5.7, 5.7, 0.020, segments=36, mat_idx=0)
+    bm_add_box(bm_deck, (PX, PY, 0.018), (18.4, 0.36, 0.020), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (PX, PY, 0.018), (0.36, 18.4, 0.020), bevel=0.0, mat_idx=2)
+    bm_add_cylinder(bm_deck, (PX - 1.5, PY + 1.2, 0.028), 3.0, 2.4, 0.012, segments=24, mat_idx=9)
+    for k_b in range(8):
+        ang_b = k_b * (math.pi * 0.25)
+        bx_p = PX + math.cos(ang_b) * 11.4
+        by_p = PY + math.sin(ang_b) * 11.4
+        bm_add_cylinder(bm_deck, (bx_p, by_p, 0.06), 0.32, 0.26, 0.12, segments=24, mat_idx=3)
+        bm_add_cylinder(bm_deck, (bx_p, by_p, 0.12), 0.18, 0.18, 0.06, segments=24, mat_idx=17)
+    # 2 Tactical supply cover walls on LAAT Pad + segmented perimeter safety curb (-90°..+110°)
+    for sx_c, sy_c, cyaw in ((49.5, -42.5, 0.4), (59.5, -55.0, -0.5)):
+        bm_add_box(bm_deck, (sx_c, sy_c, 0.52), (3.4, 0.58, 1.04), bevel=0.05, mat_idx=1, rot_euler=(0.0, 0.0, cyaw))
+        bm_add_box(bm_deck, (sx_c, sy_c, 1.06), (3.55, 0.68, 0.09), bevel=0.02, mat_idx=2, rot_euler=(0.0, 0.0, cyaw))
+        bm_add_box(bm_deck_col, (sx_c, sy_c, 0.58), (3.6, 0.66, 1.16), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, cyaw))
+    n_arc = 14
+    for a_i in range(n_arc):
+        a0 = math.radians(-90.0 + (200.0 * a_i / n_arc))
+        a1 = math.radians(-90.0 + (200.0 * (a_i + 1) / n_arc))
+        am = 0.5 * (a0 + a1)
+        seg_len = 2.0 * (PR - 0.32) * math.sin(0.5 * (a1 - a0)) + 0.12
+        cx_a = PX + math.cos(am) * (PR - 0.32)
+        cy_a = PY + math.sin(am) * (PR - 0.32)
+        bm_add_box(bm_deck, (cx_a, cy_a, 0.42), (0.58, seg_len, 0.84), bevel=0.04, mat_idx=1, rot_euler=(0.0, 0.0, am))
+        bm_add_box(bm_deck, (cx_a, cy_a, 0.88), (0.68, seg_len + 0.06, 0.10), bevel=0.02, mat_idx=2, rot_euler=(0.0, 0.0, am))
+        bm_add_box(bm_deck_col, (cx_a, cy_a, 0.90), (0.80, seg_len + 0.12, 1.80), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, am))
+    # Connector apron merging East Promenade + East Sky-Bridge into Circular LAAT Pad
+    bm_add_box(bm_deck, (47.5, -47.5, -0.55), (12.8, 5.4, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (47.5, -47.5, -0.55), (12.8, 5.4, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (47.6, -61.5, -0.55), (9.8, 9.2, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (47.6, -61.5, -0.55), (9.8, 9.2, 1.10), bevel=0.0, mat_idx=0)
+    # East Stepped Sky-Bridge (X=[14,34], Y=-63.0, Z=-2.40 -> stair rising to (43.0,-63.0,0.0))
+    bm_add_box(bm_deck, (24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (24.0, -63.0, -16.0), (2.4, 3.6, 25.0), bevel=0.10, mat_idx=1)
+    for sb_y in (-1.0, 1.0):
+        bm_add_box(bm_deck, (24.0, -63.0 + sb_y * 2.65, -1.98), (20.2, 0.50, 0.84), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (24.0, -63.0 + sb_y * 2.65, -1.52), (20.4, 0.60, 0.10), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_deck_col, (24.0, -63.0 + sb_y * 2.65, -1.50), (20.4, 0.70, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_stair_flight(
+        bm_st_vis, bm_st_col,
+        (34.0, -63.0, -2.40), (43.0, -63.0, 0.00),
+        width=5.2, step_count=12, mat_tread=0, mat_trim=2,
+        add_balustrades=True, balustrade_height=0.88, balustrade_thick=0.34,
+    )
+
+    # -------------------------------------------------------------------------
+    # A4. West Promenade, Stepped Sky-Bridge & Jedi Memorial Courtyard (Z=0.00)
+    # -------------------------------------------------------------------------
+    bm_add_box(bm_deck, (-38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (-38.0, -36.6, -3.50), (22.0, 17.0, 4.80), bevel=0.22, mat_idx=1)
+    bm_add_box(bm_deck_col, (-38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-34.0, -45.68, 0.42), (16.0, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (-34.0, -45.68, 0.88), (16.2, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (-34.0, -45.68, 0.90), (16.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-49.68, -31.6, 0.42), (0.58, 8.8, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (-49.68, -31.6, 0.88), (0.68, 9.0, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (-49.68, -31.6, 0.90), (0.80, 9.0, 1.80), bevel=0.0, mat_idx=0)
+    # West Memorial Courtyard (X=[-66,-42], Y=[-62,-36], Z=0.0)
+    bm_add_box(bm_deck, (-54.0, -49.0, -0.55), (24.4, 26.4, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (-54.0, -49.0, -3.50), (22.0, 24.0, 4.80), bevel=0.22, mat_idx=1)
+    bm_add_box(bm_deck_col, (-54.0, -49.0, -0.55), (24.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
+    for px_w in (-62.0, -46.0):
+        bm_add_box(bm_deck, (px_w, -58.0, -18.0), (2.8, 2.8, 28.0), bevel=0.14, mat_idx=1)
+    # Sunken turquoise reflection basin + heroic Jedi Master statue facing East toward Temple!
+    bm_add_box(bm_deck, (-54.0, -49.0, 0.14), (11.6, 7.0, 0.28), bevel=0.04, mat_idx=2)
+    bm_add_box(bm_deck, (-54.0, -49.0, 0.19), (10.6, 6.0, 0.24), bevel=0.0, mat_idx=19)
+    bm_add_box(bm_deck, (-54.0, -49.0, 0.125), (3.4, 3.4, 0.25), bevel=0.05, mat_idx=8)
+    bm_add_box(bm_deck_col, (-54.0, -49.0, 0.14), (11.6, 7.0, 0.28), bevel=0.0, mat_idx=0)
+    bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (-54.0, -49.0, 0.25), -math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.50)
+    # Perimeter safety curbs around Memorial Courtyard (open North-East to Promenade & South-East to Sky-Bridge)
+    for cx_m, cy_m, sx_m, sy_m in (
+        (-65.68, -49.0, 0.58, 26.2),
+        (-58.0, -36.32, 16.0, 0.58),
+        (-58.3, -61.68, 15.4, 0.58),
+        (-42.32, -54.0, 0.58, 16.0),
+    ):
+        bm_add_box(bm_deck, (cx_m, cy_m, 0.42), (sx_m, sy_m, 0.84), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (cx_m, cy_m, 0.88), (sx_m + 0.10, sy_m + 0.10, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (cx_m, cy_m, 0.90), (sx_m + 0.22, sy_m + 0.22, 1.80), bevel=0.0, mat_idx=0)
+    # 6 Coruscant Skyline Colonnade Piers + 2 Connecting Open Arches along West edge (X=-64.6)
+    for py_col in (-40.0, -49.0, -58.0):
+        bm_add_box(bm_deck, (-64.6, py_col, 2.30), (0.86, 0.86, 4.60), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (-64.6, py_col, 0.22), (1.12, 1.12, 0.44), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck, (-64.6, py_col, 4.55), (1.10, 1.10, 0.34), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck_col, (-64.6, py_col, 2.30), (0.96, 0.96, 4.60), bevel=0.0, mat_idx=0)
+    for ay_col in (-44.5, -53.5):
+        bm_add_arch_rib(bm_deck, (-64.6, ay_col, 4.55), 8.2, 2.0, 0.82, 0.46, axis="Y", segments=24, mat_idx=2)
+    # West Sky-Bridge connector apron + bridge + 12-step stair rising to Courtyard
+    bm_add_box(bm_deck, (-46.65, -63.0, -0.55), (7.8, 6.2, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (-46.65, -63.0, -0.55), (7.8, 6.2, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (-24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-24.0, -63.0, -16.0), (2.4, 3.6, 25.0), bevel=0.10, mat_idx=1)
+    for sb_y in (-1.0, 1.0):
+        bm_add_box(bm_deck, (-24.0, -63.0 + sb_y * 2.65, -1.98), (20.2, 0.50, 0.84), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (-24.0, -63.0 + sb_y * 2.65, -1.52), (20.4, 0.60, 0.10), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_deck_col, (-24.0, -63.0 + sb_y * 2.65, -1.50), (20.4, 0.70, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_stair_flight(
+        bm_st_vis, bm_st_col,
+        (-34.0, -63.0, -2.40), (-43.0, -63.0, 0.00),
+        width=5.2, step_count=12, mat_tread=0, mat_trim=2,
+        add_balustrades=True, balustrade_height=0.88, balustrade_thick=0.34,
+    )
+
+    # 22 Sculpted Beveled Coruscant Bronze Bollard Lanterns across Terrace, Causeway, LAAT Pad & Courtyard!
+    lamp_coords = [
+        (-24.2, -33.5, 0.0), (24.2, -33.5, 0.0),
+        (-24.2, -41.5, 0.0), (24.2, -41.5, 0.0),
+        (-16.5, -48.6, 0.0), (16.5, -48.6, 0.0),
+        (-7.0, -48.6, 0.0),  (7.0, -48.6, 0.0),
+        (-7.4, -36.2, 0.0),  (7.4, -36.2, 0.0),
+        # Processional Causeway (Z=-2.40)
+        (-12.4, -67.5, -2.40), (12.4, -67.5, -2.40),
+        (-12.4, -75.5, -2.40), (12.4, -75.5, -2.40),
+        (-9.8, -82.4, -2.40),  (9.8, -82.4, -2.40),
+        # East LAAT Landing Pad (Z=0.0)
+        (42.5, -45.2, 0.0), (64.8, -50.0, 0.0), (54.0, -61.8, 0.0),
+        # West Memorial Courtyard (Z=0.0)
+        (-43.5, -37.2, 0.0), (-64.2, -44.5, 0.0), (-64.2, -53.5, 0.0),
+    ]
+    for lx, ly, lz in lamp_coords:
         bollard_base = [
-            (0.36, 0.00),
-            (0.36, 0.07),
-            (0.32, 0.11),
-            (0.27, 0.14),
-            (0.27, 0.24),
-            (0.23, 0.30),
-            (0.21, 0.34),
+            (0.36, lz + 0.00), (0.36, lz + 0.07), (0.32, lz + 0.11),
+            (0.27, lz + 0.14), (0.27, lz + 0.24), (0.23, lz + 0.30), (0.21, lz + 0.34),
         ]
         bm_add_revolved_profile(bm_deck, (lx, ly), bollard_base, segments=28, mat_idx=3)
-        # 2. Tapered fluted antique-bronze bollard shaft + molded bronze cornice neck (Z=0.34..1.04, 28 segs)
         bollard_shaft = [
-            (0.21, 0.34),
-            (0.195, 0.88),
-            (0.235, 0.94),
-            (0.245, 0.99),
-            (0.215, 1.04),
-            (0.175, 1.06),
+            (0.21, lz + 0.34), (0.195, lz + 0.88), (0.235, lz + 0.94),
+            (0.245, lz + 0.99), (0.215, lz + 1.04), (0.175, lz + 1.06),
         ]
         bm_add_revolved_profile(bm_deck, (lx, ly), bollard_shaft, segments=28, mat_idx=18)
-        # 8 sculpted beveled vertical bronze architectural ribs hugging the bollard lower shaft
         for rib_i in range(8):
             r_ang = (2.0 * math.pi * rib_i / 8.0)
             rx = lx + math.cos(r_ang) * 0.205
             ry = ly + math.sin(r_ang) * 0.205
-            bm_add_box(bm_deck, (rx, ry, 0.62), (0.042, 0.036, 0.56), bevel=0.008, mat_idx=2, rot_euler=(0.0, 0.0, r_ang))
-        # 3. Recessed warm-amber fluted lantern glass core tucked inside bronze cage (Z=1.06..1.86, 28 segs)
-        bm_add_cylinder(bm_deck, (lx, ly, 1.46), 0.128, 0.122, 0.80, segments=28, mat_idx=17)
-        # 4. Sculpted beveled bronze lantern cage (8 crisp vertical mullions + 2 equatorial louver rings creating recessed glass slits!)
+            bm_add_box(bm_deck, (rx, ry, lz + 0.62), (0.042, 0.036, 0.56), bevel=0.008, mat_idx=2, rot_euler=(0.0, 0.0, r_ang))
+        bm_add_cylinder(bm_deck, (lx, ly, lz + 1.46), 0.128, 0.122, 0.80, segments=28, mat_idx=17)
         for cage_i in range(8):
             c_ang = (2.0 * math.pi * cage_i / 8.0) + (math.pi / 8.0)
             cx_m = lx + math.cos(c_ang) * 0.168
             cy_m = ly + math.sin(c_ang) * 0.168
-            bm_add_box(bm_deck, (cx_m, cy_m, 1.46), (0.046, 0.038, 0.84), bevel=0.007, mat_idx=2, rot_euler=(0.0, 0.0, c_ang))
-        for lz_ring in (1.30, 1.62):
+            bm_add_box(bm_deck, (cx_m, cy_m, lz + 1.46), (0.046, 0.038, 0.84), bevel=0.007, mat_idx=2, rot_euler=(0.0, 0.0, c_ang))
+        for lz_ring in (lz + 1.30, lz + 1.62):
             bm_add_torus_ring(bm_deck, (lx, ly, lz_ring), major_r=0.168, minor_r=0.016, major_segs=28, minor_segs=24, mat_idx=3)
-        # 5. Tiered beveled Coruscant bronze pagoda-deco hood cap & turned temple finial spire (Z=1.86..2.28, 28 segs)
         bollard_cap = [
-            (0.175, 1.84),
-            (0.245, 1.90),
-            (0.265, 1.95),
-            (0.215, 2.02),
-            (0.155, 2.08),
-            (0.115, 2.13),
-            (0.052, 2.19),
-            (0.022, 2.28),
+            (0.175, lz + 1.84), (0.245, lz + 1.90), (0.265, lz + 1.95),
+            (0.215, lz + 2.02), (0.155, lz + 2.08), (0.115, lz + 2.13),
+            (0.052, lz + 2.19), (0.022, lz + 2.28),
         ]
         bm_add_revolved_profile(bm_deck, (lx, ly), bollard_cap, segments=28, mat_idx=18)
-        bm_add_cylinder(bm_deck_col, (lx, ly, 1.15), 0.34, 0.24, 2.30, segments=12, mat_idx=0)
+        bm_add_cylinder(bm_deck_col, (lx, ly, lz + 1.15), 0.34, 0.24, 2.30, segments=12, mat_idx=0)
 
     apply_box_uv(bm_deck, 0.20)
     apply_box_uv(bm_st_vis, 0.28)
@@ -5351,6 +5535,8 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         bx = math.cos(ang) * rad
         by = math.sin(ang) * rad
         if math.hypot(bx, by - 42.0) < 95.0:
+            continue
+        if by < -18.0 and abs(bx) < 96.0:
             continue
         bw = rng.uniform(18.0, 36.0)
         bd = rng.uniform(18.0, 34.0)
@@ -5777,9 +5963,13 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     bm_add_box(bm_arch, (32.0, -22.6, -0.35), (36.6, 9.6, 0.70), bevel=0.02, mat_idx=9)
     bm_add_box(bm_col, (32.0, -22.6, -0.35), (36.6, 9.6, 0.70), bevel=0.0, mat_idx=0)
     bm_add_box(bm_arch, (32.0, -22.6, 6.2), (36.8, 9.8, 0.60), bevel=0.0, mat_idx=9)
-    # South wall strictly at Y=-27.2 (clears Terrace facade at Y=-28.0!)
-    bm_add_box(bm_arch, (32.0, -27.2, 3.1), (36.8, 0.68, 6.2), bevel=0.02, mat_idx=9)
-    bm_add_box(bm_col, (32.0, -27.2, 3.1), (36.8, 0.68, 6.2), bevel=0.0, mat_idx=0)
+    # South wall strictly at Y=-27.2 — open 3.6m exterior portal at X=[33.7, 37.3] into East Promenade!
+    for x0_s, x1_s in ((13.6, 33.7), (37.3, 50.4)):
+        bm_add_box(bm_arch, (0.5 * (x0_s + x1_s), -27.2, 3.1), (x1_s - x0_s, 0.68, 6.2), bevel=0.02, mat_idx=9)
+        bm_add_box(bm_col, (0.5 * (x0_s + x1_s), -27.2, 3.1), (x1_s - x0_s, 0.68, 6.2), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (35.5, -27.2, 5.175), (3.7, 0.68, 2.05), bevel=0.02, mat_idx=9)
+    bm_add_box(bm_col, (35.5, -27.2, 5.175), (3.7, 0.68, 2.05), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(bm_arch, bm_col, (35.5, -27.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
     # East closure wall X=50.0
     bm_add_box(bm_arch, (50.35, -22.6, 3.1), (0.70, 9.8, 6.2), bevel=0.02, mat_idx=9)
     bm_add_box(bm_col, (50.35, -22.6, 3.1), (0.70, 9.8, 6.2), bevel=0.0, mat_idx=0)
@@ -5951,10 +6141,14 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
         bm_add_box(bm_col, c_pos, s_sz, bevel=0.0, mat_idx=0)
     # Second catacomb descent stair (-27.0, -23.8, 0.0) -> (-39.0, -23.8, -6.8)
     bm_add_stair_flight(bm_st_vis, bm_st_col, (-39.0, -23.8, -6.8), (-27.0, -23.8, 0.0), width=3.2, step_count=24, mat_tread=9, mat_trim=6, add_balustrades=True, balustrade_height=1.0, balustrade_thick=0.24)
-    # Perimeter walls strictly Y >= -27.2
+    # Perimeter walls strictly Y >= -27.2 — open 3.6m exterior portal at X=[-45.8, -42.2] into West Promenade!
     bm_add_box(bm_arch, (-32.0, -22.6, 6.0), (36.8, 9.8, 0.60), bevel=0.0, mat_idx=5)
-    bm_add_box(bm_arch, (-32.0, -27.2, 3.0), (36.8, 0.68, 6.0), bevel=0.02, mat_idx=5)
-    bm_add_box(bm_col, (-32.0, -27.2, 3.0), (36.8, 0.68, 6.0), bevel=0.0, mat_idx=0)
+    for x0_w, x1_w in ((-50.4, -45.8), (-42.2, -13.6)):
+        bm_add_box(bm_arch, (0.5 * (x0_w + x1_w), -27.2, 3.0), (x1_w - x0_w, 0.68, 6.0), bevel=0.02, mat_idx=5)
+        bm_add_box(bm_col, (0.5 * (x0_w + x1_w), -27.2, 3.0), (x1_w - x0_w, 0.68, 6.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (-44.0, -27.2, 5.075), (3.7, 0.68, 1.85), bevel=0.02, mat_idx=5)
+    bm_add_box(bm_col, (-44.0, -27.2, 5.075), (3.7, 0.68, 1.85), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(bm_arch, bm_col, (-44.0, -27.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
     bm_add_box(bm_arch, (-50.35, -22.6, 3.0), (0.70, 9.8, 6.0), bevel=0.02, mat_idx=5)
     bm_add_box(bm_col, (-50.35, -22.6, 3.0), (0.70, 9.8, 6.0), bevel=0.0, mat_idx=0)
 
@@ -6923,6 +7117,9 @@ def build_layout_manifest() -> dict:
         {"id": "npc_sanctum_healer", "team": "jedi", "pos": to_godot(-58.0, 10.5, 0.00), "yaw_deg": -90.0, "body": "female", "head": "human_male_a", "saber_ignited": False},
         {"id": "npc_rotunda_master", "team": "jedi", "pos": to_godot(-34.0, 31.5, 0.40), "yaw_deg": 180.0, "body": "sentinel", "head": "human_male_c", "saber_ignited": False},
         {"id": "npc_vault_stair_sentry", "team": "trooper", "pos": to_godot(-53.5, 4.0, 0.00), "yaw_deg": 180.0, "skin": "kix", "flashlight": True},
+        {"id": "npc_processional_guard", "team": "trooper", "pos": to_godot(0.0, -72.0, -2.40), "yaw_deg": 180.0, "skin": "standard_501st", "flashlight": False},
+        {"id": "npc_laat_commander", "team": "trooper", "pos": to_godot(54.0, -48.0, 0.00), "yaw_deg": -45.0, "skin": "appo", "flashlight": False},
+        {"id": "npc_memorial_master", "team": "jedi", "pos": to_godot(-48.5, -49.0, 0.00), "yaw_deg": 90.0, "body": "sentinel", "head": "human_male_a", "saber_ignited": False},
     ]
 
     # Exact Holomap Center above the Map Room pedestal
@@ -6976,6 +7173,11 @@ def build_layout_manifest() -> dict:
             "b_target": (-44.8, -6.5, -5.3),
             "fov": 66.0,
         },
+        "exterior_causeway": {
+            "b_pos": (-18.5, -79.5, 4.2),
+            "b_target": (12.0, -34.0, 11.5),
+            "fov": 70.0,
+        },
     }
     camera_views = {
         k: {
@@ -6987,12 +7189,12 @@ def build_layout_manifest() -> dict:
     }
 
     manifest = {
-        "version": "1.6.0",
+        "version": "1.7.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,
-            "expanded_area_m2": 11398,
-            "expansion_ratio": 2.13,
+            "expanded_area_m2": 14430,
+            "expansion_ratio": 2.70,
         },
         "coordinate_system": {
             "space": "Godot 4.8 Y-up right-handed",
@@ -7019,7 +7221,7 @@ def build_layout_manifest() -> dict:
             },
             "terrace_skyline": {
                 "glb": "res://assets/environment/temple_terrace_skyline.glb",
-                "aabb": to_godot_aabb((-26.0, -50.0, 0.0), (26.0, -28.0, 18.0)),
+                "aabb": to_godot_aabb((-67.0, -84.0, -2.4), (67.0, -27.2, 18.0)),
             },
             "east_training": {
                 "glb": "res://assets/environment/temple_east_training.glb",
@@ -7040,7 +7242,8 @@ def build_layout_manifest() -> dict:
                 "bow_direction_godot": [0.0, 0.0, -1.0],
                 "recommended_skybox_placement": {
                     "pos": to_godot(198.0, -18.0, 106.0),
-                    "rot_deg": [9.0, -14.0, 134.0],
+                    # Exact Godot YXZ Euler conversion of Blender XYZ (9, -14, 134) — keeps twin bridges upright (+Y up = 0.958)!
+                    "rot_deg": [8.73, 136.19, 14.17],
                     "scale": 1.30,
                 },
             },
@@ -7068,6 +7271,11 @@ def build_layout_manifest() -> dict:
             {"connects": ["map_room", "sw_shadow_gallery"], "center": to_godot(-24.5, -18.0, 0.0), "width": 2.8, "height": 4.15},
             {"connects": ["west_sanctum", "black_vault_nw"], "center": to_godot(-53.5, -10.0, -6.8), "width": 4.0, "height": 4.0},
             {"connects": ["sw_shadow_gallery", "black_vault_se"], "center": to_godot(-39.0, -23.8, -6.8), "width": 3.2, "height": 4.0},
+            {"connects": ["se_guardhouse", "exterior_east_promenade"], "center": to_godot(35.5, -27.2, 0.0), "width": 3.6, "height": 4.15},
+            {"connects": ["sw_shadow_gallery", "exterior_west_promenade"], "center": to_godot(-44.0, -27.2, 0.0), "width": 3.6, "height": 4.15},
+            {"connects": ["terrace", "processional_causeway"], "center": to_godot(0.0, -50.0, 0.0), "width": 18.0, "height": 6.0},
+            {"connects": ["east_promenade", "east_laat_pad"], "center": to_godot(46.0, -46.0, 0.0), "width": 8.0, "height": 6.0},
+            {"connects": ["west_promenade", "west_memorial_courtyard"], "center": to_godot(-46.0, -46.0, 0.0), "width": 8.0, "height": 6.0},
         ],
         "jedi_spawns": jedi_spawns,
         "trooper_spawns": trooper_spawns,

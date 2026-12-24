@@ -125,7 +125,8 @@ func _capture_all() -> void:
 		["04_archives_blue_glow.png",     views.get("archives", {}),        Vector3(22.0, 5.2, 10.0), Vector3(34.0, 2.5, -2.0)],
 		["05_council_chamber_night.png",  views.get("council", {}),         Vector3(0, 3.6, -34.0),  Vector3(0, 2.4, -44.0)],
 		["06_map_room_dark_stealth.png",  views.get("map_room", {}),        Vector3(-22.0, 3.8, -8.0), Vector3(-30.0, 1.8, 10.0)],
-		["07_terrace_coruscant_venator.png", views.get("terrace_venator", {}), Vector3(12.0, 4.2, 34.0), Vector3(-8.0, 18.0, 120.0)],
+		["07_terrace_coruscant_venator.png", views.get("terrace_venator", {}), Vector3(-22.8, 3.15, 48.0), Vector3(27.5, 17.8, 24.5)],
+		["15_exterior_processional_pad.png", views.get("exterior_causeway", {}), Vector3(-18.5, 4.2, 79.5), Vector3(12.0, 11.5, 34.0)],
 		["11_east_training_fountains.png",   views.get("east_training", {}),   Vector3(46.5, 3.4, 10.5), Vector3(61.0, 2.2, -3.5)],
 		["12_west_sanctum_cloister.png",    views.get("west_sanctum", {}),    Vector3(-44.5, 3.2, -22.0), Vector3(-34.0, 1.8, -31.5)],
 	]
