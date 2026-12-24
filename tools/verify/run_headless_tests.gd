@@ -2519,10 +2519,23 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 		var st: Variant = audio_mgr.call("get_stream", sfx)
 		_assert(st != null, "AudioManager loaded LAAT SFX stream: %s" % sfx)
 
-	# 3. Step LaatDropship deterministically through every phase & verify doors + deployments.
+	# 3. Step LaatDropship deterministically through every phase & verify doors, deployments & diagonal blast-off.
 	var laat_script := load("res://scripts/world/laat_dropship.gd") as Script
 	_assert(laat_script != null, "laat_dropship.gd loads cleanly")
 	if laat_script != null:
+		# Verify default fire_cover_bursts parameter is false when omitted.
+		var default_ship: Node3D = laat_script.new() as Node3D
+		default_ship.call(
+			"start_insertion",
+			Vector3(-1.2, 0.24, 55.8),
+			deg_to_rad(90.0),
+			Vector3(68.0, 38.0, 108.0),
+			Vector3(-121.2, 52.24, 55.8),
+			1
+		)
+		_assert(not bool(default_ship.get("_fire_cover_bursts")), "LaatDropship.start_insertion() defaults fire_cover_bursts to false")
+		default_ship.free()
+
 		var ship: Node3D = laat_script.new() as Node3D
 		var phases_seen := {}
 		var deploys: Array[Dictionary] = []
@@ -2538,12 +2551,12 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 		ship.call(
 			"start_insertion",
 			Vector3(-1.2, 0.24, 55.8),
-			deg_to_rad(78.0),
+			deg_to_rad(90.0),
 			Vector3(68.0, 38.0, 108.0),
-			Vector3(-68.0, 38.0, 118.0),
+			Vector3(-121.2, 52.24, 55.8),
 			3,
 			false,
-			true,
+			false,
 			"right"
 		)
 		phases_seen[int(ship.call("get_phase"))] = true
@@ -2559,8 +2572,10 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 			max_back_z = maxf(max_back_z, maxf(dl.z, dr.z))
 			if int(ship.call("get_phase")) == 6:
 				break
-		for req_p in [1, 2, 3, 4, 5, 6]:
+		for req_p in [1, 2, 3, 5, 6]:
 			_assert(phases_seen.has(req_p), "LaatDropship visited phase %d" % req_p, "seen=%s" % str(phases_seen.keys()))
+		var bursts_fired := int(ship.call("get_cover_bursts_fired"))
+		_assert(not phases_seen.has(4) and bursts_fired == 0, "LaatDropship skips OVERWATCH_COVER_FIRE (phase 4) and fires 0 cover bursts", "seen=%s bursts=%d" % [str(phases_seen.keys()), bursts_fired])
 		var sides_ok := deploys.size() == 3 and str(deploys[0]["side"]) == "right" and str(deploys[1]["side"]) == "right" and str(deploys[2]["side"]) == "right"
 		var alt_ok := true
 		for dep in deploys:
@@ -2573,10 +2588,17 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 			var p2: Vector3 = deploys[2]["pos"]
 			sep_ok = p0.distance_to(p1) >= 0.5 and p1.distance_to(p2) >= 0.5
 		_assert(sides_ok and alt_ok and sep_ok, "Broadside LAAT deployed 3 staggered troopers on right side at low altitude <= 1.0m", "count=%d sides_ok=%s alt_ok=%s sep_ok=%s" % [deploys.size(), str(sides_ok), str(alt_ok), str(sep_ok)])
-		var ow_lift := float(ship.call("get_overwatch_lift_y"))
-		_assert(ow_lift >= 2.0, "OVERWATCH_COVER_FIRE lifts >= 2.0m clear of charging troopers", "lift=%.2f" % ow_lift)
+		var early: Vector2 = ship.call("get_early_extract_displacement")
+		var peak_speed := float(ship.call("get_peak_extract_speed"))
+		var pitch_range: Vector2 = ship.call("get_extract_pitch_range_deg")
 		var yaw_delta := float(ship.call("get_max_liftoff_yaw_delta_deg"))
-		_assert(yaw_delta <= 2.0, "Spin-free liftoff & ascent keeps heading locked (<= 2.0 deg yaw delta)", "delta=%.2f" % yaw_delta)
+		print("    LAAT extract telemetry: early=(fwd=%.2fm, up=%.2fm) peak_speed=%.2fm/s pitch=(%.2f..%.2f deg) yaw_delta=%.3f deg bursts=%d" % [
+			early.x, early.y, peak_speed, pitch_range.x, pitch_range.y, yaw_delta, bursts_fired
+		])
+		_assert(early.x >= 2.0 and early.y >= 1.5, "Immediate diagonal liftoff at t=0.60s moves forward >= 2.0m and upward >= 1.5m", "fwd=%.2f up=%.2f" % [early.x, early.y])
+		_assert(peak_speed >= 40.0, "High-speed diagonal blast-off reaches >= 40.0 m/s", "peak_speed=%.2f" % peak_speed)
+		_assert(pitch_range.x <= -4.0 and pitch_range.y >= 6.0, "Extract pitch choreography dips nose-down <= -4.0 deg then climbs >= +6.0 deg", "min=%.2f max=%.2f" % [pitch_range.x, pitch_range.y])
+		_assert(yaw_delta <= 1.0, "Spin-free liftoff & ascent keeps heading locked (<= 1.0 deg yaw delta)", "delta=%.3f" % yaw_delta)
 		var final_door_t := float(ship.call("get_door_open_t"))
 		_assert(max_door_t >= 0.99 and max_out_x >= 0.30 and max_back_z >= 2.5 and final_door_t <= 0.05,
 			"DoorLeft/Right slide cleanly open (>=0.30m out, >=2.5m back) and close before extraction",
@@ -2605,6 +2627,59 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 		var p_door_t := float(parked.call("get_door_open_t"))
 		_assert(dist_pad < 2.0 and p_door_t >= 0.99, "LAAT_ParkedShowcase grounded on East LAAT Pad with doors open", "dist=%.2f door_t=%.2f" % [dist_pad, p_door_t])
 	lvl.queue_free()
+	await process_frame
+
+	# 5. Verify 5-second batched LAAT reinforcement wave dispatches 5 AI + 1 local human player together.
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "jedi")
+	var wave_lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(wave_lvl)
+	for _i in 3:
+		await process_frame
+	wave_lvl.call("clear_active_laats")
+	wave_lvl.set("force_laat_wave_in_headless", true)
+	for _a in 5:
+		wave_lvl.call("_on_respawn_requested", "trooper", false, 0)
+	wave_lvl.call("_on_respawn_requested", "trooper", true, 1)
+	_assert(int(wave_lvl.call("get_pending_laat_manifest_count")) == 6, "5s LAAT wave queues 5 AI + 1 player (6 total)", "queued=%d" % int(wave_lvl.call("get_pending_laat_manifest_count")))
+	wave_lvl.call("_tick_laat_system", 3.0)
+	_assert(int(wave_lvl.call("get_pending_laat_manifest_count")) == 6 and int(wave_lvl.call("get_active_laat_count")) == 0,
+		"Before 5.0s tick, all 6 respawns stay collected in wave queue",
+		"queued=%d active=%d" % [int(wave_lvl.call("get_pending_laat_manifest_count")), int(wave_lvl.call("get_active_laat_count"))])
+	wave_lvl.call("_tick_laat_system", 2.1)
+	_assert(int(wave_lvl.call("get_pending_laat_manifest_count")) == 0 and int(wave_lvl.call("get_active_laat_count")) == 1,
+		"At 5.0s tick, single LAAT dispatches carrying all 6 troopers",
+		"queued=%d active=%d" % [int(wave_lvl.call("get_pending_laat_manifest_count")), int(wave_lvl.call("get_active_laat_count"))])
+	var wave_ship: Node3D = null
+	var laat_root: Node = wave_lvl.get_node_or_null("LaatRoot")
+	if laat_root != null:
+		for ch in laat_root.get_children():
+			if ch is Node3D and String(ch.name).begins_with("LAAT_Sortie_"):
+				wave_ship = ch as Node3D
+				break
+	_assert(wave_ship != null, "LaatRoot mounted batched wave LAAT_Sortie")
+	if wave_ship != null:
+		for _s in 120:
+			wave_ship.call("tick_for_test", 0.2)
+			if int(wave_ship.call("get_phase")) == 6:
+				break
+		var w_deployed := int(wave_ship.call("get_deployed_count"))
+		var w_bursts := int(wave_ship.call("get_cover_bursts_fired"))
+		var w_player: Node3D = wave_lvl.call("get_player_node") as Node3D
+		var w_player_ok := (
+			w_player != null
+			and String(w_player.name).begins_with("Trooper_R_")
+			and bool(w_player.get("is_player_controlled"))
+			and w_player.global_position.z >= 40.0
+		)
+		_assert(w_deployed == 6 and w_bursts == 0, "Single LAAT deployed all 6 wave troopers with 0 cover bursts", "deployed=%d bursts=%d" % [w_deployed, w_bursts])
+		_assert(w_player_ok, "Local human player leaped out of LAAT onto Terrace as Trooper_R_*",
+			"player=%s human=%s pos=%s" % [
+				str(w_player.name) if w_player != null else "null",
+				str(w_player.get("is_player_controlled")) if w_player != null else "false",
+				str(w_player.global_position) if w_player != null else "none",
+			])
+	wave_lvl.queue_free()
 	await process_frame
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)

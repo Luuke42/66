@@ -2,10 +2,10 @@ class_name LaatDropship
 extends Node3D
 ## Republic LAAT/i Gunship dropship controller for Order 66: Fall of the Temple (v1.12.0).
 ##
-## Self-contained 5-phase cinematic insertion controller with cubic Hermite spline flight,
+## Self-contained cinematic insertion controller with cubic Hermite spline flight,
 ## curvature-driven banking, sliding troop-bay doors, twin volumetric nose searchlights,
-## repulsor downdraft ash/dust ring, warm amber cabin light, twin green chin-turret cover fire,
-## dynamic 3D turbine audio, and proximity camera rumble.
+## repulsor downdraft ash/dust ring, warm amber cabin light, immediate diagonal blast-off
+## extraction (with optional overwatch cover fire), dynamic 3D turbine audio, and proximity rumble.
 ##
 ## Strictly HUD-free, zero per-frame heap allocations in _process, Quest 3 mobile-ready,
 ## and 100% deterministic in headless verification mode.
@@ -40,14 +40,14 @@ const APPROACH_DURATION: float = 3.5
 const FLARE_HOVER_DURATION: float = 1.35
 const DOOR_OPEN_DURATION: float = 0.70
 const TROOPER_DROP_INTERVAL: float = 0.34
-const DOOR_DROP_CLEAR_TAIL: float = 0.45
+const DOOR_DROP_CLEAR_TAIL: float = 0.30
 const OVERWATCH_DURATION: float = 2.05
 const OVERWATCH_BURST_COUNT: int = 3
 const OVERWATCH_FIRST_BURST_TIME: float = 0.72
 const OVERWATCH_BURST_INTERVAL: float = 0.38
 const OVERWATCH_LIFT_Y: float = 3.6
-const EXTRACT_DURATION: float = 3.8
-const DOOR_CLOSE_DURATION: float = 0.75
+const EXTRACT_DURATION: float = 3.00
+const DOOR_CLOSE_DURATION: float = 0.55
 
 # Flight dynamics
 const APPROACH_ENTRY_Y_OFFSET: float = 2.4
@@ -58,6 +58,11 @@ const SHOWCASE_HOVER_PITCH_DEG: float = -1.5
 const HOVER_BOB_AMP: float = 0.14
 const HOVER_ATTITUDE_DEG: float = 1.8
 const APPROACH_FLYBY_SFX_T: float = 0.42
+const EXTRACT_FLYBY_SFX_T: float = 0.15
+const EXTRACT_THRUST_DIP_PITCH_DEG: float = -9.5
+const EXTRACT_CLIMB_PITCH_MIN_DEG: float = 10.5
+const EXTRACT_CLIMB_PITCH_MAX_DEG: float = 14.5
+const EARLY_EXTRACT_SAMPLE_SEC: float = 0.60
 const MAX_SIM_SUBSTEP: float = 0.05
 
 # Trooper egress vector components (GLB nose = -Z, port = -X, starboard = +X)
@@ -65,7 +70,7 @@ const DEPLOY_LATERAL_SPEED: float = 5.2
 const DEPLOY_FORWARD_SPEED: float = 0.55
 const DEPLOY_BOTH_FORWARD_SPEED: float = 1.4
 const DEPLOY_VERTICAL_SPEED: float = -0.45
-const DEPLOY_DOOR_Z_STAGGER := [-1.25, -0.45, 0.35, 1.10]
+const DEPLOY_DOOR_Z_STAGGER := [-1.55, -0.95, -0.35, 0.25, 0.85, 1.45]
 
 # Cover fire parameters
 const COVER_FIRE_MAX_RANGE: float = 65.0
@@ -102,7 +107,7 @@ const CAMERA_RUMBLE_RADIUS: float = 26.0
 const CAMERA_RUMBLE_PULSE_INTERVAL: float = 0.11
 
 const ENGINE_PITCH_MIN: float = 0.88
-const ENGINE_PITCH_MAX: float = 1.28
+const ENGINE_PITCH_MAX: float = 1.36
 const ENGINE_ACTIVE_VOLUME_DB: float = -3.0
 const ENGINE_PARKED_VOLUME_DB: float = -18.0
 const ENGINE_UNIT_SIZE: float = 22.0
@@ -186,13 +191,21 @@ var _hover_yaw: float = 0.0
 var _approach_start: Vector3 = Vector3(0.0, 32.0, 95.0)
 var _extract_end: Vector3 = Vector3(-45.0, 48.0, 110.0)
 var _drop_count: int = 0
-var _fire_cover_bursts: bool = true
+var _fire_cover_bursts: bool = false
 var _deploy_side: String = "both"
 var _overwatch_start_pos: Vector3 = Vector3.ZERO
 var _overwatch_start_yaw: float = 0.0
 var _overwatch_target_yaw: float = 0.0
 var _overwatch_max_lift: float = 0.0
 var _max_liftoff_yaw_delta_deg: float = 0.0
+var _extract_start_pos: Vector3 = Vector3.ZERO
+var _extract_prev_pos: Vector3 = Vector3.ZERO
+var _extract_peak_speed: float = 0.0
+var _extract_pitch_min_deg: float = 0.0
+var _extract_pitch_max_deg: float = 0.0
+var _extract_pitch_sampled: bool = false
+var _early_extract_disp: Vector2 = Vector2.ZERO
+var _early_extract_sampled: bool = false
 
 # Cubic Hermite spline state (Approach & Extract)
 var _spline_p0: Vector3 = Vector3.ZERO
@@ -216,6 +229,7 @@ var _door_open_t: float = 0.0
 var _deployed_count: int = 0
 var _bursts_fired: int = 0
 var _flyby_played: bool = false
+var _extract_flyby_played: bool = false
 var _muzzle_flash_timer: float = 0.0
 var _rumble_accum: float = 0.0
 var _searchlight_intensity: float = 0.0
@@ -301,7 +315,7 @@ func start_insertion(
 	extract_end: Vector3,
 	drop_count: int,
 	is_mobile: bool = false,
-	fire_cover_bursts: bool = true,
+	fire_cover_bursts: bool = false,
 	deploy_side: String = "both"
 ) -> void:
 	_is_mobile = is_mobile
@@ -321,12 +335,21 @@ func start_insertion(
 	_deploy_side = deploy_side
 	_overwatch_max_lift = 0.0
 	_max_liftoff_yaw_delta_deg = 0.0
+	_extract_start_pos = hover_pos
+	_extract_prev_pos = hover_pos
+	_extract_peak_speed = 0.0
+	_extract_pitch_min_deg = 0.0
+	_extract_pitch_max_deg = 0.0
+	_extract_pitch_sampled = false
+	_early_extract_disp = Vector2.ZERO
+	_early_extract_sampled = false
 
 	_phase_time = 0.0
 	_hover_time = 0.0
 	_deployed_count = 0
 	_bursts_fired = 0
 	_flyby_played = false
+	_extract_flyby_played = false
 	_door_open_t = 0.0
 	_muzzle_flash_timer = 0.0
 	_rumble_accum = 0.0
@@ -452,6 +475,22 @@ func get_overwatch_lift_y() -> float:
 
 func get_max_liftoff_yaw_delta_deg() -> float:
 	return _max_liftoff_yaw_delta_deg
+
+
+func get_cover_bursts_fired() -> int:
+	return _bursts_fired
+
+
+func get_peak_extract_speed() -> float:
+	return _extract_peak_speed
+
+
+func get_extract_pitch_range_deg() -> Vector2:
+	return Vector2(_extract_pitch_min_deg, _extract_pitch_max_deg)
+
+
+func get_early_extract_displacement() -> Vector2:
+	return _early_extract_disp
 
 
 func get_door_offsets() -> Dictionary:
@@ -954,20 +993,23 @@ func _setup_approach_spline() -> void:
 func _setup_extract_spline() -> void:
 	var p0: Vector3 = _cur_pos
 	var p1: Vector3 = _extract_end
-	var start_fwd: Vector3 = Vector3(-sin(_cur_yaw), 0.0, -cos(_cur_yaw))
+	var start_fwd: Vector3 = Vector3(-sin(_hover_yaw), 0.0, -cos(_hover_yaw))
 	var chord: Vector3 = p1 - p0
 	var dist: float = chord.length()
-	var chord_dir: Vector3 = chord / dist if dist > 0.01 else (start_fwd + Vector3(0.0, 0.45, 0.0)).normalized()
+	var climb_dir: Vector3 = chord / dist if dist > 0.01 else (start_fwd * 0.918 + Vector3(0.0, 0.397, 0.0)).normalized()
 	dist = maxf(dist, 18.0)
 
-	var lift_dir: Vector3 = (start_fwd * 0.65 + Vector3(0.0, 0.76, 0.0)).normalized()
-	var climb_dir: Vector3 = (start_fwd * 0.86 + Vector3(0.0, 0.51, 0.0)).normalized()
+	# Immediate diagonal forward-upward liftoff along _hover_yaw (0.0 m lateral drift)
+	# transitioning seamlessly into full-afterburner power climb toward _extract_end.
+	var lift_dir: Vector3 = (start_fwd * 0.877 + Vector3(0.0, 0.480, 0.0)).normalized()
 
 	_spline_p0 = p0
 	_spline_p1 = p1
-	_spline_m0 = lift_dir * (dist * 0.55)
-	_spline_m1 = climb_dir * (dist * 1.45)
+	_spline_m0 = lift_dir * (dist * 0.76)
+	_spline_m1 = climb_dir * (dist * 1.10)
 	_spline_chord_len = dist
+	_extract_start_pos = p0
+	_extract_prev_pos = p0
 	_extract_start_yaw = _hover_yaw
 	_extract_start_pitch = _cur_pitch
 
@@ -1136,13 +1178,14 @@ func _step_doors_and_drop(dt: float) -> void:
 	_apply_pose_transform()
 	_apply_door_positions()
 
+	var drop_interval: float = _get_drop_interval()
 	while _deployed_count < _drop_count:
-		var drop_time: float = DOOR_OPEN_DURATION + float(_deployed_count) * TROOPER_DROP_INTERVAL
+		var drop_time: float = DOOR_OPEN_DURATION + float(_deployed_count) * drop_interval
 		if _phase_time < drop_time:
 			break
 		_emit_trooper_deploy(_deployed_count)
 
-	var total_drop_dur: float = DOOR_OPEN_DURATION + float(_drop_count) * TROOPER_DROP_INTERVAL + DOOR_DROP_CLEAR_TAIL
+	var total_drop_dur: float = DOOR_OPEN_DURATION + float(_drop_count) * drop_interval + DOOR_DROP_CLEAR_TAIL
 	if _phase_time >= total_drop_dur:
 		_phase_time = 0.0
 		_bursts_fired = 0
@@ -1191,6 +1234,13 @@ func _step_overwatch_cover_fire(dt: float) -> void:
 
 func _begin_extract_ascent() -> void:
 	_phase_time = 0.0
+	_extract_peak_speed = 0.0
+	_extract_pitch_min_deg = 0.0
+	_extract_pitch_max_deg = 0.0
+	_extract_pitch_sampled = false
+	_early_extract_disp = Vector2.ZERO
+	_early_extract_sampled = false
+	_extract_flyby_played = false
 	_setup_extract_spline()
 	_set_phase(Phase.EXTRACT_ASCENT)
 	_play_3d_sfx("laat_door_close", _cur_pos, 0.5)
@@ -1200,21 +1250,56 @@ func _step_extract_ascent(dt: float, from_test_tick: bool) -> void:
 	_phase_time += dt
 	var t: float = clampf(_phase_time / EXTRACT_DURATION, 0.0, 1.0)
 	_door_open_t = maxf(0.0, _door_open_t - dt / DOOR_CLOSE_DURATION)
-	_searchlight_intensity = 1.0 - smoothstep(0.10, 0.50, t)
+	_searchlight_intensity = 1.0 - smoothstep(0.22, 0.58, t)
 
-	# Ease-in power curve for dramatic straight-ahead thruster climb-out with ZERO yaw spin.
-	var u: float = pow(t, 1.85)
+	if not _extract_flyby_played and t >= EXTRACT_FLYBY_SFX_T:
+		_extract_flyby_played = true
+		_play_3d_sfx("laat_flyby", _cur_pos, 1.5)
+
+	# C1-smooth accelerating power curve for immediate diagonal forward-upward blast-off
+	# with monotonic acceleration and ZERO yaw spin.
+	var u: float = t * t * (1.48 - 0.48 * t)
+	var prev_pos: Vector3 = _extract_prev_pos
 	_cur_pos = _eval_hermite_pos(u)
+	if dt > 0.0001:
+		var inst_speed: float = _cur_pos.distance_to(prev_pos) / dt
+		if inst_speed > _extract_peak_speed:
+			_extract_peak_speed = inst_speed
+	_extract_prev_pos = _cur_pos
+
+	if not _early_extract_sampled and _phase_time >= EARLY_EXTRACT_SAMPLE_SEC - 0.0001:
+		_early_extract_sampled = true
+		var disp: Vector3 = _cur_pos - _extract_start_pos
+		var fwd_vec: Vector3 = Vector3(-sin(_hover_yaw), 0.0, -cos(_hover_yaw))
+		_early_extract_disp = Vector2(disp.dot(fwd_vec), disp.y)
+
 	var tan_v: Vector3 = _eval_hermite_tangent(u)
 	var horiz_tan: Vector3 = Vector3(tan_v.x, 0.0, tan_v.z)
 	_cur_yaw = _hover_yaw
 	_max_liftoff_yaw_delta_deg = maxf(_max_liftoff_yaw_delta_deg, rad_to_deg(absf(angle_difference(_hover_yaw, _cur_yaw))))
 
+	# Aggressive nose-down thrust dip on liftoff (negative pitch = nose DOWN in Godot)
+	# transitioning smoothly through level into a dramatic diagonal climb-out attitude.
 	var horiz_len: float = horiz_tan.length()
-	var climb_pitch: float = clampf(atan2(tan_v.y, maxf(horiz_len, 0.001)) * 0.45, deg_to_rad(0.0), deg_to_rad(14.0))
-	var pitch_target: float = lerpf(_extract_start_pitch, climb_pitch, smoothstep(0.0, 0.55, t))
-	_cur_pitch = lerpf(_cur_pitch, pitch_target, 1.0 - exp(-5.0 * dt))
-	_cur_roll = lerpf(_cur_roll, 0.0, 1.0 - exp(-6.0 * dt))
+	var climb_angle_rad: float = atan2(tan_v.y, maxf(horiz_len, 0.001))
+	var climb_pitch: float = clampf(climb_angle_rad * 0.56, deg_to_rad(EXTRACT_CLIMB_PITCH_MIN_DEG), deg_to_rad(EXTRACT_CLIMB_PITCH_MAX_DEG))
+	var dip_rad: float = deg_to_rad(EXTRACT_THRUST_DIP_PITCH_DEG)
+	var dip_in: float = smoothstep(0.0, 0.06, t)
+	var pull_up: float = smoothstep(0.18, 0.62, t)
+	var thrust_pitch: float = lerpf(_extract_start_pitch, dip_rad, dip_in)
+	var pitch_target: float = lerpf(thrust_pitch, climb_pitch, pull_up)
+	var pitch_rate: float = 14.0 if t < 0.24 else 7.5
+	_cur_pitch = lerpf(_cur_pitch, pitch_target, 1.0 - exp(-pitch_rate * dt))
+	_cur_roll = lerpf(_cur_roll, 0.0, 1.0 - exp(-8.0 * dt))
+
+	var pitch_deg: float = rad_to_deg(_cur_pitch)
+	if not _extract_pitch_sampled:
+		_extract_pitch_sampled = true
+		_extract_pitch_min_deg = pitch_deg
+		_extract_pitch_max_deg = pitch_deg
+	else:
+		_extract_pitch_min_deg = minf(_extract_pitch_min_deg, pitch_deg)
+		_extract_pitch_max_deg = maxf(_extract_pitch_max_deg, pitch_deg)
 
 	if _phase_time >= EXTRACT_DURATION:
 		_finish_mission(from_test_tick)
@@ -1251,6 +1336,12 @@ func _apply_hover_micro_turbulence(base_pitch_rad: float, amp_scale: float) -> v
 # TROOPER DEPLOYMENT & OVERWATCH COVER FIRE
 # ==============================================================================
 
+func _get_drop_interval() -> float:
+	if _drop_count <= 4:
+		return TROOPER_DROP_INTERVAL
+	return clampf(1.85 / float(_drop_count), 0.10, TROOPER_DROP_INTERVAL)
+
+
 func _emit_trooper_deploy(slot_index: int) -> void:
 	var is_left: bool = (slot_index % 2 == 0)
 	var single_side: bool = false
@@ -1269,14 +1360,22 @@ func _emit_trooper_deploy(slot_index: int) -> void:
 	var right_h: Vector3 = Vector3(b.x.x, 0.0, b.x.z)
 	right_h = right_h.normalized() if right_h.length_squared() > 0.0001 else Vector3(cos(_hover_yaw), 0.0, -sin(_hover_yaw))
 
-	if single_side:
-		# Spread clones organically across the wide open doorway so they charge out in a squad line.
-		var z_off: float = float(DEPLOY_DOOR_Z_STAGGER[slot_index % DEPLOY_DOOR_Z_STAGGER.size()])
-		drop_pos += Vector3(b.z.x, 0.0, b.z.z) * z_off
-
 	var side_sign: float = -1.0 if is_left else 1.0
 	var fwd_spd: float = DEPLOY_FORWARD_SPEED if single_side else DEPLOY_BOTH_FORWARD_SPEED
-	var horiz_vel: Vector3 = right_h * (side_sign * DEPLOY_LATERAL_SPEED) + fwd * fwd_spd
+	var lat_spd: float = DEPLOY_LATERAL_SPEED
+	if single_side:
+		# Spread clones organically across the wide open doorway so they charge out in a squad line.
+		var lane_count: int = DEPLOY_DOOR_Z_STAGGER.size()
+		var z_off: float = float(DEPLOY_DOOR_Z_STAGGER[slot_index % lane_count])
+		drop_pos += Vector3(b.z.x, 0.0, b.z.z) * z_off
+		if _drop_count > 4:
+			var row: int = int(slot_index / lane_count)
+			var row_mod: int = row % 3
+			drop_pos += right_h * (side_sign * (0.28 * float(row_mod)))
+			fwd_spd += (float((slot_index * 37) % 5) - 2.0) * 0.28
+			lat_spd += 0.35 * float(row_mod)
+
+	var horiz_vel: Vector3 = right_h * (side_sign * lat_spd) + fwd * fwd_spd
 	var launch_vel: Vector3 = horiz_vel + Vector3(0.0, DEPLOY_VERTICAL_SPEED, 0.0)
 	var deploy_yaw: float = atan2(-horiz_vel.x, -horiz_vel.z) if horiz_vel.length_squared() > 0.0001 else _hover_yaw
 
@@ -1485,9 +1584,9 @@ func _update_vfx(dt: float) -> void:
 		if _repulsor_particles.emitting != want_emit:
 			_repulsor_particles.emitting = want_emit
 
-	# 4. Green chin-turret muzzle flash & showcase glow
+	# 4. Green chin-turret muzzle flash (strictly active only while firing)
 	var flash_k: float = clampf(_muzzle_flash_timer / MUZZLE_FLASH_DURATION, 0.0, 1.0)
-	var showcase_turret_glow: bool = _showcase_hover_locked
+	var showcase_turret_glow: bool = false
 	var show_muzzle: bool = (flash_k > 0.01) or showcase_turret_glow
 	if _muzzle_mat != null and show_muzzle:
 		var m_alpha: float = flash_k * flash_k if flash_k > 0.01 else (0.58 + 0.14 * sin(_elapsed_time * 5.2))
@@ -1542,7 +1641,7 @@ func _compute_engine_glow_multiplier() -> float:
 			return 1.45 if _showcase_hover_locked else (1.32 + 0.14 * sin(_elapsed_time * 9.2))
 		Phase.EXTRACT_ASCENT:
 			var surge_t: float = clampf(_phase_time / EXTRACT_DURATION, 0.0, 1.0)
-			return lerpf(1.38, 2.45, smoothstep(0.0, 0.55, surge_t)) + 0.20 * sin(_elapsed_time * 18.0)
+			return lerpf(1.45, 2.85, smoothstep(0.0, 0.42, surge_t)) + 0.22 * sin(_elapsed_time * 22.0)
 		_:
 			return 0.0
 
@@ -1637,10 +1736,11 @@ func _update_audio(dt: float) -> void:
 			target_vol = ENGINE_ACTIVE_VOLUME_DB
 		Phase.EXTRACT_ASCENT:
 			var et: float = clampf(_phase_time / EXTRACT_DURATION, 0.0, 1.0)
-			target_pitch = lerpf(0.98, ENGINE_PITCH_MAX, smoothstep(0.0, 0.65, et))
-			target_vol = lerpf(-1.0, -16.0, smoothstep(0.72, 1.0, et))
+			target_pitch = lerpf(1.04, ENGINE_PITCH_MAX, smoothstep(0.0, 0.42, et))
+			target_vol = lerpf(0.0, -16.0, smoothstep(0.68, 1.0, et))
 
-	var k: float = 1.0 - exp(-5.0 * dt)
+	var k_rate: float = 9.0 if _phase == Phase.EXTRACT_ASCENT else 5.0
+	var k: float = 1.0 - exp(-k_rate * dt)
 	_engine_pitch_cur = lerpf(_engine_pitch_cur, clampf(target_pitch, ENGINE_PITCH_MIN, ENGINE_PITCH_MAX), k)
 	_engine_vol_cur = lerpf(_engine_vol_cur, target_vol, k)
 	_engine_audio.pitch_scale = _engine_pitch_cur

@@ -52,6 +52,7 @@ var _player: Node3D = null
 var _player_team: String = "jedi"
 var _respawn_total: float = 0.0
 var _respawn_remaining: float = 0.0
+var _respawn_prefix: String = ""
 var _reticle_spread: float = 11.0
 var _last_hp_int: int = -1
 var _last_hp_state: int = -1
@@ -273,9 +274,10 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 	hide_respawn_countdown()
 
 
-func show_respawn_countdown(delay_seconds: float) -> void:
+func show_respawn_countdown(delay_seconds: float, prefix_text: String = "") -> void:
 	_respawn_total = maxf(0.5, delay_seconds)
 	_respawn_remaining = _respawn_total
+	_respawn_prefix = prefix_text
 	_respawn_panel.visible = true
 	_reticle.visible = false
 	_update_respawn_label()
@@ -285,6 +287,7 @@ func show_respawn_countdown(delay_seconds: float) -> void:
 func hide_respawn_countdown() -> void:
 	_respawn_remaining = 0.0
 	_respawn_total = 0.0
+	_respawn_prefix = ""
 	if is_instance_valid(_respawn_panel):
 		_respawn_panel.visible = false
 	if _vr_hosted_panel == _respawn_panel:
@@ -728,8 +731,14 @@ func _update_respawn_countdown(delta: float) -> void:
 
 
 func _update_respawn_label() -> void:
-	var secs := int(ceili(_respawn_remaining))
-	_lbl_respawn.text = "Respawning as 501st Clone Trooper in %d..." % maxi(1, secs)
+	var secs := maxi(1, int(ceili(_respawn_remaining)))
+	if not _respawn_prefix.is_empty():
+		if _respawn_prefix.contains("%d"):
+			_lbl_respawn.text = _respawn_prefix % secs
+		else:
+			_lbl_respawn.text = "%s (%ds)" % [_respawn_prefix, secs]
+	else:
+		_lbl_respawn.text = "Respawning as 501st Clone Trooper in %d..." % secs
 	if _respawn_total > 0.0:
 		_respawn_bar.value = clampf((_respawn_remaining / _respawn_total) * 100.0, 0.0, 100.0)
 

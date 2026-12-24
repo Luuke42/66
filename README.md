@@ -2,7 +2,12 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.12.2`
+**Current Version:** `1.12.3`
+
+## Highlights in `v1.12.3`
+
+- **Diagonal Fast-Takeoff & Non-Shooting LAAT/i Departure (`LaatDropship`):** Disabled departure cover fire by default (`fire_cover_bursts = false`, skipping `OVERWATCH_COVER_FIRE`) and removed frozen green showcase laser bolts/turret glow so only pure white nose searchlights illuminate the Terrace. Rebuilt `EXTRACT_ASCENT` into an immediate, spin-free (`0.000°` yaw delta) diagonal forward-upward blast-off (`-9.5°` nose-down thrust dig transitioning to `+13.0°` climb-out, reaching `72.94 m/s` peak speed with `2.85×` thruster surge and `1.36×` turbine pitch ramp) along obstacle-cleared headings on all 3 drop zones (`CentralTerrace`, `EastLaatPad`, `EastTerrace`).
+- **5-Second Batched LAAT/i Reinforcement Waves & Player Drop-In (`TempleLevel`, `MatchManager`, `HUD`):** Fallen AI Clone Troopers and respawning human players (`1.5 s` ragdoll beat) now queue together into a continuous **5.0-second wave rhythm** and deploy all at once out of a single LAAT/i bay door (expanded 6-lane stagger with multi-row fan-out dispersion for large squads up to 28). Desktop non-VR players track their incoming dropship on a smooth flank ride camera until leaping out alongside their squad with instant forward-facing control.
 
 ## Highlights in `v1.12.2`
 

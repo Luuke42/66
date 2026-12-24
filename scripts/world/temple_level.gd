@@ -101,33 +101,33 @@ const MAX_FIRE_LIGHTS_QUEST3 := 3
 const MAX_AI_FLASHLIGHTS := 4
 const QUEST3_TROOPER_SLOTS := 18
 const ALPHA_CENTER_ORDER := [2, 4, 1, 5, 3, 0, 6]
-const LAAT_BATCH_WINDOW_SEC := 1.25
-const LAAT_BATCH_MAX_SIZE := 4
-const LAAT_COOLDOWN_SEC := 7.5
+const LAAT_WAVE_INTERVAL_SEC := 5.0
+const LAAT_BATCH_MAX_SIZE := 28
+const LAAT_COOLDOWN_SEC := 0.0
 const LAAT_DROP_ZONES := [
 	{
 		"name": "CentralTerrace",
 		"hover": Vector3(-1.2, 0.24, 55.8),
-		"yaw_deg": 78.0,
+		"yaw_deg": 90.0,
 		"deploy_side": "right",
 		"approach": Vector3(68.0, 38.0, 108.0),
-		"extract": Vector3(-78.0, 36.0, 40.0),
+		"extract": Vector3(-121.2, 52.24, 55.8),
 	},
 	{
 		"name": "EastLaatPad",
 		"hover": Vector3(61.8, 0.24, 60.0),
-		"yaw_deg": 12.0,
-		"deploy_side": "left",
+		"yaw_deg": 100.0,
+		"deploy_side": "right",
 		"approach": Vector3(112.0, 42.0, 124.0),
-		"extract": Vector3(47.0, 44.0, -10.0),
+		"extract": Vector3(-56.38, 52.24, 80.84),
 	},
 	{
 		"name": "EastTerrace",
 		"hover": Vector3(24.8, 0.24, 53.8),
-		"yaw_deg": 76.0,
+		"yaw_deg": 92.0,
 		"deploy_side": "right",
 		"approach": Vector3(88.0, 38.0, 108.0),
-		"extract": Vector3(-52.0, 38.0, 35.0),
+		"extract": Vector3(-95.13, 52.24, 57.99),
 	},
 ]
 
@@ -210,13 +210,15 @@ var _trooper_ai_script: Script
 var _laat_script: Script = null
 var _laat_root: Node3D = null
 var _active_laats: Array[Node3D] = []
-var _pending_laat_respawns: int = 0
-var _laat_batch_timer: float = 0.0
-var _laat_cooldown: float = 0.0
+var _pending_laat_manifest: Array[Dictionary] = []
+var _laat_wave_timer: float = LAAT_WAVE_INTERVAL_SEC
 var _laat_lz_cursor: int = 0
 var _opening_laat_delay: float = -1.0
 var _laat_boarded_troopers: Dictionary = {}
-var _laat_inflight_spawn_slots: Dictionary = {}
+var _laat_inflight_manifest: Dictionary = {}
+var _laat_ride_ship: Node3D = null
+var _laat_ride_cam: Camera3D = null
+var force_laat_wave_in_headless: bool = false
 
 
 func _ready() -> void:
@@ -3354,6 +3356,16 @@ func _on_peer_left(left_peer_id: int) -> void:
 	if not NetworkManager.is_authority():
 		return
 	MatchManager.cancel_pending_respawns_for_peer(left_peer_id)
+	for i in _pending_laat_manifest.size():
+		if int(_pending_laat_manifest[i].get("peer_id", 0)) == left_peer_id:
+			_pending_laat_manifest[i]["is_player"] = false
+			_pending_laat_manifest[i]["peer_id"] = 0
+	for sid in _laat_inflight_manifest.keys():
+		var arr: Array = _laat_inflight_manifest[sid]
+		for j in arr.size():
+			if int(arr[j].get("peer_id", 0)) == left_peer_id:
+				arr[j]["is_player"] = false
+				arr[j]["peer_id"] = 0
 	if not _peer_assigned_actor.has(left_peer_id):
 		return
 	var unit := _peer_assigned_actor[left_peer_id] as Node3D
@@ -3574,7 +3586,7 @@ func _sync_trooper_count_live() -> void:
 		return
 	var desired := GameConfig.get_effective_trooper_count(_is_quest_mobile) + maxi(0, GameConfig.TOTAL_JEDI_SLOTS - MatchManager.jedi_alive)
 	var alive_troopers := get_trooper_nodes()
-	var current := alive_troopers.size() + MatchManager.get_pending_respawn_count() + _pending_laat_respawns + _count_inflight_laat_slots()
+	var current := alive_troopers.size() + MatchManager.get_pending_respawn_count() + _count_inflight_laat_slots()
 	if desired > current:
 		var to_add := desired - current
 		var added := 0
@@ -3838,24 +3850,27 @@ func _monitor_player_vitality() -> void:
 	if not is_instance_valid(_player_node) or not _is_character_alive(_player_node):
 		_player_was_dead = true
 		var delay := MatchManager.JEDI_RESPAWN_DELAY if _player_team == "jedi" else MatchManager.TROOPER_RESPAWN_DELAY
+		var wave_active := (DisplayServer.get_name() != "headless" or force_laat_wave_in_headless) and _laat_script != null
+		var est_wait := (delay + _laat_wave_timer) if wave_active else delay
+		var prefix := "Next LAAT/i Wave in %d..." if wave_active else ""
 		if is_instance_valid(_hud) and _hud.has_method("show_respawn_countdown"):
-			_hud.call("show_respawn_countdown", delay)
+			_hud.call("show_respawn_countdown", est_wait, prefix)
 
 
 func _on_respawn_requested(_team_to_spawn: String, is_player_respawn: bool, peer_id: int) -> void:
 	if not MatchManager.match_active or not NetworkManager.is_authority():
 		return
-	# Queue non-player AI trooper respawns into batched LAAT/i dropship insertions in live play.
-	if not is_player_respawn and DisplayServer.get_name() != "headless" and _laat_script != null:
-		var max_laats := 1 if _is_quest_mobile else 2
-		_prune_active_laats()
-		if _pending_laat_respawns > 0 or (_active_laats.size() < max_laats and _laat_cooldown <= 0.0):
-			_pending_laat_respawns += 1
-			if _pending_laat_respawns == 1:
-				_laat_batch_timer = LAAT_BATCH_WINDOW_SEC
-			if _pending_laat_respawns >= LAAT_BATCH_MAX_SIZE:
-				_flush_laat_respawn_batch()
-			return
+	# Collect ALL fallen AI troopers and respawning human players into the 5-second LAAT/i wave.
+	if (DisplayServer.get_name() != "headless" or force_laat_wave_in_headless) and _laat_script != null:
+		_pending_laat_manifest.append({
+			"is_player": is_player_respawn,
+			"peer_id": peer_id,
+		})
+		var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+		var is_local := is_player_respawn and (not NetworkManager.is_online or peer_id == local_peer_id)
+		if is_local and is_instance_valid(_hud) and _hud.has_method("show_respawn_countdown"):
+			_hud.call("show_respawn_countdown", maxf(0.5, _laat_wave_timer), "Next LAAT/i Wave in %d...")
+		return
 	_spawn_trooper_ground_respawn(is_player_respawn, peer_id)
 
 
@@ -3906,7 +3921,8 @@ func spawn_laat_showcase_for_capture() -> Node3D:
 	ship.name = "LAAT_CaptureShowcase"
 	_laat_root.add_child(ship)
 	if ship.has_method("set_showcase_hover_pose"):
-		ship.call("set_showcase_hover_pose", Vector3(-1.2, 0.24, 55.8), deg_to_rad(78.0), false)
+		var central_lz: Dictionary = LAAT_DROP_ZONES[0]
+		ship.call("set_showcase_hover_pose", central_lz["hover"], deg_to_rad(float(central_lz["yaw_deg"])), false)
 
 	# Pose three temporary 501st troopers charging straight out of the North-facing open bay.
 	if _trooper_scene != null:
@@ -3928,33 +3944,70 @@ func spawn_laat_showcase_for_capture() -> Node3D:
 			tr.global_position = drop_poses[i]["pos"]
 			tr.rotation.y = float(drop_poses[i]["yaw"])
 			_postconfigure_character(tr, false, false)
-
-	# Freeze two glowing green LAAT chin-turret laser bolts cleanly ahead of the broadside nose.
-	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
-	if bolt_script != null:
-		var muzzle_names := ["TurretMuzzleL", "TurretMuzzleR"]
-		var aim_targets := [Vector3(-24.0, 1.8, 52.5), Vector3(-24.0, 2.0, 49.0)]
-		for i in muzzle_names.size():
-			var mz := ship.find_child(muzzle_names[i], true, false) as Node3D
-			var origin: Vector3 = mz.global_position if mz != null else (ship.global_position + Vector3(-0.7 + float(i) * 1.4, 0.95, -8.5))
-			var target: Vector3 = aim_targets[i]
-			var bolt_dir: Vector3 = (target - origin).normalized()
-			var bolt := bolt_script.new() as Node3D
-			if bolt != null:
-				bolt.set("bolt_color", Color(0.24, 1.0, 0.36))
-				bolt.set("speed", 0.25)
-				bolt.set("lifetime", 12.0)
-				bolt.set("is_remote_visual", true)
-				ship.add_child(bolt)
-				bolt.call("launch", origin + bolt_dir * 4.5, bolt_dir, null, "trooper")
 	return ship
 
 
+func get_pending_laat_manifest_count() -> int:
+	return _pending_laat_manifest.size()
+
+
+func get_laat_wave_timer() -> float:
+	return _laat_wave_timer
+
+
+func get_active_laat_count() -> int:
+	_prune_active_laats()
+	return _active_laats.size()
+
+
+func _start_laat_ride_camera(ship: Node3D) -> void:
+	if ship == null or not is_instance_valid(ship) or XRManager.is_vr_active() or DisplayServer.get_name() == "headless":
+		return
+	if is_instance_valid(_player_node):
+		_set_character_camera_active(_player_node, false)
+	_laat_ride_ship = ship
+	if _laat_ride_cam == null or not is_instance_valid(_laat_ride_cam):
+		_laat_ride_cam = Camera3D.new()
+		_laat_ride_cam.name = "LaatRideCamera"
+		_laat_ride_cam.fov = 64.0
+		_laat_ride_cam.far = 1400.0
+		add_child(_laat_ride_cam)
+	_update_laat_ride_camera(0.0, true)
+	_laat_ride_cam.current = true
+	_laat_ride_cam.make_current()
+
+
+func _update_laat_ride_camera(delta: float, snap: bool = false) -> void:
+	if _laat_ride_ship == null or not is_instance_valid(_laat_ride_ship) or _laat_ride_cam == null or not is_instance_valid(_laat_ride_cam):
+		return
+	if XRManager.is_vr_active() or DisplayServer.get_name() == "headless":
+		return
+	var b := _laat_ride_ship.global_transform.basis
+	var fwd := Vector3(-b.z.x, 0.0, -b.z.z)
+	fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3(-1.0, 0.0, 0.0)
+	var right := Vector3(b.x.x, 0.0, b.x.z)
+	right = right.normalized() if right.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+	var ship_pos := _laat_ride_ship.global_position
+	var desired_pos := ship_pos + right * 11.5 - fwd * 8.0 + Vector3(0.0, 3.8, 0.0)
+	var look_tgt := ship_pos + right * 1.8 + Vector3(0.0, 1.0, 0.0)
+	if snap:
+		_laat_ride_cam.global_position = desired_pos
+	else:
+		_laat_ride_cam.global_position = _laat_ride_cam.global_position.lerp(desired_pos, clampf(1.0 - exp(-6.0 * delta), 0.0, 1.0))
+	_laat_ride_cam.look_at(look_tgt, Vector3.UP)
+
+
+func _stop_laat_ride_camera() -> void:
+	_laat_ride_ship = null
+	if _laat_ride_cam != null and is_instance_valid(_laat_ride_cam):
+		_laat_ride_cam.current = false
+
+
 func _clear_active_laats() -> void:
+	_stop_laat_ride_camera()
 	_opening_laat_delay = -1.0
-	_pending_laat_respawns = 0
-	_laat_batch_timer = 0.0
-	_laat_cooldown = 0.0
+	_pending_laat_manifest.clear()
+	_laat_wave_timer = LAAT_WAVE_INTERVAL_SEC
 	for ship_id in _laat_boarded_troopers.keys():
 		var arr: Array = _laat_boarded_troopers[ship_id]
 		for item in arr:
@@ -3969,7 +4022,7 @@ func _clear_active_laats() -> void:
 					ai_node.set_physics_process(true)
 					ai_node.set_process(true)
 	_laat_boarded_troopers.clear()
-	_laat_inflight_spawn_slots.clear()
+	_laat_inflight_manifest.clear()
 	for ship in _active_laats:
 		if ship != null and is_instance_valid(ship):
 			ship.queue_free()
@@ -3989,24 +4042,27 @@ func _prune_active_laats() -> void:
 
 
 func _count_inflight_laat_slots() -> int:
-	var total := 0
-	for k in _laat_inflight_spawn_slots.keys():
-		total += maxi(0, int(_laat_inflight_spawn_slots[k]))
+	var total := _pending_laat_manifest.size()
+	for k in _laat_inflight_manifest.keys():
+		var arr: Array = _laat_inflight_manifest[k]
+		total += arr.size()
 	return total
 
 
 func _tick_laat_system(delta: float) -> void:
-	if _laat_cooldown > 0.0:
-		_laat_cooldown = maxf(0.0, _laat_cooldown - delta)
 	if _opening_laat_delay > 0.0:
 		_opening_laat_delay -= delta
 		if _opening_laat_delay <= 0.0:
 			_opening_laat_delay = -1.0
 			_launch_opening_laat_sortie()
-	if _pending_laat_respawns > 0:
-		_laat_batch_timer -= delta
-		if _laat_batch_timer <= 0.0:
-			_flush_laat_respawn_batch()
+	if MatchManager.match_active and NetworkManager.is_authority() and not GameConfig.is_explore_mode():
+		_laat_wave_timer -= delta
+		if _laat_wave_timer <= 0.0:
+			_laat_wave_timer = LAAT_WAVE_INTERVAL_SEC
+			if not _pending_laat_manifest.is_empty():
+				_flush_laat_respawn_batch()
+	if is_instance_valid(_laat_ride_ship) and not XRManager.is_vr_active() and DisplayServer.get_name() != "headless":
+		_update_laat_ride_camera(delta, false)
 	# Keep any boarded opening-sortie troopers cleanly inside their flying gunship cabin.
 	for ship in _active_laats:
 		if not is_instance_valid(ship):
@@ -4051,28 +4107,47 @@ func _launch_opening_laat_sortie() -> void:
 
 
 func _flush_laat_respawn_batch() -> void:
-	var batch := mini(_pending_laat_respawns, LAAT_BATCH_MAX_SIZE)
-	_pending_laat_respawns = maxi(0, _pending_laat_respawns - batch)
-	_laat_batch_timer = LAAT_BATCH_WINDOW_SEC if _pending_laat_respawns > 0 else 0.0
-	if batch <= 0 or not MatchManager.match_active or not NetworkManager.is_authority():
+	if _pending_laat_manifest.is_empty() or not MatchManager.match_active or not NetworkManager.is_authority():
 		return
-	var max_laats := 1 if _is_quest_mobile else 2
+	var count := mini(_pending_laat_manifest.size(), LAAT_BATCH_MAX_SIZE)
+	var wave_manifest: Array[Dictionary] = []
+	for _i in count:
+		wave_manifest.append(_pending_laat_manifest.pop_front())
+	var max_laats := 1 if _is_quest_mobile else 3
 	_prune_active_laats()
 	if _active_laats.size() >= max_laats or _laat_script == null or _laat_root == null:
-		for _i in batch:
-			_spawn_trooper_ground_respawn(false, 0)
+		for entry in wave_manifest:
+			_spawn_trooper_ground_respawn(bool(entry.get("is_player", false)), int(entry.get("peer_id", 0)))
 		return
+	# Place a human player at slot 1 when riding with a squad so they leap out beside teammates.
+	if wave_manifest.size() >= 2:
+		for i in wave_manifest.size():
+			if bool(wave_manifest[i].get("is_player", false)):
+				if i != 1:
+					var player_entry: Dictionary = wave_manifest[i]
+					wave_manifest.remove_at(i)
+					wave_manifest.insert(1, player_entry)
+				break
 	var lz_idx := _laat_lz_cursor % LAAT_DROP_ZONES.size()
 	_laat_lz_cursor = (_laat_lz_cursor + 1) % LAAT_DROP_ZONES.size()
-	var ship := _instantiate_laat_sortie(lz_idx, batch, false)
+	var ship := _instantiate_laat_sortie(lz_idx, wave_manifest.size(), false)
 	if ship == null:
-		for _i in batch:
-			_spawn_trooper_ground_respawn(false, 0)
+		for entry in wave_manifest:
+			_spawn_trooper_ground_respawn(bool(entry.get("is_player", false)), int(entry.get("peer_id", 0)))
 		return
-	_laat_inflight_spawn_slots[ship.get_instance_id()] = batch
-	_laat_cooldown = LAAT_COOLDOWN_SEC
+	_laat_inflight_manifest[ship.get_instance_id()] = wave_manifest
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var has_local_player := false
+	for entry in wave_manifest:
+		if bool(entry.get("is_player", false)) and (not NetworkManager.is_online or int(entry.get("peer_id", 0)) == local_peer_id):
+			has_local_player = true
+			break
+	if has_local_player:
+		_start_laat_ride_camera(ship)
+		if is_instance_valid(_hud) and _hud.has_method("show_respawn_countdown"):
+			_hud.call("show_respawn_countdown", 5.2, "LAAT/i Inbound — Drop in %d...")
 	if NetworkManager.is_online and multiplayer.is_server():
-		rpc("_rpc_spawn_laat_drop", lz_idx, batch)
+		rpc("_rpc_spawn_laat_drop", lz_idx, wave_manifest.size())
 
 
 func _instantiate_laat_sortie(lz_idx: int, drop_count: int, is_boarded_sortie: bool) -> Node3D:
@@ -4100,7 +4175,7 @@ func _instantiate_laat_sortie(lz_idx: int, drop_count: int, is_boarded_sortie: b
 			lz["extract"],
 			drop_count,
 			_is_quest_mobile,
-			true,
+			false,
 			str(lz.get("deploy_side", "right"))
 		)
 	_active_laats.append(ship)
@@ -4139,21 +4214,51 @@ func _on_laat_trooper_deploy(ship_id: int, is_boarded_sortie: bool, world_pos: V
 			AudioManager.play_footstep("trooper", safe_pos, -8.0)
 			BattleDirectorScript.report_event("contact", safe_pos)
 		return
-	if _laat_inflight_spawn_slots.has(ship_id):
-		var rem := int(_laat_inflight_spawn_slots[ship_id])
-		if rem <= 0:
+	var is_player_entry := false
+	var entry_peer_id := 0
+	if _laat_inflight_manifest.has(ship_id):
+		var manifest: Array = _laat_inflight_manifest[ship_id]
+		if manifest.is_empty():
 			return
-		_laat_inflight_spawn_slots[ship_id] = rem - 1
+		var entry: Dictionary = manifest.pop_front()
+		is_player_entry = bool(entry.get("is_player", false))
+		entry_peer_id = int(entry.get("peer_id", 0))
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local := is_player_entry and (not NetworkManager.is_online or entry_peer_id == local_peer_id)
+	var deploy_pos := Vector3(world_pos.x, clampf(world_pos.y, 0.25, 1.35), world_pos.z)
+	var skin_override := GameConfig.player_trooper_skin if is_local else ""
 	_next_respawn_uid += 1
-	var t := _spawn_trooper(safe_pos, yaw, false, 0, _next_respawn_uid, "Trooper_R_%d" % _next_respawn_uid)
+	var t := _spawn_trooper(
+		deploy_pos,
+		yaw,
+		is_player_entry,
+		entry_peer_id if is_player_entry else 0,
+		_next_respawn_uid,
+		"Trooper_R_%d" % _next_respawn_uid,
+		skin_override
+	)
 	if t != null:
 		if t is CharacterBody3D:
 			(t as CharacterBody3D).velocity = launch_vel
-		var ai_spawn := t.get_node_or_null("TrooperAI")
-		if ai_spawn != null and ai_spawn.has_method("start_laat_drop_charge"):
-			ai_spawn.call("start_laat_drop_charge", charge_goal, 2.0)
-		AudioManager.play_footstep("trooper", safe_pos, -8.0)
-		BattleDirectorScript.report_event("contact", safe_pos)
+		if is_player_entry:
+			if entry_peer_id > 0:
+				_peer_assigned_actor[entry_peer_id] = t
+			if is_local:
+				_stop_laat_ride_camera()
+				_set_active_player(t, "trooper")
+				var rig := t.get_node_or_null("CameraRig")
+				if rig != null and rig.has_method("set_yaw_pitch"):
+					rig.call("set_yaw_pitch", yaw, -0.14)
+				if is_instance_valid(_hud) and _hud.has_method("hide_respawn_countdown"):
+					_hud.call("hide_respawn_countdown")
+				AudioManager.play_footstep("trooper", deploy_pos, -4.0)
+				AudioManager.play_2d("flashlight_click", -8.0)
+		else:
+			var ai_spawn := t.get_node_or_null("TrooperAI")
+			if ai_spawn != null and ai_spawn.has_method("start_laat_drop_charge"):
+				ai_spawn.call("start_laat_drop_charge", charge_goal, 2.0)
+			AudioManager.play_footstep("trooper", deploy_pos, -8.0)
+		BattleDirectorScript.report_event("contact", deploy_pos)
 		if NetworkManager.is_online and multiplayer.is_server():
 			rpc("_rpc_spawn_actor", _serialize_actor(t))
 
@@ -4161,6 +4266,8 @@ func _on_laat_trooper_deploy(ship_id: int, is_boarded_sortie: bool, world_pos: V
 func _on_laat_mission_completed(completed_ship: Node3D) -> void:
 	if completed_ship == null or not is_instance_valid(completed_ship):
 		return
+	if _laat_ride_ship == completed_ship:
+		_stop_laat_ride_camera()
 	var sid := completed_ship.get_instance_id()
 	if _laat_boarded_troopers.has(sid):
 		var arr: Array = _laat_boarded_troopers[sid]
@@ -4176,12 +4283,12 @@ func _on_laat_mission_completed(completed_ship: Node3D) -> void:
 					ai_node.set_physics_process(true)
 					ai_node.set_process(true)
 		_laat_boarded_troopers.erase(sid)
-	if _laat_inflight_spawn_slots.has(sid):
-		var undropped := int(_laat_inflight_spawn_slots[sid])
-		_laat_inflight_spawn_slots.erase(sid)
-		for _i in maxi(0, undropped):
+	if _laat_inflight_manifest.has(sid):
+		var undropped: Array = _laat_inflight_manifest[sid]
+		_laat_inflight_manifest.erase(sid)
+		for entry in undropped:
 			if MatchManager.match_active and NetworkManager.is_authority():
-				_spawn_trooper_ground_respawn(false, 0)
+				_spawn_trooper_ground_respawn(bool(entry.get("is_player", false)), int(entry.get("peer_id", 0)))
 	_active_laats.erase(completed_ship)
 
 
@@ -4218,6 +4325,10 @@ func _pick_safe_trooper_spawn() -> Dictionary:
 
 
 func _on_match_ended(_winner: String, _reason: String) -> void:
+	_stop_laat_ride_camera()
+	_pending_laat_manifest.clear()
+	_laat_inflight_manifest.clear()
+	_laat_wave_timer = LAAT_WAVE_INTERVAL_SEC
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 

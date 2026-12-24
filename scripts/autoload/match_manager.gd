@@ -12,8 +12,8 @@ signal state_updated(jedi_alive: int, trooper_alive: int, trooper_kills: int, ki
 signal match_ended(winner: String, reason: String)
 signal respawn_requested(team_to_spawn: String, is_player: bool, peer_id: int)
 
-const JEDI_RESPAWN_DELAY := 3.0
-const TROOPER_RESPAWN_DELAY := 4.0
+const JEDI_RESPAWN_DELAY := 1.5
+const TROOPER_RESPAWN_DELAY := 1.5
 
 var match_active: bool = false
 var jedi_alive: int = 0
