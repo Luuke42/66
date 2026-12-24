@@ -81,7 +81,7 @@ func _on_match_ended_close(_w: String, _r: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not _is_open:
-		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and MatchManager.match_active:
+		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_explore_mode()):
 			open_pause()
 
 
@@ -122,6 +122,11 @@ func open_pause() -> void:
 	_backdrop.visible = true
 	GameConfig.set_gameplay_input_blocked(true, "pause_menu")
 	_refresh_mp_info()
+	if is_instance_valid(_lbl_controls_match_note):
+		if GameConfig.is_explore_mode():
+			_lbl_controls_match_note.text = "\nExplore Mode:\n• Peaceful walkthrough of the expanded Coruscant Jedi Temple (no hostile enemies).\n• Press T (or D-Pad Up for Jedi / Triangle for Trooper) to toggle Lightsaber or Flashlight.\n• Descend into the West Sanctum or SW Shadow Gallery to discover the pitch-black Black Vault."
+		else:
+			_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_show_main_pause_card()
 	if XRManager.is_vr_active():
 		_show_vr_pause_panel()
@@ -140,7 +145,7 @@ func close_pause() -> void:
 	_backdrop.visible = false
 	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
 	get_tree().paused = false
-	if DisplayServer.get_name() != "headless" and MatchManager.match_active:
+	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_explore_mode()):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -361,6 +366,7 @@ func _build_controls_reference_card() -> void:
 		["Force Grab (hold; both sticks steer)", "L2", "F (hold)"],
 		["Force Push (hold to charge)", "R2", "G (hold/release)"],
 		["Force Pull (near -> Hold -> Stab/Throw)", "R1", "R"],
+		["Ignite / Retract Lightsaber", "D-Pad Up", "T"],
 	])
 
 	_add_control_table(right_col, "CLONE TROOPER CONTROLS (TPV / FPV)", COL_BLUE_501, [

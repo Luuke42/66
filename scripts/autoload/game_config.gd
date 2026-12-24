@@ -165,6 +165,7 @@ var saved_loadouts: Array = [{}, {}, {}]
 
 var trooper_kill_target: int = DEFAULT_TROOPER_KILL_TARGET
 var preferred_team: String = "jedi" # "jedi" or "trooper"
+var game_mode: String = "battle"    # "battle" or "explore"
 var network_mode: String = "solo"   # "solo", "host", or "join"
 var server_ip: String = "127.0.0.1"
 var server_port: int = 7777
@@ -240,6 +241,10 @@ func is_mobile_renderer() -> bool:
 func _is_vr_active() -> bool:
 	var xr := get_node_or_null("/root/XRManager")
 	return xr != null and xr.has_method("is_vr_active") and bool(xr.call("is_vr_active"))
+
+
+func is_explore_mode() -> bool:
+	return game_mode == "explore"
 
 
 func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:

@@ -126,6 +126,8 @@ func _capture_all() -> void:
 		["05_council_chamber_night.png",  views.get("council", {}),         Vector3(0, 3.6, -34.0),  Vector3(0, 2.4, -44.0)],
 		["06_map_room_dark_stealth.png",  views.get("map_room", {}),        Vector3(-22.0, 3.8, -8.0), Vector3(-30.0, 1.8, 10.0)],
 		["07_terrace_coruscant_venator.png", views.get("terrace_venator", {}), Vector3(12.0, 4.2, 34.0), Vector3(-8.0, 18.0, 120.0)],
+		["11_east_training_fountains.png",   views.get("east_training", {}),   Vector3(46.5, 3.4, 10.5), Vector3(61.0, 2.2, -3.5)],
+		["12_west_sanctum_cloister.png",    views.get("west_sanctum", {}),    Vector3(-44.5, 3.2, -22.0), Vector3(-34.0, 1.8, -31.5)],
 	]
 	for s in shots:
 		var vdict: Dictionary = s[1] if typeof(s[1]) == TYPE_DICTIONARY else {}
@@ -174,8 +176,71 @@ func _capture_all() -> void:
 		cam.look_at(t.global_position + Vector3(0, 1.15, 0), Vector3.UP)
 		await _save_shot("09_trooper_cover_and_fpv.png")
 
+	# 13a / 13c / 13b. Darkened Training Chamber: unlit pitch-black vs sparking cable vs ignited lightsaber
+	var bv_dict: Dictionary = views.get("black_vault", {}) if typeof(views.get("black_vault", {})) == TYPE_DICTIONARY else {}
+	var bv_pos := _vec3(bv_dict.get("pos", null), Vector3(-45.5, -4.2, 15.2))
+	var bv_tgt := _vec3(bv_dict.get("target", null), Vector3(-44.8, -5.3, 6.5))
+	cam.fov = float(bv_dict.get("fov", 66.0))
+	cam.global_position = bv_pos
+	cam.look_at(bv_tgt, Vector3.UP)
+	if arena.has_method("set_sparking_cables_override"):
+		arena.call("set_sparking_cables_override", "off")
+	await _wait_frames(28)
+	await _save_shot("13a_black_vault_unlit.png")
+
+	if arena.has_method("set_sparking_cables_override"):
+		arena.call("set_sparking_cables_override", "spark")
+	await _wait_frames(6)
+	await _save_shot("13c_black_vault_cable_spark.png")
+
+	if arena.has_method("set_sparking_cables_override"):
+		arena.call("set_sparking_cables_override", "off")
+	var vault_jedi: Node3D = null
+	var jedi_scene := load("res://scenes/characters/jedi.tscn") as PackedScene
+	if jedi_scene != null:
+		vault_jedi = jedi_scene.instantiate() as Node3D
+		if vault_jedi != null:
+			vault_jedi.name = "CaptureVaultJedi"
+			vault_jedi.set("is_player_controlled", false)
+			vault_jedi.set("is_peaceful_npc", true)
+			vault_jedi.set("ignite_on_spawn", false)
+			arena.add_child(vault_jedi)
+			vault_jedi.global_position = Vector3(-45.2, -6.78, 10.8)
+			vault_jedi.look_at(Vector3(bv_pos.x, -6.78, bv_pos.z), Vector3.UP)
+			var vsaber := vault_jedi.find_child("Lightsaber", true, false)
+			if vsaber != null and vsaber.has_method("ignite"):
+				vsaber.call("ignite", true)
+	await _wait_frames(18)
+	await _save_shot("13b_black_vault_saber_lit.png")
+	if is_instance_valid(vault_jedi):
+		vault_jedi.queue_free()
+	if arena.has_method("set_sparking_cables_override"):
+		arena.call("set_sparking_cables_override", "auto")
+
 	arena.queue_free()
+	await _wait_frames(4)
+
+	# 14. Peaceful Explore Mode (HUD zone pill + standing Jedi NPC + 501st Honor Guard)
+	var game_cfg: Node = root.get_node_or_null("/root/GameConfig")
+	var saved_mode := str(game_cfg.get("game_mode")) if game_cfg != null else "battle"
+	if game_cfg != null:
+		game_cfg.set("game_mode", "explore")
+		game_cfg.set("preferred_team", "jedi")
+	var exp_arena = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(exp_arena)
+	await _wait_frames(18)
+	var exp_cam := Camera3D.new()
+	exp_cam.fov = 62.0
+	exp_cam.far = 900.0
+	exp_arena.add_child(exp_cam)
+	exp_cam.global_position = Vector3(3.4, 2.5, 4.0)
+	exp_cam.look_at(Vector3(0.5, 1.5, -14.0), Vector3.UP)
+	exp_cam.current = true
+	await _save_shot("14_explore_mode_peaceful.png")
+	exp_arena.queue_free()
 	await _wait_frames(3)
+	if game_cfg != null:
+		game_cfg.set("game_mode", saved_mode)
 
 	# 10. VR Hands & Weapons Studio Preview (501st Clone gauntlet + DC-15S & Jedi leather gauntlet + ignited hilt + wrist HUD)
 	await _capture_vr_hands_preview()

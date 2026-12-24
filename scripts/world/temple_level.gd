@@ -27,6 +27,9 @@ const TEMPLE_ZONE_GLBS := [
 	{"id": "council_chamber", "path": "res://assets/environment/temple_council_chamber.glb"},
 	{"id": "map_room", "path": "res://assets/environment/temple_map_room.glb"},
 	{"id": "terrace_skyline", "path": "res://assets/environment/temple_terrace_skyline.glb"},
+	{"id": "east_training", "path": "res://assets/environment/temple_east_training.glb"},
+	{"id": "west_sanctum", "path": "res://assets/environment/temple_west_sanctum.glb"},
+	{"id": "black_vault", "path": "res://assets/environment/temple_black_vault.glb"},
 ]
 
 const PROP_MASS_TABLE := {
@@ -74,6 +77,18 @@ const QUEST3_TROOPER_SLOTS := 18
 const ALPHA_CENTER_ORDER := [2, 4, 1, 5, 3, 0, 6]
 
 var dark_stealth_zones: Array[AABB] = []
+var black_vault_zones: Array[AABB] = []
+var _sparking_cable_specs: Array[Dictionary] = []
+var _sparking_cables: Array[Dictionary] = []
+var _sparking_cables_override: String = "auto"
+var _upper_temple_lights: Array[Dictionary] = []
+var _explore_npcs: Array[Dictionary] = []
+var _black_vault_blend: float = 0.0
+var _base_env_ambient: float = 0.88
+var _base_env_fog_energy: float = 0.80
+var _base_env_vol_inject: float = 0.25
+var _base_env_vol_emission: float = 0.26
+var _base_moon_energy: float = 0.92
 
 var _jedi_nodes: Array[Node3D] = []
 var _trooper_nodes: Array[Node3D] = []
@@ -140,6 +155,7 @@ func _ready() -> void:
 	_spawn_holomap()
 	_spawn_physics_props()
 	_spawn_fire_emitters()
+	_spawn_sparking_cables()
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
 	_spawn_coruscant_traffic_lanes()
@@ -194,8 +210,10 @@ func _process(delta: float) -> void:
 	_animate_holomap(delta)
 	_animate_venator()
 	_animate_fires()
+	_animate_sparking_cables(delta)
 	_animate_traffic(delta)
 	_tick_distant_siege_audio(delta)
+	_update_black_vault_atmosphere(delta)
 	_monitor_player_vitality()
 	_shadow_cull_t -= delta
 	if _shadow_cull_t <= 0.0:
@@ -212,6 +230,41 @@ func is_position_in_dark_zone(pos: Vector3) -> bool:
 		if zone.has_point(pos):
 			return true
 	return false
+
+
+func is_position_in_black_vault(pos: Vector3) -> bool:
+	for zone in black_vault_zones:
+		if zone.has_point(pos):
+			return true
+	return false
+
+
+func get_zone_display_name(pos: Vector3) -> String:
+	if is_position_in_black_vault(pos):
+		return "DARKENED TRAINING CHAMBER (POWER OUT)"
+	if pos.z >= 28.0:
+		return "EXTERIOR NIGHT TERRACE"
+	if pos.z <= -28.0 and absf(pos.x) <= 14.0:
+		return "HIGH COUNCIL CHAMBER"
+	if pos.x >= 44.0 and pos.z >= -18.0 and pos.z <= 18.0:
+		return "EAST TRAINING DOJO"
+	if pos.x >= 14.0 and pos.z <= -18.0:
+		return "ROOM OF A THOUSAND FOUNTAINS"
+	if pos.x >= 14.0 and pos.z >= 18.0:
+		return "SOUTHEAST GUARDHOUSE"
+	if pos.x >= 14.0:
+		return "JEDI ARCHIVES"
+	if pos.x <= -42.0 and pos.z >= -18.0 and pos.z <= 18.0:
+		return "WEST SANCTUM & HEALING HALLS"
+	if pos.x <= -14.0 and pos.z <= -18.0:
+		return "NORTHWEST REFLECTION ROTUNDA"
+	if pos.x <= -14.0 and pos.z >= 18.0:
+		return "SOUTHWEST SHADOW GALLERY"
+	if pos.x <= -14.0 and pos.z < 0.0:
+		return "HOLOMAP AMPHITHEATER"
+	if pos.x <= -14.0:
+		return "DARK MEDITATION CLOISTERS"
+	return "GRAND PROCESSIONAL HALL"
 
 
 func get_nearest_cover_anchor(pos: Vector3) -> Vector3:
@@ -457,6 +510,13 @@ func _setup_coruscant_night_atmosphere() -> void:
 			# Exterior Terrace (2 warm lantern/facade fills)
 			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
 			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
+			# East Training Dojo & Room of a Thousand Fountains
+			{"pos": Vector3(58.0, 8.2, 0.0),   "color": Color(1.0, 0.78, 0.52),  "energy": 6.2, "range": 28.0, "atten": 1.15},
+			{"pos": Vector3(25.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
+			{"pos": Vector3(42.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
+			# West Sanctum Healing Halls & NW Reflection Rotunda (ranges stop strictly clear of Black Vault below Y=-1.0!)
+			{"pos": Vector3(-58.0, 6.8, -10.5),"color": Color(0.94, 0.84, 0.68), "energy": 4.6, "range": 14.0, "atten": 1.25},
+			{"pos": Vector3(-34.0, 7.2, -31.5),"color": Color(0.52, 0.78, 1.0),  "energy": 5.4, "range": 22.0, "atten": 1.18},
 		]
 		for i in accents.size():
 			var spec: Dictionary = accents[i]
@@ -522,6 +582,12 @@ func _setup_coruscant_night_atmosphere() -> void:
 			accent_root.add_child(spot)
 			spot.look_at(hs["target"], Vector3.UP)
 			_hero_spots.append(spot)
+
+	_upper_temple_lights.clear()
+	for child in accent_root.get_children():
+		if child is Light3D:
+			var l := child as Light3D
+			_upper_temple_lights.append({"light": l, "base_energy": l.light_energy})
 
 
 func _apply_quality_preset() -> void:
@@ -595,7 +661,8 @@ func _apply_quality_preset() -> void:
 
 func _on_game_settings_changed() -> void:
 	_apply_quality_preset()
-	_sync_trooper_count_live()
+	if not GameConfig.is_explore_mode():
+		_sync_trooper_count_live()
 
 
 func _get_cached_char_meshes(node: Node3D) -> Array[MeshInstance3D]:
@@ -707,6 +774,9 @@ func _load_layout_data() -> void:
 	_fire_emitters.clear()
 	_camera_views.clear()
 	dark_stealth_zones.clear()
+	black_vault_zones.clear()
+	_sparking_cable_specs.clear()
+	_explore_npcs.clear()
 	_cover_anchors.clear()
 
 	var loaded := false
@@ -797,6 +867,25 @@ func _parse_layout_dict(data: Dictionary) -> void:
 	if data.has("dark_stealth_zones") and data["dark_stealth_zones"] is Array:
 		_parse_dark_zones(data["dark_stealth_zones"])
 
+	if data.has("black_vault_zones") and data["black_vault_zones"] is Array:
+		_parse_aabb_zones(data["black_vault_zones"], black_vault_zones)
+
+	if data.has("sparking_cables") and data["sparking_cables"] is Array:
+		for raw_cable in data["sparking_cables"]:
+			if raw_cable is Dictionary:
+				_sparking_cable_specs.append({
+					"id": str(raw_cable.get("id", "cable_%d" % _sparking_cable_specs.size())),
+					"pos": _parse_vec3(raw_cable.get("pos", [-40.2, -4.35, 8.4])),
+					"dir": _parse_vec3(raw_cable.get("dir", [0.0, -1.0, 0.0])).normalized(),
+					"range": float(raw_cable.get("range", 11.5)),
+					"peak_energy": float(raw_cable.get("peak_energy", 6.8)),
+				})
+
+	if data.has("explore_npcs") and data["explore_npcs"] is Array:
+		for raw_npc in data["explore_npcs"]:
+			if raw_npc is Dictionary:
+				_explore_npcs.append((raw_npc as Dictionary).duplicate(true))
+
 	if data.has("holomap_center"):
 		var raw_holo: Variant = data["holomap_center"]
 		if raw_holo is Dictionary and (raw_holo as Dictionary).has("pos"):
@@ -846,6 +935,10 @@ func _parse_spawns(raw_list: Array, out_list: Array[Dictionary]) -> void:
 
 
 func _parse_dark_zones(raw_list: Array) -> void:
+	_parse_aabb_zones(raw_list, dark_stealth_zones)
+
+
+func _parse_aabb_zones(raw_list: Array, out_zones: Array[AABB]) -> void:
 	for entry in raw_list:
 		if not (entry is Dictionary):
 			continue
@@ -854,17 +947,17 @@ func _parse_dark_zones(raw_list: Array) -> void:
 			var max_v := _parse_vec3(entry["max"])
 			var lo := Vector3(minf(min_v.x, max_v.x), minf(min_v.y, max_v.y), minf(min_v.z, max_v.z))
 			var hi := Vector3(maxf(min_v.x, max_v.x), maxf(min_v.y, max_v.y), maxf(min_v.z, max_v.z))
-			dark_stealth_zones.append(AABB(lo, hi - lo))
+			out_zones.append(AABB(lo, hi - lo))
 		elif entry.has("center") and (entry.has("size") or entry.has("extents")):
 			var center := _parse_vec3(entry["center"])
 			var size := _parse_vec3(entry.get("size", entry.get("extents", [10.0, 6.0, 10.0])))
 			if entry.has("extents") and not entry.has("size"):
 				size *= 2.0
-			dark_stealth_zones.append(AABB(center - size * 0.5, size))
+			out_zones.append(AABB(center - size * 0.5, size))
 		elif entry.has("position") and entry.has("size"):
 			var origin := _parse_vec3(entry["position"])
 			var size := _parse_vec3(entry["size"])
-			dark_stealth_zones.append(AABB(origin, size))
+			out_zones.append(AABB(origin, size))
 
 
 func _parse_vec3(raw: Variant, fallback: Vector3 = Vector3.ZERO) -> Vector3:
@@ -1455,6 +1548,8 @@ func _transform_aabb(aabb: AABB, xform: Transform3D) -> AABB:
 
 func _spawn_fire_emitters() -> void:
 	_fire_lights.clear()
+	if GameConfig.is_explore_mode():
+		return
 	var max_lights := MAX_FIRE_LIGHTS_QUEST3 if _is_quest_mobile else MAX_FIRE_LIGHTS
 	var lights_used := 0
 	for i in _fire_emitters.size():
@@ -1492,6 +1587,197 @@ func _animate_fires() -> void:
 		var base := float(entry["base_energy"])
 		var wave := 1.0 + 0.14 * sin(t * spd + ph) + 0.08 * sin(t * spd * 2.13 + ph * 0.7) + 0.05 * cos(t * spd * 3.41 + ph * 1.3)
 		fl.light_energy = maxf(0.4, base * wave)
+
+
+func _spawn_sparking_cables() -> void:
+	_sparking_cables.clear()
+	var old_root := _vfx_root.get_node_or_null("SparkingCables")
+	if old_root != null:
+		old_root.queue_free()
+	var specs := _sparking_cable_specs
+	if specs.is_empty():
+		specs = [
+			{"id": "cable_training_main", "pos": Vector3(-40.2, -4.35, 8.4), "dir": Vector3(0.0, -1.0, 0.0), "range": 11.5, "peak_energy": 6.8},
+		]
+	var container := Node3D.new()
+	container.name = "SparkingCables"
+	_vfx_root.add_child(container)
+
+	var core_mat := StandardMaterial3D.new()
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.albedo_color = Color(0.84, 0.96, 1.0)
+	core_mat.emission_enabled = true
+	core_mat.emission = Color(0.60, 0.88, 1.0)
+	core_mat.emission_energy_multiplier = 9.0
+	var core_mesh := SphereMesh.new()
+	core_mesh.radius = 0.075
+	core_mesh.height = 0.15
+	core_mesh.radial_segments = 16
+	core_mesh.rings = 8
+	core_mesh.material = core_mat
+
+	var headless := DisplayServer.get_name() == "headless"
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var cable_node := Node3D.new()
+		cable_node.name = "BrokenCable_%s" % str(spec.get("id", str(i)))
+		cable_node.position = spec["pos"]
+		container.add_child(cable_node)
+
+		var arc_light := OmniLight3D.new()
+		arc_light.name = "ArcLight"
+		arc_light.light_color = Color(0.60, 0.86, 1.0)
+		arc_light.omni_range = float(spec.get("range", 11.5))
+		arc_light.omni_attenuation = 1.45
+		arc_light.light_volumetric_fog_energy = 2.6
+		arc_light.light_specular = 0.85
+		arc_light.shadow_enabled = false
+		arc_light.light_energy = 0.0
+		arc_light.visible = false
+		cable_node.add_child(arc_light)
+
+		var arc_core := MeshInstance3D.new()
+		arc_core.name = "ArcCore"
+		arc_core.mesh = core_mesh
+		arc_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		arc_core.visible = false
+		cable_node.add_child(arc_core)
+
+		var shower: GPUParticles3D = null
+		if not headless:
+			shower = GPUParticles3D.new()
+			shower.name = "SparkShower"
+			shower.one_shot = true
+			shower.explosiveness = 0.86
+			shower.emitting = false
+			shower.amount = 10 if _is_quest_mobile else 22
+			shower.lifetime = 0.72
+			shower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var pm := ParticleProcessMaterial.new()
+			var d_vec: Vector3 = spec.get("dir", Vector3.DOWN)
+			pm.direction = d_vec.normalized() if d_vec.length_squared() > 0.001 else Vector3.DOWN
+			pm.spread = 52.0
+			pm.initial_velocity_min = 1.6
+			pm.initial_velocity_max = 4.8
+			pm.gravity = Vector3(0.0, -11.5, 0.0)
+			pm.damping_min = 0.6
+			pm.damping_max = 1.8
+			pm.scale_min = 0.045
+			pm.scale_max = 0.115
+			var grad := Gradient.new()
+			grad.set_color(0, Color(0.86, 0.96, 1.0, 1.0))
+			grad.add_point(0.28, Color(1.0, 0.74, 0.30, 0.95))
+			grad.set_color(grad.get_point_count() - 1, Color(0.95, 0.38, 0.12, 0.0))
+			var gtex := GradientTexture1D.new()
+			gtex.gradient = grad
+			pm.color_ramp = gtex
+			shower.process_material = pm
+			var quad := QuadMesh.new()
+			quad.size = Vector2(0.09, 0.09)
+			if ResourceLoader.exists(SPARK_SHADER_PATH):
+				var sm := ShaderMaterial.new()
+				sm.shader = load(SPARK_SHADER_PATH) as Shader
+				sm.set_shader_parameter("core_intensity", 7.2)
+				sm.set_shader_parameter("halo_softness", 2.4)
+				quad.material = sm
+			shower.draw_pass_1 = quad
+			cable_node.add_child(shower)
+
+		_sparking_cables.append({
+			"node": cable_node,
+			"light": arc_light,
+			"core": arc_core,
+			"shower": shower,
+			"peak_energy": float(spec.get("peak_energy", 6.8)),
+			"state": "dark",
+			"timer": _rng.randf_range(0.6, 2.8),
+			"phase": float(i) * 3.17,
+		})
+
+
+func set_sparking_cables_override(mode: String) -> void:
+	_sparking_cables_override = mode
+	for entry in _sparking_cables:
+		var arc_light := entry["light"] as OmniLight3D
+		var arc_core := entry["core"] as MeshInstance3D
+		var shower := entry["shower"] as GPUParticles3D
+		if not is_instance_valid(arc_light) or not is_instance_valid(arc_core):
+			continue
+		if mode == "off":
+			arc_light.light_energy = 0.0
+			arc_light.visible = false
+			arc_core.visible = false
+			entry["state"] = "dark"
+		elif mode == "spark":
+			arc_light.visible = true
+			arc_light.light_energy = float(entry["peak_energy"])
+			arc_core.visible = true
+			if shower != null and is_instance_valid(shower):
+				shower.restart()
+				shower.emitting = true
+			entry["state"] = "burst"
+
+
+func _animate_sparking_cables(delta: float) -> void:
+	if _sparking_cables.is_empty():
+		return
+	if _sparking_cables_override == "off":
+		return
+	if _sparking_cables_override == "spark":
+		for entry in _sparking_cables:
+			var arc_light := entry["light"] as OmniLight3D
+			var arc_core := entry["core"] as MeshInstance3D
+			var shower := entry["shower"] as GPUParticles3D
+			if is_instance_valid(arc_light):
+				arc_light.visible = true
+				arc_light.light_energy = float(entry["peak_energy"])
+			if is_instance_valid(arc_core):
+				arc_core.visible = true
+			if shower != null and is_instance_valid(shower) and not shower.emitting:
+				shower.restart()
+				shower.emitting = true
+		return
+
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var headless := DisplayServer.get_name() == "headless"
+	var t := _holomap_time
+	for entry in _sparking_cables:
+		var arc_light := entry["light"] as OmniLight3D
+		var arc_core := entry["core"] as MeshInstance3D
+		var shower := entry["shower"] as GPUParticles3D
+		var cable_node := entry["node"] as Node3D
+		if not is_instance_valid(arc_light) or not is_instance_valid(arc_core) or not is_instance_valid(cable_node):
+			continue
+		var timer := float(entry["timer"]) - delta
+		if str(entry["state"]) == "dark":
+			if timer <= 0.0:
+				entry["state"] = "burst"
+				entry["timer"] = _rng.randf_range(0.14, 0.48)
+				arc_light.visible = true
+				arc_core.visible = true
+				if shower != null and is_instance_valid(shower):
+					shower.restart()
+					shower.emitting = true
+				if not headless and cam != null and cam.global_position.distance_squared_to(cable_node.global_position) <= 28.0 * 28.0:
+					AudioManager.play_3d("cable_spark", cable_node.global_position, -6.5)
+			else:
+				entry["timer"] = timer
+		else:
+			if timer <= 0.0:
+				entry["state"] = "dark"
+				entry["timer"] = _rng.randf_range(0.22, 0.55) if _rng.randf() < 0.35 else _rng.randf_range(1.4, 4.8)
+				arc_light.light_energy = 0.0
+				arc_light.visible = false
+				arc_core.visible = false
+			else:
+				entry["timer"] = timer
+				var ph := float(entry["phase"])
+				var peak := float(entry["peak_energy"])
+				var jag := 0.70 + 0.30 * sin(t * 175.0 + ph) + 0.22 * cos(t * 265.0 + ph * 1.9)
+				var gain := clampf(jag, 0.25, 1.15)
+				arc_light.visible = true
+				arc_light.light_energy = peak * gain
+				arc_core.visible = gain > 0.38
 
 
 # ------------------------------------------------------------------------------
@@ -1558,6 +1844,8 @@ func _setup_reflection_probes() -> void:
 		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -45.0), "size": Vector3(26.0, 12.0, 26.0)},
 		{"name": "Probe_MapRoom", "pos": Vector3(-28.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0)},
 		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 38.0), "size": Vector3(54.0, 16.0, 28.0)},
+		{"name": "Probe_EastTraining", "pos": Vector3(54.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 68.0)},
+		{"name": "Probe_WestSanctum", "pos": Vector3(-48.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 66.0)},
 	]
 	for spec in specs:
 		var rp := ReflectionProbe.new()
@@ -1571,6 +1859,20 @@ func _setup_reflection_probes() -> void:
 		rp.enable_shadows = false
 		rp.update_mode = ReflectionProbe.UPDATE_ONCE
 		probe_root.add_child(rp)
+	var bv := ReflectionProbe.new()
+	bv.name = "Probe_BlackVault"
+	bv.position = Vector3(-47.0, -3.8, 7.0)
+	bv.size = Vector3(48.0, 6.4, 44.0)
+	bv.interior = true
+	bv.box_projection = true
+	bv.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+	bv.ambient_color = Color(0.001, 0.0015, 0.0025)
+	bv.ambient_color_energy = 0.01
+	bv.intensity = 0.04
+	bv.blend_distance = 1.6
+	bv.enable_shadows = false
+	bv.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe_root.add_child(bv)
 
 
 func _spawn_ambient_ash() -> void:
@@ -1661,6 +1963,9 @@ func _setup_acoustic_zones() -> void:
 		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -40.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.25},
 		{"name": "AcousticZone_MapRoom", "center": Vector3(-28.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.15, "uniformity": 0.18},
 		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 39.0), "size": Vector3(52.0, 18.0, 22.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
+		{"name": "AcousticZone_EastTraining", "center": Vector3(44.0, 6.5, -7.0), "size": Vector3(58.0, 13.5, 70.0), "bus": "SFX_Cathedral_Hall", "amount": 0.17, "uniformity": 0.22},
+		{"name": "AcousticZone_WestSanctum", "center": Vector3(-44.0, 6.0, -7.0), "size": Vector3(58.0, 12.0, 70.0), "bus": "SFX_Cloister", "amount": 0.16, "uniformity": 0.20},
+		{"name": "AcousticZone_BlackVault", "center": Vector3(-47.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.22, "uniformity": 0.24},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -1684,7 +1989,7 @@ func _setup_acoustic_zones() -> void:
 
 
 func _tick_distant_siege_audio(delta: float) -> void:
-	if DisplayServer.get_name() == "headless":
+	if DisplayServer.get_name() == "headless" or GameConfig.is_explore_mode():
 		return
 	_siege_echo_timer -= delta
 	if _siege_echo_timer > 0.0:
@@ -1794,6 +2099,104 @@ func _animate_traffic(delta: float) -> void:
 # Runtime NavigationRegion3D (Safe in Headless Mode)
 # ------------------------------------------------------------------------------
 
+func _update_black_vault_atmosphere(delta: float) -> void:
+	if _world_env == null or _world_env.environment == null:
+		return
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var in_vault := cam != null and is_position_in_black_vault(cam.global_position)
+	var target := 1.0 if in_vault else 0.0
+	_black_vault_blend = move_toward(_black_vault_blend, target, delta * 4.0)
+	var env := _world_env.environment
+	env.ambient_light_energy = lerpf(_base_env_ambient, 0.008, _black_vault_blend)
+	env.fog_light_energy = lerpf(_base_env_fog_energy, 0.010, _black_vault_blend)
+	env.volumetric_fog_ambient_inject = lerpf(_base_env_vol_inject, 0.0, _black_vault_blend)
+	env.volumetric_fog_emission_energy = lerpf(_base_env_vol_emission, 0.0, _black_vault_blend)
+	if _moon_light != null:
+		_moon_light.light_energy = lerpf(_base_moon_energy, 0.0, _black_vault_blend)
+	var upper_scale := lerpf(1.0, 0.0, _black_vault_blend)
+	for entry in _upper_temple_lights:
+		var ul := entry["light"] as Light3D
+		if is_instance_valid(ul):
+			ul.light_energy = float(entry["base_energy"]) * upper_scale
+
+
+func _start_explore_mode() -> void:
+	MatchManager.stop_match()
+	_player_team = GameConfig.preferred_team
+	var player_is_jedi := (_player_team == "jedi")
+	var start_pos := Vector3(0.0, 0.4, 8.0)
+	if player_is_jedi:
+		var p_jedi := _spawn_jedi(start_pos, 0.0, GameConfig.player_jedi_profile.duplicate(true), true, 1, 0, "Jedi_0")
+		if p_jedi != null:
+			_set_active_player(p_jedi, "jedi")
+	else:
+		var p_tr := _spawn_trooper(start_pos, 0.0, true, 1, 0, "Trooper_0", GameConfig.player_trooper_skin)
+		if p_tr != null:
+			_set_active_player(p_tr, "trooper")
+
+	var npc_specs := _explore_npcs
+	if npc_specs.is_empty():
+		npc_specs = [
+			{"id": "npc_gh_master", "team": "jedi", "pos": [0.0, 0.4, -16.0], "yaw_deg": 180.0, "body": "male", "head": "human_male_a", "saber_ignited": false},
+			{"id": "npc_gh_guard", "team": "trooper", "pos": [5.8, 0.0, -12.0], "yaw_deg": 90.0, "skin": "standard_501st", "flashlight": false},
+		]
+	for idx in npc_specs.size():
+		var spec: Dictionary = npc_specs[idx]
+		var n_team := str(spec.get("team", "jedi"))
+		var n_pos := _parse_vec3(spec.get("pos", [0.0, 0.0, 0.0]))
+		var n_yaw := deg_to_rad(float(spec.get("yaw_deg", 0.0)))
+		var n_name := str(spec.get("id", "ExploreNPC_%d" % idx))
+		var unit: Node3D = null
+		if n_team == "jedi":
+			var prof := GameConfig.generate_random_jedi_profile(_rng, GameConfig.npc_jedi_no_robes)
+			if spec.has("body"):
+				prof["body"] = str(spec["body"])
+			if spec.has("head"):
+				prof["head"] = str(spec["head"])
+			prof = GameConfig.sanitize_jedi_profile(prof)
+			unit = _jedi_scene.instantiate() as Node3D if _jedi_scene != null else null
+			if unit != null:
+				unit.name = n_name
+				_preconfigure_character(unit, "jedi", false, false, 0)
+				if "is_peaceful_npc" in unit:
+					unit.set("is_peaceful_npc", true)
+				if "ignite_on_spawn" in unit:
+					unit.set("ignite_on_spawn", bool(spec.get("saber_ignited", false)))
+				if "jedi_profile" in unit:
+					unit.set("jedi_profile", prof)
+				_actors_root.add_child(unit)
+				unit.global_position = n_pos
+				unit.rotation.y = n_yaw
+				unit.add_to_group("jedi")
+				unit.add_to_group("character")
+				unit.add_to_group("characters")
+				_postconfigure_character(unit, false, false)
+				_apply_jedi_profile(unit, prof)
+				_jedi_nodes.append(unit)
+		else:
+			var skin_id := str(spec.get("skin", "standard_501st"))
+			unit = _trooper_scene.instantiate() as Node3D if _trooper_scene != null else null
+			if unit != null:
+				unit.name = n_name
+				_preconfigure_character(unit, "trooper", false, false, 0, skin_id)
+				if "is_peaceful_npc" in unit:
+					unit.set("is_peaceful_npc", true)
+				_actors_root.add_child(unit)
+				unit.global_position = n_pos
+				unit.rotation.y = n_yaw
+				unit.add_to_group("trooper")
+				unit.add_to_group("troopers")
+				unit.add_to_group("character")
+				unit.add_to_group("characters")
+				_postconfigure_character(unit, false, false)
+				if bool(spec.get("flashlight", false)) and unit.has_method("set_flashlight"):
+					unit.call("set_flashlight", true, false)
+				_trooper_nodes.append(unit)
+
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
 func _setup_navigation() -> void:
 	if ResourceLoader.exists(PREBAKED_NAVMESH_PATH):
 		var prebaked := load(PREBAKED_NAVMESH_PATH) as NavigationMesh
@@ -1816,10 +2219,10 @@ func _setup_navigation() -> void:
 	if DisplayServer.get_name() == "headless":
 		# Lightweight flat walkable fallback polygon so headless tests never hang on baking
 		nav_mesh.vertices = PackedVector3Array([
-			Vector3(-48.0, 0.05, -56.0),
-			Vector3(48.0, 0.05, -56.0),
-			Vector3(48.0, 0.05, 50.0),
-			Vector3(-48.0, 0.05, 50.0),
+			Vector3(-76.0, 0.05, -56.0),
+			Vector3(76.0, 0.05, -56.0),
+			Vector3(76.0, 0.05, 52.0),
+			Vector3(-76.0, 0.05, 52.0),
 		])
 		nav_mesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))
 		TrooperAI.set_nav_baked(true)
@@ -1882,6 +2285,10 @@ func _start_new_match() -> void:
 	_player_node = null
 	_player_was_dead = false
 	_player_team = GameConfig.preferred_team
+
+	if GameConfig.is_explore_mode() and not NetworkManager.is_online:
+		_start_explore_mode()
+		return
 
 	# Online clients wait for the Host's authoritative match snapshot instead of spawning local bots.
 	if NetworkManager.is_online and not multiplayer.is_server():
@@ -2248,7 +2655,7 @@ func _detach_ai(unit: Node3D) -> void:
 
 
 func _sync_trooper_count_live() -> void:
-	if not MatchManager.match_active or not NetworkManager.is_authority():
+	if GameConfig.is_explore_mode() or not MatchManager.match_active or not NetworkManager.is_authority():
 		return
 	var desired := GameConfig.get_effective_trooper_count(_is_quest_mobile) + maxi(0, GameConfig.TOTAL_JEDI_SLOTS - MatchManager.jedi_alive)
 	var alive_troopers := get_trooper_nodes()
@@ -2491,7 +2898,7 @@ func _set_active_player(unit: Node3D, team_name: String) -> void:
 
 
 func _monitor_player_vitality() -> void:
-	if not MatchManager.match_active:
+	if GameConfig.is_explore_mode() or not MatchManager.match_active:
 		return
 	if _player_was_dead:
 		return

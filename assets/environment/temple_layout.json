@@ -1,6 +1,11 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "map_name": "Coruscant Jedi Temple (Night - Order 66)",
+  "map_metrics": {
+    "original_area_m2": 5350,
+    "expanded_area_m2": 11398,
+    "expansion_ratio": 2.13
+  },
   "coordinate_system": {
     "space": "Godot 4.8 Y-up right-handed",
     "conversion_from_blender": "godot(x, y, z) = blender(x, z, -y)",
@@ -9,7 +14,7 @@
       0.0,
       0.0
     ],
-    "note": "Instantiate all 5 temple_*.glb scenes at (0,0,0); doorways align within 0.01m."
+    "note": "Instantiate all 8 temple_*.glb scenes at (0,0,0); doorways align within 0.01m."
   },
   "zones": {
     "grand_hall": {
@@ -87,6 +92,52 @@
         ]
       }
     },
+    "east_training": {
+      "glb": "res://assets/environment/temple_east_training.glb",
+      "aabb": {
+        "min": [
+          14.0,
+          0.0,
+          -42.0
+        ],
+        "max": [
+          72.0,
+          13.5,
+          27.2
+        ]
+      }
+    },
+    "west_sanctum": {
+      "glb": "res://assets/environment/temple_west_sanctum.glb",
+      "aabb": {
+        "min": [
+          -72.0,
+          -6.8,
+          -42.0
+        ],
+        "max": [
+          -14.0,
+          12.0,
+          27.2
+        ]
+      }
+    },
+    "black_vault": {
+      "glb": "res://assets/environment/temple_black_vault.glb",
+      "aabb": {
+        "min": [
+          -70.0,
+          -6.8,
+          -14.0
+        ],
+        "max": [
+          -24.0,
+          -0.85,
+          28.0
+        ]
+      },
+      "description": "Darkened subterranean Jedi training chamber with power outage, severed sparking conduits, dueling circle, training dummies, weapon racks, and tethered Marksman-H remotes."
+    },
     "venator_skybox": {
       "glb": "res://assets/environment/venator_skybox.glb",
       "normalized_length_m": 100.0,
@@ -162,6 +213,240 @@
       ],
       "width": 11.0,
       "height": 8.4
+    },
+    {
+      "connects": [
+        "grand_hall",
+        "east_training_ne"
+      ],
+      "center": [
+        14.0,
+        0.0,
+        -21.1
+      ],
+      "width": 3.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "grand_hall_balc",
+        "east_training_mezz"
+      ],
+      "center": [
+        14.0,
+        4.6,
+        -21.1
+      ],
+      "width": 3.8,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "grand_hall",
+        "east_training_se"
+      ],
+      "center": [
+        14.0,
+        0.0,
+        21.1
+      ],
+      "width": 3.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "grand_hall",
+        "west_sanctum_nw"
+      ],
+      "center": [
+        -14.0,
+        0.0,
+        -21.1
+      ],
+      "width": 3.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "grand_hall_balc",
+        "west_sanctum_mezz"
+      ],
+      "center": [
+        -14.0,
+        4.6,
+        -21.1
+      ],
+      "width": 3.8,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "grand_hall",
+        "west_sanctum_sw"
+      ],
+      "center": [
+        -14.0,
+        0.0,
+        21.1
+      ],
+      "width": 3.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "archives",
+        "east_training_dojo"
+      ],
+      "center": [
+        44.0,
+        0.0,
+        -0.0
+      ],
+      "width": 4.0,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "archives",
+        "fountains_west"
+      ],
+      "center": [
+        23.5,
+        0.0,
+        -18.0
+      ],
+      "width": 2.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "archives",
+        "fountains_east"
+      ],
+      "center": [
+        35.5,
+        0.0,
+        -18.0
+      ],
+      "width": 2.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "archives",
+        "se_guardhouse"
+      ],
+      "center": [
+        35.5,
+        0.0,
+        18.0
+      ],
+      "width": 2.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "east_training_dojo",
+        "fountains"
+      ],
+      "center": [
+        50.0,
+        0.0,
+        -18.0
+      ],
+      "width": 4.0,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "east_training_dojo",
+        "se_guardhouse"
+      ],
+      "center": [
+        47.0,
+        0.0,
+        18.0
+      ],
+      "width": 4.0,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "map_room",
+        "west_sanctum_rotunda"
+      ],
+      "center": [
+        -28.0,
+        1.82,
+        -18.0
+      ],
+      "width": 2.6,
+      "height": 3.2
+    },
+    {
+      "connects": [
+        "map_room",
+        "west_sanctum_south"
+      ],
+      "center": [
+        -42.0,
+        0.0,
+        13.0
+      ],
+      "width": 2.4,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "map_room",
+        "west_sanctum_mid"
+      ],
+      "center": [
+        -42.0,
+        0.0,
+        6.5
+      ],
+      "width": 2.4,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "map_room",
+        "sw_shadow_gallery"
+      ],
+      "center": [
+        -24.5,
+        0.0,
+        18.0
+      ],
+      "width": 2.8,
+      "height": 4.15
+    },
+    {
+      "connects": [
+        "west_sanctum",
+        "black_vault_nw"
+      ],
+      "center": [
+        -53.5,
+        -6.8,
+        10.0
+      ],
+      "width": 4.0,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "sw_shadow_gallery",
+        "black_vault_se"
+      ],
+      "center": [
+        -39.0,
+        -6.8,
+        23.8
+      ],
+      "width": 3.2,
+      "height": 4.0
     }
   ],
   "jedi_spawns": [
@@ -171,10 +456,10 @@
       "pos": [
         0.0,
         0.4,
-        -22.0
+        -21.5
       ],
       "yaw_deg": 0.0,
-      "note": "Grand Hall North central dais overlooking the distant South breach"
+      "note": "Grand Hall North central walkway overlooking the South 501st breach"
     },
     {
       "id": "jedi_archives_mezzanine",
@@ -1310,6 +1595,257 @@
       ],
       "light_level": 0.14,
       "flashlight_required": true
+    },
+    {
+      "id": "sw_shadow_gallery",
+      "zone": "west_sanctum",
+      "min": [
+        -50.0,
+        0.0,
+        18.0
+      ],
+      "max": [
+        -14.0,
+        5.8,
+        27.2
+      ],
+      "light_level": 0.05,
+      "flashlight_required": true
+    },
+    {
+      "id": "se_guardhouse_corridor",
+      "zone": "east_training",
+      "min": [
+        14.0,
+        0.0,
+        18.0
+      ],
+      "max": [
+        50.0,
+        5.8,
+        27.2
+      ],
+      "light_level": 0.12,
+      "flashlight_required": true
+    },
+    {
+      "id": "black_vault_undercroft",
+      "zone": "black_vault",
+      "min": [
+        -71.0,
+        -7.5,
+        -15.0
+      ],
+      "max": [
+        -23.0,
+        -1.2,
+        29.0
+      ],
+      "light_level": 0.005,
+      "flashlight_required": true
+    }
+  ],
+  "black_vault_zones": [
+    {
+      "id": "black_vault_undercroft",
+      "zone": "black_vault",
+      "min": [
+        -71.0,
+        -7.5,
+        -15.0
+      ],
+      "max": [
+        -23.0,
+        -1.2,
+        29.0
+      ]
+    }
+  ],
+  "sparking_cables": [
+    {
+      "id": "cable_training_main",
+      "pos": [
+        -40.2,
+        -4.35,
+        8.4
+      ],
+      "dir": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "range": 11.5,
+      "peak_energy": 6.8
+    },
+    {
+      "id": "cable_catacomb_nw",
+      "pos": [
+        -55.5,
+        -4.35,
+        -4.5
+      ],
+      "dir": [
+        0.2,
+        -1.0,
+        -0.2
+      ],
+      "range": 9.5,
+      "peak_energy": 5.2
+    }
+  ],
+  "explore_npcs": [
+    {
+      "id": "npc_gh_master",
+      "team": "jedi",
+      "pos": [
+        0.0,
+        0.4,
+        -16.0
+      ],
+      "yaw_deg": 180.0,
+      "body": "male",
+      "head": "human_male_a",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_gh_guard",
+      "team": "trooper",
+      "pos": [
+        5.8,
+        0.0,
+        -12.0
+      ],
+      "yaw_deg": 90.0,
+      "skin": "standard_501st",
+      "flashlight": false
+    },
+    {
+      "id": "npc_terrace_sentry",
+      "team": "trooper",
+      "pos": [
+        4.0,
+        0.0,
+        39.0
+      ],
+      "yaw_deg": 180.0,
+      "skin": "appo",
+      "flashlight": false
+    },
+    {
+      "id": "npc_council_master",
+      "team": "jedi",
+      "pos": [
+        0.0,
+        1.2,
+        -42.5
+      ],
+      "yaw_deg": 180.0,
+      "body": "male",
+      "head": "human_male_c",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_archives_scholar",
+      "team": "jedi",
+      "pos": [
+        30.2,
+        0.0,
+        -3.2
+      ],
+      "yaw_deg": -90.0,
+      "body": "female",
+      "head": "human_male_b",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_map_tactician",
+      "team": "jedi",
+      "pos": [
+        -28.0,
+        0.0,
+        -4.2
+      ],
+      "yaw_deg": 0.0,
+      "body": "sentinel",
+      "head": "human_male_a",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_dojo_swordmaster",
+      "team": "jedi",
+      "pos": [
+        58.0,
+        0.0,
+        2.5
+      ],
+      "yaw_deg": 0.0,
+      "body": "armored",
+      "head": "jedi_armored_helmet",
+      "saber_ignited": true
+    },
+    {
+      "id": "npc_dojo_sparrer",
+      "team": "jedi",
+      "pos": [
+        58.0,
+        0.0,
+        -3.5
+      ],
+      "yaw_deg": 180.0,
+      "body": "male",
+      "head": "human_male_b",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_fountains_monk",
+      "team": "jedi",
+      "pos": [
+        34.0,
+        0.0,
+        -26.0
+      ],
+      "yaw_deg": 180.0,
+      "body": "sentinel",
+      "head": "human_male_a",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_sanctum_healer",
+      "team": "jedi",
+      "pos": [
+        -58.0,
+        0.0,
+        -10.5
+      ],
+      "yaw_deg": -90.0,
+      "body": "female",
+      "head": "human_male_a",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_rotunda_master",
+      "team": "jedi",
+      "pos": [
+        -34.0,
+        0.4,
+        -31.5
+      ],
+      "yaw_deg": 180.0,
+      "body": "sentinel",
+      "head": "human_male_c",
+      "saber_ignited": false
+    },
+    {
+      "id": "npc_vault_stair_sentry",
+      "team": "trooper",
+      "pos": [
+        -53.5,
+        0.0,
+        -4.0
+      ],
+      "yaw_deg": 180.0,
+      "skin": "kix",
+      "flashlight": true
     }
   ],
   "holomap_center": {
@@ -1392,6 +1928,45 @@
         24.5
       ],
       "fov": 72.0
+    },
+    "east_training": {
+      "pos": [
+        46.5,
+        3.4,
+        10.5
+      ],
+      "target": [
+        61.0,
+        2.2,
+        -3.5
+      ],
+      "fov": 64.0
+    },
+    "west_sanctum": {
+      "pos": [
+        -38.4,
+        3.0,
+        -20.9
+      ],
+      "target": [
+        -34.0,
+        1.6,
+        -31.5
+      ],
+      "fov": 64.0
+    },
+    "black_vault": {
+      "pos": [
+        -45.5,
+        -4.2,
+        15.2
+      ],
+      "target": [
+        -44.8,
+        -5.3,
+        6.5
+      ],
+      "fov": 66.0
     }
   }
 }

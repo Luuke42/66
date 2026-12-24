@@ -22,7 +22,7 @@ const SFX_NAMES := [
 	"blaster_dc15s", "blaster_deflect", "blaster_deflect_perfect",
 	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
 	"footstep_jedi", "footstep_trooper", "dodge_roll", "vault_climb",
-	"melee_bash", "fire_crackle", "night_wind", "flashlight_click",
+	"melee_bash", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
 
@@ -188,7 +188,7 @@ func _ready() -> void:
 func _compute_priority(sfx_name: String) -> int:
 	if sfx_name.begins_with("footstep"):
 		return PRIORITY_FOOTSTEP
-	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "dodge_roll", "vault_climb", "saber_hum"]:
+	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "cable_spark", "dodge_roll", "vault_climb", "saber_hum"]:
 		return PRIORITY_AMBIENT
 	if sfx_name == "blaster_dc15s" or sfx_name == "melee_bash":
 		return PRIORITY_WEAPON
@@ -336,6 +336,8 @@ func _setup_acoustic_buses() -> void:
 
 ## Room reverb bus that covers `pos` (used by Area3D acoustic zones / tests).
 func get_acoustic_bus_for_position(pos: Vector3) -> String:
+	if pos.y < -1.5:
+		return "SFX_Cloister"
 	if pos.z >= 28.0:
 		return "SFX_Exterior"
 	if pos.x <= -14.0:

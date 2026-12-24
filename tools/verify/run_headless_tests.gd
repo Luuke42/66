@@ -40,6 +40,7 @@ func _run_all() -> void:
 	await _test_v140_audit_and_weight_regressions()
 	await _test_v150_playtest_feedback_regressions()
 	await _test_v151_multiplayer_regressions()
+	await _test_v160_expanded_map_black_vault_and_explore()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -596,7 +597,7 @@ func _test_cathedral_acoustics() -> void:
 	root.add_child(lvl)
 	await process_frame
 	var az_root: Node = lvl.get_node_or_null("AcousticZones")
-	_assert(az_root != null and az_root.get_child_count() == 5, "Temple spawns all 5 Area3D acoustic reverb zones", "got=%d" % (az_root.get_child_count() if az_root != null else 0))
+	_assert(az_root != null and az_root.get_child_count() == 8, "Temple spawns all 8 Area3D acoustic reverb zones", "got=%d" % (az_root.get_child_count() if az_root != null else 0))
 	lvl.queue_free()
 	await process_frame
 
@@ -1545,3 +1546,100 @@ func _test_v151_multiplayer_regressions() -> void:
 	lvl.queue_free()
 	await process_frame
 	game_cfg.set("trooper_count", saved_tc)
+
+
+func _test_v160_expanded_map_black_vault_and_explore() -> void:
+	print("\n[18] v1.6.0 Expanded 213% Temple, Pitch-Black Vault & Peaceful Explore Mode")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+
+	var f := FileAccess.open("res://assets/environment/temple_layout.json", FileAccess.READ)
+	_assert(f != null, "temple_layout.json readable")
+	var layout: Dictionary = {}
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) == TYPE_DICTIONARY:
+			layout = parsed
+	var zones: Dictionary = layout.get("zones", {})
+	for z in ["grand_hall", "archives", "council_chamber", "map_room", "terrace_skyline", "east_training", "west_sanctum", "black_vault"]:
+		_assert(zones.has(z), "temple_layout.json lists zone '%s'" % z)
+	var metrics: Dictionary = layout.get("map_metrics", {})
+	var ratio := float(metrics.get("expansion_ratio", 0.0))
+	_assert(ratio >= 1.5 and ratio >= 2.0, "Map expansion ratio >= 2.0x (target >= 150%)", "ratio=%.2f" % ratio)
+	var doors: Array = layout.get("doorway_thresholds", [])
+	_assert(doors.size() >= 12, "Expanded Temple has >= 12 doorway thresholds", "got=%d" % doors.size())
+	var bv_zones: Array = layout.get("black_vault_zones", [])
+	_assert(bv_zones.size() >= 1, "temple_layout.json defines black_vault_zones", "got=%d" % bv_zones.size())
+
+	_assert(InputMap.has_action("jedi_toggle_saber"), "InputMap registers jedi_toggle_saber action")
+	var saber_script := load("res://scripts/combat/lightsaber.gd") as Script
+	var saber_inst: Node = saber_script.new()
+	_assert(float(saber_inst.get("light_range")) >= 9.0, "Lightsaber light_range boosted >= 9.0m for Black Vault", "range=%.1f" % float(saber_inst.get("light_range")))
+	_assert(saber_inst.has_method("toggle_ignition"), "Lightsaber exposes toggle_ignition() for T / D-Pad Up")
+	saber_inst.free()
+
+	var menu = load("res://scenes/ui/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	_assert(menu.find_child("ExploreButton", true, false) != null, "MainMenu exposes ExploreButton")
+	menu.queue_free()
+	await process_frame
+
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	game_cfg.set("game_mode", "explore")
+	game_cfg.set("preferred_team", "jedi")
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+
+	_assert(bool(lvl.call("is_position_in_black_vault", Vector3(-45.5, -5.8, 7.0))), "Black Vault center classified inside black_vault_zones")
+	_assert(bool(lvl.call("is_position_in_dark_zone", Vector3(-45.5, -5.8, 7.0))), "Black Vault center classified inside dark_stealth_zones")
+	_assert(not bool(lvl.call("is_position_in_black_vault", Vector3(0.0, 1.0, 0.0))), "Grand Hall center is NOT inside black_vault_zones")
+	var vault_label := str(lvl.call("get_zone_display_name", Vector3(-45.5, -5.8, 7.0)))
+	_assert(vault_label.contains("TRAINING") and vault_label.contains("POWER OUT"), "get_zone_display_name labels darkened training chamber accurately", "got=%s" % vault_label)
+	var cables_json: Array = layout.get("sparking_cables", [])
+	_assert(cables_json.size() >= 2, "temple_layout.json defines >= 2 sparking_cables", "got=%d" % cables_json.size())
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var sfx_names = audio_mgr.get("SFX_NAMES")
+	_assert(sfx_names != null and sfx_names.has("cable_spark") and FileAccess.file_exists("res://assets/audio/cable_spark.wav"), "AudioManager registers cable_spark and WAV exists")
+	var cables_root: Node = lvl.get_node_or_null("VfxRoot/SparkingCables")
+	var cable_count := cables_root.get_child_count() if cables_root != null else 0
+	_assert(cable_count >= 2, "VfxRoot/SparkingCables spawns >= 2 broken cables", "got=%d" % cable_count)
+	if cable_count > 0:
+		var first_arc := cables_root.get_child(0).get_node_or_null("ArcLight") as OmniLight3D
+		_assert(first_arc != null and first_arc.omni_range >= 8.0, "Broken cable ArcLight omni_range >= 8.0m")
+		if first_arc != null:
+			lvl.call("set_sparking_cables_override", "off")
+			var e_off := first_arc.light_energy
+			lvl.call("set_sparking_cables_override", "spark")
+			var e_on := first_arc.light_energy
+			lvl.call("set_sparking_cables_override", "auto")
+			_assert(e_off == 0.0 and e_on > 2.0, "set_sparking_cables_override toggles ArcLight off (0.0) and spark (>2.0)", "off=%.2f on=%.2f" % [e_off, e_on])
+	_assert(not bool(match_mgr.get("match_active")), "Explore mode keeps MatchManager.match_active == false")
+
+	var actors_root: Node = lvl.get_node_or_null("ActorsRoot")
+	var peaceful_count := 0
+	var ai_count := 0
+	var sample_npc: Node = null
+	if actors_root != null:
+		for c in actors_root.get_children():
+			if "is_peaceful_npc" in c and bool(c.get("is_peaceful_npc")):
+				peaceful_count += 1
+				if sample_npc == null:
+					sample_npc = c
+			if c.get_node_or_null("JediAI") != null or c.get_node_or_null("TrooperAI") != null:
+				ai_count += 1
+	_assert(peaceful_count >= 8, "Explore mode spawns >= 8 peaceful standing NPCs", "got=%d" % peaceful_count)
+	_assert(ai_count == 0, "Explore mode attaches ZERO JediAI/TrooperAI nodes", "ai=%d" % ai_count)
+	if sample_npc != null:
+		var hp_before := float(sample_npc.get("health"))
+		sample_npc.call("apply_damage", 100.0, null, sample_npc.global_position, Vector3.UP)
+		_assert(float(sample_npc.get("health")) == hp_before and not bool(sample_npc.get("is_dead")), "Peaceful Explore NPC ignores damage cleanly")
+
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)

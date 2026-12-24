@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.5.1`
+**Current Version:** `1.6.0`
+
+## Highlights in `v1.6.0`
+
+- **213% Expanded Interconnected Jedi Temple (`11,398 m²`):** Added 3 interconnected multi-room wings aligned seamlessly with existing portals — **East Wing** (Saber Training Dojo with upper catwalk & sparring alcoves, Room of a Thousand Fountains with dual tiered bronze reflection pools & 3 monastic study cells, SE Guardhouse & Armory Corridor), **West Wing** (Jedi Healing Halls, Initiates' Cloister, NW Reflection Cloister & Meditation Rotunda, SW Shadow Gallery), and the subterranean **Black Vault** — expanding total playable area from `5,350 m²` to `11,398 m²` across `22` doorway thresholds and `8` acoustic reverb zones.
+- **Darkened Subterranean Training Chamber (Power Outage & Sparking Cable):** Completely light-trapped underground Jedi training room (`Z = -6.8 m`, dual L-bend baffled stairwells, zero emissive fixtures, dedicated interior dark `ReflectionProbe`, and full upper-temple light + volumetric-fog attenuation). Features an inlaid Jedi dueling circle, overhead suspended bronze rings, 5 beveled saber training dummies, 4 wall-mounted training lightsaber/bo-staff racks, 3 tethered Marksman-H remotes, and **2 severed, frayed power conduits** that spark irregularly (flickering arc light, falling spark shower & electrical snap audio) to briefly illuminate part of the room — while igniting a lightsaber (`T` / D-Pad Up, boosted `9.5 m` plasma light) or flashlight clearly reveals the entire training chamber.
+- **Peaceful "Explore" Mode:** Added `EXPLORE TEMPLE` to the Main Menu (playable as Jedi or 501st Clone Trooper) with zero hostile enemies, suppressed fires & siege audio, `12` peaceful invincible standing Temple NPCs, and a clean live zone readout pill in the HUD.
 
 ## Highlights in `v1.5.1`
 

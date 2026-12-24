@@ -386,6 +386,8 @@ func _gather_input(_delta: float) -> void:
 		_queue_action("push")
 	if Input.is_action_just_pressed("jedi_force_pull"):
 		_queue_action("pull")
+	if Input.is_action_just_pressed("jedi_toggle_saber") and lightsaber != null:
+		lightsaber.toggle_ignition()
 
 
 func _gather_ai_input() -> void:
@@ -894,6 +896,7 @@ func _tick_dodge(_delta: float) -> void:
 # ------------------------------------------------------------------------------
 
 func _on_defend_pressed() -> void:
+	_ensure_saber_ignited()
 	if _defend_whiff_lockout <= 0.0:
 		_defend_press_time = _now()
 		_defend_whiff_lockout = DEFEND_WHIFF_LOCKOUT

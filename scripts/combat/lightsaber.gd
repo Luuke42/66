@@ -39,8 +39,8 @@ const CLASH_COOLDOWN := 0.28
 @export var blade_length: float = BLADE_LENGTH
 @export var core_radius: float = 0.011
 @export var glow_radius: float = 0.036
-@export var light_range: float = 6.5
-@export var light_energy: float = 2.4
+@export var light_range: float = 9.5
+@export var light_energy: float = 3.4
 @export var hit_radius: float = 0.09
 @export var start_ignited: bool = false
 ## Forgiving frontal arc check during swings (Ghost of Tsushima style), complements the swept blade test
@@ -219,10 +219,10 @@ func _build_light() -> void:
 	blade_light.name = "BladeLight"
 	blade_light.shadow_enabled = false
 	blade_light.omni_range = light_range
-	blade_light.omni_attenuation = 1.4
+	blade_light.omni_attenuation = 1.25
 	blade_light.light_energy = 0.0
 	blade_light.light_specular = 0.85
-	blade_light.light_volumetric_fog_energy = 2.2
+	blade_light.light_volumetric_fog_energy = 2.8
 	blade_light.position = Vector3(0.0, blade_length * 0.5, 0.0)
 	blade_pivot.add_child(blade_light)
 

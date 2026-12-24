@@ -30,6 +30,7 @@ func register_all_actions() -> void:
 	_ensure_trigger_action("jedi_force_grab",  KEY_F,       JOY_AXIS_TRIGGER_LEFT)      # L2
 	_ensure_trigger_action("jedi_force_push",  KEY_G,       JOY_AXIS_TRIGGER_RIGHT)     # R2
 	_ensure_button_action("jedi_force_pull",   [KEY_R],     [JOY_BUTTON_RIGHT_SHOULDER])# R1
+	_ensure_button_action("jedi_toggle_saber", [KEY_T],     [JOY_BUTTON_DPAD_UP])
 
 	# Clone Trooper DualShock 4 controls
 	_ensure_button_action("trooper_toggle_fpv",  [KEY_V],      [JOY_BUTTON_DPAD_DOWN])

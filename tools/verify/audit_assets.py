@@ -59,6 +59,9 @@ EXPECTED_GLBS = {
     "assets/environment/temple_council_chamber.glb": 18.0,
     "assets/environment/temple_map_room.glb": 18.0,
     "assets/environment/temple_terrace_skyline.glb": 18.0,
+    "assets/environment/temple_east_training.glb": 18.0,
+    "assets/environment/temple_west_sanctum.glb": 18.0,
+    "assets/environment/temple_black_vault.glb": 18.0,
     "assets/environment/venator_skybox.glb": 12.0,
     # Animations (Delegate D)
     "assets/animations/jedi_anim_lib.glb": 10.0,
@@ -87,6 +90,9 @@ EXPECTED_RENDERS = [
     "_renders/env_council.png",
     "_renders/env_terrace_skyline.png",
     "_renders/env_map_room.png",
+    "_renders/env_east_training.png",
+    "_renders/env_west_sanctum.png",
+    "_renders/env_black_vault.png",
     "_renders/anim_jedi_poses.png",
     "_renders/anim_trooper_poses.png",
 ]

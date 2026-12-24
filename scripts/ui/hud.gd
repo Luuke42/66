@@ -63,6 +63,9 @@ var _last_light: int = -1
 var _last_crouch: int = -1
 var _last_reticle_vis: int = -1
 var _last_reticle_aim: int = -1
+var _explore_zone_timer: float = 0.0
+var _explore_saber_chip: Label = null
+var _explore_jedi_panel: PanelContainer = null
 
 var _root: Control
 var _lbl_jedi_alive: Label
@@ -151,6 +154,8 @@ func _on_player_health_changed(current: float, maximum: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if GameConfig.is_explore_mode():
+		_update_explore_hud(delta)
 	_update_player_vitals(delta)
 	_update_respawn_countdown(delta)
 
@@ -176,13 +181,20 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 	if is_instance_valid(_player) and _player.has_signal("health_changed"):
 		_player.connect("health_changed", _on_player_health_changed)
 	var is_jedi := team_name == "jedi"
+	var exploring := GameConfig.is_explore_mode()
 
 	_lbl_role.text = "JEDI KNIGHT" if is_jedi else "501ST CLONE TROOPER"
 	_lbl_role.add_theme_color_override("font_color", COL_GOLD if is_jedi else COL_BLUE_501)
 
-	_jedi_bars_box.visible = is_jedi
+	_vital_panel.visible = not exploring
+	_jedi_bars_box.visible = is_jedi and not exploring
 	_trooper_status_panel.visible = not is_jedi
-	_reticle.visible = (not is_jedi) and MatchManager.match_active and not get_tree().paused
+	if is_instance_valid(_explore_jedi_panel):
+		_explore_jedi_panel.visible = exploring and is_jedi
+	_reticle.visible = (not is_jedi) and (MatchManager.match_active or exploring) and not get_tree().paused
+	if exploring:
+		_explore_zone_timer = 0.0
+		_update_explore_hud(0.0)
 	hide_respawn_countdown()
 
 
@@ -376,6 +388,21 @@ func _build_bottom_right_trooper_chips() -> void:
 	_chip_stance = _make_status_chip("READY", COL_TEXT)
 	hbox.add_child(_chip_stance)
 
+	_explore_jedi_panel = PanelContainer.new()
+	_explore_jedi_panel.name = "ExploreJediLightPanel"
+	_explore_jedi_panel.visible = false
+	_explore_jedi_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_explore_jedi_panel.offset_left = -228.0
+	_explore_jedi_panel.offset_top = -68.0
+	_explore_jedi_panel.offset_right = -26.0
+	_explore_jedi_panel.offset_bottom = -24.0
+	_explore_jedi_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_explore_jedi_panel.add_theme_stylebox_override("panel", _make_pill_style(COL_BG, COL_GOLD_DIM, 3))
+	_root.add_child(_explore_jedi_panel)
+	_explore_saber_chip = _make_status_chip("T: LIGHTSABER OFF", COL_MUTED)
+	_explore_saber_chip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_explore_jedi_panel.add_child(_explore_saber_chip)
+
 
 func _build_trooper_reticle() -> void:
 	_reticle = TrooperReticle.new()
@@ -486,6 +513,28 @@ func _build_match_end_overlay() -> void:
 # Live State Polling
 # ------------------------------------------------------------------------------
 
+func _update_explore_hud(delta: float) -> void:
+	_explore_zone_timer -= delta
+	if _explore_zone_timer <= 0.0:
+		_explore_zone_timer = 0.25
+		if is_instance_valid(_lbl_jedi_alive):
+			_lbl_jedi_alive.text = "EXPLORE MODE"
+			_lbl_jedi_alive.add_theme_color_override("font_color", COL_GOLD)
+		var zone_name := "GRAND PROCESSIONAL HALL"
+		if is_instance_valid(_player):
+			var lvl := get_tree().get_first_node_in_group("temple_level")
+			if lvl != null and lvl.has_method("get_zone_display_name"):
+				zone_name = str(lvl.call("get_zone_display_name", _player.global_position))
+		if is_instance_valid(_lbl_troopers_fallen):
+			_lbl_troopers_fallen.text = zone_name
+			_lbl_troopers_fallen.add_theme_color_override("font_color", COL_CYAN)
+	if _player_team == "jedi" and is_instance_valid(_explore_saber_chip) and is_instance_valid(_player):
+		var s := _player.get_node_or_null("Lightsaber")
+		var lit := s != null and "is_ignited" in s and bool(s.get("is_ignited"))
+		_explore_saber_chip.text = "T: LIGHTSABER ON" if lit else "T: LIGHTSABER OFF"
+		_explore_saber_chip.add_theme_color_override("font_color", COL_CYAN if lit else COL_MUTED)
+
+
 func _update_player_vitals(delta: float) -> void:
 	if not is_instance_valid(_player):
 		return
@@ -574,7 +623,7 @@ func _update_player_vitals(delta: float) -> void:
 			_chip_stance.add_theme_color_override("font_color", COL_GOLD if is_crouch else COL_TEXT)
 
 		var is_aiming := _read_bool(_player, ["is_aiming", "aiming"], false) or (not GameConfig.gameplay_input_blocked and Input.is_action_pressed("trooper_aim"))
-		var show_reticle := MatchManager.match_active and not _respawn_panel.visible and not get_tree().paused and not GameConfig.gameplay_input_blocked
+		var show_reticle := (MatchManager.match_active or GameConfig.is_explore_mode()) and not _respawn_panel.visible and not get_tree().paused and not GameConfig.gameplay_input_blocked
 		var rv_i := 1 if show_reticle else 0
 		if rv_i != _last_reticle_vis:
 			_last_reticle_vis = rv_i
@@ -610,10 +659,14 @@ func _update_respawn_label() -> void:
 # ------------------------------------------------------------------------------
 
 func _on_match_state_updated(jedi_alive: int, _trooper_alive: int, trooper_kills: int, kill_target: int) -> void:
+	if GameConfig.is_explore_mode():
+		return
 	if is_instance_valid(_lbl_jedi_alive):
 		_lbl_jedi_alive.text = "JEDI ALIVE: %d" % jedi_alive
+		_lbl_jedi_alive.add_theme_color_override("font_color", COL_GOLD)
 	if is_instance_valid(_lbl_troopers_fallen):
 		_lbl_troopers_fallen.text = "501ST FALLEN: %d / %d" % [trooper_kills, kill_target]
+		_lbl_troopers_fallen.add_theme_color_override("font_color", COL_BLUE_501)
 
 
 func _on_match_ended(winner: String, reason: String) -> void:

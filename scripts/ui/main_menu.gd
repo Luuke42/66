@@ -109,6 +109,7 @@ var _credits_y: float = CREDITS_INITIAL_Y
 
 var _btn_play_jedi: Button
 var _btn_play_trooper: Button
+var _btn_explore: Button
 var _btn_trooper_count: Button
 var _btn_launch_vr: Button
 var _btn_customize: Button
@@ -155,6 +156,11 @@ var _lan_list_box: VBoxContainer
 
 var _controls_modal: PanelContainer
 var _btn_controls_close: Button
+
+var _explore_modal: PanelContainer
+var _btn_explore_jedi: Button
+var _btn_explore_trooper: Button
+var _btn_explore_close: Button
 
 var _update_modal: PanelContainer
 var _btn_upd_close: Button
@@ -249,6 +255,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif _mp_modal != null and _mp_modal.visible:
 			_toggle_mp_modal(false)
+			get_viewport().set_input_as_handled()
+		elif _explore_modal != null and _explore_modal.visible:
+			_toggle_explore_modal(false)
 			get_viewport().set_input_as_handled()
 
 
@@ -418,6 +427,7 @@ func _build_ui() -> void:
 	_build_multiplayer_modal()
 	_build_settings_modal()
 	_build_controls_modal()
+	_build_explore_modal()
 	_build_update_modal()
 
 
@@ -565,6 +575,11 @@ func _build_left_minimal_menu() -> void:
 	_btn_play_trooper = _make_minimal_button("PLAY AS 501ST TROOPER")
 	_btn_play_trooper.pressed.connect(_on_play_trooper_pressed)
 	nav.add_child(_btn_play_trooper)
+
+	_btn_explore = _make_minimal_button("EXPLORE TEMPLE", Color(0.76, 0.88, 0.96, 0.96))
+	_btn_explore.name = "ExploreButton"
+	_btn_explore.pressed.connect(func(): _toggle_explore_modal(true))
+	nav.add_child(_btn_explore)
 
 	_btn_trooper_count = _make_minimal_button("", COL_ROTS_SUBTITLE)
 	_btn_trooper_count.name = "TrooperCountButton"
@@ -968,6 +983,7 @@ func _build_controls_modal() -> void:
 		["Force Grab (hold; both sticks steer)", "L2", "F (hold)"],
 		["Force Push (hold to charge)", "R2", "G (hold/release)"],
 		["Force Pull (near -> Hold -> Stab/Throw)", "R1", "R"],
+		["Ignite / Retract Lightsaber", "D-Pad Up", "T"],
 	])
 
 	_populate_controls_section(right_col, "501ST CLONE TROOPER CONTROLS (TPV / FPV)", COL_BLUE_501, [
@@ -989,6 +1005,89 @@ func _build_controls_modal() -> void:
 	note.add_theme_font_size_override("font_size", 12)
 	note.add_theme_color_override("font_color", COL_ROTS_MUTED)
 	right_col.add_child(note)
+
+
+func _build_explore_modal() -> void:
+	_explore_modal = PanelContainer.new()
+	_explore_modal.name = "ExploreModal"
+	_explore_modal.visible = false
+	_explore_modal.anchor_left = 0.5
+	_explore_modal.anchor_right = 0.5
+	_explore_modal.anchor_top = 0.5
+	_explore_modal.anchor_bottom = 0.5
+	_explore_modal.offset_left = -250.0
+	_explore_modal.offset_right = 250.0
+	_explore_modal.offset_top = -140.0
+	_explore_modal.offset_bottom = 140.0
+	_explore_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
+	add_child(_explore_modal)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 12)
+	_explore_modal.add_child(vbox)
+
+	var title := Label.new()
+	title.text = "EXPLORE THE JEDI TEMPLE"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", _font_subtitle)
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	vbox.add_child(title)
+
+	var sub := Label.new()
+	sub.text = "Peaceful walkthrough · No enemies · Press T to toggle Lightsaber or Flashlight"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sub.add_theme_font_override("font", _font_credits)
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.add_theme_color_override("font_color", COL_ROTS_MUTED)
+	vbox.add_child(sub)
+
+	vbox.add_child(_make_divider())
+
+	_btn_explore_jedi = _make_modal_button("EXPLORE AS JEDI", COL_ROTS_TITLE, 40)
+	_btn_explore_jedi.name = "ExploreJediButton"
+	_btn_explore_jedi.pressed.connect(func():
+		GameConfig.game_mode = "explore"
+		GameConfig.preferred_team = "jedi"
+		NetworkManager.start_solo()
+		_launch_arena()
+	)
+	vbox.add_child(_btn_explore_jedi)
+
+	_btn_explore_trooper = _make_modal_button("EXPLORE AS 501ST TROOPER", COL_BLUE_501, 40)
+	_btn_explore_trooper.name = "ExploreTrooperButton"
+	_btn_explore_trooper.pressed.connect(func():
+		GameConfig.game_mode = "explore"
+		GameConfig.preferred_team = "trooper"
+		NetworkManager.start_solo()
+		_launch_arena()
+	)
+	vbox.add_child(_btn_explore_trooper)
+
+	_btn_explore_close = _make_modal_button("BACK", COL_ROTS_RULE, 34)
+	_btn_explore_close.pressed.connect(func(): _toggle_explore_modal(false))
+	vbox.add_child(_btn_explore_close)
+
+
+func _toggle_explore_modal(show_modal: bool) -> void:
+	if _explore_modal == null:
+		return
+	if show_modal:
+		if _mp_modal != null:
+			_mp_modal.visible = false
+		if _controls_modal != null:
+			_controls_modal.visible = false
+		if _update_modal != null:
+			_update_modal.visible = false
+		if _settings_modal != null:
+			_settings_modal.visible = false
+	_explore_modal.visible = show_modal
+	_set_modal_blocker(show_modal)
+	if show_modal and is_instance_valid(_btn_explore_jedi):
+		_btn_explore_jedi.grab_focus()
+	elif not show_modal and is_instance_valid(_btn_explore):
+		_btn_explore.grab_focus()
 
 
 func _build_update_modal() -> void:
@@ -1144,12 +1243,14 @@ func _populate_controls_section(parent: VBoxContainer, heading: String, accent: 
 # ------------------------------------------------------------------------------
 
 func _on_play_jedi_pressed() -> void:
+	GameConfig.game_mode = "battle"
 	GameConfig.preferred_team = "jedi"
 	NetworkManager.start_solo()
 	_launch_arena()
 
 
 func _on_play_trooper_pressed() -> void:
+	GameConfig.game_mode = "battle"
 	GameConfig.preferred_team = "trooper"
 	NetworkManager.start_solo()
 	_launch_arena()
@@ -1161,6 +1262,7 @@ func _on_customize_pressed() -> void:
 
 
 func _on_host_pressed() -> void:
+	GameConfig.game_mode = "battle"
 	var port := _parse_port()
 	GameConfig.server_port = port
 	var err := NetworkManager.host_match(port)
@@ -1181,6 +1283,7 @@ func _on_join_pressed() -> void:
 		if is_instance_valid(_status_label):
 			_status_label.text = "Invalid port — enter 1024..65535."
 		return
+	GameConfig.game_mode = "battle"
 	GameConfig.server_ip = ip
 	GameConfig.server_port = parsed_port
 	GameConfig.save_profile()
@@ -1291,6 +1394,8 @@ func _toggle_mp_modal(show_modal: bool) -> void:
 			_update_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
+		if _explore_modal != null:
+			_explore_modal.visible = false
 		_refresh_lan_ip_label()
 		if not NetworkManager.last_disconnect_reason.is_empty() and is_instance_valid(_status_label):
 			_status_label.text = NetworkManager.last_disconnect_reason
@@ -1318,6 +1423,8 @@ func _toggle_settings_modal(show_modal: bool) -> void:
 			_controls_modal.visible = false
 		if _update_modal != null:
 			_update_modal.visible = false
+		if _explore_modal != null:
+			_explore_modal.visible = false
 		_refresh_settings_ui()
 	else:
 		GameConfig.save_settings()
@@ -1341,6 +1448,8 @@ func _toggle_controls_modal(show_modal: bool) -> void:
 			_update_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
+		if _explore_modal != null:
+			_explore_modal.visible = false
 	_controls_modal.visible = show_modal
 	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_controls_close):

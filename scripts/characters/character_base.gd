@@ -91,6 +91,7 @@ static var _shared_anim_lib_cache: Dictionary = {}
 
 @export var team: String = "jedi"
 @export var is_player_controlled: bool = false
+@export var is_peaceful_npc: bool = false
 @export var peer_id: int = 1
 @export var max_health: float = 100.0
 ## Multiplier on project gravity for free movement.
@@ -738,7 +739,7 @@ func set_pending_damage_kind(kind: String) -> void:
 func apply_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
 	var kind := _pending_damage_kind
 	_pending_damage_kind = ""
-	if is_dead or amount <= 0.0 or invulnerable_timer > 0.0:
+	if is_peaceful_npc or is_dead or amount <= 0.0 or invulnerable_timer > 0.0:
 		return
 	match _damage_routing(attacker):
 		1:
@@ -921,7 +922,7 @@ func _on_corpse_timeout() -> void:
 # ==============================================================================
 
 func enter_force_grab(grabber: Node3D) -> void:
-	if is_dead:
+	if is_peaceful_npc or is_dead:
 		return
 	is_force_held = false
 	is_force_grabbed = true
@@ -936,7 +937,7 @@ func exit_force_grab(throw_vel: Vector3 = Vector3.ZERO) -> void:
 
 
 func enter_force_hold(holder: Node3D) -> void:
-	if is_dead:
+	if is_peaceful_npc or is_dead:
 		return
 	is_force_grabbed = false
 	is_force_held = true
@@ -964,6 +965,8 @@ func set_force_target_velocity(vel: Vector3) -> void:
 
 ## Launches the character ballistically (Force Push, big knockback). Impacts above 6.5 m/s deal damage.
 func apply_force_impulse(vel: Vector3, source: Node = null) -> void:
+	if is_peaceful_npc:
+		return
 	var was_suspended := is_force_grabbed or is_force_held
 	if was_suspended:
 		is_force_grabbed = false
