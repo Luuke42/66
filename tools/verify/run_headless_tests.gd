@@ -49,6 +49,7 @@ func _run_all() -> void:
 	await _test_v1100_ai_npc_overhaul()
 	await _test_v1100_destruction_assets_and_fire_vfx()
 	await _test_v1110_hangar_eta2_and_astromechs()
+	await _test_v1120_terrace_facade_and_laat_dropship()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -2487,6 +2488,105 @@ func _test_v1110_hangar_eta2_and_astromechs() -> void:
 			hangar_wps += 1
 	_assert(hangar_wps >= 2, "get_patrol_waypoints includes >= 2 hangar sweep waypoints", "got=%d" % hangar_wps)
 
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+
+
+func _test_v1120_terrace_facade_and_laat_dropship() -> void:
+	print("\n[27] v1.12.0 Episode III Exterior Terrace Facade & LAAT/i Dropship System")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+
+	# 1. Verify laat_gunship.glb loads cleanly with split animated doors and all marker nodes.
+	var laat_path := "res://assets/environment/props/laat_gunship.glb"
+	var laat_scene := load(laat_path) as PackedScene
+	_assert(laat_scene != null, "laat_gunship.glb loads as PackedScene")
+	if laat_scene != null:
+		var inst: Node = laat_scene.instantiate()
+		var req_nodes := [
+			"DoorLeft", "DoorRight", "EngineGlowL", "EngineGlowR",
+			"SearchlightL", "SearchlightR", "TurretMuzzleL", "TurretMuzzleR",
+			"BayDropLeft", "BayDropRight",
+		]
+		for rn in req_nodes:
+			_assert(inst.find_child(rn, true, false) != null, "laat_gunship.glb contains node %s" % rn)
+		inst.free()
+
+	# 2. Verify all 5 LAAT audio streams loaded inside AudioManager.
+	for sfx in ["laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon"]:
+		var st: Variant = audio_mgr.call("get_stream", sfx)
+		_assert(st != null, "AudioManager loaded LAAT SFX stream: %s" % sfx)
+
+	# 3. Step LaatDropship deterministically through every phase & verify doors + deployments.
+	var laat_script := load("res://scripts/world/laat_dropship.gd") as Script
+	_assert(laat_script != null, "laat_dropship.gd loads cleanly")
+	if laat_script != null:
+		var ship: Node3D = laat_script.new() as Node3D
+		var phases_seen := {}
+		var deploys: Array[Dictionary] = []
+		var max_door_t := 0.0
+		var max_out_x := 0.0
+		var max_back_z := 0.0
+		ship.connect("phase_changed", func(p: int) -> void:
+			phases_seen[p] = true
+		)
+		ship.connect("trooper_deploy_requested", func(pos: Vector3, vel: Vector3, yaw: float, slot_idx: int, side: String) -> void:
+			deploys.append({"pos": pos, "vel": vel, "yaw": yaw, "slot": slot_idx, "side": side})
+		)
+		ship.call(
+			"start_insertion",
+			Vector3(0.0, 1.45, 56.5),
+			0.2,
+			Vector3(64.0, 42.0, 138.0),
+			Vector3(-62.0, 38.0, 132.0),
+			3,
+			false,
+			true
+		)
+		phases_seen[int(ship.call("get_phase"))] = true
+		for _t in 120:
+			ship.call("tick_for_test", 0.2)
+			var dt_val := float(ship.call("get_door_open_t"))
+			if dt_val > max_door_t:
+				max_door_t = dt_val
+			var offs: Dictionary = ship.call("get_door_offsets")
+			var dl: Vector3 = offs.get("left", Vector3.ZERO)
+			var dr: Vector3 = offs.get("right", Vector3.ZERO)
+			max_out_x = maxf(max_out_x, maxf(absf(dl.x), absf(dr.x)))
+			max_back_z = maxf(max_back_z, maxf(dl.z, dr.z))
+			if int(ship.call("get_phase")) == 6:
+				break
+		for req_p in [1, 2, 3, 4, 5, 6]:
+			_assert(phases_seen.has(req_p), "LaatDropship visited phase %d" % req_p, "seen=%s" % str(phases_seen.keys()))
+		var sides_ok := deploys.size() == 3 and str(deploys[0]["side"]) == "left" and str(deploys[1]["side"]) == "right" and str(deploys[2]["side"]) == "left"
+		var alt_ok := true
+		for dep in deploys:
+			if (dep["pos"] as Vector3).y > 2.0:
+				alt_ok = false
+		_assert(sides_ok and alt_ok, "LaatDropship deployed 3 troopers alternating L/R/L at safe altitude <= 2.0m", "count=%d sides_ok=%s alt_ok=%s" % [deploys.size(), str(sides_ok), str(alt_ok)])
+		var final_door_t := float(ship.call("get_door_open_t"))
+		_assert(max_door_t >= 0.99 and max_out_x >= 0.30 and max_back_z >= 2.5 and final_door_t <= 0.05,
+			"DoorLeft/Right slide cleanly open (>=0.30m out, >=2.5m back) and close before extraction",
+			"max_t=%.2f out=%.2f back=%.2f final_t=%.2f" % [max_door_t, max_out_x, max_back_z, final_door_t])
+		ship.free()
+
+	# 4. Verify Explore mode parks LAAT_ParkedShowcase with open doors on East Circular LAAT Pad.
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	game_cfg.set("game_mode", "explore")
+	game_cfg.set("preferred_team", "jedi")
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+	var parked: Node3D = lvl.get_node_or_null("LaatRoot/LAAT_ParkedShowcase") as Node3D
+	_assert(parked != null, "Explore mode mounts LaatRoot/LAAT_ParkedShowcase")
+	if parked != null:
+		var dist_pad := parked.global_position.distance_to(Vector3(62.0, 0.0, 60.0))
+		var p_door_t := float(parked.call("get_door_open_t"))
+		_assert(dist_pad < 2.0 and p_door_t >= 0.99, "LAAT_ParkedShowcase grounded on East LAAT Pad with doors open", "dist=%.2f door_t=%.2f" % [dist_pad, p_door_t])
 	lvl.queue_free()
 	await process_frame
 	game_cfg.set("game_mode", saved_mode)

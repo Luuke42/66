@@ -23,6 +23,7 @@ const SFX_NAMES := [
 	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
 	"footstep_jedi", "footstep_trooper", "dodge_roll", "vault_climb",
 	"melee_bash", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
+	"laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
 
@@ -59,6 +60,8 @@ const ECHOING_COMBAT_SFX := [
 	"saber_clash_3",
 	"saber_clash_4",
 	"melee_bash",
+	"laat_flyby",
+	"laat_laser_cannon",
 ]
 
 const STINGER_SFX := ["victory_jedi", "victory_trooper"]
@@ -190,9 +193,9 @@ func _compute_priority(sfx_name: String) -> int:
 		return PRIORITY_FOOTSTEP
 	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "cable_spark", "dodge_roll", "vault_climb", "saber_hum"]:
 		return PRIORITY_AMBIENT
-	if sfx_name == "blaster_dc15s" or sfx_name == "melee_bash":
+	if sfx_name == "blaster_dc15s" or sfx_name == "melee_bash" or sfx_name == "laat_laser_cannon":
 		return PRIORITY_WEAPON
-	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect"):
+	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_"):
 		return PRIORITY_SABER
 	if sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
 		return PRIORITY_FORCE

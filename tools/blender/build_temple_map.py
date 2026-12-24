@@ -2269,27 +2269,67 @@ class TextureLibrary:
 
     def _gen_terrace_facade_stone(self) -> None:
         """
-        ZERO BRICKS! Ref #1 smooth dark weathered slate-stone battered Temple exterior facade panels!
-        Large vertical architectural joint seams, diagonal Coruscant rain/soot weathering streaks.
+        Authentic nocturnal Episode III Jedi Temple weathered monolithic warm-slate ashlar masonry!
+        Warm dark-charcoal/taupe mineral stone (mean RGB ~ 0.145, 0.138, 0.134), large running-bond
+        monumental ashlar block courses with subtle bevel AO reveals, horizontal course drip staining,
+        and Coruscant nocturnal rain streaks — cohesive with Ziggurat & warm travertine/bronze accents.
         """
         S = 1024
         n1 = _fbm_noise(S, S, 1381, 5, 8)
         n2 = _fbm_noise(S, S, 1382, 5, 24)
-        streaks = _streak_noise(S, S, 1383, cols=48, rows=5)
+        n3 = _fbm_noise(S, S, 1384, 4, 48)
+        streaks = _streak_noise(S, S, 1383, cols=56, rows=5)
         yy, xx = np.mgrid[0:S, 0:S]
-        r = 0.115 + 0.042 * n1 + 0.020 * n2 - 0.028 * (1.0 - streaks)
-        g = 0.112 + 0.040 * n1 + 0.019 * n2 - 0.026 * (1.0 - streaks)
-        b = 0.118 + 0.042 * n1 + 0.020 * n2 - 0.024 * (1.0 - streaks)
-        hmap = 0.50 + 0.10 * n2
-        # Large monumental panel expansion reveals ONLY (every 512px)
-        seam = (xx % 512 < 4) | (yy % 512 < 4)
-        seam_ao = (xx % 512 < 14) | (yy % 512 < 14)
-        r[seam_ao] *= 0.84; g[seam_ao] *= 0.84; b[seam_ao] *= 0.84
-        r[seam] *= 0.42; g[seam] *= 0.42; b[seam] *= 0.42
-        hmap[seam] -= 0.34
+
+        # Large monumental ashlar courses: 256px tall (1.25m @ uv_scale=0.20) x 512px wide (2.50m)
+        course_h = 256
+        block_w = 512
+        row_idx = yy // course_h
+        x_shifted = (xx + (row_idx % 2) * (block_w // 2)) % S
+        col_idx = x_shifted // block_w
+        y_local = yy % course_h
+        x_local = x_shifted % block_w
+
+        # Deterministic subtle per-block mineral tone variation (±5.5%) — monumental stone, NOT bricks!
+        block_hash = (((row_idx * 37 + col_idx * 91 + 17) * 2654435761) & 0xFFFF) / 65535.0
+        block_tone = 0.945 + 0.110 * block_hash
+
+        # Warm dark-charcoal/taupe monolithic mineral undertone (~0.145, 0.138, 0.134)
+        r = (0.158 + 0.040 * (n1 - 0.5) + 0.022 * (n2 - 0.5) + 0.011 * (n3 - 0.5) - 0.025 * (1.0 - streaks)) * block_tone
+        g = (0.150 + 0.038 * (n1 - 0.5) + 0.020 * (n2 - 0.5) + 0.010 * (n3 - 0.5) - 0.023 * (1.0 - streaks)) * block_tone
+        b = (0.145 + 0.036 * (n1 - 0.5) + 0.019 * (n2 - 0.5) + 0.009 * (n3 - 0.5) - 0.021 * (1.0 - streaks)) * block_tone
+
+        # Subtle rain-drip mineral weathering directly beneath each horizontal ashlar joint
+        drip_fade = np.clip(1.0 - y_local / 38.0, 0.0, 1.0) ** 1.6
+        drip_mask = drip_fade * (0.35 + 0.65 * (1.0 - streaks))
+        r *= 1.0 - 0.14 * drip_mask
+        g *= 1.0 - 0.14 * drip_mask
+        b *= 1.0 - 0.13 * drip_mask
+
+        # Crisp beveled ashlar V-grooves & soft crevice AO reveals
+        dy_edge = np.minimum(y_local, course_h - 1 - y_local)
+        dx_edge = np.minimum(x_local, block_w - 1 - x_local)
+        d_joint = np.minimum(dy_edge, dx_edge)
+
+        seam = d_joint < 3
+        bevel_zone = (d_joint >= 3) & (d_joint < 9)
+        seam_ao = d_joint < 16
+
+        # Smooth beveled height profile for crisp normal-map ashlar chamfers
+        hmap = 0.54 + 0.085 * n2 + 0.040 * n3 + 0.025 * (block_hash - 0.5)
+        hmap[bevel_zone] -= (9.0 - d_joint[bevel_zone]) * 0.042
+        hmap[seam] -= 0.36
+
+        # Subtle upper-lip moonlight catch along lower bevel edge + recessed AO shadow in reveal
+        top_lip = (y_local >= 4) & (y_local <= 9)
+        r[top_lip] *= 1.10; g[top_lip] *= 1.10; b[top_lip] *= 1.08
+        r[seam_ao] *= 0.87; g[seam_ao] *= 0.87; b[seam_ao] *= 0.87
+        r[seam] *= 0.44; g[seam] *= 0.44; b[seam] *= 0.45
+
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.42 + 0.18 * n1 + 0.14 * (1.0 - streaks) + 0.16 * seam, 0.30, 0.78)
-        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        # Damp nocturnal Coruscant stone sheen along vertical rain streaks + matte ashlar grooves
+        rough = np.clip(0.46 + 0.16 * n1 + 0.07 * n3 - 0.11 * streaks + 0.08 * drip_mask + 0.18 * seam, 0.32, 0.82)
+        norm_img = _height_to_normal(hmap, 2.8).resize((512, 512), Image.Resampling.LANCZOS)
         self.maps["terrace_facade"] = {
             "albedo": _save_tex(self.tex_dir, "terrace_facade_alb", albedo, quality=88),
             "roughness": _save_tex(self.tex_dir, "terrace_facade_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
@@ -3085,10 +3125,10 @@ def build_shared_materials(tex: TextureLibrary) -> dict[str, bpy.types.Material]
         ),
         "terrace_bollard_glass": make_pbr_material(
             "Mat_TerraceBollardGlass",
-            base_color=(1.0, 0.84, 0.56, 1.0),
-            roughness=0.18,
-            emission_color=(1.0, 0.74, 0.36, 1.0),
-            emission_strength=3.8,
+            base_color=(0.98, 0.74, 0.40, 1.0),
+            roughness=0.20,
+            emission_color=(1.0, 0.64, 0.24, 1.0),
+            emission_strength=2.35,
         ),
         "damaged_spark": make_pbr_material(
             "Mat_DamagedConduitSpark",
@@ -5499,35 +5539,559 @@ def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
 # =============================================================================
 
 
+def _bm_add_battered_prism(
+    bm: bmesh.types.BMesh,
+    x0: float,
+    x1: float,
+    z0: float,
+    z1: float,
+    y_front_bot: float,
+    y_front_top: float,
+    y_back: float,
+    bevel: float = 0.04,
+    bevel_segments: int = 1,
+    mat_idx: int = 1,
+    taper_x_top: float = 0.0,
+) -> list[bmesh.types.BMFace]:
+    """Build a watertight horizontal-ended battered monolithic wall/pier prism facing -Y with clean bevels."""
+    w_bot = abs(x1 - x0)
+    w_top = max(0.06, w_bot - 2.0 * taper_x_top)
+    cx = 0.5 * (x0 + x1)
+    xb0, xb1 = cx - w_bot * 0.5, cx + w_bot * 0.5
+    xt0, xt1 = cx - w_top * 0.5, cx + w_top * 0.5
+    h = z1 - z0
+    if w_bot < 1e-4 or h < 1e-4:
+        return []
+
+    v0 = bm.verts.new((xb0, y_front_bot, z0))
+    v1 = bm.verts.new((xb1, y_front_bot, z0))
+    v2 = bm.verts.new((xb1, y_back, z0))
+    v3 = bm.verts.new((xb0, y_back, z0))
+    v4 = bm.verts.new((xt0, y_front_top, z1))
+    v5 = bm.verts.new((xt1, y_front_top, z1))
+    v6 = bm.verts.new((xt1, y_back, z1))
+    v7 = bm.verts.new((xt0, y_back, z1))
+    vset = {v0, v1, v2, v3, v4, v5, v6, v7}
+
+    quads = [
+        (v0, v3, v2, v1),  # bottom (-Z)
+        (v4, v5, v6, v7),  # top (+Z)
+        (v0, v1, v5, v4),  # front battered south (-Y)
+        (v2, v3, v7, v6),  # back vertical north (+Y)
+        (v3, v0, v4, v7),  # west (-X)
+        (v1, v2, v6, v5),  # east (+X)
+    ]
+    faces = []
+    for q in quads:
+        f = bm.faces.new(q)
+        f.material_index = mat_idx
+        faces.append(f)
+
+    if bevel > 0.0:
+        d_min = min(abs(y_back - y_front_bot), abs(y_back - y_front_top))
+        b = min(bevel, w_top * 0.30, d_min * 0.30, h * 0.30)
+        if b > 1e-4:
+            edges = [e for e in bm.edges if e.verts[0] in vset and e.verts[1] in vset]
+            b_ret = bmesh.ops.bevel(
+                bm,
+                geom=edges,
+                offset=b,
+                offset_type="OFFSET",
+                segments=bevel_segments,
+                profile=0.5,
+                affect="EDGES",
+                clamp_overlap=True,
+            )
+            for bf in b_ret.get("faces", []):
+                if bf.is_valid:
+                    bf.material_index = mat_idx
+                    faces.append(bf)
+    return [f for f in faces if f.is_valid]
+
+
+def _bm_add_battered_arch_spandrels(
+    bm: bmesh.types.BMesh,
+    cx: float,
+    y_front_fn,
+    y_back: float,
+    spring_z: float,
+    top_z: float,
+    half_w: float,
+    rise_z: float,
+    half_segs: int = 12,
+    mat_idx: int = 1,
+) -> None:
+    """Fill watertight battered masonry spandrels above a semicircular/elliptical arch up to top_z."""
+    y_top = y_front_fn(top_z)
+    for side in (-1.0, 1.0):
+        for k in range(half_segs):
+            a0 = (math.pi * 0.5) * (k / half_segs)
+            a1 = (math.pi * 0.5) * ((k + 1) / half_segs)
+            x0 = cx + side * math.cos(a0) * half_w
+            x1 = cx + side * math.cos(a1) * half_w
+            z0 = spring_z + math.sin(a0) * rise_z
+            z1 = spring_z + math.sin(a1) * rise_z
+            if z0 >= top_z - 1e-4 and z1 >= top_z - 1e-4:
+                continue
+            z0c = min(z0, top_z - 0.005)
+            z1c = min(z1, top_z - 0.005)
+            yf0 = y_front_fn(z0c)
+            yf1 = y_front_fn(z1c)
+
+            vf0 = bm.verts.new((x0, yf0, z0c))
+            vf1 = bm.verts.new((x1, yf1, z1c))
+            vf2 = bm.verts.new((x1, y_top, top_z))
+            vf3 = bm.verts.new((x0, y_top, top_z))
+
+            vb0 = bm.verts.new((x0, y_back, z0c))
+            vb1 = bm.verts.new((x1, y_back, z1c))
+            vb2 = bm.verts.new((x1, y_back, top_z))
+            vb3 = bm.verts.new((x0, y_back, top_z))
+
+            # Orient outward normals cleanly for both left (-1) and right (+1) halves
+            if side > 0.0:
+                quads = [
+                    (vf1, vf0, vf3, vf2),  # front (-Y)
+                    (vb0, vb1, vb2, vb3),  # back (+Y)
+                    (vf0, vf1, vb1, vb0),  # curved soffit underside
+                    (vf3, vb3, vb2, vf2),  # top (+Z)
+                ]
+            else:
+                quads = [
+                    (vf0, vf1, vf2, vf3),  # front (-Y)
+                    (vb1, vb0, vb3, vb2),  # back (+Y)
+                    (vf1, vf0, vb0, vb1),  # curved soffit underside
+                    (vf2, vb2, vb3, vf3),  # top (+Z)
+                ]
+            for q in quads:
+                try:
+                    f = bm.faces.new(q)
+                    f.material_index = mat_idx
+                except ValueError:
+                    pass
+
+
+def _bm_add_bronze_lantern_sconce(
+    bm: bmesh.types.BMesh,
+    cx: float,
+    y_wall: float,
+    cz: float,
+    height: float = 1.42,
+    width: float = 0.42,
+    depth: float = 0.30,
+    mat_bronze: int = 18,
+    mat_trim: int = 2,
+    mat_steel: int = 3,
+    mat_glass: int = 17,
+) -> None:
+    """Build a crisp sculpted Episode III vertical bronze-caged architectural lantern sconce facing -Y."""
+    z_bot = cz - height * 0.5
+    z_top = cz + height * 0.5
+    core_h = height * 0.78
+    # Anchored dark-steel backplate + stepped antique-bronze lower corbel & finial
+    bm_add_box(bm, (cx, y_wall - 0.04, cz), (width * 1.14, 0.12, height * 1.10), bevel=0.0, mat_idx=mat_steel)
+    bm_add_box(bm, (cx, y_wall - depth * 0.48, z_bot - 0.06), (width * 0.92, depth * 0.92, 0.14), bevel=0.0, mat_idx=mat_bronze)
+    bm_add_box(bm, (cx, y_wall - depth * 0.36, z_bot - 0.20), (width * 0.46, depth * 0.62, 0.16), bevel=0.0, mat_idx=mat_trim)
+    # Recessed warm-amber frosted lantern core
+    bm_add_box(bm, (cx, y_wall - depth * 0.46, cz), (width * 0.50, depth * 0.52, core_h), bevel=0.0, mat_idx=mat_glass)
+    # Crisp protective dark-steel & pewter-bronze vertical louver cage bars (bevel=0.0 keeps GLB lean!)
+    for sx_bar in (-0.24, 0.24):
+        bm_add_box(bm, (cx + sx_bar * width, y_wall - depth * 0.78, cz), (0.045, 0.045, core_h + 0.06), bevel=0.0, mat_idx=mat_steel)
+    for side_c in (-1.0, 1.0):
+        bm_add_box(bm, (cx + side_c * width * 0.40, y_wall - depth * 0.50, cz), (0.055, depth * 0.62, core_h + 0.06), bevel=0.0, mat_idx=mat_trim)
+    bm_add_box(bm, (cx, y_wall - depth * 0.58, cz), (width * 0.88, depth * 0.46, 0.06), bevel=0.0, mat_idx=mat_trim)
+    # Stepped pyramidal antique-bronze hood crown
+    bm_add_box(bm, (cx, y_wall - depth * 0.54, z_top + 0.06), (width * 1.10, depth * 1.04, 0.13), bevel=0.0, mat_idx=mat_bronze)
+    bm_add_box(bm, (cx, y_wall - depth * 0.42, z_top + 0.20), (width * 0.62, depth * 0.68, 0.16), bevel=0.0, mat_idx=mat_trim)
+
+
+def _bm_add_jedi_order_medallion(
+    bm: bmesh.types.BMesh,
+    cx: float,
+    y_wall: float,
+    cz: float,
+    radius: float = 2.65,
+    mat_stone: int = 1,
+    mat_bronze: int = 2,
+    mat_steel: int = 3,
+    mat_trav: int = 8,
+    mat_glass: int = 17,
+    mat_antique: int = 18,
+) -> None:
+    """
+    Build a monumental 3D sculpted Jedi Order Emblem Medallion (concentric 32-seg dark-stone &
+    travertine oculus rings, recessed dark backdrop disc with warm recessed rim halo, raised
+    3D antique-bronze winged-saber crest, and subtle warm uplight sill strip at its base).
+    """
+    rot_y = (math.pi * 0.5, 0.0, 0.0)
+    # 1. Concentric beveled dark-stone outer oculus ring + 8 architectural radial clasp blocks
+    bm_add_torus_ring(bm, (cx, y_wall - 0.12, cz), major_r=radius, minor_r=0.26, major_segs=32, minor_segs=8, mat_idx=mat_stone, rot_euler=rot_y)
+    for k_cl in range(8):
+        ang = k_cl * (math.pi * 0.25)
+        cl_x = cx + math.cos(ang) * (radius + 0.08)
+        cl_z = cz + math.sin(ang) * (radius + 0.08)
+        is_card = (k_cl % 2 == 0)
+        bm_add_box(
+            bm,
+            (cl_x, y_wall - 0.18, cl_z),
+            (0.46 if is_card else 0.32, 0.48, 0.56 if is_card else 0.38),
+            bevel=0.035 if is_card else 0.0,
+            mat_idx=mat_trav if is_card else mat_bronze,
+            rot_euler=(0.0, -ang + math.pi * 0.5, 0.0),
+        )
+    # 2. Inner honed travertine bezel ring + pewter-bronze collar + subtle recessed warm rim halo + dark backdrop disc
+    bm_add_torus_ring(bm, (cx, y_wall - 0.25, cz), major_r=radius - 0.31, minor_r=0.14, major_segs=32, minor_segs=8, mat_idx=mat_trav, rot_euler=rot_y)
+    bm_add_torus_ring(bm, (cx, y_wall - 0.30, cz), major_r=radius - 0.50, minor_r=0.075, major_segs=32, minor_segs=8, mat_idx=mat_bronze, rot_euler=rot_y)
+    bm_add_torus_ring(bm, (cx, y_wall - 0.18, cz), major_r=radius - 0.58, minor_r=0.045, major_segs=32, minor_segs=6, mat_idx=mat_glass, rot_euler=rot_y)
+    bm_add_cylinder(bm, (cx, y_wall - 0.06, cz), radius - 0.40, radius - 0.40, 0.16, segments=32, mat_idx=mat_steel, rot_euler=rot_y)
+    bm_add_torus_ring(bm, (cx, y_wall - 0.20, cz), major_r=radius * 0.58, minor_r=0.04, major_segs=32, minor_segs=6, mat_idx=mat_bronze, rot_euler=rot_y)
+
+    # 3. Raised 3D Antique-Bronze Winged-Saber Jedi Order Crest (mat_antique = 18) with subtle backlit saber spine!
+    y_crest = y_wall - 0.40
+    # Subtle recessed warm-amber vertical backlit core tucked behind the 3D bronze blade/starburst so crest pops from 90m!
+    bm_add_box(bm, (cx, y_wall - 0.17, cz + 0.30), (0.14, 0.06, 2.85), bevel=0.0, mat_idx=mat_glass)
+    bm_add_box(bm, (cx, y_wall - 0.17, cz + 0.72), (0.62, 0.06, 0.62), bevel=0.0, mat_idx=mat_glass, rot_euler=(0.0, math.pi * 0.25, 0.0))
+    # Central stylized lightsaber hilt, pommel, flared crossguard, and soaring tapered blade
+    bm_add_box(bm, (cx, y_crest, cz - 1.56), (0.28, 0.24, 0.24), bevel=0.0, mat_idx=mat_antique)
+    bm_add_box(bm, (cx, y_crest, cz - 1.12), (0.20, 0.22, 0.72), bevel=0.0, mat_idx=mat_antique)
+    bm_add_box(bm, (cx, y_crest - 0.03, cz - 0.72), (0.86, 0.28, 0.20), bevel=0.03, mat_idx=mat_antique)
+    # Tapered vertical saber blade (lower wide section + upper pointed spire)
+    _bm_add_battered_prism(bm, cx - 0.16, cx + 0.16, cz - 0.62, cz + 0.78, y_crest - 0.16, y_crest - 0.14, y_wall - 0.14, bevel=0.0, mat_idx=mat_antique, taper_x_top=0.03)
+    _bm_add_battered_prism(bm, cx - 0.13, cx + 0.13, cz + 0.78, cz + 1.98, y_crest - 0.14, y_crest - 0.07, y_wall - 0.14, bevel=0.0, mat_idx=mat_antique, taper_x_top=0.10)
+    # Iconic 4-point Jedi Starburst Diamond flare around upper blade
+    bm_add_box(bm, (cx, y_crest - 0.06, cz + 0.72), (0.54, 0.24, 0.54), bevel=0.025, mat_idx=mat_antique, rot_euler=(0.0, math.pi * 0.25, 0.0))
+    for ray_ang in (34.0, -34.0, 146.0, -146.0):
+        rad_a = math.radians(ray_ang)
+        rx = cx + math.cos(rad_a) * 0.44
+        rz = cz + 0.72 + math.sin(rad_a) * 0.44
+        bm_add_box(bm, (rx, y_crest - 0.04, rz), (0.70, 0.18, 0.13), bevel=0.0, mat_idx=mat_antique, rot_euler=(0.0, -rad_a, 0.0))
+
+    # Sweeping 3-tier curved angelic Jedi Order wings (symmetrical left & right Bezier plumes)
+    wing_curves = [
+        ((0.32, -0.78), (1.42, -0.35), (1.94, 1.30), 0.27, 0.10, -0.06),  # Outer primary soaring plume
+        ((0.36, -0.88), (1.18, -0.58), (1.64, 0.64), 0.24, 0.09, -0.03),  # Middle secondary wing plume
+        ((0.38, -0.98), (0.94, -0.76), (1.28, 0.08), 0.21, 0.08, -0.01),  # Inner tertiary wing plume
+    ]
+    for side in (-1.0, 1.0):
+        for (x0w, z0w), (x1w, z1w), (x2w, z2w), th0, th1, y_off in wing_curves:
+            n_seg = 5
+            for si in range(n_seg):
+                ta = si / n_seg
+                tb = (si + 1) / n_seg
+                tm = 0.5 * (ta + tb)
+                xa = side * ((1 - ta) ** 2 * x0w + 2 * (1 - ta) * ta * x1w + ta ** 2 * x2w)
+                za = (1 - ta) ** 2 * z0w + 2 * (1 - ta) * ta * z1w + ta ** 2 * z2w
+                xb = side * ((1 - tb) ** 2 * x0w + 2 * (1 - tb) * tb * x1w + tb ** 2 * x2w)
+                zb = (1 - tb) ** 2 * z0w + 2 * (1 - tb) * tb * z1w + tb ** 2 * z2w
+                seg_l = math.hypot(xb - xa, zb - za) + 0.07
+                seg_ang = math.atan2(zb - za, xb - xa)
+                th = th0 + (th1 - th0) * tm
+                bm_add_box(
+                    bm,
+                    (cx + 0.5 * (xa + xb), y_crest + y_off, cz + 0.5 * (za + zb)),
+                    (seg_l, 0.22, th),
+                    bevel=0.0,
+                    mat_idx=mat_antique,
+                    rot_euler=(0.0, -seg_ang, 0.0),
+                )
+
+    # Curved lower basal crescent ribbon cradling the saber hilt & uniting the wings
+    c_segs = 10
+    c_rad = 1.62
+    for ci in range(c_segs):
+        a0 = math.radians(-144.0 + 108.0 * (ci / c_segs))
+        a1 = math.radians(-144.0 + 108.0 * ((ci + 1) / c_segs))
+        am = 0.5 * (a0 + a1)
+        slen = 2.0 * c_rad * math.sin(0.5 * (a1 - a0)) + 0.06
+        t_center = 1.0 - abs(ci + 0.5 - c_segs * 0.5) / (c_segs * 0.5)
+        bm_add_box(
+            bm,
+            (cx + math.cos(am) * c_rad, y_crest - 0.02, cz + math.sin(am) * c_rad),
+            (slen, 0.20, 0.12 + 0.10 * t_center),
+            bevel=0.0,
+            mat_idx=mat_antique,
+            rot_euler=(0.0, -(am + math.pi * 0.5), 0.0),
+        )
+
+    # 4. Sculpted bronze sill bracket & restrained warm uplight strip at medallion base
+    z_sill = cz - radius - 0.34
+    bm_add_box(bm, (cx, y_wall - 0.28, z_sill), (3.85, 0.54, 0.24), bevel=0.03, mat_idx=mat_bronze)
+    bm_add_box(bm, (cx, y_wall - 0.22, z_sill - 0.16), (3.45, 0.38, 0.14), bevel=0.0, mat_idx=mat_trav)
+    for sx_corb in (-1.35, 0.0, 1.35):
+        bm_add_box(bm, (cx + sx_corb, y_wall - 0.22, z_sill - 0.36), (0.30, 0.36, 0.34), bevel=0.0, mat_idx=mat_stone)
+    bm_add_box(bm, (cx, y_wall - 0.28, z_sill + 0.12), (2.70, 0.12, 0.06), bevel=0.0, mat_idx=mat_glass)
+
+
+def _bm_add_recessed_lancet_window(
+    bm: bmesh.types.BMesh,
+    cx: float,
+    z_bot: float,
+    z_top: float,
+    width: float,
+    y_wall_fn,
+    y_glass: float,
+    slit_ratio: float = 0.50,
+    transom_rows: int = 5,
+    mat_stone: int = 1,
+    mat_bronze: int = 2,
+    mat_steel: int = 3,
+    mat_trav: int = 8,
+    mat_glass: int = 17,
+) -> None:
+    """
+    Build a deeply recessed brooding Episode III Jedi Temple arched clerestory lancet niche:
+    - Stepped monumental stone reveal cheeks narrowing into a slender warm-amber vertical slit
+    - 24-seg arched monolithic stone surround + inner bronze archivolt + watertight spandrels
+    - Heavy dark-steel louver mullions & transoms (moody & cinematic, NOT bright factory glass!)
+    - Projecting chamfered travertine sill with twin stone corbels
+    """
+    half_w = width * 0.5
+    slit_w = max(0.42, width * slit_ratio)
+    slit_hw = slit_w * 0.5
+    arch_rise = min(width * 0.54, (z_top - z_bot) * 0.26)
+    spring_z = z_top - arch_rise
+    slit_rise = min(slit_w * 0.58, arch_rise * 0.72)
+    slit_spr = z_top - arch_rise * 0.18 - slit_rise
+    ym_bot = y_wall_fn(z_bot)
+    ym_spr = y_wall_fn(spring_z)
+    ym_top = y_wall_fn(z_top)
+    ym_mid = y_wall_fn(0.5 * (z_bot + z_top))
+
+    # 1. Dark recessed stone/steel backdrop lining outer cavity + slender warm-amber center slit glass
+    bm_add_box(bm, (cx, y_glass + 0.02, 0.5 * (z_bot + spring_z)), (width - 0.02, 0.04, spring_z - z_bot + 0.04), bevel=0.0, mat_idx=mat_steel)
+    bm_add_box(bm, (cx, y_glass - 0.02, 0.5 * (z_bot + slit_spr)), (slit_w, 0.04, slit_spr - z_bot + 0.04), bevel=0.0, mat_idx=mat_glass)
+    arch_pts = [
+        (cx + math.cos(math.pi * (i / 24.0)) * slit_hw, y_glass - 0.035, slit_spr + math.sin(math.pi * (i / 24.0)) * slit_rise)
+        for i in range(25)
+    ]
+    v_arch = [bm.verts.new(p) for p in arch_pts]
+    try:
+        fg = bm.faces.new(list(reversed(v_arch)))
+        fg.material_index = mat_glass
+    except ValueError:
+        pass
+
+    # 2. Watertight battered stone arch spandrels filling the rectangular top corners
+    _bm_add_battered_arch_spandrels(
+        bm, cx, y_wall_fn, y_glass + 0.05, spring_z, z_top, half_w, arch_rise, half_segs=12, mat_idx=mat_stone
+    )
+
+    # 3. Deep 2-tier stepped stone jamb reveals narrowing dramatically into the slender slit core!
+    step_w = max(0.18, half_w - slit_hw)
+    for side in (-1.0, 1.0):
+        # Outer projecting stone jamb pier
+        jx0, jx1 = sorted((cx + side * half_w, cx + side * (half_w + 0.24)))
+        _bm_add_battered_prism(bm, jx0, jx1, z_bot, spring_z + 0.06, ym_bot - 0.18, ym_spr - 0.18, y_glass + 0.05, bevel=0.0, mat_idx=mat_stone)
+        # Stepped recessed inner stone shoulder cheek creating deep cathedral shadow pocket
+        sx0, sx1 = sorted((cx + side * slit_hw, cx + side * (slit_hw + step_w)))
+        _bm_add_battered_prism(bm, sx0, sx1, z_bot, slit_spr + 0.06, ym_bot + 0.12, ym_spr + 0.12, y_glass + 0.02, bevel=0.0, mat_idx=mat_stone)
+        # Slim bronze edge fillet outlining the glowing slit
+        bm_add_box(bm, (cx + side * (slit_hw + 0.03), 0.5 * (ym_mid + y_glass) + 0.06, 0.5 * (z_bot + slit_spr)), (0.07, abs(ym_mid - y_glass) * 0.55, slit_spr - z_bot), bevel=0.0, mat_idx=mat_bronze)
+
+    # 4. 24-seg projecting arched stone archivolt & inner bronze arch rib
+    arch_depth = abs(ym_spr - y_glass) + 0.22
+    arch_yc = 0.5 * (ym_spr - 0.18 + y_glass)
+    bm_add_arch_rib(bm, (cx, arch_yc, spring_z), span_x=width, rise_z=arch_rise, depth_y=arch_depth, thickness=0.28, axis="X", segments=24, mat_idx=mat_stone)
+    bm_add_arch_rib(bm, (cx, arch_yc - 0.03, spring_z), span_x=width - 0.06, rise_z=arch_rise - 0.03, depth_y=arch_depth + 0.04, thickness=0.09, axis="X", segments=24, mat_idx=mat_bronze)
+    bm_add_box(bm, (cx, ym_top - 0.20, z_top + 0.08), (0.28, 0.34, 0.36), bevel=0.0, mat_idx=mat_trav)
+
+    # 5. Heavy dark-steel center spine & horizontal louver transoms (restraining glow to brooding Jedi Temple slits!)
+    y_mul = y_glass - 0.12
+    bm_add_box(bm, (cx, y_mul, 0.5 * (z_bot + slit_spr + slit_rise * 0.92)), (0.12, 0.18, (slit_spr + slit_rise * 0.92) - z_bot), bevel=0.0, mat_idx=mat_steel)
+    for ti in range(1, transom_rows + 1):
+        tz = z_bot + (slit_spr - z_bot) * (ti / (transom_rows + 0.45))
+        bm_add_box(bm, (cx, y_mul, tz), (slit_w + 0.04, 0.20, 0.15), bevel=0.0, mat_idx=mat_steel)
+    bm_add_box(bm, (cx, y_mul, slit_spr), (slit_w + 0.08, 0.22, 0.16), bevel=0.0, mat_idx=mat_steel)
+
+    # 6. Projecting chamfered honed-travertine window sill with twin carved corbels
+    sill_y_front = ym_bot - 0.30
+    bm_add_box(bm, (cx, 0.5 * (sill_y_front + y_glass), z_bot - 0.10), (width + 0.62, abs(y_glass - sill_y_front) + 0.06, 0.24), bevel=0.0, mat_idx=mat_trav)
+    bm_add_box(bm, (cx, sill_y_front + 0.08, z_bot + 0.04), (width + 0.42, 0.18, 0.08), bevel=0.0, mat_idx=mat_bronze)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm, (cx + side * (half_w * 0.72), ym_bot - 0.16, z_bot - 0.34), (0.24, 0.34, 0.30), bevel=0.0, mat_idx=mat_stone)
+
+
+def _bm_add_wing_bay_articulation(
+    bm: bmesh.types.BMesh,
+    x_left: float,
+    x_right: float,
+    y_wall_fn,
+    has_lower_niche: bool = True,
+    mat_stone: int = 1,
+    mat_bronze: int = 2,
+    mat_steel: int = 3,
+    mat_trav: int = 8,
+    mat_glass: int = 17,
+    mat_antique: int = 18,
+) -> None:
+    """
+    Articulate a flanking wing bay between buttress piers with lean, monumental Episode III relief:
+    - Lower recessed arched blind Temple niche (Z=1.35..4.75, skipped over portal bays)
+    - Upper double-tier slender tall slit clerestory window (Z=6.2..16.2) with dark mullions & muted amber slit
+    """
+    bay_w = x_right - x_left
+    cx = 0.5 * (x_left + x_right)
+    if bay_w < 1.8:
+        return
+
+    # 1. Lower Tier: Recessed Arched Blind Niche (Z=1.35..4.75)
+    if has_lower_niche:
+        niche_w = min(2.35, bay_w - 1.25)
+        if niche_w >= 1.15:
+            z0n, z1n = 1.35, 4.75
+            ar_n = niche_w * 0.40
+            spr_n = z1n - ar_n
+            yn_b = y_wall_fn(z0n)
+            yn_s = y_wall_fn(spr_n)
+            _bm_add_battered_prism(bm, cx - niche_w * 0.5 + 0.04, cx + niche_w * 0.5 - 0.04, z0n, spr_n, yn_b - 0.07, yn_s - 0.07, yn_s + 0.06, bevel=0.0, mat_idx=mat_steel)
+            _bm_add_battered_prism(bm, cx - 0.14, cx + 0.14, z0n + 0.08, spr_n - 0.05, yn_b - 0.17, yn_s - 0.17, yn_s + 0.02, bevel=0.0, mat_idx=mat_antique)
+            for side in (-1.0, 1.0):
+                jx = cx + side * (niche_w * 0.5 + 0.15)
+                _bm_add_battered_prism(bm, jx - 0.16, jx + 0.16, z0n, spr_n + 0.06, yn_b - 0.34, yn_s - 0.34, yn_s + 0.10, bevel=0.0, mat_idx=mat_stone)
+            bm_add_arch_rib(bm, (cx, yn_s - 0.18, spr_n), span_x=niche_w, rise_z=ar_n, depth_y=0.38, thickness=0.26, axis="X", segments=16, mat_idx=mat_stone)
+            bm_add_box(bm, (cx, yn_b - 0.22, z0n + 0.04), (niche_w + 0.62, 0.42, 0.18), bevel=0.0, mat_idx=mat_trav)
+
+    # 2. Upper Tier: Single Monumental Slender Slit Clerestory Window (Z = 6.2..16.2m)
+    # Split cleanly into lower (Z=6.2..11.75) & upper arched head (Z=12.65..16.25) across Z=12.2m entablature!
+    frame_w = min(1.06, bay_w * 0.32)
+    slit_w = max(0.38, frame_w * 0.52)
+
+    for z_lo, z_hi, has_arch in ((6.20, 11.75, False), (12.65, 16.25, True)):
+        ym_lo = y_wall_fn(z_lo)
+        ym_hi = y_wall_fn(z_hi)
+        arch_r = frame_w * 0.52 if has_arch else 0.0
+        z_spr = z_hi - arch_r
+        ym_spr = y_wall_fn(z_spr)
+
+        # Dark steel recess cheek + slender warm-amber vertical slit following EXACT wall batter!
+        _bm_add_battered_prism(bm, cx - frame_w * 0.5 + 0.04, cx + frame_w * 0.5 - 0.04, z_lo, z_spr, ym_lo - 0.05, ym_spr - 0.05, ym_spr + 0.06, bevel=0.0, mat_idx=mat_steel)
+        _bm_add_battered_prism(bm, cx - slit_w * 0.5, cx + slit_w * 0.5, z_lo, z_spr, ym_lo - 0.09, ym_spr - 0.09, ym_spr + 0.02, bevel=0.0, mat_idx=mat_glass)
+        if has_arch:
+            pts_a = [
+                (cx + math.cos(math.pi * (i / 16.0)) * (slit_w * 0.5), y_wall_fn(z_spr + math.sin(math.pi * (i / 16.0)) * (slit_w * 0.52)) - 0.09, z_spr + math.sin(math.pi * (i / 16.0)) * (slit_w * 0.52))
+                for i in range(17)
+            ]
+            va = [bm.verts.new(p) for p in pts_a]
+            try:
+                fa = bm.faces.new(list(reversed(va)))
+                fa.material_index = mat_glass
+            except ValueError:
+                pass
+
+        # Projecting deep stone casing cheeks (0.36m shadow reveal, bevel=0.0 for lean vertex budget!)
+        for side in (-1.0, 1.0):
+            jx = cx + side * (frame_w * 0.5 + 0.14)
+            _bm_add_battered_prism(bm, jx - 0.15, jx + 0.15, z_lo, z_spr + 0.04, ym_lo - 0.36, ym_spr - 0.36, ym_spr + 0.10, bevel=0.0, mat_idx=mat_stone)
+
+        # Heavy dark-steel center spine + crisp horizontal bronze louver transoms
+        _bm_add_battered_prism(bm, cx - 0.05, cx + 0.05, z_lo, z_hi - 0.06, ym_lo - 0.18, ym_hi - 0.18, ym_hi - 0.02, bevel=0.0, mat_idx=mat_steel)
+        n_tr = 3 if not has_arch else 2
+        for ti in range(1, n_tr + 1):
+            tz = z_lo + (z_spr - z_lo) * (ti / (n_tr + 0.5))
+            bm_add_box(bm, (cx, y_wall_fn(tz) - 0.16, tz), (frame_w - 0.02, 0.18, 0.11), bevel=0.0, mat_idx=mat_steel)
+
+        if has_arch:
+            bm_add_arch_rib(bm, (cx, ym_spr - 0.18, z_spr), span_x=frame_w, rise_z=arch_r, depth_y=0.40, thickness=0.26, axis="X", segments=16, mat_idx=mat_stone)
+        else:
+            bm_add_box(bm, (cx, ym_lo - 0.26, z_lo - 0.08), (frame_w + 0.56, 0.44, 0.20), bevel=0.0, mat_idx=mat_trav)
+
+
+def _bm_add_wing_exterior_portico(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    cx: float,
+    y_wall_fn,
+    y_inner_face: float = -37.54,
+    width: float = 3.60,
+    height: float = 4.15,
+    mat_stone: int = 1,
+    mat_bronze: int = 2,
+    mat_steel: int = 3,
+    mat_trav: int = 8,
+    mat_glass: int = 17,
+    mat_antique: int = 18,
+) -> None:
+    """
+    Build a grand framed arched exterior portico surround around SE Guardhouse (X=+41.5) or
+    SW Shadow Gallery (X=-50.0) keeping the 3.6m x 4.15m opening 100% walkable & collider-clear!
+    """
+    half_w = width * 0.5
+    spring_z = 2.75
+    rise_z = height - spring_z  # 1.40m -> apex Z = 4.15
+    y_front_bot = y_wall_fn(0.0) - 0.58  # ~ -39.43
+    y_front_spr = y_wall_fn(spring_z) - 0.52
+    y_front_top = y_wall_fn(height) - 0.50
+
+    # 1. Deep stepped stone reveal jamb pilasters strictly outside cx ± half_w
+    for side in (-1.0, 1.0):
+        x_in = cx + side * half_w
+        x_out = cx + side * (half_w + 0.68)
+        x_lo, x_hi = min(x_in, x_out), max(x_in, x_out)
+        _bm_add_battered_prism(bm_vis, x_lo, x_hi, 0.0, spring_z + 0.25, y_front_bot, y_front_spr, y_inner_face, bevel=0.04, mat_idx=mat_stone)
+        # Collider strictly outside opening!
+        bm_add_box(bm_col, (0.5 * (x_lo + x_hi), 0.5 * (y_front_bot + y_inner_face), 2.10), (abs(x_hi - x_lo), abs(y_front_bot - y_inner_face), 4.20), bevel=0.0, mat_idx=0)
+        # Stepped travertine & bronze plinth shoe resting flush at Z=0.0 (strictly outside cx ± half_w!)
+        bm_add_box(bm_vis, (cx + side * (half_w + 0.44), 0.5 * (y_front_bot - 0.12 + y_inner_face), 0.34), (0.84, abs(y_front_bot - 0.12 - y_inner_face), 0.68), bevel=0.04, mat_idx=mat_bronze)
+        bm_add_box(bm_vis, (cx + side * (half_w + 0.44), y_front_bot - 0.06, 0.72), (0.76, 0.36, 0.12), bevel=0.0, mat_idx=mat_trav)
+        # Inner bronze reveal trim lining full tunnel depth back to interior portal at Y=-37.54
+        bm_add_box(bm_vis, (cx + side * (half_w + 0.08), 0.5 * (y_front_bot - 0.04 + y_inner_face), spring_z * 0.5), (0.14, abs(y_front_bot - 0.04 - y_inner_face), spring_z + 0.08), bevel=0.0, mat_idx=mat_bronze)
+        # Carved springline capital moulding (strictly outside cx ± half_w!)
+        bm_add_box(bm_vis, (cx + side * (half_w + 0.44), y_front_spr - 0.06, spring_z + 0.06), (0.84, 0.52, 0.24), bevel=0.0, mat_idx=mat_trav)
+        # Flanking sculpted antique-bronze lantern sconce illuminating the wing entrance!
+        _bm_add_bronze_lantern_sconce(bm_vis, cx + side * (half_w + 0.44), y_front_spr + 0.04, 2.38, height=1.18, width=0.36, depth=0.26, mat_bronze=mat_antique, mat_trim=mat_bronze, mat_steel=mat_steel, mat_glass=mat_glass)
+
+    # 2. Deep 24-seg arched monolithic stone & inner bronze archivolt spanning back to Y=-37.54
+    tunnel_depth = abs(y_front_spr - y_inner_face)
+    tunnel_yc = 0.5 * (y_front_spr + y_inner_face)
+    bm_add_arch_rib(bm_vis, (cx, tunnel_yc - 0.02, spring_z), span_x=width, rise_z=rise_z, depth_y=tunnel_depth + 0.08, thickness=0.16, axis="X", segments=24, mat_idx=mat_bronze)
+    bm_add_arch_rib(bm_vis, (cx, tunnel_yc - 0.08, spring_z), span_x=width + 0.26, rise_z=rise_z + 0.13, depth_y=tunnel_depth + 0.16, thickness=0.38, axis="X", segments=24, mat_idx=mat_stone)
+    bm_add_arch_rib(bm_vis, (cx, y_front_spr - 0.06, spring_z), span_x=width + 0.96, rise_z=rise_z + 0.48, depth_y=0.34, thickness=0.12, axis="X", segments=24, mat_idx=mat_trav)
+
+    # Watertight battered spandrel fill above arch up to entablature hood (Z=4.65)
+    _bm_add_battered_arch_spandrels(
+        bm_vis, cx, lambda z: y_wall_fn(z) - 0.42, y_inner_face, spring_z, 4.65, half_w + 0.18, rise_z + 0.10, half_segs=12, mat_idx=mat_stone
+    )
+    # Sculpted antique-bronze keystone crest at arch apex
+    bm_add_box(bm_vis, (cx, y_front_top - 0.14, height + 0.24), (0.48, 0.44, 0.62), bevel=0.03, mat_idx=mat_trav)
+    bm_add_box(bm_vis, (cx, y_front_top - 0.24, height + 0.26), (0.28, 0.20, 0.46), bevel=0.0, mat_idx=mat_antique)
+
+    # 3. Projecting beveled portico entablature hood (Z=4.65..5.45) supported by carved corbels
+    bm_add_box(bm_vis, (cx, y_front_top - 0.28, 4.95), (width + 1.95, 1.15, 0.46), bevel=0.04, mat_idx=mat_stone)
+    bm_add_box(bm_vis, (cx, y_front_top - 0.36, 5.26), (width + 2.15, 1.28, 0.18), bevel=0.0, mat_idx=mat_bronze)
+    bm_add_box(bm_vis, (cx, y_front_top - 0.20, 4.66), (width + 1.68, 0.92, 0.14), bevel=0.0, mat_idx=mat_trav)
+    for cx_cb in (-2.05, -1.20, 1.20, 2.05):
+        bm_add_box(bm_vis, (cx + cx_cb, y_front_top - 0.18, 4.46), (0.26, 0.42, 0.34), bevel=0.0, mat_idx=mat_trav)
+
+
 def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     print("\n=== Building Zone 5: Exterior Night Terrace, Burning Ziggurat & 360 Coruscant Skyline ===")
     clear_scene()
     mats = build_shared_materials(tex)
     mat_list = [
         mats["terrace_deck"],          # 0  Dark wet-stone reflective veranda deck (Refs #1 & #3!)
-        mats["terrace_facade"],        # 1  Smooth dark weathered monolithic battered slate facade (ZERO bricks!)
+        mats["terrace_facade"],        # 1  Weathered monolithic warm-slate ashlar Temple facade
         mats["bronze_gold"],           # 2  Dark brushed pewter-bronze architectural trim
-        mats["dark_steel"],            # 3  Matte black lamp poles, frames & spire crowns
+        mats["dark_steel"],            # 3  Matte black lamp poles, mullions, frames & spire crowns
         mats["lamp_ivory"],            # 4  Warm-ivory frosted vertical cylindrical lanterns (Refs #1 & #3!)
         mats["sconce_amber"],          # 5  Warm illuminated basal colonnade slits & alcove headers
         mats["coruscant_tower"],       # 6  Ultra-fine dark Art-Deco skyscraper facade atlas
         mats["ziggurat_burning"],      # 7  Dark battered monolithic burning Temple ziggurat (Ref #0!)
-        mats["marble_cream"],          # 8  Honed travertine portal apron & corner buttress accents
-        mats["scorched_stone"],        # 9  LAAT scorch marks
+        mats["marble_cream"],          # 8  Honed travertine portal apron, sills & cornice accents
+        mats["scorched_stone"],        # 9  Order 66 blast scorch marks
         mats["coruscant_spire_dark"],  # 10 Unlit dark metallic bullet-domes, spire tops & antennas
-        mats["coruscant_storm_sky"],   # 11 2048x1024 dramatic stormy nocturnal Coruscant cloud sky dome (Ref #21 & #0!)
+        mats["coruscant_storm_sky"],   # 11 2048x1024 dramatic stormy nocturnal Coruscant cloud sky dome
         mats["cloud_mist_ring"],       # 12 Translucent atmospheric storm-cloud mist ring
-        mats["traffic_amber"],         # 13 Distant horizontal speeder traffic headlights (Ref #21 & #3!)
+        mats["traffic_amber"],         # 13 Distant horizontal speeder traffic headlights
         mats["traffic_red"],           # 14 Distant speeder traffic taillights
-        mats["fire_smoke_plume"],      # 15 Translucent fiery orange Order 66 smoke & flame plumes (Ref #0!)
-        mats["beacon_red"],            # 16 Tiny red Temple facade security indicator dots (Ref #1!)
-        mats["terrace_bollard_glass"], # 17 Recessed warm-amber bollard lantern fluted glass slits
-        mats["antique_bronze"],        # 18 Sculpted Coruscant antique-bronze bollard body & finial crown
+        mats["fire_smoke_plume"],      # 15 Translucent fiery orange Order 66 smoke & flame plumes
+        mats["beacon_red"],            # 16 Red aviation/security indicator
+        mats["terrace_bollard_glass"], # 17 Recessed warm-amber fluted lantern & backlit lancet glass
+        mats["antique_bronze"],        # 18 Sculpted Coruscant antique-bronze crest, sconces & bollards
         mats["fountain_water"],        # 19 West Memorial Courtyard reflection basin water
     ]
 
     # -------------------------------------------------------------------------
-    # A. Playable Exterior Wet-Stone Terrace Deck, Sloped Buttressed Facade & Sleek Pole Lamps (Refs #1 & #3!)
+    # A. Playable Exterior Wet-Stone Terrace Deck & Film-Reference Temple South Facade (v1.12.0)
     # -------------------------------------------------------------------------
     bm_deck = bmesh.new()
     bm_deck_col = bmesh.new()
@@ -5565,40 +6129,247 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     bm_add_cylinder(bm_deck, (-6.5, -49.5, 0.018), 2.3, 1.9, 0.012, segments=24, mat_idx=9)
     bm_add_cylinder(bm_deck, (8.5, -54.0, 0.018), 2.7, 2.1, 0.012, segments=24, mat_idx=9)
 
-    # Smooth Dark Weathered Sloped Battered Temple South Facade & Angled Buttress Ribs
+    # -------------------------------------------------------------------------
+    # A1. MONUMENTAL BATTERED CENTRAL ENTRANCE PAVILION (X=[-20.75, +20.75], Z=0.0..28.2)
+    # Clads cleanly in front of GrandHall_Walls (Y=-38.70, old lintel -38.82, ceiling -38.80)
+    # with ZERO Z-fighting and 100% clear central (X=[-7,+7], Z=[0.4,10.2]) & side portals!
+    # -------------------------------------------------------------------------
+    def _y_center_face(z: float) -> float:
+        # Authentic monolithic Episode III inward batter: -39.58 at Z=0.0 -> -38.94 at Z=26.6
+        return -39.58 + (z / 26.6) * 0.64
+
+    Y_CENTER_BACK = -38.73  # Strictly South of GrandHall_Walls (-38.70) — ZERO interior clipping!
+
+    # 1. Lower Battered Cladding Panels (Z=0.0..12.1) strictly outside all 3 portal openings
     for side in (-1.0, 1.0):
-        # Outer battered/sloped monolithic Temple facade wings X = ±[20.2, 32.2], Y=-36.7
-        bm_add_box(
-            bm_deck,
-            (side * 26.2, -36.7, 9.6),
-            (12.2, 2.2, 19.6),
-            bevel=0.10,
-            mat_idx=1,
-            rot_euler=(math.radians(-6.5), 0.0, 0.0),
+        # Outer flank cladding X = ±[13.50, 20.80], Z = 0.0..12.1
+        xo0, xo1 = sorted((side * 13.50, side * 20.80))
+        _bm_add_battered_prism(bm_deck, xo0, xo1, 0.0, 12.1, _y_center_face(0.0), _y_center_face(12.1), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck_col, (0.5 * (xo0 + xo1), -39.15, 6.0), (abs(xo1 - xo0), 0.84, 12.0), bevel=0.0, mat_idx=0)
+        # Stepped monolithic stone & bronze plinth base along outer flank (Z=0.0..1.30)
+        _bm_add_battered_prism(bm_deck, xo0, xo1, 0.0, 1.18, _y_center_face(0.0) - 0.24, _y_center_face(1.18) - 0.16, _y_center_face(1.18) + 0.05, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (0.5 * (xo0 + xo1), _y_center_face(1.24) - 0.12, 1.24), (abs(xo1 - xo0) + 0.10, 0.42, 0.14), bevel=0.0, mat_idx=2)
+
+        # Lower outer bay recessed blind double-arch panel between mid-pier (±14.2) & corner buttress (±19.6)
+        bx_lo = side * 16.95
+        _bm_add_battered_prism(bm_deck, bx_lo - 1.26, bx_lo + 1.26, 1.44, 4.10, _y_center_face(1.44) - 0.06, _y_center_face(4.10) - 0.06, _y_center_face(4.10) + 0.06, bevel=0.0, mat_idx=3)
+        _bm_add_battered_prism(bm_deck, bx_lo - 0.16, bx_lo + 0.16, 1.48, 4.05, _y_center_face(1.48) - 0.14, _y_center_face(4.05) - 0.14, _y_center_face(4.05) + 0.02, bevel=0.0, mat_idx=18)
+        bm_add_arch_rib(bm_deck, (bx_lo, _y_center_face(4.1) - 0.16, 4.10), span_x=2.55, rise_z=0.92, depth_y=0.36, thickness=0.28, axis="X", segments=24, mat_idx=1)
+        bm_add_box(bm_deck, (bx_lo, _y_center_face(1.38) - 0.18, 1.40), (2.95, 0.36, 0.18), bevel=0.0, mat_idx=8)
+        # Middle outer bay brooding recessed blind relief niche with slender warm-amber center slit (Z=5.8..11.2)
+        _bm_add_battered_prism(bm_deck, bx_lo - 0.92, bx_lo + 0.92, 5.90, 10.25, _y_center_face(5.90) - 0.05, _y_center_face(10.25) - 0.05, _y_center_face(10.25) + 0.06, bevel=0.0, mat_idx=3)
+        _bm_add_battered_prism(bm_deck, bx_lo - 0.12, bx_lo + 0.12, 6.20, 10.15, _y_center_face(6.20) - 0.11, _y_center_face(10.15) - 0.11, _y_center_face(10.15) + 0.02, bevel=0.0, mat_idx=17)
+        for j_s in (-1.0, 1.0):
+            _bm_add_battered_prism(bm_deck, bx_lo + j_s * 1.04 - 0.14, bx_lo + j_s * 1.04 + 0.14, 5.90, 10.30, _y_center_face(5.90) - 0.32, _y_center_face(10.30) - 0.32, _y_center_face(10.30) + 0.08, bevel=0.0, mat_idx=1)
+            _bm_add_battered_prism(bm_deck, bx_lo + j_s * 0.44 - 0.08, bx_lo + j_s * 0.44 + 0.08, 6.05, 10.15, _y_center_face(6.05) - 0.16, _y_center_face(10.15) - 0.16, _y_center_face(10.15) + 0.02, bevel=0.0, mat_idx=18)
+        bm_add_arch_rib(bm_deck, (bx_lo, _y_center_face(10.25) - 0.18, 10.25), span_x=1.84, rise_z=0.78, depth_y=0.38, thickness=0.26, axis="X", segments=24, mat_idx=1)
+        bm_add_box(bm_deck, (bx_lo, _y_center_face(5.85) - 0.22, 5.85), (2.36, 0.40, 0.20), bevel=0.0, mat_idx=8)
+
+        # Wall above Side-Aisle Portal X = ±[9.50, 13.50], Z = 4.20..12.1 (strictly ABOVE Z=4.20!)
+        xs0, xs1 = sorted((side * 9.50, side * 13.50))
+        _bm_add_battered_prism(bm_deck, xs0, xs1, 4.22, 12.1, _y_center_face(4.22), _y_center_face(12.1), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck_col, (side * 11.50, -39.12, 8.20), (4.00, 0.78, 7.90), bevel=0.0, mat_idx=0)
+        # Middle tier brooding monolithic blind relief alcove above side portal (X=±11.5, Z=5.8..11.2, slender amber slit!)
+        mx_s = side * 11.50
+        _bm_add_battered_prism(bm_deck, mx_s - 1.15, mx_s + 1.15, 5.92, 10.20, _y_center_face(5.92) - 0.05, _y_center_face(10.20) - 0.05, _y_center_face(10.20) + 0.06, bevel=0.0, mat_idx=3)
+        _bm_add_battered_prism(bm_deck, mx_s - 0.14, mx_s + 0.14, 6.20, 10.10, _y_center_face(6.20) - 0.11, _y_center_face(10.10) - 0.11, _y_center_face(10.10) + 0.02, bevel=0.0, mat_idx=17)
+        for j_s in (-1.0, 1.0):
+            _bm_add_battered_prism(bm_deck, mx_s + j_s * 1.28 - 0.15, mx_s + j_s * 1.28 + 0.15, 5.92, 10.25, _y_center_face(5.92) - 0.34, _y_center_face(10.25) - 0.34, _y_center_face(10.25) + 0.08, bevel=0.0, mat_idx=1)
+            _bm_add_battered_prism(bm_deck, mx_s + j_s * 0.56 - 0.10, mx_s + j_s * 0.56 + 0.10, 6.08, 10.12, _y_center_face(6.08) - 0.18, _y_center_face(10.12) - 0.18, _y_center_face(10.12) + 0.02, bevel=0.0, mat_idx=18)
+        bm_add_arch_rib(bm_deck, (mx_s, _y_center_face(10.20) - 0.18, 10.20), span_x=2.30, rise_z=0.92, depth_y=0.38, thickness=0.28, axis="X", segments=24, mat_idx=1)
+        bm_add_box(bm_deck, (mx_s, _y_center_face(5.85) - 0.22, 5.85), (2.82, 0.42, 0.20), bevel=0.0, mat_idx=8)
+
+        # --- Deeply Framed Arched Side-Aisle Portal Surround (X=±11.5, clear opening ±[9.5, 13.5], Z=[0, 4.20]) ---
+        # Strictly ZERO colliders or protruding jamb trim inside X=±[9.5, 13.5], Z=[0.0, 4.20]!
+        sp_spring = 2.80
+        sp_rise = 1.40  # apex = 4.20 matching GrandHall_Walls side arch rib at Y=-38.0!
+        # Stepped beveled jamb piers strictly outside ±9.50 and ±13.50
+        bm_add_box(bm_deck, (side * 9.40, -39.24, sp_spring * 0.5), (0.18, 1.38, sp_spring + 0.08), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (side * 13.60, -39.24, sp_spring * 0.5), (0.18, 1.38, sp_spring + 0.08), bevel=0.0, mat_idx=2)
+        _bm_add_battered_prism(bm_deck, min(side * 13.52, side * 14.18), max(side * 13.52, side * 14.18), 0.0, sp_spring + 0.28, -39.96, -39.88, -38.48, bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (side * 13.92, -39.32, 0.34), (0.78, 1.44, 0.68), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck, (side * 13.94, -39.94, sp_spring + 0.06), (0.80, 0.44, 0.24), bevel=0.0, mat_idx=8)
+        bm_add_box(bm_deck, (side * 9.24, -39.94, sp_spring + 0.06), (0.48, 0.44, 0.24), bevel=0.0, mat_idx=8)
+        # Sculpted 24-seg arched monolithic stone surround + chamfered inner bronze archivolt (meets interior arch at Y=-38.48!)
+        bm_add_arch_rib(bm_deck, (mx_s, -39.18, sp_spring), span_x=4.00, rise_z=sp_rise, depth_y=1.42, thickness=0.16, axis="X", segments=24, mat_idx=2)
+        bm_add_arch_rib(bm_deck, (mx_s, -39.32, sp_spring), span_x=4.26, rise_z=sp_rise + 0.13, depth_y=1.34, thickness=0.36, axis="X", segments=24, mat_idx=1)
+        bm_add_arch_rib(bm_deck, (mx_s, -39.94, sp_spring), span_x=4.94, rise_z=sp_rise + 0.46, depth_y=0.28, thickness=0.11, axis="X", segments=24, mat_idx=8)
+        _bm_add_battered_arch_spandrels(bm_deck, mx_s, _y_center_face, -38.50, sp_spring, 4.65, 2.12, sp_rise + 0.12, half_segs=12, mat_idx=1)
+        # Carved antique-bronze keystone block above side arch
+        bm_add_box(bm_deck, (mx_s, -39.98, 4.38), (0.46, 0.42, 0.56), bevel=0.03, mat_idx=8)
+        bm_add_box(bm_deck, (mx_s, -40.10, 4.40), (0.26, 0.18, 0.42), bevel=0.0, mat_idx=18)
+        # Carved transom entablature hood (Z=4.6..5.2) + corbels
+        bm_add_box(bm_deck, (mx_s, -39.78, 4.92), (4.95, 1.08, 0.44), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (mx_s, -39.88, 5.20), (5.15, 1.20, 0.16), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (mx_s, -39.72, 4.64), (4.72, 0.88, 0.14), bevel=0.0, mat_idx=8)
+        for cb_off in (-1.95, -1.05, 1.05, 1.95):
+            bm_add_box(bm_deck, (mx_s + cb_off, -39.76, 4.46), (0.24, 0.38, 0.30), bevel=0.0, mat_idx=8)
+
+    # 2. Grand Recessed Central Cathedral Portico (X=[-7.0, +7.0], exact clear opening Z=[0.40, 10.20])
+    # Watertight battered arch spandrels above central breach arch (spring Z=4.25, rise=5.95 -> apex 10.20) up to Z=12.1
+    _bm_add_battered_arch_spandrels(bm_deck, 0.0, _y_center_face, Y_CENTER_BACK, 4.25, 12.10, 7.05, 6.02, half_segs=16, mat_idx=1)
+    # Header fascia above arch apex Z=10.22..12.10 cleanly swallowing GrandHall_Walls' old lintel stick (Y=-38.82, Z=10.77..11.19)!
+    _bm_add_battered_prism(bm_deck, -7.25, 7.25, 10.38, 12.10, _y_center_face(10.38), _y_center_face(12.10), Y_CENTER_BACK, bevel=0.03, mat_idx=1)
+    bm_add_box(bm_deck_col, (0.0, -39.10, 11.20), (14.4, 0.72, 1.80), bevel=0.0, mat_idx=0)
+
+    # 3-Tier Receding Stepped Stone & Pewter-Bronze Archivolts (32-seg curved arches, strictly >= radius 7.0!)
+    # Tier 1 (Deepest Inner Reveal, Y=-39.18..-38.74): Chamfered Pewter-Bronze Archivolt & Inner Jambs
+    bm_add_arch_rib(bm_deck, (0.0, -38.96, 4.25), span_x=14.00, rise_z=5.95, depth_y=0.46, thickness=0.26, axis="X", segments=32, mat_idx=2)
+    # Tier 2 (Middle Stepped Reveal, Y=-39.66..-39.12): Honed Travertine Archivolt + Dark-Steel Shadow Fillet
+    bm_add_arch_rib(bm_deck, (0.0, -39.39, 4.25), span_x=14.44, rise_z=6.18, depth_y=0.56, thickness=0.34, axis="X", segments=32, mat_idx=8)
+    bm_add_arch_rib(bm_deck, (0.0, -39.50, 4.25), span_x=14.34, rise_z=6.12, depth_y=0.38, thickness=0.09, axis="X", segments=32, mat_idx=3)
+    # Tier 3 (Monumental Outer Cathedral Ring, Y=-40.14..-39.42): Monolithic Slate-Stone Archivolt + Outer Bronze Hood
+    bm_add_arch_rib(bm_deck, (0.0, -39.78, 4.25), span_x=15.08, rise_z=6.50, depth_y=0.72, thickness=0.50, axis="X", segments=32, mat_idx=1)
+    bm_add_arch_rib(bm_deck, (0.0, -40.06, 4.25), span_x=16.06, rise_z=6.98, depth_y=0.36, thickness=0.16, axis="X", segments=32, mat_idx=2)
+
+    # Matching 3-step recessed vertical jambs flanking X=±7.0 (Z=0.40..4.25, strictly |X| >= 7.01!)
+    for side in (-1.0, 1.0):
+        bm_add_box(bm_deck, (side * 7.13, -38.96, 2.34), (0.24, 0.48, 3.92), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck, (side * 7.39, -39.39, 2.34), (0.34, 0.58, 3.92), bevel=0.03, mat_idx=8)
+        bm_add_box(bm_deck, (side * 7.73, -39.78, 2.34), (0.48, 0.72, 3.92), bevel=0.04, mat_idx=1)
+        # Carved stepped impost capital shelf at arch springline Z=4.25
+        bm_add_box(bm_deck, (side * 7.54, -39.58, 4.26), (1.04, 1.24, 0.28), bevel=0.035, mat_idx=8)
+        bm_add_box(bm_deck, (side * 7.54, -39.66, 4.44), (1.12, 1.32, 0.14), bevel=0.025, mat_idx=2)
+
+    # Sculpted Antique-Bronze Keystone Crest crowning the Central Breach Arch (Z=10.22..11.48)
+    bm_add_box(bm_deck, (0.0, -40.04, 10.86), (1.16, 0.72, 1.26), bevel=0.06, mat_idx=8)
+    bm_add_box(bm_deck, (0.0, -40.28, 10.92), (0.76, 0.34, 1.04), bevel=0.04, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -40.42, 10.90), (0.36, 0.20, 0.92), bevel=0.03, mat_idx=18)
+    bm_add_box(bm_deck, (0.0, -40.44, 10.96), (0.68, 0.16, 0.18), bevel=0.02, mat_idx=18)
+
+    # Bold Cantilevered Beveled Portico Cornice Brow (Z=11.4..12.4) supported by carved stone/bronze corbel dentils!
+    bm_add_box(bm_deck, (0.0, -39.88, 11.72), (19.6, 1.56, 0.56), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, -39.96, 12.14), (20.2, 1.72, 0.32), bevel=0.04, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -39.86, 12.38), (19.9, 1.54, 0.18), bevel=0.0, mat_idx=8)
+    bm_add_box(bm_deck, (0.0, -39.84, 11.40), (19.2, 1.40, 0.16), bevel=0.0, mat_idx=8)
+    # Rhythmic carved travertine & bronze corbel dentil brackets under portico brow
+    for d_i in range(-7, 8):
+        dx_d = d_i * 1.12
+        bm_add_box(bm_deck, (dx_d, -40.16, 11.24), (0.32, 0.58, 0.36), bevel=0.0, mat_idx=8 if (d_i % 2 == 0) else 2)
+
+    # Continuous Horizontal Beveled Entablature Stringcourses across side bays (Z=4.9m, Z=12.1m, Z=25.4m)
+    for side in (-1.0, 1.0):
+        xc_f = side * 17.15
+        bm_add_box(bm_deck, (xc_f, _y_center_face(4.92) - 0.24, 4.92), (7.6, 0.62, 0.38), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (xc_f, _y_center_face(5.18) - 0.28, 5.18), (7.8, 0.72, 0.14), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (xc_f, _y_center_face(4.68) - 0.20, 4.68), (7.5, 0.54, 0.14), bevel=0.0, mat_idx=8)
+        xc_m = side * 15.25
+        bm_add_box(bm_deck, (xc_m, _y_center_face(11.88) - 0.26, 11.88), (11.5, 0.84, 0.44), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (xc_m, _y_center_face(12.22) - 0.32, 12.22), (11.8, 0.96, 0.24), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (xc_m, _y_center_face(11.60) - 0.22, 11.60), (11.3, 0.72, 0.14), bevel=0.0, mat_idx=8)
+
+    # 3. Grand Upper Facade Clerestory Wall & Deeply Recessed Lancet Gallery (Z=12.4..25.4)
+    _bm_add_battered_prism(bm_deck, -20.80, 20.80, 12.10, 14.20, _y_center_face(12.10), _y_center_face(14.20), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+    _bm_add_battered_prism(bm_deck, -20.80, 20.80, 24.40, 25.80, _y_center_face(24.40), _y_center_face(25.80), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+
+    # Solid masonry wall piers strictly BETWEEN the recessed lancet openings (Z=14.2..24.4)
+    # Exact symmetrical lancet cavities: ±16.35 (w=1.86), ±11.50 (w=2.10), ±5.40 (w=1.56), upper twin ±2.35 (w=1.06, Z=20.2..24.4)
+    upper_solid_spans = [
+        (-20.80, -17.28), (-15.42, -12.55), (-10.45, -6.18),
+        (6.18, 10.45), (12.55, 15.42), (17.28, 20.80),
+    ]
+    for ux0, ux1 in upper_solid_spans:
+        _bm_add_battered_prism(bm_deck, ux0, ux1, 14.20, 24.40, _y_center_face(14.20), _y_center_face(24.40), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+    # Central backdrop wall behind the 3D Jedi Order Medallion (X=[-4.62, +4.62], Z=14.20..20.20)
+    _bm_add_battered_prism(bm_deck, -4.62, 4.62, 14.20, 20.20, _y_center_face(14.20), _y_center_face(20.20), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+    # Upper twin-lancet masonry piers above the Medallion (Z=20.20..24.40)
+    for mx0, mx1 in ((-4.62, -2.88), (-1.82, 1.82), (2.88, 4.62)):
+        _bm_add_battered_prism(bm_deck, mx0, mx1, 20.20, 24.40, _y_center_face(20.20), _y_center_face(24.40), Y_CENTER_BACK, bevel=0.0, mat_idx=1)
+
+    # Recessed Clerestory Lancet Window Niches (deep stepped stone reveals, moody slender warm-amber slits!)
+    Y_LANCET_GLASS = -38.80  # 0.10m strictly in front of GrandHall_Walls (-38.70) — ZERO Z-fighting!
+    for side in (-1.0, 1.0):
+        _bm_add_recessed_lancet_window(bm_deck, side * 16.35, 14.20, 24.40, 1.86, _y_center_face, Y_LANCET_GLASS, slit_ratio=0.46, transom_rows=5)
+        _bm_add_recessed_lancet_window(bm_deck, side * 11.50, 14.20, 24.40, 2.10, _y_center_face, Y_LANCET_GLASS, slit_ratio=0.46, transom_rows=5)
+        _bm_add_recessed_lancet_window(bm_deck, side * 5.40, 14.20, 24.40, 1.56, _y_center_face, Y_LANCET_GLASS, slit_ratio=0.48, transom_rows=5)
+        # Upper twin slender lancet slits flanking the Jedi Order Medallion crest (X = ±2.35, Z = 20.2..24.4)
+        _bm_add_recessed_lancet_window(bm_deck, side * 2.35, 20.20, 24.40, 1.06, _y_center_face, Y_LANCET_GLASS, slit_ratio=0.46, transom_rows=2)
+        # Slim stepped vertical stone/bronze shrine pilasters framing the Medallion at X = ±3.72
+        _bm_add_battered_prism(bm_deck, min(side * 3.52, side * 3.92), max(side * 3.52, side * 3.92), 13.80, 24.80, _y_center_face(13.80) - 0.24, _y_center_face(24.80) - 0.20, _y_center_face(24.80) + 0.08, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (side * 3.72, _y_center_face(19.2) - 0.26, 19.20), (0.14, 0.14, 10.6), bevel=0.0, mat_idx=2)
+
+    # Central Sculpted 3D Monumental Jedi Order Emblem Medallion (X=0.0, Y=-39.4, Z=16.8, R=2.65m)
+    _bm_add_jedi_order_medallion(bm_deck, 0.0, -39.26, 16.80, radius=2.65)
+    bm_add_box(bm_deck, (0.0, _y_center_face(22.3) - 0.22, 22.35), (0.48, 0.36, 5.20), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, _y_center_face(22.3) - 0.36, 22.35), (0.20, 0.16, 4.95), bevel=0.0, mat_idx=18)
+
+    # 4. Twin Monumental Battered Entrance Pylon Towers (X=±8.25, Z=0.0..27.6), Mid-Piers (X=±14.2) & Corner Buttresses (X=±19.6)
+    for side in (-1.0, 1.0):
+        px_e = side * 8.25
+        _bm_add_battered_prism(bm_deck, px_e - 1.23, px_e + 1.23, 0.0, 12.40, -40.40, -40.06, Y_CENTER_BACK, bevel=0.07, mat_idx=1, taper_x_top=0.06)
+        _bm_add_battered_prism(bm_deck, px_e - 1.17, px_e + 1.17, 12.40, 25.60, -40.06, -39.66, Y_CENTER_BACK, bevel=0.07, mat_idx=1, taper_x_top=0.14)
+        _bm_add_battered_prism(bm_deck, px_e - 1.12, px_e + 1.12, 25.60, 27.20, -39.80, -39.42, Y_CENTER_BACK, bevel=0.05, mat_idx=2, taper_x_top=0.26)
+        _bm_add_battered_prism(bm_deck, px_e - 0.86, px_e + 0.86, 27.20, 27.70, -39.46, -39.18, Y_CENTER_BACK, bevel=0.0, mat_idx=18, taper_x_top=0.28)
+        bm_add_box(bm_deck, (px_e, -39.64, 0.36), (2.46, 1.72, 0.72), bevel=0.05, mat_idx=2)
+        bm_add_box(bm_deck, (px_e, -39.62, 0.92), (2.38, 1.60, 0.42), bevel=0.0, mat_idx=3)
+        bm_add_box(bm_deck, (px_e, -39.60, 1.26), (2.42, 1.62, 0.24), bevel=0.0, mat_idx=18)
+        for fx_off in (-0.72, 0.72):
+            _bm_add_battered_prism(bm_deck, px_e + fx_off - 0.16, px_e + fx_off + 0.16, 1.38, 25.40, -40.48, -39.74, -39.55, bevel=0.0, mat_idx=1)
+            bm_add_box(bm_deck, (px_e + fx_off, -40.12, 13.40), (0.09, 0.10, 23.6), bevel=0.0, mat_idx=8)
+        bm_add_box(bm_deck, (px_e, -39.96, 12.14), (2.68, 1.68, 0.44), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck, (px_e, -39.62, 25.48), (2.44, 1.48, 0.42), bevel=0.0, mat_idx=2)
+        _bm_add_bronze_lantern_sconce(bm_deck, px_e, -40.32, 3.60, height=2.55, width=0.58, depth=0.28, mat_bronze=18, mat_trim=2, mat_steel=3, mat_glass=17)
+        _bm_add_bronze_lantern_sconce(bm_deck, px_e, -39.86, 18.40, height=4.10, width=0.44, depth=0.22, mat_bronze=18, mat_trim=2, mat_steel=3, mat_glass=17)
+        bm_add_box(bm_deck_col, (px_e, -39.57, 6.0), (2.42, 1.70, 12.0), bevel=0.0, mat_idx=0)
+
+        # --- Monumental Tapered Mid-Piers (X=±14.20, Z=0.0..27.6) + firmly anchored side-portal sconce ---
+        px_m = side * 14.20
+        _bm_add_battered_prism(bm_deck, px_m - 0.62, px_m + 0.62, 0.0, 25.60, -40.12, -39.42, Y_CENTER_BACK, bevel=0.06, mat_idx=1, taper_x_top=0.14)
+        _bm_add_battered_prism(bm_deck, px_m - 0.56, px_m + 0.56, 25.60, 27.55, -39.52, -39.20, Y_CENTER_BACK, bevel=0.0, mat_idx=2, taper_x_top=0.16)
+        bm_add_box(bm_deck, (px_m, -39.50, 0.54), (1.46, 1.56, 1.08), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck, (px_m, -39.78, 12.14), (1.42, 1.24, 0.36), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (px_m, -39.44, 25.48), (1.28, 1.12, 0.36), bevel=0.0, mat_idx=2)
+        _bm_add_bronze_lantern_sconce(bm_deck, px_m, -40.04, 2.55, height=1.24, width=0.38, depth=0.26, mat_bronze=18, mat_trim=2, mat_steel=3, mat_glass=17)
+        bm_add_box(bm_deck_col, (px_m, -39.42, 5.0), (1.30, 1.44, 10.0), bevel=0.0, mat_idx=0)
+
+        # --- Monumental Tapered Corner Buttresses (X=±19.60, Z=0.0..27.6, wrapping GrandHall_Walls X=±20.7 corners!) ---
+        px_c = side * 19.60
+        _bm_add_battered_prism(bm_deck, px_c - 1.32, px_c + 1.32, 0.0, 25.60, -40.26, -39.48, -37.56, bevel=0.08, mat_idx=1, taper_x_top=0.24)
+        _bm_add_battered_prism(bm_deck, px_c - 1.18, px_c + 1.18, 25.60, 27.65, -39.62, -39.24, -37.56, bevel=0.0, mat_idx=2, taper_x_top=0.22)
+        bm_add_box(bm_deck, (px_c, -39.42, 0.64), (2.86, 2.02, 1.28), bevel=0.05, mat_idx=2)
+        bm_add_box(bm_deck, (px_c, -39.88, 12.14), (2.78, 1.72, 0.42), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (px_c, -39.52, 25.48), (2.48, 1.54, 0.42), bevel=0.0, mat_idx=2)
+        _bm_add_bronze_lantern_sconce(bm_deck, px_c, -40.16, 3.45, height=1.68, width=0.46, depth=0.30, mat_bronze=18, mat_trim=2, mat_steel=3, mat_glass=17)
+        bm_add_box(bm_deck_col, (px_c, -39.40, 5.0), (2.68, 1.88, 10.0), bevel=0.0, mat_idx=0)
+
+    # 5. Upper Entablature Stringcourse (Z=25.4m) & Stepped Crown Cornice Gallery (Z=26.6..28.2) bridging seamlessly into Ziggurat!
+    bm_add_box(bm_deck, (0.0, -39.22, 25.18), (42.4, 1.10, 0.24), bevel=0.0, mat_idx=8)
+    bm_add_box(bm_deck, (0.0, -39.32, 25.48), (42.8, 1.24, 0.38), bevel=0.04, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -39.28, 25.74), (42.6, 1.16, 0.16), bevel=0.0, mat_idx=8)
+    bm_add_box(bm_deck, (0.0, -38.80, 26.26), (42.2, 1.48, 0.92), bevel=0.0, mat_idx=1)
+    for k_mer in range(-9, 10):
+        mx_mer = k_mer * 2.15
+        bm_add_box(bm_deck, (mx_mer, -39.38, 26.26), (0.86, 0.56, 0.88), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (mx_mer + 1.075, -39.26, 26.26), (0.58, 0.16, 0.62), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -38.45, 27.06), (45.2, 3.20, 0.64), bevel=0.07, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, -38.62, 27.48), (46.0, 3.36, 0.26), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -38.58, 26.70), (44.4, 2.95, 0.16), bevel=0.0, mat_idx=8)
+    _bm_add_battered_prism(bm_deck, -24.10, 24.10, 27.52, 28.26, -39.24, -37.02, -35.80, bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, -38.12, 28.18), (48.5, 2.40, 0.18), bevel=0.0, mat_idx=2)
+
+    # Stepped Monumental Ziggurat Shoulder Buttresses (X=±[20.6, 24.2], Z=19.2..28.2)
+    for side in (-1.0, 1.0):
+        sh0, sh1 = sorted((side * 20.60, side * 24.25))
+        _bm_add_battered_prism(bm_deck, sh0, sh1, 19.20, 27.60, -38.68, -37.82, -35.80, bevel=0.06, mat_idx=1, taper_x_top=0.12)
+        bm_add_box(bm_deck, (side * 22.45, -38.15, 23.60), (3.85, 1.45, 0.34), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (side * 22.45, -37.90, 27.55), (3.95, 1.75, 0.36), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (side * 22.45, -38.30, 21.80), (0.85, 0.10, 3.20), bevel=0.0, mat_idx=3)
+        bm_add_box(bm_deck, (side * 22.45, -38.34, 21.80), (0.14, 0.12, 3.05), bevel=0.0, mat_idx=2)
+
+    # 6. Subtle Localized Order 66 Blast Scorches on lower entrance pylon flanks & mid-piers (Z=1.4..6.5)
+    scorch_specs = [
+        (-8.20, -40.38, 1.72, 1.05, 1.02, 0.18),
+        (8.30, -40.38, 1.82, 1.12, 0.96, -0.22),
+        (-8.40, -40.28, 5.85, 1.10, 1.15, 0.30),
+        (8.15, -40.28, 5.95, 1.05, 1.00, -0.15),
+        (-14.20, -40.08, 3.15, 0.92, 1.05, 0.12),
+        (14.20, -40.08, 2.40, 0.96, 0.95, -0.28),
+    ]
+    for sx_sc, sy_sc, sz_sc, sw_sc, sh_sc, rot_sc in scorch_specs:
+        bm_add_cylinder(
+            bm_deck, (sx_sc, sy_sc, sz_sc), 0.5 * sw_sc, 0.42 * sh_sc, 0.05,
+            segments=24, mat_idx=9, rot_euler=(math.pi * 0.5, rot_sc, 0.0),
         )
-        bm_add_box(bm_deck_col, (side * 26.2, -37.7, 9.0), (12.2, 1.4, 18.0), bevel=0.0, mat_idx=0)
-        bm_add_box(bm_deck, (side * 25.6, -35.7, 19.2), (13.4, 2.4, 1.15), bevel=0.08, mat_idx=2)
-
-        for bx in (17.4, 22.4, 27.4, 31.4):
-            h_pier = 27.4 if bx == 17.4 else 19.2
-            bm_add_box(
-                bm_deck,
-                (side * bx, -38.25, h_pier * 0.49),
-                (1.08, 2.15, h_pier),
-                bevel=0.10,
-                mat_idx=1,
-                rot_euler=(math.radians(-10.5), 0.0, 0.0),
-            )
-            bm_add_box(bm_deck, (side * bx, -39.85, 0.48), (1.36, 1.95, 0.96), bevel=0.06, mat_idx=2)
-            bm_add_box(bm_deck_col, (side * bx, -39.1, 4.5), (1.28, 2.15, 9.0), bevel=0.0, mat_idx=0)
-            bm_add_box(bm_deck, (side * bx, -39.12, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
-
-        for dx in (19.9, 24.9, 29.4):
-            bm_add_box(bm_deck, (side * dx, -38.15, 1.65), (1.92, 0.36, 3.30), bevel=0.06, mat_idx=3)
-            bm_add_arch_rib(bm_deck, (side * dx, -38.15, 2.95), 1.68, 0.72, 0.38, 0.24, axis="X", segments=24, mat_idx=3)
-            bm_add_box(bm_deck, (side * dx, -38.05, 1.68), (1.42, 0.14, 3.15), bevel=0.03, mat_idx=2)
-            bm_add_box(bm_deck, (side * dx, -38.13, 1.68), (0.28, 0.06, 2.85), bevel=0.01, mat_idx=4)
-            bm_add_box(bm_deck, (side * dx, -38.26, 3.92), (0.76, 0.10, 0.14), bevel=0.02, mat_idx=4)
 
     # Sleek low dark tactical cover curb/parapet along open drop-off edges (OPEN South stair & East/West Promenades!)
     for x0_c, x1_c in ((-32.0, -9.5), (9.5, 32.0)):
@@ -5613,25 +6384,99 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         bm_add_box(bm_deck, (side * 18.5, -46.5, 1.04), (5.15, 0.60, 0.10), bevel=0.025, mat_idx=2)
         bm_add_box(bm_deck_col, (side * 18.5, -46.5, 0.58), (5.2, 0.62, 1.16), bevel=0.0, mat_idx=0)
 
-    # Extended Outer South Facade Wings (East +6 X, West -6 X, both -10 Y -> portals OPEN at X=+41.5 & X=-50.0, Y=-37.2!)
-    facade_segs = [
-        (35.95, 7.5, 9.6, 19.2),
-        (49.85, 13.1, 9.6, 19.2),
-        (41.50, 3.6, 11.675, 15.05),
-        (-40.20, 16.0, 9.6, 19.2),
-        (-54.10, 4.6, 9.6, 19.2),
-        (-50.00, 3.6, 11.675, 15.05),
+    # -------------------------------------------------------------------------
+    # A1b. UNIFIED MONUMENTAL FLANKING EXTERIOR WINGS (X=±[20.5, 56.4], Z=0.0..19.8)
+    # Cleanly in front of SE Guardhouse & SW Shadow Gallery walls (Y=-37.54), with
+    # continuous plinth, rhythmic battered buttresses + bronze lantern sconces (ZERO red dots!),
+    # 3 bronze-trimmed entablature bands, recessed blind niches, slit clerestories, and
+    # grand framed arched exterior portals at X=+41.5 & X=-50.0 (100% walkable & collider-clear!).
+    # -------------------------------------------------------------------------
+    def _y_wing_face(z: float) -> float:
+        # Unified monolithic batter: -38.85 at Z=0.0 -> -37.75 at Z=18.80
+        return -38.85 + (z / 18.80) * 1.10
+
+    Y_WING_BACK_LOW = -37.54   # Kisses SE Guardhouse / SW Shadow Gallery exterior face cleanly
+    Y_WING_BACK_HIGH = -35.80  # Deep solid masonry above Z=6.2 corridor roofs
+
+    # Wing wall segments strictly leaving SE Guardhouse (X=[39.70, 43.30], Z=[0, 4.15]) &
+    # SW Shadow Gallery (X=[-51.80, -48.20], Z=[0, 4.15]) 100% open & collider-clear!
+    wing_wall_segs = [
+        # (x0, x1, z_bot)
+        (20.50, 39.70, 0.0),
+        (39.70, 43.30, 4.15),   # SE Guardhouse header strictly above Z=4.15!
+        (43.30, 56.40, 0.0),
+        (-48.20, -20.50, 0.0),
+        (-51.80, -48.20, 4.15), # SW Shadow Gallery header strictly above Z=4.15!
+        (-56.40, -51.80, 0.0),
     ]
-    for fx_c, fw_s, fz_c, fh_s in facade_segs:
-        bm_add_box(bm_deck, (fx_c, -36.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.08, mat_idx=1)
-        bm_add_box(bm_deck_col, (fx_c, -36.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.0, mat_idx=0)
+    for wx0, wx1, wz_lo in wing_wall_segs:
+        if wz_lo < 6.2:
+            _bm_add_battered_prism(bm_deck, wx0, wx1, wz_lo, 6.20, _y_wing_face(wz_lo), _y_wing_face(6.20), Y_WING_BACK_LOW, bevel=0.0, mat_idx=1)
+        _bm_add_battered_prism(bm_deck, wx0, wx1, 6.20, 18.80, _y_wing_face(6.20), _y_wing_face(18.80), Y_WING_BACK_HIGH, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck_col, (0.5 * (wx0 + wx1), -38.15, 0.5 * (wz_lo + 18.80)), (wx1 - wx0, 1.30, 18.80 - wz_lo), bevel=0.0, mat_idx=0)
+        if wz_lo < 0.1:
+            _bm_add_battered_prism(bm_deck, wx0, wx1, 0.0, 1.20, _y_wing_face(0.0) - 0.30, _y_wing_face(1.20) - 0.22, _y_wing_face(1.20) + 0.08, bevel=0.0, mat_idx=1)
+            bm_add_box(bm_deck, (0.5 * (wx0 + wx1), _y_wing_face(1.26) - 0.16, 1.26), ((wx1 - wx0) + 0.08, 0.44, 0.14), bevel=0.0, mat_idx=2)
+
+    # 3 Continuous Horizontal Bronze-Trimmed Entablature Bands (Z=5.4m, Z=12.2m, Z=18.8..19.8m Parapet & Coping!)
     for side in (-1.0, 1.0):
-        bm_add_box(bm_deck, (side * 44.3, -36.0, 19.2), (24.4, 2.2, 1.15), bevel=0.08, mat_idx=2)
-        for bx_ext in (36.0, 46.5, 55.5):
-            bm_add_box(bm_deck, (side * bx_ext, -37.4, 9.4), (1.06, 1.85, 18.8), bevel=0.08, mat_idx=1)
-            bm_add_box(bm_deck, (side * bx_ext, -38.4, 0.48), (1.32, 1.65, 0.96), bevel=0.06, mat_idx=2)
-            bm_add_box(bm_deck_col, (side * bx_ext, -37.8, 4.5), (1.24, 1.85, 9.0), bevel=0.0, mat_idx=0)
-            bm_add_box(bm_deck, (side * bx_ext, -38.35, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
+        ex0, ex1 = sorted((side * 20.50, side * 56.55))
+        exc = 0.5 * (ex0 + ex1)
+        exw = ex1 - ex0
+        y54 = _y_wing_face(5.40)
+        bm_add_box(bm_deck, (exc, y54 - 0.16, 5.38), (exw, 0.56, 0.36), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (exc, y54 - 0.22, 5.62), (exw + 0.14, 0.66, 0.14), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (exc, y54 - 0.12, 5.14), (exw - 0.06, 0.46, 0.12), bevel=0.0, mat_idx=8)
+        y122 = _y_wing_face(12.20)
+        bm_add_box(bm_deck, (exc, y122 - 0.20, 12.16), (exw, 0.68, 0.42), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (exc, y122 - 0.26, 12.46), (exw + 0.16, 0.78, 0.18), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (exc, y122 - 0.16, 11.88), (exw - 0.06, 0.56, 0.14), bevel=0.0, mat_idx=8)
+        y188 = _y_wing_face(18.80)
+        bm_add_box(bm_deck, (exc, y188 + 0.72, 19.04), (exw + 0.20, 2.52, 0.52), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (exc, y188 - 0.46, 18.76), (exw + 0.06, 0.38, 0.16), bevel=0.0, mat_idx=8)
+        bm_add_box(bm_deck, (exc, y188 - 0.40, 19.48), (exw + 0.16, 0.72, 0.40), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (exc, y188 - 0.44, 19.78), (exw + 0.30, 0.88, 0.20), bevel=0.0, mat_idx=2)
+
+    # Rhythmic Battered Buttress Piers + Sculpted Bronze-Caged Lantern Sconces (straddling both wing portals cleanly!)
+    east_piers = [24.6, 29.8, 34.4, 38.9, 44.1, 49.8, 55.6]
+    west_piers = [-24.6, -29.8, -35.6, -41.5, -47.4, -52.6, -55.8]
+    for bx_p in east_piers + west_piers:
+        _bm_add_battered_prism(bm_deck, bx_p - 0.62, bx_p + 0.62, 0.0, 18.80, -39.66, -38.30, Y_WING_BACK_LOW, bevel=0.06, mat_idx=1, taper_x_top=0.14)
+        bm_add_box(bm_deck, (bx_p, -39.04, 0.52), (1.44, 1.56, 1.04), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck, (bx_p, -39.06, 1.18), (1.36, 1.48, 0.28), bevel=0.0, mat_idx=3)
+        bm_add_box(bm_deck, (bx_p, -39.18, 5.42), (1.38, 1.18, 0.34), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (bx_p, -38.74, 12.22), (1.30, 1.06, 0.36), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (bx_p, -38.32, 19.35), (1.24, 1.16, 0.96), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (bx_p, -38.34, 19.92), (1.34, 1.26, 0.22), bevel=0.0, mat_idx=2)
+        y_pier_sconce = -39.66 + (3.35 / 18.80) * 1.36
+        _bm_add_bronze_lantern_sconce(bm_deck, bx_p, y_pier_sconce, 3.35, height=1.38, width=0.40, depth=0.28, mat_bronze=18, mat_trim=2, mat_steel=3, mat_glass=17)
+        bm_add_box(bm_deck_col, (bx_p, -38.92, 4.50), (1.28, 1.50, 9.00), bevel=0.0, mat_idx=0)
+
+    # Articulated Recessed Blind Niches & Double-Tier Slit Clerestory Windows between every wing pier pair
+    east_bays = [
+        (20.9, 24.0, True),
+        (25.2, 29.2, True),
+        (30.4, 33.8, True),
+        (35.0, 38.3, True),
+        (39.5, 43.5, False),  # SE Guardhouse portal bay -> upper clerestory ONLY!
+        (44.7, 49.2, True),
+        (50.4, 55.0, True),
+    ]
+    west_bays = [
+        (-24.0, -20.9, True),
+        (-29.2, -25.2, True),
+        (-35.0, -30.4, True),
+        (-40.9, -36.2, True),
+        (-46.8, -42.1, True),
+        (-52.0, -48.0, False),  # SW Shadow Gallery portal bay -> upper clerestory ONLY!
+        (-55.2, -53.2, True),
+    ]
+    for bx0, bx1, has_low in east_bays + west_bays:
+        _bm_add_wing_bay_articulation(bm_deck, bx0, bx1, _y_wing_face, has_lower_niche=has_low)
+
+    # Grand Framed Arched Exterior Portico Surrounds around SE Guardhouse (X=+41.5) & SW Shadow Gallery (X=-50.0)
+    _bm_add_wing_exterior_portico(bm_deck, bm_deck_col, 41.50, _y_wing_face, y_inner_face=Y_WING_BACK_LOW, width=3.60, height=4.15)
+    _bm_add_wing_exterior_portico(bm_deck, bm_deck_col, -50.00, _y_wing_face, y_inner_face=Y_WING_BACK_LOW, width=3.60, height=4.15)
 
     # -------------------------------------------------------------------------
     # A2. Episode III Monumental Processional Causeway (X=[-14,14], Y=[-94,-60], Z=-2.40..0.00)
@@ -5826,7 +6671,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
             cy_m = ly + math.sin(c_ang) * 0.168
             bm_add_box(bm_deck, (cx_m, cy_m, lz + 1.46), (0.046, 0.038, 0.84), bevel=0.007, mat_idx=2, rot_euler=(0.0, 0.0, c_ang))
         for lz_ring in (lz + 1.30, lz + 1.62):
-            bm_add_torus_ring(bm_deck, (lx, ly, lz_ring), major_r=0.168, minor_r=0.016, major_segs=28, minor_segs=24, mat_idx=3)
+            bm_add_torus_ring(bm_deck, (lx, ly, lz_ring), major_r=0.168, minor_r=0.016, major_segs=28, minor_segs=10, mat_idx=3)
         bollard_cap = [
             (0.175, lz + 1.84), (0.245, lz + 1.90), (0.265, lz + 1.95),
             (0.215, lz + 2.02), (0.155, lz + 2.08), (0.115, lz + 2.13),
@@ -8493,7 +9338,7 @@ def build_layout_manifest() -> dict:
             })
 
     manifest = {
-        "version": "1.11.0",
+        "version": "1.12.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,

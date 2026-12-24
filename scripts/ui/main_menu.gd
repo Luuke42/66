@@ -71,6 +71,7 @@ const CREDITS_SECTIONS := [
 			["R2-D2 low-poly", "IgorLethe  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["Jedi Crest Keychain", "Davetheconqueror  ·  CC\u00A0BY\u00A04.0"],
 			["Eta-2 Actis Interceptors & Liveries (7 variants)", "Omega Squadrons (Luuke42/omegasquadrons)  ·  Fall of the Galaxy"],
+			["LAAT/i Republic Gunship & 501st Dropship", "Omega Squadrons (Luuke42/omegasquadrons)  ·  Fall of the Galaxy"],
 			["Temple Halls, Archives, Terrace & Hangar", "Order 66 Project  ·  Original"],
 		],
 	},
@@ -82,6 +83,7 @@ const CREDITS_SECTIONS := [
 			["Symphony No. 7, II. Allegretto", "L. van Beethoven  ·  CC0 / PD"],
 			["Combat & Temple SFX", "Order 66 Project  ·  Original"],
 			["Lightsaber & Deflect SFX", "Order 42 / FotG Audio  ·  AGPL-3.0"],
+			["LAAT Engine, Hydraulic Doors & Laser SFX", "Omega Squadrons / Open Galaxy Audio"],
 		],
 	},
 	{

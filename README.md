@@ -2,7 +2,12 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.11.0`
+**Current Version:** `1.12.0`
+
+## Highlights in `v1.12.0`
+
+- **Episode III Exterior Terrace Facade Overhaul (`temple_terrace_skyline.glb`):** Clad the exposed South Grand Hall exterior and flanking SE/SW wings with battered monolithic stonework, twin entrance pylon towers with bronze obelisk crowns, 3-tier receding archivolts, a monumental sculpted 3D antique-bronze Jedi Order emblem medallion, recessed upper clerestory lancet galleries with dark-steel mullions, sculpted bronze-caged wall lantern sconces, stepped ziggurat shoulder buttresses, and deeply framed walkable arched porticos around both side breach portals and both wing entrances (`X=+41.5` and `X=-50.0`).
+- **Republic LAAT/i 501st Clone Trooper Dropship System (`laat_gunship.glb` & `LaatDropship`):** Converted the film-reference LAAT/i gunship from `Omega Squadrons / Fall of the Galaxy` (`3.65 MB`, `54,214` tris, `Z_min = 0.000`, 501st cobalt-blue tactical trim, dark reflective bubble canopies, twin `#4CE0FF` cyan plasma exhaust cores, and split animated sliding doors `DoorLeft`/`DoorRight` revealing a fully lit ribbed troop bay interior with overhead grab rails & amber LEDs). Built a multi-phase 60 FPS dropship controller (`APPROACH -> FLARE_HOVER -> DOORS_OPEN_AND_DROP -> OVERWATCH_COVER_FIRE -> EXTRACT_ASCENT`) featuring cubic Hermite banking flight, twin volumetric nose searchlights, repulsor downdraft dust/ash rings, staggered port/starboard trooper deployments (`<= 1.85 m` safe jump height), deflectable green chin-turret laser cover fire, authentic Republic engine/door/laser SFX (`44.1 kHz` mono WAVs), online ENet visual replication, opening Battle Mode Vanguard insertion + batched AI respawn drops, and a parked open-door Explore Mode LAAT/i showcase on the East Circular LAAT Pad.
 
 ## Highlights in `v1.11.0`
 

@@ -117,6 +117,8 @@ func _capture_all() -> void:
 	root.add_child(arena)
 	current_scene = arena
 	await _wait_frames(18)
+	if arena.has_method("clear_active_laats"):
+		arena.call("clear_active_laats")
 
 	var layout := _load_layout()
 	var views: Dictionary = layout.get("camera_views", {}) if layout.has("camera_views") else {}
@@ -165,6 +167,19 @@ func _capture_all() -> void:
 		for b in demo_bolts:
 			if is_instance_valid(b):
 				b.queue_free()
+
+	# 21. Live LAAT/i Gunship hovering over the upgraded Episode III Exterior Terrace Facade
+	if arena.has_method("spawn_laat_showcase_for_capture"):
+		var showcase_laat: Node3D = arena.call("spawn_laat_showcase_for_capture") as Node3D
+		if showcase_laat != null:
+			cam.fov = 60.0
+			cam.global_position = Vector3(-18.5, 4.2, 71.5)
+			cam.look_at(Vector3(1.0, 4.0, 50.5), Vector3.UP)
+			await _wait_frames(12)
+			await _save_shot("21_terrace_laat_drop.png")
+			if is_instance_valid(showcase_laat):
+				showcase_laat.queue_free()
+			await _wait_frames(3)
 
 	# 8. Jedi combat close-up (frame first spawned Jedi)
 	cam.fov = 58.0

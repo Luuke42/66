@@ -75,6 +75,7 @@ EXPECTED_GLBS = {
     "assets/environment/props/burning_arch_keystone.glb": 5.0,
     "assets/environment/props/burning_holo_wreck.glb": 5.0,
     "assets/environment/props/scorched_gunship_panel.glb": 5.0,
+    "assets/environment/props/laat_gunship.glb": 7.0,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,
@@ -118,6 +119,7 @@ EXPECTED_RENDERS = [
     "_renders/wpn_props_sheet.png",
     "_renders/wpn_destruction_sheet.png",
     "_renders/wpn_hangar_fleet_sheet.png",
+    "_renders/wpn_laat_gunship.png",
     "_renders/env_grand_hall.png",
     "_renders/env_archives.png",
     "_renders/env_council.png",
@@ -260,6 +262,26 @@ def main() -> int:
                 print(f"  [BIG]  {rel} ({mb:.2f} MB > {max_mb:.1f} MB)")
             else:
                 print(f"  [OK]   {rel} ({mb:.2f} MB)")
+
+    print("\n=== LAAT DROPSHIP AUDIO ===")
+    for rel in (
+        "assets/audio/laat_engine_loop.wav",
+        "assets/audio/laat_flyby.wav",
+        "assets/audio/laat_door_open.wav",
+        "assets/audio/laat_door_close.wav",
+        "assets/audio/laat_laser_cannon.wav",
+    ):
+        p = ROOT / rel
+        if not p.exists():
+            missing.append(rel)
+            print(f"  [MISS] {rel}")
+        else:
+            kb = p.stat().st_size / 1024
+            if kb <= 10.0:
+                invalid.append((rel, f"unexpectedly small ({kb:.1f} KB)"))
+                print(f"  [BAD]  {rel} ({kb:.1f} KB <= 10 KB)")
+            else:
+                print(f"  [OK]   {rel} ({kb:.1f} KB)")
 
     print("\n=== MUSIC TRACKS ===")
     for rel in ("assets/audio/beethoven_7_allegretto.mp3",):
