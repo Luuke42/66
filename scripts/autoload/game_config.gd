@@ -43,11 +43,38 @@ const BODY_CATALOG := [
 ]
 
 const HEAD_CATALOG := [
-	{"id": "human_male_a",        "name": "Obi-Wan Kenobi",      "species": "human",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
-	{"id": "human_male_b",        "name": "Anakin Skywalker",    "species": "human",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
-	{"id": "human_male_c",        "name": "Mace Windu",          "species": "human",  "gender": "male",   "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
-	{"id": "jedi_armored_helmet", "name": "Armored Jedi Helmet", "species": "helmet", "gender": "unisex", "path": "res://assets/characters/jedi_heads/head_jedi_armored_helmet.glb"},
+	{"id": "human_male_a",        "name": "Obi-Wan Kenobi",         "species": "human",  "gender": "male",   "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_human_male_a.glb"},
+	{"id": "human_male_b",        "name": "Anakin Skywalker",       "species": "human",  "gender": "male",   "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_human_male_b.glb"},
+	{"id": "human_male_c",        "name": "Mace Windu",             "species": "human",  "gender": "male",   "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_human_male_c.glb"},
+	{"id": "jedi_armored_helmet", "name": "Armored Jedi Helmet",    "species": "helmet", "gender": "unisex", "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_jedi_armored_helmet.glb"},
+	{"id": "mh_female_caucasian", "name": "Jedi Knight (Woman A)",  "species": "human",  "gender": "female", "supports_modular_hair": true,  "default_hair": "braid_guardian",    "default_hair_color_index": 2, "path": "res://assets/characters/jedi_heads/head_mh_female_caucasian.glb"},
+	{"id": "mh_female_asian",     "name": "Jedi Consular (Woman B)","species": "human",  "gender": "female", "supports_modular_hair": true,  "default_hair": "bob_consular",      "default_hair_color_index": 0, "path": "res://assets/characters/jedi_heads/head_mh_female_asian.glb"},
+	{"id": "mh_female_african",   "name": "Jedi Sentinel (Woman C)","species": "human",  "gender": "female", "supports_modular_hair": true,  "default_hair": "afro_knight",       "default_hair_color_index": 0, "path": "res://assets/characters/jedi_heads/head_mh_female_african.glb"},
+	{"id": "mh_male_young",       "name": "Jedi Padawan (Man A)",   "species": "human",  "gender": "male",   "supports_modular_hair": true,  "default_hair": "messy_padawan",     "default_hair_color_index": 1, "path": "res://assets/characters/jedi_heads/head_mh_male_young.glb"},
+	{"id": "mh_male_asian",       "name": "Jedi Guardian (Man B)",  "species": "human",  "gender": "male",   "supports_modular_hair": true,  "default_hair": "short_knight",      "default_hair_color_index": 0, "path": "res://assets/characters/jedi_heads/head_mh_male_asian.glb"},
+	{"id": "mh_male_elder",       "name": "Jedi Master (Elder)",    "species": "human",  "gender": "male",   "supports_modular_hair": true,  "default_hair": "long_master",       "default_hair_color_index": 5, "path": "res://assets/characters/jedi_heads/head_mh_male_elder.glb"},
 ]
+
+const HAIR_CATALOG := [
+	{"id": "default",           "name": "Default / Head Hair",    "path": "",                                                           "opaque": false},
+	{"id": "short_knight",      "name": "Short Jedi Crop",        "path": "res://assets/characters/jedi_hair/hair_short_knight.glb",      "opaque": false},
+	{"id": "messy_padawan",     "name": "Messy Padawan Cut",      "path": "res://assets/characters/jedi_hair/hair_messy_padawan.glb",     "opaque": false},
+	{"id": "bob_consular",      "name": "Consular Sleek Bob",     "path": "res://assets/characters/jedi_hair/hair_bob_consular.glb",      "opaque": false},
+	{"id": "braid_guardian",    "name": "Guardian Hair Bun",      "path": "res://assets/characters/jedi_hair/hair_braid_guardian.glb",    "opaque": true},
+	{"id": "ponytail_sentinel", "name": "Sentinel High Ponytail", "path": "res://assets/characters/jedi_hair/hair_ponytail_sentinel.glb", "opaque": false},
+	{"id": "long_master",       "name": "Master Long Flow",       "path": "res://assets/characters/jedi_hair/hair_long_master.glb",       "opaque": false},
+	{"id": "afro_knight",       "name": "Coiled Natural Afro",    "path": "res://assets/characters/jedi_hair/hair_afro_knight.glb",       "opaque": false},
+]
+
+const HAIR_COLORS := [
+	Color(0.11, 0.10, 0.10),  # Obsidian Black
+	Color(0.28, 0.19, 0.12),  # Dark Brown
+	Color(0.50, 0.25, 0.13),  # Chestnut Auburn
+	Color(0.80, 0.66, 0.38),  # Warm Blonde
+	Color(0.56, 0.42, 0.26),  # Sandy Light Brown
+	Color(0.76, 0.77, 0.80),  # Elder Silver
+]
+const HAIR_COLOR_NAMES := ["Obsidian Black", "Dark Brown", "Chestnut Auburn", "Warm Blonde", "Sandy Brown", "Elder Silver"]
 
 const HOOD_CATALOG := [
 	{"id": "up",   "name": "Hood Up",   "path": "res://assets/characters/jedi_hood_up.glb"},
@@ -127,6 +154,8 @@ const ROBE_TINT_NAMES := ["Sand", "Umber", "Chocolate", "Charcoal", "Oat"]
 const DEFAULT_JEDI_PROFILE := {
 	"body": "male",
 	"head": "human_male_a",
+	"hair": "default",
+	"hair_color_index": 1,
 	"hood": "up",
 	"wear_robe": true,
 	"robe_tint_index": 0,
@@ -464,6 +493,11 @@ func roll_weighted_blade_color(rng: RandomNumberGenerator = null) -> String:
 	return "blue"
 
 
+func head_supports_modular_hair(head_id: String) -> bool:
+	var entry := find_entry(HEAD_CATALOG, head_id)
+	return bool(entry.get("supports_modular_hair", false))
+
+
 ## Rolls a random Jedi profile. The player Randomize button passes force_no_robes = false;
 ## NPC spawners pass GameConfig.npc_jedi_no_robes explicitly (this function never reads it).
 func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_robes: bool = false) -> Dictionary:
@@ -485,11 +519,19 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_ro
 		# Aliens with tall montrals (togruta) default hood down to avoid clipping
 		if head_entry["species"] == "togruta":
 			hood_id = "down"
+	var hair_id := "default"
+	var hair_color_idx := int(head_entry.get("default_hair_color_index", 1))
+	if bool(head_entry.get("supports_modular_hair", false)):
+		var hair_roll: int = rng.randi_range(1, HAIR_CATALOG.size() - 1) if rng != null else randi_range(1, HAIR_CATALOG.size() - 1)
+		hair_id = str(HAIR_CATALOG[hair_roll]["id"])
+		hair_color_idx = rng.randi_range(0, HAIR_COLORS.size() - 1) if rng != null else randi_range(0, HAIR_COLORS.size() - 1)
 	var hilt_idx: int = rng.randi_range(0, HILT_CATALOG.size() - 1) if rng != null else randi_range(0, HILT_CATALOG.size() - 1)
 	var tint_idx: int = rng.randi_range(0, ROBE_TINTS.size() - 1) if rng != null else randi_range(0, ROBE_TINTS.size() - 1)
 	return {
 		"body": body_id,
 		"head": str(head_entry["id"]),
+		"hair": hair_id,
+		"hair_color_index": hair_color_idx,
 		"hood": hood_id,
 		"wear_robe": wear_robe,
 		"robe_tint_index": tint_idx,
@@ -514,6 +556,11 @@ func sanitize_jedi_profile(p: Dictionary) -> Dictionary:
 	out["body"] = body if _catalog_has(BODY_CATALOG, body) else DEFAULT_JEDI_PROFILE["body"]
 	var head := str(p.get("head", out["head"]))
 	out["head"] = head if _catalog_has(HEAD_CATALOG, head) else DEFAULT_JEDI_PROFILE["head"]
+	var hair := str(p.get("hair", out["hair"]))
+	out["hair"] = hair if _catalog_has(HAIR_CATALOG, hair) else DEFAULT_JEDI_PROFILE["hair"]
+	var hair_col_raw = p.get("hair_color_index", out["hair_color_index"])
+	var hair_col_idx := int(hair_col_raw) if (typeof(hair_col_raw) == TYPE_INT or typeof(hair_col_raw) == TYPE_FLOAT) else 1
+	out["hair_color_index"] = clampi(hair_col_idx, 0, HAIR_COLORS.size() - 1)
 	var hood := str(p.get("hood", out["hood"]))
 	out["hood"] = hood if _catalog_has(HOOD_CATALOG, hood) else DEFAULT_JEDI_PROFILE["hood"]
 	out["wear_robe"] = bool(p.get("wear_robe", true))

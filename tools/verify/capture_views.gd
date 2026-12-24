@@ -99,6 +99,12 @@ func _capture_all() -> void:
 		cust.call("set_jedi_wear_robe", false)
 		await _wait_frames(8)
 		await _save_shot("02c_jedi_customizer_no_robe.png")
+	if cust.has_method("set_jedi_head_and_hair"):
+		cust.call("set_jedi_head_and_hair", "mh_female_caucasian", "braid_guardian", 2)
+		if cust.has_method("set_jedi_wear_robe"):
+			cust.call("set_jedi_wear_robe", false)
+		await _wait_frames(10)
+		await _save_shot("02d_jedi_customizer_hair_heads.png")
 	if cust.has_method("set_mode"):
 		cust.call("set_mode", "trooper")
 		await _wait_frames(8)
@@ -122,14 +128,15 @@ func _capture_all() -> void:
 	cam.current = true
 
 	var shots := [
-		["03_grand_hall_battle.png",      views.get("grand_hall", {}),      Vector3(0, 4.2, 18.0),   Vector3(0, 2.2, -10.0)],
-		["04_archives_blue_glow.png",     views.get("archives", {}),        Vector3(22.0, 5.2, 10.0), Vector3(34.0, 2.5, -2.0)],
-		["05_council_chamber_night.png",  views.get("council", {}),         Vector3(0, 3.6, -34.0),  Vector3(0, 2.4, -44.0)],
-		["06_map_room_dark_stealth.png",  views.get("map_room", {}),        Vector3(-22.0, 3.8, -8.0), Vector3(-30.0, 1.8, 10.0)],
-		["07_terrace_coruscant_venator.png", views.get("terrace_venator", {}), Vector3(-22.8, 3.15, 48.0), Vector3(27.5, 17.8, 24.5)],
-		["15_exterior_processional_pad.png", views.get("exterior_causeway", {}), Vector3(-18.5, 4.2, 79.5), Vector3(12.0, 11.5, 34.0)],
-		["11_east_training_fountains.png",   views.get("east_training", {}),   Vector3(46.5, 3.4, 10.5), Vector3(61.0, 2.2, -3.5)],
-		["12_west_sanctum_cloister.png",    views.get("west_sanctum", {}),    Vector3(-44.5, 3.2, -22.0), Vector3(-34.0, 1.8, -31.5)],
+		["03_grand_hall_battle.png",      views.get("grand_hall", {}),          Vector3(-1.8, 2.75, 32.2),  Vector3(0.8, 5.8, -22.0)],
+		["17_grand_hall_entrance_battle.png", views.get("grand_hall_entrance", {}), Vector3(-3.6, 2.45, 18.5), Vector3(0.6, 2.2, 37.2)],
+		["04_archives_blue_glow.png",     views.get("archives", {}),            Vector3(22.2, 5.85, 0.0),   Vector3(49.5, 5.65, 0.0)],
+		["05_council_chamber_night.png",  views.get("council", {}),             Vector3(0, 2.75, -45.6),    Vector3(0, 3.25, -58.0)],
+		["06_map_room_dark_stealth.png",  views.get("map_room", {}),            Vector3(-26.4, 3.85, -2.4), Vector3(-34.6, 2.55, -10.6)],
+		["07_terrace_coruscant_venator.png", views.get("terrace_venator", {}),  Vector3(-26.8, 3.45, 58.0), Vector3(27.5, 19.5, 34.5)],
+		["15_exterior_processional_pad.png", views.get("exterior_causeway", {}), Vector3(-18.5, 4.2, 89.5), Vector3(12.0, 13.5, 44.0)],
+		["11_east_training_fountains.png",   views.get("east_training", {}),    Vector3(52.5, 3.4, 10.5),   Vector3(67.0, 2.2, -3.5)],
+		["12_west_sanctum_cloister.png",    views.get("west_sanctum", {}),      Vector3(-44.4, 3.0, -20.9), Vector3(-40.0, 1.6, -31.5)],
 	]
 	for s in shots:
 		var vdict: Dictionary = s[1] if typeof(s[1]) == TYPE_DICTIONARY else {}
@@ -267,8 +274,8 @@ func _capture_all() -> void:
 
 	# 13a / 13c / 13b. Darkened Training Chamber: unlit pitch-black vs sparking cable vs ignited lightsaber
 	var bv_dict: Dictionary = views.get("black_vault", {}) if typeof(views.get("black_vault", {})) == TYPE_DICTIONARY else {}
-	var bv_pos := _vec3(bv_dict.get("pos", null), Vector3(-45.5, -4.2, 15.2))
-	var bv_tgt := _vec3(bv_dict.get("target", null), Vector3(-44.8, -5.3, 6.5))
+	var bv_pos := _vec3(bv_dict.get("pos", null), Vector3(-51.5, -4.2, 15.2))
+	var bv_tgt := _vec3(bv_dict.get("target", null), Vector3(-50.8, -5.3, 6.5))
 	cam.fov = float(bv_dict.get("fov", 66.0))
 	cam.global_position = bv_pos
 	cam.look_at(bv_tgt, Vector3.UP)
@@ -294,7 +301,7 @@ func _capture_all() -> void:
 			vault_jedi.set("is_peaceful_npc", true)
 			vault_jedi.set("ignite_on_spawn", false)
 			arena.add_child(vault_jedi)
-			vault_jedi.global_position = Vector3(-45.2, -6.78, 10.8)
+			vault_jedi.global_position = Vector3(-51.2, -6.78, 10.8)
 			vault_jedi.look_at(Vector3(bv_pos.x, -6.78, bv_pos.z), Vector3.UP)
 			var vsaber := vault_jedi.find_child("Lightsaber", true, false)
 			if vsaber != null and vsaber.has_method("ignite"):

@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.8.0`
+**Current Version:** `1.9.0`
+
+## Highlights in `v1.9.0`
+
+- **Sequential Minimalist Menu & Options Credits:** Reworked the Main Menu into a clean sequential Episode III flow (`PLAY` → `SINGLEPLAYER` / `MULTIPLAYER` / `EXPLORE` → `JEDI KNIGHT` / `501ST CLONE TROOPER`), with `CUSTOMIZE` placed directly beneath `PLAY`. Removed the permanent right-side scrolling credits panel and moved `CONTROLS`, `CREDITS & LICENSES` (centered Episode III modal including MakeHuman Community CC0 1.0 attribution), `SETTINGS`, and `UPDATES` cleanly inside `OPTIONS`.
+- **Enlarged Grand Processional Hall (`40 × 76 × 27.4 m`), Entrance Rubble, Flames & Fallen Casualties:** Expanded the Grand Hall (`+94%` floor area, `16` soaring porphyry hero columns, `8` bronze Jedi Master statues, `4` grand stairs, `14 × 9.8 m` South breach portal) and shifted all adjoining Temple zones seamlessly (`0.000 m` doorway alignment; `16,620 m²` total footprint). Added sculpted beveled entrance rubble (`GrandHall_EntranceRubble` & `Terrace_EntranceRubble`), `5` prioritized South breach entrance fires, and Battle Mode **fallen 501st Clone Troopers & Jedi Knights** posed at the breach with dropped DC-15S blasters and unignited lightsaber hilts (skipped in Explore Mode).
+- **6 New CC0 Human Heads, 7 Modular Hairstyles & 6 Hair Colors:** Added 6 diverse adult Jedi heads built from **MakeHuman Community `hm08` + System Assets (CC0 1.0)** (`mh_female_caucasian`, `mh_female_asian`, `mh_female_african`, `mh_male_young`, `mh_male_asian`, `mh_male_elder` — `10` heads total) plus `7` tintable modular CC0 hairstyles (`short_knight`, `messy_padawan`, `bob_consular`, `braid_guardian`, `ponytail_sentinel`, `long_master`, `afro_knight`) and `6` hair color swatches in the live 3D Customizer.
 
 ## Highlights in `v1.8.0`
 

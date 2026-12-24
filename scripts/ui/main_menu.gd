@@ -4,8 +4,8 @@ extends Control
 ## Features:
 ## - Unobstructed burning Coruscant Jedi Temple vista with animated volumetric smoke & embers
 ## - Frameless left-edge Episode III typography lockup (Cinzel OFL Roman Serif, champagne-ivory & bronze)
-## - Clean text-only vertical navigation (Solo Jedi, Solo 501st, Customize, Multiplayer modal, Controls modal, Quit)
-## - Right-edge continuous scrolling asset, author & license credits safely below the Venator silhouette
+## - Minimalist sequential navigation: PLAY -> SINGLEPLAYER/MULTIPLAYER/EXPLORE -> CHOOSE SIDE
+## - CUSTOMIZE directly below PLAY; OPTIONS holds Settings, Controls, Credits & Licenses, and Updates
 ## - Full DualShock 4 + KB/M focus navigation and dynamic VERSION readout
 
 const TEMPLE_ARENA_SCENE := "res://scenes/temple_arena.tscn"
@@ -50,6 +50,7 @@ const CREDITS_SECTIONS := [
 			["Obi-Wan Kenobi", "nitwit.friends  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["Anakin Skywalker", "rendysix  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["Mace Windu", "Mind Mulch  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["hm08 Human Heads, System Assets & Hair01", "MakeHuman Community  ·  CC0\u00A01.0"],
 		],
 	},
 	{
@@ -103,21 +104,38 @@ var _smoke_material: ShaderMaterial
 var _menu_embers: CPUParticles2D
 var _orbit_time: float = 0.0
 
-var _credits_viewport: Control
-var _credits_track: VBoxContainer
-var _credits_y: float = CREDITS_INITIAL_Y
+var _menu_page: String = "root"
+var _selected_play_mode: String = "single"
+var _page_root: VBoxContainer
+var _page_play_mode: VBoxContainer
+var _page_choose_side: VBoxContainer
+var _page_options: VBoxContainer
+var _lbl_choose_side_header: Label
 
-var _btn_play_jedi: Button
-var _btn_play_trooper: Button
-var _btn_explore: Button
-var _btn_trooper_count: Button
-var _btn_launch_vr: Button
+var _btn_play: Button
 var _btn_customize: Button
-var _btn_multiplayer: Button
+var _btn_launch_vr: Button
+var _btn_options: Button
+var _btn_quit: Button
+
+var _btn_mode_single: Button
+var _btn_mode_multi: Button
+var _btn_explore: Button
+var _btn_mode_back: Button
+
+var _btn_side_jedi: Button
+var _btn_side_trooper: Button
+var _btn_trooper_count: Button
+var _btn_side_back: Button
+
 var _btn_settings: Button
 var _btn_controls: Button
+var _btn_credits: Button
 var _btn_updates: Button
-var _btn_quit: Button
+var _btn_options_back: Button
+
+var _credits_modal: PanelContainer
+var _btn_credits_close: Button
 var _ver_stamp: Label
 var _modal_blocker: ColorRect
 var _vr_menu_stage: Node3D = null
@@ -157,11 +175,6 @@ var _lan_list_box: VBoxContainer
 
 var _controls_modal: PanelContainer
 var _btn_controls_close: Button
-
-var _explore_modal: PanelContainer
-var _btn_explore_jedi: Button
-var _btn_explore_trooper: Button
-var _btn_explore_close: Button
 
 var _update_modal: PanelContainer
 var _btn_upd_close: Button
@@ -215,8 +228,7 @@ func _ready() -> void:
 	if not NetworkManager.last_disconnect_reason.is_empty() and is_instance_valid(_status_label):
 		_status_label.text = NetworkManager.last_disconnect_reason
 
-	if is_instance_valid(_btn_play_jedi):
-		_btn_play_jedi.grab_focus()
+	_show_menu_page("root")
 
 
 func _exit_tree() -> void:
@@ -260,11 +272,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _controls_modal != null and _controls_modal.visible:
 			_toggle_controls_modal(false)
 			get_viewport().set_input_as_handled()
+		elif _credits_modal != null and _credits_modal.visible:
+			_toggle_credits_modal(false)
+			get_viewport().set_input_as_handled()
 		elif _mp_modal != null and _mp_modal.visible:
 			_toggle_mp_modal(false)
 			get_viewport().set_input_as_handled()
-		elif _explore_modal != null and _explore_modal.visible:
-			_toggle_explore_modal(false)
+		elif _menu_page == "choose_side":
+			_show_menu_page("play_mode")
+			get_viewport().set_input_as_handled()
+		elif _menu_page == "play_mode" or _menu_page == "options":
+			_show_menu_page("root")
 			get_viewport().set_input_as_handled()
 
 
@@ -280,7 +298,6 @@ func _process(delta: float) -> void:
 		_backdrop_layer.pivot_offset = _backdrop_layer.size * 0.5
 		_backdrop_layer.scale = Vector2(breath, breath)
 		_backdrop_layer.position = Vector2(sin(_orbit_time * 0.11) * 8.0, cos(_orbit_time * 0.09) * 4.0)
-	_update_credits_scroll(delta)
 
 
 # ------------------------------------------------------------------------------
@@ -423,7 +440,6 @@ func _reposition_menu_embers() -> void:
 func _build_ui() -> void:
 	_build_edge_scrims()
 	_build_left_minimal_menu()
-	_build_right_credits_marquee()
 	_modal_blocker = ColorRect.new()
 	_modal_blocker.name = "ModalBlocker"
 	_modal_blocker.visible = false
@@ -434,7 +450,7 @@ func _build_ui() -> void:
 	_build_multiplayer_modal()
 	_build_settings_modal()
 	_build_controls_modal()
-	_build_explore_modal()
+	_build_credits_modal()
 	_build_update_modal()
 
 
@@ -462,31 +478,6 @@ func _build_edge_scrims() -> void:
 	ltex.height = 4
 	left_scrim.texture = ltex
 	add_child(left_scrim)
-
-	# Feathered right gradient softly backs the scrolling credits below the Venator.
-	var right_scrim := TextureRect.new()
-	right_scrim.name = "RightFeatheredScrim"
-	right_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	right_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	right_scrim.stretch_mode = TextureRect.STRETCH_SCALE
-	right_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var rg := Gradient.new()
-	rg.offsets = PackedFloat32Array([0.0, 0.72, 0.81, 0.91, 1.0])
-	rg.colors = PackedColorArray([
-		Color(0.01, 0.012, 0.018, 0.0),
-		Color(0.01, 0.012, 0.018, 0.0),
-		Color(0.01, 0.012, 0.018, 0.56),
-		Color(0.01, 0.012, 0.018, 0.82),
-		Color(0.01, 0.012, 0.018, 0.90),
-	])
-	var rtex := GradientTexture2D.new()
-	rtex.gradient = rg
-	rtex.fill_from = Vector2(0.0, 0.5)
-	rtex.fill_to = Vector2(1.0, 0.5)
-	rtex.width = 256
-	rtex.height = 4
-	right_scrim.texture = rtex
-	add_child(right_scrim)
 
 
 func _build_left_minimal_menu() -> void:
@@ -569,66 +560,166 @@ func _build_left_minimal_menu() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(spacer)
 
-	# --- Minimalist Text-Only Menu List ---
+	# --- Minimalist Sequential Navigation Pages ---
 	var nav := VBoxContainer.new()
 	nav.name = "MinimalNavList"
-	nav.add_theme_constant_override("separation", 6)
+	nav.add_theme_constant_override("separation", 0)
 	col.add_child(nav)
 
-	_btn_play_jedi = _make_minimal_button("PLAY AS JEDI")
-	_btn_play_jedi.pressed.connect(_on_play_jedi_pressed)
-	nav.add_child(_btn_play_jedi)
+	# Page 1: Root (PLAY, CUSTOMIZE directly below, LAUNCH VR, OPTIONS, QUIT)
+	_page_root = VBoxContainer.new()
+	_page_root.name = "RootMenuPage"
+	_page_root.add_theme_constant_override("separation", 6)
+	nav.add_child(_page_root)
 
-	_btn_play_trooper = _make_minimal_button("PLAY AS 501ST TROOPER")
-	_btn_play_trooper.pressed.connect(_on_play_trooper_pressed)
-	nav.add_child(_btn_play_trooper)
+	_btn_play = _make_minimal_button("PLAY")
+	_btn_play.name = "PlayButton"
+	_btn_play.pressed.connect(func(): _show_menu_page("play_mode"))
+	_page_root.add_child(_btn_play)
 
-	_btn_explore = _make_minimal_button("EXPLORE TEMPLE", Color(0.76, 0.88, 0.96, 0.96))
+	_btn_customize = _make_minimal_button("CUSTOMIZE")
+	_btn_customize.name = "CustomizeButton"
+	_btn_customize.pressed.connect(_on_customize_pressed)
+	_page_root.add_child(_btn_customize)
+
+	_btn_launch_vr = _make_minimal_button("VR MODE ACTIVE" if XRManager.is_vr_active() else "LAUNCH VR", Color(0.56, 0.84, 0.98, 0.96))
+	_btn_launch_vr.name = "LaunchVRButton"
+	_btn_launch_vr.pressed.connect(_on_launch_vr_pressed)
+	_page_root.add_child(_btn_launch_vr)
+
+	_btn_options = _make_minimal_button("OPTIONS")
+	_btn_options.name = "OptionsButton"
+	_btn_options.pressed.connect(func(): _show_menu_page("options"))
+	_page_root.add_child(_btn_options)
+
+	var quit_spacer := Control.new()
+	quit_spacer.custom_minimum_size = Vector2(0, 10)
+	quit_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_page_root.add_child(quit_spacer)
+
+	_btn_quit = _make_minimal_button("QUIT", Color(0.84, 0.56, 0.48, 0.92))
+	_btn_quit.name = "QuitButton"
+	_btn_quit.pressed.connect(_on_quit_pressed)
+	_page_root.add_child(_btn_quit)
+
+	# Page 2: Play Mode (SINGLEPLAYER / MULTIPLAYER / EXPLORE)
+	_page_play_mode = VBoxContainer.new()
+	_page_play_mode.name = "PlayModePage"
+	_page_play_mode.visible = false
+	_page_play_mode.add_theme_constant_override("separation", 6)
+	nav.add_child(_page_play_mode)
+
+	_page_play_mode.add_child(_make_page_breadcrumb("PLAY  ·  SELECT MODE"))
+
+	_btn_mode_single = _make_minimal_button("SINGLEPLAYER")
+	_btn_mode_single.name = "SingleplayerButton"
+	_btn_mode_single.pressed.connect(func():
+		_selected_play_mode = "single"
+		_show_menu_page("choose_side")
+	)
+	_page_play_mode.add_child(_btn_mode_single)
+
+	_btn_mode_multi = _make_minimal_button("MULTIPLAYER")
+	_btn_mode_multi.name = "MultiplayerButton"
+	_btn_mode_multi.pressed.connect(func():
+		_selected_play_mode = "multi"
+		_show_menu_page("choose_side")
+	)
+	_page_play_mode.add_child(_btn_mode_multi)
+
+	_btn_explore = _make_minimal_button("EXPLORE", Color(0.76, 0.88, 0.96, 0.96))
 	_btn_explore.name = "ExploreButton"
-	_btn_explore.pressed.connect(func(): _toggle_explore_modal(true))
-	nav.add_child(_btn_explore)
+	_btn_explore.pressed.connect(func():
+		_selected_play_mode = "explore"
+		_show_menu_page("choose_side")
+	)
+	_page_play_mode.add_child(_btn_explore)
+
+	var pm_spacer := Control.new()
+	pm_spacer.custom_minimum_size = Vector2(0, 10)
+	pm_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_page_play_mode.add_child(pm_spacer)
+
+	_btn_mode_back = _make_minimal_button("◀  BACK", COL_ROTS_MUTED)
+	_btn_mode_back.name = "PlayModeBackButton"
+	_btn_mode_back.pressed.connect(func(): _show_menu_page("root"))
+	_page_play_mode.add_child(_btn_mode_back)
+
+	# Page 3: Choose Side (JEDI KNIGHT / 501ST CLONE TROOPER + trooper count)
+	_page_choose_side = VBoxContainer.new()
+	_page_choose_side.name = "ChooseSidePage"
+	_page_choose_side.visible = false
+	_page_choose_side.add_theme_constant_override("separation", 6)
+	nav.add_child(_page_choose_side)
+
+	_lbl_choose_side_header = _make_page_breadcrumb("SINGLEPLAYER  ·  CHOOSE SIDE")
+	_page_choose_side.add_child(_lbl_choose_side_header)
+
+	_btn_side_jedi = _make_minimal_button("JEDI KNIGHT", COL_ROTS_TITLE)
+	_btn_side_jedi.name = "ChooseJediButton"
+	_btn_side_jedi.pressed.connect(func(): _on_side_chosen("jedi"))
+	_page_choose_side.add_child(_btn_side_jedi)
+
+	_btn_side_trooper = _make_minimal_button("501ST CLONE TROOPER", Color(0.68, 0.84, 0.98, 0.96))
+	_btn_side_trooper.name = "ChooseTrooperButton"
+	_btn_side_trooper.pressed.connect(func(): _on_side_chosen("trooper"))
+	_page_choose_side.add_child(_btn_side_trooper)
 
 	_btn_trooper_count = _make_minimal_button("", COL_ROTS_SUBTITLE)
 	_btn_trooper_count.name = "TrooperCountButton"
 	_btn_trooper_count.pressed.connect(_cycle_trooper_count_preset)
 	_btn_trooper_count.gui_input.connect(_on_trooper_count_gui_input)
-	nav.add_child(_btn_trooper_count)
+	_page_choose_side.add_child(_btn_trooper_count)
 	_refresh_trooper_count_ui()
 
-	_btn_launch_vr = _make_minimal_button("VR MODE ACTIVE" if XRManager.is_vr_active() else "LAUNCH VR", Color(0.56, 0.84, 0.98, 0.96))
-	_btn_launch_vr.name = "LaunchVRButton"
-	_btn_launch_vr.pressed.connect(_on_launch_vr_pressed)
-	nav.add_child(_btn_launch_vr)
+	var cs_spacer := Control.new()
+	cs_spacer.custom_minimum_size = Vector2(0, 10)
+	cs_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_page_choose_side.add_child(cs_spacer)
 
-	_btn_customize = _make_minimal_button("CUSTOMIZE APPEARANCE")
-	_btn_customize.pressed.connect(_on_customize_pressed)
-	nav.add_child(_btn_customize)
+	_btn_side_back = _make_minimal_button("◀  BACK", COL_ROTS_MUTED)
+	_btn_side_back.name = "ChooseSideBackButton"
+	_btn_side_back.pressed.connect(func(): _show_menu_page("play_mode"))
+	_page_choose_side.add_child(_btn_side_back)
 
-	_btn_multiplayer = _make_minimal_button("MULTIPLAYER")
-	_btn_multiplayer.pressed.connect(func(): _toggle_mp_modal(true))
-	nav.add_child(_btn_multiplayer)
+	# Page 4: Options (SETTINGS, CONTROLS, CREDITS & LICENSES, UPDATES)
+	_page_options = VBoxContainer.new()
+	_page_options.name = "OptionsPage"
+	_page_options.visible = false
+	_page_options.add_theme_constant_override("separation", 6)
+	nav.add_child(_page_options)
+
+	_page_options.add_child(_make_page_breadcrumb("OPTIONS"))
 
 	_btn_settings = _make_minimal_button("SETTINGS")
+	_btn_settings.name = "SettingsButton"
 	_btn_settings.pressed.connect(func(): _toggle_settings_modal(true))
-	nav.add_child(_btn_settings)
+	_page_options.add_child(_btn_settings)
 
 	_btn_controls = _make_minimal_button("CONTROLS")
+	_btn_controls.name = "ControlsButton"
 	_btn_controls.pressed.connect(func(): _toggle_controls_modal(true))
-	nav.add_child(_btn_controls)
+	_page_options.add_child(_btn_controls)
+
+	_btn_credits = _make_minimal_button("CREDITS & LICENSES")
+	_btn_credits.name = "CreditsButton"
+	_btn_credits.pressed.connect(func(): _toggle_credits_modal(true))
+	_page_options.add_child(_btn_credits)
 
 	_btn_updates = _make_minimal_button("UPDATES")
 	_btn_updates.name = "UpdatesButton"
 	_btn_updates.pressed.connect(func(): _toggle_update_modal(true))
-	nav.add_child(_btn_updates)
+	_page_options.add_child(_btn_updates)
 
-	var quit_spacer := Control.new()
-	quit_spacer.custom_minimum_size = Vector2(0, 10)
-	quit_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	nav.add_child(quit_spacer)
+	var opt_spacer := Control.new()
+	opt_spacer.custom_minimum_size = Vector2(0, 10)
+	opt_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_page_options.add_child(opt_spacer)
 
-	_btn_quit = _make_minimal_button("QUIT", Color(0.84, 0.56, 0.48, 0.92))
-	_btn_quit.pressed.connect(_on_quit_pressed)
-	nav.add_child(_btn_quit)
+	_btn_options_back = _make_minimal_button("◀  BACK", COL_ROTS_MUTED)
+	_btn_options_back.name = "OptionsBackButton"
+	_btn_options_back.pressed.connect(func(): _show_menu_page("root"))
+	_page_options.add_child(_btn_options_back)
 
 	var hint_lbl := Label.new()
 	hint_lbl.name = "GamepadHintLabel"
@@ -664,135 +755,69 @@ func _build_left_minimal_menu() -> void:
 	add_child(_ver_stamp)
 
 
-func _build_right_credits_marquee() -> void:
-	# Positioned below the Venator Star Destroyer silhouette in the upper-right sky.
-	var box := VBoxContainer.new()
-	box.name = "RightCreditsPanel"
-	box.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	box.offset_left = -332.0
-	box.offset_right = -24.0
-	box.offset_top = 252.0
-	box.offset_bottom = -28.0
-	box.add_theme_constant_override("separation", 6)
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(box)
-
-	var header := Label.new()
-	header.text = "CREDITS & LICENSES"
-	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	header.add_theme_font_override("font", _font_subtitle)
-	header.add_theme_font_size_override("font_size", 11)
-	header.add_theme_color_override("font_color", COL_ROTS_TITLE)
-	header.add_theme_color_override("font_shadow_color", COL_SHADOW)
-	header.add_theme_constant_override("shadow_offset_y", 1)
-	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(header)
-
-	var hrule := ColorRect.new()
-	hrule.custom_minimum_size = Vector2(0, 1)
-	hrule.color = Color(COL_ROTS_RULE.r, COL_ROTS_RULE.g, COL_ROTS_RULE.b, 0.62)
-	hrule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(hrule)
-
-	_credits_viewport = Control.new()
-	_credits_viewport.name = "CreditsMarqueeViewport"
-	_credits_viewport.clip_contents = true
-	_credits_viewport.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_credits_viewport.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_credits_viewport.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(_credits_viewport)
-
-	_credits_track = VBoxContainer.new()
-	_credits_track.name = "CreditsTrack"
-	_credits_track.add_theme_constant_override("separation", 10)
-	_credits_track.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_credits_viewport.add_child(_credits_track)
-
-	for sec in CREDITS_SECTIONS:
-		var sec_box := VBoxContainer.new()
-		sec_box.add_theme_constant_override("separation", 6)
-		sec_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_credits_track.add_child(sec_box)
-
-		var sh := Label.new()
-		sh.text = str(sec["heading"])
-		sh.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		sh.add_theme_font_override("font", _font_ui)
-		sh.add_theme_font_size_override("font_size", 11)
-		sh.add_theme_color_override("font_color", COL_ROTS_TITLE)
-		sh.add_theme_color_override("font_shadow_color", COL_SHADOW)
-		sh.add_theme_constant_override("shadow_offset_y", 1)
-		sh.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		sec_box.add_child(sh)
-
-		for item in sec["items"]:
-			var entry := VBoxContainer.new()
-			entry.add_theme_constant_override("separation", 1)
-			entry.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			sec_box.add_child(entry)
-
-			var lbl_asset := Label.new()
-			lbl_asset.text = str(item[0])
-			lbl_asset.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			lbl_asset.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			lbl_asset.add_theme_font_override("font", _font_credits)
-			lbl_asset.add_theme_font_size_override("font_size", 11)
-			lbl_asset.add_theme_color_override("font_color", COL_ROTS_SILVER)
-			lbl_asset.add_theme_color_override("font_shadow_color", COL_SHADOW)
-			lbl_asset.add_theme_constant_override("shadow_offset_y", 1)
-			lbl_asset.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			entry.add_child(lbl_asset)
-
-			var lbl_meta := Label.new()
-			lbl_meta.text = str(item[1])
-			lbl_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			lbl_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			lbl_meta.add_theme_font_override("font", _font_credits)
-			lbl_meta.add_theme_font_size_override("font_size", 10)
-			lbl_meta.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
-			lbl_meta.add_theme_color_override("font_shadow_color", COL_SHADOW)
-			lbl_meta.add_theme_constant_override("shadow_offset_y", 1)
-			lbl_meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			entry.add_child(lbl_meta)
-
-		var gap := Control.new()
-		gap.custom_minimum_size = Vector2(0, 6)
-		gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		sec_box.add_child(gap)
-
-	_credits_y = CREDITS_INITIAL_Y
-	call_deferred("_update_credits_scroll", 0.0)
+func _make_page_breadcrumb(txt: String) -> Label:
+	var lbl := Label.new()
+	lbl.text = txt
+	lbl.add_theme_font_override("font", _font_subtitle)
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
+	lbl.add_theme_color_override("font_shadow_color", COL_SHADOW)
+	lbl.add_theme_constant_override("shadow_offset_y", 1)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return lbl
 
 
-func _update_credits_scroll(delta: float) -> void:
-	if not is_instance_valid(_credits_viewport) or not is_instance_valid(_credits_track):
-		return
-	var vw := maxf(_credits_viewport.size.x, 300.0)
-	var vh := maxf(_credits_viewport.size.y, 120.0)
-	_credits_track.size.x = vw
-	var track_h := maxf(_credits_track.get_combined_minimum_size().y, _credits_track.size.y)
+func get_menu_page() -> String:
+	return _menu_page
 
-	_credits_y -= CREDITS_SCROLL_SPEED * delta
-	if _credits_y < -track_h:
-		_credits_y = vh
-	_credits_track.position = Vector2(0.0, _credits_y)
 
-	# Smooth top/bottom fade per section/entry directly in viewport space.
-	for sec_node in _credits_track.get_children():
-		var sec := sec_node as Control
-		if sec == null:
-			continue
-		for item_node in sec.get_children():
-			var item := item_node as Control
-			if item == null:
-				continue
-			var cy := _credits_y + sec.position.y + item.position.y + item.size.y * 0.5
-			var alpha := 1.0
-			if cy < CREDITS_FADE_TOP:
-				alpha = smoothstep(0.0, CREDITS_FADE_TOP, clampf(cy, 0.0, CREDITS_FADE_TOP))
-			elif cy > vh - CREDITS_FADE_BOTTOM:
-				alpha = smoothstep(0.0, CREDITS_FADE_BOTTOM, clampf(vh - cy, 0.0, CREDITS_FADE_BOTTOM))
-			item.modulate.a = alpha
+func show_menu_page(page: String) -> void:
+	_show_menu_page(page)
+
+
+func _show_menu_page(page: String) -> void:
+	_menu_page = page
+	if is_instance_valid(_page_root):
+		_page_root.visible = (page == "root")
+	if is_instance_valid(_page_play_mode):
+		_page_play_mode.visible = (page == "play_mode")
+	if is_instance_valid(_page_choose_side):
+		_page_choose_side.visible = (page == "choose_side")
+	if is_instance_valid(_page_options):
+		_page_options.visible = (page == "options")
+	if page == "choose_side":
+		if is_instance_valid(_lbl_choose_side_header):
+			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE TEMPLE")
+			_lbl_choose_side_header.text = "%s  ·  CHOOSE SIDE" % mode_lbl
+		if is_instance_valid(_btn_trooper_count):
+			_btn_trooper_count.visible = (_selected_play_mode != "explore")
+		if is_instance_valid(_btn_side_jedi):
+			_btn_side_jedi.grab_focus()
+	elif page == "play_mode":
+		if is_instance_valid(_btn_mode_single):
+			_btn_mode_single.grab_focus()
+	elif page == "options":
+		if is_instance_valid(_btn_settings):
+			_btn_settings.grab_focus()
+	else:
+		if is_instance_valid(_btn_play):
+			_btn_play.grab_focus()
+
+
+func _on_side_chosen(team: String) -> void:
+	if _selected_play_mode == "multi":
+		_set_preferred_team(team)
+		_toggle_mp_modal(true)
+	elif _selected_play_mode == "explore":
+		GameConfig.game_mode = "explore"
+		GameConfig.preferred_team = team
+		NetworkManager.start_solo()
+		_launch_arena()
+	else:
+		GameConfig.game_mode = "battle"
+		GameConfig.preferred_team = team
+		NetworkManager.start_solo()
+		_launch_arena()
 
 
 func _build_multiplayer_modal() -> void:
@@ -1024,87 +1049,106 @@ func _build_controls_modal() -> void:
 	])
 
 
-func _build_explore_modal() -> void:
-	_explore_modal = PanelContainer.new()
-	_explore_modal.name = "ExploreModal"
-	_explore_modal.visible = false
-	_explore_modal.anchor_left = 0.5
-	_explore_modal.anchor_right = 0.5
-	_explore_modal.anchor_top = 0.5
-	_explore_modal.anchor_bottom = 0.5
-	_explore_modal.offset_left = -250.0
-	_explore_modal.offset_right = 250.0
-	_explore_modal.offset_top = -140.0
-	_explore_modal.offset_bottom = 140.0
-	_explore_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
-	add_child(_explore_modal)
+func _build_credits_modal() -> void:
+	_credits_modal = PanelContainer.new()
+	_credits_modal.name = "CreditsModal"
+	_credits_modal.visible = false
+	_credits_modal.anchor_left = 0.5
+	_credits_modal.anchor_right = 0.5
+	_credits_modal.anchor_top = 0.5
+	_credits_modal.anchor_bottom = 0.5
+	_credits_modal.offset_left = -350.0
+	_credits_modal.offset_right = 350.0
+	_credits_modal.offset_top = -270.0
+	_credits_modal.offset_bottom = 270.0
+	_credits_modal.add_theme_stylebox_override("panel", _make_modal_style(COL_MODAL_BG, COL_ROTS_RULE))
+	add_child(_credits_modal)
 
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	_explore_modal.add_child(vbox)
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 12)
+	_credits_modal.add_child(outer)
+
+	var head := HBoxContainer.new()
+	outer.add_child(head)
 
 	var title := Label.new()
-	title.text = "EXPLORE THE JEDI TEMPLE"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.text = "CREDITS & LICENSES"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_override("font", _font_subtitle)
-	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_font_size_override("font_size", 17)
 	title.add_theme_color_override("font_color", COL_ROTS_TITLE)
-	vbox.add_child(title)
+	head.add_child(title)
 
-	var sub := Label.new()
-	sub.text = "Peaceful walkthrough · No enemies · Press T to toggle Lightsaber or Flashlight"
-	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	sub.add_theme_font_override("font", _font_credits)
-	sub.add_theme_font_size_override("font_size", 12)
-	sub.add_theme_color_override("font_color", COL_ROTS_MUTED)
-	vbox.add_child(sub)
+	_btn_credits_close = _make_modal_button("CLOSE", COL_ROTS_RULE, 34)
+	_btn_credits_close.custom_minimum_size = Vector2(110, 34)
+	_btn_credits_close.pressed.connect(func(): _toggle_credits_modal(false))
+	head.add_child(_btn_credits_close)
 
-	vbox.add_child(_make_divider())
+	outer.add_child(_make_divider())
 
-	_btn_explore_jedi = _make_modal_button("EXPLORE AS JEDI", COL_ROTS_TITLE, 40)
-	_btn_explore_jedi.name = "ExploreJediButton"
-	_btn_explore_jedi.pressed.connect(func():
-		GameConfig.game_mode = "explore"
-		GameConfig.preferred_team = "jedi"
-		NetworkManager.start_solo()
-		_launch_arena()
-	)
-	vbox.add_child(_btn_explore_jedi)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	outer.add_child(scroll)
 
-	_btn_explore_trooper = _make_modal_button("EXPLORE AS 501ST TROOPER", COL_BLUE_501, 40)
-	_btn_explore_trooper.name = "ExploreTrooperButton"
-	_btn_explore_trooper.pressed.connect(func():
-		GameConfig.game_mode = "explore"
-		GameConfig.preferred_team = "trooper"
-		NetworkManager.start_solo()
-		_launch_arena()
-	)
-	vbox.add_child(_btn_explore_trooper)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 12)
+	scroll.add_child(list)
 
-	_btn_explore_close = _make_modal_button("BACK", COL_ROTS_RULE, 34)
-	_btn_explore_close.pressed.connect(func(): _toggle_explore_modal(false))
-	vbox.add_child(_btn_explore_close)
+	for sec in CREDITS_SECTIONS:
+		var sec_box := VBoxContainer.new()
+		sec_box.add_theme_constant_override("separation", 5)
+		list.add_child(sec_box)
+
+		var sh := Label.new()
+		sh.text = str(sec["heading"])
+		sh.add_theme_font_override("font", _font_ui)
+		sh.add_theme_font_size_override("font_size", 13)
+		sh.add_theme_color_override("font_color", COL_ROTS_TITLE)
+		sec_box.add_child(sh)
+
+		for item in sec["items"]:
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 12)
+			sec_box.add_child(row)
+
+			var l_asset := Label.new()
+			l_asset.text = str(item[0])
+			l_asset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l_asset.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_asset.add_theme_font_override("font", _font_credits)
+			l_asset.add_theme_font_size_override("font_size", 12)
+			l_asset.add_theme_color_override("font_color", COL_ROTS_SILVER)
+			row.add_child(l_asset)
+
+			var l_meta := Label.new()
+			l_meta.text = str(item[1])
+			l_meta.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			l_meta.add_theme_font_override("font", _font_credits)
+			l_meta.add_theme_font_size_override("font_size", 11)
+			l_meta.add_theme_color_override("font_color", COL_ROTS_SUBTITLE)
+			row.add_child(l_meta)
 
 
-func _toggle_explore_modal(show_modal: bool) -> void:
-	if _explore_modal == null:
+func _toggle_credits_modal(show_modal: bool) -> void:
+	if _credits_modal == null:
 		return
 	if show_modal:
 		if _mp_modal != null:
 			_mp_modal.visible = false
 		if _controls_modal != null:
 			_controls_modal.visible = false
-		if _update_modal != null:
-			_update_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
-	_explore_modal.visible = show_modal
+		if _update_modal != null:
+			_update_modal.visible = false
+	_credits_modal.visible = show_modal
 	_set_modal_blocker(show_modal)
-	if show_modal and is_instance_valid(_btn_explore_jedi):
-		_btn_explore_jedi.grab_focus()
-	elif not show_modal and is_instance_valid(_btn_explore):
-		_btn_explore.grab_focus()
+	if show_modal and is_instance_valid(_btn_credits_close):
+		_btn_credits_close.grab_focus()
+	elif not show_modal and is_instance_valid(_btn_credits):
+		_btn_credits.grab_focus()
 
 
 func _build_update_modal() -> void:
@@ -1411,8 +1455,8 @@ func _toggle_mp_modal(show_modal: bool) -> void:
 			_update_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
-		if _explore_modal != null:
-			_explore_modal.visible = false
+		if _credits_modal != null:
+			_credits_modal.visible = false
 		_refresh_lan_ip_label()
 		if not NetworkManager.last_disconnect_reason.is_empty() and is_instance_valid(_status_label):
 			_status_label.text = NetworkManager.last_disconnect_reason
@@ -1426,8 +1470,8 @@ func _toggle_mp_modal(show_modal: bool) -> void:
 	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_host):
 		_btn_host.grab_focus()
-	elif not show_modal and is_instance_valid(_btn_multiplayer):
-		_btn_multiplayer.grab_focus()
+	elif not show_modal and is_instance_valid(_btn_side_jedi):
+		_btn_side_jedi.grab_focus()
 
 
 func _toggle_settings_modal(show_modal: bool) -> void:
@@ -1440,8 +1484,8 @@ func _toggle_settings_modal(show_modal: bool) -> void:
 			_controls_modal.visible = false
 		if _update_modal != null:
 			_update_modal.visible = false
-		if _explore_modal != null:
-			_explore_modal.visible = false
+		if _credits_modal != null:
+			_credits_modal.visible = false
 		_refresh_settings_ui()
 	else:
 		GameConfig.save_settings()
@@ -1465,8 +1509,8 @@ func _toggle_controls_modal(show_modal: bool) -> void:
 			_update_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
-		if _explore_modal != null:
-			_explore_modal.visible = false
+		if _credits_modal != null:
+			_credits_modal.visible = false
 	_controls_modal.visible = show_modal
 	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_controls_close):
@@ -1490,6 +1534,8 @@ func _toggle_update_modal(show_modal: bool) -> void:
 			_controls_modal.visible = false
 		if _settings_modal != null:
 			_settings_modal.visible = false
+		if _credits_modal != null:
+			_credits_modal.visible = false
 		_refresh_update_ui()
 	_update_modal.visible = show_modal
 	_set_modal_blocker(show_modal)

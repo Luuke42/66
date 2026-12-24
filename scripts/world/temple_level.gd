@@ -83,6 +83,7 @@ var _sparking_cables: Array[Dictionary] = []
 var _sparking_cables_override: String = "auto"
 var _upper_temple_lights: Array[Dictionary] = []
 var _explore_npcs: Array[Dictionary] = []
+var _fallen_casualties: Array[Dictionary] = []
 var _black_vault_blend: float = 0.0
 var _base_env_ambient: float = 0.88
 var _base_env_fog_energy: float = 0.80
@@ -98,7 +99,7 @@ var _trooper_spawns: Array[Dictionary] = []
 var _prop_anchors: Array[Dictionary] = []
 var _fire_emitters: Array[Dictionary] = []
 var _camera_views: Array[Dictionary] = []
-var _holomap_center: Vector3 = Vector3(-28.0, 1.35, -4.0)
+var _holomap_center: Vector3 = Vector3(-34.0, 1.35, -9.2)
 
 var _player_node: Node3D = null
 var _player_was_dead: bool = false
@@ -159,6 +160,7 @@ func _ready() -> void:
 	_spawn_holomap()
 	_spawn_physics_props()
 	_spawn_fire_emitters()
+	_spawn_fallen_battlefield_casualties()
 	_spawn_sparking_cables()
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
@@ -279,33 +281,33 @@ func is_position_in_black_vault(pos: Vector3) -> bool:
 func get_zone_display_name(pos: Vector3) -> String:
 	if is_position_in_black_vault(pos):
 		return "DARKENED TRAINING CHAMBER (POWER OUT)"
-	if pos.z >= 52.0 and absf(pos.x) <= 16.0:
+	if pos.z >= 62.0 and absf(pos.x) <= 16.0:
 		return "PROCESSIONAL CAUSEWAY"
-	if pos.z >= 28.0 and pos.x >= 26.0:
+	if pos.z >= 38.0 and pos.x >= 32.0:
 		return "EAST LAAT LANDING PAD"
-	if pos.z >= 28.0 and pos.x <= -26.0:
+	if pos.z >= 38.0 and pos.x <= -32.0:
 		return "WEST MEMORIAL COURTYARD"
-	if pos.z >= 28.0:
+	if pos.z >= 38.0:
 		return "EXTERIOR NIGHT TERRACE"
-	if pos.z <= -28.0 and absf(pos.x) <= 14.0:
+	if pos.z <= -38.0 and absf(pos.x) <= 14.0:
 		return "HIGH COUNCIL CHAMBER"
-	if pos.x >= 44.0 and pos.z >= -18.0 and pos.z <= 18.0:
+	if pos.x >= 50.0 and pos.z >= -18.0 and pos.z <= 18.0:
 		return "EAST TRAINING DOJO"
-	if pos.x >= 14.0 and pos.z <= -18.0:
+	if pos.x >= 20.0 and pos.z <= -18.0:
 		return "ROOM OF A THOUSAND FOUNTAINS"
-	if pos.x >= 14.0 and pos.z >= 18.0:
+	if pos.x >= 20.0 and pos.z >= 18.0:
 		return "SOUTHEAST GUARDHOUSE"
-	if pos.x >= 14.0:
+	if pos.x >= 20.0:
 		return "JEDI ARCHIVES"
-	if pos.x <= -42.0 and pos.z >= -18.0 and pos.z <= 18.0:
+	if pos.x <= -48.0 and pos.z >= -18.0 and pos.z <= 18.0:
 		return "WEST SANCTUM & HEALING HALLS"
-	if pos.x <= -14.0 and pos.z <= -18.0:
+	if pos.x <= -20.0 and pos.z <= -18.0:
 		return "NORTHWEST REFLECTION ROTUNDA"
-	if pos.x <= -14.0 and pos.z >= 18.0:
+	if pos.x <= -20.0 and pos.z >= 18.0:
 		return "SOUTHWEST SHADOW GALLERY"
-	if pos.x <= -14.0 and pos.z < 0.0:
+	if pos.x <= -20.0 and pos.z < 0.0:
 		return "HOLOMAP AMPHITHEATER"
-	if pos.x <= -14.0:
+	if pos.x <= -20.0:
 		return "DARK MEDITATION CLOISTERS"
 	return "GRAND PROCESSIONAL HALL"
 
@@ -537,33 +539,34 @@ func _setup_coruscant_night_atmosphere() -> void:
 	var accent_root := _get_or_create_node("ArchitecturalLights", Node3D) as Node3D
 	if accent_root.get_child_count() == 0:
 		var accents := [
-			# Grand Hall (3 warm amber)
-			{"pos": Vector3(0.0, 8.8, -14.0), "color": Color(1.0, 0.72, 0.42), "energy": 4.8, "range": 32.0, "atten": 1.18},
-			{"pos": Vector3(0.0, 8.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 4.8, "range": 32.0, "atten": 1.18},
-			{"pos": Vector3(0.0, 8.8, 18.0),  "color": Color(1.0, 0.72, 0.42), "energy": 4.8, "range": 32.0, "atten": 1.18},
-			# Archives (2 cool cyan moonlight)
-			{"pos": Vector3(26.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 4.1, "range": 32.0, "atten": 1.18},
-			{"pos": Vector3(38.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 4.1, "range": 32.0, "atten": 1.18},
-			# High Council Chamber (Ref #21 moody storm moonlight + warm amber city bounce)
-			{"pos": Vector3(0.0, 5.8, -48.0), "color": Color(0.48, 0.66, 0.98), "energy": 5.4, "range": 28.0, "atten": 1.04},
-			{"pos": Vector3(0.0, 6.4, -55.0), "color": Color(0.58, 0.76, 1.0),  "energy": 6.6, "range": 32.0, "atten": 0.96},
-			{"pos": Vector3(0.0, 2.4, -44.0), "color": Color(1.0, 0.56, 0.24),  "energy": 3.0, "range": 20.0, "atten": 1.16},
-			# Map Room / Dark Cloisters (subtle cool fill keeps dark stealth atmospheric without crushing blacks)
-			{"pos": Vector3(-26.0, 6.2, -9.0), "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
-			{"pos": Vector3(-26.0, 6.2, 9.0),  "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
+			# Enlarged Grand Hall (40m x 76m x 27.4m — 3 warm nave accents + South entrance firelight fill)
+			{"pos": Vector3(0.0, 9.8, -20.0), "color": Color(1.0, 0.72, 0.42), "energy": 5.4, "range": 38.0, "atten": 1.15},
+			{"pos": Vector3(0.0, 9.8, 2.0),   "color": Color(1.0, 0.72, 0.42), "energy": 5.4, "range": 38.0, "atten": 1.15},
+			{"pos": Vector3(0.0, 9.8, 22.0),  "color": Color(1.0, 0.72, 0.42), "energy": 5.4, "range": 38.0, "atten": 1.15},
+			{"pos": Vector3(0.0, 4.2, 33.0),  "color": Color(1.0, 0.48, 0.16), "energy": 6.4, "range": 28.0, "atten": 1.18},
+			# Archives (+6 X)
+			{"pos": Vector3(32.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 4.1, "range": 32.0, "atten": 1.18},
+			{"pos": Vector3(44.0, 7.6, 0.0),  "color": Color(0.42, 0.78, 1.0), "energy": 4.1, "range": 32.0, "atten": 1.18},
+			# High Council Chamber (+10 Y Blender = -10 Z Godot)
+			{"pos": Vector3(0.0, 5.8, -58.0), "color": Color(0.48, 0.66, 0.98), "energy": 5.4, "range": 28.0, "atten": 1.04},
+			{"pos": Vector3(0.0, 6.4, -65.0), "color": Color(0.58, 0.76, 1.0),  "energy": 6.6, "range": 32.0, "atten": 0.96},
+			{"pos": Vector3(0.0, 2.4, -54.0), "color": Color(1.0, 0.56, 0.24),  "energy": 3.0, "range": 20.0, "atten": 1.16},
+			# Map Room / Dark Cloisters (-6 X)
+			{"pos": Vector3(-32.0, 6.2, -9.0), "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
+			{"pos": Vector3(-32.0, 6.2, 9.0),  "color": Color(0.45, 0.56, 0.78), "energy": 2.2, "range": 24.0, "atten": 1.25},
 			# Exterior Terrace + expanded Causeway, East LAAT Pad & West Memorial Courtyard warm fills
-			{"pos": Vector3(-10.0, 7.2, 40.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
-			{"pos": Vector3(10.0, 7.2, 40.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
-			{"pos": Vector3(0.0, 6.2, 70.0),   "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
-			{"pos": Vector3(54.0, 6.8, 50.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
-			{"pos": Vector3(-54.0, 6.8, 49.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
-			# East Training Dojo & Room of a Thousand Fountains
-			{"pos": Vector3(58.0, 8.2, 0.0),   "color": Color(1.0, 0.78, 0.52),  "energy": 6.2, "range": 28.0, "atten": 1.15},
-			{"pos": Vector3(25.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
-			{"pos": Vector3(42.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
-			# West Sanctum Healing Halls & NW Reflection Rotunda (ranges stop strictly clear of Black Vault below Y=-1.0!)
-			{"pos": Vector3(-58.0, 6.8, -10.5),"color": Color(0.94, 0.84, 0.68), "energy": 4.6, "range": 14.0, "atten": 1.25},
-			{"pos": Vector3(-34.0, 7.2, -31.5),"color": Color(0.52, 0.78, 1.0),  "energy": 5.4, "range": 22.0, "atten": 1.18},
+			{"pos": Vector3(-12.0, 7.2, 50.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
+			{"pos": Vector3(12.0, 7.2, 50.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.4, "range": 38.0, "atten": 1.10},
+			{"pos": Vector3(0.0, 6.2, 80.0),   "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
+			{"pos": Vector3(60.0, 6.8, 60.0),  "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
+			{"pos": Vector3(-60.0, 6.8, 59.0), "color": Color(0.95, 0.74, 0.48), "energy": 5.2, "range": 36.0, "atten": 1.12},
+			# East Training Dojo & Room of a Thousand Fountains (+6 X)
+			{"pos": Vector3(64.0, 8.2, 0.0),   "color": Color(1.0, 0.78, 0.52),  "energy": 6.2, "range": 28.0, "atten": 1.15},
+			{"pos": Vector3(31.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
+			{"pos": Vector3(48.5, 6.2, -26.0), "color": Color(0.42, 0.80, 0.96), "energy": 4.2, "range": 22.0, "atten": 1.18},
+			# West Sanctum Healing Halls & NW Reflection Rotunda (-6 X, ranges clear of Black Vault below Y=-1.0!)
+			{"pos": Vector3(-64.0, 6.8, -10.5),"color": Color(0.94, 0.84, 0.68), "energy": 4.6, "range": 14.0, "atten": 1.25},
+			{"pos": Vector3(-40.0, 7.2, -31.5),"color": Color(0.52, 0.78, 1.0),  "energy": 5.4, "range": 22.0, "atten": 1.18},
 		]
 		for i in accents.size():
 			var spec: Dictionary = accents[i]
@@ -584,18 +587,18 @@ func _setup_coruscant_night_atmosphere() -> void:
 		var hero_spots := [
 			{
 				"name": "HeroSpot_GrandHall",
-				"pos": Vector3(0.0, 12.5, 4.0),
-				"target": Vector3(0.0, 0.0, -4.0),
+				"pos": Vector3(0.0, 14.5, 6.0),
+				"target": Vector3(0.0, 0.0, -6.0),
 				"color": Color(1.0, 0.74, 0.46),
-				"energy": 12.5,
-				"range": 36.0,
-				"angle": 48.0,
+				"energy": 14.0,
+				"range": 44.0,
+				"angle": 52.0,
 				"fog": 1.4,
 			},
 			{
 				"name": "HeroSpot_ArchivesRose",
-				"pos": Vector3(30.0, 11.5, -16.0),
-				"target": Vector3(30.0, 0.5, 2.0),
+				"pos": Vector3(36.0, 11.5, -16.0),
+				"target": Vector3(36.0, 0.5, 2.0),
 				"color": Color(0.48, 0.80, 1.0),
 				"energy": 13.5,
 				"range": 40.0,
@@ -604,8 +607,8 @@ func _setup_coruscant_night_atmosphere() -> void:
 			},
 			{
 				"name": "HeroSpot_CouncilStorm",
-				"pos": Vector3(0.0, 8.6, -52.5),
-				"target": Vector3(0.0, 0.4, -42.5),
+				"pos": Vector3(0.0, 8.6, -62.5),
+				"target": Vector3(0.0, 0.4, -52.5),
 				"color": Color(0.56, 0.76, 1.0),
 				"energy": 12.0,
 				"range": 30.0,
@@ -829,6 +832,7 @@ func _load_layout_data() -> void:
 	black_vault_zones.clear()
 	_sparking_cable_specs.clear()
 	_explore_npcs.clear()
+	_fallen_casualties.clear()
 	_cover_anchors.clear()
 
 	var loaded := false
@@ -937,6 +941,11 @@ func _parse_layout_dict(data: Dictionary) -> void:
 		for raw_npc in data["explore_npcs"]:
 			if raw_npc is Dictionary:
 				_explore_npcs.append((raw_npc as Dictionary).duplicate(true))
+
+	if data.has("fallen_casualties") and data["fallen_casualties"] is Array:
+		for raw_cas in data["fallen_casualties"]:
+			if raw_cas is Dictionary:
+				_fallen_casualties.append((raw_cas as Dictionary).duplicate(true))
 
 	if data.has("holomap_center"):
 		var raw_holo: Variant = data["holomap_center"]
@@ -1052,13 +1061,21 @@ func _build_fallback_layout_dict() -> Dictionary:
 
 	return {
 		"jedi_spawns": [
-			{"pos": [0.0, 0.4, -22.0], "yaw": 0.0},
-			{"pos": [26.8, 4.6, -8.2], "yaw": -PI * 0.5},
-			{"pos": [0.0, 1.2, -39.0], "yaw": 0.0},
-			{"pos": [-24.5, 0.1, -8.5], "yaw": PI * 0.5},
+			{"pos": [0.0, 0.4, -29.5], "yaw": 0.0},
+			{"pos": [32.8, 4.6, -8.2], "yaw": -PI * 0.5},
+			{"pos": [0.0, 1.2, -49.0], "yaw": 0.0},
+			{"pos": [-30.5, 0.1, -8.5], "yaw": PI * 0.5},
 		],
 		"trooper_spawns": trooper_spawns,
-		"holomap_center": [-28.0, 1.35, -4.0],
+		"holomap_center": [-34.0, 1.35, -9.2],
+		"fallen_casualties": [
+			{"id": "fallen_trooper_01", "team": "trooper", "pos": [-2.6, 0.40, 34.2], "yaw_deg": 42.0, "skin": "standard_501st"},
+			{"id": "fallen_trooper_02", "team": "trooper", "pos": [3.4, 0.40, 31.6], "yaw_deg": -128.0, "skin": "appo"},
+			{"id": "fallen_trooper_03", "team": "trooper", "pos": [7.2, 0.00, 30.2], "yaw_deg": 96.0, "skin": "dogma"},
+			{"id": "fallen_jedi_01", "team": "jedi", "pos": [1.8, 0.40, 28.6], "yaw_deg": 162.0, "body": "male", "head": "mh_male_elder", "hair": "long_master", "hair_color_index": 5, "wear_robe": true, "hilt": "master"},
+			{"id": "fallen_jedi_02", "team": "jedi", "pos": [-7.4, 0.00, 27.8], "yaw_deg": -64.0, "body": "female", "head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": false, "hilt": "consular"},
+			{"id": "fallen_jedi_03", "team": "jedi", "pos": [-2.1, 0.40, 21.8], "yaw_deg": 18.0, "body": "armored", "head": "mh_male_young", "hair": "short_knight", "hair_color_index": 1, "wear_robe": true, "hilt": "guardian"},
+		],
 		"dark_stealth_zones": [
 			{"min": [-44.0, -1.0, -24.0], "max": [-16.0, 8.0, 14.0]},
 			{"min": [16.0, -1.0, 4.0], "max": [44.0, 8.0, 18.0]},
@@ -1642,6 +1659,163 @@ func _animate_fires() -> void:
 		fl.light_energy = maxf(0.4, base * wave)
 
 
+func _spawn_fallen_battlefield_casualties() -> void:
+	var old_root := get_node_or_null("FallenCasualties")
+	if old_root != null:
+		remove_child(old_root)
+		old_root.queue_free()
+	var container := Node3D.new()
+	container.name = "FallenCasualties"
+	add_child(container)
+	if GameConfig.is_explore_mode():
+		return
+
+	var headless := DisplayServer.get_name() == "headless"
+	var specs := _fallen_casualties
+	if specs.is_empty():
+		specs = [
+			{"id": "fallen_trooper_01", "team": "trooper", "pos": [-2.6, 0.40, 34.2], "yaw_deg": 42.0, "skin": "standard_501st"},
+			{"id": "fallen_trooper_02", "team": "trooper", "pos": [3.4, 0.40, 31.6], "yaw_deg": -128.0, "skin": "appo"},
+			{"id": "fallen_trooper_03", "team": "trooper", "pos": [7.2, 0.00, 30.2], "yaw_deg": 96.0, "skin": "dogma"},
+			{"id": "fallen_jedi_01", "team": "jedi", "pos": [1.8, 0.40, 28.6], "yaw_deg": 162.0, "body": "male", "head": "mh_male_elder", "hair": "long_master", "hair_color_index": 5, "wear_robe": true, "hilt": "master"},
+			{"id": "fallen_jedi_02", "team": "jedi", "pos": [-7.4, 0.00, 27.8], "yaw_deg": -64.0, "body": "female", "head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": false, "hilt": "consular"},
+			{"id": "fallen_jedi_03", "team": "jedi", "pos": [-2.1, 0.40, 21.8], "yaw_deg": 18.0, "body": "armored", "head": "mh_male_young", "hair": "short_knight", "hair_color_index": 1, "wear_robe": true, "hilt": "guardian"},
+		]
+
+	for i in specs.size():
+		var spec: Dictionary = specs[i]
+		var cid := str(spec.get("id", "fallen_%d" % i))
+		var team := str(spec.get("team", "trooper"))
+		var marker := Node3D.new()
+		marker.name = cid
+		marker.position = _parse_vec3(spec.get("pos", [0.0, 0.0, 30.0]))
+		marker.rotation.y = deg_to_rad(float(spec.get("yaw_deg", 0.0)))
+		marker.set_meta("casualty_team", team)
+		marker.set_meta("casualty_id", cid)
+		container.add_child(marker)
+		if headless:
+			continue
+
+		if team == "trooper":
+			var skin_entry := GameConfig.get_clone_skin_entry(str(spec.get("skin", "standard_501st")))
+			var glb_path := str(skin_entry.get("glb_path", "res://assets/characters/clone_501st.glb"))
+			if not ResourceLoader.exists(glb_path):
+				glb_path = "res://assets/characters/clone_501st.glb"
+			var packed := load(glb_path) as PackedScene if ResourceLoader.exists(glb_path) else null
+			if packed != null:
+				var body := packed.instantiate() as Node3D
+				if body != null:
+					body.name = "Body"
+					marker.add_child(body)
+					TrooperController.apply_skin_textures_to(body, skin_entry)
+					_pose_static_death_frame(body, "res://assets/animations/trooper_anim_lib.glb", "trooper_death")
+			var blaster_path := "res://assets/weapons/dc15s_blaster.glb"
+			if ResourceLoader.exists(blaster_path):
+				var bp := (load(blaster_path) as PackedScene).instantiate() as Node3D
+				if bp != null:
+					bp.name = "DroppedBlaster"
+					bp.position = Vector3(0.58, 0.05, 0.28)
+					bp.rotation_degrees = Vector3(8.0, 38.0, 86.0)
+					marker.add_child(bp)
+		else:
+			var app := JediAppearance.new()
+			app.name = "Appearance"
+			app.show_lightsaber = false
+			marker.add_child(app)
+			var wear_robe := bool(spec.get("wear_robe", true))
+			var prof := GameConfig.sanitize_jedi_profile({
+				"body": str(spec.get("body", "male")),
+				"head": str(spec.get("head", "human_male_a")),
+				"hair": str(spec.get("hair", "default")),
+				"hair_color_index": int(spec.get("hair_color_index", 1)),
+				"wear_robe": wear_robe,
+				"hood": "down" if wear_robe else "none",
+				"hilt": str(spec.get("hilt", "guardian")),
+				"blade_color": str(spec.get("blade_color", "blue")),
+			})
+			app.apply_profile(prof)
+			if app.body_root != null:
+				_pose_static_death_frame(app.body_root, "res://assets/animations/jedi_anim_lib.glb", "jedi_death")
+			var hilt_path := app.get_hilt_scene_path()
+			if not hilt_path.is_empty() and ResourceLoader.exists(hilt_path):
+				var hp := (load(hilt_path) as PackedScene).instantiate() as Node3D
+				if hp != null:
+					hp.name = "DroppedHilt"
+					hp.position = Vector3(-0.52, 0.03, 0.36)
+					hp.rotation_degrees = Vector3(88.0, 24.0, 12.0)
+					marker.add_child(hp)
+
+		for col_node in marker.find_children("*", "CollisionObject3D", true, false):
+			col_node.queue_free()
+		marker.process_mode = Node.PROCESS_MODE_DISABLED
+
+
+func _pose_static_death_frame(model_root: Node3D, anim_lib_path: String, clip_name: String) -> void:
+	if not ResourceLoader.exists(anim_lib_path):
+		return
+	var lib_scene := load(anim_lib_path) as PackedScene
+	if lib_scene == null:
+		return
+	var lib_inst := lib_scene.instantiate()
+	var src_ap := lib_inst.find_child("*", true, false) as AnimationPlayer
+	if src_ap == null:
+		for ch in lib_inst.find_children("*", "AnimationPlayer", true, false):
+			src_ap = ch as AnimationPlayer
+			break
+	if src_ap == null:
+		lib_inst.free()
+		return
+	var chosen := ""
+	for aname in src_ap.get_animation_list():
+		var s := String(aname)
+		if s == clip_name or s.ends_with("/" + clip_name) or s.contains(clip_name):
+			chosen = s
+			break
+	if chosen.is_empty():
+		lib_inst.free()
+		return
+	var anim := src_ap.get_animation(chosen)
+	if anim == null:
+		lib_inst.free()
+		return
+	var skel: Skeleton3D = null
+	for ch in model_root.find_children("*", "Skeleton3D", true, false):
+		skel = ch as Skeleton3D
+		break
+	if skel == null:
+		lib_inst.free()
+		return
+	var prefix := str(model_root.get_path_to(skel))
+	var anim_dup := anim.duplicate(true) as Animation
+	lib_inst.free()
+	var i := anim_dup.get_track_count() - 1
+	while i >= 0:
+		var ttype := anim_dup.track_get_type(i)
+		var path: NodePath = anim_dup.track_get_path(i)
+		var is_bone_track := (ttype == Animation.TYPE_POSITION_3D or ttype == Animation.TYPE_ROTATION_3D or ttype == Animation.TYPE_SCALE_3D) and path.get_subname_count() > 0
+		if not is_bone_track:
+			anim_dup.remove_track(i)
+			i -= 1
+			continue
+		var bone := String(path.get_subname(path.get_subname_count() - 1))
+		if skel.find_bone(bone) == -1:
+			anim_dup.remove_track(i)
+		else:
+			anim_dup.track_set_path(i, NodePath("%s:%s" % [prefix, bone]))
+		i -= 1
+	var ap := AnimationPlayer.new()
+	ap.name = "DeathPosePlayer"
+	model_root.add_child(ap)
+	var alib := AnimationLibrary.new()
+	alib.add_animation(clip_name, anim_dup)
+	ap.add_animation_library("", alib)
+	ap.root_node = NodePath("..")
+	ap.play(clip_name, 0.0)
+	ap.seek(maxf(0.0, anim_dup.length - 0.02), true)
+	ap.advance(0.0)
+	ap.pause()
+
+
 func _spawn_sparking_cables() -> void:
 	_sparking_cables.clear()
 	var old_root := _vfx_root.get_node_or_null("SparkingCables")
@@ -1650,7 +1824,7 @@ func _spawn_sparking_cables() -> void:
 	var specs := _sparking_cable_specs
 	if specs.is_empty():
 		specs = [
-			{"id": "cable_training_main", "pos": Vector3(-40.2, -4.35, 8.4), "dir": Vector3(0.0, -1.0, 0.0), "range": 11.5, "peak_energy": 6.8},
+			{"id": "cable_training_main", "pos": Vector3(-46.2, -4.35, 8.4), "dir": Vector3(0.0, -1.0, 0.0), "range": 11.5, "peak_energy": 6.8},
 		]
 	var container := Node3D.new()
 	container.name = "SparkingCables"
@@ -1898,13 +2072,13 @@ func _setup_reflection_probes() -> void:
 	if probe_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "Probe_GrandHall", "pos": Vector3(0.0, 5.5, 2.0), "size": Vector3(28.0, 14.0, 54.0)},
-		{"name": "Probe_Archives", "pos": Vector3(30.0, 5.5, 0.0), "size": Vector3(32.0, 14.0, 42.0)},
-		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -45.0), "size": Vector3(26.0, 12.0, 26.0)},
-		{"name": "Probe_MapRoom", "pos": Vector3(-28.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0)},
-		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 56.0), "size": Vector3(140.0, 20.0, 66.0)},
-		{"name": "Probe_EastTraining", "pos": Vector3(54.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 68.0)},
-		{"name": "Probe_WestSanctum", "pos": Vector3(-48.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 66.0)},
+		{"name": "Probe_GrandHall", "pos": Vector3(0.0, 7.5, 0.0), "size": Vector3(42.0, 26.0, 78.0)},
+		{"name": "Probe_Archives", "pos": Vector3(36.0, 5.5, 0.0), "size": Vector3(32.0, 14.0, 42.0)},
+		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -55.0), "size": Vector3(26.0, 12.0, 26.0)},
+		{"name": "Probe_MapRoom", "pos": Vector3(-34.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0)},
+		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 66.0), "size": Vector3(152.0, 20.0, 68.0)},
+		{"name": "Probe_EastTraining", "pos": Vector3(60.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 78.0)},
+		{"name": "Probe_WestSanctum", "pos": Vector3(-54.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 78.0)},
 	]
 	if not (_is_quest_mobile or GameConfig.is_mobile_renderer()):
 		for spec in specs:
@@ -1921,7 +2095,7 @@ func _setup_reflection_probes() -> void:
 			probe_root.add_child(rp)
 	var bv := ReflectionProbe.new()
 	bv.name = "Probe_BlackVault"
-	bv.position = Vector3(-47.0, -3.8, 7.0)
+	bv.position = Vector3(-53.0, -3.8, 7.0)
 	bv.size = Vector3(48.0, 6.4, 44.0)
 	bv.interior = true
 	bv.box_projection = true
@@ -2018,14 +2192,14 @@ func _setup_acoustic_zones() -> void:
 	if zone_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 8.0, 0.0), "size": Vector3(28.0, 16.0, 56.0), "bus": "SFX_Cathedral_Hall", "amount": 0.18, "uniformity": 0.22},
-		{"name": "AcousticZone_Archives", "center": Vector3(29.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.16, "uniformity": 0.20},
-		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -40.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.25},
-		{"name": "AcousticZone_MapRoom", "center": Vector3(-28.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.15, "uniformity": 0.18},
-		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 56.0), "size": Vector3(138.0, 22.0, 64.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
-		{"name": "AcousticZone_EastTraining", "center": Vector3(44.0, 6.5, -7.0), "size": Vector3(58.0, 13.5, 70.0), "bus": "SFX_Cathedral_Hall", "amount": 0.17, "uniformity": 0.22},
-		{"name": "AcousticZone_WestSanctum", "center": Vector3(-44.0, 6.0, -7.0), "size": Vector3(58.0, 12.0, 70.0), "bus": "SFX_Cloister", "amount": 0.16, "uniformity": 0.20},
-		{"name": "AcousticZone_BlackVault", "center": Vector3(-47.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.22, "uniformity": 0.24},
+		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.24},
+		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.16, "uniformity": 0.20},
+		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.25},
+		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.15, "uniformity": 0.18},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
+		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.17, "uniformity": 0.22},
+		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.16, "uniformity": 0.20},
+		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.22, "uniformity": 0.24},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -2312,10 +2486,10 @@ func _setup_navigation() -> void:
 	if DisplayServer.get_name() == "headless":
 		# Lightweight flat walkable fallback polygon so headless tests never hang on baking
 		nav_mesh.vertices = PackedVector3Array([
-			Vector3(-76.0, 0.05, -56.0),
-			Vector3(76.0, 0.05, -56.0),
-			Vector3(76.0, 0.05, 88.0),
-			Vector3(-76.0, 0.05, 88.0),
+			Vector3(-82.0, 0.05, -66.0),
+			Vector3(82.0, 0.05, -66.0),
+			Vector3(82.0, 0.05, 98.0),
+			Vector3(-82.0, 0.05, 98.0),
 		])
 		nav_mesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))
 		TrooperAI.set_nav_baked(true)

@@ -82,6 +82,11 @@ var _trooper_fields: VBoxContainer
 var _lbl_body_val: Label
 var _lbl_head_val: Label
 var _lbl_head_species: Label
+var _lbl_hair_val: Label
+var _lbl_hair_hint: Label
+var _btn_hair_prev: Button
+var _btn_hair_next: Button
+var _hair_swatch_btns: Array[Button] = []
 var _lbl_robe_val: Label
 var _lbl_hood_val: Label
 var _btn_hood_prev: Button
@@ -1252,13 +1257,39 @@ func _build_ui() -> void:
 	_lbl_body_val = body_row["label"]
 	_first_focus_btn = body_row["next_btn"]
 
-	# 2. Jedi Head selector (Obi-Wan Kenobi, Anakin Skywalker, Mace Windu, Armored Jedi Helmet)
+	# 2. Jedi Head selector (4 canon + 6 CC0 MakeHuman heads)
 	var head_row := _add_cycle_selector(_jedi_fields, "JEDI HEAD (%d)" % GameConfig.HEAD_CATALOG.size(), func(dir: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, dir))
 	_lbl_head_val = head_row["label"]
 	_lbl_head_species = Label.new()
 	_lbl_head_species.add_theme_font_size_override("font_size", 11)
 	_lbl_head_species.add_theme_color_override("font_color", COL_CYAN)
 	_jedi_fields.add_child(_lbl_head_species)
+
+	# 2b. Modular Hairstyle selector (8 options) & 6 Hair Color swatches
+	var hair_row := _add_cycle_selector(_jedi_fields, "HAIRSTYLE (%d)" % GameConfig.HAIR_CATALOG.size(), func(dir: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, dir))
+	_lbl_hair_val = hair_row["label"]
+	_btn_hair_prev = hair_row["prev_btn"]
+	_btn_hair_next = hair_row["next_btn"]
+	_lbl_hair_hint = Label.new()
+	_lbl_hair_hint.add_theme_font_size_override("font_size", 11)
+	_lbl_hair_hint.add_theme_color_override("font_color", COL_MUTED)
+	_jedi_fields.add_child(_lbl_hair_hint)
+
+	var hair_col_row := HBoxContainer.new()
+	hair_col_row.add_theme_constant_override("separation", 6)
+	_jedi_fields.add_child(hair_col_row)
+	_hair_swatch_btns.clear()
+	for hi in GameConfig.HAIR_COLORS.size():
+		var hcol: Color = GameConfig.HAIR_COLORS[hi]
+		var hsw := Button.new()
+		hsw.custom_minimum_size = Vector2(0, 26)
+		hsw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hsw.focus_mode = Control.FOCUS_ALL
+		hsw.tooltip_text = str(GameConfig.HAIR_COLOR_NAMES[hi]) if hi < GameConfig.HAIR_COLOR_NAMES.size() else ("Hair Color %d" % (hi + 1))
+		hsw.pressed.connect(func(): _select_hair_color(hi))
+		_style_swatch_button(hsw, hcol, false)
+		hair_col_row.add_child(hsw)
+		_hair_swatch_btns.append(hsw)
 
 	# 3. Outer Robe (Full Cloak / Tunic Only)
 	var robe_mode_row := _add_cycle_selector(_jedi_fields, "OUTER ROBE", func(_dir: int): _toggle_wear_robe())
@@ -1556,6 +1587,11 @@ func _add_cycle_selector(parent: VBoxContainer, caption: String, on_step: Callab
 func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 	if key == "hood" and not bool(_working_profile.get("wear_robe", true)):
 		return
+	if key == "hair":
+		var h_id := str(_working_profile.get("head", "human_male_a"))
+		var hood_blocks := bool(_working_profile.get("wear_robe", true)) and str(_working_profile.get("hood", "up")) == "up"
+		if not GameConfig.head_supports_modular_hair(h_id) or hood_blocks:
+			return
 	_push_undo()
 	var current_id := str(_working_profile.get(key, catalog[0]["id"]))
 	var idx := 0
@@ -1565,7 +1601,34 @@ func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 			break
 	var next_idx := (idx + step + catalog.size()) % catalog.size()
 	_working_profile[key] = str(catalog[next_idx]["id"])
+	if key == "head":
+		var next_head: Dictionary = catalog[next_idx]
+		if bool(next_head.get("supports_modular_hair", false)) and str(_working_profile.get("hair", "default")) == "default":
+			_working_profile["hair_color_index"] = int(next_head.get("default_hair_color_index", 1))
 	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_preview()
+
+
+func _select_hair_color(index: int) -> void:
+	var h_id := str(_working_profile.get("head", "human_male_a"))
+	var hood_blocks := bool(_working_profile.get("wear_robe", true)) and str(_working_profile.get("hood", "up")) == "up"
+	if not GameConfig.head_supports_modular_hair(h_id) or hood_blocks:
+		return
+	_push_undo()
+	_working_profile["hair_color_index"] = clampi(index, 0, GameConfig.HAIR_COLORS.size() - 1)
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_preview()
+
+
+## Public helper (used by capture_views.gd and automated tests) to set head, hairstyle & hair color live.
+func set_jedi_head_and_hair(head_id: String, hair_id: String, color_idx: int = -1) -> void:
+	_push_undo()
+	_working_profile["head"] = head_id
+	_working_profile["hair"] = hair_id
+	if color_idx >= 0:
+		_working_profile["hair_color_index"] = clampi(color_idx, 0, GameConfig.HAIR_COLORS.size() - 1)
 	_refresh_ui_values()
 	_rebuild_preview()
 
@@ -1740,6 +1803,34 @@ func _refresh_ui_values() -> void:
 		str(head_entry.get("gender", "male")).to_upper(),
 	]
 	var wear_robe := bool(_working_profile.get("wear_robe", true))
+	var head_id := str(_working_profile.get("head", "human_male_a"))
+	var supports_hair := GameConfig.head_supports_modular_hair(head_id)
+	var hood_hides_hair := wear_robe and str(_working_profile.get("hood", "up")) == "up"
+	var hair_enabled := supports_hair and not hood_hides_hair
+	var hair_entry := GameConfig.find_entry(GameConfig.HAIR_CATALOG, str(_working_profile.get("hair", "default")))
+	var hair_col_idx := clampi(int(_working_profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
+	if is_instance_valid(_lbl_hair_val):
+		if not supports_hair:
+			_lbl_hair_val.text = "Built-in Hair / Helmet"
+		elif hood_hides_hair:
+			_lbl_hair_val.text = "Hidden Under Hood"
+		else:
+			_lbl_hair_val.text = str(hair_entry["name"])
+	if is_instance_valid(_lbl_hair_hint):
+		if not supports_hair:
+			_lbl_hair_hint.text = "Select one of the 6 MakeHuman CC0 heads to customize hair."
+		elif hood_hides_hair:
+			_lbl_hair_hint.text = "Lower hood or remove outer robe to display modular hair."
+		else:
+			_lbl_hair_hint.text = "Hair Color: %s  •  CC0 MakeHuman" % str(GameConfig.HAIR_COLOR_NAMES[hair_col_idx])
+	if is_instance_valid(_btn_hair_prev):
+		_btn_hair_prev.disabled = not hair_enabled
+	if is_instance_valid(_btn_hair_next):
+		_btn_hair_next.disabled = not hair_enabled
+	for hi in _hair_swatch_btns.size():
+		var hsw := _hair_swatch_btns[hi]
+		hsw.disabled = not hair_enabled
+		_style_swatch_button(hsw, GameConfig.HAIR_COLORS[hi], hi == hair_col_idx and hair_enabled)
 	if is_instance_valid(_lbl_robe_val):
 		_lbl_robe_val.text = "Worn (Full Cloak)" if wear_robe else "No Robe (Tunic Only)"
 	if wear_robe:

@@ -1,10 +1,15 @@
 {
-  "version": "1.7.0",
+  "version": "1.9.0",
   "map_name": "Coruscant Jedi Temple (Night - Order 66)",
   "map_metrics": {
     "original_area_m2": 5350,
-    "expanded_area_m2": 14430,
-    "expansion_ratio": 2.7
+    "expanded_area_m2": 16620,
+    "expansion_ratio": 3.11,
+    "grand_hall_m": [
+      40.0,
+      76.0,
+      27.4
+    ]
   },
   "coordinate_system": {
     "space": "Godot 4.8 Y-up right-handed",
@@ -21,14 +26,14 @@
       "glb": "res://assets/environment/temple_grand_hall.glb",
       "aabb": {
         "min": [
-          -14.0,
+          -20.0,
           0.0,
-          -28.0
+          -38.0
         ],
         "max": [
-          14.0,
-          16.0,
-          28.0
+          20.0,
+          27.4,
+          38.0
         ]
       }
     },
@@ -36,12 +41,12 @@
       "glb": "res://assets/environment/temple_archives.glb",
       "aabb": {
         "min": [
-          14.0,
+          20.0,
           0.0,
           -18.0
         ],
         "max": [
-          44.0,
+          50.0,
           14.0,
           18.0
         ]
@@ -53,12 +58,12 @@
         "min": [
           -11.0,
           0.4,
-          -53.0
+          -63.0
         ],
         "max": [
           11.0,
           17.5,
-          -28.0
+          -38.0
         ]
       }
     },
@@ -66,12 +71,12 @@
       "glb": "res://assets/environment/temple_map_room.glb",
       "aabb": {
         "min": [
-          -42.0,
+          -48.0,
           0.0,
           -18.0
         ],
         "max": [
-          -14.0,
+          -20.0,
           12.0,
           18.0
         ]
@@ -81,14 +86,14 @@
       "glb": "res://assets/environment/temple_terrace_skyline.glb",
       "aabb": {
         "min": [
-          -67.0,
+          -73.0,
           -2.4,
-          27.2
+          37.2
         ],
         "max": [
-          67.0,
-          18.0,
-          84.0
+          73.0,
+          20.0,
+          94.0
         ]
       }
     },
@@ -96,14 +101,14 @@
       "glb": "res://assets/environment/temple_east_training.glb",
       "aabb": {
         "min": [
-          14.0,
+          20.0,
           0.0,
           -42.0
         ],
         "max": [
-          72.0,
+          78.0,
           13.5,
-          27.2
+          37.2
         ]
       }
     },
@@ -111,14 +116,14 @@
       "glb": "res://assets/environment/temple_west_sanctum.glb",
       "aabb": {
         "min": [
-          -72.0,
+          -78.0,
           -6.8,
           -42.0
         ],
         "max": [
-          -14.0,
+          -20.0,
           12.0,
-          27.2
+          37.2
         ]
       }
     },
@@ -126,12 +131,12 @@
       "glb": "res://assets/environment/temple_black_vault.glb",
       "aabb": {
         "min": [
-          -70.0,
+          -76.0,
           -6.8,
           -14.0
         ],
         "max": [
-          -24.0,
+          -30.0,
           -0.85,
           28.0
         ]
@@ -148,9 +153,9 @@
       ],
       "recommended_skybox_placement": {
         "pos": [
-          198.0,
-          106.0,
-          18.0
+          206.0,
+          124.0,
+          28.0
         ],
         "rot_deg": [
           8.73,
@@ -168,7 +173,7 @@
         "archives"
       ],
       "center": [
-        14.0,
+        20.0,
         0.0,
         -0.0
       ],
@@ -181,7 +186,7 @@
         "map_room"
       ],
       "center": [
-        -14.0,
+        -20.0,
         0.0,
         -0.0
       ],
@@ -196,7 +201,7 @@
       "center": [
         0.0,
         0.4,
-        -28.0
+        -38.0
       ],
       "width": 10.0,
       "height": 7.2
@@ -209,10 +214,10 @@
       "center": [
         0.0,
         0.4,
-        28.0
+        38.0
       ],
-      "width": 11.0,
-      "height": 8.4
+      "width": 14.0,
+      "height": 9.8
     },
     {
       "connects": [
@@ -220,7 +225,7 @@
         "east_training_ne"
       ],
       "center": [
-        14.0,
+        20.0,
         0.0,
         -21.1
       ],
@@ -233,7 +238,7 @@
         "east_training_mezz"
       ],
       "center": [
-        14.0,
+        20.0,
         4.6,
         -21.1
       ],
@@ -246,7 +251,7 @@
         "east_training_se"
       ],
       "center": [
-        14.0,
+        20.0,
         0.0,
         21.1
       ],
@@ -259,7 +264,7 @@
         "west_sanctum_nw"
       ],
       "center": [
-        -14.0,
+        -20.0,
         0.0,
         -21.1
       ],
@@ -272,7 +277,7 @@
         "west_sanctum_mezz"
       ],
       "center": [
-        -14.0,
+        -20.0,
         4.6,
         -21.1
       ],
@@ -285,7 +290,7 @@
         "west_sanctum_sw"
       ],
       "center": [
-        -14.0,
+        -20.0,
         0.0,
         21.1
       ],
@@ -298,7 +303,7 @@
         "east_training_dojo"
       ],
       "center": [
-        44.0,
+        50.0,
         0.0,
         -0.0
       ],
@@ -311,7 +316,7 @@
         "fountains_west"
       ],
       "center": [
-        23.5,
+        29.5,
         0.0,
         -18.0
       ],
@@ -324,7 +329,7 @@
         "fountains_east"
       ],
       "center": [
-        35.5,
+        41.5,
         0.0,
         -18.0
       ],
@@ -337,7 +342,7 @@
         "se_guardhouse"
       ],
       "center": [
-        35.5,
+        41.5,
         0.0,
         18.0
       ],
@@ -350,7 +355,7 @@
         "fountains"
       ],
       "center": [
-        50.0,
+        56.0,
         0.0,
         -18.0
       ],
@@ -363,7 +368,7 @@
         "se_guardhouse"
       ],
       "center": [
-        47.0,
+        53.0,
         0.0,
         18.0
       ],
@@ -376,7 +381,7 @@
         "west_sanctum_rotunda"
       ],
       "center": [
-        -28.0,
+        -34.0,
         1.82,
         -18.0
       ],
@@ -389,7 +394,7 @@
         "west_sanctum_south"
       ],
       "center": [
-        -42.0,
+        -48.0,
         0.0,
         13.0
       ],
@@ -402,7 +407,7 @@
         "west_sanctum_mid"
       ],
       "center": [
-        -42.0,
+        -48.0,
         0.0,
         6.5
       ],
@@ -415,7 +420,7 @@
         "sw_shadow_gallery"
       ],
       "center": [
-        -24.5,
+        -30.5,
         0.0,
         18.0
       ],
@@ -428,7 +433,7 @@
         "black_vault_nw"
       ],
       "center": [
-        -53.5,
+        -59.5,
         -6.8,
         10.0
       ],
@@ -441,7 +446,7 @@
         "black_vault_se"
       ],
       "center": [
-        -39.0,
+        -45.0,
         -6.8,
         23.8
       ],
@@ -454,9 +459,9 @@
         "exterior_east_promenade"
       ],
       "center": [
-        35.5,
+        41.5,
         0.0,
-        27.2
+        37.2
       ],
       "width": 3.6,
       "height": 4.15
@@ -467,9 +472,9 @@
         "exterior_west_promenade"
       ],
       "center": [
-        -44.0,
+        -50.0,
         0.0,
-        27.2
+        37.2
       ],
       "width": 3.6,
       "height": 4.15
@@ -482,7 +487,7 @@
       "center": [
         0.0,
         0.0,
-        50.0
+        60.0
       ],
       "width": 18.0,
       "height": 6.0
@@ -493,9 +498,9 @@
         "east_laat_pad"
       ],
       "center": [
-        46.0,
+        52.0,
         0.0,
-        46.0
+        56.0
       ],
       "width": 8.0,
       "height": 6.0
@@ -506,9 +511,9 @@
         "west_memorial_courtyard"
       ],
       "center": [
-        -46.0,
+        -52.0,
         0.0,
-        46.0
+        56.0
       ],
       "width": 8.0,
       "height": 6.0
@@ -521,7 +526,7 @@
       "pos": [
         0.0,
         0.4,
-        -21.5
+        -29.5
       ],
       "yaw_deg": 0.0,
       "note": "Grand Hall North central walkway overlooking the South 501st breach"
@@ -530,7 +535,7 @@
       "id": "jedi_archives_mezzanine",
       "zone": "archives",
       "pos": [
-        26.8,
+        32.8,
         4.6,
         -8.2
       ],
@@ -543,7 +548,7 @@
       "pos": [
         0.0,
         1.2,
-        -39.0
+        -49.0
       ],
       "yaw_deg": 0.0,
       "note": "High Council Chamber floor center facing the ceremonial approach bridge"
@@ -552,7 +557,7 @@
       "id": "jedi_cloister_shadow",
       "zone": "map_room",
       "pos": [
-        -24.5,
+        -30.5,
         0.0,
         -8.5
       ],
@@ -567,7 +572,7 @@
       "pos": [
         -12.0,
         0.0,
-        32.0
+        42.0
       ],
       "yaw_deg": 180.0
     },
@@ -577,7 +582,7 @@
       "pos": [
         -8.0,
         0.0,
-        31.0
+        41.0
       ],
       "yaw_deg": 180.0
     },
@@ -587,7 +592,7 @@
       "pos": [
         -4.0,
         0.0,
-        30.5
+        40.5
       ],
       "yaw_deg": 180.0
     },
@@ -597,7 +602,7 @@
       "pos": [
         0.0,
         0.0,
-        30.5
+        40.5
       ],
       "yaw_deg": 180.0
     },
@@ -607,7 +612,7 @@
       "pos": [
         4.0,
         0.0,
-        30.5
+        40.5
       ],
       "yaw_deg": 180.0
     },
@@ -617,7 +622,7 @@
       "pos": [
         8.0,
         0.0,
-        31.0
+        41.0
       ],
       "yaw_deg": 180.0
     },
@@ -627,7 +632,7 @@
       "pos": [
         12.0,
         0.0,
-        32.0
+        42.0
       ],
       "yaw_deg": 180.0
     },
@@ -637,7 +642,7 @@
       "pos": [
         -15.0,
         0.0,
-        37.0
+        47.0
       ],
       "yaw_deg": 180.0
     },
@@ -647,7 +652,7 @@
       "pos": [
         -10.0,
         0.0,
-        36.5
+        46.5
       ],
       "yaw_deg": 180.0
     },
@@ -657,7 +662,7 @@
       "pos": [
         -5.0,
         0.0,
-        36.0
+        46.0
       ],
       "yaw_deg": 180.0
     },
@@ -667,7 +672,7 @@
       "pos": [
         0.0,
         0.0,
-        36.5
+        46.5
       ],
       "yaw_deg": 180.0
     },
@@ -677,7 +682,7 @@
       "pos": [
         5.0,
         0.0,
-        36.0
+        46.0
       ],
       "yaw_deg": 180.0
     },
@@ -687,7 +692,7 @@
       "pos": [
         10.0,
         0.0,
-        36.5
+        46.5
       ],
       "yaw_deg": 180.0
     },
@@ -697,7 +702,7 @@
       "pos": [
         15.0,
         0.0,
-        37.0
+        47.0
       ],
       "yaw_deg": 180.0
     },
@@ -707,7 +712,7 @@
       "pos": [
         -20.0,
         0.0,
-        41.0
+        51.0
       ],
       "yaw_deg": 180.0
     },
@@ -717,7 +722,7 @@
       "pos": [
         -16.5,
         0.0,
-        41.5
+        51.5
       ],
       "yaw_deg": 180.0
     },
@@ -727,7 +732,7 @@
       "pos": [
         -13.0,
         0.0,
-        42.0
+        52.0
       ],
       "yaw_deg": 180.0
     },
@@ -737,7 +742,7 @@
       "pos": [
         -9.5,
         0.0,
-        42.5
+        52.5
       ],
       "yaw_deg": 180.0
     },
@@ -747,7 +752,7 @@
       "pos": [
         -6.0,
         0.0,
-        43.0
+        53.0
       ],
       "yaw_deg": 180.0
     },
@@ -757,7 +762,7 @@
       "pos": [
         -3.0,
         0.0,
-        43.5
+        53.5
       ],
       "yaw_deg": 180.0
     },
@@ -767,7 +772,7 @@
       "pos": [
         -17.5,
         0.0,
-        45.0
+        55.0
       ],
       "yaw_deg": 180.0
     },
@@ -777,7 +782,7 @@
       "pos": [
         3.0,
         0.0,
-        43.5
+        53.5
       ],
       "yaw_deg": 180.0
     },
@@ -787,7 +792,7 @@
       "pos": [
         6.0,
         0.0,
-        43.0
+        53.0
       ],
       "yaw_deg": 180.0
     },
@@ -797,7 +802,7 @@
       "pos": [
         9.5,
         0.0,
-        42.5
+        52.5
       ],
       "yaw_deg": 180.0
     },
@@ -807,7 +812,7 @@
       "pos": [
         13.0,
         0.0,
-        42.0
+        52.0
       ],
       "yaw_deg": 180.0
     },
@@ -817,7 +822,7 @@
       "pos": [
         16.5,
         0.0,
-        41.5
+        51.5
       ],
       "yaw_deg": 180.0
     },
@@ -827,7 +832,7 @@
       "pos": [
         20.0,
         0.0,
-        41.0
+        51.0
       ],
       "yaw_deg": 180.0
     },
@@ -837,7 +842,7 @@
       "pos": [
         17.5,
         0.0,
-        45.0
+        55.0
       ],
       "yaw_deg": 180.0
     }
@@ -847,9 +852,9 @@
       "type": "republic_crate_low",
       "zone": "grand_hall",
       "pos": [
-        -2.4,
+        -3.1,
         0.4,
-        15.5
+        22.5
       ],
       "yaw_deg": 12.0
     },
@@ -857,9 +862,9 @@
       "type": "republic_crate_low",
       "zone": "grand_hall",
       "pos": [
-        2.4,
+        3.1,
         0.4,
-        15.5
+        22.5
       ],
       "yaw_deg": -8.0
     },
@@ -867,9 +872,9 @@
       "type": "republic_crate_low",
       "zone": "grand_hall",
       "pos": [
-        -1.8,
+        -2.2,
         0.4,
-        4.5
+        5.5
       ],
       "yaw_deg": 5.0
     },
@@ -877,9 +882,9 @@
       "type": "republic_crate_low",
       "zone": "grand_hall",
       "pos": [
-        2.1,
+        2.5,
         0.4,
-        -6.5
+        -8.5
       ],
       "yaw_deg": -14.0
     },
@@ -887,9 +892,9 @@
       "type": "republic_crate_tall",
       "zone": "grand_hall",
       "pos": [
-        -7.8,
+        -10.8,
         0.0,
-        7.5
+        11.5
       ],
       "yaw_deg": 0.0
     },
@@ -897,9 +902,9 @@
       "type": "republic_crate_tall",
       "zone": "grand_hall",
       "pos": [
-        7.8,
+        10.8,
         0.0,
-        7.5
+        11.5
       ],
       "yaw_deg": 180.0
     },
@@ -907,9 +912,9 @@
       "type": "republic_crate_tall",
       "zone": "grand_hall",
       "pos": [
-        -11.4,
+        -16.4,
         0.0,
-        12.0
+        14.0
       ],
       "yaw_deg": 90.0
     },
@@ -917,9 +922,9 @@
       "type": "republic_crate_tall",
       "zone": "grand_hall",
       "pos": [
-        11.4,
+        16.4,
         4.6,
-        -4.0
+        -5.0
       ],
       "yaw_deg": -90.0
     },
@@ -927,9 +932,9 @@
       "type": "broken_pillar_drum",
       "zone": "grand_hall",
       "pos": [
-        -1.6,
+        -2.6,
         0.4,
-        11.2
+        27.2
       ],
       "yaw_deg": 35.0
     },
@@ -937,9 +942,9 @@
       "type": "broken_pillar_drum",
       "zone": "grand_hall",
       "pos": [
-        7.2,
+        8.8,
         0.0,
-        18.5
+        28.5
       ],
       "yaw_deg": -25.0
     },
@@ -947,9 +952,9 @@
       "type": "broken_pillar_drum",
       "zone": "grand_hall",
       "pos": [
-        -7.4,
+        -10.4,
         0.0,
-        -3.2
+        -3.8
       ],
       "yaw_deg": 62.0
     },
@@ -957,9 +962,9 @@
       "type": "jedi_statue",
       "zone": "grand_hall",
       "pos": [
-        -11.8,
+        -16.8,
         0.0,
-        15.0
+        20.0
       ],
       "yaw_deg": 90.0
     },
@@ -967,9 +972,9 @@
       "type": "jedi_statue",
       "zone": "grand_hall",
       "pos": [
-        11.8,
+        16.8,
         0.0,
-        15.0
+        20.0
       ],
       "yaw_deg": -90.0
     },
@@ -977,9 +982,9 @@
       "type": "jedi_statue",
       "zone": "grand_hall",
       "pos": [
-        -11.8,
+        -16.8,
         0.0,
-        -15.0
+        -20.0
       ],
       "yaw_deg": 90.0
     },
@@ -987,9 +992,9 @@
       "type": "jedi_statue",
       "zone": "grand_hall",
       "pos": [
-        11.8,
+        16.8,
         0.0,
-        -15.0
+        -20.0
       ],
       "yaw_deg": -90.0
     },
@@ -997,9 +1002,9 @@
       "type": "temple_bench",
       "zone": "grand_hall",
       "pos": [
-        -12.2,
+        -17.2,
         0.0,
-        -9.2
+        -11.2
       ],
       "yaw_deg": 90.0
     },
@@ -1007,9 +1012,9 @@
       "type": "temple_bench",
       "zone": "grand_hall",
       "pos": [
-        12.2,
+        17.2,
         0.0,
-        -9.2
+        -11.2
       ],
       "yaw_deg": -90.0
     },
@@ -1018,8 +1023,8 @@
       "zone": "grand_hall",
       "pos": [
         0.0,
-        8.6,
-        -27.6
+        9.4,
+        -37.6
       ],
       "yaw_deg": 0.0
     },
@@ -1028,8 +1033,8 @@
       "zone": "grand_hall",
       "pos": [
         0.0,
-        9.6,
-        27.5
+        11.2,
+        37.5
       ],
       "yaw_deg": 180.0
     },
@@ -1037,9 +1042,9 @@
       "type": "burning_debris",
       "zone": "grand_hall",
       "pos": [
-        -3.2,
-        0.4,
-        21.0
+        -5.2,
+        0.0,
+        33.2
       ],
       "yaw_deg": 20.0
     },
@@ -1047,107 +1052,117 @@
       "type": "burning_debris",
       "zone": "grand_hall",
       "pos": [
-        6.8,
+        5.4,
         0.0,
-        13.5
+        32.4
       ],
       "yaw_deg": -40.0
     },
     {
-      "type": "archive_bust",
-      "zone": "archives",
+      "type": "burning_debris",
+      "zone": "grand_hall",
       "pos": [
-        21.5,
-        4.6,
-        -7.6
-      ],
-      "yaw_deg": 0.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        25.5,
-        4.6,
-        -7.6
-      ],
-      "yaw_deg": 0.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        29.5,
-        4.6,
-        -7.6
-      ],
-      "yaw_deg": 0.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        33.5,
-        4.6,
-        -7.6
-      ],
-      "yaw_deg": 0.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        37.5,
-        4.6,
-        -7.6
-      ],
-      "yaw_deg": 0.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        33.5,
-        4.6,
-        7.6
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        37.5,
-        4.6,
-        7.6
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "type": "archive_bust",
-      "zone": "archives",
-      "pos": [
-        41.0,
-        4.6,
-        7.6
-      ],
-      "yaw_deg": 180.0
-    },
-    {
-      "type": "holo_table",
-      "zone": "archives",
-      "pos": [
-        25.0,
+        -8.8,
         0.0,
-        -0.0
+        29.0
+      ],
+      "yaw_deg": 15.0
+    },
+    {
+      "type": "burning_debris",
+      "zone": "grand_hall",
+      "pos": [
+        8.8,
+        0.0,
+        26.5
+      ],
+      "yaw_deg": -28.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        27.5,
+        4.6,
+        -7.6
       ],
       "yaw_deg": 0.0
     },
     {
-      "type": "holo_table",
+      "type": "archive_bust",
       "zone": "archives",
       "pos": [
         31.5,
+        4.6,
+        -7.6
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        35.5,
+        4.6,
+        -7.6
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        39.5,
+        4.6,
+        -7.6
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        43.5,
+        4.6,
+        -7.6
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        39.5,
+        4.6,
+        7.6
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        43.5,
+        4.6,
+        7.6
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "type": "archive_bust",
+      "zone": "archives",
+      "pos": [
+        47.0,
+        4.6,
+        7.6
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "type": "holo_table",
+      "zone": "archives",
+      "pos": [
+        31.0,
         0.0,
         -0.0
       ],
@@ -1158,6 +1173,16 @@
       "zone": "archives",
       "pos": [
         37.5,
+        0.0,
+        -0.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "holo_table",
+      "zone": "archives",
+      "pos": [
+        43.5,
         0.0,
         -0.0
       ],
@@ -1167,7 +1192,7 @@
       "type": "temple_bench",
       "zone": "archives",
       "pos": [
-        28.5,
+        34.5,
         0.0,
         -2.2
       ],
@@ -1177,7 +1202,7 @@
       "type": "temple_bench",
       "zone": "archives",
       "pos": [
-        28.5,
+        34.5,
         0.0,
         2.2
       ],
@@ -1187,7 +1212,7 @@
       "type": "republic_crate_low",
       "zone": "archives",
       "pos": [
-        20.2,
+        26.2,
         0.0,
         1.5
       ],
@@ -1197,7 +1222,7 @@
       "type": "republic_crate_tall",
       "zone": "archives",
       "pos": [
-        30.2,
+        36.2,
         0.0,
         -11.0
       ],
@@ -1207,7 +1232,7 @@
       "type": "astromech_r2",
       "zone": "archives",
       "pos": [
-        34.2,
+        40.2,
         0.0,
         -1.8
       ],
@@ -1217,7 +1242,7 @@
       "type": "burning_debris",
       "zone": "archives",
       "pos": [
-        25.0,
+        31.0,
         0.0,
         9.2
       ],
@@ -1229,7 +1254,7 @@
       "pos": [
         -2.8,
         1.2,
-        -34.0
+        -44.0
       ],
       "yaw_deg": 35.0
     },
@@ -1239,7 +1264,7 @@
       "pos": [
         2.4,
         0.55,
-        -30.2
+        -40.2
       ],
       "yaw_deg": -12.0
     },
@@ -1249,7 +1274,7 @@
       "pos": [
         0.0,
         5.8,
-        -34.7
+        -44.7
       ],
       "yaw_deg": 0.0
     },
@@ -1259,7 +1284,7 @@
       "pos": [
         -3.2,
         0.78,
-        -31.4
+        -41.4
       ],
       "yaw_deg": 15.0
     },
@@ -1267,7 +1292,7 @@
       "type": "astromech_r2",
       "zone": "map_room",
       "pos": [
-        -25.6,
+        -31.6,
         0.0,
         -8.2
       ],
@@ -1277,7 +1302,7 @@
       "type": "holo_table",
       "zone": "map_room",
       "pos": [
-        -17.5,
+        -23.5,
         0.0,
         -3.2
       ],
@@ -1287,7 +1312,7 @@
       "type": "republic_crate_low",
       "zone": "map_room",
       "pos": [
-        -23.5,
+        -29.5,
         0.0,
         -2.5
       ],
@@ -1297,7 +1322,7 @@
       "type": "republic_crate_tall",
       "zone": "map_room",
       "pos": [
-        -34.5,
+        -40.5,
         0.0,
         -2.2
       ],
@@ -1307,7 +1332,7 @@
       "type": "republic_crate_low",
       "zone": "map_room",
       "pos": [
-        -24.5,
+        -30.5,
         0.0,
         11.5
       ],
@@ -1317,7 +1342,7 @@
       "type": "republic_crate_tall",
       "zone": "map_room",
       "pos": [
-        -32.0,
+        -38.0,
         0.0,
         6.2
       ],
@@ -1327,7 +1352,7 @@
       "type": "temple_bench",
       "zone": "map_room",
       "pos": [
-        -37.5,
+        -43.5,
         0.0,
         16.8
       ],
@@ -1337,7 +1362,7 @@
       "type": "broken_pillar_drum",
       "zone": "map_room",
       "pos": [
-        -29.8,
+        -35.8,
         0.0,
         14.2
       ],
@@ -1347,9 +1372,9 @@
       "type": "republic_crate_low",
       "zone": "terrace_skyline",
       "pos": [
-        -5.8,
+        -6.8,
         0.0,
-        38.0
+        48.0
       ],
       "yaw_deg": 15.0
     },
@@ -1357,9 +1382,9 @@
       "type": "republic_crate_low",
       "zone": "terrace_skyline",
       "pos": [
-        5.8,
+        6.8,
         0.0,
-        38.0
+        48.0
       ],
       "yaw_deg": -18.0
     },
@@ -1367,9 +1392,9 @@
       "type": "republic_crate_low",
       "zone": "terrace_skyline",
       "pos": [
-        -13.0,
+        -15.0,
         0.0,
-        42.5
+        52.5
       ],
       "yaw_deg": 25.0
     },
@@ -1377,9 +1402,9 @@
       "type": "republic_crate_tall",
       "zone": "terrace_skyline",
       "pos": [
-        13.0,
+        15.0,
         0.0,
-        42.5
+        52.5
       ],
       "yaw_deg": -15.0
     },
@@ -1387,9 +1412,9 @@
       "type": "republic_crate_tall",
       "zone": "terrace_skyline",
       "pos": [
-        -19.5,
+        -23.5,
         0.0,
-        35.0
+        45.0
       ],
       "yaw_deg": 0.0
     },
@@ -1397,9 +1422,9 @@
       "type": "broken_pillar_drum",
       "zone": "terrace_skyline",
       "pos": [
-        3.2,
+        3.6,
         0.0,
-        41.5
+        51.5
       ],
       "yaw_deg": 50.0
     },
@@ -1409,7 +1434,7 @@
       "pos": [
         -6.5,
         0.0,
-        39.5
+        49.5
       ],
       "yaw_deg": 0.0
     },
@@ -1419,7 +1444,7 @@
       "pos": [
         8.5,
         0.0,
-        44.0
+        54.0
       ],
       "yaw_deg": 75.0
     },
@@ -1429,19 +1454,79 @@
       "pos": [
         -17.5,
         0.0,
-        45.5
+        55.5
       ],
       "yaw_deg": -30.0
     }
   ],
   "fire_emitters": [
     {
+      "id": "fire_gh_entry_ext_w",
+      "zone": "terrace_skyline",
+      "pos": [
+        -6.2,
+        0.65,
+        39.5
+      ],
+      "radius": 2.5,
+      "intensity": 1.45,
+      "smoke": true
+    },
+    {
+      "id": "fire_gh_entry_ext_e",
+      "zone": "terrace_skyline",
+      "pos": [
+        6.0,
+        0.65,
+        39.2
+      ],
+      "radius": 2.4,
+      "intensity": 1.4,
+      "smoke": true
+    },
+    {
+      "id": "fire_gh_entry_in_w",
+      "zone": "grand_hall",
+      "pos": [
+        -5.2,
+        0.35,
+        33.2
+      ],
+      "radius": 2.6,
+      "intensity": 1.45,
+      "smoke": true
+    },
+    {
+      "id": "fire_gh_entry_in_e",
+      "zone": "grand_hall",
+      "pos": [
+        5.4,
+        0.35,
+        32.4
+      ],
+      "radius": 2.5,
+      "intensity": 1.38,
+      "smoke": true
+    },
+    {
+      "id": "fire_gh_entry_mid_w",
+      "zone": "grand_hall",
+      "pos": [
+        -8.8,
+        0.35,
+        31.0
+      ],
+      "radius": 2.1,
+      "intensity": 1.2,
+      "smoke": true
+    },
+    {
       "id": "fire_terrace_west",
       "zone": "terrace_skyline",
       "pos": [
         -6.5,
         0.15,
-        39.5
+        49.5
       ],
       "radius": 2.4,
       "intensity": 1.35,
@@ -1453,7 +1538,7 @@
       "pos": [
         8.5,
         0.15,
-        44.0
+        54.0
       ],
       "radius": 2.8,
       "intensity": 1.45,
@@ -1465,31 +1550,19 @@
       "pos": [
         -17.5,
         0.15,
-        45.5
+        55.5
       ],
       "radius": 2.0,
       "intensity": 1.15,
       "smoke": true
     },
     {
-      "id": "fire_gh_breach_sw",
-      "zone": "grand_hall",
-      "pos": [
-        -3.2,
-        0.55,
-        21.0
-      ],
-      "radius": 2.2,
-      "intensity": 1.25,
-      "smoke": true
-    },
-    {
       "id": "fire_gh_pillar_se",
       "zone": "grand_hall",
       "pos": [
-        5.8,
+        8.8,
         0.15,
-        19.5
+        26.5
       ],
       "radius": 2.0,
       "intensity": 1.2,
@@ -1499,9 +1572,9 @@
       "id": "fire_gh_pillar_sw",
       "zone": "grand_hall",
       "pos": [
-        -5.8,
+        -7.2,
         0.15,
-        12.0
+        20.5
       ],
       "radius": 1.8,
       "intensity": 1.1,
@@ -1511,9 +1584,9 @@
       "id": "fire_gh_aisle_e",
       "zone": "grand_hall",
       "pos": [
-        6.8,
+        8.8,
         0.15,
-        13.5
+        14.5
       ],
       "radius": 1.6,
       "intensity": 1.0,
@@ -1523,9 +1596,9 @@
       "id": "fire_gh_north_w",
       "zone": "grand_hall",
       "pos": [
-        -7.2,
+        -9.2,
         0.15,
-        -13.5
+        -18.5
       ],
       "radius": 1.5,
       "intensity": 0.9,
@@ -1535,7 +1608,7 @@
       "id": "fire_archives_dmg1",
       "zone": "archives",
       "pos": [
-        25.0,
+        31.0,
         0.15,
         9.2
       ],
@@ -1547,7 +1620,7 @@
       "id": "fire_archives_dmg2",
       "zone": "archives",
       "pos": [
-        21.8,
+        27.8,
         0.15,
         13.8
       ],
@@ -1561,7 +1634,7 @@
       "pos": [
         -3.2,
         0.9,
-        -31.4
+        -41.4
       ],
       "radius": 1.4,
       "intensity": 0.85,
@@ -1572,12 +1645,101 @@
       "zone": "terrace_skyline",
       "pos": [
         0.0,
-        45.0,
+        53.4,
         14.0
       ],
-      "radius": 14.0,
+      "radius": 16.0,
       "intensity": 2.8,
       "smoke": true
+    }
+  ],
+  "fallen_casualties": [
+    {
+      "id": "fallen_trooper_01",
+      "team": "trooper",
+      "zone": "grand_hall",
+      "pos": [
+        -2.6,
+        0.4,
+        34.2
+      ],
+      "yaw_deg": 42.0,
+      "skin": "standard_501st"
+    },
+    {
+      "id": "fallen_trooper_02",
+      "team": "trooper",
+      "zone": "grand_hall",
+      "pos": [
+        3.4,
+        0.4,
+        31.6
+      ],
+      "yaw_deg": -128.0,
+      "skin": "appo"
+    },
+    {
+      "id": "fallen_trooper_03",
+      "team": "trooper",
+      "zone": "grand_hall",
+      "pos": [
+        7.2,
+        0.0,
+        30.2
+      ],
+      "yaw_deg": 96.0,
+      "skin": "dogma"
+    },
+    {
+      "id": "fallen_jedi_01",
+      "team": "jedi",
+      "zone": "grand_hall",
+      "pos": [
+        1.8,
+        0.4,
+        28.6
+      ],
+      "yaw_deg": 162.0,
+      "body": "male",
+      "head": "mh_male_elder",
+      "hair": "long_master",
+      "hair_color_index": 5,
+      "wear_robe": true,
+      "hilt": "master"
+    },
+    {
+      "id": "fallen_jedi_02",
+      "team": "jedi",
+      "zone": "grand_hall",
+      "pos": [
+        -7.4,
+        0.0,
+        27.8
+      ],
+      "yaw_deg": -64.0,
+      "body": "female",
+      "head": "mh_female_caucasian",
+      "hair": "braid_guardian",
+      "hair_color_index": 2,
+      "wear_robe": false,
+      "hilt": "consular"
+    },
+    {
+      "id": "fallen_jedi_03",
+      "team": "jedi",
+      "zone": "grand_hall",
+      "pos": [
+        -2.1,
+        0.4,
+        21.8
+      ],
+      "yaw_deg": 18.0,
+      "body": "armored",
+      "head": "mh_male_young",
+      "hair": "short_knight",
+      "hair_color_index": 1,
+      "wear_robe": true,
+      "hilt": "guardian"
     }
   ],
   "dark_stealth_zones": [
@@ -1585,12 +1747,12 @@
       "id": "map_cloisters_south",
       "zone": "map_room",
       "min": [
-        -42.0,
+        -48.0,
         0.0,
         0.5
       ],
       "max": [
-        -14.0,
+        -20.0,
         5.4,
         18.0
       ],
@@ -1601,12 +1763,12 @@
       "id": "map_cloisters_west_bypass",
       "zone": "map_room",
       "min": [
-        -42.0,
+        -48.0,
         0.0,
         -8.5
       ],
       "max": [
-        -35.5,
+        -41.5,
         5.4,
         1.0
       ],
@@ -1617,12 +1779,12 @@
       "id": "archives_damaged_south",
       "zone": "archives",
       "min": [
-        18.5,
+        24.5,
         0.0,
         5.6
       ],
       "max": [
-        30.5,
+        36.5,
         4.5,
         18.0
       ],
@@ -1633,14 +1795,14 @@
       "id": "grand_hall_west_alcoves",
       "zone": "grand_hall",
       "min": [
-        -14.0,
+        -20.0,
         0.0,
-        5.5
+        6.5
       ],
       "max": [
-        -9.4,
+        -13.0,
         4.4,
-        23.0
+        30.0
       ],
       "light_level": 0.14,
       "flashlight_required": true
@@ -1649,14 +1811,14 @@
       "id": "grand_hall_east_alcoves",
       "zone": "grand_hall",
       "min": [
-        9.4,
+        13.0,
         0.0,
-        5.5
+        6.5
       ],
       "max": [
-        14.0,
+        20.0,
         4.4,
-        23.0
+        30.0
       ],
       "light_level": 0.14,
       "flashlight_required": true
@@ -1665,14 +1827,14 @@
       "id": "sw_shadow_gallery",
       "zone": "west_sanctum",
       "min": [
-        -50.0,
+        -56.0,
         0.0,
         18.0
       ],
       "max": [
-        -14.0,
+        -20.0,
         5.8,
-        27.2
+        37.2
       ],
       "light_level": 0.05,
       "flashlight_required": true
@@ -1681,14 +1843,14 @@
       "id": "se_guardhouse_corridor",
       "zone": "east_training",
       "min": [
-        14.0,
+        20.0,
         0.0,
         18.0
       ],
       "max": [
-        50.0,
+        56.0,
         5.8,
-        27.2
+        37.2
       ],
       "light_level": 0.12,
       "flashlight_required": true
@@ -1697,12 +1859,12 @@
       "id": "black_vault_undercroft",
       "zone": "black_vault",
       "min": [
-        -71.0,
+        -77.0,
         -7.5,
         -15.0
       ],
       "max": [
-        -23.0,
+        -29.0,
         -1.2,
         29.0
       ],
@@ -1715,12 +1877,12 @@
       "id": "black_vault_undercroft",
       "zone": "black_vault",
       "min": [
-        -71.0,
+        -77.0,
         -7.5,
         -15.0
       ],
       "max": [
-        -23.0,
+        -29.0,
         -1.2,
         29.0
       ]
@@ -1730,7 +1892,7 @@
     {
       "id": "cable_training_main",
       "pos": [
-        -40.2,
+        -46.2,
         -4.35,
         8.4
       ],
@@ -1745,7 +1907,7 @@
     {
       "id": "cable_catacomb_nw",
       "pos": [
-        -55.5,
+        -61.5,
         -4.35,
         -4.5
       ],
@@ -1765,7 +1927,7 @@
       "pos": [
         0.0,
         0.4,
-        -16.0
+        -22.0
       ],
       "yaw_deg": 180.0,
       "body": "male",
@@ -1776,9 +1938,9 @@
       "id": "npc_gh_guard",
       "team": "trooper",
       "pos": [
-        5.8,
+        7.6,
         0.0,
-        -12.0
+        -15.0
       ],
       "yaw_deg": 90.0,
       "skin": "standard_501st",
@@ -1788,9 +1950,9 @@
       "id": "npc_terrace_sentry",
       "team": "trooper",
       "pos": [
-        4.0,
+        4.5,
         0.0,
-        39.0
+        49.0
       ],
       "yaw_deg": 180.0,
       "skin": "appo",
@@ -1802,7 +1964,7 @@
       "pos": [
         0.0,
         1.2,
-        -42.5
+        -52.5
       ],
       "yaw_deg": 180.0,
       "body": "male",
@@ -1813,20 +1975,20 @@
       "id": "npc_archives_scholar",
       "team": "jedi",
       "pos": [
-        30.2,
+        36.2,
         0.0,
         -3.2
       ],
       "yaw_deg": -90.0,
       "body": "female",
-      "head": "human_male_b",
+      "head": "mh_female_asian",
       "saber_ignited": false
     },
     {
       "id": "npc_map_tactician",
       "team": "jedi",
       "pos": [
-        -28.0,
+        -34.0,
         0.0,
         -4.2
       ],
@@ -1839,7 +2001,7 @@
       "id": "npc_dojo_swordmaster",
       "team": "jedi",
       "pos": [
-        58.0,
+        64.0,
         0.0,
         2.5
       ],
@@ -1852,7 +2014,7 @@
       "id": "npc_dojo_sparrer",
       "team": "jedi",
       "pos": [
-        58.0,
+        64.0,
         0.0,
         -3.5
       ],
@@ -1865,33 +2027,33 @@
       "id": "npc_fountains_monk",
       "team": "jedi",
       "pos": [
-        34.0,
+        40.0,
         0.0,
         -26.0
       ],
       "yaw_deg": 180.0,
       "body": "sentinel",
-      "head": "human_male_a",
+      "head": "mh_male_asian",
       "saber_ignited": false
     },
     {
       "id": "npc_sanctum_healer",
       "team": "jedi",
       "pos": [
-        -58.0,
+        -64.0,
         0.0,
         -10.5
       ],
       "yaw_deg": -90.0,
       "body": "female",
-      "head": "human_male_a",
+      "head": "mh_female_african",
       "saber_ignited": false
     },
     {
       "id": "npc_rotunda_master",
       "team": "jedi",
       "pos": [
-        -34.0,
+        -40.0,
         0.4,
         -31.5
       ],
@@ -1904,7 +2066,7 @@
       "id": "npc_vault_stair_sentry",
       "team": "trooper",
       "pos": [
-        -53.5,
+        -59.5,
         0.0,
         -4.0
       ],
@@ -1918,7 +2080,7 @@
       "pos": [
         0.0,
         -2.4,
-        72.0
+        82.0
       ],
       "yaw_deg": 180.0,
       "skin": "standard_501st",
@@ -1928,9 +2090,9 @@
       "id": "npc_laat_commander",
       "team": "trooper",
       "pos": [
-        54.0,
+        60.0,
         0.0,
-        48.0
+        58.0
       ],
       "yaw_deg": -45.0,
       "skin": "appo",
@@ -1940,25 +2102,25 @@
       "id": "npc_memorial_master",
       "team": "jedi",
       "pos": [
-        -48.5,
+        -54.5,
         0.0,
-        49.0
+        59.0
       ],
       "yaw_deg": 90.0,
       "body": "sentinel",
-      "head": "human_male_a",
+      "head": "mh_male_elder",
       "saber_ignited": false
     }
   ],
   "holomap_center": {
     "zone": "map_room",
     "pos": [
-      -28.0,
+      -34.0,
       2.75,
       -9.2
     ],
     "pedestal_pos": [
-      -28.0,
+      -34.0,
       0.0,
       -9.2
     ],
@@ -1968,25 +2130,38 @@
   "camera_views": {
     "grand_hall": {
       "pos": [
-        -1.4,
-        2.35,
-        22.8
+        -1.8,
+        2.75,
+        32.2
       ],
       "target": [
         0.8,
-        4.6,
-        -18.0
+        5.8,
+        -22.0
       ],
-      "fov": 56.0
+      "fov": 60.0
+    },
+    "grand_hall_entrance": {
+      "pos": [
+        -3.6,
+        2.45,
+        18.5
+      ],
+      "target": [
+        0.6,
+        2.2,
+        37.2
+      ],
+      "fov": 66.0
     },
     "archives": {
       "pos": [
-        16.2,
+        22.2,
         5.85,
         -0.0
       ],
       "target": [
-        43.5,
+        49.5,
         5.65,
         -0.0
       ],
@@ -1996,23 +2171,23 @@
       "pos": [
         0.0,
         2.75,
-        -35.6
+        -45.6
       ],
       "target": [
         0.0,
         3.25,
-        -48.0
+        -58.0
       ],
       "fov": 64.0
     },
     "map_room": {
       "pos": [
-        -20.4,
+        -26.4,
         3.85,
         -2.4
       ],
       "target": [
-        -28.6,
+        -34.6,
         2.55,
         -10.6
       ],
@@ -2020,25 +2195,25 @@
     },
     "terrace_venator": {
       "pos": [
-        -22.8,
-        3.15,
-        48.0
+        -26.8,
+        3.45,
+        58.0
       ],
       "target": [
         27.5,
-        17.8,
-        24.5
+        19.5,
+        34.5
       ],
       "fov": 72.0
     },
     "east_training": {
       "pos": [
-        46.5,
+        52.5,
         3.4,
         10.5
       ],
       "target": [
-        61.0,
+        67.0,
         2.2,
         -3.5
       ],
@@ -2046,12 +2221,12 @@
     },
     "west_sanctum": {
       "pos": [
-        -38.4,
+        -44.4,
         3.0,
         -20.9
       ],
       "target": [
-        -34.0,
+        -40.0,
         1.6,
         -31.5
       ],
@@ -2059,12 +2234,12 @@
     },
     "black_vault": {
       "pos": [
-        -45.5,
+        -51.5,
         -4.2,
         15.2
       ],
       "target": [
-        -44.8,
+        -50.8,
         -5.3,
         6.5
       ],
@@ -2074,12 +2249,12 @@
       "pos": [
         -18.5,
         4.2,
-        79.5
+        89.5
       ],
       "target": [
         12.0,
-        11.5,
-        34.0
+        13.5,
+        44.0
       ],
       "fov": 70.0
     }

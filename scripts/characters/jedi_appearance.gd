@@ -29,6 +29,8 @@ const LEFT_GRIP_LOCAL_ORIGIN := Vector3(0.056, 0.086, 0.020)
 const DEFAULT_PROFILE := {
 	"body": "male",
 	"head": "human_male_a",
+	"hair": "default",
+	"hair_color_index": 1,
 	"hood": "up",
 	"wear_robe": true,
 	"robe_tint_index": 0,
@@ -75,6 +77,8 @@ var cloth_owner_body: Node3D = null
 
 var _body_id: String = ""
 var _head_id: String = ""
+var _hair_id: String = ""
+var _hair_color_index: int = -1
 var _hood_id: String = ""
 var _tint_index: int = -1
 var _wear_robe: bool = true
@@ -87,6 +91,7 @@ static var _manifest_loaded: bool = false
 static var _rig_bones_cache: Array = []
 ## Shared tinted robe materials keyed by base material + tint (avoids per-Jedi material churn).
 static var _tint_cache: Dictionary = {}
+static var _hair_mat_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -116,11 +121,15 @@ func apply_profile(new_profile: Dictionary) -> void:
 	if body_root == null or not is_instance_valid(body_root) or body_id != _body_id:
 		_build_body(body_id)
 		_head_id = ""
+		_hair_id = ""
+		_hair_color_index = -1
 		_hood_id = ""
 		_tint_index = -1
 		_robe_vis_applied = false
 	if head_id != _head_id:
 		_build_head(head_id)
+		_hair_id = ""
+		_hair_color_index = -1
 		_hood_id = ""
 	var head_entry := _get_manifest_entry(head_id)
 	if wear_robe and hood_id == "up" and not _manifest_bool(head_entry, ["hood_compatible", "hood_up_allowed", "allows_hood"], true):
@@ -129,6 +138,17 @@ func apply_profile(new_profile: Dictionary) -> void:
 	if hood_changed:
 		_build_hood(hood_id)
 		_tint_index = -1
+	var req_hair := str(profile.get("hair", "default"))
+	var req_hair_color := clampi(int(profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
+	var effective_hair := ""
+	if GameConfig.head_supports_modular_hair(head_id) and not (wear_robe and hood_id == "up"):
+		if req_hair == "default" or req_hair.is_empty():
+			var cat_head := GameConfig.find_entry(GameConfig.HEAD_CATALOG, head_id)
+			effective_hair = _manifest_string(head_entry, ["default_hair"], str(cat_head.get("default_hair", "")))
+		else:
+			effective_hair = req_hair
+	if effective_hair != _hair_id or req_hair_color != _hair_color_index:
+		_build_hair(effective_hair, req_hair_color)
 	if not _robe_vis_applied or wear_robe != _wear_robe or hood_changed:
 		_apply_outer_robe_visibility(wear_robe, hood_id)
 		_tint_index = -1
@@ -361,7 +381,85 @@ func _build_head(head_id: String) -> void:
 		return
 	using_fallback_head = false
 	inst.name = "Head_%s" % head_id
+	_tag_subtree_meta(inst, "head")
+	_fix_head_alpha_materials(inst)
 	_attach_part("head", inst, _manifest_string(man, ["mount_bone", "bone"], HEAD_BONE), man)
+
+
+func _build_hair(hair_id: String, color_idx: int) -> void:
+	_clear_slot("hair")
+	_hair_id = hair_id
+	_hair_color_index = color_idx
+	if hair_id.is_empty() or hair_id == "default":
+		return
+	var entry: Dictionary = GameConfig.find_entry(GameConfig.HAIR_CATALOG, hair_id)
+	var hair_path := _normalize_res_path(str(entry.get("path", "")))
+	if hair_path.is_empty():
+		return
+	var inst := _instantiate_glb(hair_path)
+	if inst == null:
+		return
+	inst.name = "Hair_%s" % hair_id
+	_tag_subtree_meta(inst, "hair")
+	_apply_hair_material(inst, color_idx, bool(entry.get("opaque", false)))
+	var hair_man := {}
+	var head_man := _get_manifest_entry(_head_id)
+	if head_man.has("hair_offset_godot"):
+		hair_man["offset"] = head_man["hair_offset_godot"]
+	if head_man.has("hair_scale_godot"):
+		hair_man["scale"] = head_man["hair_scale_godot"]
+	_attach_part("hair", inst, HEAD_BONE, hair_man)
+
+
+func _tag_subtree_meta(node: Node, slot: String) -> void:
+	node.set_meta(PART_META, slot)
+	for child in node.get_children():
+		_tag_subtree_meta(child, slot)
+
+
+func _fix_head_alpha_materials(inst: Node3D) -> void:
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(inst, meshes)
+	for mi in meshes:
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var label := _surface_label(mi, s)
+			if label.contains("brow") or label.contains("lash"):
+				var bm := mi.mesh.surface_get_material(s) as BaseMaterial3D
+				if bm != null:
+					bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+					bm.alpha_scissor_threshold = 0.35
+					bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+
+func _apply_hair_material(inst: Node3D, color_idx: int, is_opaque: bool) -> void:
+	var idx := clampi(color_idx, 0, GameConfig.HAIR_COLORS.size() - 1)
+	var col: Color = GameConfig.HAIR_COLORS[idx]
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(inst, meshes)
+	for mi in meshes:
+		if mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var base := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if base == null:
+				continue
+			var key := "%d_%s_%d" % [base.get_instance_id(), col.to_html(), 1 if is_opaque else 0]
+			var dup: BaseMaterial3D = _hair_mat_cache.get(key, null)
+			if dup == null:
+				dup = base.duplicate() as BaseMaterial3D
+				dup.vertex_color_use_as_albedo = false
+				dup.albedo_color = col
+				dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+				dup.roughness = 0.56
+				if not is_opaque:
+					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+					dup.alpha_scissor_threshold = 0.38
+				else:
+					dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+				_hair_mat_cache[key] = dup
+			mi.set_surface_override_material(s, dup)
 
 
 func _build_hood(hood_id: String) -> void:
@@ -516,7 +614,7 @@ func _apply_robe_tint(tint_idx: int) -> void:
 	var any_keyword := false
 	for mi in meshes:
 		var slot := str(mi.get_meta(PART_META, "body"))
-		if slot == "head":
+		if slot == "head" or slot == "hair":
 			continue
 		if slot == "hood":
 			_tint_mesh(mi, tint, false)
@@ -592,7 +690,7 @@ func _apply_outer_robe_visibility(wear_robe: bool, effective_hood: String) -> vo
 	_collect_meshes(body_root, meshes)
 	for mi in meshes:
 		var slot := str(mi.get_meta(PART_META, "body"))
-		if slot == "head" or slot == "hood":
+		if slot == "head" or slot == "hood" or slot == "hair":
 			continue
 		var label := String(mi.name).to_lower()
 		if mi.mesh != null:
@@ -627,7 +725,7 @@ func has_visible_outer_robe_mesh() -> bool:
 		if not mi.visible:
 			continue
 		var slot := str(mi.get_meta(PART_META, "body"))
-		if slot == "head" or slot == "hood":
+		if slot == "head" or slot == "hood" or slot == "hair":
 			continue
 		var label := String(mi.name).to_lower()
 		if mi.mesh != null:

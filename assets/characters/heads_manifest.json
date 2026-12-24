@@ -1,5 +1,5 @@
 {
-  "version": "1.3.0",
+  "version": "1.9.0",
   "origin_mode": "head_pivot",
   "head_pivot_blender": [
     -0.00043,
@@ -31,7 +31,8 @@
       "hood_compatible": true,
       "size_mb": 2.43,
       "tris": 10806,
-      "verts": 5557
+      "verts": 5557,
+      "supports_modular_hair": false
     },
     {
       "id": "human_male_b",
@@ -50,7 +51,8 @@
       "hood_compatible": true,
       "size_mb": 2.61,
       "tris": 14196,
-      "verts": 7205
+      "verts": 7205,
+      "supports_modular_hair": false
     },
     {
       "id": "human_male_c",
@@ -69,7 +71,8 @@
       "hood_compatible": true,
       "size_mb": 1.78,
       "tris": 16332,
-      "verts": 8259
+      "verts": 8259,
+      "supports_modular_hair": false
     },
     {
       "id": "jedi_armored_helmet",
@@ -88,7 +91,275 @@
       "hood_compatible": true,
       "size_mb": 2.11,
       "tris": 2748,
-      "verts": 1738
+      "verts": 1738,
+      "supports_modular_hair": false
+    },
+    {
+      "id": "mh_female_caucasian",
+      "name": "Jedi Knight (Woman A)",
+      "species": "human",
+      "gender": "female",
+      "glb_path": "res://assets/characters/jedi_heads/head_mh_female_caucasian.glb",
+      "path": "res://assets/characters/jedi_heads/head_mh_female_caucasian.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": true,
+      "default_hair": "braid_guardian",
+      "default_hair_color_index": 2,
+      "hair_scale_godot": [
+        1.0497,
+        0.9909,
+        1.0801
+      ],
+      "hair_offset_godot": [
+        0.0,
+        0.0021,
+        -0.0014
+      ],
+      "source": "MakeHuman Community hm08 (CC0 1.0)",
+      "size_mb": 0.8,
+      "tris": 9376
+    },
+    {
+      "id": "mh_female_asian",
+      "name": "Jedi Consular (Woman B)",
+      "species": "human",
+      "gender": "female",
+      "glb_path": "res://assets/characters/jedi_heads/head_mh_female_asian.glb",
+      "path": "res://assets/characters/jedi_heads/head_mh_female_asian.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": true,
+      "default_hair": "bob_consular",
+      "default_hair_color_index": 0,
+      "hair_scale_godot": [
+        1.0396,
+        0.9519,
+        1.0261
+      ],
+      "hair_offset_godot": [
+        0.0,
+        0.0069,
+        0.0001
+      ],
+      "source": "MakeHuman Community hm08 (CC0 1.0)",
+      "size_mb": 0.81,
+      "tris": 9424
+    },
+    {
+      "id": "mh_female_african",
+      "name": "Jedi Sentinel (Woman C)",
+      "species": "human",
+      "gender": "female",
+      "glb_path": "res://assets/characters/jedi_heads/head_mh_female_african.glb",
+      "path": "res://assets/characters/jedi_heads/head_mh_female_african.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": true,
+      "default_hair": "afro_knight",
+      "default_hair_color_index": 0,
+      "hair_scale_godot": [
+        1.0546,
+        0.9903,
+        1.1009
+      ],
+      "hair_offset_godot": [
+        0.0,
+        0.0022,
+        -0.0013
+      ],
+      "source": "MakeHuman Community hm08 (CC0 1.0)",
+      "size_mb": 0.74,
+      "tris": 9312
+    },
+    {
+      "id": "mh_male_young",
+      "name": "Jedi Padawan (Man A)",
+      "species": "human",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_mh_male_young.glb",
+      "path": "res://assets/characters/jedi_heads/head_mh_male_young.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": true,
+      "default_hair": "messy_padawan",
+      "default_hair_color_index": 1,
+      "hair_scale_godot": [
+        1.0777,
+        0.992,
+        1.12
+      ],
+      "hair_offset_godot": [
+        0.0,
+        0.0019,
+        -0.0018
+      ],
+      "source": "MakeHuman Community hm08 (CC0 1.0)",
+      "size_mb": 0.79,
+      "tris": 9274
+    },
+    {
+      "id": "mh_male_asian",
+      "name": "Jedi Guardian (Man B)",
+      "species": "human",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_mh_male_asian.glb",
+      "path": "res://assets/characters/jedi_heads/head_mh_male_asian.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": true,
+      "default_hair": "short_knight",
+      "default_hair_color_index": 0,
+      "hair_scale_godot": [
+        1.0571,
+        0.991,
+        1.12
+      ],
+      "hair_offset_godot": [
+        0.0,
+        0.0021,
+        0.002
+      ],
+      "source": "MakeHuman Community hm08 (CC0 1.0)",
+      "size_mb": 0.77,
+      "tris": 9270
+    },
+    {
+      "id": "mh_male_elder",
+      "name": "Jedi Master (Elder)",
+      "species": "human",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_mh_male_elder.glb",
+      "path": "res://assets/characters/jedi_heads/head_mh_male_elder.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": true,
+      "default_hair": "long_master",
+      "default_hair_color_index": 5,
+      "hair_scale_godot": [
+        1.0373,
+        0.9959,
+        1.105
+      ],
+      "hair_offset_godot": [
+        0.0,
+        0.001,
+        -0.0011
+      ],
+      "source": "MakeHuman Community hm08 (CC0 1.0)",
+      "size_mb": 0.82,
+      "tris": 9350
     }
-  ]
+  ],
+  "hair_catalog": [
+    {
+      "id": "short_knight",
+      "name": "Short Jedi Crop",
+      "glb_path": "res://assets/characters/jedi_hair/hair_short_knight.glb",
+      "path": "res://assets/characters/jedi_hair/hair_short_knight.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 0.67,
+      "tris": 3344
+    },
+    {
+      "id": "messy_padawan",
+      "name": "Messy Padawan Cut",
+      "glb_path": "res://assets/characters/jedi_hair/hair_messy_padawan.glb",
+      "path": "res://assets/characters/jedi_hair/hair_messy_padawan.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 1.15,
+      "tris": 3460
+    },
+    {
+      "id": "bob_consular",
+      "name": "Consular Sleek Bob",
+      "glb_path": "res://assets/characters/jedi_hair/hair_bob_consular.glb",
+      "path": "res://assets/characters/jedi_hair/hair_bob_consular.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 0.52,
+      "tris": 2248
+    },
+    {
+      "id": "braid_guardian",
+      "name": "Guardian Hair Bun",
+      "glb_path": "res://assets/characters/jedi_hair/hair_braid_guardian.glb",
+      "path": "res://assets/characters/jedi_hair/hair_braid_guardian.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 0.87,
+      "tris": 4432
+    },
+    {
+      "id": "ponytail_sentinel",
+      "name": "Sentinel High Ponytail",
+      "glb_path": "res://assets/characters/jedi_hair/hair_ponytail_sentinel.glb",
+      "path": "res://assets/characters/jedi_hair/hair_ponytail_sentinel.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 0.97,
+      "tris": 5352
+    },
+    {
+      "id": "long_master",
+      "name": "Master Long Flow",
+      "glb_path": "res://assets/characters/jedi_hair/hair_long_master.glb",
+      "path": "res://assets/characters/jedi_hair/hair_long_master.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 0.55,
+      "tris": 4108
+    },
+    {
+      "id": "afro_knight",
+      "name": "Coiled Natural Afro",
+      "glb_path": "res://assets/characters/jedi_hair/hair_afro_knight.glb",
+      "path": "res://assets/characters/jedi_hair/hair_afro_knight.glb",
+      "opaque": false,
+      "source": "MakeHuman Community CC0 1.0",
+      "size_mb": 1.88,
+      "tris": 2192
+    }
+  ],
+  "sources": {
+    "makehuman_cc0": "MakeHuman Community hm08 base mesh, System Assets & Hair01 \u2014 CC0 1.0 Universal"
+  }
 }

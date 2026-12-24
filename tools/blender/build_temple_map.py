@@ -55,6 +55,137 @@ VENATOR_BLEND = (
 MAX_ZONE_MB = 18.0
 MAX_VENATOR_MB = 12.0
 
+# Grand Hall v1.9.0 expansion constants (40 m x 76 m x 27.4 m, +94% floor area)
+# Neighboring zones shift seamlessly by these exact offsets so every doorway aligns to 0.000 m.
+GH_HALF_X = 20.0   # was 14.0 -> +6.0 m East, -6.0 m West
+DX_EAST = 6.0
+DX_WEST = -6.0
+GH_HALF_Y = 38.0   # was 28.0 -> +10.0 m North, -10.0 m South
+DY_NORTH = 10.0
+DY_SOUTH = -10.0
+GH_VAULT_TOP = 27.4  # was 24.4 -> +3.0 m taller vaulted cathedral
+
+
+def shift_scene_meshes(dx: float, dy: float, dz: float = 0.0) -> None:
+    """Translate all root objects in the active scene before glTF export."""
+    if dx == 0.0 and dy == 0.0 and dz == 0.0:
+        return
+    delta = Vector((dx, dy, dz))
+    for obj in bpy.context.scene.objects:
+        if obj.parent is None:
+            obj.location += delta
+    bpy.context.view_layer.update()
+
+
+def _bm_add_fractured_block(
+    bm: bmesh.types.BMesh,
+    center: tuple[float, float, float],
+    size: tuple[float, float, float],
+    rot_euler: tuple[float, float, float],
+    mat_idx: int,
+    rng: random.Random,
+    bevel: float = 0.06,
+) -> None:
+    """Add an asymmetric chiseled stone block with beveled fracture facets (zero bare cubes)."""
+    sx, sy, sz = size
+    mat = Matrix.Translation(Vector(center)) @ Euler(rot_euler, "XYZ").to_matrix().to_4x4()
+    ret = bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Diagonal((sx, sy, sz, 1.0)))
+    verts = ret["verts"]
+    vset = set(verts)
+    for f in bm.faces:
+        if all(v in vset for v in f.verts):
+            f.material_index = mat_idx
+    edges = [e for e in bm.edges if e.verts[0] in vset and e.verts[1] in vset]
+    if bevel > 0.0 and edges:
+        b = min(bevel, min(sx, sy, sz) * 0.28)
+        b_ret = bmesh.ops.bevel(
+            bm, geom=edges, offset=b, offset_type="OFFSET", segments=2, profile=0.5, affect="EDGES", clamp_overlap=True
+        )
+        all_v = {v for v in (list(vset) + list(b_ret.get("verts", []))) if v.is_valid}
+        for f in b_ret.get("faces", []):
+            if f.is_valid:
+                f.material_index = mat_idx
+    else:
+        all_v = vset
+    for v in all_v:
+        if v.is_valid:
+            v.co.x += rng.uniform(-0.10, 0.10) * sx
+            v.co.y += rng.uniform(-0.10, 0.10) * sy
+            v.co.z += rng.uniform(-0.08, 0.08) * sz
+            v.co = mat @ v.co
+
+
+def bm_add_breach_rubble(
+    bm_vis: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    clusters: list[tuple[float, float, float, float]],
+    mat_stone: int,
+    mat_marble: int,
+    mat_porphyry: int,
+    mat_bronze: int,
+    mat_scorch: int,
+    seed: int = 6619,
+) -> None:
+    """Populate multi-layered beveled masonry rubble, fallen column drums, ash mounds & twisted bronze trim.
+    Each cluster is (cx, cy, base_z, scale). Keeps center lanes clear when placed outside [-3.8, +3.8]."""
+    rng = random.Random(seed)
+    for idx, (cx, cy, bz, sc) in enumerate(clusters):
+        # 1. Low scorched ash/plaster rubble mound hugging floor cleanly
+        mound_ret = bmesh.ops.create_icosphere(bm_vis, subdivisions=3, radius=1.0)
+        mverts = mound_ret["verts"]
+        mvset = set(mverts)
+        for f in bm_vis.faces:
+            if all(v in mvset for v in f.verts):
+                f.material_index = mat_scorch
+        for v in mverts:
+            v.co.x *= 2.05 * sc + rng.uniform(-0.18, 0.18) * sc
+            v.co.y *= 1.65 * sc + rng.uniform(-0.16, 0.16) * sc
+            if v.co.z < 0.0:
+                v.co.z = 0.0
+            else:
+                v.co.z = (v.co.z ** 1.15) * 0.44 * sc + rng.uniform(0.0, 0.09) * sc
+            v.co += Vector((cx, cy, bz - 0.02))
+
+        # 2. Chiseled fractured marble & wall-stone slabs stacked naturally over the mound
+        slab_count = 6
+        for s_i in range(slab_count):
+            ang = (2.0 * math.pi * s_i / slab_count) + rng.uniform(-0.35, 0.35)
+            rad = rng.uniform(0.35, 1.45) * sc
+            sx_l = rng.uniform(0.55, 1.35) * sc
+            sy_l = rng.uniform(0.42, 1.05) * sc
+            sz_l = rng.uniform(0.22, 0.56) * sc
+            px = cx + math.cos(ang) * rad
+            py = cy + math.sin(ang) * rad
+            pz = bz + sz_l * 0.36 + rng.uniform(0.02, 0.24) * sc
+            rot = (rng.uniform(-0.42, 0.42), rng.uniform(-0.38, 0.38), rng.uniform(0.0, math.pi * 2.0))
+            mi = mat_marble if (s_i % 3 == 0) else (mat_stone if s_i % 3 == 1 else mat_scorch)
+            _bm_add_fractured_block(bm_vis, (px, py, pz), (sx_l, sy_l, sz_l), rot, mi, rng, bevel=0.05 * sc)
+
+        # 3. Shattered 28-segment porphyry column drum remnant with chipped bronze collar ring on primary mounds
+        if idx % 2 == 0:
+            dyaw = rng.uniform(0.0, math.pi)
+            dpitch = math.pi * 0.5 + rng.uniform(-0.14, 0.14)
+            dr = 0.56 * sc
+            dh = 1.25 * sc
+            dcx = cx + rng.uniform(-0.45, 0.45) * sc
+            dcy = cy + rng.uniform(-0.35, 0.35) * sc
+            dcz = bz + dr * 0.72
+            bm_add_cylinder(bm_vis, (dcx, dcy, dcz), dr, dr * 0.94, dh, segments=28, mat_idx=mat_porphyry, rot_euler=(dpitch, 0.0, dyaw))
+            bm_add_cylinder(bm_vis, (dcx, dcy, dcz), dr * 1.06, dr * 1.06, 0.16 * sc, segments=28, mat_idx=mat_bronze, rot_euler=(dpitch, 0.0, dyaw))
+
+        # 4. Twisted dark pewter-bronze architectural molding shards & rebar protruding from ash
+        for b_i in range(3):
+            bang = rng.uniform(0.0, math.pi * 2.0)
+            blen = rng.uniform(0.9, 1.9) * sc
+            bx = cx + math.cos(bang) * 0.55 * sc
+            by = cy + math.sin(bang) * 0.45 * sc
+            bz_b = bz + rng.uniform(0.20, 0.52) * sc
+            rot_b = (rng.uniform(-0.75, 0.75), rng.uniform(-0.65, 0.65), bang)
+            bm_add_box(bm_vis, (bx, by, bz_b), (blen, 0.07 * sc, 0.09 * sc), bevel=0.015 * sc, mat_idx=mat_bronze, rot_euler=rot_b)
+
+        # Clean low convex-like collider box so actors step around or vault cleanly without snagging
+        bm_add_box(bm_col, (cx, cy, bz + 0.42 * sc), (2.75 * sc, 2.25 * sc, 0.84 * sc), bevel=0.0, mat_idx=0)
+
 
 def to_godot(x: float, y: float, z: float) -> list[float]:
     """Convert Blender Z-up (x, y, z) to Godot Y-up (x, z, -y)."""
@@ -2778,12 +2909,12 @@ def export_glb(filepath: Path) -> tuple[float, int]:
 
 # =============================================================================
 # ZONE 1: Grand Processional Hall (temple_grand_hall.glb)
-# Span: X [-14, +14], Y [-28, +28], Z [0, 16]
+# Span: X [-20, +20], Y [-38, +38], Z [0, 27.4] (40 m x 76 m x 27.4 m, v1.9.0)
 # =============================================================================
 
 
 def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
-    print("\n=== Building Zone 1: Grand Processional Hall (Refs #16, #17, #24) ===")
+    print("\n=== Building Zone 1: Grand Processional Hall 40x76x27.4m (v1.9.0, Refs #16, #17, #24) ===")
     clear_scene()
     mats = build_shared_materials(tex)
     mat_list = [
@@ -2800,31 +2931,34 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
         mats["verdigris_rim"],        # 10 Subtle teal-slate oxidation ONLY on spiral collar diagonal bevel rim!
         mats["antique_bronze"],       # 11 Museum antique bronze for Jedi Master statues & sconce hoods
         mats["oculus_warm_glass"],    # 12 Soft warm-backlit oculus & clerestory windows (Ref #17!)
-        mats["scorched_stone"],       # 13 Charred floor scorch rings
+        mats["scorched_stone"],       # 13 Charred floor scorch rings & rubble
     ]
 
-    # 1. Floors & Raised Central Crimson Walkway (-col)
+    # 1. Floors & Raised Central Crimson Walkway (-col) — 40 m wide x 76 m long!
     bm_floor = bmesh.new()
-    # Sunken flanking aisles floor Z=0.0
-    bm_add_box(bm_floor, (0.0, 0.0, -0.35), (28.4, 56.4, 0.70), bevel=0.02, mat_idx=4)
-    # Raised central processional walkway Z=0.40 (X: [-4.0, +4.0], Y: [-28, +28])
-    bm_add_box(bm_floor, (0.0, 0.0, 0.20), (8.10, 56.2, 0.40), bevel=0.04, mat_idx=0)
+    # Sunken flanking aisles floor Z=0.0 (X: [-20.2, +20.2], Y: [-38.2, +38.2])
+    bm_add_box(bm_floor, (0.0, 0.0, -0.35), (40.4, 76.4, 0.70), bevel=0.02, mat_idx=4)
+    # Raised central processional walkway Z=0.40 (X: [-5.0, +5.0], Y: [-38, +38])
+    bm_add_box(bm_floor, (0.0, 0.0, 0.20), (10.10, 76.2, 0.40), bevel=0.04, mat_idx=0)
     # Sleek beveled dark pewter-bronze floor curb trim strips along walkway edges
-    for sx in (-4.10, 4.10):
-        bm_add_box(bm_floor, (sx, 0.0, 0.16), (0.24, 56.0, 0.34), bevel=0.03, mat_idx=3)
-    # Subtle bronze geometric framing strips inlaid flush along the runner margins (Ref #17!)
-    for sx in (-2.16, 2.16):
-        bm_add_box(bm_floor, (sx, 0.0, 0.402), (0.12, 55.6, 0.010), bevel=0.0, mat_idx=3)
+    for sx in (-5.10, 5.10):
+        bm_add_box(bm_floor, (sx, 0.0, 0.16), (0.24, 76.0, 0.34), bevel=0.03, mat_idx=3)
+    # Subtle bronze geometric framing strips inlaid flush along the runner margins
+    for sx in (-2.66, 2.66):
+        bm_add_box(bm_floor, (sx, 0.0, 0.402), (0.12, 75.4, 0.010), bevel=0.0, mat_idx=3)
+    # Dramatic entrance blast scorch rings inside South breach
+    for scx, scy, scr in ((-2.2, -33.5, 3.2), (3.4, -31.0, 2.6), (-5.8, -28.0, 2.8)):
+        bm_add_cylinder(bm_floor, (scx, scy, 0.408 if abs(scx) < 4.9 else 0.008), scr, scr * 0.85, 0.012, segments=28, mat_idx=13)
     apply_box_uv(bm_floor, 0.24)
 
-    # Fine-woven weathered terracotta-crimson ceremonial carpet runner at Z=0.408 (Ref #17!)
+    # Fine-woven weathered terracotta-crimson ceremonial carpet runner at Z=0.408
     bm_carpet = bmesh.new()
-    bm_add_box(bm_carpet, (0.0, 0.0, 0.404), (4.16, 55.6, 0.016), bevel=0.005, mat_idx=1)
-    apply_planar_uv(bm_carpet, "XY", -2.08, 2.08, -27.8, 27.8)
+    bm_add_box(bm_carpet, (0.0, 0.0, 0.404), (5.16, 75.4, 0.016), bevel=0.005, mat_idx=1)
+    apply_planar_uv(bm_carpet, "XY", -2.58, 2.58, -37.7, 37.7)
     uv_l = bm_carpet.loops.layers.uv.active
     for f in bm_carpet.faces:
         for lp in f.loops:
-            lp[uv_l].uv.y *= 10.5
+            lp[uv_l].uv.y *= 14.0
     finalize_bmesh_object("GrandHall_Floor-col", bm_floor, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("GrandHall_CrimsonRunner", bm_carpet, materials=mat_list, uv_scale=None)
 
@@ -2832,12 +2966,12 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
     bm_step_vis = bmesh.new()
     bm_step_col = bmesh.new()
     for sx in (-1.0, 1.0):
-        for cy_step, w_step in ((0.0, 6.4), (-24.0, 4.8), (24.0, 4.8)):
+        for cy_step, w_step in ((0.0, 7.6), (-31.0, 5.2), (31.0, 5.2)):
             bm_add_stair_flight(
                 bm_step_vis,
                 bm_step_col,
-                (sx * 5.25, cy_step, 0.0),
-                (sx * 4.00, cy_step, 0.40),
+                (sx * 6.25, cy_step, 0.0),
+                (sx * 5.00, cy_step, 0.40),
                 width=w_step,
                 step_count=3,
                 mat_tread=0,
@@ -2845,120 +2979,105 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
                 add_balustrades=False,
             )
 
-    # 2. Monumental Hero Columns — Ref #16 & #17 Sleek Dark Brushed Pewter Collars + Deep Crimson Porphyry Marble!
+    # 2. Monumental Hero Columns — 8 pairs (16 columns), 25.0 m cathedral height!
     bm_pillars = bmesh.new()
     bm_pillar_col = bmesh.new()
-    pillar_ys = (-20.0, -12.0, -4.0, 4.0, 12.0, 20.0)
-    scorched_set = {(-4.65, -12.0), (4.65, -20.0)}
+    pillar_ys = (-30.0, -21.4, -12.8, -4.2, 4.2, 12.8, 21.4, 30.0)
+    scorched_set = {(-6.15, -30.0), (6.15, -30.0), (-6.15, -21.4)}
 
     for py in pillar_ys:
         for side in (-1.0, 1.0):
-            px = side * 4.65
+            px = side * 6.15
             is_scorched = (px, py) in scorched_set
-            # CRITICAL: Battle-damaged pillars KEEP red veined porphyry marble (with subtle scorch patina), NEVER bricks!
             shaft_mat = 8 if is_scorched else 2
-            drum_mat = 3  # Sleek dark brushed pewter / oxidized bronze on ALL hero drums!
+            drum_mat = 3
 
-            # Ref #17 flared dark crimson-stone + pewter stepped circular plinth & wide shelf disk (Z=0.0..1.38, 32 segs!)
             plinth_base = [
-                (1.24, 0.00),
-                (1.18, 0.16),
-                (0.98, 0.48),
-                (0.90, 0.72),
-                (1.18, 0.90),
-                (1.20, 0.98),
-                (1.14, 1.06),
+                (1.28, 0.00),
+                (1.22, 0.16),
+                (1.02, 0.48),
+                (0.94, 0.72),
+                (1.22, 0.90),
+                (1.24, 0.98),
+                (1.18, 1.06),
             ]
             bm_add_revolved_profile(bm_pillars, (px, py), plinth_base, segments=32, mat_idx=shaft_mat)
-            # Sleek slate-pewter circular flange cap ring (Ref #17 blue-grey stone collar disk!)
             plinth_ring = [
-                (1.16, 1.06),
-                (1.20, 1.12),
-                (1.18, 1.22),
-                (0.90, 1.32),
-                (0.84, 1.40),
+                (1.20, 1.06),
+                (1.24, 1.12),
+                (1.22, 1.22),
+                (0.94, 1.32),
+                (0.88, 1.40),
             ]
             bm_add_revolved_profile(bm_pillars, (px, py), plinth_ring, segments=32, mat_idx=10)
 
-            # Tall sleek dark brushed pewter/gunmetal lower barrel sleeve (Z=1.40..3.98, seamless under spiral collar!)
             drum_profile = [
-                (0.83, 1.40),
-                (0.81, 2.02),
-                (0.86, 2.10),
-                (0.86, 2.22),
-                (0.79, 2.30),
-                (0.79, 3.02),
-                (0.84, 3.10),
-                (0.84, 3.18),
-                (0.79, 3.26),
-                (0.79, 3.96),
+                (0.86, 1.40),
+                (0.84, 2.02),
+                (0.89, 2.10),
+                (0.89, 2.22),
+                (0.82, 2.30),
+                (0.82, 3.02),
+                (0.87, 3.10),
+                (0.87, 3.18),
+                (0.82, 3.26),
+                (0.82, 3.96),
             ]
             bm_add_revolved_profile(bm_pillars, (px, py), drum_profile, segments=32, mat_idx=drum_mat)
 
-            # Iconic steeply-sliced Ref #17 diagonal dark-pewter collar wrap (rises inward toward central walkway!)
             tilt_sign = -side * math.radians(33.0)
             collar_main = [
-                (0.80, 3.18),
-                (0.86, 3.28),
-                (0.87, 4.30),
-                (0.84, 4.40),
+                (0.83, 3.18),
+                (0.89, 3.28),
+                (0.90, 4.30),
+                (0.87, 4.40),
             ]
             bm_add_revolved_profile(
                 bm_pillars, (px, py), collar_main, segments=32, mat_idx=3, tilt_rad=tilt_sign, tilt_axis="Y"
             )
-            # Ref #17 subtle oxidized teal-slate verdigris patina ONLY on the thin diagonal upper bevel rim!
             collar_bevel_rim = [
-                (0.84, 4.40),
-                (0.89, 4.48),
-                (0.87, 4.72),
-                (0.75, 4.84),
+                (0.87, 4.40),
+                (0.92, 4.48),
+                (0.90, 4.72),
+                (0.78, 4.84),
             ]
             bm_add_revolved_profile(
                 bm_pillars, (px, py), collar_bevel_rim, segments=32, mat_idx=10, tilt_rad=tilt_sign, tilt_axis="Y"
             )
 
-            # Sculpted conical bronze wall-sconce mounted on walkway-facing collar (EXACT Ref #17!)
-            # Casts rich warm golden specular highlights onto the dark brushed pewter drum!
             if not is_scorched:
-                sx_c = px - side * 0.85
-                # Conical bronze sconce hood cup (flared top, narrow glowing tip below)
+                sx_c = px - side * 0.88
                 bm_add_cylinder(bm_pillars, (sx_c, py, 3.52), 0.08, 0.19, 0.28, segments=24, mat_idx=11)
-                # Decorative dark metal rim band on sconce cup
                 bm_add_cylinder(bm_pillars, (sx_c, py, 3.66), 0.20, 0.20, 0.04, segments=24, mat_idx=3)
-                # Warm glowing amber sconce flame diffuser beneath hood
                 bm_add_cylinder(bm_pillars, (sx_c, py, 3.34), 0.04, 0.09, 0.14, segments=24, mat_idx=7)
 
-            # Towering Ep.III-scale crimson-burgundy veined porphyry marble shaft (Z=3.55..20.95, 32 segs!)
-            bm_add_cylinder(bm_pillars, (px, py, 12.25), 0.70, 0.62, 17.40, segments=32, cap_ends=False, mat_idx=shaft_mat)
-            # Machined bronze architectural shaft collar rings articulating the towering 17.4m marble shaft
-            for ring_z, ring_r in ((10.60, 0.695), (16.40, 0.665)):
+            # Towering Ep.III-scale crimson-burgundy veined porphyry marble shaft (Z=3.55..23.95, 20.4m tall!)
+            bm_add_cylinder(bm_pillars, (px, py, 13.75), 0.72, 0.64, 20.40, segments=32, cap_ends=False, mat_idx=shaft_mat)
+            for ring_z, ring_r in ((11.40, 0.715), (18.20, 0.680)):
                 bm_add_cylinder(bm_pillars, (px, py, ring_z), ring_r, ring_r, 0.18, segments=32, mat_idx=3)
 
-            # Flared stepped dark pewter capital (Z=20.85..22.05)
+            # Flared stepped dark pewter capital (Z=23.85..25.05)
             cap_profile = [
-                (0.62, 20.85),
-                (0.76, 21.10),
-                (0.86, 21.38),
-                (1.02, 21.75),
-                (1.12, 22.05),
+                (0.64, 23.85),
+                (0.78, 24.10),
+                (0.88, 24.38),
+                (1.04, 24.75),
+                (1.16, 25.05),
             ]
             bm_add_revolved_profile(bm_pillars, (px, py), cap_profile, segments=32, mat_idx=3)
+            bm_add_cylinder(bm_pillar_col, (px, py, 12.5), 0.96, 0.70, 25.0, segments=12, mat_idx=0)
 
-            # Clean cylinder collider
-            bm_add_cylinder(bm_pillar_col, (px, py, 11.0), 0.94, 0.68, 22.0, segments=12, mat_idx=0)
-
-    # Low chamfered stone curb with angled buttress ramps + razor-sleek dark-pewter waist rail (Refs #16 & #17!)
+    # Low chamfered stone curb with angled buttress ramps + razor-sleek dark-pewter waist rail
+    rail_spans = [(-30.0, -21.4), (-21.4, -12.8), (-12.8, -4.2), (4.2, 12.8), (12.8, 21.4), (21.4, 30.0)]
     for side in (-1.0, 1.0):
-        rx = side * 4.55
-        for y0, y1 in ((-20.0, -12.0), (-12.0, -4.0), (4.0, 12.0), (12.0, 20.0)):
+        rx = side * 6.05
+        for y0, y1 in rail_spans:
             ymid = 0.5 * (y0 + y1)
-            span = (y1 - y0) - 2.30
-            # Low beveled travertine curb + dark pewter top cap
+            span = (y1 - y0) - 2.38
             bm_add_box(bm_pillars, (rx, ymid, 0.56), (0.24, span, 0.34), bevel=0.03, mat_idx=0)
             bm_add_box(bm_pillars, (rx, ymid, 0.74), (0.28, span + 0.06, 0.05), bevel=0.015, mat_idx=3)
             bm_add_box(bm_pillar_col, (rx, ymid, 0.65), (0.28, span, 0.50), bevel=0.0, mat_idx=0)
-            # Angled ramped curb shoulders meeting the pillar plinths cleanly (Ref #16!)
-            for end_y, dir_y in ((y0 + 1.15, -1.0), (y1 - 1.15, 1.0)):
+            for end_y, dir_y in ((y0 + 1.19, -1.0), (y1 - 1.19, 1.0)):
                 bm_add_box(
                     bm_pillars,
                     (rx, end_y + dir_y * 0.22, 0.80),
@@ -2967,9 +3086,7 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
                     mat_idx=3,
                     rot_euler=(dir_y * math.radians(26.0), 0.0, 0.0),
                 )
-                # Tiny vertical bronze finial spire beside each pillar collar (Ref #17!)
                 bm_add_cylinder(bm_pillars, (rx, end_y - dir_y * 0.14, 1.18), 0.045, 0.012, 0.34, segments=24, mat_idx=11)
-            # Razor-sleek slender dark-pewter horizontal waist rail bar (Ref #16 & #17!)
             bm_add_cylinder(
                 bm_pillars,
                 (rx, ymid, 1.16),
@@ -2985,126 +3102,94 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("GrandHall_Pillars", bm_pillars, materials=mat_list, smooth_angle_deg=34.0, uv_scale=None)
     finalize_bmesh_object("GrandHall_Pillars-colonly", bm_pillar_col, material=mats["collider"], hide_render=True)
 
-    # 3. Upper Side Galleries (Z=4.60) + Towering Slim Fluted Secondary Colonnade + Vaulted Side Aisles + Statues (Ref #16!)
+    # 3. Upper Side Galleries (Z=4.60, X=±[12.8, 20.0]) + Towering Secondary Colonnade + 8 Statues + 4 Grand Stairs!
     bm_balc = bmesh.new()
     bm_balc_col = bmesh.new()
 
     for side in (-1.0, 1.0):
-        # Upper gallery deck X = ±[9.2, 14.0], Y = [-28, +28], top surface Z = 4.60
-        bx = side * 11.60
-        bm_add_box(bm_balc, (bx, 0.0, 4.40), (4.80, 56.0, 0.40), bevel=0.04, mat_idx=5)
-        bm_add_box(bm_balc_col, (bx, 0.0, 4.40), (4.80, 56.0, 0.40), bevel=0.0, mat_idx=0)
-        # Sleek dark pewter-bronze entablature cornice fascia along inner gallery edge
-        bm_add_box(bm_balc, (side * 9.20, 0.0, 4.24), (0.36, 56.0, 0.48), bevel=0.05, mat_idx=3)
+        # Upper gallery deck X = ±[12.8, 20.0], Y = [-38, +38], top surface Z = 4.60
+        bx = side * 16.40
+        bm_add_box(bm_balc, (bx, 0.0, 4.40), (7.20, 76.0, 0.40), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_balc_col, (bx, 0.0, 4.40), (7.20, 76.0, 0.40), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_balc, (side * 12.80, 0.0, 4.24), (0.36, 76.0, 0.48), bevel=0.05, mat_idx=3)
 
-        # North & South stair top landing extensions (X = ±[6.0, 9.4], Y = ±[23.5, 27.8], Z = 4.60)
+        # North & South stair top landing extensions (X = ±[9.4, 12.8], Y = ±[31.0, 37.6], Z = 4.60)
         for end_s in (-1.0, 1.0):
-            ly = end_s * 25.65
-            bm_add_box(bm_balc, (side * 7.75, ly, 4.40), (3.50, 4.30, 0.40), bevel=0.04, mat_idx=5)
-            bm_add_box(bm_balc_col, (side * 7.75, ly, 4.40), (3.50, 4.30, 4.40 * 0.0 + 0.40), bevel=0.0, mat_idx=0)
-            bm_add_box(bm_balc, (side * 6.15, ly, 5.12), (0.26, 4.20, 1.04), bevel=0.04, mat_idx=5)
-            bm_add_box(bm_balc, (side * 6.15, ly, 5.66), (0.36, 4.30, 0.11), bevel=0.03, mat_idx=3)
-            bm_add_box(bm_balc_col, (side * 6.15, ly, 5.12), (0.32, 4.20, 1.08), bevel=0.0, mat_idx=0)
+            ly = end_s * 34.30
+            bm_add_box(bm_balc, (side * 11.10, ly, 4.40), (3.40, 6.60, 0.40), bevel=0.04, mat_idx=5)
+            bm_add_box(bm_balc_col, (side * 11.10, ly, 4.40), (3.40, 6.60, 0.40), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_balc, (side * 9.52, ly, 5.12), (0.26, 6.40, 1.04), bevel=0.04, mat_idx=5)
+            bm_add_box(bm_balc, (side * 9.52, ly, 5.66), (0.36, 6.50, 0.11), bevel=0.03, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 9.52, ly, 5.12), (0.32, 6.40, 1.08), bevel=0.0, mat_idx=0)
 
-        # Upper gallery balustrade along X = ±9.32 (leave Y=±[23.6, 27.6] open for stair landings)
-        bm_add_box(bm_balc, (side * 9.32, 0.0, 5.06), (0.26, 47.0, 0.92), bevel=0.04, mat_idx=5)
-        bm_add_box(bm_balc, (side * 9.32, 0.0, 5.58), (0.38, 47.2, 0.12), bevel=0.03, mat_idx=3)
-        bm_add_box(bm_balc_col, (side * 9.32, 0.0, 5.10), (0.32, 47.0, 1.06), bevel=0.0, mat_idx=0)
-        for by in range(-22, 24, 4):
-            bm_add_box(bm_balc, (side * 9.32, float(by), 5.12), (0.38, 0.30, 1.04), bevel=0.04, mat_idx=3)
+        # Upper gallery balustrade along X = ±12.92 (leave Y=±[31.0, 37.6] open for stair landings)
+        bm_add_box(bm_balc, (side * 12.92, 0.0, 5.06), (0.26, 61.8, 0.92), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_balc, (side * 12.92, 0.0, 5.58), (0.38, 62.0, 0.12), bevel=0.03, mat_idx=3)
+        bm_add_box(bm_balc_col, (side * 12.92, 0.0, 5.10), (0.32, 61.8, 1.06), bevel=0.0, mat_idx=0)
+        for by in range(-29, 30, 5):
+            bm_add_box(bm_balc, (side * 12.92, float(by), 5.12), (0.38, 0.30, 1.04), bevel=0.04, mat_idx=3)
 
-        # Towering slim secondary fluted outer colonnade columns along X = ±9.45 (EXACT Ref #16/#17 slender depth!)
-        for ay in (-22.0, -18.0, -14.0, -10.0, -6.0, 6.0, 10.0, 14.0, 18.0, 22.0):
-            # Ground-level slim round tapered travertine column with dark pewter stepped base & collar rings
-            bm_add_cylinder(bm_balc, (side * 9.45, ay, 2.15), 0.34, 0.31, 4.10, segments=24, mat_idx=5)
+        # Towering slim secondary outer colonnade along X = ±13.05
+        outer_ys = (-31.0, -25.5, -20.0, -14.5, -9.0, 9.0, 14.5, 20.0, 25.5, 31.0)
+        for ay in outer_ys:
+            bm_add_cylinder(bm_balc, (side * 13.05, ay, 2.15), 0.34, 0.31, 4.10, segments=24, mat_idx=5)
             bm_add_revolved_profile(
                 bm_balc,
-                (side * 9.45, ay),
+                (side * 13.05, ay),
                 [(0.52, 0.0), (0.48, 0.22), (0.40, 0.48), (0.35, 0.65)],
                 segments=24,
                 mat_idx=3,
             )
-            # Decorative turned horizontal metal bands on slim columns (Ref #16!)
             for bz in (1.45, 2.85):
-                bm_add_cylinder(bm_balc, (side * 9.45, ay, bz), 0.36, 0.36, 0.10, segments=24, mat_idx=3)
-            bm_add_box(bm_balc_col, (side * 9.45, ay, 2.10), (0.76, 0.76, 4.20), bevel=0.0, mat_idx=0)
+                bm_add_cylinder(bm_balc, (side * 13.05, ay, bz), 0.36, 0.36, 0.10, segments=24, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 13.05, ay, 2.10), (0.76, 0.76, 4.20), bevel=0.0, mat_idx=0)
 
-            # Upper-gallery slim towering round column rising smoothly from Z=4.60 to Z=21.85 (24m cathedral scale!)
-            bm_add_cylinder(bm_balc, (side * 9.45, ay, 13.225), 0.32, 0.27, 17.25, segments=24, mat_idx=5)
+            bm_add_cylinder(bm_balc, (side * 13.05, ay, 14.725), 0.32, 0.27, 20.25, segments=24, mat_idx=5)
             bm_add_revolved_profile(
                 bm_balc,
-                (side * 9.45, ay),
+                (side * 13.05, ay),
                 [(0.48, 4.60), (0.44, 4.82), (0.34, 5.10)],
                 segments=24,
                 mat_idx=3,
             )
-            for bz in (8.40, 12.60, 16.80, 21.55):
-                bm_add_cylinder(bm_balc, (side * 9.45, ay, bz), 0.34, 0.34, 0.14, segments=24, mat_idx=3)
-            bm_add_box(bm_balc_col, (side * 9.45, ay, 13.20), (0.72, 0.72, 17.20), bevel=0.0, mat_idx=0)
+            for bz in (8.80, 13.60, 18.60, 24.55):
+                bm_add_cylinder(bm_balc, (side * 13.05, ay, bz), 0.34, 0.34, 0.14, segments=24, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 13.05, ay, 14.70), (0.72, 0.72, 20.20), bevel=0.0, mat_idx=0)
 
-        # Deep shadowed vaulted arcade arches spanning between slim outer columns (ground, triforium & upper clerestory!)
-        for y0, y1 in ((-22.0, -18.0), (-18.0, -14.0), (-14.0, -10.0), (-10.0, -6.0), (-6.0, 6.0), (6.0, 10.0), (10.0, 14.0), (14.0, 18.0), (18.0, 22.0)):
+        arch_pairs = [
+            (-31.0, -25.5), (-25.5, -20.0), (-20.0, -14.5), (-14.5, -9.0),
+            (-9.0, 9.0),
+            (9.0, 14.5), (14.5, 20.0), (20.0, 25.5), (25.5, 31.0),
+        ]
+        for y0, y1 in arch_pairs:
             ymid = 0.5 * (y0 + y1)
             span = (y1 - y0) - 0.58
-            bm_add_arch_rib(
-                bm_balc,
-                (side * 9.45, ymid, 2.75),
-                span_x=span,
-                rise_z=1.35 if span < 6.0 else 1.48,
-                depth_y=0.66,
-                thickness=0.34,
-                axis="Y",
-                segments=24,
-                mat_idx=5,
-            )
-            # Mid-height triforium stone arch rib framing the soaring 24m upper side gallery
-            bm_add_arch_rib(
-                bm_balc,
-                (side * 9.45, ymid, 12.20),
-                span_x=span,
-                rise_z=min(1.85, span * 0.42),
-                depth_y=0.58,
-                thickness=0.30,
-                axis="Y",
-                segments=24,
-                mat_idx=5,
-            )
-            # Upper tall vaulted arcade arch between slim upper columns under the 22.4m side ceiling
-            bm_add_arch_rib(
-                bm_balc,
-                (side * 9.45, ymid, 19.35),
-                span_x=span,
-                rise_z=min(2.25, span * 0.46),
-                depth_y=0.64,
-                thickness=0.38,
-                axis="Y",
-                segments=24,
-                mat_idx=5,
-            )
+            bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 2.75), span_x=span, rise_z=1.35 if span < 8.0 else 1.55, depth_y=0.66, thickness=0.34, axis="Y", segments=24, mat_idx=5)
+            bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 13.60), span_x=span, rise_z=min(2.10, span * 0.40), depth_y=0.58, thickness=0.30, axis="Y", segments=24, mat_idx=5)
+            bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 22.15), span_x=span, rise_z=min(2.50, span * 0.44), depth_y=0.64, thickness=0.38, axis="Y", segments=24, mat_idx=5)
 
-        # Monumental Sculpted Antique-Bronze Jedi Master Statues on Stepped Hexagonal Plinths in Shadowed Side Aisles (Ref #16!)
-        # Positioned prominently visible through the hero column gaps while clear of stairs, props, & spawns!
-        for stat_y in (-12.8, 8.0, 12.6):
+        # 8 Monumental Antique-Bronze Jedi Master Statues (4 per side)
+        for stat_y in (-23.0, -9.0, 9.0, 23.0):
             face_yaw = 0.0 if side < 0.0 else math.pi
             bm_add_sculpted_jedi_statue(
                 bm_balc,
                 bm_balc_col,
-                (side * 7.25, stat_y, 0.0),
+                (side * 10.05, stat_y, 0.0),
                 facing_yaw=face_yaw,
                 mat_plinth=0,
                 mat_bronze=11,
                 mat_trim=3,
-                scale=1.08,
+                scale=1.12,
             )
 
-        # 2 Wide Grand Staircases per side (North & South, X=±7.65, Y=±15.0 -> ±23.5, Z=0.0 -> 4.60)
+        # 4 Wide Grand Staircases (2 per side, North & South, X=±10.9, Y=±21.5 -> ±31.0, Z=0.0 -> 4.60)
         for end_s in (-1.0, 1.0):
             bm_add_stair_flight(
                 bm_step_vis,
                 bm_step_col,
-                (side * 7.65, end_s * 15.0, 0.0),
-                (side * 7.65, end_s * 23.5, 4.60),
-                width=2.90,
+                (side * 10.9, end_s * 21.5, 0.0),
+                (side * 10.9, end_s * 31.0, 4.60),
+                width=3.20,
                 step_count=18,
                 mat_tread=4,
                 mat_trim=3,
@@ -3120,224 +3205,121 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("GrandHall_Stairs", bm_step_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("GrandHall_Stairs_ramp-colonly", bm_step_col, material=mats["collider"], hide_render=True)
 
-    # 4. Perimeter Monolithic Walls (ZERO BRICKS!), Deep Arched Side Bays, & Ref #17 Backlit Far End Wall
+    # 4. Perimeter Monolithic Walls (X=±20.0, Y=±38.0, H=26.6m) — exact 0.000m portal alignment!
     bm_walls = bmesh.new()
     bm_walls_col = bmesh.new()
 
-    # East (X=+14) and West (X=-14) Walls raised to 23.6m visual height.
-    # Preserves central portals Y=[-4,+4] Z=[0,6.2], plus NEW interconnected corner portals:
-    #   SW/SE ground: Y=[-23.0, -19.2], Z=[0.0, 4.15]
-    #   NW/NE ground: Y=[+19.2, +23.0], Z=[0.0, 4.15]
-    #   NW/NE upper balcony: Y=[+19.2, +23.0], Z=[4.60, 8.60]
     for side in (-1.0, 1.0):
-        wx = side * 14.35
-        for y0, y1 in ((-28.0, -23.0), (-19.2, -4.0), (4.0, 19.2), (23.0, 28.0)):
+        wx = side * 20.35
+        for y0, y1 in ((-38.0, -23.0), (-19.2, -4.0), (4.0, 19.2), (23.0, 38.0)):
             ymid = 0.5 * (y0 + y1)
             ylen = y1 - y0
-            bm_add_box(bm_walls, (wx, ymid, 11.8), (0.70, ylen, 23.6), bevel=0.03, mat_idx=5)
-            bm_add_box(bm_walls_col, (wx, ymid, 8.0), (0.70, ylen, 16.0), bevel=0.0, mat_idx=0)
-        # Central doorway header Y=[-4,+4], Z=[6.2, 23.6]
-        bm_add_box(bm_walls, (wx, 0.0, 14.9), (0.70, 8.2, 17.4), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (wx, 0.0, 11.1), (0.70, 8.2, 9.8), bevel=0.0, mat_idx=0)
-        # SE / SW ground portal header Y=[-23.0, -19.2], Z=[4.15, 23.6]
-        bm_add_box(bm_walls, (wx, -21.1, 13.875), (0.70, 3.85, 19.45), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (wx, -21.1, 10.075), (0.70, 3.85, 11.85), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_walls, (wx, ymid, 13.3), (0.70, ylen, 26.6), bevel=0.03, mat_idx=5)
+            bm_add_box(bm_walls_col, (wx, ymid, 8.5), (0.70, ylen, 17.0), bevel=0.0, mat_idx=0)
+        # Central doorway header Y=[-4,+4], Z=[6.2, 26.6] (matches shifted Archives & Map Room!)
+        bm_add_box(bm_walls, (wx, 0.0, 16.4), (0.70, 8.2, 20.4), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (wx, 0.0, 11.6), (0.70, 8.2, 10.8), bevel=0.0, mat_idx=0)
+        # SE / SW ground portal header Y=[-23.0, -19.2], Z=[4.15, 26.6]
+        bm_add_box(bm_walls, (wx, -21.1, 15.375), (0.70, 3.85, 22.45), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (wx, -21.1, 10.575), (0.70, 3.85, 12.85), bevel=0.0, mat_idx=0)
         bm_add_temple_portal_frame(
-            bm_walls, bm_walls_col, (side * 14.0, -21.1, 0.0),
+            bm_walls, bm_walls_col, (side * 20.0, -21.1, 0.0),
             width=3.8, height=4.15, wall_thick=0.78, normal_axis="X",
             mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
         )
-        # NE / NW ground portal transom slab Z=[4.15, 4.60] + upper balcony portal header Z=[8.60, 23.6]
+        # NE / NW ground + balcony portal transom Z=[4.15, 4.60] & upper header Z=[8.60, 26.6]
         bm_add_box(bm_walls, (wx, 21.1, 4.375), (0.70, 3.85, 0.45), bevel=0.02, mat_idx=5)
         bm_add_box(bm_walls_col, (wx, 21.1, 4.375), (0.70, 3.85, 0.45), bevel=0.0, mat_idx=0)
-        bm_add_box(bm_walls, (wx, 21.1, 16.10), (0.70, 3.85, 15.00), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (wx, 21.1, 12.30), (0.70, 3.85, 7.40), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_walls, (wx, 21.1, 17.60), (0.70, 3.85, 18.00), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (wx, 21.1, 12.80), (0.70, 3.85, 8.40), bevel=0.0, mat_idx=0)
         bm_add_temple_portal_frame(
-            bm_walls, bm_walls_col, (side * 14.0, 21.1, 0.0),
+            bm_walls, bm_walls_col, (side * 20.0, 21.1, 0.0),
             width=3.8, height=4.15, wall_thick=0.78, normal_axis="X",
             mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
         )
         bm_add_temple_portal_frame(
-            bm_walls, bm_walls_col, (side * 14.0, 21.1, 4.60),
+            bm_walls, bm_walls_col, (side * 20.0, 21.1, 4.60),
             width=3.8, height=4.00, wall_thick=0.78, normal_axis="X",
             mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
         )
-
-        # Monumental circular-emblem arched doorway frame at X=±14.0, Y=[-4,+4]
         bm_add_temple_portal_frame(
-            bm_walls,
-            bm_walls_col,
-            (side * 14.0, 0.0, 0.0),
-            width=8.0,
-            height=6.2,
-            wall_thick=0.80,
-            normal_axis="X",
-            mat_stone=5,
-            mat_bronze=3,
-            mat_door=6,
-            mat_sconce=7,
-            open_doors=True,
+            bm_walls, bm_walls_col, (side * 20.0, 0.0, 0.0),
+            width=8.0, height=6.2, wall_thick=0.80, normal_axis="X",
+            mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
         )
 
-        # Deep arched architectural side bays & slim fluted wall pilasters rising full 23.6m along X=±13.75
-        for bay_y in (-24.0, -18.0, -12.0, -6.5, 6.5, 12.0, 18.0, 24.0):
-            bm_add_box(bm_walls, (side * 13.75, bay_y, 11.8), (0.65, 0.85, 23.6), bevel=0.07, mat_idx=5)
-            bm_add_box(bm_walls, (side * 13.65, bay_y, 0.48), (0.86, 1.08, 0.96), bevel=0.06, mat_idx=3)
-            bm_add_box(bm_walls, (side * 13.68, bay_y, 14.40), (0.78, 0.98, 0.34), bevel=0.05, mat_idx=3)
-            bm_add_box(bm_walls_col, (side * 13.75, bay_y, 7.5), (0.70, 0.96, 15.0), bevel=0.0, mat_idx=0)
-        for mid_y in (-21.0, -15.0, -9.2, 9.2, 15.0, 21.0):
-            if abs(mid_y) != 21.0:
-                bm_add_arch_rib(
-                    bm_walls,
-                    (side * 13.82, mid_y, 2.8),
-                    span_x=4.6,
-                    rise_z=1.4,
-                    depth_y=0.45,
-                    thickness=0.35,
-                    axis="Y",
-                    segments=24,
-                    mat_idx=3,
-                )
-            bm_add_arch_rib(
-                bm_walls,
-                (side * 13.82, mid_y, 14.5),
-                span_x=4.6,
-                rise_z=1.6,
-                depth_y=0.45,
-                thickness=0.35,
-                axis="Y",
-                segments=24,
-                mat_idx=3,
-            )
-            # Keep southern deep bays (-21, -15, -9.2) UNLIT for dark stealth alcoves!
+        # Deep arched architectural side bays & slim fluted wall pilasters rising 26.6m along X=±19.75
+        for bay_y in (-34.0, -28.5, -23.8, -18.4, -12.0, -6.5, 6.5, 12.0, 18.4, 23.8, 28.5, 34.0):
+            bm_add_box(bm_walls, (side * 19.75, bay_y, 13.3), (0.65, 0.85, 26.6), bevel=0.07, mat_idx=5)
+            bm_add_box(bm_walls, (side * 19.65, bay_y, 0.48), (0.86, 1.08, 0.96), bevel=0.06, mat_idx=3)
+            bm_add_box(bm_walls, (side * 19.68, bay_y, 16.40), (0.78, 0.98, 0.34), bevel=0.05, mat_idx=3)
+            bm_add_box(bm_walls_col, (side * 19.75, bay_y, 8.0), (0.70, 0.96, 16.0), bevel=0.0, mat_idx=0)
+        for mid_y in (-31.2, -26.2, -15.2, -9.2, 9.2, 15.2, 26.2, 31.2):
+            bm_add_arch_rib(bm_walls, (side * 19.82, mid_y, 2.8), span_x=4.6, rise_z=1.4, depth_y=0.45, thickness=0.35, axis="Y", segments=24, mat_idx=3)
+            bm_add_arch_rib(bm_walls, (side * 19.82, mid_y, 16.5), span_x=4.6, rise_z=1.6, depth_y=0.45, thickness=0.35, axis="Y", segments=24, mat_idx=3)
             if mid_y > 0.0:
-                if mid_y != 21.0:
-                    bm_add_box(bm_walls, (side * 13.94, mid_y, 2.5), (0.10, 0.22, 3.0), bevel=0.02, mat_idx=7)
-                    bm_add_box(bm_walls, (side * 13.94, mid_y, 8.8), (0.10, 0.26, 4.4), bevel=0.02, mat_idx=7)
-                bm_add_box(bm_walls, (side * 13.94, mid_y, 16.5), (0.10, 0.24, 3.8), bevel=0.02, mat_idx=7)
+                bm_add_box(bm_walls, (side * 19.94, mid_y, 2.5), (0.10, 0.22, 3.0), bevel=0.02, mat_idx=7)
+                bm_add_box(bm_walls, (side * 19.94, mid_y, 9.2), (0.10, 0.26, 4.4), bevel=0.02, mat_idx=7)
+                bm_add_box(bm_walls, (side * 19.94, mid_y, 18.5), (0.10, 0.24, 3.8), bevel=0.02, mat_idx=7)
             elif mid_y == -9.2:
-                bm_add_box(bm_walls, (side * 13.94, mid_y, 8.8), (0.10, 0.22, 3.4), bevel=0.02, mat_idx=7)
+                bm_add_box(bm_walls, (side * 19.94, mid_y, 9.2), (0.10, 0.22, 3.4), bevel=0.02, mat_idx=7)
 
-    # North Wall (Y = +28.0): Monumental 23.6m Apse + Beveled 3D Stone Mullion Tracery + HDR Skyline Backplate!
-    # Preserves EXACT doorway opening X=[-5, +5], Z=[0.4, 7.6] into Council Approach Bridge!
-    wy_n = 28.35
-    for x0, x1 in ((-14.5, -5.0), (5.0, 14.5)):
-        bm_add_box(bm_walls, (0.5 * (x0 + x1), wy_n, 11.8), (x1 - x0, 0.70, 23.6), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (0.5 * (x0 + x1), wy_n, 8.0), (x1 - x0, 0.70, 16.0), bevel=0.0, mat_idx=0)
-    # Wall infill above portal up to Z=23.6 (solid structural stone backing behind recessed skyline windows)
-    bm_add_box(bm_walls, (0.0, wy_n + 0.16, 15.6), (10.4, 0.50, 16.0), bevel=0.03, mat_idx=5)
-    bm_add_box(bm_walls_col, (0.0, wy_n, 11.8), (10.2, 0.70, 8.4), bevel=0.0, mat_idx=0)
-    # Tall monumental fluted stone framing pilasters flanking the 23.6m North apse composition
-    for fx in (-5.65, -4.35, 4.35, 5.65):
-        bm_add_box(bm_walls, (fx, 27.78, 11.8), (0.72, 0.65, 23.4), bevel=0.07, mat_idx=5)
-        bm_add_box(bm_walls, (fx, 27.68, 15.35), (0.86, 0.78, 0.38), bevel=0.05, mat_idx=3)
+    # North Wall (Y = +38.0): Monumental 26.6m Apse + Oculus + Triple-Lancet Clerestory
+    # Exact portal X=[-5, +5], Z=[0.4, 7.6] into shifted Council Approach Bridge!
+    wy_n = 38.35
+    for x0, x1 in ((-20.5, -5.0), (5.0, 20.5)):
+        bm_add_box(bm_walls, (0.5 * (x0 + x1), wy_n, 13.3), (x1 - x0, 0.70, 26.6), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (0.5 * (x0 + x1), wy_n, 8.5), (x1 - x0, 0.70, 17.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (0.0, wy_n + 0.16, 17.1), (10.4, 0.50, 19.0), bevel=0.03, mat_idx=5)
+    bm_add_box(bm_walls_col, (0.0, wy_n, 12.3), (10.2, 0.70, 9.4), bevel=0.0, mat_idx=0)
+    for fx in (-6.2, -4.6, 4.6, 6.2):
+        bm_add_box(bm_walls, (fx, 37.78, 13.3), (0.76, 0.65, 26.4), bevel=0.07, mat_idx=5)
+        bm_add_box(bm_walls, (fx, 37.68, 16.95), (0.90, 0.78, 0.38), bevel=0.05, mat_idx=3)
     bm_add_temple_portal_frame(
-        bm_walls,
-        bm_walls_col,
-        (0.0, 28.0, 0.40),
-        width=10.0,
-        height=7.2,
-        wall_thick=0.85,
-        normal_axis="Y",
-        mat_stone=5,
-        mat_bronze=3,
-        mat_door=6,
-        mat_sconce=7,
-        open_doors=True,
+        bm_walls, bm_walls_col, (0.0, 38.0, 0.40),
+        width=10.0, height=7.2, wall_thick=0.85, normal_axis="Y",
+        mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
     )
 
-    # Sculpted Beveled Sunburst Rose-Oculus Tracery (Z=12.25, R=2.40m) — NO flat white disc!
-    OC_Z = 12.25
-    bm_add_torus_ring(
-        bm_walls,
-        (0.0, 27.76, OC_Z),
-        major_r=2.52,
-        minor_r=0.32,
-        major_segs=48,
-        minor_segs=24,
-        mat_idx=5,
-        rot_euler=(math.pi * 0.5, 0.0, 0.0),
-    )
-    bm_add_torus_ring(
-        bm_walls,
-        (0.0, 27.68, OC_Z),
-        major_r=2.24,
-        minor_r=0.11,
-        major_segs=48,
-        minor_segs=24,
-        mat_idx=3,
-        rot_euler=(math.pi * 0.5, 0.0, 0.0),
-    )
-    # Inner concentric beveled stone tracery ring + central antique-bronze Temple medallion boss
-    bm_add_torus_ring(
-        bm_walls,
-        (0.0, 27.74, OC_Z),
-        major_r=1.32,
-        minor_r=0.095,
-        major_segs=36,
-        minor_segs=24,
-        mat_idx=5,
-        rot_euler=(math.pi * 0.5, 0.0, 0.0),
-    )
-    bm_add_cylinder(
-        bm_walls,
-        (0.0, 27.74, OC_Z),
-        0.42,
-        0.34,
-        0.26,
-        segments=32,
-        mat_idx=11,
-        rot_euler=(math.pi * 0.5, 0.0, 0.0),
-    )
-    # 12 sculpted beveled radial stone & bronze sunburst mullions framing the HDR skyline vista
+    # Sculpted Beveled Sunburst Rose-Oculus Tracery (Z=13.80, R=2.75m)
+    OC_Z = 13.80
+    bm_add_torus_ring(bm_walls, (0.0, 37.76, OC_Z), major_r=2.90, minor_r=0.34, major_segs=48, minor_segs=24, mat_idx=5, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    bm_add_torus_ring(bm_walls, (0.0, 37.68, OC_Z), major_r=2.56, minor_r=0.12, major_segs=48, minor_segs=24, mat_idx=3, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    bm_add_torus_ring(bm_walls, (0.0, 37.74, OC_Z), major_r=1.52, minor_r=0.10, major_segs=36, minor_segs=24, mat_idx=5, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    bm_add_cylinder(bm_walls, (0.0, 37.74, OC_Z), 0.48, 0.38, 0.28, segments=32, mat_idx=11, rot_euler=(math.pi * 0.5, 0.0, 0.0))
     for k in range(12):
         ang = 2.0 * math.pi * k / 12.0
-        spoke_len = 2.16
-        mx_s = math.cos(ang) * (spoke_len * 0.52)
-        mz_s = OC_Z + math.sin(ang) * (spoke_len * 0.52)
+        spoke_len = 2.48
         bm_add_box(
             bm_walls,
-            (mx_s, 27.78, mz_s),
-            (spoke_len, 0.24, 0.14 if (k % 3 == 0) else 0.095),
+            (math.cos(ang) * (spoke_len * 0.52), 37.78, OC_Z + math.sin(ang) * (spoke_len * 0.52)),
+            (spoke_len, 0.24, 0.15 if (k % 3 == 0) else 0.10),
             bevel=0.025,
             mat_idx=5 if (k % 3 == 0) else 3,
             rot_euler=(0.0, -ang, 0.0),
         )
 
-    # Soaring Triple-Lancet Arched Clerestory Stone Mullion Tracery above oculus (Z=15.8..21.2)
-    bm_add_box(bm_walls, (0.0, 27.72, 15.68), (6.10, 0.58, 0.36), bevel=0.05, mat_idx=5)  # Molded stone sill ledge
-    for jx in (-2.75, 2.75):
-        bm_add_box(bm_walls, (jx, 27.76, 17.85), (0.48, 0.52, 4.30), bevel=0.06, mat_idx=5)
-    for mx_m in (-1.30, 0.0, 1.30):
-        bm_add_box(bm_walls, (mx_m, 27.78, 18.45), (0.24 if mx_m == 0.0 else 0.18, 0.34, 5.10), bevel=0.03, mat_idx=5)
-    for tz in (17.35, 19.05):
-        bm_add_box(bm_walls, (0.0, 27.78, tz), (5.30, 0.30, 0.18), bevel=0.03, mat_idx=3)
-    bm_add_arch_rib(bm_walls, (0.0, 27.74, 19.45), 5.45, 2.05, 0.56, 0.42, axis="X", segments=32, mat_idx=5)
-    bm_add_arch_rib(bm_walls, (0.0, 27.68, 19.42), 5.20, 1.96, 0.24, 0.14, axis="X", segments=32, mat_idx=3)
+    # Soaring Triple-Lancet Arched Clerestory Stone Mullion Tracery (Z=17.4..23.6)
+    bm_add_box(bm_walls, (0.0, 37.72, 17.50), (6.80, 0.58, 0.38), bevel=0.05, mat_idx=5)
+    for jx in (-3.05, 3.05):
+        bm_add_box(bm_walls, (jx, 37.76, 19.95), (0.50, 0.52, 4.90), bevel=0.06, mat_idx=5)
+    for mx_m in (-1.45, 0.0, 1.45):
+        bm_add_box(bm_walls, (mx_m, 37.78, 20.65), (0.26 if mx_m == 0.0 else 0.19, 0.34, 5.75), bevel=0.03, mat_idx=5)
+    for tz in (19.35, 21.25):
+        bm_add_box(bm_walls, (0.0, 37.78, tz), (5.90, 0.30, 0.18), bevel=0.03, mat_idx=3)
+    bm_add_arch_rib(bm_walls, (0.0, 37.74, 21.65), 6.10, 2.35, 0.56, 0.44, axis="X", segments=32, mat_idx=5)
+    bm_add_arch_rib(bm_walls, (0.0, 37.68, 21.62), 5.82, 2.24, 0.24, 0.14, axis="X", segments=32, mat_idx=3)
 
-    # Dedicated planar-UV-mapped HDR Coruscant Night Skyline Glass Backplate (emission = 1.08 <= 1.2!)
     bm_north_win = bmesh.new()
-    # Recessed circular oculus skyline pane (Y=27.96)
-    bm_add_cylinder(
-        bm_north_win,
-        (0.0, 27.98, OC_Z),
-        2.32,
-        2.32,
-        0.10,
-        segments=48,
-        cap_ends=True,
-        mat_idx=12,
-        rot_euler=(math.pi * 0.5, 0.0, 0.0),
-    )
-    # Recessed arched clerestory skyline pane (winding faces -Y into Grand Hall, plus double-sided!)
+    bm_add_cylinder(bm_north_win, (0.0, 37.98, OC_Z), 2.66, 2.66, 0.10, segments=48, cap_ends=True, mat_idx=12, rot_euler=(math.pi * 0.5, 0.0, 0.0))
     cl_verts_f, cl_verts_b = [], []
-    cl_profile = [(-2.55, 15.85), (2.55, 15.85)]
+    cl_profile = [(-2.85, 17.65), (2.85, 17.65)]
     for k in range(25):
         ang = math.pi * (k / 24.0)
-        cl_profile.append((math.cos(ang) * 2.55, 19.45 + math.sin(ang) * 1.92))
+        cl_profile.append((math.cos(ang) * 2.85, 21.65 + math.sin(ang) * 2.22))
     for px_w, pz_w in cl_profile:
-        cl_verts_f.append(bm_north_win.verts.new((px_w, 27.94, pz_w)))
-        cl_verts_b.append(bm_north_win.verts.new((px_w, 28.04, pz_w)))
+        cl_verts_f.append(bm_north_win.verts.new((px_w, 37.94, pz_w)))
+        cl_verts_b.append(bm_north_win.verts.new((px_w, 38.04, pz_w)))
     try:
         ff = bm_north_win.faces.new(list(reversed(cl_verts_f)))
         ff.material_index = 12
@@ -3345,124 +3327,81 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
         fb.material_index = 12
     except ValueError:
         pass
-    # Planar XZ UV mapping onto the luminous skyline horizon band (V in 0.24..0.82 so stormy clouds + glowing towers frame cleanly!)
-    apply_planar_uv(bm_north_win, "XZ", -3.8, 3.8, 9.2, 22.6)
+    apply_planar_uv(bm_north_win, "XZ", -4.2, 4.2, 10.6, 25.0)
     finalize_bmesh_object("GrandHall_NorthSkylineGlass", bm_north_win, materials=mat_list, uv_scale=None)
 
-    # South Wall (Y = -28.0): Triple Breach Portal raised cleanly to Z=23.6 (thresholds 100% preserved!)
-    wy_s = -28.35
-    for x0, x1 in ((-14.5, -10.0), (10.0, 14.5)):
-        bm_add_box(bm_walls, (0.5 * (x0 + x1), wy_s, 11.8), (x1 - x0, 0.70, 23.6), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (0.5 * (x0 + x1), wy_s, 8.0), (x1 - x0, 0.70, 16.0), bevel=0.0, mat_idx=0)
+    # South Wall (Y = -38.0): Monumental 14.0m x 9.8m Breach Portal + Flanking 4.0m Side Breach Arches!
+    wy_s = -38.35
+    for x0, x1 in ((-20.5, -13.5), (13.5, 20.5)):
+        bm_add_box(bm_walls, (0.5 * (x0 + x1), wy_s, 13.3), (x1 - x0, 0.70, 26.6), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (0.5 * (x0 + x1), wy_s, 8.5), (x1 - x0, 0.70, 17.0), bevel=0.0, mat_idx=0)
     for side in (-1.0, 1.0):
-        bm_add_box(bm_walls, (side * 6.0, wy_s, 11.8), (1.0, 0.75, 23.6), bevel=0.04, mat_idx=5)
-        bm_add_box(bm_walls_col, (side * 6.0, wy_s, 8.0), (1.0, 0.75, 16.0), bevel=0.0, mat_idx=0)
-        bm_add_box(bm_walls, (side * 8.25, wy_s, 13.9), (3.6, 0.70, 19.4), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (side * 8.25, wy_s, 10.1), (3.6, 0.70, 11.8), bevel=0.0, mat_idx=0)
-        bm_add_arch_rib(
-            bm_walls,
-            (side * 8.25, -28.0, 2.8),
-            span_x=3.5,
-            rise_z=1.4,
-            depth_y=0.95,
-            thickness=0.35,
-            axis="X",
-            segments=24,
-            mat_idx=3,
-        )
-    bm_add_box(bm_walls, (0.0, wy_s, 16.2), (11.2, 0.70, 14.8), bevel=0.03, mat_idx=5)
-    bm_add_box(bm_walls_col, (0.0, wy_s, 12.4), (11.2, 0.70, 7.2), bevel=0.0, mat_idx=0)
-    # Monumental South upper relieving arch & bronze entablature bar above breach portal
-    bm_add_arch_rib(bm_walls, (0.0, -27.82, 13.8), 9.2, 3.6, 0.58, 0.44, axis="X", segments=32, mat_idx=5)
-    bm_add_box(bm_walls, (0.0, -27.78, 11.6), (10.6, 0.42, 0.36), bevel=0.04, mat_idx=3)
+        # Pier between central breach (±7.0) and side arch (±9.5..±13.5)
+        bm_add_box(bm_walls, (side * 8.25, wy_s, 13.3), (2.5, 0.78, 26.6), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_walls_col, (side * 8.25, wy_s, 8.5), (2.5, 0.78, 17.0), bevel=0.0, mat_idx=0)
+        # Header above side arch X=±[9.5, 13.5], Z=[4.2, 26.6]
+        bm_add_box(bm_walls, (side * 11.5, wy_s, 15.4), (4.0, 0.70, 22.4), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (side * 11.5, wy_s, 11.6), (4.0, 0.70, 14.8), bevel=0.0, mat_idx=0)
+        bm_add_arch_rib(bm_walls, (side * 11.5, -38.0, 2.8), span_x=3.9, rise_z=1.45, depth_y=0.95, thickness=0.35, axis="X", segments=24, mat_idx=3)
+    # Header above central breach portal X=[-7.0, +7.0], Z=[10.2, 26.6]
+    bm_add_box(bm_walls, (0.0, wy_s, 18.4), (14.4, 0.70, 16.4), bevel=0.03, mat_idx=5)
+    bm_add_box(bm_walls_col, (0.0, wy_s, 14.6), (14.4, 0.70, 8.8), bevel=0.0, mat_idx=0)
+    bm_add_arch_rib(bm_walls, (0.0, -37.82, 15.6), 13.0, 4.3, 0.62, 0.48, axis="X", segments=32, mat_idx=5)
+    bm_add_box(bm_walls, (0.0, -37.78, 13.1), (14.2, 0.44, 0.38), bevel=0.04, mat_idx=3)
     bm_add_temple_portal_frame(
-        bm_walls,
-        bm_walls_col,
-        (0.0, -28.0, 0.40),
-        width=11.0,
-        height=8.4,
-        wall_thick=0.90,
-        normal_axis="Y",
-        mat_stone=5,
-        mat_bronze=3,
-        mat_door=6,
-        mat_sconce=7,
-        open_doors=True,
+        bm_walls, bm_walls_col, (0.0, -38.0, 0.40),
+        width=14.0, height=9.8, wall_thick=0.92, normal_axis="Y",
+        mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
     )
 
     apply_box_uv(bm_walls, 0.20)
     finalize_bmesh_object("GrandHall_Walls", bm_walls, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("GrandHall_Walls-colonly", bm_walls_col, material=mats["collider"], hide_render=True)
 
-    # 5. Soaring 23.85m Continuous Curved Barrel-Vaulted Ceiling & Deeply Profiled Structural Ribs (Ep.III Cathedral Scale!)
+    # 5. Soaring 27.4m Continuous Curved Barrel-Vaulted Ceiling & Structural Ribs
     bm_ceil = bmesh.new()
-    # Flat dark-stone side-aisle ceilings above tall upper galleries (X = ±[4.6, 14.4], Z = 22.45)
     for side in (-1.0, 1.0):
-        bm_add_box(bm_ceil, (side * 9.5, 0.0, 22.45), (10.2, 57.0, 0.70), bevel=0.0, mat_idx=5)
-    # Continuous semicircular vaulted central nave barrel shell (X = [-5.05, +5.05], Z = 21.15..23.85!)
+        bm_add_box(bm_ceil, (side * 13.25, 0.0, 25.45), (14.4, 77.0, 0.70), bevel=0.0, mat_idx=5)
     vault_segs = 32
     v_rings = []
-    for vy in (-28.6, 28.6):
+    for vy in (-38.6, 38.6):
         ring = []
         for s in range(vault_segs + 1):
             ang = math.pi * (1.0 - s / vault_segs)
-            vx = math.cos(ang) * 5.05
-            vz = 21.15 + math.sin(ang) * 2.70
+            vx = math.cos(ang) * 6.55
+            vz = 24.15 + math.sin(ang) * 2.70
             ring.append(bm_ceil.verts.new((vx, vy, vz)))
         v_rings.append(ring)
     for s in range(vault_segs):
         f = bm_ceil.faces.new((v_rings[0][s], v_rings[0][s + 1], v_rings[1][s + 1], v_rings[1][s]))
         f.material_index = 5
-    # Watertight outer dark roof cap above barrel vault (Z = 23.85..24.40, cleanly below Terrace Ziggurat at Z=24.4!)
-    bm_add_box(bm_ceil, (0.0, 0.0, 24.12), (29.4, 57.6, 0.56), bevel=0.0, mat_idx=5)
+    # Watertight outer dark roof cap Z=26.84..27.40 (strictly below Ziggurat podium base at Z=28.2!)
+    bm_add_box(bm_ceil, (0.0, 0.0, 27.12), (41.4, 77.6, 0.56), bevel=0.0, mat_idx=5)
 
-    # Longitudinal dark pewter-bronze entablature beams running neatly over column lines at Z=21.95
-    for lx in (-9.45, -4.65, 4.65, 9.45):
-        bm_add_box(bm_ceil, (lx, 0.0, 21.95), (0.98, 56.4, 0.74), bevel=0.05, mat_idx=3)
-    # Sculpted curved transverse stone & dark-pewter ceiling vault ribs across 23.85m nave & aisles
-    for ry in (-24.0, -20.0, -12.0, -4.0, 4.0, 12.0, 20.0, 24.0):
-        bm_add_arch_rib(
-            bm_ceil,
-            (0.0, ry, 21.05),
-            span_x=9.8,
-            rise_z=2.68,
-            depth_y=0.82,
-            thickness=0.46,
-            axis="X",
-            segments=32,
-            mat_idx=5,
-        )
-        bm_add_arch_rib(
-            bm_ceil,
-            (0.0, ry, 20.98),
-            span_x=9.5,
-            rise_z=2.60,
-            depth_y=0.26,
-            thickness=0.15,
-            axis="X",
-            segments=32,
-            mat_idx=3,
-        )
-        # Side aisle transverse stone beams linking hero pillars to outer colonnade
+    for lx in (-13.05, -6.15, 6.15, 13.05):
+        bm_add_box(bm_ceil, (lx, 0.0, 24.95), (1.02, 76.4, 0.78), bevel=0.05, mat_idx=3)
+    for ry in (-34.0, -30.0, -21.4, -12.8, -4.2, 4.2, 12.8, 21.4, 30.0, 34.0):
+        bm_add_arch_rib(bm_ceil, (0.0, ry, 24.05), span_x=12.8, rise_z=2.72, depth_y=0.86, thickness=0.48, axis="X", segments=32, mat_idx=5)
+        bm_add_arch_rib(bm_ceil, (0.0, ry, 23.98), span_x=12.5, rise_z=2.62, depth_y=0.28, thickness=0.16, axis="X", segments=32, mat_idx=3)
         for side in (-1.0, 1.0):
-            bm_add_box(bm_ceil, (side * 9.3, ry, 21.95), (9.4, 0.68, 0.66), bevel=0.04, mat_idx=5)
+            bm_add_box(bm_ceil, (side * 13.1, ry, 24.95), (13.8, 0.72, 0.68), bevel=0.04, mat_idx=5)
 
     apply_box_uv(bm_ceil, 0.20)
     finalize_bmesh_object("GrandHall_Ceiling", bm_ceil, materials=mat_list, uv_scale=None)
 
-    # 6. Hanging Deep Indigo & Antique-Gold Jedi Order Banners (grand 8.5m banners proportioned to 24m hall!)
+    # 6. Hanging Deep Indigo & Antique-Gold Jedi Order Banners (6 pairs = 12 grand 9.8m banners!)
     bm_ban = bmesh.new()
     bm_bar = bmesh.new()
     uv_l = bm_ban.loops.layers.uv.verify()
-    for by in (-16.0, -8.0, 8.0, 16.0):
+    for by in (-25.7, -17.1, -8.5, 8.5, 17.1, 25.7):
         for side in (-1.0, 1.0):
-            bx = side * 7.05
+            bx = side * 9.55
             bm_add_cylinder(
                 bm_bar,
-                (bx, by, 17.85),
-                0.068,
-                0.068,
-                2.70,
+                (bx, by, 20.45),
+                0.072,
+                0.072,
+                2.95,
                 segments=24,
                 mat_idx=3,
                 rot_euler=(0.0, math.pi * 0.5, 0.0),
@@ -3471,13 +3410,13 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             grid = []
             for iz in range(nz_seg + 1):
                 vz = iz / nz_seg
-                z_pos = 9.25 + vz * 8.55
+                z_pos = 10.60 + vz * 9.80
                 row_v = []
                 for ix in range(nx_seg + 1):
                     ux = ix / nx_seg
-                    x_pos = bx + (ux - 0.5) * 2.25
-                    wave = (1.0 - vz) * 0.12 * math.sin(ux * math.pi * 3.0 + by * 0.4)
-                    wave += (1.0 - vz) * 0.07 * math.sin(vz * math.pi * 2.0)
+                    x_pos = bx + (ux - 0.5) * 2.50
+                    wave = (1.0 - vz) * 0.13 * math.sin(ux * math.pi * 3.0 + by * 0.4)
+                    wave += (1.0 - vz) * 0.08 * math.sin(vz * math.pi * 2.0)
                     v = bm_ban.verts.new((x_pos, by + wave, z_pos))
                     row_v.append((v, ux, vz))
                 grid.append(row_v)
@@ -3494,6 +3433,25 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
     apply_box_uv(bm_bar, 0.5)
     finalize_bmesh_object("GrandHall_BannerBars", bm_bar, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("GrandHall_Banners", bm_ban, material=mats["jedi_banner"], smooth_angle_deg=180.0, uv_scale=None)
+
+    # 7. Interior South Breach Rubble (flanking X = ±[4.2, 13.0], keeping central lane X = [-3.8, +3.8] wide open!)
+    bm_rub = bmesh.new()
+    bm_rub_col = bmesh.new()
+    gh_rubble_clusters = [
+        (-5.6, -34.8, 0.0, 1.15),
+        (5.8, -34.4, 0.0, 1.10),
+        (-9.8, -33.2, 0.0, 1.05),
+        (9.6, -32.6, 0.0, 1.00),
+        (-4.5, -29.8, 0.40, 0.72),
+        (8.4, -27.5, 0.0, 0.90),
+    ]
+    bm_add_breach_rubble(
+        bm_rub, bm_rub_col, gh_rubble_clusters,
+        mat_stone=5, mat_marble=0, mat_porphyry=8, mat_bronze=3, mat_scorch=13, seed=6621,
+    )
+    apply_box_uv(bm_rub, 0.42)
+    finalize_bmesh_object("GrandHall_EntranceRubble", bm_rub, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("GrandHall_EntranceRubble-colonly", bm_rub_col, material=mats["collider"], hide_render=True)
 
     return export_glb(ENV_DIR / "temple_grand_hall.glb")
 
@@ -4187,6 +4145,7 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
 
     finalize_bmesh_object("ArchivesLightShafts", bm_beams, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
 
+    shift_scene_meshes(DX_EAST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_archives.glb")
 
 
@@ -4600,6 +4559,7 @@ def build_council_chamber(tex: TextureLibrary, scratch_dir: Path) -> tuple[float
     apply_box_uv(bm_c_tr, 0.5)
     finalize_bmesh_object("Council_SkylineTraffic", bm_c_tr, materials=mat_list, uv_scale=None)
 
+    shift_scene_meshes(0.0, DY_NORTH, 0.0)
     return export_glb(ENV_DIR / "temple_council_chamber.glb")
 
 
@@ -5009,6 +4969,7 @@ def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("MapRoom_Walls", bm_walls, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("MapRoom_Walls-colonly", bm_walls_col, material=mats["collider"], hide_render=True)
 
+    shift_scene_meshes(DX_WEST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_map_room.glb")
 
 
@@ -5054,22 +5015,22 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     bm_st_vis = bmesh.new()
     bm_st_col = bmesh.new()
 
-    # Main exterior wet-stone terrace deck Z=0.0 (X: [-26, +26], Y: [-50, -28]) + cantilevered sub-plinth
-    bm_add_box(bm_deck, (0.0, -39.0, -0.55), (52.4, 22.4, 1.10), bevel=0.08, mat_idx=0)
-    bm_add_box(bm_deck, (0.0, -39.0, -3.50), (49.0, 20.0, 4.80), bevel=0.25, mat_idx=1)
-    bm_add_box(bm_deck_col, (0.0, -39.0, -0.55), (52.4, 22.4, 1.10), bevel=0.0, mat_idx=0)
+    # Main exterior wet-stone terrace deck Z=0.0 (widened X: [-32, +32], shifted Y: [-60, -38]) + cantilevered sub-plinth
+    bm_add_box(bm_deck, (0.0, -49.0, -0.55), (64.4, 22.4, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (0.0, -49.0, -3.50), (61.0, 20.0, 4.80), bevel=0.25, mat_idx=1)
+    bm_add_box(bm_deck_col, (0.0, -49.0, -0.55), (64.4, 22.4, 1.10), bevel=0.0, mat_idx=0)
 
-    # Raised central entrance apron Z=0.40 matching Grand Hall South breach doorway (X:[-6.2,+6.2], Y:[-32,-28])
-    bm_add_box(bm_deck, (0.0, -30.0, 0.20), (12.4, 4.20, 0.40), bevel=0.04, mat_idx=8)
-    bm_add_box(bm_deck_col, (0.0, -30.0, 0.20), (12.4, 4.20, 0.40), bevel=0.0, mat_idx=0)
+    # Raised central entrance apron Z=0.40 matching widened 14.0m Grand Hall South breach doorway (X:[-7.8,+7.8], Y:[-42,-38])
+    bm_add_box(bm_deck, (0.0, -40.0, 0.20), (15.6, 4.20, 0.40), bevel=0.04, mat_idx=8)
+    bm_add_box(bm_deck_col, (0.0, -40.0, 0.20), (15.6, 4.20, 0.40), bevel=0.0, mat_idx=0)
 
-    # Wide Ceremonial Exterior Steps descending from apron (Y=-32, Z=0.40) to Terrace Deck (Y=-34.8, Z=0.00)
+    # Wide Ceremonial Exterior Steps descending from apron (Y=-42, Z=0.40) to Terrace Deck (Y=-44.8, Z=0.00)
     bm_add_stair_flight(
         bm_st_vis,
         bm_st_col,
-        (0.0, -34.8, 0.0),
-        (0.0, -32.0, 0.40),
-        width=11.8,
+        (0.0, -44.8, 0.0),
+        (0.0, -42.0, 0.40),
+        width=15.0,
         step_count=4,
         mat_tread=0,
         mat_trim=2,
@@ -5079,155 +5040,135 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     )
 
     # Subtle recessed pewter octagonal landing pad rings & scorched LAAT marks
-    for lx in (-12.5, 0.0, 12.5):
-        bm_add_cylinder(bm_deck, (lx, -42.5, 0.010), 4.6, 4.6, 0.018, segments=28, mat_idx=2)
-        bm_add_cylinder(bm_deck, (lx, -42.5, 0.014), 4.35, 4.35, 0.018, segments=28, mat_idx=0)
-    bm_add_cylinder(bm_deck, (-6.5, -39.5, 0.018), 2.3, 1.9, 0.012, segments=24, mat_idx=9)
-    bm_add_cylinder(bm_deck, (8.5, -44.0, 0.018), 2.7, 2.1, 0.012, segments=24, mat_idx=9)
+    for lx in (-14.5, 0.0, 14.5):
+        bm_add_cylinder(bm_deck, (lx, -52.5, 0.010), 4.6, 4.6, 0.018, segments=28, mat_idx=2)
+        bm_add_cylinder(bm_deck, (lx, -52.5, 0.014), 4.35, 4.35, 0.018, segments=28, mat_idx=0)
+    bm_add_cylinder(bm_deck, (-6.5, -49.5, 0.018), 2.3, 1.9, 0.012, segments=24, mat_idx=9)
+    bm_add_cylinder(bm_deck, (8.5, -54.0, 0.018), 2.7, 2.1, 0.012, segments=24, mat_idx=9)
 
-    # Smooth Dark Weathered Sloped Battered Temple South Facade & Angled Buttress Ribs (stepped outer wings clear Venator bow!)
+    # Smooth Dark Weathered Sloped Battered Temple South Facade & Angled Buttress Ribs
     for side in (-1.0, 1.0):
-        # Outer battered/sloped monolithic Temple facade wings X = ±[14.2, 26.2], stepped gracefully at Z=19.2m!
+        # Outer battered/sloped monolithic Temple facade wings X = ±[20.2, 32.2], Y=-36.7
         bm_add_box(
             bm_deck,
-            (side * 20.2, -26.7, 9.6),
+            (side * 26.2, -36.7, 9.6),
             (12.2, 2.2, 19.6),
             bevel=0.10,
             mat_idx=1,
             rot_euler=(math.radians(-6.5), 0.0, 0.0),
         )
-        bm_add_box(bm_deck_col, (side * 20.2, -27.7, 9.0), (12.2, 1.4, 18.0), bevel=0.0, mat_idx=0)
-        # Upper continuous monolithic cornice frieze capping the outer South facade wings cleanly at Z=19.2
-        bm_add_box(bm_deck, (side * 19.6, -25.7, 19.2), (13.4, 2.4, 1.15), bevel=0.08, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 26.2, -37.7, 9.0), (12.2, 1.4, 18.0), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (side * 25.6, -35.7, 19.2), (13.4, 2.4, 1.15), bevel=0.08, mat_idx=2)
 
-        # Monumental Ref #1 angled diagonal structural buttress piers sweeping from terrace up into Temple wall!
-        for bx in (11.4, 16.4, 21.4, 25.4):
-            h_pier = 24.4 if bx == 11.4 else 19.2
+        for bx in (17.4, 22.4, 27.4, 31.4):
+            h_pier = 27.4 if bx == 17.4 else 19.2
             bm_add_box(
                 bm_deck,
-                (side * bx, -28.25, h_pier * 0.49),
+                (side * bx, -38.25, h_pier * 0.49),
                 (1.08, 2.15, h_pier),
                 bevel=0.10,
                 mat_idx=1,
                 rot_euler=(math.radians(-10.5), 0.0, 0.0),
             )
-            # Sleek chamfered Ref #1 buttress shoe plinth foot resting on terrace deck
-            bm_add_box(bm_deck, (side * bx, -29.85, 0.48), (1.36, 1.95, 0.96), bevel=0.06, mat_idx=2)
-            bm_add_box(bm_deck_col, (side * bx, -29.1, 4.5), (1.28, 2.15, 9.0), bevel=0.0, mat_idx=0)
-            # Tiny Ref #1 red security beacon dot mounted partway up buttress wall
-            bm_add_box(bm_deck, (side * bx, -29.12, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
+            bm_add_box(bm_deck, (side * bx, -39.85, 0.48), (1.36, 1.95, 0.96), bevel=0.06, mat_idx=2)
+            bm_add_box(bm_deck_col, (side * bx, -39.1, 4.5), (1.28, 2.15, 9.0), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_deck, (side * bx, -39.12, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
 
-        # Authentic Ref #1 Recessed Illuminated Arched Jedi Temple Doorway Alcoves along outer wings!
-        for dx in (13.9, 18.9, 23.4):
-            # Dark chamfered arched doorway surround frame
-            bm_add_box(bm_deck, (side * dx, -28.15, 1.65), (1.92, 0.36, 3.30), bevel=0.06, mat_idx=3)
-            bm_add_arch_rib(bm_deck, (side * dx, -28.15, 2.95), 1.68, 0.72, 0.38, 0.24, axis="X", segments=24, mat_idx=3)
-            # Recessed arched ribbed illuminated inner doorway panel (Ref #1 right side!)
-            bm_add_box(bm_deck, (side * dx, -28.05, 1.68), (1.42, 0.14, 3.15), bevel=0.03, mat_idx=2)
-            # Vertical glowing warm sliver inside arched doorway & illuminated header emblem strip above arch!
-            bm_add_box(bm_deck, (side * dx, -28.13, 1.68), (0.28, 0.06, 2.85), bevel=0.01, mat_idx=4)
-            bm_add_box(bm_deck, (side * dx, -28.26, 3.92), (0.76, 0.10, 0.14), bevel=0.02, mat_idx=4)
+        for dx in (19.9, 24.9, 29.4):
+            bm_add_box(bm_deck, (side * dx, -38.15, 1.65), (1.92, 0.36, 3.30), bevel=0.06, mat_idx=3)
+            bm_add_arch_rib(bm_deck, (side * dx, -38.15, 2.95), 1.68, 0.72, 0.38, 0.24, axis="X", segments=24, mat_idx=3)
+            bm_add_box(bm_deck, (side * dx, -38.05, 1.68), (1.42, 0.14, 3.15), bevel=0.03, mat_idx=2)
+            bm_add_box(bm_deck, (side * dx, -38.13, 1.68), (0.28, 0.06, 2.85), bevel=0.01, mat_idx=4)
+            bm_add_box(bm_deck, (side * dx, -38.26, 3.92), (0.76, 0.10, 0.14), bevel=0.02, mat_idx=4)
 
     # Sleek low dark tactical cover curb/parapet along open drop-off edges (OPEN South stair & East/West Promenades!)
-    for x0_c, x1_c in ((-26.0, -9.5), (9.5, 26.0)):
-        bm_add_box(bm_deck, (0.5 * (x0_c + x1_c), -49.68, 0.42), (x1_c - x0_c, 0.58, 0.84), bevel=0.05, mat_idx=1)
-        bm_add_box(bm_deck, (0.5 * (x0_c + x1_c), -49.68, 0.88), (x1_c - x0_c + 0.16, 0.68, 0.10), bevel=0.025, mat_idx=2)
-        bm_add_box(bm_deck_col, (0.5 * (x0_c + x1_c), -49.68, 0.90), (x1_c - x0_c + 0.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    for x0_c, x1_c in ((-32.0, -9.5), (9.5, 32.0)):
+        bm_add_box(bm_deck, (0.5 * (x0_c + x1_c), -59.68, 0.42), (x1_c - x0_c, 0.58, 0.84), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (0.5 * (x0_c + x1_c), -59.68, 0.88), (x1_c - x0_c + 0.16, 0.68, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (0.5 * (x0_c + x1_c), -59.68, 0.90), (x1_c - x0_c + 0.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
     for side in (-1.0, 1.0):
-        # Short return stub only (Y=[-50.0, -45.5]); Y=[-45.5, -31.0] opens onto East & West Promenades!
-        bm_add_box(bm_deck, (side * 25.68, -47.75, 0.42), (0.58, 4.5, 0.84), bevel=0.05, mat_idx=1)
-        bm_add_box(bm_deck, (side * 25.68, -47.75, 0.88), (0.68, 4.7, 0.10), bevel=0.025, mat_idx=2)
-        bm_add_box(bm_deck_col, (side * 25.68, -47.75, 0.90), (0.80, 4.7, 1.80), bevel=0.0, mat_idx=0)
-        # Mid-terrace low cover walls flanking the approach steps (1.05m tactical cover)
-        bm_add_box(bm_deck, (side * 15.5, -36.5, 0.50), (5.0, 0.50, 1.00), bevel=0.05, mat_idx=1)
-        bm_add_box(bm_deck, (side * 15.5, -36.5, 1.04), (5.15, 0.60, 0.10), bevel=0.025, mat_idx=2)
-        bm_add_box(bm_deck_col, (side * 15.5, -36.5, 0.58), (5.2, 0.62, 1.16), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (side * 31.68, -57.75, 0.42), (0.58, 4.5, 0.84), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (side * 31.68, -57.75, 0.88), (0.68, 4.7, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 31.68, -57.75, 0.90), (0.80, 4.7, 1.80), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (side * 18.5, -46.5, 0.50), (5.0, 0.50, 1.00), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (side * 18.5, -46.5, 1.04), (5.15, 0.60, 0.10), bevel=0.025, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 18.5, -46.5, 0.58), (5.2, 0.62, 1.16), bevel=0.0, mat_idx=0)
 
-    # Extended Outer South Facade Wings (X = ±[26.2, 50.4], portals CLEANLY OPEN at X=+35.5 & X=-44.0!)
+    # Extended Outer South Facade Wings (East +6 X, West -6 X, both -10 Y -> portals OPEN at X=+41.5 & X=-50.0, Y=-37.2!)
     facade_segs = [
-        # East wing (open X=[33.7, 37.3], Z=[0, 4.15] into SE Guardhouse)
-        (29.95, 7.5, 9.6, 19.2),
-        (43.85, 13.1, 9.6, 19.2),
-        (35.50, 3.6, 11.675, 15.05),
-        # West wing (open X=[-45.8, -42.2], Z=[0, 4.15] into SW Shadow Gallery)
-        (-34.20, 16.0, 9.6, 19.2),
-        (-48.10, 4.6, 9.6, 19.2),
-        (-44.00, 3.6, 11.675, 15.05),
+        (35.95, 7.5, 9.6, 19.2),
+        (49.85, 13.1, 9.6, 19.2),
+        (41.50, 3.6, 11.675, 15.05),
+        (-40.20, 16.0, 9.6, 19.2),
+        (-54.10, 4.6, 9.6, 19.2),
+        (-50.00, 3.6, 11.675, 15.05),
     ]
     for fx_c, fw_s, fz_c, fh_s in facade_segs:
-        bm_add_box(bm_deck, (fx_c, -26.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.08, mat_idx=1)
-        bm_add_box(bm_deck_col, (fx_c, -26.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (fx_c, -36.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.08, mat_idx=1)
+        bm_add_box(bm_deck_col, (fx_c, -36.3, fz_c), (fw_s, 1.4, fh_s), bevel=0.0, mat_idx=0)
     for side in (-1.0, 1.0):
-        bm_add_box(bm_deck, (side * 38.3, -26.0, 19.2), (24.4, 2.2, 1.15), bevel=0.08, mat_idx=2)
-        for bx_ext in (30.0, 40.5, 49.5):
-            bm_add_box(bm_deck, (side * bx_ext, -27.4, 9.4), (1.06, 1.85, 18.8), bevel=0.08, mat_idx=1)
-            bm_add_box(bm_deck, (side * bx_ext, -28.4, 0.48), (1.32, 1.65, 0.96), bevel=0.06, mat_idx=2)
-            bm_add_box(bm_deck_col, (side * bx_ext, -27.8, 4.5), (1.24, 1.85, 9.0), bevel=0.0, mat_idx=0)
-            bm_add_box(bm_deck, (side * bx_ext, -28.35, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
+        bm_add_box(bm_deck, (side * 44.3, -36.0, 19.2), (24.4, 2.2, 1.15), bevel=0.08, mat_idx=2)
+        for bx_ext in (36.0, 46.5, 55.5):
+            bm_add_box(bm_deck, (side * bx_ext, -37.4, 9.4), (1.06, 1.85, 18.8), bevel=0.08, mat_idx=1)
+            bm_add_box(bm_deck, (side * bx_ext, -38.4, 0.48), (1.32, 1.65, 0.96), bevel=0.06, mat_idx=2)
+            bm_add_box(bm_deck_col, (side * bx_ext, -37.8, 4.5), (1.24, 1.85, 9.0), bevel=0.0, mat_idx=0)
+            bm_add_box(bm_deck, (side * bx_ext, -38.35, 3.65), (0.12, 0.08, 0.12), bevel=0.02, mat_idx=16)
 
     # -------------------------------------------------------------------------
-    # A2. Episode III Monumental Processional Causeway (X=[-14,14], Y=[-84,-50], Z=-2.40..0.00)
+    # A2. Episode III Monumental Processional Causeway (X=[-14,14], Y=[-94,-60], Z=-2.40..0.00)
     # -------------------------------------------------------------------------
     bm_add_stair_flight(
         bm_st_vis, bm_st_col,
-        (0.0, -58.0, -2.40), (0.0, -50.0, 0.00),
+        (0.0, -68.0, -2.40), (0.0, -60.0, 0.00),
         width=18.0, step_count=12, mat_tread=0, mat_trim=2,
         add_balustrades=True, balustrade_height=0.90, balustrade_thick=0.44,
     )
-    # Architectural stair wing cheeks anchoring the wide descending stairs
     for side in (-1.0, 1.0):
-        bm_add_box(bm_deck, (side * 11.6, -54.0, -1.20), (4.8, 8.2, 2.40), bevel=0.06, mat_idx=1)
-        bm_add_box(bm_deck, (side * 11.6, -54.0, 0.04), (5.0, 8.4, 0.12), bevel=0.03, mat_idx=2)
-        bm_add_box(bm_deck_col, (side * 11.6, -54.0, -1.20), (4.8, 8.2, 2.40), bevel=0.0, mat_idx=0)
-    # Lower wet-stone causeway deck + battered sub-plinth + 4 deep chasm viaduct piers
-    bm_add_box(bm_deck, (0.0, -71.0, -2.95), (28.4, 26.4, 1.10), bevel=0.08, mat_idx=0)
-    bm_add_box(bm_deck, (0.0, -71.0, -6.20), (25.6, 23.6, 5.40), bevel=0.20, mat_idx=1)
-    bm_add_box(bm_deck_col, (0.0, -71.0, -2.95), (28.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (side * 11.6, -64.0, -1.20), (4.8, 8.2, 2.40), bevel=0.06, mat_idx=1)
+        bm_add_box(bm_deck, (side * 11.6, -64.0, 0.04), (5.0, 8.4, 0.12), bevel=0.03, mat_idx=2)
+        bm_add_box(bm_deck_col, (side * 11.6, -64.0, -1.20), (4.8, 8.2, 2.40), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (0.0, -81.0, -2.95), (28.4, 26.4, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (0.0, -81.0, -6.20), (25.6, 23.6, 5.40), bevel=0.20, mat_idx=1)
+    bm_add_box(bm_deck_col, (0.0, -81.0, -2.95), (28.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
     for px_v in (-10.5, 10.5):
-        for py_v in (-62.0, -80.0):
+        for py_v in (-72.0, -90.0):
             bm_add_box(bm_deck, (px_v, py_v, -18.0), (2.8, 2.8, 28.0), bevel=0.14, mat_idx=1)
             bm_add_box(bm_deck, (px_v, py_v, -4.6), (3.4, 3.4, 1.2), bevel=0.08, mat_idx=2)
-    # Recessed bronze ceremonial spine & low tactical cover walls
-    bm_add_box(bm_deck, (0.0, -70.5, -2.39), (5.4, 24.0, 0.025), bevel=0.0, mat_idx=2)
-    bm_add_box(bm_deck, (0.0, -70.5, -2.382), (4.6, 23.2, 0.025), bevel=0.0, mat_idx=8)
+    bm_add_box(bm_deck, (0.0, -80.5, -2.39), (5.4, 24.0, 0.025), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (0.0, -80.5, -2.382), (4.6, 23.2, 0.025), bevel=0.0, mat_idx=8)
     for side in (-1.0, 1.0):
-        for cy_cw in (-68.5, -77.0):
+        for cy_cw in (-78.5, -87.0):
             bm_add_box(bm_deck, (side * 5.6, cy_cw, -1.90), (3.6, 0.52, 1.00), bevel=0.05, mat_idx=1)
             bm_add_box(bm_deck, (side * 5.6, cy_cw, -1.36), (3.76, 0.62, 0.10), bevel=0.02, mat_idx=2)
             bm_add_box(bm_deck_col, (side * 5.6, cy_cw, -1.82), (3.8, 0.64, 1.16), bevel=0.0, mat_idx=0)
-    # 6 Monumental Jedi Guardian Statues flanking the Processional Causeway
     for side in (-1.0, 1.0):
-        for sy_st in (-64.0, -72.0, -80.0):
+        for sy_st in (-74.0, -82.0, -90.0):
             bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (side * 11.4, sy_st, -2.40), -side * math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.32)
-    # Causeway perimeter curbs (leaving Y=[-66, -60] open onto East & West Stepped Sky-Bridges!)
-    bm_add_box(bm_deck, (0.0, -83.68, -1.98), (28.0, 0.58, 0.84), bevel=0.05, mat_idx=1)
-    bm_add_box(bm_deck, (0.0, -83.68, -1.52), (28.2, 0.68, 0.10), bevel=0.025, mat_idx=2)
-    bm_add_box(bm_deck_col, (0.0, -83.68, -1.50), (28.4, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (0.0, -93.68, -1.98), (28.0, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (0.0, -93.68, -1.52), (28.2, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (0.0, -93.68, -1.50), (28.4, 0.80, 1.80), bevel=0.0, mat_idx=0)
     for side in (-1.0, 1.0):
-        for y0_p, y1_p in ((-83.8, -66.0), (-60.0, -57.8)):
+        for y0_p, y1_p in ((-93.8, -76.0), (-70.0, -67.8)):
             bm_add_box(bm_deck, (side * 13.68, 0.5 * (y0_p + y1_p), -1.98), (0.58, y1_p - y0_p, 0.84), bevel=0.05, mat_idx=1)
             bm_add_box(bm_deck, (side * 13.68, 0.5 * (y0_p + y1_p), -1.52), (0.68, y1_p - y0_p + 0.12, 0.10), bevel=0.025, mat_idx=2)
             bm_add_box(bm_deck_col, (side * 13.68, 0.5 * (y0_p + y1_p), -1.50), (0.80, y1_p - y0_p + 0.16, 1.80), bevel=0.0, mat_idx=0)
 
     # -------------------------------------------------------------------------
-    # A3. East Promenade, Stepped Sky-Bridge & Cantilevered Circular LAAT Landing Pad (Z=0.00)
+    # A3. East Promenade, Stepped Sky-Bridge & Cantilevered Circular LAAT Landing Pad (+6 X, -10 Y)
     # -------------------------------------------------------------------------
-    bm_add_box(bm_deck, (38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.08, mat_idx=0)
-    bm_add_box(bm_deck, (38.0, -36.6, -3.50), (22.0, 17.0, 4.80), bevel=0.22, mat_idx=1)
-    bm_add_box(bm_deck_col, (38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.0, mat_idx=0)
-    # East Promenade open-to-pad safety curbs (open South X=[41.2, 50.0] & East Y=[-46.0, -37.0] into LAAT Pad)
-    bm_add_box(bm_deck, (33.6, -45.68, 0.42), (15.2, 0.58, 0.84), bevel=0.05, mat_idx=1)
-    bm_add_box(bm_deck, (33.6, -45.68, 0.88), (15.4, 0.68, 0.10), bevel=0.025, mat_idx=2)
-    bm_add_box(bm_deck_col, (33.6, -45.68, 0.90), (15.4, 0.80, 1.80), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (49.68, -32.1, 0.42), (0.58, 9.8, 0.84), bevel=0.05, mat_idx=1)
-    bm_add_box(bm_deck, (49.68, -32.1, 0.88), (0.68, 10.0, 0.10), bevel=0.025, mat_idx=2)
-    bm_add_box(bm_deck_col, (49.68, -32.1, 0.90), (0.80, 10.0, 1.80), bevel=0.0, mat_idx=0)
-    # Cantilevered 36-segment Circular Republic LAAT Landing Pad at (+54.0, -50.0, 0.0), R=13.0m
-    PX, PY, PR = 54.0, -50.0, 13.0
+    bm_add_box(bm_deck, (44.0, -46.6, -0.55), (24.4, 19.2, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (44.0, -46.6, -3.50), (22.0, 17.0, 4.80), bevel=0.22, mat_idx=1)
+    bm_add_box(bm_deck_col, (44.0, -46.6, -0.55), (24.4, 19.2, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (39.6, -55.68, 0.42), (15.2, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (39.6, -55.68, 0.88), (15.4, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (39.6, -55.68, 0.90), (15.4, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (55.68, -42.1, 0.42), (0.58, 9.8, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (55.68, -42.1, 0.88), (0.68, 10.0, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (55.68, -42.1, 0.90), (0.80, 10.0, 1.80), bevel=0.0, mat_idx=0)
+    PX, PY, PR = 60.0, -60.0, 13.0
     bm_add_cylinder(bm_deck, (PX, PY, -0.55), PR, PR, 1.10, segments=36, mat_idx=0)
     bm_add_cylinder(bm_deck, (PX, PY, -12.55), 3.4, 11.4, 22.9, segments=36, mat_idx=1)
     bm_add_cylinder(bm_deck_col, (PX, PY, -0.55), PR, PR, 1.10, segments=24, mat_idx=0)
-    # Pad markings, scorch & 8 recessed amber deck beacons
     bm_add_cylinder(bm_deck, (PX, PY, 0.012), 9.8, 9.8, 0.020, segments=36, mat_idx=2)
     bm_add_cylinder(bm_deck, (PX, PY, 0.016), 9.2, 9.2, 0.020, segments=36, mat_idx=0)
     bm_add_cylinder(bm_deck, (PX, PY, 0.020), 6.2, 6.2, 0.020, segments=36, mat_idx=2)
@@ -5241,8 +5182,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         by_p = PY + math.sin(ang_b) * 11.4
         bm_add_cylinder(bm_deck, (bx_p, by_p, 0.06), 0.32, 0.26, 0.12, segments=24, mat_idx=3)
         bm_add_cylinder(bm_deck, (bx_p, by_p, 0.12), 0.18, 0.18, 0.06, segments=24, mat_idx=17)
-    # 2 Tactical supply cover walls on LAAT Pad + segmented perimeter safety curb (-90°..+110°)
-    for sx_c, sy_c, cyaw in ((49.5, -42.5, 0.4), (59.5, -55.0, -0.5)):
+    for sx_c, sy_c, cyaw in ((55.5, -52.5, 0.4), (65.5, -65.0, -0.5)):
         bm_add_box(bm_deck, (sx_c, sy_c, 0.52), (3.4, 0.58, 1.04), bevel=0.05, mat_idx=1, rot_euler=(0.0, 0.0, cyaw))
         bm_add_box(bm_deck, (sx_c, sy_c, 1.06), (3.55, 0.68, 0.09), bevel=0.02, mat_idx=2, rot_euler=(0.0, 0.0, cyaw))
         bm_add_box(bm_deck_col, (sx_c, sy_c, 0.58), (3.6, 0.66, 1.16), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, cyaw))
@@ -5257,100 +5197,92 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         bm_add_box(bm_deck, (cx_a, cy_a, 0.42), (0.58, seg_len, 0.84), bevel=0.04, mat_idx=1, rot_euler=(0.0, 0.0, am))
         bm_add_box(bm_deck, (cx_a, cy_a, 0.88), (0.68, seg_len + 0.06, 0.10), bevel=0.02, mat_idx=2, rot_euler=(0.0, 0.0, am))
         bm_add_box(bm_deck_col, (cx_a, cy_a, 0.90), (0.80, seg_len + 0.12, 1.80), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, am))
-    # Connector apron merging East Promenade + East Sky-Bridge into Circular LAAT Pad
-    bm_add_box(bm_deck, (47.5, -47.5, -0.55), (12.8, 5.4, 1.10), bevel=0.06, mat_idx=0)
-    bm_add_box(bm_deck_col, (47.5, -47.5, -0.55), (12.8, 5.4, 1.10), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (47.6, -61.5, -0.55), (9.8, 9.2, 1.10), bevel=0.06, mat_idx=0)
-    bm_add_box(bm_deck_col, (47.6, -61.5, -0.55), (9.8, 9.2, 1.10), bevel=0.0, mat_idx=0)
-    # East Stepped Sky-Bridge (X=[14,34], Y=-63.0, Z=-2.40 -> stair rising to (43.0,-63.0,0.0))
-    bm_add_box(bm_deck, (24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.06, mat_idx=0)
-    bm_add_box(bm_deck_col, (24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (24.0, -63.0, -16.0), (2.4, 3.6, 25.0), bevel=0.10, mat_idx=1)
+    bm_add_box(bm_deck, (53.5, -57.5, -0.55), (12.8, 5.4, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (53.5, -57.5, -0.55), (12.8, 5.4, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (53.6, -71.5, -0.55), (9.8, 9.2, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (53.6, -71.5, -0.55), (9.8, 9.2, 1.10), bevel=0.0, mat_idx=0)
+    # East Stepped Sky-Bridge extended 6m to span X=[14,40], Y=-73.0
+    bm_add_box(bm_deck, (27.0, -73.0, -2.95), (26.4, 5.8, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (27.0, -73.0, -2.95), (26.4, 5.8, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (27.0, -73.0, -16.0), (2.4, 3.6, 25.0), bevel=0.10, mat_idx=1)
     for sb_y in (-1.0, 1.0):
-        bm_add_box(bm_deck, (24.0, -63.0 + sb_y * 2.65, -1.98), (20.2, 0.50, 0.84), bevel=0.04, mat_idx=1)
-        bm_add_box(bm_deck, (24.0, -63.0 + sb_y * 2.65, -1.52), (20.4, 0.60, 0.10), bevel=0.02, mat_idx=2)
-        bm_add_box(bm_deck_col, (24.0, -63.0 + sb_y * 2.65, -1.50), (20.4, 0.70, 1.80), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (27.0, -73.0 + sb_y * 2.65, -1.98), (26.2, 0.50, 0.84), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (27.0, -73.0 + sb_y * 2.65, -1.52), (26.4, 0.60, 0.10), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_deck_col, (27.0, -73.0 + sb_y * 2.65, -1.50), (26.4, 0.70, 1.80), bevel=0.0, mat_idx=0)
     bm_add_stair_flight(
         bm_st_vis, bm_st_col,
-        (34.0, -63.0, -2.40), (43.0, -63.0, 0.00),
+        (40.0, -73.0, -2.40), (49.0, -73.0, 0.00),
         width=5.2, step_count=12, mat_tread=0, mat_trim=2,
         add_balustrades=True, balustrade_height=0.88, balustrade_thick=0.34,
     )
 
     # -------------------------------------------------------------------------
-    # A4. West Promenade, Stepped Sky-Bridge & Jedi Memorial Courtyard (Z=0.00)
+    # A4. West Promenade, Stepped Sky-Bridge & Jedi Memorial Courtyard (-6 X, -10 Y)
     # -------------------------------------------------------------------------
-    bm_add_box(bm_deck, (-38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.08, mat_idx=0)
-    bm_add_box(bm_deck, (-38.0, -36.6, -3.50), (22.0, 17.0, 4.80), bevel=0.22, mat_idx=1)
-    bm_add_box(bm_deck_col, (-38.0, -36.6, -0.55), (24.4, 19.2, 1.10), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (-34.0, -45.68, 0.42), (16.0, 0.58, 0.84), bevel=0.05, mat_idx=1)
-    bm_add_box(bm_deck, (-34.0, -45.68, 0.88), (16.2, 0.68, 0.10), bevel=0.025, mat_idx=2)
-    bm_add_box(bm_deck_col, (-34.0, -45.68, 0.90), (16.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (-49.68, -31.6, 0.42), (0.58, 8.8, 0.84), bevel=0.05, mat_idx=1)
-    bm_add_box(bm_deck, (-49.68, -31.6, 0.88), (0.68, 9.0, 0.10), bevel=0.025, mat_idx=2)
-    bm_add_box(bm_deck_col, (-49.68, -31.6, 0.90), (0.80, 9.0, 1.80), bevel=0.0, mat_idx=0)
-    # West Memorial Courtyard (X=[-66,-42], Y=[-62,-36], Z=0.0)
-    bm_add_box(bm_deck, (-54.0, -49.0, -0.55), (24.4, 26.4, 1.10), bevel=0.08, mat_idx=0)
-    bm_add_box(bm_deck, (-54.0, -49.0, -3.50), (22.0, 24.0, 4.80), bevel=0.22, mat_idx=1)
-    bm_add_box(bm_deck_col, (-54.0, -49.0, -0.55), (24.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
-    for px_w in (-62.0, -46.0):
-        bm_add_box(bm_deck, (px_w, -58.0, -18.0), (2.8, 2.8, 28.0), bevel=0.14, mat_idx=1)
-    # Sunken turquoise reflection basin + heroic Jedi Master statue facing East toward Temple!
-    bm_add_box(bm_deck, (-54.0, -49.0, 0.14), (11.6, 7.0, 0.28), bevel=0.04, mat_idx=2)
-    bm_add_box(bm_deck, (-54.0, -49.0, 0.19), (10.6, 6.0, 0.24), bevel=0.0, mat_idx=19)
-    bm_add_box(bm_deck, (-54.0, -49.0, 0.125), (3.4, 3.4, 0.25), bevel=0.05, mat_idx=8)
-    bm_add_box(bm_deck_col, (-54.0, -49.0, 0.14), (11.6, 7.0, 0.28), bevel=0.0, mat_idx=0)
-    bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (-54.0, -49.0, 0.25), -math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.50)
-    # Perimeter safety curbs around Memorial Courtyard (open North-East to Promenade & South-East to Sky-Bridge)
+    bm_add_box(bm_deck, (-44.0, -46.6, -0.55), (24.4, 19.2, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (-44.0, -46.6, -3.50), (22.0, 17.0, 4.80), bevel=0.22, mat_idx=1)
+    bm_add_box(bm_deck_col, (-44.0, -46.6, -0.55), (24.4, 19.2, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-40.0, -55.68, 0.42), (16.0, 0.58, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (-40.0, -55.68, 0.88), (16.2, 0.68, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (-40.0, -55.68, 0.90), (16.2, 0.80, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-55.68, -41.6, 0.42), (0.58, 8.8, 0.84), bevel=0.05, mat_idx=1)
+    bm_add_box(bm_deck, (-55.68, -41.6, 0.88), (0.68, 9.0, 0.10), bevel=0.025, mat_idx=2)
+    bm_add_box(bm_deck_col, (-55.68, -41.6, 0.90), (0.80, 9.0, 1.80), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-60.0, -59.0, -0.55), (24.4, 26.4, 1.10), bevel=0.08, mat_idx=0)
+    bm_add_box(bm_deck, (-60.0, -59.0, -3.50), (22.0, 24.0, 4.80), bevel=0.22, mat_idx=1)
+    bm_add_box(bm_deck_col, (-60.0, -59.0, -0.55), (24.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
+    for px_w in (-68.0, -52.0):
+        bm_add_box(bm_deck, (px_w, -68.0, -18.0), (2.8, 2.8, 28.0), bevel=0.14, mat_idx=1)
+    bm_add_box(bm_deck, (-60.0, -59.0, 0.14), (11.6, 7.0, 0.28), bevel=0.04, mat_idx=2)
+    bm_add_box(bm_deck, (-60.0, -59.0, 0.19), (10.6, 6.0, 0.24), bevel=0.0, mat_idx=19)
+    bm_add_box(bm_deck, (-60.0, -59.0, 0.125), (3.4, 3.4, 0.25), bevel=0.05, mat_idx=8)
+    bm_add_box(bm_deck_col, (-60.0, -59.0, 0.14), (11.6, 7.0, 0.28), bevel=0.0, mat_idx=0)
+    bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (-60.0, -59.0, 0.25), -math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.50)
     for cx_m, cy_m, sx_m, sy_m in (
-        (-65.68, -49.0, 0.58, 26.2),
-        (-58.0, -36.32, 16.0, 0.58),
-        (-58.3, -61.68, 15.4, 0.58),
-        (-42.32, -54.0, 0.58, 16.0),
+        (-71.68, -59.0, 0.58, 26.2),
+        (-64.0, -46.32, 16.0, 0.58),
+        (-64.3, -71.68, 15.4, 0.58),
+        (-48.32, -64.0, 0.58, 16.0),
     ):
         bm_add_box(bm_deck, (cx_m, cy_m, 0.42), (sx_m, sy_m, 0.84), bevel=0.05, mat_idx=1)
         bm_add_box(bm_deck, (cx_m, cy_m, 0.88), (sx_m + 0.10, sy_m + 0.10, 0.10), bevel=0.025, mat_idx=2)
         bm_add_box(bm_deck_col, (cx_m, cy_m, 0.90), (sx_m + 0.22, sy_m + 0.22, 1.80), bevel=0.0, mat_idx=0)
-    # 6 Coruscant Skyline Colonnade Piers + 2 Connecting Open Arches along West edge (X=-64.6)
-    for py_col in (-40.0, -49.0, -58.0):
-        bm_add_box(bm_deck, (-64.6, py_col, 2.30), (0.86, 0.86, 4.60), bevel=0.05, mat_idx=1)
-        bm_add_box(bm_deck, (-64.6, py_col, 0.22), (1.12, 1.12, 0.44), bevel=0.04, mat_idx=2)
-        bm_add_box(bm_deck, (-64.6, py_col, 4.55), (1.10, 1.10, 0.34), bevel=0.04, mat_idx=2)
-        bm_add_box(bm_deck_col, (-64.6, py_col, 2.30), (0.96, 0.96, 4.60), bevel=0.0, mat_idx=0)
-    for ay_col in (-44.5, -53.5):
-        bm_add_arch_rib(bm_deck, (-64.6, ay_col, 4.55), 8.2, 2.0, 0.82, 0.46, axis="Y", segments=24, mat_idx=2)
-    # West Sky-Bridge connector apron + bridge + 12-step stair rising to Courtyard
-    bm_add_box(bm_deck, (-46.65, -63.0, -0.55), (7.8, 6.2, 1.10), bevel=0.06, mat_idx=0)
-    bm_add_box(bm_deck_col, (-46.65, -63.0, -0.55), (7.8, 6.2, 1.10), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (-24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.06, mat_idx=0)
-    bm_add_box(bm_deck_col, (-24.0, -63.0, -2.95), (20.4, 5.8, 1.10), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_deck, (-24.0, -63.0, -16.0), (2.4, 3.6, 25.0), bevel=0.10, mat_idx=1)
+    for py_col in (-50.0, -59.0, -68.0):
+        bm_add_box(bm_deck, (-70.6, py_col, 2.30), (0.86, 0.86, 4.60), bevel=0.05, mat_idx=1)
+        bm_add_box(bm_deck, (-70.6, py_col, 0.22), (1.12, 1.12, 0.44), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck, (-70.6, py_col, 4.55), (1.10, 1.10, 0.34), bevel=0.04, mat_idx=2)
+        bm_add_box(bm_deck_col, (-70.6, py_col, 2.30), (0.96, 0.96, 4.60), bevel=0.0, mat_idx=0)
+    for ay_col in (-54.5, -63.5):
+        bm_add_arch_rib(bm_deck, (-70.6, ay_col, 4.55), 8.2, 2.0, 0.82, 0.46, axis="Y", segments=24, mat_idx=2)
+    bm_add_box(bm_deck, (-52.65, -73.0, -0.55), (7.8, 6.2, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (-52.65, -73.0, -0.55), (7.8, 6.2, 1.10), bevel=0.0, mat_idx=0)
+    # West Sky-Bridge extended 6m to span X=[-40, -14], Y=-73.0
+    bm_add_box(bm_deck, (-27.0, -73.0, -2.95), (26.4, 5.8, 1.10), bevel=0.06, mat_idx=0)
+    bm_add_box(bm_deck_col, (-27.0, -73.0, -2.95), (26.4, 5.8, 1.10), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_deck, (-27.0, -73.0, -16.0), (2.4, 3.6, 25.0), bevel=0.10, mat_idx=1)
     for sb_y in (-1.0, 1.0):
-        bm_add_box(bm_deck, (-24.0, -63.0 + sb_y * 2.65, -1.98), (20.2, 0.50, 0.84), bevel=0.04, mat_idx=1)
-        bm_add_box(bm_deck, (-24.0, -63.0 + sb_y * 2.65, -1.52), (20.4, 0.60, 0.10), bevel=0.02, mat_idx=2)
-        bm_add_box(bm_deck_col, (-24.0, -63.0 + sb_y * 2.65, -1.50), (20.4, 0.70, 1.80), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_deck, (-27.0, -73.0 + sb_y * 2.65, -1.98), (26.2, 0.50, 0.84), bevel=0.04, mat_idx=1)
+        bm_add_box(bm_deck, (-27.0, -73.0 + sb_y * 2.65, -1.52), (26.4, 0.60, 0.10), bevel=0.02, mat_idx=2)
+        bm_add_box(bm_deck_col, (-27.0, -73.0 + sb_y * 2.65, -1.50), (26.4, 0.70, 1.80), bevel=0.0, mat_idx=0)
     bm_add_stair_flight(
         bm_st_vis, bm_st_col,
-        (-34.0, -63.0, -2.40), (-43.0, -63.0, 0.00),
+        (-40.0, -73.0, -2.40), (-49.0, -73.0, 0.00),
         width=5.2, step_count=12, mat_tread=0, mat_trim=2,
         add_balustrades=True, balustrade_height=0.88, balustrade_thick=0.34,
     )
 
-    # 22 Sculpted Beveled Coruscant Bronze Bollard Lanterns across Terrace, Causeway, LAAT Pad & Courtyard!
+    # 22 Sculpted Beveled Coruscant Bronze Bollard Lanterns across expanded Terrace, Causeway, LAAT Pad & Courtyard!
     lamp_coords = [
-        (-24.2, -33.5, 0.0), (24.2, -33.5, 0.0),
-        (-24.2, -41.5, 0.0), (24.2, -41.5, 0.0),
-        (-16.5, -48.6, 0.0), (16.5, -48.6, 0.0),
-        (-7.0, -48.6, 0.0),  (7.0, -48.6, 0.0),
-        (-7.4, -36.2, 0.0),  (7.4, -36.2, 0.0),
-        # Processional Causeway (Z=-2.40)
-        (-12.4, -67.5, -2.40), (12.4, -67.5, -2.40),
-        (-12.4, -75.5, -2.40), (12.4, -75.5, -2.40),
-        (-9.8, -82.4, -2.40),  (9.8, -82.4, -2.40),
-        # East LAAT Landing Pad (Z=0.0)
-        (42.5, -45.2, 0.0), (64.8, -50.0, 0.0), (54.0, -61.8, 0.0),
-        # West Memorial Courtyard (Z=0.0)
-        (-43.5, -37.2, 0.0), (-64.2, -44.5, 0.0), (-64.2, -53.5, 0.0),
+        (-30.2, -43.5, 0.0), (30.2, -43.5, 0.0),
+        (-30.2, -51.5, 0.0), (30.2, -51.5, 0.0),
+        (-19.5, -58.6, 0.0), (19.5, -58.6, 0.0),
+        (-7.5, -58.6, 0.0),  (7.5, -58.6, 0.0),
+        (-9.4, -46.2, 0.0),  (9.4, -46.2, 0.0),
+        (-12.4, -77.5, -2.40), (12.4, -77.5, -2.40),
+        (-12.4, -85.5, -2.40), (12.4, -85.5, -2.40),
+        (-9.8, -92.4, -2.40),  (9.8, -92.4, -2.40),
+        (48.5, -55.2, 0.0), (70.8, -60.0, 0.0), (60.0, -71.8, 0.0),
+        (-49.5, -47.2, 0.0), (-70.2, -54.5, 0.0), (-70.2, -63.5, 0.0),
     ]
     for lx, ly, lz in lamp_coords:
         bollard_base = [
@@ -5391,6 +5323,23 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("Terrace_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("Terrace_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
 
+    # Exterior breach rubble flanking the widened South entrance apron (keeping X=[-3.8, +3.8] clear!)
+    bm_ext_rub = bmesh.new()
+    bm_ext_rub_col = bmesh.new()
+    ext_rubble_clusters = [
+        (-6.2, -41.2, 0.40, 0.88),
+        (6.0, -40.8, 0.40, 0.84),
+        (-9.8, -43.4, 0.00, 1.05),
+        (9.6, -43.0, 0.00, 1.00),
+    ]
+    bm_add_breach_rubble(
+        bm_ext_rub, bm_ext_rub_col, ext_rubble_clusters,
+        mat_stone=1, mat_marble=8, mat_porphyry=1, mat_bronze=2, mat_scorch=9, seed=6633,
+    )
+    apply_box_uv(bm_ext_rub, 0.40)
+    finalize_bmesh_object("Terrace_EntranceRubble", bm_ext_rub, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+    finalize_bmesh_object("Terrace_EntranceRubble-colonly", bm_ext_rub_col, material=mats["collider"], hide_render=True)
+
     # -------------------------------------------------------------------------
     # B. Monumental Smooth Dark Burning Jedi Temple Ziggurat & 5 Ultra-Slender Spires (EXACT Ref #0!)
     # Cleanly setback behind South Wall (Y = [-26.2, +24.2], Z = 16.8..42.5) — ZERO clipping over doorway!
@@ -5422,38 +5371,32 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         for lp in ft.loops:
             lp[uv_zig].uv = (0.5, 0.96)
 
-    # Lower stepped dark monolithic colonnade podium (Z=24.4..29.4, cleanly ABOVE raised 24.4m Grand Hall roof!)
-    ZIG_Z_OFF = 7.6
-    add_ziggurat_tier(0.0, -1.0, 16.8 + ZIG_Z_OFF, 21.8 + ZIG_Z_OFF, 50.4, 50.0, 48.0, 47.6, 1, 0.0, 1.0)
-    # True 3D recessed warm-glowing basal colonnade vertical window slits along South, East & West faces (Ref #0!)
-    for idx_s in range(-10, 11):
+    # Lower stepped dark monolithic colonnade podium (Z=28.2..33.2, seated cleanly on 40x76m Grand Hall roof!)
+    ZIG_Z_OFF = 11.4
+    add_ziggurat_tier(0.0, -1.0, 16.8 + ZIG_Z_OFF, 21.8 + ZIG_Z_OFF, 48.4, 72.0, 46.2, 68.8, 1, 0.0, 1.0)
+    # True 3D recessed warm-glowing basal colonnade vertical window slits along South face (tucked inside sloped podium)
+    for idx_s in range(-9, 10):
         sx_slit = idx_s * 2.15
-        # Recessed glowing vertical temple window slit along South face (Y = -25.85, Z = 25.2..28.4)
-        bm_add_box(bm_zig, (sx_slit, -25.75, 19.25 + ZIG_Z_OFF), (0.52, 0.25, 2.75), bevel=0.02, mat_idx=5)
-        # Flanking dark stone colonnade fin between slits
-        bm_add_box(bm_zig, (sx_slit + 1.075, -25.95, 19.30 + ZIG_Z_OFF), (1.10, 0.65, 4.40), bevel=0.05, mat_idx=1)
-    # Continuous stepped dark cornice ledge directly above basal colonnade (Z=29.4..30.4)
-    add_ziggurat_tier(0.0, -1.0, 21.8 + ZIG_Z_OFF, 22.8 + ZIG_Z_OFF, 49.4, 49.0, 46.2, 45.8, 2, 0.0, 1.0)
+        bm_add_box(bm_zig, (sx_slit, -35.85, 19.25 + ZIG_Z_OFF), (0.50, 0.25, 2.75), bevel=0.02, mat_idx=5)
+        bm_add_box(bm_zig, (sx_slit + 1.075, -36.05, 19.30 + ZIG_Z_OFF), (1.05, 0.65, 4.40), bevel=0.05, mat_idx=1)
+    add_ziggurat_tier(0.0, -1.0, 21.8 + ZIG_Z_OFF, 22.8 + ZIG_Z_OFF, 47.4, 70.4, 44.6, 65.8, 2, 0.0, 1.0)
 
-    # Main monumental smooth dark battered truncated ziggurat pyramid (Z=30.4..49.6, exact Ref #0!)
-    add_ziggurat_tier(0.0, -1.0, 22.8 + ZIG_Z_OFF, 42.0 + ZIG_Z_OFF, 45.6, 45.2, 27.6, 27.2, 7, 0.04, 0.98)
+    # Main monumental smooth dark battered truncated ziggurat pyramid (Z=34.2..53.4)
+    add_ziggurat_tier(0.0, -1.0, 22.8 + ZIG_Z_OFF, 42.0 + ZIG_Z_OFF, 44.2, 64.0, 28.0, 36.0, 7, 0.04, 0.98)
 
-    # Iconic Ref #0 angled pale-slate sloped corner & center-rib buttress strips hugging the pyramid slope!
     for sx in (-1.0, 1.0):
         for sy in (-1.0, 1.0):
-            add_ziggurat_tier(sx * 17.4, -1.0 + sy * 17.2, 22.4 + ZIG_Z_OFF, 41.8 + ZIG_Z_OFF, 4.8, 4.8, 2.4, 2.4, 1, 0.0, 1.0)
-        # Lighter angled architectural corner bevel strips along South sloped face (visible in Ref #0!)
+            add_ziggurat_tier(sx * 16.6, -1.0 + sy * 23.6, 22.4 + ZIG_Z_OFF, 41.8 + ZIG_Z_OFF, 4.8, 4.8, 2.4, 2.4, 1, 0.0, 1.0)
         bm_add_box(
             bm_zig,
-            (sx * 16.2, -19.2, 32.4 + ZIG_Z_OFF),
-            (1.45, 1.15, 21.8),
+            (sx * 15.6, -22.8, 32.8 + ZIG_Z_OFF),
+            (1.45, 1.05, 19.4),
             bevel=0.08,
             mat_idx=8,
-            rot_euler=(math.radians(-25.0), sx * math.radians(-22.0), 0.0),
+            rot_euler=(math.radians(-26.0), sx * math.radians(-18.0), 0.0),
         )
 
-    # Dark battlement crown parapet + warm inner fire glow core on roof (Z=49.6)
-    bm_add_box(bm_zig, (0.0, -1.0, 42.3 + ZIG_Z_OFF), (26.2, 25.8, 0.75), bevel=0.10, mat_idx=5)
+    bm_add_box(bm_zig, (0.0, -1.0, 42.3 + ZIG_Z_OFF), (26.4, 34.2, 0.75), bevel=0.10, mat_idx=5)
 
     # 5 Iconic Ultra-Slender Tapered Jedi Temple Spires (EXACT Ref #0 proportions: tall central spire + 4 flanking!)
     central_spire = [
@@ -5959,28 +5902,31 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     for sx_sc in (21.0, 28.0, 34.0, 40.0, 47.0):
         bm_add_cylinder(bm_arch, (sx_sc, 41.8, 3.3), 0.08, 0.16, 0.30, segments=24, mat_idx=7)
 
-    # --- C. SE Guardhouse & Armory Corridor (X=[14,50], Y=[-27.2,-18.0], Z=[0,6.2]) ---
-    bm_add_box(bm_arch, (32.0, -22.6, -0.35), (36.6, 9.6, 0.70), bevel=0.02, mat_idx=9)
-    bm_add_box(bm_col, (32.0, -22.6, -0.35), (36.6, 9.6, 0.70), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_arch, (32.0, -22.6, 6.2), (36.8, 9.8, 0.60), bevel=0.0, mat_idx=9)
-    # South wall strictly at Y=-27.2 — open 3.6m exterior portal at X=[33.7, 37.3] into East Promenade!
+    # --- C. SE Guardhouse & Armory Corridor (X=[14,50], Y=[-37.2,-18.0], Z=[0,6.2], shifted +6 X -> [20,56]) ---
+    bm_add_box(bm_arch, (32.0, -27.6, -0.35), (36.6, 19.6, 0.70), bevel=0.02, mat_idx=9)
+    bm_add_box(bm_col, (32.0, -27.6, -0.35), (36.6, 19.6, 0.70), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (32.0, -27.6, 6.2), (36.8, 19.8, 0.60), bevel=0.0, mat_idx=9)
+    # South wall strictly at Y=-37.2 — open 3.6m exterior portal at X=[33.7, 37.3] (shifted X=41.5!) into East Promenade!
     for x0_s, x1_s in ((13.6, 33.7), (37.3, 50.4)):
-        bm_add_box(bm_arch, (0.5 * (x0_s + x1_s), -27.2, 3.1), (x1_s - x0_s, 0.68, 6.2), bevel=0.02, mat_idx=9)
-        bm_add_box(bm_col, (0.5 * (x0_s + x1_s), -27.2, 3.1), (x1_s - x0_s, 0.68, 6.2), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_arch, (35.5, -27.2, 5.175), (3.7, 0.68, 2.05), bevel=0.02, mat_idx=9)
-    bm_add_box(bm_col, (35.5, -27.2, 5.175), (3.7, 0.68, 2.05), bevel=0.0, mat_idx=0)
-    bm_add_temple_portal_frame(bm_arch, bm_col, (35.5, -27.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
-    # East closure wall X=50.0
-    bm_add_box(bm_arch, (50.35, -22.6, 3.1), (0.70, 9.8, 6.2), bevel=0.02, mat_idx=9)
-    bm_add_box(bm_col, (50.35, -22.6, 3.1), (0.70, 9.8, 6.2), bevel=0.0, mat_idx=0)
-    # Tactical half-cover walls & armory weapon racks along corridor
+        bm_add_box(bm_arch, (0.5 * (x0_s + x1_s), -37.2, 3.1), (x1_s - x0_s, 0.68, 6.2), bevel=0.02, mat_idx=9)
+        bm_add_box(bm_col, (0.5 * (x0_s + x1_s), -37.2, 3.1), (x1_s - x0_s, 0.68, 6.2), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (35.5, -37.2, 5.175), (3.7, 0.68, 2.05), bevel=0.02, mat_idx=9)
+    bm_add_box(bm_col, (35.5, -37.2, 5.175), (3.7, 0.68, 2.05), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(bm_arch, bm_col, (35.5, -37.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
+    # East closure wall X=50.0 spanning Y=[-37.2, -18.0]
+    bm_add_box(bm_arch, (50.35, -27.6, 3.1), (0.70, 19.8, 6.2), bevel=0.02, mat_idx=9)
+    bm_add_box(bm_col, (50.35, -27.6, 3.1), (0.70, 19.8, 6.2), bevel=0.0, mat_idx=0)
+    # Tactical half-cover walls & armory weapon racks along extended guardhouse corridor
     for cx_g in (20.5, 27.5, 39.5):
-        bm_add_box(bm_arch, (cx_g, -22.8, 0.56), (0.48, 2.8, 1.12), bevel=0.04, mat_idx=3)
-        bm_add_box(bm_col, (cx_g, -22.8, 0.56), (0.54, 2.86, 1.15), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_arch, (cx_g, -24.5, 0.56), (0.48, 2.8, 1.12), bevel=0.04, mat_idx=3)
+        bm_add_box(bm_col, (cx_g, -24.5, 0.56), (0.54, 2.86, 1.15), bevel=0.0, mat_idx=0)
+    for cx_g2 in (24.0, 31.5, 42.5):
+        bm_add_box(bm_arch, (cx_g2, -32.2, 0.56), (0.48, 2.8, 1.12), bevel=0.04, mat_idx=3)
+        bm_add_box(bm_col, (cx_g2, -32.2, 0.56), (0.54, 2.86, 1.15), bevel=0.0, mat_idx=0)
     for rx_a in (18.0, 25.0, 32.0, 42.0):
-        bm_add_box(bm_arch, (rx_a, -26.55, 1.35), (2.4, 0.52, 2.7), bevel=0.04, mat_idx=6)
-        bm_add_box(bm_col, (rx_a, -26.55, 1.35), (2.45, 0.58, 2.7), bevel=0.0, mat_idx=0)
-        bm_add_cylinder(bm_arch, (rx_a, -26.25, 2.85), 0.06, 0.12, 0.24, segments=24, mat_idx=7)
+        bm_add_box(bm_arch, (rx_a, -36.55, 1.35), (2.4, 0.52, 2.7), bevel=0.04, mat_idx=6)
+        bm_add_box(bm_col, (rx_a, -36.55, 1.35), (2.45, 0.58, 2.7), bevel=0.0, mat_idx=0)
+        bm_add_cylinder(bm_arch, (rx_a, -36.25, 2.85), 0.06, 0.12, 0.24, segments=24, mat_idx=7)
 
     apply_box_uv(bm_arch, 0.22)
     apply_box_uv(bm_st_vis, 0.28)
@@ -5988,6 +5934,7 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("EastWing_Architecture-colonly", bm_col, material=mats["collider"], hide_render=True)
     finalize_bmesh_object("EastWing_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("EastWing_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+    shift_scene_meshes(DX_EAST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_east_training.glb")
 
 
@@ -6128,29 +6075,29 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
     for sx_nw in (-44.0, -34.0, -24.0):
         bm_add_cylinder(bm_arch, (sx_nw, 41.7, 3.3), 0.08, 0.16, 0.28, segments=24, mat_idx=7)
 
-    # --- C. SW Shadow Gallery (X=[-50,-14], Y=[-27.2,-18.0], Z=[0,6.0]) ---
+    # --- C. SW Shadow Gallery (X=[-50,-14], Y=[-37.2,-18.0], Z=[0,6.0], shifted -6 X -> [-56,-20]) ---
     # Split floor around the SE Black Vault catacomb stairwell cutout X=[-39.0,-27.0], Y=[-25.5,-22.1]!
     sw_patches = [
-        ((-44.5, -22.6, -0.35), (11.0, 9.6, 0.70), 5),   # West [-50, -39]
-        ((-20.5, -22.6, -0.35), (13.0, 9.6, 0.70), 5),   # East [-27, -14]
-        ((-33.0, -20.05, -0.35), (12.0, 4.1, 0.70), 5),  # North of shaft [-22.1, -18.0]
-        ((-33.0, -26.35, -0.35), (12.0, 1.7, 0.70), 5),  # South of shaft [-27.2, -25.5]
+        ((-44.5, -27.6, -0.35), (11.0, 19.6, 0.70), 5),   # West [-50, -39]
+        ((-20.5, -27.6, -0.35), (13.0, 19.6, 0.70), 5),   # East [-27, -14]
+        ((-33.0, -20.05, -0.35), (12.0, 4.1, 0.70), 5),   # North of shaft [-22.1, -18.0]
+        ((-33.0, -31.35, -0.35), (12.0, 11.7, 0.70), 5),  # South of shaft [-37.2, -25.5]
     ]
     for c_pos, s_sz, mi in sw_patches:
         bm_add_box(bm_arch, c_pos, s_sz, bevel=0.02, mat_idx=mi)
         bm_add_box(bm_col, c_pos, s_sz, bevel=0.0, mat_idx=0)
     # Second catacomb descent stair (-27.0, -23.8, 0.0) -> (-39.0, -23.8, -6.8)
     bm_add_stair_flight(bm_st_vis, bm_st_col, (-39.0, -23.8, -6.8), (-27.0, -23.8, 0.0), width=3.2, step_count=24, mat_tread=9, mat_trim=6, add_balustrades=True, balustrade_height=1.0, balustrade_thick=0.24)
-    # Perimeter walls strictly Y >= -27.2 — open 3.6m exterior portal at X=[-45.8, -42.2] into West Promenade!
-    bm_add_box(bm_arch, (-32.0, -22.6, 6.0), (36.8, 9.8, 0.60), bevel=0.0, mat_idx=5)
+    # Perimeter walls strictly Y >= -37.2 — open 3.6m exterior portal at X=[-45.8, -42.2] (shifted -50.0!) into West Promenade!
+    bm_add_box(bm_arch, (-32.0, -27.6, 6.0), (36.8, 19.8, 0.60), bevel=0.0, mat_idx=5)
     for x0_w, x1_w in ((-50.4, -45.8), (-42.2, -13.6)):
-        bm_add_box(bm_arch, (0.5 * (x0_w + x1_w), -27.2, 3.0), (x1_w - x0_w, 0.68, 6.0), bevel=0.02, mat_idx=5)
-        bm_add_box(bm_col, (0.5 * (x0_w + x1_w), -27.2, 3.0), (x1_w - x0_w, 0.68, 6.0), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_arch, (-44.0, -27.2, 5.075), (3.7, 0.68, 1.85), bevel=0.02, mat_idx=5)
-    bm_add_box(bm_col, (-44.0, -27.2, 5.075), (3.7, 0.68, 1.85), bevel=0.0, mat_idx=0)
-    bm_add_temple_portal_frame(bm_arch, bm_col, (-44.0, -27.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
-    bm_add_box(bm_arch, (-50.35, -22.6, 3.0), (0.70, 9.8, 6.0), bevel=0.02, mat_idx=5)
-    bm_add_box(bm_col, (-50.35, -22.6, 3.0), (0.70, 9.8, 6.0), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_arch, (0.5 * (x0_w + x1_w), -37.2, 3.0), (x1_w - x0_w, 0.68, 6.0), bevel=0.02, mat_idx=5)
+        bm_add_box(bm_col, (0.5 * (x0_w + x1_w), -37.2, 3.0), (x1_w - x0_w, 0.68, 6.0), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (-44.0, -37.2, 5.075), (3.7, 0.68, 1.85), bevel=0.02, mat_idx=5)
+    bm_add_box(bm_col, (-44.0, -37.2, 5.075), (3.7, 0.68, 1.85), bevel=0.0, mat_idx=0)
+    bm_add_temple_portal_frame(bm_arch, bm_col, (-44.0, -37.2, 0.0), width=3.6, height=4.15, wall_thick=0.72, normal_axis="Y", mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
+    bm_add_box(bm_arch, (-50.35, -27.6, 3.0), (0.70, 19.8, 6.0), bevel=0.02, mat_idx=5)
+    bm_add_box(bm_col, (-50.35, -27.6, 3.0), (0.70, 19.8, 6.0), bevel=0.0, mat_idx=0)
 
     apply_box_uv(bm_arch, 0.22)
     apply_box_uv(bm_st_vis, 0.28)
@@ -6158,6 +6105,7 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("WestWing_Architecture-colonly", bm_col, material=mats["collider"], hide_render=True)
     finalize_bmesh_object("WestWing_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("WestWing_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+    shift_scene_meshes(DX_WEST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_west_sanctum.glb")
 
 
@@ -6589,6 +6537,7 @@ def build_black_vault(tex: TextureLibrary) -> tuple[float, int]:
     apply_box_uv(bm, 0.24)
     finalize_bmesh_object("BlackVault_TrainingChamber", bm, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
     finalize_bmesh_object("BlackVault_TrainingChamber-colonly", bm_col, material=mats["collider"], hide_render=True)
+    shift_scene_meshes(DX_WEST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_black_vault.glb")
 
 
@@ -6863,166 +6812,168 @@ def build_venator_skybox(scratch_dir: Path) -> tuple[float, int]:
 def build_layout_manifest() -> dict:
     """
     Generate exact Godot-space coordinates for spawns, props, fire emitters,
-    dark stealth zones, holomap pedestal, and verification camera views.
-    All positions are verified clear of pillars, walls, and grounded on floors.
+    fallen battlefield casualties, dark stealth zones, holomap pedestal, and camera views.
+    All positions reflect the v1.9.0 enlarged Grand Hall (40m x 76m x 27.4m).
     """
     jedi_spawns = [
         {
             "id": "jedi_grand_hall_dais",
             "zone": "grand_hall",
-            "pos": to_godot(0.0, 21.5, 0.40),
+            "pos": to_godot(0.0, 29.5, 0.40),
             "yaw_deg": 0.0,
             "note": "Grand Hall North central walkway overlooking the South 501st breach",
         },
         {
             "id": "jedi_archives_mezzanine",
             "zone": "archives",
-            "pos": to_godot(26.8, 8.2, 4.60),
+            "pos": to_godot(32.8, 8.2, 4.60),
             "yaw_deg": -90.0,
             "note": "Jedi Archives North mezzanine overlooking glowing holoshelf stacks",
         },
         {
             "id": "jedi_council_chamber",
             "zone": "council_chamber",
-            "pos": to_godot(0.0, 39.0, 1.20),
+            "pos": to_godot(0.0, 49.0, 1.20),
             "yaw_deg": 0.0,
             "note": "High Council Chamber floor center facing the ceremonial approach bridge",
         },
         {
             "id": "jedi_cloister_shadow",
             "zone": "map_room",
-            "pos": to_godot(-24.5, 8.5, 0.00),
+            "pos": to_godot(-30.5, 8.5, 0.00),
             "yaw_deg": 90.0,
             "note": "Dark Meditation Cloisters north archway ambush position",
         },
     ]
 
-    # Exact v1.5.0 Exterior Night Terrace 28-trooper staging (>= 42 m from all 4 Jedi spawns!)
+    # Exterior Night Terrace 28-trooper staging (shifted -10 Y, >= 52 m from all Jedi spawns!)
     trooper_raw = [
-        # Alpha Squad (7, Vanguard South Steps)
-        ("alpha_01", "terrace_skyline", -12.0, -32.0, 0.0, 180.0),
-        ("alpha_02", "terrace_skyline", -8.0, -31.0, 0.0, 180.0),
-        ("alpha_03", "terrace_skyline", -4.0, -30.5, 0.0, 180.0),
-        ("alpha_04", "terrace_skyline", 0.0, -30.5, 0.0, 180.0),
-        ("alpha_05", "terrace_skyline", 4.0, -30.5, 0.0, 180.0),
-        ("alpha_06", "terrace_skyline", 8.0, -31.0, 0.0, 180.0),
-        ("alpha_07", "terrace_skyline", 12.0, -32.0, 0.0, 180.0),
-        # Bravo Squad (7, Mid Terrace Center)
-        ("bravo_01", "terrace_skyline", -15.0, -37.0, 0.0, 180.0),
-        ("bravo_02", "terrace_skyline", -10.0, -36.5, 0.0, 180.0),
-        ("bravo_03", "terrace_skyline", -5.0, -36.0, 0.0, 180.0),
-        ("bravo_04", "terrace_skyline", 0.0, -36.5, 0.0, 180.0),
-        ("bravo_05", "terrace_skyline", 5.0, -36.0, 0.0, 180.0),
-        ("bravo_06", "terrace_skyline", 10.0, -36.5, 0.0, 180.0),
-        ("bravo_07", "terrace_skyline", 15.0, -37.0, 0.0, 180.0),
-        # Charlie Squad (7, West Terrace Column)
-        ("charlie_01", "terrace_skyline", -20.0, -41.0, 0.0, 180.0),
-        ("charlie_02", "terrace_skyline", -16.5, -41.5, 0.0, 180.0),
-        ("charlie_03", "terrace_skyline", -13.0, -42.0, 0.0, 180.0),
-        ("charlie_04", "terrace_skyline", -9.5, -42.5, 0.0, 180.0),
-        ("charlie_05", "terrace_skyline", -6.0, -43.0, 0.0, 180.0),
-        ("charlie_06", "terrace_skyline", -3.0, -43.5, 0.0, 180.0),
-        ("charlie_07", "terrace_skyline", -17.5, -45.0, 0.0, 180.0),
-        # Delta Squad (7, East Terrace Column)
-        ("delta_01", "terrace_skyline", 3.0, -43.5, 0.0, 180.0),
-        ("delta_02", "terrace_skyline", 6.0, -43.0, 0.0, 180.0),
-        ("delta_03", "terrace_skyline", 9.5, -42.5, 0.0, 180.0),
-        ("delta_04", "terrace_skyline", 13.0, -42.0, 0.0, 180.0),
-        ("delta_05", "terrace_skyline", 16.5, -41.5, 0.0, 180.0),
-        ("delta_06", "terrace_skyline", 20.0, -41.0, 0.0, 180.0),
-        ("delta_07", "terrace_skyline", 17.5, -45.0, 0.0, 180.0),
+        ("alpha_01", "terrace_skyline", -12.0, -42.0, 0.0, 180.0),
+        ("alpha_02", "terrace_skyline", -8.0, -41.0, 0.0, 180.0),
+        ("alpha_03", "terrace_skyline", -4.0, -40.5, 0.0, 180.0),
+        ("alpha_04", "terrace_skyline", 0.0, -40.5, 0.0, 180.0),
+        ("alpha_05", "terrace_skyline", 4.0, -40.5, 0.0, 180.0),
+        ("alpha_06", "terrace_skyline", 8.0, -41.0, 0.0, 180.0),
+        ("alpha_07", "terrace_skyline", 12.0, -42.0, 0.0, 180.0),
+        ("bravo_01", "terrace_skyline", -15.0, -47.0, 0.0, 180.0),
+        ("bravo_02", "terrace_skyline", -10.0, -46.5, 0.0, 180.0),
+        ("bravo_03", "terrace_skyline", -5.0, -46.0, 0.0, 180.0),
+        ("bravo_04", "terrace_skyline", 0.0, -46.5, 0.0, 180.0),
+        ("bravo_05", "terrace_skyline", 5.0, -46.0, 0.0, 180.0),
+        ("bravo_06", "terrace_skyline", 10.0, -46.5, 0.0, 180.0),
+        ("bravo_07", "terrace_skyline", 15.0, -47.0, 0.0, 180.0),
+        ("charlie_01", "terrace_skyline", -20.0, -51.0, 0.0, 180.0),
+        ("charlie_02", "terrace_skyline", -16.5, -51.5, 0.0, 180.0),
+        ("charlie_03", "terrace_skyline", -13.0, -52.0, 0.0, 180.0),
+        ("charlie_04", "terrace_skyline", -9.5, -52.5, 0.0, 180.0),
+        ("charlie_05", "terrace_skyline", -6.0, -53.0, 0.0, 180.0),
+        ("charlie_06", "terrace_skyline", -3.0, -53.5, 0.0, 180.0),
+        ("charlie_07", "terrace_skyline", -17.5, -55.0, 0.0, 180.0),
+        ("delta_01", "terrace_skyline", 3.0, -53.5, 0.0, 180.0),
+        ("delta_02", "terrace_skyline", 6.0, -53.0, 0.0, 180.0),
+        ("delta_03", "terrace_skyline", 9.5, -52.5, 0.0, 180.0),
+        ("delta_04", "terrace_skyline", 13.0, -52.0, 0.0, 180.0),
+        ("delta_05", "terrace_skyline", 16.5, -51.5, 0.0, 180.0),
+        ("delta_06", "terrace_skyline", 20.0, -51.0, 0.0, 180.0),
+        ("delta_07", "terrace_skyline", 17.5, -55.0, 0.0, 180.0),
     ]
     trooper_spawns = [
         {"id": tid, "zone": z, "pos": to_godot(x, y, zb), "yaw_deg": yaw}
         for tid, z, x, y, zb, yaw in trooper_raw
     ]
 
-    # 56 Strategic Prop Anchors for Delegate B's props (within 45-65 required!)
     prop_raw = [
-        # --- Grand Hall (18 props) ---
-        ("republic_crate_low", "grand_hall", -2.4, -15.5, 0.40, 12.0),
-        ("republic_crate_low", "grand_hall", 2.4, -15.5, 0.40, -8.0),
-        ("republic_crate_low", "grand_hall", -1.8, -4.5, 0.40, 5.0),
-        ("republic_crate_low", "grand_hall", 2.1, 6.5, 0.40, -14.0),
-        ("republic_crate_tall", "grand_hall", -7.8, -7.5, 0.00, 0.0),
-        ("republic_crate_tall", "grand_hall", 7.8, -7.5, 0.00, 180.0),
-        ("republic_crate_tall", "grand_hall", -11.4, -12.0, 0.00, 90.0),
-        ("republic_crate_tall", "grand_hall", 11.4, 4.0, 4.60, -90.0),
-        ("broken_pillar_drum", "grand_hall", -1.6, -11.2, 0.40, 35.0),
-        ("broken_pillar_drum", "grand_hall", 7.2, -18.5, 0.00, -25.0),
-        ("broken_pillar_drum", "grand_hall", -7.4, 3.2, 0.00, 62.0),
-        ("jedi_statue", "grand_hall", -11.8, -15.0, 0.00, 90.0),
-        ("jedi_statue", "grand_hall", 11.8, -15.0, 0.00, -90.0),
-        ("jedi_statue", "grand_hall", -11.8, 15.0, 0.00, 90.0),
-        ("jedi_statue", "grand_hall", 11.8, 15.0, 0.00, -90.0),
-        ("temple_bench", "grand_hall", -12.2, 9.2, 0.00, 90.0),
-        ("temple_bench", "grand_hall", 12.2, 9.2, 0.00, -90.0),
-        ("jedi_crest", "grand_hall", 0.0, 27.6, 8.60, 0.0),
-        ("jedi_crest", "grand_hall", 0.0, -27.5, 9.60, 180.0),
-        ("burning_debris", "grand_hall", -3.2, -21.0, 0.40, 20.0),
-        ("burning_debris", "grand_hall", 6.8, -13.5, 0.00, -40.0),
-        # --- Jedi Archives (17 props: 8 grounded mezzanine Force-throwable archive busts + 3 holo_tables + tactical cover!) ---
-        ("archive_bust", "archives", 21.5, 7.60, 4.60, 0.0),
-        ("archive_bust", "archives", 25.5, 7.60, 4.60, 0.0),
-        ("archive_bust", "archives", 29.5, 7.60, 4.60, 0.0),
-        ("archive_bust", "archives", 33.5, 7.60, 4.60, 0.0),
-        ("archive_bust", "archives", 37.5, 7.60, 4.60, 0.0),
-        ("archive_bust", "archives", 33.5, -7.60, 4.60, 180.0),
-        ("archive_bust", "archives", 37.5, -7.60, 4.60, 180.0),
-        ("archive_bust", "archives", 41.0, -7.60, 4.60, 180.0),
-        ("holo_table", "archives", 25.0, 0.0, 0.00, 0.0),
-        ("holo_table", "archives", 31.5, 0.0, 0.00, 0.0),
+        # --- Grand Hall (enlarged 40x76m) ---
+        ("republic_crate_low", "grand_hall", -3.1, -22.5, 0.40, 12.0),
+        ("republic_crate_low", "grand_hall", 3.1, -22.5, 0.40, -8.0),
+        ("republic_crate_low", "grand_hall", -2.2, -5.5, 0.40, 5.0),
+        ("republic_crate_low", "grand_hall", 2.5, 8.5, 0.40, -14.0),
+        ("republic_crate_tall", "grand_hall", -10.8, -11.5, 0.00, 0.0),
+        ("republic_crate_tall", "grand_hall", 10.8, -11.5, 0.00, 180.0),
+        ("republic_crate_tall", "grand_hall", -16.4, -14.0, 0.00, 90.0),
+        ("republic_crate_tall", "grand_hall", 16.4, 5.0, 4.60, -90.0),
+        ("broken_pillar_drum", "grand_hall", -2.6, -27.2, 0.40, 35.0),
+        ("broken_pillar_drum", "grand_hall", 8.8, -28.5, 0.00, -25.0),
+        ("broken_pillar_drum", "grand_hall", -10.4, 3.8, 0.00, 62.0),
+        ("jedi_statue", "grand_hall", -16.8, -20.0, 0.00, 90.0),
+        ("jedi_statue", "grand_hall", 16.8, -20.0, 0.00, -90.0),
+        ("jedi_statue", "grand_hall", -16.8, 20.0, 0.00, 90.0),
+        ("jedi_statue", "grand_hall", 16.8, 20.0, 0.00, -90.0),
+        ("temple_bench", "grand_hall", -17.2, 11.2, 0.00, 90.0),
+        ("temple_bench", "grand_hall", 17.2, 11.2, 0.00, -90.0),
+        ("jedi_crest", "grand_hall", 0.0, 37.6, 9.40, 0.0),
+        ("jedi_crest", "grand_hall", 0.0, -37.5, 11.20, 180.0),
+        ("burning_debris", "grand_hall", -5.2, -33.2, 0.00, 20.0),
+        ("burning_debris", "grand_hall", 5.4, -32.4, 0.00, -40.0),
+        ("burning_debris", "grand_hall", -8.8, -29.0, 0.00, 15.0),
+        ("burning_debris", "grand_hall", 8.8, -26.5, 0.00, -28.0),
+        # --- Jedi Archives (+6 X) ---
+        ("archive_bust", "archives", 27.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 31.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 35.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 39.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 43.5, 7.60, 4.60, 0.0),
+        ("archive_bust", "archives", 39.5, -7.60, 4.60, 180.0),
+        ("archive_bust", "archives", 43.5, -7.60, 4.60, 180.0),
+        ("archive_bust", "archives", 47.0, -7.60, 4.60, 180.0),
+        ("holo_table", "archives", 31.0, 0.0, 0.00, 0.0),
         ("holo_table", "archives", 37.5, 0.0, 0.00, 0.0),
-        ("temple_bench", "archives", 28.5, 2.2, 0.00, 0.0),
-        ("temple_bench", "archives", 28.5, -2.2, 0.00, 180.0),
-        ("republic_crate_low", "archives", 20.2, -1.5, 0.00, 15.0),
-        ("republic_crate_tall", "archives", 30.2, 11.0, 0.00, 0.0),
-        ("astromech_r2", "archives", 34.2, 1.8, 0.00, -120.0),
-        ("burning_debris", "archives", 25.0, -9.2, 0.00, 45.0),
-        # --- High Council Chamber & Bridge (4 props) ---
-        ("council_chair", "council_chamber", -2.8, 34.0, 1.20, 35.0),
-        ("republic_crate_low", "council_chamber", 2.4, 30.2, 0.55, -12.0),
-        ("jedi_crest", "council_chamber", 0.0, 34.7, 5.80, 0.0),
-        ("burning_debris", "council_chamber", -3.2, 31.4, 0.78, 15.0),
-        # --- Map Room & Dark Cloisters (8 props) ---
-        ("astromech_r2", "map_room", -25.6, 8.2, 0.00, 135.0),
-        ("holo_table", "map_room", -17.5, 3.2, 0.00, 90.0),
-        ("republic_crate_low", "map_room", -23.5, 2.5, 0.00, -20.0),
-        ("republic_crate_tall", "map_room", -34.5, 2.2, 0.00, 0.0),
-        ("republic_crate_low", "map_room", -24.5, -11.5, 0.00, 10.0),
-        ("republic_crate_tall", "map_room", -32.0, -6.2, 0.00, 90.0),
-        ("temple_bench", "map_room", -37.5, -16.8, 0.00, 180.0),
-        ("broken_pillar_drum", "map_room", -29.8, -14.2, 0.00, 28.0),
-        # --- Exterior Night Terrace (9 props) ---
-        ("republic_crate_low", "terrace_skyline", -5.8, -38.0, 0.00, 15.0),
-        ("republic_crate_low", "terrace_skyline", 5.8, -38.0, 0.00, -18.0),
-        ("republic_crate_low", "terrace_skyline", -13.0, -42.5, 0.00, 25.0),
-        ("republic_crate_tall", "terrace_skyline", 13.0, -42.5, 0.00, -15.0),
-        ("republic_crate_tall", "terrace_skyline", -19.5, -35.0, 0.00, 0.0),
-        ("broken_pillar_drum", "terrace_skyline", 3.2, -41.5, 0.00, 50.0),
-        ("burning_debris", "terrace_skyline", -6.5, -39.5, 0.00, 0.0),
-        ("burning_debris", "terrace_skyline", 8.5, -44.0, 0.00, 75.0),
-        ("burning_debris", "terrace_skyline", -17.5, -45.5, 0.00, -30.0),
+        ("holo_table", "archives", 43.5, 0.0, 0.00, 0.0),
+        ("temple_bench", "archives", 34.5, 2.2, 0.00, 0.0),
+        ("temple_bench", "archives", 34.5, -2.2, 0.00, 180.0),
+        ("republic_crate_low", "archives", 26.2, -1.5, 0.00, 15.0),
+        ("republic_crate_tall", "archives", 36.2, 11.0, 0.00, 0.0),
+        ("astromech_r2", "archives", 40.2, 1.8, 0.00, -120.0),
+        ("burning_debris", "archives", 31.0, -9.2, 0.00, 45.0),
+        # --- High Council Chamber & Bridge (+10 Y) ---
+        ("council_chair", "council_chamber", -2.8, 44.0, 1.20, 35.0),
+        ("republic_crate_low", "council_chamber", 2.4, 40.2, 0.55, -12.0),
+        ("jedi_crest", "council_chamber", 0.0, 44.7, 5.80, 0.0),
+        ("burning_debris", "council_chamber", -3.2, 41.4, 0.78, 15.0),
+        # --- Map Room & Dark Cloisters (-6 X) ---
+        ("astromech_r2", "map_room", -31.6, 8.2, 0.00, 135.0),
+        ("holo_table", "map_room", -23.5, 3.2, 0.00, 90.0),
+        ("republic_crate_low", "map_room", -29.5, 2.5, 0.00, -20.0),
+        ("republic_crate_tall", "map_room", -40.5, 2.2, 0.00, 0.0),
+        ("republic_crate_low", "map_room", -30.5, -11.5, 0.00, 10.0),
+        ("republic_crate_tall", "map_room", -38.0, -6.2, 0.00, 90.0),
+        ("temple_bench", "map_room", -43.5, -16.8, 0.00, 180.0),
+        ("broken_pillar_drum", "map_room", -35.8, -14.2, 0.00, 28.0),
+        # --- Exterior Night Terrace (-10 Y) ---
+        ("republic_crate_low", "terrace_skyline", -6.8, -48.0, 0.00, 15.0),
+        ("republic_crate_low", "terrace_skyline", 6.8, -48.0, 0.00, -18.0),
+        ("republic_crate_low", "terrace_skyline", -15.0, -52.5, 0.00, 25.0),
+        ("republic_crate_tall", "terrace_skyline", 15.0, -52.5, 0.00, -15.0),
+        ("republic_crate_tall", "terrace_skyline", -23.5, -45.0, 0.00, 0.0),
+        ("broken_pillar_drum", "terrace_skyline", 3.6, -51.5, 0.00, 50.0),
+        ("burning_debris", "terrace_skyline", -6.5, -49.5, 0.00, 0.0),
+        ("burning_debris", "terrace_skyline", 8.5, -54.0, 0.00, 75.0),
+        ("burning_debris", "terrace_skyline", -17.5, -55.5, 0.00, -30.0),
     ]
     prop_anchors = [
         {"type": ptype, "zone": z, "pos": to_godot(x, y, zb), "yaw_deg": yaw}
         for ptype, z, x, y, zb, yaw in prop_raw
     ]
 
-    # 12 Fire Emitters & Smoke Plumes (within 10-14 required!)
+    # 16 Fire Emitters & Smoke Plumes (5 Grand Hall entrance fires FIRST so they always stay within MAX_FIRE_LIGHTS!)
     fire_raw = [
-        ("fire_terrace_west", "terrace_skyline", -6.5, -39.5, 0.15, 2.4, 1.35, True),
-        ("fire_terrace_east", "terrace_skyline", 8.5, -44.0, 0.15, 2.8, 1.45, True),
-        ("fire_terrace_flank", "terrace_skyline", -17.5, -45.5, 0.15, 2.0, 1.15, True),
-        ("fire_gh_breach_sw", "grand_hall", -3.2, -21.0, 0.55, 2.2, 1.25, True),
-        ("fire_gh_pillar_se", "grand_hall", 5.8, -19.5, 0.15, 2.0, 1.20, True),
-        ("fire_gh_pillar_sw", "grand_hall", -5.8, -12.0, 0.15, 1.8, 1.10, True),
-        ("fire_gh_aisle_e", "grand_hall", 6.8, -13.5, 0.15, 1.6, 1.00, True),
-        ("fire_gh_north_w", "grand_hall", -7.2, 13.5, 0.15, 1.5, 0.90, False),
-        ("fire_archives_dmg1", "archives", 25.0, -9.2, 0.15, 2.0, 1.15, True),
-        ("fire_archives_dmg2", "archives", 21.8, -13.8, 0.15, 1.6, 0.95, True),
-        ("fire_council_bridge", "council_chamber", -3.2, 31.4, 0.90, 1.4, 0.85, False),
-        ("fire_ziggurat_crown", "terrace_skyline", 0.0, -14.0, 45.0, 14.0, 2.80, True),
+        # 5 Grand Hall South Breach Entrance Flames (flanking rubble & walkway — top light priority)
+        ("fire_gh_entry_ext_w", "terrace_skyline", -6.2, -39.5, 0.65, 2.5, 1.45, True),
+        ("fire_gh_entry_ext_e", "terrace_skyline", 6.0, -39.2, 0.65, 2.4, 1.40, True),
+        ("fire_gh_entry_in_w", "grand_hall", -5.2, -33.2, 0.35, 2.6, 1.45, True),
+        ("fire_gh_entry_in_e", "grand_hall", 5.4, -32.4, 0.35, 2.5, 1.38, True),
+        ("fire_gh_entry_mid_w", "grand_hall", -8.8, -31.0, 0.35, 2.1, 1.20, True),
+        ("fire_terrace_west", "terrace_skyline", -6.5, -49.5, 0.15, 2.4, 1.35, True),
+        ("fire_terrace_east", "terrace_skyline", 8.5, -54.0, 0.15, 2.8, 1.45, True),
+        ("fire_terrace_flank", "terrace_skyline", -17.5, -55.5, 0.15, 2.0, 1.15, True),
+        ("fire_gh_pillar_se", "grand_hall", 8.8, -26.5, 0.15, 2.0, 1.20, True),
+        ("fire_gh_pillar_sw", "grand_hall", -7.2, -20.5, 0.15, 1.8, 1.10, True),
+        ("fire_gh_aisle_e", "grand_hall", 8.8, -14.5, 0.15, 1.6, 1.00, True),
+        ("fire_gh_north_w", "grand_hall", -9.2, 18.5, 0.15, 1.5, 0.90, False),
+        ("fire_archives_dmg1", "archives", 31.0, -9.2, 0.15, 2.0, 1.15, True),
+        ("fire_archives_dmg2", "archives", 27.8, -13.8, 0.15, 1.6, 0.95, True),
+        ("fire_council_bridge", "council_chamber", -3.2, 41.4, 0.90, 1.4, 0.85, False),
+        ("fire_ziggurat_crown", "terrace_skyline", 0.0, -14.0, 53.4, 16.0, 2.80, True),
     ]
     fire_emitters = [
         {
@@ -7036,61 +6987,71 @@ def build_layout_manifest() -> dict:
         for fid, z, x, y, zb, rad, inten, smoke in fire_raw
     ]
 
-    # 5 Dark Stealth Zones (Godot AABBs where Trooper AI activates tactical flashlights & Jedi gain stealth!)
+    # Fallen Soldiers & Jedi along Grand Hall South Breach & Lower Nave (Battle Mode only!)
+    fallen_casualties = [
+        {"id": "fallen_trooper_01", "team": "trooper", "zone": "grand_hall", "pos": to_godot(-2.6, -34.2, 0.40), "yaw_deg": 42.0, "skin": "standard_501st"},
+        {"id": "fallen_trooper_02", "team": "trooper", "zone": "grand_hall", "pos": to_godot(3.4, -31.6, 0.40), "yaw_deg": -128.0, "skin": "appo"},
+        {"id": "fallen_trooper_03", "team": "trooper", "zone": "grand_hall", "pos": to_godot(7.2, -30.2, 0.00), "yaw_deg": 96.0, "skin": "dogma"},
+        {"id": "fallen_jedi_01", "team": "jedi", "zone": "grand_hall", "pos": to_godot(1.8, -28.6, 0.40), "yaw_deg": 162.0, "body": "male", "head": "mh_male_elder", "hair": "long_master", "hair_color_index": 5, "wear_robe": True, "hilt": "master"},
+        {"id": "fallen_jedi_02", "team": "jedi", "zone": "grand_hall", "pos": to_godot(-7.4, -27.8, 0.00), "yaw_deg": -64.0, "body": "female", "head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": False, "hilt": "consular"},
+        {"id": "fallen_jedi_03", "team": "jedi", "zone": "grand_hall", "pos": to_godot(-2.1, -21.8, 0.40), "yaw_deg": 18.0, "body": "armored", "head": "mh_male_young", "hair": "short_knight", "hair_color_index": 1, "wear_robe": True, "hilt": "guardian"},
+    ]
+
+    # 8 Dark Stealth Zones (shifted to exact new coordinates!)
     dark_stealth_zones = [
         {
             "id": "map_cloisters_south",
             "zone": "map_room",
-            **to_godot_aabb((-42.0, -18.0, 0.0), (-14.0, -0.5, 5.4)),
+            **to_godot_aabb((-48.0, -18.0, 0.0), (-20.0, -0.5, 5.4)),
             "light_level": 0.04,
             "flashlight_required": True,
         },
         {
             "id": "map_cloisters_west_bypass",
             "zone": "map_room",
-            **to_godot_aabb((-42.0, -1.0, 0.0), (-35.5, 8.5, 5.4)),
+            **to_godot_aabb((-48.0, -1.0, 0.0), (-41.5, 8.5, 5.4)),
             "light_level": 0.08,
             "flashlight_required": True,
         },
         {
             "id": "archives_damaged_south",
             "zone": "archives",
-            **to_godot_aabb((18.5, -18.0, 0.0), (30.5, -5.6, 4.5)),
+            **to_godot_aabb((24.5, -18.0, 0.0), (36.5, -5.6, 4.5)),
             "light_level": 0.10,
             "flashlight_required": True,
         },
         {
             "id": "grand_hall_west_alcoves",
             "zone": "grand_hall",
-            **to_godot_aabb((-14.0, -23.0, 0.0), (-9.4, -5.5, 4.4)),
+            **to_godot_aabb((-20.0, -30.0, 0.0), (-13.0, -6.5, 4.4)),
             "light_level": 0.14,
             "flashlight_required": True,
         },
         {
             "id": "grand_hall_east_alcoves",
             "zone": "grand_hall",
-            **to_godot_aabb((9.4, -23.0, 0.0), (14.0, -5.5, 4.4)),
+            **to_godot_aabb((13.0, -30.0, 0.0), (20.0, -6.5, 4.4)),
             "light_level": 0.14,
             "flashlight_required": True,
         },
         {
             "id": "sw_shadow_gallery",
             "zone": "west_sanctum",
-            **to_godot_aabb((-50.0, -27.2, 0.0), (-14.0, -18.0, 5.8)),
+            **to_godot_aabb((-56.0, -37.2, 0.0), (-20.0, -18.0, 5.8)),
             "light_level": 0.05,
             "flashlight_required": True,
         },
         {
             "id": "se_guardhouse_corridor",
             "zone": "east_training",
-            **to_godot_aabb((14.0, -27.2, 0.0), (50.0, -18.0, 5.8)),
+            **to_godot_aabb((20.0, -37.2, 0.0), (56.0, -18.0, 5.8)),
             "light_level": 0.12,
             "flashlight_required": True,
         },
         {
             "id": "black_vault_undercroft",
             "zone": "black_vault",
-            **to_godot_aabb((-71.0, -29.0, -7.5), (-23.0, 15.0, -1.2)),
+            **to_godot_aabb((-77.0, -29.0, -7.5), (-29.0, 15.0, -1.2)),
             "light_level": 0.005,
             "flashlight_required": True,
         },
@@ -7100,82 +7061,85 @@ def build_layout_manifest() -> dict:
         {
             "id": "black_vault_undercroft",
             "zone": "black_vault",
-            **to_godot_aabb((-71.0, -29.0, -7.5), (-23.0, 15.0, -1.2)),
+            **to_godot_aabb((-77.0, -29.0, -7.5), (-29.0, 15.0, -1.2)),
         }
     ]
 
     explore_npcs = [
-        {"id": "npc_gh_master", "team": "jedi", "pos": to_godot(0.0, 16.0, 0.40), "yaw_deg": 180.0, "body": "male", "head": "human_male_a", "saber_ignited": False},
-        {"id": "npc_gh_guard", "team": "trooper", "pos": to_godot(5.8, 12.0, 0.00), "yaw_deg": 90.0, "skin": "standard_501st", "flashlight": False},
-        {"id": "npc_terrace_sentry", "team": "trooper", "pos": to_godot(4.0, -39.0, 0.00), "yaw_deg": 180.0, "skin": "appo", "flashlight": False},
-        {"id": "npc_council_master", "team": "jedi", "pos": to_godot(0.0, 42.5, 1.20), "yaw_deg": 180.0, "body": "male", "head": "human_male_c", "saber_ignited": False},
-        {"id": "npc_archives_scholar", "team": "jedi", "pos": to_godot(30.2, 3.2, 0.00), "yaw_deg": -90.0, "body": "female", "head": "human_male_b", "saber_ignited": False},
-        {"id": "npc_map_tactician", "team": "jedi", "pos": to_godot(-28.0, 4.2, 0.00), "yaw_deg": 0.0, "body": "sentinel", "head": "human_male_a", "saber_ignited": False},
-        {"id": "npc_dojo_swordmaster", "team": "jedi", "pos": to_godot(58.0, -2.5, 0.00), "yaw_deg": 0.0, "body": "armored", "head": "jedi_armored_helmet", "saber_ignited": True},
-        {"id": "npc_dojo_sparrer", "team": "jedi", "pos": to_godot(58.0, 3.5, 0.00), "yaw_deg": 180.0, "body": "male", "head": "human_male_b", "saber_ignited": False},
-        {"id": "npc_fountains_monk", "team": "jedi", "pos": to_godot(34.0, 26.0, 0.00), "yaw_deg": 180.0, "body": "sentinel", "head": "human_male_a", "saber_ignited": False},
-        {"id": "npc_sanctum_healer", "team": "jedi", "pos": to_godot(-58.0, 10.5, 0.00), "yaw_deg": -90.0, "body": "female", "head": "human_male_a", "saber_ignited": False},
-        {"id": "npc_rotunda_master", "team": "jedi", "pos": to_godot(-34.0, 31.5, 0.40), "yaw_deg": 180.0, "body": "sentinel", "head": "human_male_c", "saber_ignited": False},
-        {"id": "npc_vault_stair_sentry", "team": "trooper", "pos": to_godot(-53.5, 4.0, 0.00), "yaw_deg": 180.0, "skin": "kix", "flashlight": True},
-        {"id": "npc_processional_guard", "team": "trooper", "pos": to_godot(0.0, -72.0, -2.40), "yaw_deg": 180.0, "skin": "standard_501st", "flashlight": False},
-        {"id": "npc_laat_commander", "team": "trooper", "pos": to_godot(54.0, -48.0, 0.00), "yaw_deg": -45.0, "skin": "appo", "flashlight": False},
-        {"id": "npc_memorial_master", "team": "jedi", "pos": to_godot(-48.5, -49.0, 0.00), "yaw_deg": 90.0, "body": "sentinel", "head": "human_male_a", "saber_ignited": False},
+        {"id": "npc_gh_master", "team": "jedi", "pos": to_godot(0.0, 22.0, 0.40), "yaw_deg": 180.0, "body": "male", "head": "human_male_a", "saber_ignited": False},
+        {"id": "npc_gh_guard", "team": "trooper", "pos": to_godot(7.6, 15.0, 0.00), "yaw_deg": 90.0, "skin": "standard_501st", "flashlight": False},
+        {"id": "npc_terrace_sentry", "team": "trooper", "pos": to_godot(4.5, -49.0, 0.00), "yaw_deg": 180.0, "skin": "appo", "flashlight": False},
+        {"id": "npc_council_master", "team": "jedi", "pos": to_godot(0.0, 52.5, 1.20), "yaw_deg": 180.0, "body": "male", "head": "human_male_c", "saber_ignited": False},
+        {"id": "npc_archives_scholar", "team": "jedi", "pos": to_godot(36.2, 3.2, 0.00), "yaw_deg": -90.0, "body": "female", "head": "mh_female_asian", "saber_ignited": False},
+        {"id": "npc_map_tactician", "team": "jedi", "pos": to_godot(-34.0, 4.2, 0.00), "yaw_deg": 0.0, "body": "sentinel", "head": "human_male_a", "saber_ignited": False},
+        {"id": "npc_dojo_swordmaster", "team": "jedi", "pos": to_godot(64.0, -2.5, 0.00), "yaw_deg": 0.0, "body": "armored", "head": "jedi_armored_helmet", "saber_ignited": True},
+        {"id": "npc_dojo_sparrer", "team": "jedi", "pos": to_godot(64.0, 3.5, 0.00), "yaw_deg": 180.0, "body": "male", "head": "human_male_b", "saber_ignited": False},
+        {"id": "npc_fountains_monk", "team": "jedi", "pos": to_godot(40.0, 26.0, 0.00), "yaw_deg": 180.0, "body": "sentinel", "head": "mh_male_asian", "saber_ignited": False},
+        {"id": "npc_sanctum_healer", "team": "jedi", "pos": to_godot(-64.0, 10.5, 0.00), "yaw_deg": -90.0, "body": "female", "head": "mh_female_african", "saber_ignited": False},
+        {"id": "npc_rotunda_master", "team": "jedi", "pos": to_godot(-40.0, 31.5, 0.40), "yaw_deg": 180.0, "body": "sentinel", "head": "human_male_c", "saber_ignited": False},
+        {"id": "npc_vault_stair_sentry", "team": "trooper", "pos": to_godot(-59.5, 4.0, 0.00), "yaw_deg": 180.0, "skin": "kix", "flashlight": True},
+        {"id": "npc_processional_guard", "team": "trooper", "pos": to_godot(0.0, -82.0, -2.40), "yaw_deg": 180.0, "skin": "standard_501st", "flashlight": False},
+        {"id": "npc_laat_commander", "team": "trooper", "pos": to_godot(60.0, -58.0, 0.00), "yaw_deg": -45.0, "skin": "appo", "flashlight": False},
+        {"id": "npc_memorial_master", "team": "jedi", "pos": to_godot(-54.5, -59.0, 0.00), "yaw_deg": 90.0, "body": "sentinel", "head": "mh_male_elder", "saber_ignited": False},
     ]
 
-    # Exact Holomap Center above the Map Room pedestal
     holomap_center = {
         "zone": "map_room",
-        "pos": to_godot(-28.0, 9.2, 2.75),
-        "pedestal_pos": to_godot(-28.0, 9.2, 0.0),
+        "pos": to_godot(-34.0, 9.2, 2.75),
+        "pedestal_pos": to_godot(-34.0, 9.2, 0.0),
         "pedestal_top_y": 1.18,
         "hologram_radius": 2.25,
     }
 
-    # Exact Camera Views (used both by Godot screenshot suite & our 1600x900 Blender verification renders!)
     camera_views_blender = {
         "grand_hall": {
-            "b_pos": (-1.4, -22.8, 2.35),
-            "b_target": (0.8, 18.0, 4.6),
-            "fov": 56.0,
+            "b_pos": (-1.8, -32.2, 2.75),
+            "b_target": (0.8, 22.0, 5.8),
+            "fov": 60.0,
+        },
+        "grand_hall_entrance": {
+            "b_pos": (-3.6, -18.5, 2.45),
+            "b_target": (0.6, -37.2, 2.2),
+            "fov": 66.0,
         },
         "archives": {
-            "b_pos": (16.2, 0.0, 5.85),
-            "b_target": (43.5, 0.0, 5.65),
+            "b_pos": (22.2, 0.0, 5.85),
+            "b_target": (49.5, 0.0, 5.65),
             "fov": 62.0,
         },
         "council": {
-            "b_pos": (0.0, 35.6, 2.75),
-            "b_target": (0.0, 48.0, 3.25),
+            "b_pos": (0.0, 45.6, 2.75),
+            "b_target": (0.0, 58.0, 3.25),
             "fov": 64.0,
         },
         "map_room": {
-            "b_pos": (-20.4, 2.4, 3.85),
-            "b_target": (-28.6, 10.6, 2.55),
+            "b_pos": (-26.4, 2.4, 3.85),
+            "b_target": (-34.6, 10.6, 2.55),
             "fov": 62.0,
         },
         "terrace_venator": {
-            "b_pos": (-22.8, -48.0, 3.15),
-            "b_target": (27.5, -24.5, 17.8),
+            "b_pos": (-26.8, -58.0, 3.45),
+            "b_target": (27.5, -34.5, 19.5),
             "fov": 72.0,
         },
         "east_training": {
-            "b_pos": (46.5, -10.5, 3.4),
-            "b_target": (61.0, 3.5, 2.2),
+            "b_pos": (52.5, -10.5, 3.4),
+            "b_target": (67.0, 3.5, 2.2),
             "fov": 64.0,
         },
         "west_sanctum": {
-            "b_pos": (-38.4, 20.9, 3.0),
-            "b_target": (-34.0, 31.5, 1.6),
+            "b_pos": (-44.4, 20.9, 3.0),
+            "b_target": (-40.0, 31.5, 1.6),
             "fov": 64.0,
         },
         "black_vault": {
-            "b_pos": (-45.5, -15.2, -4.2),
-            "b_target": (-44.8, -6.5, -5.3),
+            "b_pos": (-51.5, -15.2, -4.2),
+            "b_target": (-50.8, -6.5, -5.3),
             "fov": 66.0,
         },
         "exterior_causeway": {
-            "b_pos": (-18.5, -79.5, 4.2),
-            "b_target": (12.0, -34.0, 11.5),
+            "b_pos": (-18.5, -89.5, 4.2),
+            "b_target": (12.0, -44.0, 13.5),
             "fov": 70.0,
         },
     }
@@ -7189,12 +7153,13 @@ def build_layout_manifest() -> dict:
     }
 
     manifest = {
-        "version": "1.7.0",
+        "version": "1.9.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,
-            "expanded_area_m2": 14430,
-            "expansion_ratio": 2.70,
+            "expanded_area_m2": 16620,
+            "expansion_ratio": 3.11,
+            "grand_hall_m": [40.0, 76.0, 27.4],
         },
         "coordinate_system": {
             "space": "Godot 4.8 Y-up right-handed",
@@ -7205,35 +7170,35 @@ def build_layout_manifest() -> dict:
         "zones": {
             "grand_hall": {
                 "glb": "res://assets/environment/temple_grand_hall.glb",
-                "aabb": to_godot_aabb((-14.0, -28.0, 0.0), (14.0, 28.0, 16.0)),
+                "aabb": to_godot_aabb((-20.0, -38.0, 0.0), (20.0, 38.0, 27.4)),
             },
             "archives": {
                 "glb": "res://assets/environment/temple_archives.glb",
-                "aabb": to_godot_aabb((14.0, -18.0, 0.0), (44.0, 18.0, 14.0)),
+                "aabb": to_godot_aabb((20.0, -18.0, 0.0), (50.0, 18.0, 14.0)),
             },
             "council_chamber": {
                 "glb": "res://assets/environment/temple_council_chamber.glb",
-                "aabb": to_godot_aabb((-11.0, 28.0, 0.4), (11.0, 53.0, 17.5)),
+                "aabb": to_godot_aabb((-11.0, 38.0, 0.4), (11.0, 63.0, 17.5)),
             },
             "map_room": {
                 "glb": "res://assets/environment/temple_map_room.glb",
-                "aabb": to_godot_aabb((-42.0, -18.0, 0.0), (-14.0, 18.0, 12.0)),
+                "aabb": to_godot_aabb((-48.0, -18.0, 0.0), (-20.0, 18.0, 12.0)),
             },
             "terrace_skyline": {
                 "glb": "res://assets/environment/temple_terrace_skyline.glb",
-                "aabb": to_godot_aabb((-67.0, -84.0, -2.4), (67.0, -27.2, 18.0)),
+                "aabb": to_godot_aabb((-73.0, -94.0, -2.4), (73.0, -37.2, 20.0)),
             },
             "east_training": {
                 "glb": "res://assets/environment/temple_east_training.glb",
-                "aabb": to_godot_aabb((14.0, -27.2, 0.0), (72.0, 42.0, 13.5)),
+                "aabb": to_godot_aabb((20.0, -37.2, 0.0), (78.0, 42.0, 13.5)),
             },
             "west_sanctum": {
                 "glb": "res://assets/environment/temple_west_sanctum.glb",
-                "aabb": to_godot_aabb((-72.0, -27.2, -6.8), (-14.0, 42.0, 12.0)),
+                "aabb": to_godot_aabb((-78.0, -37.2, -6.8), (-20.0, 42.0, 12.0)),
             },
             "black_vault": {
                 "glb": "res://assets/environment/temple_black_vault.glb",
-                "aabb": to_godot_aabb((-70.0, -28.0, -6.8), (-24.0, 14.0, -0.85)),
+                "aabb": to_godot_aabb((-76.0, -28.0, -6.8), (-30.0, 14.0, -0.85)),
                 "description": "Darkened subterranean Jedi training chamber with power outage, severed sparking conduits, dueling circle, training dummies, weapon racks, and tethered Marksman-H remotes.",
             },
             "venator_skybox": {
@@ -7241,59 +7206,59 @@ def build_layout_manifest() -> dict:
                 "normalized_length_m": 100.0,
                 "bow_direction_godot": [0.0, 0.0, -1.0],
                 "recommended_skybox_placement": {
-                    "pos": to_godot(198.0, -18.0, 106.0),
-                    # Exact Godot YXZ Euler conversion of Blender XYZ (9, -14, 134) — keeps twin bridges upright (+Y up = 0.958)!
+                    "pos": to_godot(206.0, -28.0, 124.0),
                     "rot_deg": [8.73, 136.19, 14.17],
                     "scale": 1.30,
                 },
             },
         },
         "doorway_thresholds": [
-            {"connects": ["grand_hall", "archives"], "center": to_godot(14.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
-            {"connects": ["grand_hall", "map_room"], "center": to_godot(-14.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
-            {"connects": ["grand_hall", "council_chamber"], "center": to_godot(0.0, 28.0, 0.40), "width": 10.0, "height": 7.2},
-            {"connects": ["grand_hall", "terrace_skyline"], "center": to_godot(0.0, -28.0, 0.40), "width": 11.0, "height": 8.4},
-            {"connects": ["grand_hall", "east_training_ne"], "center": to_godot(14.0, 21.1, 0.0), "width": 3.8, "height": 4.15},
-            {"connects": ["grand_hall_balc", "east_training_mezz"], "center": to_godot(14.0, 21.1, 4.60), "width": 3.8, "height": 4.0},
-            {"connects": ["grand_hall", "east_training_se"], "center": to_godot(14.0, -21.1, 0.0), "width": 3.8, "height": 4.15},
-            {"connects": ["grand_hall", "west_sanctum_nw"], "center": to_godot(-14.0, 21.1, 0.0), "width": 3.8, "height": 4.15},
-            {"connects": ["grand_hall_balc", "west_sanctum_mezz"], "center": to_godot(-14.0, 21.1, 4.60), "width": 3.8, "height": 4.0},
-            {"connects": ["grand_hall", "west_sanctum_sw"], "center": to_godot(-14.0, -21.1, 0.0), "width": 3.8, "height": 4.15},
-            {"connects": ["archives", "east_training_dojo"], "center": to_godot(44.0, 0.0, 0.0), "width": 4.0, "height": 4.15},
-            {"connects": ["archives", "fountains_west"], "center": to_godot(23.5, 18.0, 0.0), "width": 2.8, "height": 4.15},
-            {"connects": ["archives", "fountains_east"], "center": to_godot(35.5, 18.0, 0.0), "width": 2.8, "height": 4.15},
-            {"connects": ["archives", "se_guardhouse"], "center": to_godot(35.5, -18.0, 0.0), "width": 2.8, "height": 4.15},
-            {"connects": ["east_training_dojo", "fountains"], "center": to_godot(50.0, 18.0, 0.0), "width": 4.0, "height": 4.15},
-            {"connects": ["east_training_dojo", "se_guardhouse"], "center": to_godot(47.0, -18.0, 0.0), "width": 4.0, "height": 4.15},
-            {"connects": ["map_room", "west_sanctum_rotunda"], "center": to_godot(-28.0, 18.0, 1.82), "width": 2.6, "height": 3.2},
-            {"connects": ["map_room", "west_sanctum_south"], "center": to_godot(-42.0, -13.0, 0.0), "width": 2.4, "height": 4.15},
-            {"connects": ["map_room", "west_sanctum_mid"], "center": to_godot(-42.0, -6.5, 0.0), "width": 2.4, "height": 4.15},
-            {"connects": ["map_room", "sw_shadow_gallery"], "center": to_godot(-24.5, -18.0, 0.0), "width": 2.8, "height": 4.15},
-            {"connects": ["west_sanctum", "black_vault_nw"], "center": to_godot(-53.5, -10.0, -6.8), "width": 4.0, "height": 4.0},
-            {"connects": ["sw_shadow_gallery", "black_vault_se"], "center": to_godot(-39.0, -23.8, -6.8), "width": 3.2, "height": 4.0},
-            {"connects": ["se_guardhouse", "exterior_east_promenade"], "center": to_godot(35.5, -27.2, 0.0), "width": 3.6, "height": 4.15},
-            {"connects": ["sw_shadow_gallery", "exterior_west_promenade"], "center": to_godot(-44.0, -27.2, 0.0), "width": 3.6, "height": 4.15},
-            {"connects": ["terrace", "processional_causeway"], "center": to_godot(0.0, -50.0, 0.0), "width": 18.0, "height": 6.0},
-            {"connects": ["east_promenade", "east_laat_pad"], "center": to_godot(46.0, -46.0, 0.0), "width": 8.0, "height": 6.0},
-            {"connects": ["west_promenade", "west_memorial_courtyard"], "center": to_godot(-46.0, -46.0, 0.0), "width": 8.0, "height": 6.0},
+            {"connects": ["grand_hall", "archives"], "center": to_godot(20.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
+            {"connects": ["grand_hall", "map_room"], "center": to_godot(-20.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
+            {"connects": ["grand_hall", "council_chamber"], "center": to_godot(0.0, 38.0, 0.40), "width": 10.0, "height": 7.2},
+            {"connects": ["grand_hall", "terrace_skyline"], "center": to_godot(0.0, -38.0, 0.40), "width": 14.0, "height": 9.8},
+            {"connects": ["grand_hall", "east_training_ne"], "center": to_godot(20.0, 21.1, 0.0), "width": 3.8, "height": 4.15},
+            {"connects": ["grand_hall_balc", "east_training_mezz"], "center": to_godot(20.0, 21.1, 4.60), "width": 3.8, "height": 4.0},
+            {"connects": ["grand_hall", "east_training_se"], "center": to_godot(20.0, -21.1, 0.0), "width": 3.8, "height": 4.15},
+            {"connects": ["grand_hall", "west_sanctum_nw"], "center": to_godot(-20.0, 21.1, 0.0), "width": 3.8, "height": 4.15},
+            {"connects": ["grand_hall_balc", "west_sanctum_mezz"], "center": to_godot(-20.0, 21.1, 4.60), "width": 3.8, "height": 4.0},
+            {"connects": ["grand_hall", "west_sanctum_sw"], "center": to_godot(-20.0, -21.1, 0.0), "width": 3.8, "height": 4.15},
+            {"connects": ["archives", "east_training_dojo"], "center": to_godot(50.0, 0.0, 0.0), "width": 4.0, "height": 4.15},
+            {"connects": ["archives", "fountains_west"], "center": to_godot(29.5, 18.0, 0.0), "width": 2.8, "height": 4.15},
+            {"connects": ["archives", "fountains_east"], "center": to_godot(41.5, 18.0, 0.0), "width": 2.8, "height": 4.15},
+            {"connects": ["archives", "se_guardhouse"], "center": to_godot(41.5, -18.0, 0.0), "width": 2.8, "height": 4.15},
+            {"connects": ["east_training_dojo", "fountains"], "center": to_godot(56.0, 18.0, 0.0), "width": 4.0, "height": 4.15},
+            {"connects": ["east_training_dojo", "se_guardhouse"], "center": to_godot(53.0, -18.0, 0.0), "width": 4.0, "height": 4.15},
+            {"connects": ["map_room", "west_sanctum_rotunda"], "center": to_godot(-34.0, 18.0, 1.82), "width": 2.6, "height": 3.2},
+            {"connects": ["map_room", "west_sanctum_south"], "center": to_godot(-48.0, -13.0, 0.0), "width": 2.4, "height": 4.15},
+            {"connects": ["map_room", "west_sanctum_mid"], "center": to_godot(-48.0, -6.5, 0.0), "width": 2.4, "height": 4.15},
+            {"connects": ["map_room", "sw_shadow_gallery"], "center": to_godot(-30.5, -18.0, 0.0), "width": 2.8, "height": 4.15},
+            {"connects": ["west_sanctum", "black_vault_nw"], "center": to_godot(-59.5, -10.0, -6.8), "width": 4.0, "height": 4.0},
+            {"connects": ["sw_shadow_gallery", "black_vault_se"], "center": to_godot(-45.0, -23.8, -6.8), "width": 3.2, "height": 4.0},
+            {"connects": ["se_guardhouse", "exterior_east_promenade"], "center": to_godot(41.5, -37.2, 0.0), "width": 3.6, "height": 4.15},
+            {"connects": ["sw_shadow_gallery", "exterior_west_promenade"], "center": to_godot(-50.0, -37.2, 0.0), "width": 3.6, "height": 4.15},
+            {"connects": ["terrace", "processional_causeway"], "center": to_godot(0.0, -60.0, 0.0), "width": 18.0, "height": 6.0},
+            {"connects": ["east_promenade", "east_laat_pad"], "center": to_godot(52.0, -56.0, 0.0), "width": 8.0, "height": 6.0},
+            {"connects": ["west_promenade", "west_memorial_courtyard"], "center": to_godot(-52.0, -56.0, 0.0), "width": 8.0, "height": 6.0},
         ],
         "jedi_spawns": jedi_spawns,
         "trooper_spawns": trooper_spawns,
         "prop_anchors": prop_anchors,
         "fire_emitters": fire_emitters,
+        "fallen_casualties": fallen_casualties,
         "dark_stealth_zones": dark_stealth_zones,
         "black_vault_zones": black_vault_zones,
         "sparking_cables": [
             {
                 "id": "cable_training_main",
-                "pos": to_godot(-40.2, -8.4, -4.35),
+                "pos": to_godot(-46.2, -8.4, -4.35),
                 "dir": [0.0, -1.0, 0.0],
                 "range": 11.5,
                 "peak_energy": 6.8,
             },
             {
                 "id": "cable_catacomb_nw",
-                "pos": to_godot(-55.5, 4.5, -4.35),
+                "pos": to_godot(-61.5, 4.5, -4.35),
                 "dir": [0.2, -1.0, -0.2],
                 "range": 9.5,
                 "peak_energy": 5.2,
@@ -7484,34 +7449,32 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         if (ENV_DIR / "temple_council_chamber.glb").exists():
             _import_glb_clean(ENV_DIR / "temple_council_chamber.glb")
         _setup_night_world_and_camera(
-            (-1.35, -22.6, 2.35),
-            (0.85, 18.0, 8.20),
+            (-1.80, -32.2, 2.75),
+            (0.85, 22.0, 8.80),
             64.0,
             bg_col=(0.015, 0.014, 0.018),
             bg_strength=0.14,
-            exposure=0.14,
-            vol_density=0.0065,
+            exposure=0.16,
+            vol_density=0.0052,
             vol_color=(0.76, 0.58, 0.42),
             vol_anisotropy=0.62,
-            vol_end=75.0,
+            vol_end=92.0,
             bloom_strength=0.28,
         )
-        # Sculpted Ref #17 amber collar sconce point lights casting golden specular gleam right onto dark brushed pewter!
-        for py in (-20.0, -12.0, -4.0, 4.0, 12.0, 20.0):
-            if py != -12.0:
-                _add_light(f"SconceL_{py}", "POINT", (-3.55, py, 3.25), (1.0, 0.62, 0.24), 260.0, 0.35, cast_shadow=(py in (-20.0, -4.0)))
-            if py != -20.0:
-                _add_light(f"SconceR_{py}", "POINT", (3.55, py, 3.25), (1.0, 0.62, 0.24), 260.0, 0.35, cast_shadow=(py in (-12.0, 4.0)))
-        # Warm hazy temple shafts in shadowed side aisles highlighting bronze Jedi Master statues (Ref #16!)
-        _add_light("StatueRimL1", "SPOT", (-6.2, -16.0, 8.8), (1.0, 0.72, 0.38), 2200.0, 1.5, (math.radians(32), math.radians(-18), 0), False)
-        _add_light("StatueRimR1", "SPOT", (6.2, 4.5, 8.8), (1.0, 0.72, 0.38), 2200.0, 1.5, (math.radians(-30), math.radians(18), 0), False)
-        # Dramatic Order 66 fires & cool breach rim + warm vault fill & backlit North end mullion tracery!
-        _add_light("MoonSouthBreach", "AREA", (0.0, -26.5, 7.2), (0.45, 0.62, 0.92), 680.0, 5.5, (math.radians(65), 0, 0), True)
-        _add_light("FireBreachSW", "POINT", (-3.4, -18.5, 1.5), (1.0, 0.42, 0.12), 850.0, 1.0, cast_shadow=True)
-        _add_light("NorthEndBacklight", "AREA", (0.0, 29.8, 5.2), (1.0, 0.78, 0.50), 2400.0, 6.0, (math.radians(-85), 0, 0), False)
-        _add_light("OculusGlow", "POINT", (0.0, 25.0, 13.0), (0.88, 0.78, 0.64), 950.0, 2.8, cast_shadow=False)
-        _add_light("UpperVaultFill", "POINT", (0.0, 4.0, 19.2), (0.95, 0.72, 0.44), 1850.0, 4.5, cast_shadow=False)
-        _add_light("UpperVaultFillN", "POINT", (0.0, 18.0, 19.6), (0.68, 0.78, 0.96), 1350.0, 4.0, cast_shadow=False)
+        for py in (-30.0, -21.4, -12.8, -4.2, 4.2, 12.8, 21.4, 30.0):
+            if py not in (-30.0, -21.4):
+                _add_light(f"SconceL_{py}", "POINT", (-4.95, py, 3.25), (1.0, 0.62, 0.24), 310.0, 0.35, cast_shadow=(py in (-12.8, 4.2)))
+            if py != -30.0:
+                _add_light(f"SconceR_{py}", "POINT", (4.95, py, 3.25), (1.0, 0.62, 0.24), 310.0, 0.35, cast_shadow=(py in (-21.4, 12.8)))
+        _add_light("StatueRimL1", "SPOT", (-8.8, -24.0, 9.8), (1.0, 0.72, 0.38), 2600.0, 1.5, (math.radians(32), math.radians(-18), 0), False)
+        _add_light("StatueRimR1", "SPOT", (8.8, 6.5, 9.8), (1.0, 0.72, 0.38), 2600.0, 1.5, (math.radians(-30), math.radians(18), 0), False)
+        _add_light("MoonSouthBreach", "AREA", (0.0, -36.5, 8.2), (0.45, 0.62, 0.92), 880.0, 7.0, (math.radians(65), 0, 0), True)
+        _add_light("FireBreachSW", "POINT", (-5.2, -31.8, 1.5), (1.0, 0.42, 0.12), 1250.0, 1.1, cast_shadow=True)
+        _add_light("FireBreachSE", "POINT", (5.4, -31.4, 1.5), (1.0, 0.42, 0.12), 1150.0, 1.1, cast_shadow=False)
+        _add_light("NorthEndBacklight", "AREA", (0.0, 39.8, 5.6), (1.0, 0.78, 0.50), 2800.0, 7.0, (math.radians(-85), 0, 0), False)
+        _add_light("OculusGlow", "POINT", (0.0, 35.0, 14.5), (0.88, 0.78, 0.64), 1150.0, 3.0, cast_shadow=False)
+        _add_light("UpperVaultFill", "POINT", (0.0, 4.0, 22.0), (0.95, 0.72, 0.44), 2400.0, 5.5, cast_shadow=False)
+        _add_light("UpperVaultFillN", "POINT", (0.0, 24.0, 22.4), (0.68, 0.78, 0.96), 1800.0, 4.5, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_grand_hall.png")
         bpy.ops.render.render(write_still=True)
 
@@ -7521,8 +7484,8 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         clear_scene()
         _import_glb_clean(ENV_DIR / "temple_archives.glb")
         _setup_night_world_and_camera(
-            (16.2, 0.0, 5.85),
-            (43.5, 0.0, 5.65),
+            (22.2, 0.0, 5.85),
+            (49.5, 0.0, 5.65),
             62.0,
             bg_col=(0.006, 0.010, 0.018),
             bg_strength=0.14,
@@ -7533,19 +7496,16 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
             vol_end=60.0,
             bloom_strength=0.32,
         )
-        # Cyan/turquoise holobook aisle glow (keep South-West damaged stacks dark for stealth mood!)
-        for lx in (23.5, 29.5, 35.5, 40.5):
-            _add_light(f"HoloN_{lx}", "POINT", (lx, 5.3, 2.6), (0.08, 0.78, 0.96), 620.0, 1.8, cast_shadow=(lx == 29.5))
+        for lx in (29.5, 35.5, 41.5, 46.5):
+            _add_light(f"HoloN_{lx}", "POINT", (lx, 5.3, 2.6), (0.08, 0.78, 0.96), 620.0, 1.8, cast_shadow=(lx == 35.5))
             _add_light(f"HoloTopN_{lx}", "POINT", (lx, 5.3, 7.0), (0.08, 0.78, 0.96), 520.0, 1.8, cast_shadow=False)
-            if lx >= 31.5:
-                _add_light(f"HoloS_{lx}", "POINT", (lx, -5.3, 2.6), (0.08, 0.78, 0.96), 620.0, 1.8, cast_shadow=(lx == 35.5))
+            if lx >= 37.5:
+                _add_light(f"HoloS_{lx}", "POINT", (lx, -5.3, 2.6), (0.08, 0.78, 0.96), 620.0, 1.8, cast_shadow=(lx == 41.5))
                 _add_light(f"HoloTopS_{lx}", "POINT", (lx, -5.3, 7.0), (0.08, 0.78, 0.96), 520.0, 1.8, cast_shadow=False)
-        # Warm golden reading-lamp pools illuminating the Ref #11/#12 circular marble reading-table islands!
-        for rx_isl in (22.0, 28.4, 34.6):
+        for rx_isl in (28.0, 34.4, 40.6):
             _add_light(f"ReadLamp_{rx_isl}", "POINT", (rx_isl, 0.0, 1.65), (1.0, 0.78, 0.44), 240.0, 0.45, cast_shadow=False)
-        # Dramatic pale-blue moonlight streaming down from East Rose Window & 3 Lancets (Ref #12!)
-        _add_light("RoseMoon", "AREA", (42.0, 0.0, 11.2), (0.58, 0.80, 1.0), 2600.0, 4.2, (0, math.radians(62), 0), True)
-        _add_light("DamagedEmber", "POINT", (24.5, -7.2, 1.8), (1.0, 0.34, 0.08), 520.0, 0.8, cast_shadow=False)
+        _add_light("RoseMoon", "AREA", (48.0, 0.0, 11.2), (0.58, 0.80, 1.0), 2600.0, 4.2, (0, math.radians(62), 0), True)
+        _add_light("DamagedEmber", "POINT", (30.5, -7.2, 1.8), (1.0, 0.34, 0.08), 520.0, 0.8, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_archives.png")
         bpy.ops.render.render(write_still=True)
 
@@ -7557,8 +7517,8 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         if (ENV_DIR / "temple_terrace_skyline.glb").exists():
             _import_glb_clean(ENV_DIR / "temple_terrace_skyline.glb")
         _setup_night_world_and_camera(
-            (0.0, 35.6, 2.75),
-            (0.0, 48.0, 3.25),
+            (0.0, 45.6, 2.75),
+            (0.0, 58.0, 3.25),
             64.0,
             bg_col=(0.012, 0.020, 0.036),
             bg_strength=0.16,
@@ -7592,22 +7552,19 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         def _aim_light(lobj: bpy.types.Object, tgt: tuple[float, float, float]) -> None:
             lobj.rotation_euler = (Vector(tgt) - lobj.location).to_track_quat("-Z", "Y").to_euler()
 
-        moon_nw = _add_light("StormMoonNW", "AREA", (-14.8, 54.0, 8.8), (0.58, 0.80, 1.0), 4600.0, 5.2, cast_shadow=True)
-        _aim_light(moon_nw, (1.8, 40.2, 1.4))
-        moon_ne = _add_light("StormMoonNE", "AREA", (14.8, 54.0, 8.4), (0.52, 0.76, 1.0), 2800.0, 5.2, cast_shadow=True)
-        _aim_light(moon_ne, (-1.8, 40.5, 1.6))
-        moon_hi = _add_light("StormMoonHighN", "AREA", (0.0, 58.5, 12.0), (0.56, 0.78, 1.0), 2600.0, 7.0, cast_shadow=False)
-        _aim_light(moon_hi, (0.0, 41.2, 1.4))
-        # Subtle side-window raking cool rim accents catching vertical column flutes & outer mullions (Ref #21!)
-        rim_w = _add_light("MoonRimW", "AREA", (-11.6, 44.5, 4.8), (0.56, 0.78, 1.0), 750.0, 3.6, cast_shadow=False)
-        _aim_light(rim_w, (0.0, 45.8, 3.2))
-        rim_e = _add_light("MoonRimE", "AREA", (11.6, 44.5, 4.8), (0.52, 0.76, 1.0), 620.0, 3.6, cast_shadow=False)
-        _aim_light(rim_e, (0.0, 45.8, 3.2))
-        # Ultra-subtle cool moonlit floor-bounce whisper (NO flat front-fill! Preserves deep moody Ref #21 contrast!)
-        _add_light("MoonFloorBounce", "POINT", (0.0, 42.2, 2.2), (0.56, 0.76, 1.0), 58.0, 3.0, cast_shadow=False)
-        # Warm fiery Order 66 ember glow low on the foreground mosaic floor (Ref #21 bottom-right embers!)
-        _add_light("EmberFloor", "POINT", (1.8, 39.2, 1.48), (1.0, 0.40, 0.10), 140.0, 0.55, cast_shadow=False)
-        _add_light("EmberFloorL", "POINT", (-2.2, 40.8, 1.46), (1.0, 0.36, 0.08), 75.0, 0.50, cast_shadow=False)
+        moon_nw = _add_light("StormMoonNW", "AREA", (-14.8, 64.0, 8.8), (0.58, 0.80, 1.0), 4600.0, 5.2, cast_shadow=True)
+        _aim_light(moon_nw, (1.8, 50.2, 1.4))
+        moon_ne = _add_light("StormMoonNE", "AREA", (14.8, 64.0, 8.4), (0.52, 0.76, 1.0), 2800.0, 5.2, cast_shadow=True)
+        _aim_light(moon_ne, (-1.8, 50.5, 1.6))
+        moon_hi = _add_light("StormMoonHighN", "AREA", (0.0, 68.5, 12.0), (0.56, 0.78, 1.0), 2600.0, 7.0, cast_shadow=False)
+        _aim_light(moon_hi, (0.0, 51.2, 1.4))
+        rim_w = _add_light("MoonRimW", "AREA", (-11.6, 54.5, 4.8), (0.56, 0.78, 1.0), 750.0, 3.6, cast_shadow=False)
+        _aim_light(rim_w, (0.0, 55.8, 3.2))
+        rim_e = _add_light("MoonRimE", "AREA", (11.6, 54.5, 4.8), (0.52, 0.76, 1.0), 620.0, 3.6, cast_shadow=False)
+        _aim_light(rim_e, (0.0, 55.8, 3.2))
+        _add_light("MoonFloorBounce", "POINT", (0.0, 52.2, 2.2), (0.56, 0.76, 1.0), 58.0, 3.0, cast_shadow=False)
+        _add_light("EmberFloor", "POINT", (1.8, 49.2, 1.48), (1.0, 0.40, 0.10), 140.0, 0.55, cast_shadow=False)
+        _add_light("EmberFloorL", "POINT", (-2.2, 50.8, 1.46), (1.0, 0.36, 0.08), 75.0, 0.50, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_council.png")
         bpy.ops.render.render(write_still=True)
 
@@ -7617,8 +7574,8 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         clear_scene()
         _import_glb_clean(ENV_DIR / "temple_map_room.glb")
         _setup_night_world_and_camera(
-            (-20.4, 2.4, 3.85),
-            (-28.6, 10.6, 2.55),
+            (-26.4, 2.4, 3.85),
+            (-34.6, 10.6, 2.55),
             62.0,
             bg_col=(0.004, 0.005, 0.009),
             bg_strength=0.08,
@@ -7629,14 +7586,12 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
             vol_end=45.0,
             bloom_strength=0.34,
         )
-        # Vivid cyan Galactic Holomap central radiance illuminating dark espresso tiers & console
-        _add_light("HolomapCoreLight", "POINT", (-28.0, 9.2, 2.95), (0.14, 0.74, 1.0), 1950.0, 1.2, cast_shadow=True)
-        _add_light("HolomapLowerBounce", "POINT", (-28.0, 9.2, 1.55), (0.16, 0.76, 1.0), 520.0, 0.8, cast_shadow=False)
-        # Subtle warm golden cove wash along curved perimeter walls & upper arched vestibule (Ref #8 Panel 1!)
-        _add_light("VestibuleWarm", "POINT", (-28.0, 17.4, 3.6), (1.0, 0.72, 0.38), 540.0, 1.2, cast_shadow=False)
-        _add_light("CoveW", "POINT", (-37.2, 12.2, 2.8), (1.0, 0.68, 0.34), 380.0, 1.8, cast_shadow=False)
-        _add_light("CoveE", "POINT", (-18.8, 12.2, 2.8), (1.0, 0.68, 0.34), 380.0, 1.8, cast_shadow=False)
-        _add_light("CoveNW", "POINT", (-33.5, 16.5, 2.8), (1.0, 0.68, 0.34), 360.0, 1.8, cast_shadow=False)
+        _add_light("HolomapCoreLight", "POINT", (-34.0, 9.2, 2.95), (0.14, 0.74, 1.0), 1950.0, 1.2, cast_shadow=True)
+        _add_light("HolomapLowerBounce", "POINT", (-34.0, 9.2, 1.55), (0.16, 0.76, 1.0), 520.0, 0.8, cast_shadow=False)
+        _add_light("VestibuleWarm", "POINT", (-34.0, 17.4, 3.6), (1.0, 0.72, 0.38), 540.0, 1.2, cast_shadow=False)
+        _add_light("CoveW", "POINT", (-43.2, 12.2, 2.8), (1.0, 0.68, 0.34), 380.0, 1.8, cast_shadow=False)
+        _add_light("CoveE", "POINT", (-24.8, 12.2, 2.8), (1.0, 0.68, 0.34), 380.0, 1.8, cast_shadow=False)
+        _add_light("CoveNW", "POINT", (-39.5, 16.5, 2.8), (1.0, 0.68, 0.34), 360.0, 1.8, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_map_room.png")
         bpy.ops.render.render(write_still=True)
 
@@ -7653,12 +7608,12 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
             # breathing room clear of the burning Temple roof ridge!
             for o in ven_objs:
                 if o.parent is None:
-                    o.location = Vector((198.0, -18.0, 106.0))
+                    o.location = Vector((206.0, -28.0, 124.0))
                     o.rotation_euler = Euler((math.radians(9.0), math.radians(-14.0), math.radians(134.0)), "XYZ")
                     o.scale = Vector((1.30, 1.30, 1.30))
         _setup_night_world_and_camera(
-            (-22.8, -48.0, 3.15),
-            (27.5, -24.5, 17.8),
+            (-26.8, -58.0, 3.45),
+            (27.5, -34.5, 19.5),
             72.0,
             bg_col=(0.012, 0.018, 0.032),
             bg_strength=0.35,
@@ -7669,14 +7624,12 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
             vol_end=450.0,
             bloom_strength=0.28,
         )
-        # Cool Coruscant moonlight directional key + warm sculpted bronze bollard lantern pools (catching wet-stone reflections!)
         _add_light("MoonSun", "SUN", (0, 0, 140), (0.54, 0.72, 1.0), 1.45, 1.0, (math.radians(46), math.radians(-20), math.radians(34)), True)
-        for lx, ly in ((-16.5, -48.6), (-7.0, -48.6), (-7.4, -36.2), (7.4, -36.2), (7.0, -48.6), (16.5, -48.6), (24.2, -41.5), (24.2, -33.5)):
+        for lx, ly in ((-19.5, -58.6), (-7.5, -58.6), (-9.4, -46.2), (9.4, -46.2), (7.5, -58.6), (19.5, -58.6), (30.2, -51.5), (30.2, -43.5)):
             _add_light(f"Lamp_{lx}_{ly}", "POINT", (lx, ly, 1.55), (1.0, 0.76, 0.38), 280.0, 0.38, cast_shadow=False)
-        # Warm Order 66 fire pools on terrace & burning ziggurat crown (aligned to +7.6m ziggurat height!)
-        _add_light("FireDeckW", "POINT", (-6.5, -39.5, 1.2), (1.0, 0.36, 0.08), 1200.0, 1.2, cast_shadow=True)
-        _add_light("FireDeckE", "POINT", (8.5, -44.0, 1.2), (1.0, 0.36, 0.08), 1100.0, 1.2, cast_shadow=False)
-        _add_light("TempleBlaze", "POINT", (0.0, -14.0, 53.6), (1.0, 0.34, 0.06), 65000.0, 12.0, cast_shadow=False)
+        _add_light("FireDeckW", "POINT", (-6.2, -39.5, 1.4), (1.0, 0.38, 0.08), 1600.0, 1.2, cast_shadow=True)
+        _add_light("FireDeckE", "POINT", (6.0, -39.2, 1.4), (1.0, 0.38, 0.08), 1500.0, 1.2, cast_shadow=False)
+        _add_light("TempleBlaze", "POINT", (0.0, -14.0, 57.4), (1.0, 0.34, 0.06), 72000.0, 12.0, cast_shadow=False)
         # Crisp cool moonlight rim + warm city underside bounce illuminating the repositioned distant Venator!
         _add_light("VenatorRim", "POINT", (160.0, -56.0, 142.0), (0.72, 0.86, 1.0), 340000.0, 26.0, cast_shadow=False)
         _add_light("VenatorWarmUnder", "POINT", (175.0, -32.0, 56.0), (1.0, 0.50, 0.18), 105000.0, 22.0, cast_shadow=False)
@@ -7688,10 +7641,10 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         print("\n[RENDER] Rendering 1600x900 _renders/env_east_training.png ...")
         clear_scene()
         _import_glb_clean(ENV_DIR / "temple_east_training.glb")
-        _setup_night_world_and_camera((46.5, -10.5, 3.4), (61.0, 3.5, 2.2), 64.0, bg_col=(0.012, 0.018, 0.032), bg_strength=0.16, exposure=0.22, vol_density=0.0028, vol_color=(0.68, 0.60, 0.48), vol_end=65.0)
-        _add_light("DojoKey", "POINT", (58.0, 0.0, 9.5), (1.0, 0.80, 0.56), 2800.0, 3.2, cast_shadow=True)
-        _add_light("DojoRimE", "POINT", (66.5, 0.0, 4.2), (0.62, 0.82, 1.0), 1100.0, 1.6, cast_shadow=False)
-        _add_light("DojoFillS", "POINT", (52.0, -9.0, 3.8), (1.0, 0.72, 0.42), 750.0, 1.2, cast_shadow=False)
+        _setup_night_world_and_camera((52.5, -10.5, 3.4), (67.0, 3.5, 2.2), 64.0, bg_col=(0.012, 0.018, 0.032), bg_strength=0.16, exposure=0.22, vol_density=0.0028, vol_color=(0.68, 0.60, 0.48), vol_end=65.0)
+        _add_light("DojoKey", "POINT", (64.0, 0.0, 9.5), (1.0, 0.80, 0.56), 2800.0, 3.2, cast_shadow=True)
+        _add_light("DojoRimE", "POINT", (72.5, 0.0, 4.2), (0.62, 0.82, 1.0), 1100.0, 1.6, cast_shadow=False)
+        _add_light("DojoFillS", "POINT", (58.0, -9.0, 3.8), (1.0, 0.72, 0.42), 750.0, 1.2, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_east_training.png")
         bpy.ops.render.render(write_still=True)
 
@@ -7700,10 +7653,10 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         print("\n[RENDER] Rendering 1600x900 _renders/env_west_sanctum.png ...")
         clear_scene()
         _import_glb_clean(ENV_DIR / "temple_west_sanctum.glb")
-        _setup_night_world_and_camera((-38.4, 20.9, 3.0), (-34.0, 31.5, 1.6), 64.0, bg_col=(0.010, 0.016, 0.030), bg_strength=0.16, exposure=0.22, vol_density=0.0026, vol_color=(0.45, 0.68, 0.86), vol_end=65.0)
-        _add_light("RotundaKey", "POINT", (-34.0, 31.5, 7.6), (0.56, 0.82, 1.0), 2200.0, 2.8, cast_shadow=True)
-        _add_light("RotundaWarm", "POINT", (-24.0, 36.0, 4.2), (1.0, 0.76, 0.46), 900.0, 1.4, cast_shadow=False)
-        _add_light("RotundaPool", "POINT", (-34.0, 31.5, 1.2), (0.18, 0.78, 0.96), 460.0, 0.9, cast_shadow=False)
+        _setup_night_world_and_camera((-44.4, 20.9, 3.0), (-40.0, 31.5, 1.6), 64.0, bg_col=(0.010, 0.016, 0.030), bg_strength=0.16, exposure=0.22, vol_density=0.0026, vol_color=(0.45, 0.68, 0.86), vol_end=65.0)
+        _add_light("RotundaKey", "POINT", (-40.0, 31.5, 7.6), (0.56, 0.82, 1.0), 2200.0, 2.8, cast_shadow=True)
+        _add_light("RotundaWarm", "POINT", (-30.0, 36.0, 4.2), (1.0, 0.76, 0.46), 900.0, 1.4, cast_shadow=False)
+        _add_light("RotundaPool", "POINT", (-40.0, 31.5, 1.2), (0.18, 0.78, 0.96), 460.0, 0.9, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_west_sanctum.png")
         bpy.ops.render.render(write_still=True)
 
@@ -7712,9 +7665,9 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
         print("\n[RENDER] Rendering 1600x900 _renders/env_black_vault.png ...")
         clear_scene()
         _import_glb_clean(ENV_DIR / "temple_black_vault.glb")
-        _setup_night_world_and_camera((-45.5, -15.2, -4.2), (-44.8, -6.5, -5.3), 66.0, bg_col=(0.001, 0.001, 0.002), bg_strength=0.01, exposure=0.25, vol_density=0.0030, vol_color=(0.24, 0.56, 0.96), vol_end=35.0)
-        _add_light("SimulatedSaberLight", "POINT", (-44.6, -9.8, -4.4), (0.22, 0.62, 1.0), 1100.0, 0.35, cast_shadow=True)
-        _add_light("SimulatedCableSpark", "POINT", (-40.2, -8.4, -4.35), (0.65, 0.88, 1.0), 420.0, 0.14, cast_shadow=False)
+        _setup_night_world_and_camera((-51.5, -15.2, -4.2), (-50.8, -6.5, -5.3), 66.0, bg_col=(0.001, 0.001, 0.002), bg_strength=0.01, exposure=0.25, vol_density=0.0030, vol_color=(0.24, 0.56, 0.96), vol_end=35.0)
+        _add_light("SimulatedSaberLight", "POINT", (-50.6, -9.8, -4.4), (0.22, 0.62, 1.0), 1100.0, 0.35, cast_shadow=True)
+        _add_light("SimulatedCableSpark", "POINT", (-46.2, -8.4, -4.35), (0.65, 0.88, 1.0), 420.0, 0.14, cast_shadow=False)
         bpy.context.scene.render.filepath = str(RENDERS_DIR / "env_black_vault.png")
         bpy.ops.render.render(write_still=True)
 

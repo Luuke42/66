@@ -44,6 +44,7 @@ func _run_all() -> void:
 	await _test_v170_expanded_exterior_and_upright_venator()
 	await _test_v171_funnel_force_push()
 	await _test_v180_vr_overhaul()
+	await _test_v190_menu_grand_hall_and_heads_hair()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -399,7 +400,7 @@ func _test_temple_level_spawns() -> void:
 		props = get_nodes_in_group("physics_props")
 	_assert(props.size() >= 10, "Temple spawns interactive physics props", "got=%d" % props.size())
 	if lvl.has_method("is_position_in_dark_zone"):
-		_assert(lvl.is_position_in_dark_zone(Vector3(-28.0, 1.0, 6.0)), "Map Room cloister registers as dark stealth zone")
+		_assert(lvl.is_position_in_dark_zone(Vector3(-34.0, 1.0, 6.0)), "Map Room cloister registers as dark stealth zone")
 		_assert(not lvl.is_position_in_dark_zone(Vector3(0.0, 1.0, 0.0)), "Grand Hall center is not a dark stealth zone")
 	var hud: Node = lvl.get_node_or_null("HUD")
 	_assert(hud != null, "HUD present in temple_arena.tscn")
@@ -591,7 +592,7 @@ func _test_cathedral_acoustics() -> void:
 	var first_p := audio_mgr.get_node_or_null("Pool3D_0") as AudioStreamPlayer3D
 	_assert(first_p != null and first_p.max_distance >= 130.0, "Direct 3D pool max_distance spans multi-room hall (>=130m)")
 	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(0.0, 1.0, 38.0))) == "SFX_Exterior", "Terrace routes to SFX_Exterior")
-	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(-28.0, 1.0, 0.0))) == "SFX_Cloister", "Map Room routes to SFX_Cloister")
+	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(-34.0, 1.0, 0.0))) == "SFX_Cloister", "Map Room routes to SFX_Cloister")
 	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(0.0, 1.0, 0.0))) == "SFX_Cathedral_Hall", "Grand Hall routes to SFX_Cathedral_Hall")
 	var delay_68m: float = float(audio_mgr.call("compute_echo_delay_sec", 68.6))
 	_assert(absf(delay_68m - 0.20) < 0.01, "Speed-of-sound echo delay ~0.20s at 68.6m", "got=%.3f" % delay_68m)
@@ -1598,10 +1599,10 @@ func _test_v160_expanded_map_black_vault_and_explore() -> void:
 	for _i in 3:
 		await process_frame
 
-	_assert(bool(lvl.call("is_position_in_black_vault", Vector3(-45.5, -5.8, 7.0))), "Black Vault center classified inside black_vault_zones")
-	_assert(bool(lvl.call("is_position_in_dark_zone", Vector3(-45.5, -5.8, 7.0))), "Black Vault center classified inside dark_stealth_zones")
+	_assert(bool(lvl.call("is_position_in_black_vault", Vector3(-51.5, -5.8, 7.0))), "Black Vault center classified inside black_vault_zones")
+	_assert(bool(lvl.call("is_position_in_dark_zone", Vector3(-51.5, -5.8, 7.0))), "Black Vault center classified inside dark_stealth_zones")
 	_assert(not bool(lvl.call("is_position_in_black_vault", Vector3(0.0, 1.0, 0.0))), "Grand Hall center is NOT inside black_vault_zones")
-	var vault_label := str(lvl.call("get_zone_display_name", Vector3(-45.5, -5.8, 7.0)))
+	var vault_label := str(lvl.call("get_zone_display_name", Vector3(-51.5, -5.8, 7.0)))
 	_assert(vault_label.contains("TRAINING") and vault_label.contains("POWER OUT"), "get_zone_display_name labels darkened training chamber accurately", "got=%s" % vault_label)
 	var cables_json: Array = layout.get("sparking_cables", [])
 	_assert(cables_json.size() >= 2, "temple_layout.json defines >= 2 sparking_cables", "got=%d" % cables_json.size())
@@ -1682,9 +1683,9 @@ func _test_v170_expanded_exterior_and_upright_venator() -> void:
 		var roll_abs := absf(ven.rotation_degrees.z)
 		_assert(up_y >= 0.85 and roll_abs < 30.0, "Venator flies upright (basis.y.y >= 0.85, |rot_z| < 30°)", "up_y=%.3f rot_deg=%s" % [up_y, str(ven.rotation_degrees)])
 
-	_assert(str(lvl.call("get_zone_display_name", Vector3(0.0, -2.0, 70.0))) == "PROCESSIONAL CAUSEWAY", "Zone label PROCESSIONAL CAUSEWAY")
-	_assert(str(lvl.call("get_zone_display_name", Vector3(54.0, 0.5, 50.0))) == "EAST LAAT LANDING PAD", "Zone label EAST LAAT LANDING PAD")
-	_assert(str(lvl.call("get_zone_display_name", Vector3(-54.0, 0.5, 49.0))) == "WEST MEMORIAL COURTYARD", "Zone label WEST MEMORIAL COURTYARD")
+	_assert(str(lvl.call("get_zone_display_name", Vector3(0.0, -2.0, 80.0))) == "PROCESSIONAL CAUSEWAY", "Zone label PROCESSIONAL CAUSEWAY")
+	_assert(str(lvl.call("get_zone_display_name", Vector3(60.0, 0.5, 60.0))) == "EAST LAAT LANDING PAD", "Zone label EAST LAAT LANDING PAD")
+	_assert(str(lvl.call("get_zone_display_name", Vector3(-60.0, 0.5, 59.0))) == "WEST MEMORIAL COURTYARD", "Zone label WEST MEMORIAL COURTYARD")
 
 	var actors_root: Node = lvl.get_node_or_null("ActorsRoot")
 	var peaceful_count := 0
@@ -1876,4 +1877,122 @@ func _test_v180_vr_overhaul() -> void:
 	_assert(wp != null and wp.top_level, "Trooper WeaponPivot restores top_level when unbinding VR rig")
 	rig.queue_free()
 	arena.queue_free()
+	await process_frame
+
+
+func _test_v190_menu_grand_hall_and_heads_hair() -> void:
+	print("\n[22] v1.9.0 Sequential Menu, Enlarged Grand Hall, Fallen Casualties & CC0 Heads/Hair")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Sequential MainMenu flow & centered CreditsModal with MakeHuman CC0 attribution
+	var menu = load("res://scenes/ui/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	_assert(str(menu.call("get_menu_page")) == "root", "MainMenu opens on root page")
+	var play_btn := menu.find_child("PlayButton", true, false) as Control
+	var cust_btn := menu.find_child("CustomizeButton", true, false) as Control
+	_assert(play_btn != null and cust_btn != null and cust_btn.get_index() == play_btn.get_index() + 1, "CustomizeButton sits directly below PlayButton")
+	_assert(menu.find_child("CreditsMarquee", true, false) == null, "Permanent right-side CreditsMarquee removed")
+	menu.call("show_menu_page", "play_mode")
+	await process_frame
+	_assert(menu.find_child("SingleplayerButton", true, false) != null and menu.find_child("MultiplayerButton", true, false) != null and menu.find_child("ExploreButton", true, false) != null, "PlayModePage shows Singleplayer, Multiplayer & Explore")
+	menu.call("show_menu_page", "choose_side")
+	await process_frame
+	_assert(menu.find_child("ChooseJediButton", true, false) != null and menu.find_child("ChooseTrooperButton", true, false) != null, "ChooseSidePage shows Jedi & Trooper buttons")
+	menu.call("show_menu_page", "options")
+	await process_frame
+	_assert(menu.find_child("SettingsButton", true, false) != null and menu.find_child("ControlsButton", true, false) != null and menu.find_child("CreditsButton", true, false) != null and menu.find_child("UpdatesButton", true, false) != null, "OptionsPage houses Settings, Controls, Credits & Updates")
+	var cred_modal: Node = menu.find_child("CreditsModal", true, false)
+	var has_mh_credit := false
+	if cred_modal != null:
+		for lbl in cred_modal.find_children("*", "Label", true, false):
+			if str((lbl as Label).text).contains("MakeHuman"):
+				has_mh_credit = true
+				break
+	_assert(cred_modal != null and has_mh_credit, "CreditsModal exists and attributes MakeHuman Community CC0")
+	menu.queue_free()
+	await process_frame
+
+	# 2. Enlarged Grand Hall layout manifest assertions
+	var f := FileAccess.open("res://assets/environment/temple_layout.json", FileAccess.READ)
+	_assert(f != null, "temple_layout.json readable for v1.9.0")
+	var layout: Dictionary = {}
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) == TYPE_DICTIONARY:
+			layout = parsed
+	var gh_aabb: Dictionary = layout.get("zones", {}).get("grand_hall", {}).get("aabb", {})
+	var gh_min: Array = gh_aabb.get("min", [0, 0, 0])
+	var gh_max: Array = gh_aabb.get("max", [0, 0, 0])
+	var gh_w := float(gh_max[0]) - float(gh_min[0])
+	var gh_l := float(gh_max[2]) - float(gh_min[2])
+	_assert(gh_w >= 38.0 and gh_l >= 72.0, "Enlarged Grand Hall AABB >= 38m x 72m", "got=%.1fx%.1f" % [gh_w, gh_l])
+	var fires: Array = layout.get("fire_emitters", [])
+	var entry_fires := 0
+	for fe in fires:
+		if str((fe as Dictionary).get("id", "")).begins_with("fire_gh_entry_"):
+			entry_fires += 1
+	_assert(entry_fires >= 4, "Grand Hall defines >= 4 South entrance fire emitters", "got=%d" % entry_fires)
+	var cas_list: Array = layout.get("fallen_casualties", [])
+	var cas_t := 0
+	var cas_j := 0
+	for c_entry in cas_list:
+		var ct := str((c_entry as Dictionary).get("team", ""))
+		if ct == "trooper":
+			cas_t += 1
+		elif ct == "jedi":
+			cas_j += 1
+	_assert(cas_t >= 3 and cas_j >= 3, "fallen_casualties defines >= 3 troopers and >= 3 Jedi", "t=%d j=%d" % [cas_t, cas_j])
+
+	# 3. FallenCasualties spawn in Battle Mode only & skipped in Explore Mode
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "jedi")
+	var b_lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(b_lvl)
+	for _i in 3:
+		await process_frame
+	var fc_battle: Node = b_lvl.get_node_or_null("FallenCasualties")
+	_assert(fc_battle != null and fc_battle.get_child_count() >= 6, "Battle Mode spawns >= 6 FallenCasualties", "got=%d" % (fc_battle.get_child_count() if fc_battle != null else -1))
+	_assert((b_lvl.call("get_jedi_nodes") as Array).size() == 4, "Fallen Jedi do not pollute living get_jedi_nodes()")
+	b_lvl.queue_free()
+	await process_frame
+
+	game_cfg.set("game_mode", "explore")
+	var e_lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(e_lvl)
+	for _i in 3:
+		await process_frame
+	var fc_explore: Node = e_lvl.get_node_or_null("FallenCasualties")
+	_assert(fc_explore != null and fc_explore.get_child_count() == 0, "Explore Mode skips FallenCasualties (0 children)", "got=%d" % (fc_explore.get_child_count() if fc_explore != null else -1))
+	e_lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+
+	# 4. GameConfig CC0 heads/hair catalogs & sanitization
+	_assert((game_cfg.get("HEAD_CATALOG") as Array).size() >= 10, "HEAD_CATALOG has >= 10 heads", "got=%d" % (game_cfg.get("HEAD_CATALOG") as Array).size())
+	_assert((game_cfg.get("HAIR_CATALOG") as Array).size() >= 8, "HAIR_CATALOG has >= 8 hairstyles", "got=%d" % (game_cfg.get("HAIR_CATALOG") as Array).size())
+	_assert((game_cfg.get("HAIR_COLORS") as Array).size() >= 6, "HAIR_COLORS has >= 6 swatches", "got=%d" % (game_cfg.get("HAIR_COLORS") as Array).size())
+	var san_ok: Dictionary = game_cfg.call("sanitize_jedi_profile", {"head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 3})
+	var san_bad: Dictionary = game_cfg.call("sanitize_jedi_profile", {"hair": "does_not_exist", "hair_color_index": 99})
+	_assert(str(san_ok["hair"]) == "braid_guardian" and int(san_ok["hair_color_index"]) == 3, "sanitize_jedi_profile preserves valid hair/color")
+	_assert(str(san_bad["hair"]) == "default" and int(san_bad["hair_color_index"]) == (game_cfg.get("HAIR_COLORS") as Array).size() - 1, "sanitize_jedi_profile falls back/clamps invalid hair/color")
+
+	# 5. JediAppearance modular hair mounting & hood-up / built-in hair hiding
+	var app_script := load("res://scripts/characters/jedi_appearance.gd") as Script
+	var app: Node3D = app_script.new()
+	root.add_child(app)
+	app.call("apply_profile", {"body": "female", "head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": false, "hood": "none"})
+	await process_frame
+	_assert(app.find_child("Hair_braid_guardian", true, false) != null, "JediAppearance mounts modular hair on CC0 head without hood")
+	app.call("apply_profile", {"body": "female", "head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": true, "hood": "up"})
+	await process_frame
+	_assert(app.find_child("Hair_braid_guardian", true, false) == null, "JediAppearance hides modular hair under Hood Up")
+	app.call("apply_profile", {"body": "male", "head": "human_male_a", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": false, "hood": "none"})
+	await process_frame
+	_assert(app.find_child("Hair_braid_guardian", true, false) == null, "JediAppearance skips modular hair on built-in head human_male_a")
+	app.queue_free()
 	await process_frame
