@@ -8,8 +8,9 @@ extends Node
 ## - L2 Force Grab: nearest Trooper / PhysicsProp in a 16 m forward cone (dot > 0.55). Suspended with a
 ##   spring-damper; Left Stick = lateral (X) + depth (forward/back), Right Stick = height (Y) + lateral.
 ##   R2 while grabbing launches the target at 30 m/s along the aim (10 Force).
-## - R2 Force Push: hold up to 1.2 s (charge 0.25..1.0); blasts Troopers & props in a 12 m / 55 deg cone
-##   at 12 + 24 * charge m/s (18..38 Force).
+## - R2 Force Push: hold up to 1.2 s (charge 0.25..1.0); expanding funnel (10.5..17 m range,
+##   1.05 m near radius widening at 28..38 deg half-angle) with distance + rim falloff; also scatters
+##   incoming enemy blaster bolts. Costs 18..38 Force.
 ## - R1 Force Pull: nearest Trooper / prop in a 16 m cone (15 Force). Troopers within 3.2 m (or once pulled inside 3.2 m)
 ##   enter a 2.5 s Close Force Hold floating 1.85 m in front of the Jedi (stab with Square/Triangle, throw with R2).
 ##
@@ -55,9 +56,15 @@ const GRAB_BREAK_DISTANCE := 22.0
 
 const PUSH_MAX_CHARGE_TIME := 1.2
 const PUSH_MIN_CHARGE := 0.25
-const PUSH_RANGE := 12.0
-const PUSH_HALF_ANGLE_DEG := 55.0
-const PUSH_BASE_SPEED := 12.0
+const PUSH_MIN_RANGE := 10.5
+const PUSH_RANGE := 17.0
+const PUSH_FUNNEL_NEAR_RADIUS := 1.05
+const PUSH_FUNNEL_HALF_ANGLE_MIN_DEG := 28.0
+const PUSH_HALF_ANGLE_DEG := 38.0
+const PUSH_POINT_BLANK_DIST := 2.0
+const PUSH_FAR_FALLOFF := 0.24
+const PUSH_RIM_MIN_FALLOFF := 0.68
+const PUSH_BASE_SPEED := 14.0
 const PUSH_CHARGE_SPEED := 24.0
 const PUSH_BASE_COST := 18.0
 const PUSH_CHARGE_COST := 20.0
@@ -96,12 +103,18 @@ var _grab_carried_vel: Vector3 = Vector3.ZERO
 var _vr_world_target_active: bool = false
 var _vr_world_target: Vector3 = Vector3.ZERO
 var _prop_aura: ForceGripAura = null
+var _charge_vfx: Node3D = null
 var _grab_loop_player: AudioStreamPlayer3D = null
 var _pull_timer: float = 0.0
 
 
 func _ready() -> void:
 	jedi = get_parent() as CharacterBase
+
+
+func _exit_tree() -> void:
+	_stop_push_charge_vfx()
+	_stop_grab_loop_audio()
 
 
 func _physics_process(delta: float) -> void:
@@ -457,6 +470,49 @@ func is_grabbing() -> bool:
 # R2 FORCE PUSH
 # ==============================================================================
 
+static func _push_charge_alpha(charge: float) -> float:
+	return clampf((charge - PUSH_MIN_CHARGE) / maxf(1.0 - PUSH_MIN_CHARGE, 0.001), 0.0, 1.0)
+
+
+static func get_push_effective_range(charge: float) -> float:
+	return lerpf(PUSH_MIN_RANGE, PUSH_RANGE, _push_charge_alpha(charge))
+
+
+static func get_push_funnel_half_angle_deg(charge: float) -> float:
+	return lerpf(PUSH_FUNNEL_HALF_ANGLE_MIN_DEG, PUSH_HALF_ANGLE_DEG, _push_charge_alpha(charge))
+
+
+static func get_push_funnel_radius(z_along: float, charge: float) -> float:
+	return PUSH_FUNNEL_NEAR_RADIUS + maxf(z_along, 0.0) * tan(deg_to_rad(get_push_funnel_half_angle_deg(charge)))
+
+
+static func evaluate_push_funnel(origin: Vector3, aim_dir: Vector3, target_pos: Vector3, charge: float) -> Dictionary:
+	var aim := aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector3.FORWARD
+	var to := target_pos - origin
+	var d := to.length()
+	var z_along := to.dot(aim)
+	var radial_dist := (to - aim * z_along).length()
+	var eff_range := get_push_effective_range(charge)
+	var funnel_r := get_push_funnel_radius(z_along, charge)
+	var inside := (z_along >= -0.35) and (z_along <= eff_range) and (d <= eff_range * 1.12) and (radial_dist <= funnel_r)
+	var t_dist := clampf(maxf(d - PUSH_POINT_BLANK_DIST, 0.0) / maxf(eff_range - PUSH_POINT_BLANK_DIST, 1.0), 0.0, 1.0)
+	var dist_falloff := lerpf(1.0, PUSH_FAR_FALLOFF, pow(t_dist, 1.15))
+	var radial_ratio := clampf(radial_dist / maxf(funnel_r, 0.01), 0.0, 1.0)
+	var rim_falloff := lerpf(1.0, PUSH_RIM_MIN_FALLOFF, radial_ratio * radial_ratio)
+	var strength := dist_falloff * rim_falloff if inside else 0.0
+	return {
+		"inside": inside,
+		"dist": d,
+		"z_along": z_along,
+		"radial_dist": radial_dist,
+		"funnel_radius": funnel_r,
+		"effective_range": eff_range,
+		"dist_falloff": dist_falloff,
+		"rim_falloff": rim_falloff,
+		"strength": strength,
+	}
+
+
 func push_begin() -> bool:
 	if jedi == null or jedi.is_dead or grabbed_target != null:
 		return false
@@ -464,6 +520,7 @@ func push_begin() -> bool:
 		return false
 	is_push_charging = true
 	push_charge_time = 0.0
+	_start_push_charge_vfx()
 	AudioManager.play_3d("force_push_charge", jedi.global_position, -4.0)
 	return true
 
@@ -474,7 +531,49 @@ func push_charge(dt: float) -> float:
 		if not push_begin():
 			return 0.0
 	push_charge_time = minf(push_charge_time + dt, PUSH_MAX_CHARGE_TIME)
+	if _charge_vfx != null and is_instance_valid(_charge_vfx) and _charge_vfx.has_method("set_charge"):
+		_charge_vfx.call("set_charge", get_push_charge_progress())
 	return get_push_charge()
+
+
+func _start_push_charge_vfx() -> void:
+	_stop_push_charge_vfx()
+	if DisplayServer.get_name() == "headless" or jedi == null or not is_instance_valid(jedi):
+		return
+	if not VfxManager.has_method("create_force_charge_aura"):
+		return
+	var aura := VfxManager.call("create_force_charge_aura") as Node3D
+	if aura == null:
+		return
+	var parent_node: Node3D = null
+	var local_offset := Vector3.ZERO
+	var vr_rig_v: Variant = jedi.get("vr_rig")
+	if vr_rig_v is Node3D and is_instance_valid(vr_rig_v) and XRManager.is_vr_active():
+		var lc_v: Variant = (vr_rig_v as Node3D).get("left_ctrl")
+		if lc_v is Node3D and is_instance_valid(lc_v):
+			parent_node = lc_v as Node3D
+			local_offset = Vector3(0.0, 0.0, -0.06)
+	if parent_node == null:
+		var app_v: Variant = jedi.get("appearance")
+		if app_v is Node and is_instance_valid(app_v) and (app_v as Node).has_method("get_left_hand_attachment"):
+			var lh := (app_v as Node).call("get_left_hand_attachment") as Node3D
+			if lh != null and is_instance_valid(lh):
+				parent_node = lh
+				local_offset = Vector3(0.04, 0.08, 0.04)
+	if parent_node == null:
+		parent_node = jedi
+		local_offset = Vector3(0.0, 1.22, -0.45)
+	parent_node.add_child(aura)
+	aura.position = local_offset
+	if aura.has_method("set_charge"):
+		aura.call("set_charge", 0.0)
+	_charge_vfx = aura
+
+
+func _stop_push_charge_vfx() -> void:
+	if _charge_vfx != null and is_instance_valid(_charge_vfx):
+		_charge_vfx.queue_free()
+	_charge_vfx = null
 
 
 func get_push_charge() -> float:
@@ -493,8 +592,9 @@ func get_push_charge_ratio() -> float:
 	return get_push_charge_progress()
 
 
-## Releases the push. Returns the charge scalar used (0.0 if it fizzled for lack of energy).
-func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
+## Releases the funnel Force Push. Returns the charge scalar used (0.0 if it fizzled for lack of energy).
+func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vector3.INF) -> float:
+	_stop_push_charge_vfx()
 	if jedi == null or jedi.is_dead:
 		is_push_charging = false
 		return 0.0
@@ -510,27 +610,27 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
 	_spend(cost)
 
 	var aim := _resolve_aim(aim_dir)
-	var origin := jedi.get_chest_position()
-	var cos_half := cos(deg_to_rad(PUSH_HALF_ANGLE_DEG))
+	var origin := custom_origin if custom_origin.is_finite() else jedi.get_chest_position()
+	var eff_range := get_push_effective_range(charge)
+	var half_angle := get_push_funnel_half_angle_deg(charge)
 	var affected: Array = []
 	for n in _candidates(true, true):
 		var node := n as Node3D
 		var p := _target_point(node)
-		var to := p - origin
-		var d := to.length()
-		if d > PUSH_RANGE:
-			continue
-		var dir := to / d if d > 0.3 else aim
-		if dir.dot(aim) < cos_half:
+		var eval := evaluate_push_funnel(origin, aim, p, charge)
+		if not bool(eval["inside"]):
 			continue
 		if not _has_line_of_sight(origin, p, node):
 			continue
-		var falloff := lerpf(1.0, 0.6, d / PUSH_RANGE)
-		var mag := (PUSH_BASE_SPEED + PUSH_CHARGE_SPEED * charge) * falloff
-		var push_dir := dir.lerp(aim, 0.35).normalized()
+		var strength := float(eval["strength"])
+		var mag := (PUSH_BASE_SPEED + PUSH_CHARGE_SPEED * charge) * strength
+		var to := p - origin
+		var dir := to.normalized() if to.length_squared() > 0.09 else aim
+		var push_dir := aim.lerp(dir, 0.42).normalized()
 		push_dir.y = maxf(push_dir.y, 0.0)
 		push_dir = push_dir.normalized()
-		var vel := push_dir * mag + Vector3.UP * (2.5 + 4.0 * charge)
+		var lift := (2.6 + 4.2 * charge) * lerpf(0.32, 1.0, strength)
+		var vel := push_dir * mag + Vector3.UP * lift
 		if node == held_trooper:
 			release_hold(vel)
 		else:
@@ -542,11 +642,28 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
 			else:
 				(node as PhysicsProp).apply_force_push(vel, jedi)
 		affected.append(node)
-	VfxManager.spawn_force_ring(origin, aim, 3.0 + 3.5 * charge)
-	AudioManager.play_3d("force_push_release", origin, -1.0)
+
+	# Scatter enemy blaster bolts caught inside the funnel shockwave.
+	if jedi.is_inside_tree():
+		for b in jedi.get_tree().get_nodes_in_group("blaster_bolts"):
+			var bolt := b as BlasterBolt
+			if bolt == null or not is_instance_valid(bolt) or bolt.team == jedi.team or bolt.is_remote_visual:
+				continue
+			var b_eval := evaluate_push_funnel(origin, aim, bolt.global_position, charge)
+			if not bool(b_eval["inside"]):
+				continue
+			var b_to := bolt.global_position - origin
+			var b_dir := b_to.normalized() if b_to.length_squared() > 0.04 else aim
+			var scatter_dir := aim.lerp(b_dir, 0.45).normalized()
+			bolt.deflect(scatter_dir, jedi, false)
+
+	VfxManager.spawn_force_push_funnel(origin, aim, eff_range, half_angle, charge)
+	AudioManager.play_3d("force_push_release", origin, -0.5)
 	if AudioManager.has_method("report_noise"):
-		AudioManager.report_noise(origin, 38.0, "jedi")
-	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), origin, aim, 14.0 + 18.0 * charge, 18.0)
+		AudioManager.report_noise(origin, 42.0, "jedi")
+	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), origin, aim, 16.0 + 22.0 * charge, eff_range + 4.0)
+	if jedi.has_method("broadcast_force_push_vfx"):
+		jedi.call("broadcast_force_push_vfx", origin, aim, eff_range, half_angle, charge)
 	if jedi.camera_rig != null:
 		jedi.camera_rig.add_shake(0.2 + 0.35 * charge)
 	push_released.emit(charge, affected)
@@ -556,6 +673,7 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO) -> float:
 func cancel_push() -> void:
 	is_push_charging = false
 	push_charge_time = 0.0
+	_stop_push_charge_vfx()
 
 
 # ==============================================================================

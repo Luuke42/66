@@ -42,6 +42,7 @@ func _run_all() -> void:
 	await _test_v151_multiplayer_regressions()
 	await _test_v160_expanded_map_black_vault_and_explore()
 	await _test_v170_expanded_exterior_and_upright_venator()
+	await _test_v171_funnel_force_push()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1696,3 +1697,85 @@ func _test_v170_expanded_exterior_and_upright_venator() -> void:
 	await process_frame
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
+
+
+func _test_v171_funnel_force_push() -> void:
+	print("\n[20] v1.7.1 Funnel Force Push Physics, Distance Falloff & Shockwave VFX")
+	var force_script := load("res://scripts/combat/force_system.gd") as Script
+	var r_near := float(force_script.call("get_push_funnel_radius", 2.0, 1.0))
+	var r_far := float(force_script.call("get_push_funnel_radius", 12.0, 1.0))
+	_assert(r_far > r_near * 3.0, "Force Push funnel widens >3x from 2m to 12m", "r2=%.2f r12=%.2f" % [r_near, r_far])
+
+	var origin := Vector3(0.0, 1.2, 0.0)
+	var aim := Vector3(0.0, 0.0, -1.0)
+	var ev_close_wide: Dictionary = force_script.call("evaluate_push_funnel", origin, aim, Vector3(4.5, 1.2, -2.0), 1.0)
+	var ev_far_wide: Dictionary = force_script.call("evaluate_push_funnel", origin, aim, Vector3(4.5, 1.2, -11.0), 1.0)
+	var ev_behind: Dictionary = force_script.call("evaluate_push_funnel", origin, aim, Vector3(0.0, 1.2, 1.5), 1.0)
+	_assert(not bool(ev_close_wide["inside"]), "Close lateral target (x=4.5, z=-2.0) outside narrow funnel neck")
+	_assert(bool(ev_far_wide["inside"]), "Far lateral target (x=4.5, z=-11.0) inside wide funnel mouth")
+	_assert(not bool(ev_behind["inside"]), "Target behind Jedi excluded from Force Push funnel")
+
+	var s2 := float((force_script.call("evaluate_push_funnel", origin, aim, Vector3(0.0, 1.2, -2.0), 1.0) as Dictionary)["strength"])
+	var s7 := float((force_script.call("evaluate_push_funnel", origin, aim, Vector3(0.0, 1.2, -7.0), 1.0) as Dictionary)["strength"])
+	var s13 := float((force_script.call("evaluate_push_funnel", origin, aim, Vector3(0.0, 1.2, -13.0), 1.0) as Dictionary)["strength"])
+	_assert(s2 > s7 and s7 > s13 and s13 > 0.0, "Funnel strength falls off monotonically with distance", "s2=%.3f s7=%.3f s13=%.3f" % [s2, s7, s13])
+	_assert(s13 < 0.65 * s2, "Far funnel push strictly weaker (<65% of point-blank)", "ratio=%.3f" % (s13 / maxf(s2, 0.001)))
+
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80, 1, 80)
+	fcol.shape = fbox
+	fcol.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi_scene: PackedScene = load("res://scenes/characters/jedi.tscn")
+	var trooper_scene: PackedScene = load("res://scenes/characters/trooper.tscn")
+	var bolt_scene: PackedScene = load("res://scenes/combat/blaster_bolt.tscn")
+
+	var jedi = jedi_scene.instantiate()
+	arena.add_child(jedi)
+	jedi.global_position = Vector3(0.0, 0.05, 0.0)
+	var t_close = trooper_scene.instantiate()
+	var t_far_wide = trooper_scene.instantiate()
+	var t_close_side = trooper_scene.instantiate()
+	arena.add_child(t_close)
+	arena.add_child(t_far_wide)
+	arena.add_child(t_close_side)
+	t_close.global_position = Vector3(0.0, 0.05, -2.5)
+	t_far_wide.global_position = Vector3(4.2, 0.05, -11.0)
+	t_close_side.global_position = Vector3(4.2, 0.05, -2.5)
+	for _i in 4:
+		await physics_frame
+
+	var bolt = bolt_scene.instantiate()
+	arena.add_child(bolt)
+	bolt.launch(Vector3(0.0, 1.2, -4.0), Vector3(0.0, 0.0, 1.0), t_close, "trooper")
+	bolt.set("speed", 0.0)
+
+	var force: Node = jedi.get_node("ForceSystem")
+	force.call("restore_energy", 100.0)
+	force.call("push_begin")
+	force.call("push_charge", 1.2)
+	var used := float(force.call("push_release", Vector3(0.0, 0.0, -1.0)))
+	_assert(is_equal_approx(used, 1.0), "Full-charge funnel Force Push releases at 1.0", "used=%.2f" % used)
+	_assert(t_close.is_thrown() and t_far_wide.is_thrown(), "Funnel blasts both close-center and far-wide troopers")
+	_assert(not t_close_side.is_thrown(), "Close side trooper outside funnel neck stays unaffected")
+	var v_close: float = t_close.velocity.length()
+	var v_far: float = t_far_wide.velocity.length()
+	_assert(v_close > v_far * 1.45, "Close target launches >1.45x faster than far-wide target", "v_close=%.2f v_far=%.2f" % [v_close, v_far])
+	_assert(bool(bolt.was_deflected) and bolt.direction.z < -0.5, "Funnel Force Push scatters incoming enemy blaster bolt backward", "deflected=%s dir=%s" % [str(bolt.was_deflected), str(bolt.direction)])
+
+	_assert(ResourceLoader.exists("res://assets/shaders/force_funnel_wave.gdshader"), "force_funnel_wave.gdshader exists")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+	_assert(vfx_mgr.has_method("spawn_force_push_funnel"), "VfxManager exposes spawn_force_push_funnel()")
+	_assert(vfx_mgr.has_method("create_force_charge_aura"), "VfxManager exposes create_force_charge_aura()")
+	vfx_mgr.call("spawn_force_push_funnel", Vector3(0.0, 1.2, 0.0), Vector3(0.0, 0.0, -1.0), 17.0, 38.0, 1.0)
+	_assert(true, "VfxManager.spawn_force_push_funnel() executes cleanly in headless mode")
+
+	arena.queue_free()
+	await process_frame

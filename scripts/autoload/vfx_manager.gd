@@ -5,6 +5,8 @@ const SPARK_POOL_SIZE := 16
 const FLASH_POOL_SIZE := 8
 
 var _force_shader: Shader
+var _force_funnel_shader: Shader
+var _force_funnel_mesh: ArrayMesh
 var _fire_shader: Shader
 var _smoke_shader: Shader
 var _spark_shader: Shader
@@ -19,6 +21,8 @@ var _flash_parent: Node = null
 func _ready() -> void:
 	if ResourceLoader.exists("res://assets/shaders/force_distortion.gdshader"):
 		_force_shader = load("res://assets/shaders/force_distortion.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/force_funnel_wave.gdshader"):
+		_force_funnel_shader = load("res://assets/shaders/force_funnel_wave.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/fire_embers.gdshader"):
 		_fire_shader = load("res://assets/shaders/fire_embers.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/volumetric_smoke_particle.gdshader"):
@@ -187,6 +191,267 @@ func spawn_impact_flash(pos: Vector3, color: Color = Color(0.45, 0.78, 1.0), ene
 	entry["peak_energy"] = energy
 
 
+func _align_node_to_dir(node: Node3D, origin: Vector3, dir: Vector3) -> void:
+	var safe_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
+	var up := Vector3.UP if absf(safe_dir.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+	node.global_position = origin
+	node.look_at(origin + safe_dir * 2.0, up)
+
+
+func _get_or_build_force_funnel_mesh() -> ArrayMesh:
+	if _force_funnel_mesh != null:
+		return _force_funnel_mesh
+	const SEGS := 40
+	const RINGS := 18
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for iy in RINGS + 1:
+		var u := float(iy) / float(RINGS)
+		for ix in SEGS + 1:
+			var ang := TAU * float(ix) / float(SEGS)
+			st.set_uv(Vector2(float(ix) / float(SEGS), u))
+			st.set_normal(Vector3(cos(ang), sin(ang), 0.0))
+			st.add_vertex(Vector3(cos(ang), sin(ang), -u))
+	var stride := SEGS + 1
+	for iy in RINGS:
+		for ix in SEGS:
+			var a := iy * stride + ix
+			var b := a + 1
+			var c := (iy + 1) * stride + ix
+			var d := c + 1
+			st.add_index(a)
+			st.add_index(b)
+			st.add_index(c)
+			st.add_index(b)
+			st.add_index(d)
+			st.add_index(c)
+	var mesh := st.commit()
+	mesh.custom_aabb = AABB(Vector3(-14.5, -14.5, -19.0), Vector3(29.0, 29.0, 20.0))
+	_force_funnel_mesh = mesh
+	return _force_funnel_mesh
+
+
+func create_force_charge_aura() -> Node3D:
+	return ForcePushChargeAura.new()
+
+
+func spawn_force_push_funnel(origin: Vector3, dir: Vector3, push_range: float = 14.0, half_angle_deg: float = 34.0, charge: float = 0.6) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null:
+		return
+	var is_mobile := OS.has_feature("android") or OS.has_feature("mobile")
+	var safe_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
+	var c := clampf(charge, 0.0, 1.0)
+	var visual_len := clampf(push_range * 0.88, 7.5, 15.5)
+	var near_r := 0.72
+	var far_r := near_r + visual_len * tan(deg_to_rad(clampf(half_angle_deg, 18.0, 52.0))) * 0.72
+	var floor_y := origin.y - 1.24
+
+	var container := Node3D.new()
+	container.name = "ForcePushFunnelVFX"
+	parent.add_child(container)
+	_align_node_to_dir(container, origin + safe_dir * 0.45, safe_dir)
+
+	# Layer 1: Outer 3D expanding funnel shockwave shell
+	if _force_funnel_shader != null:
+		var funnel_mesh := _get_or_build_force_funnel_mesh()
+		var outer_mi := MeshInstance3D.new()
+		outer_mi.name = "OuterFunnelShell"
+		outer_mi.mesh = funnel_mesh
+		outer_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var outer_mat := ShaderMaterial.new()
+		outer_mat.shader = _force_funnel_shader
+		outer_mat.set_shader_parameter("tint_core", Color(0.62, 0.92, 1.0, 1.0))
+		outer_mat.set_shader_parameter("tint_rim", Color(0.14, 0.56, 1.0, 1.0))
+		outer_mat.set_shader_parameter("near_radius", near_r)
+		outer_mat.set_shader_parameter("far_radius", far_r)
+		outer_mat.set_shader_parameter("funnel_length", visual_len)
+		outer_mat.set_shader_parameter("flare_power", 0.94)
+		outer_mat.set_shader_parameter("wave_progress", 0.0)
+		outer_mat.set_shader_parameter("fade", 1.0)
+		outer_mat.set_shader_parameter("intensity", 0.78 + 0.46 * c)
+		outer_mat.set_shader_parameter("bulge_amp", 0.18 + 0.14 * c)
+		outer_mat.set_shader_parameter("floor_y", floor_y)
+		outer_mi.material_override = outer_mat
+		container.add_child(outer_mi)
+
+		var shell_dur := 0.42 + 0.08 * c
+		var tw_outer := container.create_tween()
+		tw_outer.set_parallel(true)
+		tw_outer.tween_method(func(v: float): outer_mat.set_shader_parameter("wave_progress", v), 0.0, 1.18, shell_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tw_outer.tween_method(func(v: float): outer_mat.set_shader_parameter("fade", v), 1.0, 0.0, maxf(shell_dur - 0.10, 0.24)).set_delay(0.14).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+		# Layer 2: PC-only inner hot kinetic core funnel
+		if not is_mobile:
+			var inner_mi := MeshInstance3D.new()
+			inner_mi.name = "InnerFunnelCore"
+			inner_mi.mesh = funnel_mesh
+			inner_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var inner_mat := ShaderMaterial.new()
+			inner_mat.shader = _force_funnel_shader
+			inner_mat.set_shader_parameter("tint_core", Color(0.84, 0.96, 1.0, 1.0))
+			inner_mat.set_shader_parameter("tint_rim", Color(0.24, 0.72, 1.0, 1.0))
+			inner_mat.set_shader_parameter("near_radius", 0.36)
+			inner_mat.set_shader_parameter("far_radius", far_r * 0.50)
+			inner_mat.set_shader_parameter("funnel_length", visual_len * 0.74)
+			inner_mat.set_shader_parameter("flare_power", 0.90)
+			inner_mat.set_shader_parameter("wave_progress", 0.0)
+			inner_mat.set_shader_parameter("fade", 1.0)
+			inner_mat.set_shader_parameter("intensity", 0.65 + 0.38 * c)
+			inner_mat.set_shader_parameter("bulge_amp", 0.14 + 0.10 * c)
+			inner_mat.set_shader_parameter("floor_y", floor_y)
+			inner_mi.material_override = inner_mat
+			container.add_child(inner_mi)
+
+			var tw_inner := container.create_tween()
+			tw_inner.set_parallel(true)
+			tw_inner.tween_method(func(v: float): inner_mat.set_shader_parameter("wave_progress", v), 0.0, 1.22, 0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw_inner.tween_method(func(v: float): inner_mat.set_shader_parameter("fade", v), 1.0, 0.0, 0.28).set_delay(0.08).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+	# Layer 3: Staggered expanding Mach shock rings sweeping down inside the funnel
+	if _force_shader != null:
+		var ring_count := 2 if is_mobile else 3
+		for i in ring_count:
+			var rmi := MeshInstance3D.new()
+			rmi.name = "MachShockRing_%d" % i
+			var rq := QuadMesh.new()
+			rq.size = Vector2(1.0, 1.0)
+			rmi.mesh = rq
+			rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var rmat := ShaderMaterial.new()
+			rmat.shader = _force_shader
+			rmat.set_shader_parameter("tint_color", Color(0.42, 0.84, 1.0, 1.0) if i == 0 else Color(0.20, 0.64, 1.0, 1.0))
+			rmat.set_shader_parameter("strength", (0.72 - 0.12 * float(i)) * (0.85 + 0.30 * c))
+			rmat.set_shader_parameter("fade", 1.0 if i == 0 else 0.0)
+			rmat.set_shader_parameter("floor_y", floor_y)
+			rmi.material_override = rmat
+			rmi.position = Vector3(0.0, 0.0, -0.25)
+			var start_scale := near_r * 1.9
+			rmi.scale = Vector3(start_scale, start_scale, 1.0)
+			container.add_child(rmi)
+
+			var delay := float(i) * 0.06
+			var r_dur := 0.38 + 0.04 * c
+			var u_end := 0.86 - 0.15 * float(i)
+			var end_z := -(visual_len * u_end)
+			var end_r := lerpf(near_r, far_r, u_end)
+			var end_scale := end_r * 2.15
+			var tw_r := container.create_tween()
+			if delay > 0.0:
+				tw_r.tween_interval(delay)
+				tw_r.tween_callback(func(): rmat.set_shader_parameter("fade", 1.0))
+			tw_r.set_parallel(true)
+			tw_r.tween_property(rmi, "scale", Vector3(end_scale, end_scale, 1.0), r_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw_r.tween_property(rmi, "position:z", end_z, r_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw_r.tween_method(func(v: float): rmat.set_shader_parameter("fade", v), 1.0, 0.0, r_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+	# Layer 4: Cone air-streak motes & PC shock dust particles
+	var motes := GPUParticles3D.new()
+	motes.name = "FunnelAirStreaks"
+	motes.one_shot = true
+	motes.explosiveness = 0.95
+	motes.amount = 16 if is_mobile else 38
+	motes.lifetime = 0.48
+	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mpm := ParticleProcessMaterial.new()
+	mpm.direction = Vector3(0.0, 0.0, -1.0)
+	mpm.spread = clampf(half_angle_deg * 0.86, 18.0, 42.0)
+	mpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	mpm.emission_sphere_radius = 0.38
+	mpm.initial_velocity_min = 11.0 + 4.0 * c
+	mpm.initial_velocity_max = 24.0 + 10.0 * c
+	mpm.damping_min = 14.0
+	mpm.damping_max = 22.0
+	mpm.gravity = Vector3.ZERO
+	mpm.turbulence_enabled = true
+	mpm.turbulence_noise_strength = 1.6
+	mpm.turbulence_noise_scale = 2.4
+	mpm.scale_min = 0.08
+	mpm.scale_max = 0.24
+	var mg := Gradient.new()
+	mg.set_color(0, Color(0.92, 0.98, 1.0, 1.0))
+	mg.add_point(0.35, Color(0.45, 0.86, 1.0, 0.85))
+	mg.set_color(mg.get_point_count() - 1, Color(0.22, 0.60, 1.0, 0.0))
+	var mg_tex := GradientTexture1D.new()
+	mg_tex.gradient = mg
+	mpm.color_ramp = mg_tex
+	motes.process_material = mpm
+	var mq := QuadMesh.new()
+	mq.size = Vector2(0.22, 0.22)
+	if _spark_shader != null:
+		var msm := ShaderMaterial.new()
+		msm.shader = _spark_shader
+		msm.set_shader_parameter("core_intensity", 5.4)
+		msm.set_shader_parameter("halo_softness", 2.5)
+		mq.material = msm
+	else:
+		var mm := StandardMaterial3D.new()
+		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mm.albedo_color = Color(0.55, 0.90, 1.0, 0.9)
+		mq.material = mm
+	motes.draw_pass_1 = mq
+	container.add_child(motes)
+	motes.emitting = true
+
+	if not is_mobile and _smoke_shader != null:
+		var dust := GPUParticles3D.new()
+		dust.name = "FunnelShockDust"
+		dust.one_shot = true
+		dust.explosiveness = 0.92
+		dust.amount = 12
+		dust.lifetime = 0.56
+		dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var dpm := ParticleProcessMaterial.new()
+		dpm.direction = Vector3(0.0, 0.0, -1.0)
+		dpm.spread = clampf(half_angle_deg * 0.78, 16.0, 38.0)
+		dpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		dpm.emission_sphere_radius = 0.55
+		dpm.initial_velocity_min = 9.0 + 3.0 * c
+		dpm.initial_velocity_max = 18.0 + 6.0 * c
+		dpm.damping_min = 12.0
+		dpm.damping_max = 18.0
+		dpm.gravity = Vector3(0.0, 0.3, 0.0)
+		dpm.scale_min = 0.8
+		dpm.scale_max = 2.0
+		var dg := Gradient.new()
+		dg.set_color(0, Color(0.68, 0.84, 0.98, 0.0))
+		dg.add_point(0.20, Color(0.62, 0.78, 0.92, 0.45))
+		dg.set_color(dg.get_point_count() - 1, Color(0.45, 0.58, 0.72, 0.0))
+		var dg_tex := GradientTexture1D.new()
+		dg_tex.gradient = dg
+		dpm.color_ramp = dg_tex
+		dust.process_material = dpm
+		var dq := QuadMesh.new()
+		dq.size = Vector2(1.2, 1.2)
+		var dsm := ShaderMaterial.new()
+		dsm.shader = _smoke_shader
+		dsm.set_shader_parameter("opacity", 0.22)
+		dsm.set_shader_parameter("underglow_strength", 0.45)
+		dq.material = dsm
+		dust.draw_pass_1 = dq
+		container.add_child(dust)
+		dust.emitting = true
+
+	# Layer 5: Dual cyan kinetic light flashes (palm + delayed downrange wave)
+	spawn_impact_flash(origin + safe_dir * 0.75, Color(0.55, 0.88, 1.0), 6.0 + 5.0 * c, 10.0 + 5.0 * c, 0.24 + 0.08 * c)
+	var downrange_pos := origin + safe_dir * (visual_len * 0.44)
+	var flash_energy := 3.6 + 3.2 * c
+	var flash_range := 11.0 + 4.0 * c
+	get_tree().create_timer(0.11).timeout.connect(func():
+		if is_inside_tree():
+			spawn_impact_flash(downrange_pos, Color(0.38, 0.78, 1.0), flash_energy, flash_range, 0.22)
+	)
+
+	var tw_life := container.create_tween()
+	tw_life.tween_interval(0.72)
+	tw_life.tween_callback(container.queue_free)
+
+
 func spawn_force_ring(pos: Vector3, dir: Vector3, max_radius: float = 4.5) -> void:
 	if DisplayServer.get_name() == "headless" or _force_shader == null:
 		return
@@ -203,10 +468,8 @@ func spawn_force_ring(pos: Vector3, dir: Vector3, max_radius: float = 4.5) -> vo
 	mat.set_shader_parameter("fade", 1.0)
 	mi.material_override = mat
 	parent.add_child(mi)
-	mi.global_position = pos + dir.normalized() * 0.8
-	var safe_dir := dir.normalized()
-	if abs(safe_dir.y) < 0.99:
-		mi.look_at(mi.global_position + safe_dir, Vector3.UP)
+	var safe_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
+	_align_node_to_dir(mi, pos + safe_dir * 0.8, safe_dir)
 	var tw := parent.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mi, "scale", Vector3(max_radius, max_radius, 1.0), 0.36)

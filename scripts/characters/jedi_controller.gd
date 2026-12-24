@@ -1108,6 +1108,24 @@ func _tick_force_push(delta: float) -> void:
 			camera_rig.add_shake(0.25 + 0.3 * used)
 
 
+func broadcast_force_push_vfx(origin: Vector3, aim: Vector3, push_range: float, half_angle_deg: float, charge: float) -> void:
+	if _net_online() and is_inside_tree():
+		rpc("_rpc_play_force_push_vfx", origin, aim, push_range, half_angle_deg, charge)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_play_force_push_vfx(origin: Vector3, aim: Vector3, push_range: float, half_angle_deg: float, charge: float) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != get_simulation_peer_id() and sender != 1:
+		return
+	var safe_range := clampf(push_range, 4.0, 24.0)
+	var safe_angle := clampf(half_angle_deg, 15.0, 60.0)
+	var safe_charge := clampf(charge, 0.0, 1.0)
+	VfxManager.spawn_force_push_funnel(origin, aim, safe_range, safe_angle, safe_charge)
+	AudioManager.play_3d("force_push_release", origin, -0.5)
+	RobeClothModifier.broadcast_force_gust(get_tree(), origin, aim, 16.0 + 22.0 * safe_charge, safe_range + 4.0)
+
+
 func _start_force_pull() -> Node3D:
 	if force == null:
 		return null

@@ -2,7 +2,12 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.7.0`
+**Current Version:** `1.7.1`
+
+## Highlights in `v1.7.1`
+
+- **Funnel-Shaped Force Push with Distance Falloff:** Replaced the fixed-angle cone with a true widening frustum/funnel (`1.05 m` narrow palm nozzle flaring at `28–38°` half-angle across `10.5–17.0 m` range depending on charge) so distant squads get swept up across a wide front while close lateral targets outside the neck stay clear. Push velocity (`14 + 24 × charge m/s`) and vertical lift now decay smoothly with distance (`100%` point-blank down to `24%` at max range) plus quadratic rim falloff and outward radial scatter, and enemy blaster bolts caught inside the funnel are deflected back downrange.
+- **Multi-Layer 3D Volumetric Force Push VFX & Palm Charge Aura:** Added `force_funnel_wave.gdshader`, upgraded `force_distortion.gdshader`, and built `VfxManager.spawn_force_push_funnel()` combining an expanding 40×18 Fresnel funnel shell (plus inner hot kinetic core on PC), staggered Mach shock rings, cone air-streak/dust particles, and dual cyan dynamic flashes (palm + delayed downrange wave lighting pillars and the Pitch-Black Training Chamber). Added `ForcePushChargeAura` on the Jedi's left hand/VR controller while charging, plus multiplayer VFX replication (`_rpc_play_force_push_vfx`).
 
 ## Highlights in `v1.7.0`
 

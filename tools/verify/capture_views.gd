@@ -109,6 +109,7 @@ func _capture_all() -> void:
 	# 3-9. Temple Arena live Vulkan views
 	var arena = load("res://scenes/temple_arena.tscn").instantiate()
 	root.add_child(arena)
+	current_scene = arena
 	await _wait_frames(18)
 
 	var layout := _load_layout()
@@ -177,6 +178,93 @@ func _capture_all() -> void:
 		cam.look_at(t.global_position + Vector3(0, 1.15, 0), Vector3.UP)
 		await _save_shot("09_trooper_cover_and_fpv.png")
 
+	# 16. Live Force Push funnel shockwave VFX mid-blast in the Grand Hall
+	var push_temp: Array[Node] = []
+	var push_jedi_scene := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var push_trooper_scene := load("res://scenes/characters/trooper.tscn") as PackedScene
+	if push_jedi_scene != null and push_trooper_scene != null:
+		var p_jedi := push_jedi_scene.instantiate() as Node3D
+		p_jedi.name = "CapturePushJedi"
+		p_jedi.set("is_player_controlled", false)
+		p_jedi.set("is_peaceful_npc", true)
+		p_jedi.set("ignite_on_spawn", true)
+		arena.add_child(p_jedi)
+		p_jedi.global_position = Vector3(0.0, 0.05, 11.5)
+		p_jedi.rotation = Vector3(0.0, 0.0, 0.0)
+		push_temp.append(p_jedi)
+
+		var hud_p: Node = arena.get_node_or_null("HUD")
+		if hud_p != null and hud_p.has_method("bind_player"):
+			hud_p.call("bind_player", p_jedi, "jedi")
+
+		var fan_specs := [
+			Vector3(0.0, 0.05, 6.8),
+			Vector3(-2.4, 0.05, 2.2),
+			Vector3(2.4, 0.05, 1.8),
+			Vector3(-3.6, 0.05, -2.6),
+		]
+		var fan_troopers: Array[Node3D] = []
+		for i in fan_specs.size():
+			var pt := push_trooper_scene.instantiate() as Node3D
+			pt.name = "CapturePushTrooper_%d" % i
+			pt.set("is_player_controlled", false)
+			arena.add_child(pt)
+			pt.global_position = fan_specs[i]
+			pt.rotation = Vector3(0.0, PI, 0.0)
+			fan_troopers.append(pt)
+			push_temp.append(pt)
+
+		cam.fov = 66.0
+		cam.global_position = Vector3(3.15, 2.75, 15.8)
+		cam.look_at(Vector3(-0.35, 1.35, 2.8), Vector3.UP)
+		await _wait_frames(6)
+		var vfx_mgr: Node = root.get_node_or_null("/root/VfxManager")
+		# Warm up Force Push funnel shaders & GPU particle pipelines once so the real capture isn't skipped by compile delta.
+		if vfx_mgr != null and vfx_mgr.has_method("spawn_force_push_funnel"):
+			vfx_mgr.call("spawn_force_push_funnel", Vector3(0.0, 1.28, 11.2), Vector3(0.0, 0.0, -1.0), 17.0, 38.0, 1.0)
+			await _wait_frames(3)
+			var warm_node: Node = arena.get_node_or_null("ForcePushFunnelVFX")
+			if warm_node != null:
+				warm_node.free()
+			await _wait_frames(2)
+
+		p_jedi.set_physics_process(false)
+		var pj_ap := p_jedi.get("anim_player") as AnimationPlayer
+		if pj_ap != null and pj_ap.has_animation("jedi_force_push_release"):
+			pj_ap.play("jedi_force_push_release", 0.0)
+			pj_ap.seek(0.22, true)
+			pj_ap.pause()
+		var pj_saber := p_jedi.find_child("Lightsaber", true, false)
+		if pj_saber != null and pj_saber.has_method("ignite"):
+			pj_saber.call("ignite", true)
+		var t0_ms := Time.get_ticks_msec()
+		if vfx_mgr != null and vfx_mgr.has_method("spawn_force_push_funnel"):
+			vfx_mgr.call("spawn_force_push_funnel", Vector3(0.0, 1.28, 11.2), Vector3(0.0, 0.0, -1.0), 17.0, 38.0, 1.0)
+		if fan_troopers.size() >= 2:
+			fan_troopers[0].call("apply_force_impulse", Vector3(0.0, 3.8, -19.0), p_jedi)
+			fan_troopers[1].call("apply_force_impulse", Vector3(-3.8, 3.0, -12.0), p_jedi)
+		await _wait_frames(4)
+		var live_fx: Node = arena.get_node_or_null("ForcePushFunnelVFX")
+		var wave_p := -1.0
+		var fade_v := -1.0
+		if live_fx != null:
+			var o_shell := live_fx.get_node_or_null("OuterFunnelShell") as MeshInstance3D
+			if o_shell != null and o_shell.material_override is ShaderMaterial:
+				var sm := o_shell.material_override as ShaderMaterial
+				wave_p = float(sm.get_shader_parameter("wave_progress"))
+				fade_v = float(sm.get_shader_parameter("fade"))
+		print("[CAPTURE] ForcePushFunnelVFX alive=%s dt_ms=%d wave=%.3f fade=%.3f" % [str(live_fx != null), Time.get_ticks_msec() - t0_ms, wave_p, fade_v])
+		var vp_push := root.get_viewport()
+		var img_push := vp_push.get_texture().get_image() if vp_push != null and vp_push.get_texture() != null else null
+		if img_push != null and not img_push.is_empty():
+			var p_out := ProjectSettings.globalize_path(OUT_DIR + "/16_force_push_funnel_vfx.png")
+			var p_err := img_push.save_png(p_out)
+			print("[CAPTURE] 16_force_push_funnel_vfx.png (%dx%d, err=%d)" % [img_push.get_width(), img_push.get_height(), p_err])
+		for node_tmp in push_temp:
+			if is_instance_valid(node_tmp):
+				node_tmp.queue_free()
+		await _wait_frames(3)
+
 	# 13a / 13c / 13b. Darkened Training Chamber: unlit pitch-black vs sparking cable vs ignited lightsaber
 	var bv_dict: Dictionary = views.get("black_vault", {}) if typeof(views.get("black_vault", {})) == TYPE_DICTIONARY else {}
 	var bv_pos := _vec3(bv_dict.get("pos", null), Vector3(-45.5, -4.2, 15.2))
@@ -218,6 +306,7 @@ func _capture_all() -> void:
 	if arena.has_method("set_sparking_cables_override"):
 		arena.call("set_sparking_cables_override", "auto")
 
+	current_scene = null
 	arena.queue_free()
 	await _wait_frames(4)
 

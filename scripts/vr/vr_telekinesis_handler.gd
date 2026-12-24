@@ -160,7 +160,7 @@ func _physics_process(delta: float) -> void:
 			force.push_charge(delta)
 		elif not trig_now and _trigger_held_prev and force.is_push_charging:
 			var palm_dir := (-left_ctrl.global_basis.z).normalized()
-			var used := force.push_release(palm_dir)
+			var used := force.push_release(palm_dir, left_ctrl.global_position)
 			if used > 0.0:
 				XRManager.trigger_haptic("left", 0.55 + 0.35 * used, 0.14, 140.0)
 
