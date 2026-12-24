@@ -172,9 +172,9 @@ func _capture_all() -> void:
 	if arena.has_method("spawn_laat_showcase_for_capture"):
 		var showcase_laat: Node3D = arena.call("spawn_laat_showcase_for_capture") as Node3D
 		if showcase_laat != null:
-			cam.fov = 60.0
-			cam.global_position = Vector3(-18.5, 4.2, 71.5)
-			cam.look_at(Vector3(1.0, 4.0, 50.5), Vector3.UP)
+			cam.fov = 62.0
+			cam.global_position = Vector3(-21.5, 5.0, 68.5)
+			cam.look_at(Vector3(-0.5, 3.8, 51.0), Vector3.UP)
 			await _wait_frames(12)
 			await _save_shot("21_terrace_laat_drop.png")
 			if is_instance_valid(showcase_laat):

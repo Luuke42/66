@@ -36,16 +36,17 @@ const DOOR_SLIDE_BACK_Z: float = 2.65
 const DOOR_SLIDE_OUT_X: float = 0.32
 
 # Phase timing constants (seconds)
-const APPROACH_DURATION: float = 3.8
-const FLARE_HOVER_DURATION: float = 1.25
+const APPROACH_DURATION: float = 3.5
+const FLARE_HOVER_DURATION: float = 1.35
 const DOOR_OPEN_DURATION: float = 0.70
-const TROOPER_DROP_INTERVAL: float = 0.42
-const DOOR_DROP_CLEAR_TAIL: float = 0.55
-const OVERWATCH_DURATION: float = 1.60
+const TROOPER_DROP_INTERVAL: float = 0.34
+const DOOR_DROP_CLEAR_TAIL: float = 0.45
+const OVERWATCH_DURATION: float = 2.05
 const OVERWATCH_BURST_COUNT: int = 3
-const OVERWATCH_FIRST_BURST_TIME: float = 0.26
+const OVERWATCH_FIRST_BURST_TIME: float = 0.72
 const OVERWATCH_BURST_INTERVAL: float = 0.38
-const EXTRACT_DURATION: float = 4.0
+const OVERWATCH_LIFT_Y: float = 3.6
+const EXTRACT_DURATION: float = 3.8
 const DOOR_CLOSE_DURATION: float = 0.75
 
 # Flight dynamics
@@ -53,16 +54,18 @@ const APPROACH_ENTRY_Y_OFFSET: float = 2.4
 const MAX_BANK_DEG: float = 24.0
 const FLARE_PITCH_DEG: float = 13.0
 const HOVER_BASE_PITCH_DEG: float = -1.5
-const SHOWCASE_HOVER_PITCH_DEG: float = -3.0
+const SHOWCASE_HOVER_PITCH_DEG: float = -1.5
 const HOVER_BOB_AMP: float = 0.14
 const HOVER_ATTITUDE_DEG: float = 1.8
 const APPROACH_FLYBY_SFX_T: float = 0.42
 const MAX_SIM_SUBSTEP: float = 0.05
 
-# Trooper leap vector components (GLB nose = -Z, port = -X, starboard = +X)
-const DEPLOY_LATERAL_SPEED: float = 3.2
-const DEPLOY_FORWARD_SPEED: float = 1.4
-const DEPLOY_VERTICAL_SPEED: float = -1.0
+# Trooper egress vector components (GLB nose = -Z, port = -X, starboard = +X)
+const DEPLOY_LATERAL_SPEED: float = 5.2
+const DEPLOY_FORWARD_SPEED: float = 0.55
+const DEPLOY_BOTH_FORWARD_SPEED: float = 1.4
+const DEPLOY_VERTICAL_SPEED: float = -0.45
+const DEPLOY_DOOR_Z_STAGGER := [-1.25, -0.45, 0.35, 1.10]
 
 # Cover fire parameters
 const COVER_FIRE_MAX_RANGE: float = 65.0
@@ -175,6 +178,11 @@ var _approach_start: Vector3 = Vector3(0.0, 32.0, 95.0)
 var _extract_end: Vector3 = Vector3(-45.0, 48.0, 110.0)
 var _drop_count: int = 0
 var _fire_cover_bursts: bool = true
+var _deploy_side: String = "both"
+var _overwatch_start_pos: Vector3 = Vector3.ZERO
+var _overwatch_start_yaw: float = 0.0
+var _overwatch_target_yaw: float = 0.0
+var _overwatch_max_lift: float = 0.0
 
 # Cubic Hermite spline state (Approach & Extract)
 var _spline_p0: Vector3 = Vector3.ZERO
@@ -283,7 +291,8 @@ func start_insertion(
 	extract_end: Vector3,
 	drop_count: int,
 	is_mobile: bool = false,
-	fire_cover_bursts: bool = true
+	fire_cover_bursts: bool = true,
+	deploy_side: String = "both"
 ) -> void:
 	_is_mobile = is_mobile
 	_ensure_built()
@@ -299,6 +308,8 @@ func start_insertion(
 	_extract_end = extract_end
 	_drop_count = maxi(drop_count, 0)
 	_fire_cover_bursts = fire_cover_bursts
+	_deploy_side = deploy_side
+	_overwatch_max_lift = 0.0
 
 	_phase_time = 0.0
 	_hover_time = 0.0
@@ -422,6 +433,10 @@ func get_phase() -> int:
 
 func get_door_open_t() -> float:
 	return _door_open_t
+
+
+func get_overwatch_lift_y() -> float:
+	return _overwatch_max_lift
 
 
 func get_door_offsets() -> Dictionary:
@@ -1077,12 +1092,14 @@ func _step_doors_and_drop(dt: float) -> void:
 
 	if _showcase_hover_locked:
 		_door_open_t = 1.0
-		_apply_hover_micro_turbulence(deg_to_rad(SHOWCASE_HOVER_PITCH_DEG), 0.35)
+		var lock_scale: float = 0.25 if _hover_pos.y < 0.6 else 0.35
+		_apply_hover_micro_turbulence(deg_to_rad(SHOWCASE_HOVER_PITCH_DEG), lock_scale)
 		return
 
 	_phase_time += dt
 	_door_open_t = clampf(_phase_time / DOOR_OPEN_DURATION, 0.0, 1.0)
-	_apply_hover_micro_turbulence(deg_to_rad(HOVER_BASE_PITCH_DEG), 1.0)
+	var low_scale: float = 0.43 if _hover_pos.y < 0.6 else 1.0
+	_apply_hover_micro_turbulence(deg_to_rad(HOVER_BASE_PITCH_DEG), low_scale)
 
 	# Keep transform and sliding doors synchronized before sampling doorway global positions for deployment.
 	_apply_pose_transform()
@@ -1099,6 +1116,15 @@ func _step_doors_and_drop(dt: float) -> void:
 		_phase_time = 0.0
 		_bursts_fired = 0
 		if _fire_cover_bursts:
+			_overwatch_start_pos = _cur_pos
+			_overwatch_start_yaw = _cur_yaw
+			var tgt: Vector3 = _pick_cover_fire_target(0, _cur_pos)
+			var to_tgt: Vector3 = Vector3(tgt.x - _cur_pos.x, 0.0, tgt.z - _cur_pos.z)
+			if to_tgt.length_squared() > 0.0001:
+				_overwatch_target_yaw = atan2(-to_tgt.x, -to_tgt.z)
+			else:
+				_overwatch_target_yaw = _hover_yaw
+			_overwatch_max_lift = 0.0
 			_set_phase(Phase.OVERWATCH_COVER_FIRE)
 		else:
 			_begin_extract_ascent()
@@ -1109,7 +1135,16 @@ func _step_overwatch_cover_fire(dt: float) -> void:
 	_hover_time += dt
 	_door_open_t = 1.0
 	_searchlight_intensity = 1.0
-	_apply_hover_micro_turbulence(deg_to_rad(HOVER_BASE_PITCH_DEG), 1.0)
+	# Lift clear of sprinting clones and smoothly pivot nose toward the Temple breach / Jedi before firing.
+	var lift_t: float = smoothstep(0.0, 0.85, _phase_time)
+	var pivot_t: float = smoothstep(0.10, 0.80, _phase_time)
+	var cur_lift: float = OVERWATCH_LIFT_Y * lift_t
+	_overwatch_max_lift = maxf(_overwatch_max_lift, cur_lift)
+	var bob_y: float = HOVER_BOB_AMP * 0.5 * sin(_hover_time * 2.15)
+	_cur_pos = _overwatch_start_pos + Vector3(0.0, cur_lift + bob_y, 0.0)
+	_cur_yaw = lerp_angle(_overwatch_start_yaw, _overwatch_target_yaw, pivot_t)
+	_cur_pitch = lerpf(deg_to_rad(HOVER_BASE_PITCH_DEG), deg_to_rad(-5.0), pivot_t)
+	_cur_roll = lerpf(_cur_roll, 0.0, 1.0 - exp(-6.0 * dt))
 	_apply_pose_transform()
 
 	while _bursts_fired < OVERWATCH_BURST_COUNT:
@@ -1202,6 +1237,13 @@ func _apply_hover_micro_turbulence(base_pitch_rad: float, amp_scale: float) -> v
 
 func _emit_trooper_deploy(slot_index: int) -> void:
 	var is_left: bool = (slot_index % 2 == 0)
+	var single_side: bool = false
+	if _deploy_side == "left":
+		is_left = true
+		single_side = true
+	elif _deploy_side == "right":
+		is_left = false
+		single_side = true
 	var side: String = "left" if is_left else "right"
 	var drop_pos: Vector3 = _get_marker_world_pos(_bay_drop_left, FALLBACK_BAY_DROP_LEFT) if is_left else _get_marker_world_pos(_bay_drop_right, FALLBACK_BAY_DROP_RIGHT)
 
@@ -1211,8 +1253,14 @@ func _emit_trooper_deploy(slot_index: int) -> void:
 	var right_h: Vector3 = Vector3(b.x.x, 0.0, b.x.z)
 	right_h = right_h.normalized() if right_h.length_squared() > 0.0001 else Vector3(cos(_hover_yaw), 0.0, -sin(_hover_yaw))
 
+	if single_side:
+		# Spread clones organically across the wide open doorway so they charge out in a squad line.
+		var z_off: float = float(DEPLOY_DOOR_Z_STAGGER[slot_index % DEPLOY_DOOR_Z_STAGGER.size()])
+		drop_pos += Vector3(b.z.x, 0.0, b.z.z) * z_off
+
 	var side_sign: float = -1.0 if is_left else 1.0
-	var horiz_vel: Vector3 = right_h * (side_sign * DEPLOY_LATERAL_SPEED) + fwd * DEPLOY_FORWARD_SPEED
+	var fwd_spd: float = DEPLOY_FORWARD_SPEED if single_side else DEPLOY_BOTH_FORWARD_SPEED
+	var horiz_vel: Vector3 = right_h * (side_sign * DEPLOY_LATERAL_SPEED) + fwd * fwd_spd
 	var launch_vel: Vector3 = horiz_vel + Vector3(0.0, DEPLOY_VERTICAL_SPEED, 0.0)
 	var deploy_yaw: float = atan2(-horiz_vel.x, -horiz_vel.z) if horiz_vel.length_squared() > 0.0001 else _hover_yaw
 

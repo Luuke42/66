@@ -115,6 +115,8 @@ var _patrol_goal: Vector3 = Vector3.ZERO
 var _patrol_t: float = 0.0
 var _patrol_pause_t: float = 0.0
 var _opening_hold_t: float = 0.0
+var _drop_charge_t: float = 0.0
+var _drop_charge_goal: Vector3 = Vector3.ZERO
 var _has_patrol_goal: bool = false
 var _advance_goal: Vector3 = Vector3.ZERO
 var _stuck_ref: Vector3 = Vector3.ZERO
@@ -282,6 +284,11 @@ func _tick(delta: float) -> void:
 			_opening_hold_t = 0.0
 		else:
 			_opening_hold_t = maxf(_opening_hold_t - delta, 0.0)
+	if _drop_charge_t > 0.0:
+		if target_visible and target != null and is_instance_valid(target) and trooper.global_position.distance_to(target.global_position) < 9.0:
+			_drop_charge_t = 0.0
+		else:
+			_drop_charge_t = maxf(_drop_charge_t - delta, 0.0)
 	if target_visible:
 		_track_time += delta
 	else:
@@ -789,7 +796,23 @@ func _release_token() -> void:
 # Action
 # -----------------------------------------------------------------------------
 
+## Immediately sprints a freshly deployed LAAT trooper straight out of the bay toward the breach.
+func start_laat_drop_charge(goal_pos: Vector3, duration: float = 2.0) -> void:
+	_drop_charge_goal = goal_pos
+	_drop_charge_t = maxf(duration, 0.2)
+	_opening_hold_t = 0.0
+	_patrol_pause_t = 0.0
+	_patrol_goal = goal_pos
+	_has_patrol_goal = true
+	_patrol_t = 6.0
+
+
 func _act(delta: float) -> void:
+	if _drop_charge_t > 0.0:
+		_aim_at_point(_drop_charge_goal + Vector3.UP * 1.25, false)
+		if _move_to(_drop_charge_goal, true, 1.3, 1.0):
+			_drop_charge_t = 0.0
+		return
 	match state:
 		State.PATROL:
 			_act_patrol(delta)

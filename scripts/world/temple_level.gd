@@ -107,24 +107,27 @@ const LAAT_COOLDOWN_SEC := 7.5
 const LAAT_DROP_ZONES := [
 	{
 		"name": "CentralTerrace",
-		"hover": Vector3(0.0, 1.45, 56.5),
-		"yaw_deg": 12.0,
-		"approach": Vector3(64.0, 42.0, 138.0),
-		"extract": Vector3(-62.0, 38.0, 132.0),
+		"hover": Vector3(-1.2, 0.24, 55.8),
+		"yaw_deg": 78.0,
+		"deploy_side": "right",
+		"approach": Vector3(68.0, 38.0, 108.0),
+		"extract": Vector3(-68.0, 38.0, 118.0),
 	},
 	{
 		"name": "EastLaatPad",
-		"hover": Vector3(61.8, 0.35, 60.0),
-		"yaw_deg": 42.0,
-		"approach": Vector3(112.0, 44.0, 126.0),
-		"extract": Vector3(22.0, 40.0, 140.0),
+		"hover": Vector3(61.8, 0.24, 60.0),
+		"yaw_deg": 12.0,
+		"deploy_side": "left",
+		"approach": Vector3(112.0, 42.0, 124.0),
+		"extract": Vector3(22.0, 40.0, 138.0),
 	},
 	{
 		"name": "EastTerrace",
-		"hover": Vector3(24.5, 1.45, 53.5),
-		"yaw_deg": 24.0,
-		"approach": Vector3(88.0, 40.0, 128.0),
-		"extract": Vector3(-28.0, 38.0, 136.0),
+		"hover": Vector3(24.8, 0.24, 53.8),
+		"yaw_deg": 76.0,
+		"deploy_side": "right",
+		"approach": Vector3(88.0, 38.0, 108.0),
+		"extract": Vector3(-28.0, 38.0, 126.0),
 	},
 ]
 
@@ -3903,13 +3906,14 @@ func spawn_laat_showcase_for_capture() -> Node3D:
 	ship.name = "LAAT_CaptureShowcase"
 	_laat_root.add_child(ship)
 	if ship.has_method("set_showcase_hover_pose"):
-		ship.call("set_showcase_hover_pose", Vector3(0.0, 1.45, 56.5), deg_to_rad(12.0), false)
+		ship.call("set_showcase_hover_pose", Vector3(-1.2, 0.24, 55.8), deg_to_rad(78.0), false)
 
-	# Pose two temporary 501st troopers stepping off port & starboard bays onto the Terrace.
+	# Pose three temporary 501st troopers charging straight out of the North-facing open bay.
 	if _trooper_scene != null:
 		var drop_poses := [
-			{"pos": Vector3(-3.6, 0.05, 55.2), "yaw": 0.18},
-			{"pos": Vector3(3.6, 0.05, 55.0), "yaw": -0.22},
+			{"pos": Vector3(-2.6, 0.05, 52.8), "yaw": 0.06},
+			{"pos": Vector3(-1.1, 0.05, 51.6), "yaw": 0.0},
+			{"pos": Vector3(0.4, 0.05, 52.5), "yaw": -0.08},
 		]
 		for i in drop_poses.size():
 			var tr := _trooper_scene.instantiate() as Node3D
@@ -4096,7 +4100,8 @@ func _instantiate_laat_sortie(lz_idx: int, drop_count: int, is_boarded_sortie: b
 			lz["extract"],
 			drop_count,
 			_is_quest_mobile,
-			true
+			true,
+			str(lz.get("deploy_side", "right"))
 		)
 	_active_laats.append(ship)
 	return ship
@@ -4105,7 +4110,10 @@ func _instantiate_laat_sortie(lz_idx: int, drop_count: int, is_boarded_sortie: b
 func _on_laat_trooper_deploy(ship_id: int, is_boarded_sortie: bool, world_pos: Vector3, launch_vel: Vector3, yaw: float) -> void:
 	if not MatchManager.match_active or not NetworkManager.is_authority():
 		return
-	var safe_pos := Vector3(world_pos.x, clampf(world_pos.y, 0.25, 1.85), world_pos.z)
+	var safe_pos := Vector3(world_pos.x, clampf(world_pos.y, 0.12, 1.20), world_pos.z)
+	var charge_flat := Vector3(launch_vel.x, 0.0, launch_vel.z)
+	var charge_dir: Vector3 = charge_flat.normalized() if charge_flat.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+	var charge_goal := Vector3(safe_pos.x, 0.05, safe_pos.z) + charge_dir * 10.5
 	if is_boarded_sortie:
 		if not _laat_boarded_troopers.has(ship_id):
 			return
@@ -4126,6 +4134,8 @@ func _on_laat_trooper_deploy(ship_id: int, is_boarded_sortie: bool, world_pos: V
 			if ai_node != null:
 				ai_node.set_physics_process(true)
 				ai_node.set_process(true)
+				if ai_node.has_method("start_laat_drop_charge"):
+					ai_node.call("start_laat_drop_charge", charge_goal, 2.0)
 			AudioManager.play_footstep("trooper", safe_pos, -8.0)
 			BattleDirectorScript.report_event("contact", safe_pos)
 		return
@@ -4139,6 +4149,9 @@ func _on_laat_trooper_deploy(ship_id: int, is_boarded_sortie: bool, world_pos: V
 	if t != null:
 		if t is CharacterBody3D:
 			(t as CharacterBody3D).velocity = launch_vel
+		var ai_spawn := t.get_node_or_null("TrooperAI")
+		if ai_spawn != null and ai_spawn.has_method("start_laat_drop_charge"):
+			ai_spawn.call("start_laat_drop_charge", charge_goal, 2.0)
 		AudioManager.play_footstep("trooper", safe_pos, -8.0)
 		BattleDirectorScript.report_event("contact", safe_pos)
 		if NetworkManager.is_online and multiplayer.is_server():

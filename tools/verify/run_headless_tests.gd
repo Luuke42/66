@@ -2537,16 +2537,17 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 		)
 		ship.call(
 			"start_insertion",
-			Vector3(0.0, 1.45, 56.5),
-			0.2,
-			Vector3(64.0, 42.0, 138.0),
-			Vector3(-62.0, 38.0, 132.0),
+			Vector3(-1.2, 0.24, 55.8),
+			deg_to_rad(78.0),
+			Vector3(68.0, 38.0, 108.0),
+			Vector3(-68.0, 38.0, 118.0),
 			3,
 			false,
-			true
+			true,
+			"right"
 		)
 		phases_seen[int(ship.call("get_phase"))] = true
-		for _t in 120:
+		for _t in 140:
 			ship.call("tick_for_test", 0.2)
 			var dt_val := float(ship.call("get_door_open_t"))
 			if dt_val > max_door_t:
@@ -2560,17 +2561,31 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 				break
 		for req_p in [1, 2, 3, 4, 5, 6]:
 			_assert(phases_seen.has(req_p), "LaatDropship visited phase %d" % req_p, "seen=%s" % str(phases_seen.keys()))
-		var sides_ok := deploys.size() == 3 and str(deploys[0]["side"]) == "left" and str(deploys[1]["side"]) == "right" and str(deploys[2]["side"]) == "left"
+		var sides_ok := deploys.size() == 3 and str(deploys[0]["side"]) == "right" and str(deploys[1]["side"]) == "right" and str(deploys[2]["side"]) == "right"
 		var alt_ok := true
 		for dep in deploys:
-			if (dep["pos"] as Vector3).y > 2.0:
+			if (dep["pos"] as Vector3).y > 1.0:
 				alt_ok = false
-		_assert(sides_ok and alt_ok, "LaatDropship deployed 3 troopers alternating L/R/L at safe altitude <= 2.0m", "count=%d sides_ok=%s alt_ok=%s" % [deploys.size(), str(sides_ok), str(alt_ok)])
+		var sep_ok := false
+		if deploys.size() == 3:
+			var p0: Vector3 = deploys[0]["pos"]
+			var p1: Vector3 = deploys[1]["pos"]
+			var p2: Vector3 = deploys[2]["pos"]
+			sep_ok = p0.distance_to(p1) >= 0.5 and p1.distance_to(p2) >= 0.5
+		_assert(sides_ok and alt_ok and sep_ok, "Broadside LAAT deployed 3 staggered troopers on right side at low altitude <= 1.0m", "count=%d sides_ok=%s alt_ok=%s sep_ok=%s" % [deploys.size(), str(sides_ok), str(alt_ok), str(sep_ok)])
+		var ow_lift := float(ship.call("get_overwatch_lift_y"))
+		_assert(ow_lift >= 2.0, "OVERWATCH_COVER_FIRE lifts >= 2.0m clear of charging troopers", "lift=%.2f" % ow_lift)
 		var final_door_t := float(ship.call("get_door_open_t"))
 		_assert(max_door_t >= 0.99 and max_out_x >= 0.30 and max_back_z >= 2.5 and final_door_t <= 0.05,
 			"DoorLeft/Right slide cleanly open (>=0.30m out, >=2.5m back) and close before extraction",
 			"max_t=%.2f out=%.2f back=%.2f final_t=%.2f" % [max_door_t, max_out_x, max_back_z, final_door_t])
 		ship.free()
+
+	var tr_ai_script := load("res://scripts/ai/trooper_ai.gd") as Script
+	if tr_ai_script != null:
+		var ai_inst: Node = tr_ai_script.new()
+		_assert(ai_inst.has_method("start_laat_drop_charge"), "TrooperAI exposes start_laat_drop_charge()")
+		ai_inst.free()
 
 	# 4. Verify Explore mode parks LAAT_ParkedShowcase with open doors on East Circular LAAT Pad.
 	var saved_mode := str(game_cfg.get("game_mode"))

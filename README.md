@@ -2,7 +2,11 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.12.0`
+**Current Version:** `1.12.1`
+
+## Highlights in `v1.12.1`
+
+- **Broadside Fast-Touchdown LAAT/i Landings & Charging 501st Egress:** Reoriented Terrace LAAT/i insertions to sweeping broadside touchdowns (`76°–78°` yaw on Terrace, `12°` West-facing on East LAAT Pad, hovering just `0.24 m` above the stone with damped micro-sway so belly skids kiss the deck while wingtips keep `1.96 m` clearance). Added single-side staggered troop-bay egress (`deploy_side = "right"` / `"left"`) and `TrooperAI.start_laat_drop_charge()` so freshly deployed 501st Clone Troopers sprint aggressively (`5.2 m/s` exit impulse + `2.0 s` breach charge) straight out of the Temple-facing bay toward the burning breach. Added liftoff-pivot `OVERWATCH_COVER_FIRE` (`+3.6 m` climb while rotating nose straight toward the breach/Jedi before firing 3 twin green chin-turret laser bursts).
 
 ## Highlights in `v1.12.0`
 
