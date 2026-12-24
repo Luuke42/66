@@ -96,7 +96,7 @@ func _build_rig() -> void:
 	xr_camera = XRCamera3D.new()
 	xr_camera.name = "XRCamera3D"
 	xr_camera.near = 0.05
-	xr_camera.far = 900.0
+	xr_camera.far = 1400.0
 	xr_origin.add_child(xr_camera)
 	if XRManager.is_vr_active():
 		xr_camera.make_current()

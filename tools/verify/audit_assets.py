@@ -108,6 +108,7 @@ EXPECTED_RENDERS = [
     "_renders/env_east_training.png",
     "_renders/env_west_sanctum.png",
     "_renders/env_black_vault.png",
+    "_renders/env_coruscant_skybox_360.png",
     "_renders/anim_jedi_poses.png",
     "_renders/anim_trooper_poses.png",
 ]
@@ -219,7 +220,7 @@ def main() -> int:
             kb = p.stat().st_size / 1024
             print(f"  [OK]   {rel} ({kb:.0f} KB)")
 
-    print("\n=== UI BACKGROUNDS ===")
+    print("\n=== UI BACKGROUNDS & SKYBOX ===")
     for rel in ("assets/ui/menu_bg_coruscant_temple.png",):
         p = ROOT / rel
         if not p.exists():
@@ -228,6 +229,18 @@ def main() -> int:
         else:
             mb = p.stat().st_size / (1024 * 1024)
             print(f"  [OK]   {rel} ({mb:.2f} MB)")
+    for rel, max_mb in (("assets/environment/coruscant_skybox_360.jpg", 4.0),):
+        p = ROOT / rel
+        if not p.exists():
+            missing.append(rel)
+            print(f"  [MISS] {rel}")
+        else:
+            mb = p.stat().st_size / (1024 * 1024)
+            if mb > max_mb:
+                oversized.append((rel, mb, max_mb))
+                print(f"  [BIG]  {rel} ({mb:.2f} MB > {max_mb:.1f} MB)")
+            else:
+                print(f"  [OK]   {rel} ({mb:.2f} MB)")
 
     print("\n=== MUSIC TRACKS ===")
     for rel in ("assets/audio/beethoven_7_allegretto.mp3",):

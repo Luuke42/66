@@ -19,6 +19,10 @@ const VENATOR_GLB_PATH := "res://assets/environment/venator_skybox.glb"
 const HOLOMAP_SHADER_PATH := "res://assets/shaders/hologram_map.gdshader"
 const WINDOWS_SHADER_PATH := "res://assets/shaders/coruscant_windows.gdshader"
 const NIGHT_SKY_SHADER_PATH := "res://assets/shaders/coruscant_night_sky.gdshader"
+const SKYBOX_PANO_PATH := "res://assets/environment/coruscant_skybox_360.jpg"
+const SKYLINE_TOWER_SHADER_PATH := "res://assets/shaders/coruscant_skyline_tower.gdshader"
+const BEACON_SHADER_PATH := "res://assets/shaders/coruscant_beacon.gdshader"
+const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
 const SPARK_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
 
 const TEMPLE_ZONE_GLBS := [
@@ -86,7 +90,7 @@ var _explore_npcs: Array[Dictionary] = []
 var _fallen_casualties: Array[Dictionary] = []
 var _black_vault_blend: float = 0.0
 var _base_env_ambient: float = 0.88
-var _base_env_fog_energy: float = 0.80
+var _base_env_fog_energy: float = 0.85
 var _base_env_vol_inject: float = 0.25
 var _base_env_vol_emission: float = 0.26
 var _base_moon_energy: float = 0.92
@@ -123,6 +127,10 @@ var _holomap_rings: Array[Node3D] = []
 var _holomap_time: float = 0.0
 var _fire_lights: Array[Dictionary] = []
 var _traffic_vehicles: Array[Dictionary] = []
+var _traffic_streams: Array[Dictionary] = []
+var _skyline_beacon_points: Array[Dictionary] = []
+var _skyline_tower_mat_tall: ShaderMaterial = null
+var _skyline_tower_mat_floor: ShaderMaterial = null
 var _siege_echo_timer: float = 3.5
 var _hud: Node = null
 var _pause_menu: Node = null
@@ -165,6 +173,8 @@ func _ready() -> void:
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
 	_spawn_coruscant_traffic_lanes()
+	_spawn_skyline_beacons()
+	_spawn_ziggurat_roof_smoke()
 	_spawn_ambient_ash()
 	_setup_vignette_overlay()
 	_setup_navigation()
@@ -426,6 +436,14 @@ func _setup_coruscant_night_atmosphere() -> void:
 		sky_sm.shader = load(NIGHT_SKY_SHADER_PATH) as Shader
 		sky_sm.set_shader_parameter("moon_dir", Vector3(-0.42, 0.56, -0.71).normalized())
 		sky_sm.set_shader_parameter("fbm_octaves", 2 if (_is_quest_mobile or GameConfig.is_mobile_renderer()) else 5)
+		if ResourceLoader.exists(SKYBOX_PANO_PATH):
+			var pano_tex := load(SKYBOX_PANO_PATH) as Texture2D
+			if pano_tex != null:
+				sky_sm.set_shader_parameter("use_panorama", true)
+				sky_sm.set_shader_parameter("panorama_tex", pano_tex)
+				sky_sm.set_shader_parameter("panorama_exposure", 1.18)
+				sky_sm.set_shader_parameter("horizon_shift", -0.015)
+				sky_sm.set_shader_parameter("twinkle_strength", 0.55)
 		sky.sky_material = sky_sm
 	else:
 		var sky_mat := ProceduralSkyMaterial.new()
@@ -495,11 +513,11 @@ func _setup_coruscant_night_atmosphere() -> void:
 
 	# Atmospheric aerial perspective + volumetric Coruscant storm mist.
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.06, 0.08, 0.14)
-	env.fog_light_energy = 0.80
-	env.fog_density = 0.0018
-	env.fog_aerial_perspective = 0.62
-	env.fog_sky_affect = 0.82
+	env.fog_light_color = Color(0.082, 0.092, 0.138)
+	env.fog_light_energy = 0.85
+	env.fog_density = 0.00105
+	env.fog_aerial_perspective = 0.78
+	env.fog_sky_affect = 0.16
 
 	env.volumetric_fog_enabled = not _is_quest_mobile
 	env.volumetric_fog_density = 0.0052
@@ -947,6 +965,11 @@ func _parse_layout_dict(data: Dictionary) -> void:
 			if raw_cas is Dictionary:
 				_fallen_casualties.append((raw_cas as Dictionary).duplicate(true))
 
+	if data.has("skyline_beacon_points") and data["skyline_beacon_points"] is Array:
+		for raw_b in data["skyline_beacon_points"]:
+			if raw_b is Dictionary:
+				_skyline_beacon_points.append((raw_b as Dictionary).duplicate(true))
+
 	if data.has("holomap_center"):
 		var raw_holo: Variant = data["holomap_center"]
 		if raw_holo is Dictionary and (raw_holo as Dictionary).has("pos"):
@@ -1161,7 +1184,11 @@ func _build_temple_environment() -> void:
 				_collect_nodes_of_type(inst, MeshInstance3D, z_meshes)
 				for zmi in z_meshes:
 					var zn := String(zmi.name).to_lower()
-					if not (zn.contains("skyline") or zn.contains("distant") or zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall")):
+					var is_distant_sky := zn.contains("skyline") or zn.contains("distant") or zn.contains("cityfloor") or zn.contains("traffic") or zn.contains("cloud") or zn.contains("fx_ziggurat")
+					if is_distant_sky:
+						zmi.visibility_range_end = 0.0
+						zmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					elif not (zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall")):
 						zmi.visibility_range_end = vis_end
 				loaded_zones += 1
 
@@ -2023,6 +2050,13 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 			if base == null:
 				continue
 			var label := (mname + " " + base.resource_name).to_lower()
+			if label.contains("coruscanttower") and ResourceLoader.exists(SKYLINE_TOWER_SHADER_PATH):
+				var is_city_floor := mname.contains("cityfloor")
+				var t_mat := _get_skyline_tower_shader_mat(is_city_floor)
+				if t_mat != null:
+					mi.set_surface_override_material(s, t_mat)
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					continue
 			var needs_dup := false
 			var dup: StandardMaterial3D = null
 
@@ -2252,6 +2286,30 @@ func _tick_distant_siege_audio(delta: float) -> void:
 		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -18.5)
 
 
+func _get_skyline_tower_shader_mat(is_city_floor: bool) -> ShaderMaterial:
+	if is_city_floor and _skyline_tower_mat_floor != null:
+		return _skyline_tower_mat_floor
+	if not is_city_floor and _skyline_tower_mat_tall != null:
+		return _skyline_tower_mat_tall
+	var sh := load(SKYLINE_TOWER_SHADER_PATH) as Shader
+	if sh == null:
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("mobile_fast", _is_quest_mobile or GameConfig.is_mobile_renderer())
+	if is_city_floor:
+		sm.set_shader_parameter("canyon_glow_strength", 0.56)
+		sm.set_shader_parameter("window_density", 0.30)
+		sm.set_shader_parameter("emissive_power", 1.15)
+		_skyline_tower_mat_floor = sm
+	else:
+		sm.set_shader_parameter("canyon_glow_strength", 0.38)
+		sm.set_shader_parameter("window_density", 0.24)
+		sm.set_shader_parameter("emissive_power", 0.96)
+		_skyline_tower_mat_tall = sm
+	return sm
+
+
 func _spawn_coruscant_traffic_lanes() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -2260,74 +2318,192 @@ func _spawn_coruscant_traffic_lanes() -> void:
 	if traffic_root.get_child_count() > 0:
 		return
 	_traffic_vehicles.clear()
+	_traffic_streams.clear()
 
-	var tail_mat := StandardMaterial3D.new()
-	tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tail_mat.albedo_color = Color(1.0, 0.42, 0.16)
-	tail_mat.emission_enabled = true
-	tail_mat.emission = Color(1.0, 0.36, 0.12)
-	tail_mat.emission_energy_multiplier = 4.2
-
-	var head_mat := StandardMaterial3D.new()
-	head_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	head_mat.albedo_color = Color(0.82, 0.94, 1.0)
-	head_mat.emission_enabled = true
-	head_mat.emission = Color(0.68, 0.88, 1.0)
-	head_mat.emission_energy_multiplier = 3.8
-
-	var lanes := [
-		# Exterior Terrace chasm traffic streams (pushed south clear of Processional Causeway Z=84m)
-		{"z": 112.0, "y": -14.0, "dir": 1.0, "speed": 34.0, "count": 9, "span": 260.0, "mat": tail_mat},
-		{"z": 144.0, "y": 4.0, "dir": -1.0, "speed": 28.0, "count": 10, "span": 280.0, "mat": head_mat},
-		# High Council panoramic window sky-lanes
-		{"z": -108.0, "y": -6.0, "dir": 1.0, "speed": 38.0, "count": 9, "span": 260.0, "mat": tail_mat},
-		{"z": -146.0, "y": 14.0, "dir": -1.0, "speed": 26.0, "count": 10, "span": 290.0, "mat": head_mat},
+	var is_mob := _is_quest_mobile or GameConfig.is_mobile_renderer()
+	var total_cars := 110 if is_mob else 260
+	var stream_defs := [
+		{"name": "TrafficStream_Headlights", "color": Color(1.0, 0.78, 0.42), "energy": 2.6, "count": int(total_cars * 0.42)},
+		{"name": "TrafficStream_Taillights", "color": Color(1.0, 0.30, 0.12), "energy": 2.9, "count": int(total_cars * 0.36)},
+		{"name": "TrafficStream_CyanExpress", "color": Color(0.42, 0.88, 1.0), "energy": 2.5, "count": total_cars - int(total_cars * 0.42) - int(total_cars * 0.36)},
 	]
-	var streak_mesh := BoxMesh.new()
-	streak_mesh.size = Vector3(2.8, 0.28, 0.55)
-	streak_mesh.material = null
 
-	for l_idx in lanes.size():
-		var lane: Dictionary = lanes[l_idx]
-		var count: int = int(lane["count"])
-		var span: float = float(lane["span"])
-		var half_span: float = span * 0.5
-		var dir: float = float(lane["dir"])
-		var base_speed: float = float(lane["speed"])
-		for s in count:
-			var mi := MeshInstance3D.new()
-			mi.name = "Speeder_%d_%d" % [l_idx, s]
-			mi.mesh = streak_mesh
-			mi.material_override = lane["mat"]
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var start_x := -half_span + (span / float(count)) * float(s) + _rng.randf_range(-8.0, 8.0)
-			var y_off := float(lane["y"]) + _rng.randf_range(-6.0, 6.0)
-			var z_off := float(lane["z"]) + _rng.randf_range(-6.0, 6.0)
-			mi.position = Vector3(start_x, y_off, z_off)
-			traffic_root.add_child(mi)
-			_traffic_vehicles.append({
-				"node": mi,
-				"dir": dir,
-				"speed": base_speed * _rng.randf_range(0.84, 1.18),
-				"half_span": half_span,
+	# 10 sweeping multi-altitude Coruscant aerial highways covering Terrace, Flanks & High Council windows
+	var highway_arcs := [
+		{"cx": 0.0, "cz": 0.0, "rx": 182.0, "rz": 148.0, "y": -20.0, "dir": 1.0, "spd": 0.14},
+		{"cx": 0.0, "cz": 0.0, "rx": 218.0, "rz": 168.0, "y": -6.0,  "dir": -1.0, "spd": 0.11},
+		{"cx": 0.0, "cz": 0.0, "rx": 258.0, "rz": 204.0, "y": 8.0,   "dir": 1.0, "spd": 0.095},
+		{"cx": 0.0, "cz": 0.0, "rx": 302.0, "rz": 244.0, "y": 22.0,  "dir": -1.0, "spd": 0.075},
+		{"cx": 0.0, "cz": 18.0, "rx": 348.0, "rz": 288.0, "y": 38.0, "dir": 1.0, "spd": 0.062},
+		{"cx": 0.0, "cz": 12.0, "rx": 162.0, "rz": 160.0, "y": -28.0, "dir": -1.0, "spd": 0.155},
+		{"cx": 0.0, "cz": -24.0, "rx": 145.0, "rz": 118.0, "y": 4.0, "dir": 1.0, "spd": 0.165},
+		{"cx": 0.0, "cz": -28.0, "rx": 195.0, "rz": 142.0, "y": 16.0, "dir": -1.0, "spd": 0.12},
+		{"cx": 0.0, "cz": -10.0, "rx": 240.0, "rz": 180.0, "y": 32.0, "dir": 1.0, "spd": 0.088},
+		{"cx": 0.0, "cz": 8.0, "rx": 388.0, "rz": 318.0, "y": 46.0, "dir": -1.0, "spd": 0.055},
+	]
+
+	var streak_mesh := BoxMesh.new()
+	streak_mesh.size = Vector3(0.18, 0.11, 2.2)
+
+	for s_idx in stream_defs.size():
+		var sd: Dictionary = stream_defs[s_idx]
+		var count: int = int(sd["count"])
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = streak_mesh
+		mm.instance_count = count
+
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = sd["color"]
+		mat.emission_enabled = true
+		mat.emission = sd["color"]
+		mat.emission_energy_multiplier = float(sd["energy"])
+		mat.disable_fog = true
+
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = str(sd["name"])
+		mmi.multimesh = mm
+		mmi.material_override = mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 0.0
+		traffic_root.add_child(mmi)
+
+		var cars: Array[Dictionary] = []
+		for ci in count:
+			var arc: Dictionary = highway_arcs[(ci * 3 + s_idx * 2) % highway_arcs.size()]
+			cars.append({
+				"cx": float(arc["cx"]),
+				"cz": float(arc["cz"]),
+				"rx": float(arc["rx"]) + _rng.randf_range(-9.0, 9.0),
+				"rz": float(arc["rz"]) + _rng.randf_range(-9.0, 9.0),
+				"y": float(arc["y"]) + _rng.randf_range(-3.2, 3.2),
+				"ang": _rng.randf_range(0.0, TAU),
+				"spd": float(arc["spd"]) * float(arc["dir"]) * _rng.randf_range(0.82, 1.24),
+				"amp_y": _rng.randf_range(0.6, 2.4),
+				"freq_y": _rng.randf_range(2.0, 4.0),
+				"len_s": _rng.randf_range(0.72, 1.75),
 			})
+		_traffic_streams.append({"mm": mm, "cars": cars})
+
+	_animate_traffic(0.0)
 
 
 func _animate_traffic(delta: float) -> void:
-	if _traffic_vehicles.is_empty():
+	if _traffic_streams.is_empty():
 		return
-	for entry in _traffic_vehicles:
-		var n := entry["node"] as Node3D
-		if n == null or not is_instance_valid(n):
+	for stream in _traffic_streams:
+		var mm := stream["mm"] as MultiMesh
+		if mm == null:
 			continue
-		var dir := float(entry["dir"])
-		var spd := float(entry["speed"])
-		var half_span := float(entry["half_span"])
-		n.position.x += dir * spd * delta
-		if n.position.x > half_span:
-			n.position.x = -half_span
-		elif n.position.x < -half_span:
-			n.position.x = half_span
+		var cars: Array = stream["cars"]
+		for i in cars.size():
+			var c: Dictionary = cars[i]
+			var ang: float = wrapf(float(c["ang"]) + float(c["spd"]) * delta, 0.0, TAU)
+			c["ang"] = ang
+			var rx := float(c["rx"])
+			var rz := float(c["rz"])
+			var px := float(c["cx"]) + cos(ang) * rx
+			var pz := float(c["cz"]) + sin(ang) * rz
+			var py := float(c["y"]) + sin(ang * float(c["freq_y"])) * float(c["amp_y"])
+			var sgn := 1.0 if float(c["spd"]) >= 0.0 else -1.0
+			var fwd := Vector3(-sin(ang) * rx * sgn, 0.0, cos(ang) * rz * sgn).normalized()
+			var right := Vector3.UP.cross(fwd).normalized()
+			var ls := float(c["len_s"])
+			var basis := Basis(right, Vector3.UP, fwd * ls)
+			mm.set_instance_transform(i, Transform3D(basis, Vector3(px, py, pz)))
+
+
+func _spawn_skyline_beacons() -> void:
+	if DisplayServer.get_name() == "headless" or not ResourceLoader.exists(BEACON_SHADER_PATH):
+		return
+	var root_n := _get_or_create_node("SkylineBeaconsRoot", Node3D) as Node3D
+	if root_n.get_child_count() > 0:
+		return
+	var pts: Array[Dictionary] = _skyline_beacon_points
+	if pts.is_empty():
+		for bi in 64:
+			var ang := TAU * float(bi) / 64.0
+			var rad := _rng.randf_range(165.0, 400.0)
+			pts.append({
+				"pos": Vector3(cos(ang) * rad, _rng.randf_range(42.0, 148.0), sin(ang) * rad),
+				"phase": _rng.randf(),
+				"color_sel": 0.25 if (bi % 5 < 3) else (0.72 if (bi % 5 == 3) else 0.92),
+			})
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	var qm := QuadMesh.new()
+	qm.size = Vector2(3.8, 3.8)
+	mm.mesh = qm
+	mm.instance_count = pts.size()
+	for i in pts.size():
+		var item: Dictionary = pts[i]
+		var pos := _parse_vec3(item.get("pos", Vector3.ZERO), Vector3.ZERO)
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, pos))
+		mm.set_instance_custom_data(i, Color(float(item.get("phase", 0.0)), float(item.get("color_sel", 0.25)), 0.0, 0.0))
+
+	var sm := ShaderMaterial.new()
+	sm.shader = load(BEACON_SHADER_PATH) as Shader
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "SkylineBeacons"
+	mmi.multimesh = mm
+	mmi.material_override = sm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 0.0
+	root_n.add_child(mmi)
+
+
+func _spawn_ziggurat_roof_smoke() -> void:
+	if DisplayServer.get_name() == "headless" or GameConfig.is_explore_mode():
+		return
+	if _vfx_root == null or _vfx_root.get_node_or_null("BurningZigguratSmoke") != null:
+		return
+	var smoke := GPUParticles3D.new()
+	smoke.name = "BurningZigguratSmoke"
+	smoke.amount = 16 if _is_quest_mobile else 40
+	smoke.lifetime = 12.0
+	smoke.preprocess = 6.0
+	smoke.position = Vector3(0.0, 47.0, 5.0)
+	smoke.visibility_aabb = AABB(Vector3(-48.0, -8.0, -48.0), Vector3(96.0, 92.0, 96.0))
+	smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var pm := ParticleProcessMaterial.new()
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(14.0, 2.5, 10.0)
+	pm.direction = Vector3(-0.35, 1.0, -0.22).normalized()
+	pm.spread = 22.0
+	pm.initial_velocity_min = 3.2
+	pm.initial_velocity_max = 6.8
+	pm.gravity = Vector3(-0.65, 0.25, -0.35)
+	pm.scale_min = 8.0
+	pm.scale_max = 18.0
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.95, 0.36, 0.08, 0.0))
+	grad.add_point(0.18, Color(0.72, 0.26, 0.09, 0.52))
+	grad.add_point(0.55, Color(0.14, 0.11, 0.12, 0.42))
+	grad.set_color(grad.get_point_count() - 1, Color(0.06, 0.06, 0.08, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = grad
+	pm.color_ramp = gt
+	smoke.process_material = pm
+
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+	if ResourceLoader.exists(SMOKE_SHADER_PATH):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(SMOKE_SHADER_PATH) as Shader
+		qm.material = sm
+	else:
+		var smat := StandardMaterial3D.new()
+		smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		smat.vertex_color_use_as_albedo = true
+		smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		qm.material = smat
+	smoke.draw_pass_1 = qm
+	_vfx_root.add_child(smoke)
 
 
 # ------------------------------------------------------------------------------

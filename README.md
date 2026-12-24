@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.9.0`
+**Current Version:** `1.10.0`
+
+## Highlights in `v1.10.0`
+
+- **4K Seamless 360° Coruscant Night Skybox & Live Storm Shader:** Added a seamless `4096×2048` equirectangular ILM-grade nocturnal Coruscant ecumenopolis panorama (`coruscant_skybox_360.jpg`) composited by `build_coruscant_skybox.py`, paired with real-time twinkling city micro-lights, sparse blinking horizon spire beacons, drifting FBM storm cloud wisps, silver-blue moon rims, and warm Order 66 cloud underglow in `coruscant_night_sky.gdshader`.
+- **Dense 3D Ecumenopolis City Canyon & 6 Authentic Megastructure Archetypes:** Replaced all primitive rocket-cone skyline towers and sky-blocking mesh domes/backplates (`Distant_Coruscant_CloudSkyDome`, `Council_SkylineBackplate`) with 260+ interlocking sculpted Art-Deco lower-city canyon blocks and 160+ beveled Star Wars megatowers (stepped ziggurats, 500 Republica observation monoliths, twin-blade corporate citadels, tiered Galactic concourses, needle spires, cantilevered landing-deck towers) plus true 3D multi-layer parallax outside the High Council Chamber.
+- **World-Space Parallax Facade Shader, GPU Traffic Rivers & Spire Beacons:** Added `coruscant_skyline_tower.gdshader` (zero-stretch world-space Art-Deco window grids, concourse gallery tiers, warm canyon bounce upglow, seamless horizon haze) and `coruscant_beacon.gdshader` (`MultiMesh` pulsing aviation warning lights mounted on actual hero tower tips). Replaced static traffic cards with 260 GPU-instanced speeders flowing across 10 curved multi-altitude Coruscant sky-lanes, added rising roof smoke particles on the burning Temple Ziggurat, and increased camera `far` clip plane to `1400 m`.
 
 ## Highlights in `v1.9.0`
 

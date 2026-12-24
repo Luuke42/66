@@ -123,7 +123,7 @@ func _capture_all() -> void:
 
 	var cam := Camera3D.new()
 	cam.fov = 62.0
-	cam.far = 900.0
+	cam.far = 1400.0
 	arena.add_child(cam)
 	cam.current = true
 
@@ -135,6 +135,7 @@ func _capture_all() -> void:
 		["06_map_room_dark_stealth.png",  views.get("map_room", {}),            Vector3(-26.4, 3.85, -2.4), Vector3(-34.6, 2.55, -10.6)],
 		["07_terrace_coruscant_venator.png", views.get("terrace_venator", {}),  Vector3(-26.8, 3.45, 58.0), Vector3(27.5, 19.5, 34.5)],
 		["15_exterior_processional_pad.png", views.get("exterior_causeway", {}), Vector3(-18.5, 4.2, 89.5), Vector3(12.0, 13.5, 44.0)],
+		["18_coruscant_skyline_vista.png", {"pos": [0.0, 5.2, 68.0], "target": [28.0, 10.0, 160.0], "fov": 68.0}, Vector3(0.0, 5.2, 68.0), Vector3(28.0, 10.0, 160.0)],
 		["11_east_training_fountains.png",   views.get("east_training", {}),    Vector3(52.5, 3.4, 10.5),   Vector3(67.0, 2.2, -3.5)],
 		["12_west_sanctum_cloister.png",    views.get("west_sanctum", {}),      Vector3(-44.4, 3.0, -20.9), Vector3(-40.0, 1.6, -31.5)],
 	]
@@ -328,7 +329,7 @@ func _capture_all() -> void:
 	await _wait_frames(18)
 	var exp_cam := Camera3D.new()
 	exp_cam.fov = 62.0
-	exp_cam.far = 900.0
+	exp_cam.far = 1400.0
 	exp_arena.add_child(exp_cam)
 	exp_cam.global_position = Vector3(3.4, 2.5, 4.0)
 	exp_cam.look_at(Vector3(0.5, 1.5, -14.0), Vector3.UP)

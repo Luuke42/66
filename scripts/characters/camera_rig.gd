@@ -127,7 +127,7 @@ func _build_nodes() -> void:
 		camera.name = "Camera3D"
 		spring_arm.add_child(camera)
 	camera.near = 0.05
-	camera.far = 900.0
+	camera.far = 1400.0
 	camera.fov = third_person_fov
 	camera.current = false
 

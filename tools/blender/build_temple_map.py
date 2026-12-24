@@ -2324,16 +2324,20 @@ class TextureLibrary:
         seam = (xx % 128 < 3) | (yy % 256 < 3)
         alb[seam] *= 0.48
         emi = np.zeros((S, S, 3), dtype=np.float32)
-        # Organic fiery orange/amber Order 66 blaze licking the top 24% battlement rim (Ref #0!)
+        # Organic localized Order 66 fire-breach glow pockets licking battlements (no uniform stripe!)
         # Note: v=1.0 is top in Blender UV, which corresponds to yy=0 in PIL image space!
         top_norm = yy / float(S)
-        fire_wave = 0.20 + 0.13 * n1 + 0.04 * np.sin(xx * 0.032) + 0.04 * n2
-        fire_int = np.clip((fire_wave - top_norm) * 5.0, 0.0, 1.0) * (0.35 + 0.65 * n2)
-        # Also subtle warm amber basal uplift glow near bottom 10%
-        bot_glow = np.clip((top_norm - 0.88) * 7.5, 0.0, 1.0) * (0.22 + 0.18 * n1)
-        emi[:, :, 0] = np.clip(fire_int * 1.0 + bot_glow * 0.72, 0.0, 1.0)
-        emi[:, :, 1] = np.clip(fire_int * 0.34 + bot_glow * 0.38, 0.0, 1.0)
-        emi[:, :, 2] = np.clip(fire_int * 0.05 + bot_glow * 0.12, 0.0, 1.0)
+        pockets = np.power(np.clip((np.sin(xx * 0.028 + n1 * 3.8) * 0.5 + 0.5), 0.0, 1.0), 2.2)
+        pockets *= np.clip((n1 - 0.30) * 2.1, 0.0, 1.0)
+        fire_wave = 0.05 + 0.21 * pockets + 0.07 * n2 * pockets
+        fire_int = np.clip((fire_wave - top_norm) * 5.6, 0.0, 1.0) * (0.35 + 0.65 * n2)
+        # Subtle warm amber basal uplift glow near bottom 10%
+        bot_glow = np.clip((top_norm - 0.88) * 7.5, 0.0, 1.0) * (0.20 + 0.22 * n1)
+        # Tiny scattered breached upper window glows
+        win_breach = ((xx % 64 < 12) & (yy > 180) & (yy < 460) & (yy % 48 < 10)).astype(np.float32) * (n1 > 0.56).astype(np.float32)
+        emi[:, :, 0] = np.clip(fire_int * 1.0 + bot_glow * 0.72 + win_breach * 0.85, 0.0, 1.0)
+        emi[:, :, 1] = np.clip(fire_int * 0.34 + bot_glow * 0.36 + win_breach * 0.32, 0.0, 1.0)
+        emi[:, :, 2] = np.clip(fire_int * 0.05 + bot_glow * 0.11 + win_breach * 0.06, 0.0, 1.0)
 
         hmap = 0.50 + 0.08 * n2
         hmap[seam] -= 0.26
@@ -4206,6 +4210,158 @@ def _night_grade_pil_image(img: Image.Image, kind: str, target_size: int) -> Ima
     return out
 
 
+_SKYLINE_BEACON_POINTS: list[dict] = []
+
+
+def _bm_add_coruscant_tower(
+    bm: bmesh.types.BMesh,
+    tx: float,
+    ty: float,
+    z_base: float,
+    w: float,
+    h: float,
+    arch: int,
+    yaw: float,
+    mat_body: int,
+    mat_dark: int,
+    mat_glow_a: int,
+    mat_glow_b: int,
+) -> tuple[float, float, float]:
+    """Build one of 6 authentic Star Wars Episode III Coruscant megastructure archetypes (ZERO cones!).
+
+    Returns the exact world-space (Blender XYZ) antenna/crown tip coordinate for skyline warning beacons.
+    """
+    r = w * 0.5
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    def _rot_off(lx: float, ly: float) -> tuple[float, float]:
+        return (tx + c * lx - s * ly, ty + s * lx + c * ly)
+
+    if arch == 0:
+        # Arch 0: Stepped Trapezoidal Ziggurat Megatower (battered base, 3 setbacks, buttresses, crown slit, mast)
+        bm_add_box(bm, (tx, ty, z_base + h * 0.24), (w * 1.18, w * 1.06, h * 0.48), bevel=w * 0.06, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.58), (w * 0.90, w * 0.84, h * 0.24), bevel=w * 0.05, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.80), (w * 0.64, w * 0.60, h * 0.22), bevel=w * 0.04, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.94), (w * 0.44, w * 0.44, h * 0.08), bevel=w * 0.03, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        # Glowing recessed crown fascia slit (crisp architectural line, never a wide band)
+        bm_add_box(bm, (tx, ty, z_base + h * 0.90), (w * 0.67, w * 0.63, min(0.42, max(0.24, h * 0.004))), bevel=0.0, mat_idx=mat_glow_a, rot_euler=(0, 0, yaw))
+        # 4 corner Art-Deco vertical buttress piers
+        for sx in (-1.0, 1.0):
+            for sy in (-1.0, 1.0):
+                px, py = _rot_off(sx * w * 0.56, sy * w * 0.50)
+                bm_add_box(bm, (px, py, z_base + h * 0.32), (w * 0.14, w * 0.14, h * 0.64), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        mast_h = max(8.0, h * 0.16)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.98 + mast_h * 0.5), r * 0.07, 0.14, mast_h, segments=24, mat_idx=mat_dark)
+        return (tx, ty, z_base + h * 0.98 + mast_h)
+
+    elif arch == 1:
+        # Arch 1: 500 Republica Faceted Observation Monolith (24-seg chamfered shaft, cantilevered gallery, penthouse)
+        prof_shaft = [
+            (r * 1.08, z_base),
+            (r * 1.02, z_base + h * 0.44),
+            (r * 0.94, z_base + h * 0.46),
+            (r * 0.94, z_base + h * 0.50),
+            (r * 1.24, z_base + h * 0.52),
+            (r * 1.24, z_base + h * 0.56),
+            (r * 0.88, z_base + h * 0.59),
+            (r * 0.82, z_base + h * 0.84),
+        ]
+        bm_add_revolved_profile(bm, (tx, ty), prof_shaft, segments=24, mat_idx=mat_body, cap_top=False)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.54), r * 1.27, r * 1.27, min(0.42, max(0.26, h * 0.005)), segments=24, mat_idx=mat_glow_b)
+        # Stepped dark mechanical penthouse & rim ring
+        prof_top = [
+            (r * 0.86, z_base + h * 0.84),
+            (r * 0.86, z_base + h * 0.88),
+            (r * 0.62, z_base + h * 0.90),
+            (r * 0.58, z_base + h * 0.96),
+            (r * 0.34, z_base + h * 0.98),
+            (r * 0.34, z_base + h * 1.02),
+        ]
+        bm_add_revolved_profile(bm, (tx, ty), prof_top, segments=24, mat_idx=mat_dark, cap_bottom=False)
+        mast_h = max(10.0, h * 0.18)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 1.02 + mast_h * 0.5), r * 0.06, 0.12, mast_h, segments=24, mat_idx=mat_dark)
+        return (tx, ty, z_base + h * 1.02 + mast_h)
+
+    elif arch == 2:
+        # Arch 2: Twin-Blade Corporate Citadel (paired beveled slabs, 2 skybridges, glowing central atrium slot)
+        sep = w * 0.34
+        for side in (-1.0, 1.0):
+            px, py = _rot_off(side * sep, 0.0)
+            bh = h * (1.0 if side < 0 else 0.90)
+            bm_add_box(bm, (px, py, z_base + bh * 0.46), (w * 0.36, w * 0.92, bh * 0.92), bevel=w * 0.05, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_base + bh * 0.96), (w * 0.28, w * 0.72, bh * 0.08), bevel=w * 0.03, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        # Two illuminated connecting skybridges
+        for frac in (0.38, 0.68):
+            bm_add_box(bm, (tx, ty, z_base + h * frac), (sep * 2.0, w * 0.32, max(1.6, h * 0.035)), bevel=0.25, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (tx, ty, z_base + h * frac), (sep * 1.9, w * 0.35, min(0.42, max(0.26, h * 0.006))), bevel=0.0, mat_idx=mat_glow_b, rot_euler=(0, 0, yaw))
+        # Dark recessed central spine accented by a razor-thin vertical architectural light slit
+        bm_add_box(bm, (tx, ty, z_base + h * 0.44), (w * 0.16, w * 0.22, h * 0.72), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        slit_w = min(0.32, w * 0.025)
+        bm_add_box(bm, (tx, ty, z_base + h * 0.46), (slit_w, w * 0.24, h * 0.55), bevel=0.0, mat_idx=mat_glow_a, rot_euler=(0, 0, yaw))
+        px_m, py_m = _rot_off(-sep, 0.0)
+        mast_h = max(7.0, h * 0.14)
+        bm_add_cylinder(bm, (px_m, py_m, z_base + h + mast_h * 0.5), r * 0.06, 0.12, mast_h, segments=24, mat_idx=mat_dark)
+        return (px_m, py_m, z_base + h + mast_h)
+
+    elif arch == 3:
+        # Arch 3: Tiered Galactic Concourse Complex (broad terraced base + shallow Senate-style ribbed cupola + twin obelisks)
+        bw = w * 1.48
+        bm_add_box(bm, (tx, ty, z_base + h * 0.22), (bw, bw * 0.92, h * 0.44), bevel=w * 0.08, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.46), bw * 0.56, bw * 0.56, max(1.2, h * 0.04), segments=24, mat_idx=mat_dark)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.44), bw * 0.58, bw * 0.58, min(0.42, max(0.28, h * 0.006)), segments=24, mat_idx=mat_glow_a)
+        # Broad, low-profile ceremonial dome (flatter Senate silhouette, NOT pointy!)
+        dr = bw * 0.44
+        dh = max(5.5, h * 0.14)
+        dome_prof = [
+            (dr, z_base + h * 0.48),
+            (dr * 0.94, z_base + h * 0.48 + dh * 0.35),
+            (dr * 0.76, z_base + h * 0.48 + dh * 0.68),
+            (dr * 0.48, z_base + h * 0.48 + dh * 0.90),
+            (dr * 0.14, z_base + h * 0.48 + dh),
+        ]
+        bm_add_revolved_profile(bm, (tx, ty), dome_prof, segments=24, mat_idx=mat_dark, cap_bottom=False)
+        # Twin flanking obelisk pylons
+        tip_pt = (tx, ty, z_base + h * 0.48 + dh)
+        for side in (-1.0, 1.0):
+            px, py = _rot_off(side * bw * 0.48, 0.0)
+            bm_add_box(bm, (px, py, z_base + h * 0.46), (w * 0.24, w * 0.30, h * 0.92), bevel=w * 0.04, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_base + h * 0.94), (w * 0.16, w * 0.20, h * 0.08), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            if side < 0:
+                tip_pt = (px, py, z_base + h * 0.98)
+        return tip_pt
+
+    elif arch == 4:
+        # Arch 4: Razor-Slender Coruscant Needle Spire (stepped prism shaft, asymmetric fins, glowing vertical spine)
+        bm_add_box(bm, (tx, ty, z_base + h * 0.25), (w * 0.92, w * 0.92, h * 0.50), bevel=w * 0.10, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.62), (w * 0.64, w * 0.64, h * 0.30), bevel=w * 0.08, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.85), (w * 0.40, w * 0.40, h * 0.20), bevel=w * 0.05, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        # Asymmetric vertical blade fin + glowing spine
+        fx, fy = _rot_off(w * 0.34, 0.0)
+        bm_add_box(bm, (fx, fy, z_base + h * 0.46), (w * 0.18, w * 0.62, h * 0.82), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        sx_g, sy_g = _rot_off(-w * 0.34, 0.0)
+        spine_w = min(0.22, w * 0.022)
+        bm_add_box(bm, (sx_g, sy_g, z_base + h * 0.52), (spine_w, spine_w * 1.2, h * 0.48), bevel=0.0, mat_idx=mat_glow_b, rot_euler=(0, 0, yaw))
+        # Stepped finial & slender needle antenna
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.99), w * 0.14, w * 0.08, h * 0.08, segments=24, mat_idx=mat_dark)
+        ant_h = max(12.0, h * 0.22)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 1.03 + ant_h * 0.5), w * 0.05, 0.10, ant_h, segments=24, mat_idx=mat_dark)
+        return (tx, ty, z_base + h * 1.03 + ant_h)
+
+    else:
+        # Arch 5: Cantilevered Landing-Deck Megatower (stepped core + 2 jutting circular sky-landing pads)
+        bm_add_box(bm, (tx, ty, z_base + h * 0.44), (w * 0.96, w * 0.90, h * 0.88), bevel=w * 0.07, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.92), (w * 0.64, w * 0.62, h * 0.12), bevel=w * 0.05, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        for pad_frac, pad_dir in ((0.46, 1.0), (0.72, -1.0)):
+            px, py = _rot_off(pad_dir * w * 0.66, 0.0)
+            pz = z_base + h * pad_frac
+            bm_add_box(bm, _rot_off(pad_dir * w * 0.34, 0.0) + (pz - 0.8,), (w * 0.62, w * 0.32, 1.6), bevel=0.18, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            bm_add_cylinder(bm, (px, py, pz), r * 0.64, r * 0.64, 1.2, segments=24, mat_idx=mat_dark)
+            bm_add_cylinder(bm, (px, py, pz + 0.65), r * 0.66, r * 0.66, 0.32, segments=24, mat_idx=mat_glow_a)
+        mast_h = max(8.0, h * 0.15)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.98 + mast_h * 0.5), r * 0.07, 0.12, mast_h, segments=24, mat_idx=mat_dark)
+        return (tx, ty, z_base + h * 0.98 + mast_h)
+
+
 def build_council_chamber(tex: TextureLibrary, scratch_dir: Path) -> tuple[float, int]:
     print("\n=== Building Zone 3: High Council Chamber (Ref #21) ===")
     if not COUNCIL_BLEND.exists():
@@ -4464,100 +4620,43 @@ def build_council_chamber(tex: TextureLibrary, scratch_dir: Path) -> tuple[float
     finalize_bmesh_object("FX_Council_Order66Embers", bm_embers, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("Council_WindowGuard-colonly", bm_win_col, material=mats["collider"], hide_render=True)
 
-    # 7. Dedicated Luminous Coruscant Panoramic Skyline Assembly outside Council Windows (R=44..78m, clear of fog & adjacent zones!)
-    # Gives 05_council_chamber_night.png a dramatic luminous nocturnal skyline with spire clusters & aerial traffic streaks!
+    # 7. True 3D Foreground Coruscant Megastructures outside Council Windows (R=68..124m)
+    # Removed flat Council_SkylineBackplate & static Council_SkylineTraffic so the Council opens
+    # straight onto outer 3D towers, live MultiMesh traffic rivers, and the 4K GPU storm skybox!
     COUNCIL_CX, COUNCIL_CY = 0.0, 42.0
-    bm_sky_bp = bmesh.new()
-    uv_bp = bm_sky_bp.loops.layers.uv.verify()
-    bp_segs = 64
-    bp_r = 76.0
-    bp_z0, bp_z1 = -32.0, 46.0
-    bp_deg0, bp_deg1 = -5.0, 185.0
-    r_bot, r_top = [], []
-    for i in range(bp_segs + 1):
-        ang = math.radians(bp_deg0 + (bp_deg1 - bp_deg0) * (i / bp_segs))
-        ca, sa = math.cos(ang), math.sin(ang)
-        r_bot.append(bm_sky_bp.verts.new((COUNCIL_CX + ca * bp_r, COUNCIL_CY + sa * bp_r, bp_z0)))
-        r_top.append(bm_sky_bp.verts.new((COUNCIL_CX + ca * bp_r, COUNCIL_CY + sa * bp_r, bp_z1)))
-    for i in range(bp_segs):
-        u0 = i / bp_segs
-        u1 = (i + 1) / bp_segs
-        f = bm_sky_bp.faces.new((r_bot[i], r_top[i], r_top[i + 1], r_bot[i + 1]))
-        f.material_index = 8
-        for lp, uv in zip(f.loops, [(u0, 0.0), (u0, 1.0), (u1, 1.0), (u1, 0.0)]):
-            lp[uv_bp].uv = uv
-    finalize_bmesh_object("Council_SkylineBackplate", bm_sky_bp, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
-
-    # Sculpted 3D mid-foreground Art-Deco Coruscant spire clusters framing the panoramic windows (R=48..68m, >=24 segs!)
     bm_sky_tw = bmesh.new()
     rng_c = random.Random(2166)
-    n_c_towers = 26
+    n_c_towers = 24
     for idx_t in range(n_c_towers):
         t_frac = (idx_t + 0.5) / n_c_towers
-        ang = math.radians(-8.0 + 196.0 * t_frac + rng_c.uniform(-2.2, 2.2))
-        rad = rng_c.uniform(49.0, 67.5)
+        ang = math.radians(-10.0 + 200.0 * t_frac + rng_c.uniform(-2.0, 2.0))
+        rad = rng_c.uniform(68.0, 124.0)
         tx = COUNCIL_CX + math.cos(ang) * rad
         ty = COUNCIL_CY + math.sin(ang) * rad
-        # Keep dramatic sky breathing gaps in upper arches by staggering tall spires with lower terrace clusters
         is_hero_spire = (idx_t % 3 != 1)
-        w = rng_c.uniform(4.6, 8.2) if is_hero_spire else rng_c.uniform(6.2, 9.8)
-        z_bot_t = -36.0
-        z_top_t = rng_c.uniform(11.5, 25.5) if is_hero_spire else rng_c.uniform(2.5, 10.5)
+        w = rng_c.uniform(8.2, 13.5) if is_hero_spire else rng_c.uniform(10.5, 16.0)
+        z_bot_t = -48.0
+        # Vary skyline height so upper arched windows reveal dramatic stormy cloud skies!
+        z_top_t = rng_c.uniform(12.0, 28.0) if is_hero_spire else rng_c.uniform(2.0, 11.5)
         h_t = z_top_t - z_bot_t
-        yaw_t = ang + rng_c.uniform(-0.4, 0.4)
-        arche = idx_t % 3
-        if arche == 0:
-            # Stepped Art-Deco setback tower + glowing spire crown + slender 24-seg antenna
-            bm_add_box(bm_sky_tw, (tx, ty, z_bot_t + h_t * 0.42), (w, w, h_t * 0.84), bevel=w * 0.08, mat_idx=9, rot_euler=(0, 0, yaw_t))
-            bm_add_box(bm_sky_tw, (tx, ty, z_bot_t + h_t * 0.90), (w * 0.62, w * 0.62, h_t * 0.20), bevel=w * 0.06, mat_idx=9, rot_euler=(0, 0, yaw_t))
-            bm_add_cylinder(bm_sky_tw, (tx, ty, z_top_t + 3.2), w * 0.14, 0.10, 6.4, segments=24, mat_idx=10)
-        elif arche == 1:
-            # Sleek fluted Art-Deco cylindrical Coruscant observation spire (lit office floors up to 88% height!)
-            r_t = w * 0.40
-            lo_p = [(r_t * 1.02, z_bot_t), (r_t * 0.96, z_bot_t + h_t * 0.60), (r_t * 1.06, z_bot_t + h_t * 0.64), (r_t * 0.82, z_bot_t + h_t * 0.68), (r_t * 0.78, z_bot_t + h_t * 0.90)]
-            hi_p = [(r_t * 0.78, z_bot_t + h_t * 0.90), (r_t * 0.52, z_top_t + 0.4), (r_t * 0.14, z_top_t + 2.4), (0.07, z_top_t + 7.2)]
-            bm_add_revolved_profile(bm_sky_tw, (tx, ty), lo_p, segments=24, mat_idx=9, cap_top=False)
-            bm_add_revolved_profile(bm_sky_tw, (tx, ty), hi_p, segments=24, mat_idx=10, cap_bottom=False)
-        else:
-            # Twin-fin corporate needle spire with segmented luminous Art-Deco crown accent
-            bm_add_box(bm_sky_tw, (tx, ty, z_bot_t + h_t * 0.50), (w * 0.70, w * 1.05, h_t), bevel=w * 0.08, mat_idx=9, rot_euler=(0, 0, yaw_t))
-            bm_add_cylinder(bm_sky_tw, (tx, ty, z_top_t + 4.0), w * 0.12, 0.08, 8.0, segments=24, mat_idx=10)
-            # Subtle segmented warm-amber or cool-cyan Art-Deco crown accent bands facing Council Chamber
-            in_dx = (COUNCIL_CX - tx) / max(rad, 1.0)
-            in_dy = (COUNCIL_CY - ty) / max(rad, 1.0)
-            for seg_k in range(3):
-                bm_add_box(
-                    bm_sky_tw,
-                    (tx + in_dx * (w * 0.54), ty + in_dy * (w * 0.54), z_top_t - 2.2 - seg_k * 3.4),
-                    (0.14, 0.14, 2.2),
-                    bevel=0.0,
-                    mat_idx=12 if (idx_t % 2 == 0) else 11,
-                    rot_euler=(0, 0, ang),
-                )
+        yaw_t = ang + rng_c.uniform(-0.35, 0.35)
+        arche = [0, 1, 2, 4, 5, 3][idx_t % 6]
+        _bm_add_coruscant_tower(
+            bm_sky_tw,
+            tx,
+            ty,
+            z_bot_t,
+            w,
+            h_t,
+            arche,
+            yaw_t,
+            mat_body=9,
+            mat_dark=10,
+            mat_glow_a=11,
+            mat_glow_b=12 if (idx_t % 2 == 0) else 11,
+        )
     apply_box_uv(bm_sky_tw, 0.045)
     finalize_bmesh_object("Council_SkylineTowers", bm_sky_tw, materials=mat_list, smooth_angle_deg=34.0, uv_scale=None)
-
-    # Sweeping 3D aerial speeder traffic lanes outside Council panoramic windows (R=42..64m!)
-    bm_c_tr = bmesh.new()
-    c_lanes = [
-        (43.0, -1.8, 34, 11),
-        (46.5, 1.6, 32, 12),
-        (51.0, 4.8, 36, 13),
-        (56.0, 0.4, 38, 11),
-        (60.5, 7.6, 30, 12),
-        (64.0, -4.5, 34, 13),
-    ]
-    for l_rad, l_z, n_cars, l_mat in c_lanes:
-        for ci in range(n_cars):
-            a_c = math.radians(-10.0 + 200.0 * (ci / float(n_cars)) + rng_c.uniform(-1.8, 1.8))
-            cx_c = COUNCIL_CX + math.cos(a_c) * l_rad
-            cy_c = COUNCIL_CY + math.sin(a_c) * l_rad
-            cz_c = l_z + math.sin(a_c * 3.0) * 1.45 + rng_c.uniform(-0.65, 0.65)
-            dash_len = rng_c.uniform(0.95, 2.35)
-            dash_h = rng_c.uniform(0.065, 0.115)
-            bm_add_box(bm_c_tr, (cx_c, cy_c, cz_c), (0.09, dash_len, dash_h), bevel=0.0, mat_idx=l_mat, rot_euler=(0.0, 0.0, a_c))
-    apply_box_uv(bm_c_tr, 0.5)
-    finalize_bmesh_object("Council_SkylineTraffic", bm_c_tr, materials=mat_list, uv_scale=None)
 
     shift_scene_meshes(0.0, DY_NORTH, 0.0)
     return export_glb(ENV_DIR / "temple_council_chamber.glb")
@@ -5433,17 +5532,17 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
             lp[uv_zig].uv = ((co.x + co.y) * 0.08, co.z * 0.05)
     finalize_bmesh_object("Temple_BurningZiggurat_Spires", bm_zig, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
 
-    # Translucent Fiery Orange Order 66 Smoke & Flame Plumes rising from Ziggurat Battlements (EXACT Ref #0! FX_ = zero col!)
+    # Translucent Fiery Orange Order 66 Smoke & Flame Plumes rising tall around the 5 Ziggurat Spires (FX_ = zero col!)
     bm_plumes = bmesh.new()
     uv_pl = bm_plumes.loops.layers.uv.verify()
     plume_specs = [
-        (-8.5, -13.5, 42.0 + ZIG_Z_OFF, 13.0, 18.0, 15.0),
-        (0.0, -14.2, 42.2 + ZIG_Z_OFF, 16.0, 22.0, -8.0),
-        (9.2, -13.0, 42.0 + ZIG_Z_OFF, 14.0, 19.0, 22.0),
-        (-12.0, -5.0, 42.2 + ZIG_Z_OFF, 15.0, 21.0, 68.0),
-        (12.2, -4.5, 42.2 + ZIG_Z_OFF, 15.0, 20.0, -62.0),
-        (-3.5, -4.0, 42.5 + ZIG_Z_OFF, 18.0, 26.0, 42.0),
-        (4.5, 3.0, 42.4 + ZIG_Z_OFF, 17.0, 24.0, -35.0),
+        (-9.0, -13.8, 42.0 + ZIG_Z_OFF, 15.0, 24.0, 15.0),
+        (0.0, -14.6, 42.2 + ZIG_Z_OFF, 19.0, 32.0, -8.0),
+        (9.4, -13.2, 42.0 + ZIG_Z_OFF, 16.0, 26.0, 22.0),
+        (-12.2, -5.0, 42.2 + ZIG_Z_OFF, 17.0, 28.0, 68.0),
+        (12.4, -4.5, 42.2 + ZIG_Z_OFF, 17.0, 27.0, -62.0),
+        (-3.6, -3.8, 42.5 + ZIG_Z_OFF, 21.0, 34.0, 42.0),
+        (4.8, 3.2, 42.4 + ZIG_Z_OFF, 20.0, 31.0, -35.0),
     ]
     for px, py, pz, pw, ph, yaw_d in plume_specs:
         # Crossed billboard cards (2 intersecting soft alpha-blended sheets so plumes look volumetric from EVERY angle!)
@@ -5453,239 +5552,171 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
             dy = math.sin(ang) * (pw * 0.5)
             v0 = bm_plumes.verts.new((px - dx, py - dy, pz))
             v1 = bm_plumes.verts.new((px + dx, py + dy, pz))
-            v2 = bm_plumes.verts.new((px + dx * 1.15, py + dy * 1.15, pz + ph))
-            v3 = bm_plumes.verts.new((px - dx * 1.15, py - dy * 1.15, pz + ph))
+            v2 = bm_plumes.verts.new((px + dx * 1.18, py + dy * 1.18, pz + ph))
+            v3 = bm_plumes.verts.new((px - dx * 1.18, py - dy * 1.18, pz + ph))
             f = bm_plumes.faces.new((v0, v1, v2, v3))
             f.material_index = 15
-            # Note: in PIL, yy=0 is top (smoke) -> Blender V=1.0; yy=H is bottom (flames) -> Blender V=0.0!
             for lp, uv in zip(f.loops, [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
                 lp[uv_pl].uv = uv
     finalize_bmesh_object("FX_Ziggurat_FireSmokePlumes", bm_plumes, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
 
     # -------------------------------------------------------------------------
-    # C. 360° Layered Coruscant Night Skyline (155m-425m! Refs #0, #2, #3, #21!)
-    # Push ALL skyscrapers far away! North arc = ultra-slender misty needle spires for Ref #21 Council view!
+    # C. Dense 3D Coruscant Ecumenopolis City-Canyon Blanket + 168 Megatowers (148m-520m!)
+    # Removed sky-blocking Distant_Coruscant_CloudSkyDome, CloudMist & static TrafficLanes so
+    # Godot's 4K seamless skybox, world-space tower shader, and 260 live GPU speeders shine!
     # -------------------------------------------------------------------------
-    bm_sky = bmesh.new()
+    global _SKYLINE_BEACON_POINTS
+    _SKYLINE_BEACON_POINTS = []
     rng = random.Random(6609)
 
-    # Lower Coruscant dark tiered city canyon plateaus (Z = -52m..-22m, realistic dark urban sprawl with faint grid)
-    bm_add_cylinder(bm_sky, (0.0, 0.0, -46.0), 445.0, 445.0, 4.0, segments=48, mat_idx=10)
-    # Tiered lower urban canyon blocks around the Temple perimeter (R = 88..175m, low height Z = -46..-12m, Ref #0 & #3!)
-    for i in range(48):
-        ang = (2.0 * math.pi * i / 48.0) + rng.uniform(-0.04, 0.04)
-        rad = rng.uniform(92.0, 155.0)
+    bm_floor = bmesh.new()
+    # Interlocking dense Art-Deco lower/mid-rise urban megablocks (strictly outside Temple/Causeway/LAAT/Memorial footprint)
+    block_centers: list[tuple[float, float, float]] = []
+    for _attempt in range(380):
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        rad = rng.uniform(96.0, 420.0)
         bx = math.cos(ang) * rad
         by = math.sin(ang) * rad
-        if math.hypot(bx, by - 42.0) < 95.0:
+        if -92.0 <= bx <= 92.0 and -102.0 <= by <= 76.0:
             continue
-        if by < -18.0 and abs(bx) < 96.0:
-            continue
-        bw = rng.uniform(18.0, 36.0)
-        bd = rng.uniform(18.0, 34.0)
-        bh = rng.uniform(18.0, 34.0)
-        bm_add_box(bm_sky, (bx, by, -46.0 + bh * 0.5), (bw, bd, bh), bevel=0.8, mat_idx=6, rot_euler=(0, 0, ang))
+        bw = rng.uniform(18.0, 42.0)
+        bd = rng.uniform(18.0, 40.0)
+        bh = rng.uniform(22.0, 52.0)  # Z from -62 .. -10m (stays cleanly below Terrace Z=0!)
+        yaw_b = rng.uniform(-0.18, 0.18) + (math.pi * 0.5 if rng.random() < 0.5 else 0.0)
+        bm_add_box(bm_floor, (bx, by, -62.0 + bh * 0.5), (bw, bd, bh), bevel=0.75, mat_idx=6, rot_euler=(0, 0, yaw_b))
+        # Stepped upper rooftop terrace cap (50% of blocks)
+        if rng.random() < 0.55:
+            bm_add_box(bm_floor, (bx, by, -62.0 + bh + 2.8), (bw * 0.66, bd * 0.64, 5.6), bevel=0.45, mat_idx=10, rot_euler=(0, 0, yaw_b))
+        block_centers.append((bx, by, -62.0 + bh * 0.72))
+        if len(block_centers) >= 272:
+            break
 
-    # Build 3 deep parallax rings of authentic Coruscant skyscrapers (155m .. 425m!)
+    # Glowing warm-amber sunken avenue/boulevard canyon strips weaving between blocks (Z = -48..-34m)
+    for av_i in range(44):
+        ang = (2.0 * math.pi * av_i / 44.0) + rng.uniform(-0.04, 0.04)
+        rad = rng.uniform(122.0, 355.0)
+        ax = math.cos(ang) * rad
+        ay = math.sin(ang) * rad
+        if -96.0 <= ax <= 96.0 and -108.0 <= ay <= 80.0:
+            continue
+        av_len = rng.uniform(44.0, 108.0)
+        av_z = rng.uniform(-48.0, -34.0)
+        bm_add_box(bm_floor, (ax, ay, av_z), (av_len, rng.uniform(1.2, 2.6), 0.75), bevel=0.0, mat_idx=5 if av_i % 3 != 0 else 13, rot_euler=(0, 0, ang + math.pi * 0.5))
+
+    # Elevated skybridge ribbons linking nearby megablocks
+    bridges_added = 0
+    for i in range(0, len(block_centers) - 1, 4):
+        x0, y0, z0 = block_centers[i]
+        x1, y1, z1 = block_centers[i + 1]
+        d = math.hypot(x1 - x0, y1 - y0)
+        if 26.0 <= d <= 72.0:
+            mx, my, mz = (x0 + x1) * 0.5, (y0 + y1) * 0.5, min(z0, z1)
+            ba = math.atan2(y1 - y0, x1 - x0)
+            bm_add_box(bm_floor, (mx, my, mz), (d, 2.6, 1.4), bevel=0.2, mat_idx=10, rot_euler=(0, 0, ba))
+            bm_add_box(bm_floor, (mx, my, mz - 0.55), (d, 2.9, 0.45), bevel=0.0, mat_idx=5, rot_euler=(0, 0, ba))
+            bridges_added += 1
+            if bridges_added >= 48:
+                break
+
+    apply_box_uv(bm_floor, 0.018)
+    finalize_bmesh_object("Coruscant_CityFloor_Blocks", bm_floor, materials=mat_list, smooth_angle_deg=34.0, uv_scale=None)
+
+    # 3 deep parallax rings of authentic Star Wars megastructure towers (168 total, R = 148..520m, ZERO rocket cones!)
+    bm_sky = bmesh.new()
     tower_specs = []
-    # Ring 1: Mid-distant Art-Deco Skyline (R = 158..228m, 44 towers)
-    for i in range(44):
-        ang = (2.0 * math.pi * i / 44.0) + rng.uniform(-0.035, 0.035)
-        rad = rng.uniform(158.0, 226.0)
+    # Ring 1: Mid-distant hero Coruscant megatowers (R = 148..236m, 52 towers)
+    for i in range(52):
+        ang = (2.0 * math.pi * i / 52.0) + rng.uniform(-0.032, 0.032)
+        rad = rng.uniform(148.0, 236.0)
         tx = math.cos(ang) * rad
         ty = math.sin(ang) * rad
-        # North arc facing High Council Chamber (Y > +42): push >= 225m from Council center (0, 42)
-        # AND enforce razor-slender Ref #21 needle-spire silhouettes whose tips stay gracefully framed
-        # in the lower panoramic window so the upper arched windows reveal dramatic churning storm clouds!
-        is_north_council_arc = ty > 48.0 and abs(tx) < 195.0
+        is_north_council_arc = ty > 52.0 and abs(tx) < 215.0
         if is_north_council_arc:
-            # Thin density slightly in North arc so wide stormy cloud expanses breathe between needle spires!
             if i % 3 == 1:
                 continue
-            d_council = math.hypot(tx, ty - 42.0)
-            if d_council < 228.0:
-                scale_push = 232.0 / max(d_council, 1.0)
-                tx *= scale_push
-                ty = 42.0 + (ty - 42.0) * scale_push
-            w = rng.uniform(5.5, 9.8)  # Razor-slender Ref #21 needle spires!
-            h = rng.uniform(64.0, 92.0)  # Top at Z=16..44m (needle tip ~Z=32..66m -> clean upper arches!)
-            archetype = 4
+            d_council = math.hypot(tx, ty - 52.0)
+            if d_council < 235.0:
+                sp = 240.0 / max(d_council, 1.0)
+                tx *= sp
+                ty = 52.0 + (ty - 52.0) * sp
+            w = rng.uniform(10.5, 16.5)
+            h = rng.uniform(76.0, 110.0)
+            archetype = 4 if (i % 2 == 0) else 1
         else:
-            w = rng.uniform(13.0, 23.0)
-            # Keep clean sky gap across the entire ENE Venator silhouette corridor (-8°..34°) so NO spire pokes across its wings!
-            az_deg = math.degrees(math.atan2(ty + 48.0, tx + 23.0))
-            if -8.0 <= az_deg <= 34.0:
-                h = rng.uniform(50.0, 74.0)
+            w = rng.uniform(15.0, 25.0)
+            az_deg = math.degrees(math.atan2(ty + 58.0, tx + 26.8))
+            if -10.0 <= az_deg <= 36.0:
+                h = rng.uniform(54.0, 96.0)  # Cap Z_top <= 64m inside Venator sky corridor!
             else:
-                h = rng.uniform(95.0, 175.0)
-            archetype = i % 5
+                h = rng.uniform(96.0, 185.0)
+            archetype = i % 6
         tower_specs.append((tx, ty, w, h, archetype, rng.uniform(0.0, math.pi), is_north_council_arc))
 
-    # Ring 2: Far monumental horizon skyline (R = 238..338m, 54 towers)
-    for i in range(54):
-        ang = (2.0 * math.pi * i / 54.0) + rng.uniform(-0.04, 0.04)
-        rad = rng.uniform(238.0, 336.0)
+    # Ring 2: Far monumental horizon skyline (R = 248..368m, 68 towers)
+    for i in range(68):
+        ang = (2.0 * math.pi * i / 68.0) + rng.uniform(-0.035, 0.035)
+        rad = rng.uniform(248.0, 368.0)
         tx = math.cos(ang) * rad
         ty = math.sin(ang) * rad
-        is_north = ty > 55.0 and abs(tx) < 265.0
-        az_deg = math.degrees(math.atan2(ty + 48.0, tx + 23.0))
+        is_north = ty > 58.0 and abs(tx) < 285.0
+        az_deg = math.degrees(math.atan2(ty + 58.0, tx + 26.8))
         if is_north:
             if i % 2 == 1:
                 continue
-            w = rng.uniform(6.5, 11.5)
-            h = rng.uniform(76.0, 114.0)  # Slender distant horizon needles (Z_top~28..66m, tip~46..93m @ 300m!)
-            archetype = 4
+            w = rng.uniform(12.0, 20.0)
+            h = rng.uniform(86.0, 128.0)
+            archetype = [0, 1, 4, 2][i % 4]
         else:
-            w = rng.uniform(18.0, 32.0)
-            h = rng.uniform(68.0, 96.0) if (-8.0 <= az_deg <= 34.0) else rng.uniform(130.0, 235.0)
-            archetype = (i + 2) % 5
+            w = rng.uniform(20.0, 34.0)
+            h = rng.uniform(68.0, 108.0) if (-10.0 <= az_deg <= 36.0) else rng.uniform(130.0, 240.0)
+            archetype = (i + 2) % 6
         tower_specs.append((tx, ty, w, h, archetype, rng.uniform(0.0, math.pi), is_north))
 
-    # Ring 3: Extreme distant misty horizon needles (R = 348..422m, 36 dark silhouette spires!)
-    for i in range(36):
-        ang = (2.0 * math.pi * i / 36.0) + rng.uniform(-0.045, 0.045)
-        rad = rng.uniform(348.0, 420.0)
+    # Ring 3: Extreme distant misty horizon megatowers (R = 380..520m, 48 towers)
+    for i in range(48):
+        ang = (2.0 * math.pi * i / 48.0) + rng.uniform(-0.04, 0.04)
+        rad = rng.uniform(380.0, 520.0)
         tx = math.cos(ang) * rad
         ty = math.sin(ang) * rad
-        is_north = ty > 60.0 and abs(tx) < 310.0
-        az_deg = math.degrees(math.atan2(ty + 48.0, tx + 23.0))
+        is_north = ty > 64.0 and abs(tx) < 340.0
+        az_deg = math.degrees(math.atan2(ty + 58.0, tx + 26.8))
+        w = rng.uniform(22.0, 38.0)
         if is_north:
-            w = rng.uniform(8.0, 14.0)
-            h = rng.uniform(88.0, 128.0)  # Far misty horizon needles below upper storm clouds!
+            h = rng.uniform(98.0, 140.0)
         else:
-            w = rng.uniform(14.0, 24.0)
-            h = rng.uniform(82.0, 114.0) if (-8.0 <= az_deg <= 34.0) else rng.uniform(155.0, 265.0)
-        tower_specs.append((tx, ty, w, h, 4, rng.uniform(0.0, math.pi), True))
+            h = rng.uniform(76.0, 114.0) if (-10.0 <= az_deg <= 36.0) else rng.uniform(155.0, 265.0)
+        archetype = [0, 1, 3, 4, 2, 5][i % 6]
+        tower_specs.append((tx, ty, w, h, archetype, rng.uniform(0.0, math.pi), True))
 
-    z_base_city = -48.0
-    for tx, ty, w, h, arch, yaw, dark_needle in tower_specs:
-        r = w * 0.5
-        # Notice: North Council-facing distant spires stay sleek dark atmospheric silhouettes (mostly mat 10 + faint lit core!)
-        body_mat = 10 if (dark_needle and rng.random() < 0.68) else 6
-        if arch == 0:
-            # Archetype 0: Iconic Ref #3 Coruscant Rounded Bullet-Dome Ogive Spire (unlit dark crown cap!)
-            lower_prof = [
-                (r * 1.06, z_base_city),
-                (r * 1.00, z_base_city + h * 0.62),
-                (r * 0.92, z_base_city + h * 0.74),
-            ]
-            crown_prof = [
-                (r * 0.92, z_base_city + h * 0.74),
-                (r * 0.72, z_base_city + h * 0.86),
-                (r * 0.40, z_base_city + h * 0.95),
-                (r * 0.08, z_base_city + h * 1.02),
-            ]
-            bm_add_revolved_profile(bm_sky, (tx, ty), lower_prof, segments=24, mat_idx=body_mat, cap_top=False)
-            bm_add_revolved_profile(bm_sky, (tx, ty), crown_prof, segments=24, mat_idx=10, cap_bottom=False)
-            # Slender top antenna needle
-            bm_add_cylinder(bm_sky, (tx, ty, z_base_city + h * 1.10), r * 0.06, 0.14, h * 0.18, segments=24, mat_idx=10)
-        elif arch == 1:
-            # Archetype 1: Art-Deco Stepped Setback Skyscraper + Dark Crown & Needle Spire
-            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.30), (w, w, h * 0.60), bevel=w * 0.08, mat_idx=body_mat, rot_euler=(0, 0, yaw))
-            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.68), (w * 0.72, w * 0.72, h * 0.30), bevel=w * 0.06, mat_idx=body_mat, rot_euler=(0, 0, yaw))
-            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.89), (w * 0.42, w * 0.42, h * 0.20), bevel=w * 0.04, mat_idx=10, rot_euler=(0, 0, yaw))
-            bm_add_cylinder(bm_sky, (tx, ty, z_base_city + h * 1.08), r * 0.10, 0.18, h * 0.22, segments=24, mat_idx=10)
-        elif arch == 2:
-            # Archetype 2: Sleek Fluted Observation Ring Tower (Ref #3!)
-            prof_body = [
-                (r * 1.02, z_base_city),
-                (r * 0.94, z_base_city + h * 0.46),
-                (r * 1.12, z_base_city + h * 0.49),
-                (r * 1.12, z_base_city + h * 0.53),
-                (r * 0.82, z_base_city + h * 0.56),
-                (r * 0.74, z_base_city + h * 0.84),
-            ]
-            prof_top = [
-                (r * 0.74, z_base_city + h * 0.84),
-                (r * 0.88, z_base_city + h * 0.88),
-                (r * 0.46, z_base_city + h * 0.96),
-                (r * 0.10, z_base_city + h * 1.12),
-            ]
-            bm_add_revolved_profile(bm_sky, (tx, ty), prof_body, segments=24, mat_idx=body_mat, cap_top=False)
-            bm_add_revolved_profile(bm_sky, (tx, ty), prof_top, segments=24, mat_idx=10, cap_bottom=False)
-        elif arch == 3:
-            # Archetype 3: Twin-Fin Art-Deco Corporate Citadel
-            bm_add_box(bm_sky, (tx, ty, z_base_city + h * 0.44), (w * 0.72, w * 1.12, h * 0.88), bevel=w * 0.08, mat_idx=body_mat, rot_euler=(0, 0, yaw))
-            for fs in (-1.0, 1.0):
-                fx = tx + math.cos(yaw) * fs * w * 0.46
-                fy = ty + math.sin(yaw) * fs * w * 0.46
-                bm_add_box(bm_sky, (fx, fy, z_base_city + h * 0.38), (w * 0.30, w * 0.62, h * 0.76), bevel=w * 0.05, mat_idx=10, rot_euler=(0, 0, yaw))
-            bm_add_cylinder(bm_sky, (tx, ty, z_base_city + h * 0.98), r * 0.18, 0.22, h * 0.26, segments=24, mat_idx=10)
-        else:
-            # Archetype 4: Razor-Slender Tapered Monolithic Coruscant Needle Spire (EXACT Ref #21!)
-            prof_lo = [
-                (r * 1.05, z_base_city),
-                (r * 0.78, z_base_city + h * 0.42),
-                (r * 0.56, z_base_city + h * 0.72),
-            ]
-            prof_hi = [
-                (r * 0.56, z_base_city + h * 0.72),
-                (r * 0.32, z_base_city + h * 0.90),
-                (r * 0.10, z_base_city + h * 1.08),
-                (0.14, z_base_city + h * 1.24),
-            ]
-            bm_add_revolved_profile(bm_sky, (tx, ty), prof_lo, segments=24, mat_idx=body_mat, cap_top=False)
-            bm_add_revolved_profile(bm_sky, (tx, ty), prof_hi, segments=24, mat_idx=10, cap_bottom=False)
-            # Signature Ref #21 asymmetrical vertical fin-blade along needle spire
-            bm_add_box(bm_sky, (tx + math.cos(yaw) * r * 0.38, ty + math.sin(yaw) * r * 0.38, z_base_city + h * 0.56), (r * 0.32, r * 0.85, h * 0.72), bevel=0.2, mat_idx=10, rot_euler=(0, 0, yaw))
+    z_base_city = -58.0
+    beacon_candidates: list[tuple[float, dict]] = []
+    for idx_tw, (tx, ty, w, h, arch, yaw, dark_needle) in enumerate(tower_specs):
+        body_mat = 6
+        glow_a = 13
+        glow_b = 5 if (idx_tw % 3 == 0) else 14
+        tip_x, tip_y, tip_z = _bm_add_coruscant_tower(
+            bm_sky,
+            tx,
+            ty,
+            z_base_city,
+            w,
+            h,
+            arch,
+            yaw,
+            mat_body=body_mat,
+            mat_dark=10,
+            mat_glow_a=glow_a,
+            mat_glow_b=glow_b,
+        )
+        color_sel = 0.25 if (idx_tw % 5 < 3) else (0.72 if (idx_tw % 5 == 3) else 0.92)
+        beacon_candidates.append((tip_z, {"pos": to_godot(tip_x, tip_y, tip_z + 0.6), "phase": round((idx_tw * 0.37) % 1.0, 3), "color_sel": color_sel}))
 
-    # Fine distant architectural UV scale so micro-windows read as razor-crisp tiny specks!
+    # Export the ~85 tallest hero spire tips to temple_layout.json for exact MultiMesh beacon placement
+    beacon_candidates.sort(key=lambda pair: pair[0], reverse=True)
+    _SKYLINE_BEACON_POINTS = [item[1] for item in beacon_candidates[:86]]
+
     apply_box_uv(bm_sky, 0.014)
     finalize_bmesh_object("Coruscant_NightSkyline_Towers", bm_sky, materials=mat_list, smooth_angle_deg=34.0, uv_scale=None)
-
-    # -------------------------------------------------------------------------
-    # D. Delicate Curved Distant Speeder-Traffic Light Lanes (Refs #0, #3, #21! Distant_ = zero col!)
-    # Finer, shorter, softer distant sky-highway streams (exact Ref #21 right window!)
-    # -------------------------------------------------------------------------
-    bm_tr = bmesh.new()
-    lane_specs = [
-        (210.0, 1.5, 44, 13),
-        (232.0, 9.5, 38, 14),
-        (258.0, 16.5, 46, 13),
-        (285.0, 5.5, 50, 13),
-        (318.0, 22.0, 38, 14),
-        (242.0, -5.5, 42, 13),
-    ]
-    for l_rad, l_z, n_cars, l_mat in lane_specs:
-        for c_i in range(n_cars):
-            a_c = (2.0 * math.pi * c_i / n_cars) + rng.uniform(-0.035, 0.035)
-            cx_c = math.cos(a_c) * l_rad
-            cy_c = math.sin(a_c) * l_rad + 14.0
-            cz_c = l_z + math.sin(a_c * 3.0) * 3.2 + rng.uniform(-1.8, 1.8)
-            # Fine, delicate distant horizontal speeder streak (NO chunky neon pills!)
-            dash_len = rng.uniform(0.75, 1.75)
-            dash_h = rng.uniform(0.065, 0.115)
-            bm_add_box(bm_tr, (cx_c, cy_c, cz_c), (0.10, dash_len, dash_h), bevel=0.0, mat_idx=l_mat, rot_euler=(0.0, 0.0, a_c))
-    apply_box_uv(bm_tr, 0.5)
-    finalize_bmesh_object("Distant_Coruscant_TrafficLanes", bm_tr, materials=mat_list, uv_scale=None)
-
-    # -------------------------------------------------------------------------
-    # E. 360° Stormy Nocturnal Coruscant Sky Dome + Seamless Feathered Horizon Cloud-Mist Ring (EXACT Ref #21 & #0!)
-    # -------------------------------------------------------------------------
-    bm_dome = bmesh.new()
-    bm_add_uv_sphere(bm_dome, (0.0, 10.0, 10.0), 475.0, segments=72, rings=36, mat_idx=11, invert_normals=True)
-    finalize_bmesh_object("Distant_Coruscant_CloudSkyDome", bm_dome, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
-
-    # Seamless high-segment lower-chasm mist band sitting BEHIND Ring 1 spires (R=282m, Z=-52..+22m)
-    # so foreground needle spires read crisp & dark while Ring 2/3 spire bases dissolve naturally into storm mist!
-    bm_mist = bmesh.new()
-    uv_m = bm_mist.loops.layers.uv.verify()
-    for m_rad, m_z0, m_z1, u_rep in ((282.0, -52.0, 22.0, 4.0),):
-        m_segs = 72
-        r_bot, r_top = [], []
-        for s in range(m_segs + 1):
-            ang = 2.0 * math.pi * (s / m_segs)
-            ca, sa = math.cos(ang), math.sin(ang)
-            r_bot.append(bm_mist.verts.new((ca * m_rad, 15.0 + sa * m_rad, m_z0)))
-            r_top.append(bm_mist.verts.new((ca * m_rad, 15.0 + sa * m_rad, m_z1)))
-        for s in range(m_segs):
-            u0 = (s / m_segs) * u_rep
-            u1 = ((s + 1) / m_segs) * u_rep
-            f = bm_mist.faces.new((r_bot[s], r_top[s], r_top[s + 1], r_bot[s + 1]))
-            f.material_index = 12
-            for lp, uv in zip(f.loops, [(u0, 0.0), (u0, 1.0), (u1, 1.0), (u1, 0.0)]):
-                lp[uv_m].uv = uv
-    finalize_bmesh_object("Distant_Coruscant_CloudMist", bm_mist, materials=mat_list, smooth_angle_deg=180.0, uv_scale=None)
 
     return export_glb(ENV_DIR / "temple_terrace_skyline.glb")
 
@@ -7152,8 +7183,22 @@ def build_layout_manifest() -> dict:
         for k, v in camera_views_blender.items()
     }
 
+    beacon_pts = list(_SKYLINE_BEACON_POINTS)
+    if not beacon_pts:
+        # Deterministic fallback ring if --only layout ran without rebuilding terrace
+        rng_b = random.Random(6610)
+        for bi in range(84):
+            ba = 2.0 * math.pi * bi / 84.0
+            br = rng_b.uniform(165.0, 420.0)
+            bz = rng_b.uniform(42.0, 165.0)
+            beacon_pts.append({
+                "pos": to_godot(math.cos(ba) * br, math.sin(ba) * br, bz),
+                "phase": round((bi * 0.37) % 1.0, 3),
+                "color_sel": 0.25 if (bi % 5 < 3) else (0.72 if (bi % 5 == 3) else 0.92),
+            })
+
     manifest = {
-        "version": "1.9.0",
+        "version": "1.10.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,
@@ -7265,6 +7310,7 @@ def build_layout_manifest() -> dict:
             },
         ],
         "explore_npcs": explore_npcs,
+        "skyline_beacon_points": beacon_pts,
         "holomap_center": holomap_center,
         "camera_views": camera_views,
     }
@@ -7330,6 +7376,7 @@ def _setup_night_world_and_camera(
     vol_anisotropy: float = 0.58,
     vol_end: float = 120.0,
     bloom_strength: float = 0.28,
+    pano_path: Path | None = None,
 ) -> None:
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
@@ -7367,7 +7414,18 @@ def _setup_night_world_and_camera(
     nt = world.node_tree
     bg = nt.nodes.get("Background")
     w_out = nt.nodes.get("World Output")
-    if bg:
+    if bg and pano_path is not None and pano_path.is_file():
+        tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(-90.0))
+        env_tex = nt.nodes.new("ShaderNodeTexEnvironment")
+        env_img = bpy.data.images.load(str(pano_path), check_existing=True)
+        env_tex.image = env_img
+        nt.links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
+        nt.links.new(mapping.outputs["Vector"], env_tex.inputs["Vector"])
+        nt.links.new(env_tex.outputs["Color"], bg.inputs["Color"])
+        bg.inputs["Strength"].default_value = bg_strength
+    elif bg:
         bg.inputs["Color"].default_value = (*bg_col, 1.0)
         bg.inputs["Strength"].default_value = bg_strength
     if vol_density > 0.0 and w_out is not None:
@@ -7528,6 +7586,7 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
             vol_anisotropy=0.64,
             vol_end=38.0,
             bloom_strength=0.22,
+            pano_path=ENV_DIR / "coruscant_skybox_360.jpg",
         )
         # Clean full-res EEVEE 5.3 raytracing + indirect glossy clamping (eliminates ALL lower-sill speckles!)
         ee = bpy.context.scene.eevee
@@ -7623,6 +7682,7 @@ def render_verification_shots(selected_renders: set[str] | None = None) -> None:
             vol_anisotropy=0.58,
             vol_end=450.0,
             bloom_strength=0.28,
+            pano_path=ENV_DIR / "coruscant_skybox_360.jpg",
         )
         _add_light("MoonSun", "SUN", (0, 0, 140), (0.54, 0.72, 1.0), 1.45, 1.0, (math.radians(46), math.radians(-20), math.radians(34)), True)
         for lx, ly in ((-19.5, -58.6), (-7.5, -58.6), (-9.4, -46.2), (9.4, -46.2), (7.5, -58.6), (19.5, -58.6), (30.2, -51.5), (30.2, -43.5)):

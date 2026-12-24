@@ -45,6 +45,7 @@ func _run_all() -> void:
 	await _test_v171_funnel_force_push()
 	await _test_v180_vr_overhaul()
 	await _test_v190_menu_grand_hall_and_heads_hair()
+	await _test_v1100_coruscant_skyline_upgrade()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1996,3 +1997,48 @@ func _test_v190_menu_grand_hall_and_heads_hair() -> void:
 	_assert(app.find_child("Hair_braid_guardian", true, false) == null, "JediAppearance skips modular hair on built-in head human_male_a")
 	app.queue_free()
 	await process_frame
+
+
+func _test_v1100_coruscant_skyline_upgrade() -> void:
+	print("\n[23] v1.10.0 Coruscant 4K Skybox, 3D Ecumenopolis & Shaders")
+	# 1. Required assets & shaders exist
+	_assert(FileAccess.file_exists("res://assets/environment/coruscant_skybox_360.jpg"), "coruscant_skybox_360.jpg exists")
+	_assert(ResourceLoader.exists("res://assets/shaders/coruscant_skyline_tower.gdshader"), "coruscant_skyline_tower.gdshader exists")
+	_assert(ResourceLoader.exists("res://assets/shaders/coruscant_beacon.gdshader"), "coruscant_beacon.gdshader exists")
+
+	# 2. Layout manifest beacon points
+	var f := FileAccess.open("res://assets/environment/temple_layout.json", FileAccess.READ)
+	var layout: Dictionary = {}
+	if f != null:
+		var parsed: Variant = JSON.parse_string(f.get_as_text())
+		f.close()
+		if typeof(parsed) == TYPE_DICTIONARY:
+			layout = parsed
+	var beacons: Array = layout.get("skyline_beacon_points", [])
+	_assert(beacons.size() >= 40, "temple_layout.json exports >= 40 skyline_beacon_points", "got=%d" % beacons.size())
+
+	# 3. Live arena skybox, fog, removed blocking domes/backplates & new 3D city-floor meshes
+	var lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl)
+	for _i in 3:
+		await process_frame
+	var we := lvl.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	_assert(we != null and we.environment != null and we.environment.sky != null, "WorldEnvironment with Sky configured")
+	if we != null and we.environment != null:
+		var sm := we.environment.sky.sky_material as ShaderMaterial
+		_assert(sm != null and bool(sm.get_shader_parameter("use_panorama")) == true and sm.get_shader_parameter("panorama_tex") != null, "Sky shader binds 4K Coruscant panorama with use_panorama=true")
+		_assert(we.environment.fog_sky_affect <= 0.30, "fog_sky_affect <= 0.30 keeps skyline vivid", "got=%.2f" % we.environment.fog_sky_affect)
+	_assert(lvl.find_child("Distant_Coruscant_CloudSkyDome", true, false) == null, "Sky-blocking Distant_Coruscant_CloudSkyDome removed")
+	_assert(lvl.find_child("Council_SkylineBackplate", true, false) == null, "Flat Council_SkylineBackplate removed")
+	var towers := lvl.find_child("Coruscant_NightSkyline_Towers", true, false) as MeshInstance3D
+	var city_fl := lvl.find_child("Coruscant_CityFloor_Blocks", true, false) as MeshInstance3D
+	_assert(towers != null and towers.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Coruscant_NightSkyline_Towers exists with shadows OFF")
+	_assert(city_fl != null and city_fl.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "Coruscant_CityFloor_Blocks exists with shadows OFF")
+	lvl.queue_free()
+	await process_frame
+
+	# 4. Camera far clip plane raised to 1400.0
+	var cam_src := FileAccess.get_file_as_string("res://scripts/characters/camera_rig.gd")
+	var vr_src := FileAccess.get_file_as_string("res://scripts/vr/vr_player_rig.gd")
+	_assert(cam_src.contains("far = 1400.0"), "camera_rig.gd sets far = 1400.0")
+	_assert(vr_src.contains("far = 1400.0"), "vr_player_rig.gd sets far = 1400.0")

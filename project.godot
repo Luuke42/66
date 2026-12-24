@@ -6,7 +6,7 @@ config_version=5
 [application]
 
 config/name="Order 66: Fall of the Temple"
-config/version="1.9.0"
+config/version="1.10.0"
 run/main_scene="res://scenes/ui/main_menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://assets/icon.png"
