@@ -89,6 +89,97 @@ const OUTER_ROBE_CATALOG := [
 
 const CLONE_SKINS_MANIFEST_PATH := "res://assets/characters/clone_skins/clone_skins_manifest.json"
 
+## Battlefront II (2017) Modular Phase II Clone Trooper Customization Catalogs.
+## Helmet, Torso, and Legs each support independent Marking patterns + Legion/Shiny colors,
+## plus film-grade 3D tactical gear (Visor, Backpack, Kama waist cape, Shoulder Pauldron).
+const CLONE_LEGION_COLORS := [
+	{"id": "shiny",           "name": "Shiny White",      "color": Color(0.92, 0.93, 0.91), "is_shiny": true},
+	{"id": "501st",           "name": "501st Blue",       "color": Color(0.09, 0.27, 0.64), "is_shiny": false},
+	{"id": "coruscant_guard", "name": "Coruscant Red",    "color": Color(0.62, 0.055, 0.085), "is_shiny": false},
+	{"id": "212th",           "name": "212th Orange",     "color": Color(0.86, 0.45, 0.04), "is_shiny": false},
+	{"id": "41st",            "name": "41st Green",       "color": Color(0.24, 0.42, 0.13), "is_shiny": false},
+	{"id": "327th",           "name": "327th Yellow",     "color": Color(0.82, 0.64, 0.08), "is_shiny": false},
+	{"id": "104th",           "name": "104th Grey",       "color": Color(0.32, 0.36, 0.41), "is_shiny": false},
+	{"id": "187th",           "name": "187th Purple",     "color": Color(0.38, 0.15, 0.48), "is_shiny": false},
+	{"id": "shadow",          "name": "Shadow Black",     "color": Color(0.09, 0.10, 0.12), "is_shiny": false},
+]
+
+const CLONE_HELMET_MARKINGS := [
+	{"id": "none",        "name": "Clean / Shiny",    "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Classic",    "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Coruscant Guard",  "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Arrow",      "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Twin-V",      "pattern_idx": 4},
+	{"id": "commander",   "name": "Commander Crest",  "pattern_idx": 5},
+	{"id": "wolfpack",    "name": "Wolfpack Fangs",   "pattern_idx": 6},
+]
+
+const CLONE_TORSO_MARKINGS := [
+	{"id": "none",        "name": "Clean / Shiny",    "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Classic",    "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Shock Yoke",       "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Collar-V",   "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Flanks",      "pattern_idx": 4},
+	{"id": "commander",   "name": "Officer Chevron",  "pattern_idx": 5},
+	{"id": "heavy",       "name": "Heavy Twin-Bar",   "pattern_idx": 6},
+]
+
+const CLONE_LEGS_MARKINGS := [
+	{"id": "none",        "name": "Clean / Shiny",    "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Stripes",    "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Shock Greaves",    "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Diagonal",   "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Ranger",      "pattern_idx": 4},
+	{"id": "commander",   "name": "ARC Panels",       "pattern_idx": 5},
+	{"id": "heavy",       "name": "Heavy Bands",      "pattern_idx": 6},
+]
+
+const CLONE_VISOR_CATALOG := [
+	{"id": "none",            "name": "None",             "path": ""},
+	{"id": "sun_visor",       "name": "Commander Visor",  "path": "res://assets/characters/clone_gear/clone_gear_sun_visor.glb"},
+	{"id": "macrobinoculars", "name": "Macrobinoculars",  "path": "res://assets/characters/clone_gear/clone_gear_macrobinoculars.glb"},
+	{"id": "rangefinder",     "name": "Rangefinder",      "path": "res://assets/characters/clone_gear/clone_gear_rangefinder.glb"},
+]
+
+const CLONE_BACKPACK_CATALOG := [
+	{"id": "none",           "name": "None",                "path": ""},
+	{"id": "field_backpack", "name": "Republic Field Pack", "path": "res://assets/characters/clone_gear/clone_gear_backpack.glb"},
+	{"id": "comms_pack",     "name": "Tactical Comms Pack", "path": "res://assets/characters/clone_gear/clone_gear_comms_pack.glb"},
+]
+
+const CLONE_KAMA_CATALOG := [
+	{"id": "none", "name": "None",           "path": ""},
+	{"id": "kama", "name": "Commander Kama", "path": "res://assets/characters/clone_gear/clone_gear_kama.glb"},
+]
+
+const CLONE_PAULDRON_CATALOG := [
+	{"id": "none",    "name": "None",             "path": ""},
+	{"id": "officer", "name": "Officer Pauldron", "path": "res://assets/characters/clone_gear/clone_gear_pauldron_officer.glb"},
+	{"id": "heavy",   "name": "Heavy Pauldron",   "path": "res://assets/characters/clone_gear/clone_gear_pauldron_heavy.glb"},
+]
+
+## Map-aware canon NPC Clone Legion table (ready for future maps like Utapau/Kashyyyk/Felucia).
+## Coruscant Jedi Temple NPCs ALWAYS deploy as canonical 501st Legion troopers.
+const MAP_NPC_CLONE_LEGIONS := {
+	"coruscant_temple": "501st",
+	"utapau": "212th",
+	"kashyyyk": "41st",
+	"felucia": "327th",
+}
+
+const DEFAULT_CLONE_PROFILE := {
+	"helmet_marking": "501st",
+	"helmet_color": "501st",
+	"torso_marking": "501st",
+	"torso_color": "501st",
+	"legs_marking": "501st",
+	"legs_color": "501st",
+	"visor": "none",
+	"backpack": "none",
+	"kama": "none",
+	"pauldron": "none",
+}
+
 const CLONE_SKIN_CATALOG := [
 	{
 		"id": "standard_501st",
@@ -184,6 +275,7 @@ var camera_fov: float = 68.0
 var window_mode: String = "borderless"
 var vsync_enabled: bool = true
 var ui_scale: float = 1.0
+var trooper_first_person: bool = false
 
 ## True while a pause menu, settings modal, customizer or other menu owns input.
 ## Controllers, the camera rig and VR handlers must ignore local gameplay input while set.
@@ -214,6 +306,8 @@ var _clone_skins_manifest_cache: Dictionary = {}
 var _clone_skins_manifest_loaded: bool = false
 
 var player_jedi_profile: Dictionary = DEFAULT_JEDI_PROFILE.duplicate(true)
+var player_clone_profile: Dictionary = DEFAULT_CLONE_PROFILE.duplicate(true)
+var active_map_id: String = "coruscant_temple"
 
 
 func _ready() -> void:
@@ -368,6 +462,7 @@ func get_settings_dict() -> Dictionary:
 		"window_mode": window_mode,
 		"vsync_enabled": vsync_enabled,
 		"ui_scale": ui_scale,
+		"trooper_first_person": trooper_first_person,
 	}
 
 
@@ -395,6 +490,7 @@ func load_settings() -> void:
 	window_mode = str(d.get("window_mode", window_mode))
 	vsync_enabled = bool(d.get("vsync_enabled", vsync_enabled))
 	ui_scale = float(_num(d, "ui_scale", ui_scale))
+	trooper_first_person = bool(d.get("trooper_first_person", trooper_first_person))
 	var migrated := false
 	if loaded_ver < 2:
 		if window_mode == "windowed":
@@ -427,6 +523,7 @@ func reset_settings_to_defaults() -> void:
 	window_mode = "borderless"
 	vsync_enabled = true
 	ui_scale = 1.0
+	trooper_first_person = false
 
 
 func _num(d: Dictionary, key: String, fallback: float) -> float:
@@ -574,6 +671,87 @@ func sanitize_jedi_profile(p: Dictionary) -> Dictionary:
 	return out
 
 
+func sanitize_clone_profile(p: Variant) -> Dictionary:
+	var out: Dictionary = DEFAULT_CLONE_PROFILE.duplicate(true)
+	if typeof(p) != TYPE_DICTIONARY or p == null:
+		return out
+	var d: Dictionary = p
+	var hm := str(d.get("helmet_marking", out["helmet_marking"]))
+	out["helmet_marking"] = hm if _catalog_has(CLONE_HELMET_MARKINGS, hm) else DEFAULT_CLONE_PROFILE["helmet_marking"]
+	var hc := str(d.get("helmet_color", out["helmet_color"]))
+	out["helmet_color"] = hc if _catalog_has(CLONE_LEGION_COLORS, hc) else DEFAULT_CLONE_PROFILE["helmet_color"]
+	var tm := str(d.get("torso_marking", out["torso_marking"]))
+	out["torso_marking"] = tm if _catalog_has(CLONE_TORSO_MARKINGS, tm) else DEFAULT_CLONE_PROFILE["torso_marking"]
+	var tc := str(d.get("torso_color", out["torso_color"]))
+	out["torso_color"] = tc if _catalog_has(CLONE_LEGION_COLORS, tc) else DEFAULT_CLONE_PROFILE["torso_color"]
+	var lm := str(d.get("legs_marking", out["legs_marking"]))
+	out["legs_marking"] = lm if _catalog_has(CLONE_LEGS_MARKINGS, lm) else DEFAULT_CLONE_PROFILE["legs_marking"]
+	var lc := str(d.get("legs_color", out["legs_color"]))
+	out["legs_color"] = lc if _catalog_has(CLONE_LEGION_COLORS, lc) else DEFAULT_CLONE_PROFILE["legs_color"]
+	var vis := str(d.get("visor", out["visor"]))
+	out["visor"] = vis if _catalog_has(CLONE_VISOR_CATALOG, vis) else DEFAULT_CLONE_PROFILE["visor"]
+	var bp := str(d.get("backpack", out["backpack"]))
+	out["backpack"] = bp if _catalog_has(CLONE_BACKPACK_CATALOG, bp) else DEFAULT_CLONE_PROFILE["backpack"]
+	var km := str(d.get("kama", out["kama"]))
+	out["kama"] = km if _catalog_has(CLONE_KAMA_CATALOG, km) else DEFAULT_CLONE_PROFILE["kama"]
+	var pl := str(d.get("pauldron", out["pauldron"]))
+	out["pauldron"] = pl if _catalog_has(CLONE_PAULDRON_CATALOG, pl) else DEFAULT_CLONE_PROFILE["pauldron"]
+	return out
+
+
+## Returns the canonical NPC Clone Trooper armor profile for a given map.
+## On Coruscant (Jedi Temple), NPCs ALWAYS deploy as canonical 501st Legion troopers.
+func get_map_npc_clone_profile(map_id: String = "") -> Dictionary:
+	var mid := active_map_id if map_id.is_empty() else map_id
+	var legion := str(MAP_NPC_CLONE_LEGIONS.get(mid, "501st"))
+	var pat := "501st"
+	match legion:
+		"212th": pat = "212th"
+		"41st": pat = "41st"
+		"coruscant_guard": pat = "shock_guard"
+		_: pat = "501st"
+	return {
+		"helmet_marking": pat,
+		"helmet_color": legion,
+		"torso_marking": pat,
+		"torso_color": legion,
+		"legs_marking": pat,
+		"legs_color": legion,
+		"visor": "none",
+		"backpack": "none",
+		"kama": "none",
+		"pauldron": "none",
+	}
+
+
+func generate_random_clone_profile(rng: RandomNumberGenerator = null) -> Dictionary:
+	var col_idx: int = rng.randi_range(0, CLONE_LEGION_COLORS.size() - 1) if rng != null else randi_range(0, CLONE_LEGION_COLORS.size() - 1)
+	var col_id := str(CLONE_LEGION_COLORS[col_idx]["id"])
+	var hm_idx: int = rng.randi_range(0, CLONE_HELMET_MARKINGS.size() - 1) if rng != null else randi_range(0, CLONE_HELMET_MARKINGS.size() - 1)
+	var tm_idx: int = rng.randi_range(0, CLONE_TORSO_MARKINGS.size() - 1) if rng != null else randi_range(0, CLONE_TORSO_MARKINGS.size() - 1)
+	var lm_idx: int = rng.randi_range(0, CLONE_LEGS_MARKINGS.size() - 1) if rng != null else randi_range(0, CLONE_LEGS_MARKINGS.size() - 1)
+	var vis_idx: int = rng.randi_range(0, CLONE_VISOR_CATALOG.size() - 1) if rng != null else randi_range(0, CLONE_VISOR_CATALOG.size() - 1)
+	var bp_idx: int = rng.randi_range(0, CLONE_BACKPACK_CATALOG.size() - 1) if rng != null else randi_range(0, CLONE_BACKPACK_CATALOG.size() - 1)
+	var km_idx: int = rng.randi_range(0, CLONE_KAMA_CATALOG.size() - 1) if rng != null else randi_range(0, CLONE_KAMA_CATALOG.size() - 1)
+	var pl_idx: int = rng.randi_range(0, CLONE_PAULDRON_CATALOG.size() - 1) if rng != null else randi_range(0, CLONE_PAULDRON_CATALOG.size() - 1)
+	return sanitize_clone_profile({
+		"helmet_marking": str(CLONE_HELMET_MARKINGS[hm_idx]["id"]),
+		"helmet_color": col_id,
+		"torso_marking": str(CLONE_TORSO_MARKINGS[tm_idx]["id"]),
+		"torso_color": col_id,
+		"legs_marking": str(CLONE_LEGS_MARKINGS[lm_idx]["id"]),
+		"legs_color": col_id,
+		"visor": str(CLONE_VISOR_CATALOG[vis_idx]["id"]),
+		"backpack": str(CLONE_BACKPACK_CATALOG[bp_idx]["id"]),
+		"kama": str(CLONE_KAMA_CATALOG[km_idx]["id"]),
+		"pauldron": str(CLONE_PAULDRON_CATALOG[pl_idx]["id"]),
+	})
+
+
+func get_clone_legion_color_entry(color_id: String) -> Dictionary:
+	return find_entry(CLONE_LEGION_COLORS, color_id)
+
+
 func get_loadout(slot: int) -> Dictionary:
 	if slot < 0 or slot >= LOADOUT_SLOTS or slot >= saved_loadouts.size():
 		return {}
@@ -644,6 +822,8 @@ func save_profile() -> void:
 	data["server_ip"] = server_ip
 	data["server_port"] = clampi(server_port, 1024, 65535)
 	data["player_trooper_skin"] = player_trooper_skin
+	player_clone_profile = sanitize_clone_profile(player_clone_profile)
+	data["player_clone_profile"] = player_clone_profile.duplicate(true)
 	data["randomize_npc_trooper_skins"] = randomize_npc_trooper_skins
 	data["npc_jedi_no_robes"] = npc_jedi_no_robes
 	data["vr_turn_mode"] = vr_turn_mode
@@ -681,6 +861,10 @@ func load_profile() -> void:
 	if parsed.has("player_trooper_skin"):
 		var candidate_skin := str(parsed["player_trooper_skin"])
 		player_trooper_skin = candidate_skin if _catalog_has(CLONE_SKIN_CATALOG, candidate_skin) else "standard_501st"
+	if parsed.has("player_clone_profile") and typeof(parsed["player_clone_profile"]) == TYPE_DICTIONARY:
+		player_clone_profile = sanitize_clone_profile(parsed["player_clone_profile"])
+	else:
+		player_clone_profile = DEFAULT_CLONE_PROFILE.duplicate(true)
 	if parsed.has("randomize_npc_trooper_skins"):
 		randomize_npc_trooper_skins = bool(parsed["randomize_npc_trooper_skins"])
 	if parsed.has("npc_jedi_no_robes"):

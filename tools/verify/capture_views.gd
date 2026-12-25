@@ -107,7 +107,18 @@ func _capture_all() -> void:
 		await _save_shot("02d_jedi_customizer_hair_heads.png")
 	if cust.has_method("set_mode"):
 		cust.call("set_mode", "trooper")
-		await _wait_frames(8)
+		if cust.has_method("set_clone_profile"):
+			cust.call("set_clone_profile", {
+				"helmet_marking": "501st", "helmet_color": "501st",
+				"torso_marking": "501st", "torso_color": "501st",
+				"legs_marking": "501st", "legs_color": "501st",
+				"visor": "sun_visor", "backpack": "field_backpack", "kama": "kama", "pauldron": "officer",
+			}, "gear")
+		if cust.has_method("_frame_camera_for_focus"):
+			cust.call("_frame_camera_for_focus", "full")
+		if cust.has_method("_snap_camera_to_target"):
+			cust.call("_snap_camera_to_target")
+		await _wait_frames(12)
 		await _save_shot("02b_trooper_skin_customizer.png")
 	cust.queue_free()
 	await _wait_frames(3)

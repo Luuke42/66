@@ -1,0 +1,780 @@
+"""
+Order 66: Fall of the Temple — Battlefront II (2017) Modular Clone Armor PBR & Marking Mask Pipeline.
+
+Reads clone_501st.glb directly (exact 3D vertex positions, normals, bone weights, and UVs) together
+with the base armor/helmet albedo maps, and generates:
+  1. assets/characters/clone_modular/clone_shiny_armor_bc.png  (1024x1024 clean Battlefront II plastoid white)
+  2. assets/characters/clone_modular/clone_shiny_helmet_bc.png (1024x1024 clean Battlefront II helmet white)
+  3. assets/characters/clone_modular/clone_armor_part_wear.png (R=Torso, G=Legs, B=Battlefront II chipping/wear, A=Paintable)
+  4. assets/characters/clone_modular/clone_helmet_wear.png     (R=Helmet, G=1, B=Battlefront II chipping/wear, A=Paintable)
+  5. assets/characters/clone_modular/clone_helmet_masks_a.png  (R=501st, G=Shock Guard, B=212th, A=41st)
+  6. assets/characters/clone_modular/clone_helmet_masks_b.png  (R=Commander/ARC, G=Wolfpack/Veteran)
+  7. assets/characters/clone_modular/clone_torso_masks_a.png   (R=501st, G=Shock Guard, B=212th, A=41st)
+  8. assets/characters/clone_modular/clone_torso_masks_b.png   (R=Commander/Officer, G=Heavy Veteran)
+  9. assets/characters/clone_modular/clone_legs_masks_a.png    (R=501st, G=Shock Guard, B=212th, A=41st)
+ 10. assets/characters/clone_modular/clone_legs_masks_b.png    (R=Commander/ARC, G=Heavy Veteran)
+
+Also renders a 6-tile Battlefront II visual audit sheet (_renders/clone_legions_sheet.png) in Blender EEVEE
+showing Shiny, 501st, Coruscant Guard, 212th, 41st, and Commander side-by-side for visual verification.
+"""
+
+import os
+import sys
+import math
+import json
+import struct
+import numpy as np
+from PIL import Image, ImageFilter
+
+REPO = r"C:\Users\roese\Documents\Modding\order66"
+CLONE_GLB = os.path.join(REPO, "assets", "characters", "clone_501st.glb")
+ARMOR_BC_SRC = os.path.join(REPO, "assets", "characters", "clone_501st_clone_armor_bc.png")
+HELMET_BC_SRC = os.path.join(REPO, "assets", "characters", "clone_501st_clone_helmet_bc.png")
+OUT_DIR = os.path.join(REPO, "assets", "characters", "clone_modular")
+RENDER_OUT = os.path.join(REPO, "_renders", "clone_legions_sheet.png")
+RES = 1024
+
+os.makedirs(OUT_DIR, exist_ok=True)
+os.makedirs(os.path.dirname(RENDER_OUT), exist_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# Fast Deterministic 2D Value Noise & FBM (NumPy vectorized)
+# ---------------------------------------------------------------------------
+
+def _hash2(ix, iy, seed=0):
+    s = np.uint32((int(seed) * 1442695041) & 0xFFFFFFFF)
+    h = (ix.astype(np.uint32) * np.uint32(374761393)
+         + iy.astype(np.uint32) * np.uint32(668265263)
+         + s)
+    h = (h ^ (h >> np.uint32(13))) * np.uint32(1274126177)
+    h = h ^ (h >> np.uint32(16))
+    return (h & np.uint32(0x00FFFFFF)).astype(np.float32) / float(0x01000000)
+
+
+def _vnoise(x, y, seed=0):
+    ix = np.floor(x).astype(np.int32)
+    iy = np.floor(y).astype(np.int32)
+    fx = x - ix
+    fy = y - iy
+    ux = fx * fx * (3.0 - 2.0 * fx)
+    uy = fy * fy * (3.0 - 2.0 * fy)
+    a = _hash2(ix, iy, seed)
+    b = _hash2(ix + 1, iy, seed)
+    c = _hash2(ix, iy + 1, seed)
+    d = _hash2(ix + 1, iy + 1, seed)
+    return (a * (1.0 - ux) + b * ux) * (1.0 - uy) + (c * (1.0 - ux) + d * ux) * uy
+
+
+def make_fbm_2d(res, freq=12.0, octaves=5, seed=7):
+    yy, xx = np.mgrid[0:res, 0:res].astype(np.float32) / float(res)
+    acc = np.zeros((res, res), dtype=np.float32)
+    amp = 0.5
+    norm = 0.0
+    f = freq
+    for o in range(octaves):
+        acc += amp * _vnoise(xx * f, yy * f, seed + o * 19)
+        norm += amp
+        amp *= 0.5
+        f *= 2.03
+    return acc / max(norm, 1e-6)
+
+
+# ---------------------------------------------------------------------------
+# GLB Binary Reader & Triangle UV->3D Rasterizer (NumPy vectorized per tri)
+# ---------------------------------------------------------------------------
+
+def load_glb_meshes(glb_path):
+    with open(glb_path, "rb") as f:
+        f.read(12)
+        clen, _ = struct.unpack("<II", f.read(8))
+        j = json.loads(f.read(clen))
+        blen, _ = struct.unpack("<II", f.read(8))
+        b = f.read(blen)
+
+    def read_acc(idx):
+        acc = j["accessors"][idx]
+        bv = j["bufferViews"][acc["bufferView"]]
+        off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        ctype = acc["componentType"]
+        ncomp = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[acc["type"]]
+        dt = {5126: np.float32, 5123: np.uint16, 5121: np.uint8, 5125: np.uint32}[ctype]
+        stride = bv.get("byteStride", np.dtype(dt).itemsize * ncomp)
+        item_sz = np.dtype(dt).itemsize * ncomp
+        count = acc["count"]
+        if stride == item_sz:
+            arr = np.frombuffer(b, dtype=dt, count=count * ncomp, offset=off).reshape(count, ncomp)
+        else:
+            raw = np.frombuffer(b, dtype=np.uint8, count=count * stride, offset=off).reshape(count, stride)
+            arr = np.ascontiguousarray(raw[:, :item_sz]).view(dt).reshape(count, ncomp)
+        return arr.copy()
+
+    skin = j["skins"][0]
+    jnames = [j["nodes"][ji]["name"] for ji in skin["joints"]]
+    meshes = []
+    for mi in range(len(j["meshes"])):
+        pr = j["meshes"][mi]["primitives"][0]
+        pos = read_acc(pr["attributes"]["POSITION"]).astype(np.float32)
+        nrm = read_acc(pr["attributes"]["NORMAL"]).astype(np.float32)
+        uv = read_acc(pr["attributes"]["TEXCOORD_0"]).astype(np.float32)
+        jts = read_acc(pr["attributes"]["JOINTS_0"]).astype(np.int32)
+        wts = read_acc(pr["attributes"]["WEIGHTS_0"]).astype(np.float32)
+        idx = read_acc(pr["indices"]).reshape(-1).astype(np.int32)
+        dom_bone_idx = jts[np.arange(len(jts)), np.argmax(wts, axis=1)]
+        meshes.append({
+            "name": j["meshes"][mi]["name"],
+            "pos": pos,
+            "nrm": nrm,
+            "uv": uv,
+            "dom_bone": dom_bone_idx,
+            "jnames": jnames,
+            "idx": idx,
+        })
+    return meshes
+
+
+# Bone category IDs for fast per-texel anatomical rules:
+# 0=other, 1=Chest/Spine, 2=Shoulder/UpperArm, 3=Forearm/Hand, 4=Belt/HipsUpper,
+# 5=Pelvis/Thigh, 6=Knee/Shin, 7=Boot/Foot, 8=Head
+BONE_CAT_MAP = {
+    "Spine": 1, "Spine1": 1, "Spine2": 1,
+    "LeftShoulder": 2, "RightShoulder": 2, "LeftArm": 2, "RightArm": 2,
+    "LeftForeArm": 3, "RightForeArm": 3, "LeftHand": 3, "RightHand": 3,
+    "Hips": 4,
+    "LeftUpLeg": 5, "RightUpLeg": 5,
+    "LeftLeg": 6, "RightLeg": 6,
+    "LeftFoot": 7, "RightFoot": 7, "LeftToeBase": 7, "RightToeBase": 7,
+    "Head": 8, "Neck": 8,
+}
+
+
+def rasterize_uv_maps(mesh_data, res=RES):
+    """
+    Rasterizes exact 3D position (X, Y, Z), normal (NX, NY, NZ), bone category, and UV coverage
+    into (res, res) arrays, then dilates 6 pixels outward to eliminate any mipmap UV-seam bleed.
+    """
+    pos = mesh_data["pos"]
+    nrm = mesh_data["nrm"]
+    uv = mesh_data["uv"]
+    idx = mesh_data["idx"]
+    dom_bone = mesh_data["dom_bone"]
+    jnames = mesh_data["jnames"]
+
+    bone_cat_per_v = np.array([BONE_CAT_MAP.get(jnames[b], 0) for b in dom_bone], dtype=np.int32)
+
+    pos_map = np.zeros((res, res, 3), dtype=np.float32)
+    nrm_map = np.zeros((res, res, 3), dtype=np.float32)
+    cat_map = np.zeros((res, res), dtype=np.int32)
+    cov_map = np.zeros((res, res), dtype=np.uint8)
+
+    # Note: glTF UV has V=0 at top, matching PIL/NumPy row 0 at top!
+    u_px = uv[:, 0] * float(res - 1)
+    v_px = uv[:, 1] * float(res - 1)
+
+    ntri = len(idx) // 3
+    for t in range(ntri):
+        i0, i1, i2 = idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]
+        x0, y0 = u_px[i0], v_px[i0]
+        x1, y1 = u_px[i1], v_px[i1]
+        x2, y2 = u_px[i2], v_px[i2]
+
+        min_x = max(0, int(math.floor(min(x0, x1, x2))))
+        max_x = min(res - 1, int(math.ceil(max(x0, x1, x2))))
+        min_y = max(0, int(math.floor(min(y0, y1, y2))))
+        max_y = min(res - 1, int(math.ceil(max(y0, y1, y2))))
+        if max_x < min_x or max_y < min_y:
+            continue
+
+        denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+        if abs(denom) < 1e-6:
+            continue
+        inv_d = 1.0 / denom
+
+        gy, gx = np.mgrid[min_y:max_y + 1, min_x:max_x + 1]
+        px = gx.astype(np.float32) + 0.5
+        py = gy.astype(np.float32) + 0.5
+
+        w0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) * inv_d
+        w1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) * inv_d
+        w2 = 1.0 - w0 - w1
+
+        inside = (w0 >= -0.002) & (w1 >= -0.002) & (w2 >= -0.002)
+        if not np.any(inside):
+            continue
+
+        iy_s = gy[inside]
+        ix_s = gx[inside]
+        w0s = w0[inside, None]
+        w1s = w1[inside, None]
+        w2s = w2[inside, None]
+
+        p_interp = w0s * pos[i0] + w1s * pos[i1] + w2s * pos[i2]
+        n_interp = w0s * nrm[i0] + w1s * nrm[i1] + w2s * nrm[i2]
+        n_len = np.linalg.norm(n_interp, axis=1, keepdims=True)
+        n_interp = n_interp / np.maximum(n_len, 1e-6)
+
+        # Determine anatomical category (split Hips into upper waist/belt vs lower pelvis/thighs)
+        c0 = bone_cat_per_v[i0]
+        pos_map[iy_s, ix_s] = p_interp
+        nrm_map[iy_s, ix_s] = n_interp
+        cat_map[iy_s, ix_s] = c0
+        cov_map[iy_s, ix_s] = 1
+
+    return pos_map, nrm_map, cat_map, cov_map
+
+
+def dilate_mask(mask_f, cov_u8, iters=6):
+    """Dilates a float [0..1] UV mask outward into uncovered UV gutter texels (prevents seam bleeding)."""
+    m = mask_f.copy()
+    c = cov_u8.copy()
+    for _ in range(iters):
+        unc = (c == 0)
+        if not np.any(unc):
+            break
+        acc = np.zeros_like(m)
+        cnt = np.zeros_like(m)
+        for dy, dx in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)]:
+            shifted_c = np.roll(np.roll(c, dy, axis=0), dx, axis=1)
+            shifted_m = np.roll(np.roll(m, dy, axis=0), dx, axis=1)
+            acc += shifted_m * shifted_c
+            cnt += shifted_c
+        fill = unc & (cnt > 0.5)
+        m[fill] = acc[fill] / np.maximum(cnt[fill], 1.0)
+        c[fill] = 1
+    return m
+
+
+def dilate_rgb(rgb_f, valid_u8, iters=10):
+    """Smoothly inpaints/dilates RGB into masked-out paint regions from neighboring white plastoid pixels."""
+    out = rgb_f.copy()
+    v = valid_u8.astype(np.float32)
+    for _ in range(iters):
+        need = (v < 0.5)
+        if not np.any(need):
+            break
+        acc = np.zeros_like(out)
+        cnt = np.zeros_like(v)
+        for dy, dx in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)]:
+            sv = np.roll(np.roll(v, dy, axis=0), dx, axis=1)
+            sc = np.roll(np.roll(out, dy, axis=0), dx, axis=1)
+            acc += sc * sv[:, :, None]
+            cnt += sv
+        fill = need & (cnt > 0.5)
+        out[fill] = acc[fill] / np.maximum(cnt[fill, None], 1.0)
+        v[fill] = 1.0
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 1. Clean Battlefront II (2017) Shiny Base Albedos + Extracted 501st Masks
+# ---------------------------------------------------------------------------
+
+def extract_501st_and_make_shiny(src_path, res=RES, is_helmet=False):
+    img = Image.open(src_path).convert("RGB").resize((res, res), Image.LANCZOS)
+    arr = np.asarray(img, dtype=np.float32) / 255.0
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+
+    # Blue paint detection: 501st cobalt blue has strong B dominance over R and G.
+    max_rg = np.maximum(r, g)
+    blue_excess = b - max_rg
+    # Protect tiny dark charcoal helmet cheek vent slits (very dark low-value blue-tinted recess)
+    if is_helmet:
+        raw_blue = np.clip((blue_excess - 0.055) / 0.14, 0.0, 1.0) * np.clip((b - 0.18) / 0.12, 0.0, 1.0)
+    else:
+        raw_blue = np.clip((blue_excess - 0.055) / 0.13, 0.0, 1.0) * np.clip((b - 0.14) / 0.10, 0.0, 1.0)
+
+    # Smooth mask gently for clean edges
+    mask_501 = raw_blue.copy()
+
+    # Reconstruct Battlefront II crisp weathered white plastoid under the removed 501st paint!
+    # Preserves micro-scratches, panel lines & grime luminance from the original blue channel!
+    luma_orig = 0.299 * r + 0.587 * g + 0.114 * b
+    # On clean white plastoid areas, typical luminance is ~0.78..0.86; on 501st blue paint, blue channel carries the scuff variation.
+    scuff_detail = np.clip(b * 1.15 + 0.18, 0.48, 0.89)
+    # Also sample nearby neutral plastoid tone via gentle blur of non-blue pixels
+    neutral_valid = (mask_501 < 0.12).astype(np.uint8)
+    neutral_luma = luma_orig[:, :, None].repeat(3, axis=2)
+    inpainted = dilate_rgb(arr, neutral_valid, iters=18)
+    # Blend inpainted surrounding plastoid tone with high-frequency scuff/wear detail from the blue channel
+    inpainted_luma = 0.299 * inpainted[:, :, 0] + 0.587 * inpainted[:, :, 1] + 0.114 * inpainted[:, :, 2]
+    # Keep Battlefront II crisp ceramic white luminance (~0.83..0.90) with realistic micro-variation
+    reconstructed_luma = np.clip(inpainted_luma * 0.68 + scuff_detail * 0.36, 0.18, 0.91)
+    shiny = arr.copy()
+    blend = np.clip(mask_501 * 1.15, 0.0, 1.0)
+    for c_i, warm in enumerate([1.005, 1.000, 0.988]):  # subtle authentic ceramic off-white warmth
+        shiny[:, :, c_i] = shiny[:, :, c_i] * (1.0 - blend) + reconstructed_luma * warm * blend
+
+    # Subtle Battlefront II polish: lift clean white plastoid plates gently so Shiny looks crisp (Image 3!)
+    # while keeping dark crevices, panel lines, black visor & undersuit seams rich dark!
+    shiny_luma = 0.299 * shiny[:, :, 0] + 0.587 * shiny[:, :, 1] + 0.114 * shiny[:, :, 2]
+    bright_plate = np.clip((shiny_luma - 0.52) / 0.30, 0.0, 1.0)
+    # Gentle S-curve polish on bright white armor plates (makes Shiny look like EA DICE Battlefront II!)
+    lift = bright_plate * 0.065
+    for c_i, tint in enumerate([1.004, 1.000, 0.990]):
+        shiny[:, :, c_i] = np.clip(shiny[:, :, c_i] + lift * tint, 0.0, 0.94)
+
+    # Paintable mask: white/light-grey plastoid is paintable (1.0); dark black visor/grooves/undersuit/grills are NOT (0.0)
+    paintable = np.clip((shiny_luma - 0.34) / 0.24, 0.0, 1.0)
+    # Ensure originally-painted 501st pixels are always marked paintable
+    paintable = np.maximum(paintable, np.clip(mask_501 * 1.4, 0.0, 1.0))
+
+    return np.clip(shiny, 0.0, 1.0), np.clip(mask_501, 0.0, 1.0), np.clip(paintable, 0.0, 1.0)
+
+
+def smoothstep(edge0, edge1, x):
+    t = np.clip((x - edge0) / np.maximum(edge1 - edge0, 1e-6), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def soft_band(val, lo, hi, feather=0.0025):
+    return smoothstep(lo - feather, lo + feather, val) * (1.0 - smoothstep(hi - feather, hi + feather, val))
+
+
+def build_all_masks():
+    print("[Markings] Loading clone_501st.glb ...")
+    meshes = load_glb_meshes(CLONE_GLB)
+    body_mesh = meshes[0]
+    helmet_mesh = meshes[1]
+
+    print("[Markings] Rasterizing Body 3D->UV maps ...")
+    b_pos, b_nrm, b_cat, b_cov = rasterize_uv_maps(body_mesh, RES)
+    print("[Markings] Rasterizing Helmet 3D->UV maps ...")
+    h_pos, h_nrm, h_cat, h_cov = rasterize_uv_maps(helmet_mesh, RES)
+
+    print("[Markings] Generating Battlefront II Shiny bases & extracting canonical 501st masks ...")
+    shiny_armor, mask501_armor, paintable_armor = extract_501st_and_make_shiny(ARMOR_BC_SRC, RES, is_helmet=False)
+    shiny_helmet, mask501_helmet, paintable_helmet = extract_501st_and_make_shiny(HELMET_BC_SRC, RES, is_helmet=True)
+
+    # Save Shiny Base Albedo PNGs
+    Image.fromarray((shiny_armor * 255.0).astype(np.uint8), "RGB").save(
+        os.path.join(OUT_DIR, "clone_shiny_armor_bc.png"), optimize=True
+    )
+    Image.fromarray((shiny_helmet * 255.0).astype(np.uint8), "RGB").save(
+        os.path.join(OUT_DIR, "clone_shiny_helmet_bc.png"), optimize=True
+    )
+
+    # Battlefront II multi-scale paint-chipping & edge-wear noise (concentrated at fine scratches + panel edges)
+    fbm_hi = make_fbm_2d(RES, freq=48.0, octaves=4, seed=101)
+    fbm_mid = make_fbm_2d(RES, freq=18.0, octaves=4, seed=202)
+    fbm_fine = make_fbm_2d(RES, freq=110.0, octaves=3, seed=303)
+    # Sharp Battlefront II micro-chips & carbon scuffs (sparse crisp chips along painted armor)
+    chip_body = np.clip((fbm_hi * 0.55 + fbm_fine * 0.45 - 0.58) * 3.8, 0.0, 1.0)
+    chip_body = np.maximum(chip_body, np.clip((fbm_mid - 0.68) * 2.2, 0.0, 0.65))
+    chip_helmet = np.clip((make_fbm_2d(RES, freq=54.0, octaves=4, seed=404) * 0.6 + fbm_fine * 0.4 - 0.59) * 3.9, 0.0, 1.0)
+
+    # -----------------------------------------------------------------------
+    # Anatomical Part Regions on Body: Torso (chest, back, shoulders, arms, upper belt) vs Legs (thighs, knees, shins, boots)
+    # -----------------------------------------------------------------------
+    bx, by, bz = b_pos[:, :, 0], b_pos[:, :, 1], b_pos[:, :, 2]
+    bnx, bny, bnz = b_nrm[:, :, 0], b_nrm[:, :, 1], b_nrm[:, :, 2]
+    abx = np.abs(bx)
+
+    is_torso_raw = ((b_cat == 1) | (b_cat == 2) | (b_cat == 3) | ((b_cat == 4) & (by >= 0.94))).astype(np.float32) * b_cov
+    is_legs_raw = ((b_cat == 5) | (b_cat == 6) | (b_cat == 7) | ((b_cat == 4) & (by < 0.94))).astype(np.float32) * b_cov
+    is_torso = dilate_mask(is_torso_raw, b_cov, iters=6)
+    is_legs = dilate_mask(is_legs_raw, b_cov, iters=6)
+    # Ensure strict partition where both > 0
+    tot = np.maximum(is_torso + is_legs, 1e-5)
+    is_torso = np.where((is_torso + is_legs) > 0.01, is_torso / tot, 0.0)
+    is_legs = np.where((is_torso + is_legs) > 0.01, is_legs / tot, 0.0)
+
+    # Save Part + Wear + Paintable masks
+    part_wear_body = np.stack([
+        is_torso,
+        is_legs,
+        chip_body,
+        paintable_armor,
+    ], axis=2)
+    Image.fromarray((np.clip(part_wear_body, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_armor_part_wear.png"), optimize=True
+    )
+
+    part_wear_helmet = np.stack([
+        np.ones((RES, RES), dtype=np.float32),
+        np.ones((RES, RES), dtype=np.float32),
+        chip_helmet,
+        paintable_helmet,
+    ], axis=2)
+    Image.fromarray((np.clip(part_wear_helmet, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_helmet_wear.png"), optimize=True
+    )
+
+    # -----------------------------------------------------------------------
+    # HELMET MARKINGS (6 iconic Battlefront II 2017 patterns)
+    # Helmet 3D bounds: X in [-0.127, +0.126], Y in [1.506, 1.820], Z in [-0.137, +0.147] (+Z = front face!)
+    # -----------------------------------------------------------------------
+    hx, hy, hz = h_pos[:, :, 0], h_pos[:, :, 1], h_pos[:, :, 2]
+    hnx, hny, hnz = h_nrm[:, :, 0], h_nrm[:, :, 1], h_nrm[:, :, 2]
+    ahx = np.abs(hx)
+    h_valid = (h_cov > 0).astype(np.float32) * paintable_helmet
+
+    # 1. 501st (canonical extracted from clone_501st)
+    hm_501 = np.clip(mask501_helmet * 1.25, 0.0, 1.0)
+
+    # 2. Coruscant Guard / Shock Trooper (Image 1 #2):
+    #    Crisp stenciled crown fin & dome band + wide cheek flares flanking T-visor + temple stripes + chin cheeks
+    hm_shock_crown = soft_band(ahx, 0.0, 0.031, 0.002) * smoothstep(1.712, 1.718, hy)
+    hm_shock_forehead = soft_band(ahx, 0.015, 0.070, 0.0025) * soft_band(hy, 1.696, 1.744, 0.0025) * smoothstep(0.025, 0.038, hz)
+    hm_shock_cheeks = soft_band(ahx, 0.024, 0.074, 0.0025) * soft_band(hy, 1.548, 1.634, 0.0025) * smoothstep(0.040, 0.055, hz)
+    hm_shock_rear = soft_band(ahx, 0.0, 0.040, 0.0025) * soft_band(hy, 1.58, 1.72, 0.003) * smoothstep(-0.045, -0.060, hz)
+    hm_shock = np.clip(np.maximum.reduce([hm_shock_crown, hm_shock_forehead, hm_shock_cheeks, hm_shock_rear]), 0.0, 1.0) * h_valid
+
+    # 3. 212th Attack Battalion (Image 1 #3):
+    #    Crisp tapered forehead arrow chevron + bold center crown fin stripe + temple side strips
+    arrow_w = np.clip(0.010 + (hy - 1.695) * 0.56, 0.008, 0.048)
+    hm_212_arrow = (1.0 - smoothstep(arrow_w - 0.002, arrow_w + 0.002, ahx)) * soft_band(hy, 1.694, 1.776, 0.0025) * smoothstep(0.025, 0.040, hz)
+    hm_212_crown = soft_band(ahx, 0.0, 0.024, 0.002) * smoothstep(1.746, 1.754, hy)
+    hm_212_temple = soft_band(hy, 1.676, 1.701, 0.002) * soft_band(hz, -0.068, 0.040, 0.003) * smoothstep(0.062, 0.075, ahx)
+    hm_212 = np.clip(np.maximum.reduce([hm_212_arrow, hm_212_crown, hm_212_temple]), 0.0, 1.0) * h_valid
+
+    # 4. 41st Elite Corps (Image 1 #4):
+    #    Sharp split V-chevrons sweeping up from brow across the dome + side jaw trim
+    v_center = 0.016 + np.maximum(hy - 1.695, 0.0) * 0.52
+    hm_41_v = soft_band(np.abs(ahx - v_center), 0.0, 0.016, 0.002) * soft_band(hy, 1.696, 1.805, 0.0025) * smoothstep(-0.015, 0.010, hz)
+    hm_41_jaw = soft_band(hy, 1.562, 1.614, 0.0025) * soft_band(hz, -0.05, 0.055, 0.003) * smoothstep(0.072, 0.085, ahx)
+    hm_41_rear = soft_band(ahx, 0.016, 0.040, 0.002) * soft_band(hy, 1.61, 1.77, 0.003) * smoothstep(-0.055, -0.075, hz)
+    hm_41 = np.clip(np.maximum.reduce([hm_41_v, hm_41_jaw, hm_41_rear]), 0.0, 1.0) * h_valid
+
+    # 5. Commander / ARC Officer (Image 2):
+    #    Crisp dual-stripe crown with white center pinstripe + bold cheek fangs + brow visor frame
+    hm_cmd_dome = soft_band(ahx, 0.012, 0.050, 0.002) * smoothstep(1.708, 1.716, hy)
+    hm_cmd_brow = soft_band(hy, 1.684, 1.710, 0.002) * smoothstep(0.020, 0.035, hz)
+    hm_cmd_fang = soft_band(ahx, 0.019, 0.039, 0.002) * soft_band(hy, 1.558, 1.635, 0.0025) * smoothstep(0.058, 0.072, hz)
+    hm_cmd = np.clip(np.maximum.reduce([hm_cmd_dome, hm_cmd_brow, hm_cmd_fang]), 0.0, 1.0) * h_valid
+
+    # 6. Wolfpack / Veteran (104th style):
+    hm_wolf_slash = soft_band(ahx, 0.026, 0.047, 0.002) * soft_band(hy, 1.692, 1.785, 0.0025) * smoothstep(0.025, 0.040, hz)
+    hm_wolf_cheek = soft_band(hy, 1.538, 1.622, 0.0025) * smoothstep(0.048, 0.068, ahx) * smoothstep(-0.005, 0.020, hz)
+    hm_wolf_fin = soft_band(ahx, 0.0, 0.017, 0.0018) * smoothstep(1.742, 1.750, hy)
+    hm_wolf = np.clip(np.maximum.reduce([hm_wolf_slash, hm_wolf_cheek, hm_wolf_fin]), 0.0, 1.0) * h_valid
+
+    hm_a = np.stack([
+        dilate_mask(hm_501, h_cov, 5),
+        dilate_mask(hm_shock, h_cov, 5),
+        dilate_mask(hm_212, h_cov, 5),
+        dilate_mask(hm_41, h_cov, 5),
+    ], axis=2)
+    hm_b = np.stack([
+        dilate_mask(hm_cmd, h_cov, 5),
+        dilate_mask(hm_wolf, h_cov, 5),
+        np.zeros((RES, RES), dtype=np.float32),
+        np.ones((RES, RES), dtype=np.float32),
+    ], axis=2)
+    Image.fromarray((np.clip(hm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_helmet_masks_a.png"), optimize=True
+    )
+    Image.fromarray((np.clip(hm_b, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_helmet_masks_b.png"), optimize=True
+    )
+
+    # -----------------------------------------------------------------------
+    # TORSO MARKINGS (6 iconic Battlefront II 2017 patterns)
+    # Body 3D bounds:
+    #   Chest/Back (Spine2): X in [-0.20, +0.20], Y in [1.12, 1.52], Z in [-0.20, +0.14] (+Z front)
+    #   Abdomen (Spine):     Y in [1.05, 1.20]
+    #   Shoulders/UpperArm:  |X| in [0.12, 0.49], Y in [1.19, 1.49]
+    #     Pauldron bell:     |X| in [0.15, 0.34], Y in [1.31, 1.50]
+    #     Bicep plate:       |X| in [0.33, 0.49], Y in [1.18, 1.36]
+    #   Forearm:             |X| in [0.40, 0.64], Y in [1.09, 1.29]
+    #   Upper Belt:          Y in [0.94, 1.06]
+    # -----------------------------------------------------------------------
+    t_valid = (is_torso > 0.5).astype(np.float32) * (b_cov > 0).astype(np.float32) * paintable_armor
+    pauldron_zone = ((b_cat == 2) & (abx >= 0.14) & (abx <= 0.35) & (by >= 1.30)).astype(np.float32)
+    bicep_zone = ((b_cat == 2) & (abx >= 0.34) & (abx <= 0.49)).astype(np.float32)
+    forearm_zone = (b_cat == 3).astype(np.float32)
+    chest_front = ((b_cat == 1) & (bz >= 0.02)).astype(np.float32)
+    chest_back = ((b_cat == 1) & (bz <= -0.04)).astype(np.float32)
+    belt_zone = ((b_cat == 4) & (by >= 0.94) & (by <= 1.05)).astype(np.float32)
+
+    # 1. 501st Torso (canonical extracted from clone_501st)
+    tm_501 = np.clip(mask501_armor * 1.25, 0.0, 1.0) * (is_torso > 0.5).astype(np.float32)
+
+    # 2. Coruscant Guard / Shock Trooper Torso (Image 1 #2):
+    tm_shock_chest = chest_front * smoothstep(1.318, 1.326, by) * soft_band(abx, 0.0, 0.18, 0.003)
+    tm_shock_back = chest_back * smoothstep(1.325, 1.334, by) * soft_band(abx, 0.0, 0.17, 0.003)
+    tm_shock_pauld = pauldron_zone
+    tm_shock_bicep = bicep_zone * np.maximum(soft_band(abx, 0.365, 0.392, 0.002), soft_band(abx, 0.415, 0.442, 0.002))
+    tm_shock_fore = forearm_zone * soft_band(abx, 0.495, 0.535, 0.0025)
+    tm_shock_belt = belt_zone * smoothstep(0.075, 0.088, np.maximum(abx, np.abs(bz)))
+    tm_shock = np.clip(np.maximum.reduce([tm_shock_chest, tm_shock_back, tm_shock_pauld, tm_shock_bicep, tm_shock_fore, tm_shock_belt]), 0.0, 1.0) * t_valid
+
+    # 3. 212th Attack Battalion Torso (Image 1 #3):
+    v_cut = 1.305 + abx * 0.42
+    tm_212_chest = chest_front * smoothstep(v_cut - 0.003, v_cut + 0.003, by) * (1.0 - smoothstep(1.438, 1.445, by)) * soft_band(abx, 0.0, 0.168, 0.003)
+    tm_212_back = chest_back * soft_band(abx, 0.0, 0.044, 0.0025) * soft_band(by, 1.24, 1.46, 0.003)
+    tm_212_pauld = pauldron_zone * smoothstep(1.372, 1.380, by)
+    tm_212_bicep = bicep_zone * soft_band(abx, 0.382, 0.438, 0.0025)
+    tm_212_fore = forearm_zone * soft_band(abx, 0.442, 0.520, 0.0025)
+    tm_212 = np.clip(np.maximum.reduce([tm_212_chest, tm_212_back, tm_212_pauld, tm_212_bicep, tm_212_fore]), 0.0, 1.0) * t_valid
+
+    # 4. 41st Elite Corps Torso (Image 1 #4):
+    tm_41_chest = chest_front * soft_band(abx, 0.078, 0.152, 0.003) * soft_band(by, 1.205, 1.438, 0.003)
+    tm_41_back = chest_back * soft_band(abx, 0.068, 0.148, 0.003) * soft_band(by, 1.22, 1.45, 0.003)
+    tm_41_pauld = pauldron_zone * (1.0 - soft_band(by, 1.38, 1.44, 0.003) * soft_band(abx, 0.21, 0.27, 0.003))
+    tm_41_fore = forearm_zone * soft_band(abx, 0.462, 0.588, 0.003)
+    tm_41 = np.clip(np.maximum.reduce([tm_41_chest, tm_41_back, tm_41_pauld, tm_41_fore]), 0.0, 1.0) * t_valid
+
+    # 5. Commander / Officer Split (Image 2):
+    diag_y = 1.268 + abx * 0.94
+    tm_cmd_chest = chest_front * smoothstep(diag_y - 0.003, diag_y + 0.003, by) * soft_band(abx, 0.0, 0.165, 0.003)
+    tm_cmd_pauld = pauldron_zone
+    tm_cmd_bicep = bicep_zone * soft_band(abx, 0.390, 0.435, 0.0025)
+    tm_cmd_wrist = forearm_zone * soft_band(abx, 0.565, 0.605, 0.0025)
+    tm_cmd = np.clip(np.maximum.reduce([tm_cmd_chest, tm_cmd_pauld, tm_cmd_bicep, tm_cmd_wrist]), 0.0, 1.0) * t_valid
+
+    # 6. Heavy Veteran:
+    tm_hvy_chest = chest_front * soft_band(abx, 0.032, 0.072, 0.0025) * soft_band(by, 1.175, 1.45, 0.003)
+    tm_hvy_back = chest_back * soft_band(abx, 0.040, 0.120, 0.003) * soft_band(by, 1.20, 1.45, 0.003)
+    tm_hvy_pauld = pauldron_zone * smoothstep(1.342, 1.350, by)
+    tm_hvy_fore = forearm_zone * np.maximum(soft_band(abx, 0.44, 0.48, 0.0025), soft_band(abx, 0.54, 0.58, 0.0025))
+    tm_hvy = np.clip(np.maximum.reduce([tm_hvy_chest, tm_hvy_back, tm_hvy_pauld, tm_hvy_fore]), 0.0, 1.0) * t_valid
+
+    tm_a = np.stack([
+        dilate_mask(tm_501, b_cov, 5),
+        dilate_mask(tm_shock, b_cov, 5),
+        dilate_mask(tm_212, b_cov, 5),
+        dilate_mask(tm_41, b_cov, 5),
+    ], axis=2)
+    tm_b = np.stack([
+        dilate_mask(tm_cmd, b_cov, 5),
+        dilate_mask(tm_hvy, b_cov, 5),
+        np.zeros((RES, RES), dtype=np.float32),
+        np.ones((RES, RES), dtype=np.float32),
+    ], axis=2)
+    Image.fromarray((np.clip(tm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_torso_masks_a.png"), optimize=True
+    )
+    Image.fromarray((np.clip(tm_b, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_torso_masks_b.png"), optimize=True
+    )
+
+    # -----------------------------------------------------------------------
+    # LEGS MARKINGS (6 iconic Battlefront II 2017 patterns)
+    # Body 3D bounds:
+    #   Pelvis/Codpiece: Y in [0.79, 0.94]
+    #   Thighs:          Y in [0.53, 0.92], |X| in [0.02, 0.22]
+    #   Knees:           Y in [0.45, 0.58], Z > 0.0
+    #   Shins:           Y in [0.14, 0.48], |X| in [0.08, 0.25]
+    # -----------------------------------------------------------------------
+    l_valid = (is_legs > 0.5).astype(np.float32) * (b_cov > 0).astype(np.float32) * paintable_armor
+    thigh_zone = ((b_cat == 5) | ((b_cat == 4) & (by < 0.90) & (abx > 0.05))).astype(np.float32)
+    pelvis_zone = ((b_cat == 4) & (by >= 0.80) & (by < 0.94) & (abx <= 0.09) & (bz > 0.04)).astype(np.float32)
+    knee_zone = ((b_cat == 6) & (by >= 0.45) & (by <= 0.59) & (bz > -0.02)).astype(np.float32)
+    shin_zone = ((b_cat == 6) & (by >= 0.13) & (by < 0.47)).astype(np.float32)
+
+    # 1. 501st Legs (canonical extracted from clone_501st — twin vertical shin stripes + knee rim)
+    lm_501 = np.clip(mask501_armor * 1.25, 0.0, 1.0) * (is_legs > 0.5).astype(np.float32)
+
+    # 2. Coruscant Guard / Shock Trooper Legs (Image 1 #2):
+    lm_shock_shin = shin_zone * smoothstep(0.145, 0.154, by)
+    lm_shock_thigh = thigh_zone * np.maximum(soft_band(by, 0.658, 0.684, 0.0025), soft_band(by, 0.706, 0.732, 0.0025)) * smoothstep(-0.015, 0.015, bz)
+    lm_shock = np.clip(np.maximum(lm_shock_shin, lm_shock_thigh), 0.0, 1.0) * l_valid
+
+    # 3. 212th Attack Battalion Legs (Image 1 #3):
+    thigh_diag = 0.77 - abx * 0.52
+    lm_212_thigh = thigh_zone * soft_band(by - thigh_diag, -0.029, 0.029, 0.0025) * smoothstep(-0.035, 0.005, bz)
+    lm_212_knee = knee_zone * soft_band(by, 0.476, 0.564, 0.0025)
+    shin_w = np.clip(0.014 + (0.37 - by) * 0.26, 0.012, 0.060)
+    shin_cx = np.abs(abx - 0.165)
+    lm_212_shin = shin_zone * (1.0 - smoothstep(shin_w - 0.0025, shin_w + 0.0025, shin_cx)) * soft_band(by, 0.15, 0.37, 0.003) * smoothstep(0.005, 0.025, bz)
+    lm_212_pelv = pelvis_zone * smoothstep(0.865, 0.875, by)
+    lm_212 = np.clip(np.maximum.reduce([lm_212_thigh, lm_212_knee, lm_212_shin, lm_212_pelv]), 0.0, 1.0) * l_valid
+
+    # 4. 41st Elite Corps Legs (Image 1 #4):
+    lm_41_thigh = thigh_zone * soft_band(by - (0.76 - abx * 0.48), -0.033, 0.033, 0.0025)
+    lm_41_knee = knee_zone * soft_band(by, 0.468, 0.568, 0.0025)
+    lm_41_shin = shin_zone * soft_band(by - (0.38 - (abx - 0.14) * 0.85), -0.044, 0.044, 0.003) * smoothstep(-0.015, 0.015, bz)
+    lm_41_pelv = pelvis_zone * smoothstep(0.845, 0.858, by)
+    lm_41 = np.clip(np.maximum.reduce([lm_41_thigh, lm_41_knee, lm_41_shin, lm_41_pelv]), 0.0, 1.0) * l_valid
+
+    # 5. Commander / ARC Legs (Image 2):
+    lm_cmd_thigh = thigh_zone * smoothstep(0.158, 0.166, abx) * soft_band(by, 0.62, 0.84, 0.003)
+    lm_cmd_shin = shin_zone * smoothstep(0.005, 0.020, bz) * soft_band(by, 0.16, 0.46, 0.003)
+    lm_cmd_knee = knee_zone * soft_band(by, 0.46, 0.50, 0.0025)
+    lm_cmd = np.clip(np.maximum.reduce([lm_cmd_thigh, lm_cmd_shin, lm_cmd_knee]), 0.0, 1.0) * l_valid
+
+    # 6. Heavy Veteran Legs:
+    lm_hvy_thigh = thigh_zone * soft_band(np.abs(abx - 0.135), 0.0, 0.032, 0.0025) * smoothstep(0.015, 0.030, bz)
+    lm_hvy_knee = knee_zone * soft_band(by, 0.468, 0.568, 0.0025)
+    lm_hvy_shin = shin_zone * np.maximum(soft_band(by, 0.172, 0.218, 0.0025), soft_band(by, 0.272, 0.318, 0.0025))
+    lm_hvy = np.clip(np.maximum.reduce([lm_hvy_thigh, lm_hvy_knee, lm_hvy_shin]), 0.0, 1.0) * l_valid
+
+    lm_a = np.stack([
+        dilate_mask(lm_501, b_cov, 5),
+        dilate_mask(lm_shock, b_cov, 5),
+        dilate_mask(lm_212, b_cov, 5),
+        dilate_mask(lm_41, b_cov, 5),
+    ], axis=2)
+    lm_b = np.stack([
+        dilate_mask(lm_cmd, b_cov, 5),
+        dilate_mask(lm_hvy, b_cov, 5),
+        np.zeros((RES, RES), dtype=np.float32),
+        np.ones((RES, RES), dtype=np.float32),
+    ], axis=2)
+    Image.fromarray((np.clip(lm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_legs_masks_a.png"), optimize=True
+    )
+    Image.fromarray((np.clip(lm_b, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_legs_masks_b.png"), optimize=True
+    )
+
+    print("[Markings] Saved all 10 Battlefront II modular textures to:", OUT_DIR)
+    for fn in sorted(os.listdir(OUT_DIR)):
+        fp = os.path.join(OUT_DIR, fn)
+        print(f"  {fn:34s} {os.path.getsize(fp)/1024.0:7.1f} KB")
+
+
+def render_legions_audit_sheet():
+    """Renders a 2x3 Battlefront II studio sheet in Blender EEVEE proving all 6 markings & colors."""
+    import bpy
+    import mathutils
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x = 760
+    scene.render.resolution_y = 960
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.exposure = 0.25
+
+    world = bpy.data.worlds.new("StudioWorld")
+    scene.world = world
+    world.use_nodes = True
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs[0].default_value = (0.025, 0.030, 0.042, 1.0)
+        bg.inputs[1].default_value = 0.55
+
+    # Studio 3-point Battlefront II lighting
+    def add_area(name, loc, rot_deg, energy, color, size):
+        ld = bpy.data.lights.new(name, "AREA")
+        ld.energy = energy
+        ld.color = color
+        ld.size = size
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = loc
+        lo.rotation_euler = tuple(math.radians(a) for a in rot_deg)
+        scene.collection.objects.link(lo)
+
+    add_area("KeyLight", (2.2, -2.6, 2.5), (58, 0, 38), 260, (1.0, 0.97, 0.94), 1.8)
+    add_area("RimWarm", (-2.2, 2.0, 2.2), (65, 0, -135), 220, (1.0, 0.72, 0.45), 1.5)
+    add_area("FillCool", (-2.4, -1.8, 1.4), (78, 0, -52), 95, (0.68, 0.82, 1.0), 2.2)
+
+    # Dark studio floor
+    bpy.ops.mesh.primitive_plane_add(size=8.0, location=(0, 0, 0))
+    fl = bpy.context.active_object
+    fl_m = bpy.data.materials.new("FloorMat")
+    fl_m.use_nodes = True
+    bsdf_f = fl_m.node_tree.nodes["Principled BSDF"]
+    bsdf_f.inputs["Base Color"].default_value = (0.04, 0.045, 0.055, 1.0)
+    bsdf_f.inputs["Roughness"].default_value = 0.35
+    fl.data.materials.append(fl_m)
+
+    # Import clone_501st.glb
+    bpy.ops.import_scene.gltf(filepath=CLONE_GLB)
+    cam_data = bpy.data.cameras.new("Cam")
+    cam_data.lens = 58.0
+    cam_obj = bpy.data.objects.new("Cam", cam_data)
+    cam_obj.location = (0.0, -3.15, 1.02)
+    cam_obj.rotation_euler = (math.radians(87.0), 0.0, 0.0)
+    scene.collection.objects.link(cam_obj)
+    scene.camera = cam_obj
+
+    # Load generated maps in numpy to compose exact shader preview for each of the 6 presets
+    shiny_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_shiny_armor_bc.png")).convert("RGB"), np.float32) / 255.0
+    shiny_h = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_shiny_helmet_bc.png")).convert("RGB"), np.float32) / 255.0
+    pw_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_armor_part_wear.png")).convert("RGBA"), np.float32) / 255.0
+    pw_h = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_wear.png")).convert("RGBA"), np.float32) / 255.0
+    hm_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_masks_a.png")).convert("RGBA"), np.float32) / 255.0
+    hm_b = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    tm_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_torso_masks_a.png")).convert("RGBA"), np.float32) / 255.0
+    tm_b = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_torso_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    lm_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_legs_masks_a.png")).convert("RGBA"), np.float32) / 255.0
+    lm_b = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_legs_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+
+    def get_m(ma, mb, idx):
+        if idx == 0:
+            return np.zeros((RES, RES), np.float32)
+        if idx <= 4:
+            return ma[:, :, idx - 1]
+        return mb[:, :, idx - 5]
+
+    def paint_layer(base, mask, col_rgb, wear, paintable):
+        # Battlefront II realistic weathered paint: multiply-preserve AO crevices + crisp edge chips!
+        luma = 0.299 * base[:, :, 0] + 0.587 * base[:, :, 1] + 0.114 * base[:, :, 2]
+        ao_shade = np.clip(luma / 0.80, 0.25, 1.12)
+        effective_m = np.clip(mask * paintable * (1.0 - wear * 0.42), 0.0, 1.0)[:, :, None]
+        painted = np.array(col_rgb, np.float32)[None, None, :] * ao_shade[:, :, None]
+        return base * (1.0 - effective_m) + painted * effective_m
+
+    presets = [
+        ("SHINY WHITE", 0, (0.92, 0.93, 0.91), 0, (0.92, 0.93, 0.91), 0, (0.92, 0.93, 0.91)),
+        ("501ST LEGION", 1, (0.09, 0.26, 0.62), 1, (0.09, 0.26, 0.62), 1, (0.09, 0.26, 0.62)),
+        ("CORUSCANT GUARD", 2, (0.64, 0.06, 0.09), 2, (0.64, 0.06, 0.09), 2, (0.64, 0.06, 0.09)),
+        ("212TH ATTACK", 3, (0.86, 0.46, 0.04), 3, (0.86, 0.46, 0.04), 3, (0.86, 0.46, 0.04)),
+        ("41ST ELITE CORPS", 4, (0.24, 0.42, 0.13), 4, (0.24, 0.42, 0.13), 4, (0.24, 0.42, 0.13)),
+        ("MODULAR MIX (CMD)", 5, (0.09, 0.26, 0.62), 5, (0.32, 0.35, 0.40), 5, (0.86, 0.46, 0.04)),
+    ]
+
+    armor_mat = bpy.data.materials.get("Clone_501st_Armor")
+    helmet_mat = bpy.data.materials.get("Clone_501st_Helmet")
+
+    def swap_mat_albedo(mat, img_path):
+        if not mat or not mat.use_nodes:
+            return
+        nt = mat.node_tree
+        bsdf = None
+        for n in nt.nodes:
+            if n.type == "BSDF_PRINCIPLED":
+                bsdf = n
+                break
+        if bsdf:
+            # Battlefront II ceramic clearcoat plastoid look
+            if "Coat Weight" in bsdf.inputs:
+                bsdf.inputs["Coat Weight"].default_value = 0.45
+                bsdf.inputs["Coat Roughness"].default_value = 0.22
+        for n in nt.nodes:
+            if n.type == "TEX_IMAGE" and n.image and ("_bc" in n.image.name.lower() or "albedo" in n.image.name.lower() or "tmp_preview" in n.image.name.lower()):
+                new_im = bpy.data.images.load(img_path, check_existing=False)
+                n.image = new_im
+                break
+
+    tmp_a = os.path.join(OUT_DIR, "_tmp_preview_armor.png")
+    tmp_h = os.path.join(OUT_DIR, "_tmp_preview_helmet.png")
+    tiles = []
+    for idx_p, (title, hp, hc, tp, tc, lp, lc) in enumerate(presets):
+        comp_h = paint_layer(shiny_h, get_m(hm_a, hm_b, hp), hc, pw_h[:, :, 2], pw_h[:, :, 3])
+        comp_a = paint_layer(shiny_a, get_m(tm_a, tm_b, tp) * pw_a[:, :, 0], tc, pw_a[:, :, 2], pw_a[:, :, 3])
+        comp_a = paint_layer(comp_a, get_m(lm_a, lm_b, lp) * pw_a[:, :, 1], lc, pw_a[:, :, 2], pw_a[:, :, 3])
+        Image.fromarray((np.clip(comp_h, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(tmp_h)
+        Image.fromarray((np.clip(comp_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(tmp_a)
+        swap_mat_albedo(armor_mat, tmp_a)
+        swap_mat_albedo(helmet_mat, tmp_h)
+        tile_path = os.path.join(OUT_DIR, f"_tmp_tile_{idx_p}.png")
+        scene.render.filepath = tile_path
+        bpy.ops.render.render(write_still=True)
+        tiles.append((title, Image.open(tile_path).convert("RGB")))
+
+    # Assemble 3x2 sheet with clean labels
+    from PIL import ImageDraw
+    w, h = tiles[0][1].size
+    sheet = Image.new("RGB", (w * 3, h * 2), (10, 12, 18))
+    draw = ImageDraw.Draw(sheet)
+    for idx_p, (title, im) in enumerate(tiles):
+        cx = (idx_p % 3) * w
+        cy = (idx_p // 3) * h
+        sheet.paste(im, (cx, cy))
+        draw.rectangle([cx + 18, cy + 18, cx + 310, cy + 56], fill=(12, 16, 26))
+        draw.text((cx + 30, cy + 28), title, fill=(235, 220, 195))
+    sheet.save(RENDER_OUT, optimize=True)
+    for fp in [tmp_a, tmp_h] + [os.path.join(OUT_DIR, f"_tmp_tile_{i}.png") for i in range(len(presets))]:
+        if os.path.exists(fp):
+            os.remove(fp)
+    print("[Markings] Saved 6-preset Battlefront II audit sheet:", RENDER_OUT)
+
+
+if __name__ == "__main__":
+    build_all_masks()
+    if "--render" in sys.argv:
+        render_legions_audit_sheet()

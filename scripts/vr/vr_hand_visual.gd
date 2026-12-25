@@ -13,6 +13,8 @@ const FINGER_NAMES := ["Thumb", "Index", "Middle", "Ring", "Pinky"]
 @export var hand_side: String = "right" # "left" or "right"
 @export var team_style: String = "jedi" # "jedi" or "trooper"
 @export var robed_sleeve: bool = false
+@export var show_wrist_hud: bool = true
+@export var tight_fpv_grip: bool = false
 
 var _visual_root: Node3D = null
 var _skeleton: Skeleton3D = null
@@ -21,6 +23,7 @@ var _grip_curl: float = 0.25
 var _trigger_curl: float = 0.15
 var _weapon_grip_mode: bool = false
 var _force_pose_mode: String = "none"
+var _fpv_pose_mode: String = "none" # "none", "pistol_grip", "forend_cradle", "vent_open"
 var _robe_tint: Color = Color(1.0, 1.0, 1.0, 1.0)
 var _clone_skin_id: String = "standard_501st"
 var _last_hud_key: String = ""
@@ -66,6 +69,13 @@ func set_force_pose(mode: String) -> void:
 	if _force_pose_mode == mode:
 		return
 	_force_pose_mode = mode
+	_apply_finger_curls()
+
+
+func set_fpv_pose_mode(mode: String) -> void:
+	if _fpv_pose_mode == mode:
+		return
+	_fpv_pose_mode = mode
 	_apply_finger_curls()
 
 
@@ -169,7 +179,7 @@ func _rebuild() -> void:
 	else:
 		push_error("VRHandVisual: missing rigged hand asset %s" % glb_path)
 
-	if hand_side == "left":
+	if hand_side == "left" and show_wrist_hud:
 		_build_wrist_hud()
 
 	apply_appearance_tint(_robe_tint, _clone_skin_id)
@@ -230,7 +240,6 @@ func _cache_finger_bones() -> void:
 	var side_cap := "Left" if hand_side == "left" else "Right"
 	var mirror := -1.0 if hand_side == "left" else 1.0
 	var palm_in := Vector3(1.0, 0.0, 0.0) if hand_side == "left" else Vector3(-1.0, 0.0, 0.0)
-	var thumb_in := Vector3(-0.78 * mirror, -0.52, -0.35).normalized()
 
 	for fn in FINGER_NAMES:
 		for phalanx in [1, 2, 3]:
@@ -245,12 +254,25 @@ func _cache_finger_bones() -> void:
 			var bone_dir := (c_grest.origin - b_grest.origin).normalized()
 			if bone_dir.length_squared() < 0.0001:
 				continue
-			var target_in := thumb_in if fn == "Thumb" else palm_in
-			var world_axis := bone_dir.cross(target_in)
-			if world_axis.length_squared() < 0.0001:
-				world_axis = Vector3.UP
+			var world_axis: Vector3
+			if fn == "Thumb":
+				# Real-world rifle/pistol thumb kinematics (mirrored cleanly for Left hand):
+				# - Thumb1 (CMC): crosses backstrap DOWN & INWARD onto the upper-left grip shoulder.
+				# - Thumb2 (MCP): counter-turns FORWARD (-Z) & slightly DOWN so the thumb rides flush
+				#   along the left side of the receiver/grip (just like a real soldier's firing grip!).
+				# - Thumb3 (IP): presses thumb pad gently down-inward against the grip side.
+				if phalanx == 1:
+					world_axis = Vector3(-0.72, 0.69 * mirror, 0.0).normalized()
+				elif phalanx == 2:
+					world_axis = Vector3(-0.55, -0.83 * mirror, 0.0).normalized()
+				else:
+					world_axis = Vector3(-0.85, -0.52 * mirror, 0.0).normalized()
 			else:
-				world_axis = world_axis.normalized()
+				world_axis = bone_dir.cross(palm_in)
+				if world_axis.length_squared() < 0.0001:
+					world_axis = Vector3.UP * mirror
+				else:
+					world_axis = world_axis.normalized()
 			var local_axis := (b_grest.basis.inverse() * world_axis).normalized()
 			_finger_bones.append({
 				"idx": b_idx,
@@ -273,21 +295,60 @@ func _apply_finger_curls() -> void:
 			var splay := 0.06 if fn == "Thumb" else 0.08
 			ang = splay * (0.6 if ph == 1 else (0.8 if ph == 2 else 0.5))
 		elif _force_pose_mode == "force_grip":
-			var claw := 0.58 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
+			var claw := 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
 			ang = claw * lerpf(0.75, 1.0, _grip_curl)
+		elif _fpv_pose_mode == "pistol_grip":
+			# Exact anatomical pistol/rifle grip calibrated to vr_hand_trooper_r.glb:
+			# - Thumb drops down onto upper grip web & wraps back flush against left side (zero poke-out!).
+			# - Index rests cleanly straight along the right frame/guard (trigger discipline), curving onto trigger when firing.
+			# - Middle/Ring/Pinky wrap tightly parallel around front & left grip face (~166 deg total).
+			if fn == "Thumb":
+				ang = (0.82 if ph == 1 else (0.56 if ph == 2 else 0.14)) * lerpf(0.90, 1.0, _grip_curl)
+			elif fn == "Index":
+				var trig_t := clampf(_trigger_curl, 0.0, 1.0)
+				var a1 := lerpf(-0.04, 0.14, trig_t)
+				var a2 := lerpf(0.14, 1.10, trig_t)
+				var a3 := lerpf(0.16, 0.90, trig_t)
+				ang = a1 if ph == 1 else (a2 if ph == 2 else a3)
+			elif fn == "Middle":
+				ang = (0.94 if ph == 1 else (1.24 if ph == 2 else 0.72)) * lerpf(0.88, 1.0, _grip_curl)
+			elif fn == "Ring":
+				ang = (0.98 if ph == 1 else (1.26 if ph == 2 else 0.74)) * lerpf(0.88, 1.0, _grip_curl)
+			else: # Pinky
+				ang = (1.02 if ph == 1 else (1.28 if ph == 2 else 0.76)) * lerpf(0.88, 1.0, _grip_curl)
+		elif _fpv_pose_mode == "forend_cradle":
+			# Natural open C-grip supporting the DC-15S handguard from beneath:
+			# Thumb rests gently along left handguard side; four fingers cup smoothly around underside & right flank.
+			if fn == "Thumb":
+				ang = 0.22 if ph == 1 else (0.18 if ph == 2 else 0.14)
+			elif fn == "Index":
+				ang = (0.64 if ph == 1 else (0.76 if ph == 2 else 0.50)) * lerpf(0.80, 1.0, _grip_curl)
+			elif fn == "Middle":
+				ang = (0.70 if ph == 1 else (0.82 if ph == 2 else 0.54)) * lerpf(0.80, 1.0, _grip_curl)
+			elif fn == "Ring":
+				ang = (0.74 if ph == 1 else (0.86 if ph == 2 else 0.58)) * lerpf(0.80, 1.0, _grip_curl)
+			else: # Pinky
+				ang = (0.78 if ph == 1 else (0.88 if ph == 2 else 0.60)) * lerpf(0.80, 1.0, _grip_curl)
+		elif _fpv_pose_mode == "vent_open":
+			# Relaxed slightly cupped hand during overheat vent hover / cooling slap.
+			var vc := lerpf(0.22, 0.60, _grip_curl)
+			if fn == "Thumb":
+				ang = (0.20 if ph == 1 else (0.22 if ph == 2 else 0.16)) * vc
+			else:
+				ang = (0.55 if ph == 1 else (0.68 if ph == 2 else 0.48)) * vc
 		elif fn == "Thumb":
-			var tc := clampf(lerpf(0.62 if _weapon_grip_mode else 0.14, 1.0, _grip_curl), 0.10, 1.0)
-			var t_base := 0.42 if ph == 1 else (0.55 if ph == 2 else 0.35)
+			var tc := clampf(lerpf(0.55 if _weapon_grip_mode else 0.14, 1.0, _grip_curl), 0.10, 1.0)
+			var t_base := 0.34 if ph == 1 else (0.38 if ph == 2 else 0.24)
 			ang = t_base * tc
 		elif fn == "Index":
-			var idx_floor := (0.42 if is_trooper else 0.88) if _weapon_grip_mode else 0.14
-			var ic := clampf(lerpf(idx_floor, 1.0, _trigger_curl), 0.10, 1.0)
-			var i_base := 0.95 if ph == 1 else (1.15 if ph == 2 else 0.85)
+			var idx_floor := (0.36 if is_trooper else 0.82) if _weapon_grip_mode else 0.14
+			var ic := clampf(lerpf(idx_floor, 0.92, _trigger_curl), 0.10, 0.95)
+			var i_base := 0.82 if ph == 1 else (1.02 if ph == 2 else 0.72)
 			ang = i_base * ic
 		else:
-			var g_floor := 0.84 if _weapon_grip_mode else 0.14
-			var gc := clampf(lerpf(g_floor, 1.0, _grip_curl), 0.10, 1.0)
-			var g_base := 0.95 if ph == 1 else (1.15 if ph == 2 else 0.85)
+			var g_floor := 0.80 if _weapon_grip_mode else 0.14
+			var gc := clampf(lerpf(g_floor, 0.96, _grip_curl), 0.10, 0.98)
+			var g_base := 0.88 if ph == 1 else (1.06 if ph == 2 else 0.76)
 			ang = g_base * gc
 		var rest_q: Quaternion = entry["rest_q"]
 		var local_axis: Vector3 = entry["local_axis"]

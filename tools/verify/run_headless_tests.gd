@@ -50,6 +50,7 @@ func _run_all() -> void:
 	await _test_v1100_destruction_assets_and_fire_vfx()
 	await _test_v1110_hangar_eta2_and_astromechs()
 	await _test_v1120_terrace_facade_and_laat_dropship()
+	await _test_v1130_modular_clone_customizer_and_fpv()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -2850,8 +2851,276 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 		var f_state: Dictionary = t_sw.call("get_weapon_heat_state", "dc15s")
 		var fail_ok := fail_res == "fail" and retry_res == "none" and bool(f_state["cool_failed"]) and float(f_state["overheat_progress"]) > 0.85
 		_assert(fail_ok, "Battlefront II mistimed cooling jams attempt, adds stall penalty, and blocks retry", "fail=%s retry=%s prog=%.2f" % [fail_res, retry_res, float(f_state["overheat_progress"])])
+		var jam_anim_ok := float(t_sw.get("_vent_jam_t")) > 0.0
+		_assert(jam_anim_ok, "Cooling fail triggers subtle jam shudder timer (_vent_jam_t > 0)")
+
+		# 10. Verify Trooper First-Person 501st arm viewmodel + GameConfig.trooper_first_person + overheat animation timers.
+		var cfg_dict: Dictionary = game_cfg.call("get_settings_dict")
+		_assert(cfg_dict.has("trooper_first_person"), "GameConfig settings persist trooper_first_person option")
+		var ai_has_fpv_hands := t_sw.get("_fpv_hands_root") != null
+		t_sw.set("is_player_controlled", true)
+		t_sw.call("set_first_person", true)
+		await process_frame
+		var fpv_root: Node3D = t_sw.get("_fpv_hands_root") as Node3D
+		var fpv_r: Node3D = t_sw.get("_fpv_hand_r") as Node3D
+		var fpv_l: Node3D = t_sw.get("_fpv_hand_l") as Node3D
+		var fpv_hands_ok := (
+			not ai_has_fpv_hands
+			and fpv_root != null and fpv_root.visible
+			and fpv_r != null and fpv_l != null
+			and not bool(fpv_l.get("show_wrist_hud"))
+		)
+		_assert(fpv_hands_ok, "First-Person trooper lazily mounts 501st Phase II arms (no wrist HUD text, zero cost for AI bots)")
+		# Verify overheat blend + thermal glow + Blue flush slap timer
+		(hmap["dc15s"] as Dictionary)["overheated"] = true
+		(hmap["dc15s"] as Dictionary)["overheat_progress"] = 0.50
+		(hmap["dc15s"] as Dictionary)["cool_failed"] = false
+		for _ov_f in 12:
+			t_sw.call("_update_weapon_pose", 0.05)
+		var ov_blend := float(t_sw.get("_overheat_anim_blend"))
+		var glow_node: OmniLight3D = t_sw.get("_thermal_glow") as OmniLight3D
+		var ov_anim_ok := ov_blend > 0.5 and glow_node != null and glow_node.visible and glow_node.light_energy > 0.3
+		_assert(ov_anim_ok, "Overheat drives smooth vent-cant animation blend and thermal barrel glow", "blend=%.2f glow=%.2f" % [ov_blend, glow_node.light_energy if glow_node != null else 0.0])
+		t_sw.call("try_cooling_flush")
+		_assert(float(t_sw.get("_vent_slap_t")) > 0.0, "Active cooling flush triggers left-hand vent slap animation (_vent_slap_t > 0)")
+		t_sw.call("set_first_person", false)
+		_assert(not fpv_root.visible, "Leaving First-Person hides 501st FPV arm viewmodel cleanly")
 		t_sw.queue_free()
 		await process_frame
 
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
+
+
+func _test_v1130_modular_clone_customizer_and_fpv() -> void:
+	print("\n[28] v1.13.0 Battlefront II Modular Clone Customizer, 3D Gear, Coruscant 501st NPC Lock, FPV Fingers & ADS Zoom/DOF")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Verify modular Clone catalogs (9 colors incl. Shiny White, 7 markings per part, 8 3D gear GLBs on disk).
+	var legion_colors: Array = game_cfg.get("CLONE_LEGION_COLORS")
+	var color_ids := {}
+	for entry in legion_colors:
+		color_ids[str(entry.get("id", ""))] = true
+	_assert(
+		legion_colors.size() >= 9 and color_ids.has("shiny") and color_ids.has("501st")
+		and color_ids.has("coruscant_guard") and color_ids.has("212th") and color_ids.has("41st"),
+		"GameConfig exposes Shiny White + 8 iconic Battlefront II Legion colors",
+		"count=%d ids=%s" % [legion_colors.size(), str(color_ids.keys())]
+	)
+	var hm: Array = game_cfg.get("CLONE_HELMET_MARKINGS")
+	var tm: Array = game_cfg.get("CLONE_TORSO_MARKINGS")
+	var lm: Array = game_cfg.get("CLONE_LEGS_MARKINGS")
+	_assert(hm.size() >= 7 and tm.size() >= 7 and lm.size() >= 7,
+		"Modular Helmet/Torso/Legs each expose >= 7 distinct Battlefront II markings",
+		"h=%d t=%d l=%d" % [hm.size(), tm.size(), lm.size()])
+
+	var all_gear_glbs_ok := true
+	var missing_gear: Array[String] = []
+	for cat_name in ["CLONE_VISOR_CATALOG", "CLONE_BACKPACK_CATALOG", "CLONE_KAMA_CATALOG", "CLONE_PAULDRON_CATALOG"]:
+		var cat: Array = game_cfg.get(cat_name)
+		for entry in cat:
+			var p := str(entry.get("path", ""))
+			if not p.is_empty() and not FileAccess.file_exists(p):
+				all_gear_glbs_ok = false
+				missing_gear.append(p)
+	_assert(all_gear_glbs_ok, "All 8 modular 3D Clone gear GLBs (Visor/Backpack/Kama/Pauldron) exist on disk", str(missing_gear))
+
+	var shader_ok := FileAccess.file_exists("res://assets/shaders/clone_modular_armor.gdshader")
+	var tex_ok := (
+		FileAccess.file_exists("res://assets/characters/clone_modular/clone_shiny_armor_bc.png")
+		and FileAccess.file_exists("res://assets/characters/clone_modular/clone_shiny_helmet_bc.png")
+		and FileAccess.file_exists("res://assets/characters/clone_modular/clone_helmet_masks_a.png")
+		and FileAccess.file_exists("res://assets/characters/clone_modular/clone_torso_masks_a.png")
+		and FileAccess.file_exists("res://assets/characters/clone_modular/clone_legs_masks_a.png")
+	)
+	_assert(shader_ok and tex_ok, "Battlefront II clearcoat armor shader and 3D-projected modular marking masks exist")
+
+	# 2. Verify sanitize_clone_profile() and Coruscant 501st NPC Legion lock (with multi-map table ready).
+	var sanitized: Dictionary = game_cfg.call("sanitize_clone_profile", {
+		"helmet_marking": "bogus", "helmet_color": "212th",
+		"torso_marking": "commander", "torso_color": "invalid_color",
+		"legs_marking": "shock_guard", "legs_color": "shiny",
+		"visor": "macrobinoculars", "backpack": "field_backpack", "kama": "kama", "pauldron": "heavy",
+	})
+	_assert(
+		str(sanitized.get("helmet_marking", "")) == "501st"
+		and str(sanitized.get("helmet_color", "")) == "212th"
+		and str(sanitized.get("torso_color", "")) == "501st"
+		and str(sanitized.get("legs_color", "")) == "shiny"
+		and str(sanitized.get("visor", "")) == "macrobinoculars"
+		and str(sanitized.get("backpack", "")) == "field_backpack"
+		and str(sanitized.get("kama", "")) == "kama"
+		and str(sanitized.get("pauldron", "")) == "heavy",
+		"sanitize_clone_profile preserves valid modular choices and safely falls back invalid keys",
+		str(sanitized)
+	)
+	var cor_npc: Dictionary = game_cfg.call("get_map_npc_clone_profile", "coruscant_temple")
+	_assert(
+		str(cor_npc.get("helmet_color", "")) == "501st"
+		and str(cor_npc.get("torso_color", "")) == "501st"
+		and str(cor_npc.get("legs_color", "")) == "501st"
+		and str(cor_npc.get("visor", "")) == "none"
+		and str(cor_npc.get("backpack", "")) == "none",
+		"Coruscant Jedi Temple NPC Clone Legion profile is strictly locked to canonical 501st",
+		str(cor_npc)
+	)
+
+	# 3. Verify CloneAppearance shader + rigid Head/Spine2 gear + rigged Kama skin binding on live TrooperController.
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	if trooper_ps != null:
+		var t_mod := trooper_ps.instantiate() as Node3D
+		t_mod.set("is_player_controlled", true)
+		root.add_child(t_mod)
+		for _f in 3:
+			await process_frame
+		t_mod.call("apply_clone_profile", {
+			"helmet_marking": "212th", "helmet_color": "212th",
+			"torso_marking": "commander", "torso_color": "coruscant_guard",
+			"legs_marking": "41st", "legs_color": "41st",
+			"visor": "sun_visor", "backpack": "field_backpack", "kama": "kama", "pauldron": "officer",
+		})
+		await process_frame
+		var skel: Skeleton3D = t_mod.get("skeleton") as Skeleton3D
+		var found_shader := false
+		var found_visor := false
+		var found_backpack := false
+		var found_pauldron := false
+		var kama_skinned_ok := false
+		for mi_n in t_mod.find_children("*", "MeshInstance3D", true, false):
+			var mi := mi_n as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var sm := mi.get_surface_override_material(s) as ShaderMaterial
+				if sm != null and sm.shader != null and sm.shader.resource_path.ends_with("clone_modular_armor.gdshader"):
+					found_shader = true
+			var mn := String(mi.name)
+			if mn.begins_with("SunVisor"):
+				found_visor = true
+			elif mn.begins_with("Backpack_"):
+				found_backpack = true
+			elif mn.begins_with("OfficerPauldron"):
+				found_pauldron = true
+			elif mn.contains("Kama_"):
+				if mi.skin != null and mi.skin.get_bind_count() >= 3 and mi.get_parent() == skel:
+					kama_skinned_ok = true
+		_assert(found_shader, "CloneAppearance binds clone_modular_armor.gdshader to Trooper armor & helmet surfaces")
+		_assert(found_visor and found_backpack and found_pauldron and kama_skinned_ok,
+			"CloneAppearance mounts Visor, Backpack, Pauldron and rebinds rigged Kama Skin onto live Skeleton3D",
+			"visor=%s bp=%s pld=%s kama_skin=%s" % [str(found_visor), str(found_backpack), str(found_pauldron), str(kama_skinned_ok)])
+
+		# 4. Verify FPV anatomical pistol_grip finger bounds (no left poke-out, no backwards loop-through) + ADS zoom & DOF blur!
+		t_mod.call("set_first_person", true)
+		await process_frame
+		var fpv_r: Node3D = t_mod.get("_fpv_hand_r") as Node3D
+		var fingers_clean := false
+		var thumb_tip := Vector3.ZERO
+		var mid_tip := Vector3.ZERO
+		if fpv_r != null:
+			fpv_r.call("set_fpv_pose_mode", "pistol_grip")
+			fpv_r.call("set_grip_pose", 0.96, 0.16, true)
+			var h_skel: Skeleton3D = fpv_r.get("_skeleton") as Skeleton3D
+			if h_skel != null:
+				var th4 := h_skel.find_bone("RightHandThumb4")
+				var in4 := h_skel.find_bone("RightHandIndex4")
+				var mi4 := h_skel.find_bone("RightHandMiddle4")
+				if th4 >= 0 and in4 >= 0 and mi4 >= 0:
+					thumb_tip = h_skel.get_bone_global_pose(th4).origin
+					var idx_tip := h_skel.get_bone_global_pose(in4).origin
+					mid_tip = h_skel.get_bone_global_pose(mi4).origin
+					# Thumb hugs left side of grip (x in [-0.028, 0.005], y > 0.002), Index near frame (x > -0.022),
+					# Middle wraps cleanly onto grip side without looping out the back (z <= 0.026).
+					fingers_clean = (
+						thumb_tip.x > -0.028 and thumb_tip.x < 0.005 and thumb_tip.y > 0.002
+						and idx_tip.x > -0.022 and idx_tip.z < -0.055
+						and mid_tip.x < -0.012 and mid_tip.z <= 0.026
+					)
+		_assert(fingers_clean,
+			"FPV pistol_grip fingers wrap cleanly around grip without left poke-out or backwards loop-through",
+			"thumb=%s mid=%s" % [str(thumb_tip.snapped(Vector3(0.001, 0.001, 0.001))), str(mid_tip.snapped(Vector3(0.001, 0.001, 0.001)))])
+
+		var cr: Node3D = t_mod.get("camera_rig") as Node3D
+		if cr != null:
+			cr.call("set_active", true)
+			t_mod.call("equip_weapon", "dc15s", false)
+			t_mod.call("_set_aiming", false)
+			cr.call("_update_transforms", 0.05, true)
+			var hip_st: Dictionary = cr.call("get_fpv_ads_dof_state")
+			t_mod.call("_set_aiming", true)
+			cr.call("_update_transforms", 0.05, true)
+			var ads_st: Dictionary = cr.call("get_fpv_ads_dof_state")
+			t_mod.call("equip_weapon", "dc17", false)
+			cr.call("_update_transforms", 0.05, true)
+			var pads_st: Dictionary = cr.call("get_fpv_ads_dof_state")
+			_assert(
+				float(hip_st.get("fov", 0.0)) >= 70.0
+				and not bool(hip_st.get("near_enabled", true))
+				and float(ads_st.get("fov", 99.0)) <= 45.0
+				and bool(ads_st.get("near_enabled", false))
+				and float(ads_st.get("amount", 0.0)) >= 0.10
+				and float(pads_st.get("fov", 99.0)) <= 54.0,
+				"First-Person ADS applies optical FOV zoom (42 deg DC-15S / 52 deg DC-17) and near-field weapon DOF blur",
+				"hip=%.1f ads=%.1f dof=%s/%.2f pads=%.1f" % [
+					float(hip_st.get("fov", 0.0)), float(ads_st.get("fov", 0.0)),
+					str(ads_st.get("near_enabled", false)), float(ads_st.get("amount", 0.0)),
+					float(pads_st.get("fov", 0.0)),
+				]
+			)
+		t_mod.queue_free()
+		await process_frame
+
+	# 5. Verify Customizer turntable is grounded at Y = 0.000 (no floating Clones) with Coruscant backdrop.
+	var cust_ps := load("res://scenes/ui/jedi_customizer.tscn") as PackedScene
+	if cust_ps != null:
+		var cust := cust_ps.instantiate() as Control
+		root.add_child(cust)
+		for _f in 3:
+			await process_frame
+		var tt: Node3D = cust.get("_turntable") as Node3D
+		var bg: Control = cust.get("_backdrop_layer") as Control
+		_assert(tt != null and is_equal_approx(tt.position.y, 0.0) and bg != null,
+			"JediCustomizer grounds turntable strictly at Y=0.000 over Coruscant Burning Temple backdrop",
+			"tt_y=%.3f bg=%s" % [tt.position.y if tt != null else -99.0, str(bg != null)])
+		cust.queue_free()
+		await process_frame
+
+	# 6. Verify live Coruscant Temple match locks all AI Trooper NPCs to 501st while player deploys custom modular armor!
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_cnt := int(game_cfg.get("trooper_count"))
+	var saved_prof: Dictionary = (game_cfg.get("player_clone_profile") as Dictionary).duplicate(true)
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "trooper")
+	game_cfg.set("trooper_count", 4)
+	game_cfg.set("player_clone_profile", {
+		"helmet_marking": "212th", "helmet_color": "212th",
+		"torso_marking": "212th", "torso_color": "212th",
+		"legs_marking": "212th", "legs_color": "212th",
+		"visor": "sun_visor", "backpack": "field_backpack", "kama": "kama", "pauldron": "officer",
+	})
+	var arena = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(arena)
+	for _f in 4:
+		await process_frame
+	var pl := arena.call("get_player_node") as Node3D
+	var pl_prof: Dictionary = pl.call("get_clone_profile") if pl != null and pl.has_method("get_clone_profile") else {}
+	var npcs_all_501st := true
+	var npc_checked := 0
+	for tr in get_nodes_in_group("trooper"):
+		if tr == pl or not tr.has_method("get_clone_profile"):
+			continue
+		var cp: Dictionary = tr.call("get_clone_profile")
+		npc_checked += 1
+		if str(cp.get("helmet_color", "")) != "501st" or str(cp.get("torso_color", "")) != "501st" or str(cp.get("legs_color", "")) != "501st":
+			npcs_all_501st = false
+	_assert(
+		str(pl_prof.get("helmet_color", "")) == "212th" and npc_checked >= 3 and npcs_all_501st,
+		"On Coruscant Temple, human player wears custom modular 212th armor while 100% of AI Clone NPCs stay canonical 501st",
+		"player_h=%s npcs=%d all_501st=%s" % [str(pl_prof.get("helmet_color", "")), npc_checked, str(npcs_all_501st)]
+	)
+	arena.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("trooper_count", saved_cnt)
+	game_cfg.set("player_clone_profile", saved_prof)

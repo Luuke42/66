@@ -25,7 +25,11 @@ const FPV_FORWARD_OFFSET := 0.1
 @export var aim_shoulder: float = 0.64
 @export var aim_height: float = 1.6
 @export var aim_fov: float = 46.0
-@export var fpv_ads_fov: float = 55.0
+@export var fpv_ads_fov: float = 42.0
+@export var fpv_pistol_ads_fov: float = 52.0
+@export var fpv_ads_dof_amount: float = 0.14
+@export var fpv_ads_dof_near_distance: float = 0.80
+@export var fpv_ads_dof_near_transition: float = 0.38
 @export var grab_distance: float = 3.90
 @export var grab_shoulder: float = 0.52
 @export var grab_height: float = 1.80
@@ -78,6 +82,8 @@ var _bob_amp: float = 0.0
 var _excluded_targets: Array[RID] = []
 var _hidden_geometry: Array[GeometryInstance3D] = []
 var _near_faded_nodes: Array[GeometryInstance3D] = []
+var _fpv_ads_dof_blend: float = 0.0
+var _fpv_dof_attrs: CameraAttributesPractical = null
 
 
 func _ready() -> void:
@@ -267,7 +273,9 @@ func _update_transforms(delta: float, snap: bool) -> void:
 		want_distance = 0.0
 		want_shoulder = 0.0
 		want_height = _current_eye_height()
-		want_fov = fpv_ads_fov if is_aiming else clampf(cfg_fov + 8.0, 66.0, 104.0)
+		var using_pistol := target_body != null and target_body.has_method("is_using_pistol") and bool(target_body.call("is_using_pistol"))
+		var want_ads_fov := fpv_pistol_ads_fov if using_pistol else fpv_ads_fov
+		want_fov = want_ads_fov if is_aiming else clampf(cfg_fov + 8.0, 66.0, 104.0)
 	elif is_aiming:
 		want_distance = aim_distance
 		want_shoulder = aim_shoulder * shoulder_side
@@ -293,7 +301,9 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	_cur_distance = lerpf(_cur_distance, want_distance, dk)
 	_cur_shoulder = lerpf(_cur_shoulder, want_shoulder, k)
 	_cur_height = lerpf(_cur_height, want_height, k)
-	_cur_fov = lerpf(_cur_fov, want_fov, k)
+	var fov_k := 1.0 if snap else (1.0 - exp(-12.5 * delta) if is_first_person else k)
+	_cur_fov = lerpf(_cur_fov, want_fov, fov_k)
+	_update_fpv_ads_dof(delta, snap)
 
 	# Subtle grounded locomotion gait bob (muted in ADS, standing still, and VR).
 	var horiz_speed := 0.0
@@ -367,6 +377,48 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	if camera != null:
 		camera.position = Vector3(0.0, 0.0, _cur_arm_len)
 		camera.fov = clampf(_cur_fov + _fov_punch, 32.0, 110.0)
+
+
+## Realistic near-field weapon Depth-of-Field blur during desktop First-Person ADS:
+## keeps distant targets & Temple arena 100% razor sharp while softening the near blaster receiver/hands (< 0.90 m).
+func _update_fpv_ads_dof(delta: float, snap: bool) -> void:
+	var target_dead: bool = target_body != null and bool(target_body.get("is_dead"))
+	var overheated: bool = target_body != null and target_body.has_method("is_weapon_overheated") and bool(target_body.call("is_weapon_overheated"))
+	var allow_dof: bool = is_first_person and is_aiming and not target_dead and not overheated and not (is_active and XRManager.is_vr_active())
+	var want_dof := 1.0 if allow_dof else 0.0
+	var dk := 1.0 if snap else 1.0 - exp(-13.0 * maxf(delta, 0.001))
+	_fpv_ads_dof_blend = lerpf(_fpv_ads_dof_blend, want_dof, dk)
+	if camera == null:
+		return
+	var enable_near := _fpv_ads_dof_blend > 0.015 and not GameConfig.is_mobile_renderer()
+	if enable_near:
+		if _fpv_dof_attrs == null:
+			_fpv_dof_attrs = CameraAttributesPractical.new()
+			_fpv_dof_attrs.auto_exposure_enabled = false
+			_fpv_dof_attrs.exposure_multiplier = 1.0
+			_fpv_dof_attrs.dof_blur_far_enabled = false
+		_fpv_dof_attrs.dof_blur_near_enabled = true
+		_fpv_dof_attrs.dof_blur_near_distance = fpv_ads_dof_near_distance
+		_fpv_dof_attrs.dof_blur_near_transition = fpv_ads_dof_near_transition
+		_fpv_dof_attrs.dof_blur_amount = clampf(fpv_ads_dof_amount * _fpv_ads_dof_blend, 0.0, 0.35)
+		if camera.attributes != _fpv_dof_attrs:
+			camera.attributes = _fpv_dof_attrs
+	else:
+		if _fpv_dof_attrs != null:
+			_fpv_dof_attrs.dof_blur_near_enabled = false
+			_fpv_dof_attrs.dof_blur_amount = 0.0
+		if camera.attributes == _fpv_dof_attrs:
+			camera.attributes = null
+
+
+func get_fpv_ads_dof_state() -> Dictionary:
+	return {
+		"blend": _fpv_ads_dof_blend,
+		"near_enabled": _fpv_dof_attrs != null and _fpv_dof_attrs.dof_blur_near_enabled,
+		"amount": _fpv_dof_attrs.dof_blur_amount if _fpv_dof_attrs != null else 0.0,
+		"near_distance": _fpv_dof_attrs.dof_blur_near_distance if _fpv_dof_attrs != null else 0.0,
+		"fov": _cur_fov,
+	}
 
 
 func _update_near_camera_fade() -> void:

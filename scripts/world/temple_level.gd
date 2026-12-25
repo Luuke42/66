@@ -238,6 +238,7 @@ func _ready() -> void:
 	_spawn_fire_emitters()
 	_spawn_fallen_battlefield_casualties()
 	_spawn_sparking_cables()
+	GameConfig.active_map_id = "coruscant_temple"
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
 	_spawn_coruscant_traffic_lanes()
@@ -477,7 +478,9 @@ func refresh_player_jedi_appearance() -> void:
 
 func refresh_player_trooper_appearance() -> void:
 	if is_instance_valid(_player_node) and (_player_team == "trooper" or _player_node.is_in_group("trooper")):
-		if _player_node.has_method("apply_clone_skin"):
+		if _player_node.has_method("apply_clone_profile"):
+			_player_node.call("apply_clone_profile", GameConfig.player_clone_profile)
+		elif _player_node.has_method("apply_clone_skin"):
 			_player_node.call("apply_clone_skin", GameConfig.player_trooper_skin)
 		if NetworkManager.is_online and _player_node.has_method("_broadcast_trooper_skin"):
 			_player_node.call("_broadcast_trooper_skin")
@@ -842,6 +845,11 @@ func _on_game_settings_changed() -> void:
 	_apply_quality_preset()
 	if not GameConfig.is_explore_mode():
 		_sync_trooper_count_live()
+	if is_instance_valid(_player_node) and _player_team == "trooper" and not XRManager.is_vr_active():
+		if _player_node.has_method("set_first_person"):
+			var want_fpv := bool(GameConfig.trooper_first_person)
+			if bool(_player_node.get("is_first_person")) != want_fpv:
+				_player_node.call("set_first_person", want_fpv)
 
 
 func _get_cached_char_meshes(node: Node3D) -> Array[MeshInstance3D]:
@@ -3259,7 +3267,8 @@ func _request_client_join_snapshot() -> void:
 	NetworkManager.notify_arena_ready(
 		GameConfig.preferred_team,
 		GameConfig.player_jedi_profile,
-		GameConfig.player_trooper_skin
+		GameConfig.player_trooper_skin,
+		GameConfig.player_clone_profile
 	)
 
 
@@ -3271,6 +3280,7 @@ func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
 	var pref_team := str(use_prefs.get("team", "trooper"))
 	var pref_jedi_profile: Dictionary = GameConfig.sanitize_jedi_profile(use_prefs.get("jedi_profile", {}))
 	var pref_skin := str(use_prefs.get("trooper_skin", "standard_501st"))
+	var pref_clone_profile: Dictionary = GameConfig.sanitize_clone_profile(use_prefs.get("clone_profile", {}))
 
 	var assigned: Node3D = null
 	if _peer_assigned_actor.has(cid):
@@ -3330,7 +3340,10 @@ func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
 			_apply_jedi_profile(assigned, out_profile)
 		else:
 			out_skin = pref_skin
-			if assigned.has_method("apply_clone_skin"):
+			out_profile = pref_clone_profile
+			if assigned.has_method("apply_clone_profile"):
+				assigned.call("apply_clone_profile", pref_clone_profile)
+			elif assigned.has_method("apply_clone_skin"):
 				assigned.call("apply_clone_skin", out_skin)
 		_peer_assigned_actor[cid] = assigned
 		for other_id in NetworkManager.connected_peers:
@@ -3416,6 +3429,7 @@ func _serialize_actor(node: Node3D) -> Dictionary:
 		"is_player_controlled": bool(node.get("is_player_controlled")) if "is_player_controlled" in node else false,
 		"peer_id": int(node.get("peer_id")) if "peer_id" in node else 0,
 		"jedi_profile": (node.get("jedi_profile") as Dictionary).duplicate(true) if (ut == "jedi" and node.get("jedi_profile") is Dictionary) else {},
+		"clone_profile": (node.get("clone_profile") as Dictionary).duplicate(true) if (ut == "trooper" and node.get("clone_profile") is Dictionary) else {},
 		"trooper_skin_id": str(node.get("trooper_skin_id")) if ut == "trooper" else "",
 		"saber_ignited": saber_lit,
 	}
@@ -3447,7 +3461,8 @@ func _instantiate_snapshot_actor(data: Dictionary) -> Node3D:
 				s.call("ignite", true)
 	else:
 		var skin := str(data.get("trooper_skin_id", "standard_501st"))
-		unit = _spawn_trooper(pos, yaw, human, pid, 0, aname, skin)
+		var cprof: Dictionary = data.get("clone_profile", {}) if data.get("clone_profile") is Dictionary else {}
+		unit = _spawn_trooper(pos, yaw, human, pid, 0, aname, skin, cprof)
 	if unit == null:
 		return null
 	unit.set("health", hp)
@@ -3539,8 +3554,11 @@ func _rpc_assign_actor_owner(actor_name: String, new_peer_id: int, human: bool, 
 		node.call("set_player_controlled", human)
 	if str(node.get("team")) == "jedi" and not jedi_profile.is_empty():
 		_apply_jedi_profile(node, jedi_profile)
-	elif str(node.get("team")) == "trooper" and not skin_id.is_empty() and node.has_method("apply_clone_skin"):
-		node.call("apply_clone_skin", skin_id)
+	elif str(node.get("team")) == "trooper":
+		if not jedi_profile.is_empty() and node.has_method("apply_clone_profile"):
+			node.call("apply_clone_profile", jedi_profile)
+		elif not skin_id.is_empty() and node.has_method("apply_clone_skin"):
+			node.call("apply_clone_skin", skin_id)
 	if is_local:
 		_set_active_player(node, str(node.get("team")))
 	else:
@@ -3679,7 +3697,7 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_u
 	return jedi
 
 
-func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id: int, slot_idx: int, forced_name: String = "", forced_skin_id: String = "") -> Node3D:
+func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id: int, slot_idx: int, forced_name: String = "", forced_skin_id: String = "", forced_clone_profile: Dictionary = {}) -> Node3D:
 	if _trooper_scene == null:
 		return null
 	var trooper := _trooper_scene.instantiate() as Node3D
@@ -3689,7 +3707,7 @@ func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id
 	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
 	var is_local_unit := is_human_unit and (not NetworkManager.is_online or peer_id == local_peer_id)
 	trooper.name = forced_name if not forced_name.is_empty() else "Trooper_%d" % slot_idx
-	_preconfigure_character(trooper, "trooper", is_human_unit, is_local_unit, peer_id, forced_skin_id)
+	_preconfigure_character(trooper, "trooper", is_human_unit, is_local_unit, peer_id, forced_skin_id, forced_clone_profile)
 
 	_actors_root.add_child(trooper)
 	trooper.global_position = spawn_pos
@@ -3710,7 +3728,7 @@ func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id
 	return trooper
 
 
-func _preconfigure_character(unit: Node3D, team_name: String, is_human_unit: bool, is_local_unit: bool, peer_id: int, forced_skin_id: String = "") -> void:
+func _preconfigure_character(unit: Node3D, team_name: String, is_human_unit: bool, is_local_unit: bool, peer_id: int, forced_skin_id: String = "", forced_clone_profile: Dictionary = {}) -> void:
 	if "team" in unit:
 		unit.set("team", team_name)
 	if "is_player_controlled" in unit:
@@ -3723,16 +3741,18 @@ func _preconfigure_character(unit: Node3D, team_name: String, is_human_unit: boo
 		unit.set("is_bot", not is_human_unit)
 	if "peer_id" in unit:
 		unit.set("peer_id", peer_id)
-	if team_name == "trooper" and "trooper_skin_id" in unit:
-		if not forced_skin_id.is_empty():
-			unit.set("trooper_skin_id", forced_skin_id)
-		elif is_local_unit:
-			unit.set("trooper_skin_id", GameConfig.player_trooper_skin)
-		elif GameConfig.randomize_npc_trooper_skins and not GameConfig.CLONE_SKIN_CATALOG.is_empty():
-			var skin_idx := _rng.randi_range(0, GameConfig.CLONE_SKIN_CATALOG.size() - 1)
-			unit.set("trooper_skin_id", str(GameConfig.CLONE_SKIN_CATALOG[skin_idx]["id"]))
-		else:
+	if team_name == "trooper":
+		# Coruscant Jedi Temple map: AI NPC troopers ALWAYS deploy in canonical 501st Legion armor.
+		# Only human players carry their modular custom armor/gear loadout.
+		if "trooper_skin_id" in unit:
 			unit.set("trooper_skin_id", "standard_501st")
+		if "clone_profile" in unit:
+			if not forced_clone_profile.is_empty():
+				unit.set("clone_profile", GameConfig.sanitize_clone_profile(forced_clone_profile))
+			elif is_local_unit:
+				unit.set("clone_profile", GameConfig.sanitize_clone_profile(GameConfig.player_clone_profile))
+			else:
+				unit.set("clone_profile", GameConfig.get_map_npc_clone_profile("coruscant_temple"))
 
 
 func _postconfigure_character(unit: Node3D, is_human_unit: bool, is_local_unit: bool) -> void:
@@ -3826,6 +3846,8 @@ func _set_active_player(unit: Node3D, team_name: String) -> void:
 	_player_team = team_name
 	_player_was_dead = false
 	_set_character_camera_active(unit, true)
+	if team_name == "trooper" and not XRManager.is_vr_active() and unit.has_method("set_first_person"):
+		unit.call("set_first_person", bool(GameConfig.trooper_first_person))
 
 	if XRManager.is_vr_active() and unit is CharacterBase:
 		if _vr_rig == null or not is_instance_valid(_vr_rig):

@@ -237,14 +237,15 @@ func _poll_lan_packets() -> void:
 
 
 ## Autoload reliable arena-ready handshake so late/fast clients never race scene load.
-func notify_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String) -> void:
+func notify_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String, clone_profile: Dictionary = {}) -> void:
 	if not is_online or multiplayer.is_server():
 		return
-	rpc_id(1, "_rpc_peer_arena_ready", team, jedi_profile, trooper_skin)
+	var cprof := GameConfig.sanitize_clone_profile(clone_profile) if not clone_profile.is_empty() else GameConfig.player_clone_profile.duplicate(true)
+	rpc_id(1, "_rpc_peer_arena_ready", team, jedi_profile, trooper_skin, cprof)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_peer_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String) -> void:
+func _rpc_peer_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String, clone_profile: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
 	var cid := multiplayer.get_remote_sender_id()
@@ -254,6 +255,7 @@ func _rpc_peer_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin:
 		"team": "trooper" if team == "trooper" else "jedi",
 		"jedi_profile": GameConfig.sanitize_jedi_profile(jedi_profile),
 		"trooper_skin": trooper_skin if not trooper_skin.is_empty() else "standard_501st",
+		"clone_profile": GameConfig.sanitize_clone_profile(clone_profile),
 	}
 	_pending_arena_peers[cid] = prefs
 	peer_arena_ready.emit(cid, prefs)

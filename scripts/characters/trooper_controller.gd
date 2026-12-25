@@ -135,10 +135,12 @@ const DC15S_RIGHT_PALM_LOCAL := Vector3(0.013, 0.065, 0.012)
 const DC15S_LEFT_PALM_LOCAL := Vector3(-0.011, 0.079, 0.014)
 const DC15S_TWO_HAND_MIN_DIST := 0.16
 const DC15S_TWO_HAND_MAX_DIST := 0.34
-const FPV_HIP_OFFSET := Vector3(0.17, -0.19, -0.42)
-const FPV_ADS_OFFSET := Vector3(0.0, -0.105, -0.34)
-const FPV_PISTOL_HIP_OFFSET := Vector3(0.15, -0.175, -0.36)
-const FPV_PISTOL_ADS_OFFSET := Vector3(0.0, -0.100, -0.28)
+const FPV_HIP_OFFSET := Vector3(0.155, -0.175, -0.275)
+const FPV_ADS_OFFSET := Vector3(0.0, -0.148, -0.345)
+const FPV_PISTOL_HIP_OFFSET := Vector3(0.145, -0.158, -0.285)
+const FPV_PISTOL_ADS_OFFSET := Vector3(0.0, -0.118, -0.315)
+const VENT_SLAP_DURATION := 0.34
+const VENT_JAM_DURATION := 0.34
 const TPV_READY_OFFSET := Vector3(0.2, 1.3, -0.32)
 const DUST_COLOR := Color(0.62, 0.56, 0.48)
 const MUZZLE_FLASH_COLOR := Color(0.38, 0.7, 1.0)
@@ -153,6 +155,9 @@ static var _skin_material_cache: Dictionary = {}
 static var _runtime_gltf_cache: Dictionary = {}
 static var _weapons_manifest_cache: Dictionary = {}
 static var _weapons_manifest_loaded: bool = false
+static var _vent_steam_tex: ImageTexture = null
+static var _fpv_undersuit_mat: StandardMaterial3D = null
+static var _fpv_elbow_armor_mat: StandardMaterial3D = null
 
 var cover_system: CoverSystem = null
 var climb_vault: ClimbVaultSystem = null
@@ -192,6 +197,14 @@ var _pistol_light_local: Vector3 = Vector3(0.0, 0.032, -0.155)
 var _muzzle: Marker3D = null
 var _flashlight: SpotLight3D = null
 var _muzzle_flash: OmniLight3D = null
+var _thermal_glow: OmniLight3D = null
+var _thermal_vent_mesh: MeshInstance3D = null
+var _thermal_vent_mat: StandardMaterial3D = null
+var _thermal_steam: CPUParticles3D = null
+var _thermal_steam_mat: StandardMaterial3D = null
+var _fpv_hands_root: Node3D = null
+var _fpv_hand_r: VRHandVisual = null
+var _fpv_hand_l: VRHandVisual = null
 var _sidearm: Node3D = null
 var _holster_root: Node3D = null
 var _back_sling_root: Node3D = null
@@ -201,11 +214,26 @@ var _bolt_scene: PackedScene = null
 var _model_node: Node3D = null
 var _current_skin_id: String = ""
 var _current_skin_glb: String = ""
+var clone_profile: Dictionary = {}
 
 var _fire_cd: float = 0.0
 var _weapon_swap_t: float = 0.0
 var _pistol_stance_blend: float = 0.0
 var _weapon_heat_state: Dictionary = {}
+var _overheat_anim_blend: float = 0.0
+var _vent_slap_t: float = 0.0
+var _vent_jam_t: float = 0.0
+var _overheat_steam_cd: float = 0.0
+var _overheat_anim_time: float = 0.0
+var _fpv_ads_blend: float = 0.0
+var _fpv_sprint_blend: float = 0.0
+var _fpv_roll_tuck: float = 0.0
+var _fpv_bob_t: float = 0.0
+var _fpv_bob_amp: float = 0.0
+var _fpv_sway: Vector2 = Vector2.ZERO
+var _fpv_prev_yaw: float = 0.0
+var _fpv_prev_pitch: float = 0.0
+var _fpv_has_prev_look: bool = false
 var _kick: float = 0.0
 var _muzzle_flash_t: float = 0.0
 var _blind_fire_t: float = 0.0
@@ -260,6 +288,7 @@ func _ready() -> void:
 	for g in ["trooper", "troopers", "character", "characters"]:
 		if not is_in_group(g):
 			add_to_group(g)
+	_apply_initial_clone_profile()
 	_setup_weapons()
 	_init_weapon_heat_states()
 	_setup_systems()
@@ -332,14 +361,64 @@ func get_clone_skin_glb() -> String:
 	return _current_skin_glb
 
 
+func _apply_initial_clone_profile() -> void:
+	if clone_profile.is_empty():
+		if is_player_controlled and _has_local_input():
+			clone_profile = GameConfig.sanitize_clone_profile(GameConfig.player_clone_profile)
+		else:
+			clone_profile = GameConfig.get_map_npc_clone_profile()
+	else:
+		clone_profile = GameConfig.sanitize_clone_profile(clone_profile)
+	if _model_node != null and is_instance_valid(_model_node):
+		CloneAppearance.apply_to_model(_model_node, skeleton, clone_profile)
+
+
+## Applies a Battlefront II (2017) modular Clone Trooper armor & tactical gear profile live.
+func apply_clone_profile(profile: Dictionary) -> void:
+	clone_profile = GameConfig.sanitize_clone_profile(profile)
+	if not is_node_ready() or _model_node == null or not is_instance_valid(_model_node):
+		return
+	# Ensure modular Clone uses the canonical Phase II mesh (never a fixed single-character GLB).
+	if _current_skin_glb != MODEL_PATH:
+		_rebuild_clone_model(_get_skin_entry(DEFAULT_SKIN_ID), MODEL_PATH)
+		return
+	CloneAppearance.apply_to_model(_model_node, skeleton, clone_profile)
+	_refresh_back_sling_clearance()
+	if _fpv_hand_r != null and is_instance_valid(_fpv_hand_r):
+		CloneAppearance.tint_fpv_gauntlets(_fpv_hand_r, clone_profile)
+	if _fpv_hand_l != null and is_instance_valid(_fpv_hand_l):
+		CloneAppearance.tint_fpv_gauntlets(_fpv_hand_l, clone_profile)
+	_refresh_first_person_visibility()
+
+
+func get_clone_profile() -> Dictionary:
+	return clone_profile.duplicate(true)
+
+
+func _refresh_back_sling_clearance() -> void:
+	if _back_sling_root == null or not is_instance_valid(_back_sling_root):
+		return
+	var sling := _back_sling_root.get_node_or_null("BackRifleSling") as Node3D
+	if sling == null or skeleton == null:
+		return
+	var has_pack := str(clone_profile.get("backpack", "none")) != "none"
+	var bx := Vector3(0.0, 0.0, 1.0)
+	var bz := Vector3(-0.58, 0.815, 0.0).normalized()
+	var by := bz.cross(bx).normalized()
+	var offset_pos := Vector3(-0.185, 1.34, -0.285) if has_pack else Vector3(-0.02, 1.38, -0.205)
+	var desired := Transform3D(Basis(bx, by, bz).orthonormalized(), offset_pos)
+	var bone_name := String((_back_sling_root as BoneAttachment3D).bone_name) if _back_sling_root is BoneAttachment3D else ""
+	if not bone_name.is_empty() and skeleton.find_bone(bone_name) >= 0 and visual_root != null:
+		var bone_rest := skeleton.get_bone_global_rest(skeleton.find_bone(bone_name))
+		var skel_from_visual := skeleton.global_transform.affine_inverse() * visual_root.global_transform
+		sling.transform = bone_rest.affine_inverse() * skel_from_visual * desired
+	else:
+		sling.transform = desired
+
+
 func _resolve_skin_id() -> String:
 	if not trooper_skin_id.strip_edges().is_empty():
 		return trooper_skin_id.strip_edges()
-	if is_player_controlled:
-		return GameConfig.player_trooper_skin
-	if GameConfig.randomize_npc_trooper_skins and not GameConfig.CLONE_SKIN_CATALOG.is_empty():
-		var idx := randi() % GameConfig.CLONE_SKIN_CATALOG.size()
-		return str(GameConfig.CLONE_SKIN_CATALOG[idx]["id"])
 	return DEFAULT_SKIN_ID
 
 
@@ -457,6 +536,8 @@ func _rebuild_clone_model(entry: Dictionary, glb_path: String) -> void:
 	if anim_player != null and anim_player.has_method("clear_caches"):
 		anim_player.call("clear_caches")
 	_current_anim = ""
+	if not clone_profile.is_empty() and _model_node != null:
+		CloneAppearance.apply_to_model(_model_node, skeleton, clone_profile)
 	_setup_weapons()
 	if keep_flashlight and _flashlight != null:
 		_flashlight.visible = true
@@ -487,6 +568,10 @@ func _teardown_weapons() -> void:
 	_muzzle = null
 	_flashlight = null
 	_muzzle_flash = null
+	_thermal_glow = null
+	_fpv_hands_root = null
+	_fpv_hand_r = null
+	_fpv_hand_l = null
 	_sidearm = null
 
 
@@ -803,10 +888,223 @@ func _setup_weapons() -> void:
 	_muzzle_flash.visible = false
 	_weapon_pivot.add_child(_muzzle_flash)
 
+	# Subtle Battlefront II (2017) thermal vent glow + glowing cooling-vent strip + rising steam wisps.
+	_thermal_glow = OmniLight3D.new()
+	_thermal_glow.name = "ThermalVentGlow"
+	_thermal_glow.position = Vector3(0.0, 0.115, -0.34)
+	_thermal_glow.omni_range = 0.85
+	_thermal_glow.omni_attenuation = 1.9
+	_thermal_glow.light_specular = 0.42
+	_thermal_glow.light_color = Color(1.0, 0.36, 0.08)
+	_thermal_glow.light_energy = 0.0
+	_thermal_glow.shadow_enabled = false
+	_thermal_glow.visible = false
+	_weapon_pivot.add_child(_thermal_glow)
+
+	_thermal_vent_mat = StandardMaterial3D.new()
+	_thermal_vent_mat.albedo_color = Color(0.14, 0.08, 0.05, 0.0)
+	_thermal_vent_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_thermal_vent_mat.emission_enabled = true
+	_thermal_vent_mat.emission = Color(1.0, 0.36, 0.06)
+	_thermal_vent_mat.emission_energy_multiplier = 0.0
+	_thermal_vent_mat.roughness = 0.35
+	_thermal_vent_mat.metallic = 0.2
+	_thermal_vent_mesh = MeshInstance3D.new()
+	_thermal_vent_mesh.name = "ThermalVentStrip"
+	var vent_box := BoxMesh.new()
+	vent_box.size = Vector3(0.036, 0.012, 0.145)
+	_thermal_vent_mesh.mesh = vent_box
+	_thermal_vent_mesh.position = Vector3(0.0, 0.106, -0.31)
+	_thermal_vent_mesh.material_override = _thermal_vent_mat
+	_thermal_vent_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_thermal_vent_mesh.visible = false
+	_thermal_vent_mesh.add_to_group("fpv_visible")
+	_weapon_pivot.add_child(_thermal_vent_mesh)
+
+	_setup_thermal_steam_emitter()
+
 	_setup_sidearm(pistol_cfg)
 	_setup_back_sling(rifle_cfg)
 	_setup_pistol_stance_modifier()
 	_apply_active_weapon_visuals()
+	if is_first_person and _has_local_input() and vr_rig == null:
+		_ensure_fpv_hands()
+
+
+## Lazily builds sculpted 501st Phase II First-Person gauntlets & articulated gloved hands on WeaponPivot.
+## Never instantiated for AI bots or active VR rigs (VR uses VRPlayerRig's own tracked hands).
+func _ensure_fpv_hands() -> void:
+	if _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
+		return
+	if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root):
+		return
+	_fpv_hands_root = Node3D.new()
+	_fpv_hands_root.name = "FPVHandsRoot"
+	_fpv_hands_root.add_to_group("fpv_visible")
+	_fpv_hands_root.visible = false
+	_weapon_pivot.add_child(_fpv_hands_root)
+
+	_fpv_hand_r = VRHandVisual.new()
+	_fpv_hand_r.name = "FPVHandR"
+	_fpv_hand_r.hand_side = "right"
+	_fpv_hand_r.team_style = "trooper"
+	_fpv_hand_r.show_wrist_hud = false
+	_fpv_hand_r.tight_fpv_grip = false
+	_fpv_hands_root.add_child(_fpv_hand_r)
+	_fpv_hand_r.apply_appearance_tint(Color.WHITE, _current_skin_id)
+	_fpv_hand_r.set_fpv_pose_mode("pistol_grip")
+	_fpv_hand_r.set_grip_pose(0.95, 0.18, true)
+	_attach_fpv_sleeve_extension(_fpv_hand_r, "right")
+	CloneAppearance.tint_fpv_gauntlets(_fpv_hand_r, clone_profile)
+	_disable_fpv_hand_shadows(_fpv_hand_r)
+
+	_fpv_hand_l = VRHandVisual.new()
+	_fpv_hand_l.name = "FPVHandL"
+	_fpv_hand_l.hand_side = "left"
+	_fpv_hand_l.team_style = "trooper"
+	_fpv_hand_l.show_wrist_hud = false
+	_fpv_hand_l.tight_fpv_grip = false
+	_fpv_hands_root.add_child(_fpv_hand_l)
+	_fpv_hand_l.apply_appearance_tint(Color.WHITE, _current_skin_id)
+	_fpv_hand_l.set_fpv_pose_mode("forend_cradle")
+	_fpv_hand_l.set_grip_pose(0.88, 0.82, true)
+	_attach_fpv_sleeve_extension(_fpv_hand_l, "left")
+	CloneAppearance.tint_fpv_gauntlets(_fpv_hand_l, clone_profile)
+	_disable_fpv_hand_shadows(_fpv_hand_l)
+
+
+## Seamless desktop FPV 501st forearm-to-elbow armor continuation (eliminates floating VR fade cuff).
+static func _attach_fpv_sleeve_extension(hand: VRHandVisual, side: String) -> void:
+	if hand == null or not is_instance_valid(hand):
+		return
+	if _fpv_undersuit_mat == null:
+		_fpv_undersuit_mat = StandardMaterial3D.new()
+		_fpv_undersuit_mat.albedo_color = Color(0.075, 0.080, 0.088, 1.0)
+		_fpv_undersuit_mat.roughness = 0.78
+		_fpv_undersuit_mat.metallic = 0.08
+	if _fpv_elbow_armor_mat == null:
+		_fpv_elbow_armor_mat = StandardMaterial3D.new()
+		_fpv_elbow_armor_mat.albedo_color = Color(0.76, 0.75, 0.73, 1.0)
+		_fpv_elbow_armor_mat.roughness = 0.44
+		_fpv_elbow_armor_mat.metallic = 0.06
+	# Hide VR's jagged alpha fade-out cuff; Clone_P2_Armor already ends in a crisp gauntlet rim at Z = 0.216.
+	for child in hand.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null:
+			continue
+		if String(mi.name).to_lower().contains("fadecuff"):
+			mi.visible = false
+	var sign_x := -1.0 if side == "left" else 1.0
+	var ext_root := Node3D.new()
+	ext_root.name = "FPVSleeveExtension"
+	ext_root.add_to_group("fpv_visible")
+	hand.add_child(ext_root)
+
+	# Matte corrugated black 501st undersuit upper-forearm / elbow sleeve tucked cleanly inside the crisp gauntlet cuff.
+	var sleeve_mi := MeshInstance3D.new()
+	sleeve_mi.name = "UndersuitSleeve"
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.041
+	cyl.bottom_radius = 0.052
+	cyl.height = 0.38
+	cyl.radial_segments = 24
+	sleeve_mi.mesh = cyl
+	sleeve_mi.position = Vector3(0.018 * sign_x, -0.022, 0.385)
+	sleeve_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	sleeve_mi.material_override = _fpv_undersuit_mat
+	sleeve_mi.add_to_group("fpv_visible")
+	ext_root.add_child(sleeve_mi)
+
+	# Subtle beveled Phase II elbow-guard plate further back along the elbow joint.
+	var elbow_mi := MeshInstance3D.new()
+	elbow_mi.name = "ElbowGuardPlate"
+	var cap := CapsuleMesh.new()
+	cap.radius = 0.046
+	cap.height = 0.135
+	cap.radial_segments = 24
+	cap.rings = 8
+	elbow_mi.mesh = cap
+	elbow_mi.position = Vector3(0.020 * sign_x, -0.026, 0.345)
+	elbow_mi.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+	elbow_mi.material_override = _fpv_elbow_armor_mat
+	elbow_mi.add_to_group("fpv_visible")
+	ext_root.add_child(elbow_mi)
+
+
+func _setup_thermal_steam_emitter() -> void:
+	if _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
+		return
+	if _vent_steam_tex == null:
+		# Soft wispy multi-lobe vapor puff (never a hard round circle blob).
+		var img := Image.create(48, 48, false, Image.FORMAT_RGBA8)
+		for y in 48:
+			for x in 48:
+				var ux := (float(x) - 23.5) / 23.5
+				var uy := (float(y) - 23.5) / 23.5
+				var r0 := sqrt(ux * ux + uy * uy)
+				var r1 := sqrt((ux - 0.24) * (ux - 0.24) + (uy + 0.16) * (uy + 0.16)) * 1.18
+				var r2 := sqrt((ux + 0.22) * (ux + 0.22) + (uy - 0.18) * (uy - 0.18)) * 1.22
+				var w0 := pow(clampf(1.0 - r0, 0.0, 1.0), 2.4)
+				var w1 := pow(clampf(1.0 - r1, 0.0, 1.0), 2.2) * 0.65
+				var w2 := pow(clampf(1.0 - r2, 0.0, 1.0), 2.2) * 0.60
+				var a := clampf((w0 + w1 + w2) * 0.42, 0.0, 0.48)
+				img.set_pixel(x, y, Color(1.0, 0.96, 0.92, a))
+		_vent_steam_tex = ImageTexture.create_from_image(img)
+	_thermal_steam_mat = StandardMaterial3D.new()
+	_thermal_steam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_thermal_steam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_thermal_steam_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_thermal_steam_mat.vertex_color_use_as_albedo = true
+	_thermal_steam_mat.albedo_texture = _vent_steam_tex
+	_thermal_steam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.058, 0.058)
+	qm.material = _thermal_steam_mat
+
+	var steam_grad := Gradient.new()
+	steam_grad.offsets = PackedFloat32Array([0.0, 0.22, 0.72, 1.0])
+	steam_grad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.0),
+		Color(1.0, 1.0, 1.0, 0.68),
+		Color(1.0, 1.0, 1.0, 0.28),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	var steam_scale := Curve.new()
+	steam_scale.add_point(Vector2(0.0, 0.45))
+	steam_scale.add_point(Vector2(0.45, 1.05))
+	steam_scale.add_point(Vector2(1.0, 1.75))
+
+	_thermal_steam = CPUParticles3D.new()
+	_thermal_steam.name = "ThermalVentSteam"
+	_thermal_steam.position = Vector3(0.0, 0.118, -0.32)
+	_thermal_steam.mesh = qm
+	_thermal_steam.amount = 16
+	_thermal_steam.lifetime = 0.46
+	_thermal_steam.randomness = 0.42
+	_thermal_steam.local_coords = false
+	_thermal_steam.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_thermal_steam.emission_box_extents = Vector3(0.016, 0.006, 0.085)
+	_thermal_steam.direction = Vector3(0.04, 1.0, -0.10)
+	_thermal_steam.spread = 24.0
+	_thermal_steam.gravity = Vector3(0.0, 0.55, 0.0)
+	_thermal_steam.initial_velocity_min = 0.18
+	_thermal_steam.initial_velocity_max = 0.42
+	_thermal_steam.angle_min = -180.0
+	_thermal_steam.angle_max = 180.0
+	_thermal_steam.scale_amount_curve = steam_scale
+	_thermal_steam.color_ramp = steam_grad
+	_thermal_steam.color = Color(0.95, 0.88, 0.80, 0.28)
+	_thermal_steam.emitting = false
+	_thermal_steam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_thermal_steam.add_to_group("fpv_visible")
+	_weapon_pivot.add_child(_thermal_steam)
+
+
+static func _disable_fpv_hand_shadows(root_node: Node) -> void:
+	for child in root_node.find_children("*", "GeometryInstance3D", true, false):
+		var gi := child as GeometryInstance3D
+		if gi != null:
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _setup_sidearm(cfg: Dictionary) -> void:
@@ -903,6 +1201,7 @@ func _setup_back_sling(cfg: Dictionary) -> void:
 		if mi != null:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_back_sling_root.visible = false
+	_refresh_back_sling_clearance()
 
 
 func _setup_pistol_stance_modifier() -> void:
@@ -1089,6 +1388,15 @@ func _on_death(killer: Node) -> void:
 	_set_aiming(false)
 	_want_fire = false
 	_init_weapon_heat_states()
+	_overheat_anim_blend = 0.0
+	_vent_slap_t = 0.0
+	_vent_jam_t = 0.0
+	_overheat_steam_cd = 0.0
+	if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root):
+		_fpv_hands_root.visible = false
+	if _thermal_glow != null and is_instance_valid(_thermal_glow):
+		_thermal_glow.visible = false
+		_thermal_glow.light_energy = 0.0
 
 
 func _on_force_state_changed() -> void:
@@ -1388,7 +1696,10 @@ func _tick_locomotion(delta: float) -> void:
 	apply_gravity(delta)
 	var face := _move_world
 	var turn_rate := SPRINT_TURN_RATE if is_sprinting else TURN_RATE
-	if is_aiming or _want_fire or (_ai_has_aim and (_ai_aiming or _move_world.length() < 0.2)):
+	if is_first_person and _has_local_input():
+		face = _view_flat_forward()
+		turn_rate = 18.0
+	elif is_aiming or _want_fire or (_ai_has_aim and (_ai_aiming or _move_world.length() < 0.2)):
 		face = _aim_dir
 		turn_rate = AIM_TURN_RATE
 	face_direction(face, delta, turn_rate)
@@ -1619,6 +1930,8 @@ func _do_melee_hit() -> void:
 
 func set_vr_rig(rig: Node3D) -> void:
 	vr_rig = rig
+	if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root):
+		_fpv_hands_root.visible = (vr_rig == null) and is_first_person and _has_local_input() and not is_dead
 	if _weapon_pivot != null and is_instance_valid(_weapon_pivot):
 		if vr_rig != null and vr_rig.has_method("get_right_weapon_mount"):
 			if _vr_weapon_saved_parent == null:
@@ -1788,6 +2101,7 @@ func _apply_remote_net_state(flags: int, aim_dir: Vector3) -> void:
 func _broadcast_trooper_skin() -> void:
 	if _net_online() and is_inside_tree():
 		rpc("_sync_trooper_skin", _current_skin_id)
+		rpc("_sync_clone_profile", clone_profile)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1796,6 +2110,14 @@ func _sync_trooper_skin(skin_id: String) -> void:
 	if sender != get_simulation_peer_id() and sender != 1:
 		return
 	apply_clone_skin(skin_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _sync_clone_profile(profile: Dictionary) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != get_simulation_peer_id() and sender != 1:
+		return
+	apply_clone_profile(profile)
 
 
 func _spawn_bolt(origin: Vector3, dir: Vector3, remote_visual: bool = false) -> void:
@@ -1990,6 +2312,18 @@ func _add_weapon_shot_heat(weapon_id: String, muzzle_world: Vector3) -> void:
 func _tick_weapon_heat(delta: float) -> void:
 	if _weapon_heat_state.is_empty():
 		_init_weapon_heat_states()
+	_vent_slap_t = maxf(0.0, _vent_slap_t - delta)
+	_vent_jam_t = maxf(0.0, _vent_jam_t - delta)
+	_overheat_anim_time += delta
+	var active_st := _ensure_weapon_heat_entry(active_weapon)
+	if bool(active_st["overheated"]) and not is_dead:
+		_overheat_steam_cd -= delta
+		if _overheat_steam_cd <= 0.0:
+			_overheat_steam_cd = 0.24
+			var mpos := _muzzle.global_position if (_muzzle != null and is_instance_valid(_muzzle) and _muzzle.is_inside_tree()) else get_chest_position()
+			VfxManager.spawn_spark_burst(mpos, Color(0.92, 0.80, 0.68), 3, Vector3.UP, 38.0)
+	else:
+		_overheat_steam_cd = 0.0
 	for wid in _weapon_heat_state.keys():
 		var st: Dictionary = _weapon_heat_state[wid]
 		st["cool_fail_flash"] = maxf(0.0, float(st["cool_fail_flash"]) - delta)
@@ -2048,6 +2382,7 @@ func try_cooling_flush() -> String:
 			st["heat"] = 0.0
 			st["cool_failed"] = false
 			st["cool_success_flash"] = 0.42
+			_vent_slap_t = VENT_SLAP_DURATION
 			AudioManager.play_3d("blaster_cool_success", muzzle_pos, -3.0)
 			VfxManager.spawn_spark_burst(muzzle_pos, Color(0.32, 0.86, 1.0), 10, Vector3.UP, 55.0)
 			weapon_cooled.emit(active_weapon, "blue")
@@ -2060,6 +2395,7 @@ func try_cooling_flush() -> String:
 			st["cool_failed"] = false
 			st["super_cool_t"] = SUPER_COOL_DURATION_SEC
 			st["cool_success_flash"] = 0.48
+			_vent_slap_t = VENT_SLAP_DURATION
 			AudioManager.play_3d("blaster_super_cool", muzzle_pos, -2.5)
 			VfxManager.spawn_spark_burst(muzzle_pos, Color(1.0, 0.84, 0.22), 14, Vector3.UP, 60.0)
 			weapon_cooled.emit(active_weapon, "gold")
@@ -2068,6 +2404,7 @@ func try_cooling_flush() -> String:
 		var dur := DC17_OVERHEAT_COOLDOWN_SEC if is_using_pistol() else DC15S_OVERHEAT_COOLDOWN_SEC
 		st["cool_failed"] = true
 		st["cool_fail_flash"] = 0.48
+		_vent_jam_t = VENT_JAM_DURATION
 		st["overheat_progress"] = minf(1.0, prog + (COOL_FAIL_PENALTY_SEC / maxf(dur, 0.25)))
 		st["heat"] = float(st["overheat_progress"])
 		AudioManager.play_3d("blaster_cool_fail", muzzle_pos, -3.0)
@@ -2077,6 +2414,7 @@ func try_cooling_flush() -> String:
 	if float(st["heat"]) >= 0.15 and float(st["manual_flush_t"]) <= 0.0 and float(st["super_cool_t"]) <= 0.0:
 		st["manual_flush_t"] = MANUAL_FLUSH_DURATION_SEC * clampf(float(st["heat"]), 0.35, 1.0)
 		st["cool_delay"] = 0.0
+		_vent_slap_t = VENT_SLAP_DURATION * 0.85
 		AudioManager.play_3d("blaster_cool_success", muzzle_pos, -7.0)
 		VfxManager.spawn_spark_burst(muzzle_pos, Color(0.68, 0.88, 1.0), 6, Vector3.UP, 45.0)
 		return "manual"
@@ -2104,11 +2442,18 @@ func set_flashlight(enabled: bool, play_sfx: bool = true) -> void:
 
 func toggle_first_person() -> void:
 	set_first_person(not is_first_person)
+	if _has_local_input() and vr_rig == null:
+		GameConfig.trooper_first_person = is_first_person
 
 
-## FPV hides the clone body/helmet (shadow-only via CameraRig) while the DC-15S stays visible.
+## FPV hides the clone body/helmet (shadow-only via CameraRig) while the active blaster & 501st FPV hands stay visible.
 func set_first_person(enabled: bool) -> void:
 	is_first_person = enabled
+	_fpv_has_prev_look = false
+	if enabled and _has_local_input() and vr_rig == null:
+		_ensure_fpv_hands()
+	if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root):
+		_fpv_hands_root.visible = enabled and _has_local_input() and vr_rig == null and not is_dead
 	if camera_rig != null and is_instance_valid(camera_rig):
 		camera_rig.set_first_person(enabled)
 	first_person_toggled.emit(enabled)
@@ -2208,12 +2553,20 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 	var climbing := climb_vault != null and climb_vault.is_active()
 	var combat_ready := is_aiming or _want_fire or _fire_cd > 0.0 or _ai_aiming \
 		or (cover_system != null and cover_system.is_peeking())
+	var heat_st := _ensure_weapon_heat_entry(active_weapon)
+	var is_overheated_now := bool(heat_st["overheated"])
+	var is_manual_flushing := float(heat_st["manual_flush_t"]) > 0.0
+	var want_ov_anim := 1.0 if ((is_overheated_now or is_manual_flushing) and not is_dead and not is_rolling and not climbing) else 0.0
 	if not from_modifier:
+		_overheat_anim_blend = move_toward(_overheat_anim_blend, want_ov_anim, dt * 6.5)
 		var want_pistol_pose := 1.0 if (pistol and not is_dead and not is_ragdoll_active() and not is_rolling and not climbing and _melee_t <= 0.0 and not is_force_grabbed and not is_force_held) else 0.0
 		_pistol_stance_blend = move_toward(_pistol_stance_blend, want_pistol_pose, dt * 7.5)
+		var slap_pulse := sin(clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0) * PI) if _vent_slap_t > 0.0 else 0.0
 		if _pistol_pose_mod != null and is_instance_valid(_pistol_pose_mod):
 			_pistol_pose_mod.set("pistol_weight", _pistol_stance_blend)
 			_pistol_pose_mod.set("aim_weight", _pistol_stance_blend if combat_ready else 0.0)
+			_pistol_pose_mod.set("vent_weight", clampf(slap_pulse + _overheat_anim_blend * 0.45, 0.0, 1.0))
+		_update_thermal_glow(heat_st, pistol)
 	if vr_rig != null and is_instance_valid(vr_rig):
 		var dom_c: XRController3D = vr_rig.call("get_dominant_grip_controller") if vr_rig.has_method("get_dominant_grip_controller") else (vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null)
 		var off_c: XRController3D = vr_rig.call("get_off_grip_controller") if vr_rig.has_method("get_off_grip_controller") else (vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null)
@@ -2284,14 +2637,73 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 	var pos: Vector3
 	var basis: Basis
 	var fpv_cam: Camera3D = null
-	if is_first_person and _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
+	if is_first_person and _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig):
 		fpv_cam = camera_rig.camera
-	if fpv_cam != null and fpv_cam.is_inside_tree():
+	var in_fpv_view := fpv_cam != null and fpv_cam.is_inside_tree()
+	if in_fpv_view:
+		_ensure_fpv_hands()
 		var cx := fpv_cam.global_transform.orthonormalized()
-		var fpv_off := (FPV_PISTOL_ADS_OFFSET if is_aiming else FPV_PISTOL_HIP_OFFSET) if pistol else (FPV_ADS_OFFSET if is_aiming else FPV_HIP_OFFSET)
-		pos = cx * fpv_off
-		basis = cx.basis
+		var want_ads := 1.0 if (is_aiming and not is_overheated_now and not is_rolling and not climbing) else 0.0
+		_fpv_ads_blend = lerpf(_fpv_ads_blend, want_ads, 1.0 - exp(-14.0 * dt))
+		var want_sprint := 1.0 if (is_sprinting and not is_aiming and not is_overheated_now and not is_rolling and not climbing) else 0.0
+		_fpv_sprint_blend = lerpf(_fpv_sprint_blend, want_sprint, 1.0 - exp(-9.0 * dt))
+		var want_tuck := 1.0 if (is_rolling or climbing) else 0.0
+		_fpv_roll_tuck = lerpf(_fpv_roll_tuck, want_tuck, 1.0 - exp(-12.0 * dt))
+
+		# Smooth camera look-inertia sway (weighted weapon drag on turns, tightened in ADS)
+		var cur_yaw := float(camera_rig.yaw)
+		var cur_pitch := float(camera_rig.pitch)
+		if _fpv_has_prev_look:
+			var dyaw := angle_difference(_fpv_prev_yaw, cur_yaw)
+			var dpitch := cur_pitch - _fpv_prev_pitch
+			var sway_scale := lerpf(1.0, 0.25, _fpv_ads_blend)
+			_fpv_sway.x = clampf(_fpv_sway.x - dyaw * 0.22 * sway_scale, -0.026, 0.026)
+			_fpv_sway.y = clampf(_fpv_sway.y - dpitch * 0.18 * sway_scale, -0.022, 0.022)
+		_fpv_prev_yaw = cur_yaw
+		_fpv_prev_pitch = cur_pitch
+		_fpv_has_prev_look = true
+		_fpv_sway = _fpv_sway.lerp(Vector2.ZERO, 1.0 - exp(-10.0 * dt))
+
+		# Grounded figure-8 locomotion gait bob
+		var h_spd := Vector2(velocity.x, velocity.z).length()
+		var want_bob := 0.0
+		if is_on_floor() and h_spd > 0.35 and not is_rolling and not climbing:
+			_fpv_bob_t += dt * lerpf(6.0, 10.6, clampf(h_spd / SPRINT_SPEED, 0.0, 1.0))
+			want_bob = clampf(h_spd / SPRINT_SPEED, 0.25, 1.0) * lerpf(1.0, 0.22, _fpv_ads_blend)
+		_fpv_bob_amp = lerpf(_fpv_bob_amp, want_bob, 1.0 - exp(-9.0 * dt))
+		var bob_off := Vector3(
+			cos(_fpv_bob_t) * 0.0085 * _fpv_bob_amp,
+			absf(sin(_fpv_bob_t)) * -0.0095 * _fpv_bob_amp,
+			0.0
+		)
+
+		var hip_off := FPV_PISTOL_HIP_OFFSET if pistol else FPV_HIP_OFFSET
+		var ads_off := FPV_PISTOL_ADS_OFFSET if pistol else FPV_ADS_OFFSET
+		var local_off := hip_off.lerp(ads_off, _fpv_ads_blend)
+		local_off += Vector3(_fpv_sway.x, _fpv_sway.y, 0.0) + bob_off
+		# Sprint cant across chest + roll/vault tuck
+		if _fpv_sprint_blend > 0.001:
+			var sp_shift := Vector3(-0.045, -0.045, 0.02) if pistol else Vector3(-0.075, -0.055, 0.03)
+			local_off += sp_shift * _fpv_sprint_blend
+		if _fpv_roll_tuck > 0.001:
+			local_off += Vector3(0.0, -0.18, 0.08) * _fpv_roll_tuck
+
+		var local_rot := Basis.IDENTITY
+		if _fpv_sprint_blend > 0.001:
+			var sp_yaw := deg_to_rad(18.0 if pistol else 26.0) * _fpv_sprint_blend
+			var sp_pitch := deg_to_rad(-16.0 if pistol else -14.0) * _fpv_sprint_blend
+			var sp_roll := deg_to_rad(12.0 if pistol else 16.0) * _fpv_sprint_blend
+			local_rot = local_rot * Basis.from_euler(Vector3(sp_pitch, sp_yaw, sp_roll))
+		if _fpv_roll_tuck > 0.001:
+			local_rot = local_rot * Basis.from_euler(Vector3(-0.55 * _fpv_roll_tuck, 0.0, 0.25 * _fpv_roll_tuck))
+		# Subtle sway tilt
+		local_rot = local_rot * Basis.from_euler(Vector3(_fpv_sway.y * 1.4, -_fpv_sway.x * 1.8, -_fpv_sway.x * 2.2))
+
+		pos = cx * local_off
+		basis = (cx.basis * local_rot).orthonormalized()
 	else:
+		if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root) and _fpv_hands_root.visible:
+			_fpv_hands_root.visible = false
 		pos = global_transform * TPV_READY_OFFSET
 		var anim_active := anim_player != null and is_instance_valid(anim_player) and anim_player.is_playing()
 		var used_two_hand := false
@@ -2324,14 +2736,168 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 				var hp := _hand_attach.global_position
 				if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
 					pos = hp
+
+	# Subtle Battlefront II (2017) Overheat, Vent Slap & Cooling-Fail Jam Weapon Animation (FPV + TPV)
+	if _overheat_anim_blend > 0.001:
+		var ob := _overheat_anim_blend
+		var tremble := sin(_overheat_anim_time * 38.0) * 0.0016 * ob if is_overheated_now else 0.0
+		var roll_deg := (21.0 if in_fpv_view else 13.0) * ob
+		var pitch_deg := (6.5 if in_fpv_view else 4.0) * ob
+		var yaw_deg := (8.0 if in_fpv_view else 4.0) * ob
+		pos += basis.x * (tremble - (0.018 if in_fpv_view else 0.0) * ob) + basis.y * ((-0.024 if in_fpv_view else -0.014) * ob) + basis.z * ((0.024 if in_fpv_view else 0.012) * ob)
+		basis = (basis * Basis.from_euler(Vector3(deg_to_rad(pitch_deg), deg_to_rad(yaw_deg), deg_to_rad(roll_deg)))).orthonormalized()
+	if _vent_slap_t > 0.0:
+		var su := 1.0 - clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0)
+		var bump := pow(sin(su * PI), 1.35)
+		pos += basis.y * (-0.022 * bump) + basis.x * (0.014 * bump)
+		basis = (basis * Basis.from_euler(Vector3(deg_to_rad(-6.5 * bump), deg_to_rad(-3.0 * bump), deg_to_rad(-9.5 * bump)))).orthonormalized()
+	if _vent_jam_t > 0.0:
+		var ju := 1.0 - clampf(_vent_jam_t / VENT_JAM_DURATION, 0.0, 1.0)
+		var shudder := sin(ju * PI * 4.5) * (1.0 - ju)
+		pos += basis.x * (0.012 * shudder) + basis.y * (-0.010 * (1.0 - ju))
+		basis = (basis * Basis.from_euler(Vector3(deg_to_rad(-4.0 * absf(shudder)), 0.0, deg_to_rad(11.0 * shudder)))).orthonormalized()
+
 	if _weapon_swap_t > 0.0:
 		var swap_u := clampf(_weapon_swap_t / WEAPON_SWAP_DURATION, 0.0, 1.0)
 		var dip_k := sin(swap_u * PI)
-		pos += basis.y * (-0.11 * dip_k) + basis.z * (0.04 * dip_k)
-		basis = basis.rotated(basis.x.normalized(), -0.42 * dip_k)
-	pos += basis.z * (_kick * (0.032 if pistol else 0.045))
-	basis = basis.rotated(basis.x.normalized(), _kick * (0.075 if pistol else 0.05))
+		pos += basis.y * (-0.12 * dip_k) + basis.z * (0.045 * dip_k)
+		basis = basis.rotated(basis.x.normalized(), -0.46 * dip_k)
+	var kick_scale := lerpf(1.0, 0.58, _fpv_ads_blend) if in_fpv_view else 1.0
+	pos += basis.z * (_kick * (0.032 if pistol else 0.045) * kick_scale)
+	basis = basis.rotated(basis.x.normalized(), _kick * (0.072 if pistol else 0.05) * kick_scale)
 	_weapon_pivot.global_transform = Transform3D(basis, pos)
+	if in_fpv_view:
+		_update_fpv_hands(pistol)
+
+
+func _update_fpv_hands(pistol: bool) -> void:
+	if _fpv_hands_root == null or not is_instance_valid(_fpv_hands_root):
+		return
+	_fpv_hands_root.visible = not is_dead
+	if not _fpv_hands_root.visible:
+		return
+	var slap_k := pow(sin((1.0 - clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0)) * PI), 1.35) if _vent_slap_t > 0.0 else 0.0
+	if _fpv_hand_r != null and is_instance_valid(_fpv_hand_r):
+		# Exact identity-calibrated grip seating (matches build_vr_hands.py OpenXR grip centerline)
+		# so fingers wrap cleanly around the DC-15S / DC-17 grip with trigger finger inside the guard.
+		_fpv_hand_r.position = Vector3(0.002, 0.004, 0.004) if pistol else Vector3(0.002, -0.002, 0.004)
+		_fpv_hand_r.rotation_degrees = Vector3(4.0, 0.0, 0.0) if pistol else Vector3(2.0, 0.0, 0.0)
+		_fpv_hand_r.set_fpv_pose_mode("pistol_grip")
+		_fpv_hand_r.set_grip_pose(0.96, 0.92 if _want_fire else 0.16, true)
+	if _fpv_hand_l != null and is_instance_valid(_fpv_hand_l):
+		if pistol:
+			var vent_k := clampf(maxf(_overheat_anim_blend, slap_k), 0.0, 1.0)
+			_fpv_hand_l.visible = vent_k > 0.03
+			if _fpv_hand_l.visible:
+				var rest_p := Vector3(-0.18, -0.26, 0.02)
+				var hover_p := Vector3(-0.056, 0.028, -0.072)
+				var tap_p := Vector3(-0.022, 0.038, -0.072)
+				var p_l := rest_p.lerp(hover_p, vent_k).lerp(tap_p, slap_k)
+				_fpv_hand_l.position = p_l
+				_fpv_hand_l.rotation_degrees = Vector3(22.0, -34.0, -24.0)
+				_fpv_hand_l.set_fpv_pose_mode("vent_open")
+				_fpv_hand_l.set_grip_pose(lerpf(0.28, 0.72, slap_k), 0.25, false)
+		else:
+			_fpv_hand_l.visible = true
+			# Forend cradle extends smoothly from bottom-left up beneath the DC-15S handguard with open C-grip.
+			var ads_drop := Vector3(0.0, -0.012, 0.012) * _fpv_ads_blend
+			var fore_p := Vector3(-0.008, 0.024, -0.228) + ads_drop
+			var fore_r := Vector3(14.0, -20.0, -76.0)
+			var vent_p := Vector3(-0.058, 0.042, -0.140)
+			var vent_r := Vector3(18.0, -34.0, -24.0)
+			var slap_p := Vector3(-0.022, 0.050, -0.140)
+			var k_v := _overheat_anim_blend
+			var base_p := fore_p.lerp(vent_p, k_v)
+			_fpv_hand_l.position = base_p.lerp(slap_p, slap_k)
+			_fpv_hand_l.rotation_degrees = fore_r.lerp(vent_r, maxf(k_v, slap_k))
+			var venting := k_v >= 0.35 or slap_k >= 0.2
+			_fpv_hand_l.set_fpv_pose_mode("vent_open" if venting else "forend_cradle")
+			var curl := lerpf(0.88, 0.36, k_v)
+			_fpv_hand_l.set_grip_pose(lerpf(curl, 0.76, slap_k), 0.80, not venting)
+
+
+func _update_thermal_glow(heat_st: Dictionary, pistol: bool) -> void:
+	if _thermal_glow == null or not is_instance_valid(_thermal_glow):
+		return
+	if is_dead:
+		_thermal_glow.visible = false
+		_thermal_glow.light_energy = 0.0
+		if _thermal_vent_mesh != null:
+			_thermal_vent_mesh.visible = false
+		if _thermal_steam != null:
+			_thermal_steam.emitting = false
+		return
+	_thermal_glow.position = Vector3(0.0, 0.098 if pistol else 0.115, -0.145 if pistol else -0.34)
+	if _thermal_vent_mesh != null and is_instance_valid(_thermal_vent_mesh):
+		_thermal_vent_mesh.position = Vector3(0.0, 0.094 if pistol else 0.106, -0.135 if pistol else -0.31)
+		_thermal_vent_mesh.scale = Vector3(0.55, 0.70, 0.36) if pistol else Vector3.ONE
+	if _thermal_steam != null and is_instance_valid(_thermal_steam):
+		_thermal_steam.position = Vector3(0.0, 0.102 if pistol else 0.122, -0.135 if pistol else -0.32)
+		_thermal_steam.emission_box_extents = Vector3(0.010, 0.005, 0.036) if pistol else Vector3(0.016, 0.006, 0.085)
+
+	var heat_v := float(heat_st["heat"])
+	var overheated := bool(heat_st["overheated"])
+	var manual_flushing := float(heat_st["manual_flush_t"]) > 0.0
+	var sup_t := float(heat_st["super_cool_t"])
+	var sf := float(heat_st["cool_success_flash"])
+	var ff := float(heat_st["cool_fail_flash"])
+
+	var glow_col := Color(1.0, 0.34, 0.06)
+	var glow_e := 0.0
+	var strip_e := 0.0
+	var strip_alpha := 0.0
+	var want_steam := false
+	var steam_col := Color(0.95, 0.88, 0.80, 0.28)
+
+	if sf > 0.02:
+		var k_sf := clampf(sf / 0.45, 0.0, 1.0)
+		glow_col = Color(1.0, 0.84, 0.24) if sup_t > 0.0 else Color(0.28, 0.86, 1.0)
+		glow_e = k_sf * 0.80
+		strip_e = k_sf * 4.5
+		strip_alpha = k_sf * 0.92
+		want_steam = true
+		steam_col = Color(1.0, 0.92, 0.62, 0.34) if sup_t > 0.0 else Color(0.68, 0.94, 1.0, 0.34)
+	elif sup_t > 0.01:
+		var pulse := 0.82 + 0.18 * sin(_overheat_anim_time * 10.0)
+		glow_col = Color(1.0, 0.80, 0.20)
+		glow_e = 0.40 * pulse * clampf(sup_t / 0.8, 0.25, 1.0)
+		strip_e = 2.8 * pulse * clampf(sup_t / 0.8, 0.3, 1.0)
+		strip_alpha = 0.82
+		want_steam = false
+	elif overheated:
+		var prog := float(heat_st["overheat_progress"])
+		var pulse2 := 0.84 + 0.16 * sin(_overheat_anim_time * 16.0)
+		glow_col = Color(1.0, 0.16, 0.08) if ff > 0.02 else Color(1.0, 0.34, 0.06)
+		glow_e = (0.25 + 0.50 * prog) * pulse2
+		strip_e = (1.6 + 3.4 * prog) * pulse2
+		strip_alpha = clampf(0.45 + 0.50 * prog, 0.0, 0.95)
+		want_steam = true
+		steam_col = Color(1.0, 0.72, 0.54, 0.32) if ff > 0.02 else Color(0.95, 0.86, 0.76, 0.28)
+	elif manual_flushing:
+		glow_col = Color(0.42, 0.86, 1.0)
+		glow_e = 0.36
+		strip_e = 2.2
+		strip_alpha = 0.70
+		want_steam = true
+		steam_col = Color(0.75, 0.92, 1.0, 0.28)
+	elif heat_v > 0.58:
+		var hot_k := clampf((heat_v - 0.58) / 0.42, 0.0, 1.0)
+		glow_col = Color(1.0, 0.42, 0.10)
+		glow_e = hot_k * 0.36
+		strip_e = hot_k * 2.4
+		strip_alpha = hot_k * 0.75
+
+	_thermal_glow.light_color = glow_col
+	_thermal_glow.light_energy = glow_e
+	_thermal_glow.visible = glow_e > 0.01
+	if _thermal_vent_mesh != null and is_instance_valid(_thermal_vent_mesh) and _thermal_vent_mat != null:
+		_thermal_vent_mat.emission = glow_col
+		_thermal_vent_mat.emission_energy_multiplier = strip_e
+		_thermal_vent_mat.albedo_color = Color(glow_col.r * 0.45, glow_col.g * 0.35, glow_col.b * 0.25, strip_alpha)
+		_thermal_vent_mesh.visible = strip_e > 0.05
+	if _thermal_steam != null and is_instance_valid(_thermal_steam):
+		_thermal_steam.color = steam_col
+		_thermal_steam.emitting = want_steam and (is_player_controlled or is_first_person)
 
 
 # -----------------------------------------------------------------------------
@@ -2671,6 +3237,7 @@ static func _vec3(v: Variant, fallback: Vector3) -> Vector3:
 class PistolStanceModifier extends SkeletonModifier3D:
 	var pistol_weight: float = 0.0
 	var aim_weight: float = 0.0
+	var vent_weight: float = 0.0
 	var on_modified: Callable = Callable()
 	var _spine2_idx: int = -1
 	var _l_arm_idx: int = -1
@@ -2693,7 +3260,7 @@ class PistolStanceModifier extends SkeletonModifier3D:
 		_r_hand_idx = skel.find_bone("RightHand")
 
 	func _process_modification_with_delta(_delta: float) -> void:
-		if pistol_weight <= 0.001:
+		if pistol_weight <= 0.001 and vent_weight <= 0.001:
 			return
 		var skel := get_skeleton()
 		if skel == null:
@@ -2704,25 +3271,37 @@ class PistolStanceModifier extends SkeletonModifier3D:
 		var s2_b := skel.get_bone_global_pose(_spine2_idx).basis.orthonormalized()
 		# In glTF/Mixamo clone rig: +X is character left, +Y is up, +Z is forward.
 		var w := clampf(pistol_weight, 0.0, 1.0)
-		var l_upper_dir := (s2_b.x * 0.24 - s2_b.y * 0.95 - s2_b.z * 0.12).normalized()
-		var l_lower_dir := (s2_b.x * 0.12 - s2_b.y * 0.72 + s2_b.z * 0.68).normalized()
-		_align_bone_y(skel, _l_arm_idx, l_upper_dir, w)
-		_align_bone_y(skel, _l_forearm_idx, l_lower_dir, w)
-		if aim_weight > 0.001:
-			var aw := clampf(aim_weight, 0.0, 1.0)
-			# Athletic Clone Trooper one-handed DC-17 aim: slight natural elbow bend + straight wrist
-			var r_upper_dir := (-s2_b.x * 0.10 - s2_b.y * 0.34 + s2_b.z * 0.93).normalized()
-			var r_lower_dir := (s2_b.x * 0.05 + s2_b.y * 0.08 + s2_b.z * 0.99).normalized()
-			_align_bone_y(skel, _r_arm_idx, r_upper_dir, aw * 0.92)
-			_align_bone_y(skel, _r_forearm_idx, r_lower_dir, aw * 0.92)
-			_align_bone_y(skel, _r_hand_idx, r_lower_dir, aw * 0.92)
-		else:
-			# Relaxed one-handed tactical pistol low-ready (right elbow down, forearm & wrist forward-down)
-			var r_idle_upper := (-s2_b.x * 0.18 - s2_b.y * 0.80 + s2_b.z * 0.57).normalized()
-			var r_idle_lower := (-s2_b.x * 0.04 - s2_b.y * 0.28 + s2_b.z * 0.96).normalized()
-			_align_bone_y(skel, _r_arm_idx, r_idle_upper, w * 0.82)
-			_align_bone_y(skel, _r_forearm_idx, r_idle_lower, w * 0.82)
-			_align_bone_y(skel, _r_hand_idx, r_idle_lower, w * 0.82)
+		var vw := clampf(vent_weight, 0.0, 1.0)
+		if w > 0.001:
+			var l_upper_dir := (s2_b.x * 0.24 - s2_b.y * 0.95 - s2_b.z * 0.12).normalized()
+			var l_lower_dir := (s2_b.x * 0.12 - s2_b.y * 0.72 + s2_b.z * 0.68).normalized()
+			if vw > 0.01:
+				# Raise left off-hand slightly toward the overheated DC-17 slide during vent flush
+				var v_upper := (s2_b.x * 0.06 - s2_b.y * 0.62 + s2_b.z * 0.78).normalized()
+				var v_lower := (-s2_b.x * 0.42 + s2_b.y * 0.18 + s2_b.z * 0.89).normalized()
+				l_upper_dir = l_upper_dir.lerp(v_upper, vw * 0.65).normalized()
+				l_lower_dir = l_lower_dir.lerp(v_lower, vw * 0.75).normalized()
+			_align_bone_y(skel, _l_arm_idx, l_upper_dir, w)
+			_align_bone_y(skel, _l_forearm_idx, l_lower_dir, w)
+			if aim_weight > 0.001:
+				var aw := clampf(aim_weight, 0.0, 1.0)
+				# Athletic Clone Trooper one-handed DC-17 aim: slight natural elbow bend + straight wrist
+				var r_upper_dir := (-s2_b.x * 0.10 - s2_b.y * 0.34 + s2_b.z * 0.93).normalized()
+				var r_lower_dir := (s2_b.x * 0.05 + s2_b.y * 0.08 + s2_b.z * 0.99).normalized()
+				_align_bone_y(skel, _r_arm_idx, r_upper_dir, aw * 0.92)
+				_align_bone_y(skel, _r_forearm_idx, r_lower_dir, aw * 0.92)
+				_align_bone_y(skel, _r_hand_idx, r_lower_dir, aw * 0.92)
+			else:
+				# Relaxed one-handed tactical pistol low-ready (right elbow down, forearm & wrist forward-down)
+				var r_idle_upper := (-s2_b.x * 0.18 - s2_b.y * 0.80 + s2_b.z * 0.57).normalized()
+				var r_idle_lower := (-s2_b.x * 0.04 - s2_b.y * 0.28 + s2_b.z * 0.96).normalized()
+				_align_bone_y(skel, _r_arm_idx, r_idle_upper, w * 0.82)
+				_align_bone_y(skel, _r_forearm_idx, r_idle_lower, w * 0.82)
+				_align_bone_y(skel, _r_hand_idx, r_idle_lower, w * 0.82)
+		elif vw > 0.01:
+			# Subtle DC-15S cooling-cell tap motion in third-person (left forearm nudges inward toward receiver)
+			var vent_fore := (-s2_b.x * 0.62 + s2_b.y * 0.14 + s2_b.z * 0.77).normalized()
+			_align_bone_y(skel, _l_forearm_idx, vent_fore, vw * 0.42)
 		skel.force_update_all_bone_transforms()
 		if on_modified.is_valid():
 			on_modified.call()

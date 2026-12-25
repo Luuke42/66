@@ -162,6 +162,7 @@ var _set_sld_fov: HSlider
 var _set_sld_scale: HSlider
 var _set_chk_invert: CheckButton
 var _set_chk_vsync: CheckButton
+var _set_chk_trooper_fpv: CheckButton
 var _style_cache: Dictionary = {}
 
 var _mp_modal: PanelContainer
@@ -1629,6 +1630,11 @@ func _build_settings_modal() -> void:
 	_set_chk_vsync.toggled.connect(func(on: bool): GameConfig.vsync_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_vsync)
 
+	_set_chk_trooper_fpv = CheckButton.new()
+	_set_chk_trooper_fpv.text = "Trooper First-Person Mode (V / D-Pad Down)"
+	_set_chk_trooper_fpv.toggled.connect(func(on: bool): GameConfig.trooper_first_person = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_trooper_fpv)
+
 	var btn_reset := _make_modal_button("RESET DEFAULTS", COL_ROTS_RULE, 36)
 	btn_reset.pressed.connect(func():
 		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
@@ -1769,6 +1775,8 @@ func _refresh_settings_ui() -> void:
 		_set_chk_invert.set_pressed_no_signal(GameConfig.invert_y)
 	if is_instance_valid(_set_chk_vsync):
 		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
+	if is_instance_valid(_set_chk_trooper_fpv):
+		_set_chk_trooper_fpv.set_pressed_no_signal(GameConfig.trooper_first_person)
 
 
 func _on_update_install_pressed() -> void:

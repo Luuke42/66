@@ -1,124 +1,151 @@
 extends Control
-## Live 3D Rotating Character Customizer Studio for Order 66: Fall of the Temple.
+## Minimalist Episode III / Battlefront II (2017) Live 3D Character Customizer
+## for Order 66: Fall of the Temple.
 ##
-## Supports two live studio modes via top mode switcher & `set_mode("jedi" | "trooper")`:
-## - Jedi Appearance: Body (Male/Female), Head/Species (9 humans & aliens), Hood (Up/Down),
-##   Brown Robe Tint, Lightsaber Hilt (4), and ignited glowing Blade Color (5).
-## - 501st Trooper Skin: All 6 Phase II 501st Clone Trooper skins (Standard, Appo, Dogma,
-##   Hardcase, Kix, Tup) + Varied 501st NPC Squad Skins toggle, with live 3D Clone + DC-15S preview.
-## Full DualShock 4 D-pad/stick navigation and GameConfig.save_profile() persistence.
+## Features:
+## - Live Coruscant night skyline overlooking the burning Jedi Temple (animated smoke & embers)
+## - Grounded 3D turntable standing flush (Y = 0.000) on the sculpted Temple terrace dais
+## - Modular Battlefront II Clone Trooper Armory: independent Helmet, Torso, and Legs markings
+##   & 9 Legion/Shiny colors + film-grade 3D Visor, Backpack, Rigged Kama Cape & Pauldrons
+## - Minimalist Jedi Knight Archives (Body, Head, Hair, Robe/Hood, Hilt & Blade Color)
+## - Smooth per-part camera focus framing + Mouse Drag / Right Stick orbit + Gamepad X/O navigation
 
 signal closed(saved: bool)
 
 const MAIN_MENU_SCENE := "res://scenes/ui/main_menu.tscn"
 const JEDI_APPEARANCE_SCRIPT := "res://scripts/characters/jedi_appearance.gd"
 const BLADE_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
-const HOLOMAP_SHADER_PATH := "res://assets/shaders/hologram_map.gdshader"
 const CLONE_BASE_GLB_PATH := "res://assets/characters/clone_501st.glb"
 const DC15S_GLB_PATH := "res://assets/weapons/dc15s_blaster.glb"
 const JEDI_ANIM_LIB_PATH := "res://assets/animations/jedi_anim_lib.glb"
 const TROOPER_ANIM_LIB_PATH := "res://assets/animations/trooper_anim_lib.glb"
+const MENU_BG_IMAGE_PATH := "res://assets/ui/menu_bg_coruscant_temple.png"
+const MENU_SMOKE_SHADER_PATH := "res://assets/shaders/menu_temple_smoke.gdshader"
+const CORUSCANT_PANORAMA_PATH := "res://assets/environment/coruscant_skybox_360.jpg"
+const CINZEL_FONT_PATH := "res://assets/fonts/Cinzel-Variable.ttf"
 
 static var _preview_anim_cache: Dictionary = {}
 
-const COL_PANEL := Color(0.032, 0.042, 0.072, 0.90)
-const COL_CARD := Color(0.055, 0.072, 0.118, 0.92)
-const COL_HOVER := Color(0.11, 0.155, 0.25, 0.96)
-const COL_GOLD := Color(0.92, 0.78, 0.42, 1.0)
-const COL_GOLD_DIM := Color(0.76, 0.62, 0.32, 0.55)
-const COL_CYAN := Color(0.30, 0.76, 1.0, 1.0)
-const COL_BLUE_501 := Color(0.20, 0.50, 0.98, 1.0)
-const COL_TEXT := Color(0.93, 0.95, 0.98, 1.0)
-const COL_MUTED := Color(0.58, 0.66, 0.78, 1.0)
+# Episode III / Battlefront II minimalist palette
+const COL_IVORY := Color(0.92, 0.85, 0.76, 1.0)
+const COL_BRONZE := Color(0.79, 0.65, 0.51, 1.0)
+const COL_BRONZE_DIM := Color(0.76, 0.62, 0.48, 0.42)
+const COL_GOLD := Color(0.95, 0.82, 0.52, 1.0)
+const COL_CYAN := Color(0.38, 0.78, 1.0, 1.0)
+const COL_BLUE_501 := Color(0.28, 0.58, 0.98, 1.0)
+const COL_TEXT := Color(0.94, 0.95, 0.97, 1.0)
+const COL_MUTED := Color(0.68, 0.66, 0.64, 0.88)
+const COL_GLASS := Color(0.03, 0.035, 0.048, 0.52)
+const COL_GLASS_HOVER := Color(0.10, 0.12, 0.17, 0.74)
 
 ## When true (opened inside PauseMenu), Save & Apply emits `closed` instead of changing scene.
 var embedded_mode: bool = false
 
 var _mode: String = "jedi"
+var _clone_subtab: String = "helmet" # "helmet" | "torso" | "legs" | "gear"
 var _working_profile: Dictionary = {}
+var _working_clone_profile: Dictionary = {}
 var _working_trooper_skin: String = "standard_501st"
-var _working_randomize_npcs: bool = false
 var _working_npc_jedi_no_robes: bool = false
-var _auto_spin: bool = true
+var _initial_profile: Dictionary = {}
+var _initial_clone_profile: Dictionary = {}
+var _initial_trooper_skin: String = "standard_501st"
+var _initial_npc_jedi_no_robes: bool = false
+var _undo_stack: Array[Dictionary] = []
+
+var _auto_spin: bool = false
 var _dragging_turntable: bool = false
 var _last_drag_pos: Vector2 = Vector2.ZERO
-var _orbit_yaw: float = 0.0
-var _orbit_pitch_deg: float = 6.0
-var _orbit_dist: float = 3.65
-var _undo_stack: Array[Dictionary] = []
-var _initial_profile: Dictionary = {}
-var _initial_trooper_skin: String = "standard_501st"
-var _initial_randomize_npcs: bool = false
-var _initial_npc_jedi_no_robes: bool = false
+var _orbit_yaw: float = 0.24
+var _target_orbit_yaw: float = 0.24
+var _orbit_pitch_deg: float = 4.0
+var _target_pitch_deg: float = 4.0
+var _orbit_dist: float = 3.25
+var _target_orbit_dist: float = 3.25
+var _cam_target_y: float = 0.96
+var _target_cam_y: float = 0.96
+var _cam_target_x: float = 0.42
+var _target_cam_x: float = 0.42
+var _flicker_time: float = 0.0
+
 var _vr_stage: Node3D = null
 var _reparenting_to_vr: bool = false
 var _prev_world_camera: Camera3D = null
 var _style_cache: Dictionary = {}
-var _lbl_missing_asset: Label = null
+var _font_title: Font = null
+var _font_ui: Font = null
 
-var _turntable: Node3D
-var _jedi_preview_root: Node3D
-var _jedi_appearance_node: Node3D
-var _fallback_character_root: Node3D
-var _saber_anchor: Node3D
-var _trooper_preview_root: Node3D
+var _backdrop_layer: Control = null
+var _menu_embers: CPUParticles2D = null
+var _turntable: Node3D = null
+var _jedi_preview_root: Node3D = null
+var _jedi_appearance_node: Node3D = null
+var _fallback_character_root: Node3D = null
+var _saber_anchor: Node3D = null
+var _trooper_preview_root: Node3D = null
 var _trooper_model_node: Node3D = null
-var _trooper_model_glb: String = ""
 var _trooper_preview_rifle: Node3D = null
 var _trooper_preview_skel: Skeleton3D = null
-var _trooper_blaster_anchor: Node3D
-var _trooper_rim_light: OmniLight3D
-var _blade_material: ShaderMaterial
-var _blade_light: OmniLight3D
-var _holo_ring: Node3D
-var _studio_camera: Camera3D
+var _trooper_blaster_anchor: Node3D = null
+var _warm_fire_rim: OmniLight3D = null
+var _blade_material: ShaderMaterial = null
+var _blade_light: OmniLight3D = null
+var _holo_ring: Node3D = null
+var _studio_camera: Camera3D = null
 
-var _stage_title: Label
-var _panel_title: Label
-var _panel_sub: Label
-var _btn_mode_jedi: Button
-var _btn_mode_trooper: Button
-var _jedi_fields: VBoxContainer
-var _trooper_fields: VBoxContainer
+var _btn_mode_jedi: Button = null
+var _btn_mode_trooper: Button = null
+var _jedi_fields: VBoxContainer = null
+var _trooper_fields: VBoxContainer = null
+var _lbl_missing_asset: Label = null
+var _btn_auto_spin: Button = null
+var _btn_save: Button = null
+var _first_focus_btn: Button = null
+var _first_trooper_focus_btn: Button = null
 
-var _lbl_body_val: Label
-var _lbl_head_val: Label
-var _lbl_head_species: Label
-var _lbl_hair_val: Label
-var _lbl_hair_hint: Label
-var _btn_hair_prev: Button
-var _btn_hair_next: Button
+# Jedi UI refs
+var _lbl_body_val: Label = null
+var _lbl_head_val: Label = null
+var _lbl_hair_val: Label = null
+var _btn_hair_prev: Button = null
+var _btn_hair_next: Button = null
 var _hair_swatch_btns: Array[Button] = []
-var _lbl_robe_val: Label
-var _lbl_hood_val: Label
-var _btn_hood_prev: Button
-var _btn_hood_next: Button
-var _lbl_hilt_val: Label
-var _lbl_blade_val: Label
-var _lbl_trooper_active: Label
-var _lbl_trooper_asset_status: Label
-var _btn_auto_spin: Button
-var _btn_save: Button
-var _btn_randomize_npcs: CheckButton
-var _btn_npc_jedi_no_robes: CheckButton
+var _lbl_robe_val: Label = null
+var _lbl_hood_val: Label = null
+var _btn_hood_prev: Button = null
+var _btn_hood_next: Button = null
+var _lbl_hilt_val: Label = null
+var _lbl_blade_val: Label = null
+var _btn_npc_jedi_no_robes: CheckButton = null
 var _robe_swatch_btns: Array[Button] = []
 var _blade_color_btns: Array[Button] = []
-var _trooper_skin_btns: Array[Button] = []
-var _first_focus_btn: Button
-var _first_trooper_focus_btn: Button
+
+# Modular Clone UI refs
+var _clone_subtab_btns: Dictionary = {} # tab_id -> Button
+var _clone_part_box: VBoxContainer = null
+var _clone_gear_box: VBoxContainer = null
+var _lbl_part_marking_title: Label = null
+var _lbl_part_marking_val: Label = null
+var _lbl_part_color_val: Label = null
+var _clone_color_btns: Array[Button] = []
+var _lbl_visor_val: Label = null
+var _lbl_backpack_val: Label = null
+var _lbl_kama_val: Label = null
+var _lbl_pauldron_val: Label = null
 
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	_working_profile = GameConfig.player_jedi_profile.duplicate(true)
-	_working_profile["wear_robe"] = bool(_working_profile.get("wear_robe", true))
+	_init_fonts()
+	_working_profile = GameConfig.sanitize_jedi_profile(GameConfig.player_jedi_profile)
+	_working_clone_profile = GameConfig.sanitize_clone_profile(GameConfig.player_clone_profile)
 	_working_trooper_skin = GameConfig.player_trooper_skin
-	_working_randomize_npcs = GameConfig.randomize_npc_trooper_skins
 	_working_npc_jedi_no_robes = GameConfig.npc_jedi_no_robes
 	_initial_profile = _working_profile.duplicate(true)
+	_initial_clone_profile = _working_clone_profile.duplicate(true)
 	_initial_trooper_skin = _working_trooper_skin
-	_initial_randomize_npcs = _working_randomize_npcs
 	_initial_npc_jedi_no_robes = _working_npc_jedi_no_robes
+
 	GameConfig.set_gameplay_input_blocked(true, "customizer")
 	if embedded_mode and not XRManager.is_vr_active() and get_viewport() != null:
 		var wc := get_viewport().get_camera_3d()
@@ -126,12 +153,13 @@ func _ready() -> void:
 			_prev_world_camera = wc
 			_prev_world_camera.current = false
 
+	_build_coruscant_backdrop()
 	_build_3d_studio()
 	_build_ui()
 	_apply_mode_state(false)
 	_refresh_ui_values()
 	_rebuild_active_preview()
-	_update_studio_camera()
+	_snap_camera_to_target()
 
 	if not embedded_mode and not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
 		XRManager.vr_state_changed.connect(_on_vr_state_changed)
@@ -153,6 +181,29 @@ func _exit_tree() -> void:
 	if is_instance_valid(_prev_world_camera) and _prev_world_camera.is_inside_tree():
 		_prev_world_camera.current = true
 		_prev_world_camera = null
+
+
+func _init_fonts() -> void:
+	var base: Font = null
+	if ResourceLoader.exists(CINZEL_FONT_PATH):
+		base = load(CINZEL_FONT_PATH) as Font
+	elif FileAccess.file_exists(CINZEL_FONT_PATH):
+		var ff := FontFile.new()
+		if ff.load_dynamic_font(ProjectSettings.globalize_path(CINZEL_FONT_PATH)) == OK:
+			base = ff
+	if base != null:
+		var ft := FontVariation.new()
+		ft.base_font = base
+		ft.spacing_glyph = 4
+		if base is FontFile:
+			ft.variation_opentype = {"wght": 500}
+		_font_title = ft
+		var fu := FontVariation.new()
+		fu.base_font = base
+		fu.spacing_glyph = 2
+		if base is FontFile:
+			fu.variation_opentype = {"wght": 500}
+		_font_ui = fu
 
 
 func _on_vr_state_changed(active: bool) -> void:
@@ -252,61 +303,90 @@ func set_mode(mode: String) -> void:
 	_rebuild_active_preview()
 
 
+## Public helper (for tests and capture scripts) to set Clone Trooper modular loadout live.
+func set_clone_profile(profile: Dictionary, subtab: String = "") -> void:
+	_working_clone_profile = GameConfig.sanitize_clone_profile(profile)
+	if not subtab.is_empty():
+		_select_clone_subtab(subtab, false)
+	if is_node_ready():
+		_refresh_ui_values()
+		if _mode == "trooper":
+			_rebuild_trooper_preview()
+
+
+func set_camera_yaw(yaw_rad: float, instant: bool = true) -> void:
+	_target_orbit_yaw = yaw_rad
+	if instant:
+		_orbit_yaw = yaw_rad
+		if is_instance_valid(_turntable):
+			_turntable.rotation.y = _orbit_yaw
+
+
 func _process(delta: float) -> void:
+	_flicker_time += delta
+	if is_instance_valid(_warm_fire_rim):
+		_warm_fire_rim.light_energy = 3.15 + sin(_flicker_time * 5.8) * 0.28 + cos(_flicker_time * 11.3) * 0.14
+
 	if is_instance_valid(_turntable):
-		# Right stick horizontal rotation + vertical orbit pitch on DualShock 4
 		var stick_x := Input.get_axis("look_left", "look_right")
 		var stick_y := Input.get_axis("look_up", "look_down")
 		if absf(stick_x) > 0.12:
-			_orbit_yaw += stick_x * 2.1 * delta
-			_turntable.rotation.y = _orbit_yaw
+			_target_orbit_yaw += stick_x * 2.1 * delta
+			_orbit_yaw = _target_orbit_yaw
 		elif _auto_spin and not _dragging_turntable:
-			_orbit_yaw += 0.32 * delta
-			_turntable.rotation.y = _orbit_yaw
+			_target_orbit_yaw += 0.30 * delta
+			_orbit_yaw = _target_orbit_yaw
+		else:
+			_orbit_yaw = lerp_angle(_orbit_yaw, _target_orbit_yaw, 1.0 - exp(-8.0 * delta))
+		_turntable.rotation.y = _orbit_yaw
+
 		if absf(stick_y) > 0.15:
-			_orbit_pitch_deg = clampf(_orbit_pitch_deg - stick_y * 28.0 * delta, -10.0, 25.0)
-			_update_studio_camera()
-		# L2/R2 zoom
+			_target_pitch_deg = clampf(_target_pitch_deg - stick_y * 26.0 * delta, -8.0, 22.0)
 		var zoom_in := Input.get_action_strength("trooper_aim") if InputMap.has_action("trooper_aim") else 0.0
 		var zoom_out := Input.get_action_strength("trooper_shoot") if InputMap.has_action("trooper_shoot") else 0.0
 		if zoom_in > 0.25 or zoom_out > 0.25:
-			_orbit_dist = clampf(_orbit_dist + (zoom_out - zoom_in) * 1.8 * delta, 1.4, 4.2)
-			_update_studio_camera()
+			_target_orbit_dist = clampf(_target_orbit_dist + (zoom_out - zoom_in) * 1.8 * delta, 1.25, 4.0)
+
+		var k := 1.0 - exp(-7.5 * delta)
+		_orbit_dist = lerpf(_orbit_dist, _target_orbit_dist, k)
+		_orbit_pitch_deg = lerpf(_orbit_pitch_deg, _target_pitch_deg, k)
+		_cam_target_y = lerpf(_cam_target_y, _target_cam_y, k)
+		_cam_target_x = lerpf(_cam_target_x, _target_cam_x, k)
+		_update_studio_camera()
 
 	if is_instance_valid(_holo_ring):
-		_holo_ring.rotate_y(-0.18 * delta)
+		_holo_ring.rotate_y(-0.16 * delta)
 
 	if _mode == "trooper":
 		_sync_trooper_preview_rifle()
+		_ground_preview_character(_trooper_preview_root, _trooper_preview_skel)
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed and mb.position.x < size.x * 0.62:
+			if mb.pressed and mb.position.x < size.x * 0.68:
 				_dragging_turntable = true
 				_last_drag_pos = mb.position
 				accept_event()
 			elif not mb.pressed:
 				_dragging_turntable = false
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			_orbit_dist = clampf(_orbit_dist - 0.25, 1.4, 4.2)
-			_update_studio_camera()
+			_target_orbit_dist = clampf(_target_orbit_dist - 0.24, 1.25, 4.0)
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			_orbit_dist = clampf(_orbit_dist + 0.25, 1.4, 4.2)
-			_update_studio_camera()
+			_target_orbit_dist = clampf(_target_orbit_dist + 0.24, 1.25, 4.0)
 			accept_event()
 	elif event is InputEventMouseMotion and _dragging_turntable:
 		var mm := event as InputEventMouseMotion
 		var d := mm.position - _last_drag_pos
 		_last_drag_pos = mm.position
-		_orbit_yaw += d.x * 0.01
-		_orbit_pitch_deg = clampf(_orbit_pitch_deg + d.y * 0.14, -10.0, 25.0)
+		_target_orbit_yaw += d.x * 0.011
+		_orbit_yaw = _target_orbit_yaw
+		_target_pitch_deg = clampf(_target_pitch_deg + d.y * 0.14, -8.0, 22.0)
 		if is_instance_valid(_turntable):
 			_turntable.rotation.y = _orbit_yaw
-		_update_studio_camera()
 		accept_event()
 
 
@@ -333,64 +413,197 @@ func _unhandled_input(event: InputEvent) -> void:
 func _update_studio_camera() -> void:
 	if not is_instance_valid(_studio_camera):
 		return
-	var target := Vector3(0.68, 1.06, 0.0)
+	var target := Vector3(_cam_target_x, _cam_target_y, 0.0)
 	var pitch_rad := deg_to_rad(_orbit_pitch_deg)
 	var cam_y := target.y + sin(pitch_rad) * _orbit_dist
 	var cam_z := cos(pitch_rad) * _orbit_dist
-	_studio_camera.position = Vector3(0.85, cam_y, cam_z)
+	_studio_camera.position = Vector3(_cam_target_x + 0.12, cam_y, cam_z)
 	_studio_camera.look_at(target, Vector3.UP)
 
 
-func _reset_camera_view() -> void:
-	_orbit_yaw = 0.0
-	_orbit_pitch_deg = 6.0
-	_orbit_dist = 3.65
+func _snap_camera_to_target() -> void:
+	_orbit_yaw = _target_orbit_yaw
+	_orbit_pitch_deg = _target_pitch_deg
+	_orbit_dist = _target_orbit_dist
+	_cam_target_y = _target_cam_y
+	_cam_target_x = _target_cam_x
 	if is_instance_valid(_turntable):
-		_turntable.rotation.y = 0.0
+		_turntable.rotation.y = _orbit_yaw
 	_update_studio_camera()
 
 
-func _push_undo() -> void:
-	_undo_stack.append(_working_profile.duplicate(true))
-	if _undo_stack.size() > 32:
-		_undo_stack.pop_front()
+func _frame_camera_for_focus(focus_id: String, turn_rear: bool = false) -> void:
+	var front_yaw := 0.48 if _mode == "trooper" else 0.22
+	match focus_id:
+		"helmet":
+			_target_cam_y = 1.60
+			_target_cam_x = 0.22
+			_target_orbit_dist = 1.48
+			_target_pitch_deg = 2.5
+			if not _dragging_turntable:
+				_target_orbit_yaw = front_yaw
+		"torso":
+			_target_cam_y = 1.24
+			_target_cam_x = 0.30
+			_target_orbit_dist = 2.08
+			_target_pitch_deg = 4.0
+			if not _dragging_turntable:
+				_target_orbit_yaw = front_yaw
+		"legs":
+			_target_cam_y = 0.62
+			_target_cam_x = 0.34
+			_target_orbit_dist = 2.35
+			_target_pitch_deg = 4.5
+			if not _dragging_turntable:
+				_target_orbit_yaw = front_yaw + 0.06
+		"back":
+			_target_cam_y = 1.18
+			_target_cam_x = 0.34
+			_target_orbit_dist = 2.38
+			_target_pitch_deg = 5.0
+			_target_orbit_yaw = 2.55 # 3/4 rear view showcasing the Republic Backpack / Comms Pack!
+		_: # "full" / "gear"
+			_target_cam_y = 0.96
+			_target_cam_x = 0.44
+			_target_orbit_dist = 3.25
+			_target_pitch_deg = 4.0
+			if turn_rear:
+				_target_orbit_yaw = 2.55
+			elif not _dragging_turntable:
+				_target_orbit_yaw = front_yaw
 
 
-func _on_undo_pressed() -> void:
-	if _undo_stack.is_empty():
-		return
-	_working_profile = _undo_stack.pop_back()
-	AudioManager.play_2d("flashlight_click", -10.0)
-	_refresh_ui_values()
-	_rebuild_preview()
-
-
-func _on_reset_default_pressed() -> void:
-	if _mode == "trooper":
-		_working_trooper_skin = "standard_501st"
-		_working_randomize_npcs = false
-		_refresh_ui_values()
-		_rebuild_trooper_preview()
-		return
-	_push_undo()
-	_working_profile = GameConfig.DEFAULT_JEDI_PROFILE.duplicate(true)
-	_refresh_ui_values()
-	_rebuild_preview()
-
-
-func _on_cancel_pressed() -> void:
-	_working_profile = _initial_profile.duplicate(true)
-	_working_trooper_skin = _initial_trooper_skin
-	_working_randomize_npcs = _initial_randomize_npcs
-	_working_npc_jedi_no_robes = _initial_npc_jedi_no_robes
-	if embedded_mode:
-		closed.emit(false)
-	else:
-		get_tree().change_scene_to_file(MAIN_MENU_SCENE)
+func _reset_camera_view() -> void:
+	_frame_camera_for_focus("full")
+	_target_orbit_yaw = 0.48 if _mode == "trooper" else 0.22
+	_snap_camera_to_target()
 
 
 # ------------------------------------------------------------------------------
-# Live 3D Rotating Studio Stage
+# Coruscant Burning Jedi Temple Backdrop (with animated smoke & drifting embers)
+# ------------------------------------------------------------------------------
+
+func _build_coruscant_backdrop() -> void:
+	_backdrop_layer = Control.new()
+	_backdrop_layer.name = "CoruscantBackdropLayer"
+	_backdrop_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_backdrop_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_backdrop_layer)
+	move_child(_backdrop_layer, 0)
+
+	var bg_tex_rect := TextureRect.new()
+	bg_tex_rect.name = "CoruscantTempleImage"
+	bg_tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg_tex_rect.modulate = Color(0.86, 0.86, 0.90, 1.0)
+	bg_tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if ResourceLoader.exists(MENU_BG_IMAGE_PATH):
+		bg_tex_rect.texture = load(MENU_BG_IMAGE_PATH) as Texture2D
+	elif FileAccess.file_exists(MENU_BG_IMAGE_PATH):
+		var img := Image.load_from_file(ProjectSettings.globalize_path(MENU_BG_IMAGE_PATH))
+		if img != null and not img.is_empty():
+			bg_tex_rect.texture = ImageTexture.create_from_image(img)
+	_backdrop_layer.add_child(bg_tex_rect)
+
+	# Animated burning Jedi Temple volumetric smoke & ember glow shader
+	if ResourceLoader.exists(MENU_SMOKE_SHADER_PATH):
+		var smoke_rect := ColorRect.new()
+		smoke_rect.name = "TempleSmokeOverlay"
+		smoke_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		smoke_rect.color = Color.WHITE
+		smoke_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sm := ShaderMaterial.new()
+		sm.shader = load(MENU_SMOKE_SHADER_PATH) as Shader
+		sm.set_shader_parameter("plume_a", Vector2(0.441, 0.520))
+		sm.set_shader_parameter("plume_b", Vector2(0.548, 0.474))
+		sm.set_shader_parameter("plume_c", Vector2(0.652, 0.526))
+		sm.set_shader_parameter("wind_velocity", Vector2(0.036, -0.145))
+		sm.set_shader_parameter("smoke_density", 0.95)
+		sm.set_shader_parameter("fire_glow_strength", 1.22)
+		sm.set_shader_parameter("time_scale", 0.95)
+		smoke_rect.material = sm
+		_backdrop_layer.add_child(smoke_rect)
+
+	# Subtle warm drifting embers rising behind the 3D character
+	if DisplayServer.get_name() != "headless":
+		_menu_embers = CPUParticles2D.new()
+		_menu_embers.name = "TempleCustomizerEmbers"
+		_menu_embers.texture = _create_ember_spark_texture()
+		_menu_embers.amount = 48
+		_menu_embers.lifetime = 5.5
+		_menu_embers.preprocess = 3.5
+		_menu_embers.position = Vector2(760.0, 480.0)
+		_menu_embers.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
+		_menu_embers.emission_rect_extents = Vector2(260.0, 40.0)
+		_menu_embers.direction = Vector2(0.24, -1.0)
+		_menu_embers.spread = 28.0
+		_menu_embers.gravity = Vector2(10.0, -16.0)
+		_menu_embers.initial_velocity_min = 22.0
+		_menu_embers.initial_velocity_max = 62.0
+		_menu_embers.scale_amount_min = 0.12
+		_menu_embers.scale_amount_max = 0.30
+		var eg := Gradient.new()
+		eg.offsets = PackedFloat32Array([0.0, 0.2, 0.7, 1.0])
+		eg.colors = PackedColorArray([
+			Color(1.0, 0.85, 0.42, 0.0),
+			Color(1.0, 0.65, 0.22, 0.88),
+			Color(0.95, 0.36, 0.08, 0.55),
+			Color(0.55, 0.14, 0.03, 0.0),
+		])
+		_menu_embers.color_ramp = eg
+		_backdrop_layer.add_child(_menu_embers)
+		resized.connect(_reposition_backdrop_embers)
+		call_deferred("_reposition_backdrop_embers")
+
+	# Soft lower vignette so the sculpted terrace floor blends seamlessly with Coruscant twilight
+	var bot_grad := TextureRect.new()
+	bot_grad.name = "FloorDepthVignette"
+	bot_grad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bot_grad.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bot_grad.stretch_mode = TextureRect.STRETCH_SCALE
+	bot_grad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vg := Gradient.new()
+	vg.offsets = PackedFloat32Array([0.0, 0.62, 1.0])
+	vg.colors = PackedColorArray([
+		Color(0.01, 0.012, 0.020, 0.14),
+		Color(0.01, 0.012, 0.020, 0.08),
+		Color(0.008, 0.010, 0.016, 0.58),
+	])
+	var vtex := GradientTexture2D.new()
+	vtex.gradient = vg
+	vtex.fill_from = Vector2(0.5, 0.0)
+	vtex.fill_to = Vector2(0.5, 1.0)
+	vtex.width = 4
+	vtex.height = 128
+	bot_grad.texture = vtex
+	_backdrop_layer.add_child(bot_grad)
+
+
+func _create_ember_spark_texture() -> ImageTexture:
+	var sz := 28
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var center := Vector2(sz * 0.5, sz * 0.5)
+	var max_r := sz * 0.48
+	for y in sz:
+		for x in sz:
+			var dist := center.distance_to(Vector2(x + 0.5, y + 0.5)) / max_r
+			var glow := pow(clampf(1.0 - dist, 0.0, 1.0), 2.2)
+			var core := pow(clampf(1.0 - dist * 2.1, 0.0, 1.0), 2.0)
+			img.set_pixel(x, y, Color(1.0, clampf(0.68 + core * 0.32, 0.0, 1.0), clampf(0.24 + core * 0.62, 0.0, 1.0), glow))
+	return ImageTexture.create_from_image(img)
+
+
+func _reposition_backdrop_embers() -> void:
+	if not is_instance_valid(_menu_embers):
+		return
+	var s := size if size.x > 10.0 else Vector2(1600.0, 900.0)
+	_menu_embers.position = Vector2(s.x * 0.52, s.y * 0.52)
+	_menu_embers.emission_rect_extents = Vector2(s.x * 0.16, s.y * 0.04)
+
+
+# ------------------------------------------------------------------------------
+# Live 3D Grounded Studio Stage (Transparent BG over Burning Coruscant Skyline)
 # ------------------------------------------------------------------------------
 
 func _build_3d_studio() -> void:
@@ -407,15 +620,18 @@ func _build_3d_studio() -> void:
 		vp = SubViewport.new()
 		vp.name = "StudioViewport"
 		vp.own_world_3d = true
+		vp.transparent_bg = true
 		vp.msaa_3d = Viewport.MSAA_2X
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		vp_container.add_child(vp)
+	else:
+		vp.transparent_bg = true
 
 	var studio := Node3D.new()
 	studio.name = "Studio3D"
 	vp.add_child(studio)
 
-	# Dark Jedi Temple Chamber Studio Environment with AgX, SSAO, SSR & nocturnal sky reflections.
+	# Coruscant Panoramic Sky Reflections (AgX + crisp PBR reflections on Battlefront II plastoid!)
 	var world_env := WorldEnvironment.new()
 	var env := Environment.new()
 	var sky := Sky.new()
@@ -423,136 +639,95 @@ func _build_3d_studio() -> void:
 	if ResourceLoader.exists(sky_shader_path):
 		var sky_sm := ShaderMaterial.new()
 		sky_sm.shader = load(sky_shader_path) as Shader
+		if ResourceLoader.exists(CORUSCANT_PANORAMA_PATH):
+			sky_sm.set_shader_parameter("use_panorama", true)
+			sky_sm.set_shader_parameter("panorama_tex", load(CORUSCANT_PANORAMA_PATH))
+			sky_sm.set_shader_parameter("panorama_exposure", 1.15)
 		sky.sky_material = sky_sm
 	else:
 		var sky_mat := ProceduralSkyMaterial.new()
-		sky_mat.sky_top_color = Color(0.014, 0.022, 0.052)
-		sky_mat.sky_horizon_color = Color(0.095, 0.062, 0.052)
-		sky_mat.ground_bottom_color = Color(0.012, 0.014, 0.024)
-		sky_mat.ground_horizon_color = Color(0.06, 0.045, 0.04)
+		sky_mat.sky_top_color = Color(0.022, 0.032, 0.068)
+		sky_mat.sky_horizon_color = Color(0.18, 0.095, 0.055)
 		sky.sky_material = sky_mat
-	env.background_mode = Environment.BG_SKY
+	# BG_CLEAR_COLOR + transparent SubViewport lets the Burning Jedi Temple backdrop shine through
+	# while AMBIENT_SOURCE_SKY + REFLECTION_SOURCE_SKY still feed Coruscant 360 IBL reflections!
+	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.44
+	env.ambient_light_energy = 0.62
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.02
+	env.tonemap_exposure = 1.06
 	env.tonemap_white = 8.0
 	var mobile_studio := GameConfig.is_mobile_renderer()
 	env.ssao_enabled = not mobile_studio
-	env.ssao_radius = 0.9
-	env.ssao_intensity = 1.85
-	env.ssr_enabled = not mobile_studio
-	env.ssr_max_steps = 32
+	env.ssao_radius = 0.85
+	env.ssao_intensity = 1.65
 	env.glow_enabled = true
 	env.glow_normalized = true
-	env.glow_intensity = 0.62
-	env.glow_strength = 0.98
-	env.glow_bloom = 0.14
-	env.glow_hdr_threshold = 1.2
+	env.glow_intensity = 0.52
+	env.glow_strength = 0.92
+	env.glow_bloom = 0.10
+	env.glow_hdr_threshold = 1.25
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	env.volumetric_fog_enabled = not mobile_studio
-	env.volumetric_fog_density = 0.008
-	env.volumetric_fog_albedo = Color(0.18, 0.22, 0.34)
-	env.volumetric_fog_length = 24.0
 	world_env.environment = env
 	studio.add_child(world_env)
 
-	# Cinematic 3-point studio lighting with crisp specular reflections.
+	# Cinematic Battlefront II 3-point lighting harmonized with the Burning Jedi Temple backdrop
 	var key_light := DirectionalLight3D.new()
-	key_light.light_color = Color(0.86, 0.91, 1.0)
-	key_light.light_energy = 0.92
-	key_light.light_specular = 0.62
+	key_light.light_color = Color(0.92, 0.95, 1.0)
+	key_light.light_energy = 1.28
+	key_light.light_specular = 0.78
 	key_light.shadow_enabled = not mobile_studio
 	key_light.directional_shadow_blend_splits = true
-	key_light.shadow_blur = 1.4
-	key_light.rotation_degrees = Vector3(-32.0, 28.0, 0.0)
+	key_light.shadow_blur = 1.5
+	key_light.rotation_degrees = Vector3(-34.0, 26.0, 0.0)
 	studio.add_child(key_light)
 
-	var warm_rim := OmniLight3D.new()
-	warm_rim.light_color = Color(1.0, 0.56, 0.22)
-	warm_rim.light_energy = 2.8
-	warm_rim.light_specular = 0.75
-	warm_rim.omni_range = 8.0
-	warm_rim.position = Vector3(-2.1, 2.2, -1.6)
-	warm_rim.shadow_enabled = false
-	studio.add_child(warm_rim)
+	# Warm amber firelight rim matching the burning Jedi Temple skyline behind
+	_warm_fire_rim = OmniLight3D.new()
+	_warm_fire_rim.name = "BurningTempleFireRim"
+	_warm_fire_rim.light_color = Color(1.0, 0.52, 0.18)
+	_warm_fire_rim.light_energy = 3.15
+	_warm_fire_rim.light_specular = 0.85
+	_warm_fire_rim.omni_range = 9.0
+	_warm_fire_rim.position = Vector3(-1.85, 2.05, -1.85)
+	_warm_fire_rim.shadow_enabled = false
+	studio.add_child(_warm_fire_rim)
 
 	var cool_fill := OmniLight3D.new()
-	cool_fill.light_color = Color(0.28, 0.66, 1.0)
-	cool_fill.light_energy = 1.65
-	cool_fill.light_specular = 0.65
-	cool_fill.omni_range = 8.0
-	cool_fill.position = Vector3(2.2, 1.5, 1.4)
+	cool_fill.light_color = Color(0.52, 0.72, 1.0)
+	cool_fill.light_energy = 1.35
+	cool_fill.light_specular = 0.55
+	cool_fill.omni_range = 8.5
+	cool_fill.position = Vector3(2.35, 1.55, 1.85)
 	cool_fill.shadow_enabled = false
 	studio.add_child(cool_fill)
 
-	if DisplayServer.get_name() != "headless":
-		var srp := ReflectionProbe.new()
-		srp.name = "StudioReflectionProbe"
-		srp.position = Vector3(0.0, 1.6, 0.0)
-		srp.size = Vector3(12.0, 8.0, 12.0)
-		srp.box_projection = true
-		srp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
-		srp.intensity = 0.9
-		srp.update_mode = ReflectionProbe.UPDATE_ONCE
-		studio.add_child(srp)
+	# Soft upward bounce light off the stone platform so armor undersides & helmet chin read crisply
+	var floor_bounce := OmniLight3D.new()
+	floor_bounce.light_color = Color(0.95, 0.78, 0.62)
+	floor_bounce.light_energy = 0.55
+	floor_bounce.omni_range = 4.5
+	floor_bounce.position = Vector3(0.0, 0.35, 1.35)
+	floor_bounce.shadow_enabled = false
+	studio.add_child(floor_bounce)
 
-		var spark_path := "res://assets/shaders/soft_spark_particle.gdshader"
-		if ResourceLoader.exists(spark_path):
-			var ash := GPUParticles3D.new()
-			ash.name = "StudioAshMotes"
-			ash.amount = 36
-			ash.lifetime = 5.0
-			ash.preprocess = 2.0
-			ash.position = Vector3(0.0, 1.4, 0.0)
-			ash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			var pm := ParticleProcessMaterial.new()
-			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-			pm.emission_box_extents = Vector3(2.4, 1.6, 2.4)
-			pm.direction = Vector3(0.15, 0.35, 0.0)
-			pm.spread = 50.0
-			pm.initial_velocity_min = 0.12
-			pm.initial_velocity_max = 0.35
-			pm.gravity = Vector3(0.0, 0.02, 0.0)
-			pm.scale_min = 0.025
-			pm.scale_max = 0.055
-			var g := Gradient.new()
-			g.set_color(0, Color(1.0, 0.65, 0.3, 0.0))
-			g.add_point(0.3, Color(1.0, 0.58, 0.24, 0.55))
-			g.set_color(g.get_point_count() - 1, Color(0.8, 0.45, 0.2, 0.0))
-			var gt := GradientTexture1D.new()
-			gt.gradient = g
-			pm.color_ramp = gt
-			ash.process_material = pm
-			var q := QuadMesh.new()
-			q.size = Vector2(0.06, 0.06)
-			var asm := ShaderMaterial.new()
-			asm.shader = load(spark_path) as Shader
-			asm.set_shader_parameter("core_intensity", 3.0)
-			q.material = asm
-			ash.draw_pass_1 = q
-			studio.add_child(ash)
-
-	# Camera framed so Jedi stands proudly in the left 58% open space
 	_studio_camera = Camera3D.new()
 	_studio_camera.name = "StudioCamera"
-	_studio_camera.fov = 38.0
+	_studio_camera.fov = 36.0
 	_studio_camera.near = 0.03
 	_studio_camera.far = 120.0
-	_studio_camera.position = Vector3(0.85, 1.38, 3.65)
 	studio.add_child(_studio_camera)
-	_studio_camera.look_at(Vector3(0.68, 1.06, 0.0), Vector3.UP)
 	_studio_camera.make_current()
 
-	# Multi-tier beveled Temple meditation dais (48 segments)
+	# Grounded sculpted Temple platform dais: TopSurface sits at EXACTLY Y = 0.000!
 	_build_studio_pedestal(studio)
 
-	# Rotating turntable holding the Jedi + ignited Lightsaber
+	# Turntable at Y = 0.000 so character boots plant 100% FLUSH on the stone floor!
 	_turntable = Node3D.new()
 	_turntable.name = "Turntable"
-	_turntable.position = Vector3(0.0, 0.14, 0.0)
+	_turntable.position = Vector3(0.0, 0.0, 0.0)
 	studio.add_child(_turntable)
 
 	_jedi_preview_root = Node3D.new()
@@ -571,36 +746,22 @@ func _build_3d_studio() -> void:
 	_fallback_character_root.name = "FallbackCharacterRoot"
 	_jedi_preview_root.add_child(_fallback_character_root)
 
-	# Ignited Lightsaber fallback studio showcase anchor (tilted outward clear of body/head)
 	_saber_anchor = Node3D.new()
 	_saber_anchor.name = "SaberPreviewAnchor"
 	_saber_anchor.position = Vector3(-0.56, 0.98, 0.24)
 	_saber_anchor.rotation_degrees = Vector3(14.0, 6.0, 22.0)
 	_turntable.add_child(_saber_anchor)
 
-	# 501st Clone Trooper live 3D studio showcase root
 	_trooper_preview_root = Node3D.new()
 	_trooper_preview_root.name = "TrooperPreviewRoot"
 	_trooper_preview_root.visible = false
 	_turntable.add_child(_trooper_preview_root)
 
-	# Optional DC-15S carbine showcase anchor nicely framed beside the trooper's right side
 	_trooper_blaster_anchor = Node3D.new()
 	_trooper_blaster_anchor.name = "DC15SPreviewAnchor"
 	_trooper_blaster_anchor.position = Vector3(-0.42, 1.02, 0.24)
 	_trooper_blaster_anchor.rotation_degrees = Vector3(22.0, 142.0, -10.0)
 	_trooper_preview_root.add_child(_trooper_blaster_anchor)
-
-	# Subtle 501st Cobalt key/rim accent active in trooper preview mode
-	_trooper_rim_light = OmniLight3D.new()
-	_trooper_rim_light.name = "TrooperRimLight"
-	_trooper_rim_light.light_color = Color(0.24, 0.58, 1.0)
-	_trooper_rim_light.light_energy = 2.1
-	_trooper_rim_light.omni_range = 7.0
-	_trooper_rim_light.position = Vector3(-1.35, 1.75, 1.85)
-	_trooper_rim_light.shadow_enabled = false
-	_trooper_rim_light.visible = false
-	studio.add_child(_trooper_rim_light)
 
 
 func _build_studio_pedestal(parent: Node3D) -> void:
@@ -610,16 +771,36 @@ func _build_studio_pedestal(parent: Node3D) -> void:
 		if dais != null:
 			dais.name = "CustomizerDais"
 			var top_node := dais.find_child("TopSurface", true, false) as Node3D
+			# Align TopSurface strictly to Y = 0.000 so character feet plant flush on the stone floor!
 			dais.position.y = -top_node.position.y if top_node != null else -0.22
 			var ring := dais.find_child("*Holo*", true, false) as Node3D
 			if ring != null:
 				_holo_ring = ring
 			return
-	push_warning("JediCustomizer: %s missing; waiting for sculpted customizer dais GLB (no primitive cylinder/torus fallback)." % dais_path)
+	push_warning("JediCustomizer: %s missing." % dais_path)
+
+
+## Ensures the animated Clone Trooper stands strictly grounded on Y = 0.000 (zero hovering, zero sinking).
+func _ground_preview_character(char_root: Node3D, skel: Skeleton3D) -> void:
+	if char_root == null or not is_instance_valid(char_root) or skel == null or not is_instance_valid(skel):
+		return
+	var min_foot_y := 999.0
+	var found := false
+	for bname in ["LeftToeBase", "RightToeBase", "LeftFoot", "RightFoot"]:
+		var bi := skel.find_bone(bname)
+		if bi < 0:
+			continue
+		var bp := skel.get_bone_global_pose(bi).origin
+		# ToeBase bone sits ~2.5 cm above the rubber boot sole; Foot ankle sits ~8.8 cm above sole.
+		var sole_off := 0.025 if bname.contains("Toe") else 0.088
+		min_foot_y = minf(min_foot_y, bp.y - sole_off)
+		found = true
+	if found and min_foot_y < 50.0:
+		char_root.position.y = clampf(-min_foot_y, -0.06, 0.06)
 
 
 # ------------------------------------------------------------------------------
-# Preview Rebuilding (Jedi + Lightsaber OR 501st Clone Trooper + DC-15S)
+# Preview Rebuilding (Jedi + Lightsaber OR Battlefront II Modular Clone Trooper)
 # ------------------------------------------------------------------------------
 
 func _rebuild_active_preview() -> void:
@@ -632,7 +813,6 @@ func _rebuild_active_preview() -> void:
 func _rebuild_preview() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-
 	_clear_children(_fallback_character_root)
 	var appearance_populated := false
 	var using_real_jedi_saber := false
@@ -672,34 +852,20 @@ func _rebuild_trooper_preview() -> void:
 	if not is_instance_valid(_trooper_preview_root):
 		return
 
-	var skin_entry: Dictionary = GameConfig.get_clone_skin_entry(_working_trooper_skin)
-	var target_glb: String = TrooperController.resolve_skin_glb_path(skin_entry)
-
-	if _trooper_model_node == null or not is_instance_valid(_trooper_model_node) or target_glb != _trooper_model_glb:
-		if _trooper_model_node != null and is_instance_valid(_trooper_model_node):
-			if _trooper_model_node.get_parent() != null:
-				_trooper_model_node.get_parent().remove_child(_trooper_model_node)
-			_trooper_model_node.queue_free()
-		_trooper_model_node = null
-		_trooper_preview_rifle = null
-		_trooper_preview_skel = null
-
-		var used_glb := target_glb
-		var model: Node3D = TrooperController.instantiate_clone_skin_model(target_glb)
-		if model == null and target_glb != CLONE_BASE_GLB_PATH:
-			used_glb = CLONE_BASE_GLB_PATH
-			model = TrooperController.instantiate_clone_skin_model(CLONE_BASE_GLB_PATH)
+	if _trooper_model_node == null or not is_instance_valid(_trooper_model_node):
+		var model: Node3D = TrooperController.instantiate_clone_skin_model(CLONE_BASE_GLB_PATH)
 		if model != null:
 			model.name = "CloneTrooperPreview"
 			_trooper_preview_root.add_child(model)
 			_trooper_model_node = model
-			_trooper_model_glb = used_glb
+			_trooper_preview_skel = _find_first_skeleton_in(model)
+			_apply_preview_idle_pose(_trooper_model_node, TROOPER_ANIM_LIB_PATH, "trooper_idle_rifle")
 
 	var mounted_in_hand := false
 	if _trooper_model_node != null and is_instance_valid(_trooper_model_node):
-		TrooperController.apply_skin_textures_to(_trooper_model_node, skin_entry)
-		_apply_preview_idle_pose(_trooper_model_node, TROOPER_ANIM_LIB_PATH, "trooper_idle_rifle")
+		CloneAppearance.apply_to_model(_trooper_model_node, _trooper_preview_skel, _working_clone_profile)
 		mounted_in_hand = _mount_trooper_preview_rifle(_trooper_model_node)
+		_ground_preview_character(_trooper_preview_root, _trooper_preview_skel)
 
 	if is_instance_valid(_trooper_blaster_anchor):
 		if mounted_in_hand:
@@ -809,9 +975,6 @@ func _mount_trooper_preview_rifle(model_root: Node3D) -> bool:
 	if skel == null or skel.find_bone("RightHand") < 0:
 		return false
 	_trooper_preview_skel = skel
-	var old_att := skel.get_node_or_null("PreviewRightHandAttach")
-	if old_att != null:
-		old_att.queue_free()
 	var existing := model_root.get_node_or_null("DC15SPreview") as Node3D
 	if existing != null and is_instance_valid(existing):
 		_trooper_preview_rifle = existing
@@ -850,26 +1013,52 @@ func _build_direct_or_fallback_jedi() -> void:
 	var hood_entry := GameConfig.find_entry(GameConfig.HOOD_CATALOG, str(_working_profile.get("hood", "up")))
 	var tint_idx := clampi(int(_working_profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
 	var robe_tint: Color = GameConfig.ROBE_TINTS[tint_idx]
-
 	var loaded_body := _try_instance_glb(str(body_entry["path"]), _fallback_character_root)
 	var loaded_head := _try_instance_glb(str(head_entry["path"]), _fallback_character_root)
 	var hood_path := str(hood_entry.get("path", ""))
-	var loaded_hood: Node3D = null
 	if wear_robe and not hood_path.is_empty():
-		loaded_hood = _try_instance_glb(hood_path, _fallback_character_root)
-
+		var loaded_hood := _try_instance_glb(hood_path, _fallback_character_root)
+		if loaded_hood != null:
+			_apply_tint_to_meshes(loaded_hood, robe_tint)
 	if loaded_body != null:
 		_apply_tint_to_meshes(loaded_body, robe_tint)
-	if loaded_hood != null:
-		_apply_tint_to_meshes(loaded_hood, robe_tint)
-
-	if loaded_body == null and loaded_head == null:
-		push_error("JediCustomizer: Jedi body/head GLBs missing (%s / %s)." % [str(body_entry["path"]), str(head_entry["path"])])
-		if is_instance_valid(_lbl_missing_asset):
-			_lbl_missing_asset.text = "Missing Jedi character GLB asset."
-			_lbl_missing_asset.visible = true
+	if loaded_body == null and loaded_head == null and is_instance_valid(_lbl_missing_asset):
+		_lbl_missing_asset.text = "Missing Jedi character GLB asset."
+		_lbl_missing_asset.visible = true
 	elif is_instance_valid(_lbl_missing_asset):
 		_lbl_missing_asset.visible = false
+
+
+func _rebuild_lightsaber_preview() -> void:
+	_clear_children(_saber_anchor)
+	var hilt_entry := GameConfig.find_entry(GameConfig.HILT_CATALOG, str(_working_profile.get("hilt", "guardian")))
+	var blade_col: Color = GameConfig.get_blade_color(str(_working_profile.get("blade_color", "blue")))
+	var hilt_root := _try_instance_glb(str(hilt_entry["path"]), _saber_anchor)
+	if hilt_root == null:
+		return
+	var emitter_pos := Vector3(0.0, 0.136, 0.0)
+	var em := hilt_root.find_child("Emitter", true, false) as Node3D
+	if em != null:
+		emitter_pos = em.position
+	var blade_mi := MeshInstance3D.new()
+	blade_mi.name = "IgnitedBlade"
+	var blade_mesh := CapsuleMesh.new()
+	blade_mesh.radius = 0.020
+	blade_mesh.height = 1.06
+	blade_mesh.radial_segments = 24
+	blade_mesh.rings = 8
+	blade_mi.mesh = blade_mesh
+	blade_mi.position = emitter_pos + Vector3(0.0, blade_mesh.height * 0.5 - 0.015, 0.0)
+	blade_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if ResourceLoader.exists(BLADE_SHADER_PATH):
+		_blade_material = ShaderMaterial.new()
+		_blade_material.shader = load(BLADE_SHADER_PATH) as Shader
+		_blade_material.set_shader_parameter("blade_color", blade_col)
+		_blade_material.set_shader_parameter("core_intensity", 10.5)
+		_blade_material.set_shader_parameter("edge_intensity", 4.6)
+		_blade_material.set_shader_parameter("ignition", 1.0)
+		blade_mi.material_override = _blade_material
+	_saber_anchor.add_child(blade_mi)
 
 
 func _try_instance_glb(path: String, parent: Node3D) -> Node3D:
@@ -898,245 +1087,6 @@ func _apply_tint_to_meshes(root: Node, tint: Color) -> void:
 		_apply_tint_to_meshes(child, tint)
 
 
-func _build_stylized_jedi_mannequin(body_entry: Dictionary, head_entry: Dictionary, hood_entry: Dictionary, robe_tint: Color, wear_robe: bool = true) -> void:
-	# Clean layered sculpted mannequin fallback shown only until Blender character GLBs land
-	var is_female := str(body_entry["id"]) == "female"
-	var shoulder_scale := 0.88 if is_female else 1.0
-
-	var outer_robe_mat := StandardMaterial3D.new()
-	outer_robe_mat.albedo_color = Color(0.24, 0.16, 0.11) * robe_tint
-	outer_robe_mat.roughness = 0.85
-
-	var tunic_mat := StandardMaterial3D.new()
-	tunic_mat.albedo_color = Color(0.62, 0.54, 0.44) * robe_tint
-	tunic_mat.roughness = 0.78
-
-	var belt_mat := StandardMaterial3D.new()
-	belt_mat.albedo_color = Color(0.16, 0.10, 0.06)
-	belt_mat.roughness = 0.45
-	belt_mat.metallic = 0.25
-
-	var skin_mat := StandardMaterial3D.new()
-	var species := str(head_entry.get("species", "human"))
-	match species:
-		"twilek":
-			skin_mat.albedo_color = Color(0.28, 0.56, 0.76)
-		"zabrak":
-			skin_mat.albedo_color = Color(0.62, 0.34, 0.24)
-		"togruta":
-			skin_mat.albedo_color = Color(0.84, 0.44, 0.20)
-		"keldor":
-			skin_mat.albedo_color = Color(0.56, 0.38, 0.28)
-		_:
-			skin_mat.albedo_color = Color(0.76, 0.60, 0.49)
-	skin_mat.roughness = 0.55
-
-	# Lower draped robe skirt (omitted when wearing tunic only)
-	if wear_robe:
-		var skirt := MeshInstance3D.new()
-		var skirt_mesh := CylinderMesh.new()
-		skirt_mesh.top_radius = 0.19 * shoulder_scale
-		skirt_mesh.bottom_radius = 0.34
-		skirt_mesh.height = 0.96
-		skirt_mesh.radial_segments = 24
-		skirt.mesh = skirt_mesh
-		skirt.position = Vector3(0.0, 0.48, 0.0)
-		skirt.material_override = outer_robe_mat
-		_fallback_character_root.add_child(skirt)
-
-	# Upper tunic torso
-	var torso := MeshInstance3D.new()
-	var torso_mesh := CylinderMesh.new()
-	torso_mesh.top_radius = 0.23 * shoulder_scale
-	torso_mesh.bottom_radius = 0.17 * shoulder_scale
-	torso_mesh.height = 0.56
-	torso_mesh.radial_segments = 24
-	torso.mesh = torso_mesh
-	torso.position = Vector3(0.0, 1.22, 0.0)
-	torso.material_override = tunic_mat
-	_fallback_character_root.add_child(torso)
-
-	# Jedi utility belt
-	var belt := MeshInstance3D.new()
-	var belt_mesh := CylinderMesh.new()
-	belt_mesh.top_radius = 0.195 * shoulder_scale
-	belt_mesh.bottom_radius = 0.195 * shoulder_scale
-	belt_mesh.height = 0.10
-	belt_mesh.radial_segments = 24
-	belt.mesh = belt_mesh
-	belt.position = Vector3(0.0, 0.98, 0.0)
-	belt.material_override = belt_mat
-	_fallback_character_root.add_child(belt)
-
-	# Cloak shoulder mantle (omitted when wearing tunic only)
-	if wear_robe:
-		var mantle := MeshInstance3D.new()
-		var mantle_mesh := CylinderMesh.new()
-		mantle_mesh.top_radius = 0.16
-		mantle_mesh.bottom_radius = 0.29 * shoulder_scale
-		mantle_mesh.height = 0.24
-		mantle_mesh.radial_segments = 24
-		mantle.mesh = mantle_mesh
-		mantle.position = Vector3(0.0, 1.42, -0.02)
-		mantle.material_override = outer_robe_mat
-		_fallback_character_root.add_child(mantle)
-
-	# Sculpted Head
-	var head := MeshInstance3D.new()
-	var head_mesh := SphereMesh.new()
-	head_mesh.radius = 0.125
-	head_mesh.height = 0.26
-	head_mesh.radial_segments = 24
-	head_mesh.rings = 16
-	head.mesh = head_mesh
-	head.position = Vector3(0.0, 1.66, 0.01)
-	head.material_override = skin_mat
-	_fallback_character_root.add_child(head)
-
-	# Hood Up or Hood Down collar (omitted when wearing tunic only or No Hood)
-	if wear_robe and str(hood_entry["id"]) != "none":
-		var hood := MeshInstance3D.new()
-		if str(hood_entry["id"]) == "up":
-			var hood_mesh := SphereMesh.new()
-			hood_mesh.radius = 0.165
-			hood_mesh.height = 0.34
-			hood_mesh.radial_segments = 24
-			hood_mesh.rings = 16
-			hood.mesh = hood_mesh
-			hood.position = Vector3(0.0, 1.68, -0.04)
-		else:
-			var collar_mesh := TorusMesh.new()
-			collar_mesh.inner_radius = 0.12
-			collar_mesh.outer_radius = 0.21
-			collar_mesh.rings = 24
-			collar_mesh.ring_segments = 12
-			hood.mesh = collar_mesh
-			hood.position = Vector3(0.0, 1.52, -0.03)
-		hood.material_override = outer_robe_mat
-		_fallback_character_root.add_child(hood)
-
-
-func _rebuild_lightsaber_preview() -> void:
-	_clear_children(_saber_anchor)
-
-	var hilt_id := str(_working_profile.get("hilt", "guardian"))
-	var hilt_entry := GameConfig.find_entry(GameConfig.HILT_CATALOG, hilt_id)
-	var blade_id := str(_working_profile.get("blade_color", "blue"))
-	var blade_col: Color = GameConfig.get_blade_color(blade_id)
-
-	var hilt_root := _try_instance_glb(str(hilt_entry["path"]), _saber_anchor)
-	var emitter_pos := Vector3(0.0, 0.136, 0.0)
-	if hilt_root == null:
-		push_error("JediCustomizer: lightsaber hilt GLB missing: %s" % str(hilt_entry["path"]))
-		return
-	else:
-		var emitter_node := hilt_root.find_child("Emitter", true, false) as Node3D
-		if emitter_node != null:
-			emitter_pos = emitter_node.position
-
-	# Ignited Glowing Plasma Blade via lightsaber_blade.gdshader
-	var blade_mi := MeshInstance3D.new()
-	blade_mi.name = "IgnitedBlade"
-	var blade_mesh := CapsuleMesh.new()
-	blade_mesh.radius = 0.020
-	blade_mesh.height = 1.06
-	blade_mesh.radial_segments = 24
-	blade_mesh.rings = 8
-	blade_mi.mesh = blade_mesh
-	blade_mi.position = emitter_pos + Vector3(0.0, blade_mesh.height * 0.5 - 0.015, 0.0)
-	blade_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	if ResourceLoader.exists(BLADE_SHADER_PATH):
-		_blade_material = ShaderMaterial.new()
-		_blade_material.shader = load(BLADE_SHADER_PATH) as Shader
-		_blade_material.set_shader_parameter("blade_color", blade_col)
-		_blade_material.set_shader_parameter("core_intensity", 10.5)
-		_blade_material.set_shader_parameter("edge_intensity", 4.6)
-		_blade_material.set_shader_parameter("ignition", 1.0)
-		blade_mi.material_override = _blade_material
-	else:
-		var std := StandardMaterial3D.new()
-		std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		std.albedo_color = blade_col.lerp(Color.WHITE, 0.55)
-		std.emission_enabled = true
-		std.emission = blade_col
-		std.emission_energy_multiplier = 7.5
-		blade_mi.material_override = std
-	_saber_anchor.add_child(blade_mi)
-
-	# Real dynamic saber glow light illuminating the Jedi's robes and studio dais
-	_blade_light = OmniLight3D.new()
-	_blade_light.name = "SaberBladeLight"
-	_blade_light.light_color = blade_col
-	_blade_light.light_energy = 2.8
-	_blade_light.omni_range = 4.6
-	_blade_light.position = Vector3(0.0, 0.65, 0.0)
-	_blade_light.shadow_enabled = false
-	_saber_anchor.add_child(_blade_light)
-
-
-func _build_machined_hilt_fallback(hilt_id: String) -> void:
-	var chrome_mat := StandardMaterial3D.new()
-	chrome_mat.albedo_color = Color(0.76, 0.78, 0.82)
-	chrome_mat.metallic = 0.92
-	chrome_mat.roughness = 0.22
-
-	var grip_mat := StandardMaterial3D.new()
-	grip_mat.albedo_color = Color(0.09, 0.09, 0.11)
-	grip_mat.metallic = 0.35
-	grip_mat.roughness = 0.58
-
-	var accent_mat := StandardMaterial3D.new()
-	accent_mat.albedo_color = Color(0.76, 0.58, 0.24) if hilt_id in ["master", "consular"] else Color(0.45, 0.48, 0.54)
-	accent_mat.metallic = 0.88
-	accent_mat.roughness = 0.26
-
-	var body := MeshInstance3D.new()
-	var body_cyl := CylinderMesh.new()
-	body_cyl.top_radius = 0.020
-	body_cyl.bottom_radius = 0.021
-	body_cyl.height = 0.24
-	body_cyl.radial_segments = 24
-	body.mesh = body_cyl
-	body.position = Vector3(0.0, 0.02, 0.0)
-	body.material_override = grip_mat
-	_saber_anchor.add_child(body)
-
-	# Emitter neck & shroud differentiated by hilt style
-	var neck := MeshInstance3D.new()
-	var neck_cyl := CylinderMesh.new()
-	neck_cyl.top_radius = 0.014 if hilt_id == "master" else 0.022
-	neck_cyl.bottom_radius = 0.022
-	neck_cyl.height = 0.075
-	neck_cyl.radial_segments = 24
-	neck.mesh = neck_cyl
-	neck.position = Vector3(0.0, 0.165, 0.0)
-	neck.material_override = accent_mat
-	_saber_anchor.add_child(neck)
-
-	var emitter := MeshInstance3D.new()
-	var em_cyl := CylinderMesh.new()
-	em_cyl.top_radius = 0.030 if hilt_id in ["master", "consular"] else 0.026
-	em_cyl.bottom_radius = 0.022
-	em_cyl.height = 0.04
-	em_cyl.radial_segments = 24
-	emitter.mesh = em_cyl
-	emitter.position = Vector3(0.0, 0.21, 0.0)
-	emitter.material_override = chrome_mat
-	_saber_anchor.add_child(emitter)
-
-	var pommel := MeshInstance3D.new()
-	var pom_cyl := CylinderMesh.new()
-	pom_cyl.top_radius = 0.023
-	pom_cyl.bottom_radius = 0.020
-	pom_cyl.height = 0.045
-	pom_cyl.radial_segments = 24
-	pommel.mesh = pom_cyl
-	pommel.position = Vector3(0.0, -0.11, 0.0)
-	pommel.material_override = chrome_mat
-	_saber_anchor.add_child(pommel)
-
-
 func _has_any_mesh(node: Node) -> bool:
 	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
 		return true
@@ -1152,93 +1102,99 @@ func _clear_children(node: Node) -> void:
 
 
 # ------------------------------------------------------------------------------
-# Right-Side Sleek Obsidian Selector Panel (Gamepad + Mouse Friendly)
+# Minimalist Frameless Episode III / Battlefront II Sidebar UI
 # ------------------------------------------------------------------------------
 
 func _build_ui() -> void:
-	# Top-left stage header
-	_stage_title = Label.new()
-	_stage_title.text = "JEDI KNIGHT ARCHIVES  •  LIVE PREVIEW"
-	_stage_title.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	_stage_title.offset_left = 36.0
-	_stage_title.offset_top = 28.0
-	_stage_title.add_theme_font_size_override("font_size", 13)
-	_stage_title.add_theme_color_override("font_color", COL_CYAN)
-	add_child(_stage_title)
+	# Feathered right-edge scrim (keeps left 66% completely open over the Burning Temple!)
+	var right_scrim := TextureRect.new()
+	right_scrim.name = "RightFeatheredScrim"
+	right_scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	right_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	right_scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	right_scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var rg := Gradient.new()
+	rg.offsets = PackedFloat32Array([0.0, 0.54, 0.72, 1.0])
+	rg.colors = PackedColorArray([
+		Color(0.012, 0.014, 0.022, 0.0),
+		Color(0.012, 0.014, 0.022, 0.0),
+		Color(0.012, 0.014, 0.022, 0.62),
+		Color(0.010, 0.012, 0.020, 0.86),
+	])
+	var rtex := GradientTexture2D.new()
+	rtex.gradient = rg
+	rtex.fill_from = Vector2(0.0, 0.5)
+	rtex.fill_to = Vector2(1.0, 0.5)
+	rtex.width = 256
+	rtex.height = 4
+	right_scrim.texture = rtex
+	add_child(right_scrim)
 
 	_lbl_missing_asset = Label.new()
 	_lbl_missing_asset.visible = false
 	_lbl_missing_asset.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_lbl_missing_asset.offset_left = 36.0
-	_lbl_missing_asset.offset_top = 52.0
+	_lbl_missing_asset.offset_top = 36.0
 	_lbl_missing_asset.add_theme_font_size_override("font_size", 13)
 	_lbl_missing_asset.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35))
 	add_child(_lbl_missing_asset)
 
-	# Bottom-left turntable rotation toolbar
+	# Ultra-minimal bottom-left camera orbit control pills
 	var spin_bar := HBoxContainer.new()
 	spin_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	spin_bar.offset_left = 36.0
-	spin_bar.offset_top = -66.0
-	spin_bar.offset_right = 400.0
-	spin_bar.offset_bottom = -26.0
-	spin_bar.add_theme_constant_override("separation", 8)
+	spin_bar.offset_left = 34.0
+	spin_bar.offset_top = -54.0
+	spin_bar.offset_right = 340.0
+	spin_bar.offset_bottom = -22.0
+	spin_bar.add_theme_constant_override("separation", 6)
 	add_child(spin_bar)
 
-	var btn_rot_l := _make_small_btn("< Rotate", COL_GOLD_DIM)
-	btn_rot_l.pressed.connect(func(): _rotate_manual(-0.45))
+	var btn_rot_l := _make_ghost_btn("<")
+	btn_rot_l.custom_minimum_size = Vector2(34, 30)
+	btn_rot_l.pressed.connect(func(): _rotate_manual(-0.55))
 	spin_bar.add_child(btn_rot_l)
 
-	_btn_auto_spin = _make_small_btn("Auto-Spin: ON", COL_CYAN)
+	_btn_auto_spin = _make_ghost_btn("Spin")
+	_btn_auto_spin.custom_minimum_size = Vector2(70, 30)
 	_btn_auto_spin.pressed.connect(_toggle_auto_spin)
 	spin_bar.add_child(_btn_auto_spin)
 
-	var btn_rot_r := _make_small_btn("Rotate >", COL_GOLD_DIM)
-	btn_rot_r.pressed.connect(func(): _rotate_manual(0.45))
+	var btn_rot_r := _make_ghost_btn(">")
+	btn_rot_r.custom_minimum_size = Vector2(34, 30)
+	btn_rot_r.pressed.connect(func(): _rotate_manual(0.55))
 	spin_bar.add_child(btn_rot_r)
 
-	# Right-Side Selector Panel
-	var panel := PanelContainer.new()
-	panel.name = "CustomizerPanel"
-	panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	panel.offset_left = -496.0
-	panel.offset_top = 28.0
-	panel.offset_right = -32.0
-	panel.offset_bottom = -28.0
-	panel.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL, COL_GOLD_DIM, 3))
-	add_child(panel)
+	var btn_cam_rst := _make_ghost_btn("Reset View")
+	btn_cam_rst.custom_minimum_size = Vector2(96, 30)
+	btn_cam_rst.pressed.connect(_reset_camera_view)
+	spin_bar.add_child(btn_cam_rst)
 
+	# Frameless Minimalist Right Column (380 px wide — no bulky box border!)
 	var outer := VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 10)
-	panel.add_child(outer)
+	outer.name = "CustomizerPanel"
+	outer.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	outer.offset_left = -408.0
+	outer.offset_top = 34.0
+	outer.offset_right = -32.0
+	outer.offset_bottom = -28.0
+	outer.add_theme_constant_override("separation", 14)
+	add_child(outer)
 
-	# Sleek Top Mode Switcher: [ JEDI APPEARANCE ] | [ 501ST TROOPER SKIN ]
+	# Top Mode Tabs: JEDI  |  CLONE
 	var mode_bar := HBoxContainer.new()
 	mode_bar.name = "ModeSwitcher"
-	mode_bar.add_theme_constant_override("separation", 8)
+	mode_bar.add_theme_constant_override("separation", 18)
 	outer.add_child(mode_bar)
 
-	_btn_mode_jedi = _make_mode_tab_btn("JEDI APPEARANCE")
+	_btn_mode_jedi = _make_underline_tab("JEDI")
 	_btn_mode_jedi.pressed.connect(func(): _on_mode_tab_pressed("jedi"))
 	mode_bar.add_child(_btn_mode_jedi)
 
-	_btn_mode_trooper = _make_mode_tab_btn("501ST TROOPER SKIN")
+	_btn_mode_trooper = _make_underline_tab("CLONE")
 	_btn_mode_trooper.pressed.connect(func(): _on_mode_tab_pressed("trooper"))
 	mode_bar.add_child(_btn_mode_trooper)
 
-	_panel_title = Label.new()
-	_panel_title.text = "CUSTOMIZE JEDI"
-	_panel_title.add_theme_font_size_override("font_size", 22)
-	_panel_title.add_theme_color_override("font_color", COL_GOLD)
-	outer.add_child(_panel_title)
-
-	_panel_sub = Label.new()
-	_panel_sub.text = "Single-blade Temple Guardian configuration  •  Right Stick or Drag to rotate"
-	_panel_sub.add_theme_font_size_override("font_size", 11)
-	_panel_sub.add_theme_color_override("font_color", COL_MUTED)
-	outer.add_child(_panel_sub)
-
-	outer.add_child(_make_divider())
+	outer.add_child(_make_hairline())
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1250,344 +1206,351 @@ func _build_ui() -> void:
 	scroll_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(scroll_stack)
 
-	# --- JEDI APPEARANCE FIELDS ---
-	_jedi_fields = VBoxContainer.new()
-	_jedi_fields.name = "JediFields"
-	_jedi_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_jedi_fields.add_theme_constant_override("separation", 12)
-	scroll_stack.add_child(_jedi_fields)
+	_build_jedi_fields(scroll_stack)
+	_build_trooper_modular_fields(scroll_stack)
 
-	# 1. Body selector
-	var body_row := _add_cycle_selector(_jedi_fields, "BODY TYPE (%d)" % GameConfig.BODY_CATALOG.size(), func(dir: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, dir))
-	_lbl_body_val = body_row["label"]
-	_first_focus_btn = body_row["next_btn"]
+	outer.add_child(_make_hairline())
 
-	# 2. Jedi Head selector (4 canon + 6 CC0 MakeHuman heads)
-	var head_row := _add_cycle_selector(_jedi_fields, "JEDI HEAD (%d)" % GameConfig.HEAD_CATALOG.size(), func(dir: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, dir))
-	_lbl_head_val = head_row["label"]
-	_lbl_head_species = Label.new()
-	_lbl_head_species.add_theme_font_size_override("font_size", 11)
-	_lbl_head_species.add_theme_color_override("font_color", COL_CYAN)
-	_jedi_fields.add_child(_lbl_head_species)
-
-	# 2b. Modular Hairstyle selector (8 options) & 6 Hair Color swatches
-	var hair_row := _add_cycle_selector(_jedi_fields, "HAIRSTYLE (%d)" % GameConfig.HAIR_CATALOG.size(), func(dir: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, dir))
-	_lbl_hair_val = hair_row["label"]
-	_btn_hair_prev = hair_row["prev_btn"]
-	_btn_hair_next = hair_row["next_btn"]
-	_lbl_hair_hint = Label.new()
-	_lbl_hair_hint.add_theme_font_size_override("font_size", 11)
-	_lbl_hair_hint.add_theme_color_override("font_color", COL_MUTED)
-	_jedi_fields.add_child(_lbl_hair_hint)
-
-	var hair_col_row := HBoxContainer.new()
-	hair_col_row.add_theme_constant_override("separation", 6)
-	_jedi_fields.add_child(hair_col_row)
-	_hair_swatch_btns.clear()
-	for hi in GameConfig.HAIR_COLORS.size():
-		var hcol: Color = GameConfig.HAIR_COLORS[hi]
-		var hsw := Button.new()
-		hsw.custom_minimum_size = Vector2(0, 26)
-		hsw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hsw.focus_mode = Control.FOCUS_ALL
-		hsw.tooltip_text = str(GameConfig.HAIR_COLOR_NAMES[hi]) if hi < GameConfig.HAIR_COLOR_NAMES.size() else ("Hair Color %d" % (hi + 1))
-		hsw.pressed.connect(func(): _select_hair_color(hi))
-		_style_swatch_button(hsw, hcol, false)
-		hair_col_row.add_child(hsw)
-		_hair_swatch_btns.append(hsw)
-
-	# 3. Outer Robe (Full Cloak / Tunic Only)
-	var robe_mode_row := _add_cycle_selector(_jedi_fields, "OUTER ROBE", func(_dir: int): _toggle_wear_robe())
-	_lbl_robe_val = robe_mode_row["label"]
-
-	# 4. Hood Up / Down / No Hood
-	var hood_row := _add_cycle_selector(_jedi_fields, "JEDI HOOD", func(dir: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, dir))
-	_lbl_hood_val = hood_row["label"]
-	_btn_hood_prev = hood_row["prev_btn"]
-	_btn_hood_next = hood_row["next_btn"]
-
-	# 5. Robe & Tunic Shade Swatches (5 browns)
-	var robe_lbl := Label.new()
-	robe_lbl.text = "ROBE & TUNIC SHADE"
-	robe_lbl.add_theme_font_size_override("font_size", 11)
-	robe_lbl.add_theme_color_override("font_color", COL_MUTED)
-	_jedi_fields.add_child(robe_lbl)
-
-	var robe_row := HBoxContainer.new()
-	robe_row.add_theme_constant_override("separation", 8)
-	_jedi_fields.add_child(robe_row)
-	_robe_swatch_btns.clear()
-	for i in GameConfig.ROBE_TINTS.size():
-		var tint: Color = GameConfig.ROBE_TINTS[i]
-		var sw := Button.new()
-		sw.custom_minimum_size = Vector2(0, 32)
-		sw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		sw.focus_mode = Control.FOCUS_ALL
-		sw.tooltip_text = "Robe Shade %d" % (i + 1)
-		var display_col := Color(0.32, 0.21, 0.14) * tint
-		sw.pressed.connect(func(): _select_robe_tint(i))
-		_style_swatch_button(sw, display_col, false)
-		robe_row.add_child(sw)
-		_robe_swatch_btns.append(sw)
-
-	_jedi_fields.add_child(_make_divider())
-
-	# 5. Lightsaber Hilt selector (4)
-	var hilt_row := _add_cycle_selector(_jedi_fields, "LIGHTSABER HILT (4)", func(dir: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, dir))
-	_lbl_hilt_val = hilt_row["label"]
-
-	# 6. Lightsaber Blade Color selector (5)
-	var blade_header := HBoxContainer.new()
-	_jedi_fields.add_child(blade_header)
-	var blade_title := Label.new()
-	blade_title.text = "BLADE COLOR"
-	blade_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	blade_title.add_theme_font_size_override("font_size", 11)
-	blade_title.add_theme_color_override("font_color", COL_MUTED)
-	blade_header.add_child(blade_title)
-
-	_lbl_blade_val = Label.new()
-	_lbl_blade_val.add_theme_font_size_override("font_size", 12)
-	_lbl_blade_val.add_theme_color_override("font_color", COL_GOLD)
-	blade_header.add_child(_lbl_blade_val)
-
-	var blade_grid := HBoxContainer.new()
-	blade_grid.add_theme_constant_override("separation", 8)
-	_jedi_fields.add_child(blade_grid)
-	_blade_color_btns.clear()
-	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
-		var cid: String = str(entry["id"])
-		var col: Color = entry["color"]
-		var b_btn := Button.new()
-		b_btn.text = cid.capitalize()
-		b_btn.custom_minimum_size = Vector2(0, 38)
-		b_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b_btn.focus_mode = Control.FOCUS_ALL
-		b_btn.add_theme_font_size_override("font_size", 12)
-		b_btn.pressed.connect(func(): _select_blade_color(cid))
-		_style_blade_button(b_btn, col, false)
-		blade_grid.add_child(b_btn)
-		_blade_color_btns.append(b_btn)
-
-	_jedi_fields.add_child(_make_divider())
-
-	_btn_npc_jedi_no_robes = CheckButton.new()
-	_btn_npc_jedi_no_robes.name = "NpcJediNoRobesToggle"
-	_btn_npc_jedi_no_robes.text = "AI Jedi Wear No Outer Robes"
-	_btn_npc_jedi_no_robes.button_pressed = _working_npc_jedi_no_robes
-	_btn_npc_jedi_no_robes.custom_minimum_size = Vector2(0, 42)
-	_btn_npc_jedi_no_robes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_npc_jedi_no_robes.focus_mode = Control.FOCUS_ALL
-	_btn_npc_jedi_no_robes.add_theme_font_size_override("font_size", 13)
-	_btn_npc_jedi_no_robes.add_theme_color_override("font_color", COL_TEXT)
-	_btn_npc_jedi_no_robes.add_theme_color_override("font_pressed_color", Color.WHITE)
-	_btn_npc_jedi_no_robes.add_theme_color_override("font_focus_color", COL_GOLD)
-	_btn_npc_jedi_no_robes.add_theme_stylebox_override("normal", _make_btn_style(COL_CARD, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.45), 1))
-	_btn_npc_jedi_no_robes.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, COL_CYAN, 2))
-	_btn_npc_jedi_no_robes.add_theme_stylebox_override("pressed", _make_btn_style(Color(0.14, 0.12, 0.06, 0.96), COL_GOLD, 2))
-	_btn_npc_jedi_no_robes.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-	_btn_npc_jedi_no_robes.toggled.connect(_on_npc_jedi_no_robes_toggled)
-	_jedi_fields.add_child(_btn_npc_jedi_no_robes)
-
-	var npc_robe_hint := Label.new()
-	npc_robe_hint.text = "When enabled, all AI Jedi fight in tunics without outer cloaks."
-	npc_robe_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	npc_robe_hint.add_theme_font_size_override("font_size", 11)
-	npc_robe_hint.add_theme_color_override("font_color", COL_MUTED)
-	_jedi_fields.add_child(npc_robe_hint)
-
-	# --- 501ST CLONE TROOPER SKIN FIELDS ---
-	_trooper_fields = VBoxContainer.new()
-	_trooper_fields.name = "TrooperFields"
-	_trooper_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_trooper_fields.add_theme_constant_override("separation", 10)
-	_trooper_fields.visible = false
-	scroll_stack.add_child(_trooper_fields)
-
-	var skin_hdr := HBoxContainer.new()
-	_trooper_fields.add_child(skin_hdr)
-
-	var skin_cap := Label.new()
-	skin_cap.text = "PHASE II 501ST LEGION SKINS (%d)" % GameConfig.CLONE_SKIN_CATALOG.size()
-	skin_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	skin_cap.add_theme_font_size_override("font_size", 11)
-	skin_cap.add_theme_color_override("font_color", COL_MUTED)
-	skin_hdr.add_child(skin_cap)
-
-	_lbl_trooper_active = Label.new()
-	_lbl_trooper_active.add_theme_font_size_override("font_size", 11)
-	_lbl_trooper_active.add_theme_color_override("font_color", COL_BLUE_501)
-	skin_hdr.add_child(_lbl_trooper_active)
-
-	_trooper_skin_btns.clear()
-	_first_trooper_focus_btn = null
-	for entry in GameConfig.CLONE_SKIN_CATALOG:
-		var sid: String = str(entry["id"])
-		var callsign: String = str(entry.get("callsign", "CT-501"))
-		var sname: String = str(entry.get("name", sid))
-		var label_text := sname if sname.begins_with(callsign) else "%s  •  %s" % [callsign, sname]
-		var s_btn := Button.new()
-		s_btn.name = "SkinBtn_%s" % sid
-		s_btn.text = label_text
-		s_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		s_btn.custom_minimum_size = Vector2(0, 40)
-		s_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		s_btn.focus_mode = Control.FOCUS_ALL
-		s_btn.add_theme_font_size_override("font_size", 13)
-		s_btn.pressed.connect(func(): _select_trooper_skin(sid))
-		_style_trooper_skin_button(s_btn, false)
-		_trooper_fields.add_child(s_btn)
-		_trooper_skin_btns.append(s_btn)
-		if _first_trooper_focus_btn == null:
-			_first_trooper_focus_btn = s_btn
-
-	_lbl_trooper_asset_status = Label.new()
-	_lbl_trooper_asset_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_trooper_asset_status.add_theme_font_size_override("font_size", 11)
-	_lbl_trooper_asset_status.add_theme_color_override("font_color", COL_CYAN)
-	_trooper_fields.add_child(_lbl_trooper_asset_status)
-
-	_trooper_fields.add_child(_make_divider())
-
-	var squad_cap := Label.new()
-	squad_cap.text = "SQUAD DEPLOYMENT OPTIONS"
-	squad_cap.add_theme_font_size_override("font_size", 11)
-	squad_cap.add_theme_color_override("font_color", COL_MUTED)
-	_trooper_fields.add_child(squad_cap)
-
-	_btn_randomize_npcs = CheckButton.new()
-	_btn_randomize_npcs.name = "RandomizeNpcSkinsToggle"
-	_btn_randomize_npcs.text = "Varied 501st NPC Squad Skins"
-	_btn_randomize_npcs.button_pressed = _working_randomize_npcs
-	_btn_randomize_npcs.custom_minimum_size = Vector2(0, 42)
-	_btn_randomize_npcs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_randomize_npcs.focus_mode = Control.FOCUS_ALL
-	_btn_randomize_npcs.add_theme_font_size_override("font_size", 13)
-	_btn_randomize_npcs.add_theme_color_override("font_color", COL_TEXT)
-	_btn_randomize_npcs.add_theme_color_override("font_pressed_color", Color.WHITE)
-	_btn_randomize_npcs.add_theme_color_override("font_focus_color", COL_GOLD)
-	_btn_randomize_npcs.add_theme_stylebox_override("normal", _make_btn_style(COL_CARD, Color(COL_BLUE_501.r, COL_BLUE_501.g, COL_BLUE_501.b, 0.55), 1))
-	_btn_randomize_npcs.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, COL_BLUE_501, 2))
-	_btn_randomize_npcs.add_theme_stylebox_override("pressed", _make_btn_style(Color(0.08, 0.14, 0.26, 0.96), COL_BLUE_501, 2))
-	_btn_randomize_npcs.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-	_btn_randomize_npcs.toggled.connect(_on_randomize_npcs_toggled)
-	_trooper_fields.add_child(_btn_randomize_npcs)
-
-	var squad_hint := Label.new()
-	squad_hint.text = "When enabled, AI 501st Clone Troopers deploy using varied armor markings from all 6 skins instead of uniform standard 501st armor."
-	squad_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	squad_hint.add_theme_font_size_override("font_size", 11)
-	squad_hint.add_theme_color_override("font_color", COL_MUTED)
-	_trooper_fields.add_child(squad_hint)
-
-	outer.add_child(_make_divider())
-
-	# Saved Loadouts (3 slots)
-	var loadout_lbl := Label.new()
-	loadout_lbl.text = "SAVED LOADOUTS (L1/R1 SWITCH TABS · R3 RESET CAM)"
-	loadout_lbl.add_theme_font_size_override("font_size", 11)
-	loadout_lbl.add_theme_color_override("font_color", COL_MUTED)
-	outer.add_child(loadout_lbl)
-
-	var slot_row := HBoxContainer.new()
-	slot_row.add_theme_constant_override("separation", 6)
-	outer.add_child(slot_row)
-	for slot_i in GameConfig.LOADOUT_SLOTS:
-		var s_load := _make_small_btn("Load %d" % (slot_i + 1), COL_CYAN)
-		s_load.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		s_load.pressed.connect(func():
-			var saved := GameConfig.get_loadout(slot_i)
-			if not saved.is_empty():
-				_push_undo()
-				_working_profile = saved
-				_refresh_ui_values()
-				_rebuild_preview()
-		)
-		slot_row.add_child(s_load)
-		var s_save := _make_small_btn("Save %d" % (slot_i + 1), COL_GOLD_DIM)
-		s_save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		s_save.pressed.connect(func():
-			GameConfig.save_loadout(slot_i, _working_profile)
-			AudioManager.play_2d("flashlight_click", -9.0)
-		)
-		slot_row.add_child(s_save)
-
-	# Bottom Action Bar: Undo / Reset / Randomize / Cancel / Save
+	# Compact Minimal Footer (Random · Reset / Back · Save)
 	var util_row := HBoxContainer.new()
-	util_row.add_theme_constant_override("separation", 8)
+	util_row.add_theme_constant_override("separation", 10)
 	outer.add_child(util_row)
-	var btn_undo := _make_small_btn("Undo", COL_MUTED)
-	btn_undo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_undo.pressed.connect(_on_undo_pressed)
-	util_row.add_child(btn_undo)
-	var btn_reset := _make_small_btn("Reset Default", COL_MUTED)
-	btn_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_reset.pressed.connect(_on_reset_default_pressed)
-	util_row.add_child(btn_reset)
-	var btn_rand := _make_small_btn("Randomize", COL_CYAN)
+
+	var btn_rand := _make_ghost_btn("Randomize")
 	btn_rand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn_rand.pressed.connect(_on_randomize_pressed)
 	util_row.add_child(btn_rand)
 
+	var btn_reset := _make_ghost_btn("Default")
+	btn_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_reset.pressed.connect(_on_reset_default_pressed)
+	util_row.add_child(btn_reset)
+
 	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 10)
+	actions.add_theme_constant_override("separation", 12)
 	outer.add_child(actions)
 
-	var btn_cancel := _make_action_btn("Cancel", COL_MUTED)
+	var btn_cancel := _make_action_btn("Back", COL_MUTED)
 	btn_cancel.pressed.connect(_on_cancel_pressed)
 	actions.add_child(btn_cancel)
 
-	_btn_save = _make_action_btn("Save & Apply" if embedded_mode else "Save & Back", COL_GOLD)
+	_btn_save = _make_action_btn("Apply" if embedded_mode else "Save", COL_IVORY)
 	_btn_save.pressed.connect(_on_save_and_back)
 	actions.add_child(_btn_save)
 
-	var pad_hint := Label.new()
-	pad_hint.text = "X Confirm  ·  O Back  ·  L1 / R1 Switch Tab"
-	pad_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pad_hint.add_theme_font_size_override("font_size", 11)
-	pad_hint.add_theme_color_override("font_color", COL_MUTED)
-	outer.add_child(pad_hint)
+
+func _build_jedi_fields(parent: VBoxContainer) -> void:
+	_jedi_fields = VBoxContainer.new()
+	_jedi_fields.name = "JediFields"
+	_jedi_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_jedi_fields.add_theme_constant_override("separation", 12)
+	parent.add_child(_jedi_fields)
+
+	var body_row := _add_minimal_cycle(_jedi_fields, "BODY", func(d: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, d))
+	_lbl_body_val = body_row["label"]
+	_first_focus_btn = body_row["next_btn"]
+
+	var head_row := _add_minimal_cycle(_jedi_fields, "HEAD", func(d: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, d))
+	_lbl_head_val = head_row["label"]
+
+	var hair_row := _add_minimal_cycle(_jedi_fields, "HAIR", func(d: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, d))
+	_lbl_hair_val = hair_row["label"]
+	_btn_hair_prev = hair_row["prev_btn"]
+	_btn_hair_next = hair_row["next_btn"]
+
+	var hair_col_row := HBoxContainer.new()
+	hair_col_row.add_theme_constant_override("separation", 8)
+	_jedi_fields.add_child(hair_col_row)
+	_hair_swatch_btns.clear()
+	for hi in GameConfig.HAIR_COLORS.size():
+		var sw := _make_swatch_btn(GameConfig.HAIR_COLORS[hi], str(GameConfig.HAIR_COLOR_NAMES[hi]))
+		sw.pressed.connect(func(): _select_hair_color(hi))
+		hair_col_row.add_child(sw)
+		_hair_swatch_btns.append(sw)
+
+	var robe_row := _add_minimal_cycle(_jedi_fields, "ROBE", func(_d: int): _toggle_wear_robe())
+	_lbl_robe_val = robe_row["label"]
+
+	var hood_row := _add_minimal_cycle(_jedi_fields, "HOOD", func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d))
+	_lbl_hood_val = hood_row["label"]
+	_btn_hood_prev = hood_row["prev_btn"]
+	_btn_hood_next = hood_row["next_btn"]
+
+	var robe_sw_row := HBoxContainer.new()
+	robe_sw_row.add_theme_constant_override("separation", 8)
+	_jedi_fields.add_child(robe_sw_row)
+	_robe_swatch_btns.clear()
+	for i in GameConfig.ROBE_TINTS.size():
+		var col: Color = Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i]
+		var sw := _make_swatch_btn(col, str(GameConfig.ROBE_TINT_NAMES[i]))
+		sw.pressed.connect(func(): _select_robe_tint(i))
+		robe_sw_row.add_child(sw)
+		_robe_swatch_btns.append(sw)
+
+	var hilt_row := _add_minimal_cycle(_jedi_fields, "HILT", func(d: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, d))
+	_lbl_hilt_val = hilt_row["label"]
+
+	var blade_hdr := _make_section_label("BLADE")
+	_jedi_fields.add_child(blade_hdr)
+	_lbl_blade_val = blade_hdr
+
+	var blade_row := HBoxContainer.new()
+	blade_row.add_theme_constant_override("separation", 8)
+	_jedi_fields.add_child(blade_row)
+	_blade_color_btns.clear()
+	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
+		var cid := str(entry["id"])
+		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		sw.pressed.connect(func(): _select_blade_color(cid))
+		blade_row.add_child(sw)
+		_blade_color_btns.append(sw)
+
+	_btn_npc_jedi_no_robes = CheckButton.new()
+	_btn_npc_jedi_no_robes.name = "NpcJediNoRobesToggle"
+	_btn_npc_jedi_no_robes.text = "AI Jedi Without Robes"
+	_btn_npc_jedi_no_robes.button_pressed = _working_npc_jedi_no_robes
+	_btn_npc_jedi_no_robes.focus_mode = Control.FOCUS_ALL
+	_btn_npc_jedi_no_robes.add_theme_font_size_override("font_size", 12)
+	_btn_npc_jedi_no_robes.add_theme_color_override("font_color", COL_MUTED)
+	_btn_npc_jedi_no_robes.add_theme_color_override("font_pressed_color", COL_IVORY)
+	_btn_npc_jedi_no_robes.add_theme_color_override("font_focus_color", COL_GOLD)
+	_btn_npc_jedi_no_robes.toggled.connect(func(v: bool): _working_npc_jedi_no_robes = v)
+	_jedi_fields.add_child(_btn_npc_jedi_no_robes)
 
 
-func _add_cycle_selector(parent: VBoxContainer, caption: String, on_step: Callable) -> Dictionary:
-	var cap := Label.new()
-	cap.text = caption
-	cap.add_theme_font_size_override("font_size", 11)
-	cap.add_theme_color_override("font_color", COL_MUTED)
-	parent.add_child(cap)
+func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
+	_trooper_fields = VBoxContainer.new()
+	_trooper_fields.name = "TrooperFields"
+	_trooper_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_trooper_fields.add_theme_constant_override("separation", 16)
+	_trooper_fields.visible = false
+	parent.add_child(_trooper_fields)
+
+	# 4 Minimalist Clone Part Sub-Tabs: HELMET · TORSO · LEGS · GEAR
+	var sub_bar := HBoxContainer.new()
+	sub_bar.name = "CloneSubTabs"
+	sub_bar.add_theme_constant_override("separation", 6)
+	_trooper_fields.add_child(sub_bar)
+
+	_clone_subtab_btns.clear()
+	_first_trooper_focus_btn = null
+	for pair in [["helmet", "HELMET"], ["torso", "TORSO"], ["legs", "LEGS"], ["gear", "GEAR"]]:
+		var tid: String = pair[0]
+		var lbl: String = pair[1]
+		var tb := _make_subtab_btn(lbl)
+		tb.name = "SubTab_%s" % tid
+		tb.pressed.connect(func(): _select_clone_subtab(tid, true))
+		sub_bar.add_child(tb)
+		_clone_subtab_btns[tid] = tb
+		if _first_trooper_focus_btn == null:
+			_first_trooper_focus_btn = tb
+
+	# --- PART BOX (Shared cleanly for Helmet / Torso / Legs: Marking + 9 Legion/Shiny Colors) ---
+	_clone_part_box = VBoxContainer.new()
+	_clone_part_box.name = "ClonePartBox"
+	_clone_part_box.add_theme_constant_override("separation", 14)
+	_trooper_fields.add_child(_clone_part_box)
+
+	var m_row := _add_minimal_cycle(_clone_part_box, "MARKING", func(d: int): _cycle_active_part_marking(d))
+	_lbl_part_marking_title = m_row["title"]
+	_lbl_part_marking_val = m_row["label"]
+
+	var col_hdr := HBoxContainer.new()
+	_clone_part_box.add_child(col_hdr)
+	var col_cap := _make_section_label("COLOR")
+	col_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_hdr.add_child(col_cap)
+	_lbl_part_color_val = Label.new()
+	_lbl_part_color_val.add_theme_font_size_override("font_size", 12)
+	_lbl_part_color_val.add_theme_color_override("font_color", COL_IVORY)
+	col_hdr.add_child(_lbl_part_color_val)
+
+	# Clean 3x3 Swatch Grid (Shiny White + 8 Iconic Battlefront II Legion Colors!)
+	var swatch_grid := GridContainer.new()
+	swatch_grid.columns = 5
+	swatch_grid.add_theme_constant_override("h_separation", 8)
+	swatch_grid.add_theme_constant_override("v_separation", 8)
+	_clone_part_box.add_child(swatch_grid)
+
+	_clone_color_btns.clear()
+	for entry in GameConfig.CLONE_LEGION_COLORS:
+		var cid := str(entry["id"])
+		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		sw.name = "LegionColor_%s" % cid
+		sw.custom_minimum_size = Vector2(0, 34)
+		sw.pressed.connect(func(): _select_active_part_color(cid))
+		swatch_grid.add_child(sw)
+		_clone_color_btns.append(sw)
+
+	var btn_sync_all := _make_ghost_btn("Apply Color to Full Armor")
+	btn_sync_all.pressed.connect(_apply_active_color_to_all_parts)
+	_clone_part_box.add_child(btn_sync_all)
+
+	# --- GEAR BOX (Visor, Backpack, Kama Waist Cape, Shoulder Pauldron) ---
+	_clone_gear_box = VBoxContainer.new()
+	_clone_gear_box.name = "CloneGearBox"
+	_clone_gear_box.add_theme_constant_override("separation", 14)
+	_clone_gear_box.visible = false
+	_trooper_fields.add_child(_clone_gear_box)
+
+	var vis_row := _add_minimal_cycle(_clone_gear_box, "VISOR", func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"))
+	_lbl_visor_val = vis_row["label"]
+
+	var bp_row := _add_minimal_cycle(_clone_gear_box, "BACKPACK", func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"))
+	_lbl_backpack_val = bp_row["label"]
+
+	var kama_row := _add_minimal_cycle(_clone_gear_box, "KAMA CAPE", func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"))
+	_lbl_kama_val = kama_row["label"]
+
+	var pld_row := _add_minimal_cycle(_clone_gear_box, "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
+	_lbl_pauldron_val = pld_row["label"]
+
+
+func _add_minimal_cycle(parent: VBoxContainer, caption: String, on_step: Callable) -> Dictionary:
+	var wrap := VBoxContainer.new()
+	wrap.add_theme_constant_override("separation", 4)
+	parent.add_child(wrap)
+
+	var cap := _make_section_label(caption)
+	wrap.add_child(cap)
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	parent.add_child(row)
+	row.add_theme_constant_override("separation", 6)
+	wrap.add_child(row)
 
-	var btn_prev := _make_small_btn("<", COL_GOLD_DIM)
-	btn_prev.custom_minimum_size = Vector2(44, 36)
+	var btn_prev := _make_ghost_btn("<")
+	btn_prev.custom_minimum_size = Vector2(36, 34)
 	btn_prev.pressed.connect(func(): on_step.call(-1))
 	row.add_child(btn_prev)
 
-	var val_box := PanelContainer.new()
-	val_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	val_box.add_theme_stylebox_override("panel", _make_btn_style(COL_CARD, Color(0.28, 0.35, 0.48, 0.55), 1))
-	row.add_child(val_box)
-
 	var lbl := Label.new()
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_size_override("font_size", 14)
 	lbl.add_theme_color_override("font_color", COL_TEXT)
-	val_box.add_child(lbl)
+	if _font_ui != null:
+		lbl.add_theme_font_override("font", _font_ui)
+	row.add_child(lbl)
 
-	var btn_next := _make_small_btn(">", COL_GOLD_DIM)
-	btn_next.custom_minimum_size = Vector2(44, 36)
+	var btn_next := _make_ghost_btn(">")
+	btn_next.custom_minimum_size = Vector2(36, 34)
 	btn_next.pressed.connect(func(): on_step.call(1))
 	row.add_child(btn_next)
 
-	return {"prev_btn": btn_prev, "label": lbl, "next_btn": btn_next}
+	return {"title": cap, "prev_btn": btn_prev, "label": lbl, "next_btn": btn_next}
 
 
 # ------------------------------------------------------------------------------
 # Selection Logic & Persistence
 # ------------------------------------------------------------------------------
+
+func _select_clone_subtab(tab_id: String, move_camera: bool = true) -> void:
+	_clone_subtab = tab_id
+	if is_instance_valid(_clone_part_box):
+		_clone_part_box.visible = (tab_id != "gear")
+	if is_instance_valid(_clone_gear_box):
+		_clone_gear_box.visible = (tab_id == "gear")
+	if _clone_subtab_btns.has(tab_id):
+		var btn: Button = _clone_subtab_btns[tab_id]
+		if is_instance_valid(btn) and btn.is_visible_in_tree():
+			btn.grab_focus()
+	if move_camera:
+		AudioManager.play_2d("flashlight_click", -11.0)
+		_frame_camera_for_focus("full" if tab_id == "gear" else tab_id)
+	_refresh_ui_values()
+
+
+func _active_part_marking_key() -> String:
+	match _clone_subtab:
+		"torso": return "torso_marking"
+		"legs": return "legs_marking"
+		_: return "helmet_marking"
+
+
+func _active_part_color_key() -> String:
+	match _clone_subtab:
+		"torso": return "torso_color"
+		"legs": return "legs_color"
+		_: return "helmet_color"
+
+
+func _active_part_marking_catalog() -> Array:
+	match _clone_subtab:
+		"torso": return GameConfig.CLONE_TORSO_MARKINGS
+		"legs": return GameConfig.CLONE_LEGS_MARKINGS
+		_: return GameConfig.CLONE_HELMET_MARKINGS
+
+
+func _cycle_active_part_marking(step: int) -> void:
+	var key := _active_part_marking_key()
+	var cat := _active_part_marking_catalog()
+	var cur := str(_working_clone_profile.get(key, cat[0]["id"]))
+	var idx := 0
+	for i in cat.size():
+		if str(cat[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + step + cat.size()) % cat.size()
+	var new_id := str(cat[nxt]["id"])
+	_working_clone_profile[key] = new_id
+	# If player chose a visible marking while color was Shiny White, keep Shiny only if they chose "none",
+	# otherwise switch color to matching default 501st so they immediately see the new marking!
+	var ckey := _active_part_color_key()
+	if new_id != "none" and str(_working_clone_profile.get(ckey, "501st")) == "shiny":
+		_working_clone_profile[ckey] = "501st"
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_trooper_preview()
+
+
+func _select_active_part_color(color_id: String) -> void:
+	var ckey := _active_part_color_key()
+	var mkey := _active_part_marking_key()
+	_working_clone_profile[ckey] = color_id
+	# If selecting a painted Legion color on a "none" clean part, auto-enable 501st Classic pattern so color shows immediately!
+	if color_id != "shiny" and str(_working_clone_profile.get(mkey, "none")) == "none":
+		_working_clone_profile[mkey] = "501st"
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_trooper_preview()
+
+
+func _apply_active_color_to_all_parts() -> void:
+	var col_id := str(_working_clone_profile.get(_active_part_color_key(), "501st"))
+	_working_clone_profile["helmet_color"] = col_id
+	_working_clone_profile["torso_color"] = col_id
+	_working_clone_profile["legs_color"] = col_id
+	if col_id != "shiny":
+		for mk in ["helmet_marking", "torso_marking", "legs_marking"]:
+			if str(_working_clone_profile.get(mk, "none")) == "none":
+				_working_clone_profile[mk] = "501st"
+	AudioManager.play_2d("flashlight_click", -9.0)
+	_frame_camera_for_focus("full")
+	_refresh_ui_values()
+	_rebuild_trooper_preview()
+
+
+func _cycle_clone_gear(key: String, catalog: Array, step: int, focus_cam: String) -> void:
+	var cur := str(_working_clone_profile.get(key, catalog[0]["id"]))
+	var idx := 0
+	for i in catalog.size():
+		if str(catalog[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + step + catalog.size()) % catalog.size()
+	_working_clone_profile[key] = str(catalog[nxt]["id"])
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_frame_camera_for_focus(focus_cam if str(catalog[nxt]["id"]) != "none" else "full")
+	_refresh_ui_values()
+	_rebuild_trooper_preview()
+
+
+func _push_undo() -> void:
+	_undo_stack.append(_working_profile.duplicate(true))
+	if _undo_stack.size() > 32:
+		_undo_stack.pop_front()
+
 
 func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 	if key == "hood" and not bool(_working_profile.get("wear_robe", true)):
@@ -1627,7 +1590,6 @@ func _select_hair_color(index: int) -> void:
 	_rebuild_preview()
 
 
-## Public helper (used by capture_views.gd and automated tests) to set head, hairstyle & hair color live.
 func set_jedi_head_and_hair(head_id: String, hair_id: String, color_idx: int = -1) -> void:
 	_push_undo()
 	_working_profile["head"] = head_id
@@ -1642,7 +1604,6 @@ func _toggle_wear_robe() -> void:
 	set_jedi_wear_robe(not bool(_working_profile.get("wear_robe", true)))
 
 
-## Public helper (also used by capture_views.gd) to toggle the Jedi outer robe live.
 func set_jedi_wear_robe(enabled: bool) -> void:
 	_push_undo()
 	_working_profile["wear_robe"] = enabled
@@ -1653,11 +1614,6 @@ func set_jedi_wear_robe(enabled: bool) -> void:
 	AudioManager.play_2d("flashlight_click", -10.0)
 	_refresh_ui_values()
 	_rebuild_preview()
-
-
-func _on_npc_jedi_no_robes_toggled(enabled: bool) -> void:
-	_working_npc_jedi_no_robes = enabled
-	AudioManager.play_2d("flashlight_click", -10.0)
 
 
 func _select_robe_tint(index: int) -> void:
@@ -1680,15 +1636,9 @@ func _select_blade_color(color_id: String) -> void:
 
 func _on_mode_tab_pressed(mode: String) -> void:
 	if _mode == mode:
-		var target := _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
-		if is_instance_valid(target):
-			target.grab_focus()
 		return
 	AudioManager.play_2d("flashlight_click", -9.0)
 	set_mode(mode)
-	var focus_btn := _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
-	if is_instance_valid(focus_btn):
-		focus_btn.grab_focus()
 
 
 func _apply_mode_state(move_focus: bool) -> void:
@@ -1706,58 +1656,40 @@ func _apply_mode_state(move_focus: bool) -> void:
 		_saber_anchor.visible = (not is_trooper) and (not show_hand_saber)
 	if is_instance_valid(_trooper_preview_root):
 		_trooper_preview_root.visible = is_trooper
-	if is_instance_valid(_trooper_rim_light):
-		_trooper_rim_light.visible = is_trooper
 	if is_instance_valid(_jedi_fields):
 		_jedi_fields.visible = not is_trooper
 	if is_instance_valid(_trooper_fields):
 		_trooper_fields.visible = is_trooper
-	if is_instance_valid(_stage_title):
-		_stage_title.text = "501ST LEGION ARMORY  •  LIVE PREVIEW" if is_trooper else "JEDI KNIGHT ARCHIVES  •  LIVE PREVIEW"
-		_stage_title.add_theme_color_override("font_color", COL_BLUE_501 if is_trooper else COL_CYAN)
-	if is_instance_valid(_panel_title):
-		_panel_title.text = "501ST TROOPER SKIN" if is_trooper else "CUSTOMIZE JEDI"
-		_panel_title.add_theme_color_override("font_color", COL_BLUE_501 if is_trooper else COL_GOLD)
-	if is_instance_valid(_panel_sub):
-		_panel_sub.text = (
-			"Phase II 501st Legion armor variants  •  Right Stick or Drag to rotate"
-			if is_trooper else
-			"Single-blade Temple Guardian configuration  •  Right Stick or Drag to rotate"
-		)
 	if is_instance_valid(_btn_mode_jedi):
-		_style_mode_tab(_btn_mode_jedi, not is_trooper, COL_GOLD)
+		_style_underline_tab(_btn_mode_jedi, not is_trooper, COL_IVORY)
 	if is_instance_valid(_btn_mode_trooper):
-		_style_mode_tab(_btn_mode_trooper, is_trooper, COL_BLUE_501)
+		_style_underline_tab(_btn_mode_trooper, is_trooper, COL_IVORY)
+	_frame_camera_for_focus("full")
 	if move_focus:
 		var target := _first_trooper_focus_btn if is_trooper else _first_focus_btn
 		if is_instance_valid(target):
 			target.grab_focus()
 
 
-func _select_trooper_skin(skin_id: String) -> void:
-	_working_trooper_skin = skin_id
+func _on_reset_default_pressed() -> void:
 	AudioManager.play_2d("flashlight_click", -9.0)
+	if _mode == "trooper":
+		_working_clone_profile = GameConfig.DEFAULT_CLONE_PROFILE.duplicate(true)
+		_frame_camera_for_focus("full")
+		_refresh_ui_values()
+		_rebuild_trooper_preview()
+		return
+	_push_undo()
+	_working_profile = GameConfig.DEFAULT_JEDI_PROFILE.duplicate(true)
 	_refresh_ui_values()
-	_rebuild_trooper_preview()
-
-
-func _on_randomize_npcs_toggled(enabled: bool) -> void:
-	_working_randomize_npcs = enabled
-	AudioManager.play_2d("flashlight_click", -10.0)
+	_rebuild_preview()
 
 
 func _on_randomize_pressed() -> void:
 	if _mode == "trooper":
-		var catalog: Array = GameConfig.CLONE_SKIN_CATALOG
-		if not catalog.is_empty():
-			var next_id := _working_trooper_skin
-			for _attempt in 6:
-				var pick: Dictionary = catalog[randi() % catalog.size()]
-				next_id = str(pick["id"])
-				if next_id != _working_trooper_skin or catalog.size() <= 1:
-					break
-			_working_trooper_skin = next_id
+		_working_clone_profile = GameConfig.generate_random_clone_profile()
 		AudioManager.play_2d("flashlight_click", -8.0)
+		_frame_camera_for_focus("full")
 		_refresh_ui_values()
 		_rebuild_trooper_preview()
 		return
@@ -1768,11 +1700,22 @@ func _on_randomize_pressed() -> void:
 	_rebuild_preview()
 
 
+func _on_cancel_pressed() -> void:
+	_working_profile = _initial_profile.duplicate(true)
+	_working_clone_profile = _initial_clone_profile.duplicate(true)
+	_working_trooper_skin = _initial_trooper_skin
+	_working_npc_jedi_no_robes = _initial_npc_jedi_no_robes
+	if embedded_mode:
+		closed.emit(false)
+	else:
+		get_tree().change_scene_to_file(MAIN_MENU_SCENE)
+
+
 func _on_save_and_back() -> void:
 	for k in _working_profile.keys():
 		GameConfig.player_jedi_profile[k] = _working_profile[k]
-	GameConfig.player_trooper_skin = _working_trooper_skin
-	GameConfig.randomize_npc_trooper_skins = _working_randomize_npcs
+	GameConfig.player_clone_profile = GameConfig.sanitize_clone_profile(_working_clone_profile)
+	GameConfig.player_trooper_skin = "standard_501st"
 	GameConfig.npc_jedi_no_robes = _working_npc_jedi_no_robes
 	GameConfig.save_profile()
 	AudioManager.play_2d("saber_retract", -9.0)
@@ -1783,144 +1726,123 @@ func _on_save_and_back() -> void:
 
 
 func _rotate_manual(radians: float) -> void:
-	if is_instance_valid(_turntable):
-		_turntable.rotate_y(radians)
+	_target_orbit_yaw += radians
 
 
 func _toggle_auto_spin() -> void:
 	_auto_spin = not _auto_spin
 	if is_instance_valid(_btn_auto_spin):
-		_btn_auto_spin.text = "Auto-Spin: ON" if _auto_spin else "Auto-Spin: OFF"
+		_btn_auto_spin.text = "Spin: ON" if _auto_spin else "Spin"
 
 
 func _refresh_ui_values() -> void:
-	var body_entry := GameConfig.find_entry(GameConfig.BODY_CATALOG, str(_working_profile.get("body", "male")))
-	var head_entry := GameConfig.find_entry(GameConfig.HEAD_CATALOG, str(_working_profile.get("head", "human_male_a")))
-	var hood_entry := GameConfig.find_entry(GameConfig.HOOD_CATALOG, str(_working_profile.get("hood", "up")))
-	var hilt_entry := GameConfig.find_entry(GameConfig.HILT_CATALOG, str(_working_profile.get("hilt", "guardian")))
-	var blade_id := str(_working_profile.get("blade_color", "blue"))
-	var blade_entry := GameConfig.find_entry(GameConfig.BLADE_COLOR_WEIGHTS, blade_id)
-
-	_lbl_body_val.text = str(body_entry["name"])
-	_lbl_head_val.text = str(head_entry["name"])
-	_lbl_head_species.text = "Species: %s  •  Profile Gender: %s" % [
-		str(head_entry.get("species", "human")).to_upper(),
-		str(head_entry.get("gender", "male")).to_upper(),
-	]
+	# Jedi fields
+	if is_instance_valid(_lbl_body_val):
+		_lbl_body_val.text = str(GameConfig.find_entry(GameConfig.BODY_CATALOG, str(_working_profile.get("body", "male")))["name"])
+	if is_instance_valid(_lbl_head_val):
+		_lbl_head_val.text = str(GameConfig.find_entry(GameConfig.HEAD_CATALOG, str(_working_profile.get("head", "human_male_a")))["name"])
 	var wear_robe := bool(_working_profile.get("wear_robe", true))
 	var head_id := str(_working_profile.get("head", "human_male_a"))
 	var supports_hair := GameConfig.head_supports_modular_hair(head_id)
 	var hood_hides_hair := wear_robe and str(_working_profile.get("hood", "up")) == "up"
 	var hair_enabled := supports_hair and not hood_hides_hair
-	var hair_entry := GameConfig.find_entry(GameConfig.HAIR_CATALOG, str(_working_profile.get("hair", "default")))
 	var hair_col_idx := clampi(int(_working_profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
 	if is_instance_valid(_lbl_hair_val):
 		if not supports_hair:
-			_lbl_hair_val.text = "Built-in Hair / Helmet"
+			_lbl_hair_val.text = "Built-in"
 		elif hood_hides_hair:
-			_lbl_hair_val.text = "Hidden Under Hood"
+			_lbl_hair_val.text = "Under Hood"
 		else:
-			_lbl_hair_val.text = str(hair_entry["name"])
-	if is_instance_valid(_lbl_hair_hint):
-		if not supports_hair:
-			_lbl_hair_hint.text = "Select one of the 6 MakeHuman CC0 heads to customize hair."
-		elif hood_hides_hair:
-			_lbl_hair_hint.text = "Lower hood or remove outer robe to display modular hair."
-		else:
-			_lbl_hair_hint.text = "Hair Color: %s  •  CC0 MakeHuman" % str(GameConfig.HAIR_COLOR_NAMES[hair_col_idx])
+			_lbl_hair_val.text = str(GameConfig.find_entry(GameConfig.HAIR_CATALOG, str(_working_profile.get("hair", "default")))["name"])
 	if is_instance_valid(_btn_hair_prev):
 		_btn_hair_prev.disabled = not hair_enabled
 	if is_instance_valid(_btn_hair_next):
 		_btn_hair_next.disabled = not hair_enabled
 	for hi in _hair_swatch_btns.size():
-		var hsw := _hair_swatch_btns[hi]
-		hsw.disabled = not hair_enabled
-		_style_swatch_button(hsw, GameConfig.HAIR_COLORS[hi], hi == hair_col_idx and hair_enabled)
+		_hair_swatch_btns[hi].disabled = not hair_enabled
+		_style_swatch_button(_hair_swatch_btns[hi], GameConfig.HAIR_COLORS[hi], hi == hair_col_idx and hair_enabled)
 	if is_instance_valid(_lbl_robe_val):
-		_lbl_robe_val.text = "Worn (Full Cloak)" if wear_robe else "No Robe (Tunic Only)"
-	if wear_robe:
-		_lbl_hood_val.text = str(hood_entry["name"])
-	else:
-		_lbl_hood_val.text = "None (No Robe)"
+		_lbl_robe_val.text = "Cloak" if wear_robe else "Tunic Only"
+	if is_instance_valid(_lbl_hood_val):
+		_lbl_hood_val.text = str(GameConfig.find_entry(GameConfig.HOOD_CATALOG, str(_working_profile.get("hood", "up")))["name"]) if wear_robe else "None"
 	if is_instance_valid(_btn_hood_prev):
 		_btn_hood_prev.disabled = not wear_robe
 	if is_instance_valid(_btn_hood_next):
 		_btn_hood_next.disabled = not wear_robe
-	if is_instance_valid(_btn_npc_jedi_no_robes) and _btn_npc_jedi_no_robes.button_pressed != _working_npc_jedi_no_robes:
-		_btn_npc_jedi_no_robes.set_pressed_no_signal(_working_npc_jedi_no_robes)
-	_lbl_hilt_val.text = str(hilt_entry["name"])
-	_lbl_blade_val.text = str(blade_entry["name"])
-
 	var active_tint := int(_working_profile.get("robe_tint_index", 0))
 	for i in _robe_swatch_btns.size():
-		var tint: Color = GameConfig.ROBE_TINTS[i]
-		var display_col := Color(0.32, 0.21, 0.14) * tint
-		_style_swatch_button(_robe_swatch_btns[i], display_col, i == active_tint)
-
+		_style_swatch_button(_robe_swatch_btns[i], Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i], i == active_tint)
+	if is_instance_valid(_lbl_hilt_val):
+		_lbl_hilt_val.text = str(GameConfig.find_entry(GameConfig.HILT_CATALOG, str(_working_profile.get("hilt", "guardian")))["name"])
+	var blade_id := str(_working_profile.get("blade_color", "blue"))
+	if is_instance_valid(_lbl_blade_val):
+		_lbl_blade_val.text = "BLADE  ·  %s" % str(GameConfig.find_entry(GameConfig.BLADE_COLOR_WEIGHTS, blade_id)["name"]).to_upper()
 	for i in _blade_color_btns.size():
-		var entry: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
-		_style_blade_button(_blade_color_btns[i], entry["color"], str(entry["id"]) == blade_id)
+		var e: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
+		_style_swatch_button(_blade_color_btns[i], e["color"], str(e["id"]) == blade_id)
+	if is_instance_valid(_btn_npc_jedi_no_robes) and _btn_npc_jedi_no_robes.button_pressed != _working_npc_jedi_no_robes:
+		_btn_npc_jedi_no_robes.set_pressed_no_signal(_working_npc_jedi_no_robes)
 
-	var active_skin_entry: Dictionary = GameConfig.get_clone_skin_entry(_working_trooper_skin)
-	var active_skin_id: String = str(active_skin_entry.get("id", "standard_501st"))
-	var active_callsign: String = str(active_skin_entry.get("callsign", "CT-501"))
-	if is_instance_valid(_lbl_trooper_active):
-		_lbl_trooper_active.text = "ACTIVE: %s" % active_callsign
-	for i in _trooper_skin_btns.size():
-		var s_entry: Dictionary = GameConfig.CLONE_SKIN_CATALOG[i]
-		_style_trooper_skin_button(_trooper_skin_btns[i], str(s_entry["id"]) == active_skin_id)
-	if is_instance_valid(_btn_randomize_npcs) and _btn_randomize_npcs.button_pressed != _working_randomize_npcs:
-		_btn_randomize_npcs.set_pressed_no_signal(_working_randomize_npcs)
-	if is_instance_valid(_lbl_trooper_asset_status):
-		if active_skin_id == "standard_501st":
-			_lbl_trooper_asset_status.text = "Standard Phase II 501st Legion armor and DC-15S carbine ready."
-			_lbl_trooper_asset_status.add_theme_color_override("font_color", COL_CYAN)
-		elif TrooperController.has_custom_skin_assets(active_skin_entry):
-			_lbl_trooper_asset_status.text = "Custom %s 501st armor textures/model loaded in live preview." % active_callsign
-			_lbl_trooper_asset_status.add_theme_color_override("font_color", COL_CYAN)
-		else:
-			_lbl_trooper_asset_status.text = "Showing base 501st armor — custom %s texture preview updates automatically once asset lands." % active_callsign
-			_lbl_trooper_asset_status.add_theme_color_override("font_color", COL_GOLD)
+	# Modular Clone fields
+	for tid in _clone_subtab_btns.keys():
+		_style_subtab_btn(_clone_subtab_btns[tid], str(tid) == _clone_subtab)
+	if _clone_subtab != "gear":
+		var cat := _active_part_marking_catalog()
+		var m_id := str(_working_clone_profile.get(_active_part_marking_key(), "501st"))
+		var c_id := str(_working_clone_profile.get(_active_part_color_key(), "501st"))
+		if is_instance_valid(_lbl_part_marking_title):
+			_lbl_part_marking_title.text = "%s MARKING" % _clone_subtab.to_upper()
+		if is_instance_valid(_lbl_part_marking_val):
+			_lbl_part_marking_val.text = str(GameConfig.find_entry(cat, m_id)["name"])
+		if is_instance_valid(_lbl_part_color_val):
+			_lbl_part_color_val.text = str(GameConfig.get_clone_legion_color_entry(c_id)["name"])
+		for i in _clone_color_btns.size():
+			var ce: Dictionary = GameConfig.CLONE_LEGION_COLORS[i]
+			_style_swatch_button(_clone_color_btns[i], ce["color"], str(ce["id"]) == c_id)
+	else:
+		if is_instance_valid(_lbl_visor_val):
+			_lbl_visor_val.text = str(GameConfig.find_entry(GameConfig.CLONE_VISOR_CATALOG, str(_working_clone_profile.get("visor", "none")))["name"])
+		if is_instance_valid(_lbl_backpack_val):
+			_lbl_backpack_val.text = str(GameConfig.find_entry(GameConfig.CLONE_BACKPACK_CATALOG, str(_working_clone_profile.get("backpack", "none")))["name"])
+		if is_instance_valid(_lbl_kama_val):
+			_lbl_kama_val.text = str(GameConfig.find_entry(GameConfig.CLONE_KAMA_CATALOG, str(_working_clone_profile.get("kama", "none")))["name"])
+		if is_instance_valid(_lbl_pauldron_val):
+			_lbl_pauldron_val.text = str(GameConfig.find_entry(GameConfig.CLONE_PAULDRON_CATALOG, str(_working_clone_profile.get("pauldron", "none")))["name"])
 
 
 # ------------------------------------------------------------------------------
-# Styling Helpers
+# Minimalist Episode III Styling Helpers
 # ------------------------------------------------------------------------------
 
-func _make_panel_style(bg: Color, border: Color, left_bar: int = 2) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.border_width_left = left_bar
-	sb.border_width_top = 1
-	sb.border_width_right = 1
-	sb.border_width_bottom = 1
-	sb.corner_radius_top_left = 4
-	sb.corner_radius_top_right = 4
-	sb.corner_radius_bottom_left = 4
-	sb.corner_radius_bottom_right = 4
-	sb.content_margin_left = 20
-	sb.content_margin_right = 20
-	sb.content_margin_top = 18
-	sb.content_margin_bottom = 18
-	return sb
+func _make_section_label(txt: String) -> Label:
+	var l := Label.new()
+	l.text = txt
+	l.add_theme_font_size_override("font_size", 11)
+	l.add_theme_color_override("font_color", COL_BRONZE)
+	if _font_ui != null:
+		l.add_theme_font_override("font", _font_ui)
+	return l
 
 
-func _make_btn_style(bg: Color, border: Color, border_w: int = 1) -> StyleBoxFlat:
-	var key := "%s|%s|%d" % [bg.to_html(), border.to_html(), border_w]
+func _make_hairline() -> ColorRect:
+	var d := ColorRect.new()
+	d.custom_minimum_size = Vector2(0, 1)
+	d.color = Color(COL_BRONZE.r, COL_BRONZE.g, COL_BRONZE.b, 0.28)
+	return d
+
+
+func _make_flat_style(bg: Color, border: Color, bw: int = 1, bottom_only: bool = false, radius: int = 2) -> StyleBoxFlat:
+	var key := "%s|%s|%d|%d|%d" % [bg.to_html(), border.to_html(), bw, int(bottom_only), radius]
 	if _style_cache.has(key):
 		return _style_cache[key] as StyleBoxFlat
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
 	sb.border_color = border
-	sb.border_width_left = border_w
-	sb.border_width_top = border_w
-	sb.border_width_right = border_w
-	sb.border_width_bottom = border_w
-	sb.corner_radius_top_left = 3
-	sb.corner_radius_top_right = 3
-	sb.corner_radius_bottom_left = 3
-	sb.corner_radius_bottom_right = 3
+	if bottom_only:
+		sb.border_width_bottom = bw
+	else:
+		sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(radius)
 	sb.content_margin_left = 10
 	sb.content_margin_right = 10
 	sb.content_margin_top = 6
@@ -1929,85 +1851,95 @@ func _make_btn_style(bg: Color, border: Color, border_w: int = 1) -> StyleBoxFla
 	return sb
 
 
-func _make_small_btn(txt: String, accent: Color) -> Button:
-	var btn := Button.new()
-	btn.text = txt
-	btn.focus_mode = Control.FOCUS_ALL
-	btn.add_theme_font_size_override("font_size", 13)
-	btn.add_theme_color_override("font_color", COL_TEXT)
-	btn.add_theme_color_override("font_focus_color", COL_GOLD)
-	btn.add_theme_stylebox_override("normal", _make_btn_style(COL_CARD, accent, 1))
-	btn.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-	return btn
+func _make_underline_tab(txt: String) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = Vector2(0, 36)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_size_override("font_size", 16)
+	if _font_title != null:
+		b.add_theme_font_override("font", _font_title)
+	return b
+
+
+func _style_underline_tab(b: Button, active: bool, accent: Color) -> void:
+	b.add_theme_color_override("font_color", accent if active else COL_MUTED)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_focus_color", COL_GOLD)
+	var trans := Color(0.0, 0.0, 0.0, 0.0)
+	b.add_theme_stylebox_override("normal", _make_flat_style(trans, accent if active else trans, 2 if active else 0, true, 0))
+	b.add_theme_stylebox_override("hover", _make_flat_style(Color(1, 1, 1, 0.05), COL_BRONZE, 2, true, 0))
+	b.add_theme_stylebox_override("focus", _make_flat_style(Color(1, 1, 1, 0.06), COL_GOLD, 2, true, 0))
+
+
+func _make_subtab_btn(txt: String) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = Vector2(0, 30)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_size_override("font_size", 11)
+	if _font_ui != null:
+		b.add_theme_font_override("font", _font_ui)
+	return b
+
+
+func _style_subtab_btn(b: Button, active: bool) -> void:
+	b.add_theme_color_override("font_color", COL_IVORY if active else COL_MUTED)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_focus_color", COL_IVORY if active else COL_TEXT)
+	var bg := Color(0.82, 0.68, 0.50, 0.14) if active else Color(0.0, 0.0, 0.0, 0.0)
+	var line_col := COL_IVORY if active else Color(1, 1, 1, 0.12)
+	b.add_theme_stylebox_override("normal", _make_flat_style(bg, line_col, 2 if active else 1, true, 0))
+	b.add_theme_stylebox_override("hover", _make_flat_style(COL_GLASS_HOVER, COL_BRONZE, 2, true, 0))
+	b.add_theme_stylebox_override("focus", _make_flat_style(bg, COL_IVORY if active else COL_BRONZE, 2 if active else 1, true, 0))
+
+
+func _make_ghost_btn(txt: String) -> Button:
+	var b := Button.new()
+	b.text = txt
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_size_override("font_size", 12)
+	b.add_theme_color_override("font_color", COL_TEXT)
+	b.add_theme_color_override("font_hover_color", COL_IVORY)
+	b.add_theme_color_override("font_focus_color", COL_GOLD)
+	b.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS, Color(COL_BRONZE.r, COL_BRONZE.g, COL_BRONZE.b, 0.28), 1, false, 2))
+	b.add_theme_stylebox_override("hover", _make_flat_style(COL_GLASS_HOVER, COL_IVORY, 1, false, 2))
+	b.add_theme_stylebox_override("focus", _make_flat_style(COL_GLASS_HOVER, COL_GOLD, 2, false, 2))
+	return b
 
 
 func _make_action_btn(txt: String, accent: Color) -> Button:
-	var btn := Button.new()
-	btn.text = txt
-	btn.custom_minimum_size = Vector2(0, 42)
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.focus_mode = Control.FOCUS_ALL
-	btn.add_theme_font_size_override("font_size", 15)
-	btn.add_theme_color_override("font_color", COL_TEXT)
-	btn.add_theme_color_override("font_focus_color", COL_GOLD)
-	btn.add_theme_stylebox_override("normal", _make_btn_style(COL_CARD, Color(accent.r, accent.g, accent.b, 0.72), 2))
-	btn.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, accent, 2))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-	return btn
+	var b := Button.new()
+	b.text = txt
+	b.custom_minimum_size = Vector2(0, 40)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_ALL
+	b.add_theme_font_size_override("font_size", 14)
+	if _font_ui != null:
+		b.add_theme_font_override("font", _font_ui)
+	b.add_theme_color_override("font_color", accent)
+	b.add_theme_color_override("font_hover_color", Color.WHITE)
+	b.add_theme_color_override("font_focus_color", COL_GOLD)
+	b.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS, Color(accent.r, accent.g, accent.b, 0.55), 1, false, 2))
+	b.add_theme_stylebox_override("hover", _make_flat_style(COL_GLASS_HOVER, accent, 2, false, 2))
+	b.add_theme_stylebox_override("focus", _make_flat_style(COL_GLASS_HOVER, COL_GOLD, 2, false, 2))
+	return b
 
 
-func _style_swatch_button(btn: Button, swatch_col: Color, active: bool) -> void:
-	btn.add_theme_stylebox_override("normal", _make_btn_style(swatch_col, COL_GOLD if active else Color(0.28, 0.30, 0.36, 0.7), 3 if active else 1))
-	btn.add_theme_stylebox_override("hover", _make_btn_style(swatch_col.lightened(0.12), COL_GOLD, 2))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(swatch_col.lightened(0.12), COL_CYAN, 3))
+func _make_swatch_btn(col: Color, tooltip: String) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(0, 28)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_ALL
+	b.tooltip_text = tooltip
+	_style_swatch_button(b, col, false)
+	return b
 
 
-func _style_blade_button(btn: Button, blade_col: Color, active: bool) -> void:
-	var bg := Color(blade_col.r * 0.28, blade_col.g * 0.28, blade_col.b * 0.28, 0.92) if active else COL_CARD
-	btn.add_theme_color_override("font_color", Color.WHITE if active else COL_TEXT)
-	btn.add_theme_stylebox_override("normal", _make_btn_style(bg, blade_col if active else Color(blade_col.r, blade_col.g, blade_col.b, 0.45), 2 if active else 1))
-	btn.add_theme_stylebox_override("hover", _make_btn_style(bg.lightened(0.10), blade_col, 2))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(bg.lightened(0.10), COL_GOLD, 2))
-
-
-func _make_mode_tab_btn(txt: String) -> Button:
-	var btn := Button.new()
-	btn.text = txt
-	btn.custom_minimum_size = Vector2(0, 36)
-	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.focus_mode = Control.FOCUS_ALL
-	btn.add_theme_font_size_override("font_size", 12)
-	return btn
-
-
-func _style_mode_tab(btn: Button, active: bool, accent: Color) -> void:
-	var bg := Color(accent.r * 0.22, accent.g * 0.24, accent.b * 0.30, 0.96) if active else COL_CARD
-	btn.add_theme_color_override("font_color", Color.WHITE if active else COL_MUTED)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_focus_color", COL_GOLD)
-	btn.add_theme_stylebox_override("normal", _make_btn_style(bg, accent if active else Color(0.28, 0.34, 0.46, 0.50), 2 if active else 1))
-	btn.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, accent, 2))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-
-
-func _style_trooper_skin_button(btn: Button, active: bool) -> void:
-	var bg := Color(0.08, 0.145, 0.275, 0.96) if active else COL_CARD
-	var border := COL_GOLD if active else Color(COL_BLUE_501.r, COL_BLUE_501.g, COL_BLUE_501.b, 0.48)
-	var normal_sb := _make_btn_style(bg, border, 2 if active else 1)
-	if active:
-		normal_sb.border_width_left = 4
-		normal_sb.border_color = COL_BLUE_501
-	btn.add_theme_color_override("font_color", Color.WHITE if active else COL_TEXT)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_focus_color", COL_GOLD)
-	btn.add_theme_stylebox_override("normal", normal_sb)
-	btn.add_theme_stylebox_override("hover", _make_btn_style(COL_HOVER, COL_BLUE_501, 2))
-	btn.add_theme_stylebox_override("focus", _make_btn_style(COL_HOVER, COL_GOLD, 2))
-
-
-func _make_divider() -> ColorRect:
-	var d := ColorRect.new()
-	d.custom_minimum_size = Vector2(0, 1)
-	d.color = Color(0.76, 0.62, 0.32, 0.25)
-	return d
+func _style_swatch_button(b: Button, swatch_col: Color, active: bool) -> void:
+	var border := COL_GOLD if active else Color(0.85, 0.85, 0.88, 0.32)
+	b.add_theme_stylebox_override("normal", _make_flat_style(swatch_col, border, 3 if active else 1, false, 14))
+	b.add_theme_stylebox_override("hover", _make_flat_style(swatch_col.lightened(0.12), COL_IVORY, 2, false, 14))
+	b.add_theme_stylebox_override("focus", _make_flat_style(swatch_col.lightened(0.12), COL_GOLD, 3, false, 14))

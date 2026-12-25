@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.12.5`
+**Current Version:** `1.13.0`
+
+## Highlights in `v1.13.0`
+
+- **Battlefront II (2017) Modular Clone Trooper Customizer (`clone_modular_armor.gdshader`, `CloneAppearance`, `JediCustomizer`):** Rebuilt the Character Customizer with strictly grounded `Y = 0.000` turntable footing over a live **Coruscant Night Skyline & Burning Jedi Temple** backdrop (animated volumetric smoke plumes, drifting embers, and real-time Coruscant 360° IBL reflections on plastoid armor) and an ultra-minimalist frameless Episode III right-edge UI rail. Split Clone armor into independent **Helmet**, **Torso**, and **Legs** tabs — each supporting **7 Battlefront II 3D-projected markings** (`Clean / Shiny`, `501st Classic`, `Coruscant Guard`, `212th Attack`, `41st Elite`, `Commander`, `Wolfpack / Heavy`) and **9 colors** (`Shiny White`, `501st Blue`, `Coruscant Red`, `212th Orange`, `41st Green`, `327th Yellow`, `104th Grey`, `187th Purple`, `Shadow Black`, plus 1-click full-armor sync) rendered with glossy ceramic clearcoat vs satin-matte battle-chipped paint.
+- **8 Film-Reference 3D Modular Clone Gear Attachments (`build_clone_gear.py`):** Added selectable **Visors** (`Commander Sun Visor`, `Battlefront II Macrobinoculars`, `ARC Rangefinder`), **Backpacks** (`Phase II Republic Field Backpack` with Republic Cog & Aurebesh border, olive canvas flap, bottom bedroll canister & flush chest harness; `Tactical Comms Pack`), **Rigged Commander Kama Waist-Cape** (skinned directly onto live `Hips`/`UpLeg`/`Leg` skeleton bones with legion-colored trim and zero crouch clipping), and **Shoulder Pauldrons** (`Officer Asymmetric Right Pauldron` & `Heavy Double-Shoulder Mantle`), all replicated over ENet multiplayer.
+- **Coruscant 501st Legion NPC Lock (Multi-Map Ready):** Locked all AI Clone Trooper NPCs on Coruscant (`coruscant_temple`) to canonical **501st Legion** armor via `GameConfig.MAP_NPC_CLONE_LEGIONS` (structured cleanly for future Clone Wars maps like Utapau, Kashyyyk & Felucia) while human players deploy with their custom modular armor & gear.
+- **Trooper First-Person Mode, Anatomical 501st Hands, ADS Optical Zoom & Weapon Depth-of-Field Blur (`trooper_controller.gd`, `vr_hand_visual.gd`, `camera_rig.gd`):** Added full First-Person Mode (`V` / `D-Pad Down` + Main/Pause Settings `GameConfig.trooper_first_person`) with sculpted 501st Phase II gauntlets, matte-black undersuit elbow sleeves, anatomically calibrated pistol-grip & forend-cradle finger kinematics (legion-tinted to match your Torso armor), look-inertia sway, figure-8 gait bob, sprint cant, crisp **ADS optical FOV zoom** (`42°` DC-15S / `52°` DC-17) with real-time **near-field weapon Depth-of-Field bokeh blur** keeping distant targets razor-sharp, and subtle Battlefront II overheat/cooling-vent cant, glowing vent strip, translucent steam wisps, left-hand cooling slap, and jam shudder animations.
 
 ## Highlights in `v1.12.5`
 
