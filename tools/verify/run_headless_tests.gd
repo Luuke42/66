@@ -233,14 +233,72 @@ func _test_combat_and_force_mechanics() -> void:
 	if jedi.has_method("ai_defend_tap"):
 		jedi.ai_defend_tap()
 	var perfect_res: String = jedi.try_deflect_bolt(bolt)
-	_assert(perfect_res == "perfect", "Timed L1 tap just before bolt triggers 'perfect' deflect", "got=" + perfect_res)
+	_assert(perfect_res == "perfect", "Timed L2 tap just before bolt triggers 'perfect' deflect", "got=" + perfect_res)
 
 	# Simulate holding defend past the 0.22s perfect window (physics clock)
 	if jedi.get("_defend_press_time") != null:
 		jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.5)
 	jedi.is_defending = true
 	var block_res: String = jedi.try_deflect_bolt(bolt)
-	_assert(block_res == "block", "Held L1 past 0.22s window triggers safe 'block' (not perfect return)", "got=" + block_res)
+	_assert(block_res == "block", "Held L2 past 0.22s window triggers safe 'block' (not perfect return)", "got=" + block_res)
+
+	# Verify Jedi L2=Defend / L1=Force Grab bindings
+	var defend_has_l2 := false
+	for ev in InputMap.action_get_events("jedi_defend"):
+		if ev is InputEventJoypadMotion and (ev as InputEventJoypadMotion).axis == JOY_AXIS_TRIGGER_LEFT:
+			defend_has_l2 = true
+	var grab_has_l1 := false
+	for ev in InputMap.action_get_events("jedi_force_grab"):
+		if ev is InputEventJoypadButton and (ev as InputEventJoypadButton).button_index == JOY_BUTTON_LEFT_SHOULDER:
+			grab_has_l1 = true
+	_assert(defend_has_l2 and grab_has_l1, "Jedi L1/L2 swapped: L2=Defend (trigger), L1=Force Grab (shoulder)", "defend_l2=%s grab_l1=%s" % [defend_has_l2, grab_has_l1])
+
+	# Verify Directional Force Grip release flings trooper cleanly along pressed direction
+	var force_ref = jedi.get_node_or_null("ForceSystem")
+	if force_ref != null and force_ref.has_method("grab_begin_target"):
+		jedi.is_player_controlled = true
+		jedi.jedi_ai_override = false
+		jedi.global_position = Vector3(0.0, 0.1, 0.0)
+		jedi.rotation = Vector3.ZERO
+		shooter.global_position = Vector3(0.0, 0.1, -4.0)
+		shooter.velocity = Vector3.ZERO
+		await physics_frame
+		jedi.set("_ai_grab_target", shooter)
+		jedi.call("_start_force_grab")
+		jedi.set("_move_input", Vector2(1.0, 0.0))  # Hold Right (+X) while releasing Force Grip
+		jedi.set("_grab_input", false)
+		jedi.call("_tick_force_grab", 1.0 / 60.0)
+		var fling_vel: Vector3 = shooter.velocity
+		var fling_flat_dir := Vector3(fling_vel.x, 0.0, fling_vel.z).normalized()
+		_assert(
+			not force_ref.is_grabbing() and fling_vel.length() >= 22.0 and fling_flat_dir.dot(Vector3.RIGHT) >= 0.90,
+			"Directional Force Grip release flings trooper along held direction",
+			"vel=%s speed=%.1f dot=%.2f" % [fling_vel, fling_vel.length(), fling_flat_dir.dot(Vector3.RIGHT)]
+		)
+		jedi.is_player_controlled = false
+		jedi.set("state", 0)  # Return from FORCE_CAST -> LOCOMOTION cleanly before jump test
+		jedi.set("_state_time", 0.0)
+		shooter.velocity = Vector3.ZERO
+		if shooter.has_method("deactivate_ragdoll"):
+			shooter.call("deactivate_ragdoll")
+		shooter.set("_thrown_timer", 0.0)
+		shooter.set("is_force_grabbed", false)
+		shooter.set("is_force_held", false)
+		# Verify Clone Trooper DC-15S stays locked in hands even when paused / LOD manual mode (never floats!)
+		if shooter.anim_player != null and shooter.anim_player.has_animation("trooper_idle_rifle"):
+			shooter.anim_player.play("trooper_idle_rifle")
+			shooter.anim_player.seek(0.25, true)
+			await process_frame
+			shooter.anim_player.pause()
+		shooter.call("set_perf_lod_tier", 2)
+		shooter.call("_update_weapon_pose", 0.016, false)
+		var wp_lod: Node3D = shooter.get("_weapon_pivot")
+		var r_palm_lod: Dictionary = shooter.get_script().compute_hand_palm_world(shooter.skeleton, true)
+		var lod_err: float = wp_lod.global_position.distance_to(r_palm_lod["pos"] as Vector3) if (wp_lod != null and bool(r_palm_lod.get("valid", false))) else 99.0
+		_assert(lod_err <= 0.035, "Clone Trooper DC-15S stays locked in right hand even when paused / LOD tier 2 (zero floating)", "err=%.3fm" % lod_err)
+		shooter.call("set_perf_lod_tier", 0)
+		if shooter.anim_player != null:
+			shooter.anim_player.play("trooper_idle_rifle")
 
 	# Verify Force Pull grab & Force Push scaling
 	var force = jedi.get_node_or_null("ForceSystem")
@@ -827,13 +885,13 @@ func _test_jedi_force_economy() -> void:
 	jedi.is_defending = true
 	jedi._ai_defend_hold = true
 	var b_res: String = jedi.try_deflect_bolt(bolt)
-	_assert(b_res == "block" and is_equal_approx(f.force_energy, 90.0), "Held L1 block drains 10 Force per bolt", "res=%s energy=%.1f" % [b_res, f.force_energy])
+	_assert(b_res == "block" and is_equal_approx(f.force_energy, 90.0), "Held L2 block drains 10 Force per bolt", "res=%s energy=%.1f" % [b_res, f.force_energy])
 	bolt.free()
 
 	# 4. Regen pauses while defending
 	for i in 60:
 		await physics_frame
-	_assert(is_equal_approx(f.force_energy, 90.0), "Force regen pauses while holding L1 defend", "energy=%.1f" % f.force_energy)
+	_assert(is_equal_approx(f.force_energy, 90.0), "Force regen pauses while holding L2 defend", "energy=%.1f" % f.force_energy)
 
 	# 5. Regen waits 0.75 s delay after spending, then resumes
 	jedi.ai_defend_hold(false)

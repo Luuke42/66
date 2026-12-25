@@ -144,6 +144,8 @@ var _look_input: Vector2 = Vector2.ZERO
 var _move_world: Vector3 = Vector3.ZERO
 var _sprint_idle_time: float = 0.0
 var _grab_input: bool = false
+var _grab_fling_dir: Vector3 = Vector3.ZERO
+var _grab_fling_timer: float = 0.0
 var _push_input: bool = false
 var _ai_move_dir: Vector3 = Vector3.ZERO
 var _ai_move_scale: float = 0.0
@@ -1113,6 +1115,8 @@ func _start_force_grab() -> Node3D:
 	if t == null:
 		return null
 	_ai_grab_floor_y = t.global_position.y
+	_grab_fling_dir = Vector3.ZERO
+	_grab_fling_timer = 0.0
 	_set_state(JediState.FORCE_GRAB)
 	is_defending = false
 	is_sprinting = false
@@ -1142,7 +1146,15 @@ func _tick_force_grab(delta: float) -> void:
 		var lift_stick_y := clampf(-(desired_y - cur_goal_y) * 1.8, -1.0, 1.0)
 		force.grab_update(Vector2.ZERO, Vector2(0.0, lift_stick_y), lift_basis, delta)
 	else:
-		force.grab_update(_move_input, _look_input, _get_control_basis(), delta)
+		var ctrl_basis := _get_control_basis()
+		force.grab_update(_move_input, _look_input, ctrl_basis, delta)
+		if _move_input.length() >= 0.20:
+			var d_flat := _flat(ctrl_basis.x) * _move_input.x + _flat(-ctrl_basis.z) * (-_move_input.y)
+			if d_flat.length_squared() > 0.001:
+				_grab_fling_dir = d_flat.normalized()
+				_grab_fling_timer = 0.14
+		else:
+			_grab_fling_timer = maxf(_grab_fling_timer - delta, 0.0)
 	if _queued_action == "push" or (ai_driven and not _grab_input and _ai_grab_throw):
 		_queued_action = ""
 		force.grab_throw(get_aim_direction())
@@ -1152,12 +1164,29 @@ func _tick_force_grab(delta: float) -> void:
 			camera_rig.add_shake(0.35)
 		return
 	if not _grab_input:
+		if not ai_driven:
+			var fling_flat := Vector3.ZERO
+			if _move_input.length() >= 0.20:
+				var ctrl_b := _get_control_basis()
+				fling_flat = _flat(ctrl_b.x) * _move_input.x + _flat(-ctrl_b.z) * (-_move_input.y)
+			elif _grab_fling_timer > 0.0 and _grab_fling_dir.length_squared() > 0.001:
+				fling_flat = _grab_fling_dir
+			if fling_flat.length_squared() > 0.001:
+				var fling_dir := (fling_flat.normalized() + Vector3.UP * 0.24).normalized()
+				force.grab_release_with_velocity(fling_dir * ForceSystem.GRAB_THROW_SPEED)
+				_end_force_grab()
+				_start_force_cast("jedi_force_push_release")
+				if camera_rig != null:
+					camera_rig.add_shake(0.28)
+				return
 		force.grab_release(Vector3.ZERO, true)
 		_end_force_grab()
 
 
 func _end_force_grab() -> void:
 	_ai_grab_target = null
+	_grab_fling_dir = Vector3.ZERO
+	_grab_fling_timer = 0.0
 	if camera_rig != null:
 		camera_rig.set_force_grab_framing(false)
 		camera_rig.stick_look_enabled = true

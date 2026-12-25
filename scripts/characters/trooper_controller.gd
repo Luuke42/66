@@ -1560,12 +1560,12 @@ func _process(delta: float) -> void:
 		if (_lod_frame_idx % stride) == 0:
 			anim_player.advance(_lod_anim_accum)
 			_lod_anim_accum = 0.0
-			_update_weapon_pose(delta)
 	else:
 		if anim_player != null and is_instance_valid(anim_player) and anim_player.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL:
 			anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
 			_lod_anim_accum = 0.0
-		_update_weapon_pose(delta)
+	# Always sync the top-level weapon pivot every frame (never leave rifles floating behind LOD Clones!).
+	_update_weapon_pose(delta)
 	_kick = move_toward(_kick, 0.0, delta * 9.0)
 	if _muzzle_flash != null:
 		_muzzle_flash_t = maxf(_muzzle_flash_t - delta, 0.0)
@@ -2679,7 +2679,19 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 			_vr_has_prev_rifle = true
 			return
 	if is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held:
-		if _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
+		var has_skel_dead := skeleton != null and is_instance_valid(skeleton) and skeleton.is_inside_tree() and skeleton.find_bone("RightHand") >= 0
+		if has_skel_dead:
+			var h_idx := skeleton.find_bone("RightHand")
+			var skel_xf := skeleton.global_transform
+			var h_xf := (skel_xf * skeleton.get_bone_global_pose(h_idx)).orthonormalized()
+			var r_info_d := compute_hand_palm_world(skeleton, true)
+			var hbasis := h_xf.basis.rotated(h_xf.basis.x.normalized(), -PI * 0.5)
+			var palm_d: Vector3 = (r_info_d["pos"] as Vector3) if bool(r_info_d.get("valid", false)) else h_xf.origin
+			var grip_d := DC17_GRIP_LOCAL if pistol else DC15S_GRIP_LOCAL
+			var hpos := palm_d - hbasis * grip_d + hbasis.z * (_kick * 0.045)
+			hbasis = hbasis.rotated(hbasis.x.normalized(), _kick * 0.05)
+			_weapon_pivot.global_transform = Transform3D(hbasis, hpos)
+		elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
 			var hxf := _hand_attach.global_transform.orthonormalized()
 			var hbasis := hxf.basis.rotated(hxf.basis.x.normalized(), -PI * 0.5)
 			var hpos := hxf.origin + hbasis.z * (_kick * 0.045)
@@ -2770,9 +2782,11 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root) and _fpv_hands_root.visible:
 			_fpv_hands_root.visible = false
 		pos = global_transform * TPV_READY_OFFSET
-		var anim_active := anim_player != null and is_instance_valid(anim_player) and anim_player.is_playing()
+		# Always read live Skeleton3D hand bones whenever the skeleton is in-tree (even during MANUAL LOD,
+		# paused poses, LAAT boarding, or one-shot transitions — never snap the blaster into mid-air!).
+		var has_skel_pose := skeleton != null and is_instance_valid(skeleton) and skeleton.is_inside_tree() and skeleton.find_bone("RightHand") >= 0
 		var used_two_hand := false
-		if (not pistol) and anim_active and not combat_ready and not is_rolling and not climbing and skeleton != null and is_instance_valid(skeleton):
+		if (not pistol) and has_skel_pose and not combat_ready and not is_rolling and not climbing:
 			var two_h := compute_two_hand_rifle_transform(skeleton, global_basis.y, get_facing_direction())
 			if bool(two_h.get("valid", false)):
 				var rp: Vector3 = two_h["r_palm"]
@@ -2785,14 +2799,14 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 			var grip_local := DC17_GRIP_LOCAL if pistol else DC15S_GRIP_LOCAL
 			var palm_pos := pos
 			var has_palm := false
-			if anim_active and skeleton != null and is_instance_valid(skeleton):
+			if has_skel_pose:
 				var r_info := compute_hand_palm_world(skeleton, true)
 				if bool(r_info.get("valid", false)):
 					var rp2: Vector3 = r_info["pos"]
 					if rp2.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
 						palm_pos = rp2
 						has_palm = true
-			elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree() and anim_active:
+			elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
 				var hp := _hand_attach.global_position
 				if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
 					palm_pos = hp
@@ -3413,11 +3427,10 @@ class PistolStanceModifier extends SkeletonModifier3D:
 			if enforce_arm_torso_clearance_cached(skel, _spine2_idx, _r_arm_idx, _r_forearm_idx, _r_hand_idx, -1.0):
 				modified = true
 
-		if modified:
-			# _align_bone_y() already updates bone child transforms safely; never call
-			# force_update_all_bone_transforms() re-entrantly inside _process_modification_with_delta().
-			if on_modified.is_valid():
-				on_modified.call()
+		# Always notify weapon sync right after Skeleton3D evaluates the current frame's animation
+		# (even when arm-torso clearance didn't need to nudge a bone), eliminating 1-frame weapon lag!
+		if on_modified.is_valid():
+			on_modified.call()
 
 	## Evaluates squared elliptical clearance around the Phase II chestplate & abdomen in Spine2 space.
 	## Returns >= 1.0 when safely outside the torso armor envelope, < 1.0 when penetrating.

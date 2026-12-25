@@ -6052,19 +6052,20 @@ def _build_head_human_male_a() -> list[bpy.types.Object]:
 
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0003)
 
-    # Measure exact nose & skull bounds to align dead-center to HEAD_PIVOT facing -Y
+    # Restore true adult human scale (width ~0.188 m, seated naturally onto the shoulders without giraffe neck)
     xs = [v.co.x for v in bm.verts]
     ys = [v.co.y for v in bm.verts]
     zs = [v.co.z for v in bm.verts]
     cx = 0.5 * (min(xs) + max(xs))
     cy = 0.5 * (min(ys) + max(ys))
     raw_h = max(zs) - min(zs)
-    # Canonical bearded head span from chin-beard bottom (~-0.012) to hair top (~+0.236) = 0.248m
-    sc = 0.246 / raw_h
-    z_min_raw = min(zs)
+    sc = 0.266 / raw_h
+    z_max_raw = max(zs)
     for v in bm.verts:
         p = v.co
-        v.co = Vector(((p.x - cx) * sc, (p.y - cy) * sc + 0.002, (p.z - z_min_raw) * sc - 0.010))
+        # Restore subtle 1.04x cranium width so Obi-Wan matches Anakin/MakeHuman on broad Jedi shoulders,
+        # and seat crown at z=+0.228 (chin at z~-0.038) so the head rests naturally above the tunic collar.
+        v.co = Vector(((p.x - cx) * sc * 1.04, (p.y - cy) * sc + 0.004, (p.z - z_max_raw) * sc + 0.228))
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(o.data)
@@ -6082,46 +6083,75 @@ def _build_head_human_male_a() -> list[bpy.types.Object]:
     bpy.ops.object.modifier_apply(modifier=sub.name)
     set_smooth_shading(o)
 
-    # Build rich 1024px PBR skin/beard/hair maps from Obi-Wan's base color
+    # Build calibrated 1024px film-grade PBR maps (warm natural skin, matte hair/beard, glossy wet eyes, seamless neck AO swatch)
     src_tex = UNPACK / "hatch-obi-wan-kenobi" / "textures" / "high_ObiwanKenobi.002_baseColor.png"
     src_img = Image.open(src_tex).convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
-    bc_path, bc_img = tint_and_resize_pil(src_img, 1024, (1.03, 0.99, 0.95), "head_male_a_bc.png", contrast=1.06, saturation=1.05)
-    n_path = generate_normal_from_height_pil(bc_img, 2.4, "head_male_a_n.png")
-    # Build calibrated roughness: matte hair/beard (0.64), velvety skin (0.47), glossy eyes (0.12)
-    r_arr = np.full((512, 512), 0.50, dtype=np.float32)
-    luma_512 = np.asarray(bc_img.resize((512, 512), Image.Resampling.LANCZOS).convert("L"), dtype=np.float32) / 255.0
-    r_arr = np.clip(0.64 - 0.24 * luma_512, 0.36, 0.68)
-    # Glossy eye patches in top-left face region (PIL y ~ 0.14..0.20, x ~ 0.15..0.37)
-    r_arr[72:104, 82:192] = np.minimum(r_arr[72:104, 82:192], 0.20)
+    bc_path, bc_img = tint_and_resize_pil(src_img, 1024, (0.90, 0.86, 0.83), "head_male_a_bc.png", contrast=1.02, saturation=1.06)
+
+    bc_arr = np.asarray(bc_img, dtype=np.float32) / 255.0
+    # Sample clean warm neck/cheek skin color directly from Obi-Wan's own texture (PIL x=0.50..0.60, y=0.33..0.37)
+    neck_sample = bc_arr[338:382, 512:614, :]
+    skin_rgb = np.median(neck_sample.reshape(-1, 3), axis=0)
+    # Paint a seamless skin+under-chin-AO gradient into the unused top-right corner (PIL x=910..1016, y=8..114 -> Blender u=0.89..0.99, v=0.89..0.99)
+    ny0, ny1, nx0, nx1 = 8, 114, 910, 1016
+    v_grad = np.linspace(1.0, 0.0, ny1 - ny0, dtype=np.float32)[:, None]  # 1.0 at top (under jaw), 0.0 at bottom (inside collar)
+    # Realistic soft under-chin shadow at top (0.72x) -> warm mid-throat (0.98x) -> subtle collar shadow at base (0.82x)
+    ao_curve = 0.98 - 0.26 * (np.clip((v_grad - 0.55) / 0.45, 0.0, 1.0) ** 1.6) - 0.16 * (np.clip((0.25 - v_grad) / 0.25, 0.0, 1.0) ** 1.5)
+    # Slightly warmer/darker toward rear of neck (u near 0 and 1, front throat at u=0.5)
+    u_grad = np.linspace(0.0, 1.0, nx1 - nx0, dtype=np.float32)[None, :]
+    back_shade = 0.90 + 0.10 * np.sin(u_grad * np.pi)
+    patch = np.clip(skin_rgb[None, None, :] * ao_curve[:, :, None] * back_shade[:, :, None], 0.0, 1.0)
+    bc_arr[ny0:ny1, nx0:nx1, :] = patch
+
+    # Subtle upper-lid occlusion strictly on the separate eyeball UV island (never across facial skin/eyebrows!)
+    ey0, ey1, ex0, ex1 = 442, 464, 174, 348
+    lid_t = np.linspace(0.84, 1.0, ey1 - ey0, dtype=np.float32)[:, None, None]
+    bc_arr[ey0:ey1, ex0:ex1, :] *= lid_t
+
+    bc_img = Image.fromarray(np.clip(np.round(bc_arr * 255.0), 0, 255).astype(np.uint8), "RGB")
+    bc_img.save(bc_path, format="PNG", optimize=True)
+
+    # Gentle normal map so skin stays organic (not bumpy albedo-noise) while hair/beard keep crisp texture
+    n_path = generate_normal_from_height_pil(bc_img, 1.15, "head_male_a_n.png")
+
+    # Region-accurate Roughness (512px): velvety skin (0.58), matte hair (0.80) & beard (0.76), wet glossy eyeballs (0.08)
+    r_arr = np.full((512, 512), 0.58, dtype=np.float32)
+    # Hair UV island (top-right PIL x >= 246, y <= 252) -> matte natural hair (zero silver-blue plastic sheen!)
+    r_arr[0:252, 246:512] = 0.80
+    # Beard & lower jaw region (PIL y in 115..226, x in 14..242) -> matte coarse beard
+    r_arr[115:226, 14:242] = 0.74
+    # Neck swatch corner -> soft matte skin (0.62)
+    r_arr[0:64, 448:512] = 0.62
+    # Glossy corneal highlights strictly on the separate eyeball UV island (never rectangular bars across brows!)
+    r_arr[220:250, 86:178] = 0.08
     r_path = TMP_DIR / "head_male_a_r.png"
-    Image.fromarray((r_arr * 255.0).astype(np.uint8), "L").save(r_path, format="PNG", optimize=True)
+    Image.fromarray(np.clip(np.round(r_arr * 255.0), 0, 255).astype(np.uint8), "L").save(r_path, format="PNG", optimize=True)
 
     mat_head = make_pbr_material(
         name="Jedi_Head_Human_Male_A",
         base_color_path=bc_path,
         normal_path=n_path,
         roughness_path=r_path,
-        roughness_val=0.48,
-        normal_strength=0.65,
-        subsurface_weight=0.06,
+        roughness_val=0.58,
+        normal_strength=0.26,
+        subsurface_weight=0.08,
     )
     o.data.materials.clear()
     o.data.materials.append(mat_head)
 
-    # Seamless skin-matched anatomical neck extending cleanly down to z = -0.118 (zero neck gap!)
-    # Sample pure warm neck skin patch from Obi-Wan texture (around PIL x=0.50..0.60, y=0.33..0.38 -> Blender u=0.50..0.60, v=0.62..0.67)
+    # Organic tapered anatomical neck tucked cleanly INSIDE Jedi_Neck_Liner (rx_bot=0.048 < 0.056, fills rear behind ears)
     neck_obj = _create_anatomical_neck_mesh(
         "Head_Human_Male_A_Neck",
         mat_head,
-        z_top=0.036,
-        z_bot=-0.118,
-        rx_top=0.050,
-        ry_top=0.052,
-        rx_bot=0.059,
-        ry_bot=0.060,
-        cy_top=0.008,
-        cy_bot=0.010,
-        uv_box=(0.48, 0.62, 0.62, 0.68),
+        z_top=0.048,
+        z_bot=-0.122,
+        rx_top=0.057,
+        ry_top=0.062,
+        rx_bot=0.048,
+        ry_bot=0.048,
+        cy_top=0.016,
+        cy_bot=0.002,
+        uv_box=(0.895, 0.988, 0.892, 0.988),
     )
     return [o, neck_obj]
 
@@ -6145,14 +6175,26 @@ def _build_head_human_male_b() -> list[bpy.types.Object]:
         if obj is not m0:
             bpy.data.objects.remove(obj, do_unlink=True)
 
-    keep_vgs = {g.index for g in m0.vertex_groups if g.name in ("ValveBiped.Bip01_Head1", "ValveBiped.Bip01_Neck1")}
-    keep_vi = {v.index for v in m0.data.vertices if sum(g.weight for g in v.groups if g.group in keep_vgs) > 0.25}
+    # Keep the ENTIRE connected head + sculpted anatomical neck component (eliminates the harsh jaw/neck cutoff shelf!)
+    head_vg_idx = m0.vertex_groups["ValveBiped.Bip01_Head1"].index
+    seed_vi = {v.index for v in m0.data.vertices if any(g.group == head_vg_idx and g.weight > 0.5 for g in v.groups)}
 
     bm = bmesh.new()
     bm.from_mesh(m0.data)
     bm.verts.ensure_lookup_table()
+    keep_vi = set(seed_vi)
+    stack = [bm.verts[i] for i in seed_vi]
+    while stack:
+        v = stack.pop()
+        for e in v.link_edges:
+            ov = e.other_vert(v)
+            if ov.index not in keep_vi:
+                keep_vi.add(ov.index)
+                stack.append(ov)
+
     del_v = [v for v in bm.verts if v.index not in keep_vi]
-    bmesh.ops.delete(bm, geom=del_v, context="VERTS")
+    if del_v:
+        bmesh.ops.delete(bm, geom=del_v, context="VERTS")
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.00025)
 
     uv_lay = bm.loops.layers.uv.active
@@ -6183,26 +6225,53 @@ def _build_head_human_male_b() -> list[bpy.types.Object]:
         (0.0, 0.0, 0.0, 1.0),
     ))
 
-    # Scale cleanly so crown sits at z = +0.234, eyes at z = +0.118, nape hair sweeps cleanly to z ~ -0.055
+    # Scale from true cranial width (~0.198 m) so Anakin sits proportionately on broad Jedi shoulders
     rot_pts = [R @ (v.co - head_pos) for v in bm.verts]
-    raw_span_z = max(p.z for p in rot_pts) - min(p.z for p in rot_pts)
-    sc = 0.285 / raw_span_z
+    raw_w = max(p.x for p in rot_pts) - min(p.x for p in rot_pts)
+    sc = 0.200 / max(raw_w, 1e-4)
     for v in bm.verts:
         v.co = (R @ (v.co - head_pos)) * sc
 
-    # Center horizontally on nose & skull midpoint, place crown cleanly at z = +0.234 (fits inside hood up!)
+    # Seat crown naturally at z = +0.222 (lowering ~1.5 cm into shoulders -> zero giraffe neck, fits cleanly under hood up)
     an_t = (R @ (an - head_pos)) * sc
     max_z = max(v.co.z for v in bm.verts)
     ys_up = [v.co.y for v in bm.verts if v.co.z > max_z - 0.16]
     cy_up = 0.5 * (min(ys_up) + max(ys_up))
-    shift = Vector((-an_t.x, 0.005 - cy_up, 0.234 - max_z))
+    shift = Vector((-an_t.x, 0.004 - cy_up, 0.222 - max_z))
     for v in bm.verts:
         v.co += shift
         # Gently tuck lowest loose rear hair tips slightly inward so they fit effortlessly inside hood up
-        if v.co.z < 0.02 and v.co.y > 0.04:
-            w_tuck = smoothstep(0.02, -0.05, v.co.z)
-            v.co.x *= 1.0 - 0.10 * w_tuck
-            v.co.y -= 0.010 * w_tuck
+        if v.co.z < 0.01 and v.co.y > 0.045:
+            w_tuck = smoothstep(0.01, -0.06, v.co.z)
+            v.co.x *= 1.0 - 0.08 * w_tuck
+            v.co.y -= 0.008 * w_tuck
+
+    # Trim crooked sternum/collarbone lip below z = -0.056 on front skin so Anakin's real sculpted neck
+    # extends naturally downward and blends seamlessly into the tucked lower-neck collar!
+    trim_v = []
+    for v in bm.verts:
+        if v.co.z < -0.056 and v.co.y < 0.045:
+            is_skin = False
+            for l in v.link_loops:
+                uv = l[uv_lay].uv
+                if uv.x < 0.65 and uv.y < 0.22:
+                    is_skin = True
+                    break
+            if is_skin:
+                trim_v.append(v)
+    if trim_v:
+        bmesh.ops.delete(bm, geom=trim_v, context="VERTS")
+    # Gently taper lowest sculpted neck rim (z in [-0.056, -0.022]) inward to meet the tucked collar seamlessly
+    for v in bm.verts:
+        if v.co.z < -0.022 and v.co.y < 0.045:
+            is_skin = any(l[uv_lay].uv.x < 0.65 and l[uv_lay].uv.y < 0.22 for l in v.link_loops)
+            if is_skin:
+                w_in = smoothstep(-0.022, -0.056, v.co.z)
+                ang = math.atan2(v.co.x, -(v.co.y - 0.008))
+                tgt_x = math.sin(ang) * 0.049
+                tgt_y = 0.008 - math.cos(ang) * 0.048
+                v.co.x = v.co.x * (1.0 - 0.60 * w_in) + tgt_x * (0.60 * w_in)
+                v.co.y = v.co.y * (1.0 - 0.60 * w_in) + tgt_y * (0.60 * w_in)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(m0.data)
@@ -6221,43 +6290,72 @@ def _build_head_human_male_b() -> list[bpy.types.Object]:
     set_smooth_shading(m0)
 
     src_bc = Image.open(UNPACK / "anakin-skywalker" / "textures" / "head.png").convert("RGB").resize((1024, 1024), Image.Resampling.LANCZOS)
-    bc_path, bc_img = tint_and_resize_pil(src_bc, 1024, (1.02, 0.99, 0.96), "head_male_b_bc.png", contrast=1.08, saturation=1.06)
-    n_path = generate_normal_from_height_pil(bc_img, 2.5, "head_male_b_n.png")
-    r_path = prepare_image_pil(
-        UNPACK / "anakin-skywalker" / "textures" / "head_s.png",
-        512,
-        "head_male_b_r.png",
-        mode="L",
-        invert_gray=True,
-        remap_range=(0.28, 0.68),
-    )
+    bc_path, bc_img = tint_and_resize_pil(src_bc, 1024, (0.91, 0.87, 0.84), "head_male_b_bc.png", contrast=1.02, saturation=1.06)
+
+    bc_arr = np.asarray(bc_img, dtype=np.float32) / 255.0
+    # Sample clean smooth lower-neck skin directly from Anakin's own texture (PIL x=240..400, y=890..960)
+    neck_sample = bc_arr[890:960, 240:400, :]
+    skin_rgb = np.median(neck_sample.reshape(-1, 3), axis=0)
+
+    # Subtle upper-lid occlusion strictly on the separate eyeball UV island (never across hair or brows!)
+    ey0, ey1, ex0, ex1 = 184, 212, 104, 214
+    lid_t = np.linspace(0.84, 1.0, ey1 - ey0, dtype=np.float32)[:, None, None]
+    bc_arr[ey0:ey1, ex0:ex1, :] *= lid_t
+    bc_img = Image.fromarray(np.clip(np.round(bc_arr * 255.0), 0, 255).astype(np.uint8), "RGB")
+    bc_img.save(bc_path, format="PNG", optimize=True)
+
+    # Subtle skin-safe normal map (0.22 strength -> zero waxy albedo bumps)
+    n_path = generate_normal_from_height_pil(bc_img, 1.05, "head_male_b_n.png")
+
+    # Region-calibrated Roughness (512px) replacing mis-decoded channel-packed head_s.png!
+    # Hair island = matte 0.80 (ZERO silver-blue chrome shine!), skin = velvety 0.58, eyeballs = wet glossy 0.08.
+    r_arr = np.full((512, 512), 0.58, dtype=np.float32)
+    r_arr[0:338, 184:512] = 0.80
+    r_arr[215:270, 42:268] = np.maximum(r_arr[215:270, 42:268], 0.78)
+    r_arr[92:144, 52:108] = 0.08
+    r_path = TMP_DIR / "head_male_b_r.png"
+    Image.fromarray(np.clip(np.round(r_arr * 255.0), 0, 255).astype(np.uint8), "L").save(r_path, format="PNG", optimize=True)
 
     mat_head = make_pbr_material(
         name="Jedi_Head_Human_Male_B",
         base_color_path=bc_path,
         normal_path=n_path,
         roughness_path=r_path,
-        roughness_val=0.46,
-        normal_strength=0.70,
-        subsurface_weight=0.06,
+        roughness_val=0.58,
+        normal_strength=0.22,
+        subsurface_weight=0.08,
     )
     m0.data.materials.clear()
     m0.data.materials.append(mat_head)
 
-    # Seamless skin-matched anatomical neck collar extending cleanly down to z = -0.118
-    # Anakin's clean lower-neck skin sits at u in [0.18, 0.44], v in [0.04, 0.14]
+    # Dedicated clean 128px lower-neck skin material (zero chance of colliding with hair UVs on head.png!)
+    neck_grad_v = np.linspace(1.0, 0.0, 128, dtype=np.float32)[:, None]
+    neck_ao = 0.96 - 0.14 * (np.clip((neck_grad_v - 0.65) / 0.35, 0.0, 1.0) ** 1.4) - 0.18 * (np.clip((0.35 - neck_grad_v) / 0.35, 0.0, 1.0) ** 1.4)
+    neck_grad_u = np.linspace(0.0, 1.0, 128, dtype=np.float32)[None, :]
+    neck_back = 0.90 + 0.10 * np.sin(neck_grad_u * np.pi)
+    neck_tex_arr = np.clip(skin_rgb[None, None, :] * neck_ao[:, :, None] * neck_back[:, :, None], 0.0, 1.0)
+    neck_bc_path = TMP_DIR / "head_male_b_neck_bc.png"
+    Image.fromarray(np.clip(np.round(neck_tex_arr * 255.0), 0, 255).astype(np.uint8), "RGB").save(neck_bc_path, format="PNG", optimize=True)
+    mat_neck = make_pbr_material(
+        name="Jedi_Head_Human_Male_B_Neck",
+        base_color_path=neck_bc_path,
+        roughness_val=0.62,
+        subsurface_weight=0.06,
+    )
+
+    # Smooth skin-matched lower-neck collar tucked cleanly INSIDE Anakin's real sculpted neck (z_top=-0.022)
     neck_obj = _create_anatomical_neck_mesh(
         "Head_Human_Male_B_Neck",
-        mat_head,
-        z_top=0.032,
-        z_bot=-0.118,
-        rx_top=0.050,
-        ry_top=0.052,
-        rx_bot=0.059,
-        ry_bot=0.060,
-        cy_top=0.008,
-        cy_bot=0.010,
-        uv_box=(0.18, 0.44, 0.05, 0.13),
+        mat_neck,
+        z_top=-0.022,
+        z_bot=-0.122,
+        rx_top=0.047,
+        ry_top=0.045,
+        rx_bot=0.046,
+        ry_bot=0.046,
+        cy_top=0.010,
+        cy_bot=0.002,
+        uv_box=(0.02, 0.98, 0.02, 0.98),
     )
     return [m0, neck_obj]
 

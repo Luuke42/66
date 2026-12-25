@@ -29,7 +29,7 @@
       ],
       "hood_up_compatible": true,
       "hood_compatible": true,
-      "size_mb": 2.43,
+      "size_mb": 1.93,
       "tris": 10806,
       "verts": 5557,
       "supports_modular_hair": false
@@ -49,9 +49,9 @@
       ],
       "hood_up_compatible": true,
       "hood_compatible": true,
-      "size_mb": 2.61,
-      "tris": 14196,
-      "verts": 7205,
+      "size_mb": 2.09,
+      "tris": 14184,
+      "verts": 7199,
       "supports_modular_hair": false
     },
     {

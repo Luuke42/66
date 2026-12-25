@@ -6,12 +6,12 @@
     "jedi": {
       "path": "res://assets/animations/jedi_anim_lib.glb",
       "clip_count": 28,
-      "size_bytes": 1993224
+      "size_bytes": 1993916
     },
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
       "clip_count": 29,
-      "size_bytes": 2134612
+      "size_bytes": 2135660
     }
   },
   "clips": {

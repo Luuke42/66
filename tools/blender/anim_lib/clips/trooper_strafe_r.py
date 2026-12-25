@@ -36,12 +36,12 @@ TARGET_SPEED_MPS = 1.60
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
     def _rifle_fn(_u: float, phi: float, hips_pos: Vector) -> dict:
         phi2 = 2.0 * phi
-        z_delta = hips_pos.z - 0.855
+        z_delta = hips_pos.z - 0.918
         return {
             "rifle_pos": v3(
                 -0.168 - 0.008 * math.sin(phi),
                 -0.250 - 0.005 * math.cos(phi2),
-                1.275 + z_delta * 0.65,
+                1.335 + z_delta * 0.65,
             ),
             "rifle_dir": safe_norm(v3(
                 -0.006 * math.sin(phi),
@@ -65,11 +65,11 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         swing_lift_z=0.105,
         heel_strike_pitch=6.0,
         pushoff_pitch=14.0,
-        l_base_xy=(0.145, -0.155),
-        r_base_xy=(-0.155, 0.155),
-        l_base_yaw=11.0,
-        r_base_yaw=-20.0,
-        hips_z_base=0.855,
+        l_base_xy=(0.145, -0.145),
+        r_base_xy=(-0.155, 0.145),
+        l_base_yaw=8.0,
+        r_base_yaw=-15.0,
+        hips_z_base=0.918,
         hips_bob_amp=0.016,
         hips_sway_amp=0.020,
         hips_y_bias=0.0,

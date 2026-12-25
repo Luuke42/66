@@ -26,8 +26,8 @@ func register_all_actions() -> void:
 	_ensure_button_action("jedi_light_attack", [],          [JOY_BUTTON_X], [MOUSE_BUTTON_LEFT])   # Square
 	_ensure_button_action("jedi_heavy_attack", [KEY_Q],     [JOY_BUTTON_Y])             # Triangle (non-conflicting heavy)
 	_ensure_button_action("jedi_dodge",        [KEY_ALT],   [JOY_BUTTON_B])             # Circle
-	_ensure_button_action("jedi_defend",       [KEY_E],     [JOY_BUTTON_LEFT_SHOULDER], [MOUSE_BUTTON_RIGHT]) # L1
-	_ensure_trigger_action("jedi_force_grab",  KEY_F,       JOY_AXIS_TRIGGER_LEFT)      # L2
+	_ensure_trigger_action("jedi_defend",      KEY_E,       JOY_AXIS_TRIGGER_LEFT, MOUSE_BUTTON_RIGHT) # L2
+	_ensure_button_action("jedi_force_grab",   [KEY_F],     [JOY_BUTTON_LEFT_SHOULDER])                # L1
 	_ensure_trigger_action("jedi_force_push",  KEY_G,       JOY_AXIS_TRIGGER_RIGHT)     # R2
 	_ensure_button_action("jedi_force_pull",   [KEY_R],     [JOY_BUTTON_RIGHT_SHOULDER])# R1
 	_ensure_button_action("jedi_toggle_saber", [KEY_T],     [JOY_BUTTON_DPAD_UP])

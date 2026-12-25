@@ -2,7 +2,13 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.14.0`
+**Current Version:** `1.14.1`
+
+## Highlights in `v1.14.1`
+
+- **Jedi L1/L2 Control Swap & Directional Force Grip Release Fling (`input_setup.gd`, `jedi_controller.gd`, `force_system.gd`, `main_menu.gd`, `pause_menu.gd`):** Swapped Jedi gamepad triggers to Battlefront II ergonomics — **`L2`** = Defend / Timed Perfect Deflect and **`L1`** = Force Grip (keeping standard shooter `L2` Aim / `L1` Weapon Swap on Clone Troopers). Releasing Force Grip while holding a direction on the Left Stick / WASD (with a crisp `0.14 s` flick grace buffer) now violently hurls the gripped Trooper or prop along that camera-relative direction at `30 m/s` (`+0.24` upward loft) with Force audio, cloth gust, and camera punch; neutral release keeps gentle drop / momentum inherit.
+- **Clone Trooper Straight-Leg Stance & Zero Floating Weapons (`anim_lib/core.py`, `trooper_anim_lib.glb`, `trooper_controller.gd`):** Eliminated bow-legged ("O-beinig") Clone stances by raising idle/aim/strafe pelvis height (`0.935 -> 0.988 m` idle, `0.905 -> 0.958 m` aim, `0.855 -> 0.918 m` strafe) and tightening default leg IK knee poles (`out_x: 0.22 -> 0.06`, reducing knee bow from `+5.8 cm` to `<= +0.4 cm`). Fixed all floating DC-15S rifle cases by syncing `_weapon_pivot` every frame even on `perf_lod_tier >= 1` Clones, reading live `Skeleton3D` hand bones even when `AnimationPlayer` is paused or in manual LOD mode, and running post-skeleton weapon sync unconditionally after every `PistolStanceModifier` pass.
+- **Film-Grade Obi-Wan (`human_male_a`) & Anakin (`human_male_b`) Facial & Neck Overhaul (`build_characters.py`, `head_human_male_a.glb`, `head_human_male_b.glb`):** Fixed the uncanny mannequin look on Obi-Wan and Anakin by restoring true adult head width & lower shoulder seating (`W = 0.178 m / 0.197 m`, crown `-1.5..-2.8 cm` lower), replacing broken inverted RGB specular roughness with region-calibrated PBR maps (matte `0.80` hair/beard eliminating metallic plastic sheen, velvety `0.58` warm skin, `0.08` wet corneal gloss strictly on eyeball UVs, gentle `0.22..0.26` skin normals), retaining Anakin's real sculpted neck, and fitting tapered skin-matched lower-neck collars with soft under-chin AO cleanly inside `Jedi_Neck_Liner`.
 
 ## Highlights in `v1.14.0`
 

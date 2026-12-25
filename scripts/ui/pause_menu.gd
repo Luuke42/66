@@ -431,8 +431,8 @@ func _build_controls_reference_card() -> void:
 		["Light Attack (3 hits to kill)", "Square", "Left Mouse Button"],
 		["Heavy Attack (1 hit to kill)", "Triangle", "Q"],
 		["Dodge (directional i-frames)", "Circle", "Left Alt"],
-		["Defend / Timed Perfect Deflect", "L1", "RMB (hold) / E"],
-		["Force Grab (hold; both sticks steer)", "L2", "F (hold)"],
+		["Defend / Timed Perfect Deflect", "L2", "RMB (hold) / E"],
+		["Force Grab (hold; push dir + release = fling)", "L1", "F (hold + WASD release)"],
 		["Force Push (hold to charge)", "R2", "G (hold/release)"],
 		["Force Pull (near -> Hold -> Stab/Throw)", "R1", "R"],
 		["Ignite / Retract Lightsaber", "D-Pad Up", "T"],
@@ -454,7 +454,7 @@ func _build_controls_reference_card() -> void:
 	right_col.add_child(_make_divider())
 
 	var deflect_note := Label.new()
-	deflect_note.text = "Blaster Deflect Rule:\n• Holding L1 forces defensive walk speed and deflects frontal blaster bolts at safe non-lethal angles.\n• Pressing L1 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the Trooper who fired it."
+	deflect_note.text = "Blaster Deflect Rule:\n• Holding L2 forces defensive walk speed and deflects frontal blaster bolts at safe non-lethal angles.\n• Pressing L2 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the Trooper who fired it."
 	deflect_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	deflect_note.add_theme_font_size_override("font_size", 12)
 	deflect_note.add_theme_color_override("font_color", COL_MUTED)

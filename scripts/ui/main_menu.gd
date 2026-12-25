@@ -1015,8 +1015,8 @@ func _build_controls_modal() -> void:
 		["Light Attack (3 hits to kill)", "Square", "Left Mouse"],
 		["Heavy Attack (1 hit to kill)", "Triangle", "Q"],
 		["Dodge (directional i-frames)", "Circle", "Left Alt"],
-		["Defend / Timed Perfect Deflect (0.22s)", "L1", "RMB (hold) / E"],
-		["Force Grab (hold; both sticks steer)", "L2", "F (hold)"],
+		["Defend / Timed Perfect Deflect (0.22s)", "L2", "RMB (hold) / E"],
+		["Force Grab (hold; push dir + release = fling)", "L1", "F (hold + WASD release)"],
 		["Force Push (hold to charge)", "R2", "G (hold/release)"],
 		["Force Pull (near -> Hold -> Stab/Throw)", "R1", "R"],
 		["Ignite / Retract Lightsaber", "D-Pad Up", "T"],
@@ -1037,7 +1037,7 @@ func _build_controls_modal() -> void:
 
 	right_col.add_child(_make_divider())
 	var note := Label.new()
-	note.text = "Deflect Rule: Holding L1 safely deflects frontal bolts away at defensive walk speed. Tapping L1 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the firing Trooper."
+	note.text = "Deflect Rule: Holding L2 safely deflects frontal bolts away at defensive walk speed. Tapping L2 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the firing Trooper."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_font_override("font", _font_credits)
 	note.add_theme_font_size_override("font_size", 12)

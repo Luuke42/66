@@ -655,8 +655,8 @@ def solve_leg_ik(
     l2 = rig.rest_len[lo_name]
 
     if knee_pole_hint is None:
-        # Default anatomical knee points forward along foot heading, slightly outward
-        out_x = 0.22 if side == "L" else -0.22
+        # Default anatomical knee tracks cleanly over the foot (never bow-legged!)
+        out_x = 0.06 if side == "L" else -0.06
         knee_pole = R_foot_delta @ Vector((out_x, -1.0, 0.10))
     else:
         knee_pole = knee_pole_hint
@@ -2581,14 +2581,16 @@ def jedi_ready_pose() -> dict:
 def trooper_aim_pose() -> dict:
     """Crisp Battlefront II / Division 2 shouldered DC-15S cheek-weld ADS stance."""
     return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.905),
-        hips_rot=(5.0, -22.0, 0.0),
-        spine_rot=(7.0, -4.0, 0.0),
+        hips_pos=v3(0.0, 0.0, 0.958),
+        hips_rot=(4.0, -20.0, 0.0),
+        spine_rot=(6.5, -4.0, 0.0),
         head_rot=(2.0, 0.0, -3.5),  # Disciplined straight downrange sightline + subtle cheek weld
-        l_foot=v3(0.175, -0.215, FOOT_SOLE_Z), l_foot_yaw=10.0,
-        r_foot=v3(-0.195, 0.195, FOOT_SOLE_Z), r_foot_yaw=-24.0,
+        l_foot=v3(0.155, -0.175, FOOT_SOLE_Z), l_foot_yaw=7.0,
+        r_foot=v3(-0.170, 0.165, FOOT_SOLE_Z), r_foot_yaw=-16.0,
+        l_knee_pole=safe_norm(v3(0.05, -1.0, 0.08)),
+        r_knee_pole=safe_norm(v3(-0.07, -1.0, 0.08)),
         arm_mode="rifle_2h",
-        rifle_pos=v3(-0.155, -0.255, 1.320),
+        rifle_pos=v3(-0.155, -0.255, 1.368),
         rifle_dir=safe_norm(v3(0.0, -1.0, 0.0)),
         rifle_up=UP.copy(),
         rifle_fore_dist=0.304,
@@ -2604,15 +2606,17 @@ def trooper_aim_pose() -> dict:
 def trooper_low_ready_pose() -> dict:
     """501st Clone Trooper forward-facing Battlefront II tactical low-ready DC-15S stance."""
     return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.935),
-        hips_rot=(2.0, -10.0, 0.0),
-        spine_rot=(3.0, 4.0, 0.0),
+        hips_pos=v3(0.0, 0.0, 0.988),
+        hips_rot=(1.5, -8.0, 0.0),
+        spine_rot=(2.5, 3.0, 0.0),
         head_rot=(0.0, 0.0, 0.0),
-        l_foot=v3(0.165, -0.105, FOOT_SOLE_Z), l_foot_yaw=9.0,
-        r_foot=v3(-0.175, 0.115, FOOT_SOLE_Z), r_foot_yaw=-15.0,
+        l_foot=v3(0.148, -0.065, FOOT_SOLE_Z), l_foot_yaw=6.0,
+        r_foot=v3(-0.158, 0.075, FOOT_SOLE_Z), r_foot_yaw=-10.0,
+        l_knee_pole=safe_norm(v3(0.04, -1.0, 0.08)),
+        r_knee_pole=safe_norm(v3(-0.05, -1.0, 0.08)),
         arm_mode="rifle_2h",
-        # Natural Battlefront II low-ready: relaxed downward-outward elbows, full reach -> exact 0.266m palm sep!
-        rifle_pos=v3(-0.155, -0.220, 1.165),
+        # Natural Battlefront II low-ready: upright athletic legs + relaxed downward-outward elbows, exact 0.266m palm sep!
+        rifle_pos=v3(-0.155, -0.220, 1.212),
         rifle_dir=safe_norm(v3(0.58, -0.76, -0.28)),
         rifle_up=UP.copy(),
         rifle_fore_dist=0.304,

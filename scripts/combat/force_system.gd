@@ -3,10 +3,11 @@ extends Node
 ## Jedi Force powers (child of JediController, node name "ForceSystem").
 ##
 ## - Energy 0..100, regenerates 18/s (0.75 s delay after spending, paused while defending/grabbing/charging).
-## - Held L1 block drains 10 Force/bolt (Guard Break when depleted); timed Perfect Deflect costs 0.
+## - Held L2 block drains 10 Force/bolt (Guard Break when depleted); timed Perfect Deflect costs 0.
 ## - Kills refill energy immediately (+25 saber, +20 deflect, +15 Force) and clear regen delay.
-## - L2 Force Grab: nearest Trooper / PhysicsProp in a 16 m forward cone (dot > 0.55). Suspended with a
+## - L1 Force Grab: nearest Trooper / PhysicsProp in a 16 m forward cone (dot > 0.55). Suspended with a
 ##   spring-damper; Left Stick = lateral (X) + depth (forward/back), Right Stick = height (Y) + lateral.
+##   Releasing L1 while holding a movement direction flings the target violently in that direction (30 m/s);
 ##   R2 while grabbing launches the target at 30 m/s along the aim (10 Force).
 ## - R2 Force Push: hold up to 1.2 s (charge 0.25..1.0); expanding funnel (10.5..17 m range,
 ##   1.05 m near radius widening at 28..38 deg half-angle) with distance + rim falloff; also scatters
@@ -444,6 +445,8 @@ func grab_release_with_velocity(vel: Vector3) -> Node3D:
 	if grabbed_target != null and vel.length() > 6.0:
 		AudioManager.play_3d("force_push_release", grabbed_target.global_position, -2.5)
 		RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), vel.normalized(), 12.0, 12.0)
+		if AudioManager.has_method("report_noise"):
+			AudioManager.report_noise(jedi.get_chest_position(), 24.0, "jedi")
 	return grab_release(vel, false)
 
 
