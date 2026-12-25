@@ -227,7 +227,9 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 			global_position = pos - direction * 0.05
 			var res := c.try_deflect_bolt(self)
 			if res == "perfect":
-				deflect(compute_perfect_return_dir(pos), c, true)
+				var src_shooter: Node = original_shooter if (original_shooter != null and is_instance_valid(original_shooter)) else shooter
+				TrooperAI.notify_perfect_deflect(pos, src_shooter)
+				deflect(compute_perfect_return_dir(pos, c), c, true)
 				return
 			if res == "block":
 				deflect(compute_block_deflect_dir(pos), c, false)
@@ -258,8 +260,17 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 # DEFLECTION
 # ==============================================================================
 
-## Direction from `from_pos` straight back to the original shooter's chest (or nearest living hostile within 25 deg).
-func compute_perfect_return_dir(from_pos: Vector3) -> Vector3:
+## Direction from `from_pos` to an AI-chosen redirect flanker (when present) or straight back to the shooter's chest.
+func compute_perfect_return_dir(from_pos: Vector3, deflector: CharacterBase = null) -> Vector3:
+	if deflector != null and is_instance_valid(deflector) and deflector.has_method("get_ai_deflect_redirect_target"):
+		var redir_v: Variant = deflector.call("get_ai_deflect_redirect_target", self)
+		if redir_v is Node3D and is_instance_valid(redir_v) and (redir_v as Node3D).is_inside_tree():
+			var redir_char := redir_v as CharacterBase
+			if redir_char == null or not redir_char.is_dead:
+				var aim_r := redir_char.get_chest_position() if redir_char != null else ((redir_v as Node3D).global_position + SHOOTER_CHEST_OFFSET)
+				var dr := aim_r - from_pos
+				if dr.length_squared() > 0.0001:
+					return dr.normalized()
 	var target := original_shooter if original_shooter != null and is_instance_valid(original_shooter) else shooter
 	var target_char := target as CharacterBase
 	var target_alive := target != null and is_instance_valid(target) and target.is_inside_tree() and (target_char == null or not target_char.is_dead)

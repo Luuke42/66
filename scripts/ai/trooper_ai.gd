@@ -3,13 +3,15 @@ extends Node
 ## Tactical 501st Clone Trooper brain. Attach as a child of a non-player TrooperController.
 ##
 ## State machine:
-##   PATROL     -> no contact: advance toward the Grand Hall / nearest Jedi sector / ally callouts.
-##   ADVANCE    -> move to last known Jedi position or a squad callout.
+##   PATROL     -> no contact: advance toward the Grand Hall / nearest Jedi sector / ally callouts,
+##                 running 2-man Breach & Clear flashlight sweeps in dark zones and Archives.
+##   ADVANCE    -> move to last known Jedi position or a squad callout via cover-to-cover bounds.
 ##   SEEK_COVER -> contact at engagement range (10..22 m): path to the best cover anchor.
-##   IN_COVER   -> hide / pop-up or lean peek / disciplined 3-5 round bursts.
-##   ENGAGE     -> no cover available: strafe, hold 10..22 m, fire bursts.
-##   EVADE      -> Jedi inside 4.5 m: Battlefront combat roll sideways/backward, fall back firing.
+##   IN_COVER   -> hide / pop-up or lean peek / disciplined bursts (split-timing after perfect deflect).
+##   ENGAGE     -> Suppressor/Flanker/Breacher crossfire arcs (90-150 deg behind Jedi deflect cone).
+##   EVADE      -> Jedi inside 4.5 m or charging Force Push: combat roll sideways/backward, fall back firing.
 ##   MELEE      -> Jedi inside 1.7 m: DC-15S rifle-butt bash, then evade.
+##   REGROUP    -> >= 2 nearby squad casualties with < 2 nearby allies: fighting retreat to nearest 501st cluster.
 ##   DEAD       -> idle until freed/respawned.
 ##
 ## Perception: 36 m detection range. A Jedi standing in a dark stealth zone with the saber
@@ -17,7 +19,8 @@ extends Node
 ## detected inside 9 m. The tactical flashlight switches on automatically in dark areas and
 ## while hunting a target last seen in the dark.
 
-enum State { PATROL, ADVANCE, SEEK_COVER, IN_COVER, ENGAGE, EVADE, MELEE, DEAD }
+enum State { PATROL, ADVANCE, SEEK_COVER, IN_COVER, ENGAGE, EVADE, MELEE, REGROUP, DEAD }
+enum SquadRole { SUPPRESSOR, FLANKER, BREACHER }
 
 const DETECTION_RANGE := 36.0
 const STEALTH_DETECTION_RANGE := 9.0
@@ -47,6 +50,20 @@ const LOS_MASK := 1 | 4
 const GRAND_HALL_FALLBACK := Vector3(0.0, 0.0, -8.0)
 const SEPARATION_RADIUS := 1.6
 const MAX_ADVANCERS := 6
+const SPLIT_TIMING_DURATION := 3.6
+const SPLIT_TIMING_ALERT_RADIUS := 18.0
+const FORCE_PUSH_SCATTER_RANGE := 16.5
+const FORCE_PUSH_SCATTER_DOT := 0.50
+const FORCE_RESCUE_RANGE := 22.0
+const REGROUP_LOSS_RADIUS := 12.5
+const REGROUP_LOSS_WINDOW := 14.0
+const REGROUP_LOSS_THRESHOLD := 2
+const REGROUP_ALLY_RADIUS := 12.0
+const REGROUP_DURATION := 4.2
+const REGROUP_COOLDOWN := 14.0
+const REGROUP_FALLBACK_RALLY := Vector3(0.0, 0.1, 34.0)
+const FLASHLIGHT_SWEEP_MAX_DEG := 35.0
+const FLASHLIGHT_SWEEP_SPEED := 1.85
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 ## Squad-wide shared tactical state (reset cleanly between matches via reset_squad()).
@@ -55,6 +72,9 @@ static var _callout_time: float = -1000.0
 static var _clock: float = 0.0
 static var _shooter_tokens: Dictionary = {} # target_id -> Array[trooper_id]
 static var _reserved_anchors: Dictionary = {} # trooper_id -> Vector3
+static var _squad_roles: Dictionary = {} # target_id -> Dictionary { trooper_id: int -> SquadRole }
+static var _deflect_alerts: Array[Dictionary] = [] # [{"pos": Vector3, "expire": float}]
+static var _recent_ally_deaths: Array[Dictionary] = [] # [{"pos": Vector3, "time": float}]
 static var _nav_ready_global: bool = false
 static var _cache_frame: int = -1
 static var _cached_jedi: Array[Node3D] = []
@@ -67,10 +87,38 @@ static func reset_squad() -> void:
 	_clock = 0.0
 	_shooter_tokens.clear()
 	_reserved_anchors.clear()
+	_squad_roles.clear()
+	_deflect_alerts.clear()
+	_recent_ally_deaths.clear()
 	_nav_ready_global = false
 	_cache_frame = -1
 	_cached_jedi.clear()
 	_cached_troopers.clear()
+
+
+## Called by BlasterBolt when a Jedi lands a Perfect Deflect: triggers split-timing fire discipline nearby.
+static func notify_perfect_deflect(jedi_pos: Vector3, shooter: Node = null) -> void:
+	_deflect_alerts.append({"pos": jedi_pos, "expire": _clock + SPLIT_TIMING_DURATION})
+	if _deflect_alerts.size() > 10:
+		_deflect_alerts.remove_at(0)
+	if shooter != null and is_instance_valid(shooter):
+		var sai := shooter.get_node_or_null("TrooperAI")
+		if sai != null and sai.has_method("trigger_split_timing"):
+			sai.call("trigger_split_timing", SPLIT_TIMING_DURATION)
+	for t in _cached_troopers:
+		if not is_instance_valid(t):
+			continue
+		if t.global_position.distance_squared_to(jedi_pos) <= SPLIT_TIMING_ALERT_RADIUS * SPLIT_TIMING_ALERT_RADIUS:
+			var tai := t.get_node_or_null("TrooperAI")
+			if tai != null and tai.has_method("trigger_split_timing"):
+				tai.call("trigger_split_timing", SPLIT_TIMING_DURATION)
+
+
+## Called when a 501st Clone Trooper falls in battle: feeds tactical regroup / fighting retreat awareness.
+static func notify_ally_killed(death_pos: Vector3) -> void:
+	_recent_ally_deaths.append({"pos": death_pos, "time": _clock})
+	if _recent_ally_deaths.size() > 24:
+		_recent_ally_deaths.remove_at(0)
 
 
 static func set_nav_baked(baked: bool) -> void:
@@ -137,6 +185,19 @@ var _engage_nav_cd: float = 0.0
 var _cached_slot_goal: Vector3 = Vector3.ZERO
 var _nav_probe_cd: float = 0.0
 var _nav_probe_ok: bool = false
+var squad_role: SquadRole = SquadRole.SUPPRESSOR
+var _flank_side_sign: float = 1.0
+var _split_timing_t: float = 0.0
+var _split_shot_delay: float = 0.0
+var _weapon_swap_cd: float = 0.0
+var _sweep_phase: float = 0.0
+var _sweep_angle_deg: float = 0.0
+var _last_sweep_dir: Vector3 = Vector3.FORWARD
+var _force_rescue_active: bool = false
+var _last_scatter_time: float = -1000.0
+var _regroup_t: float = 0.0
+var _regroup_cd: float = 0.0
+var _regroup_goal: Vector3 = REGROUP_FALLBACK_RALLY
 
 
 func _ready() -> void:
@@ -167,6 +228,8 @@ func _ready() -> void:
 		AudioManager.noise_reported.connect(_on_noise_reported)
 	_squad_slot_idx = abs(trooper.get_instance_id()) % 12
 	_patrol_wing_cursor = (_squad_slot_idx / 2) * 3
+	_flank_side_sign = 1.0 if (_squad_slot_idx % 2 == 0) else -1.0
+	_sweep_phase = float(_squad_slot_idx) * 1.15
 	_last_hp = trooper.health
 	_bound_t = _rng.randf_range(1.5, 3.5)
 	_think_t = _rng.randf_range(0.0, THINK_INTERVAL)
@@ -189,6 +252,7 @@ func _init_opening_wave_hold() -> void:
 func _exit_tree() -> void:
 	_release_token()
 	_release_anchor()
+	_release_squad_role()
 	if AudioManager.has_signal("noise_reported") and AudioManager.noise_reported.is_connected(_on_noise_reported):
 		AudioManager.noise_reported.disconnect(_on_noise_reported)
 	if agent != null and is_instance_valid(agent) and agent.velocity_computed.is_connected(_on_velocity_computed):
@@ -228,8 +292,10 @@ func _physics_process(delta: float) -> void:
 	if trooper.is_dead:
 		if state != State.DEAD:
 			state = State.DEAD
+			notify_ally_killed(trooper.global_position)
 			_release_token()
 			_release_anchor()
+			_release_squad_role()
 			trooper.ai_set_move(Vector3.ZERO)
 			trooper.ai_set_flashlight(false)
 		return
@@ -275,6 +341,12 @@ func _tick(delta: float) -> void:
 	_nav_probe_cd = maxf(_nav_probe_cd - delta, 0.0)
 	_under_fire_t = maxf(_under_fire_t - delta, 0.0)
 	_bound_t = maxf(_bound_t - delta, 0.0)
+	_split_timing_t = maxf(_split_timing_t - delta, 0.0)
+	_split_shot_delay = maxf(_split_shot_delay - delta, 0.0)
+	_weapon_swap_cd = maxf(_weapon_swap_cd - delta, 0.0)
+	_regroup_t = maxf(_regroup_t - delta, 0.0)
+	_regroup_cd = maxf(_regroup_cd - delta, 0.0)
+	_sweep_phase += delta * FLASHLIGHT_SWEEP_SPEED
 	# Bulletproof taking-fire cover reflex even if health drops directly.
 	if _last_hp >= 0.0 and trooper.health < _last_hp - 0.1:
 		on_damaged(null)
@@ -500,7 +572,16 @@ func _update_flashlight(dt: float) -> void:
 func _decide() -> void:
 	if agent != null and is_instance_valid(agent):
 		agent.avoidance_enabled = (not trooper.is_dead and state != State.IN_COVER and _opening_hold_t <= 0.0 and trooper.perf_lod_tier < 2)
+	_manage_ai_sidearm()
+	_force_rescue_active = false
+	if _check_force_threats():
+		return
+	if state == State.REGROUP:
+		if _regroup_t > 0.0 and _count_nearby_allies(trooper.global_position, 6.5) < 2 and trooper.global_position.distance_to(_regroup_goal) > 4.5:
+			return
+		_regroup_t = 0.0
 	if target_visible and target != null:
+		_refresh_squad_role()
 		var d := trooper.global_position.distance_to(target.global_position)
 		if d <= MELEE_RANGE and _melee_cd <= 0.0:
 			_set_state(State.MELEE)
@@ -510,15 +591,25 @@ func _decide() -> void:
 			return
 		if state == State.EVADE and d < EVADE_EXIT_RANGE:
 			return
+		if not _force_rescue_active and _should_regroup(d):
+			_enter_regroup()
+			return
 		if state == State.IN_COVER:
 			if d < COVER_ABORT_DIST or _is_flanked():
 				trooper.ai_exit_cover()
 				_cover_retry_t = 2.5
 				_set_state(State.ENGAGE)
+			elif squad_role == SquadRole.FLANKER and not _force_rescue_active and _under_fire_t <= 0.0 and d > 8.0 and _is_inside_jedi_front_cone(target):
+				trooper.ai_exit_cover()
+				_release_anchor()
+				_cover_retry_t = 3.2
+				_set_state(State.ENGAGE)
 			return
 		if state == State.SEEK_COVER:
 			return
-		if d <= ENGAGE_MAX + 6.0 and _cover_retry_t <= 0.0 and _pick_cover():
+		# SUPPRESSOR / BREACHER prioritize cover; FLANKER moves around the Jedi's 90-150 deg rear/flank arc unless pinned.
+		var wants_cover := (squad_role != SquadRole.FLANKER) or _under_fire_t > 0.0 or not _is_inside_jedi_front_cone(target)
+		if wants_cover and d <= ENGAGE_MAX + 6.0 and _cover_retry_t <= 0.0 and _pick_cover():
 			_set_state(State.SEEK_COVER)
 			return
 		_set_state(State.ENGAGE)
@@ -537,6 +628,7 @@ func _decide() -> void:
 	if state == State.SEEK_COVER and _cover_travel_t < 6.0:
 		return
 	_release_token()
+	_release_squad_role()
 	target = null
 	var callout_radius := float(BattleDirectorScript.get_phase_params().get("callout_radius", CALLOUT_RANGE))
 	if _clock - _callout_time < CALLOUT_TTL and trooper.global_position.distance_to(_callout_pos) < callout_radius:
@@ -550,6 +642,253 @@ func _decide() -> void:
 		trooper.ai_exit_cover()
 	_release_anchor()
 	_set_state(State.PATROL)
+
+
+## Triggers irregular 2-round split-timing fire discipline after a Jedi Perfect Deflect.
+func trigger_split_timing(duration: float = SPLIT_TIMING_DURATION) -> void:
+	_split_timing_t = maxf(_split_timing_t, duration)
+	_burst_left = mini(_burst_left, 2)
+
+
+func is_split_timing_active() -> bool:
+	if _split_timing_t > 0.0:
+		return true
+	if trooper == null or not is_instance_valid(trooper):
+		return false
+	var my_pos := trooper.global_position
+	var r2 := SPLIT_TIMING_ALERT_RADIUS * SPLIT_TIMING_ALERT_RADIUS
+	for entry in _deflect_alerts:
+		if float(entry["expire"]) >= _clock and (entry["pos"] as Vector3).distance_squared_to(my_pos) <= r2:
+			return true
+	return false
+
+
+## Draws DC-17 sidearm immediately when DC-15S overheats during combat; swaps back once cooled.
+func _manage_ai_sidearm() -> void:
+	if _weapon_swap_cd > 0.0 or trooper == null or not is_instance_valid(trooper):
+		return
+	if not trooper.has_method("ai_switch_weapon") or not trooper.has_method("ai_is_weapon_overheated"):
+		return
+	var in_fight := target_visible or state == State.ENGAGE or state == State.IN_COVER or state == State.EVADE or state == State.REGROUP
+	var cur_wpn := str(trooper.get_active_weapon())
+	var rifle_hot := bool(trooper.ai_is_weapon_overheated(TrooperController.WEAPON_RIFLE))
+	var pistol_hot := bool(trooper.ai_is_weapon_overheated(TrooperController.WEAPON_PISTOL))
+	var rifle_heat := float(trooper.ai_get_weapon_heat(TrooperController.WEAPON_RIFLE))
+	if cur_wpn == TrooperController.WEAPON_RIFLE:
+		if in_fight and rifle_hot and not pistol_hot:
+			if trooper.ai_switch_weapon(TrooperController.WEAPON_PISTOL):
+				_weapon_swap_cd = 0.65
+				_burst_cd = 0.0
+	else:
+		if (not rifle_hot and rifle_heat <= 0.25) or (pistol_hot and not rifle_hot) or (not in_fight and not rifle_hot):
+			if trooper.ai_switch_weapon(TrooperController.WEAPON_RIFLE):
+				_weapon_swap_cd = 0.65
+
+
+## Coordinates Suppressor / Flanker / Breacher squad roles per active Jedi target.
+func _refresh_squad_role() -> void:
+	if target == null or not is_instance_valid(target) or trooper == null:
+		return
+	var tkey := target.get_instance_id()
+	var my_id := trooper.get_instance_id()
+	var map: Dictionary = _squad_roles.get(tkey, {})
+	# Prune dead/retargeted squadmates.
+	for tid_key in map.keys():
+		var holder := instance_from_id(int(tid_key))
+		if holder == null or not is_instance_valid(holder) or _is_dead(holder as Node):
+			map.erase(tid_key)
+			continue
+		var hai := (holder as Node).get_node_or_null("TrooperAI") as TrooperAI
+		if hai == null or hai.target != target:
+			map.erase(tid_key)
+	if map.has(my_id):
+		squad_role = int(map[my_id]) as SquadRole
+		_squad_roles[tkey] = map
+		return
+	var suppressors := 0
+	var flankers := 0
+	for r_val in map.values():
+		var rv := int(r_val)
+		if rv == SquadRole.SUPPRESSOR:
+			suppressors += 1
+		elif rv == SquadRole.FLANKER:
+			flankers += 1
+	var assigned: SquadRole = SquadRole.BREACHER
+	if suppressors == 0:
+		assigned = SquadRole.SUPPRESSOR
+	elif flankers < 2:
+		assigned = SquadRole.FLANKER
+		_flank_side_sign = 1.0 if (flankers % 2 == 0) else -1.0
+	elif suppressors < 2:
+		assigned = SquadRole.SUPPRESSOR
+	else:
+		assigned = SquadRole.BREACHER
+	map[my_id] = assigned
+	_squad_roles[tkey] = map
+	squad_role = assigned
+
+
+func _release_squad_role() -> void:
+	if trooper == null:
+		return
+	var my_id := trooper.get_instance_id()
+	for k in _squad_roles.keys():
+		var map: Dictionary = _squad_roles[k]
+		map.erase(my_id)
+
+
+func _is_inside_jedi_front_cone(j: Node3D) -> bool:
+	if j == null or not is_instance_valid(j):
+		return false
+	var j_fwd: Vector3 = j.call("get_facing_direction") if j.has_method("get_facing_direction") else _flat(-j.global_transform.basis.z)
+	if j_fwd.length_squared() < 0.001:
+		j_fwd = Vector3.FORWARD
+	var to_me := _flat(trooper.global_position - j.global_position)
+	if to_me == Vector3.ZERO:
+		return true
+	return j_fwd.normalized().dot(to_me) >= 0.42
+
+
+## Detects Jedi charging Force Push (triggers lateral scatter roll) or Force-Lifting an ally (triggers rescue focus fire).
+func _check_force_threats() -> bool:
+	var my_pos := trooper.global_position
+	var rescue_jedi: Node3D = null
+	var rescue_d := INF
+	for j in _get_jedi():
+		var d := my_pos.distance_to(j.global_position)
+		if d > FORCE_RESCUE_RANGE:
+			continue
+		var force_sys: Variant = j.get("force")
+		# 1) Force Push Charge Scatter: roll perpendicularly out of the Jedi's forward Push funnel!
+		if d <= FORCE_PUSH_SCATTER_RANGE and _roll_cd <= 0.0:
+			var push_charging := false
+			if force_sys != null and is_instance_valid(force_sys) and "is_push_charging" in force_sys:
+				push_charging = bool(force_sys.get("is_push_charging"))
+			elif j.has_method("get_state_name") and str(j.call("get_state_name")) == "FORCE_PUSH":
+				push_charging = true
+			if push_charging:
+				var j_fwd: Vector3 = j.call("get_facing_direction") if j.has_method("get_facing_direction") else _flat(-j.global_transform.basis.z)
+				var to_me := _flat(my_pos - j.global_position)
+				if j_fwd.length_squared() > 0.001 and to_me != Vector3.ZERO and j_fwd.normalized().dot(to_me) >= FORCE_PUSH_SCATTER_DOT:
+					var lat := Vector3.UP.cross(j_fwd.normalized()).normalized()
+					var side_sign := 1.0 if to_me.dot(lat) >= 0.0 else -1.0
+					if absf(to_me.dot(lat)) < 0.08:
+						side_sign = _flank_side_sign
+					var roll_dir := (lat * side_sign * 0.92 - j_fwd.normalized() * 0.35).normalized()
+					if trooper.is_in_cover():
+						trooper.ai_exit_cover()
+					if trooper.ai_roll(roll_dir):
+						_roll_cd = ROLL_COOLDOWN + _rng.randf_range(0.0, 0.45)
+						_last_scatter_time = _clock
+						target = j
+						target_visible = true
+						last_known_pos = j.global_position
+						last_seen_time = _clock
+						_set_state(State.EVADE)
+						return true
+		# 2) Force Lift / Grab Ally Rescue: immediately focus fire on a Jedi holding a squadmate airborne!
+		if force_sys != null and is_instance_valid(force_sys):
+			var grabbing_ally := false
+			if force_sys.has_method("is_grabbing") and bool(force_sys.call("is_grabbing")):
+				var gt: Variant = force_sys.get("grabbed_target")
+				if gt is Node and is_instance_valid(gt) and (gt as Node).is_in_group("trooper"):
+					grabbing_ally = true
+			elif force_sys.has_method("is_holding") and bool(force_sys.call("is_holding")):
+				var ht: Variant = force_sys.get("held_trooper")
+				if ht is Node and is_instance_valid(ht) and (ht as Node).is_in_group("trooper"):
+					grabbing_ally = true
+			if grabbing_ally and d < rescue_d and _has_los(j):
+				rescue_d = d
+				rescue_jedi = j
+	if rescue_jedi != null:
+		target = rescue_jedi
+		target_visible = true
+		last_known_pos = rescue_jedi.global_position
+		last_seen_time = _clock
+		_callout_pos = rescue_jedi.global_position
+		_callout_time = _clock
+		_force_rescue_active = true
+		_burst_cd = 0.0
+		if state == State.IN_COVER and _cover_phase == "hide":
+			_cover_phase = "peek"
+			_cover_phase_t = 0.12
+	return false
+
+
+func _count_recent_nearby_deaths(pos: Vector3) -> int:
+	var r2 := REGROUP_LOSS_RADIUS * REGROUP_LOSS_RADIUS
+	var count := 0
+	var i := _recent_ally_deaths.size() - 1
+	while i >= 0:
+		var ev: Dictionary = _recent_ally_deaths[i]
+		if _clock - float(ev["time"]) > REGROUP_LOSS_WINDOW:
+			_recent_ally_deaths.remove_at(i)
+		elif (ev["pos"] as Vector3).distance_squared_to(pos) <= r2:
+			count += 1
+		i -= 1
+	return count
+
+
+func _count_nearby_allies(pos: Vector3, radius: float) -> int:
+	var r2 := radius * radius
+	var count := 0
+	for ally in _get_troopers():
+		if ally == trooper:
+			continue
+		if ally.global_position.distance_squared_to(pos) <= r2:
+			count += 1
+	return count
+
+
+func _should_regroup(target_dist: float) -> bool:
+	if _regroup_cd > 0.0 or target_dist > 20.0:
+		return false
+	var my_pos := trooper.global_position
+	if _count_recent_nearby_deaths(my_pos) < REGROUP_LOSS_THRESHOLD:
+		return false
+	return _count_nearby_allies(my_pos, REGROUP_ALLY_RADIUS) < 2
+
+
+func _pick_regroup_goal() -> Vector3:
+	var my_pos := trooper.global_position
+	var best_pos := REGROUP_FALLBACK_RALLY
+	var best_score := INF
+	var troopers := _get_troopers()
+	for ally in troopers:
+		if ally == trooper:
+			continue
+		var d := my_pos.distance_to(ally.global_position)
+		if d < 5.0 or d > 48.0:
+			continue
+		var cluster_n := 1
+		for other in troopers:
+			if other != trooper and other != ally and other.global_position.distance_squared_to(ally.global_position) <= 100.0:
+				cluster_n += 1
+		if cluster_n < 2:
+			continue
+		var score := d - float(cluster_n) * 4.0
+		if target != null and is_instance_valid(target):
+			var td := ally.global_position.distance_to(target.global_position)
+			if td < 10.0:
+				score += 18.0
+		if score < best_score:
+			best_score = score
+			best_pos = ally.global_position
+	if _nav_ready():
+		var snapped := NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), best_pos)
+		if absf(snapped.y - best_pos.y) <= 2.2:
+			best_pos = snapped
+	return best_pos
+
+
+func _enter_regroup() -> void:
+	if trooper.is_in_cover():
+		trooper.ai_exit_cover()
+	_release_anchor()
+	_regroup_goal = _pick_regroup_goal()
+	_regroup_t = REGROUP_DURATION
+	_regroup_cd = REGROUP_COOLDOWN
+	_set_state(State.REGROUP)
 
 
 func _set_state(s: State) -> void:
@@ -828,6 +1167,8 @@ func _act(delta: float) -> void:
 			_act_evade(delta)
 		State.MELEE:
 			_act_melee(delta)
+		State.REGROUP:
+			_act_regroup(delta)
 
 
 func _act_advance(delta: float) -> void:
@@ -871,19 +1212,43 @@ func _act_patrol(delta: float) -> void:
 	_patrol_t -= delta
 	if not _has_patrol_goal or _patrol_t <= 0.0:
 		_pick_patrol_goal()
-	trooper.ai_clear_aim()
 	var move_goal := _patrol_goal
-	# In QUIET_HUNT, pair odd-slot troopers into 2-man room-clearing sweep teams with their partner.
-	if phase == BattleDirectorScript.Phase.QUIET_HUNT and (_squad_slot_idx % 2) == 1:
-		var partner := _find_sweep_partner()
-		if partner != null:
-			var p_ai := partner.get_node_or_null("TrooperAI") as TrooperAI
+	var in_dark_sweep := trooper.flashlight_on or (level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", trooper.global_position + Vector3.UP)))
+	var sweep_partner: Node3D = null
+	# In QUIET_HUNT or dark sectors, pair odd-slot troopers into 2-man Breach & Clear sweep teams.
+	if (phase == BattleDirectorScript.Phase.QUIET_HUNT or in_dark_sweep) and (_squad_slot_idx % 2) == 1:
+		sweep_partner = _find_sweep_partner()
+		if sweep_partner != null:
+			var p_ai := sweep_partner.get_node_or_null("TrooperAI") as TrooperAI
 			if p_ai != null and p_ai.state == State.PATROL and p_ai._has_patrol_goal:
-				var partner_to_goal := _flat(p_ai._patrol_goal - partner.global_position)
+				var partner_to_goal := _flat(p_ai._patrol_goal - sweep_partner.global_position)
 				var flank := Vector3.UP.cross(partner_to_goal).normalized() if partner_to_goal != Vector3.ZERO else Vector3.RIGHT
-				move_goal = partner.global_position + flank * 1.9 - partner_to_goal * 1.6
+				move_goal = sweep_partner.global_position + flank * 1.45 - partner_to_goal * 2.35
 				_patrol_goal = p_ai._patrol_goal
-	var sprint_patrol := (phase == BattleDirectorScript.Phase.HECTIC_ASSAULT and trooper.global_position.distance_to(move_goal) > 14.0)
+	# Dynamic Breach & Clear flashlight sweep: lead smoothly sweeps +/-35 deg ahead; partner covers overwatch sector.
+	if in_dark_sweep or phase == BattleDirectorScript.Phase.QUIET_HUNT:
+		var base_dir := _flat(_patrol_goal - trooper.global_position)
+		if base_dir == Vector3.ZERO:
+			base_dir = _flat(-trooper.global_transform.basis.z)
+		if base_dir == Vector3.ZERO:
+			base_dir = Vector3.FORWARD
+		if sweep_partner != null:
+			var p_ai := sweep_partner.get_node_or_null("TrooperAI") as TrooperAI
+			var cover_dir: Vector3 = p_ai._last_sweep_dir if (p_ai != null and p_ai._last_sweep_dir.length_squared() > 0.01) else base_dir
+			_sweep_angle_deg = 0.0
+			_last_sweep_dir = cover_dir
+			_aim_at_point(sweep_partner.global_position + Vector3.UP * 1.25 + cover_dir * 10.5, true)
+		else:
+			_sweep_angle_deg = sin(_sweep_phase) * FLASHLIGHT_SWEEP_MAX_DEG
+			var sweep_dir := base_dir.rotated(Vector3.UP, deg_to_rad(_sweep_angle_deg)).normalized()
+			_last_sweep_dir = sweep_dir
+			_aim_at_point(trooper.global_position + Vector3.UP * 1.25 + sweep_dir * 10.0, true)
+		if in_dark_sweep:
+			sweep_scale = minf(sweep_scale, 0.72)
+	else:
+		_sweep_angle_deg = 0.0
+		trooper.ai_clear_aim()
+	var sprint_patrol := (phase == BattleDirectorScript.Phase.HECTIC_ASSAULT and not in_dark_sweep and trooper.global_position.distance_to(move_goal) > 14.0)
 	if _move_to(move_goal, sprint_patrol, 2.1, sweep_scale):
 		_has_patrol_goal = false
 		_patrol_pause_t = _rng.randf_range(1.6, 3.0) if phase == BattleDirectorScript.Phase.QUIET_HUNT else _rng.randf_range(0.7, 1.5)
@@ -1008,7 +1373,7 @@ func _act_in_cover(delta: float) -> void:
 			_aim_at_point(aim_pt, true)
 			if _cover_phase_t <= 0.0 and trooper.cover_system.peek_blend >= 0.55:
 				_cover_phase = "burst"
-				_burst_left = _rng.randi_range(3, 5)
+				_burst_left = 2 if is_split_timing_active() else _rng.randi_range(3, 5)
 				_cover_phase_t = 1.9
 				_no_los_t = 0.0
 			elif _cover_phase_t <= -0.6:
@@ -1017,13 +1382,17 @@ func _act_in_cover(delta: float) -> void:
 				_cover_phase_t = _rng.randf_range(0.75, 1.35)
 		"burst":
 			_aim_at_point(aim_pt, true)
+			_manage_ai_sidearm()
 			if not target_visible:
 				_no_los_t += delta
-			if trooper.ai_try_fire():
+			var split_active := is_split_timing_active()
+			if (not split_active or _split_shot_delay <= 0.0) and trooper.ai_try_fire():
 				_burst_left -= 1
+				if split_active and _burst_left > 0:
+					_split_shot_delay = _rng.randf_range(0.10, 0.24)
 			if _burst_left <= 0 or _cover_phase_t <= 0.0 or _no_los_t > 0.55:
 				_cover_phase = "hide"
-				_cover_phase_t = _rng.randf_range(0.75, 1.45)
+				_cover_phase_t = _rng.randf_range(0.45, 1.05) if split_active else _rng.randf_range(0.75, 1.45)
 
 
 func _act_engage(delta: float) -> void:
@@ -1044,18 +1413,34 @@ func _act_engage(delta: float) -> void:
 		elif _strafe_sign == 0.0 or roll_move < 0.78:
 			_strafe_sign = 1.0 if _rng.randf() < 0.5 else -1.0
 	var side := Vector3.UP.cross(dir).normalized() * _strafe_sign
-	# Fanned firing arc slot so squads spread naturally at 13-18 m rather than clumping.
-	var slot_offset := (float(_squad_slot_idx % MAX_ADVANCERS) - float(MAX_ADVANCERS - 1) * 0.5) * deg_to_rad(35.0)
-	var flank_dist := 15.5
-	var slot_dir := (-dir).rotated(Vector3.UP, slot_offset)
-	var slot_goal := target.global_position + slot_dir * flank_dist
+	# Squad-coordinated crossfire: FLANKERs swing 90-150 deg around the Jedi's frontal deflect cone!
+	var flank_dist := 14.5 if squad_role == SquadRole.FLANKER else 15.5
+	var slot_goal: Vector3
+	if squad_role == SquadRole.FLANKER:
+		var j_fwd: Vector3 = target.call("get_facing_direction") if target.has_method("get_facing_direction") else _flat(-target.global_transform.basis.z)
+		if j_fwd.length_squared() < 0.001:
+			j_fwd = -dir
+		var flank_angle := deg_to_rad(122.0) * _flank_side_sign
+		var flank_vec := j_fwd.normalized().rotated(Vector3.UP, flank_angle)
+		slot_goal = target.global_position + flank_vec * flank_dist
+	else:
+		var slot_offset := (float(_squad_slot_idx % MAX_ADVANCERS) - float(MAX_ADVANCERS - 1) * 0.5) * deg_to_rad(35.0)
+		var slot_dir := (-dir).rotated(Vector3.UP, slot_offset)
+		slot_goal = target.global_position + slot_dir * flank_dist
 	if _nav_ready():
 		if _engage_nav_cd <= 0.0 or _cached_slot_goal.distance_squared_to(slot_goal) > 9.0:
 			_cached_slot_goal = NavigationServer3D.map_get_closest_point(agent.get_navigation_map(), slot_goal)
 			_engage_nav_cd = 0.30 + _rng.randf_range(0.0, 0.08)
 		slot_goal = _cached_slot_goal
 	var move := side * 0.45
-	if d > ENGAGE_MAX:
+	if squad_role == SquadRole.FLANKER and _is_inside_jedi_front_cone(target) and my_pos.distance_to(slot_goal) > 2.6:
+		# Actively orbit out of the Jedi's frontal deflect arc while keeping distance safe.
+		var to_flank := _flat(slot_goal - my_pos)
+		if d < ENGAGE_MIN:
+			move = (-dir * 0.55 + to_flank * 0.75).normalized()
+		else:
+			move = to_flank
+	elif d > ENGAGE_MAX:
 		move = _flat(slot_goal - my_pos)
 	elif d < ENGAGE_MIN:
 		move = -dir * 0.75 + side * 0.35
@@ -1066,7 +1451,7 @@ func _act_engage(delta: float) -> void:
 			_strafe_sign = -_strafe_sign
 			move = -side * 0.45
 	if move.length_squared() > 0.001:
-		_steer(move.normalized(), false)
+		_steer(move.normalized(), squad_role == SquadRole.FLANKER and d > 12.0 and _is_inside_jedi_front_cone(target))
 	_aim_at_point(_aim_point(target), true)
 	_fire_bursts()
 
@@ -1105,19 +1490,42 @@ func _act_melee(_delta: float) -> void:
 		_set_state(State.EVADE)
 
 
+func _act_regroup(_delta: float) -> void:
+	if trooper.is_in_cover():
+		trooper.ai_exit_cover()
+	var arrived := _move_to(_regroup_goal, false, 3.8, 0.92)
+	if target != null and is_instance_valid(target) and not _is_dead(target):
+		_aim_at_point(_aim_point(target), true)
+		_fire_bursts()
+	else:
+		_aim_at_point(last_known_pos + Vector3.UP * 1.2, false)
+	if arrived or _regroup_t <= 0.0 or _count_nearby_allies(trooper.global_position, 6.5) >= 2:
+		_regroup_t = 0.0
+		_set_state(State.ENGAGE if target != null else State.PATROL)
+
+
 func _fire_bursts() -> void:
+	_manage_ai_sidearm()
 	if _burst_cd > 0.0 or _react_delay > 0.0:
 		return
-	if not _has_attack_token():
+	if not _force_rescue_active and not _has_attack_token():
 		return
+	var split_active := is_split_timing_active()
 	if _burst_left <= 0:
-		_burst_left = _rng.randi_range(3, 5)
+		_burst_left = 2 if split_active else _rng.randi_range(3, 5)
 	if not target_visible:
+		return
+	if split_active and _split_shot_delay > 0.0:
 		return
 	if trooper.ai_try_fire():
 		_burst_left -= 1
-		if _burst_left <= 0:
-			_burst_cd = _rng.randf_range(0.45, 1.1)
+		if split_active and _burst_left > 0:
+			_split_shot_delay = _rng.randf_range(0.10, 0.24)
+		elif _burst_left <= 0:
+			if split_active:
+				_burst_cd = _rng.randf_range(0.28, 0.92)
+			else:
+				_burst_cd = _rng.randf_range(0.45, 1.1)
 
 
 func _aim_point(t: Node3D) -> Vector3:
@@ -1263,3 +1671,11 @@ func _update_stuck(delta: float) -> void:
 ## Debug/HUD helper: current state name.
 func get_state_name() -> String:
 	return State.keys()[state]
+
+
+func get_squad_role_name() -> String:
+	return SquadRole.keys()[squad_role]
+
+
+func get_flashlight_sweep_angle_deg() -> float:
+	return _sweep_angle_deg

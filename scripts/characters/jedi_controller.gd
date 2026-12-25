@@ -1081,6 +1081,18 @@ func notify_enemy_killed(kind: String = "saber") -> void:
 	force.grant_kill_refill(kind)
 
 
+## Optional smart Perfect-Deflect redirect hook for AI Jedi (bends bolts into uncovered / flanking Troopers).
+func get_ai_deflect_redirect_target(bolt: Node3D) -> Node3D:
+	if is_dead or (is_player_controlled and not jedi_ai_override):
+		return null
+	var ai := get_node_or_null("JediAI")
+	if ai != null and ai.has_method("pick_deflect_redirect_target"):
+		var res: Variant = ai.call("pick_deflect_redirect_target", bolt)
+		if res is Node3D and is_instance_valid(res):
+			return res as Node3D
+	return null
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_notify_enemy_killed(kill_kind: String) -> void:
 	if multiplayer.get_remote_sender_id() != 1:

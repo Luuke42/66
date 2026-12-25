@@ -52,6 +52,7 @@ func _run_all() -> void:
 	await _test_v1120_terrace_facade_and_laat_dropship()
 	await _test_v1130_modular_clone_customizer_and_fpv()
 	await _test_v1140_playtest_overhaul()
+	await _test_v1150_aaa_ai_and_blade_personalities()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -3409,6 +3410,336 @@ func _test_v1140_playtest_overhaul() -> void:
 		)
 	arena.queue_free()
 	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("trooper_count", saved_tc)
+
+
+func _test_v1150_aaa_ai_and_blade_personalities() -> void:
+	print("\n[30] v1.15.0 AAA Jedi & 501st Clone AI Overhaul + Blade-Color Personalities")
+	var jedi_ai_script := load("res://scripts/ai/jedi_ai.gd") as Script
+	var trooper_ai_script := load("res://scripts/ai/trooper_ai.gd") as Script
+	var bd_script := load("res://scripts/ai/battle_director.gd") as Script
+	var jedi_scene := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_scene := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var prop_scene := load("res://scenes/combat/physics_prop.tscn") as PackedScene
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Canon lightsaber blade color -> Jedi AI Personality mapping & profile tuning
+	_assert(int(jedi_ai_script.call("personality_for_blade_color", "blue")) == 0, "Blue blade maps to GUARDIAN personality")
+	_assert(int(jedi_ai_script.call("personality_for_blade_color", "green")) == 1, "Green blade maps to CONSULAR personality")
+	_assert(int(jedi_ai_script.call("personality_for_blade_color", "yellow")) == 2, "Yellow blade maps to SENTINEL personality")
+	_assert(int(jedi_ai_script.call("personality_for_blade_color", "white")) == 4, "White blade maps to SHADOW_LURKER personality")
+	_assert(
+		int(jedi_ai_script.call("personality_for_blade_color", "red")) == 0
+		and int(jedi_ai_script.call("personality_for_blade_color", "magenta")) == 0
+		and int(jedi_ai_script.call("personality_for_blade_color", "orange")) == 0,
+		"Red, Magenta, and Orange blades map to aggressive GUARDIAN variant"
+	)
+
+	var prof_probe := Node.new()
+	prof_probe.set_script(jedi_ai_script)
+	prof_probe.call("configure_from_blade_color", "blue", 0)
+	var p_blue: Dictionary = prof_probe.call("get_personality_profile")
+	prof_probe.call("configure_from_blade_color", "green", 1)
+	var p_green: Dictionary = prof_probe.call("get_personality_profile")
+	prof_probe.call("configure_from_blade_color", "yellow", 2)
+	var p_yellow: Dictionary = prof_probe.call("get_personality_profile")
+	prof_probe.call("configure_from_blade_color", "white", 3)
+	var p_white: Dictionary = prof_probe.call("get_personality_profile")
+	prof_probe.free()
+	_assert(
+		float(p_yellow["perfect_deflect"]) > float(p_blue["perfect_deflect"])
+		and float(p_yellow["redirect_chance"]) >= 0.80
+		and float(p_green["force_cd_scale"]) < float(p_blue["force_cd_scale"])
+		and float(p_green["prop_throw_bias"]) >= 0.85
+		and float(p_blue["heavy_chance"]) > float(p_green["heavy_chance"])
+		and float(p_white["high_ground_bias"]) >= 0.80,
+		"Blade-color personality profiles strongly differentiate Sentinel deflect, Consular Force/props, Guardian melee, and Shadow agility"
+	)
+
+	# 2. TempleLevel exposes >= 8 elevated high-ground perches (all clear of LAAT pad) + blade-coupled Jedi squad
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "trooper")
+	game_cfg.set("trooper_count", 6)
+	var lvl := (load("res://scenes/temple_arena.tscn") as PackedScene).instantiate()
+	root.add_child(lvl)
+	for _i in 6:
+		await process_frame
+	var perches: Array = lvl.call("get_high_ground_perches")
+	var perches_valid := perches.size() >= 8
+	for raw_p in perches:
+		if raw_p is Dictionary:
+			var ppos: Vector3 = (raw_p as Dictionary).get("pos", Vector3.ZERO)
+			if bool(lvl.call("is_position_in_laat_landing_zone", ppos)):
+				perches_valid = false
+	_assert(perches_valid, "TempleLevel exposes >= 8 high-ground Jedi perches all excluded from East LAAT Pad", "count=%d" % perches.size())
+
+	var actors_root: Node = lvl.get_node_or_null("ActorsRoot")
+	var j0_ai: Node = actors_root.get_node_or_null("Jedi_0/JediAI") if actors_root != null else null
+	var j1_ai: Node = actors_root.get_node_or_null("Jedi_1/JediAI") if actors_root != null else null
+	var j2_ai: Node = actors_root.get_node_or_null("Jedi_2/JediAI") if actors_root != null else null
+	var j3_ai: Node = actors_root.get_node_or_null("Jedi_3/JediAI") if actors_root != null else null
+	_assert(
+		j0_ai != null and str(j0_ai.call("get_personality_name")) == "GUARDIAN"
+		and j1_ai != null and str(j1_ai.call("get_personality_name")) == "CONSULAR"
+		and j2_ai != null and str(j2_ai.call("get_personality_name")) == "SENTINEL"
+		and j3_ai != null and str(j3_ai.call("get_personality_name")) == "SHADOW_LURKER",
+		"TempleLevel spawns canon 4-blade Jedi defender squad (Blue Guardian, Green Consular, Yellow Sentinel, White Shadow Lurker)",
+		"j0=%s j1=%s j2=%s j3=%s" % [
+			str(j0_ai.call("get_personality_name")) if j0_ai != null else "null",
+			str(j1_ai.call("get_personality_name")) if j1_ai != null else "null",
+			str(j2_ai.call("get_personality_name")) if j2_ai != null else "null",
+			str(j3_ai.call("get_personality_name")) if j3_ai != null else "null",
+		]
+	)
+
+	# 3. Non-repeating stealth sanctuary rotation (_last_hide_spot_id prevents choosing same spot back-to-back)
+	if j3_ai != null:
+		j3_ai.set("level", lvl)
+		var spot_a: Dictionary = j3_ai.call("_pick_hiding_spot")
+		var id_a := str(spot_a.get("id", ""))
+		j3_ai.set("_last_hide_spot_id", id_a)
+		var spot_b: Dictionary = j3_ai.call("_pick_hiding_spot")
+		var id_b := str(spot_b.get("id", ""))
+		_assert(not id_a.is_empty() and not id_b.is_empty() and id_a != id_b,
+			"Stealth Jedi rotates hiding sanctuaries without repeating the same spot back-to-back",
+			"a=%s b=%s" % [id_a, id_b])
+
+	lvl.queue_free()
+	await process_frame
+	await process_frame
+
+	# Build compact physics sandbox for deterministic AI tactical tests
+	trooper_ai_script.call("reset_squad")
+	bd_script.call("reset")
+	bd_script.call("force_phase", 1, 20.0) # SKIRMISH
+	match_mgr.call("start_match", 2, 4, 12)
+	var sandbox := Node3D.new()
+	sandbox.name = "V1150AITestSandbox"
+	root.add_child(sandbox)
+	var floor_sb := StaticBody3D.new()
+	floor_sb.collision_layer = 1
+	floor_sb.collision_mask = 0
+	var floor_cs := CollisionShape3D.new()
+	var floor_box := BoxShape3D.new()
+	floor_box.size = Vector3(80.0, 1.0, 80.0)
+	floor_cs.shape = floor_box
+	floor_cs.position = Vector3(0.0, -0.5, 0.0)
+	floor_sb.add_child(floor_cs)
+	sandbox.add_child(floor_sb)
+
+	# 4. Squad Roles (SUPPRESSOR + FLANKER), Split-Timing on Perfect Deflect, and Auto DC-17 Sidearm Draw on Overheat
+	var target_jedi := jedi_scene.instantiate() as CharacterBody3D
+	target_jedi.name = "SentinelTestJedi"
+	target_jedi.set("is_player_controlled", false)
+	target_jedi.set("ignite_on_spawn", true)
+	target_jedi.set("team", "jedi")
+	target_jedi.set("jedi_profile", {"blade_color": "yellow", "hilt": "sentinel"})
+	sandbox.add_child(target_jedi)
+	target_jedi.add_to_group("jedi")
+	target_jedi.add_to_group("character")
+	target_jedi.global_position = Vector3(0.0, 0.05, -14.0)
+	target_jedi.rotation.y = PI # Faces +Z toward Troopers
+	var sent_ai := Node.new()
+	sent_ai.name = "JediAI"
+	sent_ai.set_script(jedi_ai_script)
+	target_jedi.add_child(sent_ai)
+	sent_ai.call("configure_from_blade_color", "yellow", 2)
+
+	var sq_troopers: Array[CharacterBody3D] = []
+	var sq_ais: Array[Node] = []
+	for k in 3:
+		var tr := trooper_scene.instantiate() as CharacterBody3D
+		tr.name = "SquadTrooper_%d" % k
+		tr.set("is_player_controlled", false)
+		tr.set("team", "trooper")
+		sandbox.add_child(tr)
+		tr.add_to_group("trooper")
+		tr.add_to_group("character")
+		tr.global_position = Vector3(float(k - 1) * 4.0, 0.05, 0.0)
+		tr.rotation.y = 0.0 # Faces -Z toward Jedi
+		var tai := Node.new()
+		tai.name = "TrooperAI"
+		tai.set_script(trooper_ai_script)
+		tr.add_child(tai)
+		tai.set("target", target_jedi)
+		tai.set("target_visible", true)
+		sq_troopers.append(tr)
+		sq_ais.append(tai)
+
+	for tai in sq_ais:
+		tai.call("_refresh_squad_role")
+	var roles: Array[String] = []
+	for tai in sq_ais:
+		roles.append(str(tai.call("get_squad_role_name")))
+	_assert(roles.has("SUPPRESSOR") and roles.has("FLANKER"),
+		"501st Squad Role coordinator assigns both SUPPRESSOR and FLANKER roles against an active Jedi",
+		"roles=%s" % str(roles))
+
+	# Perfect deflect triggers Split-Timing fire discipline
+	trooper_ai_script.call("notify_perfect_deflect", target_jedi.global_position, sq_troopers[0])
+	_assert(bool(sq_ais[0].call("is_split_timing_active")),
+		"TrooperAI activates Perfect-Deflect Split-Timing fire discipline when Jedi lands a Perfect Deflect")
+
+	# Auto DC-17 sidearm draw on DC-15S overheat + swap back after cooling
+	var tr0 := sq_troopers[0]
+	var tai0 := sq_ais[0]
+	tr0.call("equip_weapon", "dc15s", false)
+	var heat_dict: Dictionary = tr0.get("_weapon_heat_state")
+	if heat_dict.has("dc15s"):
+		var st_r: Dictionary = heat_dict["dc15s"]
+		st_r["heat"] = 1.0
+		st_r["overheated"] = true
+		st_r["overheat_progress"] = 0.9
+	tai0.set("_weapon_swap_cd", 0.0)
+	tai0.call("_manage_ai_sidearm")
+	var drew_pistol := str(tr0.call("get_active_weapon")) == "dc17"
+	if heat_dict.has("dc15s"):
+		var st_r2: Dictionary = heat_dict["dc15s"]
+		st_r2["heat"] = 0.0
+		st_r2["overheated"] = false
+		st_r2["overheat_progress"] = 0.0
+	tai0.set("_weapon_swap_cd", 0.0)
+	tai0.call("_manage_ai_sidearm")
+	var swapped_back := str(tr0.call("get_active_weapon")) == "dc15s"
+	_assert(drew_pistol and swapped_back,
+		"AI Trooper automatically draws DC-17 sidearm on DC-15S overheat and swaps back to DC-15S once cooled",
+		"drew_pistol=%s swapped_back=%s" % [str(drew_pistol), str(swapped_back)])
+
+	# 5. Smart Deflect Target Redirect: Yellow Sentinel bends covered shooter's bolt into exposed flanker!
+	var shooter_tr := sq_troopers[1] # Center shooter
+	var fake_bolt := Area3D.new()
+	fake_bolt.set_script(bolt_script)
+	sandbox.add_child(fake_bolt)
+	fake_bolt.global_position = target_jedi.global_position + Vector3(0.0, 1.2, 1.0)
+	fake_bolt.set("original_shooter", shooter_tr)
+	fake_bolt.set("shooter", shooter_tr)
+	fake_bolt.set("direction", Vector3(0.0, 0.0, -1.0))
+	var redir_target: Variant = sent_ai.call("pick_deflect_redirect_target", fake_bolt, true)
+	var redir_dir: Vector3 = fake_bolt.call("compute_perfect_return_dir", target_jedi.global_position + Vector3(0.0, 1.2, 0.0), target_jedi)
+	_assert(redir_target != null and redir_target != shooter_tr and redir_dir.length() > 0.9,
+		"Yellow Sentinel Jedi Smart-Deflect redirects Perfect Deflect bolts onto exposed flanking Troopers",
+		"redir=%s" % (str((redir_target as Node).name) if redir_target is Node else "null"))
+	fake_bolt.queue_free()
+
+	# 6. Trooper Force-Threat Scatter (Force Push charge) & Regroup on Squad Losses
+	var push_jedi_force: Variant = target_jedi.get("force")
+	sent_ai.set_physics_process(false)
+	for tai in sq_ais:
+		tai.set_physics_process(false)
+	target_jedi.global_position = Vector3(0.0, 0.02, -14.0)
+	target_jedi.rotation.y = PI
+	sq_troopers[0].global_position = Vector3(0.0, 0.05, -6.0)
+	sq_troopers[0].velocity = Vector3.ZERO
+	for _gf in 8:
+		await physics_frame
+	if push_jedi_force != null:
+		push_jedi_force.set("is_push_charging", true)
+	sq_ais[0].set("_roll_cd", 0.0)
+	var scattered := bool(sq_ais[0].call("_check_force_threats"))
+	if push_jedi_force != null:
+		push_jedi_force.set("is_push_charging", false)
+	_assert(scattered and bool(sq_troopers[0].get("is_rolling")),
+		"Clone Trooper executes lateral scatter combat roll when inside a charging Jedi Force Push cone",
+		"scattered=%s rolling=%s on_floor=%s grab=%s" % [str(scattered), str(sq_troopers[0].get("is_rolling")), str(sq_troopers[0].is_on_floor()), str(sq_troopers[0].get("is_force_grabbed"))])
+
+	# Trooper Force-Lift Ally Rescue: prioritizes & focuses fire on a Jedi holding a squadmate in Force Grip!
+	if push_jedi_force != null:
+		sq_troopers[1].global_position = Vector3(2.0, 0.05, -8.0)
+		sq_troopers[2].global_position = Vector3(-4.0, 0.05, -4.0)
+		push_jedi_force.set("grabbed_target", sq_troopers[1])
+		sq_ais[2].set("target", null)
+		sq_ais[2].set("_force_rescue_active", false)
+		sq_ais[2].call("_check_force_threats")
+		var rescued_focus: bool = bool(sq_ais[2].get("_force_rescue_active")) and ((sq_ais[2].get("target") as Object) == target_jedi)
+		push_jedi_force.set("grabbed_target", null)
+		_assert(rescued_focus, "Clone Trooper immediately focuses rescue fire on a Jedi holding a squadmate in Force Grip")
+
+	# Trooper Dark-Zone Breach & Clear flashlight sweep produces non-zero horizontal sweep angles
+	sq_troopers[1].call("ai_set_flashlight", true)
+	sq_ais[1].set("state", 0) # PATROL
+	sq_ais[1].set("_opening_hold_t", 0.0)
+	sq_ais[1].set("_patrol_pause_t", 0.0)
+	sq_ais[1].set("_patrol_goal", Vector3(0.0, 0.05, -20.0))
+	sq_ais[1].set("_has_patrol_goal", true)
+	sq_ais[1].set("_patrol_t", 5.0)
+	sq_ais[1].set("_sweep_phase", PI * 0.5)
+	sq_ais[1].call("_act_patrol", 0.05)
+	var sweep_deg := absf(float(sq_ais[1].call("get_flashlight_sweep_angle_deg")))
+	_assert(sweep_deg > 10.0, "Breach & Clear dark-zone patrol sweeps Trooper flashlight horizontally across +/-35 deg", "deg=%.1f" % sweep_deg)
+
+	# Tactical Regroup after >= 2 nearby squad casualties with < 2 living allies nearby
+	sq_troopers[1].global_position = Vector3(40.0, 0.05, 0.0)
+	sq_troopers[2].global_position = Vector3(42.0, 0.05, 0.0)
+	sq_troopers[0].global_position = Vector3(0.0, 0.05, -2.0)
+	trooper_ai_script.call("notify_ally_killed", Vector3(1.5, 0.05, -2.0))
+	trooper_ai_script.call("notify_ally_killed", Vector3(-1.5, 0.05, -2.0))
+	sq_ais[0].set("_regroup_cd", 0.0)
+	var wants_regroup := bool(sq_ais[0].call("_should_regroup", 12.0))
+	_assert(wants_regroup, "Isolated Clone Trooper triggers tactical REGROUP fighting retreat after >= 2 nearby squad deaths")
+
+	# 7. Jedi Object Telekinesis (Green Consular picks & grabs nearby PhysicsProp to hurl at Troopers)
+	if prop_scene != null:
+		var cons_jedi := jedi_scene.instantiate() as CharacterBody3D
+		cons_jedi.name = "ConsularPropJedi"
+		cons_jedi.set("is_player_controlled", false)
+		cons_jedi.set("ignite_on_spawn", true)
+		cons_jedi.set("team", "jedi")
+		cons_jedi.set("jedi_profile", {"blade_color": "green", "hilt": "consular"})
+		sandbox.add_child(cons_jedi)
+		cons_jedi.add_to_group("jedi")
+		cons_jedi.add_to_group("character")
+		cons_jedi.global_position = Vector3(-20.0, 0.05, 0.0)
+		var cons_ai := Node.new()
+		cons_ai.name = "JediAI"
+		cons_ai.set_script(jedi_ai_script)
+		cons_jedi.add_child(cons_ai)
+		cons_ai.set_physics_process(false)
+		cons_ai.call("configure_from_blade_color", "green", 1)
+
+		var prop := prop_scene.instantiate() as RigidBody3D
+		prop.set("is_force_throwable", true)
+		prop.mass = 24.0
+		sandbox.add_child(prop)
+		prop.add_to_group("physics_prop")
+		prop.global_position = Vector3(-16.0, 0.5, 0.0)
+		# Place a Trooper target 9 m beyond the prop so Consular wants to throw the prop at them
+		sq_troopers[0].global_position = Vector3(-8.0, 0.05, 0.0)
+		await physics_frame
+		await physics_frame
+		cons_ai.set("_cached_troopers", [sq_troopers[0]])
+		var picked_prop: Variant = cons_ai.call("_pick_prop_throw_target")
+		var lifted_prop := false
+		if picked_prop == prop:
+			lifted_prop = bool(cons_ai.call("_start_force_lift", prop, 1.0))
+		_assert(picked_prop == prop and lifted_prop and str(cons_ai.call("get_state_name")) == "FORCE_LIFT",
+			"Green Consular Jedi selects and Force-Lifts nearby PhysicsProp to hurl at Clone Troopers",
+			"picked=%s lifted=%s state=%s" % [str(picked_prop == prop), str(lifted_prop), str(cons_ai.call("get_state_name"))])
+
+		# 8. Jedi Partner Synergy: healthy Sentinel rushes to rescue wounded (< 45% HP) Consular surrounded by 2 Troopers
+		cons_jedi.health = cons_jedi.max_health * 0.30
+		target_jedi.health = target_jedi.max_health
+		target_jedi.global_position = Vector3(-10.0, 0.05, 0.0)
+		sq_troopers[0].global_position = Vector3(-18.0, 0.05, 2.0)
+		sq_troopers[1].global_position = Vector3(-22.0, 0.05, -2.0)
+		sent_ai.set("_rescue_cd", 0.0)
+		sent_ai.set("_cached_troopers", [sq_troopers[0], sq_troopers[1]])
+		var distressed_ally: Variant = sent_ai.call("_find_distressed_ally_jedi", 1.0)
+		_assert(distressed_ally == cons_jedi,
+			"Healthy Jedi detects wounded (< 45% HP) surrounded partner Jedi for Partner Rescue Force Push",
+			"ally=%s" % (str((distressed_ally as Node).name) if distressed_ally is Node else "null"))
+
+	sandbox.queue_free()
+	await process_frame
+	match_mgr.call("stop_match")
+	bd_script.call("reset")
+	trooper_ai_script.call("reset_squad")
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("trooper_count", saved_tc)

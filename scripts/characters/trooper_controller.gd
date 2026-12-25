@@ -3231,10 +3231,27 @@ func ai_clear_aim() -> void:
 	_ai_aiming = false
 
 
-## Fires one DC-15S bolt if the cooldown allows. Returns true when a bolt was fired.
+## Fires one active-weapon bolt if the cooldown allows. Returns true when a bolt was fired.
 func ai_try_fire() -> bool:
 	_update_aim_target()
 	return _try_fire()
+
+
+func ai_switch_weapon(weapon_id: String) -> bool:
+	return equip_weapon(weapon_id, true)
+
+
+func ai_toggle_weapon() -> String:
+	return toggle_weapon()
+
+
+func ai_is_weapon_overheated(weapon_id: String = "") -> bool:
+	return is_weapon_overheated(weapon_id)
+
+
+func ai_get_weapon_heat(weapon_id: String = "") -> float:
+	var wid := active_weapon if weapon_id.is_empty() else weapon_id
+	return float(_ensure_weapon_heat_entry(wid)["heat"])
 
 
 func ai_toggle_flashlight() -> void:

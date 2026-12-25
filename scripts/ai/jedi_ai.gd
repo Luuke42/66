@@ -9,19 +9,24 @@ extends Node
 ##                    heavy cleaves (1-hit kill), brief recovery pauses.
 ##   PUSH_CHARGE   -> >= 3 troopers clustered within 10 m: plant, charge, release Force Push.
 ##   PULL_FOLLOWUP -> isolated trooper at 7..13 m: Force Pull, then close in for a Saber Stab.
-##   FORCE_LIFT    -> lift a Clone Trooper (prioritizing entrenched cover) 2.2-2.6 m airborne
-##                    with Force Grip aura, then hurl them into an enemy cluster or wall/pillar.
-##   HIDE_AMBUSH   -> retract saber, slip into Archives / Black Vault / Dark Cloister shadows,
-##                    and explosively ambush approaching troopers or flashlight beams.
-##   RETREAT       -> HP < 40 %: break off into dark corridors away from the troopers.
+##   FORCE_LIFT    -> lift a Clone Trooper (entrenched in cover) OR nearby PhysicsProp debris/crate
+##                    with Force Grip aura and hurl directly into enemy clusters or walls.
+##   HIGH_GROUND   -> leap onto elevated gallery / balcony perches under heavy crossfire, recover
+##                    briefly, then dive down with an Aerial Heavy Drop attack onto passing troopers.
+##   RESCUE_ALLY   -> sprint to a wounded (< 45% HP) surrounded ally Jedi, Force-Push attackers away.
+##   HIDE_AMBUSH   -> retract saber, rotate across Archives / Black Vault / Dark Cloister sanctuaries
+##                    without repeating, and explosively ambush approaching troopers or flashlight beams.
+##   RETREAT       -> HP < threshold: break off into dark corridors away from the troopers.
 ##   FLANK         -> after retreating: re-engage from a perpendicular approach.
 ##
-## Defense layer (runs every physics frame, in any state): incoming `projectiles` within 10 m
-## on an impact course roll once per bolt: ~35 % timed Perfect Deflect (ai_defend_tap just
-## before impact), ~55 % held guard block (ai_defend_hold), ~10 % unguarded/dodge.
+## Personalities are coupled directly to lightsaber blade color:
+##   blue / orange / red / magenta -> GUARDIAN (aggressive frontline saber duelist)
+##   green                         -> CONSULAR (Force & PhysicsProp telekinesis master; Archives stealth)
+##   yellow                        -> SENTINEL (highest Perfect Deflect + smart flanker bolt redirect + high ground)
+##   white                         -> SHADOW_LURKER (stealth shadow ambusher, non-repeating sanctuaries)
 
-enum State { HUNT, MELEE, PUSH_CHARGE, PULL_FOLLOWUP, FORCE_LIFT, HIDE_AMBUSH, RETREAT, FLANK }
-enum Personality { GUARDIAN, SENTINEL, ARCHIVIST_STALKER, SHADOW_LURKER }
+enum State { HUNT, MELEE, PUSH_CHARGE, PULL_FOLLOWUP, FORCE_LIFT, HIGH_GROUND, RESCUE_ALLY, HIDE_AMBUSH, RETREAT, FLANK }
+enum Personality { GUARDIAN, CONSULAR, SENTINEL, ARCHIVIST_STALKER, SHADOW_LURKER }
 
 const SENSE_RANGE := 55.0
 const MELEE_RANGE := 2.3
@@ -44,6 +49,20 @@ const FORCE_LIFT_HOLD_MIN := 1.1
 const FORCE_LIFT_HOLD_MAX := 1.9
 const FORCE_LIFT_HEIGHT_MIN := 2.2
 const FORCE_LIFT_HEIGHT_MAX := 2.6
+const PROP_THROW_MIN_RANGE := 1.8
+const PROP_THROW_MAX_RANGE := 12.5
+const PROP_THROW_MAX_MASS := 95.0
+const PROP_THROW_TARGET_RANGE := 20.0
+const HIGH_GROUND_COOLDOWN := 14.0
+const HIGH_GROUND_HOLD_MAX := 2.5
+const HIGH_GROUND_DROP_RANGE := 6.5
+const RESCUE_ALLY_HP_RATIO := 0.45
+const RESCUE_ALLY_MIN_SELF_HP := 0.52
+const RESCUE_ALLY_RANGE := 26.0
+const RESCUE_ALLY_THREAT_RADIUS := 8.5
+const RESCUE_ALLY_COOLDOWN := 16.0
+const DEFLECT_REDIRECT_RANGE := 28.0
+const DEFLECT_REDIRECT_CONE_COS := 0.52 # ~58 deg cone around forward facing
 const STEALTH_AMBUSH_RANGE := 8.5
 const STEALTH_DETECTION_RANGE := 9.0
 const STEALTH_FLASHLIGHT_RANGE := 22.0
@@ -80,6 +99,7 @@ var level: Node = null
 var agent: NavigationAgent3D = null
 var state: State = State.HUNT
 var personality: Personality = Personality.GUARDIAN
+var blade_color_id: String = "blue"
 var slot_idx: int = -1
 var target: Node3D = null
 
@@ -90,6 +110,8 @@ var _state_t: float = 0.0
 var _push_cd: float = 0.0
 var _pull_cd: float = 0.0
 var _lift_cd: float = 0.0
+var _high_ground_cd: float = 0.0
+var _rescue_cd: float = 0.0
 var _hide_cd: float = 0.0
 var _jump_cd: float = 0.0
 var _heavy_cd: float = 0.0
@@ -102,9 +124,16 @@ var _push_released: bool = false
 var _lift_target: Node3D = null
 var _lift_early_throw: bool = false
 var _damaged_during_lift: bool = false
+var _perch_spot: Dictionary = {}
+var _perch_arrived: bool = false
+var _perch_hold_t: float = 0.0
+var _pending_drop_heavy: bool = false
+var _rescue_ally: Node3D = null
 var _hide_spot: Dictionary = {}
+var _last_hide_spot_id: String = ""
 var _hide_arrived: bool = false
 var _wants_initial_stealth: bool = false
+var _archives_stealth_affinity: bool = false
 var _ambush_intruder: Node3D = null
 var _flashlight_spotted_by: Node3D = null
 var _retreat_goal: Vector3 = Vector3.ZERO
@@ -162,19 +191,72 @@ func _infer_slot_from_name() -> void:
 	configure_slot(0)
 
 
-## Deterministically assigns tactical personality across the 4 Jedi slots:
-## 0 -> GUARDIAN, 1 -> ARCHIVIST_STALKER (Archives/Library), 2 -> SENTINEL, 3 -> SHADOW_LURKER (Black Vault / Cloisters).
+## Canonical lightsaber blade color -> Jedi tactical archetype mapping.
+static func personality_for_blade_color(color_id: String) -> Personality:
+	match color_id.strip_edges().to_lower():
+		"green":
+			return Personality.CONSULAR
+		"yellow":
+			return Personality.SENTINEL
+		"white":
+			return Personality.SHADOW_LURKER
+		_:
+			# blue (Guardian), orange (Heavy Guardian), red / magenta (Relentless Duelist)
+			return Personality.GUARDIAN
+
+
+## Couples this Jedi's AI personality directly to their lightsaber blade color (+ optional slot stealth affinity).
+func configure_from_blade_color(color_id: String, idx: int = -1) -> void:
+	if idx >= 0:
+		slot_idx = idx
+	blade_color_id = color_id.strip_edges().to_lower()
+	if blade_color_id.is_empty():
+		blade_color_id = "blue"
+	_archives_stealth_affinity = false
+	var resolved := personality_for_blade_color(blade_color_id)
+	set_personality(resolved)
+	if resolved == Personality.CONSULAR and slot_idx >= 0 and posmod(slot_idx, 4) == 1:
+		_archives_stealth_affinity = true
+		_wants_initial_stealth = true
+		if jedi != null and is_instance_valid(jedi) and "ignite_on_spawn" in jedi:
+			jedi.set("ignite_on_spawn", false)
+
+
+## Assigns tactical personality from blade color when present, or canon Temple slot defaults (0..3).
 func configure_slot(idx: int) -> void:
 	slot_idx = idx
+	var detected_color := _read_jedi_blade_color()
+	if not detected_color.is_empty():
+		configure_from_blade_color(detected_color, idx)
+		return
 	match posmod(idx, 4):
 		1:
+			blade_color_id = "green"
 			set_personality(Personality.ARCHIVIST_STALKER)
 		2:
+			blade_color_id = "yellow"
 			set_personality(Personality.SENTINEL)
 		3:
+			blade_color_id = "white"
 			set_personality(Personality.SHADOW_LURKER)
 		_:
+			blade_color_id = "blue"
 			set_personality(Personality.GUARDIAN)
+
+
+func _read_jedi_blade_color() -> String:
+	if jedi == null or not is_instance_valid(jedi):
+		return ""
+	if "jedi_profile" in jedi:
+		var prof: Variant = jedi.get("jedi_profile")
+		if prof is Dictionary and not (prof as Dictionary).is_empty() and (prof as Dictionary).has("blade_color"):
+			return str((prof as Dictionary).get("blade_color", "")).strip_edges().to_lower()
+	var saber: Variant = jedi.get("lightsaber")
+	if saber != null and is_instance_valid(saber) and "blade_color_id" in saber:
+		var cid := str(saber.get("blade_color_id")).strip_edges().to_lower()
+		if not cid.is_empty() and cid != "blue":
+			return cid
+	return ""
 
 
 func set_personality(p: int) -> void:
@@ -187,6 +269,84 @@ func set_personality(p: int) -> void:
 
 func get_personality_name() -> String:
 	return Personality.keys()[personality]
+
+
+## Returns per-personality + blade-color tuning parameters driving melee, Force, deflect, and high-ground style.
+func get_personality_profile() -> Dictionary:
+	var cid := blade_color_id
+	match personality:
+		Personality.CONSULAR:
+			return {
+				"perfect_deflect": 0.34,
+				"block_chance": 0.56,
+				"redirect_chance": 0.38,
+				"heavy_chance": 0.14,
+				"heavy_cd_scale": 1.10,
+				"force_cd_scale": 0.62,
+				"prop_throw_bias": 0.90,
+				"high_ground_bias": 0.55,
+				"retreat_hp": 0.48,
+				"combo_pause": 0.72,
+				"sprint_dist": 5.5,
+			}
+		Personality.SENTINEL:
+			return {
+				"perfect_deflect": 0.54,
+				"block_chance": 0.40,
+				"redirect_chance": 0.84,
+				"heavy_chance": 0.22,
+				"heavy_cd_scale": 0.88,
+				"force_cd_scale": 0.85,
+				"prop_throw_bias": 0.55,
+				"high_ground_bias": 0.92,
+				"retreat_hp": 0.40,
+				"combo_pause": 0.60,
+				"sprint_dist": 4.2,
+			}
+		Personality.ARCHIVIST_STALKER:
+			return {
+				"perfect_deflect": 0.36,
+				"block_chance": 0.54,
+				"redirect_chance": 0.42,
+				"heavy_chance": 0.18,
+				"heavy_cd_scale": 0.95,
+				"force_cd_scale": 0.72,
+				"prop_throw_bias": 0.75,
+				"high_ground_bias": 0.65,
+				"retreat_hp": 0.52,
+				"combo_pause": 0.68,
+				"sprint_dist": 4.8,
+			}
+		Personality.SHADOW_LURKER:
+			return {
+				"perfect_deflect": 0.48,
+				"block_chance": 0.44,
+				"redirect_chance": 0.62,
+				"heavy_chance": 0.28,
+				"heavy_cd_scale": 0.78,
+				"force_cd_scale": 0.82,
+				"prop_throw_bias": 0.45,
+				"high_ground_bias": 0.82,
+				"retreat_hp": 0.46,
+				"combo_pause": 0.54,
+				"sprint_dist": 3.8,
+			}
+		_:
+			# GUARDIAN (Blue / Orange / Red / Magenta)
+			var ruthless := (cid == "red" or cid == "magenta" or cid == "orange")
+			return {
+				"perfect_deflect": 0.40 if ruthless else 0.38,
+				"block_chance": 0.52,
+				"redirect_chance": 0.52 if ruthless else 0.45,
+				"heavy_chance": 0.38 if ruthless else 0.30,
+				"heavy_cd_scale": 0.66 if ruthless else 0.75,
+				"force_cd_scale": 0.92 if ruthless else 1.10,
+				"prop_throw_bias": 0.32,
+				"high_ground_bias": 0.42,
+				"retreat_hp": 0.28 if ruthless else 0.34,
+				"combo_pause": 0.48 if ruthless else 0.54,
+				"sprint_dist": 3.0,
+			}
 
 
 func on_damaged(attacker: Node = null) -> void:
@@ -256,6 +416,8 @@ func _tick_cooldowns(delta: float) -> void:
 	_push_cd = maxf(_push_cd - delta, 0.0)
 	_pull_cd = maxf(_pull_cd - delta, 0.0)
 	_lift_cd = maxf(_lift_cd - delta, 0.0)
+	_high_ground_cd = maxf(_high_ground_cd - delta, 0.0)
+	_rescue_cd = maxf(_rescue_cd - delta, 0.0)
 	_hide_cd = maxf(_hide_cd - delta, 0.0)
 	_jump_cd = maxf(_jump_cd - delta, 0.0)
 	_heavy_cd = maxf(_heavy_cd - delta, 0.0)
@@ -334,11 +496,14 @@ func _time_to_impact(bolt: Node3D, chest: Vector3) -> float:
 func _handle_threat(bolt: Node3D, tti: float, delta: float) -> void:
 	var id := bolt.get_instance_id()
 	if not _bolt_plans.has(id):
+		var prof := get_personality_profile()
+		var p_deflect := float(prof["perfect_deflect"])
+		var p_block := float(prof["block_chance"])
 		var r := _rng.randf()
 		var choice := "none"
-		if r < PERFECT_DEFLECT_CHANCE:
+		if r < p_deflect:
 			choice = "tap"
-		elif r < PERFECT_DEFLECT_CHANCE + BLOCK_CHANCE:
+		elif r < p_deflect + p_block:
 			choice = "hold"
 		_bolt_plans[id] = {"choice": choice, "done": false, "expire": _time + 3.0}
 		_recent_threats += 1.0
@@ -373,6 +538,56 @@ func _handle_threat(bolt: Node3D, tti: float, delta: float) -> void:
 			plan["done"] = true
 
 
+## Smart Perfect-Deflect target redirect: bends deflected bolts into uncovered or flanking Clones!
+func pick_deflect_redirect_target(bolt: Node3D, force_redirect: bool = false) -> Node3D:
+	if jedi == null or not is_instance_valid(jedi):
+		return null
+	var orig_shooter: Node = null
+	if bolt != null and is_instance_valid(bolt):
+		var os: Variant = bolt.get("original_shooter")
+		orig_shooter = os as Node if (os is Node and is_instance_valid(os)) else (bolt.get("shooter") as Node)
+	var orig_covered := orig_shooter != null and orig_shooter.has_method("is_in_cover") and bool(orig_shooter.call("is_in_cover"))
+	var prof := get_personality_profile()
+	var chance := float(prof["redirect_chance"])
+	if orig_covered:
+		chance = minf(1.0, chance + 0.25)
+	if not force_redirect and _rng.randf() > chance:
+		return null
+	var my_pos := jedi.global_position
+	var fwd := jedi.get_facing_direction()
+	if fwd.length_squared() < 0.001:
+		fwd = Vector3.FORWARD
+	var best: Node3D = null
+	var best_score := -INF
+	for t in _scan_troopers():
+		if t == orig_shooter and not orig_covered:
+			continue
+		var d := my_pos.distance_to(t.global_position)
+		if d < 1.5 or d > DEFLECT_REDIRECT_RANGE:
+			continue
+		var to_t := _flat(t.global_position - my_pos)
+		if to_t == Vector3.ZERO or to_t.dot(fwd) < DEFLECT_REDIRECT_CONE_COS:
+			continue
+		if not _has_los(t):
+			continue
+		var in_cov := t.has_method("is_in_cover") and bool(t.call("is_in_cover"))
+		var score := 25.0 - d * 0.45
+		if not in_cov:
+			score += 18.0 # Strongly punish exposed / flanking Troopers!
+		else:
+			score -= 12.0
+		var t_ai := t.get_node_or_null("TrooperAI")
+		if t_ai != null and t_ai.has_method("get_squad_role_name") and str(t_ai.call("get_squad_role_name")) == "FLANKER":
+			score += 8.0
+		var hp_v: Variant = t.get("health")
+		if hp_v != null and float(hp_v) < 60.0:
+			score += 4.0
+		if score > best_score:
+			best_score = score
+			best = t
+	return best
+
+
 func chest_to(n: Node3D) -> Vector3:
 	return n.global_position - (jedi.global_position + Vector3.UP * 1.2)
 
@@ -394,7 +609,8 @@ func _think() -> void:
 	_update_cluster()
 	var hp_ratio := jedi.health / maxf(jedi.max_health, 1.0)
 	var phase := BattleDirectorScript.get_phase()
-	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0))
+	var prof := get_personality_profile()
+	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0)) * float(prof["force_cd_scale"])
 
 	# Hard exclusion: AI Jedi never enter or linger on the LAAT Landing Pad / active dropship LZs.
 	if _is_in_laat_zone(jedi.global_position):
@@ -417,6 +633,15 @@ func _think() -> void:
 	match state:
 		State.PUSH_CHARGE, State.PULL_FOLLOWUP, State.FORCE_LIFT:
 			return # Committed actions finish in _act.
+		State.HIGH_GROUND:
+			if _state_t < HIGH_GROUND_HOLD_MAX + 2.4:
+				return
+			_set_state(State.HUNT)
+		State.RESCUE_ALLY:
+			if _rescue_ally != null and is_instance_valid(_rescue_ally) and not _is_dead(_rescue_ally) and _state_t < 4.5:
+				return
+			_rescue_ally = null
+			_set_state(State.HUNT)
 		State.HIDE_AMBUSH:
 			return # Ambush detection and triggers run every frame in _act_hide_ambush.
 		State.RETREAT:
@@ -436,16 +661,26 @@ func _think() -> void:
 			if _state_t < FLANK_TIME and target != null and _dist(target) > MELEE_RANGE + 1.5:
 				return
 
+	# Jedi Partner Synergy: rush to rescue a wounded (< 45% HP) surrounded ally Jedi!
+	var distressed := _find_distressed_ally_jedi(hp_ratio)
+	if distressed != null:
+		_rescue_ally = distressed
+		_rescue_cd = RESCUE_ALLY_COOLDOWN
+		_set_state(State.RESCUE_ALLY)
+		return
+
 	# During QUIET_HUNT or when wounded (< 55% HP) with space to disengage, slip into stealth ambush.
 	var nearest_d := _dist(target) if target != null else INF
-	var is_stealth_type := (personality == Personality.ARCHIVIST_STALKER or personality == Personality.SHADOW_LURKER)
+	var is_stealth_type := (personality == Personality.ARCHIVIST_STALKER or personality == Personality.SHADOW_LURKER or _archives_stealth_affinity)
 	var want_hide := false
 	if _hide_cd <= 0.0:
 		if is_stealth_type and (target == null or nearest_d > 16.0 or (phase == BattleDirectorScript.Phase.QUIET_HUNT and nearest_d > 10.5)):
 			want_hide = true
-		elif phase == BattleDirectorScript.Phase.QUIET_HUNT and nearest_d > 15.0:
+		elif phase == BattleDirectorScript.Phase.QUIET_HUNT and personality != Personality.GUARDIAN and nearest_d > 15.0:
 			want_hide = true
-		elif hp_ratio < STEALTH_HP_THRESHOLD and nearest_d > 10.0:
+		elif hp_ratio < STEALTH_HP_THRESHOLD and personality != Personality.GUARDIAN and nearest_d > 10.0:
+			want_hide = true
+		elif hp_ratio < 0.35 and nearest_d > 12.0:
 			want_hide = true
 	if want_hide:
 		var spot := _pick_hiding_spot()
@@ -455,19 +690,33 @@ func _think() -> void:
 			_set_state(State.HIDE_AMBUSH)
 			return
 
-	if hp_ratio < RETREAT_HP_RATIO and _retreat_cd <= 0.0 and target != null and nearest_d < 18.0:
+	# Vertical Acrobatics: leap onto an elevated gallery / balcony perch under heavy crossfire!
+	if _high_ground_cd <= 0.0 and (_recent_threats >= 2.6 or _count_troopers_within(22.0) >= 3):
+		var perch := _pick_high_ground_perch()
+		if not perch.is_empty() and _rng.randf() < float(prof["high_ground_bias"]):
+			_perch_spot = perch
+			_perch_arrived = false
+			_perch_hold_t = 0.0
+			_pending_drop_heavy = false
+			_high_ground_cd = HIGH_GROUND_COOLDOWN
+			_set_state(State.HIGH_GROUND)
+			return
+
+	var retreat_thresh := float(prof["retreat_hp"])
+	if hp_ratio < retreat_thresh and _retreat_cd <= 0.0 and target != null and nearest_d < 18.0:
 		_retreat_goal = _pick_retreat_point()
 		_retreat_cd = RETREAT_COOLDOWN
 		_set_state(State.RETREAT)
 		return
-	if _cluster_count >= PUSH_CLUSTER_COUNT and _push_cd <= 0.0:
+	var push_min_cluster := 2 if (personality == Personality.CONSULAR) else PUSH_CLUSTER_COUNT
+	if _cluster_count >= push_min_cluster and _push_cd <= 0.0:
 		_push_dir = _flat(_cluster_center - jedi.global_position)
 		_push_released = false
 		_set_state(State.PUSH_CHARGE)
 		return
 
-	# Force-Lift & Throw: strongly prioritizes Clone Troopers entrenched in cover at 4.5..14.5 m.
-	var lift_cand := _pick_force_lift_target()
+	# Force-Lift & Object Telekinesis: Consulars aggressively hurl PhysicsProp crates/debris & entrenched Clones!
+	var lift_cand := _pick_force_lift_or_prop_target(float(prof["prop_throw_bias"]))
 	if lift_cand != null:
 		_start_force_lift(lift_cand, cd_scale)
 		return
@@ -509,8 +758,149 @@ func _set_state(s: State) -> void:
 	if s == State.HIDE_AMBUSH:
 		_set_block(false)
 		_set_saber(false)
-	elif s == State.MELEE or s == State.HUNT or s == State.PULL_FOLLOWUP or s == State.PUSH_CHARGE or s == State.FORCE_LIFT:
+	elif s == State.MELEE or s == State.HUNT or s == State.PULL_FOLLOWUP or s == State.PUSH_CHARGE or s == State.FORCE_LIFT or s == State.RESCUE_ALLY or s == State.HIGH_GROUND:
 		_set_saber(true)
+
+
+func _count_troopers_within(radius: float) -> int:
+	var r2 := radius * radius
+	var my_pos := jedi.global_position
+	var n := 0
+	for t in _get_troopers():
+		if t.global_position.distance_squared_to(my_pos) <= r2:
+			n += 1
+	return n
+
+
+## Picks either a throwable PhysicsProp (object telekinesis) or a Clone Trooper to Force-Lift.
+func _pick_force_lift_or_prop_target(prop_bias: float) -> Node3D:
+	if _lift_cd > 0.0:
+		return null
+	var force_sys = jedi.get("force")
+	if force_sys == null or not is_instance_valid(force_sys):
+		return null
+	if float(force_sys.get("force_energy")) < FORCE_LIFT_MIN_ENERGY:
+		return null
+	if force_sys.has_method("is_grabbing") and bool(force_sys.call("is_grabbing")):
+		return null
+	if force_sys.has_method("is_holding") and bool(force_sys.call("is_holding")):
+		return null
+	var trooper_cand := _pick_force_lift_target()
+	var prop_cand := _pick_prop_throw_target()
+	if prop_cand != null:
+		if trooper_cand == null:
+			return prop_cand
+		# Prefer throwing a nearby prop into entrenched / clustered Troopers weighted by blade personality (Green Consular loves props!).
+		var prefer_prop := _rng.randf() < (prop_bias * 0.65)
+		if prefer_prop:
+			return prop_cand
+	return trooper_cand
+
+
+## Finds a nearby throwable PhysicsProp with a living Clone Trooper target in hurling range.
+func _pick_prop_throw_target() -> Node3D:
+	var troopers := _get_troopers()
+	if troopers.is_empty():
+		return null
+	var my_pos := jedi.global_position
+	var best_prop: Node3D = null
+	var best_score := INF
+	for n in get_tree().get_nodes_in_group("physics_prop"):
+		var p := n as Node3D
+		if p == null or not is_instance_valid(p) or not p.is_inside_tree():
+			continue
+		if not ("is_force_throwable" in p and bool(p.get("is_force_throwable"))):
+			continue
+		if "is_force_grabbed" in p and bool(p.get("is_force_grabbed")):
+			continue
+		if "mass" in p and float(p.get("mass")) > PROP_THROW_MAX_MASS:
+			continue
+		var d := my_pos.distance_to(p.global_position)
+		if d < PROP_THROW_MIN_RANGE or d > PROP_THROW_MAX_RANGE:
+			continue
+		if not _has_los(p):
+			continue
+		# Ensure there is a viable Clone Trooper within throw distance of the prop.
+		var best_t_dist := INF
+		var has_covered_t := false
+		for t in troopers:
+			var td := p.global_position.distance_to(t.global_position)
+			if td <= PROP_THROW_TARGET_RANGE and td >= 2.2:
+				if td < best_t_dist:
+					best_t_dist = td
+				if t.has_method("is_in_cover") and bool(t.call("is_in_cover")):
+					has_covered_t = true
+		if best_t_dist == INF:
+			continue
+		var score := d + best_t_dist * 0.35 - (5.5 if has_covered_t else 0.0)
+		if score < best_score:
+			best_score = score
+			best_prop = p
+	return best_prop
+
+
+## Finds a nearby elevated gallery / balcony perch to break crossfire and set up an Aerial Heavy Drop.
+func _pick_high_ground_perch() -> Dictionary:
+	if level == null or not level.has_method("get_high_ground_perches"):
+		return {}
+	var perches: Array = level.call("get_high_ground_perches")
+	if perches.is_empty():
+		return {}
+	var my_pos := jedi.global_position
+	var troopers := _get_troopers()
+	var best: Dictionary = {}
+	var best_score := INF
+	for raw in perches:
+		if not (raw is Dictionary):
+			continue
+		var p: Dictionary = raw
+		var ppos: Vector3 = p.get("pos", Vector3.ZERO)
+		if _is_in_laat_zone(ppos):
+			continue
+		var dy := ppos.y - my_pos.y
+		var flat_d := _flat_dist(my_pos, ppos)
+		if dy < 1.1 or dy > 5.5 or flat_d > 16.0:
+			continue
+		var occupied := false
+		for t in troopers:
+			if t.global_position.distance_squared_to(ppos) < 9.0:
+				occupied = true
+				break
+		if occupied:
+			continue
+		var score := flat_d + absf(dy - 3.6) * 0.8
+		if score < best_score:
+			best_score = score
+			best = p
+	return best
+
+
+## Partner Synergy: finds a wounded (< 45% HP) ally Jedi surrounded by >= 2 Clone Troopers.
+func _find_distressed_ally_jedi(my_hp_ratio: float) -> Node3D:
+	if _rescue_cd > 0.0 or my_hp_ratio < RESCUE_ALLY_MIN_SELF_HP:
+		return null
+	var my_pos := jedi.global_position
+	var troopers := _get_troopers()
+	var best_ally: Node3D = null
+	var best_d := RESCUE_ALLY_RANGE
+	for other in get_tree().get_nodes_in_group("jedi"):
+		var ally := other as CharacterBase
+		if ally == null or ally == jedi or not is_instance_valid(ally) or ally.is_dead:
+			continue
+		var ally_hp := ally.health / maxf(ally.max_health, 1.0)
+		if ally_hp >= RESCUE_ALLY_HP_RATIO:
+			continue
+		var d := my_pos.distance_to(ally.global_position)
+		if d > best_d or _is_in_laat_zone(ally.global_position):
+			continue
+		var threat_count := 0
+		for t in troopers:
+			if t.global_position.distance_squared_to(ally.global_position) <= RESCUE_ALLY_THREAT_RADIUS * RESCUE_ALLY_THREAT_RADIUS:
+				threat_count += 1
+		if threat_count >= 2:
+			best_d = d
+			best_ally = ally
+	return best_ally
 
 
 func _pick_force_lift_target() -> Node3D:
@@ -561,10 +951,15 @@ func _pick_force_lift_target() -> Node3D:
 func _start_force_lift(lift_cand: Node3D, cd_scale: float = 1.0) -> bool:
 	var hold_t := _rng.randf_range(FORCE_LIFT_HOLD_MIN, FORCE_LIFT_HOLD_MAX)
 	var lift_h := _rng.randf_range(FORCE_LIFT_HEIGHT_MIN, FORCE_LIFT_HEIGHT_MAX)
+	var is_prop := lift_cand.is_in_group("physics_prop")
+	if is_prop:
+		hold_t = _rng.randf_range(0.55, 0.95)
+		lift_h = 2.0
 	_lift_target = lift_cand
 	_lift_early_throw = false
 	_damaged_during_lift = false
-	target = lift_cand
+	if not is_prop:
+		target = lift_cand
 	var aim := _aim_dir_to(lift_cand)
 	_set_aim_dir(aim)
 	_face(lift_cand.global_position, false)
@@ -614,7 +1009,7 @@ func _pick_hiding_spot() -> Dictionary:
 		var spos: Vector3 = spot.get("pos", Vector3.ZERO)
 		var score := my_pos.distance_to(spos)
 		match personality:
-			Personality.ARCHIVIST_STALKER:
+			Personality.ARCHIVIST_STALKER, Personality.CONSULAR:
 				if zone == "archives":
 					score -= 60.0
 					if absf(spos.y - my_pos.y) < 1.5:
@@ -627,6 +1022,8 @@ func _pick_hiding_spot() -> Dictionary:
 			_:
 				if zone == "archives" or zone == "map_room" or zone == "west_sanctum":
 					score -= 8.0
+		if not _last_hide_spot_id.is_empty() and sid == _last_hide_spot_id:
+			score += 85.0 # Never reuse the exact same hiding spot back-to-back!
 		if claimed_ids.has(sid):
 			score += 50.0
 		# Avoid sanctuaries where a clone trooper is already standing right inside.
@@ -666,7 +1063,8 @@ func _choose_target() -> Node3D:
 		if t == target:
 			score -= 2.5
 		if _is_isolated(t):
-			score -= 2.0
+			var is_stealth_hunter := (personality == Personality.SHADOW_LURKER or personality == Personality.ARCHIVIST_STALKER or _archives_stealth_affinity)
+			score -= 6.0 if is_stealth_hunter else 2.0
 		var hp = t.get("health")
 		if hp != null and float(hp) < 50.0:
 			score -= 1.5
@@ -752,6 +1150,10 @@ func _act(delta: float) -> void:
 			_act_pull_followup(delta)
 		State.FORCE_LIFT:
 			_act_force_lift(delta)
+		State.HIGH_GROUND:
+			_act_high_ground(delta)
+		State.RESCUE_ALLY:
+			_act_rescue_ally(delta)
 		State.HIDE_AMBUSH:
 			_act_hide_ambush(delta)
 		State.RETREAT:
@@ -774,7 +1176,8 @@ func _act_hunt(_delta: float) -> void:
 		var zig := goal + Vector3.UP.cross(to_t).normalized() * sin(_time * 2.4) * 3.0
 		if not _is_in_laat_zone(zig):
 			goal = zig
-	_move_to(goal, d > 5.0)
+	var prof := get_personality_profile()
+	_move_to(goal, d > float(prof["sprint_dist"]))
 
 
 func _act_melee(_delta: float) -> void:
@@ -790,16 +1193,20 @@ func _act_melee(_delta: float) -> void:
 		_move_dir(_flat(target.global_position - jedi.global_position), false, 0.5)
 	if _holding_block or _combo_t > 0.0:
 		return
-	if _combo_count == 0 and _heavy_cd <= 0.0 and _rng.randf() < HEAVY_CHANCE:
+	var prof := get_personality_profile()
+	var heavy_ch := float(prof["heavy_chance"])
+	var heavy_cd_s := float(prof["heavy_cd_scale"])
+	var combo_pause := float(prof["combo_pause"])
+	if _combo_count == 0 and _heavy_cd <= 0.0 and _rng.randf() < heavy_ch:
 		_cmd("ai_heavy_attack", [])
-		_heavy_cd = HEAVY_COOLDOWN
-		_combo_t = 0.9
+		_heavy_cd = HEAVY_COOLDOWN * heavy_cd_s
+		_combo_t = 0.82
 		return
 	_cmd("ai_light_attack", [])
 	_combo_count += 1
 	if _combo_count >= 3:
 		_combo_count = 0
-		_combo_t = COMBO_PAUSE + _rng.randf_range(0.0, 0.25)
+		_combo_t = combo_pause + _rng.randf_range(0.0, 0.22)
 	else:
 		_combo_t = LIGHT_GAP + _rng.randf_range(0.0, 0.06)
 
@@ -810,7 +1217,7 @@ func _act_push(_delta: float) -> void:
 		aim = ((_cluster_center + Vector3.UP * 1.0) - (jedi.global_position + Vector3.UP * 1.2)).normalized()
 	_face(jedi.global_position + _push_dir)
 	_set_aim_dir(aim)
-	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0))
+	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0)) * float(get_personality_profile()["force_cd_scale"])
 	if jedi.has_method("ai_force_push_charged"):
 		if not _push_released:
 			_push_released = true
@@ -903,6 +1310,105 @@ func _compute_lift_throw_dir(grabbed: Node3D) -> Vector3:
 	return best_wall_dir
 
 
+func _act_high_ground(delta: float) -> void:
+	if _perch_spot.is_empty():
+		_set_state(State.HUNT)
+		return
+	var ppos: Vector3 = _perch_spot.get("pos", jedi.global_position)
+	var flat_d := _flat_dist(jedi.global_position, ppos)
+	var dy := ppos.y - jedi.global_position.y
+	if _pending_drop_heavy:
+		if target != null and is_instance_valid(target) and not _is_dead(target):
+			_face(target.global_position, false)
+			_move_dir(_flat(target.global_position - jedi.global_position), true, 1.0)
+			if _dist(target) <= 3.2 or jedi.is_on_floor():
+				_cmd("ai_heavy_attack", [])
+				_heavy_cd = HEAVY_COOLDOWN * float(get_personality_profile()["heavy_cd_scale"])
+				_pending_drop_heavy = false
+				_perch_spot = {}
+				_set_state(State.MELEE if _dist(target) <= MELEE_EXIT_RANGE else State.HUNT)
+				return
+		elif jedi.is_on_floor():
+			_pending_drop_heavy = false
+			_perch_spot = {}
+			_set_state(State.HUNT)
+			return
+		return
+	if not _perch_arrived:
+		if absf(dy) <= 1.25 and flat_d <= 2.4:
+			_perch_arrived = true
+			_perch_hold_t = 0.0
+		else:
+			if dy > 1.0 and flat_d <= 9.0 and _jump_cd <= 0.0 and jedi.is_on_floor():
+				_force_jump(clampf((dy + 1.2) / 4.8, 0.55, 1.0))
+			_move_to(ppos, true)
+			if _state_t > 2.6:
+				_perch_spot = {}
+				_set_state(State.HUNT)
+		return
+	# Perched on high ground: recover briefly while watching for a Clone Trooper below for an Aerial Heavy Drop!
+	_perch_hold_t += delta
+	var drop_target: Node3D = null
+	var best_d := HIGH_GROUND_DROP_RANGE
+	for t in _get_troopers():
+		var fd := _flat_dist(jedi.global_position, t.global_position)
+		if fd <= best_d and t.global_position.y < jedi.global_position.y - 0.8:
+			best_d = fd
+			drop_target = t
+	if drop_target != null and _perch_hold_t >= 0.45:
+		target = drop_target
+		_face(drop_target.global_position, false)
+		_move_dir(_flat(drop_target.global_position - jedi.global_position), true, 1.0)
+		if jedi.is_on_floor() and _jump_cd <= 0.0:
+			_force_jump(0.35)
+		_pending_drop_heavy = true
+		return
+	if target != null and is_instance_valid(target):
+		_face(target.global_position)
+	if _perch_hold_t >= HIGH_GROUND_HOLD_MAX:
+		_perch_spot = {}
+		_set_state(State.HUNT)
+
+
+func _act_rescue_ally(_delta: float) -> void:
+	if _rescue_ally == null or not is_instance_valid(_rescue_ally) or _is_dead(_rescue_ally):
+		_rescue_ally = null
+		_set_state(State.HUNT)
+		return
+	var ally_pos := _rescue_ally.global_position
+	var threat_sum := Vector3.ZERO
+	var threat_n := 0
+	var nearest_attacker: Node3D = null
+	var nearest_d := INF
+	for t in _get_troopers():
+		if t.global_position.distance_squared_to(ally_pos) <= RESCUE_ALLY_THREAT_RADIUS * RESCUE_ALLY_THREAT_RADIUS:
+			threat_sum += t.global_position
+			threat_n += 1
+			var d := _dist(t)
+			if d < nearest_d:
+				nearest_d = d
+				nearest_attacker = t
+	if threat_n == 0 or nearest_attacker == null:
+		_rescue_ally = null
+		_set_state(State.HUNT)
+		return
+	target = nearest_attacker
+	var center := threat_sum / float(threat_n)
+	var dist_to_cluster := jedi.global_position.distance_to(center)
+	if dist_to_cluster <= 9.0 and _push_cd <= 2.5:
+		# Unleash Force Push to blast Troopers off the wounded partner Jedi!
+		_push_dir = _flat(center - jedi.global_position)
+		_push_released = false
+		_rescue_ally = null
+		_set_state(State.PUSH_CHARGE)
+		return
+	if nearest_d <= MELEE_RANGE:
+		_rescue_ally = null
+		_set_state(State.MELEE)
+		return
+	_move_to(center, true)
+
+
 func _act_hide_ambush(_delta: float) -> void:
 	# Keep blade extinguished in shadows until the explosive ambush moment.
 	_set_saber(false)
@@ -960,13 +1466,15 @@ func _trigger_ambush(intruder: Node3D) -> void:
 	_ambush_intruder = null
 	_flashlight_spotted_by = null
 	_hide_arrived = false
+	if not _hide_spot.is_empty():
+		_last_hide_spot_id = str(_hide_spot.get("id", ""))
 	_hide_cd = HIDE_AMBUSH_COOLDOWN
 	target = intruder
 	# Snap-hiss lightsaber ignition + explosive Force opener!
 	_set_saber(true)
 	BattleDirectorScript.report_event("ambush", jedi.global_position)
 	var d := _dist(intruder)
-	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0))
+	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0)) * float(get_personality_profile()["force_cd_scale"])
 	_face(intruder.global_position, false)
 	_set_aim_dir(_aim_dir_to(intruder))
 	if d >= FORCE_LIFT_MIN_RANGE and d <= FORCE_LIFT_MAX_RANGE and _lift_cd <= 0.0:
@@ -1029,6 +1537,8 @@ func _act_flank(_delta: float) -> void:
 		goal = Vector3(0.0, 0.1, 32.0)
 	if _dist(target) < 8.0:
 		_set_saber(true)
+	elif _in_dark(jedi.global_position) and (personality == Personality.SHADOW_LURKER or personality == Personality.ARCHIVIST_STALKER or _archives_stealth_affinity):
+		_set_saber(false)
 	if jedi.global_position.distance_to(goal) < 2.0 or _dist(target) < 6.0:
 		_move_to(target.global_position, true)
 	else:

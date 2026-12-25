@@ -2,7 +2,27 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.14.1`
+**Current Version:** `1.15.0`
+
+## Highlights in `v1.15.0`
+
+- **Canon Lightsaber Blade-Color-Coupled Jedi Personalities (`jedi_ai.gd`, `temple_level.gd`):** Every AI Jedi's tactical fighting style is now directly coupled to their lightsaber blade color:
+  - **Blue / Orange / Red / Magenta → `GUARDIAN`:** Aggressive frontline saber duelist with faster heavy cleave cooldowns (`0.75×`, `0.66×` for ruthless variants), tighter combo pauses, early closing sprints, and high tenacity.
+  - **Green → `CONSULAR`:** Force & telekinesis specialist (`0.62×` Force cooldowns, `0.90` object-throw priority) dominating mid-range with Force Pull → Saber Stab, Force Push, and hurled Temple debris/crates (with Archives sanctuary stealth affinity in `QUIET_HUNT`).
+  - **Yellow → `SENTINEL`:** Precision Temple Guard counter-duelist with the highest timed Perfect Deflect rate (`54%`), highest Smart Deflect Target Redirect (`84%`), and highest vertical balcony/perch agility (`92%`).
+  - **White → `SHADOW_LURKER`:** Agile shadow ambusher patrolling dark sanctuaries (Black Vault / Cloisters) with retracted blade, hunting isolated stragglers and rotating hiding spots without ever repeating back-to-back.
+- **5 New AAA Jedi AI Tactical Systems (`jedi_ai.gd`, `jedi_controller.gd`, `blaster_bolt.gd`, `temple_level.gd`):**
+  - **Object Telekinesis:** AI Jedi actively scan nearby throwable `PhysicsProp` crates, debris, and wreckage (`1.8..12.5 m`) and Force-Grip/hurl them straight into entrenched Clone cover and clusters.
+  - **Vertical High-Ground Perches & Aerial Heavy Drops (`HIGH_GROUND`):** Added 11 collider-verified elevated perches across Archives balconies, Council bridges, Hangar mezzanines, and Black Vault landings — Jedi Force-Jump onto perches under heavy crossfire, recover briefly, and dive down with an Aerial Heavy Drop attack onto passing Troopers.
+  - **Smart Deflect Target Redirect:** Perfect-deflected bolts from AI Jedi intelligently bend toward exposed or flanking Clone Troopers inside a `58°` forward cone instead of harmlessly bouncing into a covered shooter's wall.
+  - **Jedi Partner Synergy (`RESCUE_ALLY`):** Healthy Jedi (`>= 52% HP`) detect wounded allied Jedi (`< 45% HP`) surrounded by `>= 2` Troopers, sprint in, and blast attackers clear with a rescue Force Push.
+  - **Non-Repeating Stealth Sanctuary Rotation:** Tracks `_last_hide_spot_id` so stealth Jedi rotate cleanly across Temple hiding spots, extinguish their blade in dark wings, and prioritize lone straggler Clones.
+- **5 New AAA 501st Clone Trooper AI Tactical Systems (`trooper_ai.gd`, `trooper_controller.gd`, `blaster_bolt.gd`):**
+  - **Anti-Jedi Crossfire Squad Roles (`SUPPRESSOR` / `FLANKER` / `BREACHER`):** Per-target squad coordination assigns `1–2 SUPPRESSOR`s (holding cover with pinning bursts to drain Jedi block stamina) and `2 FLANKER`s actively orbiting `90°–150°` around the Jedi's frontal deflect cone.
+  - **Perfect-Deflect Split-Timing & Automatic DC-17 Sidearm Draw:** Nearby Troopers (`<= 18 m`) react to Jedi Perfect Deflects with staggered irregular 2-round bursts, and automatically draw their **DC-17 blaster pistol** whenever their **DC-15S** overheats — swapping back to DC-15S once cooled.
+  - **Breach & Clear Dark-Zone Flashlight Sweeps:** 2-man patrol teams sweeping dark sectors and the Archives smoothly arc the lead Trooper's flashlight across `±35°` ahead while the partner holds rear-flank overwatch aimed into the beam.
+  - **Force-Threat Scatter & Ally Rescue Reflex:** Troopers caught inside a charging Jedi's Force Push funnel immediately execute a perpendicular combat roll out of the cone; Troopers spotting a squadmate held in Force Grip immediately focus fire on the lifting Jedi to interrupt the lift.
+  - **Tactical Fighting Retreat / Regroup (`REGROUP`):** Isolated Troopers witnessing `>= 2` nearby squad casualties (`< 2` living allies within `12 m`) perform a firing withdrawal toward the nearest living 501st cluster instead of suicidally solo-charging Jedi.
 
 ## Highlights in `v1.14.1`
 

@@ -203,6 +203,7 @@ var _next_respawn_uid: int = 0
 var _peer_assigned_actor: Dictionary = {}
 var _battle_director: Node = null
 var _jedi_hiding_spots: Array[Dictionary] = []
+var _high_ground_perches: Array[Dictionary] = []
 var _patrol_waypoints: Array[Dictionary] = []
 
 var _jedi_scene: PackedScene
@@ -444,6 +445,10 @@ func get_cover_anchors_in_radius(pos: Vector3, radius: float) -> Array[Vector3]:
 
 func get_jedi_hiding_spots() -> Array[Dictionary]:
 	return _jedi_hiding_spots.duplicate(true)
+
+
+func get_high_ground_perches() -> Array[Dictionary]:
+	return _high_ground_perches.duplicate(true)
 
 
 func get_patrol_waypoints() -> Array[Dictionary]:
@@ -1013,6 +1018,7 @@ func _load_layout_data() -> void:
 
 	_add_architectural_cover_anchors()
 	_populate_jedi_hiding_spots()
+	_populate_high_ground_perches()
 	_populate_patrol_waypoints()
 
 
@@ -1506,6 +1512,23 @@ func _validate_jedi_hiding_spots_on_navmesh() -> void:
 		if absf(snapped.y - orig.y) <= 1.0 and Vector2(snapped.x - orig.x, snapped.z - orig.z).length() <= 2.2:
 			spot["pos"] = snapped
 			_jedi_hiding_spots[i] = spot
+
+
+func _populate_high_ground_perches() -> void:
+	# Elevated vantage ledges & galleries verified clear of walls and excluded from the East LAAT Pad.
+	_high_ground_perches = [
+		{"id": "archives_north_balcony_w", "zone": "archives", "pos": Vector3(32.8, 4.6, -8.0), "drop_dir": Vector3(0.0, 0.0, 1.0)},
+		{"id": "archives_north_balcony_e", "zone": "archives", "pos": Vector3(41.5, 4.6, -7.8), "drop_dir": Vector3(0.0, 0.0, 1.0)},
+		{"id": "archives_south_balcony_w", "zone": "archives", "pos": Vector3(32.8, 4.6, 8.0), "drop_dir": Vector3(0.0, 0.0, -1.0)},
+		{"id": "archives_south_balcony_e", "zone": "archives", "pos": Vector3(41.5, 4.6, 7.8), "drop_dir": Vector3(0.0, 0.0, -1.0)},
+		{"id": "council_north_bridge", "zone": "council", "pos": Vector3(0.0, 1.25, -44.5), "drop_dir": Vector3(0.0, 0.0, 1.0)},
+		{"id": "council_dais_west", "zone": "council", "pos": Vector3(-4.2, 1.25, -48.0), "drop_dir": Vector3(0.4, 0.0, 0.9).normalized()},
+		{"id": "council_dais_east", "zone": "council", "pos": Vector3(4.2, 1.25, -48.0), "drop_dir": Vector3(-0.4, 0.0, 0.9).normalized()},
+		{"id": "hangar_mezzanine_center", "zone": "hangar", "pos": Vector3(82.0, 4.6, 0.0), "drop_dir": Vector3(1.0, 0.0, 0.0)},
+		{"id": "hangar_mezzanine_north", "zone": "hangar", "pos": Vector3(82.0, 4.6, -12.0), "drop_dir": Vector3(1.0, 0.0, 0.0)},
+		{"id": "hangar_mezzanine_south", "zone": "hangar", "pos": Vector3(82.0, 4.6, 12.0), "drop_dir": Vector3(1.0, 0.0, 0.0)},
+		{"id": "black_vault_upper_landing", "zone": "black_vault", "pos": Vector3(-59.5, -3.4, 4.0), "drop_dir": Vector3(1.0, 0.0, 0.2).normalized()},
+	]
 
 
 func _populate_patrol_waypoints() -> void:
@@ -3275,10 +3298,27 @@ func _start_new_match() -> void:
 	var player_is_jedi: bool = (GameConfig.preferred_team == "jedi")
 
 	# Spawn 4 Jedi with deterministic names Jedi_0..Jedi_3 across Host & Clients.
+	# Canon blade-color-coupled defender squad: Blue Guardian, Green Consular (Archives), Yellow Sentinel (Temple Guard), White Shadow Lurker (Black Vault).
+	var slot_blade_colors: Array[String] = [
+		"orange" if _rng.randf() < 0.15 else "blue",
+		"green",
+		"yellow",
+		"white",
+	]
 	for i in GameConfig.TOTAL_JEDI_SLOTS:
 		var is_local_player := player_is_jedi and i == 0
 		var spawn_data := _get_spawn_entry(_jedi_spawns, i, Vector3(float(i - 1) * 3.0, 0.1, -6.0))
 		var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local_player else GameConfig.generate_random_jedi_profile(_rng, GameConfig.npc_jedi_no_robes)
+		if not is_local_player:
+			profile["blade_color"] = slot_blade_colors[i % slot_blade_colors.size()]
+			if str(profile["blade_color"]) == "yellow":
+				profile["hilt"] = "sentinel"
+			elif str(profile["blade_color"]) == "green":
+				profile["hilt"] = "consular"
+			elif str(profile["blade_color"]) == "white":
+				profile["hilt"] = "slim"
+			else:
+				profile["hilt"] = "guardian"
 		var jedi := _spawn_jedi(spawn_data["pos"], float(spawn_data["yaw"]), profile, is_local_player, local_peer_id if is_local_player else 0, i, "Jedi_%d" % i)
 		if is_local_player and jedi != null:
 			_peer_assigned_actor[local_peer_id] = jedi
@@ -3715,7 +3755,8 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_u
 	var is_local_unit := is_human_unit and (not NetworkManager.is_online or peer_id == local_peer_id)
 	jedi.name = forced_name if not forced_name.is_empty() else "Jedi_%d" % slot_idx
 	_preconfigure_character(jedi, "jedi", is_human_unit, is_local_unit, peer_id)
-	if not is_human_unit and (slot_idx % 4 == 1 or slot_idx % 4 == 3) and "ignite_on_spawn" in jedi:
+	var blade_color_id := str(profile.get("blade_color", "blue")).strip_edges().to_lower()
+	if not is_human_unit and (blade_color_id == "white" or slot_idx % 4 == 1 or slot_idx % 4 == 3) and "ignite_on_spawn" in jedi:
 		jedi.set("ignite_on_spawn", false)
 	if "jedi_profile" in jedi:
 		jedi.set("jedi_profile", profile)
@@ -3736,8 +3777,11 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_u
 
 	if NetworkManager.is_authority() and not is_human_unit:
 		var ai_node := _attach_ai(jedi, _jedi_ai_script, "JediAI")
-		if ai_node != null and ai_node.has_method("configure_slot"):
-			ai_node.call("configure_slot", slot_idx)
+		if ai_node != null:
+			if ai_node.has_method("configure_from_blade_color"):
+				ai_node.call("configure_from_blade_color", blade_color_id, slot_idx)
+			elif ai_node.has_method("configure_slot"):
+				ai_node.call("configure_slot", slot_idx)
 
 	_jedi_nodes.append(jedi)
 	return jedi
@@ -3855,6 +3899,10 @@ func _on_actor_died(actor: Node, _killer: Node) -> void:
 		return
 	var pos := (actor as Node3D).global_position if (actor is Node3D and is_instance_valid(actor)) else Vector3.ZERO
 	BattleDirectorScript.report_event("kill", pos)
+	if actor != null and is_instance_valid(actor) and actor.is_in_group("trooper"):
+		if actor.get_node_or_null("TrooperAI") == null:
+			# Human Clone Trooper death: also alert nearby 501st AI squadmates for regroup logic.
+			TrooperAI.notify_ally_killed(pos)
 
 
 func _set_character_camera_active(unit: Node3D, active: bool) -> void:
