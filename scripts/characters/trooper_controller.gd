@@ -11,6 +11,7 @@ extends CharacterBase
 ##   Ctrl              Toggle crouch immediately (keyboard)
 ##   Square / F        DC-15S rifle-butt melee bash (1.8 m arc, 30 dmg, knockback)
 ##   Triangle / T      Tactical under-barrel flashlight ON/OFF
+##   L1 / D-Pad R / Q  Switch primary DC-15S carbine <-> DC-17 sidearm pistol (also 1 / 2)
 ##   D-Pad Down / V    First-person / third-person toggle
 ##   L3 / Shift        Sprint toggle
 ##
@@ -31,6 +32,9 @@ signal first_person_toggled(enabled: bool)
 signal cover_changed(active: bool, cover_type: String)
 signal combat_rolled(direction: Vector3)
 signal melee_swung()
+signal weapon_switched(weapon_id: String)
+signal weapon_overheated(weapon_id: String)
+signal weapon_cooled(weapon_id: String, result: String)
 
 const MODEL_PATH := "res://assets/characters/clone_501st.glb"
 const ANIM_LIB_PATH := "res://assets/animations/trooper_anim_lib.glb"
@@ -66,14 +70,42 @@ const SPRINT_TURN_RATE := 4.6
 const AIM_TURN_RATE := 8.8
 
 const FIRE_INTERVAL := 0.135
+const DC17_FIRE_INTERVAL := 0.115
+const DC17_DAMAGE := 14.0
 const HIP_SPREAD_DEG := 1.5
 const ADS_SPREAD_DEG := 0.5
 const FPV_ADS_SPREAD_DEG := 0.3
+const DC17_HIP_SPREAD_DEG := 1.1
+const DC17_ADS_SPREAD_DEG := 0.4
+const DC17_FPV_ADS_SPREAD_DEG := 0.25
+const DC17_AIM_SPEED := 1.88
 const AIM_RAY_LENGTH := 250.0
 const AIM_RAY_MASK := 1 | 2 | 4
 const AI_MAX_FIRE_ANGLE_DEG := 60.0
 const RECOIL_PITCH_DEG := 0.92
 const RECOIL_YAW_DEG := 0.38
+const DC17_RECOIL_PITCH_DEG := 0.62
+const DC17_RECOIL_YAW_DEG := 0.26
+const WEAPON_RIFLE := "dc15s"
+const WEAPON_PISTOL := "dc17"
+const WEAPON_SWAP_DURATION := 0.22
+const WEAPON_SWAP_LOCK_SEC := 0.14
+
+# Star Wars Battlefront II (2017) Blaster Overheat & Active/Super Cooling constants
+const DC15S_HEAT_PER_SHOT := 0.062
+const DC17_HEAT_PER_SHOT := 0.082
+const HEAT_COOL_DELAY_SEC := 0.72
+const DC15S_PASSIVE_COOL_RATE := 0.42
+const DC17_PASSIVE_COOL_RATE := 0.50
+const DC15S_OVERHEAT_COOLDOWN_SEC := 2.65
+const DC17_OVERHEAT_COOLDOWN_SEC := 2.15
+const MANUAL_FLUSH_DURATION_SEC := 0.85
+const COOL_BLUE_MIN := 0.44
+const COOL_BLUE_MAX := 0.58
+const COOL_GOLD_MIN := 0.18
+const COOL_GOLD_MAX := 0.30
+const SUPER_COOL_DURATION_SEC := 4.5
+const COOL_FAIL_PENALTY_SEC := 0.45
 
 const ROLL_SPEED := 7.6
 const ROLL_DURATION := 0.56
@@ -96,8 +128,17 @@ const FLASHLIGHT_COLOR := Color(0.92, 0.96, 1.0)
 
 const DC15S_LENGTH_M := 0.68
 const DC17_LENGTH_M := 0.24
+const DC15S_GRIP_LOCAL := Vector3(0.0, -0.010, 0.008)
+const DC15S_FOREND_LOCAL := Vector3(0.0, 0.056, -0.240)
+const DC17_GRIP_LOCAL := Vector3(0.0, 0.005, 0.008)
+const DC15S_RIGHT_PALM_LOCAL := Vector3(0.013, 0.065, 0.012)
+const DC15S_LEFT_PALM_LOCAL := Vector3(-0.011, 0.079, 0.014)
+const DC15S_TWO_HAND_MIN_DIST := 0.16
+const DC15S_TWO_HAND_MAX_DIST := 0.34
 const FPV_HIP_OFFSET := Vector3(0.17, -0.19, -0.42)
 const FPV_ADS_OFFSET := Vector3(0.0, -0.105, -0.34)
+const FPV_PISTOL_HIP_OFFSET := Vector3(0.15, -0.175, -0.36)
+const FPV_PISTOL_ADS_OFFSET := Vector3(0.0, -0.100, -0.28)
 const TPV_READY_OFFSET := Vector3(0.2, 1.3, -0.32)
 const DUST_COLOR := Color(0.62, 0.56, 0.48)
 const MUZZLE_FLASH_COLOR := Color(0.38, 0.7, 1.0)
@@ -121,6 +162,7 @@ var is_aiming: bool = false
 var flashlight_on: bool = false
 var in_cover: bool = false
 var is_rolling: bool = false
+var active_weapon: String = WEAPON_RIFLE
 var vr_rig: Node3D = null
 var _vr_wall_crouched: bool = false
 var _vr_two_hand_active: bool = false
@@ -139,12 +181,21 @@ var _climb_saved_mask: int = CHARACTER_COLLISION_MASK
 
 var _hand_attach: BoneAttachment3D = null
 var _weapon_pivot: Node3D = null
+var _rifle_align: Node3D = null
 var _weapon_model: Node3D = null
+var _pistol_align: Node3D = null
+var _pistol_model: Node3D = null
+var _rifle_muzzle_local: Vector3 = Vector3(0.0, 0.095, -0.53)
+var _rifle_light_local: Vector3 = Vector3(0.0, 0.066, -0.485)
+var _pistol_muzzle_local: Vector3 = Vector3(0.0, 0.0607, -0.2016)
+var _pistol_light_local: Vector3 = Vector3(0.0, 0.032, -0.155)
 var _muzzle: Marker3D = null
 var _flashlight: SpotLight3D = null
 var _muzzle_flash: OmniLight3D = null
 var _sidearm: Node3D = null
 var _holster_root: Node3D = null
+var _back_sling_root: Node3D = null
+var _pistol_pose_mod: SkeletonModifier3D = null
 var _bolt_scene: PackedScene = null
 
 var _model_node: Node3D = null
@@ -152,6 +203,9 @@ var _current_skin_id: String = ""
 var _current_skin_glb: String = ""
 
 var _fire_cd: float = 0.0
+var _weapon_swap_t: float = 0.0
+var _pistol_stance_blend: float = 0.0
+var _weapon_heat_state: Dictionary = {}
 var _kick: float = 0.0
 var _muzzle_flash_t: float = 0.0
 var _blind_fire_t: float = 0.0
@@ -207,6 +261,7 @@ func _ready() -> void:
 		if not is_in_group(g):
 			add_to_group(g)
 	_setup_weapons()
+	_init_weapon_heat_states()
 	_setup_systems()
 	if ResourceLoader.exists(BOLT_SCENE_PATH):
 		_bolt_scene = load(BOLT_SCENE_PATH) as PackedScene
@@ -412,7 +467,7 @@ func _rebuild_clone_model(entry: Dictionary, glb_path: String) -> void:
 
 
 func _teardown_weapons() -> void:
-	for n in [_weapon_pivot, _hand_attach, _holster_root]:
+	for n in [_weapon_pivot, _hand_attach, _holster_root, _back_sling_root, _pistol_pose_mod]:
 		if n == null or not is_instance_valid(n):
 			continue
 		var node := n as Node
@@ -423,7 +478,12 @@ func _teardown_weapons() -> void:
 	_weapon_pivot = null
 	_hand_attach = null
 	_holster_root = null
+	_back_sling_root = null
+	_pistol_pose_mod = null
+	_rifle_align = null
 	_weapon_model = null
+	_pistol_align = null
+	_pistol_model = null
 	_muzzle = null
 	_flashlight = null
 	_muzzle_flash = null
@@ -647,6 +707,7 @@ func _setup_weapons() -> void:
 	var align := Node3D.new()
 	align.name = "DC15SAlign"
 	_weapon_pivot.add_child(align)
+	_rifle_align = align
 	if ResourceLoader.exists(BLASTER_PATH):
 		var ps := load(BLASTER_PATH) as PackedScene
 		if ps != null:
@@ -680,6 +741,36 @@ func _setup_weapons() -> void:
 		var f_node := _weapon_model.find_child("Flashlight", true, false) as Node3D
 		if f_node != null:
 			light_pos = inv * f_node.global_position
+	_rifle_muzzle_local = muzzle_pos
+	_rifle_light_local = light_pos
+
+	# Hand-held DC-17 sidearm mounted on the same WeaponPivot (shown when active_weapon == "dc17").
+	var p_align := Node3D.new()
+	p_align.name = "DC17HandAlign"
+	p_align.visible = false
+	_weapon_pivot.add_child(p_align)
+	_pistol_align = p_align
+	var p_muzzle_pos := Vector3(0.0, 0.0607, -0.2016)
+	var p_light_pos := Vector3(0.0, 0.032, -0.155)
+	if ResourceLoader.exists(SIDEARM_PATH):
+		var ps_p := load(SIDEARM_PATH) as PackedScene
+		if ps_p != null:
+			_pistol_model = ps_p.instantiate() as Node3D
+			if _pistol_model != null:
+				_pistol_model.name = "DC17Hand"
+				p_align.add_child(_pistol_model)
+	_apply_weapon_alignment(p_align, pistol_cfg, DC17_LENGTH_M)
+	for key in ["muzzle_godot", "muzzle_offset", "muzzle"]:
+		if pistol_cfg.has(key):
+			p_muzzle_pos = p_align.transform * _vec3(pistol_cfg[key], p_muzzle_pos)
+			break
+	if _pistol_model != null:
+		var pm_node := _pistol_model.find_child("Muzzle", true, false) as Node3D
+		if pm_node != null:
+			p_muzzle_pos = inv * pm_node.global_position
+	p_light_pos = Vector3(p_muzzle_pos.x, p_muzzle_pos.y - 0.028, p_muzzle_pos.z + 0.045)
+	_pistol_muzzle_local = p_muzzle_pos
+	_pistol_light_local = p_light_pos
 
 	_muzzle = Marker3D.new()
 	_muzzle.name = "Muzzle"
@@ -713,6 +804,9 @@ func _setup_weapons() -> void:
 	_weapon_pivot.add_child(_muzzle_flash)
 
 	_setup_sidearm(pistol_cfg)
+	_setup_back_sling(rifle_cfg)
+	_setup_pistol_stance_modifier()
+	_apply_active_weapon_visuals()
 
 
 func _setup_sidearm(cfg: Dictionary) -> void:
@@ -758,6 +852,93 @@ func _setup_sidearm(cfg: Dictionary) -> void:
 		var mi := child as MeshInstance3D
 		if mi != null:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Magnetically slings the stowed DC-15S diagonally across the upper backplate when using the DC-17.
+func _setup_back_sling(cfg: Dictionary) -> void:
+	if not ResourceLoader.exists(BLASTER_PATH) or visual_root == null:
+		return
+	var ps := load(BLASTER_PATH) as PackedScene
+	if ps == null:
+		return
+	var sling := Node3D.new()
+	sling.name = "BackRifleSling"
+	# Model space (glTF): +Z forward, -Z back, +X left, +Y up. Lay rifle flat against upper backplate,
+	# stock over right shoulder (-X, +Y), barrel angled down-left (+X, -Y).
+	var bx := Vector3(0.0, 0.0, 1.0)
+	var bz := Vector3(-0.58, 0.815, 0.0).normalized()
+	var by := bz.cross(bx).normalized()
+	var desired := Transform3D(Basis(bx, by, bz).orthonormalized(), Vector3(-0.02, 1.38, -0.205))
+	var bone_name := ""
+	if skeleton != null:
+		for candidate in ["Spine2", "Spine1", "Spine"]:
+			if skeleton.find_bone(candidate) >= 0:
+				bone_name = candidate
+				break
+	if bone_name != "":
+		var attach := BoneAttachment3D.new()
+		attach.name = "BackSlingAttachment"
+		attach.bone_name = bone_name
+		skeleton.add_child(attach)
+		attach.add_child(sling)
+		_back_sling_root = attach
+		var bone_rest := skeleton.get_bone_global_rest(skeleton.find_bone(bone_name))
+		var skel_from_visual := skeleton.global_transform.affine_inverse() * visual_root.global_transform
+		sling.transform = bone_rest.affine_inverse() * skel_from_visual * desired
+	else:
+		visual_root.add_child(sling)
+		_back_sling_root = sling
+		sling.transform = desired
+	var align := Node3D.new()
+	align.name = "DC15SBackAlign"
+	sling.add_child(align)
+	var stowed := ps.instantiate() as Node3D
+	if stowed == null:
+		return
+	stowed.name = "DC15SStowed"
+	align.add_child(stowed)
+	_apply_weapon_alignment(align, cfg, DC15S_LENGTH_M)
+	for child in stowed.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi != null:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_back_sling_root.visible = false
+
+
+func _setup_pistol_stance_modifier() -> void:
+	if skeleton == null or not is_instance_valid(skeleton):
+		return
+	var mod := PistolStanceModifier.new()
+	mod.name = "PistolStanceModifier"
+	mod.on_modified = Callable(self, "_on_pistol_pose_modified")
+	skeleton.add_child(mod)
+	_pistol_pose_mod = mod
+
+
+func _on_pistol_pose_modified() -> void:
+	if is_using_pistol() and _weapon_pivot != null and is_instance_valid(_weapon_pivot):
+		_update_weapon_pose(get_process_delta_time(), true)
+
+
+func _apply_active_weapon_visuals() -> void:
+	var pistol := is_using_pistol()
+	if _rifle_align != null and is_instance_valid(_rifle_align):
+		_rifle_align.visible = not pistol
+	if _pistol_align != null and is_instance_valid(_pistol_align):
+		_pistol_align.visible = pistol
+	var show_stowed := (perf_lod_tier == 0)
+	if _holster_root != null and is_instance_valid(_holster_root):
+		_holster_root.visible = show_stowed and not pistol
+	if _back_sling_root != null and is_instance_valid(_back_sling_root):
+		_back_sling_root.visible = show_stowed and pistol
+	var m_pos := _pistol_muzzle_local if pistol else _rifle_muzzle_local
+	var l_pos := _pistol_light_local if pistol else _rifle_light_local
+	if _muzzle != null and is_instance_valid(_muzzle):
+		_muzzle.position = m_pos
+	if _muzzle_flash != null and is_instance_valid(_muzzle_flash):
+		_muzzle_flash.position = m_pos
+	if _flashlight != null and is_instance_valid(_flashlight):
+		_flashlight.position = l_pos
 
 
 ## Orients/scales a weapon glb so its barrel points along -Z with the grip at the origin.
@@ -835,9 +1016,11 @@ func _gather_input(delta: float) -> void:
 
 func _always_tick(delta: float) -> void:
 	_fire_cd = maxf(_fire_cd - delta, 0.0)
+	_weapon_swap_t = maxf(_weapon_swap_t - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
 	_blind_fire_t = maxf(_blind_fire_t - delta, 0.0)
 	_land_recover_t = maxf(_land_recover_t - delta, 0.0)
+	_tick_weapon_heat(delta)
 	_ai_move_age += delta
 	if not is_on_floor():
 		_air_time += delta
@@ -905,6 +1088,7 @@ func _on_death(killer: Node) -> void:
 	set_flashlight(false, false)
 	_set_aiming(false)
 	_want_fire = false
+	_init_weapon_heat_states()
 
 
 func _on_force_state_changed() -> void:
@@ -959,11 +1143,11 @@ func _fire_force_grab_panic_shot() -> bool:
 	var yaw_sign := 1.0 if phys_torque.y >= 0.0 else -1.0
 	var spin_kick := phys_torque * 10.0 + Vector3(randf_range(-1.8, 1.8), yaw_sign * 3.8, randf_range(-1.5, 1.5))
 	add_force_spin_impulse(spin_kick, recoil * 1.65)
-	_fire_cd = FIRE_INTERVAL
+	_fire_cd = DC17_FIRE_INTERVAL if is_using_pistol() else FIRE_INTERVAL
 	_kick = 1.0
 	_muzzle_flash_t = 0.08
 	_grab_panic_shots_fired += 1
-	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
+	AudioManager.play_3d("blaster_dc17" if is_using_pistol() else "blaster_dc15s", origin, -2.0)
 	VfxManager.spawn_spark_burst(origin, MUZZLE_FLASH_COLOR, 4)
 	weapon_fired.emit(origin, dir)
 	return true
@@ -982,6 +1166,14 @@ func get_hud_state() -> Dictionary:
 	s["climb_action"] = climb_vault.get_action_type() if climb_vault != null else "none"
 	s["meleeing"] = _melee_t > 0.0
 	s["crouching"] = is_crouching
+	s["active_weapon"] = active_weapon
+	s["using_pistol"] = is_using_pistol()
+	var hs := get_weapon_heat_state()
+	s["weapon_heat"] = float(hs["heat"])
+	s["weapon_overheated"] = bool(hs["overheated"])
+	s["weapon_overheat_progress"] = float(hs["overheat_progress"])
+	s["weapon_super_cool_ratio"] = float(hs["super_cool_ratio"])
+	s["weapon_cool_failed"] = bool(hs["cool_failed"])
 	return s
 
 
@@ -990,8 +1182,11 @@ func set_perf_lod_tier(tier: int) -> void:
 	if target_tier == perf_lod_tier:
 		return
 	perf_lod_tier = target_tier
+	var pistol := is_using_pistol()
 	if _holster_root != null and is_instance_valid(_holster_root):
-		_holster_root.visible = (target_tier == 0)
+		_holster_root.visible = (target_tier == 0 and not pistol)
+	if _back_sling_root != null and is_instance_valid(_back_sling_root):
+		_back_sling_root.visible = (target_tier == 0 and pistol)
 	if anim_player != null and is_instance_valid(anim_player):
 		if target_tier == 0:
 			anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
@@ -1078,12 +1273,25 @@ func _read_player_input(delta: float) -> void:
 		vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
 	if Input.is_action_just_pressed("trooper_crouch_kb"):
 		toggle_crouch()
+	if Input.is_action_just_pressed("trooper_cool_flush"):
+		try_cooling_flush()
 	if Input.is_action_just_pressed("trooper_melee"):
-		start_melee()
+		# Battlefront II (2017) PS4 muscle memory: Square triggers Active Cooling while overheated;
+		# Keyboard F remains melee bash while R handles cooling flush.
+		if is_weapon_overheated() and not Input.is_physical_key_pressed(KEY_F):
+			try_cooling_flush()
+		else:
+			start_melee()
 	if Input.is_action_just_pressed("trooper_flashlight"):
 		toggle_flashlight()
 	if Input.is_action_just_pressed("trooper_toggle_fpv"):
 		toggle_first_person()
+	if Input.is_action_just_pressed("trooper_swap_weapon"):
+		toggle_weapon()
+	elif Input.is_action_just_pressed("trooper_select_rifle"):
+		equip_weapon(WEAPON_RIFLE)
+	elif Input.is_action_just_pressed("trooper_select_pistol"):
+		equip_weapon(WEAPON_PISTOL)
 
 	# Circle: quick tap (< 0.25 s) = combat roll, hold (>= 0.25 s) = crouch toggle.
 	if Input.is_action_just_pressed("trooper_roll_crouch"):
@@ -1153,7 +1361,7 @@ func _tick_locomotion(delta: float) -> void:
 	if is_crouching:
 		speed = CROUCH_SPEED
 	elif is_aiming:
-		speed = AIM_SPEED
+		speed = DC17_AIM_SPEED if is_using_pistol() else AIM_SPEED
 	elif is_sprinting:
 		speed = SPRINT_SPEED
 	if _melee_t > 0.0:
@@ -1494,6 +1702,14 @@ func get_dc15s_forend_world_pos() -> Vector3:
 func _try_fire() -> bool:
 	if not can_act() or _fire_cd > 0.0 or is_rolling or climb_vault.is_active() or _melee_t > 0.0:
 		return false
+	if _weapon_swap_t > (WEAPON_SWAP_DURATION - WEAPON_SWAP_LOCK_SEC):
+		return false
+	var w_heat := _ensure_weapon_heat_entry(active_weapon)
+	if bool(w_heat["overheated"]):
+		return false
+	if float(w_heat["manual_flush_t"]) > 0.0:
+		# Cancelling a manual vent early lets the trooper return fire immediately (Battlefront II feel).
+		w_heat["manual_flush_t"] = 0.0
 	if cover_system.in_cover and cover_system.peek_blend < 0.6:
 		_blind_fire_t = 0.35 # Auto pop-up / lean out, then fire.
 		return false
@@ -1501,8 +1717,9 @@ func _try_fire() -> bool:
 		var flat_aim := Vector3(_aim_dir.x, 0.0, _aim_dir.z)
 		if flat_aim.length_squared() > 0.0001 and get_facing_direction().angle_to(flat_aim.normalized()) > deg_to_rad(AI_MAX_FIRE_ANGLE_DEG):
 			return false
+	var pistol := is_using_pistol()
 	is_sprinting = false
-	_fire_cd = maxf(_fire_cd, 0.0) + FIRE_INTERVAL
+	_fire_cd = maxf(_fire_cd, 0.0) + (DC17_FIRE_INTERVAL if pistol else FIRE_INTERVAL)
 	var origin := _muzzle.global_position if _muzzle != null else get_aim_origin() + _aim_dir * 0.6
 	var dir: Vector3
 	if vr_rig != null and is_instance_valid(vr_rig) and _weapon_pivot != null and _weapon_pivot.is_inside_tree():
@@ -1513,26 +1730,30 @@ func _try_fire() -> bool:
 			dir = _aim_dir
 	dir = _apply_spread(dir.normalized(), _current_spread_deg())
 	_spawn_bolt(origin, dir)
-	_kick = 1.0
-	_muzzle_flash_t = 0.05
+	_add_weapon_shot_heat(active_weapon, origin)
+	_kick = 0.72 if pistol else 1.0
+	_muzzle_flash_t = 0.045 if pistol else 0.05
 	if vr_rig != null and is_instance_valid(vr_rig):
 		var dom_hand := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
 		var off_hand := str(vr_rig.call("get_off_hand_name")) if vr_rig.has_method("get_off_hand_name") else "left"
-		_vr_muzzle_rise = minf(0.14, _vr_muzzle_rise + (0.025 if _vr_two_hand_active else 0.05))
-		XRManager.trigger_haptic(dom_hand, 0.34 if _vr_two_hand_active else 0.44, 0.05, 190.0)
-		if _vr_two_hand_active:
+		var rise_step := 0.032 if pistol else (0.025 if _vr_two_hand_active else 0.05)
+		_vr_muzzle_rise = minf(0.14, _vr_muzzle_rise + rise_step)
+		XRManager.trigger_haptic(dom_hand, 0.30 if pistol else (0.34 if _vr_two_hand_active else 0.44), 0.045, 210.0 if pistol else 190.0)
+		if _vr_two_hand_active and not pistol:
 			XRManager.trigger_haptic(off_hand, 0.28, 0.05, 180.0)
 	elif _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
 		var pitch_k := 0.6 if is_aiming else 1.0
-		var dp := deg_to_rad(RECOIL_PITCH_DEG * randf_range(0.8, 1.2) * pitch_k)
-		var dy := deg_to_rad(randf_range(-RECOIL_YAW_DEG, RECOIL_YAW_DEG))
+		var rec_p := DC17_RECOIL_PITCH_DEG if pistol else RECOIL_PITCH_DEG
+		var rec_y := DC17_RECOIL_YAW_DEG if pistol else RECOIL_YAW_DEG
+		var dp := deg_to_rad(rec_p * randf_range(0.8, 1.2) * pitch_k)
+		var dy := deg_to_rad(randf_range(-rec_y, rec_y))
 		if camera_rig.has_method("add_recoil"):
 			camera_rig.call("add_recoil", dp, dy)
 		else:
 			camera_rig.set_yaw_pitch(camera_rig.yaw + dy, camera_rig.pitch + dp)
-	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
+	AudioManager.play_3d("blaster_dc17" if pistol else "blaster_dc15s", origin, -2.0)
 	if AudioManager.has_method("report_noise"):
-		AudioManager.call("report_noise", origin, 35.0, team)
+		AudioManager.call("report_noise", origin, 30.0 if pistol else 35.0, team)
 	if NetworkManager.is_authority():
 		BattleDirectorScript.report_event("gunfire", origin)
 	weapon_fired.emit(origin, dir)
@@ -1545,6 +1766,8 @@ func _get_extra_net_flags() -> int:
 		f |= NET_FLAG_AIMING
 	if flashlight_on:
 		f |= NET_FLAG_FLASHLIGHT
+	if is_using_pistol():
+		f |= NET_FLAG_SIDEARM
 	return f
 
 
@@ -1554,6 +1777,9 @@ func _apply_remote_net_state(flags: int, aim_dir: Vector3) -> void:
 	var want_light := (flags & NET_FLAG_FLASHLIGHT) != 0
 	if want_light != flashlight_on:
 		set_flashlight(want_light, false)
+	var want_pistol := (flags & NET_FLAG_SIDEARM) != 0
+	if want_pistol != is_using_pistol():
+		equip_weapon(WEAPON_PISTOL if want_pistol else WEAPON_RIFLE, false)
 	if aim_dir.length_squared() > 0.0001:
 		_aim_dir = aim_dir.normalized()
 		_aim_point = get_aim_origin() + _aim_dir * 20.0
@@ -1597,29 +1823,36 @@ func _spawn_bolt(origin: Vector3, dir: Vector3, remote_visual: bool = false) -> 
 		bolt.global_position = origin
 		var up := Vector3.UP if absf(dir.y) < 0.98 else Vector3.RIGHT
 		bolt.look_at(origin + dir, up)
-	if bolt_damage > 0.0 and "damage" in bolt:
-		bolt.set("damage", bolt_damage)
+	if "damage" in bolt:
+		if bolt_damage > 0.0:
+			bolt.set("damage", bolt_damage)
+		elif is_using_pistol():
+			bolt.set("damage", DC17_DAMAGE)
 	if not remote_visual and _net_online() and is_locally_simulated() and is_inside_tree():
-		rpc("_rpc_spawn_remote_bolt", origin, dir, bolt_damage)
+		rpc("_rpc_spawn_remote_bolt", origin, dir, bolt_damage, is_using_pistol())
 
 
 @rpc("any_peer", "call_remote", "unreliable")
-func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float) -> void:
+func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float, use_pistol: bool = false) -> void:
 	if multiplayer.get_remote_sender_id() != get_simulation_peer_id():
 		return
 	_spawn_bolt(origin, dir, true)
-	_kick = 1.0
-	_muzzle_flash_t = 0.05
-	AudioManager.play_3d("blaster_dc15s", origin, -2.0)
+	_kick = 0.72 if use_pistol else 1.0
+	_muzzle_flash_t = 0.045 if use_pistol else 0.05
+	AudioManager.play_3d("blaster_dc17" if use_pistol else "blaster_dc15s", origin, -2.0)
 
 
 func _current_spread_deg() -> float:
-	var s := HIP_SPREAD_DEG
+	var pistol := is_using_pistol()
+	var s := DC17_HIP_SPREAD_DEG if pistol else HIP_SPREAD_DEG
 	if is_aiming:
-		s = FPV_ADS_SPREAD_DEG if (is_first_person or _vr_two_hand_active) else ADS_SPREAD_DEG
+		if pistol:
+			s = DC17_FPV_ADS_SPREAD_DEG if is_first_person else DC17_ADS_SPREAD_DEG
+		else:
+			s = FPV_ADS_SPREAD_DEG if (is_first_person or _vr_two_hand_active) else ADS_SPREAD_DEG
 	if is_crouching:
 		s *= 0.75
-	s += Vector2(velocity.x, velocity.z).length() * 0.12
+	s += Vector2(velocity.x, velocity.z).length() * (0.09 if pistol else 0.12)
 	if not _has_local_input():
 		s += ai_spread_deg
 	return s
@@ -1634,6 +1867,220 @@ static func _apply_spread(dir: Vector3, deg: float) -> Vector3:
 	var right := dir.cross(up).normalized()
 	var up2 := right.cross(dir).normalized()
 	return (dir + (right * cos(phi) + up2 * sin(phi)) * tan(r)).normalized()
+
+
+# -----------------------------------------------------------------------------
+# Weapon Switching (DC-15S Carbine <-> DC-17 Blaster Pistol)
+# -----------------------------------------------------------------------------
+
+func is_using_pistol() -> bool:
+	return active_weapon == WEAPON_PISTOL
+
+
+func get_active_weapon() -> String:
+	return active_weapon
+
+
+func toggle_weapon() -> String:
+	var target := WEAPON_RIFLE if is_using_pistol() else WEAPON_PISTOL
+	equip_weapon(target, true)
+	return active_weapon
+
+
+func equip_weapon(weapon_id: String, play_sfx: bool = true) -> bool:
+	var norm := weapon_id.strip_edges().to_lower()
+	var resolved := WEAPON_PISTOL if (norm == WEAPON_PISTOL or norm == "pistol" or norm == "sidearm" or norm == "dc-17") else WEAPON_RIFLE
+	if resolved == active_weapon:
+		return false
+	if play_sfx and not can_act():
+		return false
+	active_weapon = resolved
+	_weapon_swap_t = WEAPON_SWAP_DURATION
+	if is_using_pistol():
+		_vr_two_hand_active = false
+	_apply_active_weapon_visuals()
+	_refresh_first_person_visibility()
+	if play_sfx:
+		AudioManager.play_3d("weapon_swap", get_chest_position(), -5.0)
+	weapon_switched.emit(active_weapon)
+	return true
+
+
+# -----------------------------------------------------------------------------
+# Battlefront II (2017) Blaster Heat, Overheat & Active / Super Cooling
+# -----------------------------------------------------------------------------
+
+func _init_weapon_heat_states() -> void:
+	_weapon_heat_state = {
+		WEAPON_RIFLE: _make_weapon_heat_dict(),
+		WEAPON_PISTOL: _make_weapon_heat_dict(),
+	}
+
+
+static func _make_weapon_heat_dict() -> Dictionary:
+	return {
+		"heat": 0.0,
+		"cool_delay": 0.0,
+		"overheated": false,
+		"overheat_progress": 0.0,
+		"manual_flush_t": 0.0,
+		"cool_failed": false,
+		"cool_fail_flash": 0.0,
+		"cool_success_flash": 0.0,
+		"super_cool_t": 0.0,
+	}
+
+
+func _ensure_weapon_heat_entry(weapon_id: String) -> Dictionary:
+	if not _weapon_heat_state.has(weapon_id):
+		_weapon_heat_state[weapon_id] = _make_weapon_heat_dict()
+	return _weapon_heat_state[weapon_id] as Dictionary
+
+
+func is_weapon_overheated(weapon_id: String = "") -> bool:
+	var wid := active_weapon if weapon_id.is_empty() else weapon_id
+	return bool(_ensure_weapon_heat_entry(wid)["overheated"])
+
+
+func is_weapon_super_cooled(weapon_id: String = "") -> bool:
+	var wid := active_weapon if weapon_id.is_empty() else weapon_id
+	return float(_ensure_weapon_heat_entry(wid)["super_cool_t"]) > 0.0
+
+
+func get_weapon_heat_state(weapon_id: String = "") -> Dictionary:
+	var wid := active_weapon if weapon_id.is_empty() else weapon_id
+	var st := _ensure_weapon_heat_entry(wid)
+	return {
+		"weapon": wid,
+		"heat": float(st["heat"]),
+		"overheated": bool(st["overheated"]),
+		"overheat_progress": float(st["overheat_progress"]),
+		"manual_flushing": float(st["manual_flush_t"]) > 0.0,
+		"cool_failed": bool(st["cool_failed"]),
+		"cool_fail_flash": float(st["cool_fail_flash"]),
+		"cool_success_flash": float(st["cool_success_flash"]),
+		"super_cool_t": float(st["super_cool_t"]),
+		"super_cool_ratio": clampf(float(st["super_cool_t"]) / SUPER_COOL_DURATION_SEC, 0.0, 1.0),
+		"blue_min": COOL_BLUE_MIN,
+		"blue_max": COOL_BLUE_MAX,
+		"gold_min": COOL_GOLD_MIN,
+		"gold_max": COOL_GOLD_MAX,
+	}
+
+
+func _add_weapon_shot_heat(weapon_id: String, muzzle_world: Vector3) -> void:
+	var st := _ensure_weapon_heat_entry(weapon_id)
+	if float(st["super_cool_t"]) > 0.0:
+		st["heat"] = 0.0
+		return # Battlefront II Gold Super-Cooling: zero heat buildup while active!
+	var step := DC17_HEAT_PER_SHOT if weapon_id == WEAPON_PISTOL else DC15S_HEAT_PER_SHOT
+	st["heat"] = minf(1.0, float(st["heat"]) + step)
+	st["cool_delay"] = HEAT_COOL_DELAY_SEC
+	if float(st["heat"]) >= 0.9999:
+		st["heat"] = 1.0
+		st["overheated"] = true
+		st["overheat_progress"] = 1.0
+		st["manual_flush_t"] = 0.0
+		st["cool_failed"] = false
+		AudioManager.play_3d("blaster_overheat", muzzle_world, -3.5)
+		VfxManager.spawn_spark_burst(muzzle_world, Color(1.0, 0.68, 0.32), 10, Vector3.UP, 65.0)
+		weapon_overheated.emit(weapon_id)
+
+
+func _tick_weapon_heat(delta: float) -> void:
+	if _weapon_heat_state.is_empty():
+		_init_weapon_heat_states()
+	for wid in _weapon_heat_state.keys():
+		var st: Dictionary = _weapon_heat_state[wid]
+		st["cool_fail_flash"] = maxf(0.0, float(st["cool_fail_flash"]) - delta)
+		st["cool_success_flash"] = maxf(0.0, float(st["cool_success_flash"]) - delta)
+		var sup_t := float(st["super_cool_t"])
+		if sup_t > 0.0:
+			st["super_cool_t"] = maxf(0.0, sup_t - delta)
+			st["heat"] = 0.0
+			continue
+		if bool(st["overheated"]):
+			var dur := DC17_OVERHEAT_COOLDOWN_SEC if str(wid) == WEAPON_PISTOL else DC15S_OVERHEAT_COOLDOWN_SEC
+			var prog := float(st["overheat_progress"]) - (delta / maxf(dur, 0.25))
+			if prog <= 0.0:
+				st["overheated"] = false
+				st["overheat_progress"] = 0.0
+				st["heat"] = 0.0
+				st["cool_failed"] = false
+				weapon_cooled.emit(str(wid), "natural")
+			else:
+				st["overheat_progress"] = prog
+				st["heat"] = prog
+		elif float(st["manual_flush_t"]) > 0.0:
+			var mf := maxf(0.0, float(st["manual_flush_t"]) - delta)
+			st["manual_flush_t"] = mf
+			var ratio := mf / MANUAL_FLUSH_DURATION_SEC
+			st["heat"] = minf(float(st["heat"]), ratio)
+			if mf <= 0.0:
+				st["heat"] = 0.0
+				weapon_cooled.emit(str(wid), "manual")
+		else:
+			var h := float(st["heat"])
+			if h > 0.0:
+				var dly := float(st["cool_delay"])
+				if dly > 0.0:
+					st["cool_delay"] = maxf(0.0, dly - delta)
+				else:
+					var rate := DC17_PASSIVE_COOL_RATE if str(wid) == WEAPON_PISTOL else DC15S_PASSIVE_COOL_RATE
+					st["heat"] = maxf(0.0, h - rate * delta)
+
+
+## Battlefront II (2017) Active Cooling / Super-Cooling / Manual Flush trigger (R / Square on overheat / D-Pad Up).
+## Returns: "blue" (instant flush), "gold" (4.5s zero-heat overcharge), "fail" (jammed), "manual", or "none".
+func try_cooling_flush() -> String:
+	if not can_act():
+		return "none"
+	var st := _ensure_weapon_heat_entry(active_weapon)
+	var muzzle_pos := _muzzle.global_position if (_muzzle != null and is_instance_valid(_muzzle)) else get_chest_position()
+	if bool(st["overheated"]):
+		if bool(st["cool_failed"]):
+			return "none"
+		var prog := float(st["overheat_progress"])
+		if prog >= COOL_BLUE_MIN and prog <= COOL_BLUE_MAX:
+			# BLUE ZONE: Instant Active Cooling Flush!
+			st["overheated"] = false
+			st["overheat_progress"] = 0.0
+			st["heat"] = 0.0
+			st["cool_failed"] = false
+			st["cool_success_flash"] = 0.42
+			AudioManager.play_3d("blaster_cool_success", muzzle_pos, -3.0)
+			VfxManager.spawn_spark_burst(muzzle_pos, Color(0.32, 0.86, 1.0), 10, Vector3.UP, 55.0)
+			weapon_cooled.emit(active_weapon, "blue")
+			return "blue"
+		if prog >= COOL_GOLD_MIN and prog <= COOL_GOLD_MAX:
+			# GOLD ZONE: Battlefront II Super-Cooling Overcharge (4.5s ZERO heat!)
+			st["overheated"] = false
+			st["overheat_progress"] = 0.0
+			st["heat"] = 0.0
+			st["cool_failed"] = false
+			st["super_cool_t"] = SUPER_COOL_DURATION_SEC
+			st["cool_success_flash"] = 0.48
+			AudioManager.play_3d("blaster_super_cool", muzzle_pos, -2.5)
+			VfxManager.spawn_spark_burst(muzzle_pos, Color(1.0, 0.84, 0.22), 14, Vector3.UP, 60.0)
+			weapon_cooled.emit(active_weapon, "gold")
+			return "gold"
+		# MISSED BOTH ZONES: Cooling failure jam + brief cooldown stall penalty
+		var dur := DC17_OVERHEAT_COOLDOWN_SEC if is_using_pistol() else DC15S_OVERHEAT_COOLDOWN_SEC
+		st["cool_failed"] = true
+		st["cool_fail_flash"] = 0.48
+		st["overheat_progress"] = minf(1.0, prog + (COOL_FAIL_PENALTY_SEC / maxf(dur, 0.25)))
+		st["heat"] = float(st["overheat_progress"])
+		AudioManager.play_3d("blaster_cool_fail", muzzle_pos, -3.0)
+		weapon_cooled.emit(active_weapon, "fail")
+		return "fail"
+	# Not overheated: Manual Flush when weapon carries meaningful heat (>= 15%)
+	if float(st["heat"]) >= 0.15 and float(st["manual_flush_t"]) <= 0.0 and float(st["super_cool_t"]) <= 0.0:
+		st["manual_flush_t"] = MANUAL_FLUSH_DURATION_SEC * clampf(float(st["heat"]), 0.35, 1.0)
+		st["cool_delay"] = 0.0
+		AudioManager.play_3d("blaster_cool_success", muzzle_pos, -7.0)
+		VfxManager.spawn_spark_burst(muzzle_pos, Color(0.68, 0.88, 1.0), 6, Vector3.UP, 45.0)
+		return "manual"
+	return "none"
 
 
 # -----------------------------------------------------------------------------
@@ -1677,15 +2124,96 @@ func _set_aiming(enabled: bool) -> void:
 		camera_rig.set_aim_zoom(enabled)
 
 
+## Computes the world-space palm grip center for the right or left hand on a Mixamo/501st skeleton.
+static func compute_hand_palm_world(skel: Skeleton3D, is_right: bool) -> Dictionary:
+	if skel == null or not is_instance_valid(skel) or not skel.is_inside_tree():
+		return {"valid": false, "pos": Vector3.ZERO, "wrist": Vector3.ZERO}
+	var prefix := "RightHand" if is_right else "LeftHand"
+	var h_idx := skel.find_bone(prefix)
+	if h_idx < 0:
+		return {"valid": false, "pos": Vector3.ZERO, "wrist": Vector3.ZERO}
+	var h_pose := skel.get_bone_global_pose(h_idx)
+	var m1_idx := skel.find_bone(prefix + "Middle1")
+	var m2_idx := skel.find_bone(prefix + "Middle2")
+	var t2_idx := skel.find_bone(prefix + "Thumb2")
+	var skel_xf := skel.global_transform
+	var palm_local: Vector3
+	if m1_idx >= 0 and m2_idx >= 0 and t2_idx >= 0:
+		palm_local = (
+			h_pose.origin
+			+ skel.get_bone_global_pose(m1_idx).origin
+			+ skel.get_bone_global_pose(m2_idx).origin
+			+ skel.get_bone_global_pose(t2_idx).origin
+		) * 0.25
+	else:
+		palm_local = h_pose * (DC15S_RIGHT_PALM_LOCAL if is_right else DC15S_LEFT_PALM_LOCAL)
+	return {
+		"valid": true,
+		"pos": skel_xf * palm_local,
+		"wrist": skel_xf * h_pose.origin,
+	}
+
+
+## Aligns the DC-15S pistol grip (DC15S_GRIP_LOCAL) onto the right palm and points the forend
+## cradle (DC15S_FOREND_LOCAL) cleanly through the left palm. Rejects one-handed/ragdoll/vault clips
+## automatically when hand separation leaves [DC15S_TWO_HAND_MIN_DIST, DC15S_TWO_HAND_MAX_DIST].
+static func compute_two_hand_rifle_transform(
+	skel: Skeleton3D,
+	fallback_up: Vector3 = Vector3.UP,
+	fallback_fwd: Vector3 = Vector3.FORWARD
+) -> Dictionary:
+	var r_info := compute_hand_palm_world(skel, true)
+	var l_info := compute_hand_palm_world(skel, false)
+	if not bool(r_info.get("valid", false)) or not bool(l_info.get("valid", false)):
+		return {"valid": false, "transform": Transform3D.IDENTITY, "r_palm": Vector3.ZERO, "l_palm": Vector3.ZERO, "hand_dist": 0.0}
+	var r_palm: Vector3 = r_info["pos"]
+	var l_palm: Vector3 = l_info["pos"]
+	var delta_v := l_palm - r_palm
+	var dist := delta_v.length()
+	if dist < DC15S_TWO_HAND_MIN_DIST or dist > DC15S_TWO_HAND_MAX_DIST:
+		return {"valid": false, "transform": Transform3D.IDENTITY, "r_palm": r_palm, "l_palm": l_palm, "hand_dist": dist}
+	var line_dir := delta_v / dist
+	var back_z := -line_dir
+	var up_ref := fallback_up.normalized() if fallback_up.length_squared() > 0.0001 else Vector3.UP
+	if absf(back_z.dot(up_ref)) > 0.88:
+		up_ref = fallback_fwd.normalized() if fallback_fwd.length_squared() > 0.0001 else Vector3.FORWARD
+		if absf(back_z.dot(up_ref)) > 0.88:
+			up_ref = Vector3.RIGHT
+	var right_x := up_ref.cross(back_z).normalized()
+	var true_up := back_z.cross(right_x).normalized()
+	var b_line := Basis(right_x, true_up, back_z)
+	var grip_to_forend := DC15S_FOREND_LOCAL - DC15S_GRIP_LOCAL
+	var pitch_comp := atan2(grip_to_forend.y, -grip_to_forend.z)
+	var weapon_basis := (b_line * Basis(Vector3.RIGHT, -pitch_comp)).orthonormalized()
+	var weapon_origin := r_palm - weapon_basis * DC15S_GRIP_LOCAL
+	return {
+		"valid": true,
+		"transform": Transform3D(weapon_basis, weapon_origin),
+		"r_palm": r_palm,
+		"l_palm": l_palm,
+		"hand_dist": dist,
+	}
+
+
 # -----------------------------------------------------------------------------
 # Weapon pose (aim-aligned, follows the RightHand bone)
 # -----------------------------------------------------------------------------
 
-func _update_weapon_pose(delta: float = -1.0) -> void:
+func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> void:
 	if _weapon_pivot == null:
 		return
 	var dt := delta if delta > 0.0 else get_physics_process_delta_time()
 	dt = maxf(dt, 0.001)
+	var pistol := is_using_pistol()
+	var climbing := climb_vault != null and climb_vault.is_active()
+	var combat_ready := is_aiming or _want_fire or _fire_cd > 0.0 or _ai_aiming \
+		or (cover_system != null and cover_system.is_peeking())
+	if not from_modifier:
+		var want_pistol_pose := 1.0 if (pistol and not is_dead and not is_ragdoll_active() and not is_rolling and not climbing and _melee_t <= 0.0 and not is_force_grabbed and not is_force_held) else 0.0
+		_pistol_stance_blend = move_toward(_pistol_stance_blend, want_pistol_pose, dt * 7.5)
+		if _pistol_pose_mod != null and is_instance_valid(_pistol_pose_mod):
+			_pistol_pose_mod.set("pistol_weight", _pistol_stance_blend)
+			_pistol_pose_mod.set("aim_weight", _pistol_stance_blend if combat_ready else 0.0)
 	if vr_rig != null and is_instance_valid(vr_rig):
 		var dom_c: XRController3D = vr_rig.call("get_dominant_grip_controller") if vr_rig.has_method("get_dominant_grip_controller") else (vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null)
 		var off_c: XRController3D = vr_rig.call("get_off_grip_controller") if vr_rig.has_method("get_off_grip_controller") else (vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null)
@@ -1695,7 +2223,7 @@ func _update_weapon_pose(delta: float = -1.0) -> void:
 			var max_d := 0.38 if _vr_two_hand_active else 0.26
 			var min_g := 0.35 if _vr_two_hand_active else 0.65
 			var near_forend := off_c.global_position.distance_to(forend) <= max_d
-			_vr_two_hand_active = (not _vr_wall_crouched) and off_grip >= min_g and near_forend
+			_vr_two_hand_active = (not pistol) and (not _vr_wall_crouched) and off_grip >= min_g and near_forend
 			var sm_k := 1.0 - exp(-24.0 * dt)
 			var recoil_xf := Transform3D(Basis.from_euler(Vector3(_vr_muzzle_rise, 0.0, 0.0)), Vector3(0.0, 0.0, _kick * (0.018 if _vr_two_hand_active else 0.036)))
 			if _vr_two_hand_active:
@@ -1753,9 +2281,6 @@ func _update_weapon_pose(delta: float = -1.0) -> void:
 			_weapon_pivot.global_transform = Transform3D(hbasis, hpos)
 		return
 	var aim := _aim_dir if _aim_dir.length_squared() > 0.0001 else get_facing_direction()
-	var climbing := climb_vault != null and climb_vault.is_active()
-	var combat_ready := is_aiming or _want_fire or _fire_cd > 0.0 or _ai_aiming \
-		or (cover_system != null and cover_system.is_peeking())
 	var pos: Vector3
 	var basis: Basis
 	var fpv_cam: Camera3D = null
@@ -1763,23 +2288,49 @@ func _update_weapon_pose(delta: float = -1.0) -> void:
 		fpv_cam = camera_rig.camera
 	if fpv_cam != null and fpv_cam.is_inside_tree():
 		var cx := fpv_cam.global_transform.orthonormalized()
-		pos = cx * (FPV_ADS_OFFSET if is_aiming else FPV_HIP_OFFSET)
+		var fpv_off := (FPV_PISTOL_ADS_OFFSET if is_aiming else FPV_PISTOL_HIP_OFFSET) if pistol else (FPV_ADS_OFFSET if is_aiming else FPV_HIP_OFFSET)
+		pos = cx * fpv_off
 		basis = cx.basis
 	else:
 		pos = global_transform * TPV_READY_OFFSET
-		if _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree() and anim_player != null and is_instance_valid(anim_player) and anim_player.is_playing():
-			var hp := _hand_attach.global_position
-			if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
-				pos = hp
-		var look := aim
-		if is_rolling or climbing:
-			look = get_facing_direction()
-		elif not combat_ready:
-			look = (get_facing_direction() + Vector3.DOWN * 0.45).normalized()
-		var up := Vector3.UP if absf(look.y) < 0.98 else Vector3.BACK
-		basis = Basis.looking_at(look, up)
-	pos += basis.z * (_kick * 0.045)
-	basis = basis.rotated(basis.x.normalized(), _kick * 0.05)
+		var anim_active := anim_player != null and is_instance_valid(anim_player) and anim_player.is_playing()
+		var used_two_hand := false
+		if (not pistol) and anim_active and not combat_ready and not is_rolling and not climbing and skeleton != null and is_instance_valid(skeleton):
+			var two_h := compute_two_hand_rifle_transform(skeleton, global_basis.y, get_facing_direction())
+			if bool(two_h.get("valid", false)):
+				var rp: Vector3 = two_h["r_palm"]
+				if rp.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
+					var wxf: Transform3D = two_h["transform"]
+					pos = wxf.origin
+					basis = wxf.basis
+					used_two_hand = true
+		if not used_two_hand:
+			var look := aim
+			if is_rolling or climbing:
+				look = get_facing_direction()
+			elif not combat_ready:
+				var dip := 0.28 if pistol else 0.45
+				look = (get_facing_direction() + Vector3.DOWN * dip).normalized()
+			var up := Vector3.UP if absf(look.y) < 0.98 else Vector3.BACK
+			basis = Basis.looking_at(look, up)
+			var grip_local := DC17_GRIP_LOCAL if pistol else DC15S_GRIP_LOCAL
+			if anim_active and skeleton != null and is_instance_valid(skeleton):
+				var r_info := compute_hand_palm_world(skeleton, true)
+				if bool(r_info.get("valid", false)):
+					var rp2: Vector3 = r_info["pos"]
+					if rp2.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
+						pos = rp2 - basis * grip_local
+			elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree() and anim_active:
+				var hp := _hand_attach.global_position
+				if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
+					pos = hp
+	if _weapon_swap_t > 0.0:
+		var swap_u := clampf(_weapon_swap_t / WEAPON_SWAP_DURATION, 0.0, 1.0)
+		var dip_k := sin(swap_u * PI)
+		pos += basis.y * (-0.11 * dip_k) + basis.z * (0.04 * dip_k)
+		basis = basis.rotated(basis.x.normalized(), -0.42 * dip_k)
+	pos += basis.z * (_kick * (0.032 if pistol else 0.045))
+	basis = basis.rotated(basis.x.normalized(), _kick * (0.075 if pistol else 0.05))
 	_weapon_pivot.global_transform = Transform3D(basis, pos)
 
 
@@ -2112,3 +2663,84 @@ static func _vec3(v: Variant, fallback: Vector3) -> Vector3:
 	if v is Dictionary and (v as Dictionary).has("x"):
 		return Vector3(float(v.get("x", 0.0)), float(v.get("y", 0.0)), float(v.get("z", 0.0)))
 	return fallback
+
+
+## Post-animation SkeletonModifier3D that transitions a 501st Clone Trooper out of two-handed
+## rifle clips into a clean one-handed Republic DC-17 pistol stance (relaxed off-hand balance
+## at the left hip, crisp athletic right pistol arm + aligned wrist, exact same-frame weapon sync).
+class PistolStanceModifier extends SkeletonModifier3D:
+	var pistol_weight: float = 0.0
+	var aim_weight: float = 0.0
+	var on_modified: Callable = Callable()
+	var _spine2_idx: int = -1
+	var _l_arm_idx: int = -1
+	var _l_forearm_idx: int = -1
+	var _r_arm_idx: int = -1
+	var _r_forearm_idx: int = -1
+	var _r_hand_idx: int = -1
+	var _cached_skel_id: int = 0
+
+	func _cache_bones(skel: Skeleton3D) -> void:
+		var sid := skel.get_instance_id()
+		if sid == _cached_skel_id:
+			return
+		_cached_skel_id = sid
+		_spine2_idx = skel.find_bone("Spine2")
+		_l_arm_idx = skel.find_bone("LeftArm")
+		_l_forearm_idx = skel.find_bone("LeftForeArm")
+		_r_arm_idx = skel.find_bone("RightArm")
+		_r_forearm_idx = skel.find_bone("RightForeArm")
+		_r_hand_idx = skel.find_bone("RightHand")
+
+	func _process_modification_with_delta(_delta: float) -> void:
+		if pistol_weight <= 0.001:
+			return
+		var skel := get_skeleton()
+		if skel == null:
+			return
+		_cache_bones(skel)
+		if _spine2_idx < 0:
+			return
+		var s2_b := skel.get_bone_global_pose(_spine2_idx).basis.orthonormalized()
+		# In glTF/Mixamo clone rig: +X is character left, +Y is up, +Z is forward.
+		var w := clampf(pistol_weight, 0.0, 1.0)
+		var l_upper_dir := (s2_b.x * 0.24 - s2_b.y * 0.95 - s2_b.z * 0.12).normalized()
+		var l_lower_dir := (s2_b.x * 0.12 - s2_b.y * 0.72 + s2_b.z * 0.68).normalized()
+		_align_bone_y(skel, _l_arm_idx, l_upper_dir, w)
+		_align_bone_y(skel, _l_forearm_idx, l_lower_dir, w)
+		if aim_weight > 0.001:
+			var aw := clampf(aim_weight, 0.0, 1.0)
+			# Athletic Clone Trooper one-handed DC-17 aim: slight natural elbow bend + straight wrist
+			var r_upper_dir := (-s2_b.x * 0.10 - s2_b.y * 0.34 + s2_b.z * 0.93).normalized()
+			var r_lower_dir := (s2_b.x * 0.05 + s2_b.y * 0.08 + s2_b.z * 0.99).normalized()
+			_align_bone_y(skel, _r_arm_idx, r_upper_dir, aw * 0.92)
+			_align_bone_y(skel, _r_forearm_idx, r_lower_dir, aw * 0.92)
+			_align_bone_y(skel, _r_hand_idx, r_lower_dir, aw * 0.92)
+		else:
+			# Relaxed one-handed tactical pistol low-ready (right elbow down, forearm & wrist forward-down)
+			var r_idle_upper := (-s2_b.x * 0.18 - s2_b.y * 0.80 + s2_b.z * 0.57).normalized()
+			var r_idle_lower := (-s2_b.x * 0.04 - s2_b.y * 0.28 + s2_b.z * 0.96).normalized()
+			_align_bone_y(skel, _r_arm_idx, r_idle_upper, w * 0.82)
+			_align_bone_y(skel, _r_forearm_idx, r_idle_lower, w * 0.82)
+			_align_bone_y(skel, _r_hand_idx, r_idle_lower, w * 0.82)
+		skel.force_update_all_bone_transforms()
+		if on_modified.is_valid():
+			on_modified.call()
+
+	static func _align_bone_y(skel: Skeleton3D, bone_idx: int, target_dir: Vector3, weight: float) -> void:
+		if bone_idx < 0 or weight <= 0.001:
+			return
+		var parent_idx := skel.get_bone_parent(bone_idx)
+		if parent_idx < 0:
+			return
+		var cur_g := skel.get_bone_global_pose(bone_idx).basis.orthonormalized()
+		var cur_dir := cur_g.y.normalized()
+		if cur_dir.dot(target_dir) > 0.9999:
+			return
+		var dq := Quaternion(cur_dir, target_dir)
+		var target_g := (Basis(dq) * cur_g).orthonormalized()
+		var p_b := skel.get_bone_global_pose(parent_idx).basis.orthonormalized()
+		var target_local_q := (p_b.transposed() * target_g).orthonormalized().get_rotation_quaternion()
+		var cur_local_q := skel.get_bone_pose_rotation(bone_idx)
+		skel.set_bone_pose_rotation(bone_idx, cur_local_q.slerp(target_local_q, weight))
+		skel.force_update_bone_child_transform(bone_idx)

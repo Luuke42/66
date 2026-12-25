@@ -2681,5 +2681,177 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 			])
 	wave_lvl.queue_free()
 	await process_frame
+
+	# 6. Verify live two-handed DC-15S palm alignment (locks grip to right palm & forend to left palm).
+	var tc_script := load("res://scripts/characters/trooper_controller.gd") as Script
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	if tc_script != null and trooper_ps != null:
+		var t_grip := trooper_ps.instantiate() as Node3D
+		t_grip.set("is_player_controlled", false)
+		root.add_child(t_grip)
+		for _f in 3:
+			await process_frame
+		var t_skel: Skeleton3D = t_grip.get("skeleton") as Skeleton3D
+		var t_ap: AnimationPlayer = t_grip.get("anim_player") as AnimationPlayer
+		if t_skel != null and t_ap != null and t_ap.has_animation("trooper_idle_rifle"):
+			t_ap.play("trooper_idle_rifle")
+			t_ap.advance(0.25)
+			await process_frame
+			var two_h: Dictionary = tc_script.call("compute_two_hand_rifle_transform", t_skel, Vector3.UP, Vector3.FORWARD)
+			var valid_2h := bool(two_h.get("valid", false))
+			var xform: Transform3D = two_h.get("transform", Transform3D.IDENTITY)
+			var rp: Vector3 = two_h.get("r_palm", Vector3.ZERO)
+			var lp: Vector3 = two_h.get("l_palm", Vector3.ZERO)
+			var grip_err := (xform * Vector3(0.0, -0.010, 0.008)).distance_to(rp)
+			var fore_err := (xform * Vector3(0.0, 0.056, -0.240)).distance_to(lp)
+			_assert(valid_2h and grip_err <= 0.005 and fore_err <= 0.035,
+				"Two-handed DC-15S solver locks pistol grip to right palm and forend to left palm",
+				"valid=%s grip_err=%.4fm fore_err=%.4fm" % [str(valid_2h), grip_err, fore_err])
+			if t_ap.has_animation("trooper_force_grabbed"):
+				t_ap.play("trooper_force_grabbed")
+				t_ap.advance(0.30)
+				await process_frame
+				var one_h: Dictionary = tc_script.call("compute_two_hand_rifle_transform", t_skel, Vector3.UP, Vector3.FORWARD)
+				_assert(not bool(one_h.get("valid", true)),
+					"Two-handed DC-15S solver rejects one-handed trooper_force_grabbed pose",
+					"dist=%.3fm" % float(one_h.get("hand_dist", 0.0)))
+		t_grip.queue_free()
+		await process_frame
+
+	# 7. Verify text-free, box-free gameplay HUD (green health bar, blue force bar, no bottom-right trooper panel).
+	var hud_ps := load("res://scenes/ui/hud.tscn") as PackedScene
+	if hud_ps != null:
+		var hud_inst: CanvasLayer = hud_ps.instantiate() as CanvasLayer
+		root.add_child(hud_inst)
+		await process_frame
+		var dummy_jedi := Node3D.new()
+		root.add_child(dummy_jedi)
+		hud_inst.call("bind_player", dummy_jedi, "jedi")
+		var visible_gameplay_labels := 0
+		for lbl_node in hud_inst.find_children("*", "Label", true, false):
+			var lbl := lbl_node as Label
+			if lbl != null and lbl.is_visible_in_tree():
+				visible_gameplay_labels += 1
+		var has_trooper_panel := hud_inst.find_child("TrooperTacticalPanel", true, false) != null
+		var has_vitals_box := hud_inst.find_child("VitalsPanel", true, false) != null
+		var hp_fill: StyleBoxFlat = hud_inst.get("_hp_fill_style") as StyleBoxFlat
+		var f_fill: StyleBoxFlat = hud_inst.get("_force_fill_style") as StyleBoxFlat
+		var colors_ok := (
+			hp_fill != null and hp_fill.bg_color.g > hp_fill.bg_color.r and hp_fill.bg_color.g > hp_fill.bg_color.b
+			and f_fill != null and f_fill.bg_color.b > f_fill.bg_color.r and f_fill.bg_color.b > f_fill.bg_color.g
+		)
+		_assert(visible_gameplay_labels == 0 and not has_trooper_panel and not has_vitals_box and colors_ok,
+			"Gameplay HUD is text-free & box-free with green Health bar, blue Force bar, and no bottom-right trooper panel",
+			"labels=%d trooper_panel=%s vitals_box=%s colors_ok=%s" % [visible_gameplay_labels, str(has_trooper_panel), str(has_vitals_box), str(colors_ok)])
+		dummy_jedi.queue_free()
+		hud_inst.queue_free()
+		await process_frame
+
+	# 8. Verify Clone Trooper DC-17 Blaster Pistol weapon switch (input, visuals, holster/back-sling, SFX, net flag).
+	var swap_actions_ok := (
+		InputMap.has_action("trooper_swap_weapon")
+		and InputMap.has_action("trooper_select_rifle")
+		and InputMap.has_action("trooper_select_pistol")
+	)
+	_assert(swap_actions_ok, "InputMap registers trooper_swap_weapon (Q/L1/D-Pad R) and direct 1/2 weapon actions")
+	var swap_audio_mgr: Node = root.get_node_or_null("/root/AudioManager")
+	var sfx_streams: Dictionary = swap_audio_mgr.get("_streams") if swap_audio_mgr != null else {}
+	_assert(sfx_streams.has("blaster_dc17") and sfx_streams.has("weapon_swap"),
+		"AudioManager loads blaster_dc17 and weapon_swap SFX streams",
+		"dc17=%s swap=%s" % [str(sfx_streams.has("blaster_dc17")), str(sfx_streams.has("weapon_swap"))])
+	if trooper_ps != null:
+		var t_sw := trooper_ps.instantiate() as Node3D
+		t_sw.set("is_player_controlled", false)
+		root.add_child(t_sw)
+		for _f in 3:
+			await process_frame
+		var init_w := str(t_sw.call("get_active_weapon"))
+		var sw_to_pistol := str(t_sw.call("toggle_weapon"))
+		var pistol_hud: Dictionary = t_sw.call("get_hud_state")
+		var r_align: Node3D = t_sw.get("_rifle_align") as Node3D
+		var p_align: Node3D = t_sw.get("_pistol_align") as Node3D
+		var holst: Node3D = t_sw.get("_holster_root") as Node3D
+		var sling: Node3D = t_sw.get("_back_sling_root") as Node3D
+		var muzzle_p: Marker3D = t_sw.get("_muzzle") as Marker3D
+		var p_flags := int(t_sw.call("_get_extra_net_flags"))
+		var pistol_vis_ok := (
+			r_align != null and not r_align.visible
+			and p_align != null and p_align.visible
+			and holst != null and not holst.visible
+			and sling != null and sling.visible
+			and muzzle_p != null and muzzle_p.position.z > -0.30
+			and bool(pistol_hud.get("using_pistol", false))
+			and str(pistol_hud.get("active_weapon", "")) == "dc17"
+			and (p_flags & 512) != 0
+		)
+		_assert(init_w == "dc15s" and sw_to_pistol == "dc17" and pistol_vis_ok,
+			"Trooper toggle_weapon equips DC-17 pistol, hides hip holster, slings DC-15S on back, and sets NET_FLAG_SIDEARM",
+			"init=%s after=%s flags=%d muzzle_z=%.3f" % [init_w, sw_to_pistol, p_flags, muzzle_p.position.z if muzzle_p != null else 0.0])
+		var sw_back := str(t_sw.call("toggle_weapon"))
+		var r_flags := int(t_sw.call("_get_extra_net_flags"))
+		var rifle_vis_ok := (
+			r_align != null and r_align.visible
+			and p_align != null and not p_align.visible
+			and holst != null and holst.visible
+			and sling != null and not sling.visible
+			and (r_flags & 512) == 0
+		)
+		_assert(sw_back == "dc15s" and rifle_vis_ok,
+			"Trooper toggle_weapon switches cleanly back to DC-15S carbine & re-holsters DC-17",
+			"after=%s flags=%d" % [sw_back, r_flags])
+
+		# 9. Verify Battlefront II (2017) blaster overheat, independent per-weapon heat, Blue Flush, Gold Super-Cool & Fail jam.
+		_assert(InputMap.has_action("trooper_cool_flush"), "InputMap registers trooper_cool_flush (R / D-Pad Up)")
+		var cool_sfx_ok := (
+			sfx_streams.has("blaster_overheat")
+			and sfx_streams.has("blaster_cool_success")
+			and sfx_streams.has("blaster_super_cool")
+			and sfx_streams.has("blaster_cool_fail")
+		)
+		_assert(cool_sfx_ok, "AudioManager loads all 4 Battlefront II cooling SFX streams")
+		# Fire DC-15S repeatedly until overheat triggers
+		t_sw.set("_weapon_swap_t", 0.0)
+		for _shot in 20:
+			t_sw.set("_fire_cd", 0.0)
+			t_sw.call("_add_weapon_shot_heat", "dc15s", Vector3.ZERO)
+			if bool(t_sw.call("is_weapon_overheated", "dc15s")):
+				break
+		var ov_dc15s := bool(t_sw.call("is_weapon_overheated", "dc15s"))
+		var blocked_while_ov := not bool(t_sw.call("_try_fire"))
+		# Switching to DC-17 while DC-15S is overheated keeps DC-17 cool and ready
+		t_sw.call("equip_weapon", "dc17", false)
+		var dc17_cool := not bool(t_sw.call("is_weapon_overheated", "dc17"))
+		t_sw.call("equip_weapon", "dc15s", false)
+		_assert(ov_dc15s and blocked_while_ov and dc17_cool,
+			"Battlefront II overheat locks firing on overheated DC-15S while DC-17 sidearm stays cool & independent",
+			"ov=%s blocked=%s dc17_cool=%s" % [str(ov_dc15s), str(blocked_while_ov), str(dc17_cool)])
+		# Test Blue Zone Active-Cooling instant flush (progress = 0.50 in [0.44..0.58])
+		var hmap: Dictionary = t_sw.get("_weapon_heat_state")
+		(hmap["dc15s"] as Dictionary)["overheat_progress"] = 0.50
+		var blue_res := str(t_sw.call("try_cooling_flush"))
+		var blue_ok := blue_res == "blue" and not bool(t_sw.call("is_weapon_overheated", "dc15s")) and float((t_sw.call("get_weapon_heat_state", "dc15s") as Dictionary)["heat"]) <= 0.001
+		_assert(blue_ok, "Battlefront II Blue Zone flush instantly cools weapon to 0 heat", "res=%s" % blue_res)
+		# Test Gold Zone Super-Cooling overcharge (progress = 0.24 in [0.18..0.30] -> 4.5s zero heat buildup)
+		(hmap["dc15s"] as Dictionary)["overheated"] = true
+		(hmap["dc15s"] as Dictionary)["overheat_progress"] = 0.24
+		(hmap["dc15s"] as Dictionary)["cool_failed"] = false
+		var gold_res := str(t_sw.call("try_cooling_flush"))
+		t_sw.call("_add_weapon_shot_heat", "dc15s", Vector3.ZERO)
+		var g_state: Dictionary = t_sw.call("get_weapon_heat_state", "dc15s")
+		var gold_ok := gold_res == "gold" and bool(t_sw.call("is_weapon_super_cooled", "dc15s")) and float(g_state["heat"]) <= 0.001 and float(g_state["super_cool_ratio"]) > 0.9
+		_assert(gold_ok, "Battlefront II Gold Zone triggers 4.5s Super-Cooling overcharge with 0 heat per shot", "res=%s heat=%.3f sup=%.2f" % [gold_res, float(g_state["heat"]), float(g_state["super_cool_ratio"])])
+		# Test Miss outside both zones (progress = 0.82 -> fail jam + lockout + penalty)
+		(hmap["dc15s"] as Dictionary)["super_cool_t"] = 0.0
+		(hmap["dc15s"] as Dictionary)["overheated"] = true
+		(hmap["dc15s"] as Dictionary)["overheat_progress"] = 0.82
+		(hmap["dc15s"] as Dictionary)["cool_failed"] = false
+		var fail_res := str(t_sw.call("try_cooling_flush"))
+		var retry_res := str(t_sw.call("try_cooling_flush"))
+		var f_state: Dictionary = t_sw.call("get_weapon_heat_state", "dc15s")
+		var fail_ok := fail_res == "fail" and retry_res == "none" and bool(f_state["cool_failed"]) and float(f_state["overheat_progress"]) > 0.85
+		_assert(fail_ok, "Battlefront II mistimed cooling jams attempt, adds stall penalty, and blocks retry", "fail=%s retry=%s prog=%.2f" % [fail_res, retry_res, float(f_state["overheat_progress"])])
+		t_sw.queue_free()
+		await process_frame
+
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)

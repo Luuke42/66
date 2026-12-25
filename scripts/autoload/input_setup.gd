@@ -40,8 +40,12 @@ func register_all_actions() -> void:
 	_ensure_button_action("trooper_vault_climb", [KEY_SPACE],  [JOY_BUTTON_A])              # Cross (X)
 	_ensure_button_action("trooper_roll_crouch", [KEY_ALT],    [JOY_BUTTON_B])              # Circle tap=roll, hold=crouch
 	_ensure_button_action("trooper_crouch_kb",   [KEY_CTRL],   [])
-	_ensure_button_action("trooper_melee",       [KEY_F],      [JOY_BUTTON_X])              # Square
-	_ensure_button_action("trooper_flashlight",  [KEY_T],      [JOY_BUTTON_Y])              # Triangle
+	_ensure_button_action("trooper_melee",        [KEY_F],      [JOY_BUTTON_X])              # Square
+	_ensure_button_action("trooper_flashlight",   [KEY_T],      [JOY_BUTTON_Y])              # Triangle
+	_ensure_button_action("trooper_swap_weapon",  [KEY_Q],      [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_DPAD_RIGHT]) # L1 / D-Pad Right
+	_ensure_button_action("trooper_select_rifle", [KEY_1],      [])
+	_ensure_button_action("trooper_select_pistol",[KEY_2],      [])
+	_ensure_button_action("trooper_cool_flush",   [KEY_R],      [JOY_BUTTON_DPAD_UP])        # R / D-Pad Up (also Square while overheated)
 
 	_configure_ui_gamepad_actions()
 

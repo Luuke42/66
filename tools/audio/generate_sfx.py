@@ -142,6 +142,131 @@ def gen_blaster_dc15s() -> None:
     write_wav("blaster_dc15s", out)
 
 
+def gen_blaster_dc17() -> None:
+    """Crisp Clone Wars DC-17 Republic sidearm pistol blast: higher-pitched, snappier downward chirp."""
+    dur = 0.26
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(117)
+    noise = lowpass([rng.uniform(-1.0, 1.0) for _ in range(n)], 0.58)
+    out = []
+    phase = 0.0
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        f = 2480.0 * math.exp(-t * 27.5) + 215.0
+        phase += 2.0 * math.pi * f / SAMPLE_RATE
+        env = math.exp(-t * 16.0) * min(1.0, t / 0.0015)
+        chirp = math.sin(phase) * 0.62 + math.sin(phase * 1.98) * 0.26 + math.sin(phase * 0.5) * 0.14
+        snap = noise[i] * 0.68 * math.exp(-t * 38.0)
+        punch = math.sin(2.0 * math.pi * 165.0 * t) * math.exp(-t * 44.0) * 0.36
+        out.append(math.tanh((chirp + snap + punch) * 1.32) * env * 0.76)
+    write_wav("blaster_dc17", out)
+
+
+def gen_weapon_swap() -> None:
+    """Tactile two-stage Republic holster unsnap + magnetic back-sling lock click."""
+    dur = 0.22
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(417)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    metal = _biquad_bandpass(raw, 2600.0, 2.2)
+    body = lowpass(raw, 0.18)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        # Stage 1: holster leather/polymer release click at t=0.01s
+        c1 = math.exp(-abs(t - 0.015) * 95.0) * (metal[i] * 1.8 + math.sin(2.0 * math.pi * 1120.0 * t) * 0.35)
+        # Stage 2: metallic slide/receiver lock-in snap at t=0.115s
+        c2 = math.exp(-max(0.0, t - 0.11) * 58.0) * (1.0 if t >= 0.105 else 0.0) * (
+            metal[i] * 2.1 + math.sin(2.0 * math.pi * 1840.0 * t) * 0.42 + body[i] * 0.65
+        )
+        # Subtle armor cloth brush between stages
+        brush = body[i] * 0.28 * math.sin(min(1.0, t / dur) * math.pi)
+        out.append(math.tanh((c1 + c2 + brush) * 1.25) * 0.68)
+    write_wav("weapon_swap", out)
+
+
+def gen_blaster_overheat() -> None:
+    """Battlefront II (2017) blaster overheat: thermal alarm whine + pressurized steam vent hiss."""
+    dur = 0.82
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(501)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    steam = _biquad_bandpass(raw, 3400.0, 0.85)
+    body = lowpass(raw, 0.14)
+    out = []
+    phase = 0.0
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        # Falling thermal warning sweep + pressurized barrel steam hiss
+        f = 1620.0 * math.exp(-t * 2.8) + 420.0
+        phase += 2.0 * math.pi * f / SAMPLE_RATE
+        whine = math.sin(phase) * 0.36 * math.exp(-t * 3.8) * min(1.0, t / 0.01)
+        hiss_env = min(1.0, t / 0.025) * math.exp(-t * 3.2)
+        hiss = (steam[i] * 2.1 + body[i] * 0.35) * hiss_env
+        clunk = math.sin(2.0 * math.pi * 190.0 * t) * math.exp(-t * 36.0) * 0.55
+        out.append(math.tanh((whine + hiss + clunk) * 1.2) * 0.78)
+    write_wav("blaster_overheat", out)
+
+
+def gen_blaster_cool_success() -> None:
+    """Battlefront II (2017) Blue Zone active cooling flush: crisp metallic vent snap + cool chime."""
+    dur = 0.32
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(502)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    air = _biquad_bandpass(raw, 4200.0, 1.2)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        snap = air[i] * 2.2 * math.exp(-t * 24.0)
+        chime = (
+            math.sin(2.0 * math.pi * 880.0 * t) * 0.45
+            + math.sin(2.0 * math.pi * 1320.0 * t) * 0.35 * (1.0 if t > 0.04 else 0.0)
+        ) * math.exp(-t * 10.5) * min(1.0, t / 0.004)
+        out.append(math.tanh((snap + chime) * 1.25) * 0.78)
+    write_wav("blaster_cool_success", out)
+
+
+def gen_blaster_super_cool() -> None:
+    """Battlefront II (2017) Gold Zone super-cooling overcharge: radiant rising harmonic lock-in."""
+    dur = 0.55
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(503)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    air = _biquad_bandpass(raw, 4800.0, 1.4)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        burst = air[i] * 1.8 * math.exp(-t * 18.0)
+        # Rising heroic triad (A5 -> C#6 -> E6) shimmer
+        n1 = math.sin(2.0 * math.pi * 880.0 * t) * math.exp(-t * 6.5) * 0.42
+        n2 = (math.sin(2.0 * math.pi * 1108.73 * t) * math.exp(-max(0.0, t - 0.055) * 6.0) * 0.44) if t >= 0.055 else 0.0
+        n3 = (math.sin(2.0 * math.pi * 1318.51 * t) * math.exp(-max(0.0, t - 0.11) * 5.2) * 0.48) if t >= 0.11 else 0.0
+        shimmer = math.sin(2.0 * math.pi * 2637.0 * t) * math.exp(-max(0.0, t - 0.11) * 7.5) * 0.18 if t >= 0.11 else 0.0
+        out.append(math.tanh((burst + n1 + n2 + n3 + shimmer) * 1.2) * 0.82)
+    write_wav("blaster_super_cool", out)
+
+
+def gen_blaster_cool_fail() -> None:
+    """Battlefront II (2017) mistimed active cooling failure: mechanical jam clunk + low buzz."""
+    dur = 0.28
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(504)
+    raw = [rng.uniform(-1.0, 1.0) for _ in range(n)]
+    grit = _biquad_bandpass(raw, 900.0, 1.8)
+    out = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = math.exp(-t * 11.0) * min(1.0, t / 0.004)
+        buzz = (
+            math.sin(2.0 * math.pi * 185.0 * t) * 0.55
+            + math.sin(2.0 * math.pi * 142.0 * t) * 0.45
+            + grit[i] * 1.2 * math.exp(-t * 28.0)
+        )
+        out.append(math.tanh(buzz * 1.45) * env * 0.78)
+    write_wav("blaster_cool_fail", out)
+
+
 def gen_deflect(name: str, perfect: bool) -> None:
     dur = 0.46 if perfect else 0.28
     n = int(SAMPLE_RATE * dur)
@@ -407,6 +532,18 @@ def gen_saber_scrape_loop() -> None:
 def main() -> None:
     import sys
 
+    if "--cooling-only" in sys.argv:
+        gen_blaster_overheat()
+        gen_blaster_cool_success()
+        gen_blaster_super_cool()
+        gen_blaster_cool_fail()
+        print("[DONE] Battlefront II (2017) overheat & active-cooling SFX generated.")
+        return
+    if "--sidearm-only" in sys.argv:
+        gen_blaster_dc17()
+        gen_weapon_swap()
+        print("[DONE] DC-17 sidearm + weapon swap SFX generated.")
+        return
     if "--combat-only" in sys.argv:
         # Regenerate only the v1.4.0 saber clash / scrape assets (keeps existing WAVs byte-identical).
         for idx in range(1, 5):
@@ -421,6 +558,12 @@ def main() -> None:
     gen_saber_swing("saber_swing_heavy", 0.52, 82.0, 195.0, 0.80)
     gen_saber_hit()
     gen_blaster_dc15s()
+    gen_blaster_dc17()
+    gen_weapon_swap()
+    gen_blaster_overheat()
+    gen_blaster_cool_success()
+    gen_blaster_super_cool()
+    gen_blaster_cool_fail()
     gen_deflect("blaster_deflect", False)
     gen_deflect("blaster_deflect_perfect", True)
     gen_force_push_charge()

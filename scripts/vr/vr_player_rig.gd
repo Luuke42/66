@@ -388,12 +388,25 @@ func _handle_ctrl_btn(side: String, btn_name: String) -> void:
 			(bound_character as TrooperController).vr_toggle_crouch()
 		return
 	if not is_dom:
+		if btn_name == "ax_button" and bound_character is TrooperController:
+			(bound_character as TrooperController).toggle_weapon()
+			XRManager.trigger_haptic(get_dominant_hand_name(), 0.35, 0.06, 175.0)
 		return
 	if btn_name == "by_button":
 		if bound_character is JediController:
 			(bound_character as JediController).vr_trigger_jump()
 		elif bound_character is TrooperController:
-			(bound_character as TrooperController).vr_trigger_hop()
+			var tc_b := bound_character as TrooperController
+			if tc_b.has_method("is_weapon_overheated") and bool(tc_b.call("is_weapon_overheated")):
+				var cool_res := str(tc_b.call("try_cooling_flush"))
+				if cool_res == "gold":
+					XRManager.trigger_haptic(get_dominant_hand_name(), 0.72, 0.14, 240.0)
+				elif cool_res == "blue":
+					XRManager.trigger_haptic(get_dominant_hand_name(), 0.52, 0.08, 200.0)
+				elif cool_res == "fail":
+					XRManager.trigger_haptic(get_dominant_hand_name(), 0.65, 0.12, 95.0)
+			else:
+				tc_b.vr_trigger_hop()
 	elif btn_name == "ax_button" and bound_character is TrooperController:
 		(bound_character as TrooperController).toggle_flashlight()
 

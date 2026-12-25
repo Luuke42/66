@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.12.4`
+**Current Version:** `1.12.5`
+
+## Highlights in `v1.12.5`
+
+- **Battlefront II (2017) Blaster Overheat & Active/Super Cooling (`trooper_controller.gd`, `hud.gd`, `AudioManager`):** Sustained blaster fire builds weapon heat independently per weapon (`DC-15S` and `DC-17`). Reaching 100% triggers a pressurized steam-vent overheat lockout and displays a sleek, zero-text curved Battlefront II cooling arc directly beneath the center crosshair. Press **`R`** (or **`Square` while overheated / `D-Pad Up`** on DualShock 4, **`Dominant B`** while overheated in VR) inside the **Blue Zone** for an instant cooling flush, or hold your nerve for the **Gold Zone** to trigger **4.5 s of zero-heat Super-Cooling Overcharge** (radiant gold reticle arc). Mistiming locks out the attempt with a red jam flash and stall penalty; manual heat venting is available anytime via `R` / `D-Pad Up`.
+- **Clone Trooper DC-17 Blaster Pistol Weapon Switch (`trooper_controller.gd`, `input_setup.gd`, `vr_player_rig.gd`):** Press **`Q`** (or direct **`1` / `2`** keys on KB/Mouse, **`L1` / `D-Pad Right`** on DualShock 4, **`Off-Hand X`** in VR) to swap between the **DC-15S Carbine** and **DC-17 Sidearm Pistol** — complete with a post-animation `PistolStanceModifier` (`SkeletonModifier3D`) one-handed pistol stance, physical back-slung `DC-15S` / hip-holstered `DC-17` continuity, faster pistol cadence & aiming speed, dedicated `blaster_dc17.wav` & `weapon_swap.wav` SFX, and ENet multiplayer replication (`NET_FLAG_SIDEARM`).
+- **Ultra-Minimal Text-Free & Box-Free In-Game HUD (`hud.gd`):** Stripped all in-game HUD text, numeric labels, card boxes, and the entire bottom-right Trooper status panel. Replaced bottom-left vitals with sleek floating borderless rounded bars (**Green** Health bar for both Jedi and Troopers + **Blue** Force bar and active-only Push Charge sliver for Jedi), and replaced the top-center match pill with text-free/box-free visual indicators (4 gold Jedi-alive pips + sleek 501st blue goal bar, hidden in Explore Mode).
+- **Live Two-Handed DC-15S Grip Alignment (Customizer Preview & In-Game Troopers):** Added shared `TrooperController.compute_hand_palm_world()` and `TrooperController.compute_two_hand_rifle_transform()` locking the DC-15S pistol grip (`DC15S_GRIP_LOCAL`) directly inside the live right palm and aligning the under-barrel forend (`DC15S_FOREND_LOCAL`) cleanly into the live left palm cradle across every frame. Removed the broken `+0.14 m` static wrist offset in `JediCustomizer` and upgraded in-game non-aiming / low-ready `TrooperController._update_weapon_pose()` so both hands stay locked onto the carbine without floating or wrist clipping (automatically rejecting one-handed/ragdoll/vault clips outside `[0.16, 0.34] m` hand spacing).
 
 ## Highlights in `v1.12.4`
 

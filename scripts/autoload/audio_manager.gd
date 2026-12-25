@@ -19,7 +19,9 @@ const SFX_NAMES := [
 	"saber_hum", "saber_ignite", "saber_retract",
 	"saber_swing_light", "saber_swing_heavy", "saber_hit",
 	"saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4", "saber_scrape_loop",
-	"blaster_dc15s", "blaster_deflect", "blaster_deflect_perfect",
+	"blaster_dc15s", "blaster_dc17", "weapon_swap",
+	"blaster_overheat", "blaster_cool_success", "blaster_super_cool", "blaster_cool_fail",
+	"blaster_deflect", "blaster_deflect_perfect",
 	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
 	"footstep_jedi", "footstep_trooper", "dodge_roll", "vault_climb",
 	"melee_bash", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
@@ -50,6 +52,7 @@ const SFX_VOLUME_BUSES := ["SFX_Direct", "SFX_Cathedral_Hall", "SFX_Cloister", "
 
 const ECHOING_COMBAT_SFX := [
 	"blaster_dc15s",
+	"blaster_dc17",
 	"blaster_deflect",
 	"blaster_deflect_perfect",
 	"force_push_release",
@@ -92,6 +95,7 @@ const SOUND_CAPS := {
 	"footstep_trooper": 6,
 	"footstep_jedi": 6,
 	"blaster_dc15s": 12,
+	"blaster_dc17": 12,
 }
 
 var _streams: Dictionary = {}
@@ -191,9 +195,9 @@ func _ready() -> void:
 func _compute_priority(sfx_name: String) -> int:
 	if sfx_name.begins_with("footstep"):
 		return PRIORITY_FOOTSTEP
-	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "cable_spark", "dodge_roll", "vault_climb", "saber_hum"]:
+	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum"]:
 		return PRIORITY_AMBIENT
-	if sfx_name == "blaster_dc15s" or sfx_name == "melee_bash" or sfx_name == "laat_laser_cannon":
+	if sfx_name in ["blaster_dc15s", "blaster_dc17", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "laat_laser_cannon"]:
 		return PRIORITY_WEAPON
 	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_"):
 		return PRIORITY_SABER

@@ -1024,7 +1024,9 @@ func _build_controls_modal() -> void:
 	_populate_controls_section(right_col, "501ST CLONE TROOPER CONTROLS (TPV / FPV)", COL_BLUE_501, [
 		["Toggle First / Third Person", "D-Pad Down", "V"],
 		["Aim / Zoom", "L2", "Right Mouse"],
-		["Fire DC-15S Blaster", "R2", "Left Mouse"],
+		["Fire Blaster (DC-15S / DC-17)", "R2", "Left Mouse"],
+		["Vent / Active Cooling (Blue & Gold)", "Square (overheat) / D-Pad Up", "R"],
+		["Switch Weapon (DC-15S / DC-17)", "L1 / D-Pad Right", "Q (or 1 / 2)"],
 		["Take Cover (Division-style)", "R1", "E"],
 		["Vault Low / Climb Tall (up to 2m)", "X (Cross)", "Space"],
 		["Dodge Roll (tap) / Crouch (hold >= 0.25s)", "Circle", "Alt / Ctrl"],
@@ -1044,7 +1046,7 @@ func _build_controls_modal() -> void:
 	left_col.add_child(_make_divider())
 	_populate_controls_section(left_col, "VR CONTROLS (OPENXR / META QUEST 3)", COL_ROTS_TITLE, [
 		["Move / Smooth or Snap Turn", "Left Stick / Right Stick", "Menu: Left Y / Menu"],
-		["Ignite Saber / Flashlight", "Dominant A", "Recenter: Pause Menu"],
+		["Ignite Saber / Flashlight", "Dominant A", "Swap Pistol: Off-Hand X"],
 		["Force Jump / Vault Hop", "Dominant B", "Sprint: Left Stick Click"],
 		["Force Dash (Jedi) / Fire (Clone)", "Dominant Trigger", "Crouch: Right Stick Click"],
 		["2H Grip / Wall Cover Anchor", "Off-Hand Grip", "Swing >=2.2/4.0 m/s"],

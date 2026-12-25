@@ -64,6 +64,8 @@ var _saber_anchor: Node3D
 var _trooper_preview_root: Node3D
 var _trooper_model_node: Node3D = null
 var _trooper_model_glb: String = ""
+var _trooper_preview_rifle: Node3D = null
+var _trooper_preview_skel: Skeleton3D = null
 var _trooper_blaster_anchor: Node3D
 var _trooper_rim_light: OmniLight3D
 var _blade_material: ShaderMaterial
@@ -273,6 +275,9 @@ func _process(delta: float) -> void:
 
 	if is_instance_valid(_holo_ring):
 		_holo_ring.rotate_y(-0.18 * delta)
+
+	if _mode == "trooper":
+		_sync_trooper_preview_rifle()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -676,6 +681,8 @@ func _rebuild_trooper_preview() -> void:
 				_trooper_model_node.get_parent().remove_child(_trooper_model_node)
 			_trooper_model_node.queue_free()
 		_trooper_model_node = null
+		_trooper_preview_rifle = null
+		_trooper_preview_skel = null
 
 		var used_glb := target_glb
 		var model: Node3D = TrooperController.instantiate_clone_skin_model(target_glb)
@@ -801,41 +808,39 @@ func _mount_trooper_preview_rifle(model_root: Node3D) -> bool:
 	var skel := _find_first_skeleton_in(model_root)
 	if skel == null or skel.find_bone("RightHand") < 0:
 		return false
-	var att := skel.get_node_or_null("PreviewRightHandAttach") as BoneAttachment3D
-	if att == null:
-		att = BoneAttachment3D.new()
-		att.name = "PreviewRightHandAttach"
-		att.bone_name = "RightHand"
-		skel.add_child(att)
-	var existing := att.get_node_or_null("DC15SPreview") as Node3D
-	if existing != null:
+	_trooper_preview_skel = skel
+	var old_att := skel.get_node_or_null("PreviewRightHandAttach")
+	if old_att != null:
+		old_att.queue_free()
+	var existing := model_root.get_node_or_null("DC15SPreview") as Node3D
+	if existing != null and is_instance_valid(existing):
+		_trooper_preview_rifle = existing
+		_sync_trooper_preview_rifle()
 		return true
-	var blaster := _try_instance_glb(DC15S_GLB_PATH, att)
+	var blaster := _try_instance_glb(DC15S_GLB_PATH, model_root)
 	if blaster == null:
 		return false
 	blaster.name = "DC15SPreview"
-	var rh_idx := skel.find_bone("RightHand")
-	var lh_idx := skel.find_bone("LeftHand")
-	if rh_idx >= 0 and lh_idx >= 0:
-		var rh_pose := skel.get_bone_global_pose(rh_idx)
-		var lh_pose := skel.get_bone_global_pose(lh_idx)
-		var aim_dir := (lh_pose.origin - rh_pose.origin).normalized()
-		if aim_dir.length_squared() > 0.001:
-			# DC-15S muzzle is along local -Z, up is +Y (weapons_manifest.json).
-			var back_z := -aim_dir
-			var up_hint := Vector3.UP
-			if absf(back_z.dot(up_hint)) > 0.92:
-				up_hint = Vector3.FORWARD
-			var right_x := up_hint.cross(back_z).normalized()
-			var true_up := back_z.cross(right_x).normalized()
-			var skel_basis := Basis(right_x, true_up, back_z)
-			var local_basis := rh_pose.basis.inverse() * skel_basis
-			var local_pos := rh_pose.affine_inverse() * (rh_pose.origin + aim_dir * 0.14 + Vector3(0.0, -0.02, 0.0))
-			blaster.transform = Transform3D(local_basis, local_pos)
-			return true
-	blaster.position = Vector3(0.0, 0.09, -0.02)
-	blaster.rotation_degrees = Vector3(85.0, 0.0, 0.0)
+	_trooper_preview_rifle = blaster
+	_sync_trooper_preview_rifle()
 	return true
+
+
+func _sync_trooper_preview_rifle() -> void:
+	if _trooper_preview_rifle == null or not is_instance_valid(_trooper_preview_rifle):
+		return
+	if _trooper_preview_skel == null or not is_instance_valid(_trooper_preview_skel) or not _trooper_preview_skel.is_inside_tree():
+		return
+	var skel_up := _trooper_preview_skel.global_basis.y
+	var skel_fwd := _trooper_preview_skel.global_basis.z
+	var res: Dictionary = TrooperController.compute_two_hand_rifle_transform(_trooper_preview_skel, skel_up, skel_fwd)
+	if bool(res.get("valid", false)):
+		_trooper_preview_rifle.global_transform = res["transform"] as Transform3D
+		return
+	var r_info: Dictionary = TrooperController.compute_hand_palm_world(_trooper_preview_skel, true)
+	if bool(r_info.get("valid", false)):
+		var b := Basis.looking_at((skel_fwd + Vector3.DOWN * 0.25).normalized(), Vector3.UP)
+		_trooper_preview_rifle.global_transform = Transform3D(b, (r_info["pos"] as Vector3) - b * TrooperController.DC15S_GRIP_LOCAL)
 
 
 func _build_direct_or_fallback_jedi() -> void:

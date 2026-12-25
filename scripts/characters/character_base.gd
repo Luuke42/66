@@ -70,6 +70,7 @@ const NET_FLAG_DEAD := 32
 const NET_FLAG_AIMING := 64
 const NET_FLAG_FLASHLIGHT := 128
 const NET_FLAG_SABER_LIT := 256
+const NET_FLAG_SIDEARM := 512
 
 const LOOPING_ANIM_KEYWORDS := [
 	"idle", "walk", "run", "sprint", "loop", "guard", "hold", "fall", "crouch",
