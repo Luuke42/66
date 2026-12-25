@@ -93,6 +93,20 @@ def resample_pitch(samples: np.ndarray, ratio: float) -> np.ndarray:
     return np.interp(x_new, x_old, samples).astype(np.float32)
 
 
+def remove_dc(samples: np.ndarray) -> np.ndarray:
+    if samples.size == 0:
+        return samples
+    return samples - float(np.mean(samples))
+
+
+def slice_window(samples: np.ndarray, start_sec: float = 0.0, end_sec: float = 0.0, sr: int = TARGET_SR) -> np.ndarray:
+    s0 = max(0, int(round(start_sec * sr))) if start_sec > 0.0 else 0
+    s1 = min(samples.size, int(round(end_sec * sr))) if end_sec > 0.0 else samples.size
+    if s1 <= s0:
+        return samples
+    return samples[s0:s1].copy()
+
+
 def write_wav_mono16(path: Path, samples: np.ndarray, sr: int = TARGET_SR) -> None:
     clipped = np.clip(samples, -1.0, 1.0)
     pcm = (clipped * 32767.0).astype("<i2")
@@ -117,33 +131,54 @@ def main() -> int:
     print(f"WROTE saber_hum.wav: {hum_loop.size} frames ({hum_loop.size / TARGET_SR:.2f}s)")
 
     # 2. One-shot lightsaber SFX mapping
+    #    NOTE: saber_swing2.mp3 in FotG is near-silent (rms=0.002) with a 1720 Hz electronic blip;
+    #    saber_swing4.mp3 is a 100% pure, blip-free Star Wars lightsaber Doppler whoosh!
+    #    Tuple: (src_name, dst_name, peak_db, pitch_ratio, start_sec, end_sec)
     oneshots = [
-        ("saber_ignite.mp3", "saber_ignite.wav", -1.5, 1.0, 0.0),
-        ("saber_retract.mp3", "saber_retract.wav", -1.5, 1.0, 0.0),
-        ("saber_swing2.mp3", "saber_swing_light.wav", -1.8, 1.0, 0.0),
-        ("saber_swing.mp3", "saber_swing_heavy.wav", -1.2, 1.0, 0.0),
-        ("saber_clash.mp3", "saber_clash_1.wav", -1.5, 1.0, 0.0),
-        ("saber_clash2.mp3", "saber_clash_2.wav", -1.5, 1.0, 0.0),
-        ("saber_clash3.mp3", "saber_clash_3.wav", -1.5, 1.0, 0.0),
-        ("saber_clash3.mp3", "saber_clash_4.wav", -1.5, 0.91, 0.0),
-        ("saber_clash2.mp3", "saber_hit.wav", -1.2, 1.06, 0.42),
-        ("saber_deflect.mp3", "blaster_deflect.wav", -1.5, 1.0, 0.0),
-        ("saber_deflect2.mp3", "blaster_deflect_perfect.wav", -1.0, 1.0, 0.0),
+        ("saber_ignite.mp3", "saber_ignite.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_retract.mp3", "saber_retract.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_swing4.mp3", "saber_swing_light.wav", -1.5, 1.0, 0.18, 0.88),
+        ("saber_swing.mp3", "saber_swing_heavy.wav", -1.2, 1.0, 0.04, 1.25),
+        ("saber_clash.mp3", "saber_clash_1.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_clash2.mp3", "saber_clash_2.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_clash3.mp3", "saber_clash_3.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_clash3.mp3", "saber_clash_4.wav", -1.5, 0.91, 0.0, 0.0),
+        ("saber_clash2.mp3", "saber_hit.wav", -1.2, 1.06, 0.0, 0.42),
+        ("saber_deflect.mp3", "blaster_deflect.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_deflect2.mp3", "blaster_deflect_perfect.wav", -1.0, 1.0, 0.0, 0.0),
     ]
 
-    for src_name, dst_name, peak_db, pitch_ratio, max_sec in oneshots:
-        raw = decode_mono(SRC_DIR / src_name)
-        s = trim_silence(raw, thresh=0.004, pad_ms=8.0)
+    for src_name, dst_name, peak_db, pitch_ratio, start_sec, end_sec in oneshots:
+        raw = remove_dc(decode_mono(SRC_DIR / src_name))
+        if start_sec > 0.0 or end_sec > 0.0:
+            s = slice_window(raw, start_sec, end_sec)
+        else:
+            s = trim_silence(raw, thresh=0.004, pad_ms=8.0)
         s = resample_pitch(s, pitch_ratio)
-        if max_sec > 0.0:
-            max_frames = int(TARGET_SR * max_sec)
-            if s.size > max_frames:
-                s = s[:max_frames]
-        s = apply_edge_fades(s, fade_in_ms=3.0, fade_out_ms=20.0)
+        s = apply_edge_fades(s, fade_in_ms=10.0 if "swing" in dst_name else 3.0, fade_out_ms=35.0 if "swing" in dst_name else 20.0)
         s = normalize_peak(s, peak_db=peak_db)
         out_path = OUT_DIR / dst_name
         write_wav_mono16(out_path, s)
         print(f"WROTE {dst_name}: {s.size} frames ({s.size / TARGET_SR:.2f}s) from {src_name}")
+
+    # 3. Ensure saber_scrape_loop.wav has smooth zero-crossed loop edges (no click/blip on wall graze)
+    scrape_path = OUT_DIR / "saber_scrape_loop.wav"
+    if scrape_path.is_file():
+        with wave.open(str(scrape_path), "rb") as wf:
+            ch, sw, sr_s, nf = wf.getnchannels(), wf.getsampwidth(), wf.getframerate(), wf.getnframes()
+            raw_s = np.frombuffer(wf.readframes(nf), dtype="<i2").astype(np.float32) / 32768.0
+            if ch > 1:
+                raw_s = raw_s.reshape(-1, ch).mean(axis=1)
+        if raw_s.size > int(sr_s * 0.25):
+            raw_s = remove_dc(raw_s)
+            xf = int(sr_s * 0.08)
+            body = raw_s[:-xf].copy()
+            tail = raw_s[-xf:]
+            theta = np.linspace(0.0, np.pi * 0.5, xf, dtype=np.float32)
+            body[:xf] = body[:xf] * np.sin(theta) + tail * np.cos(theta)
+            body = apply_edge_fades(body, fade_in_ms=8.0, fade_out_ms=8.0, sr=sr_s)
+            write_wav_mono16(scrape_path, body, sr=sr_s)
+            print(f"SMOOTHED saber_scrape_loop.wav: {body.size} frames ({body.size / sr_s:.2f}s)")
 
     return 0
 

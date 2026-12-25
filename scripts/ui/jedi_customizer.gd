@@ -95,15 +95,29 @@ var _studio_camera: Camera3D = null
 
 var _btn_mode_jedi: Button = null
 var _btn_mode_trooper: Button = null
+var _mode_bar_wrap: PanelContainer = null
+var _scroll_container: ScrollContainer = null
 var _jedi_fields: VBoxContainer = null
 var _trooper_fields: VBoxContainer = null
 var _lbl_missing_asset: Label = null
 var _btn_auto_spin: Button = null
+var _btn_rand: Button = null
+var _btn_reset: Button = null
+var _btn_cancel: Button = null
 var _btn_save: Button = null
+var _util_row_wrap: PanelContainer = null
+var _actions_row_wrap: PanelContainer = null
 var _first_focus_btn: Button = null
 var _first_trooper_focus_btn: Button = null
 
+# Row-based Up/Down (select) + Left/Right (change value) navigation state
+var _nav_rows: Array[Dictionary] = []
+var _selected_row_idx: int = 1
+var _footer_util_col: int = 0   # 0 = Randomize, 1 = Default
+var _footer_action_col: int = 1 # 0 = Back, 1 = Save/Apply
+
 # Jedi UI refs
+var _row_wraps: Dictionary = {} # row_id -> {"panel": PanelContainer, "title": Label}
 var _lbl_body_val: Label = null
 var _lbl_head_val: Label = null
 var _lbl_hair_val: Label = null
@@ -128,6 +142,7 @@ var _lbl_part_marking_title: Label = null
 var _lbl_part_marking_val: Label = null
 var _lbl_part_color_val: Label = null
 var _clone_color_btns: Array[Button] = []
+var _btn_sync_all: Button = null
 var _lbl_visor_val: Label = null
 var _lbl_backpack_val: Label = null
 var _lbl_kama_val: Label = null
@@ -163,9 +178,7 @@ func _ready() -> void:
 
 	if not embedded_mode and not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
 		XRManager.vr_state_changed.connect(_on_vr_state_changed)
-	var focus_target: Button = _first_trooper_focus_btn if _mode == "trooper" else _first_focus_btn
-	if is_instance_valid(focus_target):
-		focus_target.grab_focus()
+	_rebuild_nav_rows("body" if _mode == "jedi" else "clone_subtab")
 	call_deferred("_ensure_vr_stage")
 
 
@@ -390,6 +403,31 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 
 
+func _input(event: InputEvent) -> void:
+	if not visible or not is_inside_tree():
+		return
+	if event.is_action_pressed("ui_up"):
+		nav_move(-1)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_down"):
+		nav_move(1)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_left"):
+		nav_adjust(-1)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_right"):
+		nav_adjust(1)
+		get_viewport().set_input_as_handled()
+		return
+	if event.is_action_pressed("ui_accept"):
+		nav_confirm()
+		get_viewport().set_input_as_handled()
+		return
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton and event.pressed:
 		var jb := event as InputEventJoypadButton
@@ -433,7 +471,7 @@ func _snap_camera_to_target() -> void:
 
 
 func _frame_camera_for_focus(focus_id: String, turn_rear: bool = false) -> void:
-	var front_yaw := 0.48 if _mode == "trooper" else 0.22
+	var front_yaw := 0.08 if _mode == "trooper" else 0.16
 	match focus_id:
 		"helmet":
 			_target_cam_y = 1.60
@@ -455,7 +493,7 @@ func _frame_camera_for_focus(focus_id: String, turn_rear: bool = false) -> void:
 			_target_orbit_dist = 2.35
 			_target_pitch_deg = 4.5
 			if not _dragging_turntable:
-				_target_orbit_yaw = front_yaw + 0.06
+				_target_orbit_yaw = front_yaw
 		"back":
 			_target_cam_y = 1.18
 			_target_cam_x = 0.34
@@ -475,7 +513,7 @@ func _frame_camera_for_focus(focus_id: String, turn_rear: bool = false) -> void:
 
 func _reset_camera_view() -> void:
 	_frame_camera_for_focus("full")
-	_target_orbit_yaw = 0.48 if _mode == "trooper" else 0.22
+	_target_orbit_yaw = 0.08 if _mode == "trooper" else 0.16
 	_snap_camera_to_target()
 
 
@@ -859,7 +897,7 @@ func _rebuild_trooper_preview() -> void:
 			_trooper_preview_root.add_child(model)
 			_trooper_model_node = model
 			_trooper_preview_skel = _find_first_skeleton_in(model)
-			_apply_preview_idle_pose(_trooper_model_node, TROOPER_ANIM_LIB_PATH, "trooper_idle_rifle")
+			_apply_trooper_straight_armory_idle(_trooper_model_node)
 
 	var mounted_in_hand := false
 	if _trooper_model_node != null and is_instance_valid(_trooper_model_node):
@@ -967,6 +1005,30 @@ func _apply_preview_idle_pose(root_node: Node3D, anim_glb_path: String, clip_nam
 	lib.add_animation(clip_name, retargeted)
 	ap.play(clip_name)
 	ap.advance(0.18)
+	return true
+
+
+## Plays the rebuilt v1.14.0 dead-straight forward-facing Battlefront II Armory breathing idle
+## (`trooper_idle_rifle`, |head_yaw| <= 1.3 deg, 0.000m foot drift, exact 0.266m DC-15S palm grip)
+## with real-time analytical 2-bone arm-vs-torso self-collision guard attached.
+func _apply_trooper_straight_armory_idle(root_node: Node3D) -> bool:
+	if not _apply_preview_idle_pose(root_node, TROOPER_ANIM_LIB_PATH, "trooper_idle_rifle"):
+		return false
+	var skel := _find_first_skeleton_in(root_node)
+	if skel == null:
+		return false
+	var clr_mod := skel.get_node_or_null("ArmClearanceModifier") as TrooperController.PistolStanceModifier
+	if clr_mod == null:
+		clr_mod = TrooperController.PistolStanceModifier.new()
+		clr_mod.name = "ArmClearanceModifier"
+		clr_mod.pistol_weight = 0.0
+		clr_mod.aim_weight = 0.0
+		clr_mod.vent_weight = 0.0
+		clr_mod.arm_clearance_enabled = true
+		clr_mod.on_modified = Callable(self, "_sync_trooper_preview_rifle")
+		skel.add_child(clr_mod)
+	skel.force_update_all_bone_transforms()
+	TrooperController.PistolStanceModifier.enforce_both_arms_clearance(skel)
 	return true
 
 
@@ -1181,30 +1243,37 @@ func _build_ui() -> void:
 	add_child(outer)
 
 	# Top Mode Tabs: JEDI  |  CLONE
+	_mode_bar_wrap = _wrap_nav_row("mode", outer, null)
 	var mode_bar := HBoxContainer.new()
 	mode_bar.name = "ModeSwitcher"
 	mode_bar.add_theme_constant_override("separation", 18)
-	outer.add_child(mode_bar)
+	_mode_bar_wrap.add_child(mode_bar)
 
 	_btn_mode_jedi = _make_underline_tab("JEDI")
-	_btn_mode_jedi.pressed.connect(func(): _on_mode_tab_pressed("jedi"))
+	_btn_mode_jedi.pressed.connect(func():
+		_select_nav_row_by_id("mode")
+		_on_mode_tab_pressed("jedi")
+	)
 	mode_bar.add_child(_btn_mode_jedi)
 
 	_btn_mode_trooper = _make_underline_tab("CLONE")
-	_btn_mode_trooper.pressed.connect(func(): _on_mode_tab_pressed("trooper"))
+	_btn_mode_trooper.pressed.connect(func():
+		_select_nav_row_by_id("mode")
+		_on_mode_tab_pressed("trooper")
+	)
 	mode_bar.add_child(_btn_mode_trooper)
 
 	outer.add_child(_make_hairline())
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	outer.add_child(scroll)
+	_scroll_container = ScrollContainer.new()
+	_scroll_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll_container.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll_container.follow_focus = false
+	outer.add_child(_scroll_container)
 
 	var scroll_stack := VBoxContainer.new()
 	scroll_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(scroll_stack)
+	_scroll_container.add_child(scroll_stack)
 
 	_build_jedi_fields(scroll_stack)
 	_build_trooper_modular_fields(scroll_stack)
@@ -1212,30 +1281,48 @@ func _build_ui() -> void:
 	outer.add_child(_make_hairline())
 
 	# Compact Minimal Footer (Random · Reset / Back · Save)
+	_util_row_wrap = _wrap_nav_row("footer_util", outer, null)
 	var util_row := HBoxContainer.new()
 	util_row.add_theme_constant_override("separation", 10)
-	outer.add_child(util_row)
+	_util_row_wrap.add_child(util_row)
 
-	var btn_rand := _make_ghost_btn("Randomize")
-	btn_rand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_rand.pressed.connect(_on_randomize_pressed)
-	util_row.add_child(btn_rand)
+	_btn_rand = _make_ghost_btn("Randomize")
+	_btn_rand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_rand.pressed.connect(func():
+		_footer_util_col = 0
+		_select_nav_row_by_id("footer_util")
+		_on_randomize_pressed()
+	)
+	util_row.add_child(_btn_rand)
 
-	var btn_reset := _make_ghost_btn("Default")
-	btn_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_reset.pressed.connect(_on_reset_default_pressed)
-	util_row.add_child(btn_reset)
+	_btn_reset = _make_ghost_btn("Default")
+	_btn_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_reset.pressed.connect(func():
+		_footer_util_col = 1
+		_select_nav_row_by_id("footer_util")
+		_on_reset_default_pressed()
+	)
+	util_row.add_child(_btn_reset)
 
+	_actions_row_wrap = _wrap_nav_row("footer_actions", outer, null)
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 12)
-	outer.add_child(actions)
+	_actions_row_wrap.add_child(actions)
 
-	var btn_cancel := _make_action_btn("Back", COL_MUTED)
-	btn_cancel.pressed.connect(_on_cancel_pressed)
-	actions.add_child(btn_cancel)
+	_btn_cancel = _make_action_btn("Back", COL_MUTED)
+	_btn_cancel.pressed.connect(func():
+		_footer_action_col = 0
+		_select_nav_row_by_id("footer_actions")
+		_on_cancel_pressed()
+	)
+	actions.add_child(_btn_cancel)
 
 	_btn_save = _make_action_btn("Apply" if embedded_mode else "Save", COL_IVORY)
-	_btn_save.pressed.connect(_on_save_and_back)
+	_btn_save.pressed.connect(func():
+		_footer_action_col = 1
+		_select_nav_row_by_id("footer_actions")
+		_on_save_and_back()
+	)
 	actions.add_child(_btn_save)
 
 
@@ -1243,94 +1330,124 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 	_jedi_fields = VBoxContainer.new()
 	_jedi_fields.name = "JediFields"
 	_jedi_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_jedi_fields.add_theme_constant_override("separation", 12)
+	_jedi_fields.add_theme_constant_override("separation", 8)
 	parent.add_child(_jedi_fields)
 
-	var body_row := _add_minimal_cycle(_jedi_fields, "BODY", func(d: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, d))
+	var body_row := _add_minimal_cycle(_jedi_fields, "body", "BODY", func(d: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, d))
 	_lbl_body_val = body_row["label"]
 	_first_focus_btn = body_row["next_btn"]
 
-	var head_row := _add_minimal_cycle(_jedi_fields, "HEAD", func(d: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, d))
+	var head_row := _add_minimal_cycle(_jedi_fields, "head", "HEAD", func(d: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, d))
 	_lbl_head_val = head_row["label"]
 
-	var hair_row := _add_minimal_cycle(_jedi_fields, "HAIR", func(d: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, d))
+	var hair_row := _add_minimal_cycle(_jedi_fields, "hair", "HAIR", func(d: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, d))
 	_lbl_hair_val = hair_row["label"]
 	_btn_hair_prev = hair_row["prev_btn"]
 	_btn_hair_next = hair_row["next_btn"]
 
+	var hair_col_cap := _make_section_label("HAIR COLOR")
+	var hair_col_wrap := _wrap_nav_row("hair_color", _jedi_fields, hair_col_cap)
+	var hair_col_vbox := VBoxContainer.new()
+	hair_col_vbox.add_theme_constant_override("separation", 4)
+	hair_col_wrap.add_child(hair_col_vbox)
+	hair_col_vbox.add_child(hair_col_cap)
 	var hair_col_row := HBoxContainer.new()
 	hair_col_row.add_theme_constant_override("separation", 8)
-	_jedi_fields.add_child(hair_col_row)
+	hair_col_vbox.add_child(hair_col_row)
 	_hair_swatch_btns.clear()
 	for hi in GameConfig.HAIR_COLORS.size():
 		var sw := _make_swatch_btn(GameConfig.HAIR_COLORS[hi], str(GameConfig.HAIR_COLOR_NAMES[hi]))
-		sw.pressed.connect(func(): _select_hair_color(hi))
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("hair_color")
+			_select_hair_color(hi)
+		)
 		hair_col_row.add_child(sw)
 		_hair_swatch_btns.append(sw)
 
-	var robe_row := _add_minimal_cycle(_jedi_fields, "ROBE", func(_d: int): _toggle_wear_robe())
+	var robe_row := _add_minimal_cycle(_jedi_fields, "robe", "ROBE", func(_d: int): _toggle_wear_robe())
 	_lbl_robe_val = robe_row["label"]
 
-	var hood_row := _add_minimal_cycle(_jedi_fields, "HOOD", func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d))
+	var hood_row := _add_minimal_cycle(_jedi_fields, "hood", "HOOD", func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d))
 	_lbl_hood_val = hood_row["label"]
 	_btn_hood_prev = hood_row["prev_btn"]
 	_btn_hood_next = hood_row["next_btn"]
 
+	var robe_col_cap := _make_section_label("ROBE TINT")
+	var robe_sw_wrap := _wrap_nav_row("robe_tint", _jedi_fields, robe_col_cap)
+	var robe_sw_vbox := VBoxContainer.new()
+	robe_sw_vbox.add_theme_constant_override("separation", 4)
+	robe_sw_wrap.add_child(robe_sw_vbox)
+	robe_sw_vbox.add_child(robe_col_cap)
 	var robe_sw_row := HBoxContainer.new()
 	robe_sw_row.add_theme_constant_override("separation", 8)
-	_jedi_fields.add_child(robe_sw_row)
+	robe_sw_vbox.add_child(robe_sw_row)
 	_robe_swatch_btns.clear()
 	for i in GameConfig.ROBE_TINTS.size():
 		var col: Color = Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i]
 		var sw := _make_swatch_btn(col, str(GameConfig.ROBE_TINT_NAMES[i]))
-		sw.pressed.connect(func(): _select_robe_tint(i))
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("robe_tint")
+			_select_robe_tint(i)
+		)
 		robe_sw_row.add_child(sw)
 		_robe_swatch_btns.append(sw)
 
-	var hilt_row := _add_minimal_cycle(_jedi_fields, "HILT", func(d: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, d))
+	var hilt_row := _add_minimal_cycle(_jedi_fields, "hilt", "HILT", func(d: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, d))
 	_lbl_hilt_val = hilt_row["label"]
 
 	var blade_hdr := _make_section_label("BLADE")
-	_jedi_fields.add_child(blade_hdr)
 	_lbl_blade_val = blade_hdr
+	var blade_wrap := _wrap_nav_row("blade_color", _jedi_fields, blade_hdr)
+	var blade_vbox := VBoxContainer.new()
+	blade_vbox.add_theme_constant_override("separation", 4)
+	blade_wrap.add_child(blade_vbox)
+	blade_vbox.add_child(blade_hdr)
 
 	var blade_row := HBoxContainer.new()
-	blade_row.add_theme_constant_override("separation", 8)
-	_jedi_fields.add_child(blade_row)
+	blade_row.add_theme_constant_override("separation", 6)
+	blade_vbox.add_child(blade_row)
 	_blade_color_btns.clear()
 	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
 		var cid := str(entry["id"])
 		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
-		sw.pressed.connect(func(): _select_blade_color(cid))
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("blade_color")
+			_select_blade_color(cid)
+		)
 		blade_row.add_child(sw)
 		_blade_color_btns.append(sw)
 
+	var npc_wrap := _wrap_nav_row("npc_no_robes", _jedi_fields, null)
 	_btn_npc_jedi_no_robes = CheckButton.new()
 	_btn_npc_jedi_no_robes.name = "NpcJediNoRobesToggle"
 	_btn_npc_jedi_no_robes.text = "AI Jedi Without Robes"
 	_btn_npc_jedi_no_robes.button_pressed = _working_npc_jedi_no_robes
-	_btn_npc_jedi_no_robes.focus_mode = Control.FOCUS_ALL
+	_btn_npc_jedi_no_robes.focus_mode = Control.FOCUS_NONE
 	_btn_npc_jedi_no_robes.add_theme_font_size_override("font_size", 12)
 	_btn_npc_jedi_no_robes.add_theme_color_override("font_color", COL_MUTED)
 	_btn_npc_jedi_no_robes.add_theme_color_override("font_pressed_color", COL_IVORY)
 	_btn_npc_jedi_no_robes.add_theme_color_override("font_focus_color", COL_GOLD)
-	_btn_npc_jedi_no_robes.toggled.connect(func(v: bool): _working_npc_jedi_no_robes = v)
-	_jedi_fields.add_child(_btn_npc_jedi_no_robes)
+	_btn_npc_jedi_no_robes.toggled.connect(func(v: bool):
+		_select_nav_row_by_id("npc_no_robes")
+		_working_npc_jedi_no_robes = v
+	)
+	npc_wrap.add_child(_btn_npc_jedi_no_robes)
 
 
 func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	_trooper_fields = VBoxContainer.new()
 	_trooper_fields.name = "TrooperFields"
 	_trooper_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_trooper_fields.add_theme_constant_override("separation", 16)
+	_trooper_fields.add_theme_constant_override("separation", 12)
 	_trooper_fields.visible = false
 	parent.add_child(_trooper_fields)
 
 	# 4 Minimalist Clone Part Sub-Tabs: HELMET · TORSO · LEGS · GEAR
+	var sub_wrap := _wrap_nav_row("clone_subtab", _trooper_fields, null)
 	var sub_bar := HBoxContainer.new()
 	sub_bar.name = "CloneSubTabs"
 	sub_bar.add_theme_constant_override("separation", 6)
-	_trooper_fields.add_child(sub_bar)
+	sub_wrap.add_child(sub_bar)
 
 	_clone_subtab_btns.clear()
 	_first_trooper_focus_btn = null
@@ -1339,7 +1456,10 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 		var lbl: String = pair[1]
 		var tb := _make_subtab_btn(lbl)
 		tb.name = "SubTab_%s" % tid
-		tb.pressed.connect(func(): _select_clone_subtab(tid, true))
+		tb.pressed.connect(func():
+			_select_nav_row_by_id("clone_subtab")
+			_select_clone_subtab(tid, true)
+		)
 		sub_bar.add_child(tb)
 		_clone_subtab_btns[tid] = tb
 		if _first_trooper_focus_btn == null:
@@ -1348,29 +1468,34 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	# --- PART BOX (Shared cleanly for Helmet / Torso / Legs: Marking + 9 Legion/Shiny Colors) ---
 	_clone_part_box = VBoxContainer.new()
 	_clone_part_box.name = "ClonePartBox"
-	_clone_part_box.add_theme_constant_override("separation", 14)
+	_clone_part_box.add_theme_constant_override("separation", 10)
 	_trooper_fields.add_child(_clone_part_box)
 
-	var m_row := _add_minimal_cycle(_clone_part_box, "MARKING", func(d: int): _cycle_active_part_marking(d))
+	var m_row := _add_minimal_cycle(_clone_part_box, "clone_marking", "MARKING", func(d: int): _cycle_active_part_marking(d))
 	_lbl_part_marking_title = m_row["title"]
 	_lbl_part_marking_val = m_row["label"]
 
-	var col_hdr := HBoxContainer.new()
-	_clone_part_box.add_child(col_hdr)
 	var col_cap := _make_section_label("COLOR")
 	col_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var col_wrap := _wrap_nav_row("clone_color", _clone_part_box, col_cap)
+	var col_vbox := VBoxContainer.new()
+	col_vbox.add_theme_constant_override("separation", 6)
+	col_wrap.add_child(col_vbox)
+
+	var col_hdr := HBoxContainer.new()
+	col_vbox.add_child(col_hdr)
 	col_hdr.add_child(col_cap)
 	_lbl_part_color_val = Label.new()
 	_lbl_part_color_val.add_theme_font_size_override("font_size", 12)
 	_lbl_part_color_val.add_theme_color_override("font_color", COL_IVORY)
 	col_hdr.add_child(_lbl_part_color_val)
 
-	# Clean 3x3 Swatch Grid (Shiny White + 8 Iconic Battlefront II Legion Colors!)
+	# Clean Swatch Grid (Shiny White + 8 Iconic Battlefront II Legion Colors!)
 	var swatch_grid := GridContainer.new()
 	swatch_grid.columns = 5
 	swatch_grid.add_theme_constant_override("h_separation", 8)
 	swatch_grid.add_theme_constant_override("v_separation", 8)
-	_clone_part_box.add_child(swatch_grid)
+	col_vbox.add_child(swatch_grid)
 
 	_clone_color_btns.clear()
 	for entry in GameConfig.CLONE_LEGION_COLORS:
@@ -1378,40 +1503,74 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
 		sw.name = "LegionColor_%s" % cid
 		sw.custom_minimum_size = Vector2(0, 34)
-		sw.pressed.connect(func(): _select_active_part_color(cid))
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("clone_color")
+			_select_active_part_color(cid)
+		)
 		swatch_grid.add_child(sw)
 		_clone_color_btns.append(sw)
 
-	var btn_sync_all := _make_ghost_btn("Apply Color to Full Armor")
-	btn_sync_all.pressed.connect(_apply_active_color_to_all_parts)
-	_clone_part_box.add_child(btn_sync_all)
+	var sync_wrap := _wrap_nav_row("clone_apply_all", _clone_part_box, null)
+	_btn_sync_all = _make_ghost_btn("Apply Color to Full Armor")
+	_btn_sync_all.pressed.connect(func():
+		_select_nav_row_by_id("clone_apply_all")
+		_apply_active_color_to_all_parts()
+	)
+	sync_wrap.add_child(_btn_sync_all)
 
 	# --- GEAR BOX (Visor, Backpack, Kama Waist Cape, Shoulder Pauldron) ---
 	_clone_gear_box = VBoxContainer.new()
 	_clone_gear_box.name = "CloneGearBox"
-	_clone_gear_box.add_theme_constant_override("separation", 14)
+	_clone_gear_box.add_theme_constant_override("separation", 10)
 	_clone_gear_box.visible = false
 	_trooper_fields.add_child(_clone_gear_box)
 
-	var vis_row := _add_minimal_cycle(_clone_gear_box, "VISOR", func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"))
+	var vis_row := _add_minimal_cycle(_clone_gear_box, "clone_visor", "VISOR", func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"))
 	_lbl_visor_val = vis_row["label"]
 
-	var bp_row := _add_minimal_cycle(_clone_gear_box, "BACKPACK", func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"))
+	var bp_row := _add_minimal_cycle(_clone_gear_box, "clone_backpack", "BACKPACK", func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"))
 	_lbl_backpack_val = bp_row["label"]
 
-	var kama_row := _add_minimal_cycle(_clone_gear_box, "KAMA CAPE", func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"))
+	var kama_row := _add_minimal_cycle(_clone_gear_box, "clone_kama", "KAMA CAPE", func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"))
 	_lbl_kama_val = kama_row["label"]
 
-	var pld_row := _add_minimal_cycle(_clone_gear_box, "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
+	var pld_row := _add_minimal_cycle(_clone_gear_box, "clone_pauldron", "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
 	_lbl_pauldron_val = pld_row["label"]
 
 
-func _add_minimal_cycle(parent: VBoxContainer, caption: String, on_step: Callable) -> Dictionary:
+func _wrap_nav_row(row_id: String, parent: Control, title_lbl: Label) -> PanelContainer:
+	var pc := PanelContainer.new()
+	pc.name = "NavRow_%s" % row_id
+	pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.add_theme_stylebox_override("panel", _make_nav_row_style(false))
+	parent.add_child(pc)
+	_row_wraps[row_id] = {"panel": pc, "title": title_lbl}
+	return pc
+
+
+func _make_nav_row_style(selected: bool) -> StyleBoxFlat:
+	var key := "nav_row_%d" % (1 if selected else 0)
+	if _style_cache.has(key):
+		return _style_cache[key] as StyleBoxFlat
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.95, 0.82, 0.52, 0.11) if selected else Color(0.0, 0.0, 0.0, 0.0)
+	sb.border_color = COL_GOLD if selected else Color(0.0, 0.0, 0.0, 0.0)
+	sb.border_width_left = 3
+	sb.set_corner_radius_all(2)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 6
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	_style_cache[key] = sb
+	return sb
+
+
+func _add_minimal_cycle(parent: VBoxContainer, row_id: String, caption: String, on_step: Callable) -> Dictionary:
+	var cap := _make_section_label(caption)
+	var pc := _wrap_nav_row(row_id, parent, cap)
 	var wrap := VBoxContainer.new()
 	wrap.add_theme_constant_override("separation", 4)
-	parent.add_child(wrap)
-
-	var cap := _make_section_label(caption)
+	pc.add_child(wrap)
 	wrap.add_child(cap)
 
 	var row := HBoxContainer.new()
@@ -1419,8 +1578,11 @@ func _add_minimal_cycle(parent: VBoxContainer, caption: String, on_step: Callabl
 	wrap.add_child(row)
 
 	var btn_prev := _make_ghost_btn("<")
-	btn_prev.custom_minimum_size = Vector2(36, 34)
-	btn_prev.pressed.connect(func(): on_step.call(-1))
+	btn_prev.custom_minimum_size = Vector2(36, 32)
+	btn_prev.pressed.connect(func():
+		_select_nav_row_by_id(row_id)
+		on_step.call(-1)
+	)
 	row.add_child(btn_prev)
 
 	var lbl := Label.new()
@@ -1434,11 +1596,14 @@ func _add_minimal_cycle(parent: VBoxContainer, caption: String, on_step: Callabl
 	row.add_child(lbl)
 
 	var btn_next := _make_ghost_btn(">")
-	btn_next.custom_minimum_size = Vector2(36, 34)
-	btn_next.pressed.connect(func(): on_step.call(1))
+	btn_next.custom_minimum_size = Vector2(36, 32)
+	btn_next.pressed.connect(func():
+		_select_nav_row_by_id(row_id)
+		on_step.call(1)
+	)
 	row.add_child(btn_next)
 
-	return {"title": cap, "prev_btn": btn_prev, "label": lbl, "next_btn": btn_next}
+	return {"title": cap, "prev_btn": btn_prev, "label": lbl, "next_btn": btn_next, "panel": pc}
 
 
 # ------------------------------------------------------------------------------
@@ -1451,13 +1616,205 @@ func _select_clone_subtab(tab_id: String, move_camera: bool = true) -> void:
 		_clone_part_box.visible = (tab_id != "gear")
 	if is_instance_valid(_clone_gear_box):
 		_clone_gear_box.visible = (tab_id == "gear")
-	if _clone_subtab_btns.has(tab_id):
-		var btn: Button = _clone_subtab_btns[tab_id]
-		if is_instance_valid(btn) and btn.is_visible_in_tree():
-			btn.grab_focus()
 	if move_camera:
 		AudioManager.play_2d("flashlight_click", -11.0)
 		_frame_camera_for_focus("full" if tab_id == "gear" else tab_id)
+	_rebuild_nav_rows(get_selected_row_id())
+	_refresh_ui_values()
+
+
+# ------------------------------------------------------------------------------
+# Row-Based Up/Down (Select) & Left/Right (Change Value) Navigation
+# ------------------------------------------------------------------------------
+
+func get_selected_row_id() -> String:
+	if _selected_row_idx >= 0 and _selected_row_idx < _nav_rows.size():
+		return str(_nav_rows[_selected_row_idx]["id"])
+	return ""
+
+
+func _select_nav_row_by_id(row_id: String) -> void:
+	for i in _nav_rows.size():
+		if str(_nav_rows[i]["id"]) == row_id:
+			_selected_row_idx = i
+			_refresh_nav_highlight()
+			return
+
+
+func _rebuild_nav_rows(keep_id: String = "") -> void:
+	var prev_id := keep_id if not keep_id.is_empty() else get_selected_row_id()
+	_nav_rows.clear()
+	_nav_rows.append({
+		"id": "mode",
+		"step": func(_d: int): _on_mode_tab_pressed("trooper" if _mode == "jedi" else "jedi"),
+		"confirm": func(): _on_mode_tab_pressed("trooper" if _mode == "jedi" else "jedi"),
+		"enabled": func() -> bool: return true,
+	})
+	if _mode == "jedi":
+		_nav_rows.append({"id": "body", "step": func(d: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, d), "confirm": func(): _cycle_catalog("body", GameConfig.BODY_CATALOG, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "head", "step": func(d: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, d), "confirm": func(): _cycle_catalog("head", GameConfig.HEAD_CATALOG, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "hair", "step": func(d: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, d), "confirm": func(): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, 1), "enabled": func() -> bool: return GameConfig.head_supports_modular_hair(str(_working_profile.get("head", "human_male_a")))})
+		_nav_rows.append({"id": "hair_color", "step": func(d: int): _step_hair_color(d), "confirm": func(): _step_hair_color(1), "enabled": func() -> bool: return GameConfig.head_supports_modular_hair(str(_working_profile.get("head", "human_male_a")))})
+		_nav_rows.append({"id": "robe", "step": func(_d: int): _toggle_wear_robe(), "confirm": func(): _toggle_wear_robe(), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "hood", "step": func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d), "confirm": func(): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, 1), "enabled": func() -> bool: return bool(_working_profile.get("wear_robe", true))})
+		_nav_rows.append({"id": "robe_tint", "step": func(d: int): _step_robe_tint(d), "confirm": func(): _step_robe_tint(1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "hilt", "step": func(d: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, d), "confirm": func(): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "blade_color", "step": func(d: int): _step_blade_color(d), "confirm": func(): _step_blade_color(1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "npc_no_robes", "step": func(_d: int): _toggle_npc_no_robes(), "confirm": func(): _toggle_npc_no_robes(), "enabled": func() -> bool: return true})
+	else:
+		_nav_rows.append({"id": "clone_subtab", "step": func(d: int): _step_clone_subtab(d), "confirm": func(): _step_clone_subtab(1), "enabled": func() -> bool: return true})
+		if _clone_subtab != "gear":
+			_nav_rows.append({"id": "clone_marking", "step": func(d: int): _cycle_active_part_marking(d), "confirm": func(): _cycle_active_part_marking(1), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "clone_color", "step": func(d: int): _step_active_part_color(d), "confirm": func(): _step_active_part_color(1), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "clone_apply_all", "step": func(_d: int): _apply_active_color_to_all_parts(), "confirm": func(): _apply_active_color_to_all_parts(), "enabled": func() -> bool: return true})
+		else:
+			_nav_rows.append({"id": "clone_visor", "step": func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"), "confirm": func(): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, 1, "helmet"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "clone_backpack", "step": func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"), "confirm": func(): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, 1, "back"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "clone_kama", "step": func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"), "confirm": func(): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, 1, "legs"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "clone_pauldron", "step": func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
+	_nav_rows.append({
+		"id": "footer_util",
+		"step": func(d: int):
+			_footer_util_col = (_footer_util_col + (1 if d >= 0 else 1)) % 2
+			AudioManager.play_2d("flashlight_click", -13.0)
+			_refresh_nav_highlight(),
+		"confirm": func():
+			if _footer_util_col == 0:
+				_on_randomize_pressed()
+			else:
+				_on_reset_default_pressed(),
+		"enabled": func() -> bool: return true,
+	})
+	_nav_rows.append({
+		"id": "footer_actions",
+		"step": func(d: int):
+			_footer_action_col = (_footer_action_col + (1 if d >= 0 else 1)) % 2
+			AudioManager.play_2d("flashlight_click", -13.0)
+			_refresh_nav_highlight(),
+		"confirm": func():
+			if _footer_action_col == 0:
+				_on_cancel_pressed()
+			else:
+				_on_save_and_back(),
+		"enabled": func() -> bool: return true,
+	})
+
+	var found := -1
+	for i in _nav_rows.size():
+		if str(_nav_rows[i]["id"]) == prev_id and bool((_nav_rows[i]["enabled"] as Callable).call()):
+			found = i
+			break
+	if found < 0:
+		found = mini(1, _nav_rows.size() - 1)
+	_selected_row_idx = found
+	_refresh_nav_highlight()
+
+
+func nav_move(dir: int) -> void:
+	if _nav_rows.is_empty():
+		return
+	var step := 1 if dir >= 0 else -1
+	var count := _nav_rows.size()
+	for offset in range(1, count + 1):
+		var cand := (_selected_row_idx + step * offset + count * 4) % count
+		var en_cb: Callable = _nav_rows[cand]["enabled"]
+		if bool(en_cb.call()):
+			_selected_row_idx = cand
+			AudioManager.play_2d("flashlight_click", -14.0)
+			_refresh_nav_highlight()
+			return
+
+
+func nav_adjust(dir: int) -> void:
+	if _selected_row_idx < 0 or _selected_row_idx >= _nav_rows.size():
+		return
+	var row: Dictionary = _nav_rows[_selected_row_idx]
+	if not bool((row["enabled"] as Callable).call()):
+		return
+	(row["step"] as Callable).call(1 if dir >= 0 else -1)
+
+
+func nav_confirm() -> void:
+	if _selected_row_idx < 0 or _selected_row_idx >= _nav_rows.size():
+		return
+	var row: Dictionary = _nav_rows[_selected_row_idx]
+	if not bool((row["enabled"] as Callable).call()):
+		return
+	(row["confirm"] as Callable).call()
+
+
+func _refresh_nav_highlight() -> void:
+	var active_id := get_selected_row_id()
+	for rid in _row_wraps.keys():
+		var info: Dictionary = _row_wraps[rid]
+		var pc := info.get("panel") as PanelContainer
+		var tl := info.get("title") as Label
+		var is_sel := (str(rid) == active_id)
+		if is_instance_valid(pc):
+			pc.add_theme_stylebox_override("panel", _make_nav_row_style(is_sel))
+			if is_sel and is_instance_valid(_scroll_container) and pc.is_visible_in_tree() and _scroll_container.is_ancestor_of(pc):
+				_scroll_container.ensure_control_visible(pc)
+		if is_instance_valid(tl):
+			tl.add_theme_color_override("font_color", COL_GOLD if is_sel else COL_BRONZE)
+	if is_instance_valid(_btn_rand) and is_instance_valid(_btn_reset):
+		var util_sel := (active_id == "footer_util")
+		_btn_rand.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS_HOVER if (util_sel and _footer_util_col == 0) else COL_GLASS, COL_GOLD if (util_sel and _footer_util_col == 0) else Color(COL_BRONZE.r, COL_BRONZE.g, COL_BRONZE.b, 0.28), 2 if (util_sel and _footer_util_col == 0) else 1, false, 2))
+		_btn_reset.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS_HOVER if (util_sel and _footer_util_col == 1) else COL_GLASS, COL_GOLD if (util_sel and _footer_util_col == 1) else Color(COL_BRONZE.r, COL_BRONZE.g, COL_BRONZE.b, 0.28), 2 if (util_sel and _footer_util_col == 1) else 1, false, 2))
+	if is_instance_valid(_btn_cancel) and is_instance_valid(_btn_save):
+		var act_sel := (active_id == "footer_actions")
+		_btn_cancel.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS_HOVER if (act_sel and _footer_action_col == 0) else COL_GLASS, COL_GOLD if (act_sel and _footer_action_col == 0) else Color(COL_MUTED.r, COL_MUTED.g, COL_MUTED.b, 0.55), 2 if (act_sel and _footer_action_col == 0) else 1, false, 2))
+		_btn_save.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS_HOVER if (act_sel and _footer_action_col == 1) else COL_GLASS, COL_GOLD if (act_sel and _footer_action_col == 1) else Color(COL_IVORY.r, COL_IVORY.g, COL_IVORY.b, 0.55), 2 if (act_sel and _footer_action_col == 1) else 1, false, 2))
+
+
+func _step_clone_subtab(dir: int) -> void:
+	const ORDER := ["helmet", "torso", "legs", "gear"]
+	var idx := ORDER.find(_clone_subtab)
+	if idx < 0:
+		idx = 0
+	var nxt := (idx + dir + ORDER.size()) % ORDER.size()
+	_select_clone_subtab(ORDER[nxt], true)
+
+
+func _step_active_part_color(dir: int) -> void:
+	var ckey := _active_part_color_key()
+	var cur := str(_working_clone_profile.get(ckey, "501st"))
+	var list := GameConfig.CLONE_LEGION_COLORS
+	var idx := 0
+	for i in list.size():
+		if str(list[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + dir + list.size()) % list.size()
+	_select_active_part_color(str(list[nxt]["id"]))
+
+
+func _step_hair_color(dir: int) -> void:
+	var cur := clampi(int(_working_profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
+	var nxt := (cur + dir + GameConfig.HAIR_COLORS.size()) % GameConfig.HAIR_COLORS.size()
+	_select_hair_color(nxt)
+
+
+func _step_robe_tint(dir: int) -> void:
+	var cur := clampi(int(_working_profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
+	var nxt := (cur + dir + GameConfig.ROBE_TINTS.size()) % GameConfig.ROBE_TINTS.size()
+	_select_robe_tint(nxt)
+
+
+func _step_blade_color(dir: int) -> void:
+	var cur := str(_working_profile.get("blade_color", "blue"))
+	var list := GameConfig.BLADE_COLOR_WEIGHTS
+	var idx := 0
+	for i in list.size():
+		if str(list[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + dir + list.size()) % list.size()
+	_select_blade_color(str(list[nxt]["id"]))
+
+
+func _toggle_npc_no_robes() -> void:
+	_working_npc_jedi_no_robes = not _working_npc_jedi_no_robes
+	AudioManager.play_2d("flashlight_click", -10.0)
 	_refresh_ui_values()
 
 
@@ -1557,8 +1914,7 @@ func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 		return
 	if key == "hair":
 		var h_id := str(_working_profile.get("head", "human_male_a"))
-		var hood_blocks := bool(_working_profile.get("wear_robe", true)) and str(_working_profile.get("hood", "up")) == "up"
-		if not GameConfig.head_supports_modular_hair(h_id) or hood_blocks:
+		if not GameConfig.head_supports_modular_hair(h_id):
 			return
 	_push_undo()
 	var current_id := str(_working_profile.get(key, catalog[0]["id"]))
@@ -1580,8 +1936,7 @@ func _cycle_catalog(key: String, catalog: Array, step: int) -> void:
 
 func _select_hair_color(index: int) -> void:
 	var h_id := str(_working_profile.get("head", "human_male_a"))
-	var hood_blocks := bool(_working_profile.get("wear_robe", true)) and str(_working_profile.get("hood", "up")) == "up"
-	if not GameConfig.head_supports_modular_hair(h_id) or hood_blocks:
+	if not GameConfig.head_supports_modular_hair(h_id):
 		return
 	_push_undo()
 	_working_profile["hair_color_index"] = clampi(index, 0, GameConfig.HAIR_COLORS.size() - 1)
@@ -1666,9 +2021,9 @@ func _apply_mode_state(move_focus: bool) -> void:
 		_style_underline_tab(_btn_mode_trooper, is_trooper, COL_IVORY)
 	_frame_camera_for_focus("full")
 	if move_focus:
-		var target := _first_trooper_focus_btn if is_trooper else _first_focus_btn
-		if is_instance_valid(target):
-			target.grab_focus()
+		_rebuild_nav_rows("mode")
+	else:
+		_rebuild_nav_rows("body" if not is_trooper else "clone_subtab")
 
 
 func _on_reset_default_pressed() -> void:
@@ -1744,14 +2099,11 @@ func _refresh_ui_values() -> void:
 	var wear_robe := bool(_working_profile.get("wear_robe", true))
 	var head_id := str(_working_profile.get("head", "human_male_a"))
 	var supports_hair := GameConfig.head_supports_modular_hair(head_id)
-	var hood_hides_hair := wear_robe and str(_working_profile.get("hood", "up")) == "up"
-	var hair_enabled := supports_hair and not hood_hides_hair
+	var hair_enabled := supports_hair
 	var hair_col_idx := clampi(int(_working_profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
 	if is_instance_valid(_lbl_hair_val):
 		if not supports_hair:
 			_lbl_hair_val.text = "Built-in"
-		elif hood_hides_hair:
-			_lbl_hair_val.text = "Under Hood"
 		else:
 			_lbl_hair_val.text = str(GameConfig.find_entry(GameConfig.HAIR_CATALOG, str(_working_profile.get("hair", "default")))["name"])
 	if is_instance_valid(_btn_hair_prev):
@@ -1856,7 +2208,7 @@ func _make_underline_tab(txt: String) -> Button:
 	b.text = txt
 	b.custom_minimum_size = Vector2(0, 36)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.focus_mode = Control.FOCUS_ALL
+	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 16)
 	if _font_title != null:
 		b.add_theme_font_override("font", _font_title)
@@ -1878,7 +2230,7 @@ func _make_subtab_btn(txt: String) -> Button:
 	b.text = txt
 	b.custom_minimum_size = Vector2(0, 30)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.focus_mode = Control.FOCUS_ALL
+	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 11)
 	if _font_ui != null:
 		b.add_theme_font_override("font", _font_ui)
@@ -1899,7 +2251,7 @@ func _style_subtab_btn(b: Button, active: bool) -> void:
 func _make_ghost_btn(txt: String) -> Button:
 	var b := Button.new()
 	b.text = txt
-	b.focus_mode = Control.FOCUS_ALL
+	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 12)
 	b.add_theme_color_override("font_color", COL_TEXT)
 	b.add_theme_color_override("font_hover_color", COL_IVORY)
@@ -1915,7 +2267,7 @@ func _make_action_btn(txt: String, accent: Color) -> Button:
 	b.text = txt
 	b.custom_minimum_size = Vector2(0, 40)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.focus_mode = Control.FOCUS_ALL
+	b.focus_mode = Control.FOCUS_NONE
 	b.add_theme_font_size_override("font_size", 14)
 	if _font_ui != null:
 		b.add_theme_font_override("font", _font_ui)
@@ -1932,7 +2284,7 @@ func _make_swatch_btn(col: Color, tooltip: String) -> Button:
 	var b := Button.new()
 	b.custom_minimum_size = Vector2(0, 28)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.focus_mode = Control.FOCUS_ALL
+	b.focus_mode = Control.FOCUS_NONE
 	b.tooltip_text = tooltip
 	_style_swatch_button(b, col, false)
 	return b

@@ -1,8 +1,12 @@
-"""Standalone 60 FPS Mixamo mocap clip module for Order 66: Fall of the Temple.
+"""Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: trooper_idle_rifle (trooper)
-Standing low-ready sentry over-shoulder scan from 'Look Over Shoulder.fbx'
-(160 frames @ 60 FPS, seamless loop) with canonical DC-15S grip alignment.
+AAA Star Wars Battlefront II (2017) 501st Phase II Clone Trooper Forward-Facing
+Tactical Low-Ready Idle driven by Quaternius UAL 1 (CC0) 'Idle_Loop' organic
+ribcage breathing & subtle weight shift (216 frames / 3.60 s @ 60 FPS, seamless loop):
+  - Dead-straight forward visor gaze (|head_yaw| <= 1.0 deg)
+  - BOTH armored boots 100% bolted via exact 2-bone IK at Z = FOOT_SOLE_Z (0.0000 m drift)
+  - Crisp two-handed DC-15S low-ready carriage (~0.266 m palm separation, zero chest clipping)
 """
 
 from __future__ import annotations
@@ -12,44 +16,37 @@ from typing import Dict, List, Tuple
 from mathutils import Matrix, Vector
 
 from anim_lib.core import (
+    FOOT_SOLE_Z,
     MixamoCache,
     RigInfo,
-    align_mocap_rifle_hands,
-    ground_clip_feet,
-    safe_norm,
+    blend_mocap_breathing_onto_pose,
+    ensure_exact_loop_seam,
     simulate_robe_bones,
-    smooth_clip_quats,
-    v3,
+    trooper_low_ready_pose,
 )
 
 CLIP_NAME = "trooper_idle_rifle"
 VARIANT = "trooper"
 
+TOTAL_FRAMES = 216  # 3.60 s @ 60 FPS
+
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
-    frames = mixamo.load_retargeted(
-        "Look Over Shoulder.fbx",
-        target_frames=160,
-        yaw_offset_deg=18.0,
+    base = trooper_low_ready_pose()
+    ual_idle = mixamo.load_quaternius(
+        "Idle_Loop",
+        pack="ual1",
+        target_frames=TOTAL_FRAMES,
         in_place=True,
         loop=True,
-        frame_frac=(0.0, 1.0),
     )
-    align_mocap_rifle_hands(
+    frames = blend_mocap_breathing_onto_pose(
         rig,
-        frames,
-        aim_target_dir=safe_norm(v3(0.32, -0.84, -0.44)),
-        aim_blend=0.45,
-        fore_dist=0.270,
-    )
-    smooth_clip_quats(
-        rig,
-        frames,
+        base_spec=base,
+        mocap_frames=ual_idle,
+        amp=0.26,
         loop=True,
-        strength=0.45,
-        passes=2,
-        bone_filter={"LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"},
     )
     simulate_robe_bones(rig, frames, loop=True, enable_robe=False)
-    min_z, _ = ground_clip_feet(rig, frames, mode="cycle_shift")
-    return frames, {"loop": True, "footsteps": [], "min_z": min_z}
+    ensure_exact_loop_seam(rig, frames)
+    return frames, {"loop": True, "footsteps": [], "min_z": FOOT_SOLE_Z}

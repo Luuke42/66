@@ -396,6 +396,12 @@ func _think() -> void:
 	var phase := BattleDirectorScript.get_phase()
 	var cd_scale := float(BattleDirectorScript.get_phase_params().get("force_cd_scale", 1.0))
 
+	# Hard exclusion: AI Jedi never enter or linger on the LAAT Landing Pad / active dropship LZs.
+	if _is_in_laat_zone(jedi.global_position):
+		_retreat_goal = Vector3(0.0, 0.1, 32.0)
+		_set_state(State.RETREAT)
+		return
+
 	# Stealth Jedi personalities slip into Archives / Black Vault sanctuaries at match start.
 	if _wants_initial_stealth and state != State.HIDE_AMBUSH:
 		var init_spot := _pick_hiding_spot()
@@ -651,6 +657,8 @@ func _choose_target() -> Node3D:
 	var best: Node3D = null
 	var best_score := INF
 	for t in _get_troopers():
+		if _is_in_laat_zone(t.global_position):
+			continue
 		var d := _dist(t)
 		if d > SENSE_RANGE:
 			continue
@@ -713,6 +721,8 @@ func _pick_retreat_point() -> Vector3:
 		var dir := Vector3(cos(ang), 0.0, sin(ang))
 		for dist in [8.0, 13.0, 18.0]:
 			var p: Vector3 = my_pos + dir * float(dist)
+			if _is_in_laat_zone(p):
+				continue
 			var score := dir.dot(away) * 4.0
 			if level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", p + Vector3.UP)):
 				score += 10.0
@@ -753,7 +763,7 @@ func _act(delta: float) -> void:
 
 
 func _act_hunt(_delta: float) -> void:
-	if target == null or not is_instance_valid(target):
+	if target == null or not is_instance_valid(target) or _is_in_laat_zone(target.global_position):
 		return
 	var d := _dist(target)
 	_try_force_jump_to(target)
@@ -761,7 +771,9 @@ func _act_hunt(_delta: float) -> void:
 	# Zig-zag approach while bolts are flying.
 	if d > 6.0 and _recent_threats > 1.0:
 		var to_t := _flat(goal - jedi.global_position)
-		goal += Vector3.UP.cross(to_t).normalized() * sin(_time * 2.4) * 3.0
+		var zig := goal + Vector3.UP.cross(to_t).normalized() * sin(_time * 2.4) * 3.0
+		if not _is_in_laat_zone(zig):
+			goal = zig
 	_move_to(goal, d > 5.0)
 
 
@@ -1005,12 +1017,16 @@ func _act_pull_followup(_delta: float) -> void:
 
 
 func _act_flank(_delta: float) -> void:
-	if target == null or not is_instance_valid(target):
+	if target == null or not is_instance_valid(target) or _is_in_laat_zone(target.global_position):
 		_set_state(State.HUNT)
 		return
 	var to_t := _flat(target.global_position - jedi.global_position)
 	var side := Vector3.UP.cross(to_t).normalized() * _flank_side
 	var goal := target.global_position + side * 7.0
+	if _is_in_laat_zone(goal):
+		goal = target.global_position - side * 7.0
+	if _is_in_laat_zone(goal):
+		goal = Vector3(0.0, 0.1, 32.0)
 	if _dist(target) < 8.0:
 		_set_saber(true)
 	if jedi.global_position.distance_to(goal) < 2.0 or _dist(target) < 6.0:
@@ -1182,6 +1198,13 @@ func _scan_troopers() -> Array[Node3D]:
 
 func _in_dark(p: Vector3) -> bool:
 	return level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", p + Vector3.UP))
+
+
+func _is_in_laat_zone(p: Vector3) -> bool:
+	if level != null and level.has_method("is_position_in_laat_landing_zone"):
+		return bool(level.call("is_position_in_laat_landing_zone", p))
+	# Fallback East LAAT Circular Landing Pad + skybridge approach exclusion.
+	return p.x >= 42.0 and p.z >= 46.0
 
 
 func _has_los(t: Node3D) -> bool:

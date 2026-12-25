@@ -1,5 +1,5 @@
 {
-  "version": "1.13.0",
+  "version": "1.14.0",
   "map_name": "Coruscant Jedi Temple (Night - Order 66)",
   "map_metrics": {
     "original_area_m2": 5350,
@@ -2562,7 +2562,7 @@
       "id": "npc_memorial_master",
       "team": "jedi",
       "pos": [
-        -54.5,
+        -52.4,
         0.0,
         59.0
       ],

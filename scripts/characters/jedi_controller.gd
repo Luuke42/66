@@ -22,6 +22,10 @@ signal state_changed(new_state: String)
 enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST }
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
+const JEDI_MAX_HEALTH := 320.0 # ~20 DC-15S blaster hits (16 dmg each)
+const JEDI_HP_REGEN_DELAY := 5.5
+const JEDI_HP_REGEN_RATE := 28.0
+
 const WALK_SPEED := 2.3
 const RUN_SPEED := 5.1
 const SPRINT_SPEED := 7.6
@@ -32,7 +36,8 @@ const GROUND_ACCEL := 16.5
 const GROUND_DECEL := 14.0
 const SPRINT_ACCEL := 11.5
 const PIVOT_BRAKE_MULT := 2.15
-const AIR_ACCEL := 5.8
+const AIR_ACCEL := 12.5
+const AIR_TURN_SPEED := 5.6
 const TURN_SPEED := 7.8
 const DEFEND_TURN_SPEED := 5.4
 const SPRINT_TURN_SPEED := 6.2
@@ -158,6 +163,8 @@ var _stab_struck: bool = false
 var _was_on_floor: bool = true
 var _anim_lock_timer: float = 0.0
 var _land_recover_timer: float = 0.0
+var _hp_regen_delay_timer: float = 0.0
+var _hp_regen_net_accum: float = 0.0
 
 
 # ==============================================================================
@@ -166,6 +173,8 @@ var _land_recover_timer: float = 0.0
 
 func _ready() -> void:
 	team = "jedi"
+	if is_equal_approx(max_health, 100.0):
+		max_health = JEDI_MAX_HEALTH
 	super._ready()
 	_resolve_profile()
 	_setup_force_system()
@@ -468,6 +477,17 @@ func _always_tick(delta: float) -> void:
 	_ai_grab_timer = maxf(0.0, _ai_grab_timer - delta)
 	_anim_lock_timer = maxf(0.0, _anim_lock_timer - delta)
 	_land_recover_timer = maxf(0.0, _land_recover_timer - delta)
+	if _hp_regen_delay_timer > 0.0:
+		_hp_regen_delay_timer = maxf(0.0, _hp_regen_delay_timer - delta)
+	elif health < max_health and not is_dead and NetworkManager.is_authority():
+		var prev_hp := health
+		health = minf(max_health, health + JEDI_HP_REGEN_RATE * delta)
+		if health > prev_hp:
+			health_changed.emit(health, max_health)
+			_hp_regen_net_accum += delta
+			if _hp_regen_net_accum >= 0.25 or health >= max_health:
+				_hp_regen_net_accum = 0.0
+				_net_push_health()
 	if not is_on_floor():
 		_air_time += delta
 		_pre_land_vy = minf(_pre_land_vy, velocity.y)
@@ -506,9 +526,9 @@ func _post_move(delta: float) -> void:
 			var heavy_land := _air_time > 0.25 or _pre_land_vy < -4.0
 			if state == JediState.LOCOMOTION and heavy_land:
 				var impact_t := clampf((_air_time - 0.25) / 0.65, 0.0, 1.0)
-				_land_recover_timer = lerpf(0.14, 0.28, impact_t)
-				velocity.x *= 0.65
-				velocity.z *= 0.65
+				_land_recover_timer = lerpf(0.08, 0.18, impact_t)
+				velocity.x *= 0.78
+				velocity.z *= 0.78
 				if play_first_available(PackedStringArray(["jedi_jump_land", "jedi_land"]), 0.06, true) != "":
 					_anim_lock_timer = _land_recover_timer
 				if camera_rig != null and camera_rig.has_method("add_landing_dip"):
@@ -577,12 +597,24 @@ func _try_start_jump() -> void:
 	if _jump_buffer_timer <= 0.0 or _coyote_timer <= 0.0:
 		return
 	velocity.y = JUMP_VELOCITY
+	# Match horizontal leap carry cleanly to the Force Jump launch animation while keeping full air steering.
+	var horiz := Vector3(velocity.x, 0.0, velocity.z)
+	var h_spd := horiz.length()
+	if h_spd > 1.5:
+		var boosted := minf(h_spd + 0.65, SPRINT_SPEED)
+		var nh := (horiz / h_spd) * boosted
+		velocity.x = nh.x
+		velocity.z = nh.z
+	elif _move_world.length() > 0.25:
+		var mdir := _flat(_move_world)
+		velocity.x = mdir.x * WALK_SPEED * 1.15
+		velocity.z = mdir.z * WALK_SPEED * 1.15
 	_jump_boosting = true
 	_jump_hold_time = 0.0
 	_jump_buffer_timer = 0.0
 	_coyote_timer = 0.0
 	if play_first_available(PackedStringArray(["jedi_jump_launch", "jedi_jump"]), 0.06, true) != "":
-		_anim_lock_timer = 0.22
+		_anim_lock_timer = 0.16
 
 
 # ------------------------------------------------------------------------------
@@ -610,12 +642,24 @@ func _tick_locomotion(delta: float) -> void:
 		if _sprint_idle_time > 0.3:
 			is_sprinting = false
 	if _land_recover_timer > 0.0:
-		target_speed *= 0.45
-	_accelerate_horizontal(dir * target_speed, delta)
+		target_speed *= 0.65
+	if not is_on_floor():
+		# Responsive mid-air Force Jump directional control: preserve takeoff momentum when stick is released,
+		# and steer cleanly toward desired air velocity when directional input is held.
+		if mag > 0.08:
+			var air_cap := maxf(target_speed, RUN_SPEED if not defending else DEFEND_WALK_SPEED)
+			_accelerate_horizontal(dir * air_cap, delta)
+		else:
+			var air_h := Vector3(velocity.x, 0.0, velocity.z).move_toward(Vector3.ZERO, 2.2 * delta)
+			velocity.x = air_h.x
+			velocity.z = air_h.z
+	else:
+		_accelerate_horizontal(dir * target_speed, delta)
 	if defending:
 		face_direction(_get_aim_flat(), delta, DEFEND_TURN_SPEED)
 	elif mag > 0.08:
-		face_direction(dir, delta, SPRINT_TURN_SPEED if is_sprinting else TURN_SPEED)
+		var turn_spd := AIR_TURN_SPEED if not is_on_floor() else (SPRINT_TURN_SPEED if is_sprinting else TURN_SPEED)
+		face_direction(dir, delta, turn_spd)
 	elif aim_direction_override.length_squared() > 0.0001 and (not is_player_controlled or jedi_ai_override):
 		face_direction(aim_direction_override, delta, IDLE_AIM_TURN_SPEED)
 	_try_start_jump()
@@ -1260,6 +1304,8 @@ func _apply_knockback(knockback: Vector3, source: Node) -> void:
 
 
 func _on_damaged(_amount: float, attacker: Node, _hit_pos: Vector3, knockback: Vector3) -> void:
+	_hp_regen_delay_timer = JEDI_HP_REGEN_DELAY
+	_hp_regen_net_accum = 0.0
 	if NetworkManager.is_authority():
 		BattleDirectorScript.report_event("damage", global_position)
 		if not is_player_controlled or jedi_ai_override:

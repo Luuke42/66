@@ -56,7 +56,7 @@ def build_clips_from_modules(
             "footsteps_sec": info.get("footsteps", []) or [],
         }
         if name in LOCOMOTION_CLIPS:
-            entry["ground_speed_mps"] = measure_ground_speed_mps(rig, frames)
+            entry["ground_speed_mps"] = info.get("ground_speed_mps") or measure_ground_speed_mps(rig, frames)
         meta[name] = entry
     return clips, meta
 

@@ -411,15 +411,24 @@ def build_all_masks():
     # 1. 501st (canonical extracted from clone_501st)
     hm_501 = np.clip(mask501_helmet * 1.25, 0.0, 1.0)
 
-    # 2. Coruscant Guard / Shock Trooper (Image 1 #2):
-    #    Crisp stenciled crown fin & dome band + wide cheek flares flanking T-visor + temple stripes + chin cheeks
-    hm_shock_crown = soft_band(ahx, 0.0, 0.031, 0.002) * smoothstep(1.712, 1.718, hy)
-    hm_shock_forehead = soft_band(ahx, 0.015, 0.070, 0.0025) * soft_band(hy, 1.696, 1.744, 0.0025) * smoothstep(0.025, 0.038, hz)
-    hm_shock_cheeks = soft_band(ahx, 0.024, 0.074, 0.0025) * soft_band(hy, 1.548, 1.634, 0.0025) * smoothstep(0.040, 0.055, hz)
-    hm_shock_rear = soft_band(ahx, 0.0, 0.040, 0.0025) * soft_band(hy, 1.58, 1.72, 0.003) * smoothstep(-0.045, -0.060, hz)
-    hm_shock = np.clip(np.maximum.reduce([hm_shock_crown, hm_shock_forehead, hm_shock_cheeks, hm_shock_rear]), 0.0, 1.0) * h_valid
+    # 2. Coruscant Guard / Shock Trooper (exact Hot Toys / Episode III reference!):
+    #    Red mohawk fin + iconic forehead vertical comb hash-marks + crisp cheek flares & chin crest + angled cheek-tube stripes,
+    #    keeping the upper dome and central T-visor faceplates crisp white!
+    hm_shock_fin = soft_band(ahx, 0.0, 0.017, 0.0018) * smoothstep(1.740, 1.748, hy)
+    # Iconic Coruscant Guard vertical "comb" teeth right above the black brow band!
+    comb_wave = smoothstep(0.05, 0.25, np.cos((hx / 0.0125) * math.pi * 2.0))
+    hm_shock_comb = comb_wave * soft_band(ahx, 0.0, 0.092, 0.002) * soft_band(hy, 1.701, 1.724, 0.0018) * smoothstep(0.018, 0.032, hz)
+    # Red central chin/mouth triangle beneath the frown grille
+    chin_w = np.clip(0.038 - (hy - 1.545) * 0.45, 0.012, 0.042)
+    hm_shock_chin = (1.0 - smoothstep(chin_w - 0.002, chin_w + 0.002, ahx)) * soft_band(hy, 1.536, 1.592, 0.002) * smoothstep(0.085, 0.102, hz)
+    # Angled side cheek-wall red panels flanking the T-visor + striped lower cheek-tube accents
+    hm_shock_cheeks = soft_band(ahx, 0.054, 0.114, 0.0025) * soft_band(hy, 1.584, 1.656, 0.0025) * smoothstep(0.012, 0.032, hz)
+    cheek_stripes = smoothstep(0.0, 0.25, np.cos(((ahx - 0.032) / 0.011) * math.pi * 2.0))
+    hm_shock_tube = cheek_stripes * soft_band(ahx, 0.032, 0.084, 0.002) * soft_band(hy, 1.530, 1.576, 0.002) * smoothstep(0.068, 0.085, hz)
+    hm_shock_rear = soft_band(ahx, 0.0, 0.038, 0.0025) * soft_band(hy, 1.58, 1.72, 0.003) * smoothstep(-0.045, -0.062, hz)
+    hm_shock = np.clip(np.maximum.reduce([hm_shock_fin, hm_shock_comb, hm_shock_chin, hm_shock_cheeks, hm_shock_tube, hm_shock_rear]), 0.0, 1.0) * h_valid
 
-    # 3. 212th Attack Battalion (Image 1 #3):
+    # 3. 212th Attack Battalion:
     #    Crisp tapered forehead arrow chevron + bold center crown fin stripe + temple side strips
     arrow_w = np.clip(0.010 + (hy - 1.695) * 0.56, 0.008, 0.048)
     hm_212_arrow = (1.0 - smoothstep(arrow_w - 0.002, arrow_w + 0.002, ahx)) * soft_band(hy, 1.694, 1.776, 0.0025) * smoothstep(0.025, 0.040, hz)
@@ -427,7 +436,7 @@ def build_all_masks():
     hm_212_temple = soft_band(hy, 1.676, 1.701, 0.002) * soft_band(hz, -0.068, 0.040, 0.003) * smoothstep(0.062, 0.075, ahx)
     hm_212 = np.clip(np.maximum.reduce([hm_212_arrow, hm_212_crown, hm_212_temple]), 0.0, 1.0) * h_valid
 
-    # 4. 41st Elite Corps (Image 1 #4):
+    # 4. 41st Elite Corps:
     #    Sharp split V-chevrons sweeping up from brow across the dome + side jaw trim
     v_center = 0.016 + np.maximum(hy - 1.695, 0.0) * 0.52
     hm_41_v = soft_band(np.abs(ahx - v_center), 0.0, 0.016, 0.002) * soft_band(hy, 1.696, 1.805, 0.0025) * smoothstep(-0.015, 0.010, hz)
@@ -435,18 +444,20 @@ def build_all_masks():
     hm_41_rear = soft_band(ahx, 0.016, 0.040, 0.002) * soft_band(hy, 1.61, 1.77, 0.003) * smoothstep(-0.055, -0.075, hz)
     hm_41 = np.clip(np.maximum.reduce([hm_41_v, hm_41_jaw, hm_41_rear]), 0.0, 1.0) * h_valid
 
-    # 5. Commander / ARC Officer (Image 2):
-    #    Crisp dual-stripe crown with white center pinstripe + bold cheek fangs + brow visor frame
-    hm_cmd_dome = soft_band(ahx, 0.012, 0.050, 0.002) * smoothstep(1.708, 1.716, hy)
-    hm_cmd_brow = soft_band(hy, 1.684, 1.710, 0.002) * smoothstep(0.020, 0.035, hz)
-    hm_cmd_fang = soft_band(ahx, 0.019, 0.039, 0.002) * soft_band(hy, 1.558, 1.635, 0.0025) * smoothstep(0.058, 0.072, hz)
-    hm_cmd = np.clip(np.maximum.reduce([hm_cmd_dome, hm_cmd_brow, hm_cmd_fang]), 0.0, 1.0) * h_valid
+    # 5. 327th Star Corps / Commander Bly Helmet (clean balanced placement — zero messy nose dots!):
+    #    Bold twin parallel dome stripes flanking a crisp white center stripe + sleek brow band + lower cheek-edge stripes
+    hm_cmd_dome = soft_band(ahx, 0.019, 0.046, 0.002) * smoothstep(1.702, 1.710, hy)
+    hm_cmd_brow = soft_band(hy, 1.698, 1.715, 0.0018) * soft_band(ahx, 0.0, 0.095, 0.002) * smoothstep(0.018, 0.032, hz)
+    hm_cmd_cheek = soft_band(ahx, 0.060, 0.098, 0.0022) * soft_band(hy, 1.568, 1.620, 0.0022) * smoothstep(0.025, 0.045, hz)
+    hm_cmd = np.clip(np.maximum.reduce([hm_cmd_dome, hm_cmd_brow, hm_cmd_cheek]), 0.0, 1.0) * h_valid
 
-    # 6. Wolfpack / Veteran (104th style):
-    hm_wolf_slash = soft_band(ahx, 0.026, 0.047, 0.002) * soft_band(hy, 1.692, 1.785, 0.0025) * smoothstep(0.025, 0.040, hz)
-    hm_wolf_cheek = soft_band(hy, 1.538, 1.622, 0.0025) * smoothstep(0.048, 0.068, ahx) * smoothstep(-0.005, 0.020, hz)
-    hm_wolf_fin = soft_band(ahx, 0.0, 0.017, 0.0018) * smoothstep(1.742, 1.750, hy)
-    hm_wolf = np.clip(np.maximum.reduce([hm_wolf_slash, hm_wolf_cheek, hm_wolf_fin]), 0.0, 1.0) * h_valid
+    # 6. 104th Wolfpack / Veteran Helmet (Battlefront II Plo's Bros iconic placement!):
+    #    Sleek curved temple brow arches + clean recessed outer-cheek flank panels + thin mohawk crest
+    wolf_arc = 0.032 + np.maximum(hy - 1.700, 0.0) * 0.34
+    hm_wolf_arch = soft_band(np.abs(ahx - wolf_arc), 0.0, 0.015, 0.002) * soft_band(hy, 1.698, 1.785, 0.0022) * smoothstep(0.005, 0.025, hz)
+    hm_wolf_cheek = soft_band(ahx, 0.056, 0.106, 0.0022) * soft_band(hy, 1.572, 1.646, 0.0022) * smoothstep(0.005, 0.028, hz)
+    hm_wolf_fin = soft_band(ahx, 0.0, 0.016, 0.0018) * smoothstep(1.740, 1.748, hy)
+    hm_wolf = np.clip(np.maximum.reduce([hm_wolf_arch, hm_wolf_cheek, hm_wolf_fin]), 0.0, 1.0) * h_valid
 
     hm_a = np.stack([
         dilate_mask(hm_501, h_cov, 5),
@@ -489,16 +500,19 @@ def build_all_masks():
     # 1. 501st Torso (canonical extracted from clone_501st)
     tm_501 = np.clip(mask501_armor * 1.25, 0.0, 1.0) * (is_torso > 0.5).astype(np.float32)
 
-    # 2. Coruscant Guard / Shock Trooper Torso (Image 1 #2):
-    tm_shock_chest = chest_front * smoothstep(1.318, 1.326, by) * soft_band(abx, 0.0, 0.18, 0.003)
+    # 2. Coruscant Guard / Shock Trooper Torso (exact Hot Toys / Episode III reference!):
+    #    Arched solid red pectoral chest plate (crisp white abdomen!), solid red pauldrons,
+    #    twin crisp bicep stripes, twin crisp forearm stripes & FULL RED utility belt pouches!
+    shock_chest_bot = 1.318 + np.maximum(0.0, 1.0 - abx / 0.115) * 0.026
+    tm_shock_chest = chest_front * smoothstep(shock_chest_bot - 0.003, shock_chest_bot + 0.003, by) * soft_band(abx, 0.0, 0.175, 0.003)
     tm_shock_back = chest_back * smoothstep(1.325, 1.334, by) * soft_band(abx, 0.0, 0.17, 0.003)
     tm_shock_pauld = pauldron_zone
-    tm_shock_bicep = bicep_zone * np.maximum(soft_band(abx, 0.365, 0.392, 0.002), soft_band(abx, 0.415, 0.442, 0.002))
-    tm_shock_fore = forearm_zone * soft_band(abx, 0.495, 0.535, 0.0025)
-    tm_shock_belt = belt_zone * smoothstep(0.075, 0.088, np.maximum(abx, np.abs(bz)))
+    tm_shock_bicep = bicep_zone * np.maximum(soft_band(abx, 0.365, 0.390, 0.002), soft_band(abx, 0.412, 0.438, 0.002))
+    tm_shock_fore = forearm_zone * np.maximum(soft_band(abx, 0.468, 0.492, 0.002), soft_band(abx, 0.512, 0.536, 0.002))
+    tm_shock_belt = belt_zone * smoothstep(0.045, 0.060, np.maximum(abx, np.abs(bz)))
     tm_shock = np.clip(np.maximum.reduce([tm_shock_chest, tm_shock_back, tm_shock_pauld, tm_shock_bicep, tm_shock_fore, tm_shock_belt]), 0.0, 1.0) * t_valid
 
-    # 3. 212th Attack Battalion Torso (Image 1 #3):
+    # 3. 212th Attack Battalion Torso:
     v_cut = 1.305 + abx * 0.42
     tm_212_chest = chest_front * smoothstep(v_cut - 0.003, v_cut + 0.003, by) * (1.0 - smoothstep(1.438, 1.445, by)) * soft_band(abx, 0.0, 0.168, 0.003)
     tm_212_back = chest_back * soft_band(abx, 0.0, 0.044, 0.0025) * soft_band(by, 1.24, 1.46, 0.003)
@@ -507,27 +521,28 @@ def build_all_masks():
     tm_212_fore = forearm_zone * soft_band(abx, 0.442, 0.520, 0.0025)
     tm_212 = np.clip(np.maximum.reduce([tm_212_chest, tm_212_back, tm_212_pauld, tm_212_bicep, tm_212_fore]), 0.0, 1.0) * t_valid
 
-    # 4. 41st Elite Corps Torso (Image 1 #4):
+    # 4. 41st Elite Corps Torso:
     tm_41_chest = chest_front * soft_band(abx, 0.078, 0.152, 0.003) * soft_band(by, 1.205, 1.438, 0.003)
     tm_41_back = chest_back * soft_band(abx, 0.068, 0.148, 0.003) * soft_band(by, 1.22, 1.45, 0.003)
     tm_41_pauld = pauldron_zone * (1.0 - soft_band(by, 1.38, 1.44, 0.003) * soft_band(abx, 0.21, 0.27, 0.003))
     tm_41_fore = forearm_zone * soft_band(abx, 0.462, 0.588, 0.003)
     tm_41 = np.clip(np.maximum.reduce([tm_41_chest, tm_41_back, tm_41_pauld, tm_41_fore]), 0.0, 1.0) * t_valid
 
-    # 5. Commander / Officer Split (Image 2):
-    diag_y = 1.268 + abx * 0.94
-    tm_cmd_chest = chest_front * smoothstep(diag_y - 0.003, diag_y + 0.003, by) * soft_band(abx, 0.0, 0.165, 0.003)
-    tm_cmd_pauld = pauldron_zone
-    tm_cmd_bicep = bicep_zone * soft_band(abx, 0.390, 0.435, 0.0025)
-    tm_cmd_wrist = forearm_zone * soft_band(abx, 0.565, 0.605, 0.0025)
-    tm_cmd = np.clip(np.maximum.reduce([tm_cmd_chest, tm_cmd_pauld, tm_cmd_bicep, tm_cmd_wrist]), 0.0, 1.0) * t_valid
+    # 5. 327th Star Corps / Commander Bly Torso (Episode III iconic bold vertical center chest stripe!):
+    tm_cmd_chest = chest_front * soft_band(abx, 0.0, 0.056, 0.0025) * soft_band(by, 1.210, 1.455, 0.003)
+    tm_cmd_back = chest_back * soft_band(abx, 0.0, 0.054, 0.0025) * soft_band(by, 1.22, 1.46, 0.003)
+    tm_cmd_pauld = pauldron_zone * (1.0 - soft_band(abx, 0.22, 0.255, 0.0025))
+    tm_cmd_bicep = bicep_zone * soft_band(abx, 0.378, 0.432, 0.0025)
+    tm_cmd_fore = forearm_zone * soft_band(abx, 0.470, 0.545, 0.0025)
+    tm_cmd = np.clip(np.maximum.reduce([tm_cmd_chest, tm_cmd_back, tm_cmd_pauld, tm_cmd_bicep, tm_cmd_fore]), 0.0, 1.0) * t_valid
 
-    # 6. Heavy Veteran:
-    tm_hvy_chest = chest_front * soft_band(abx, 0.032, 0.072, 0.0025) * soft_band(by, 1.175, 1.45, 0.003)
-    tm_hvy_back = chest_back * soft_band(abx, 0.040, 0.120, 0.003) * soft_band(by, 1.20, 1.45, 0.003)
-    tm_hvy_pauld = pauldron_zone * smoothstep(1.342, 1.350, by)
-    tm_hvy_fore = forearm_zone * np.maximum(soft_band(abx, 0.44, 0.48, 0.0025), soft_band(abx, 0.54, 0.58, 0.0025))
-    tm_hvy = np.clip(np.maximum.reduce([tm_hvy_chest, tm_hvy_back, tm_hvy_pauld, tm_hvy_fore]), 0.0, 1.0) * t_valid
+    # 6. 104th Wolfpack / Heavy Torso (symmetric crisp chest flank plates + clean white sternum + shoulder stripes!):
+    tm_hvy_chest = chest_front * soft_band(abx, 0.052, 0.156, 0.0025) * soft_band(by, 1.295, 1.438, 0.003)
+    tm_hvy_back = chest_back * soft_band(abx, 0.045, 0.145, 0.003) * soft_band(by, 1.24, 1.45, 0.003)
+    tm_hvy_pauld = pauldron_zone * smoothstep(1.365, 1.374, by)
+    tm_hvy_bicep = bicep_zone * soft_band(abx, 0.382, 0.428, 0.0025)
+    tm_hvy_fore = forearm_zone * np.maximum(soft_band(abx, 0.445, 0.482, 0.0025), soft_band(abx, 0.535, 0.575, 0.0025))
+    tm_hvy = np.clip(np.maximum.reduce([tm_hvy_chest, tm_hvy_back, tm_hvy_pauld, tm_hvy_bicep, tm_hvy_fore]), 0.0, 1.0) * t_valid
 
     tm_a = np.stack([
         dilate_mask(tm_501, b_cov, 5),
@@ -561,42 +576,42 @@ def build_all_masks():
     pelvis_zone = ((b_cat == 4) & (by >= 0.80) & (by < 0.94) & (abx <= 0.09) & (bz > 0.04)).astype(np.float32)
     knee_zone = ((b_cat == 6) & (by >= 0.45) & (by <= 0.59) & (bz > -0.02)).astype(np.float32)
     shin_zone = ((b_cat == 6) & (by >= 0.13) & (by < 0.47)).astype(np.float32)
+    boot_zone = ((b_cat == 7) | ((b_cat == 6) & (by < 0.15))).astype(np.float32)
 
     # 1. 501st Legs (canonical extracted from clone_501st — twin vertical shin stripes + knee rim)
     lm_501 = np.clip(mask501_armor * 1.25, 0.0, 1.0) * (is_legs > 0.5).astype(np.float32)
 
-    # 2. Coruscant Guard / Shock Trooper Legs (Image 1 #2):
-    lm_shock_shin = shin_zone * smoothstep(0.145, 0.154, by)
-    lm_shock_thigh = thigh_zone * np.maximum(soft_band(by, 0.658, 0.684, 0.0025), soft_band(by, 0.706, 0.732, 0.0025)) * smoothstep(-0.015, 0.015, bz)
-    lm_shock = np.clip(np.maximum(lm_shock_shin, lm_shock_thigh), 0.0, 1.0) * l_valid
+    # 2. Coruscant Guard / Shock Trooper Legs (exact Hot Toys reference!):
+    #    Clean white knees + twin crisp horizontal front-thigh stripes + SOLID RED shins AND boots!
+    lm_shock_shin_boot = np.maximum(shin_zone * (1.0 - smoothstep(0.448, 0.460, by)), boot_zone)
+    lm_shock_thigh = thigh_zone * np.maximum(soft_band(by, 0.654, 0.675, 0.002), soft_band(by, 0.692, 0.714, 0.002)) * smoothstep(0.008, 0.024, bz)
+    lm_shock = np.clip(np.maximum(lm_shock_shin_boot, lm_shock_thigh), 0.0, 1.0) * l_valid
 
-    # 3. 212th Attack Battalion Legs (Image 1 #3):
-    thigh_diag = 0.77 - abx * 0.52
-    lm_212_thigh = thigh_zone * soft_band(by - thigh_diag, -0.029, 0.029, 0.0025) * smoothstep(-0.035, 0.005, bz)
-    lm_212_knee = knee_zone * soft_band(by, 0.476, 0.564, 0.0025)
-    shin_w = np.clip(0.014 + (0.37 - by) * 0.26, 0.012, 0.060)
-    shin_cx = np.abs(abx - 0.165)
-    lm_212_shin = shin_zone * (1.0 - smoothstep(shin_w - 0.0025, shin_w + 0.0025, shin_cx)) * soft_band(by, 0.15, 0.37, 0.003) * smoothstep(0.005, 0.025, bz)
-    lm_212_pelv = pelvis_zone * smoothstep(0.865, 0.875, by)
-    lm_212 = np.clip(np.maximum.reduce([lm_212_thigh, lm_212_knee, lm_212_shin, lm_212_pelv]), 0.0, 1.0) * l_valid
+    # 3. 212th Attack Battalion / 187th Legion Legs (clean Battlefront II placement — ZERO codpiece triangle!):
+    #    Crisp horizontal upper-thigh band + painted knee pads + symmetric vertical front-shin spear stripe!
+    lm_212_thigh = thigh_zone * soft_band(by, 0.735, 0.790, 0.0025)
+    lm_212_knee = knee_zone * soft_band(by, 0.478, 0.562, 0.0025)
+    shin_w = np.clip(0.015 + (0.39 - by) * 0.16, 0.014, 0.042)
+    shin_cx = np.abs(abx - 0.155)
+    lm_212_shin = shin_zone * (1.0 - smoothstep(shin_w - 0.0025, shin_w + 0.0025, shin_cx)) * soft_band(by, 0.15, 0.40, 0.003) * smoothstep(0.012, 0.030, bz)
+    lm_212 = np.clip(np.maximum.reduce([lm_212_thigh, lm_212_knee, lm_212_shin]), 0.0, 1.0) * l_valid
 
-    # 4. 41st Elite Corps Legs (Image 1 #4):
-    lm_41_thigh = thigh_zone * soft_band(by - (0.76 - abx * 0.48), -0.033, 0.033, 0.0025)
+    # 4. 41st Elite Corps Legs (clean ranger stripes — ZERO codpiece blotch!):
+    lm_41_thigh = thigh_zone * soft_band(by - (0.76 - abx * 0.42), -0.028, 0.028, 0.0025)
     lm_41_knee = knee_zone * soft_band(by, 0.468, 0.568, 0.0025)
-    lm_41_shin = shin_zone * soft_band(by - (0.38 - (abx - 0.14) * 0.85), -0.044, 0.044, 0.003) * smoothstep(-0.015, 0.015, bz)
-    lm_41_pelv = pelvis_zone * smoothstep(0.845, 0.858, by)
-    lm_41 = np.clip(np.maximum.reduce([lm_41_thigh, lm_41_knee, lm_41_shin, lm_41_pelv]), 0.0, 1.0) * l_valid
+    lm_41_shin = shin_zone * soft_band(by - (0.38 - (abx - 0.14) * 0.78), -0.038, 0.038, 0.003) * smoothstep(-0.010, 0.018, bz)
+    lm_41 = np.clip(np.maximum.reduce([lm_41_thigh, lm_41_knee, lm_41_shin]), 0.0, 1.0) * l_valid
 
-    # 5. Commander / ARC Legs (Image 2):
-    lm_cmd_thigh = thigh_zone * smoothstep(0.158, 0.166, abx) * soft_band(by, 0.62, 0.84, 0.003)
-    lm_cmd_shin = shin_zone * smoothstep(0.005, 0.020, bz) * soft_band(by, 0.16, 0.46, 0.003)
-    lm_cmd_knee = knee_zone * soft_band(by, 0.46, 0.50, 0.0025)
-    lm_cmd = np.clip(np.maximum.reduce([lm_cmd_thigh, lm_cmd_shin, lm_cmd_knee]), 0.0, 1.0) * l_valid
+    # 5. 327th Star Corps / Commander Bly Legs (iconic Episode III clean vertical center stripes down thighs & shins!):
+    lm_cmd_thigh = thigh_zone * soft_band(np.abs(abx - 0.128), 0.0, 0.024, 0.0022) * soft_band(by, 0.585, 0.845, 0.0025) * smoothstep(0.015, 0.032, bz)
+    lm_cmd_knee = knee_zone * soft_band(by, 0.482, 0.558, 0.0025)
+    lm_cmd_shin = shin_zone * soft_band(np.abs(abx - 0.155), 0.0, 0.026, 0.0022) * soft_band(by, 0.150, 0.445, 0.0025) * smoothstep(0.015, 0.032, bz)
+    lm_cmd = np.clip(np.maximum.reduce([lm_cmd_thigh, lm_cmd_knee, lm_cmd_shin]), 0.0, 1.0) * l_valid
 
-    # 6. Heavy Veteran Legs:
-    lm_hvy_thigh = thigh_zone * soft_band(np.abs(abx - 0.135), 0.0, 0.032, 0.0025) * smoothstep(0.015, 0.030, bz)
-    lm_hvy_knee = knee_zone * soft_band(by, 0.468, 0.568, 0.0025)
-    lm_hvy_shin = shin_zone * np.maximum(soft_band(by, 0.172, 0.218, 0.0025), soft_band(by, 0.272, 0.318, 0.0025))
+    # 6. 104th Wolfpack / Heavy Legs (crisp outer-thigh band + solid knees + twin clean horizontal shin stripes!):
+    lm_hvy_thigh = thigh_zone * soft_band(by, 0.675, 0.725, 0.0022) * smoothstep(0.080, 0.100, abx)
+    lm_hvy_knee = knee_zone * soft_band(by, 0.472, 0.565, 0.0025)
+    lm_hvy_shin = shin_zone * np.maximum(soft_band(by, 0.185, 0.232, 0.0022), soft_band(by, 0.305, 0.352, 0.0022))
     lm_hvy = np.clip(np.maximum.reduce([lm_hvy_thigh, lm_hvy_knee, lm_hvy_shin]), 0.0, 1.0) * l_valid
 
     lm_a = np.stack([

@@ -1,12 +1,14 @@
-"""Standalone 60 FPS Mixamo mocap clip module for Order 66: Fall of the Temple.
+"""Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: trooper_sprint (trooper)
-Real 60 FPS high-cadence armored rifle sprint from 'Run Forward.fbx' with
-forward combat lean and DC-15S high-retention carry across the chest.
+Quaternius UAL 1 (CC0) 'Sprint_Loop' aggressive human sprint drive retargeted onto
+Order66Rig with Battlefront II cross-chest DC-15S sprint retention, zero-hover foot
+grounding, and dead-straight forward visor (36 frames / 0.600 s @ 60 FPS).
 """
 
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Tuple
 
 from mathutils import Matrix, Vector
@@ -14,39 +16,63 @@ from mathutils import Matrix, Vector
 from anim_lib.core import (
     MixamoCache,
     RigInfo,
-    align_mocap_rifle_hands,
-    char_rot_matrix,
-    ground_clip_feet,
+    ensure_exact_loop_seam,
+    ground_mocap_stance_feet_ik,
+    layer_upper_body_on_mocap,
     safe_norm,
-    simulate_robe_bones,
     v3,
 )
 
 CLIP_NAME = "trooper_sprint"
 VARIANT = "trooper"
 
+TOTAL_FRAMES = 36  # 0.600 s @ 60 FPS (matches TrooperController.SPRINT_SPEED = 4.55 m/s)
+
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
-    frames = mixamo.load_retargeted(
-        "Run Forward.fbx",
-        target_frames=34,
-        yaw_offset_deg=0.0,
+    mc = mixamo.load_quaternius(
+        "Sprint_Loop",
+        pack="ual1",
+        target_frames=TOTAL_FRAMES,
         in_place=True,
         loop=True,
     )
-    for _, wr in frames:
-        wr["Spine"] = char_rot_matrix(0.8, 0.0, 0.0) @ wr["Spine"]
-        wr["Spine1"] = char_rot_matrix(1.4, 0.0, 0.0) @ wr["Spine1"]
-        wr["Spine2"] = char_rot_matrix(1.8, 0.0, 0.0) @ wr["Spine2"]
-        wr["Head"] = char_rot_matrix(-2.0, 0.0, 0.0) @ wr["Head"]
+    ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.085, max_side_lift_fix=0.110)
 
-    align_mocap_rifle_hands(
+    def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
+        ph_a = phase - 0.30
+        return {
+            "target_spine2_rot": (14.0, -3.0, 0.0),
+            "spine_blend": 0.40,
+            "head_rot": (2.5, 0.0, 0.0),
+            "arm_mode": "rifle_2h",
+            "rifle_pos": v3(
+                -0.162 + 0.026 * math.sin(ph_a),
+                -0.250 - 0.018 * math.sin(2.0 * ph_a),
+                1.158 + 0.012 * math.sin(2.0 * ph_a),
+            ),
+            "rifle_dir": safe_norm(v3(
+                0.64 + 0.055 * math.sin(ph_a),
+                -0.730,
+                -0.23 + 0.032 * math.cos(2.0 * ph_a),
+            )),
+            "rifle_up": safe_norm(v3(0.06 * math.sin(ph_a), 0.14, 0.988)),
+            "rifle_fore_dist": 0.304,
+            "r_elbow_pole": safe_norm(v3(-0.74, 0.22, -0.64)),
+            "l_elbow_pole": safe_norm(v3(0.72, -0.14, -0.68)),
+            "shrug": 0.20,
+            "r_fingers": "grip_rifle_r",
+            "l_fingers": "grip_rifle_l",
+        }
+
+    frames, min_z, footsteps = layer_upper_body_on_mocap(
         rig,
-        frames,
-        aim_target_dir=safe_norm(v3(0.32, -0.88, -0.26)),
-        aim_blend=0.60,
-        fore_dist=0.270,
+        mc,
+        _upper_fn,
+        spine_lean_pitch=3.5,
+        enable_robe=False,
+        ground_mode="cycle_shift",
+        loop=True,
     )
-    simulate_robe_bones(rig, frames, loop=True, enable_robe=False)
-    min_z, footsteps = ground_clip_feet(rig, frames, mode="cycle_shift")
-    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z}
+    ensure_exact_loop_seam(rig, frames)
+    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z, "ground_speed_mps": 4.55}

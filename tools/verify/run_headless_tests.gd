@@ -51,6 +51,7 @@ func _run_all() -> void:
 	await _test_v1110_hangar_eta2_and_astromechs()
 	await _test_v1120_terrace_facade_and_laat_dropship()
 	await _test_v1130_modular_clone_customizer_and_fpv()
+	await _test_v1140_playtest_overhaul()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -387,7 +388,7 @@ func _test_temple_level_spawns() -> void:
 	var jedis: Array = lvl.get_jedi_nodes() if lvl.has_method("get_jedi_nodes") else get_nodes_in_group("jedi")
 	var troopers: Array = lvl.get_trooper_nodes() if lvl.has_method("get_trooper_nodes") else get_nodes_in_group("trooper")
 	_assert(jedis.size() == 4, "Exactly 4 Jedi spawned in Temple", "got=%d" % jedis.size())
-	_assert(troopers.size() == 4, "Default Temple spawns 4 501st Clone Troopers", "got=%d" % troopers.size())
+	_assert(troopers.size() == 8, "Default Temple spawns 8 501st Clone Troopers", "got=%d" % troopers.size())
 	# Live mid-match scaling up to 12 and down to 6
 	game_cfg.set("trooper_count", 12)
 	game_cfg.call("apply_settings")
@@ -685,7 +686,19 @@ func _test_force_unleashed_grip() -> void:
 		if t.is_dead:
 			break
 	_assert(bool(wall_res["seen"]), "Force-Grip wall throw triggers thrown_impact", "dmg=%.1f" % float(wall_res["dmg"]))
-	_assert(t.is_dead and t.health <= 0.0, "Force-Grip wall throw deals 100% lethal slam damage", "hp=%.1f dead=%s" % [t.health, str(t.is_dead)])
+	_assert(not t.is_dead and t.health >= 44.0 and t.health <= 50.0, "1st Force-Grip wall throw leaves Trooper alive (~45 HP, survives 1st throw)", "hp=%.1f dead=%s" % [t.health, str(t.is_dead)])
+	# Second Force-Grip wall throw finishes the Trooper!
+	t.global_position = Vector3(0.0, 1.5, -1.6)
+	t.velocity = Vector3.ZERO
+	t.enter_force_grab(jedi)
+	for i in 4:
+		await physics_frame
+	t.exit_force_grab(Vector3(0.0, 0.05, -1.0) * 26.0)
+	for i in 45:
+		await physics_frame
+		if t.is_dead:
+			break
+	_assert(t.is_dead and t.health <= 0.0, "2nd Force-Grip wall throw eliminates Trooper cleanly", "hp=%.1f dead=%s" % [t.health, str(t.is_dead)])
 
 	# C1. Guaranteed fall damage from 3.8 m Force-Grip drop
 	var t_fall = trooper_scene.instantiate()
@@ -726,7 +739,18 @@ func _test_force_unleashed_grip() -> void:
 		await physics_frame
 		if t_fall_lethal.is_dead:
 			break
-	_assert(t_fall_lethal.is_dead, "5.8m Force-Grip drop deals 100% lethal fall damage", "hp=%.1f dead=%s" % [t_fall_lethal.health, str(t_fall_lethal.is_dead)])
+	_assert(not t_fall_lethal.is_dead and t_fall_lethal.health <= 55.0, "1st 5.8m Force-Grip drop deals capped heavy fall damage (survives 1st throw)", "hp=%.1f dead=%s" % [t_fall_lethal.health, str(t_fall_lethal.is_dead)])
+	t_fall_lethal.enter_force_grab(jedi)
+	t_fall_lethal.global_position = Vector3(12.0, 5.8, 0.0)
+	t_fall_lethal.set_force_target_position(Vector3(12.0, 5.8, 0.0))
+	for i in 4:
+		await physics_frame
+	t_fall_lethal.exit_force_grab(Vector3.ZERO)
+	for i in 110:
+		await physics_frame
+		if t_fall_lethal.is_dead:
+			break
+	_assert(t_fall_lethal.is_dead, "2nd 5.8m Force-Grip drop eliminates Trooper cleanly", "hp=%.1f dead=%s" % [t_fall_lethal.health, str(t_fall_lethal.is_dead)])
 
 	# D. Direct slam into wall while still held in Force Grip
 	var t_held_slam = trooper_scene.instantiate()
@@ -1336,7 +1360,7 @@ func _test_v150_playtest_feedback_regressions() -> void:
 	game_cfg.call("reset_settings_to_defaults")
 	_assert(str(game_cfg.get("window_mode")) == "borderless", "Default window_mode is borderless fullscreen")
 	_assert(float(game_cfg.get("camera_fov")) <= 70.0, "Default camera_fov tightened (<= 70.0)", str(game_cfg.get("camera_fov")))
-	_assert(int(game_cfg.get("DEFAULT_TROOPER_COUNT")) == 4 and int(game_cfg.get("MIN_TROOPER_COUNT")) == 4 and int(game_cfg.get("MAX_TROOPER_COUNT")) == 28, "Trooper count bounds are 4..28 with default 4")
+	_assert(int(game_cfg.get("DEFAULT_TROOPER_COUNT")) == 8 and int(game_cfg.get("MIN_TROOPER_COUNT")) == 4 and int(game_cfg.get("MAX_TROOPER_COUNT")) == 28, "Trooper count bounds are 4..28 with default 8")
 	_assert(str(game_cfg.get("quality_preset")) == "Balanced", "Default graphics preset is Balanced for GTX 1650")
 	game_cfg.set("trooper_count", 99)
 	game_cfg.call("apply_settings")
@@ -1351,7 +1375,8 @@ func _test_v150_playtest_feedback_regressions() -> void:
 	game_cfg.set("trooper_count", saved_tc)
 	game_cfg.call("apply_settings")
 
-	# Main Menu exposes TrooperCountButton displaying 4 and Settings slider (4..28)
+	# Main Menu exposes TrooperCountButton displaying default 4 and Settings slider (4..28)
+	game_cfg.set("trooper_count", 4)
 	var menu_inst: Node = (load("res://scenes/ui/main_menu.tscn") as PackedScene).instantiate()
 	root.add_child(menu_inst)
 	await process_frame
@@ -1365,6 +1390,7 @@ func _test_v150_playtest_feedback_regressions() -> void:
 			break
 	_assert(sld_found, "MainMenu Settings modal includes 4..28 501st Troopers slider")
 	menu_inst.queue_free()
+	game_cfg.set("trooper_count", saved_tc)
 	await process_frame
 
 	# Closer CameraRig & interpolation disabled
@@ -1996,7 +2022,7 @@ func _test_v190_menu_grand_hall_and_heads_hair() -> void:
 	_assert(app.find_child("Hair_braid_guardian", true, false) != null, "JediAppearance mounts modular hair on CC0 head without hood")
 	app.call("apply_profile", {"body": "female", "head": "mh_female_caucasian", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": true, "hood": "up"})
 	await process_frame
-	_assert(app.find_child("Hair_braid_guardian", true, false) == null, "JediAppearance hides modular hair under Hood Up")
+	_assert(app.find_child("Hair_braid_guardian", true, false) != null and bool(app.call("has_visible_hair_under_hood")), "JediAppearance keeps front modular hair visible under Hood Up with hood-clip shader")
 	app.call("apply_profile", {"body": "male", "head": "human_male_a", "hair": "braid_guardian", "hair_color_index": 2, "wear_robe": false, "hood": "none"})
 	await process_frame
 	_assert(app.find_child("Hair_braid_guardian", true, false) == null, "JediAppearance skips modular hair on built-in head human_male_a")
@@ -2923,7 +2949,11 @@ func _test_v1130_modular_clone_customizer_and_fpv() -> void:
 			if not p.is_empty() and not FileAccess.file_exists(p):
 				all_gear_glbs_ok = false
 				missing_gear.append(p)
-	_assert(all_gear_glbs_ok, "All 8 modular 3D Clone gear GLBs (Visor/Backpack/Kama/Pauldron) exist on disk", str(missing_gear))
+	_assert(all_gear_glbs_ok, "All 9 modular 3D Clone gear GLBs (Visor/SniperVisor/Backpack/Kama/Pauldron) exist on disk", str(missing_gear))
+	var visor_cat: Array = game_cfg.get("CLONE_VISOR_CATALOG")
+	_assert(visor_cat.size() == 5 and FileAccess.file_exists("res://assets/characters/clone_gear/clone_gear_sniper_visor.glb"),
+		"CLONE_VISOR_CATALOG includes Sniper Visor (Down) and Sniper Visor (Up) GLBs",
+		"count=%d" % visor_cat.size())
 
 	var shader_ok := FileAccess.file_exists("res://assets/shaders/clone_modular_armor.gdshader")
 	var tex_ok := (
@@ -3008,6 +3038,53 @@ func _test_v1130_modular_clone_customizer_and_fpv() -> void:
 		_assert(found_visor and found_backpack and found_pauldron and kama_skinned_ok,
 			"CloneAppearance mounts Visor, Backpack, Pauldron and rebinds rigged Kama Skin onto live Skeleton3D",
 			"visor=%s bp=%s pld=%s kama_skin=%s" % [str(found_visor), str(found_backpack), str(found_pauldron), str(kama_skinned_ok)])
+
+		# 3b. Verify Sniper Visor (Down) mounts cleanly & Arm-vs-Torso self-collision guard clears left/right arms on rifle idle!
+		t_mod.call("apply_clone_profile", {
+			"helmet_marking": "shock_guard", "helmet_color": "coruscant_guard",
+			"torso_marking": "shock_guard", "torso_color": "coruscant_guard",
+			"legs_marking": "shock_guard", "legs_color": "coruscant_guard",
+			"visor": "sniper_visor", "backpack": "none", "kama": "none", "pauldron": "heavy",
+		})
+		await process_frame
+		var found_sniper_visor := false
+		var found_heavy_pld := false
+		for mi_n2 in t_mod.find_children("*", "MeshInstance3D", true, false):
+			var mn2 := String(mi_n2.name)
+			if mn2.begins_with("SniperVisor_"):
+				found_sniper_visor = true
+			elif mn2.begins_with("HeavyPauldron_"):
+				found_heavy_pld = true
+		_assert(found_sniper_visor and found_heavy_pld,
+			"CloneAppearance mounts Sniper Visor (Down) and segmented Heavy Pauldron cleanly",
+			"sniper=%s heavy_pld=%s" % [str(found_sniper_visor), str(found_heavy_pld)])
+
+		if skel != null:
+			var ap_t := t_mod.get("anim_player") as AnimationPlayer
+			var tc_scr := load("res://scripts/characters/trooper_controller.gd") as Script
+			var pmod: Object = t_mod.get("_pistol_pose_mod")
+			if ap_t != null and ap_t.has_animation("trooper_idle_rifle") and tc_scr != null and pmod != null:
+				ap_t.play("trooper_idle_rifle")
+				ap_t.seek(2.34, true, true)
+				await process_frame
+				skel.force_update_all_bone_transforms()
+				pmod.call("enforce_both_arms_clearance", skel)
+				var s2_i := skel.find_bone("Spine2")
+				var inv2 := skel.get_bone_global_pose(s2_i).affine_inverse()
+				var u_l := float(pmod.call("_arm_min_clearance",
+					inv2 * skel.get_bone_global_pose(skel.find_bone("LeftArm")).origin,
+					inv2 * skel.get_bone_global_pose(skel.find_bone("LeftForeArm")).origin,
+					inv2 * skel.get_bone_global_pose(skel.find_bone("LeftHand")).origin
+				))
+				var u_r := float(pmod.call("_arm_min_clearance",
+					inv2 * skel.get_bone_global_pose(skel.find_bone("RightArm")).origin,
+					inv2 * skel.get_bone_global_pose(skel.find_bone("RightForeArm")).origin,
+					inv2 * skel.get_bone_global_pose(skel.find_bone("RightHand")).origin
+				))
+				var twoh: Dictionary = tc_scr.call("compute_two_hand_rifle_transform", skel, Vector3.UP, Vector3.BACK)
+				_assert(u_l >= 1.0 and u_r >= 1.0 and bool(twoh.get("valid", false)),
+					"Analytical 2-bone arm-torso clearance prevents left/right arm self-clipping while preserving 2-hand DC-15S grip",
+					"uL=%.2f uR=%.2f 2H=%s(d=%.3f)" % [u_l, u_r, str(twoh.get("valid", false)), float(twoh.get("hand_dist", 0.0))])
 
 		# 4. Verify FPV anatomical pistol_grip finger bounds (no left poke-out, no backwards loop-through) + ADS zoom & DOF blur!
 		t_mod.call("set_first_person", true)
@@ -3124,3 +3201,156 @@ func _test_v1130_modular_clone_customizer_and_fpv() -> void:
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("trooper_count", saved_cnt)
 	game_cfg.set("player_clone_profile", saved_prof)
+
+
+func _test_v1140_playtest_overhaul() -> void:
+	print("\n[29] v1.14.0 Playtest Overhaul (Balance, Radar, Hood Hair, Magenta/Red Blades, LAAT Airspace, Customizer Nav & Flashlight)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Magenta & Red blade colors available in Customizer, never rolled for canon Temple NPC Jedi
+	var blade_ids: Array[String] = []
+	for e in (game_cfg.get("BLADE_COLOR_WEIGHTS") as Array):
+		blade_ids.append(str(e["id"]))
+	_assert(blade_ids.has("magenta") and blade_ids.has("red"), "GameConfig exposes magenta and red lightsaber blade colors", str(blade_ids))
+	var san_mag: Dictionary = game_cfg.call("sanitize_jedi_profile", {"blade_color": "magenta"})
+	var san_red: Dictionary = game_cfg.call("sanitize_jedi_profile", {"blade_color": "red"})
+	_assert(str(san_mag["blade_color"]) == "magenta" and str(san_red["blade_color"]) == "red", "sanitize_jedi_profile preserves magenta & red blades")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1140
+	var npc_sith_rolls := 0
+	for _r in 400:
+		var cid := str(game_cfg.call("roll_weighted_blade_color", rng))
+		if cid == "magenta" or cid == "red":
+			npc_sith_rolls += 1
+	_assert(npc_sith_rolls == 0, "Canon Temple NPC Jedi blade roller never rolls red or magenta", "rolls=%d" % npc_sith_rolls)
+
+	# 2. Jedi ~20 blaster-shot durability (320 HP) + passive cooldown health regen + saber toggle
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var jedi: Node3D = jedi_ps.instantiate() as Node3D
+	jedi.set("is_player_controlled", true)
+	root.add_child(jedi)
+	await physics_frame
+	_assert(is_equal_approx(float(jedi.get("max_health")), 320.0), "Jedi max_health is 320 HP (~20 DC-15S blaster hits)", "got=%.1f" % float(jedi.get("max_health")))
+	for _s in 19:
+		jedi.call("apply_damage", 16.0, null, Vector3.ZERO, Vector3.ZERO)
+	var alive_after_19 := not bool(jedi.get("is_dead")) and float(jedi.get("health")) > 0.0
+	_assert(alive_after_19, "Jedi survives 19 DC-15S shots (16 dmg each)", "hp=%.1f" % float(jedi.get("health")))
+	# Simulate cooldown recovery (no hits for 5.5s -> HP regenerates!)
+	var hp_before_regen := float(jedi.get("health"))
+	jedi.set("_hp_regen_delay_timer", 0.0)
+	for _t in 12:
+		jedi.call("_physics_process", 0.1)
+	var hp_after_regen := float(jedi.get("health"))
+	_assert(hp_after_regen > hp_before_regen + 20.0, "Jedi recovers health cleanly after damage cooldown", "before=%.1f after=%.1f" % [hp_before_regen, hp_after_regen])
+	# Verify lightsaber retract/ignite toggle (T / D-Pad Up)
+	var sb: Node = jedi.get("lightsaber")
+	var lit_before := bool(sb.get("is_ignited")) if sb != null else false
+	if sb != null and sb.has_method("toggle_ignition"):
+		sb.call("toggle_ignition")
+	var lit_after := bool(sb.get("is_ignited")) if sb != null else lit_before
+	_assert(InputMap.has_action("jedi_toggle_saber") and lit_before != lit_after, "jedi_toggle_saber registered and lightsaber.toggle_ignition() retracts/ignites cleanly", "%s -> %s" % [str(lit_before), str(lit_after)])
+	jedi.queue_free()
+	await process_frame
+
+	# 3. Closer 3rd-person camera, brighter flashlights & quieter FPV footsteps
+	var cam_rig_script := load("res://scripts/characters/camera_rig.gd") as Script
+	var cr_tmp: Object = cam_rig_script.new()
+	_assert(float(cr_tmp.get("third_person_distance")) <= 2.15, "3rd-person camera distance tightened closer to character (<= 2.15m)", "dist=%.2f" % float(cr_tmp.get("third_person_distance")))
+	cr_tmp.free()
+
+	var tr_script := load("res://scripts/characters/trooper_controller.gd") as Script
+	_assert(float(tr_script.get("FLASHLIGHT_ENERGY")) >= 12.0 and float(tr_script.get("FLASHLIGHT_RANGE")) >= 40.0, "Trooper flashlight upgraded brighter & longer range")
+	_assert(float(tr_script.get("FPV_FOOTSTEP_WALK_DB")) <= -16.0, "Trooper FPV footsteps attenuated quieter", "db=%.1f" % float(tr_script.get("FPV_FOOTSTEP_WALK_DB")))
+
+	# 4. Customizer Up/Down row selection & Left/Right direct value adjustment
+	var cust_ps := load("res://scenes/ui/jedi_customizer.tscn") as PackedScene
+	var cust := cust_ps.instantiate() as Control
+	root.add_child(cust)
+	for _f in 3:
+		await process_frame
+	cust.call("_select_nav_row_by_id", "body")
+	var body_before := str((cust.get("_working_profile") as Dictionary).get("body", ""))
+	cust.call("nav_adjust", 1)
+	var body_after := str((cust.get("_working_profile") as Dictionary).get("body", ""))
+	cust.call("nav_move", 1)
+	var next_row := str(cust.call("get_selected_row_id"))
+	_assert(body_before != body_after and next_row == "head", "Customizer Up/Down selects rows and Left/Right directly changes values", "body=%s->%s next=%s" % [body_before, body_after, next_row])
+	cust.queue_free()
+	await process_frame
+
+	# 5. Live Battle Mode: Trooper 3-quadrant bottom Jedi Radar + LAAT sky-clear airspace + Jedi AI LAAT Pad exclusion
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "trooper")
+	game_cfg.set("trooper_count", 8)
+	var arena := (load("res://scenes/temple_arena.tscn") as PackedScene).instantiate()
+	root.add_child(arena)
+	for _f in 5:
+		await process_frame
+
+	# Check all LAAT drop zones stay strictly inside skyscraper-free South airspace (R <= 138m)
+	var zones: Array = arena.get("LAAT_DROP_ZONES")
+	var all_airspace_clear := true
+	var worst_r := 0.0
+	for z in zones:
+		var ap: Vector3 = z["approach"]
+		var ex: Vector3 = z["extract"]
+		var ra := Vector2(ap.x, ap.z).length()
+		var re := Vector2(ex.x, ex.z).length()
+		worst_r = maxf(worst_r, maxf(ra, re))
+		if ra > 138.0 or re > 138.0 or ap.z < 50.0:
+			all_airspace_clear = false
+	_assert(all_airspace_clear, "All LAAT approach/extract waypoints stay strictly inside skyscraper-free airspace (R <= 138m)", "max_r=%.1fm" % worst_r)
+	_assert(bool(arena.call("is_position_in_laat_landing_zone", Vector3(60.0, 0.2, 60.0))), "East LAAT Landing Pad registers in LAAT exclusion zone for Jedi AI")
+	_assert(not bool(arena.call("is_position_in_laat_landing_zone", Vector3(0.0, 0.4, 0.0))), "Grand Hall center is NOT in LAAT exclusion zone")
+
+	# Check LAAT open-bay Clone POV mode keeps doors open on approach and closes on extract
+	var laat_script := load("res://scripts/world/laat_dropship.gd") as Script
+	var ship := laat_script.new() as Node3D
+	arena.add_child(ship)
+	var lz0: Dictionary = zones[0]
+	ship.call("start_insertion", lz0["hover"], deg_to_rad(float(lz0["yaw_deg"])), lz0["approach"], lz0["extract"], 2, false, false, "right")
+	ship.call("set_player_ride_open_bay", true)
+	ship.call("tick_for_test", 1.2)
+	var open_in_approach := float(ship.call("get_door_open_t"))
+	ship.call("tick_for_test", 12.0)
+	var closed_on_finish := float(ship.call("get_door_open_t"))
+	_assert(open_in_approach >= 0.99 and closed_on_finish <= 0.05, "LAAT player-ride mode keeps bay doors open during Clone POV approach and closes on extraction", "approach=%.2f end=%.2f" % [open_in_approach, closed_on_finish])
+	ship.queue_free()
+
+	# Check Trooper Player 3-Quadrant bottom-edge Jedi Proximity Radar (Left / Straight / Right)
+	var pl := arena.call("get_player_node") as Node3D
+	var hud := arena.get_node_or_null("HUD")
+	var jedis: Array = arena.call("get_jedi_nodes")
+	if pl != null and hud != null and jedis.size() >= 3:
+		pl.global_position = Vector3(0.0, 0.42, 10.0)
+		var rig := pl.get_node_or_null("CameraRig")
+		if rig != null and rig.has_method("set_yaw_pitch"):
+			rig.call("set_yaw_pitch", 0.0, 0.0)
+		# Move all Jedi far away first, then place 1 straight ahead (-Z), 1 left (-X), 1 right (+X)
+		for j in jedis:
+			(j as Node3D).global_position = Vector3(0.0, 0.42, -120.0)
+		(jedis[0] as Node3D).global_position = Vector3(0.0, 0.42, -6.0) # Straight Ahead (lit Grand Hall)
+		hud.call("force_refresh_jedi_radar")
+		var st_c: Dictionary = hud.call("get_jedi_radar_state")
+		(jedis[0] as Node3D).global_position = Vector3(-10.0, 0.42, 8.0) # Left (lit Grand Hall)
+		hud.call("force_refresh_jedi_radar")
+		var st_l: Dictionary = hud.call("get_jedi_radar_state")
+		(jedis[0] as Node3D).global_position = Vector3(10.0, 0.42, 8.0) # Right (lit Grand Hall)
+		hud.call("force_refresh_jedi_radar")
+		var st_r: Dictionary = hud.call("get_jedi_radar_state")
+		_assert(
+			bool(st_c["visible"])
+			and float(st_c["center"]) > 0.20
+			and float(st_l["left"]) > 0.20
+			and float(st_r["right"]) > 0.20,
+			"Trooper 3-quadrant Jedi radar lights Left, Center, and Right sectors accurately",
+			"C=%.2f L=%.2f R=%.2f" % [float(st_c["center"]), float(st_l["left"]), float(st_r["right"])]
+		)
+	arena.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("trooper_count", saved_tc)

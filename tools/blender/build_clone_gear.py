@@ -662,61 +662,137 @@ def build_comms_pack(mats):
 
 
 # ---------------------------------------------------------------------------
-# 3. PHASE II COMMANDER / OFFICER SUN VISOR (Head — exact Image 2!)
+# 3. PHASE II COMMANDER / CODY ARMORED SUN VISOR (Head — Episode III / Battlefront II)
+#    Sharp angular overhanging brow hood + matte-black inner glare baffle
+#    + broad vertical cheek-blinder walls flanking the T-visor + ear-cap hubs.
+#    Clean dome (NO bulky crown pads) so all Legion helmet markings stay 100% visible!
 # ---------------------------------------------------------------------------
 
 def build_sun_visor(mats):
     objs = []
-    # Exact Phase II Commander/Officer Sun Visor (Image 2!):
-    # Tall sculpted armored brow hood wrapping snugly above the black T-visor, angling down at the outer eye temples!
     bm = bmesh.new()
-    segs = 36
+
+    # Exact Phase2_Helmet profile reference (Blender Z-up, -Y forward):
+    #   Forehead above brow (Z=1.735): front(x=0) Y=-0.104, mid(x=0.068) Y=-0.084
+    #   Brow band (Z=1.700): front(x=0) Y=-0.109, mid(x=0.070) Y=-0.087, temple(|X|=0.114) Y=-0.055
+    #   Cheek (Z=1.59..1.66): |X|=0.114..0.123, ear hub (±0.126, +0.004, 1.668)
+
+    # A. Sharp Angular Trapezoidal Commander Cody Brow Hood (exact Ep. III / Battlefront II!)
+    #    Single continuous sculpted armor hood: arched smoothly over the forehead, projecting ~4.2 cm
+    #    proud into a razor-crisp horizontal front overhang lip, and wrapping seamlessly into ear-cap hubs.
+    half_brow = [
+        # x_in,   y_in,    x_out,  y_out,    z_ti,   z_to,   z_bo,   z_bi
+        (0.000, -0.098,  0.000, -0.151,  1.746,  1.720,  1.707,  1.705),  # Center arched crown & razor front lip
+        (0.036, -0.095,  0.044, -0.150,  1.744,  1.719,  1.707,  1.705),  # Flat front sun-shelf
+        (0.072, -0.086,  0.086, -0.145,  1.737,  1.717,  1.706,  1.703),  # Outer front shelf
+        (0.096, -0.070,  0.112, -0.130,  1.724,  1.714,  1.702,  1.698),  # Sharp mitered Cody brow corner!
+        (0.108, -0.046,  0.122, -0.076,  1.708,  1.703,  1.685,  1.682),  # Sleek temple sweep
+        (0.116, -0.016,  0.128, -0.022,  1.692,  1.689,  1.666,  1.665),  # Rear temple strap
+        (0.121,  0.006,  0.131,  0.006,  1.682,  1.680,  1.656,  1.656),  # Ear-cap clamp hub
+    ]
+    brow_stations = []
+    for st in reversed(half_brow[1:]):
+        brow_stations.append((-st[0], st[1], -st[2], st[3], st[4], st[5], st[6], st[7]))
+    brow_stations.extend(half_brow)
+
     rings = []
-    for i in range(segs + 1):
-        u = i / float(segs)
-        ang = math.pi * (1.0 - u)  # pi -> 0
-        front_k = math.sin(ang) ** 1.10
-        temple_k = math.sin(ang * 2.0) ** 2  # peaks at outer brow corners (45° & 135°)!
-        ear_k = 1.0 - front_k
-
-        rx_in = 0.123
-        ry_in = 0.111
-        x_in = -math.cos(ang) * rx_in
-        y_in = -math.sin(ang) * ry_in + 0.003 * ear_k
-
-        brim_ext = 0.042 * (front_k ** 1.25) + 0.014 * ear_k
-        x_out = -math.cos(ang) * (rx_in + 0.014 + 0.009 * front_k)
-        y_out = y_in - brim_ext * math.sin(ang)
-
-        # Signature Image 2 silhouette: bold brow ridge dipping down cleanly at temple cheeks around eye corners!
-        z_top_in = 1.728 - 0.036 * ear_k - 0.004 * front_k
-        z_top_out = 1.720 - 0.038 * ear_k - 0.014 * front_k
-        z_bot_out = 1.690 - 0.042 * ear_k - 0.018 * temple_k - 0.004 * front_k
-        z_bot_in = 1.696 - 0.038 * ear_k - 0.016 * temple_k
-
-        ring = [
-            bm.verts.new(Vector((x_in, y_in, z_top_in))),
-            bm.verts.new(Vector((x_out, y_out, z_top_out))),
-            bm.verts.new(Vector((x_out, y_out, z_bot_out))),
-            bm.verts.new(Vector((x_in, y_in, z_bot_in))),
-        ]
-        rings.append(ring)
-
-    for i in range(segs):
+    for (xi, yi, xo, yo, zti, zto, zbo, zbi) in brow_stations:
+        rings.append([
+            bm.verts.new(Vector((xi, yi, zti))),
+            bm.verts.new(Vector((xo, yo, zto))),
+            bm.verts.new(Vector((xo, yo, zbo))),
+            bm.verts.new(Vector((xi, yi, zbi))),
+        ])
+    for i in range(len(rings) - 1):
         a, b_r = rings[i], rings[i + 1]
         for k in range(4):
             kn = (k + 1) % 4
             bm.faces.new([a[k], b_r[k], b_r[kn], a[kn]])
-    bm.faces.new(rings[0])
-    bm.faces.new(list(reversed(rings[-1])))
+    bm.faces.new(list(reversed(rings[0])))
+    bm.faces.new(rings[-1])
 
-    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.003, segments=2, affect="EDGES", clamp_overlap=True)
-    objs.append(finalize_mesh(bm, "SunVisor_ArmoredBrim", mats["legion_accent"], smooth=True, auto_uv_scale=4.0))
+    # B. Sleek Monolithic Tapered Vertical Cheek-Blinder Side Walls (exact Cody / Battlefront II!)
+    #    Continuous mitered side flaps sweeping straight down from the outer brow corners right to the
+    #    top of the white cheek-vent tubes (Z=1.592), tapering gracefully into the cheek contour!
+    for sx in (-1.0, 1.0):
+        wing_slices = [
+            # z,      x_in,   x_out,  y_front, y_back
+            (1.714,  0.097,  0.113,  -0.130,  -0.056),
+            (1.692,  0.100,  0.116,  -0.124,  -0.048),
+            (1.664,  0.103,  0.119,  -0.118,  -0.046),
+            (1.636,  0.106,  0.121,  -0.112,  -0.052),
+            (1.610,  0.108,  0.121,  -0.106,  -0.062),
+            (1.590,  0.109,  0.118,  -0.098,  -0.072),
+        ]
+        w_rings = []
+        for (zw, xi, xo, yf, yb) in wing_slices:
+            pts_w = [
+                Vector((sx * xi, yf, zw)),
+                Vector((sx * xo, yf + 0.005, zw)),
+                Vector((sx * xo, yb, zw)),
+                Vector((sx * xi, yb, zw)),
+            ]
+            if sx < 0.0:
+                pts_w.reverse()
+            w_rings.append([bm.verts.new(p) for p in pts_w])
+        for i in range(len(w_rings) - 1):
+            a, b_r = w_rings[i], w_rings[i + 1]
+            for k in range(4):
+                kn = (k + 1) % 4
+                bm.faces.new([a[k], a[kn], b_r[kn], b_r[k]])
+        bm.faces.new(list(reversed(w_rings[0])))
+        bm.faces.new(w_rings[-1])
 
+        # Flush rear temple cheek bridge linking the side cheek wall cleanly into the ear-cap hub
+        add_beveled_box(
+            bm, (sx * 0.122, -0.028, 1.662), (0.011, 0.058, 0.052),
+            bevel=0.0022, segs=2, rot_euler=(0.0, 0.0, sx * -0.07)
+        )
+
+    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=0.0018, segments=2, affect="EDGES", clamp_overlap=True)
+    objs.append(finalize_mesh(bm, "SunVisor_ArmoredBrim", mats["legion_accent"], smooth=True, auto_uv_scale=4.5))
+
+    # C. Matte-Black Inner Sun-Brim Glare Baffle & Underside Lining (gives deep hooded shadow over T-visor!)
+    bm_b = bmesh.new()
+    baffle_half = [
+        (0.000, -0.107,  0.000, -0.146,  1.707, 1.701),
+        (0.042, -0.102,  0.044, -0.145,  1.707, 1.701),
+        (0.080, -0.088,  0.085, -0.140,  1.705, 1.699),
+        (0.097, -0.072,  0.105, -0.125,  1.701, 1.695),
+    ]
+    baf_st = []
+    for st in reversed(baffle_half[1:]):
+        baf_st.append((-st[0], st[1], -st[2], st[3], st[4], st[5]))
+    baf_st.extend(baffle_half)
+    b_rings = []
+    for (xi, yi, xo, yo, zt, zb) in baf_st:
+        b_rings.append([
+            bm_b.verts.new(Vector((xi, yi, zt))),
+            bm_b.verts.new(Vector((xo, yo, zt))),
+            bm_b.verts.new(Vector((xo, yo, zb))),
+            bm_b.verts.new(Vector((xi, yi, zb))),
+        ])
+    for i in range(len(b_rings) - 1):
+        a, b_r = b_rings[i], b_rings[i + 1]
+        for k in range(4):
+            kn = (k + 1) % 4
+            bm_b.faces.new([a[k], b_r[k], b_r[kn], a[kn]])
+    bm_b.faces.new(list(reversed(b_rings[0])))
+    bm_b.faces.new(b_rings[-1])
+    # Dark inner cheek-wall shadow lining flush inside the cheek wings
+    for sx in (-1.0, 1.0):
+        add_beveled_box(
+            bm_b, (sx * 0.102, -0.106, 1.652), (0.005, 0.032, 0.100),
+            bevel=0.001, segs=1, rot_euler=(0.14, sx * -0.04, sx * 0.12)
+        )
+    objs.append(finalize_mesh(bm_b, "SunVisor_GlareBaffle", mats["leather"], smooth=True))
+
+    # D. Dark Gunmetal Circular Ear-Cap Pivot Hubs & Recessed Fasteners
     bm_h = bmesh.new()
     for sx in (-1.0, 1.0):
-        add_cylinder(bm_h, (sx * 0.130, 0.004, 1.674), 0.017, 0.019, 0.018, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
-        add_cylinder(bm_h, (sx * 0.139, 0.004, 1.674), 0.009, 0.009, 0.006, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+        add_cylinder(bm_h, (sx * 0.130, 0.004, 1.668), 0.020, 0.022, 0.017, segs=28, rot_euler=(0.0, math.pi * 0.5, 0.0))
+        add_cylinder(bm_h, (sx * 0.139, 0.004, 1.668), 0.010, 0.011, 0.007, segs=28, rot_euler=(0.0, math.pi * 0.5, 0.0))
+        add_beveled_box(bm_h, (sx * 0.142, 0.004, 1.668), (0.004, 0.015, 0.005), bevel=0.001, segs=2)
     objs.append(finalize_mesh(bm_h, "SunVisor_EarPivots", mats["gunmetal"], smooth=True))
 
     export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_sun_visor.glb"))
@@ -724,55 +800,168 @@ def build_sun_visor(mats):
 
 
 # ---------------------------------------------------------------------------
-# 4. BATTLEFRONT II MACROBINOCULARS VISOR (Head — exact Image 3, EA DICE!)
+# 4. PHASE II SNIPER / RECON MACROBINOCULARS ("Sniperbrille" — Images 2, 3 & 5!)
+#    Shared movie-accurate angular white-plastoid armored binocular housing with:
+#      - Deeply recessed horizontal black mirror optical canyon + center bridge
+#      - Stepped dark upper cooling louver vent banks + right telemetry LED
+#      - Broad faceted white plastoid side-pivot arms + ear-cap hinge hubs
+#      - Weathered Legion-paintable front vertical accent stripe
+#    Exported in BOTH canonical poses:
+#      - clone_gear_sniper_visor.glb     (DOWN over T-visor — exact Image 5!)
+#      - clone_gear_macrobinoculars.glb  (UP on forehead brow — exact Images 2 & 3!)
 # ---------------------------------------------------------------------------
 
-def build_macrobinoculars(mats):
+def _build_sniper_macrobinocs_variant(mats, pitch_up_deg, name_prefix, out_filename, post_offset=(0.0, 0.0, 0.0)):
     objs = []
-    # Horizontal flip-down macrobinocular unit resting cleanly across the Phase II brow (Z ≈ 1.682..1.724, Y ≈ -0.115..-0.155)!
-    bm_body = bmesh.new()
-    # Main wide beveled matte-charcoal armored visor housing
-    add_beveled_box(bm_body, (0.0, -0.136, 1.702), (0.194, 0.052, 0.044), bevel=0.006, segs=3)
-    # Upper protective overhanging brow hood
-    add_beveled_box(bm_body, (0.0, -0.145, 1.721), (0.198, 0.062, 0.014), bevel=0.004, segs=2, rot_euler=(0.08, 0.0, 0.0))
-    # Lower recessed optic chin bezel
-    add_beveled_box(bm_body, (0.0, -0.140, 1.684), (0.186, 0.050, 0.012), bevel=0.003, segs=2)
-    # Center nose-bridge reinforcement divider
-    add_beveled_box(bm_body, (0.0, -0.158, 1.702), (0.022, 0.022, 0.036), bevel=0.003, segs=2)
-    # Side rangefinder knobs + articulated temple arms extending back to both helmet ear-caps!
-    for sx in (-1.0, 1.0):
-        add_cylinder(bm_body, (sx * 0.102, -0.132, 1.702), 0.013, 0.013, 0.014, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
-        # Curved temple arm hugging helmet side from brow back to ear cap (X = ±0.128)
-        arm_pts = [
-            Vector((sx * 0.098, -0.125, 1.702)),
-            Vector((sx * 0.124, -0.082, 1.696)),
-            Vector((sx * 0.132, -0.035, 1.685)),
-            Vector((sx * 0.131, 0.006, 1.674)),
+    # Articulation hinge centered dead on the Phase II helmet ear-cap axis!
+    pivot = Vector((0.0, 0.004, 1.666))
+    rot_m = Matrix.Rotation(math.radians(-pitch_up_deg), 4, "X")  # negative X tilts front (-Y) UP (+Z)!
+    off_m = Matrix.Translation(Vector(post_offset))
+
+    def apply_pivot_rot(bm_target):
+        if abs(pitch_up_deg) < 0.01 and Vector(post_offset).length < 1e-5:
+            return
+        t_to = Matrix.Translation(-pivot)
+        t_back = Matrix.Translation(pivot)
+        bmesh.ops.transform(bm_target, matrix=off_m @ t_back @ rot_m @ t_to, verts=bm_target.verts)
+
+    # --- A. Weathered White Plastoid Angular Housing & Broad Side-Pivot Arms ---
+    bm_hull = bmesh.new()
+
+    # Build crisp beveled upper & lower housing shells framing a TRUE 1.4 cm recessed optical canyon!
+    # 7 horizontal angular trapezoidal stations around the front (X = -0.118 .. +0.118)
+    # Profile: wide chamfered trapezoidal nose projecting cleanly to Y = -0.184!
+    def add_trapezoid_shell(bm_t, z_top, z_bot, y_nose_t, y_nose_b, y_back_t, y_back_b, w_nose=0.068, w_mid=0.108, w_side=0.120):
+        # 6 stations from right (-X) to left (+X): (x_front, y_front_t, y_front_b, x_back, y_back_t, y_back_b)
+        st = [
+            (-w_side, -0.104, -0.104, -0.110, -0.084, -0.084),
+            (-w_mid,  -0.148, -0.142, -0.098, -0.106, -0.104),
+            (-w_nose, y_nose_t, y_nose_b, -0.064, y_back_t, y_back_b),
+            ( w_nose, y_nose_t, y_nose_b,  0.064, y_back_t, y_back_b),
+            ( w_mid,  -0.148, -0.142,  0.098, -0.106, -0.104),
+            ( w_side, -0.104, -0.104,  0.110, -0.084, -0.084),
         ]
-        for k in range(len(arm_pts) - 1):
-            p0, p1 = arm_pts[k], arm_pts[k + 1]
-            mid = (p0 + p1) * 0.5
-            d = p1 - p0
-            yaw = math.atan2(-d.x, d.y)
-            pitch = math.atan2(d.z, math.hypot(d.x, d.y))
-            add_beveled_box(bm_body, mid, (0.012, d.length + 0.010, 0.016), bevel=0.002, segs=2, rot_euler=(pitch, 0.0, yaw))
-        # Ear-cap pivot disc
-        add_cylinder(bm_body, (sx * 0.132, 0.006, 1.674), 0.018, 0.020, 0.016, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
-    objs.append(finalize_mesh(bm_body, "MacroBinocs_Housing", mats["gunmetal"], smooth=True))
+        s_rings = []
+        for (xf, yft, yfb, xb, ybt, ybb) in st:
+            s_rings.append([
+                bm_t.verts.new(Vector((xb, ybt, z_top))),
+                bm_t.verts.new(Vector((xf, yft, z_top))),
+                bm_t.verts.new(Vector((xf, yfb, z_bot))),
+                bm_t.verts.new(Vector((xb, ybb, z_bot))),
+            ])
+        for i in range(len(s_rings) - 1):
+            a, b_r = s_rings[i], s_rings[i + 1]
+            for k in range(4):
+                kn = (k + 1) % 4
+                bm_t.faces.new([a[k], b_r[k], b_r[kn], a[kn]])
+        bm_t.faces.new(list(reversed(s_rings[0])))
+        bm_t.faces.new(s_rings[-1])
 
-    # Recessed dual metallic optical slit lenses (Image 3 signature dark mirror-glass slit!)
-    bm_gl = bmesh.new()
+    # 1. Upper overhanging visor brow deck (Z = 1.668..1.688, sharp trapezoidal nose at Y = -0.184!)
+    add_trapezoid_shell(bm_hull, z_top=1.688, z_bot=1.667, y_nose_t=-0.178, y_nose_b=-0.186, y_back_t=-0.112, y_back_b=-0.114)
+    # 2. Lower angular beveled optical chin deck (Z = 1.638..1.654, sharp 35° bottom chamfer clearing frown!)
+    add_trapezoid_shell(bm_hull, z_top=1.654, z_bot=1.636, y_nose_t=-0.184, y_nose_b=-0.166, y_back_t=-0.116, y_back_b=-0.116)
+    # 3. Inner recessed optical housing backing + crisp vertical side cheeks bridging upper & lower shells
+    add_trapezoid_shell(bm_hull, z_top=1.670, z_bot=1.651, y_nose_t=-0.166, y_nose_b=-0.166, y_back_t=-0.114, y_back_b=-0.114,
+                        w_nose=0.062, w_mid=0.102, w_side=0.118)
+    # 4. Crisp outer temple side-walls enclosing the optical slit on left & right flanks + center bridge post (Image 3!)
+    add_beveled_box(bm_hull, (0.0, -0.174, 1.661), (0.014, 0.016, 0.022), bevel=0.002, segs=2)
     for sx in (-1.0, 1.0):
-        add_beveled_box(bm_gl, (sx * 0.048, -0.161, 1.702), (0.068, 0.010, 0.020), bevel=0.002, segs=2)
-    objs.append(finalize_mesh(bm_gl, "MacroBinocs_OpticLenses", mats["optic_glass"], smooth=False))
+        add_beveled_box(bm_hull, (sx * 0.114, -0.122, 1.662), (0.016, 0.044, 0.046), bevel=0.003, segs=2, rot_euler=(0.0, 0.0, sx * 0.42))
+        # Raised stepped upper deck cheek fairing on top of visor (Image 5!)
+        add_beveled_box(bm_hull, (sx * 0.056, -0.138, 1.691), (0.068, 0.046, 0.012), bevel=0.003, segs=2, rot_euler=(0.12, 0.0, sx * 0.10))
 
-    # Subtle cyan micro-telemetry status dot on side housing
+        # Broad faceted armored white-plastoid side-pivot arm sweeping seamlessly back to the ear-cap hub!
+        arm_slices = [
+            # y,      x_in,   x_out,  z_top,  z_bot
+            (-0.106,  0.110,  0.124,  1.686,  1.644),
+            (-0.072,  0.116,  0.130,  1.685,  1.647),
+            (-0.032,  0.120,  0.133,  1.683,  1.650),
+            ( 0.004,  0.120,  0.133,  1.682,  1.650),
+        ]
+        a_rings = []
+        for (ya, xi, xo, zt, zb) in arm_slices:
+            apts = [
+                Vector((sx * xi, ya, zt)),
+                Vector((sx * xo, ya, zt - 0.002)),
+                Vector((sx * xo, ya, zb + 0.002)),
+                Vector((sx * xi, ya, zb)),
+            ]
+            if sx < 0.0:
+                apts.reverse()
+            a_rings.append([bm_hull.verts.new(p) for p in apts])
+        for i in range(len(a_rings) - 1):
+            a, b_r = a_rings[i], a_rings[i + 1]
+            for k in range(4):
+                kn = (k + 1) % 4
+                bm_hull.faces.new([a[k], b_r[k], b_r[kn], a[kn]])
+        bm_hull.faces.new(list(reversed(a_rings[0])))
+        bm_hull.faces.new(a_rings[-1])
+
+        # Circular molded white plastoid ear-cap hinge collar (Image 2 & Image 5!)
+        add_cylinder(bm_hull, (sx * 0.129, 0.004, 1.666), 0.023, 0.024, 0.016, segs=32, rot_euler=(0.0, math.pi * 0.5, 0.0))
+
+    bmesh.ops.bevel(bm_hull, geom=list(bm_hull.edges), offset=0.0018, segments=2, affect="EDGES", clamp_overlap=True)
+    apply_pivot_rot(bm_hull)
+    objs.append(finalize_mesh(bm_hull, f"{name_prefix}_PlastoidHull", mats["plastoid"], smooth=False, auto_uv_scale=4.5))
+
+    # --- B. Recessed Dark Gunmetal Optical Frame, Top Cooling Louvers & Ear Latch Hardware ---
+    bm_hw = bmesh.new()
+    # Recessed black inner visor frame + top vent banks (5 angled louver slats per side — Image 5!)
+    add_beveled_box(bm_hw, (0.0, -0.172, 1.661), (0.146, 0.014, 0.018), bevel=0.0015, segs=2)
+    for sx in (-1.0, 1.0):
+        # Upper louver vent recess box + 5 cooling fin ribs
+        add_beveled_box(bm_hw, (sx * 0.056, -0.144, 1.694), (0.052, 0.028, 0.010), bevel=0.002, segs=2, rot_euler=(0.14, 0.0, sx * 0.08))
+        for k in range(5):
+            add_beveled_box(bm_hw, (sx * (0.036 + k * 0.010), -0.146, 1.698), (0.004, 0.026, 0.005), bevel=0.0008, segs=1, rot_euler=(0.14, 0.0, 0.0))
+        # Recessed dark side sensor notch & lower optic baffle lip
+        add_beveled_box(bm_hw, (sx * 0.119, -0.118, 1.674), (0.008, 0.016, 0.010), bevel=0.001, segs=1)
+        add_beveled_box(bm_hw, (sx * 0.072, -0.156, 1.638), (0.052, 0.022, 0.007), bevel=0.001, segs=1, rot_euler=(0.0, 0.0, sx * 0.30))
+        # Iconic Phase II black rectangular latch block on ear-cap hub (Image 2 & Image 5!)
+        add_beveled_box(bm_hw, (sx * 0.138, 0.004, 1.666), (0.007, 0.018, 0.022), bevel=0.0015, segs=2)
+        for bi in (-0.005, 0.0, 0.005):
+            add_beveled_box(bm_hw, (sx * 0.141, 0.004 + bi, 1.666), (0.004, 0.003, 0.014), bevel=0.0006, segs=1)
+    apply_pivot_rot(bm_hw)
+    objs.append(finalize_mesh(bm_hw, f"{name_prefix}_DarkHardware", mats["gunmetal"], smooth=True))
+
+    # --- C. Glossy Dark Reflective Horizontal Optical Slit Glass ---
+    bm_gl = bmesh.new()
+    # Continuous front dark-mirror viewport recessed cleanly inside the upper/lower armored lips!
+    add_beveled_box(bm_gl, (0.0, -0.178, 1.661), (0.134, 0.008, 0.012), bevel=0.001, segs=1)
+    for sx in (-1.0, 1.0):
+        add_beveled_box(bm_gl, (sx * 0.088, -0.160, 1.661), (0.044, 0.008, 0.012), bevel=0.001, segs=1, rot_euler=(0.0, 0.0, sx * 0.62))
+    apply_pivot_rot(bm_gl)
+    objs.append(finalize_mesh(bm_gl, f"{name_prefix}_OpticSlit", mats["optic_glass"], smooth=False))
+
+    # --- D. Micro Green/Cyan Tactical Rangefinder LED (exact Image 5 front-right brow corner!) ---
     bm_led = bmesh.new()
-    add_beveled_box(bm_led, (-0.088, -0.162, 1.713), (0.012, 0.004, 0.004), bevel=0.0008, segs=1)
-    objs.append(finalize_mesh(bm_led, "MacroBinocs_SensorLED", mats["sensor_led"], smooth=False))
+    add_beveled_box(bm_led, (-0.062, -0.181, 1.682), (0.010, 0.005, 0.004), bevel=0.0006, segs=1)
+    apply_pivot_rot(bm_led)
+    objs.append(finalize_mesh(bm_led, f"{name_prefix}_SensorLED", mats["sensor_led"], smooth=False))
 
-    export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_macrobinoculars.glb"))
+    # --- E. Weathered Legion-Colored Vertical Stripe Accent (Image 5 & Image 2/3 signature marking!) ---
+    bm_leg = bmesh.new()
+    # Flush vertical stripe running cleanly down the upper deck, front lip & angled chin on right-center!
+    add_beveled_box(bm_leg, (0.022, -0.150, 1.689), (0.018, 0.062, 0.004), bevel=0.0008, segs=1)
+    add_beveled_box(bm_leg, (0.022, -0.183, 1.678), (0.018, 0.007, 0.019), bevel=0.0008, segs=1, rot_euler=(0.35, 0.0, 0.0))
+    add_beveled_box(bm_leg, (0.022, -0.177, 1.646), (0.018, 0.016, 0.018), bevel=0.0008, segs=1, rot_euler=(-0.72, 0.0, 0.0))
+    apply_pivot_rot(bm_leg)
+    objs.append(finalize_mesh(bm_leg, f"{name_prefix}_LegionAccent", mats["legion_accent"], smooth=False, auto_uv_scale=4.5))
+
+    export_objects_glb(objs, os.path.join(OUT_DIR, out_filename))
     return objs
+
+
+def build_macrobinoculars(mats):
+    # Flipped-UP Sniper/Specialist Macrobinoculars (exact Images 2 & 3 — Commander Bly / Recon, snug on forehead!)
+    return _build_sniper_macrobinocs_variant(
+        mats, 28.0, "MacroBinocs", "clone_gear_macrobinoculars.glb", post_offset=(0.0, 0.008, -0.002)
+    )
+
+
+def build_sniper_visor_down(mats):
+    # Flipped-DOWN Sniper Macrobinoculars ("Sniperbrille" — exact Image 5!)
+    return _build_sniper_macrobinocs_variant(mats, 0.0, "SniperVisor", "clone_gear_sniper_visor.glb")
 
 
 # ---------------------------------------------------------------------------
@@ -909,136 +1098,239 @@ def build_rigged_kama(mats, clone_armature):
 
 
 # ---------------------------------------------------------------------------
-# 7. OFFICER / CAPTAIN ASYMMETRIC SHOULDER PAULDRON (Spine2 — Image 2!)
+# 7 & 8. SEGMENTED STEPPED-BEZEL PHASE II PAULDRONS (Spine2 — Episode III / One Sixth Clones!)
+#        5-segment radial paneled chest gorget + raised beveled lower rim molding
+#        + matte-black ribbed inner neck collar & dark recessed seam backing
+#        + crisp stepped-bezel trapezoidal shoulder wing plates!
+#        - Officer Pauldron: Large Left (+X) wing + Compact Right (-X) cap (all plates Legion-tinted)
+#        - Heavy Pauldron:   Symmetric Dual Large Wings (matte-black 5-seg gorget + Legion stepped wings)
 # ---------------------------------------------------------------------------
+
+def _build_segmented_pauldron(mats, mode, out_filename):
+    objs = []
+    bm_dark = bmesh.new()
+    bm_leg = bmesh.new()
+    is_officer = (mode == "officer")
+
+    def gorget_pt(ang_rad, v, z_off=0.0, r_scale=1.0):
+        # ang_rad = -pi/2 is dead-front (-Y chest), 0 is +X (wearer's left), pi is -X (wearer's right), +pi/2 is +Y (back)
+        ca, sa = math.cos(ang_rad), math.sin(ang_rad)
+        front_k = max(0.0, -sa)
+        back_k = max(0.0, sa)
+        side_k = abs(ca)
+        # Hugs Phase II neck seal snugly & slopes crisply down over the top of the chestplate
+        r_in_x = 0.088
+        r_in_y = 0.082
+        r_out_x = (0.168 + side_k * 0.018) * r_scale
+        r_out_y = (0.160 + front_k * 0.022 + back_k * 0.026) * r_scale
+        x = ca * (r_in_x + v * (r_out_x - r_in_x))
+        y = sa * (r_in_y + v * (r_out_y - r_in_y)) + 0.008
+        z_collar = 1.508 - 0.010 * front_k + 0.004 * back_k
+        v_pos = max(0.0, v)
+        z_neck_lip = max(0.0, -v) * 0.22
+        drop = (v_pos ** 1.18) * (0.068 + front_k * 0.044 + back_k * 0.022)
+        return Vector((x, y, z_collar - drop + z_neck_lip + z_off))
+
+    def add_curved_slab(bm_t, ang0_deg, ang1_deg, v0, v1, nu, nv, z_bot, thick, bevel_w=0.0022):
+        # Builds a crisp solid 3D curved beveled armor panel with watertight top, bottom & perimeter walls!
+        top_g = []
+        bot_g = []
+        for j in range(nv + 1):
+            v = v0 + (v1 - v0) * (j / float(nv))
+            row_t = []
+            row_b = []
+            for i in range(nu + 1):
+                a = math.radians(ang0_deg + (ang1_deg - ang0_deg) * (i / float(nu)))
+                p0 = gorget_pt(a, v, z_off=z_bot)
+                # Local outward surface normal points up + slightly radially out
+                ca, sa = math.cos(a), math.sin(a)
+                nrm = Vector((ca * 0.36, sa * 0.36, 0.93)).normalized()
+                row_b.append(bm_t.verts.new(p0))
+                row_t.append(bm_t.verts.new(p0 + nrm * thick))
+            bot_g.append(row_b)
+            top_g.append(row_t)
+        created_edges = set()
+        for j in range(nv):
+            for i in range(nu):
+                ft = bm_t.faces.new([top_g[j][i], top_g[j][i + 1], top_g[j + 1][i + 1], top_g[j + 1][i]])
+                fb = bm_t.faces.new([bot_g[j][i], bot_g[j + 1][i], bot_g[j + 1][i + 1], bot_g[j][i + 1]])
+                for f in (ft, fb):
+                    for e in f.edges:
+                        created_edges.add(e)
+        # Perimeter side walls
+        for i in range(nu):
+            for (g0, g1) in [(0, 0), (nv, nv)]:
+                pass
+            # inner edge (j=0)
+            bm_t.faces.new([bot_g[0][i], bot_g[0][i + 1], top_g[0][i + 1], top_g[0][i]])
+            # outer edge (j=nv)
+            bm_t.faces.new([bot_g[nv][i + 1], bot_g[nv][i], top_g[nv][i], top_g[nv][i + 1]])
+        for j in range(nv):
+            # ang0 side (i=0)
+            bm_t.faces.new([bot_g[j + 1][0], bot_g[j][0], top_g[j][0], top_g[j + 1][0]])
+            # ang1 side (i=nu)
+            bm_t.faces.new([bot_g[j][nu], bot_g[j + 1][nu], top_g[j + 1][nu], top_g[j][nu]])
+        if bevel_w > 0.0:
+            # Bevel perimeter boundary edges of the top face for crisp light-catching machined bevels!
+            perim_edges = []
+            for i in range(nu):
+                for e in top_g[0][i].link_edges:
+                    if top_g[0][i + 1] in e.verts:
+                        perim_edges.append(e)
+                for e in top_g[nv][i].link_edges:
+                    if top_g[nv][i + 1] in e.verts:
+                        perim_edges.append(e)
+            for j in range(nv):
+                for e in top_g[j][0].link_edges:
+                    if top_g[j + 1][0] in e.verts:
+                        perim_edges.append(e)
+                for e in top_g[j][nu].link_edges:
+                    if top_g[j + 1][nu] in e.verts:
+                        perim_edges.append(e)
+            if perim_edges:
+                bmesh.ops.bevel(bm_t, geom=list(set(perim_edges)), offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+
+    # 1. Matte-Black Inner Ribbed Neck Collar Gasket + Full Ballistic Under-Gorget Backing
+    #    Shows cleanly inside every radial seam groove & outlines the outer perimeter!
+    add_curved_slab(bm_dark, -180.0, 180.0, -0.06, 0.14, 36, 2, z_bot=0.004, thick=0.015, bevel_w=0.0020)
+    add_curved_slab(bm_dark, -172.0, 172.0, 0.06, 1.03, 36, 5, z_bot=-0.003, thick=0.0085, bevel_w=0.0016)
+
+    # 2. 5-Segment Radial-Paneled Front Gorget + 3-Segment Rear Yoke + Raised Lower Trim Rim!
+    #    Officer Pauldron: plates & lower rim in Legion color (matches One Sixth Clones 1:1!)
+    #    Heavy Pauldron:   5-segment gorget in matte dark charcoal armor (matches Ep.III / Photo 3!)
+    bm_gorget = bm_leg if is_officer else bm_dark
+    front_segments = [
+        (-155.0, -131.5),   # Right side gorget slab
+        (-128.5, -104.5),   # Right-front chest wedge
+        (-101.5,  -78.5),   # Center sternum keystone wedge
+        ( -75.5,  -51.5),   # Left-front chest wedge
+        ( -48.5,  -25.0),   # Left side gorget slab
+    ]
+    for (a0, a1) in front_segments:
+        add_curved_slab(bm_gorget, a0, a1, 0.12, 0.90, 6, 4, z_bot=0.0045, thick=0.0095, bevel_w=0.0024)
+
+    # Crisp continuous raised beveled lower trim molding hugging the bottom curve of the 5 gorget slabs!
+    add_curved_slab(bm_gorget, -156.0, -24.0, 0.87, 1.01, 28, 2, z_bot=0.0055, thick=0.0115, bevel_w=0.0028)
+
+    # 3-segment contoured rear collar yoke (thin enough to stay flush in front of any backpack!)
+    rear_segments = [
+        (25.0,  64.0),
+        (68.0, 112.0),
+        (116.0, 155.0),
+    ]
+    for (a0, a1) in rear_segments:
+        add_curved_slab(bm_gorget, a0, a1, 0.12, 0.88, 6, 3, z_bot=0.004, thick=0.0085, bevel_w=0.0022)
+    add_curved_slab(bm_gorget, 24.0, 156.0, 0.85, 0.98, 22, 2, z_bot=0.0045, thick=0.010, bevel_w=0.0024)
+
+    # 3. Crisp Stepped-Bezel Trapezoidal Shoulder Wing Plates!
+    #    sx = +1.0 is wearer's LEFT shoulder (right side when viewed from front — exact canon side!)
+    #    sx = -1.0 is wearer's RIGHT shoulder (left side when viewed from front)
+    def add_stepped_wing(sx, length_out, half_w_in, half_w_out, droop_end, thick_base=0.014, thick_top=0.009):
+        # Evaluates anatomical curved wing surface cleanly ABOVE the deltoid shoulder bell (ZERO bell clipping!)
+        # Tilted gently forward toward the chest so the broad stepped trapezoidal face reads boldly from front!
+        def wing_pt(u, w, z_extra=0.0):
+            # u in [0, 1] from overlapping inner collar hinge (|X|=0.112) outward to wing tip
+            # w in [-1, 1] from front edge (-Y) to rear edge (+Y)
+            x = sx * (0.112 + u * length_out)
+            hw = half_w_in + (half_w_out - half_w_in) * (u ** 0.85)
+            # Sweeps slightly forward as it flares out over the deltoid (exact One Sixth Clones trapezoid!)
+            y_center = -0.018 - 0.022 * u
+            y = y_center + w * hw
+            # Clears deltoid bell cleanly (Z_hinge=1.522 -> outer tip 1.462) + subtle forward-facing cant (+0.024 * w)
+            z_arch = 1.522 - droop_end * (u ** 1.28) + math.sin(u * math.pi) * 0.015 + w * 0.024 - (w * w) * (0.010 + 0.008 * u)
+            return Vector((x, y, z_arch + z_extra))
+
+        def build_wing_layer(bm_t, u_range, w_range, z_base, thick, nu=10, nv=8, bevel_w=0.0030):
+            top_g = []
+            bot_g = []
+            for j in range(nv + 1):
+                w = w_range[0] + (w_range[1] - w_range[0]) * (j / float(nv))
+                rt, rb = [], []
+                for i in range(nu + 1):
+                    u = u_range[0] + (u_range[1] - u_range[0]) * (i / float(nu))
+                    p0 = wing_pt(u, w, z_base)
+                    nrm = Vector((sx * (0.18 + 0.30 * u), w * 0.14, 0.94)).normalized()
+                    rb.append(bm_t.verts.new(p0))
+                    rt.append(bm_t.verts.new(p0 + nrm * thick))
+                bot_g.append(rb)
+                top_g.append(rt)
+            for j in range(nv):
+                for i in range(nu):
+                    if sx > 0.0:
+                        bm_t.faces.new([top_g[j][i], top_g[j][i + 1], top_g[j + 1][i + 1], top_g[j + 1][i]])
+                        bm_t.faces.new([bot_g[j][i], bot_g[j + 1][i], bot_g[j + 1][i + 1], bot_g[j][i + 1]])
+                    else:
+                        bm_t.faces.new([top_g[j][i], top_g[j + 1][i], top_g[j + 1][i + 1], top_g[j][i + 1]])
+                        bm_t.faces.new([bot_g[j][i], bot_g[j][i + 1], bot_g[j + 1][i + 1], bot_g[j + 1][i]])
+            # Perimeter side walls
+            for i in range(nu):
+                if sx > 0.0:
+                    bm_t.faces.new([bot_g[0][i], bot_g[0][i + 1], top_g[0][i + 1], top_g[0][i]])
+                    bm_t.faces.new([bot_g[nv][i + 1], bot_g[nv][i], top_g[nv][i], top_g[nv][i + 1]])
+                else:
+                    bm_t.faces.new([bot_g[0][i + 1], bot_g[0][i], top_g[0][i], top_g[0][i + 1]])
+                    bm_t.faces.new([bot_g[nv][i], bot_g[nv][i + 1], top_g[nv][i + 1], top_g[nv][i]])
+            for j in range(nv):
+                if sx > 0.0:
+                    bm_t.faces.new([bot_g[j + 1][0], bot_g[j][0], top_g[j][0], top_g[j + 1][0]])
+                    bm_t.faces.new([bot_g[j][nu], bot_g[j + 1][nu], top_g[j + 1][nu], top_g[j][nu]])
+                else:
+                    bm_t.faces.new([bot_g[j][0], bot_g[j + 1][0], top_g[j + 1][0], top_g[j][0]])
+                    bm_t.faces.new([bot_g[j + 1][nu], bot_g[j][nu], top_g[j][nu], top_g[j + 1][nu]])
+            if bevel_w > 0.0:
+                perim_e = []
+                for i in range(nu):
+                    for e in top_g[0][i].link_edges:
+                        if top_g[0][i + 1] in e.verts:
+                            perim_e.append(e)
+                    for e in top_g[nv][i].link_edges:
+                        if top_g[nv][i + 1] in e.verts:
+                            perim_e.append(e)
+                for j in range(nv):
+                    for e in top_g[j][0].link_edges:
+                        if top_g[j + 1][0] in e.verts:
+                            perim_e.append(e)
+                    for e in top_g[j][nu].link_edges:
+                        if top_g[j + 1][nu] in e.verts:
+                            perim_e.append(e)
+                if perim_e:
+                    bmesh.ops.bevel(bm_t, geom=list(set(perim_e)), offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+
+        # Lower matte-black ballistic border bezel (forms crisp dark frame rim around the entire wing!)
+        build_wing_layer(bm_dark, (0.00, 1.00), (-1.00, 1.00), z_base=0.000, thick=thick_base, nu=10, nv=8, bevel_w=0.0028)
+        # Raised inner stepped Legion-colored armor plate (exact One Sixth Clones / Photo 3 stepped bezel!)
+        # Officer: slightly wider inner inset border; Heavy: bold dark border framing the Legion wing slab!
+        u_in0 = 0.06 if is_officer else 0.08
+        u_in1 = 0.94 if is_officer else 0.91
+        w_in = 0.88 if is_officer else 0.84
+        # Inner stepped collar hinge strip + main stepped trapezoidal armor plate (separated by subtle 3% groove!)
+        build_wing_layer(bm_leg, (u_in0, 0.22), (-w_in, w_in), z_base=thick_base * 0.78, thick=thick_top, nu=4, nv=8, bevel_w=0.0024)
+        build_wing_layer(bm_leg, (0.25, u_in1), (-w_in, w_in), z_base=thick_base * 0.78, thick=thick_top, nu=8, nv=8, bevel_w=0.0026)
+
+    if is_officer:
+        # Exact One Sixth Clones / Hot Toys Commander Fox asymmetry:
+        # LARGE stepped trapezoidal wing on wearer's LEFT shoulder (+X) + COMPACT stepped cap on RIGHT shoulder (-X)!
+        add_stepped_wing(+1.0, length_out=0.228, half_w_in=0.088, half_w_out=0.122, droop_end=0.056)
+        add_stepped_wing(-1.0, length_out=0.132, half_w_in=0.084, half_w_out=0.096, droop_end=0.030)
+    else:
+        # Symmetric Battlefront II Heavy / Commander Bly DUAL LARGE stepped-bezel shoulder wings!
+        add_stepped_wing(+1.0, length_out=0.220, half_w_in=0.088, half_w_out=0.118, droop_end=0.052)
+        add_stepped_wing(-1.0, length_out=0.220, half_w_in=0.088, half_w_out=0.118, droop_end=0.052)
+
+    prefix = "OfficerPauldron" if is_officer else "HeavyPauldron"
+    objs.append(finalize_mesh(bm_dark, f"{prefix}_BallisticBacking", mats["leather"], smooth=True, auto_uv_scale=3.8))
+    objs.append(finalize_mesh(bm_leg, f"{prefix}_LegionPanels", mats["legion_accent"], smooth=True, auto_uv_scale=3.8))
+
+    export_objects_glb(objs, os.path.join(OUT_DIR, out_filename))
+    return objs
+
 
 def build_officer_pauldron(mats):
-    objs = []
-    # Exact Image 2 Clone Officer Asymmetric Pauldron:
-    # Tight anatomical dark ballistic leather gorget + contoured RIGHT shoulder flap draping DOWN over the chest & shoulder bell!
-    bm_l = bmesh.new()
-    bm_p = bmesh.new()
-    uv_l = bm_l.loops.layers.uv.verify()
-    uv_p = bm_p.loops.layers.uv.verify()
+    return _build_segmented_pauldron(mats, "officer", "clone_gear_pauldron_officer.glb")
 
-    def officer_pt(u, v):
-        # Sweeps cleanly around the RIGHT shoulder (-X, ang=180°): from front-center (-65°) -> right shoulder (-180°) -> back-center (-295°)!
-        ang = math.radians(-65.0) - u * math.radians(235.0)
-        ca, sa = math.cos(ang), math.sin(ang)  # ca=-1 right shoulder (-X), sa=-1 front chest (-Y), sa=+1 back (+Y)
-        right_k = max(0.0, -ca) ** 1.15
-        front_k = max(0.0, -sa) ** 1.1
-        back_k = max(0.0, sa) ** 1.1
-        r_in_x = 0.094
-        r_in_y = 0.088
-        r_out_x = 0.145 + right_k * 0.158
-        r_out_y = 0.148 + front_k * 0.028 + back_k * 0.040
-        x = ca * (r_in_x + v * (r_out_x - r_in_x))
-        y = sa * (r_in_y + v * (r_out_y - r_in_y)) + 0.008
-        z_collar = 1.504 - 0.010 * front_k
-        drop = (v ** 1.32) * (0.086 + right_k * 0.078 + front_k * 0.068 + back_k * 0.034)
-        shoulder_arch = math.sin(v * math.pi) * (0.036 * right_k + 0.016 * front_k)
-        return Vector((x, y, z_collar - drop + shoulder_arch))
-
-    nu, nv = 28, 10
-    grid_l = [[bm_l.verts.new(officer_pt(i / float(nu), j / float(nv))) for i in range(nu + 1)] for j in range(nv + 1)]
-    for j in range(nv):
-        for i in range(nu):
-            f = bm_l.faces.new([grid_l[j][i], grid_l[j][i + 1], grid_l[j + 1][i + 1], grid_l[j + 1][i]])
-            for lp, uv in zip(f.loops, [(i / nu, j / nv), ((i + 1) / nu, j / nv), ((i + 1) / nu, (j + 1) / nv), (i / nu, (j + 1) / nv)]):
-                lp[uv_l].uv = uv
-    bmesh.ops.solidify(bm_l, geom=list(bm_l.faces), thickness=0.012)
-    objs.append(finalize_mesh(bm_l, "OfficerPauldron_LeatherBase", mats["leather"], smooth=True))
-
-    # Raised Legion-colored armored plate nested cleanly atop the right shoulder drape (u in [0.28..0.72] = right shoulder)!
-    nu_p, nv_p = 14, 6
-    grid_p = []
-    for j in range(nv_p + 1):
-        v = 0.24 + (j / float(nv_p)) * 0.68
-        row = []
-        for i in range(nu_p + 1):
-            u = 0.26 + (i / float(nu_p)) * 0.44
-            p = officer_pt(u, v)
-            row.append(bm_p.verts.new(p + Vector((-0.004, 0.0, 0.008))))
-        grid_p.append(row)
-    for j in range(nv_p):
-        for i in range(nu_p):
-            f = bm_p.faces.new([grid_p[j][i], grid_p[j][i + 1], grid_p[j + 1][i + 1], grid_p[j + 1][i]])
-            for lp, uv in zip(f.loops, [(i / nu_p, j / nv_p), ((i + 1) / nu_p, j / nv_p), ((i + 1) / nu_p, (j + 1) / nv_p), (i / nu_p, (j + 1) / nv_p)]):
-                lp[uv_p].uv = uv
-    bmesh.ops.solidify(bm_p, geom=list(bm_p.faces), thickness=0.008)
-    objs.append(finalize_mesh(bm_p, "OfficerPauldron_LegionPanel", mats["legion_accent"], smooth=True))
-
-    # Contoured chest retention strap hugging the right pectoral armor flush!
-    bm_s = bmesh.new()
-    add_beveled_box(bm_s, (-0.128, -0.136, 1.320), (0.022, 0.010, 0.135), bevel=0.002, segs=2, rot_euler=(-0.10, 0.0, 0.06))
-    objs.append(finalize_mesh(bm_s, "OfficerPauldron_Strap", mats["gunmetal"], smooth=True))
-
-    export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_pauldron_officer.glb"))
-    return objs
-
-
-# ---------------------------------------------------------------------------
-# 8. BATTLEFRONT II HEAVY DOUBLE-SHOULDER PAULDRON (Spine2 — exact Image 3!)
-# ---------------------------------------------------------------------------
 
 def build_heavy_pauldron(mats):
-    objs = []
-    # Exact EA DICE Battlefront II (2017) Heavy Trooper symmetric double-shoulder padded leather mantle (Image 3!):
-    # Hugs neck collar tightly, sits FLUSH over upper pectoral plate, and drapes tightly DOWN over both shoulder domes!
-    bm_l = bmesh.new()
-    bm_t = bmesh.new()
-    uv_l = bm_l.loops.layers.uv.verify()
-    uv_t = bm_t.loops.layers.uv.verify()
-
-    def heavy_pt(ang, v):
-        ca, sa = math.cos(ang), math.sin(ang)
-        side_k = abs(ca) ** 1.25
-        front_k = max(0.0, -sa) ** 1.1
-        back_k = max(0.0, sa) ** 1.1
-        # Snug anatomical fit: shoulders top out around |X|=0.285, chest front at Y=-0.145, back at Y=+0.185!
-        r_in_x = 0.094
-        r_in_y = 0.088
-        r_out_x = 0.150 + side_k * 0.148
-        r_out_y = 0.148 + front_k * 0.030 + back_k * 0.042
-        x = ca * (r_in_x + v * (r_out_x - r_in_x))
-        y = sa * (r_in_y + v * (r_out_y - r_in_y)) + 0.008
-        z_collar = 1.508 - 0.008 * front_k
-        drop = (v ** 1.30) * (0.082 + side_k * 0.072 + front_k * 0.070 + back_k * 0.036)
-        arch = math.sin(v * math.pi) * (0.034 * side_k + 0.018 * front_k)
-        return Vector((x, y, z_collar - drop + arch))
-
-    nu, nv = 40, 10
-    grid_l = [[bm_l.verts.new(heavy_pt((i / float(nu)) * math.tau, j / float(nv))) for i in range(nu + 1)] for j in range(nv + 1)]
-    for j in range(nv):
-        for i in range(nu):
-            f = bm_l.faces.new([grid_l[j][i], grid_l[j][i + 1], grid_l[j + 1][i + 1], grid_l[j + 1][i]])
-            for lp, uv in zip(f.loops, [(i / nu, j / nv), ((i + 1) / nu, j / nv), ((i + 1) / nu, (j + 1) / nv), (i / nu, (j + 1) / nv)]):
-                lp[uv_l].uv = uv
-    bmesh.ops.solidify(bm_l, geom=list(bm_l.faces), thickness=0.013)
-    objs.append(finalize_mesh(bm_l, "HeavyPauldron_LeatherMantle", mats["leather"], smooth=True))
-
-    # Crisp raised armored shoulder wing plates (Legion-tintable!) nested snugly over both shoulder bells
-    for sx in (-1.0, 1.0):
-        base_a = 0.0 if sx > 0 else math.pi
-        grid_t = []
-        for j in range(4):
-            v = 0.52 + (j / 3.0) * 0.45
-            row = []
-            for i in range(11):
-                ang = base_a + ((i / 10.0) - 0.5) * math.radians(66.0)
-                p = heavy_pt(ang, v)
-                row.append(bm_t.verts.new(p + Vector((sx * 0.004, 0.0, 0.007))))
-            grid_t.append(row)
-        for j in range(3):
-            for i in range(10):
-                f = bm_t.faces.new([grid_t[j][i], grid_t[j][i + 1], grid_t[j + 1][i + 1], grid_t[j + 1][i]])
-                for lp, uv in zip(f.loops, [(i / 10.0, j / 3.0), ((i + 1) / 10.0, j / 3.0), ((i + 1) / 10.0, (j + 1) / 3.0), (i / 10.0, (j + 1) / 3.0)]):
-                    lp[uv_t].uv = uv
-    bmesh.ops.solidify(bm_t, geom=list(bm_t.faces), thickness=0.008)
-    objs.append(finalize_mesh(bm_t, "HeavyPauldron_LegionTrim", mats["kama_trim"], smooth=True))
-
-    export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_pauldron_heavy.glb"))
-    return objs
+    return _build_segmented_pauldron(mats, "heavy", "clone_gear_pauldron_heavy.glb")
 
 
 # ---------------------------------------------------------------------------
@@ -1094,14 +1386,14 @@ def render_gear_audit_sheet(gear_groups):
                 o.hide_viewport = not vis
 
     shots = [
-        ("1. FIELD BACKPACK (REAR 3/4)", ["backpack"], (0.65, 1.15, 1.44), (0.0, 0.22, 1.28)),
-        ("2. FIELD BACKPACK (SIDE PROFILE)", ["backpack"], (1.22, 0.16, 1.34), (0.0, 0.12, 1.30)),
-        ("3. SUN VISOR + OFFICER PAULDRON", ["sun_visor", "pauldron_officer"], (-0.65, -0.92, 1.66), (-0.04, -0.02, 1.56)),
-        ("4. MACROBINOCULARS + HEAVY PAULDRON", ["macrobinoculars", "pauldron_heavy"], (0.52, -0.95, 1.68), (0.0, -0.04, 1.58)),
-        ("5. RANGEFINDER + COMMS PACK", ["rangefinder", "comms_pack"], (-0.85, 0.95, 1.55), (-0.02, 0.12, 1.46)),
-        ("6. RIGGED KAMA CAPE (SIDE/REAR)", ["kama", "backpack"], (-1.18, 1.12, 0.98), (0.0, 0.05, 0.78)),
-        ("7. FULL COMMANDER LOADOUT (FRONT)", ["sun_visor", "pauldron_officer", "kama", "backpack"], (0.88, -2.55, 1.18), (0.0, 0.0, 1.00)),
-        ("8. FULL HEAVY LOADOUT (FRONT)", ["macrobinoculars", "pauldron_heavy", "kama", "comms_pack"], (-0.82, -2.55, 1.18), (0.0, 0.0, 1.00)),
+        ("1. CODY COMMANDER VISOR (FRONT)", ["sun_visor"], (0.00, -0.76, 1.69), (0.0, -0.02, 1.66)),
+        ("2. CODY COMMANDER VISOR (3/4)", ["sun_visor"], (-0.54, -0.58, 1.72), (0.0, -0.02, 1.66)),
+        ("3. SNIPER VISOR DOWN (3/4)", ["sniper_visor"], (0.50, -0.58, 1.70), (0.0, -0.03, 1.66)),
+        ("4. SNIPER VISOR UP (3/4)", ["macrobinoculars"], (-0.48, -0.58, 1.73), (0.0, -0.03, 1.68)),
+        ("5. OFFICER PAULDRON (CLOSE-UP)", ["pauldron_officer"], (0.00, -0.98, 1.50), (0.0, -0.02, 1.44)),
+        ("6. HEAVY PAULDRON (CLOSE-UP)", ["pauldron_heavy"], (0.00, -1.04, 1.50), (0.0, -0.02, 1.44)),
+        ("7. COMMANDER LOADOUT (FRONT)", ["sun_visor", "pauldron_officer", "kama", "backpack"], (0.52, -2.55, 1.18), (0.0, 0.0, 1.00)),
+        ("8. SNIPER LOADOUT (FRONT)", ["sniper_visor", "pauldron_heavy", "kama", "comms_pack"], (-0.48, -2.55, 1.18), (0.0, 0.0, 1.00)),
     ]
 
     tiles = []
@@ -1144,6 +1436,7 @@ def main():
     gear_groups["backpack"] = build_field_backpack(mats)
     gear_groups["comms_pack"] = build_comms_pack(mats)
     gear_groups["sun_visor"] = build_sun_visor(mats)
+    gear_groups["sniper_visor"] = build_sniper_visor_down(mats)
     gear_groups["macrobinoculars"] = build_macrobinoculars(mats)
     gear_groups["rangefinder"] = build_rangefinder(mats)
     gear_groups["kama"] = build_rigged_kama(mats, clone_arm)
@@ -1157,7 +1450,7 @@ def main():
     import shutil
     if os.path.exists(TEX_TMP_DIR):
         shutil.rmtree(TEX_TMP_DIR, ignore_errors=True)
-    print("[Gear] Completed all 8 film-grade Clone Trooper modular gear GLBs.")
+    print("[Gear] Completed all 9 film-grade Clone Trooper modular gear GLBs.")
 
 
 if __name__ == "__main__":

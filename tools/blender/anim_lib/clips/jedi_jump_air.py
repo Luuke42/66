@@ -111,10 +111,10 @@ def _solve_jump_air_frame(
     fig8_x = math.sin(2.0 * ph - 0.85)
     fig8_z = math.cos(2.0 * ph - 0.40)
 
-    # --- 1. Hips / Pelvis (cleanly airborne, poised athletic forward attitude) ---
-    hips_x = 0.004 + 0.025 * d_hip + 0.006 * fig8_x
-    hips_y = -0.025 - 0.024 * b_hip + 0.012 * d_hip
-    hips_z = 1.135 + 0.044 * b_hip - 0.009 * d_hip + 0.006 * fig8_z
+    # --- 1. Hips / Pelvis (capsule-centered at ~1.02m to match jedi_jump_launch & jedi_jump_land with ZERO vertical pop!) ---
+    hips_x = 0.004 + 0.022 * d_hip + 0.005 * fig8_x
+    hips_y = -0.022 - 0.020 * b_hip + 0.010 * d_hip
+    hips_z = 1.020 + 0.036 * b_hip - 0.008 * d_hip + 0.005 * fig8_z
     hips_pos = v3(hips_x, hips_y, hips_z)
 
     # Forward lean deepens subtly on descent settle, opens slightly at buoyant crest
@@ -165,12 +165,12 @@ def _solve_jump_air_frame(
     p_spine1 = p_spine + world_R["Spine"] @ rig.local_head_offset["Spine1"]
     p_spine2 = p_spine1 + world_R["Spine1"] @ rig.local_head_offset["Spine2"]
 
-    # --- 4. Iconic Staggered Airborne Legs (cleanly separated & airborne, min_toe_z >= 0.24 m) ---
+    # --- 4. Iconic Staggered Airborne Legs (cleanly separated & airborne, matching launch/land smoothly) ---
     # Lead LEFT leg: forward-high bent knee (~92 deg), boot clearly visible & elevated above right
     l_foot_pos = v3(
         0.245 + 0.022 * d_l_leg + 0.007 * fig8_x,
-        -0.315 - 0.044 * b_l_leg + 0.015 * d_l_leg,
-        0.415 + 0.052 * b_l_leg - 0.014 * d_l_leg + 0.008 * fig8_z,
+        -0.315 - 0.040 * b_l_leg + 0.014 * d_l_leg,
+        0.315 + 0.044 * b_l_leg - 0.012 * d_l_leg + 0.007 * fig8_z,
     )
     l_foot_yaw = 12.0 + 3.8 * d_l_leg
     l_foot_pitch = 28.0 + 7.5 * b_l_leg - 2.4 * d_l_leg
@@ -180,8 +180,8 @@ def _solve_jump_air_frame(
     # Trailing RIGHT leg: swept lower & slightly right-back (~74 deg bend) with plantarflexed poise
     r_foot_pos = v3(
         -0.265 + 0.020 * d_r_leg - 0.007 * fig8_x,
-        0.185 + 0.046 * b_r_leg - 0.016 * d_r_leg,
-        0.285 + 0.040 * b_r_leg + 0.014 * d_r_leg - 0.006 * fig8_z,
+        0.185 + 0.042 * b_r_leg - 0.014 * d_r_leg,
+        0.195 + 0.036 * b_r_leg + 0.012 * d_r_leg - 0.005 * fig8_z,
     )
     r_foot_yaw = -24.0 + 4.2 * d_r_leg
     r_foot_pitch = 40.0 + 8.5 * b_r_leg + 2.6 * d_r_leg

@@ -73,8 +73,9 @@ func _ensure_spark_pool(parent: Node) -> void:
 		p.one_shot = true
 		p.emitting = false
 		p.explosiveness = 0.92
-		p.amount = 18
-		p.lifetime = 0.34
+		# Fixed GPU particle buffer size — NEVER mutate p.amount at runtime (reallocating Vulkan SSBO mid-frame can crash on drivers!).
+		p.amount = 14
+		p.lifetime = 0.32
 		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var pm := ParticleProcessMaterial.new()
 		pm.direction = Vector3(0, 1, 0)
@@ -86,9 +87,10 @@ func _ensure_spark_pool(parent: Node) -> void:
 		pm.damping_max = 4.5
 		pm.scale_min = 0.08
 		pm.scale_max = 0.19
+		pm.color = Color(1.0, 0.85, 0.4, 1.0)
 		var grad := Gradient.new()
-		grad.set_color(0, Color(1.0, 0.85, 0.4, 1.0))
-		grad.set_color(1, Color(0.65, 0.40, 0.20, 0.0))
+		grad.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
+		grad.set_color(1, Color(0.65, 0.55, 0.45, 0.0))
 		var gtex := GradientTexture1D.new()
 		gtex.gradient = grad
 		pm.color_ramp = gtex
@@ -102,25 +104,23 @@ func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count
 	if DisplayServer.get_name() == "headless":
 		return
 	var parent := get_tree().current_scene
-	if parent == null:
+	if parent == null or not parent.is_inside_tree():
 		return
 	_ensure_spark_pool(parent)
 	if _spark_pool.is_empty():
 		return
 	var p: GPUParticles3D = _spark_pool[_spark_idx]
 	_spark_idx = (_spark_idx + 1) % _spark_pool.size()
-	if not is_instance_valid(p):
+	if not is_instance_valid(p) or not p.is_inside_tree():
 		return
 	var pm := p.process_material as ParticleProcessMaterial
 	if pm != null:
 		var dir := direction.normalized() if direction.length_squared() > 0.0001 else Vector3.UP
 		pm.direction = dir
 		pm.spread = clampf(spread_deg, 10.0, 120.0)
-		var gtex := pm.color_ramp as GradientTexture1D
-		if gtex != null and gtex.gradient != null:
-			gtex.gradient.set_color(0, Color(color.r, color.g, color.b, 1.0))
-			gtex.gradient.set_color(1, Color(color.r * 0.65, color.g * 0.45, color.b * 0.35, 0.0))
-	p.amount = clampi(count, 4, 32)
+		# Tint via scalar ParticleProcessMaterial.color (pure GPU uniform, zero GradientTexture1D re-upload or SSBO resize!).
+		pm.color = Color(color.r, color.g, color.b, 1.0)
+	p.amount_ratio = clampf(float(count) / 14.0, 0.25, 1.0)
 	p.global_position = pos
 	p.restart()
 	p.emitting = true

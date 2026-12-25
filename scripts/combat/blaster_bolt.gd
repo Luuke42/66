@@ -56,6 +56,11 @@ var _core_material: Material
 var _glow_material: Material
 var _light: OmniLight3D
 var _visual: Node3D
+var _core_mesh_node: MeshInstance3D = null
+var _halo_mesh_node: MeshInstance3D = null
+var _core_base_len: float = 0.88
+var _halo_base_len: float = 1.02
+var _traveled_dist: float = 0.0
 var _base_light_energy: float = LIGHT_ENERGY_PC
 var _flicker_phase: float = 0.0
 var _has_light_slot: bool = true
@@ -104,6 +109,7 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 	is_perfect_deflect = false
 	speed = DEFAULT_SPEED if speed <= 0.0 else speed
 	_age = 0.0
+	_traveled_dist = 0.0
 	_alive = true
 	_exclude.clear()
 	var body := shooter_node as CollisionObject3D
@@ -111,6 +117,7 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 		_exclude.append(body.get_rid())
 	_acquire_light_slot()
 	_orient()
+	_update_visual_muzzle_clamp()
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 35.0, team_name)
 
@@ -136,6 +143,8 @@ func _physics_process(delta: float) -> void:
 	var world := get_world_3d()
 	if world == null or world.direct_space_state == null:
 		global_position = to
+		_traveled_dist += from.distance_to(to)
+		_update_visual_muzzle_clamp()
 		return
 	var space := world.direct_space_state
 	var exclude: Array[RID] = _exclude.duplicate()
@@ -154,6 +163,8 @@ func _physics_process(delta: float) -> void:
 		_handle_hit(col, hit["position"], hit["normal"])
 		return
 	global_position = to
+	_traveled_dist += from.distance_to(to)
+	_update_visual_muzzle_clamp()
 
 
 func _try_vr_blade_intercept(from: Vector3, to: Vector3) -> bool:
@@ -312,8 +323,9 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 	if body != null:
 		_exclude.append(body.get_rid())
 	_age = 0.0
+	_traveled_dist = 0.22
 	if is_inside_tree():
-		global_position += direction * 0.3
+		global_position += direction * 0.22
 	var pos := global_position if is_inside_tree() else position
 	if perfect:
 		speed = PERFECT_SPEED
@@ -328,6 +340,7 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.86, 0.5), 10)
 		VfxManager.spawn_impact_flash(pos, Color(0.75, 0.90, 1.0), 5.5, 6.8, 0.13)
 	_orient()
+	_update_visual_muzzle_clamp()
 	bolt_deflected.emit(deflector, perfect)
 	if not is_remote_visual and NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
 		var lvl := get_tree().get_first_node_in_group("temple_level")
@@ -357,14 +370,26 @@ func _build_visuals() -> void:
 	_visual = get_node_or_null("Visual") as Node3D
 	if _visual != null:
 		return
-	# Scene-authored bolt meshes (scenes/combat/blaster_bolt.tscn): keep them, only add the glow light.
+	# Scene-authored bolt meshes (scenes/combat/blaster_bolt.tscn): keep them, cache references & add the glow light.
 	for child in get_children():
 		if child is MeshInstance3D:
-			_light = OmniLight3D.new()
-			_light.name = "BoltLight"
-			_configure_bolt_light()
-			add_child(_light)
-			return
+			var mi := child as MeshInstance3D
+			var cname := String(mi.name).to_lower()
+			if cname.contains("core") or _core_mesh_node == null:
+				_core_mesh_node = mi
+				if mi.mesh is CapsuleMesh:
+					_core_base_len = maxf((mi.mesh as CapsuleMesh).height, 0.2)
+			elif cname.contains("halo") or cname.contains("glow") or _halo_mesh_node == null:
+				_halo_mesh_node = mi
+				if mi.mesh is CapsuleMesh:
+					_halo_base_len = maxf((mi.mesh as CapsuleMesh).height, 0.2)
+	if _core_mesh_node != null:
+		_light = OmniLight3D.new()
+		_light.name = "BoltLight"
+		_configure_bolt_light()
+		add_child(_light)
+		_update_visual_muzzle_clamp()
+		return
 	_visual = Node3D.new()
 	_visual.name = "Visual"
 	add_child(_visual)
@@ -383,6 +408,8 @@ func _build_visuals() -> void:
 	core.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_visual.add_child(core)
+	_core_mesh_node = core
+	_core_base_len = 0.82
 
 	var glow := MeshInstance3D.new()
 	glow.name = "Glow"
@@ -395,6 +422,8 @@ func _build_visuals() -> void:
 	glow.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_visual.add_child(glow)
+	_halo_mesh_node = glow
+	_halo_base_len = 0.98
 
 	if shader != null:
 		var cm := ShaderMaterial.new()
@@ -429,6 +458,31 @@ func _build_visuals() -> void:
 	_configure_bolt_light()
 	_visual.add_child(_light)
 	_set_color(bolt_color, 1.0)
+	_update_visual_muzzle_clamp()
+
+
+## Keeps the bolt visual strictly IN FRONT of the exact muzzle origin (ZERO backwards bleed inside
+## the blaster barrel or FPV camera!). On Frame 0, a crisp 0.16 m spear emerges from exact muzzle Z=0;
+## as the leading tip flies forward (-Z), the bolt grows cleanly to full length trailing behind the tip.
+func _update_visual_muzzle_clamp() -> void:
+	# Bolt travels along local -Z.
+	# At _traveled_dist == 0 (spawn frame): put tip at -0.16 m, tail at EXACT 0.000 m (muzzle tip!).
+	# Once _traveled_dist >= base_len: tip is at 0.0 m (physics head), tail trails cleanly at +base_len.
+	if _core_mesh_node != null and is_instance_valid(_core_mesh_node):
+		var c_len := clampf(maxf(_traveled_dist, 0.16), 0.16, _core_base_len)
+		var c_head_z := -0.16 if _traveled_dist < 0.16 else 0.0
+		var c_center_z := c_head_z + c_len * 0.5
+		_core_mesh_node.position = Vector3(0.0, 0.0, c_center_z)
+		_core_mesh_node.scale = Vector3(1.0, c_len / _core_base_len, 1.0)
+	if _halo_mesh_node != null and is_instance_valid(_halo_mesh_node):
+		var h_len := clampf(maxf(_traveled_dist + 0.06, 0.22), 0.22, _halo_base_len)
+		var h_head_z := -0.20 if _traveled_dist < 0.16 else -0.04
+		var h_center_z := h_head_z + h_len * 0.5
+		_halo_mesh_node.position = Vector3(0.0, 0.0, h_center_z)
+		_halo_mesh_node.scale = Vector3(1.0, h_len / _halo_base_len, 1.0)
+	if _light != null and is_instance_valid(_light):
+		var l_z := -0.08 if _traveled_dist < 0.16 else minf(_traveled_dist, _core_base_len) * 0.45
+		_light.position = Vector3(0.0, 0.0, l_z)
 
 
 func _is_mobile_light_budget() -> bool:

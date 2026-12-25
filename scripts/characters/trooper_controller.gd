@@ -88,6 +88,8 @@ const DC17_RECOIL_PITCH_DEG := 0.62
 const DC17_RECOIL_YAW_DEG := 0.26
 const WEAPON_RIFLE := "dc15s"
 const WEAPON_PISTOL := "dc17"
+const FPV_FOOTSTEP_WALK_DB := -18.5
+const FPV_FOOTSTEP_CROUCH_DB := -22.5
 const WEAPON_SWAP_DURATION := 0.22
 const WEAPON_SWAP_LOCK_SEC := 0.14
 
@@ -121,10 +123,10 @@ const MELEE_DURATION := 0.62
 const MELEE_HIT_TIME := 0.2
 const MELEE_KNOCKBACK := 6.5
 
-const FLASHLIGHT_RANGE := 28.0
-const FLASHLIGHT_ANGLE := 30.0
-const FLASHLIGHT_ENERGY := 5.5
-const FLASHLIGHT_COLOR := Color(0.92, 0.96, 1.0)
+const FLASHLIGHT_RANGE := 46.0
+const FLASHLIGHT_ANGLE := 36.0
+const FLASHLIGHT_ENERGY := 14.5
+const FLASHLIGHT_COLOR := Color(0.95, 0.98, 1.0)
 
 const DC15S_LENGTH_M := 0.68
 const DC17_LENGTH_M := 0.24
@@ -197,6 +199,8 @@ var _pistol_light_local: Vector3 = Vector3(0.0, 0.032, -0.155)
 var _muzzle: Marker3D = null
 var _flashlight: SpotLight3D = null
 var _muzzle_flash: OmniLight3D = null
+var _muzzle_flash_mesh: MeshInstance3D = null
+var _muzzle_flash_mat: StandardMaterial3D = null
 var _thermal_glow: OmniLight3D = null
 var _thermal_vent_mesh: MeshInstance3D = null
 var _thermal_vent_mat: StandardMaterial3D = null
@@ -568,6 +572,8 @@ func _teardown_weapons() -> void:
 	_muzzle = null
 	_flashlight = null
 	_muzzle_flash = null
+	_muzzle_flash_mesh = null
+	_muzzle_flash_mat = null
 	_thermal_glow = null
 	_fpv_hands_root = null
 	_fpv_hand_r = null
@@ -817,15 +823,15 @@ func _setup_weapons() -> void:
 		if rifle_cfg.has(key):
 			light_pos = align.transform * _vec3(rifle_cfg[key], light_pos)
 			break
-	# Exported socket nodes inside the glb win over manifest numbers.
-	var inv := _weapon_pivot.global_transform.affine_inverse()
+	# Exported socket nodes inside the glb win over manifest numbers (computed via exact local transform chain,
+	# immune to tree/global transform lag during _ready!).
 	if _weapon_model != null:
 		var m_node := _weapon_model.find_child("Muzzle", true, false) as Node3D
 		if m_node != null:
-			muzzle_pos = inv * m_node.global_position
+			muzzle_pos = _local_pos_in_ancestor(m_node, _weapon_pivot)
 		var f_node := _weapon_model.find_child("Flashlight", true, false) as Node3D
 		if f_node != null:
-			light_pos = inv * f_node.global_position
+			light_pos = _local_pos_in_ancestor(f_node, _weapon_pivot)
 	_rifle_muzzle_local = muzzle_pos
 	_rifle_light_local = light_pos
 
@@ -852,7 +858,7 @@ func _setup_weapons() -> void:
 	if _pistol_model != null:
 		var pm_node := _pistol_model.find_child("Muzzle", true, false) as Node3D
 		if pm_node != null:
-			p_muzzle_pos = inv * pm_node.global_position
+			p_muzzle_pos = _local_pos_in_ancestor(pm_node, _weapon_pivot)
 	p_light_pos = Vector3(p_muzzle_pos.x, p_muzzle_pos.y - 0.028, p_muzzle_pos.z + 0.045)
 	_pistol_muzzle_local = p_muzzle_pos
 	_pistol_light_local = p_light_pos
@@ -862,15 +868,42 @@ func _setup_weapons() -> void:
 	_muzzle.position = muzzle_pos
 	_weapon_pivot.add_child(_muzzle)
 
+	# Crisp HDR plasma muzzle flash flare directly anchored inside the barrel tip (FPV + TPV + VR).
+	_muzzle_flash_mat = StandardMaterial3D.new()
+	_muzzle_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_muzzle_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_muzzle_flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_muzzle_flash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_muzzle_flash_mat.albedo_color = Color(0.75, 0.94, 1.0, 0.95)
+	_muzzle_flash_mat.emission_enabled = true
+	_muzzle_flash_mat.emission = Color(0.50, 0.85, 1.0)
+	_muzzle_flash_mat.emission_energy_multiplier = 7.5
+	_muzzle_flash_mesh = MeshInstance3D.new()
+	_muzzle_flash_mesh.name = "MuzzleFlashCore"
+	var mf_cap := CapsuleMesh.new()
+	mf_cap.radius = 0.026
+	mf_cap.height = 0.16
+	mf_cap.radial_segments = 16
+	mf_cap.rings = 4
+	_muzzle_flash_mesh.mesh = mf_cap
+	_muzzle_flash_mesh.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_muzzle_flash_mesh.position = Vector3(0.0, 0.0, -0.055)
+	_muzzle_flash_mesh.material_override = _muzzle_flash_mat
+	_muzzle_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_muzzle_flash_mesh.visible = false
+	_muzzle_flash_mesh.add_to_group("fpv_visible")
+	_muzzle.add_child(_muzzle_flash_mesh)
+
 	_flashlight = SpotLight3D.new()
 	_flashlight.name = "TacticalFlashlight"
 	_flashlight.position = light_pos
 	_flashlight.spot_range = FLASHLIGHT_RANGE
 	_flashlight.spot_angle = FLASHLIGHT_ANGLE
-	_flashlight.spot_angle_attenuation = 0.85
+	_flashlight.spot_angle_attenuation = 0.62
+	_flashlight.spot_attenuation = 0.85
 	_flashlight.light_energy = FLASHLIGHT_ENERGY
 	_flashlight.light_color = FLASHLIGHT_COLOR
-	_flashlight.light_volumetric_fog_energy = 0.6 if is_player_controlled else 0.20
+	_flashlight.light_volumetric_fog_energy = 1.25 if is_player_controlled else 0.45
 	_flashlight.shadow_enabled = false # GTX 1650 budget: up to 28 troopers carry lights.
 	_flashlight.visible = false
 	_weapon_pivot.add_child(_flashlight)
@@ -1215,7 +1248,7 @@ func _setup_pistol_stance_modifier() -> void:
 
 
 func _on_pistol_pose_modified() -> void:
-	if is_using_pistol() and _weapon_pivot != null and is_instance_valid(_weapon_pivot):
+	if _weapon_pivot != null and is_instance_valid(_weapon_pivot) and not is_dead and not is_ragdoll_active():
 		_update_weapon_pose(get_process_delta_time(), true)
 
 
@@ -1361,7 +1394,8 @@ func _post_move(delta: float) -> void:
 		velocity.z *= 0.55
 		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_landing_dip"):
 			camera_rig.call("add_landing_dip", lerpf(0.10, 0.22, impact_t))
-		AudioManager.play_footstep("trooper", global_position, -7.0)
+		var land_db := -14.5 if (is_first_person and _has_local_input()) else -7.0
+		AudioManager.play_footstep("trooper", global_position, land_db)
 	if on_floor:
 		_air_time = 0.0
 	_was_on_floor = on_floor
@@ -1538,6 +1572,14 @@ func _process(delta: float) -> void:
 		_muzzle_flash.visible = _muzzle_flash_t > 0.0
 		var k := clampf(_muzzle_flash_t / 0.08, 0.0, 1.0)
 		_muzzle_flash.light_energy = 5.2 * k if _muzzle_flash_t > 0.0 else 0.0
+		if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+			var fm_vis := _muzzle_flash_t > 0.005
+			_muzzle_flash_mesh.visible = fm_vis
+			if fm_vis:
+				var fk := clampf(_muzzle_flash_t / 0.05, 0.0, 1.0)
+				_muzzle_flash_mesh.scale = Vector3(0.75 + 0.55 * fk, 0.65 + 0.75 * fk, 0.75 + 0.55 * fk)
+				if _muzzle_flash_mat != null:
+					_muzzle_flash_mat.albedo_color.a = fk * 0.95
 
 
 # -----------------------------------------------------------------------------
@@ -2033,14 +2075,23 @@ func _try_fire() -> bool:
 	var pistol := is_using_pistol()
 	is_sprinting = false
 	_fire_cd = maxf(_fire_cd, 0.0) + (DC17_FIRE_INTERVAL if pistol else FIRE_INTERVAL)
-	var origin := _muzzle.global_position if _muzzle != null else get_aim_origin() + _aim_dir * 0.6
+	# Sync camera (in FPV) & weapon barrel pose RIGHT NOW (before reading _muzzle.global_position)
+	# so shot #1 from low-ready/sprint and every moving/turning shot emerges millimeter-exact from the barrel tip!
+	if is_first_person and _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("_update_transforms"):
+		camera_rig.call("_update_transforms", 0.0, true)
+	_update_weapon_pose(0.0, true)
+	var origin := _muzzle.global_position if (_muzzle != null and is_instance_valid(_muzzle) and _muzzle.is_inside_tree()) else get_aim_origin() + _aim_dir * 0.6
+	var barrel_fwd := -_weapon_pivot.global_basis.z.normalized() if (_weapon_pivot != null and is_instance_valid(_weapon_pivot) and _weapon_pivot.is_inside_tree()) else _aim_dir
 	var dir: Vector3
 	if vr_rig != null and is_instance_valid(vr_rig) and _weapon_pivot != null and _weapon_pivot.is_inside_tree():
-		dir = -_weapon_pivot.global_basis.z.normalized()
+		dir = barrel_fwd
 	else:
-		dir = _aim_point - origin
-		if dir.length() < 1.2 or dir.normalized().dot(_aim_dir) < 0.5:
-			dir = _aim_dir
+		var to_aim := _aim_point - origin
+		var dist_aim := to_aim.length()
+		if dist_aim < 1.8 or to_aim.normalized().dot(barrel_fwd) < 0.72:
+			dir = barrel_fwd
+		else:
+			dir = to_aim / dist_aim
 	dir = _apply_spread(dir.normalized(), _current_spread_deg())
 	_spawn_bolt(origin, dir)
 	_add_weapon_shot_heat(active_weapon, origin)
@@ -2566,6 +2617,8 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 			_pistol_pose_mod.set("pistol_weight", _pistol_stance_blend)
 			_pistol_pose_mod.set("aim_weight", _pistol_stance_blend if combat_ready else 0.0)
 			_pistol_pose_mod.set("vent_weight", clampf(slap_pulse + _overheat_anim_blend * 0.45, 0.0, 1.0))
+			var want_clear := not is_dead and not is_ragdoll_active() and not is_rolling and not climbing and _melee_t <= 0.0 and not is_force_grabbed and not is_force_held
+			_pistol_pose_mod.set("arm_clearance_enabled", want_clear)
 		_update_thermal_glow(heat_st, pistol)
 	if vr_rig != null and is_instance_valid(vr_rig):
 		var dom_c: XRController3D = vr_rig.call("get_dominant_grip_controller") if vr_rig.has_method("get_dominant_grip_controller") else (vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null)
@@ -2701,6 +2754,18 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 
 		pos = cx * local_off
 		basis = (cx.basis * local_rot).orthonormalized()
+		# Gently converge the FPV barrel toward _aim_point while combat-ready so bolts travel straight down the bore!
+		if combat_ready and not is_overheated_now and not is_rolling and not climbing:
+			var fpv_muzzle_est := pos + basis * (_pistol_muzzle_local if pistol else _rifle_muzzle_local)
+			var to_tgt := _aim_point - fpv_muzzle_est
+			if to_tgt.length() >= 2.2:
+				var tgt_dir := to_tgt.normalized()
+				var cur_fwd := -basis.z
+				var conv_ang := cur_fwd.angle_to(tgt_dir)
+				if conv_ang > 0.001 and conv_ang <= deg_to_rad(5.5):
+					var conv_axis := cur_fwd.cross(tgt_dir)
+					if conv_axis.length_squared() > 0.000001:
+						basis = (Basis(conv_axis.normalized(), conv_ang) * basis).orthonormalized()
 	else:
 		if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root) and _fpv_hands_root.visible:
 			_fpv_hands_root.visible = false
@@ -2717,25 +2782,36 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 					basis = wxf.basis
 					used_two_hand = true
 		if not used_two_hand:
+			var grip_local := DC17_GRIP_LOCAL if pistol else DC15S_GRIP_LOCAL
+			var palm_pos := pos
+			var has_palm := false
+			if anim_active and skeleton != null and is_instance_valid(skeleton):
+				var r_info := compute_hand_palm_world(skeleton, true)
+				if bool(r_info.get("valid", false)):
+					var rp2: Vector3 = r_info["pos"]
+					if rp2.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
+						palm_pos = rp2
+						has_palm = true
+			elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree() and anim_active:
+				var hp := _hand_attach.global_position
+				if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
+					palm_pos = hp
+					has_palm = true
 			var look := aim
 			if is_rolling or climbing:
 				look = get_facing_direction()
 			elif not combat_ready:
 				var dip := 0.28 if pistol else 0.45
 				look = (get_facing_direction() + Vector3.DOWN * dip).normalized()
+			else:
+				# Aim the 3D TPV blaster barrel straight at _aim_point so the laser emerges right down the bore!
+				var to_aim_tpv := _aim_point - palm_pos
+				if to_aim_tpv.length() >= 1.8 and to_aim_tpv.normalized().dot(aim) > 0.78:
+					look = to_aim_tpv.normalized()
 			var up := Vector3.UP if absf(look.y) < 0.98 else Vector3.BACK
 			basis = Basis.looking_at(look, up)
-			var grip_local := DC17_GRIP_LOCAL if pistol else DC15S_GRIP_LOCAL
-			if anim_active and skeleton != null and is_instance_valid(skeleton):
-				var r_info := compute_hand_palm_world(skeleton, true)
-				if bool(r_info.get("valid", false)):
-					var rp2: Vector3 = r_info["pos"]
-					if rp2.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
-						pos = rp2 - basis * grip_local
-			elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree() and anim_active:
-				var hp := _hand_attach.global_position
-				if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
-					pos = hp
+			if has_palm:
+				pos = palm_pos - basis * grip_local
 
 	# Subtle Battlefront II (2017) Overheat, Vent Slap & Cooling-Fail Jam Weapon Animation (FPV + TPV)
 	if _overheat_anim_blend > 0.001:
@@ -3032,15 +3108,17 @@ func _update_footsteps(delta: float) -> void:
 	if not is_on_floor() or hs < 0.8 or is_rolling:
 		_footstep_t = 0.0
 		return
-	var interval := 0.42
+	var local_fpv := is_first_person and _has_local_input()
+	var interval := 0.48 if local_fpv else 0.42
 	if is_sprinting:
-		interval = 0.3
+		interval = 0.34 if local_fpv else 0.30
 	elif is_crouching:
-		interval = 0.6
+		interval = 0.64 if local_fpv else 0.60
 	_footstep_t += delta
 	if _footstep_t >= interval:
 		_footstep_t = 0.0
-		AudioManager.play_3d("footstep_trooper", global_position, -16.0 if is_crouching else -11.0, 0.1)
+		var vol_db := (FPV_FOOTSTEP_CROUCH_DB if is_crouching else FPV_FOOTSTEP_WALK_DB) if local_fpv else (-16.0 if is_crouching else -11.0)
+		AudioManager.play_3d("footstep_trooper", global_position, vol_db, 0.1)
 
 
 # -----------------------------------------------------------------------------
@@ -3221,6 +3299,16 @@ static func _local_aabb(node: Node3D, space: Node3D) -> AABB:
 	return result
 
 
+static func _local_pos_in_ancestor(node: Node3D, ancestor: Node3D) -> Vector3:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf.origin
+
+
 static func _vec3(v: Variant, fallback: Vector3) -> Vector3:
 	if v is Vector3:
 		return v
@@ -3231,17 +3319,32 @@ static func _vec3(v: Variant, fallback: Vector3) -> Vector3:
 	return fallback
 
 
-## Post-animation SkeletonModifier3D that transitions a 501st Clone Trooper out of two-handed
-## rifle clips into a clean one-handed Republic DC-17 pistol stance (relaxed off-hand balance
-## at the left hip, crisp athletic right pistol arm + aligned wrist, exact same-frame weapon sync).
+## Post-animation SkeletonModifier3D for Phase II Clone Troopers:
+## 1) Transitions cleanly between two-handed rifle and one-handed DC-17 pistol / vent-flush stances.
+## 2) Runs an analytical 2-bone torso self-collision guard so neither arm, elbow, nor vambrace
+##    EVER clips into the bulky Phase II plastoid chestplate or abdomen while preserving exact
+##    two-hand DC-15S grip separation.
 class PistolStanceModifier extends SkeletonModifier3D:
+	# Anatomical Phase II Torso Armor exclusion ellipsoid in Spine2 local space
+	# (measured on clone_501st.glb: chestplate |X|<=0.220, frontZ<=+0.191; abdomen |X|<=0.198, frontZ<=+0.172)
+	# inflated by bicep/elbow/vambrace armor radius (~0.058 m) so arm bones & meshes stay strictly outside!
+	const TORSO_CENTER_Z := 0.015
+	const TORSO_Y_MIN := -0.36
+	const TORSO_Y_MAX := 0.14
+	const TORSO_ARM_RX := 0.258
+	const TORSO_ARM_RZ := 0.244
+	const TORSO_HAND_RX := 0.226
+	const TORSO_HAND_RZ := 0.232
+
 	var pistol_weight: float = 0.0
 	var aim_weight: float = 0.0
 	var vent_weight: float = 0.0
+	var arm_clearance_enabled: bool = true
 	var on_modified: Callable = Callable()
 	var _spine2_idx: int = -1
 	var _l_arm_idx: int = -1
 	var _l_forearm_idx: int = -1
+	var _l_hand_idx: int = -1
 	var _r_arm_idx: int = -1
 	var _r_forearm_idx: int = -1
 	var _r_hand_idx: int = -1
@@ -3255,12 +3358,14 @@ class PistolStanceModifier extends SkeletonModifier3D:
 		_spine2_idx = skel.find_bone("Spine2")
 		_l_arm_idx = skel.find_bone("LeftArm")
 		_l_forearm_idx = skel.find_bone("LeftForeArm")
+		_l_hand_idx = skel.find_bone("LeftHand")
 		_r_arm_idx = skel.find_bone("RightArm")
 		_r_forearm_idx = skel.find_bone("RightForeArm")
 		_r_hand_idx = skel.find_bone("RightHand")
 
 	func _process_modification_with_delta(_delta: float) -> void:
-		if pistol_weight <= 0.001 and vent_weight <= 0.001:
+		var need_stance := pistol_weight > 0.001 or vent_weight > 0.001
+		if not need_stance and not arm_clearance_enabled:
 			return
 		var skel := get_skeleton()
 		if skel == null:
@@ -3268,43 +3373,226 @@ class PistolStanceModifier extends SkeletonModifier3D:
 		_cache_bones(skel)
 		if _spine2_idx < 0:
 			return
-		var s2_b := skel.get_bone_global_pose(_spine2_idx).basis.orthonormalized()
-		# In glTF/Mixamo clone rig: +X is character left, +Y is up, +Z is forward.
-		var w := clampf(pistol_weight, 0.0, 1.0)
-		var vw := clampf(vent_weight, 0.0, 1.0)
-		if w > 0.001:
-			var l_upper_dir := (s2_b.x * 0.24 - s2_b.y * 0.95 - s2_b.z * 0.12).normalized()
-			var l_lower_dir := (s2_b.x * 0.12 - s2_b.y * 0.72 + s2_b.z * 0.68).normalized()
-			if vw > 0.01:
-				# Raise left off-hand slightly toward the overheated DC-17 slide during vent flush
-				var v_upper := (s2_b.x * 0.06 - s2_b.y * 0.62 + s2_b.z * 0.78).normalized()
-				var v_lower := (-s2_b.x * 0.42 + s2_b.y * 0.18 + s2_b.z * 0.89).normalized()
-				l_upper_dir = l_upper_dir.lerp(v_upper, vw * 0.65).normalized()
-				l_lower_dir = l_lower_dir.lerp(v_lower, vw * 0.75).normalized()
-			_align_bone_y(skel, _l_arm_idx, l_upper_dir, w)
-			_align_bone_y(skel, _l_forearm_idx, l_lower_dir, w)
-			if aim_weight > 0.001:
-				var aw := clampf(aim_weight, 0.0, 1.0)
-				# Athletic Clone Trooper one-handed DC-17 aim: slight natural elbow bend + straight wrist
-				var r_upper_dir := (-s2_b.x * 0.10 - s2_b.y * 0.34 + s2_b.z * 0.93).normalized()
-				var r_lower_dir := (s2_b.x * 0.05 + s2_b.y * 0.08 + s2_b.z * 0.99).normalized()
-				_align_bone_y(skel, _r_arm_idx, r_upper_dir, aw * 0.92)
-				_align_bone_y(skel, _r_forearm_idx, r_lower_dir, aw * 0.92)
-				_align_bone_y(skel, _r_hand_idx, r_lower_dir, aw * 0.92)
-			else:
-				# Relaxed one-handed tactical pistol low-ready (right elbow down, forearm & wrist forward-down)
-				var r_idle_upper := (-s2_b.x * 0.18 - s2_b.y * 0.80 + s2_b.z * 0.57).normalized()
-				var r_idle_lower := (-s2_b.x * 0.04 - s2_b.y * 0.28 + s2_b.z * 0.96).normalized()
-				_align_bone_y(skel, _r_arm_idx, r_idle_upper, w * 0.82)
-				_align_bone_y(skel, _r_forearm_idx, r_idle_lower, w * 0.82)
-				_align_bone_y(skel, _r_hand_idx, r_idle_lower, w * 0.82)
-		elif vw > 0.01:
-			# Subtle DC-15S cooling-cell tap motion in third-person (left forearm nudges inward toward receiver)
-			var vent_fore := (-s2_b.x * 0.62 + s2_b.y * 0.14 + s2_b.z * 0.77).normalized()
-			_align_bone_y(skel, _l_forearm_idx, vent_fore, vw * 0.42)
-		skel.force_update_all_bone_transforms()
-		if on_modified.is_valid():
-			on_modified.call()
+		var modified := false
+		if need_stance:
+			var s2_b := skel.get_bone_global_pose(_spine2_idx).basis.orthonormalized()
+			# In glTF/Mixamo clone rig: +X is character left, +Y is up, +Z is forward.
+			var w := clampf(pistol_weight, 0.0, 1.0)
+			var vw := clampf(vent_weight, 0.0, 1.0)
+			if w > 0.001:
+				var l_upper_dir := (s2_b.x * 0.24 - s2_b.y * 0.95 - s2_b.z * 0.12).normalized()
+				var l_lower_dir := (s2_b.x * 0.12 - s2_b.y * 0.72 + s2_b.z * 0.68).normalized()
+				if vw > 0.01:
+					var v_upper := (s2_b.x * 0.06 - s2_b.y * 0.62 + s2_b.z * 0.78).normalized()
+					var v_lower := (-s2_b.x * 0.42 + s2_b.y * 0.18 + s2_b.z * 0.89).normalized()
+					l_upper_dir = l_upper_dir.lerp(v_upper, vw * 0.65).normalized()
+					l_lower_dir = l_lower_dir.lerp(v_lower, vw * 0.75).normalized()
+				_align_bone_y(skel, _l_arm_idx, l_upper_dir, w)
+				_align_bone_y(skel, _l_forearm_idx, l_lower_dir, w)
+				if aim_weight > 0.001:
+					var aw := clampf(aim_weight, 0.0, 1.0)
+					var r_upper_dir := (-s2_b.x * 0.10 - s2_b.y * 0.34 + s2_b.z * 0.93).normalized()
+					var r_lower_dir := (s2_b.x * 0.05 + s2_b.y * 0.08 + s2_b.z * 0.99).normalized()
+					_align_bone_y(skel, _r_arm_idx, r_upper_dir, aw * 0.92)
+					_align_bone_y(skel, _r_forearm_idx, r_lower_dir, aw * 0.92)
+					_align_bone_y(skel, _r_hand_idx, r_lower_dir, aw * 0.92)
+				else:
+					var r_idle_upper := (-s2_b.x * 0.18 - s2_b.y * 0.80 + s2_b.z * 0.57).normalized()
+					var r_idle_lower := (-s2_b.x * 0.04 - s2_b.y * 0.28 + s2_b.z * 0.96).normalized()
+					_align_bone_y(skel, _r_arm_idx, r_idle_upper, w * 0.82)
+					_align_bone_y(skel, _r_forearm_idx, r_idle_lower, w * 0.82)
+					_align_bone_y(skel, _r_hand_idx, r_idle_lower, w * 0.82)
+			elif vw > 0.01:
+				var vent_fore := (-s2_b.x * 0.62 + s2_b.y * 0.14 + s2_b.z * 0.77).normalized()
+				_align_bone_y(skel, _l_forearm_idx, vent_fore, vw * 0.42)
+			modified = true
+
+		if arm_clearance_enabled:
+			if enforce_arm_torso_clearance_cached(skel, _spine2_idx, _l_arm_idx, _l_forearm_idx, _l_hand_idx, 1.0):
+				modified = true
+			if enforce_arm_torso_clearance_cached(skel, _spine2_idx, _r_arm_idx, _r_forearm_idx, _r_hand_idx, -1.0):
+				modified = true
+
+		if modified:
+			# _align_bone_y() already updates bone child transforms safely; never call
+			# force_update_all_bone_transforms() re-entrantly inside _process_modification_with_delta().
+			if on_modified.is_valid():
+				on_modified.call()
+
+	## Evaluates squared elliptical clearance around the Phase II chestplate & abdomen in Spine2 space.
+	## Returns >= 1.0 when safely outside the torso armor envelope, < 1.0 when penetrating.
+	static func _torso_ellipsoid_u(p: Vector3, rx: float, rz: float) -> float:
+		if p.y < TORSO_Y_MIN or p.y > TORSO_Y_MAX:
+			return 2.0
+		# Abdomen (y < -0.10) tapers slightly narrower (~6%) than broad upper pectoral plate (y >= 0.0)
+		var y_t := clampf((p.y + 0.22) / 0.30, 0.0, 1.0)
+		var rx_y := rx * lerpf(0.93, 1.02, y_t)
+		var rz_y := rz * lerpf(0.95, 1.02, y_t)
+		var dz := p.z - TORSO_CENTER_Z
+		var ex := p.x / rx_y
+		var ez := dz / rz_y
+		return ex * ex + ez * ez
+
+	## Computes minimum clearance along an arm's upper bicep, elbow, and mid-forearm segments.
+	static func _arm_min_clearance(s_loc: Vector3, e_loc: Vector3, h_loc: Vector3) -> float:
+		var u_min := _torso_ellipsoid_u(e_loc, TORSO_ARM_RX, TORSO_ARM_RZ)
+		u_min = minf(u_min, _torso_ellipsoid_u(s_loc.lerp(e_loc, 0.62), TORSO_ARM_RX * 0.94, TORSO_ARM_RZ * 0.94))
+		u_min = minf(u_min, _torso_ellipsoid_u(e_loc.lerp(h_loc, 0.40), TORSO_HAND_RX, TORSO_HAND_RZ))
+		u_min = minf(u_min, _torso_ellipsoid_u(e_loc.lerp(h_loc, 0.72), TORSO_HAND_RX, TORSO_HAND_RZ))
+		u_min = minf(u_min, _torso_ellipsoid_u(h_loc, TORSO_HAND_RX, TORSO_HAND_RZ))
+		return u_min
+
+	## Public static helper: guarantees both Left & Right arms clear the Phase II torso armor.
+	static func enforce_both_arms_clearance(skel: Skeleton3D) -> bool:
+		if skel == null or not is_instance_valid(skel):
+			return false
+		var s2 := skel.find_bone("Spine2")
+		if s2 < 0:
+			return false
+		var ch_l := enforce_arm_torso_clearance_cached(
+			skel, s2, skel.find_bone("LeftArm"), skel.find_bone("LeftForeArm"), skel.find_bone("LeftHand"), 1.0
+		)
+		var ch_r := enforce_arm_torso_clearance_cached(
+			skel, s2, skel.find_bone("RightArm"), skel.find_bone("RightForeArm"), skel.find_bone("RightHand"), -1.0
+		)
+		if ch_l or ch_r:
+			skel.force_update_all_bone_transforms()
+		return ch_l or ch_r
+
+	## Analytical 2-bone pole-vector swivel + minimal forward hand push so an arm NEVER clips into the torso
+	## while keeping the hand locked on the DC-15S whenever reachable!
+	static func enforce_arm_torso_clearance_cached(
+		skel: Skeleton3D,
+		spine2_idx: int,
+		arm_idx: int,
+		forearm_idx: int,
+		hand_idx: int,
+		side_sign: float
+	) -> bool:
+		if spine2_idx < 0 or arm_idx < 0 or forearm_idx < 0 or hand_idx < 0:
+			return false
+		var s2_pose := skel.get_bone_global_pose(spine2_idx)
+		var s2_inv := s2_pose.affine_inverse()
+		var s_g := skel.get_bone_global_pose(arm_idx).origin
+		var e_g := skel.get_bone_global_pose(forearm_idx).origin
+		var h_g := skel.get_bone_global_pose(hand_idx).origin
+
+		var s_loc := s2_inv * s_g
+		var e_loc := s2_inv * e_g
+		var h_loc := s2_inv * h_g
+
+		if _arm_min_clearance(s_loc, e_loc, h_loc) >= 1.0:
+			return false
+
+		var l1 := s_loc.distance_to(e_loc)
+		var l2 := e_loc.distance_to(h_loc)
+		if l1 < 0.05 or l2 < 0.05:
+			return false
+
+		# Stage 1: If the hand itself sits inside the torso ellipsoid, push it minimally forward/outward.
+		var h_tgt := h_loc
+		var uh := _torso_ellipsoid_u(h_tgt, TORSO_HAND_RX, TORSO_HAND_RZ)
+		if uh < 1.02:
+			var push_dir := Vector3(side_sign * 0.35, 0.0, 0.94).normalized()
+			for _step in 6:
+				h_tgt += push_dir * 0.018
+				if _torso_ellipsoid_u(h_tgt, TORSO_HAND_RX, TORSO_HAND_RZ) >= 1.04:
+					break
+
+		# Clamp target hand within safe 2-bone reach sphere so elbow triangle always exists.
+		var max_reach := (l1 + l2) * 0.985
+		var min_reach := absf(l1 - l2) + 0.04
+		var sh_vec := h_tgt - s_loc
+		var d := sh_vec.length()
+		if d > max_reach:
+			h_tgt = s_loc + sh_vec * (max_reach / d)
+			sh_vec = h_tgt - s_loc
+			d = max_reach
+		elif d < min_reach:
+			return false
+
+		# Stage 2: Exact Law-of-Cosines elbow circle around axis (S -> H_tgt).
+		# Swivel the elbow along the circle toward the anatomical outward-forward pole until ALL arm samples clear!
+		var axis := sh_vec / d
+		var cos_a := clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -0.999, 0.999)
+		var sin_a := sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
+		var circle_c := s_loc + axis * (l1 * cos_a)
+		var circle_r := l1 * sin_a
+
+		var v_cur := e_loc - circle_c
+		v_cur -= axis * v_cur.dot(axis)
+		var pole := Vector3(side_sign * 0.92, -0.14, 0.36)
+		var v_pole := pole - axis * pole.dot(axis)
+		if v_pole.length_squared() < 0.0001:
+			v_pole = Vector3(side_sign, 0.0, 0.0) - axis * (axis.x * side_sign)
+		v_pole = v_pole.normalized()
+		if v_cur.length_squared() < 0.0001:
+			v_cur = v_pole
+		else:
+			v_cur = v_cur.normalized()
+
+		# Smoothly search minimal swivel t in [0..1] along the elbow circle that clears the torso!
+		var best_e := circle_c + v_pole * circle_r
+		var best_u := _arm_min_clearance(s_loc, best_e, h_tgt)
+		var solved_e := best_e
+		var found_clear := false
+		for k in range(1, 13):
+			var frac := float(k) / 12.0
+			var cand_dir := v_cur.slerp(v_pole, frac).normalized()
+			var cand_e := circle_c + cand_dir * circle_r
+			var cand_u := _arm_min_clearance(s_loc, cand_e, h_tgt)
+			if cand_u > best_u:
+				best_u = cand_u
+				best_e = cand_e
+			if cand_u >= 1.04:
+				solved_e = cand_e
+				found_clear = true
+				break
+		if not found_clear:
+			# When the arm is stretched nearly straight across the chest (small elbow swivel radius),
+			# gently nudge the hand slightly outward (+X) and toward athletic ready height (+Y) so the
+			# elbow circle expands outward cleanly around the Phase II chestplate while keeping 2H grip valid!
+			solved_e = best_e
+			if best_u < 1.02:
+				var orig_z := h_tgt.z
+				var max_bend_d := (l1 + l2) * (0.94 if orig_z > 0.42 else 0.85)
+				for _n in 8:
+					# Prefer gentle outward shift (+X) when hand is already extended forward (e.g. walk clip)
+					h_tgt.x += side_sign * (0.018 if orig_z > 0.42 else 0.012)
+					if orig_z <= 0.42:
+						h_tgt.y = lerpf(h_tgt.y, s_loc.y - 0.16, 0.24)
+					else:
+						h_tgt.y = lerpf(h_tgt.y, s_loc.y - 0.12, 0.10)
+					if h_tgt.z < TORSO_CENTER_Z + TORSO_HAND_RZ + 0.06:
+						h_tgt.z += 0.014
+					elif orig_z <= 0.42:
+						h_tgt.z = lerpf(h_tgt.z, TORSO_CENTER_Z + TORSO_HAND_RZ + 0.09, 0.18)
+					sh_vec = h_tgt - s_loc
+					d = sh_vec.length()
+					if d > max_bend_d:
+						h_tgt = s_loc + sh_vec * (max_bend_d / d)
+						sh_vec = h_tgt - s_loc
+						d = max_bend_d
+					if d < min_reach:
+						break
+					axis = sh_vec / d
+					cos_a = clampf((l1 * l1 + d * d - l2 * l2) / (2.0 * l1 * d), -0.999, 0.999)
+					sin_a = sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
+					circle_c = s_loc + axis * (l1 * cos_a)
+					circle_r = l1 * sin_a
+					v_pole = pole - axis * pole.dot(axis)
+					if v_pole.length_squared() > 0.0001:
+						solved_e = circle_c + v_pole.normalized() * circle_r
+					if _arm_min_clearance(s_loc, solved_e, h_tgt) >= 1.04:
+						break
+
+		# Stage 3: Transform solved bone directions back to skeleton space & align upper arm + forearm cleanly!
+		var s2_b := s2_pose.basis.orthonormalized()
+		var upper_dir_skel := (s2_b * (solved_e - s_loc)).normalized()
+		var lower_dir_skel := (s2_b * (h_tgt - solved_e)).normalized()
+		_align_bone_y(skel, arm_idx, upper_dir_skel, 1.0)
+		_align_bone_y(skel, forearm_idx, lower_dir_skel, 1.0)
+		return true
 
 	static func _align_bone_y(skel: Skeleton3D, bone_idx: int, target_dir: Vector3, weight: float) -> void:
 		if bone_idx < 0 or weight <= 0.001:

@@ -18,6 +18,7 @@ signal appearance_changed(profile: Dictionary)
 
 const HEADS_MANIFEST_PATH := "res://assets/characters/heads_manifest.json"
 const RIG_SPEC_PATH := "res://assets/characters/rig_spec.json"
+const HOOD_HAIR_SHADER_PATH := "res://assets/shaders/jedi_hood_hair.gdshader"
 const HEAD_BONE := "Head"
 const RIGHT_HAND_BONE := "RightHand"
 const LEFT_HAND_BONE := "LeftHand"
@@ -79,6 +80,7 @@ var _body_id: String = ""
 var _head_id: String = ""
 var _hair_id: String = ""
 var _hair_color_index: int = -1
+var _hair_in_hood: bool = false
 var _hood_id: String = ""
 var _tint_index: int = -1
 var _wear_robe: bool = true
@@ -140,15 +142,16 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_tint_index = -1
 	var req_hair := str(profile.get("hair", "default"))
 	var req_hair_color := clampi(int(profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
+	var in_hood_up := wear_robe and hood_id == "up"
 	var effective_hair := ""
-	if GameConfig.head_supports_modular_hair(head_id) and not (wear_robe and hood_id == "up"):
+	if GameConfig.head_supports_modular_hair(head_id):
 		if req_hair == "default" or req_hair.is_empty():
 			var cat_head := GameConfig.find_entry(GameConfig.HEAD_CATALOG, head_id)
 			effective_hair = _manifest_string(head_entry, ["default_hair"], str(cat_head.get("default_hair", "")))
 		else:
 			effective_hair = req_hair
-	if effective_hair != _hair_id or req_hair_color != _hair_color_index:
-		_build_hair(effective_hair, req_hair_color)
+	if effective_hair != _hair_id or req_hair_color != _hair_color_index or in_hood_up != _hair_in_hood:
+		_build_hair(effective_hair, req_hair_color, in_hood_up)
 	if not _robe_vis_applied or wear_robe != _wear_robe or hood_changed:
 		_apply_outer_robe_visibility(wear_robe, hood_id)
 		_tint_index = -1
@@ -386,10 +389,11 @@ func _build_head(head_id: String) -> void:
 	_attach_part("head", inst, _manifest_string(man, ["mount_bone", "bone"], HEAD_BONE), man)
 
 
-func _build_hair(hair_id: String, color_idx: int) -> void:
+func _build_hair(hair_id: String, color_idx: int, in_hood_up: bool = false) -> void:
 	_clear_slot("hair")
 	_hair_id = hair_id
 	_hair_color_index = color_idx
+	_hair_in_hood = in_hood_up
 	if hair_id.is_empty() or hair_id == "default":
 		return
 	var entry: Dictionary = GameConfig.find_entry(GameConfig.HAIR_CATALOG, hair_id)
@@ -401,7 +405,7 @@ func _build_hair(hair_id: String, color_idx: int) -> void:
 		return
 	inst.name = "Hair_%s" % hair_id
 	_tag_subtree_meta(inst, "hair")
-	_apply_hair_material(inst, color_idx, bool(entry.get("opaque", false)))
+	_apply_hair_material(inst, color_idx, bool(entry.get("opaque", false)), in_hood_up)
 	var hair_man := {}
 	var head_man := _get_manifest_entry(_head_id)
 	if head_man.has("hair_offset_godot"):
@@ -409,6 +413,10 @@ func _build_hair(hair_id: String, color_idx: int) -> void:
 	if head_man.has("hair_scale_godot"):
 		hair_man["scale"] = head_man["hair_scale_godot"]
 	_attach_part("hair", inst, HEAD_BONE, hair_man)
+
+
+func has_visible_hair_under_hood() -> bool:
+	return _hair_in_hood and not _hair_id.is_empty() and _parts.has("hair") and not (_parts["hair"] as Array).is_empty()
 
 
 func _tag_subtree_meta(node: Node, slot: String) -> void:
@@ -433,9 +441,12 @@ func _fix_head_alpha_materials(inst: Node3D) -> void:
 					bm.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
-func _apply_hair_material(inst: Node3D, color_idx: int, is_opaque: bool) -> void:
+func _apply_hair_material(inst: Node3D, color_idx: int, is_opaque: bool, in_hood_up: bool = false) -> void:
 	var idx := clampi(color_idx, 0, GameConfig.HAIR_COLORS.size() - 1)
 	var col: Color = GameConfig.HAIR_COLORS[idx]
+	var hood_shader: Shader = null
+	if in_hood_up and ResourceLoader.exists(HOOD_HAIR_SHADER_PATH):
+		hood_shader = load(HOOD_HAIR_SHADER_PATH) as Shader
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(inst, meshes)
 	for mi in meshes:
@@ -445,20 +456,41 @@ func _apply_hair_material(inst: Node3D, color_idx: int, is_opaque: bool) -> void
 			var base := mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if base == null:
 				continue
+			if in_hood_up and hood_shader != null:
+				var skey := "hood_%d_%s_%d" % [base.get_instance_id(), col.to_html(), 1 if is_opaque else 0]
+				var smat: Material = _hair_mat_cache.get(skey, null)
+				if smat == null:
+					var sh_mat := ShaderMaterial.new()
+					sh_mat.shader = hood_shader
+					sh_mat.set_shader_parameter("hair_color", col)
+					sh_mat.set_shader_parameter("is_opaque", is_opaque)
+					sh_mat.set_shader_parameter("alpha_scissor", 0.38)
+					sh_mat.set_shader_parameter("roughness_val", 0.56)
+					sh_mat.set_shader_parameter("hood_clip_enabled", true)
+					if base.albedo_texture != null:
+						sh_mat.set_shader_parameter("albedo_tex", base.albedo_texture)
+						sh_mat.set_shader_parameter("has_albedo_tex", true)
+					else:
+						sh_mat.set_shader_parameter("has_albedo_tex", false)
+					_hair_mat_cache[skey] = sh_mat
+					smat = sh_mat
+				mi.set_surface_override_material(s, smat)
+				continue
 			var key := "%d_%s_%d" % [base.get_instance_id(), col.to_html(), 1 if is_opaque else 0]
-			var dup: BaseMaterial3D = _hair_mat_cache.get(key, null)
+			var dup: Material = _hair_mat_cache.get(key, null)
 			if dup == null:
-				dup = base.duplicate() as BaseMaterial3D
-				dup.vertex_color_use_as_albedo = false
-				dup.albedo_color = col
-				dup.cull_mode = BaseMaterial3D.CULL_DISABLED
-				dup.roughness = 0.56
+				var std_dup := base.duplicate() as BaseMaterial3D
+				std_dup.vertex_color_use_as_albedo = false
+				std_dup.albedo_color = col
+				std_dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+				std_dup.roughness = 0.56
 				if not is_opaque:
-					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-					dup.alpha_scissor_threshold = 0.38
+					std_dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+					std_dup.alpha_scissor_threshold = 0.38
 				else:
-					dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-				_hair_mat_cache[key] = dup
+					std_dup.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+				_hair_mat_cache[key] = std_dup
+				dup = std_dup
 			mi.set_surface_override_material(s, dup)
 
 

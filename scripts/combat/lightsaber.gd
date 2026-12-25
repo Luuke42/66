@@ -83,11 +83,13 @@ var _trail_fade: float = 0.0
 var _flicker_time: float = 0.0
 var _hum_player: AudioStreamPlayer3D
 var _tip_speed: float = 0.0
+var _hum_speed_smooth: float = 0.0
 var _external_vr_speed: float = -1.0
 var _vr_swing_vel: Vector3 = Vector3.ZERO
 var _built: bool = false
 var _scrape_player: AudioStreamPlayer3D = null
 var _scraping_wall: bool = false
+var _scrape_contact_t: float = 0.0
 var _scrape_haptic_cd: float = 0.0
 var _clash_cooldown: float = 0.0
 var _emissive_boost_timer: float = 0.0
@@ -616,25 +618,28 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	_blade_clip_scale = clampf(hit_dist / maxf(blade_length, 0.01), 0.15, 1.0)
 	if blade_pivot != null:
 		blade_pivot.scale.y = maxf(_ignition * _blade_clip_scale, 0.001)
-	_set_wall_scrape(true, pos, nrm)
+	_set_wall_scrape(true, pos, nrm, delta)
 	if vr_physical_mode and _scrape_haptic_cd <= 0.0 and XRManager.is_vr_active():
 		_scrape_haptic_cd = 0.06
 		XRManager.trigger_haptic("right", 0.3, 0.05, 140.0)
 	return pos
 
 
-func _set_wall_scrape(active: bool, pos: Vector3, nrm: Vector3) -> void:
+func _set_wall_scrape(active: bool, pos: Vector3, nrm: Vector3, delta: float = 0.016) -> void:
 	if active:
-		if not _scraping_wall:
+		_scrape_contact_t += delta
+		# Require sustained 60 ms contact before starting scrape audio so quick swings passing pillars/floors never blip.
+		if not _scraping_wall and _scrape_contact_t >= 0.06:
 			_scraping_wall = true
 			if _scrape_player != null and _scrape_player.is_inside_tree():
 				_scrape_player.global_position = pos
 				_scrape_player.play()
-		elif _scrape_player != null and _scrape_player.is_inside_tree():
+		elif _scraping_wall and _scrape_player != null and _scrape_player.is_inside_tree():
 			_scrape_player.global_position = pos
 		if randf() < 0.55:
 			VfxManager.spawn_spark_burst(pos + nrm * 0.02, Color(1.0, 0.62, 0.22), 5, nrm, 42.0)
 	else:
+		_scrape_contact_t = 0.0
 		if _scraping_wall:
 			_scraping_wall = false
 			if _scrape_player != null:
@@ -978,8 +983,10 @@ func _update_flicker(delta: float) -> void:
 		var f := 1.0 + sin(_flicker_time * 31.0) * 0.035 + sin(_flicker_time * 57.3 + 1.3) * 0.025
 		blade_light.light_energy = light_energy * _ignition * f
 	if _hum_player != null and _hum_player.playing:
-		_hum_player.pitch_scale = 1.0 + clampf(_tip_speed / 30.0, 0.0, 0.35)
-		_hum_player.volume_db = -15.0 + clampf(_tip_speed / 6.0, 0.0, 6.0)
+		# Smooth tip speed so 1-frame animation transitions never cause sudden pitch chirps/blips.
+		_hum_speed_smooth = lerpf(_hum_speed_smooth, minf(_tip_speed, 12.0), 1.0 - exp(-9.0 * delta))
+		_hum_player.pitch_scale = 1.0 + clampf(_hum_speed_smooth / 55.0, 0.0, 0.16)
+		_hum_player.volume_db = -15.0 + clampf(_hum_speed_smooth / 8.0, 0.0, 4.5)
 
 
 # ==============================================================================

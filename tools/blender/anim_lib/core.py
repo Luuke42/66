@@ -33,6 +33,9 @@ ROOT = Path(r"C:\Users\roese\Documents\Modding\order66")
 CANONICAL_BLEND = ROOT / "tools" / "blender" / "canonical_rig.blend"
 FBX_DIR = ROOT / "_tmp_unpack" / "hatch-obi-wan-kenobi" / "source" / "kenobi" / "animations"
 MIXAMO_EXT_DIR = Path(r"C:\Users\roese\Tools\Order66Assets\mixamo_fbx")
+QUATERNIUS_DIR = Path(r"C:\Users\roese\Tools\Order66Assets\quaternius_ual")
+UAL1_GLTF = QUATERNIUS_DIR / "AnimationLibrary_Godot_Standard.gltf"
+UAL2_FBX = QUATERNIUS_DIR / "UAL2_Standard.fbx"
 ANIM_OUT_DIR = ROOT / "assets" / "animations"
 JEDI_GLB = ANIM_OUT_DIR / "jedi_anim_lib.glb"
 TROOPER_GLB = ANIM_OUT_DIR / "trooper_anim_lib.glb"
@@ -728,11 +731,11 @@ def make_pose(**overrides) -> dict:
         "blade_dir": safe_norm(v3(0.36, -0.80, 0.48)),
         "hilt_palm_hint": v3(0.65, 0.35, -0.40),
         "hilt_grip_sep": 0.135,
-        # Rifle controls (DC-15S)
-        "rifle_pos": v3(-0.15, -0.24, 1.32),
+        # Rifle controls (DC-15S: 0.304m wrist spacing yields ~0.266m palm-to-palm matching DC15S_FOREND_LOCAL)
+        "rifle_pos": v3(-0.175, -0.255, 1.32),
         "rifle_dir": safe_norm(v3(0.0, -1.0, 0.0)),
         "rifle_up": UP.copy(),
-        "rifle_fore_dist": 0.27,
+        "rifle_fore_dist": 0.304,
         # Independent hand targets (used in saber_1h for L, or free for both)
         "r_hand_pos": v3(-0.28, -0.22, 1.08),
         "r_hand_grip": safe_norm(v3(0.0, -0.6, 0.8)),
@@ -1617,6 +1620,577 @@ class MixamoCache:
         self.cache[key] = result
         return [(hp.copy(), {k: v.copy() for k, v in wr.items()}) for hp, wr in result]
 
+    # -----------------------------------------------------------------------
+    # Quaternius Universal Animation Library (UAL 1 glTF + UAL 2 FBX, CC0)
+    # -----------------------------------------------------------------------
+    _UAL1_BONE_MAP: Dict[str, str] = {
+        "DEF-hips": "Hips",
+        "DEF-spine.001": "Spine",
+        "DEF-spine.002": "Spine1",
+        "DEF-spine.003": "Spine2",
+        "DEF-neck": "Neck",
+        "DEF-head": "Head",
+        "DEF-shoulder.L": "LeftShoulder",
+        "DEF-upper_arm.L": "LeftArm",
+        "DEF-forearm.L": "LeftForeArm",
+        "DEF-hand.L": "LeftHand",
+        "DEF-shoulder.R": "RightShoulder",
+        "DEF-upper_arm.R": "RightArm",
+        "DEF-forearm.R": "RightForeArm",
+        "DEF-hand.R": "RightHand",
+        "DEF-thigh.L": "LeftUpLeg",
+        "DEF-shin.L": "LeftLeg",
+        "DEF-foot.L": "LeftFoot",
+        "DEF-toe.L": "LeftToeBase",
+        "DEF-thigh.R": "RightUpLeg",
+        "DEF-shin.R": "RightLeg",
+        "DEF-foot.R": "RightFoot",
+        "DEF-toe.R": "RightToeBase",
+        "DEF-thumb.01.L": "LeftHandThumb1", "DEF-thumb.02.L": "LeftHandThumb2", "DEF-thumb.03.L": "LeftHandThumb3",
+        "DEF-f_index.01.L": "LeftHandIndex1", "DEF-f_index.02.L": "LeftHandIndex2", "DEF-f_index.03.L": "LeftHandIndex3",
+        "DEF-f_middle.01.L": "LeftHandMiddle1", "DEF-f_middle.02.L": "LeftHandMiddle2", "DEF-f_middle.03.L": "LeftHandMiddle3",
+        "DEF-f_ring.01.L": "LeftHandRing1", "DEF-f_ring.02.L": "LeftHandRing2", "DEF-f_ring.03.L": "LeftHandRing3",
+        "DEF-f_pinky.01.L": "LeftHandPinky1", "DEF-f_pinky.02.L": "LeftHandPinky2", "DEF-f_pinky.03.L": "LeftHandPinky3",
+        "DEF-thumb.01.R": "RightHandThumb1", "DEF-thumb.02.R": "RightHandThumb2", "DEF-thumb.03.R": "RightHandThumb3",
+        "DEF-f_index.01.R": "RightHandIndex1", "DEF-f_index.02.R": "RightHandIndex2", "DEF-f_index.03.R": "RightHandIndex3",
+        "DEF-f_middle.01.R": "RightHandMiddle1", "DEF-f_middle.02.R": "RightHandMiddle2", "DEF-f_middle.03.R": "RightHandMiddle3",
+        "DEF-f_ring.01.R": "RightHandRing1", "DEF-f_ring.02.R": "RightHandRing2", "DEF-f_ring.03.R": "RightHandRing3",
+        "DEF-f_pinky.01.R": "RightHandPinky1", "DEF-f_pinky.02.R": "RightHandPinky2", "DEF-f_pinky.03.R": "RightHandPinky3",
+    }
+
+    _UAL2_BONE_MAP: Dict[str, str] = {
+        "pelvis": "Hips",
+        "spine_01": "Spine",
+        "spine_02": "Spine1",
+        "spine_03": "Spine2",
+        "neck_01": "Neck",
+        "Head": "Head",
+        "clavicle_l": "LeftShoulder",
+        "upperarm_l": "LeftArm",
+        "lowerarm_l": "LeftForeArm",
+        "hand_l": "LeftHand",
+        "clavicle_r": "RightShoulder",
+        "upperarm_r": "RightArm",
+        "lowerarm_r": "RightForeArm",
+        "hand_r": "RightHand",
+        "thigh_l": "LeftUpLeg",
+        "calf_l": "LeftLeg",
+        "foot_l": "LeftFoot",
+        "ball_l": "LeftToeBase",
+        "thigh_r": "RightUpLeg",
+        "calf_r": "RightLeg",
+        "foot_r": "RightFoot",
+        "ball_r": "RightToeBase",
+        "thumb_01_l": "LeftHandThumb1", "thumb_02_l": "LeftHandThumb2", "thumb_03_l": "LeftHandThumb3",
+        "index_01_l": "LeftHandIndex1", "index_02_l": "LeftHandIndex2", "index_03_l": "LeftHandIndex3",
+        "middle_01_l": "LeftHandMiddle1", "middle_02_l": "LeftHandMiddle2", "middle_03_l": "LeftHandMiddle3",
+        "ring_01_l": "LeftHandRing1", "ring_02_l": "LeftHandRing2", "ring_03_l": "LeftHandRing3",
+        "pinky_01_l": "LeftHandPinky1", "pinky_02_l": "LeftHandPinky2", "pinky_03_l": "LeftHandPinky3",
+        "thumb_01_r": "RightHandThumb1", "thumb_02_r": "RightHandThumb2", "thumb_03_r": "RightHandThumb3",
+        "index_01_r": "RightHandIndex1", "index_02_r": "RightHandIndex2", "index_03_r": "RightHandIndex3",
+        "middle_01_r": "RightHandMiddle1", "middle_02_r": "RightHandMiddle2", "middle_03_r": "RightHandMiddle3",
+        "ring_01_r": "RightHandRing1", "ring_02_r": "RightHandRing2", "ring_03_r": "RightHandRing3",
+        "pinky_01_r": "RightHandPinky1", "pinky_02_r": "RightHandPinky2", "pinky_03_r": "RightHandPinky3",
+    }
+
+    def _ensure_ual_pack(self, pack: str) -> dict:
+        if not hasattr(self, "_ual_packs"):
+            self._ual_packs: Dict[str, dict] = {}
+        if pack in self._ual_packs:
+            return self._ual_packs[pack]
+
+        is_gltf = (pack == "ual1")
+        fpath = UAL1_GLTF if is_gltf else UAL2_FBX
+        src_to_can = self._UAL1_BONE_MAP if is_gltf else self._UAL2_BONE_MAP
+        if not fpath.exists():
+            raise FileNotFoundError(f"Quaternius {pack} asset not found: {fpath}")
+
+        tmp_scene = bpy.data.scenes.new(f"Quaternius_{pack}")
+        prev_scene = bpy.context.window.scene if bpy.context.window else bpy.context.scene
+        if bpy.context.window:
+            bpy.context.window.scene = tmp_scene
+        before_objs = set(bpy.data.objects)
+        before_acts = set(bpy.data.actions)
+
+        if is_gltf:
+            bpy.ops.import_scene.gltf(filepath=str(fpath))
+        else:
+            bpy.ops.import_scene.fbx(filepath=str(fpath))
+
+        new_objs = [o for o in bpy.data.objects if o not in before_objs]
+        new_acts = [a for a in bpy.data.actions if a not in before_acts]
+        arm = next((o for o in new_objs if o.type == "ARMATURE"), None)
+        if arm is None:
+            raise RuntimeError(f"No armature found in Quaternius {pack}: {fpath}")
+        arm.animation_data_create()
+        for trk in arm.animation_data.nla_tracks:
+            trk.mute = True
+
+        can_to_src = {v: k for k, v in src_to_can.items() if k in arm.data.bones}
+        mw = arm.matrix_world.copy()
+        mw_rot = mw.to_3x3().normalized()
+
+        la_w = mw @ arm.data.bones[can_to_src["LeftArm"]].head_local
+        ra_w = mw @ arm.data.bones[can_to_src["RightArm"]].head_local
+        char_left = Vector((la_w.x - ra_w.x, la_w.y - ra_w.y, 0.0))
+        rot_z_rest = -math.atan2(char_left.y, char_left.x)
+        R_rest_align = Matrix.Rotation(rot_z_rest, 3, "Z")
+
+        src_head_z = (mw @ arm.data.bones[can_to_src["Head"]].tail_local).z
+        src_toe_z = (mw @ arm.data.bones[can_to_src["LeftToeBase"]].head_local).z
+        scale_ratio = self.rig.canon_span / max(0.5, src_head_z - src_toe_z)
+
+        ALIGN_CHILD_MAP = {
+            "LeftShoulder": "LeftArm", "RightShoulder": "RightArm",
+            "LeftArm": "LeftForeArm", "RightArm": "RightForeArm",
+            "LeftForeArm": "LeftHand", "RightForeArm": "RightHand",
+            "LeftUpLeg": "LeftLeg", "RightUpLeg": "RightLeg",
+            "LeftLeg": "LeftFoot", "RightLeg": "RightFoot",
+            "LeftFoot": "LeftToeBase", "RightFoot": "RightToeBase",
+        }
+        R_offset: Dict[str, Matrix] = {}
+        for bn, sbn in can_to_src.items():
+            sb = arm.data.bones[sbn]
+            R_src_rest = R_rest_align @ mw_rot @ sb.matrix_local.to_3x3()
+            R_tpose_fix = Matrix.Identity(3)
+            child_bn = ALIGN_CHILD_MAP.get(bn)
+            if child_bn and child_bn in can_to_src and child_bn in self.rig.rest_P:
+                p_src_h = R_rest_align @ (mw @ sb.head_local)
+                p_src_c = R_rest_align @ (mw @ arm.data.bones[can_to_src[child_bn]].head_local)
+                d_src = safe_norm(p_src_c - p_src_h, Vector((0, 0, 0)))
+                d_can = safe_norm(self.rig.rest_P[child_bn] - self.rig.rest_P[bn], Vector((0, 0, 0)))
+                if d_src.length > 0.5 and d_can.length > 0.5 and d_can.dot(d_src) > -0.99:
+                    R_tpose_fix = d_can.rotation_difference(d_src).to_matrix()
+            R_offset[bn] = R_src_rest.transposed() @ R_tpose_fix @ self.rig.rest_R[bn]
+
+        src_fps = float(tmp_scene.render.fps) / float(tmp_scene.render.fps_base or 1.0)
+        actions_map: Dict[str, bpy.types.Action] = {}
+        for a in new_acts:
+            actions_map[a.name] = a
+            if "|" in a.name:
+                actions_map[a.name.split("|")[-1]] = a
+
+        if bpy.context.window and prev_scene:
+            bpy.context.window.scene = prev_scene
+
+        pack_info = {
+            "scene": tmp_scene,
+            "arm": arm,
+            "can_to_src": can_to_src,
+            "mw": mw,
+            "mw_rot": mw_rot,
+            "R_rest_align": R_rest_align,
+            "scale_ratio": scale_ratio,
+            "R_offset": R_offset,
+            "src_fps": src_fps,
+            "actions": actions_map,
+        }
+        self._ual_packs[pack] = pack_info
+        return pack_info
+
+    def load_quaternius(
+        self,
+        action_name: str,
+        pack: str = "ual1",
+        target_frames: Optional[int] = None,
+        yaw_offset_deg: float = 0.0,
+        in_place: bool = True,
+        loop: bool = True,
+        frame_frac: Tuple[float, float] = (0.0, 1.0),
+        mirror_x: bool = False,
+        strip_xy_drift: bool = True,
+    ) -> List[Tuple[Vector, Dict[str, Matrix]]]:
+        """Retarget any clip from Quaternius Universal Animation Library 1 (glTF) or 2 (FBX) onto Order66Rig."""
+        s0 = clamp(float(frame_frac[0]), 0.0, 0.99)
+        s1 = clamp(float(frame_frac[1]), s0 + 0.01, 1.0)
+        key = f"UAL|{pack}|{action_name}|{target_frames}|{yaw_offset_deg:.1f}|{in_place}|{loop}|{s0:.4f}:{s1:.4f}|{mirror_x}|{strip_xy_drift}"
+        if key in self.cache:
+            return [(hp.copy(), {k: v.copy() for k, v in wr.items()}) for hp, wr in self.cache[key]]
+
+        pinfo = self._ensure_ual_pack(pack)
+        act = pinfo["actions"].get(action_name)
+        if act is None:
+            raise KeyError(f"Action '{action_name}' not found in Quaternius {pack}")
+
+        tmp_scene = pinfo["scene"]
+        arm = pinfo["arm"]
+        can_to_src = pinfo["can_to_src"]
+        mw = pinfo["mw"]
+        mw_rot = pinfo["mw_rot"]
+        R_rest_align = pinfo["R_rest_align"]
+        scale_ratio = pinfo["scale_ratio"]
+        R_offset = pinfo["R_offset"]
+        src_fps = pinfo["src_fps"]
+
+        prev_scene = bpy.context.window.scene if bpy.context.window else bpy.context.scene
+        if bpy.context.window:
+            bpy.context.window.scene = tmp_scene
+
+        arm.animation_data.action = act
+        if hasattr(act, "slots") and len(act.slots) > 0:
+            arm.animation_data.action_slot = act.slots[0]
+
+        f0, f1 = float(act.frame_range[0]), float(act.frame_range[1])
+        sub_f0 = f0 + (f1 - f0) * s0
+        sub_f1 = f0 + (f1 - f0) * s1
+        src_dur = max(0.05, (sub_f1 - sub_f0) / max(src_fps, 1.0))
+        if target_frames is None:
+            target_frames = max(12, int(round(src_dur * FPS)))
+
+        R_yaw = Matrix.Rotation(math.radians(yaw_offset_deg), 3, "Z")
+        raw_hips: List[Vector] = []
+        raw_frames: List[Dict[str, Matrix]] = []
+
+        for idx in range(target_frames + 1):
+            frac = idx / float(target_frames)
+            src_f = sub_f0 + frac * (sub_f1 - sub_f0)
+            i_f = int(math.floor(src_f))
+            sub_f = src_f - i_f
+            tmp_scene.frame_set(i_f, subframe=sub_f)
+            bpy.context.view_layer.update()
+
+            hips_pb = arm.pose.bones[can_to_src["Hips"]]
+            hp_src = R_yaw @ (R_rest_align @ (mw @ hips_pb.head)) * scale_ratio
+            raw_hips.append(hp_src)
+
+            wr: Dict[str, Matrix] = {}
+            for bn in self.rig.bones_order:
+                if bn in can_to_src:
+                    pb = arm.pose.bones[can_to_src[bn]]
+                    R_src_pose = R_rest_align @ mw_rot @ pb.matrix.to_3x3().normalized()
+                    wr[bn] = R_yaw @ R_src_pose @ R_offset[bn]
+                else:
+                    p = self.rig.parent[bn]
+                    wr[bn] = (wr[p] @ self.rig.local_rest_R[bn]) if p else self.rig.rest_R[bn].copy()
+            raw_frames.append(wr)
+
+        if bpy.context.window and prev_scene:
+            bpy.context.window.scene = prev_scene
+
+        if in_place and len(raw_hips) > 1:
+            if strip_xy_drift:
+                x0, y0 = raw_hips[0].x, raw_hips[0].y
+                dx_tot = raw_hips[-1].x - x0
+                dy_tot = raw_hips[-1].y - y0
+                n_m1 = max(1, len(raw_hips) - 1)
+                for i, hp in enumerate(raw_hips):
+                    hp.x -= x0 + dx_tot * (i / n_m1)
+                    hp.y -= y0 + dy_tot * (i / n_m1)
+            mean_x = sum(v.x for v in raw_hips) / len(raw_hips)
+            mean_y = sum(v.y for v in raw_hips) / len(raw_hips)
+            for hp in raw_hips:
+                hp.x -= mean_x
+                hp.y -= mean_y
+
+        if mirror_x:
+            swap_map: Dict[str, str] = {}
+            for bn in self.rig.bones_order:
+                if bn.startswith("Left") and ("Right" + bn[4:]) in self.rig.rest_R:
+                    swap_map[bn] = "Right" + bn[4:]
+                elif bn.startswith("Right") and ("Left" + bn[5:]) in self.rig.rest_R:
+                    swap_map[bn] = "Left" + bn[5:]
+                else:
+                    swap_map[bn] = bn
+            S = Matrix.Diagonal((-1.0, 1.0, 1.0))
+            mir_hips: List[Vector] = []
+            mir_frames: List[Dict[str, Matrix]] = []
+            for hp, wr in zip(raw_hips, raw_frames):
+                mir_hips.append(Vector((-hp.x, hp.y, hp.z)))
+                wr_m: Dict[str, Matrix] = {}
+                for bn in self.rig.bones_order:
+                    src_bn = swap_map[bn]
+                    D_src = wr[src_bn] @ self.rig.rest_R[src_bn].transposed()
+                    wr_m[bn] = (S @ D_src @ S) @ self.rig.rest_R[bn]
+                mir_frames.append(wr_m)
+            raw_hips, raw_frames = mir_hips, mir_frames
+
+        result = [(raw_hips[i], raw_frames[i]) for i in range(len(raw_frames))]
+        if loop and len(result) > 4:
+            hp0, wr0 = result[0]
+            hpN, wrN = result[-1]
+            dp = hp0 - hpN
+            dq: Dict[str, Quaternion] = {}
+            for bn in self.rig.bones_order:
+                q0 = wr0[bn].to_quaternion().normalized()
+                qN = wrN[bn].to_quaternion().normalized()
+                d_q = q0 @ qN.conjugated()
+                if d_q.w < 0.0:
+                    d_q = -d_q
+                dq[bn] = d_q
+            blend_n = max(4, min(len(result) // 3, int(round(0.12 * target_frames))))
+            id_q = Quaternion((1.0, 0.0, 0.0, 0.0))
+            for k in range(blend_n):
+                idx = len(result) - 1 - blend_n + k
+                u = (k + 1) / float(blend_n + 1)
+                w = u * u * (3.0 - 2.0 * u)
+                hp_i, wr_i = result[idx]
+                hp_i = hp_i + dp * w
+                wr_new: Dict[str, Matrix] = {}
+                for bn in self.rig.bones_order:
+                    q_fix = id_q.slerp(dq[bn], w).normalized()
+                    wr_new[bn] = (q_fix @ wr_i[bn].to_quaternion().normalized()).to_matrix()
+                result[idx] = (hp_i, wr_new)
+            result[-1] = (hp0.copy(), {k: v.copy() for k, v in wr0.items()})
+
+        self.cache[key] = result
+        return [(hp.copy(), {k: v.copy() for k, v in wr.items()}) for hp, wr in result]
+
+
+def retime_mocap_clip(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    target_frames: int,
+    loop: bool = False,
+    time_warp_fn=None,
+) -> List[Tuple[Vector, Dict[str, Matrix]]]:
+    """Geodesically SLERP-resample any mocap clip to exact target_frames with optional C1 time warp."""
+    if len(frames) < 2 or target_frames < 2:
+        return [(hp.copy(), {k: v.copy() for k, v in wr.items()}) for hp, wr in frames]
+    src_n = len(frames) - 1
+    out: List[Tuple[Vector, Dict[str, Matrix]]] = []
+    for i in range(target_frames + 1):
+        u = i / float(target_frames)
+        su = clamp(float(time_warp_fn(u)), 0.0, 1.0) if time_warp_fn is not None else u
+        sf = su * src_n
+        i0 = min(src_n, int(math.floor(sf)))
+        i1 = min(src_n, i0 + 1)
+        alpha = sf - i0
+        hp0, wr0 = frames[i0]
+        hp1, wr1 = frames[i1]
+        hp = vlerp(hp0, hp1, alpha)
+        wr = {bn: slerp_mat3(wr0[bn], wr1[bn], alpha) for bn in rig.bones_order}
+        out.append((hp, wr))
+    if loop:
+        ensure_exact_loop_seam(rig, out)
+    return out
+
+
+def make_peak_time_warp(target_u: float, src_u: float):
+    """Build a C1 monotone cubic warp mapping u=0->0, u=target_u->src_u, u=1->1."""
+    t_u = clamp(target_u, 0.08, 0.92)
+    s_u = clamp(src_u, 0.08, 0.92)
+
+    def _warp(u: float) -> float:
+        u = clamp(u, 0.0, 1.0)
+        if u <= t_u:
+            x = u / t_u
+            return s_u * (x + 0.12 * math.sin(math.pi * x) * (s_u - t_u))
+        x = (u - t_u) / (1.0 - t_u)
+        return s_u + (1.0 - s_u) * (x - 0.12 * math.sin(math.pi * x) * (s_u - t_u))
+
+    return _warp
+
+
+def stitch_mocap_clips(
+    rig: RigInfo,
+    clip_a: List[Tuple[Vector, Dict[str, Matrix]]],
+    clip_b: List[Tuple[Vector, Dict[str, Matrix]]],
+    overlap_frames: int = 6,
+    target_frames: Optional[int] = None,
+) -> List[Tuple[Vector, Dict[str, Matrix]]]:
+    """Seamlessly join two sequential mocap clips (e.g. Sword_Regular_A + A_Rec) with hips-aligned SLERP crossfade."""
+    if not clip_a:
+        return clip_b
+    if not clip_b:
+        return clip_a
+    ov = max(1, min(overlap_frames, len(clip_a) - 1, len(clip_b) - 1))
+    # Align clip_b starting hips XY to clip_a ending hips XY (keep vertical continuity via blend)
+    hp_a_end = clip_a[-ov][0]
+    hp_b_start = clip_b[0][0]
+    dxy = Vector((hp_a_end.x - hp_b_start.x, hp_a_end.y - hp_b_start.y, 0.0))
+
+    merged: List[Tuple[Vector, Dict[str, Matrix]]] = []
+    for i in range(len(clip_a) - ov):
+        hp, wr = clip_a[i]
+        merged.append((hp.copy(), {k: v.copy() for k, v in wr.items()}))
+    for k in range(ov):
+        u = (k + 1) / float(ov + 1)
+        w = u * u * (3.0 - 2.0 * u)
+        hp_a, wr_a = clip_a[len(clip_a) - ov + k]
+        hp_b, wr_b = clip_b[k]
+        hp_b_al = hp_b + dxy * (1.0 - w * 0.5)
+        hp_m = vlerp(hp_a, hp_b_al, w)
+        wr_m = {bn: slerp_mat3(wr_a[bn], wr_b[bn], w) for bn in rig.bones_order}
+        merged.append((hp_m, wr_m))
+    for j in range(ov, len(clip_b)):
+        hp_b, wr_b = clip_b[j]
+        fade_out = clamp(1.0 - (j - ov) / max(1.0, float(len(clip_b) - ov)), 0.0, 1.0)
+        merged.append((hp_b + dxy * (0.5 * fade_out), {k: v.copy() for k, v in wr_b.items()}))
+
+    if target_frames is not None:
+        return retime_mocap_clip(rig, merged, target_frames, loop=False)
+    return merged
+
+
+def ground_mocap_stance_feet_ik(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    loop: bool = True,
+    contact_band: float = 0.065,
+    max_side_lift_fix: float = 0.095,
+) -> Tuple[float, List[float]]:
+    """Eliminate L/R mocap foot hover so BOTH stance boots kiss Z=FOOT_SOLE_Z cleanly via 2-bone IK."""
+    if not frames:
+        return FOOT_SOLE_Z, []
+    min_z, _ = ground_clip_feet(rig, frames, mode="cycle_shift" if loop else "min_floor")
+
+    l_z: List[float] = []
+    r_z: List[float] = []
+    for hp, wr in frames:
+        pos = rig.fk_positions(wr, hp)
+        l_z.append(pos["LeftToeBase"].z)
+        r_z.append(pos["RightToeBase"].z)
+
+    zmin_l = min(l_z)
+    zmin_r = min(r_z)
+    l1, l2 = rig.rest_len["LeftUpLeg"], rig.rest_len["LeftLeg"]
+    max_reach = (l1 + l2) * 0.986
+
+    for i in range(len(frames)):
+        hp, wr = frames[i]
+        pos = rig.fk_positions(wr, hp)
+        # First check if a tiny pelvis drop is needed so neither grounded leg hyperextends
+        pelvis_drop = 0.0
+        side_targets: Dict[str, Tuple[Vector, float, float, float, Vector]] = {}
+        for side, toe_n, ank_n, knee_n, up_n, zmin_s, b2a in (
+            ("L", "LeftToeBase", "LeftFoot", "LeftLeg", "LeftUpLeg", zmin_l, rig.l_ball_to_ankle),
+            ("R", "RightToeBase", "RightFoot", "RightLeg", "RightUpLeg", zmin_r, rig.r_ball_to_ankle),
+        ):
+            dz_bias = zmin_s - FOOT_SOLE_Z
+            if dz_bias <= 0.001 or dz_bias > max_side_lift_fix:
+                continue
+            tz = pos[toe_n].z
+            if tz >= zmin_s + contact_band:
+                continue
+            # C1 smooth weight = 1.0 during stance, tapering smoothly to 0 as foot lifts into swing
+            u_c = clamp((tz - (zmin_s + 0.008)) / max(1e-4, contact_band - 0.008), 0.0, 1.0)
+            w_c = 1.0 - (u_c * u_c * (3.0 - 2.0 * u_c))
+            new_z = max(FOOT_SOLE_Z, tz - dz_bias * w_c)
+            tgt = v3(pos[toe_n].x, pos[toe_n].y, new_z)
+            # Derive exact current foot yaw/pitch/roll from mocap ankle orientation (zero pop!)
+            R_rel = wr[ank_n] @ rig.rest_R[ank_n].transposed()
+            eul = R_rel.to_euler("ZXY")
+            fyaw = math.degrees(eul.z)
+            fpitch = math.degrees(eul.x)
+            froll = -math.degrees(eul.y)
+            # Derive exact knee pole from mocap thigh/calf bend plane
+            leg_mid = (pos[up_n] + pos[ank_n]) * 0.5
+            kp = safe_norm(pos[knee_n] - leg_mid, v3(0.20 if side == "L" else -0.20, -1.0, 0.10))
+            side_targets[side] = (tgt, fyaw, fpitch, froll, kp)
+
+            R_fd = (
+                Matrix.Rotation(math.radians(fyaw), 3, "Z")
+                @ Matrix.Rotation(math.radians(-froll), 3, "Y")
+                @ Matrix.Rotation(math.radians(fpitch), 3, "X")
+            )
+            ank_tgt = tgt + R_fd @ b2a
+            hip_h = hp + wr["Hips"] @ rig.local_head_offset[up_n]
+            d_req = (ank_tgt - hip_h).length
+            if d_req > max_reach:
+                pelvis_drop = max(pelvis_drop, (d_req - max_reach) * 1.15)
+
+        if pelvis_drop > 1e-4:
+            hp = v3(hp.x, hp.y, hp.z - pelvis_drop)
+            frames[i] = (hp, wr)
+
+        for side, (tgt, fyaw, fpitch, froll, kp) in side_targets.items():
+            solve_leg_ik(
+                rig, wr, hp, side, tgt, fyaw, fpitch,
+                knee_pole_hint=kp,
+                toe_flat_on_ground=(tgt.z <= FOOT_SOLE_Z + 0.015),
+                foot_roll_deg=froll,
+            )
+
+    min_z, footsteps = ground_clip_feet(rig, frames, mode="cycle_shift" if loop else "min_floor")
+    if loop:
+        ensure_exact_loop_seam(rig, frames)
+    return min_z, footsteps
+
+
+def blend_mocap_breathing_onto_pose(
+    rig: RigInfo,
+    base_spec: dict,
+    mocap_frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    amp: float = 0.25,
+    loop: bool = True,
+) -> List[Tuple[Vector, Dict[str, Matrix]]]:
+    """Layer subtle organic Quaternius mocap breathing/weight shift onto a canonical pose with 0.000m locked feet."""
+    base_hp, base_wr = solve_pose_spec(rig, base_spec)
+    mc_hp0, mc_wr0 = mocap_frames[0]
+    # Compute mean mocap pose across cycle so perturbation is strictly zero-mean around base_spec!
+    mean_mc_hp = Vector((0.0, 0.0, 0.0))
+    for hp_m, _ in mocap_frames:
+        mean_mc_hp += hp_m
+    mean_mc_hp /= max(1, len(mocap_frames))
+
+    torso_bones = ("Hips", "Spine", "Spine1", "Spine2")
+    mean_q: Dict[str, Quaternion] = {}
+    for bn in torso_bones:
+        q0 = mc_wr0[bn].to_quaternion().normalized()
+        acc = Quaternion((0.0, 0.0, 0.0, 0.0))
+        for _, wr_m in mocap_frames:
+            qm = wr_m[bn].to_quaternion().normalized()
+            if qm.dot(q0) < 0.0:
+                qm = -qm
+            acc.w += qm.w; acc.x += qm.x; acc.y += qm.y; acc.z += qm.z
+        mean_q[bn] = acc.normalized()
+
+    id_q = Quaternion((1.0, 0.0, 0.0, 0.0))
+    out: List[Tuple[Vector, Dict[str, Matrix]]] = []
+    for hp_m, wr_m in mocap_frames:
+        dhp = (hp_m - mean_mc_hp) * amp
+        # Keep horizontal shift subtle so stance stays rock-solid
+        hp = base_hp + Vector((dhp.x * 0.45, dhp.y * 0.35, dhp.z * 0.70))
+        wr = {k: v.copy() for k, v in base_wr.items()}
+        for bn in torso_bones:
+            qm = wr_m[bn].to_quaternion().normalized()
+            dq = qm @ mean_q[bn].conjugated()
+            if dq.w < 0.0:
+                dq = -dq
+            dq_scaled = id_q.slerp(dq, amp).normalized()
+            wr[bn] = dq_scaled.to_matrix() @ base_wr[bn]
+
+        # Re-lock head dead-straight forward (horizon locked!)
+        R_hd = char_rot_matrix(*base_spec["head_rot"])
+        q_sp2 = (wr["Spine2"] @ rig.rest_R["Spine2"].transposed()).to_quaternion()
+        q_hd = R_hd.to_quaternion()
+        if q_sp2.dot(q_hd) < 0.0:
+            q_hd = -q_hd
+        wr["Neck"] = q_sp2.slerp(q_hd, 0.5).to_matrix() @ rig.rest_R["Neck"]
+        wr["Head"] = R_hd @ rig.rest_R["Head"]
+        wr["HeadTop_End"] = wr["Head"] @ rig.local_rest_R["HeadTop_End"]
+
+        # Re-solve arms relative to live breathing Spine2 so weapon/hands follow chest organically!
+        pos = rig.fk_positions(wr, hp)
+        p_sp2 = pos["Spine2"]
+        bob = p_sp2 - rig.fk_positions(base_wr, base_hp)["Spine2"]
+        if base_spec["arm_mode"] == "rifle_2h":
+            rpos = base_spec["rifle_pos"] + bob * 0.80
+            rdir = safe_norm(base_spec["rifle_dir"])
+            rup = safe_norm(base_spec.get("rifle_up", UP))
+            r_left = safe_norm(rup.cross(rdir), LEFT)
+            rup = safe_norm(rdir.cross(r_left), UP)
+            R_rh = build_hand_world_R("R", safe_norm(rdir * 0.92 + rup * 0.38), r_left)
+            lpos = rpos + rdir * base_spec.get("rifle_fore_dist", 0.304) - rup * 0.025 + r_left * 0.015
+            R_lh = build_hand_world_R("L", safe_norm(rdir * 0.88 - r_left * 0.32), rup)
+            solve_arm_ik(rig, wr, p_sp2, "R", rpos, base_spec["r_elbow_pole"], R_rh, base_spec.get("shrug", 0.16))
+            solve_arm_ik(rig, wr, p_sp2, "L", lpos, base_spec["l_elbow_pole"], R_lh, base_spec.get("shrug", 0.16))
+            apply_finger_preset(rig, wr, "R", base_spec.get("r_fingers", "grip_rifle_r"))
+            apply_finger_preset(rig, wr, "L", base_spec.get("l_fingers", "grip_rifle_l"))
+        out.append((hp, wr))
+
+    # Bolt BOTH boots to exact base_spec coordinates via 2-bone leg IK (0.000m drift!)
+    enforce_foot_lock_ik(
+        rig, out,
+        l_target=base_spec["l_foot"], r_target=base_spec["r_foot"],
+        l_yaw=base_spec["l_foot_yaw"], r_yaw=base_spec["r_foot_yaw"],
+        l_pitch=base_spec.get("l_foot_pitch", 0.0), r_pitch=base_spec.get("r_foot_pitch", 0.0),
+        toe_flat=True, lock_l=True, lock_r=True,
+    )
+    if loop:
+        ensure_exact_loop_seam(rig, out)
+    return out
+
 
 def ping_pong_loop(
     frames: List[Tuple[Vector, Dict[str, Matrix]]],
@@ -1913,7 +2487,7 @@ def layer_upper_body_on_mocap(
         wr["Head"] = R_hd_t @ rig.rest_R["Head"]
         wr["HeadTop_End"] = wr["Head"] @ rig.local_rest_R["HeadTop_End"]
 
-        # Solve upper-body weapon / guard arms relative to live Spine2 height (preserves real stride bob!)
+        # Solve upper-body weapon / guard arms relative to live Spine2 height (preserves real stride bob without over-reaching!)
         bob_z = p_sp2.z - rig.rest_P["Spine2"].z
         bob_x = (p_sp2.x - rig.rest_P["Spine2"].x) * 0.45
         bob_y = (p_sp2.y - rig.rest_P["Spine2"].y) * 0.45
@@ -2005,45 +2579,535 @@ def jedi_ready_pose() -> dict:
 # Shared Trooper & Jedi Stance / Cover / Roll / Deflect Helpers
 # ---------------------------------------------------------------------------
 def trooper_aim_pose() -> dict:
-    """Crisp shouldered DC-15S cheek-weld ADS stance."""
+    """Crisp Battlefront II / Division 2 shouldered DC-15S cheek-weld ADS stance."""
     return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.94),
+        hips_pos=v3(0.0, 0.0, 0.905),
         hips_rot=(5.0, -22.0, 0.0),
-        spine_rot=(8.0, -6.0, 0.0),
-        head_rot=(4.0, 0.0, -6.0),  # Cheek weld tilt onto rifle stock!
-        l_foot=v3(0.18, -0.22, FOOT_SOLE_Z), l_foot_yaw=14.0,
-        r_foot=v3(-0.22, 0.22, FOOT_SOLE_Z), r_foot_yaw=-34.0,
+        spine_rot=(7.0, -4.0, 0.0),
+        head_rot=(2.0, 0.0, -3.5),  # Disciplined straight downrange sightline + subtle cheek weld
+        l_foot=v3(0.175, -0.215, FOOT_SOLE_Z), l_foot_yaw=10.0,
+        r_foot=v3(-0.195, 0.195, FOOT_SOLE_Z), r_foot_yaw=-24.0,
         arm_mode="rifle_2h",
-        rifle_pos=v3(-0.14, -0.26, 1.38),
+        rifle_pos=v3(-0.155, -0.255, 1.320),
         rifle_dir=safe_norm(v3(0.0, -1.0, 0.0)),
         rifle_up=UP.copy(),
-        r_elbow_pole=v3(-0.62, 0.45, -0.64),
-        l_elbow_pole=v3(0.32, 0.35, -0.88),
-        r_fingers="grip_rifle_r",
-        l_fingers="grip_rifle_l",
-        shrug=0.28,
-    )
-
-
-def trooper_low_ready_pose() -> dict:
-    """501st Clone Trooper relaxed tactical low-ready DC-15S stance."""
-    return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.96),
-        hips_rot=(2.0, -16.0, 0.0),
-        spine_rot=(4.0, -4.0, 0.0),
-        head_rot=(0.0, 0.0, 0.0),
-        l_foot=v3(0.18, -0.14, FOOT_SOLE_Z), l_foot_yaw=12.0,
-        r_foot=v3(-0.20, 0.14, FOOT_SOLE_Z), r_foot_yaw=-24.0,
-        arm_mode="rifle_2h",
-        rifle_pos=v3(-0.18, -0.24, 1.18),
-        rifle_dir=safe_norm(v3(0.34, -0.84, -0.42)),
-        rifle_up=UP.copy(),
-        r_elbow_pole=v3(-0.72, 0.50, -0.48),
-        l_elbow_pole=v3(0.50, 0.40, -0.76),
+        rifle_fore_dist=0.304,
+        # Natural tucked CQB shooting elbows (zero chicken-wing, clean chestplate clearance!)
+        r_elbow_pole=safe_norm(v3(-0.72, 0.12, -0.68)),
+        l_elbow_pole=safe_norm(v3(0.64, -0.16, -0.75)),
         r_fingers="grip_rifle_r",
         l_fingers="grip_rifle_l",
         shrug=0.20,
     )
+
+
+def trooper_low_ready_pose() -> dict:
+    """501st Clone Trooper forward-facing Battlefront II tactical low-ready DC-15S stance."""
+    return make_pose(
+        hips_pos=v3(0.0, 0.0, 0.935),
+        hips_rot=(2.0, -10.0, 0.0),
+        spine_rot=(3.0, 4.0, 0.0),
+        head_rot=(0.0, 0.0, 0.0),
+        l_foot=v3(0.165, -0.105, FOOT_SOLE_Z), l_foot_yaw=9.0,
+        r_foot=v3(-0.175, 0.115, FOOT_SOLE_Z), r_foot_yaw=-15.0,
+        arm_mode="rifle_2h",
+        # Natural Battlefront II low-ready: relaxed downward-outward elbows, full reach -> exact 0.266m palm sep!
+        rifle_pos=v3(-0.155, -0.220, 1.165),
+        rifle_dir=safe_norm(v3(0.58, -0.76, -0.28)),
+        rifle_up=UP.copy(),
+        rifle_fore_dist=0.304,
+        r_elbow_pole=safe_norm(v3(-0.74, 0.18, -0.65)),
+        l_elbow_pole=safe_norm(v3(0.70, -0.18, -0.69)),
+        r_fingers="grip_rifle_r",
+        l_fingers="grip_rifle_l",
+        shrug=0.14,
+    )
+
+
+# ---------------------------------------------------------------------------
+# AAA Foot-Locking IK, Arm-Torso Clearance & Zero-Slide Tactical Gait Engine
+# ---------------------------------------------------------------------------
+def compute_hand_palm_pos(pos: Dict[str, Vector], is_right: bool) -> Vector:
+    """Exact mirror of TrooperController.compute_hand_palm_world in Blender armature space."""
+    pfx = "RightHand" if is_right else "LeftHand"
+    return (pos[pfx] + pos[pfx + "Middle1"] + pos[pfx + "Middle2"] + pos[pfx + "Thumb2"]) * 0.25
+
+
+def _torso_ellipsoid_u(p_loc: Vector, rx: float, rz: float) -> float:
+    """Exact mirror of PistolStanceModifier._torso_ellipsoid_u in Spine2 local space."""
+    if p_loc.y < -0.36 or p_loc.y > 0.14:
+        return 2.0
+    y_t = clamp((p_loc.y + 0.22) / 0.30, 0.0, 1.0)
+    rx_y = rx * lerp(0.93, 1.02, y_t)
+    rz_y = rz * lerp(0.95, 1.02, y_t)
+    dz = p_loc.z - 0.015
+    ex = p_loc.x / rx_y
+    ez = dz / rz_y
+    return ex * ex + ez * ez
+
+
+def compute_arm_torso_clearance(
+    rig: RigInfo, hips_pos: Vector, world_R: Dict[str, Matrix]
+) -> Tuple[float, float]:
+    """Return (u_left, u_right) Phase II chestplate clearance (>= 1.0 means zero self-clipping)."""
+    pos = rig.fk_positions(world_R, hips_pos)
+    p_s2 = pos["Spine2"]
+    R_s2_inv = world_R["Spine2"].transposed()
+
+    def _side_u(pfx: str) -> float:
+        s_loc = R_s2_inv @ (pos[pfx + "Arm"] - p_s2)
+        e_loc = R_s2_inv @ (pos[pfx + "ForeArm"] - p_s2)
+        h_loc = R_s2_inv @ (pos[pfx + "Hand"] - p_s2)
+        u = _torso_ellipsoid_u(e_loc, 0.258, 0.244)
+        u = min(u, _torso_ellipsoid_u(s_loc.lerp(e_loc, 0.62), 0.258 * 0.94, 0.244 * 0.94))
+        u = min(u, _torso_ellipsoid_u(e_loc.lerp(h_loc, 0.40), 0.226, 0.232))
+        u = min(u, _torso_ellipsoid_u(e_loc.lerp(h_loc, 0.72), 0.226, 0.232))
+        u = min(u, _torso_ellipsoid_u(h_loc, 0.226, 0.232))
+        return u
+
+    return _side_u("Left"), _side_u("Right")
+
+
+def ensure_exact_loop_seam(
+    rig: RigInfo, frames: List[Tuple[Vector, Dict[str, Matrix]]]
+) -> None:
+    """Guarantee exact 0.00 deg float32 quaternion loop seam (frame 0 == frame N)."""
+    if len(frames) < 2:
+        return
+    hp0, wr0 = frames[0]
+    _, q0 = rig.world_to_pose_basis(wr0, hp0)
+    for bn in rig.bones_order:
+        if abs(q0[bn].dot(q0[bn])) < 1.0:
+            base_mat = wr0[bn].copy()
+            for step in range(1, 16):
+                wr0[bn] = base_mat @ Matrix.Rotation(step * 1.0e-5, 3, "Y")
+                _, q_test = rig.world_to_pose_basis(wr0, hp0)
+                if abs(q_test[bn].dot(q_test[bn])) >= 1.0:
+                    q0 = q_test
+                    break
+    frames[-1] = (hp0.copy(), {k: v.copy() for k, v in wr0.items()})
+
+
+def enforce_foot_lock_ik(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    l_target: Optional[Vector] = None,
+    r_target: Optional[Vector] = None,
+    l_yaw: Optional[float] = None,
+    r_yaw: Optional[float] = None,
+    l_pitch: float = 0.0,
+    r_pitch: float = 0.0,
+    l_knee_pole: Optional[Vector] = None,
+    r_knee_pole: Optional[Vector] = None,
+    toe_flat: bool = True,
+    lock_l: bool = True,
+    lock_r: bool = True,
+) -> None:
+    """Pin one or both feet via exact 2-bone leg IK to constant exact floor coords (0.000m drift)."""
+    if not frames:
+        return
+
+    # Auto-derive anchor XY & yaw from frame 0 if not explicitly supplied
+    pos0 = rig.fk_positions(frames[0][1], frames[0][0])
+    if l_target is None:
+        l_target = v3(pos0["LeftToeBase"].x, pos0["LeftToeBase"].y, FOOT_SOLE_Z)
+    if r_target is None:
+        r_target = v3(pos0["RightToeBase"].x, pos0["RightToeBase"].y, FOOT_SOLE_Z)
+    if l_yaw is None:
+        lf0 = frames[0][1]["LeftFoot"].col[2]
+        l_yaw = math.degrees(math.atan2(lf0.x, -lf0.y))
+    if r_yaw is None:
+        rf0 = frames[0][1]["RightFoot"].col[2]
+        r_yaw = math.degrees(math.atan2(rf0.x, -rf0.y))
+
+    l1_l, l2_l = rig.rest_len["LeftUpLeg"], rig.rest_len["LeftLeg"]
+    l1_r, l2_r = rig.rest_len["RightUpLeg"], rig.rest_len["RightLeg"]
+    max_reach_l = (l1_l + l2_l) * 0.985
+    max_reach_r = (l1_r + l2_r) * 0.985
+
+    R_l_delta = Matrix.Rotation(math.radians(l_yaw), 3, "Z") @ Matrix.Rotation(math.radians(l_pitch), 3, "X")
+    R_r_delta = Matrix.Rotation(math.radians(r_yaw), 3, "Z") @ Matrix.Rotation(math.radians(r_pitch), 3, "X")
+    l_ank_tgt = l_target + R_l_delta @ rig.l_ball_to_ankle
+    r_ank_tgt = r_target + R_r_delta @ rig.r_ball_to_ankle
+
+    for i in range(len(frames)):
+        hp, wr = frames[i]
+        # Ensure hips are low enough that neither pinned leg hyperextends past max_reach
+        for _ in range(3):
+            drop = 0.0
+            if lock_l:
+                h_l = hp + wr["Hips"] @ rig.local_head_offset["LeftUpLeg"]
+                d_l = (l_ank_tgt - h_l).length
+                if d_l > max_reach_l:
+                    drop = max(drop, (d_l - max_reach_l) * 1.15)
+            if lock_r:
+                h_r = hp + wr["Hips"] @ rig.local_head_offset["RightUpLeg"]
+                d_r = (r_ank_tgt - h_r).length
+                if d_r > max_reach_r:
+                    drop = max(drop, (d_r - max_reach_r) * 1.15)
+            if drop <= 1e-5:
+                break
+            hp = v3(hp.x, hp.y, hp.z - drop)
+            frames[i] = (hp, wr)
+
+        if lock_l:
+            solve_leg_ik(
+                rig, wr, hp, "L",
+                l_target, l_yaw, l_pitch,
+                knee_pole_hint=l_knee_pole,
+                toe_flat_on_ground=toe_flat,
+            )
+        if lock_r:
+            solve_leg_ik(
+                rig, wr, hp, "R",
+                r_target, r_yaw, r_pitch,
+                knee_pole_hint=r_knee_pole,
+                toe_flat_on_ground=toe_flat,
+            )
+
+
+def pin_feet_zero_slide(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    mode: str = "stationary",
+    ground_speed_mps: float = 0.0,
+    l_target: Optional[Vector] = None,
+    r_target: Optional[Vector] = None,
+    l_yaw: Optional[float] = None,
+    r_yaw: Optional[float] = None,
+    l_pitch: float = 0.0,
+    r_pitch: float = 0.0,
+    l_knee_pole: Optional[Vector] = None,
+    r_knee_pole: Optional[Vector] = None,
+    toe_flat: bool = True,
+    loop: bool = True,
+) -> None:
+    """High-level zero-slide foot lock utility for stationary and locomotion clips."""
+    if mode == "stationary":
+        enforce_foot_lock_ik(
+            rig, frames,
+            l_target=l_target, r_target=r_target,
+            l_yaw=l_yaw, r_yaw=r_yaw,
+            l_pitch=l_pitch, r_pitch=r_pitch,
+            l_knee_pole=l_knee_pole, r_knee_pole=r_knee_pole,
+            toe_flat=toe_flat,
+            lock_l=True, lock_r=True,
+        )
+        if loop:
+            ensure_exact_loop_seam(rig, frames)
+        return
+
+    # For locomotion clips, verify every planted stance frame sits strictly on FOOT_SOLE_Z
+    # (no unintended 1-5cm hover) via exact ankle reach check & smooth toe grounding.
+    l1, l2 = rig.rest_len["LeftUpLeg"], rig.rest_len["LeftLeg"]
+    max_reach = (l1 + l2) * 0.985
+    for i in range(len(frames)):
+        hp, wr = frames[i]
+        pos = rig.fk_positions(wr, hp)
+        for side, toe_n, ank_n, up_n in (
+            ("L", "LeftToeBase", "LeftFoot", "LeftUpLeg"),
+            ("R", "RightToeBase", "RightFoot", "RightUpLeg"),
+        ):
+            tz = pos[toe_n].z
+            if FOOT_SOLE_Z + 0.001 < tz < FOOT_SOLE_Z + 0.014:
+                # Gently snap near-contact stance foot cleanly onto exact floor plane
+                h_pos = hp + wr["Hips"] @ rig.local_head_offset[up_n]
+                if (pos[ank_n] - h_pos).length < max_reach:
+                    tgt = v3(pos[toe_n].x, pos[toe_n].y, FOOT_SOLE_Z)
+                    ft_f = wr[ank_n].col[2]
+                    fyaw = math.degrees(math.atan2(ft_f.x, -ft_f.y))
+                    solve_leg_ik(rig, wr, hp, side, tgt, fyaw, 0.0, toe_flat_on_ground=True)
+    if loop:
+        ensure_exact_loop_seam(rig, frames)
+
+
+def _gait_smoothstep(e0: float, e1: float, x: float) -> float:
+    if abs(e1 - e0) < 1e-6:
+        return 1.0 if x >= e1 else 0.0
+    t = clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def eval_zero_slide_foot(
+    s: float,
+    duration_sec: float,
+    ground_speed_mps: float,
+    travel_dir: Vector,
+    base_pos_xy: Tuple[float, float],
+    base_yaw: float,
+    side: str,
+    s_plant: float = 0.06,
+    s_push: float = 0.56,
+    swing_lift_z: float = 0.105,
+    heel_strike_pitch: float = 14.0,
+    pushoff_pitch: float = 24.0,
+    swing_lat_arc: float = 0.0,
+    lateral_mode: bool = False,
+) -> Tuple[Vector, float, float, float, Vector]:
+    """Evaluate exact constant-velocity planted stance + C1 Hermite swing arc for ONE foot.
+
+    Guarantees:
+      - During [s_plant, s_push]: z == FOOT_SOLE_Z EXACTLY, and d(pos)/dt == -travel_dir * ground_speed_mps
+        with 0.00% velocity variance (ZERO foot skating, ZERO hovering!).
+      - During swing: C1 velocity-matched cubic Hermite return so touchdown velocity matches ground speed!
+      - Realistic heel-strike dorsiflexion -> flat midstance -> progressive ball push-off!
+    """
+    s = s % 1.0
+    is_l = side == "L"
+    sgn = 1.0 if is_l else -1.0
+    td = safe_norm(travel_dir, FWD)
+    back_dir = -td  # Planted foot translates backward relative to character moving along +travel_dir
+    perp_dir = safe_norm(UP.cross(td), LEFT)  # Left of travel direction
+
+    s_mid = 0.5 * (s_plant + s_push)
+    d_start = ground_speed_mps * duration_sec * (s_plant - s_mid)   # Negative (ahead of base along +td)
+    d_end = ground_speed_mps * duration_sec * (s_push - s_mid)      # Positive (behind base along -td)
+    ds_swing = (1.0 - s_push) + s_plant
+
+    in_stance = (s_plant <= s <= s_push)
+    if in_stance:
+        d = ground_speed_mps * duration_sec * (s - s_mid)
+        dz = 0.0
+        # Heel-off begins at ~72% of stance, rolling smoothly onto ball of foot for push-off
+        u_st = (s - s_plant) / max(1e-5, s_push - s_plant)
+        # Rapid smooth flat-sole settlement over first 10% of stance, then progressive push-off
+        if u_st < 0.08:
+            pitch = lerp(-heel_strike_pitch * 0.25, 0.0, _gait_smoothstep(0.0, 0.08, u_st))
+        elif u_st > 0.66:
+            pitch = lerp(0.0, pushoff_pitch, _gait_smoothstep(0.66, 1.0, u_st))
+        else:
+            pitch = 0.0
+        perp_off = 0.0
+        roll = sgn * lerp(0.6, -1.2, u_st)
+    else:
+        # Swing phase tau in [0, 1]
+        s_rel = (s - s_push) % 1.0
+        tau = clamp(s_rel / max(1e-5, ds_swing), 0.0, 1.0)
+        # Exact C1 cubic Hermite along back_dir matching constant stance velocity at tau=0 and tau=1!
+        v_end = ground_speed_mps * duration_sec * ds_swing
+        t2 = tau * tau
+        t3 = t2 * tau
+        h00 = 2.0 * t3 - 3.0 * t2 + 1.0
+        h10 = t3 - 2.0 * t2 + tau
+        h01 = -2.0 * t3 + 3.0 * t2
+        h11 = t3 - t2
+        d = h00 * d_end + h10 * v_end + h01 * d_start + h11 * v_end
+
+        # Crisp parabolic toe-clearance arc: rapid clean lift-off & clean authoritative plant!
+        tau_z = pow(tau, 0.88)
+        dz = math.sin(math.pi * tau_z) ** 1.12 * swing_lift_z
+
+        # Natural swing foot pitch: toe-off -> neutral midswing -> heel-strike dorsiflexion -> rapid sole accept
+        if tau < 0.20:
+            pitch = lerp(pushoff_pitch, pushoff_pitch * 0.85, _gait_smoothstep(0.0, 0.20, tau))
+        elif tau < 0.68:
+            pitch = lerp(pushoff_pitch * 0.85, -heel_strike_pitch, _gait_smoothstep(0.20, 0.68, tau))
+        elif tau < 0.88:
+            pitch = -heel_strike_pitch
+        else:
+            pitch = lerp(-heel_strike_pitch, -heel_strike_pitch * 0.25, _gait_smoothstep(0.88, 1.0, tau))
+
+        # Slight heel clearance lift when dorsiflexed right before touchdown so heel kisses Z=0 without penetrating!
+        if pitch < -1.0 and not lateral_mode:
+            heel_comp = math.sin(math.radians(-pitch)) * 0.115
+            dz = max(dz, heel_comp * (1.0 - _gait_smoothstep(0.92, 1.0, tau)))
+
+        # Subtle outward/forward swing track clearance
+        perp_off = math.sin(math.pi * tau) * swing_lat_arc
+        roll = sgn * (1.2 * math.sin(math.pi * tau))
+
+    pos_2d = v3(base_pos_xy[0], base_pos_xy[1], 0.0) + back_dir * d + perp_dir * perp_off
+    ball_pos = v3(pos_2d.x, pos_2d.y, FOOT_SOLE_Z + dz)
+
+    yaw = base_yaw + sgn * 1.4 * math.sin(2.0 * math.pi * s)
+    yaw_r = math.radians(yaw)
+    pole_x = sgn * 0.20 - math.sin(yaw_r) * 0.30
+    pole_y = -math.cos(yaw_r)
+    knee_pole = safe_norm(v3(pole_x, pole_y, 0.12))
+    return ball_pos, yaw, pitch, roll, knee_pole
+
+
+def _refine_gait_toe_flat(
+    rig: RigInfo,
+    wr: Dict[str, Matrix],
+    side: str,
+    s: float,
+    s_plant: float,
+    s_push: float,
+    ball_pos: Vector,
+    foot_yaw: float,
+    foot_pitch: float,
+    foot_roll: float,
+) -> None:
+    """Keep ToeBase strictly flat on floor during stance push-off and blend smoothly into swing."""
+    toe_name = "LeftToeBase" if side == "L" else "RightToeBase"
+    end_name = "LeftToe_End" if side == "L" else "RightToe_End"
+    in_stance = (s_plant <= s <= s_push)
+    if in_stance:
+        flat_w = 1.0 if foot_pitch >= 0.0 else 0.0
+    else:
+        s_rel = (s - s_push) % 1.0
+        flat_w = (1.0 - _gait_smoothstep(0.0, 0.08, s_rel)) if foot_pitch > 0.0 else 0.0
+    eff_pitch = lerp(foot_pitch, 0.0, flat_w)
+    eff_roll = lerp(foot_roll, foot_roll * 0.4, flat_w)
+    R_toe = (
+        Matrix.Rotation(math.radians(foot_yaw), 3, "Z")
+        @ Matrix.Rotation(math.radians(-eff_roll), 3, "Y")
+        @ Matrix.Rotation(math.radians(eff_pitch), 3, "X")
+    )
+    wr[toe_name] = R_toe @ rig.rest_R[toe_name]
+    wr[end_name] = wr[toe_name] @ rig.local_rest_R[end_name]
+
+
+def build_tactical_gait_clip(
+    rig: RigInfo,
+    total_frames: int,
+    ground_speed_mps: float,
+    travel_dir: Vector,
+    s_plant: float,
+    s_push: float,
+    swing_lift_z: float,
+    heel_strike_pitch: float,
+    pushoff_pitch: float,
+    l_base_xy: Tuple[float, float],
+    r_base_xy: Tuple[float, float],
+    l_base_yaw: float,
+    r_base_yaw: float,
+    hips_z_base: float,
+    hips_bob_amp: float,
+    hips_sway_amp: float,
+    hips_y_bias: float,
+    hips_pitch_base: float,
+    hips_yaw_base: float,
+    hips_yaw_amp: float,
+    hips_roll_amp: float,
+    spine_pitch_base: float,
+    spine_yaw_base: float,
+    spine_counter_yaw: float,
+    spine_counter_roll: float,
+    head_rot_base: Tuple[float, float, float],
+    rifle_fn,
+    swing_lat_arc_l: float = -0.012,
+    swing_lat_arc_r: float = 0.012,
+    lateral_mode: bool = False,
+    l_phase_offset: float = 0.0,
+    r_phase_offset: float = 0.5,
+    hips_bob_phase: float = -0.35,
+    enable_robe: bool = False,
+) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], float, List[float]]:
+    """Build a studio-grade, zero-slide, zero-hover 60 FPS tactical locomotion cycle."""
+    dur = total_frames / float(FPS)
+    two_pi = 2.0 * math.pi
+    l1_leg, l2_leg = rig.rest_len["LeftUpLeg"], rig.rest_len["LeftLeg"]
+    max_leg_reach = (l1_leg + l2_leg) * 0.978
+
+    def _eval_spec(u: float):
+        s_l = (u - l_phase_offset) % 1.0
+        s_r = (u - r_phase_offset) % 1.0
+        l_ball, l_yaw, l_pitch, l_roll, l_kp = eval_zero_slide_foot(
+            s_l, dur, ground_speed_mps, travel_dir, l_base_xy, l_base_yaw, "L",
+            s_plant=s_plant, s_push=s_push, swing_lift_z=swing_lift_z,
+            heel_strike_pitch=heel_strike_pitch, pushoff_pitch=pushoff_pitch,
+            swing_lat_arc=swing_lat_arc_l, lateral_mode=lateral_mode,
+        )
+        r_ball, r_yaw, r_pitch, r_roll, r_kp = eval_zero_slide_foot(
+            s_r, dur, ground_speed_mps, travel_dir, r_base_xy, r_base_yaw, "R",
+            s_plant=s_plant, s_push=s_push, swing_lift_z=swing_lift_z,
+            heel_strike_pitch=heel_strike_pitch, pushoff_pitch=pushoff_pitch,
+            swing_lat_arc=swing_lat_arc_r, lateral_mode=lateral_mode,
+        )
+
+        # Phase aligned with Left foot contact (s_l = 0 -> phi = 0; L midstance -> phi ~ pi/2)
+        phi = two_pi * s_l
+        phi2 = 2.0 * phi
+
+        # Natural inverted-pendulum pelvis vault:
+        # Lowest shortly after heel-strike (loading response), highest at midstance!
+        hips_z = hips_z_base - hips_bob_amp * math.cos(phi2 + hips_bob_phase)
+        hips_x = hips_sway_amp * math.sin(phi - 0.15)
+        hips_y = hips_y_bias - 0.010 * math.sin(phi2 - 0.40)
+
+        hips_pitch = hips_pitch_base + 1.2 * math.cos(phi2 + hips_bob_phase)
+        dyn_yaw = -hips_yaw_amp * math.cos(phi + 0.15)
+        hips_yaw = hips_yaw_base + dyn_yaw
+        hips_roll = -hips_roll_amp * math.sin(phi - 0.12)
+
+        # Spine counter-rotates with realistic ~15% phase lag to keep chest & rifle stable!
+        dyn_yaw_lag = -hips_yaw_amp * math.cos(phi - 0.18)
+        hips_roll_lag = -hips_roll_amp * math.sin(phi - 0.35)
+        spine_pitch = spine_pitch_base + 1.1 * math.cos(phi2 + hips_bob_phase - 0.35)
+        spine_yaw = spine_yaw_base - spine_counter_yaw * dyn_yaw_lag
+        spine_roll = -spine_counter_roll * hips_roll_lag
+
+        # Head VOR horizon stabilization (dead-straight forward with subtle organic absorption)
+        hp0, hy0, hr0 = head_rot_base
+        head_rot = (
+            hp0 + 0.55 * math.cos(phi2 + hips_bob_phase - 0.65),
+            hy0 + 0.65 * math.cos(phi - 0.25),
+            hr0 - 0.35 * math.sin(phi - 0.25),
+        )
+
+        # Reach-safety pelvis drop: NEVER let planted leg hyperextend off the floor!
+        hips_pos = v3(hips_x, hips_y, hips_z)
+        R_h = char_rot_matrix(hips_pitch, hips_yaw, hips_roll) @ rig.rest_R["Hips"]
+        for side_tag, ball, fyaw, fpitch, b2a, up_n in (
+            ("L", l_ball, l_yaw, l_pitch, rig.l_ball_to_ankle, "LeftUpLeg"),
+            ("R", r_ball, r_yaw, r_pitch, rig.r_ball_to_ankle, "RightUpLeg"),
+        ):
+            if ball.z <= FOOT_SOLE_Z + 0.006:
+                R_fd = Matrix.Rotation(math.radians(fyaw), 3, "Z") @ Matrix.Rotation(math.radians(fpitch), 3, "X")
+                ank_t = ball + R_fd @ b2a
+                hip_h = hips_pos + R_h @ rig.local_head_offset[up_n]
+                dist_a = (ank_t - hip_h).length
+                if dist_a > max_leg_reach:
+                    # Drop pelvis cleanly so stance ankle sits dead-on target
+                    hips_pos = v3(hips_pos.x, hips_pos.y, hips_pos.z - (dist_a - max_leg_reach) * 1.18)
+
+        # Upper-body DC-15S carriage evaluated at current stride phase
+        r_cfg = rifle_fn(u, phi, hips_pos)
+        spec = make_pose(
+            hips_pos=hips_pos,
+            hips_rot=(hips_pitch, hips_yaw, hips_roll),
+            spine_rot=(spine_pitch, spine_yaw, spine_roll),
+            head_rot=head_rot,
+            head_world_lock=True,
+            l_foot=l_ball, l_foot_yaw=l_yaw, l_foot_pitch=l_pitch, l_foot_roll=l_roll, l_knee_pole=l_kp,
+            r_foot=r_ball, r_foot_yaw=r_yaw, r_foot_pitch=r_pitch, r_foot_roll=r_roll, r_knee_pole=r_kp,
+            toe_flat=True,
+            arm_mode="rifle_2h",
+            rifle_pos=r_cfg["rifle_pos"],
+            rifle_dir=safe_norm(r_cfg["rifle_dir"]),
+            rifle_up=safe_norm(r_cfg.get("rifle_up", UP)),
+            rifle_fore_dist=r_cfg.get("rifle_fore_dist", 0.296),
+            r_elbow_pole=safe_norm(r_cfg.get("r_elbow_pole", v3(-0.84, 0.26, -0.47))),
+            l_elbow_pole=safe_norm(r_cfg.get("l_elbow_pole", v3(0.76, 0.20, -0.62))),
+            shrug=r_cfg.get("shrug", 0.18),
+            r_fingers="grip_rifle_r",
+            l_fingers="grip_rifle_l",
+        )
+        return spec, (s_l, l_ball, l_yaw, l_pitch, l_roll), (s_r, r_ball, r_yaw, r_pitch, r_roll)
+
+    frames: List[Tuple[Vector, Dict[str, Matrix]]] = []
+    spec_warm, _, _ = _eval_spec((total_frames - 1) / float(total_frames))
+    _, prev_wr = solve_pose_spec(rig, spec_warm)
+
+    for fr in range(total_frames):
+        u = fr / float(total_frames)
+        spec, l_info, r_info = _eval_spec(u)
+        hp, wr = solve_pose_spec(rig, spec, prev_wr=prev_wr)
+        _refine_gait_toe_flat(rig, wr, "L", l_info[0], s_plant, s_push, *l_info[1:])
+        _refine_gait_toe_flat(rig, wr, "R", r_info[0], s_plant, s_push, *r_info[1:])
+        prev_wr = wr
+        frames.append((hp, wr))
+
+    frames.append((frames[0][0].copy(), {k: v.copy() for k, v in frames[0][1].items()}))
+    simulate_robe_bones(rig, frames, loop=True, enable_robe=enable_robe)
+    # Exact footstep timestamps right at s_plant for L and R
+    fs_l = round(((l_phase_offset + s_plant) % 1.0) * dur, 3)
+    fs_r = round(((r_phase_offset + s_plant) % 1.0) * dur, 3)
+    footsteps = sorted([fs_l, fs_r])
+    ensure_exact_loop_seam(rig, frames)
+    return frames, FOOT_SOLE_Z, footsteps
 
 
 

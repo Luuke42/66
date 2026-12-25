@@ -51,8 +51,8 @@ VARIANT = "trooper"
 
 # 38 frames @ 60 FPS = 0.6333 s (exact match to baseline & trooper_controller.gd MELEE_DURATION=0.62 s)
 TOTAL_FRAMES = 38
-# Exact DC-15S two-handed carbine fore-grip spacing along barrel axis
-RIFLE_FORE_DIST = 0.270
+# Exact DC-15S two-handed carbine fore-grip spacing (~0.264 m palm-to-palm)
+RIFLE_FORE_DIST = 0.296
 
 
 # ---------------------------------------------------------------------------

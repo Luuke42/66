@@ -43,6 +43,7 @@ const THROWN_LETHAL_SPEED := 6.5
 const THROWN_DAMAGE_BASE_SPEED := 4.0
 const THROWN_DAMAGE_PER_MPS := 16.0
 const FORCE_THROW_WALL_LETHAL_SPEED := 12.5
+const TROOPER_FORCE_THROW_MAX_DAMAGE := 55.0
 const FORCE_GRAB_SLAM_SPEED := 5.5
 const FALL_DAMAGE_MIN_HEIGHT := 2.0
 const FALL_DAMAGE_LETHAL_HEIGHT := 5.2
@@ -152,6 +153,7 @@ var _force_aura: ForceGripAura = null
 var _thrown_peak_y: float = 0.0
 var _wall_impact_taken: bool = false
 var _fall_impact_taken: bool = false
+var _throw_damage_taken: float = 0.0
 var _dead_floor_thud_done: bool = false
 var _hitstop_timer: float = 0.0
 var _anim_speed_before_hitstop: float = 1.0
@@ -984,6 +986,7 @@ func apply_force_impulse(vel: Vector3, source: Node = null) -> void:
 	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y) if was_suspended else global_position.y
 	_wall_impact_taken = false
 	_fall_impact_taken = false
+	_throw_damage_taken = 0.0
 	_dead_floor_thud_done = false
 	stun_timer = 0.0
 	is_sprinting = false
@@ -1098,6 +1101,7 @@ func _enter_force_suspension(holder: Node3D) -> void:
 	_thrown_peak_y = global_position.y
 	_wall_impact_taken = false
 	_fall_impact_taken = false
+	_throw_damage_taken = 0.0
 	_dead_floor_thud_done = false
 	_attach_force_aura()
 	_on_force_state_changed()
@@ -1118,6 +1122,7 @@ func _release_from_force(throw_vel: Vector3) -> void:
 	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
 	_wall_impact_taken = false
 	_fall_impact_taken = false
+	_throw_damage_taken = 0.0
 	_dead_floor_thud_done = false
 	force_state_changed.emit(false, false)
 	_on_force_state_changed()
@@ -1163,7 +1168,8 @@ func _process_force_suspended(delta: float) -> void:
 			var into := pre_vel.dot(-n)
 			if into < FORCE_GRAB_SLAM_SPEED:
 				continue
-			var slam_dmg := max_health if into >= 10.5 else clampf((into - 3.5) * 14.5, 25.0, max_health)
+			var raw_slam_dmg := max_health if into >= 10.5 else clampf((into - 3.5) * 14.5, 25.0, max_health)
+			var slam_dmg := minf(raw_slam_dmg, TROOPER_FORCE_THROW_MAX_DAMAGE) if team == "trooper" else raw_slam_dmg
 			var pos := col.get_position()
 			_impact_cooldown = 0.25
 			var other := col.get_collider() as CharacterBase
@@ -1298,16 +1304,18 @@ func _process_thrown_ragdoll(delta: float) -> void:
 		or (pre_speed >= THROWN_LETHAL_SPEED and dv1 >= 5.0 and not is_pure_floor_hit)
 	if _impact_cooldown <= 0.0 and wall_trigger:
 		var impact := maxf(maxf(dv1, dv2 * 0.9), maxf(pre_speed, pre_speed2) * 0.92)
-		var dmg := max_health if impact >= FORCE_THROW_WALL_LETHAL_SPEED else clampf((impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS, 25.0, max_health)
+		var raw_dmg := max_health if impact >= FORCE_THROW_WALL_LETHAL_SPEED else clampf((impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS, 25.0, max_health)
+		var dmg := _cap_force_throw_damage(raw_dmg)
 		_wall_impact_taken = true
 		_impact_cooldown = 0.22
-		VfxManager.spawn_spark_burst(hips_pos, Color(0.85, 0.82, 0.78), 12)
-		AudioManager.play_3d("melee_bash", hips_pos, -2.5)
-		if camera_rig != null:
-			camera_rig.add_shake(0.5)
-		thrown_impact.emit(impact, dmg)
-		set_pending_damage_kind("force")
-		apply_damage(dmg, thrower, hips_pos, Vector3.ZERO)
+		if dmg > 0.0:
+			VfxManager.spawn_spark_burst(hips_pos, Color(0.85, 0.82, 0.78), 12)
+			AudioManager.play_3d("melee_bash", hips_pos, -2.5)
+			if camera_rig != null:
+				camera_rig.add_shake(0.5)
+			thrown_impact.emit(impact, dmg)
+			set_pending_damage_kind("force")
+			apply_damage(dmg, thrower, hips_pos, Vector3.ZERO)
 		if is_dead:
 			_ragdoll_vel_prev2 = _ragdoll_prev_vel
 			_ragdoll_prev_vel = cur_vel
@@ -1321,17 +1329,18 @@ func _process_thrown_ragdoll(delta: float) -> void:
 		if vel_arrested and (drop_h >= FALL_DAMAGE_MIN_HEIGHT or down_spd >= THROWN_LETHAL_SPEED):
 			var h_dmg := ((drop_h - 1.4) / (FALL_DAMAGE_LETHAL_HEIGHT - 1.4)) * max_health if drop_h >= FALL_DAMAGE_MIN_HEIGHT else 0.0
 			var v_dmg := (down_spd - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS if down_spd >= THROWN_LETHAL_SPEED else 0.0
-			var fall_dmg := clampf(maxf(h_dmg, v_dmg), 20.0, max_health)
+			var fall_dmg := _cap_force_throw_damage(clampf(maxf(h_dmg, v_dmg), 20.0, max_health))
 			var fpos: Vector3 = floor_hit["position"]
 			_fall_impact_taken = true
-			VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 10)
-			AudioManager.play_3d("melee_bash", fpos, -3.0)
-			if camera_rig != null:
-				camera_rig.add_shake(0.38)
-			thrown_impact.emit(maxf(down_spd, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
-			if not is_dead:
-				set_pending_damage_kind("force")
-				apply_damage(fall_dmg, thrower, hips_pos, Vector3.ZERO)
+			if fall_dmg > 0.0:
+				VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 10)
+				AudioManager.play_3d("melee_bash", fpos, -3.0)
+				if camera_rig != null:
+					camera_rig.add_shake(0.38)
+				thrown_impact.emit(maxf(down_spd, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
+				if not is_dead:
+					set_pending_damage_kind("force")
+					apply_damage(fall_dmg, thrower, hips_pos, Vector3.ZERO)
 			if is_dead:
 				_ragdoll_vel_prev2 = _ragdoll_prev_vel
 				_ragdoll_prev_vel = cur_vel
@@ -1431,6 +1440,17 @@ func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
 	return stand_pos
 
 
+## Caps cumulative impact damage from a single Force throw on Clone Troopers so a healthy 100 HP
+## Trooper survives 1 full Force throw (~45 HP remaining) and falls cleanly on the 2nd Force throw.
+func _cap_force_throw_damage(raw_dmg: float) -> float:
+	if team != "trooper":
+		return raw_dmg
+	var budget := maxf(0.0, TROOPER_FORCE_THROW_MAX_DAMAGE - _throw_damage_taken)
+	var applied := minf(raw_dmg, budget)
+	_throw_damage_taken += applied
+	return applied
+
+
 func _check_thrown_impacts(pre_vel: Vector3) -> void:
 	var speed := pre_vel.length()
 	for i in get_slide_collision_count():
@@ -1448,15 +1468,16 @@ func _check_thrown_impacts(pre_vel: Vector3) -> void:
 				continue
 			var h_dmg := ((drop_h - 1.4) / (FALL_DAMAGE_LETHAL_HEIGHT - 1.4)) * max_health if drop_h >= FALL_DAMAGE_MIN_HEIGHT else 0.0
 			var v_dmg := (into - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS if into >= THROWN_LETHAL_SPEED else 0.0
-			var fall_dmg := clampf(maxf(h_dmg, v_dmg), 20.0, max_health)
+			var fall_dmg := _cap_force_throw_damage(clampf(maxf(h_dmg, v_dmg), 20.0, max_health))
 			_fall_impact_taken = true
-			VfxManager.spawn_spark_burst(pos + Vector3.UP * 0.06, Color(0.72, 0.66, 0.58), 10)
-			AudioManager.play_3d("melee_bash", pos, -3.0)
-			if camera_rig != null:
-				camera_rig.add_shake(0.38)
-			thrown_impact.emit(maxf(into, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
-			set_pending_damage_kind("force")
-			apply_damage(fall_dmg, thrower, pos, Vector3.ZERO)
+			if fall_dmg > 0.0:
+				VfxManager.spawn_spark_burst(pos + Vector3.UP * 0.06, Color(0.72, 0.66, 0.58), 10)
+				AudioManager.play_3d("melee_bash", pos, -3.0)
+				if camera_rig != null:
+					camera_rig.add_shake(0.38)
+				thrown_impact.emit(maxf(into, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
+				set_pending_damage_kind("force")
+				apply_damage(fall_dmg, thrower, pos, Vector3.ZERO)
 			return
 		# Walls, ceilings, props, characters: non-grazing hits count with full speed.
 		if _impact_cooldown > 0.0 or speed < THROWN_LETHAL_SPEED:
@@ -1464,20 +1485,23 @@ func _check_thrown_impacts(pre_vel: Vector3) -> void:
 		var impact := speed if into > speed * 0.25 else into
 		if impact < THROWN_LETHAL_SPEED:
 			continue
-		var dmg := max_health if impact >= FORCE_THROW_WALL_LETHAL_SPEED else clampf((impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS, 25.0, max_health)
+		var raw_dmg := max_health if impact >= FORCE_THROW_WALL_LETHAL_SPEED else clampf((impact - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS, 25.0, max_health)
+		var dmg := _cap_force_throw_damage(raw_dmg)
 		_wall_impact_taken = true
 		_impact_cooldown = 0.2
 		var other := col.get_collider() as CharacterBase
 		if other != null and other != thrower and not other.is_dead:
 			other.set_pending_damage_kind("force")
-			other.apply_damage(dmg * 0.75, thrower, pos, pre_vel * 0.45)
-		VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 12)
-		AudioManager.play_3d("melee_bash", pos, -2.5)
-		if camera_rig != null:
-			camera_rig.add_shake(0.5)
-		thrown_impact.emit(impact, dmg)
-		set_pending_damage_kind("force")
-		apply_damage(dmg, thrower, pos, Vector3.ZERO)
+			var domino_dmg := minf(raw_dmg * 0.55, TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else raw_dmg * 0.75
+			other.apply_damage(domino_dmg, thrower, pos, pre_vel * 0.45)
+		if dmg > 0.0:
+			VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 12)
+			AudioManager.play_3d("melee_bash", pos, -2.5)
+			if camera_rig != null:
+				camera_rig.add_shake(0.5)
+			thrown_impact.emit(impact, dmg)
+			set_pending_damage_kind("force")
+			apply_damage(dmg, thrower, pos, Vector3.ZERO)
 		return
 
 

@@ -238,9 +238,10 @@ static func _attach_modular_gear(model_root: Node3D, skel: Skeleton3D, profile: 
 	var t_ci := _legion_color_info(str(profile["torso_color"]))
 	var l_ci := _legion_color_info(str(profile["legs_color"]))
 
-	var h_accent: Color = Color(0.16, 0.17, 0.20) if bool(h_ci["is_shiny"]) else (h_ci["color"] as Color)
-	var t_accent: Color = Color(0.18, 0.19, 0.22) if bool(t_ci["is_shiny"]) else (t_ci["color"] as Color)
-	var l_accent: Color = Color(0.22, 0.23, 0.26) if bool(l_ci["is_shiny"]) else (l_ci["color"] as Color)
+	var h_accent: Color = Color(0.18, 0.19, 0.22) if bool(h_ci["is_shiny"]) else (h_ci["color"] as Color)
+	# Shiny White Pauldron uses authentic Episode III tactical light-slate grey (One Sixth Clones reference!)
+	var t_accent: Color = Color(0.56, 0.59, 0.63) if bool(t_ci["is_shiny"]) else (t_ci["color"] as Color)
+	var l_accent: Color = Color(0.24, 0.26, 0.29) if bool(l_ci["is_shiny"]) else (l_ci["color"] as Color)
 
 	# 1. Helmet Visor / Macrobinoculars / Rangefinder (rigidly bound to Head bone)
 	var visor_entry := GameConfig.find_entry(GameConfig.CLONE_VISOR_CATALOG, str(profile["visor"]))

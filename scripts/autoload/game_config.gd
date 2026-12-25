@@ -10,22 +10,25 @@ signal gameplay_input_block_changed(blocked: bool)
 const PROFILE_PATH := "user://jedi_profile.json"
 const SETTINGS_PATH := "user://settings.json"
 const PROFILE_SCHEMA_VERSION := 2
-const SETTINGS_SCHEMA_VERSION := 3
+const SETTINGS_SCHEMA_VERSION := 4
 const DEFAULT_TROOPER_KILL_TARGET := 50
 const TOTAL_JEDI_SLOTS := 4
 const TOTAL_TROOPER_SLOTS := 28
 const MIN_TROOPER_COUNT := 4
-const DEFAULT_TROOPER_COUNT := 4
+const DEFAULT_TROOPER_COUNT := 8
 const MAX_TROOPER_COUNT := 28
 
-## Weighted NPC Jedi lightsaber blade colors:
-## Blue 45%, Green 45%, Yellow 5%, Orange 4%, White 1%
+## Weighted NPC Jedi lightsaber blade colors (weights sum to 100):
+## Blue 45%, Green 45%, Yellow 5%, Orange 4%, White 1%.
+## Red & Magenta carry weight 0 (player-customizable without altering canon NPC Temple Jedi rolls).
 const BLADE_COLOR_WEIGHTS := [
-	{"id": "blue",   "name": "Guardian Blue",   "weight": 45, "color": Color(0.18, 0.56, 1.00)},
-	{"id": "green",  "name": "Consular Green",  "weight": 45, "color": Color(0.16, 0.96, 0.30)},
-	{"id": "yellow", "name": "Sentinel Yellow", "weight": 5,  "color": Color(1.00, 0.86, 0.14)},
-	{"id": "orange", "name": "Sunset Orange",   "weight": 4,  "color": Color(1.00, 0.42, 0.08)},
-	{"id": "white",  "name": "Ahsoka White",    "weight": 1,  "color": Color(0.92, 0.96, 1.00)},
+	{"id": "blue",    "name": "Guardian Blue",    "weight": 45, "color": Color(0.18, 0.56, 1.00)},
+	{"id": "green",   "name": "Consular Green",   "weight": 45, "color": Color(0.16, 0.96, 0.30)},
+	{"id": "yellow",  "name": "Sentinel Yellow",  "weight": 5,  "color": Color(1.00, 0.86, 0.14)},
+	{"id": "orange",  "name": "Sunset Orange",    "weight": 4,  "color": Color(1.00, 0.42, 0.08)},
+	{"id": "white",   "name": "Ahsoka White",     "weight": 1,  "color": Color(0.92, 0.96, 1.00)},
+	{"id": "magenta", "name": "Amethyst Magenta", "weight": 0,  "color": Color(0.94, 0.14, 0.74)},
+	{"id": "red",     "name": "Crimson Red",      "weight": 0,  "color": Color(0.98, 0.08, 0.08)},
 ]
 
 const HILT_CATALOG := [
@@ -100,7 +103,7 @@ const CLONE_LEGION_COLORS := [
 	{"id": "41st",            "name": "41st Green",       "color": Color(0.24, 0.42, 0.13), "is_shiny": false},
 	{"id": "327th",           "name": "327th Yellow",     "color": Color(0.82, 0.64, 0.08), "is_shiny": false},
 	{"id": "104th",           "name": "104th Grey",       "color": Color(0.32, 0.36, 0.41), "is_shiny": false},
-	{"id": "187th",           "name": "187th Purple",     "color": Color(0.38, 0.15, 0.48), "is_shiny": false},
+	{"id": "187th",           "name": "187th Purple",     "color": Color(0.36, 0.10, 0.44), "is_shiny": false},
 	{"id": "shadow",          "name": "Shadow Black",     "color": Color(0.09, 0.10, 0.12), "is_shiny": false},
 ]
 
@@ -135,10 +138,11 @@ const CLONE_LEGS_MARKINGS := [
 ]
 
 const CLONE_VISOR_CATALOG := [
-	{"id": "none",            "name": "None",             "path": ""},
-	{"id": "sun_visor",       "name": "Commander Visor",  "path": "res://assets/characters/clone_gear/clone_gear_sun_visor.glb"},
-	{"id": "macrobinoculars", "name": "Macrobinoculars",  "path": "res://assets/characters/clone_gear/clone_gear_macrobinoculars.glb"},
-	{"id": "rangefinder",     "name": "Rangefinder",      "path": "res://assets/characters/clone_gear/clone_gear_rangefinder.glb"},
+	{"id": "none",            "name": "None",                "path": ""},
+	{"id": "sun_visor",       "name": "Commander Visor",     "path": "res://assets/characters/clone_gear/clone_gear_sun_visor.glb"},
+	{"id": "sniper_visor",    "name": "Sniper Visor (Down)", "path": "res://assets/characters/clone_gear/clone_gear_sniper_visor.glb"},
+	{"id": "macrobinoculars", "name": "Sniper Visor (Up)",   "path": "res://assets/characters/clone_gear/clone_gear_macrobinoculars.glb"},
+	{"id": "rangefinder",     "name": "Rangefinder",         "path": "res://assets/characters/clone_gear/clone_gear_rangefinder.glb"},
 ]
 
 const CLONE_BACKPACK_CATALOG := [
@@ -503,6 +507,10 @@ func load_settings() -> void:
 			trooper_count = DEFAULT_TROOPER_COUNT
 		if quality_preset == "Ultra":
 			quality_preset = "Balanced"
+		migrated = true
+	if loaded_ver < 4:
+		if trooper_count == 4:
+			trooper_count = DEFAULT_TROOPER_COUNT
 		migrated = true
 	_clamp_settings()
 	if migrated:

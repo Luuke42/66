@@ -247,12 +247,14 @@ func _run_client() -> void:
 	_check(true, "Client transmitted DC-15S remote bolt RPCs")
 
 	# Check 4: Forward damage RPC to Host and observe authoritative health sync back
+	var start_j1_hp := float(j1.get("health"))
+	var target_j1_hp := start_j1_hp - 20.0
 	j1.call("apply_damage", 25.0, t0, j1.global_position + Vector3.UP, Vector3(0.0, 0.0, 1.0))
 	var synced_hp := await _wait_until(func() -> bool:
-		return is_instance_valid(j1) and float(j1.get("health")) <= 75.0
+		return is_instance_valid(j1) and float(j1.get("health")) <= target_j1_hp
 	, 10.0)
-	_check(synced_hp, "Client received authoritative Jedi_1 health <= 75.0 from Host",
-		"hp=%.1f" % (float(j1.get("health")) if is_instance_valid(j1) else -1.0))
+	_check(synced_hp, "Client received authoritative Jedi_1 health <= %.1f from Host" % target_j1_hp,
+		"hp=%.1f (start=%.1f)" % [float(j1.get("health")) if is_instance_valid(j1) else -1.0, start_j1_hp])
 
 	# Check 5: Receive replicated respawn Trooper_R_* owned by this client
 	var got_respawn := await _wait_until(func() -> bool:

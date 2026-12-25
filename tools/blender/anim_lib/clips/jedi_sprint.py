@@ -1,12 +1,14 @@
-"""Standalone 60 FPS Mixamo mocap clip module for Order 66: Fall of the Temple.
+"""Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: jedi_sprint (jedi)
-Forward-leaning fast one-handed Jedi sprint from 'Sword And Shield Run.fbx'
-(36 frames @ 60 FPS, seamless loop) with progressive torso lean and robe drag.
+Quaternius UAL 1 (CC0) 'Sprint_Loop' high-speed Jedi sprint (36 frames / 0.60 s
+@ 60 FPS, seamless loop) with forward torso lean, streaming rear-angled lightsaber,
+natural UAL1 pumping LeftArm, and zero-hover stance foot grounding.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Tuple
 
 from mathutils import Matrix, Vector
@@ -14,49 +16,60 @@ from mathutils import Matrix, Vector
 from anim_lib.core import (
     MixamoCache,
     RigInfo,
-    align_mocap_saber_2h,
-    char_rot_matrix,
-    ground_clip_feet,
-    simulate_robe_bones,
-    slerp_mat3,
-    smooth_clip_quats,
+    ensure_exact_loop_seam,
+    ground_mocap_stance_feet_ik,
+    layer_upper_body_on_mocap,
+    safe_norm,
+    v3,
 )
 
 CLIP_NAME = "jedi_sprint"
 VARIANT = "jedi"
 
+TOTAL_FRAMES = 36  # 0.600 s @ 60 FPS
+
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
-    frames = mixamo.load_retargeted(
-        "Sword And Shield Run.fbx",
-        target_frames=36,
-        yaw_offset_deg=0.0,
+    mc = mixamo.load_quaternius(
+        "Sprint_Loop",
+        pack="ual1",
+        target_frames=TOTAL_FRAMES,
         in_place=True,
         loop=True,
     )
-    R_head_target = char_rot_matrix(2.0, 0.0, 0.0) @ rig.rest_R["Head"]
-    for _, wr in frames:
-        for bn, w in (("Spine", 0.35), ("Spine1", 0.70), ("Spine2", 1.0)):
-            wr[bn] = char_rot_matrix(8.0 * w, 0.0, 0.0) @ wr[bn]
-        wr["Head"] = slerp_mat3(wr["Head"], R_head_target, 0.45)
-        if "HeadTop_End" in rig.local_rest_R:
-            wr["HeadTop_End"] = wr["Head"] @ rig.local_rest_R["HeadTop_End"]
+    ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.085, max_side_lift_fix=0.110)
 
-    align_mocap_saber_2h(
+    def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
+        ph_a = phase - 0.30
+        return {
+            "head_rot": (3.0, 0.0, 0.0),
+            "arm_mode": "saber_1h_mocap_l",
+            "hilt_pos": v3(
+                -0.365 + 0.028 * math.sin(ph_a),
+                0.065 - 0.080 * math.cos(ph_a),
+                0.960 - 0.020 * math.cos(2.0 * ph_a),
+            ),
+            "blade_dir": safe_norm(v3(
+                -0.56 - 0.05 * math.sin(ph_a),
+                0.76 - 0.06 * math.cos(ph_a),
+                -0.33 + 0.06 * math.cos(ph_a),
+            )),
+            "hilt_palm_hint": safe_norm(v3(0.44, 0.38, -0.81)),
+            "r_elbow_pole": safe_norm(v3(-0.52, 0.56, -0.64)),
+            "shrug": 0.18,
+            "r_fingers": "grip_saber",
+            "l_fingers": "relaxed",
+        }
+
+    frames, min_z, footsteps = layer_upper_body_on_mocap(
         rig,
-        frames,
-        mode="right_orient_only",
-        r_finger_preset="grip_saber",
-        l_release_preset="relaxed",
-    )
-    smooth_clip_quats(
-        rig,
-        frames,
+        mc,
+        _upper_fn,
+        spine_lean_pitch=6.5,
+        enable_robe=True,
+        ground_mode="cycle_shift",
+        wind_back=22.0,
         loop=True,
-        strength=0.45,
-        passes=2,
-        bone_filter={"LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase", "RightHand"},
     )
-    simulate_robe_bones(rig, frames, loop=True, enable_robe=True, wind_back=22.0)
-    min_z, footsteps = ground_clip_feet(rig, frames, mode="cycle_shift")
-    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z}
+    ensure_exact_loop_seam(rig, frames)
+    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z, "ground_speed_mps": 4.75}

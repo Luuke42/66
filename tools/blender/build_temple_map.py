@@ -3089,14 +3089,33 @@ def build_shared_materials(tex: TextureLibrary) -> dict[str, bpy.types.Material]
         ),
         "fountain_water": make_pbr_material(
             "Mat_FountainWater",
-            base_color=(0.03, 0.19, 0.27, 1.0),
-            roughness=0.05,
+            base_color=(0.025, 0.21, 0.29, 1.0),
+            roughness=0.04,
             metallic=0.08,
-            emission_color=(0.03, 0.18, 0.26, 1.0),
-            emission_strength=0.18,
+            emission_color=(0.04, 0.24, 0.34, 1.0),
+            emission_strength=0.28,
             alpha_blend=True,
-            alpha_value=0.84,
+            alpha_value=0.78,
             double_sided=True,
+        ),
+        "fountain_water_cascade": make_pbr_material(
+            "Mat_FountainWaterCascade",
+            base_color=(0.46, 0.86, 0.96, 1.0),
+            roughness=0.04,
+            metallic=0.05,
+            emission_color=(0.30, 0.78, 0.94, 1.0),
+            emission_strength=0.42,
+            alpha_blend=True,
+            alpha_value=0.38,
+            double_sided=True,
+        ),
+        "fountain_uplight_aqua": make_pbr_material(
+            "Mat_FountainUplightAqua",
+            base_color=(0.14, 0.84, 0.96, 1.0),
+            roughness=0.14,
+            metallic=0.02,
+            emission_color=(0.10, 0.78, 0.94, 1.0),
+            emission_strength=4.2,
         ),
         "blast_door": make_pbr_material("Mat_BlastDoor", tex.maps["blast_door"], roughness=0.40, metallic=0.18, normal_strength=1.1),
         "scorched_stone": make_pbr_material(
@@ -3430,7 +3449,7 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
     bm_step_vis = bmesh.new()
     bm_step_col = bmesh.new()
     for sx in (-1.0, 1.0):
-        for cy_step, w_step in ((0.0, 7.6), (-31.0, 5.2), (31.0, 5.2)):
+        for cy_step, w_step in ((0.0, 5.6), (-31.0, 5.2), (31.0, 5.2)):
             bm_add_stair_flight(
                 bm_step_vis,
                 bm_step_col,
@@ -3632,8 +3651,8 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 13.60), span_x=span, rise_z=min(2.10, span * 0.40), depth_y=0.58, thickness=0.30, axis="Y", segments=24, mat_idx=5)
             bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 22.15), span_x=span, rise_z=min(2.50, span * 0.44), depth_y=0.64, thickness=0.38, axis="Y", segments=24, mat_idx=5)
 
-        # 8 Monumental Antique-Bronze Jedi Master Statues (4 per side)
-        for stat_y in (-23.0, -9.0, 9.0, 23.0):
+        # 8 Monumental Antique-Bronze Jedi Master Statues (4 per side, cleanly clear of stairs Y=±[21.5..31.0] & columns!)
+        for stat_y in (-17.5, -9.0, 9.0, 17.5):
             face_yaw = 0.0 if side < 0.0 else math.pi
             bm_add_sculpted_jedi_statue(
                 bm_balc,
@@ -5295,12 +5314,16 @@ def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
     )
     # Open arched upper vestibule portal directly at the top of the stairs into NW Reflection Cloister!
     vest_y = HOLO_CY + 8.65  # Y = 17.85
-    # Open jambs & curved arch ring (removed opaque backing so players walk straight through!)
-    for sx in (-1.38, 1.38):
+    # Seamless upper vestibule threshold landing slab bridging Map Room stair (Y=17.55) to North wall face (Y=18.70) at Z=1.82
+    bm_add_box(bm_amph, (HOLO_CX, 18.06, 0.91), (2.96, 1.32, 1.82), bevel=0.03, mat_idx=1)
+    bm_add_box(bm_amph, (HOLO_CX, 18.06, 1.825), (2.86, 1.24, 0.02), bevel=0.005, mat_idx=2)
+    bm_add_box(bm_amph_col, (HOLO_CX, 18.06, 0.91), (2.96, 1.32, 1.82), bevel=0.0, mat_idx=0)
+    # Open jambs & curved arch ring (2.84m clear width matching West Sanctum NW stair!)
+    for sx in (-1.63, 1.63):
         bm_add_box(bm_amph, (HOLO_CX + sx, vest_y - 0.12, 1.82 + 1.55), (0.42, 0.72, 3.10), bevel=0.04, mat_idx=1)
         bm_add_box(bm_amph_col, (HOLO_CX + sx, vest_y - 0.12, 1.82 + 1.55), (0.42, 0.72, 3.10), bevel=0.0, mat_idx=0)
-    bm_add_arch_rib(bm_amph, (HOLO_CX, vest_y - 0.22, 1.82 + 2.35), 2.55, 0.96, 0.62, 0.36, axis="X", segments=24, mat_idx=1)
-    bm_add_arch_rib(bm_amph, (HOLO_CX, vest_y - 0.26, 1.82 + 2.35), 2.42, 0.90, 0.16, 0.10, axis="X", segments=24, mat_idx=2)
+    bm_add_arch_rib(bm_amph, (HOLO_CX, vest_y - 0.22, 1.82 + 2.35), 2.86, 0.98, 0.62, 0.36, axis="X", segments=24, mat_idx=1)
+    bm_add_arch_rib(bm_amph, (HOLO_CX, vest_y - 0.26, 1.82 + 2.35), 2.74, 0.92, 0.16, 0.10, axis="X", segments=24, mat_idx=2)
 
     # 4. Smooth Curved Semicircular Amphitheater Perimeter Wall + Tall Dark Piers + Razor-Thin White Vertical Light Slits + Warm Base Cove!
     # Curved outer amphitheater drum wall (clamped nicely inside X=[-41.7, -14.3], Y=[0.6, 18.0]!)
@@ -5317,7 +5340,7 @@ def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
         x0, y0, _ = w_pts[i]
         x1, y1, _ = w_pts[i + 1]
         # Skip curved wall directly across the recessed arched vestibule doorway at top of stairs!
-        if abs(0.5 * (x0 + x1) - HOLO_CX) < 1.35 and 0.5 * (y0 + y1) > 17.2:
+        if abs(0.5 * (x0 + x1) - HOLO_CX) < 1.58 and 0.5 * (y0 + y1) > 17.1:
             continue
         seg_v = Vector((x1 - x0, y1 - y0, 0.0))
         slen = seg_v.length
@@ -5501,14 +5524,14 @@ def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
     for ay_w in (-13.0, -6.5):
         bm_add_box(bm_walls, (-42.35, ay_w, 8.075), (0.70, 2.5, 7.85), bevel=0.02, mat_idx=8)
         bm_add_box(bm_walls_col, (-42.35, ay_w, 8.075), (0.70, 2.5, 7.85), bevel=0.0, mat_idx=0)
-    # North Wall (Y=+18.0): split at X=[-29.3,-26.7], Z=[1.82, 5.10] for Holomap staircase -> NW Reflection Cloister
-    for x0, x1 in ((-42.4, -29.3), (-26.7, -13.6)):
+    # North Wall (Y=+18.0): split at X=[-29.45,-26.55] (2.9m clear), Z=[1.82, 5.10] for Holomap staircase -> NW Reflection Cloister
+    for x0, x1 in ((-42.4, -29.45), (-26.55, -13.6)):
         bm_add_box(bm_walls, (0.5 * (x0 + x1), 18.35, 6.0), (x1 - x0, 0.70, 12.0), bevel=0.02, mat_idx=1)
         bm_add_box(bm_walls_col, (0.5 * (x0 + x1), 18.35, 6.0), (x1 - x0, 0.70, 12.0), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_walls, (-28.0, 18.35, 0.91), (2.7, 0.70, 1.82), bevel=0.02, mat_idx=1)
-    bm_add_box(bm_walls_col, (-28.0, 18.35, 0.91), (2.7, 0.70, 1.82), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_walls, (-28.0, 18.35, 8.55), (2.7, 0.70, 6.90), bevel=0.02, mat_idx=1)
-    bm_add_box(bm_walls_col, (-28.0, 18.35, 8.55), (2.7, 0.70, 6.90), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (-28.0, 18.35, 0.91), (3.0, 0.70, 1.82), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (-28.0, 18.35, 0.91), (3.0, 0.70, 1.82), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (-28.0, 18.35, 8.55), (3.0, 0.70, 6.90), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (-28.0, 18.35, 8.55), (3.0, 0.70, 6.90), bevel=0.0, mat_idx=0)
     # South Wall (Y=-18.0): split at X=[-25.9,-23.1], Z=[0, 4.15] into SW Shadow Gallery
     for x0, x1 in ((-42.4, -25.9), (-23.1, -13.6)):
         bm_add_box(bm_walls, (0.5 * (x0 + x1), -18.35, 3.0), (x1 - x0, 0.70, 6.0), bevel=0.02, mat_idx=8)
@@ -6088,6 +6111,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         mats["terrace_bollard_glass"], # 17 Recessed warm-amber fluted lantern & backlit lancet glass
         mats["antique_bronze"],        # 18 Sculpted Coruscant antique-bronze crest, sconces & bollards
         mats["fountain_water"],        # 19 West Memorial Courtyard reflection basin water
+        mats["fountain_uplight_aqua"], # 20 Underwater aqua crystal fountain uplight accents
     ]
 
     # -------------------------------------------------------------------------
@@ -6097,6 +6121,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     bm_deck_col = bmesh.new()
     bm_st_vis = bmesh.new()
     bm_st_col = bmesh.new()
+    bm_terrace_water = bmesh.new()
 
     # Main exterior wet-stone terrace deck Z=0.0 (widened X: [-32, +32], shifted Y: [-60, -38]) + cantilevered sub-plinth
     bm_add_box(bm_deck, (0.0, -49.0, -0.55), (64.4, 22.4, 1.10), bevel=0.08, mat_idx=0)
@@ -6597,16 +6622,27 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     bm_add_box(bm_deck_col, (-60.0, -59.0, -0.55), (24.4, 26.4, 1.10), bevel=0.0, mat_idx=0)
     for px_w in (-68.0, -52.0):
         bm_add_box(bm_deck, (px_w, -68.0, -18.0), (2.8, 2.8, 28.0), bevel=0.14, mat_idx=1)
-    bm_add_box(bm_deck, (-60.0, -59.0, 0.14), (11.6, 7.0, 0.28), bevel=0.04, mat_idx=2)
-    bm_add_box(bm_deck, (-60.0, -59.0, 0.19), (10.6, 6.0, 0.24), bevel=0.0, mat_idx=19)
-    bm_add_box(bm_deck, (-60.0, -59.0, 0.125), (3.4, 3.4, 0.25), bevel=0.05, mat_idx=8)
-    bm_add_box(bm_deck_col, (-60.0, -59.0, 0.14), (11.6, 7.0, 0.28), bevel=0.0, mat_idx=0)
-    bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (-60.0, -59.0, 0.25), -math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.50)
+    # Triple-A West Memorial Courtyard Reflection Fountain (-60.0, -59.0) with chamfered stepped stone & bronze curbing,
+    # underwater warm amber & aqua uplight strips, twin flanking bronze lotus cascades, and animated 3D water jets!
+    _bm_add_terrace_memorial_fountain(
+        bm_deck,
+        bm_deck_col,
+        bm_terrace_water,
+        center_xy=(-60.0, -59.0),
+        mat_stone=1,
+        mat_marble=8,
+        mat_slate=0,
+        mat_trim=2,
+        mat_bronze=18,
+        mat_amber=17,
+        mat_aqua=20,
+    )
+    bm_add_sculpted_jedi_statue(bm_deck, bm_deck_col, (-60.0, -59.0, 0.42), -math.pi * 0.5, mat_plinth=8, mat_bronze=18, mat_trim=2, scale=1.50)
     for cx_m, cy_m, sx_m, sy_m in (
         (-71.68, -59.0, 0.58, 26.2),
         (-64.0, -46.32, 16.0, 0.58),
         (-64.3, -71.68, 15.4, 0.58),
-        (-48.32, -64.0, 0.58, 16.0),
+        (-48.32, -62.9, 0.58, 13.8),  # Stops cleanly at Y=-69.8, 100% clear of West Sky-Bridge stair (Y=[-75.6,-70.4])!
     ):
         bm_add_box(bm_deck, (cx_m, cy_m, 0.42), (sx_m, sy_m, 0.84), bevel=0.05, mat_idx=1)
         bm_add_box(bm_deck, (cx_m, cy_m, 0.88), (sx_m + 0.10, sy_m + 0.10, 0.10), bevel=0.025, mat_idx=2)
@@ -6686,12 +6722,19 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("Terrace_Deck-colonly", bm_deck_col, material=mats["collider"], hide_render=True)
     finalize_bmesh_object("Terrace_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("Terrace_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object(
+        "Terrace_FountainWater",
+        bm_terrace_water,
+        materials=[mats["fountain_water"], mats["fountain_water_cascade"]],
+        smooth_angle_deg=180.0,
+        uv_scale=None,
+    )
 
-    # Exterior breach rubble flanking the widened South entrance apron (keeping X=[-3.8, +3.8] clear!)
+    # Exterior breach rubble flanking the widened South entrance apron (keeping X=[-3.8, +3.8] & Entrance Steps Y=-42 clear!)
     bm_ext_rub = bmesh.new()
     bm_ext_rub_col = bmesh.new()
     ext_rubble_clusters = [
-        (-6.2, -41.2, 0.40, 0.88),
+        (-7.8, -40.2, 0.40, 0.80),
         (6.0, -40.8, 0.40, 0.84),
         (-9.8, -43.4, 0.00, 1.05),
         (9.6, -43.0, 0.00, 1.00),
@@ -7002,52 +7045,872 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
 # =============================================================================
 
 
+def _bm_add_water_pool_surface(
+    bm_water: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    z: float,
+    rx: float,
+    ry: float | None = None,
+    segments: int = 48,
+    mat_idx: int = 0,
+    inner_rx: float = 0.0,
+    inner_ry: float | None = None,
+    octagonal_chamfer: float = 0.0,
+) -> None:
+    """Build a smooth subdivided water pool/annulus surface with centered [0,1] planar UVs for concentric ripples."""
+    cx, cy = center_xy
+    ry = rx if ry is None else ry
+    uv_layer = bm_water.loops.layers.uv.verify()
+
+    def _perim_pt(ang: float, sx: float, sy: float) -> tuple[float, float]:
+        if octagonal_chamfer > 0.0:
+            # Smoothly project onto a chamfered elongated octagon perimeter
+            ca, sa = math.cos(ang), math.sin(ang)
+            c_lim = max(0.25, 1.0 - octagonal_chamfer)
+            # Distance to horizontal/vertical sides and 45-deg bevels
+            t_x = sx / max(1e-5, abs(ca))
+            t_y = sy / max(1e-5, abs(sa))
+            # Diagonal line: |x|/sx + |y|/sy = 1 + c_lim
+            t_d = (1.0 + c_lim) / max(1e-5, abs(ca) / sx + abs(sa) / sy)
+            t = min(t_x, t_y, t_d)
+            return (ca * t, sa * t)
+        return (math.cos(ang) * sx, math.sin(ang) * sy)
+
+    def _set_uv(face: bmesh.types.BMFace) -> None:
+        for lp in face.loops:
+            u = 0.5 + (lp.vert.co.x - cx) / max(1e-4, 2.0 * rx)
+            v = 0.5 + (lp.vert.co.y - cy) / max(1e-4, 2.0 * ry)
+            lp[uv_layer].uv = (u, v)
+
+    if inner_rx > 1e-4:
+        inner_ry = inner_rx if inner_ry is None else inner_ry
+        ring_fracs = [0.0, 0.34, 0.68, 1.0]
+        rings = []
+        for frac in ring_fracs:
+            srx = inner_rx + (rx - inner_rx) * frac
+            sry = inner_ry + (ry - inner_ry) * frac
+            ring = []
+            for s in range(segments):
+                ang = 2.0 * math.pi * s / segments
+                px, py = _perim_pt(ang, srx, sry)
+                ring.append(bm_water.verts.new((cx + px, cy + py, z)))
+            rings.append(ring)
+        for ri in range(len(rings) - 1):
+            r0, r1 = rings[ri], rings[ri + 1]
+            for s in range(segments):
+                sn = (s + 1) % segments
+                try:
+                    f = bm_water.faces.new((r0[s], r1[s], r1[sn], r0[sn]))
+                    f.material_index = mat_idx
+                    f.smooth = True
+                    _set_uv(f)
+                except ValueError:
+                    pass
+    else:
+        v_ctr = bm_water.verts.new((cx, cy, z))
+        ring_fracs = [0.24, 0.52, 0.78, 1.0]
+        rings = []
+        for frac in ring_fracs:
+            ring = []
+            for s in range(segments):
+                ang = 2.0 * math.pi * s / segments
+                px, py = _perim_pt(ang, rx * frac, ry * frac)
+                ring.append(bm_water.verts.new((cx + px, cy + py, z)))
+            rings.append(ring)
+        # Inner triangle fan
+        r_in = rings[0]
+        for s in range(segments):
+            sn = (s + 1) % segments
+            try:
+                f = bm_water.faces.new((v_ctr, r_in[s], r_in[sn]))
+                f.material_index = mat_idx
+                f.smooth = True
+                _set_uv(f)
+            except ValueError:
+                pass
+        for ri in range(len(rings) - 1):
+            r0, r1 = rings[ri], rings[ri + 1]
+            for s in range(segments):
+                sn = (s + 1) % segments
+                try:
+                    f = bm_water.faces.new((r0[s], r1[s], r1[sn], r0[sn]))
+                    f.material_index = mat_idx
+                    f.smooth = True
+                    _set_uv(f)
+                except ValueError:
+                    pass
+
+
+def _bm_add_water_jet_arc(
+    bm_water: bmesh.types.BMesh,
+    p_start: tuple[float, float, float],
+    p_end: tuple[float, float, float],
+    apex_boost: float = 0.24,
+    r_start: float = 0.032,
+    r_end: float = 0.056,
+    length_segs: int = 16,
+    radial_segs: int = 24,
+    mat_idx: int = 1,
+) -> None:
+    """Loft a smooth 24-seg parabolic arching water jet with flow-aligned UVs (v=0 spout -> v=1 splash)."""
+    uv_layer = bm_water.loops.layers.uv.verify()
+    p0 = Vector(p_start)
+    p1 = Vector(p_end)
+    pts: list[Vector] = []
+    radii: list[float] = []
+    for i in range(length_segs + 1):
+        t = i / length_segs
+        xy = p0.lerp(p1, t)
+        # Quadratic gravity parabola peaking nicely near t~0.28 and plunging steeply at impact
+        z = (1.0 - t) * p0.z + t * p1.z + 4.0 * apex_boost * t * (1.0 - t)
+        pts.append(Vector((xy.x, xy.y, z)))
+        # Slight mist flare near bottom impact
+        radii.append(r_start + (r_end - r_start) * (t ** 1.35))
+
+    tangents: list[Vector] = []
+    for i in range(len(pts)):
+        if i == 0:
+            tv = pts[1] - pts[0]
+        elif i == len(pts) - 1:
+            tv = pts[-1] - pts[-2]
+        else:
+            tv = pts[i + 1] - pts[i - 1]
+        tangents.append(tv.normalized() if tv.length > 1e-6 else Vector((0.0, 0.0, -1.0)))
+
+    ref = Vector((0.0, 0.0, 1.0)) if abs(tangents[0].z) < 0.85 else Vector((1.0, 0.0, 0.0))
+    n = (ref - tangents[0] * ref.dot(tangents[0])).normalized()
+    b = tangents[0].cross(n).normalized()
+
+    rings: list[list[bmesh.types.BMVert]] = []
+    for i, (pt, rad) in enumerate(zip(pts, radii)):
+        t = tangents[i]
+        if i > 0:
+            prev_t = tangents[i - 1]
+            axis = prev_t.cross(t)
+            if axis.length > 1e-5:
+                ang = math.acos(max(-1.0, min(1.0, prev_t.dot(t))))
+                rot = Matrix.Rotation(ang, 3, axis.normalized())
+                n = (rot @ n).normalized()
+                b = t.cross(n).normalized()
+        ring = []
+        for s in range(radial_segs):
+            phi = 2.0 * math.pi * s / radial_segs
+            ring.append(bm_water.verts.new(pt + (n * math.cos(phi) + b * math.sin(phi)) * rad))
+        rings.append(ring)
+
+    for i in range(length_segs):
+        r0, r1 = rings[i], rings[i + 1]
+        v0 = i / length_segs
+        v1 = (i + 1) / length_segs
+        for s in range(radial_segs):
+            sn = (s + 1) % radial_segs
+            u0 = s / radial_segs
+            u1 = (s + 1) / radial_segs
+            try:
+                f = bm_water.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+                f.material_index = mat_idx
+                f.smooth = True
+                for lp, uv in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
+                    lp[uv_layer].uv = uv
+            except ValueError:
+                pass
+
+
+def _bm_add_waterfall_curtain(
+    bm_water: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    r_top: float,
+    z_top: float,
+    r_bot: float,
+    z_bot: float,
+    segments: int = 48,
+    v_segs: int = 10,
+    mat_idx: int = 1,
+    scallop_lobes: int = 8,
+    scallop_amp: float = 0.032,
+    u_tiles: float = 4.0,
+    ribbon_count: int = 8,
+    ribbon_fill: float = 0.56,
+    angle_offset: float = 0.0,
+) -> None:
+    """Build sculpted fluted parabolic waterfall ribbons spilling from scalloped bowl petals with flow-aligned UVs (v=0 top lip -> v=1 bottom splash)."""
+    cx, cy = center_xy
+    uv_layer = bm_water.loops.layers.uv.verify()
+    rib_segs = max(4, segments // max(1, ribbon_count))
+    pitch = (2.0 * math.pi) / max(1, ribbon_count)
+    half_arc = 0.5 * pitch * max(0.2, min(1.0, ribbon_fill))
+
+    for ri in range(max(1, ribbon_count)):
+        ang_c = angle_offset + ri * pitch
+        grid: list[list[bmesh.types.BMVert]] = []
+        for iv in range(v_segs + 1):
+            t = iv / v_segs
+            r_base = r_top + (r_bot - r_top) * (t ** 0.72) + 0.038 * math.sin(math.pi * t)
+            z = z_top - (z_top - z_bot) * (t ** 1.38)
+            row = []
+            for iu in range(rib_segs + 1):
+                fu = iu / rib_segs
+                # Slight natural narrowing/fluting as the water ribbon falls
+                arc_scale = 1.0 - 0.14 * t
+                ang = ang_c + (fu * 2.0 - 1.0) * half_arc * arc_scale
+                # Crown bulge at center of each ribbon for organic liquid volume
+                flute = 1.0 + scallop_amp * math.sin(math.pi * fu) * (1.0 - 0.4 * t)
+                rr = r_base * flute
+                row.append(bm_water.verts.new((cx + math.cos(ang) * rr, cy + math.sin(ang) * rr, z)))
+            grid.append(row)
+
+        for iv in range(v_segs):
+            v0 = iv / v_segs
+            v1 = (iv + 1) / v_segs
+            for iu in range(rib_segs):
+                u0 = (iu / rib_segs) * (u_tiles / max(1, ribbon_count) * 2.0)
+                u1 = ((iu + 1) / rib_segs) * (u_tiles / max(1, ribbon_count) * 2.0)
+                try:
+                    f = bm_water.faces.new((grid[iv][iu], grid[iv][iu + 1], grid[iv + 1][iu + 1], grid[iv + 1][iu]))
+                    f.material_index = mat_idx
+                    f.smooth = True
+                    for lp, uv in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
+                        lp[uv_layer].uv = uv
+                except ValueError:
+                    pass
+
+
+def _bm_add_scalloped_bowl(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    profile_rz: list[tuple[float, float, float]],
+    segments: int = 48,
+    lobes: int = 8,
+    mat_idx: int = 0,
+    cap_bottom: bool = False,
+    cap_top: bool = False,
+) -> None:
+    """Revolve an (r, z, scallop_amp) profile to carve an ornate lotus-petal fluted Temple catch basin."""
+    cx, cy = center_xy
+    rings: list[list[bmesh.types.BMVert]] = []
+    for r, z, amp in profile_rz:
+        ring = []
+        for s in range(segments):
+            ang = 2.0 * math.pi * s / segments
+            rr = r * (1.0 + amp * math.cos(lobes * ang))
+            ring.append(bm.verts.new((cx + math.cos(ang) * rr, cy + math.sin(ang) * rr, z)))
+        rings.append(ring)
+
+    for i in range(len(rings) - 1):
+        r0, r1 = rings[i], rings[i + 1]
+        for s in range(segments):
+            sn = (s + 1) % segments
+            try:
+                f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+                f.material_index = mat_idx
+                f.smooth = True
+            except ValueError:
+                pass
+    if cap_bottom and profile_rz[0][0] > 1e-4:
+        try:
+            f = bm.faces.new(list(reversed(rings[0])))
+            f.material_index = mat_idx
+        except ValueError:
+            pass
+    if cap_top and profile_rz[-1][0] > 1e-4:
+        try:
+            f = bm.faces.new(rings[-1])
+            f.material_index = mat_idx
+        except ValueError:
+            pass
+
+
+def _bm_add_fountain_lantern_pier(
+    bm: bmesh.types.BMesh,
+    pos_xy: tuple[float, float],
+    base_z: float,
+    mat_stone: int,
+    mat_bronze: int,
+    mat_trim: int,
+    mat_amber: int,
+    scale: float = 1.0,
+) -> None:
+    """Build a beveled travertine & bronze corner lantern pedestal with warm glowing amber core."""
+    px, py = pos_xy
+    s = scale
+    # Stepped chamfered stone pedestal base
+    bm_add_box(bm, (px, py, base_z + 0.10 * s), (0.64 * s, 0.64 * s, 0.20 * s), bevel=0.03 * s, mat_idx=mat_trim)
+    bm_add_box(bm, (px, py, base_z + 0.44 * s), (0.50 * s, 0.50 * s, 0.52 * s), bevel=0.035 * s, mat_idx=mat_stone)
+    bm_add_box(bm, (px, py, base_z + 0.74 * s), (0.58 * s, 0.58 * s, 0.10 * s), bevel=0.025 * s, mat_idx=mat_bronze)
+    # Sculpted bronze lantern cage & warm glowing amber core
+    bm_add_cylinder(bm, (px, py, base_z + 1.02 * s), 0.12 * s, 0.11 * s, 0.42 * s, segments=24, mat_idx=mat_amber)
+    for ci in range(4):
+        c_ang = ci * math.pi * 0.5 + math.pi * 0.25
+        bm_add_box(
+            bm,
+            (px + math.cos(c_ang) * 0.155 * s, py + math.sin(c_ang) * 0.155 * s, base_z + 1.02 * s),
+            (0.045 * s, 0.045 * s, 0.46 * s),
+            bevel=0.008 * s,
+            mat_idx=mat_bronze,
+            rot_euler=(0.0, 0.0, c_ang),
+        )
+    cap_prof = [
+        (0.22 * s, base_z + 1.24 * s),
+        (0.24 * s, base_z + 1.28 * s),
+        (0.16 * s, base_z + 1.36 * s),
+        (0.07 * s, base_z + 1.44 * s),
+        (0.02 * s, base_z + 1.54 * s),
+    ]
+    bm_add_revolved_profile(bm, (px, py), cap_prof, segments=24, mat_idx=mat_bronze)
+
+
+def _bm_add_spout_bracket(
+    bm: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    angle: float,
+    r_shaft: float,
+    z_bot: float,
+    r_spout: float,
+    z_spout: float,
+    mat_bronze: int,
+    mat_trim: int,
+) -> tuple[float, float, float]:
+    """Add a sculpted curved bronze scroll-rib bracket + 24-seg tubular water spout nozzle; returns spout tip xyz."""
+    cx, cy = center_xy
+    ca, sa = math.cos(angle), math.sin(angle)
+    # Sweeping curved scroll bracket under catch bowl
+    n_seg = 6
+    for i in range(n_seg):
+        t0 = i / n_seg
+        t1 = (i + 1) / n_seg
+        tm = 0.5 * (t0 + t1)
+        r0 = r_shaft + (r_spout - 0.10 - r_shaft) * (t0 ** 0.78)
+        r1 = r_shaft + (r_spout - 0.10 - r_shaft) * (t1 ** 0.78)
+        z0 = z_bot + (z_spout - 0.08 - z_bot) * (t0 ** 1.25)
+        z1 = z_bot + (z_spout - 0.08 - z_bot) * (t1 ** 1.25)
+        seg_len = math.hypot(r1 - r0, z1 - z0) + 0.03
+        pitch = math.atan2(z1 - z0, r1 - r0)
+        rm = 0.5 * (r0 + r1)
+        zm = 0.5 * (z0 + z1)
+        bm_add_box(
+            bm,
+            (cx + ca * rm, cy + sa * rm, zm),
+            (seg_len, 0.095 - 0.025 * tm, 0.095 - 0.02 * tm),
+            bevel=0.015,
+            mat_idx=mat_bronze,
+            rot_euler=(0.0, -pitch, angle),
+        )
+    # Sculpted projecting water-spout collar & nozzle lip (24 segs)
+    rot_spout = (0.0, math.radians(82.0), angle)
+    bm_add_cylinder(
+        bm,
+        (cx + ca * (r_spout - 0.05), cy + sa * (r_spout - 0.05), z_spout),
+        0.072,
+        0.052,
+        0.22,
+        segments=24,
+        mat_idx=mat_trim,
+        rot_euler=rot_spout,
+    )
+    bm_add_cylinder(
+        bm,
+        (cx + ca * (r_spout + 0.03), cy + sa * (r_spout + 0.03), z_spout + 0.01),
+        0.056,
+        0.044,
+        0.07,
+        segments=24,
+        mat_idx=mat_bronze,
+        rot_euler=rot_spout,
+    )
+    return (cx + ca * (r_spout + 0.06), cy + sa * (r_spout + 0.06), z_spout + 0.01)
+
+
+def _bm_add_terrace_memorial_fountain(
+    bm: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    bm_water: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    mat_stone: int,
+    mat_marble: int,
+    mat_slate: int,
+    mat_trim: int,
+    mat_bronze: int,
+    mat_amber: int,
+    mat_aqua: int,
+) -> None:
+    """Triple-A West Memorial Courtyard Reflection Basin with chamfered coping, uplights & twin bronze lotus cascades."""
+    cx, cy = center_xy
+    rx, ry = 5.90, 3.60
+    ch = 1.15
+    # 8 vertices of elongated chamfered octagonal reflection pool
+    verts_2d = [
+        (cx - rx + ch, cy - ry),
+        (cx + rx - ch, cy - ry),
+        (cx + rx, cy - ry + ch),
+        (cx + rx, cy + ry - ch),
+        (cx + rx - ch, cy + ry),
+        (cx - rx + ch, cy + ry),
+        (cx - rx, cy + ry - ch),
+        (cx - rx, cy - ry + ch),
+    ]
+    # Wet dark-slate submerged basin floor (Z=0.05) + perimeter underwater warm-amber & aqua uplight strips!
+    bm_add_box(bm, (cx, cy, 0.03), (rx * 2.0 - 0.5, ry * 2.0 - 0.5, 0.06), bevel=0.0, mat_idx=mat_slate)
+    for sy_u in (-1.0, 1.0):
+        bm_add_box(bm, (cx, cy + sy_u * (ry - 0.55), 0.075), (rx * 2.0 - 2.6, 0.14, 0.05), bevel=0.01, mat_idx=mat_aqua)
+        bm_add_box(bm, (cx, cy + sy_u * (ry - 0.85), 0.070), (rx * 2.0 - 3.2, 0.08, 0.04), bevel=0.0, mat_idx=mat_amber)
+    for sx_u in (-1.0, 1.0):
+        bm_add_box(bm, (cx + sx_u * (rx - 0.55), cy, 0.075), (0.14, ry * 2.0 - 2.6, 0.05), bevel=0.01, mat_idx=mat_aqua)
+
+    # Multi-tier beveled stone & bronze coping walls along all 8 chamfered perimeter sides
+    for i in range(8):
+        x0, y0 = verts_2d[i]
+        x1, y1 = verts_2d[(i + 1) % 8]
+        dx, dy = x1 - x0, y1 - y0
+        slen = math.hypot(dx, dy)
+        ang = math.atan2(dy, dx)
+        mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+        # Base travertine plinth step
+        bm_add_box(bm, (mx, my, 0.08), (slen + 0.24, 0.72, 0.16), bevel=0.03, mat_idx=mat_marble, rot_euler=(0.0, 0.0, ang))
+        # Main carved stone basin wall
+        bm_add_box(bm, (mx, my, 0.30), (slen + 0.12, 0.48, 0.34), bevel=0.035, mat_idx=mat_stone, rot_euler=(0.0, 0.0, ang))
+        # Molded pewter-bronze coping cap
+        bm_add_box(bm, (mx, my, 0.50), (slen + 0.22, 0.60, 0.09), bevel=0.025, mat_idx=mat_trim, rot_euler=(0.0, 0.0, ang))
+        bm_add_box(bm_col, (mx, my, 0.28), (slen + 0.16, 0.58, 0.58), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, ang))
+
+    # 4 Corner Sculpted Memorial Lantern Pedestals framing the reflection basin
+    for lx_c, ly_c in (
+        (cx - rx + ch * 0.5, cy - ry + ch * 0.5),
+        (cx + rx - ch * 0.5, cy - ry + ch * 0.5),
+        (cx + rx - ch * 0.5, cy + ry - ch * 0.5),
+        (cx - rx + ch * 0.5, cy + ry - ch * 0.5),
+    ):
+        _bm_add_fountain_lantern_pier(bm, (lx_c, ly_c), 0.0, mat_marble, mat_bronze, mat_trim, mat_amber, scale=0.88)
+
+    # Central stepped octagonal travertine & bronze memorial island pedestal (underneath the hero Jedi Master statue at Z=0.42)
+    bm_add_cylinder(bm, (cx, cy, 0.14), 2.15, 2.02, 0.28, segments=8, mat_idx=mat_trim, rot_euler=(0.0, 0.0, math.pi / 8.0))
+    bm_add_cylinder(bm, (cx, cy, 0.34), 1.92, 1.84, 0.16, segments=8, mat_idx=mat_marble, rot_euler=(0.0, 0.0, math.pi / 8.0))
+    bm_add_torus_ring(bm, (cx, cy, 0.08), 2.38, 0.045, major_segs=36, minor_segs=12, mat_idx=mat_aqua)
+    bm_add_box(bm_col, (cx, cy, 0.21), (3.8, 3.8, 0.42), bevel=0.0, mat_idx=0)
+
+    # Twin Flanking Sculpted Bronze Lotus Cascades at X = cx ± 3.55
+    for sx_f in (-1.0, 1.0):
+        fx = cx + sx_f * 3.55
+        fy = cy
+        bm_add_torus_ring(bm, (fx, fy, 0.08), 1.28, 0.04, major_segs=32, minor_segs=10, mat_idx=mat_aqua)
+        ped_p = [
+            (0.68, 0.04), (0.62, 0.24), (0.36, 0.48), (0.28, 0.92),
+            (0.36, 1.02), (0.86, 1.16), (0.92, 1.28), (0.84, 1.32),
+            (0.24, 1.24), (0.18, 1.72), (0.24, 1.78), (0.10, 1.98), (0.03, 2.22),
+        ]
+        bm_add_revolved_profile(bm, (fx, fy), ped_p, segments=32, mat_idx=mat_bronze)
+        bm_add_torus_ring(bm, (fx, fy, 1.29), 0.90, 0.04, major_segs=32, minor_segs=12, mat_idx=mat_trim)
+        bm_add_cylinder(bm_col, (fx, fy, 1.0), 0.90, 0.35, 2.0, segments=12, mat_idx=0)
+        # Catch bowl water + 8 fluted overflow waterfall ribbons + 4 spire jets landing cleanly INTO catch bowl + 4 lower rim spouts!
+        _bm_add_water_pool_surface(bm_water, (fx, fy), 1.25, 0.80, segments=28, mat_idx=0)
+        _bm_add_waterfall_curtain(bm_water, (fx, fy), 0.90, 1.28, 1.12, 0.33, segments=32, v_segs=8, mat_idx=1, scallop_lobes=8, scallop_amp=0.028, u_tiles=3.0, ribbon_count=8, ribbon_fill=0.46, angle_offset=0.0)
+        for k_j in range(4):
+            ang_j = k_j * math.pi * 0.5 + math.pi * 0.25
+            ca_j, sa_j = math.cos(ang_j), math.sin(ang_j)
+            # Upper spire jets arcing cleanly into the catch basin (zero rim clipping!)
+            p_sp = (fx + ca_j * 0.20, fy + sa_j * 0.20, 1.74)
+            p_ld = (fx + ca_j * 0.64, fy + sa_j * 0.64, 1.25)
+            _bm_add_water_jet_arc(bm_water, p_sp, p_ld, apex_boost=0.14, r_start=0.020, r_end=0.032, length_segs=12, radial_segs=24, mat_idx=1)
+            # Lower rim spouts arcing gracefully out into the reflection pool over the glowing aqua ring!
+            p_sp2 = (fx + ca_j * 0.92, fy + sa_j * 0.92, 1.26)
+            p_ld2 = (fx + ca_j * 1.36, fy + sa_j * 1.36, 0.33)
+            _bm_add_water_jet_arc(bm_water, p_sp2, p_ld2, apex_boost=0.16, r_start=0.022, r_end=0.038, length_segs=12, radial_segs=24, mat_idx=1)
+
+    # Main shimmering reflection pool surface (chamfered octagon)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 0.34, rx - 0.16, ry - 0.16, segments=48, mat_idx=0, octagonal_chamfer=0.26)
+
+
 def _bm_add_tiered_fountain(
     bm: bmesh.types.BMesh,
     bm_col: bmesh.types.BMesh,
+    bm_water: bmesh.types.BMesh,
     center_xy: tuple[float, float],
     mat_stone: int,
+    mat_slate: int,
+    mat_trim: int,
     mat_bronze: int,
-    mat_water: int,
-    radius_x: float = 4.6,
-    radius_y: float = 3.2,
+    mat_amber: int,
+    mat_aqua: int,
+    radius_x: float = 4.2,
+    radius_y: float = 2.8,
 ) -> None:
-    """Build a beveled recessed travertine reflection pool with a 32-seg sculpted bronze fountain."""
+    """
+    Triple-A Film-Reference Room of a Thousand Fountains Hero Monumental Fountain:
+      - Chamfered octagonal stepped travertine & slate basin curb with molded bronze coping
+      - 8 carved corner pier pedestals crowned with warm glowing amber Temple lanterns
+      - Submerged wet dark-slate basin floor with bronze mosaic rings & glowing aqua underwater uplights
+      - Monumental 3-tier carved marble & antique-bronze scalloped lotus centerpiece (48 segs)
+      - 8 radial sculpted bronze scroll brackets & tubular water spouts per tier
+      - 20 graceful 24-seg parabolic arching water jets + 2 shimmering 48-seg waterfall curtains
+    """
     cx, cy = center_xy
-    # Low beveled travertine perimeter basin curb walls (Z=0.0..0.44)
-    curb_h = 0.44
-    curb_t = 0.42
-    for sy in (-1.0, 1.0):
-        bm_add_box(bm, (cx, cy + sy * radius_y, curb_h * 0.5), (radius_x * 2.0 + curb_t, curb_t, curb_h), bevel=0.04, mat_idx=mat_stone)
-        bm_add_box(bm, (cx, cy + sy * radius_y, curb_h + 0.03), (radius_x * 2.0 + curb_t + 0.12, curb_t + 0.12, 0.06), bevel=0.02, mat_idx=mat_bronze)
-        bm_add_box(bm_col, (cx, cy + sy * radius_y, curb_h * 0.55), (radius_x * 2.0 + curb_t, curb_t + 0.06, curb_h + 0.1), bevel=0.0, mat_idx=0)
-    for sx in (-1.0, 1.0):
-        bm_add_box(bm, (cx + sx * radius_x, cy, curb_h * 0.5), (curb_t, radius_y * 2.0 - curb_t, curb_h), bevel=0.04, mat_idx=mat_stone)
-        bm_add_box(bm, (cx + sx * radius_x, cy, curb_h + 0.03), (curb_t + 0.12, radius_y * 2.0 + 0.08, 0.06), bevel=0.02, mat_idx=mat_bronze)
-        bm_add_box(bm_col, (cx + sx * radius_x, cy, curb_h * 0.55), (curb_t + 0.06, radius_y * 2.0, curb_h + 0.1), bevel=0.0, mat_idx=0)
-    # Recessed translucent turquoise reflection water surface
-    bm_add_box(bm, (cx, cy, 0.24), (radius_x * 2.0 - 0.1, radius_y * 2.0 - 0.1, 0.06), bevel=0.0, mat_idx=mat_water)
-    # Multi-tier 32-segment sculpted bronze centerpiece fountain
-    f_prof = [
-        (1.05, 0.00),
-        (0.95, 0.28),
-        (0.55, 0.55),
-        (0.42, 0.92),
-        (1.38, 1.04),
-        (1.42, 1.18),
-        (1.18, 1.24),
-        (0.32, 1.28),
-        (0.28, 1.92),
-        (0.76, 2.02),
-        (0.80, 2.12),
-        (0.18, 2.18),
-        (0.10, 2.68),
-        (0.03, 2.88),
+    ch = min(radius_x, radius_y) * 0.38
+    verts_2d = [
+        (cx - radius_x + ch, cy - radius_y),
+        (cx + radius_x - ch, cy - radius_y),
+        (cx + radius_x, cy - radius_y + ch),
+        (cx + radius_x, cy + radius_y - ch),
+        (cx + radius_x - ch, cy + radius_y),
+        (cx - radius_x + ch, cy + radius_y),
+        (cx - radius_x, cy + radius_y - ch),
+        (cx - radius_x, cy - radius_y + ch),
     ]
-    bm_add_revolved_profile(bm, (cx, cy), f_prof, segments=32, mat_idx=mat_bronze)
-    bm_add_cylinder(bm, (cx, cy, 1.14), 1.12, 1.12, 0.05, segments=32, mat_idx=mat_water)
-    bm_add_cylinder(bm, (cx, cy, 2.08), 0.58, 0.58, 0.04, segments=32, mat_idx=mat_water)
-    bm_add_cylinder(bm_col, (cx, cy, 1.35), 1.20, 0.45, 2.70, segments=16, mat_idx=0)
+
+    # 1. Wet dark-slate submerged basin floor + sculpted submerged bronze mosaic rings & glowing aqua crystal uplights!
+    bm_add_box(bm, (cx, cy, 0.03), (radius_x * 2.0 - 0.40, radius_y * 2.0 - 0.40, 0.06), bevel=0.0, mat_idx=mat_slate)
+    for r_m, w_m in ((1.68, 0.08), (2.42, 0.07)):
+        bm_add_torus_ring(bm, (cx, cy, 0.068), r_m, w_m * 0.45, major_segs=48, minor_segs=12, mat_idx=mat_bronze)
+    # Glowing aqua-cyan underwater crystal uplight rings (inner pedestal halo + jet-impact splash halo!)
+    bm_add_torus_ring(bm, (cx, cy, 0.072), 1.38, 0.042, major_segs=48, minor_segs=12, mat_idx=mat_aqua)
+    bm_add_torus_ring(bm, (cx, cy, 0.072), 2.18, 0.048, major_segs=48, minor_segs=12, mat_idx=mat_aqua)
+    for k_rad in range(8):
+        ang_r = k_rad * math.pi * 0.25
+        bm_add_box(
+            bm,
+            (cx + math.cos(ang_r) * 1.78, cy + math.sin(ang_r) * 1.78, 0.068),
+            (0.76, 0.07, 0.035),
+            bevel=0.008,
+            mat_idx=mat_aqua,
+            rot_euler=(0.0, 0.0, ang_r),
+        )
+
+    # 2. Multi-tier beveled chamfered octagonal travertine & bronze curb walls + carved relief panels
+    for i in range(8):
+        x0, y0 = verts_2d[i]
+        x1, y1 = verts_2d[(i + 1) % 8]
+        dx, dy = x1 - x0, y1 - y0
+        slen = math.hypot(dx, dy)
+        ang = math.atan2(dy, dx)
+        mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+        nx, ny = dy / max(1e-5, slen), -dx / max(1e-5, slen)
+        # Ensure (nx, ny) points outward away from center
+        if nx * (mx - cx) + ny * (my - cy) < 0.0:
+            nx, ny = -nx, -ny
+        # Stepped dark honed-slate outer plinth
+        bm_add_box(bm, (mx, my, 0.07), (slen + 0.30, 0.78, 0.14), bevel=0.03, mat_idx=mat_slate, rot_euler=(0.0, 0.0, ang))
+        # Main carved warm travertine basin curb
+        bm_add_box(bm, (mx, my, 0.33), (slen + 0.14, 0.48, 0.40), bevel=0.035, mat_idx=mat_stone, rot_euler=(0.0, 0.0, ang))
+        # Recessed bronze relief framing panel on exterior curb face
+        if slen > 1.2:
+            bm_add_box(
+                bm,
+                (mx + nx * 0.245, my + ny * 0.245, 0.33),
+                (slen - 0.55, 0.05, 0.22),
+                bevel=0.012,
+                mat_idx=mat_trim,
+                rot_euler=(0.0, 0.0, ang),
+            )
+            bm_add_box(
+                bm,
+                (mx + nx * 0.268, my + ny * 0.268, 0.33),
+                (slen - 0.72, 0.03, 0.12),
+                bevel=0.008,
+                mat_idx=mat_bronze,
+                rot_euler=(0.0, 0.0, ang),
+            )
+        # Molded overhanging double coping rim (travertine + antique bronze lip)
+        bm_add_box(bm, (mx, my, 0.54), (slen + 0.24, 0.62, 0.08), bevel=0.025, mat_idx=mat_stone, rot_euler=(0.0, 0.0, ang))
+        bm_add_box(bm, (mx, my, 0.595), (slen + 0.28, 0.56, 0.05), bevel=0.018, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, ang))
+        # Smooth outer curb collider
+        bm_add_box(bm_col, (mx, my, 0.31), (slen + 0.18, 0.58, 0.64), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, ang))
+
+    # 3. 8 Sculpted Corner Pier Pedestals with glowing warm-amber Temple Lantern Finials
+    for vx, vy in verts_2d:
+        _bm_add_fountain_lantern_pier(bm, (vx, vy), 0.0, mat_stone, mat_bronze, mat_trim, mat_amber, scale=0.86)
+
+    # 4. Monumental 3-Tier Carved Marble & Antique-Bronze Centerpiece (48 segs!)
+    # Tier 0: Stepped octagonal travertine & bronze submerged plinth + fluted lower pedestal
+    bm_add_cylinder(bm, (cx, cy, 0.16), 1.24, 1.14, 0.32, segments=8, mat_idx=mat_stone, rot_euler=(0.0, 0.0, math.pi / 8.0))
+    bm_add_cylinder(bm, (cx, cy, 0.42), 1.06, 0.94, 0.24, segments=8, mat_idx=mat_trim, rot_euler=(0.0, 0.0, math.pi / 8.0))
+    bm_add_torus_ring(bm, (cx, cy, 0.55), 0.92, 0.065, major_segs=48, minor_segs=16, mat_idx=mat_bronze)
+    # Lower fluted travertine shaft (Z=0.52..1.20)
+    shaft_lo = [
+        (0.84, 0.52), (0.76, 0.64), (0.62, 0.80), (0.56, 1.06), (0.66, 1.20),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), shaft_lo, segments=48, mat_idx=mat_stone)
+    for kf in range(8):
+        ang_f = kf * math.pi * 0.25 + math.pi * 0.125
+        bm_add_cylinder(
+            bm,
+            (cx + math.cos(ang_f) * 0.60, cy + math.sin(ang_f) * 0.60, 0.86),
+            0.075, 0.065, 0.64, segments=24, mat_idx=mat_bronze,
+        )
+
+    # Tier 1: Grand Scalloped Lotus Catch Basin (R=1.54m, Z=1.08..1.48, 48 segs, 8 petals hugged cleanly by bronze rim!)
+    bowl1_prof = [
+        (0.62, 1.08, 0.00),
+        (0.92, 1.16, 0.018),
+        (1.32, 1.26, 0.028),
+        (1.50, 1.38, 0.030),
+        (1.53, 1.46, 0.026),
+        (1.44, 1.48, 0.022),
+        (1.34, 1.34, 0.018),
+        (0.54, 1.28, 0.00),
+    ]
+    _bm_add_scalloped_bowl(bm, (cx, cy), bowl1_prof, segments=48, lobes=8, mat_idx=mat_stone)
+    bm_add_torus_ring(bm, (cx, cy, 1.47), 1.56, 0.062, major_segs=48, minor_segs=16, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 1.26), 1.28, 0.042, major_segs=48, minor_segs=14, mat_idx=mat_trim)
+
+    # Tier 1: 8 Sculpted Antique-Bronze Scroll Brackets + Spouts + 8 Parabolic Arching Jets into Main Pool!
+    for k1 in range(8):
+        ang1 = k1 * math.pi * 0.25
+        tip1 = _bm_add_spout_bracket(bm, (cx, cy), ang1, 0.56, 0.72, 1.60, 1.40, mat_bronze, mat_trim)
+        # Land jets cleanly on elliptical halo inside the pool (radius ~2.22m)
+        land_r = 2.24 if abs(math.cos(ang1)) > 0.5 else 2.02
+        p_land1 = (cx + math.cos(ang1) * land_r, cy + math.sin(ang1) * land_r, 0.36)
+        _bm_add_water_jet_arc(bm_water, tip1, p_land1, apex_boost=0.22, r_start=0.030, r_end=0.055, length_segs=16, radial_segs=24, mat_idx=1)
+
+    # Tier 2: Middle Fluted Shaft (Z=1.30..2.18) + Middle Scalloped Lotus Catch Basin (R=1.04m, Z=2.04..2.42)
+    shaft_mid = [
+        (0.56, 1.28), (0.48, 1.42), (0.38, 1.72), (0.36, 2.04), (0.46, 2.16),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), shaft_mid, segments=48, mat_idx=mat_stone)
+    bm_add_torus_ring(bm, (cx, cy, 1.42), 0.50, 0.048, major_segs=36, minor_segs=14, mat_idx=mat_bronze)
+    bowl2_prof = [
+        (0.42, 2.02, 0.00),
+        (0.70, 2.12, 0.025),
+        (0.98, 2.26, 0.048),
+        (1.04, 2.38, 0.052),
+        (0.95, 2.41, 0.042),
+        (0.84, 2.28, 0.025),
+        (0.32, 2.22, 0.00),
+    ]
+    _bm_add_scalloped_bowl(bm, (cx, cy), bowl2_prof, segments=48, lobes=8, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 2.39), 1.00, 0.042, major_segs=48, minor_segs=16, mat_idx=mat_trim)
+
+    # Tier 2: 8 Interlocking Offset Scroll Brackets + Spouts + 8 Parabolic Arching Jets into Tier 1 Basin!
+    for k2 in range(8):
+        ang2 = k2 * math.pi * 0.25 + math.pi * 0.125
+        tip2 = _bm_add_spout_bracket(bm, (cx, cy), ang2, 0.36, 1.62, 1.02, 2.34, mat_bronze, mat_trim)
+        p_land2 = (cx + math.cos(ang2) * 1.32, cy + math.sin(ang2) * 1.32, 1.40)
+        _bm_add_water_jet_arc(bm_water, tip2, p_land2, apex_boost=0.18, r_start=0.024, r_end=0.044, length_segs=14, radial_segs=24, mat_idx=1)
+
+    # Tier 3: Crown Lotus Chalice (R=0.52m, Z=2.84..3.06) + Carved Jedi Temple Spire Finial & Aqua Crystal Crown!
+    crown_prof = [
+        (0.32, 2.24), (0.24, 2.42), (0.20, 2.74), (0.34, 2.84),
+        (0.52, 2.94), (0.54, 3.02), (0.46, 3.04), (0.22, 2.94),
+        (0.16, 3.16), (0.22, 3.24), (0.14, 3.38), (0.08, 3.60), (0.025, 3.84),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), crown_prof, segments=36, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 3.02), 0.52, 0.030, major_segs=36, minor_segs=12, mat_idx=mat_trim)
+    # Glowing aqua crystal medallion nested inside crown finial
+    bm_add_uv_sphere(bm, (cx, cy, 3.34), 0.115, segments=24, rings=16, mat_idx=mat_aqua)
+    for k3 in range(4):
+        ang3 = k3 * math.pi * 0.5
+        ca3, sa3 = math.cos(ang3), math.sin(ang3)
+        p_sp3 = (cx + ca3 * 0.22, cy + sa3 * 0.22, 3.18)
+        p_ld3 = (cx + ca3 * 0.74, cy + sa3 * 0.74, 2.34)
+        _bm_add_water_jet_arc(bm_water, p_sp3, p_ld3, apex_boost=0.16, r_start=0.020, r_end=0.036, length_segs=12, radial_segs=24, mat_idx=1)
+
+    # 5. Sculpted 3D Pool Surfaces & Shimmering 360-deg Waterfall Curtains (bm_water!)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 0.37, radius_x - 0.16, radius_y - 0.16, segments=48, mat_idx=0, octagonal_chamfer=0.38)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 1.42, 1.48, segments=48, mat_idx=0)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 2.35, 0.94, segments=48, mat_idx=0)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 2.98, 0.46, segments=32, mat_idx=0)
+    # Sculpted fluted waterfall ribbons spilling between the 8 bronze scroll brackets so sculpted craftsmanship shines through!
+    _bm_add_waterfall_curtain(bm_water, (cx, cy), 0.52, 2.99, 0.66, 2.34, segments=36, v_segs=8, mat_idx=1, scallop_lobes=8, scallop_amp=0.024, u_tiles=3.0, ribbon_count=8, ribbon_fill=0.46, angle_offset=math.pi * 0.125)
+    _bm_add_waterfall_curtain(bm_water, (cx, cy), 1.00, 2.36, 1.18, 1.41, segments=48, v_segs=10, mat_idx=1, scallop_lobes=8, scallop_amp=0.032, u_tiles=4.0, ribbon_count=8, ribbon_fill=0.48, angle_offset=0.0)
+    _bm_add_waterfall_curtain(bm_water, (cx, cy), 1.56, 1.44, 1.80, 0.36, segments=48, v_segs=10, mat_idx=1, scallop_lobes=8, scallop_amp=0.036, u_tiles=5.0, ribbon_count=8, ribbon_fill=0.48, angle_offset=math.pi * 0.125)
+
+    # Smooth central pedestal collider (no player snagging)
+    bm_add_cylinder(bm_col, (cx, cy, 1.85), 1.58, 0.52, 3.70, segments=16, mat_idx=0)
+
+
+def _bm_add_healing_sanctuary_fountain(
+    bm: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    bm_water: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    mat_stone: int,
+    mat_slate: int,
+    mat_trim: int,
+    mat_bronze: int,
+    mat_aqua: int,
+) -> None:
+    """Triple-A West Healing Sanctuary Lotus Fountain: stepped circular plinth, fluted lotus pedestal, scalloped bronze basin & 8 crystal-fed water jets."""
+    cx, cy = center_xy
+    # Stepped beveled circular travertine & dark-slate plinth (40 segs)
+    plinth_p = [
+        (1.76, 0.00), (1.74, 0.11), (1.60, 0.14), (1.58, 0.24),
+        (1.42, 0.28), (1.02, 0.36), (0.76, 0.54), (0.64, 0.78), (0.78, 0.90),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), plinth_p, segments=40, mat_idx=mat_stone)
+    bm_add_torus_ring(bm, (cx, cy, 0.13), 1.66, 0.042, major_segs=40, minor_segs=14, mat_idx=mat_trim)
+    bm_add_torus_ring(bm, (cx, cy, 0.27), 1.48, 0.040, major_segs=40, minor_segs=14, mat_idx=mat_bronze)
+    # 8 sculpted antique-bronze scroll ribs hugging the fluted travertine pedestal
+    for kr in range(8):
+        ang_r = kr * math.pi * 0.25
+        _bm_add_spout_bracket(bm, (cx, cy), ang_r, 0.66, 0.34, 1.24, 0.92, mat_bronze, mat_trim)
+    # Beaded antique-bronze scalloped lotus basin (40 segs, 8 petals!)
+    bowl_p = [
+        (0.72, 0.84, 0.00),
+        (1.06, 0.92, 0.025),
+        (1.38, 1.04, 0.048),
+        (1.44, 1.16, 0.052),
+        (1.34, 1.20, 0.042),
+        (1.22, 1.06, 0.025),
+        (0.42, 0.98, 0.00),
+    ]
+    _bm_add_scalloped_bowl(bm, (cx, cy), bowl_p, segments=40, lobes=8, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 1.18), 1.40, 0.046, major_segs=40, minor_segs=16, mat_idx=mat_trim)
+    # Submerged dark-slate inner basin floor + glowing underwater aqua crystal ring
+    bm_add_cylinder(bm, (cx, cy, 0.99), 1.18, 1.18, 0.04, segments=40, mat_idx=mat_slate)
+    bm_add_torus_ring(bm, (cx, cy, 1.025), 0.90, 0.036, major_segs=40, minor_segs=12, mat_idx=mat_aqua)
+    # Carved central crystal-fed spout spire (32 segs)
+    spire_p = [
+        (0.36, 0.98), (0.30, 1.14), (0.20, 1.42), (0.28, 1.62),
+        (0.34, 1.72), (0.26, 1.78), (0.16, 1.94), (0.06, 2.26), (0.02, 2.42),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), spire_p, segments=32, mat_idx=mat_stone)
+    bm_add_torus_ring(bm, (cx, cy, 1.72), 0.32, 0.034, major_segs=32, minor_segs=12, mat_idx=mat_bronze)
+    bm_add_uv_sphere(bm, (cx, cy, 2.04), 0.11, segments=24, rings=16, mat_idx=mat_aqua)
+    # Translucent pool surface + 8 graceful parabolic arching water jets into the glowing aqua halo!
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 1.11, 1.28, segments=40, mat_idx=0)
+    for kj in range(8):
+        ang_j = kj * math.pi * 0.25 + math.pi * 0.125
+        ca_j, sa_j = math.cos(ang_j), math.sin(ang_j)
+        bm_add_cylinder(
+            bm,
+            (cx + ca_j * 0.28, cy + sa_j * 0.28, 1.70),
+            0.034, 0.024, 0.12, segments=24, mat_idx=mat_bronze,
+            rot_euler=(0.0, math.radians(78.0), ang_j),
+        )
+        p_sp = (cx + ca_j * 0.34, cy + sa_j * 0.34, 1.71)
+        p_ld = (cx + ca_j * 0.90, cy + sa_j * 0.90, 1.10)
+        _bm_add_water_jet_arc(bm_water, p_sp, p_ld, apex_boost=0.18, r_start=0.020, r_end=0.038, length_segs=14, radial_segs=24, mat_idx=1)
+    # Clean collider matching plinth & basin
+    bm_add_cylinder(bm_col, (cx, cy, 0.62), 1.62, 1.44, 1.24, segments=16, mat_idx=0)
+    bm_add_cylinder(bm_col, (cx, cy, 1.78), 0.36, 0.18, 1.12, segments=12, mat_idx=0)
+
+
+def _bm_add_meditation_rotunda_fountain(
+    bm: bmesh.types.BMesh,
+    bm_col: bmesh.types.BMesh,
+    bm_water: bmesh.types.BMesh,
+    center_xy: tuple[float, float],
+    mat_stone: int,
+    mat_slate: int,
+    mat_trim: int,
+    mat_bronze: int,
+    mat_amber: int,
+    mat_aqua: int,
+) -> None:
+    """
+    Triple-A NW Meditation Rotunda Concentric Water Sanctuary:
+      - Beveled bronze-capped outer basin curb (R=5.65m, 48 segs) with 8 carved glowing lantern posts
+      - Recessed wet dark-slate reflection ring floor with submerged bronze mosaic & glowing cyan meditation ring
+      - 2 beveled travertine & bronze stepped access bridges (South & East) onto the inner sanctuary island
+      - Sculpted stepped marble inner meditation island with lotus bronze water centerpiece & arching water jets!
+    """
+    cx, cy = center_xy
+    # 1. Outer concentric terraced curb wall (R_in=5.18, R_out=5.72, 48 segs)
+    outer_curb_prof = [
+        (5.90, 0.00), (5.88, 0.10), (5.72, 0.14), (5.70, 0.42),
+        (5.78, 0.46), (5.76, 0.52), (5.16, 0.52), (5.14, 0.44),
+        (5.18, 0.06),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), outer_curb_prof, segments=48, mat_idx=mat_stone, cap_bottom=False, cap_top=False)
+    bm_add_torus_ring(bm, (cx, cy, 0.52), 5.46, 0.075, major_segs=48, minor_segs=16, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 0.13), 5.79, 0.045, major_segs=48, minor_segs=14, mat_idx=mat_trim)
+
+    # 8 Carved Lantern Posts evenly arranged around outer basin rim (offset 22.5 deg from outer colonnade!)
+    for kl in range(8):
+        ang_l = kl * math.pi * 0.25 + math.pi * 0.125
+        lx = cx + math.cos(ang_l) * 5.48
+        ly = cy + math.sin(ang_l) * 5.48
+        _bm_add_fountain_lantern_pier(bm, (lx, ly), 0.0, mat_stone, mat_bronze, mat_trim, mat_amber, scale=0.82)
+
+    # 2. Recessed wet dark-slate pool ring floor + concentric bronze rings + glowing submerged cyan meditation ring!
+    bm_add_cylinder(bm, (cx, cy, 0.03), 5.20, 5.20, 0.06, segments=48, mat_idx=mat_slate)
+    bm_add_torus_ring(bm, (cx, cy, 0.075), 4.00, 0.042, major_segs=48, minor_segs=12, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 0.080), 4.38, 0.056, major_segs=48, minor_segs=14, mat_idx=mat_aqua)
+    bm_add_torus_ring(bm, (cx, cy, 0.075), 4.76, 0.042, major_segs=48, minor_segs=12, mat_idx=mat_bronze)
+
+    # 3. Sculpted Stepped Marble Inner Meditation Island (R=3.55m, Z=0.0..0.40, 48 segs!)
+    island_prof = [
+        (3.64, 0.04), (3.58, 0.34), (3.62, 0.39), (3.44, 0.42),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), island_prof, segments=48, mat_idx=mat_stone, cap_bottom=False, cap_top=True)
+    bm_add_torus_ring(bm, (cx, cy, 0.40), 3.56, 0.055, major_segs=48, minor_segs=16, mat_idx=mat_bronze)
+    # Concentric bronze & slate Jedi meditation compass inlay on island floor
+    bm_add_cylinder(bm, (cx, cy, 0.424), 2.75, 2.75, 0.016, segments=48, mat_idx=mat_trim)
+    bm_add_cylinder(bm, (cx, cy, 0.428), 2.58, 2.58, 0.016, segments=48, mat_idx=mat_slate)
+    bm_add_cylinder(bm, (cx, cy, 0.432), 1.92, 1.92, 0.016, segments=48, mat_idx=mat_bronze)
+    bm_add_cylinder(bm, (cx, cy, 0.436), 1.78, 1.78, 0.016, segments=48, mat_idx=mat_stone)
+    bm_add_cylinder(bm_col, (cx, cy, 0.21), 3.60, 3.55, 0.42, segments=24, mat_idx=0)
+
+    # 2 Walkable Beveled Travertine & Bronze Access Footbridges seated cleanly flush between inner island & outer basin curb
+    for b_ang in (-math.pi * 0.5, 0.0):
+        ca_b, sa_b = math.cos(b_ang), math.sin(b_ang)
+        bx, by = cx + ca_b * 4.50, cy + sa_b * 4.50
+        bm_add_box(bm, (bx, by, 0.40), (2.22, 1.82, 0.16), bevel=0.03, mat_idx=mat_stone, rot_euler=(0.0, 0.0, b_ang))
+        bm_add_box(bm_col, (bx, by, 0.24), (2.22, 1.82, 0.48), bevel=0.0, mat_idx=0, rot_euler=(0.0, 0.0, b_ang))
+        for side_r in (-0.88, 0.88):
+            rx_b = bx - sa_b * side_r
+            ry_b = by + ca_b * side_r
+            bm_add_box(bm, (rx_b, ry_b, 0.53), (2.18, 0.14, 0.16), bevel=0.025, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, b_ang))
+
+    # 4. Central Lotus Bronze Water Crown Centerpiece on the Meditation Island (Z=0.42..2.52m!)
+    cen_base = [
+        (1.36, 0.42), (1.30, 0.54), (1.16, 0.62), (0.72, 0.78), (0.52, 1.02),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), cen_base, segments=40, mat_idx=mat_stone)
+    bm_add_torus_ring(bm, (cx, cy, 0.56), 1.32, 0.042, major_segs=40, minor_segs=14, mat_idx=mat_bronze)
+    # Scalloped 8-petal lotus catch basin (R=1.22m, Z=0.96..1.34)
+    lotus_p = [
+        (0.52, 0.96, 0.00),
+        (0.86, 1.06, 0.028),
+        (1.18, 1.20, 0.052),
+        (1.24, 1.32, 0.056),
+        (1.14, 1.36, 0.044),
+        (1.02, 1.22, 0.025),
+        (0.32, 1.16, 0.00),
+    ]
+    _bm_add_scalloped_bowl(bm, (cx, cy), lotus_p, segments=40, lobes=8, mat_idx=mat_bronze)
+    bm_add_torus_ring(bm, (cx, cy, 1.34), 1.20, 0.044, major_segs=40, minor_segs=16, mat_idx=mat_trim)
+    bm_add_torus_ring(bm, (cx, cy, 1.19), 0.78, 0.036, major_segs=36, minor_segs=12, mat_idx=mat_aqua)
+    # Bubbling Lotus Crown Spire + Aqua Crystal Finial (Z=1.16..2.54)
+    crown_p = [
+        (0.32, 1.16), (0.24, 1.38), (0.20, 1.72), (0.34, 1.84),
+        (0.46, 1.94), (0.40, 2.00), (0.18, 1.92), (0.12, 2.16), (0.04, 2.52),
+    ]
+    bm_add_revolved_profile(bm, (cx, cy), crown_p, segments=32, mat_idx=mat_bronze)
+    bm_add_uv_sphere(bm, (cx, cy, 2.24), 0.11, segments=24, rings=16, mat_idx=mat_aqua)
+    bm_add_cylinder(bm_col, (cx, cy, 1.45), 1.24, 0.42, 2.10, segments=16, mat_idx=0)
+
+    # 5. Sculpted 3D Water Surfaces, Arching Jets & Waterfall Veil (bm_water!)
+    # Concentric annular reflection ring (R=3.54..5.20, Z=0.31)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 0.31, 5.20, segments=48, mat_idx=0, inner_rx=3.54)
+    # Central lotus basin water & crown pool
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 1.28, 1.10, segments=40, mat_idx=0)
+    _bm_add_water_pool_surface(bm_water, (cx, cy), 1.96, 0.38, segments=28, mat_idx=0)
+    # Delicate fluted overflowing crown ribbons into lotus basin
+    _bm_add_waterfall_curtain(bm_water, (cx, cy), 0.44, 1.96, 0.62, 1.27, segments=36, v_segs=8, mat_idx=1, scallop_lobes=8, scallop_amp=0.025, u_tiles=3.0, ribbon_count=8, ribbon_fill=0.45, angle_offset=0.0)
+    # 8 graceful arching jets from central spire into lotus catch basin
+    for kj in range(8):
+        ang_j = kj * math.pi * 0.25 + math.pi * 0.125
+        ca_j, sa_j = math.cos(ang_j), math.sin(ang_j)
+        _bm_add_water_jet_arc(
+            bm_water,
+            (cx + ca_j * 0.24, cy + sa_j * 0.24, 1.88),
+            (cx + ca_j * 0.86, cy + sa_j * 0.86, 1.27),
+            apex_boost=0.18, r_start=0.020, r_end=0.036, length_segs=14, radial_segs=24, mat_idx=1,
+        )
+    # 8 perimeter bronze island-rim spouts arcing gracefully outward into the concentric reflection ring (clear of South/East bridges!)
+    for kp in range(8):
+        ang_p = kp * math.pi * 0.25 + math.pi * 0.125
+        ca_p, sa_p = math.cos(ang_p), math.sin(ang_p)
+        bm_add_cylinder(
+            bm,
+            (cx + ca_p * 3.58, cy + sa_p * 3.58, 0.44),
+            0.055, 0.042, 0.20, segments=24, mat_idx=mat_bronze,
+            rot_euler=(0.0, math.radians(74.0), ang_p),
+        )
+        _bm_add_water_jet_arc(
+            bm_water,
+            (cx + ca_p * 3.66, cy + sa_p * 3.66, 0.46),
+            (cx + ca_p * 4.38, cy + sa_p * 4.38, 0.30),
+            apex_boost=0.22, r_start=0.024, r_end=0.044, length_segs=14, radial_segs=24, mat_idx=1,
+        )
 
 
 def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
@@ -7066,12 +7929,14 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
         mats["fountain_water"],   # 8  Translucent turquoise reflection pools
         mats["cloister_stone"],   # 9  Dark basalt SE Guardhouse stonework
         mats["crimson_carpet"],   # 10 Sparring ring crimson inlay
+        mats["fountain_uplight_aqua"],  # 11 Underwater aqua crystal uplights
     ]
 
     bm_arch = bmesh.new()
     bm_col = bmesh.new()
     bm_st_vis = bmesh.new()
     bm_st_col = bmesh.new()
+    bm_water = bmesh.new()
 
     # --- A. Saber Training Dojo (X=[44,72], Y=[-18,18], Z=[0,13.5]) ---
     bm_add_box(bm_arch, (58.0, 0.0, -0.35), (28.6, 36.6, 0.70), bevel=0.02, mat_idx=1)
@@ -7101,13 +7966,23 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     bm_add_box(bm_arch, (58.0, -15.8, 4.40), (28.0, 4.4, 0.40), bevel=0.04, mat_idx=2)
     bm_add_box(bm_col, (58.0, -15.8, 4.40), (28.0, 4.4, 0.40), bevel=0.0, mat_idx=0)
     for sy_b in (-1.0, 1.0):
-        # Balustrades along inner catwalk edges (leave stair openings X=[48..52] open? No, stairs land at X=52..55 on east side)
-        bm_add_box(bm_arch, (58.0, sy_b * 13.68, 5.05), (27.4, 0.24, 0.90), bevel=0.03, mat_idx=3)
-        bm_add_box(bm_col, (58.0, sy_b * 13.68, 5.05), (27.4, 0.28, 0.96), bevel=0.0, mat_idx=0)
-        # Grand stairs from ground (X=63, Y=±12.2, Z=0) up to East catwalk landing (X=68, Y=±15.8, Z=4.6)? Straight run along Y=±12.2!
+        # Balustrades along inner catwalk edges — cleanly SPLIT around top stair landings X=[59.35, 63.05]!
+        for bx0, bx1 in ((44.30, 59.35), (63.05, 71.70)):
+            bm_add_box(bm_arch, (0.5 * (bx0 + bx1), sy_b * 13.68, 5.05), (bx1 - bx0, 0.24, 0.90), bevel=0.03, mat_idx=3)
+            bm_add_box(bm_col, (0.5 * (bx0 + bx1), sy_b * 13.68, 5.05), (bx1 - bx0, 0.28, 0.96), bevel=0.0, mat_idx=0)
+        # Sculpted bronze newel posts framing the open top landing portal onto the catwalk
+        for nx_p in (59.35, 63.05):
+            bm_add_box(bm_arch, (nx_p, sy_b * 13.68, 5.10), (0.36, 0.36, 1.04), bevel=0.035, mat_idx=4)
+            bm_add_box(bm_arch, (nx_p, sy_b * 13.68, 5.65), (0.42, 0.42, 0.08), bevel=0.02, mat_idx=3)
+        # Grand stairs from ground (X=51.0, Y=±12.2, Z=0) up to catwalk landing (X=59.5..63.0, Z=4.60)
         bm_add_stair_flight(bm_st_vis, bm_st_col, (51.0, sy_b * 12.2, 0.0), (59.5, sy_b * 12.2, 4.60), width=2.4, step_count=16, mat_tread=0, mat_trim=3, add_balustrades=True)
-        bm_add_box(bm_arch, (61.2, sy_b * 13.0, 4.40), (3.6, 3.0, 0.40), bevel=0.03, mat_idx=2)
-        bm_add_box(bm_col, (61.2, sy_b * 13.0, 4.40), (3.6, 3.0, 0.40), bevel=0.0, mat_idx=0)
+        # Generous landing slab covering full stair width (Y=±[10.8, 14.5]) + finished East & inner guardrails
+        bm_add_box(bm_arch, (61.2, sy_b * 12.65, 4.40), (3.6, 3.7, 0.40), bevel=0.03, mat_idx=2)
+        bm_add_box(bm_col, (61.2, sy_b * 12.65, 4.40), (3.6, 3.7, 0.40), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_arch, (62.90, sy_b * 12.25, 5.05), (0.24, 2.8, 0.90), bevel=0.03, mat_idx=3)
+        bm_add_box(bm_col, (62.90, sy_b * 12.25, 5.05), (0.28, 2.8, 0.96), bevel=0.0, mat_idx=0)
+        bm_add_box(bm_arch, (61.2, sy_b * 10.88, 5.05), (3.5, 0.24, 0.90), bevel=0.03, mat_idx=3)
+        bm_add_box(bm_col, (61.2, sy_b * 10.88, 5.05), (3.5, 0.28, 0.96), bevel=0.0, mat_idx=0)
 
     # 2 Partitioned East Sparring Alcoves (X=[64,72]) with grounded pillared archways & low cover barriers
     for py_part in (-6.0, 6.0):
@@ -7168,14 +8043,25 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     # --- B. Room of a Thousand Fountains Annex & Study Cells (X=[14,54], Y=[18,42], Z=[0,11.5]) ---
     bm_add_box(bm_arch, (34.0, 30.0, -0.35), (40.6, 24.6, 0.70), bevel=0.02, mat_idx=0)
     bm_add_box(bm_col, (34.0, 30.0, -0.35), (40.6, 24.6, 0.70), bevel=0.0, mat_idx=0)
-    # 2 sculpted reflection pools with 32-seg tiered bronze fountains
-    _bm_add_tiered_fountain(bm_arch, bm_col, (25.5, 26.0), mat_stone=0, mat_bronze=4, mat_water=8, radius_x=4.2, radius_y=2.8)
-    _bm_add_tiered_fountain(bm_arch, bm_col, (42.5, 26.0), mat_stone=0, mat_bronze=4, mat_water=8, radius_x=4.2, radius_y=2.8)
+    # 2 Triple-A Film-Reference Monumental Tiered Fountains with lantern piers, scalloped lotus basins, waterfall curtains & arching jets!
+    _bm_add_tiered_fountain(
+        bm_arch, bm_col, bm_water, (25.5, 26.0),
+        mat_stone=0, mat_slate=1, mat_trim=3, mat_bronze=4, mat_amber=7, mat_aqua=11,
+        radius_x=4.2, radius_y=2.8,
+    )
+    _bm_add_tiered_fountain(
+        bm_arch, bm_col, bm_water, (42.5, 26.0),
+        mat_stone=0, mat_slate=1, mat_trim=3, mat_bronze=4, mat_amber=7, mat_aqua=11,
+        radius_x=4.2, radius_y=2.8,
+    )
     # NE Upper Mezzanine (X=[14.0, 19.5], Y=[18.2, 26.5], Z=4.60) linking Grand Hall NE balcony
     bm_add_box(bm_arch, (16.75, 22.35, 4.40), (5.5, 8.3, 0.40), bevel=0.04, mat_idx=2)
     bm_add_box(bm_col, (16.75, 22.35, 4.40), (5.5, 8.3, 0.40), bevel=0.0, mat_idx=0)
     bm_add_box(bm_arch, (19.42, 22.35, 5.05), (0.24, 8.1, 0.90), bevel=0.03, mat_idx=3)
     bm_add_box(bm_col, (19.42, 22.35, 5.05), (0.28, 8.1, 0.96), bevel=0.0, mat_idx=0)
+    # North edge return balustrade West of stairwell opening (X=[14.0, 16.35])
+    bm_add_box(bm_arch, (15.175, 26.42, 5.05), (2.35, 0.24, 0.90), bevel=0.03, mat_idx=3)
+    bm_add_box(bm_col, (15.175, 26.42, 5.05), (2.35, 0.28, 0.96), bevel=0.0, mat_idx=0)
     bm_add_stair_flight(bm_st_vis, bm_st_col, (17.8, 34.5, 0.0), (17.8, 26.5, 4.60), width=2.4, step_count=16, mat_tread=0, mat_trim=3, add_balustrades=True)
     # 3 Interconnected Monastic Study Chambers along Y=[32, 42]
     for sx_w in (27.0, 40.0):
@@ -7183,11 +8069,28 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_box(bm_arch, (sx_w, 0.5 * (y0 + y1), 3.0), (0.58, y1 - y0, 6.0), bevel=0.04, mat_idx=2)
             bm_add_box(bm_col, (sx_w, 0.5 * (y0 + y1), 3.0), (0.62, y1 - y0, 6.0), bevel=0.0, mat_idx=0)
         bm_add_arch_rib(bm_arch, (sx_w, 37.0, 3.0), 3.2, 1.3, 0.58, 0.34, axis="Y", segments=24, mat_idx=3)
-    for x0, x1 in ((14.0, 20.5), (23.7, 32.0), (35.2, 45.2), (48.4, 54.0)):
+    # Study-chamber South colonnade wall (Y=32.2): cleanly OPEN across X=[15.6, 19.9] for the NE Mezzanine Stairwell!
+    for x0, x1 in ((14.0, 15.6), (19.9, 20.5), (23.7, 32.0), (35.2, 45.2), (48.4, 54.0)):
         bm_add_box(bm_arch, (0.5 * (x0 + x1), 32.2, 3.0), (x1 - x0, 0.58, 6.0), bevel=0.04, mat_idx=2)
         bm_add_box(bm_col, (0.5 * (x0 + x1), 32.2, 3.0), (x1 - x0, 0.62, 6.0), bevel=0.0, mat_idx=0)
+    # Monumental Carved Stairwell Gallery Portal Arch framing the NE Mezzanine Stair at Y=32.2 (X=[15.6, 19.9], clear headroom >= 4.85m!)
+    for px_st in (15.60, 19.90):
+        bm_add_box(bm_arch, (px_st, 32.2, 2.35), (0.56, 0.88, 4.70), bevel=0.04, mat_idx=0)
+        bm_add_box(bm_arch, (px_st, 32.2, 0.24), (0.74, 1.06, 0.48), bevel=0.035, mat_idx=3)
+        bm_add_box(bm_arch, (px_st, 32.2, 4.62), (0.72, 1.04, 0.26), bevel=0.03, mat_idx=3)
+        bm_add_box(bm_arch, (px_st, 32.2, 2.45), (0.20, 0.96, 3.90), bevel=0.02, mat_idx=4)
+        bm_add_box(bm_col, (px_st, 32.2, 2.35), (0.60, 0.92, 4.70), bevel=0.0, mat_idx=0)
+        # Warm glowing amber wall sconce on North & South faces of each portal pilaster
+        for sy_sc in (-0.54, 0.54):
+            bm_add_cylinder(bm_arch, (px_st, 32.2 + sy_sc, 3.15), 0.06, 0.12, 0.28, segments=24, mat_idx=7)
+            bm_add_cylinder(bm_arch, (px_st, 32.2 + sy_sc, 2.95), 0.09, 0.05, 0.14, segments=24, mat_idx=4)
+    # Double-layered sculpted Temple arch spanning 4.30m cleanly high over the stairwell (spring Z=4.65 -> crown Z=6.30!)
+    bm_add_arch_rib(bm_arch, (17.75, 32.2, 4.65), 4.30, 1.65, 0.84, 0.34, axis="X", segments=28, mat_idx=3)
+    bm_add_arch_rib(bm_arch, (17.75, 32.2, 4.65), 4.82, 1.92, 0.68, 0.24, axis="X", segments=28, mat_idx=0)
+    bm_add_box(bm_arch, (17.75, 32.2, 6.72), (5.20, 0.86, 0.36), bevel=0.04, mat_idx=3)
+    bm_add_box(bm_arch, (17.75, 32.2, 6.38), (0.48, 0.94, 0.52), bevel=0.03, mat_idx=4)
     for ax_s in (22.1, 33.6, 46.8):
-        bm_add_arch_rib(bm_arch, (ax_s, 32.2, 3.0), 3.2, 1.3, 0.58, 0.34, axis="X", segments=24, mat_idx=3)
+        bm_add_arch_rib(bm_arch, (ax_s, 32.2, 3.0), 3.2, 1.3, 0.68, 0.34, axis="X", segments=24, mat_idx=3)
         bm_add_box(bm_arch, (ax_s, 32.2, 4.95), (3.3, 0.58, 2.1), bevel=0.02, mat_idx=2)
         bm_add_box(bm_col, (ax_s, 32.2, 4.95), (3.3, 0.62, 2.1), bevel=0.0, mat_idx=0)
     # Fountains Perimeter Walls (West X=14 open for Grand Hall NE ground & balcony portals!)
@@ -7251,6 +8154,13 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("EastWing_Architecture-colonly", bm_col, material=mats["collider"], hide_render=True)
     finalize_bmesh_object("EastWing_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("EastWing_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object(
+        "EastWing_FountainWater",
+        bm_water,
+        materials=[mats["fountain_water"], mats["fountain_water_cascade"]],
+        smooth_angle_deg=180.0,
+        uv_scale=None,
+    )
     shift_scene_meshes(DX_EAST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_east_training.glb")
 
@@ -7275,12 +8185,14 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
         mats["sconce_amber"],     # 7  Warm glowing amber sconces
         mats["fountain_water"],   # 8  Serene reflection basin ring
         mats["vault_obsidian"],   # 9  Pitch-black transition down into Black Vault
+        mats["fountain_uplight_aqua"],  # 10 Underwater aqua crystal uplights
     ]
 
     bm_arch = bmesh.new()
     bm_col = bmesh.new()
     bm_st_vis = bmesh.new()
     bm_st_col = bmesh.new()
+    bm_water = bmesh.new()
 
     # --- A. West Sanctum: Healing Halls & Initiates' Cloister (X=[-72,-42], Y=[-18,18], Z=[0,12.0]) ---
     # Split floor around the NW Black Vault descent cutout X=[-55.6, -51.4], Y=[-10.0, 2.0]!
@@ -7307,10 +8219,12 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_cylinder(bm_arch, (cx_h, cy_h, 5.8), 0.44, 0.38, 11.6, segments=24, mat_idx=2)
             bm_add_revolved_profile(bm_arch, (cx_h, cy_h), [(0.62, 0.0), (0.56, 0.36), (0.45, 0.65)], segments=24, mat_idx=3)
             bm_add_cylinder(bm_col, (cx_h, cy_h, 5.8), 0.50, 0.42, 11.6, segments=12, mat_idx=0)
+    # 2 Triple-A Sculpted Lotus Healing Sanctuary Fountains (-63.0, 10.0) and (-56.0, 10.0)
     for hx_p in (-63.0, -56.0):
-        bm_add_revolved_profile(bm_arch, (hx_p, 10.0), [(1.45, 0.0), (1.35, 0.25), (1.15, 0.72), (1.28, 0.88), (1.18, 0.94)], segments=32, mat_idx=0)
-        bm_add_cylinder(bm_arch, (hx_p, 10.0, 0.95), 0.72, 0.72, 0.04, segments=32, mat_idx=8)
-        bm_add_cylinder(bm_col, (hx_p, 10.0, 0.48), 1.36, 1.28, 0.96, segments=16, mat_idx=0)
+        _bm_add_healing_sanctuary_fountain(
+            bm_arch, bm_col, bm_water, (hx_p, 10.0),
+            mat_stone=0, mat_slate=1, mat_trim=3, mat_bronze=4, mat_aqua=10,
+        )
     # Partition dividing North Healing Sanctuary from South Initiates' Cloister (open central arches)
     for x0, x1 in ((-72.0, -62.5), (-58.5, -55.7), (-51.3, -46.8), (-43.2, -42.0)):
         bm_add_box(bm_arch, (0.5 * (x0 + x1), 2.0, 2.8), (x1 - x0, 0.62, 5.6), bevel=0.04, mat_idx=2)
@@ -7353,20 +8267,23 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
     # --- B. NW Reflection Cloister & Meditation Rotunda (X=[-54,-14], Y=[18,42], Z=[0,11.5]) ---
     bm_add_box(bm_arch, (-34.0, 30.0, -0.35), (40.6, 24.6, 0.70), bevel=0.02, mat_idx=1)
     bm_add_box(bm_col, (-34.0, 30.0, -0.35), (40.6, 24.6, 0.70), bevel=0.0, mat_idx=0)
-    # Stair descending North from Map Room vestibule (-28, 18.0, 1.82) -> (-28, 22.2, 0.0)
-    bm_add_stair_flight(bm_st_vis, bm_st_col, (-28.0, 22.2, 0.0), (-28.0, 18.0, 1.82), width=2.8, step_count=8, mat_tread=0, mat_trim=3, add_balustrades=True)
+    # Stair descending North from Map Room vestibule threshold (-28, 18.68, 1.82) -> (-28, 22.88, 0.0)
+    # Flush with MapRoom North wall (Y=18.70) -> ZERO wall-sill ledge, ZERO pit gap!
+    bm_add_stair_flight(bm_st_vis, bm_st_col, (-28.0, 22.88, 0.0), (-28.0, 18.68, 1.82), width=2.8, step_count=8, mat_tread=0, mat_trim=3, add_balustrades=True)
     # NW Upper Mezzanine (X=[-19.5, -14.0], Y=[18.2, 26.5], Z=4.60) linking Grand Hall NW balcony
     bm_add_box(bm_arch, (-16.75, 22.35, 4.40), (5.5, 8.3, 0.40), bevel=0.04, mat_idx=2)
     bm_add_box(bm_col, (-16.75, 22.35, 4.40), (5.5, 8.3, 0.40), bevel=0.0, mat_idx=0)
     bm_add_box(bm_arch, (-19.42, 22.35, 5.05), (0.24, 8.1, 0.90), bevel=0.03, mat_idx=3)
     bm_add_box(bm_col, (-19.42, 22.35, 5.05), (0.28, 8.1, 0.96), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_arch, (-15.175, 26.42, 5.05), (2.35, 0.24, 0.90), bevel=0.03, mat_idx=3)
+    bm_add_box(bm_col, (-15.175, 26.42, 5.05), (2.35, 0.28, 0.96), bevel=0.0, mat_idx=0)
     bm_add_stair_flight(bm_st_vis, bm_st_col, (-17.8, 34.5, 0.0), (-17.8, 26.5, 4.60), width=2.4, step_count=16, mat_tread=0, mat_trim=3, add_balustrades=True)
-    # Central 32-segment Circular Meditation Rotunda at (-34.0, 31.5)
+    # Central Triple-A Concentric Meditation Rotunda Water Sanctuary at (-34.0, 31.5)
     RCX, RCY = -34.0, 31.5
-    bm_add_cylinder(bm_arch, (RCX, RCY, 0.14), 5.6, 5.6, 0.28, segments=36, mat_idx=3)
-    bm_add_cylinder(bm_arch, (RCX, RCY, 0.18), 5.1, 5.1, 0.28, segments=36, mat_idx=8)
-    bm_add_cylinder(bm_arch, (RCX, RCY, 0.22), 3.6, 3.6, 0.36, segments=36, mat_idx=0)
-    bm_add_cylinder(bm_col, (RCX, RCY, 0.20), 3.6, 3.6, 0.40, segments=20, mat_idx=0)
+    _bm_add_meditation_rotunda_fountain(
+        bm_arch, bm_col, bm_water, (RCX, RCY),
+        mat_stone=0, mat_slate=1, mat_trim=3, mat_bronze=4, mat_amber=7, mat_aqua=10,
+    )
     # 8 ring columns framing the Meditation Rotunda + winding outer cloister shrines
     for k in range(8):
         ang = k * math.pi * 0.25
@@ -7422,6 +8339,13 @@ def build_west_sanctum(tex: TextureLibrary) -> tuple[float, int]:
     finalize_bmesh_object("WestWing_Architecture-colonly", bm_col, material=mats["collider"], hide_render=True)
     finalize_bmesh_object("WestWing_Stairs", bm_st_vis, materials=mat_list, uv_scale=None)
     finalize_bmesh_object("WestWing_Stairs_ramp-colonly", bm_st_col, material=mats["collider"], hide_render=True)
+    finalize_bmesh_object(
+        "WestWing_FountainWater",
+        bm_water,
+        materials=[mats["fountain_water"], mats["fountain_water_cascade"]],
+        smooth_angle_deg=180.0,
+        uv_scale=None,
+    )
     shift_scene_meshes(DX_WEST, 0.0, 0.0)
     return export_glb(ENV_DIR / "temple_west_sanctum.glb")
 
@@ -9338,7 +10262,7 @@ def build_layout_manifest() -> dict:
             })
 
     manifest = {
-        "version": "1.13.0",
+        "version": "1.14.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,

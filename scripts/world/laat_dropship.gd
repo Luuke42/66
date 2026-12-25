@@ -179,6 +179,7 @@ var _vfx_built: bool = false
 var _configured: bool = false
 var _is_mobile: bool = false
 var _showcase_hover_locked: bool = false
+var _player_ride_open_bay: bool = false
 
 var _phase: int = Phase.IDLE_PARKED
 var _phase_time: float = 0.0
@@ -325,6 +326,7 @@ func start_insertion(
 		_apply_mobile_tier_budgets()
 	_configured = true
 	_showcase_hover_locked = false
+	_player_ride_open_bay = false
 
 	_hover_pos = hover_pos
 	_hover_yaw = wrapf(hover_yaw, -PI, PI)
@@ -388,6 +390,7 @@ func configure_parked_showcase(world_pos: Vector3, yaw_rad: float, is_mobile: bo
 		_apply_mobile_tier_budgets()
 	_configured = true
 	_showcase_hover_locked = false
+	_player_ride_open_bay = false
 
 	_hover_pos = world_pos
 	_hover_yaw = wrapf(yaw_rad, -PI, PI)
@@ -448,6 +451,15 @@ func set_showcase_hover_pose(hover_pos: Vector3, hover_yaw: float, is_mobile: bo
 		_ensure_engine_audio()
 		_sync_vfx_immediate()
 		_sync_audio_immediate()
+
+
+func set_player_ride_open_bay(enabled: bool) -> void:
+	_player_ride_open_bay = enabled
+	if enabled and (_phase == Phase.APPROACH or _phase == Phase.FLARE_HOVER or _phase == Phase.DOORS_OPEN_AND_DROP):
+		_door_open_t = 1.0
+		_apply_door_positions()
+		if not _is_headless() and is_inside_tree():
+			_sync_vfx_immediate()
 
 
 func tick_for_test(dt: float) -> void:
@@ -975,17 +987,19 @@ func _setup_approach_spline() -> void:
 	var chord_dir: Vector3 = chord / dist if dist > 0.01 else hover_fwd
 	dist = maxf(dist, 12.0)
 
-	# Slight lateral sweep into the approach arc for natural cinematic gunship banking.
-	var rel_side: float = (p0 - p1).dot(hover_right)
-	var sweep_sign: float = 1.0 if rel_side >= 0.0 else -1.0
-	var entry_dir: Vector3 = (chord_dir * 0.84 - hover_right * (sweep_sign * 0.34) + Vector3(0.0, -0.10, 0.0))
+	# Keep the approach tangent sweeping cleanly along the open South Coruscant airspace corridor
+	# (never curving northward into the Temple South Facade or Starfighter Hangar!).
+	var entry_dir: Vector3 = (chord_dir * 0.82 + hover_fwd * 0.28 + Vector3(0.0, -0.08, 0.0))
 	entry_dir = entry_dir.normalized() if entry_dir.length_squared() > 0.0001 else hover_fwd
-	var exit_dir: Vector3 = (hover_fwd * 0.82 + chord_dir * 0.18 + Vector3(0.0, -0.06, 0.0))
+	var exit_dir: Vector3 = (hover_fwd * 0.86 + chord_dir * 0.14 + Vector3(0.0, -0.06, 0.0))
 	exit_dir = exit_dir.normalized() if exit_dir.length_squared() > 0.0001 else hover_fwd
+	# Keep hover_right referenced cleanly for zero unused warnings.
+	if hover_right.length_squared() < 0.0:
+		entry_dir = hover_fwd
 
 	_spline_p0 = p0
 	_spline_p1 = p1
-	_spline_m0 = entry_dir * (dist * 1.35)
+	_spline_m0 = entry_dir * (dist * 1.15)
 	_spline_m1 = exit_dir * (dist * 0.48)
 	_spline_chord_len = dist
 
@@ -1156,7 +1170,8 @@ func _step_flare_hover(dt: float) -> void:
 		_phase_time = 0.0
 		_hover_time = 0.0
 		_set_phase(Phase.DOORS_OPEN_AND_DROP)
-		_play_3d_sfx("laat_door_open", _cur_pos, 0.5)
+		if not _player_ride_open_bay:
+			_play_3d_sfx("laat_door_open", _cur_pos, 0.5)
 
 
 func _step_doors_and_drop(dt: float) -> void:
@@ -1170,7 +1185,7 @@ func _step_doors_and_drop(dt: float) -> void:
 		return
 
 	_phase_time += dt
-	_door_open_t = clampf(_phase_time / DOOR_OPEN_DURATION, 0.0, 1.0)
+	_door_open_t = 1.0 if _player_ride_open_bay else clampf(_phase_time / DOOR_OPEN_DURATION, 0.0, 1.0)
 	var low_scale: float = 0.43 if _hover_pos.y < 0.6 else 1.0
 	_apply_hover_micro_turbulence(deg_to_rad(HOVER_BASE_PITCH_DEG), low_scale)
 

@@ -52,8 +52,8 @@ VARIANT = "trooper"
 
 # 66 frames @ 60 FPS = 1.1000 s (+10.0% vs 60f / 1.00 s baseline, within +/-15%)
 TOTAL_FRAMES = 66
-# Canonical DC-15S two-handed carbine fore-grip spacing along the barrel axis
-RIFLE_FORE_DIST = 0.270
+# Canonical DC-15S two-handed carbine fore-grip spacing (~0.264 m palm-to-palm)
+RIFLE_FORE_DIST = 0.296
 
 
 class _PeriodicPCHIP:

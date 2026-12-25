@@ -17,22 +17,22 @@ const WORLD_COLLISION_MASK := 1
 const RECENTER_PITCH := -0.18
 const FPV_FORWARD_OFFSET := 0.1
 
-@export var follow_height: float = 1.52
-@export var third_person_distance: float = 2.65
-@export var third_person_shoulder: float = 0.46
+@export var follow_height: float = 1.48
+@export var third_person_distance: float = 2.02
+@export var third_person_shoulder: float = 0.42
 @export var third_person_fov: float = 68.0
-@export var aim_distance: float = 1.32
-@export var aim_shoulder: float = 0.64
-@export var aim_height: float = 1.6
+@export var aim_distance: float = 1.24
+@export var aim_shoulder: float = 0.58
+@export var aim_height: float = 1.56
 @export var aim_fov: float = 46.0
 @export var fpv_ads_fov: float = 42.0
 @export var fpv_pistol_ads_fov: float = 52.0
 @export var fpv_ads_dof_amount: float = 0.14
 @export var fpv_ads_dof_near_distance: float = 0.80
 @export var fpv_ads_dof_near_transition: float = 0.38
-@export var grab_distance: float = 3.90
-@export var grab_shoulder: float = 0.52
-@export var grab_height: float = 1.80
+@export var grab_distance: float = 3.35
+@export var grab_shoulder: float = 0.48
+@export var grab_height: float = 1.72
 @export var grab_fov: float = 70.0
 @export var first_person_fov: float = 78.0
 @export var eye_height: float = 1.62
@@ -60,10 +60,10 @@ var shoulder_side: float = 1.0
 var stick_look_enabled: bool = true
 var mouse_look_enabled: bool = true
 
-var _cur_distance: float = 2.65
-var _cur_arm_len: float = 2.65
-var _cur_shoulder: float = 0.46
-var _cur_height: float = 1.52
+var _cur_distance: float = 2.02
+var _cur_arm_len: float = 2.02
+var _cur_shoulder: float = 0.42
+var _cur_height: float = 1.48
 var _cur_fov: float = 68.0
 var _arm_probe_shape: SphereShape3D = null
 var _arm_query: PhysicsShapeQueryParameters3D = null
@@ -382,7 +382,7 @@ func _update_transforms(delta: float, snap: bool) -> void:
 ## Realistic near-field weapon Depth-of-Field blur during desktop First-Person ADS:
 ## keeps distant targets & Temple arena 100% razor sharp while softening the near blaster receiver/hands (< 0.90 m).
 func _update_fpv_ads_dof(delta: float, snap: bool) -> void:
-	var target_dead: bool = target_body != null and bool(target_body.get("is_dead"))
+	var target_dead: bool = target_body != null and ("is_dead" in target_body) and bool(target_body.get("is_dead"))
 	var overheated: bool = target_body != null and target_body.has_method("is_weapon_overheated") and bool(target_body.call("is_weapon_overheated"))
 	var allow_dof: bool = is_first_person and is_aiming and not target_dead and not overheated and not (is_active and XRManager.is_vr_active())
 	var want_dof := 1.0 if allow_dof else 0.0

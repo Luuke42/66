@@ -1,8 +1,9 @@
-"""Standalone 60 FPS Mixamo mocap clip module for Order 66: Fall of the Temple.
+"""Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: jedi_attack_heavy (jedi)
-In-frame spinning two-handed Force-leap overhead cleave from
-'Great Sword Jump Attack.fbx' (0.06..0.96) keeping both hands locked on the hilt.
+Quaternius UAL 1 (CC0) 'Sword_Attack' full-body lunging heavy cleave (72 frames /
+1.20 s @ 60 FPS), C1 time-warped so the devastating downward-forward cut peaks
+dead-center in JediController's HEAVY_ATTACK hit_window [0.38, 0.55] (apex_sec = 0.48 s).
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ from anim_lib.core import (
     MixamoCache,
     RigInfo,
     align_mocap_saber_2h,
-    ground_clip_feet,
+    ground_mocap_stance_feet_ik,
+    make_peak_time_warp,
+    retime_mocap_clip,
     simulate_robe_bones,
     smooth_clip_quats,
 )
@@ -23,35 +26,38 @@ from anim_lib.core import (
 CLIP_NAME = "jedi_attack_heavy"
 VARIANT = "jedi"
 
+TOTAL_FRAMES = 72  # 1.200 s @ 60 FPS
+
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
-    frames = mixamo.load_retargeted(
-        "Great Sword Jump Attack.fbx",
-        target_frames=72,
-        yaw_offset_deg=0.0,
+    raw = mixamo.load_quaternius(
+        "Sword_Attack",
+        pack="ual1",
         in_place=True,
         loop=False,
-        frame_frac=(0.06, 0.96),
     )
-    align_mocap_saber_2h(rig, frames, hilt_sep=0.135, shrug=0.24)
-    smooth_clip_quats(
+    # Peak forward cut in UAL1 Sword_Attack occurs at u=0.54; warp smoothly to u=0.40 (0.48 s apex!)
+    frames = retime_mocap_clip(
+        rig,
+        raw,
+        target_frames=TOTAL_FRAMES,
+        loop=False,
+        time_warp_fn=make_peak_time_warp(0.40, 0.54),
+    )
+    align_mocap_saber_2h(
         rig,
         frames,
-        loop=False,
-        strength=0.55,
-        passes=4,
-        bone_filter={
-            "LeftArm", "LeftForeArm", "LeftHand",
-            "RightArm", "RightForeArm", "RightHand",
-            "LeftFoot", "RightFoot", "LeftToeBase", "RightToeBase",
-        },
+        mode="right_orient_only",
+        r_finger_preset="grip_saber",
+        l_release_preset="force_open",
     )
-    simulate_robe_bones(rig, frames, loop=False, enable_robe=True, air_updraft=10.0)
-    min_z, footsteps = ground_clip_feet(rig, frames, mode="min_floor")
+    smooth_clip_quats(rig, frames, loop=False, strength=0.30, passes=1, bone_filter={"RightHand"})
+    min_z, fs = ground_mocap_stance_feet_ik(rig, frames, loop=False, contact_band=0.065)
+    simulate_robe_bones(rig, frames, loop=False, enable_robe=True, wind_back=18.0)
     return frames, {
         "loop": False,
         "hit_window": [0.38, 0.55],
-        "apex_sec": 0.50,
-        "footsteps": footsteps or [0.45],
+        "apex_sec": 0.48,
+        "footsteps": fs if fs else [0.433],
         "min_z": min_z,
     }

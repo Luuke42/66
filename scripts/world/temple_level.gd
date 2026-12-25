@@ -26,6 +26,7 @@ const BEACON_SHADER_PATH := "res://assets/shaders/coruscant_beacon.gdshader"
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
 const SPARK_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
+const TEMPLE_WATER_SHADER_PATH := "res://assets/shaders/temple_water.gdshader"
 
 const TEMPLE_ZONE_GLBS := [
 	{"id": "grand_hall", "path": "res://assets/environment/temple_grand_hall.glb"},
@@ -110,24 +111,24 @@ const LAAT_DROP_ZONES := [
 		"hover": Vector3(-1.2, 0.24, 55.8),
 		"yaw_deg": 90.0,
 		"deploy_side": "right",
-		"approach": Vector3(68.0, 38.0, 108.0),
-		"extract": Vector3(-121.2, 52.24, 55.8),
+		"approach": Vector3(58.0, 26.0, 102.0),
+		"extract": Vector3(-109.2, 48.24, 55.8),
 	},
 	{
 		"name": "EastLaatPad",
 		"hover": Vector3(61.8, 0.24, 60.0),
 		"yaw_deg": 100.0,
 		"deploy_side": "right",
-		"approach": Vector3(112.0, 42.0, 124.0),
-		"extract": Vector3(-56.38, 52.24, 80.84),
+		"approach": Vector3(88.0, 28.0, 102.0),
+		"extract": Vector3(-44.56, 48.24, 78.75),
 	},
 	{
 		"name": "EastTerrace",
 		"hover": Vector3(24.8, 0.24, 53.8),
 		"yaw_deg": 92.0,
 		"deploy_side": "right",
-		"approach": Vector3(88.0, 38.0, 108.0),
-		"extract": Vector3(-95.13, 52.24, 57.99),
+		"approach": Vector3(74.0, 26.0, 100.0),
+		"extract": Vector3(-83.13, 48.24, 57.57),
 	},
 ]
 
@@ -183,6 +184,8 @@ var _traffic_streams: Array[Dictionary] = []
 var _skyline_beacon_points: Array[Dictionary] = []
 var _skyline_tower_mat_tall: ShaderMaterial = null
 var _skyline_tower_mat_floor: ShaderMaterial = null
+var _water_mat_pool: ShaderMaterial = null
+var _water_mat_cascade: ShaderMaterial = null
 var _siege_echo_timer: float = 3.5
 var _hud: Node = null
 var _pause_menu: Node = null
@@ -356,6 +359,24 @@ func is_position_in_black_vault(pos: Vector3) -> bool:
 	for zone in black_vault_zones:
 		if zone.has_point(pos):
 			return true
+	return false
+
+
+func is_position_in_laat_landing_zone(pos: Vector3) -> bool:
+	# Permanent East LAAT Circular Landing Pad & approach deck exclusion for AI Jedi
+	if pos.x >= 42.0 and pos.z >= 46.0:
+		return true
+	# Active descending / unloading LAAT drop-zone safety radius on the Terrace
+	for ship in _active_laats:
+		if not is_instance_valid(ship):
+			continue
+		var ph := int(ship.call("get_phase")) if ship.has_method("get_phase") else 0
+		if ph >= 1 and ph <= 3:
+			var sp := ship.global_position
+			var dx := pos.x - sp.x
+			var dz := pos.z - sp.z
+			if dx * dx + dz * dz <= 10.5 * 10.5 and pos.z >= 42.0:
+				return true
 	return false
 
 
@@ -926,7 +947,7 @@ func _update_character_shadow_culling() -> void:
 				t.call("set_ai_flashlight_budget_allowed", true)
 			continue
 		trooper_entries.append({"node": t, "d2": d2})
-		if bool(t.get("flashlight_on")):
+		if ("flashlight_on" in t) and bool(t.get("flashlight_on")):
 			flashlight_entries.append({"node": t, "d2": d2})
 		if t.has_method("set_perf_lod_tier"):
 			var in_frustum := cam.is_position_in_frustum(t.global_position + Vector3.UP * 1.0)
@@ -1293,8 +1314,8 @@ func _add_architectural_cover_anchors() -> void:
 		_cover_anchors.append(Vector3(-7.85, 0.0, z_val))
 		_cover_anchors.append(Vector3(7.85, 0.0, z_val))
 
-	# Grand Hall 8 Jedi Statues (X=+/-10.05, plinth radius 1.18) -> north/south stand-off
-	for z_val in [-23.0, -9.0, 9.0, 23.0]:
+	# Grand Hall 8 Jedi Statues (X=+/-10.05, plinth radius 1.18, shifted to Z=+/-17.5 clear of stairs) -> north/south stand-off
+	for z_val in [-17.5, -9.0, 9.0, 17.5]:
 		_cover_anchors.append(Vector3(-10.05, 0.0, z_val + 1.95))
 		_cover_anchors.append(Vector3(10.05, 0.0, z_val + 1.95))
 		_cover_anchors.append(Vector3(-10.05, 0.0, z_val - 1.95))
@@ -2512,6 +2533,13 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 				mi.set_surface_override_material(s, mf)
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				continue
+			if label.contains("fountainwater") and ResourceLoader.exists(TEMPLE_WATER_SHADER_PATH):
+				var is_cascade := label.contains("cascade")
+				var w_mat := _get_temple_water_shader_mat(is_cascade)
+				if w_mat != null:
+					mi.set_surface_override_material(s, w_mat)
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					continue
 			var needs_dup := false
 			var dup: StandardMaterial3D = null
 
@@ -2744,6 +2772,24 @@ func _tick_distant_siege_audio(delta: float) -> void:
 		AudioManager.play_distant_siege_echo("force_push_release", anchor, -17.5)
 	else:
 		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -18.5)
+
+
+func _get_temple_water_shader_mat(is_cascade: bool) -> ShaderMaterial:
+	if is_cascade and _water_mat_cascade != null:
+		return _water_mat_cascade
+	if not is_cascade and _water_mat_pool != null:
+		return _water_mat_pool
+	var sh := load(TEMPLE_WATER_SHADER_PATH) as Shader
+	if sh == null:
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("cascade_mode", is_cascade)
+	if is_cascade:
+		_water_mat_cascade = sm
+	else:
+		_water_mat_pool = sm
+	return sm
 
 
 func _get_skyline_tower_shader_mat(is_city_floor: bool) -> ShaderMaterial:
@@ -3987,11 +4033,14 @@ func _start_laat_ride_camera(ship: Node3D) -> void:
 		return
 	if is_instance_valid(_player_node):
 		_set_character_camera_active(_player_node, false)
+	if ship.has_method("set_player_ride_open_bay"):
+		ship.call("set_player_ride_open_bay", true)
 	_laat_ride_ship = ship
 	if _laat_ride_cam == null or not is_instance_valid(_laat_ride_cam):
 		_laat_ride_cam = Camera3D.new()
 		_laat_ride_cam.name = "LaatRideCamera"
-		_laat_ride_cam.fov = 64.0
+		_laat_ride_cam.fov = 72.0
+		_laat_ride_cam.near = 0.08
 		_laat_ride_cam.far = 1400.0
 		add_child(_laat_ride_cam)
 	_update_laat_ride_camera(0.0, true)
@@ -3999,24 +4048,27 @@ func _start_laat_ride_camera(ship: Node3D) -> void:
 	_laat_ride_cam.make_current()
 
 
-func _update_laat_ride_camera(delta: float, snap: bool = false) -> void:
+func _update_laat_ride_camera(_delta: float, _snap: bool = false) -> void:
 	if _laat_ride_ship == null or not is_instance_valid(_laat_ride_ship) or _laat_ride_cam == null or not is_instance_valid(_laat_ride_cam):
 		return
 	if XRManager.is_vr_active() or DisplayServer.get_name() == "headless":
 		return
-	var b := _laat_ride_ship.global_transform.basis
-	var fwd := Vector3(-b.z.x, 0.0, -b.z.z)
-	fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3(-1.0, 0.0, 0.0)
-	var right := Vector3(b.x.x, 0.0, b.x.z)
-	right = right.normalized() if right.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
-	var ship_pos := _laat_ride_ship.global_position
-	var desired_pos := ship_pos + right * 11.5 - fwd * 8.0 + Vector3(0.0, 3.8, 0.0)
-	var look_tgt := ship_pos + right * 1.8 + Vector3(0.0, 1.0, 0.0)
-	if snap:
-		_laat_ride_cam.global_position = desired_pos
-	else:
-		_laat_ride_cam.global_position = _laat_ride_cam.global_position.lerp(desired_pos, clampf(1.0 - exp(-6.0 * delta), 0.0, 1.0))
-	_laat_ride_cam.look_at(look_tgt, Vector3.UP)
+	# Authentic Clone Trooper First-Person POV standing inside the open LAAT/i troop bay:
+	# Port-side grab-rail position looking cleanly out the wide-open starboard bay door (+X)
+	# across the burning Jedi Temple South Facade and approaching Terrace (ZERO building clipping!).
+	var xf := _laat_ride_ship.global_transform
+	var vib := Vector3(
+		sin(_holomap_time * 17.3) * 0.005,
+		cos(_holomap_time * 23.1) * 0.007,
+		sin(_holomap_time * 13.7) * 0.004
+	)
+	var eye_local := Vector3(-0.32, 1.72, -0.78) + vib
+	var look_local := Vector3(14.0, 0.45, -1.60)
+	var eye_world := xf * eye_local
+	var look_world := xf * look_local
+	var ship_up := Vector3.UP.lerp(xf.basis.y.normalized(), 0.32).normalized()
+	_laat_ride_cam.global_position = eye_world
+	_laat_ride_cam.look_at(look_world, ship_up)
 
 
 func _stop_laat_ride_camera() -> void:

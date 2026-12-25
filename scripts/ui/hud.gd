@@ -142,6 +142,75 @@ class TrooperReticle extends Control:
 			_draw_arc_band(c, ARC_RADIUS, 0.0, 1.0, Color(1.0, 0.22, 0.16, clampf(cool_fail_flash, 0.0, 1.0) * 0.75), track_w + 1.5)
 
 
+class TrooperJediRadar extends Control:
+	## Text-free, box-free 3-quadrant curved bottom-edge Jedi proximity radar (Left / Straight / Right).
+	## Each sector glows translucent crimson-red proportionally when a living Jedi lies in that direction.
+	var left_intensity: float = 0.0
+	var center_intensity: float = 0.0
+	var right_intensity: float = 0.0
+	var pulse_time: float = 0.0
+
+	const SECTOR_SPECS := [
+		{"key": "left", "a0": -148.0, "a1": -112.0},
+		{"key": "center", "a0": -108.0, "a1": -72.0},
+		{"key": "right", "a0": -68.0, "a1": -32.0},
+	]
+	const INNER_R := 44.0
+	const OUTER_R := 86.0
+	const ARC_SEGS := 18
+
+	func _draw_sector_wedge(origin: Vector2, a0_deg: float, a1_deg: float, intensity: float) -> void:
+		var a0 := deg_to_rad(a0_deg)
+		var a1 := deg_to_rad(a1_deg)
+		var pts := PackedVector2Array()
+		pts.resize((ARC_SEGS + 1) * 2)
+		var outer_arc := PackedVector2Array()
+		outer_arc.resize(ARC_SEGS + 1)
+		var inner_arc := PackedVector2Array()
+		inner_arc.resize(ARC_SEGS + 1)
+		for i in ARC_SEGS + 1:
+			var t := float(i) / float(ARC_SEGS)
+			var ang := lerpf(a0, a1, t)
+			var dir := Vector2(cos(ang), sin(ang))
+			outer_arc[i] = origin + dir * OUTER_R
+			inner_arc[i] = origin + dir * INNER_R
+			pts[i] = outer_arc[i]
+		for i in ARC_SEGS + 1:
+			pts[ARC_SEGS + 1 + i] = inner_arc[ARC_SEGS - i]
+
+		# Ultra-subtle translucent slate resting wedge (no box, no text)
+		var base_col := Color(0.05, 0.08, 0.13, 0.24)
+		draw_colored_polygon(pts, base_col)
+
+		if intensity > 0.01:
+			var v := clampf(intensity, 0.0, 1.0)
+			var pulse := 0.86 + 0.14 * sin(pulse_time * (3.6 + 4.8 * v))
+			var fill_alpha := lerpf(0.16, 0.56, v) * pulse
+			var glow_col := Color(0.96, 0.12, 0.15, fill_alpha)
+			draw_colored_polygon(pts, glow_col)
+
+			# Outer luminous crimson rim highlight
+			var rim_alpha := lerpf(0.36, 0.90, v) * pulse
+			draw_polyline(outer_arc, Color(1.0, 0.30, 0.26, rim_alpha), 2.4, true)
+			if v > 0.45:
+				var inner_glow := PackedVector2Array()
+				inner_glow.resize(ARC_SEGS + 1)
+				for i in ARC_SEGS + 1:
+					var t := float(i) / float(ARC_SEGS)
+					var ang := lerpf(a0, a1, t)
+					inner_glow[i] = origin + Vector2(cos(ang), sin(ang)) * (OUTER_R - 4.0)
+				draw_polyline(inner_glow, Color(1.0, 0.48, 0.42, (v - 0.45) * 0.65 * pulse), 2.0, true)
+		else:
+			draw_polyline(outer_arc, Color(0.76, 0.86, 0.98, 0.18), 1.2, true)
+		draw_polyline(inner_arc, Color(0.76, 0.86, 0.98, 0.12), 1.0, true)
+
+	func _draw() -> void:
+		var origin := Vector2(size.x * 0.5, size.y + 32.0)
+		_draw_sector_wedge(origin, -148.0, -112.0, left_intensity)
+		_draw_sector_wedge(origin, -108.0, -72.0, center_intensity)
+		_draw_sector_wedge(origin, -68.0, -32.0, right_intensity)
+
+
 var _player: Node3D = null
 var _player_team: String = "jedi"
 var _respawn_total: float = 0.0
@@ -169,6 +238,13 @@ var _force_fill_style: StyleBoxFlat
 var _push_charge_bar: ProgressBar
 
 var _reticle: TrooperReticle
+var _jedi_radar: TrooperJediRadar
+var _radar_poll_accum: float = 0.0
+var _radar_targets: Vector3 = Vector3.ZERO
+
+const RADAR_MAX_RANGE := 48.0
+const RADAR_STEALTH_DETECT_RANGE := 12.0
+const RADAR_CENTER_HALF_ANGLE_DEG := 32.0
 
 var _respawn_panel: PanelContainer
 var _lbl_respawn: Label
@@ -305,6 +381,7 @@ func _on_player_health_changed(current: float, maximum: float) -> void:
 
 func _process(delta: float) -> void:
 	_update_player_vitals(delta)
+	_update_trooper_jedi_radar(delta)
 	_update_respawn_countdown(delta)
 
 
@@ -332,7 +409,30 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 	if is_instance_valid(_push_charge_bar):
 		_push_charge_bar.visible = false
 	_reticle.visible = (not is_jedi) and (MatchManager.match_active or exploring) and not get_tree().paused
+	if is_instance_valid(_jedi_radar):
+		_jedi_radar.visible = (not is_jedi) and MatchManager.match_active and (not exploring) and not get_tree().paused
+		_jedi_radar.left_intensity = 0.0
+		_jedi_radar.center_intensity = 0.0
+		_jedi_radar.right_intensity = 0.0
+		_radar_targets = Vector3.ZERO
+		_jedi_radar.queue_redraw()
 	hide_respawn_countdown()
+
+
+func get_jedi_radar_state() -> Dictionary:
+	if not is_instance_valid(_jedi_radar):
+		return {"visible": false, "left": 0.0, "center": 0.0, "right": 0.0}
+	return {
+		"visible": _jedi_radar.visible,
+		"left": _jedi_radar.left_intensity,
+		"center": _jedi_radar.center_intensity,
+		"right": _jedi_radar.right_intensity,
+	}
+
+
+func force_refresh_jedi_radar() -> void:
+	_radar_poll_accum = 1.0
+	_update_trooper_jedi_radar(0.5)
 
 
 func show_respawn_countdown(delay_seconds: float, prefix_text: String = "") -> void:
@@ -371,6 +471,7 @@ func _build_hud() -> void:
 	_build_top_status_indicators()
 	_build_bottom_left_vitals()
 	_build_trooper_reticle()
+	_build_trooper_jedi_radar()
 	_build_respawn_overlay()
 	_build_match_end_overlay()
 
@@ -498,6 +599,19 @@ func _build_trooper_reticle() -> void:
 	_reticle.offset_bottom = 48.0
 	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_reticle)
+
+
+func _build_trooper_jedi_radar() -> void:
+	_jedi_radar = TrooperJediRadar.new()
+	_jedi_radar.name = "TrooperJediRadar"
+	_jedi_radar.visible = false
+	_jedi_radar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_jedi_radar.offset_left = -132.0
+	_jedi_radar.offset_top = -72.0
+	_jedi_radar.offset_right = 132.0
+	_jedi_radar.offset_bottom = -10.0
+	_jedi_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_jedi_radar)
 
 
 func _build_respawn_overlay() -> void:
@@ -696,6 +810,97 @@ func _update_player_vitals(delta: float) -> void:
 				_reticle.queue_redraw()
 
 
+func _update_trooper_jedi_radar(delta: float) -> void:
+	if not is_instance_valid(_jedi_radar):
+		return
+	var show_radar := (
+		is_instance_valid(_player)
+		and _player_team != "jedi"
+		and MatchManager.match_active
+		and not GameConfig.is_explore_mode()
+		and not _respawn_panel.visible
+		and not get_tree().paused
+		and not GameConfig.gameplay_input_blocked
+	)
+	if _jedi_radar.visible != show_radar:
+		_jedi_radar.visible = show_radar
+	if not show_radar:
+		return
+
+	_radar_poll_accum += delta
+	if _radar_poll_accum >= 0.08:
+		_radar_poll_accum = 0.0
+		var ppos := _player.global_position
+		var fwd_xz := Vector3.ZERO
+		var rig := _player.get_node_or_null("CameraRig")
+		if not XRManager.is_vr_active() and rig != null and rig.has_method("get_flat_forward"):
+			fwd_xz = rig.call("get_flat_forward") as Vector3
+		if fwd_xz.length_squared() < 0.001:
+			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			if cam != null and is_instance_valid(cam):
+				fwd_xz = Vector3(-cam.global_basis.z.x, 0.0, -cam.global_basis.z.z)
+		if fwd_xz.length_squared() < 0.001:
+			fwd_xz = Vector3(-_player.global_basis.z.x, 0.0, -_player.global_basis.z.z)
+		fwd_xz = fwd_xz.normalized() if fwd_xz.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+		var right_xz := Vector3(-fwd_xz.z, 0.0, fwd_xz.x)
+
+		var tl := 0.0
+		var tc := 0.0
+		var tr := 0.0
+		var level := get_tree().get_first_node_in_group("temple_level")
+		for n in get_tree().get_nodes_in_group("jedi"):
+			var j := n as Node3D
+			if j == null or not is_instance_valid(j) or not j.is_inside_tree() or j == _player:
+				continue
+			if "is_dead" in j and bool(j.get("is_dead")):
+				continue
+			var jpos := j.global_position
+			var flat := Vector3(jpos.x - ppos.x, 0.0, jpos.z - ppos.z)
+			var dist := flat.length()
+			if dist > RADAR_MAX_RANGE:
+				continue
+			# Respect Jedi hiding in dark zones with retracted blades until close proximity.
+			var saber_lit := true
+			if "lightsaber" in j:
+				var sb: Variant = j.get("lightsaber")
+				if sb != null and is_instance_valid(sb) and "is_ignited" in sb:
+					saber_lit = bool(sb.get("is_ignited"))
+			if not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", jpos)):
+				continue
+
+			var strength := clampf(1.0 - (dist - 4.0) / (RADAR_MAX_RANGE - 4.0), 0.24, 1.0)
+			if dist < 0.05:
+				tc = maxf(tc, 1.0)
+				continue
+			var dir_xz := flat / dist
+			var rel_deg := rad_to_deg(atan2(right_xz.dot(dir_xz), fwd_xz.dot(dir_xz)))
+			if absf(rel_deg) <= RADAR_CENTER_HALF_ANGLE_DEG:
+				tc = maxf(tc, strength)
+			elif rel_deg < -RADAR_CENTER_HALF_ANGLE_DEG:
+				tl = maxf(tl, strength)
+			else:
+				tr = maxf(tr, strength)
+		_radar_targets = Vector3(tl, tc, tr)
+
+	var k := clampf(delta * 10.0, 0.0, 1.0)
+	var prev_l := _jedi_radar.left_intensity
+	var prev_c := _jedi_radar.center_intensity
+	var prev_r := _jedi_radar.right_intensity
+	_jedi_radar.left_intensity = lerpf(prev_l, _radar_targets.x, k)
+	_jedi_radar.center_intensity = lerpf(prev_c, _radar_targets.y, k)
+	_jedi_radar.right_intensity = lerpf(prev_r, _radar_targets.z, k)
+	var any_active := (_jedi_radar.left_intensity > 0.01 or _jedi_radar.center_intensity > 0.01 or _jedi_radar.right_intensity > 0.01)
+	if any_active:
+		_jedi_radar.pulse_time += delta
+	if (
+		any_active
+		or absf(_jedi_radar.left_intensity - prev_l) > 0.004
+		or absf(_jedi_radar.center_intensity - prev_c) > 0.004
+		or absf(_jedi_radar.right_intensity - prev_r) > 0.004
+	):
+		_jedi_radar.queue_redraw()
+
+
 func _update_respawn_countdown(delta: float) -> void:
 	if not _respawn_panel.visible or _respawn_remaining <= 0.0:
 		return
@@ -730,6 +935,8 @@ func _on_match_state_updated(jedi_alive: int, _trooper_alive: int, trooper_kills
 func _on_match_ended(winner: String, reason: String) -> void:
 	hide_respawn_countdown()
 	_reticle.visible = false
+	if is_instance_valid(_jedi_radar):
+		_jedi_radar.visible = false
 	_end_overlay.visible = true
 	_sync_vr_overlay(_end_overlay, true)
 
