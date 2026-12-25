@@ -2,7 +2,11 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.12.3`
+**Current Version:** `1.12.4`
+
+## Highlights in `v1.12.4`
+
+- **Film-Accurate Episode III 501st Phase II App Icon (`assets/icon.png`, `assets/icon.ico`):** Updated the Windows multi-resolution icon (`16..256 px`), Godot project icon, and Meta Quest 3 launcher icon (`512×512`) to a tight macro close-up of the weathered **Episode III 501st Legion Phase II Clone Trooper** helmet (raised white central mohawk fin with wide tapering cobalt-blue dome markings, vertical blue stripes flanking the glossy black T-visor stem, curved frown mesh grille, vertical blue chin stripe, horizontal blue cheek vents) vividly reflecting the **burning five-spired Jedi Temple** with warm amber rim lighting.
 
 ## Highlights in `v1.12.3`
 
