@@ -126,7 +126,7 @@ func _on_match_ended_close(_w: String, _r: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not _is_open:
-		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_explore_mode()):
+		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_sandbox_mode()):
 			open_pause()
 
 
@@ -168,7 +168,9 @@ func open_pause() -> void:
 	GameConfig.set_gameplay_input_blocked(true, "pause_menu")
 	_refresh_mp_info()
 	if is_instance_valid(_lbl_controls_match_note):
-		if GameConfig.is_explore_mode():
+		if GameConfig.is_debug_mode():
+			_lbl_controls_match_note.text = "\nDebug Hangar Sandbox:\n• Starfighter Hangar test bay with 3 infinite-health 501st Clones + 1 sparring Jedi for Force powers & animations.\n• Press Tab (or D-Pad Left / Select on controller) anytime to switch instantaneously between Jedi and Clone Trooper."
+		elif GameConfig.is_explore_mode():
 			_lbl_controls_match_note.text = "\nExplore Mode:\n• Peaceful walkthrough of the expanded Coruscant Jedi Temple (no hostile enemies).\n• Press T (or D-Pad Up for Jedi / Triangle for Trooper) to toggle Lightsaber or Flashlight.\n• Descend into the West Sanctum or SW Shadow Gallery to discover the pitch-black Black Vault."
 		else:
 			_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
@@ -190,7 +192,7 @@ func close_pause() -> void:
 	_backdrop.visible = false
 	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
 	get_tree().paused = false
-	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_explore_mode()):
+	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_sandbox_mode()):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -421,6 +423,7 @@ func _build_controls_reference_card() -> void:
 		["Look", "Right Stick", "Mouse"],
 		["Sprint Toggle", "L3 (Left Stick Click)", "Left Shift"],
 		["Center Camera", "R3 (Right Stick Click)", "C"],
+		["Switch Jedi / Clone (Debug Hangar)", "D-Pad Left / Select", "Tab"],
 		["Pause / Controls", "Options", "Escape"],
 	])
 

@@ -223,6 +223,8 @@ var _laat_inflight_manifest: Dictionary = {}
 var _laat_ride_ship: Node3D = null
 var _laat_ride_cam: Camera3D = null
 var force_laat_wave_in_headless: bool = false
+var _debug_jedi_actor: Node3D = null
+var _debug_trooper_actor: Node3D = null
 
 
 func _ready() -> void:
@@ -324,6 +326,13 @@ func _on_vr_state_changed(active: bool) -> void:
 		if is_instance_valid(_player_node):
 			_set_character_camera_active(_player_node, true)
 	_apply_quality_preset()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if GameConfig.is_debug_mode() and not GameConfig.gameplay_input_blocked and event.is_action_pressed("debug_swap_team"):
+		debug_toggle_player_team()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -500,6 +509,8 @@ func refresh_player_jedi_appearance() -> void:
 		_apply_jedi_profile(_player_node, GameConfig.player_jedi_profile)
 		if NetworkManager.is_online and _player_node.has_method("_broadcast_profile"):
 			_player_node.call("_broadcast_profile")
+	elif GameConfig.is_debug_mode() and is_instance_valid(_debug_jedi_actor):
+		_apply_jedi_profile(_debug_jedi_actor, GameConfig.player_jedi_profile)
 
 
 func refresh_player_trooper_appearance() -> void:
@@ -510,6 +521,9 @@ func refresh_player_trooper_appearance() -> void:
 			_player_node.call("apply_clone_skin", GameConfig.player_trooper_skin)
 		if NetworkManager.is_online and _player_node.has_method("_broadcast_trooper_skin"):
 			_player_node.call("_broadcast_trooper_skin")
+	elif GameConfig.is_debug_mode() and is_instance_valid(_debug_trooper_actor):
+		if _debug_trooper_actor.has_method("apply_clone_profile"):
+			_debug_trooper_actor.call("apply_clone_profile", GameConfig.player_clone_profile)
 
 
 # ------------------------------------------------------------------------------
@@ -869,7 +883,7 @@ func _apply_quality_preset() -> void:
 
 func _on_game_settings_changed() -> void:
 	_apply_quality_preset()
-	if not GameConfig.is_explore_mode():
+	if not GameConfig.is_sandbox_mode():
 		_sync_trooper_count_live()
 	if is_instance_valid(_player_node) and _player_team == "trooper" and not XRManager.is_vr_active():
 		if _player_node.has_method("set_first_person"):
@@ -2127,7 +2141,7 @@ func _transform_aabb(aabb: AABB, xform: Transform3D) -> AABB:
 
 func _spawn_fire_emitters() -> void:
 	_fire_lights.clear()
-	if GameConfig.is_explore_mode():
+	if GameConfig.is_sandbox_mode():
 		return
 	var max_lights := MAX_FIRE_LIGHTS_QUEST3 if _is_quest_mobile else MAX_FIRE_LIGHTS
 	var lights_used := 0
@@ -2180,7 +2194,7 @@ func _spawn_fallen_battlefield_casualties() -> void:
 	var container := Node3D.new()
 	container.name = "FallenCasualties"
 	add_child(container)
-	if GameConfig.is_explore_mode():
+	if GameConfig.is_sandbox_mode():
 		return
 
 	var headless := DisplayServer.get_name() == "headless"
@@ -2765,7 +2779,7 @@ func _setup_acoustic_zones() -> void:
 
 
 func _tick_distant_siege_audio(delta: float) -> void:
-	if DisplayServer.get_name() == "headless" or GameConfig.is_explore_mode():
+	if DisplayServer.get_name() == "headless" or GameConfig.is_sandbox_mode():
 		return
 	_siege_echo_timer -= delta
 	if _siege_echo_timer > 0.0:
@@ -2984,7 +2998,7 @@ func _spawn_skyline_beacons() -> void:
 
 
 func _spawn_ziggurat_roof_smoke() -> void:
-	if DisplayServer.get_name() == "headless" or GameConfig.is_explore_mode():
+	if DisplayServer.get_name() == "headless" or GameConfig.is_sandbox_mode():
 		return
 	if _vfx_root == null or _vfx_root.get_node_or_null("BurningZigguratSmoke") != null:
 		return
@@ -3172,6 +3186,176 @@ func _start_explore_mode() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+## Dedicated Starfighter Hangar Debug Sandbox (Zone 9):
+## - Player spawns as Jedi (with custom profile & modular saber) in the open central Hangar bay
+## - 1 Partner Jedi stands nearby (infinite health, ignited saber, no AI)
+## - 3 501st Clone Troopers stand ahead (infinite health, full Force-power/ragdoll/combat reaction, no AI)
+## - Press Tab (or D-Pad Left / Select) at any time to swap control instantaneously between Jedi & Clone Trooper!
+func _start_debug_hangar_mode() -> void:
+	_clear_active_laats()
+	MatchManager.stop_match()
+	_debug_jedi_actor = null
+	_debug_trooper_actor = null
+	_player_team = "jedi"
+
+	# 1. Local Player Jedi on the open Starfighter Hangar deck facing East (+X) toward the Clones & Eta-2 fighters
+	var player_jedi_pos := Vector3(87.5, 0.05, 0.0)
+	var player_jedi_yaw := -PI * 0.5
+	var p_jedi := _spawn_jedi(player_jedi_pos, player_jedi_yaw, GameConfig.player_jedi_profile.duplicate(true), true, 1, 0, "DebugJedi_Player")
+	if p_jedi != null:
+		p_jedi.set("infinite_health", true)
+		_debug_jedi_actor = p_jedi
+		_set_active_player(p_jedi, "jedi")
+		_align_character_camera_yaw(p_jedi, player_jedi_yaw)
+
+	# 2. 1 Partner Jedi standing beside the player in the Hangar (distinct iconic preset, infinite health, no AI)
+	var partner_preset := "obiwan" if str(GameConfig.player_jedi_profile.get("saber_preset", "")) == "mace" else "mace"
+	var partner_prof := GameConfig.apply_saber_preset({
+		"body": "male",
+		"head": "human_male_a" if partner_preset == "obiwan" else "human_male_c",
+		"hair": "default",
+		"hair_color_index": 1,
+		"hood": "down",
+		"wear_robe": true,
+		"robe_tint_index": 1,
+	}, partner_preset)
+	if _jedi_scene != null:
+		var partner := _jedi_scene.instantiate() as Node3D
+		if partner != null:
+			partner.name = "DebugJedi_Partner"
+			_preconfigure_character(partner, "jedi", false, false, 0)
+			partner.set("infinite_health", true)
+			if "ignite_on_spawn" in partner:
+				partner.set("ignite_on_spawn", true)
+			if "jedi_profile" in partner:
+				partner.set("jedi_profile", partner_prof)
+			if "profile" in partner:
+				partner.set("profile", partner_prof)
+			_actors_root.add_child(partner)
+			partner.global_position = Vector3(89.4, 0.05, -3.4)
+			partner.rotation.y = -PI * 0.40
+			partner.add_to_group("jedi")
+			partner.add_to_group("character")
+			partner.add_to_group("characters")
+			_postconfigure_character(partner, false, false)
+			_apply_jedi_profile(partner, partner_prof)
+			_jedi_nodes.append(partner)
+
+	# 3. Three Infinite-Health Clone Troopers lined up cleanly ahead on the open Hangar deck (full Force/ragdoll/hit reaction, no AI).
+	# Slot 0 carries the player's own modular Clone armor (e.g. Captain Rex!) and serves as the instant Tab-swap vessel.
+	var clone_specs := [
+		{"name": "DebugTrooper_0", "pos": Vector3(95.5, 0.05,  0.0), "yaw": PI * 0.5,        "profile": GameConfig.sanitize_clone_profile(GameConfig.player_clone_profile)},
+		{"name": "DebugTrooper_1", "pos": Vector3(96.8, 0.05, -2.6), "yaw": PI * 0.5 + 0.16, "profile": GameConfig.get_map_npc_clone_profile("coruscant_temple")},
+		{"name": "DebugTrooper_2", "pos": Vector3(96.8, 0.05,  2.6), "yaw": PI * 0.5 - 0.16, "profile": GameConfig.get_map_npc_clone_profile("coruscant_temple")},
+	]
+	for idx in clone_specs.size():
+		var spec: Dictionary = clone_specs[idx]
+		if _trooper_scene == null:
+			break
+		var tr := _trooper_scene.instantiate() as Node3D
+		if tr == null:
+			continue
+		tr.name = str(spec["name"])
+		_preconfigure_character(tr, "trooper", false, false, 0, "standard_501st", spec["profile"] as Dictionary)
+		tr.set("infinite_health", true)
+		_actors_root.add_child(tr)
+		tr.global_position = spec["pos"] as Vector3
+		tr.rotation.y = float(spec["yaw"])
+		tr.add_to_group("trooper")
+		tr.add_to_group("troopers")
+		tr.add_to_group("character")
+		tr.add_to_group("characters")
+		_postconfigure_character(tr, false, false)
+		_trooper_nodes.append(tr)
+		if idx == 0:
+			_debug_trooper_actor = tr
+
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _align_character_camera_yaw(unit: Node3D, yaw_rad: float) -> void:
+	if not is_instance_valid(unit):
+		return
+	var rig := unit.get_node_or_null("CameraRig")
+	if rig != null:
+		if rig.has_method("set_yaw_pitch"):
+			rig.call("set_yaw_pitch", yaw_rad, -0.14)
+		elif "yaw" in rig:
+			rig.set("yaw", yaw_rad)
+		if rig.has_method("_update_transforms"):
+			rig.call("_update_transforms", 0.0, true)
+
+
+## Instantly toggles player possession between the Hangar Debug Jedi and Clone Trooper (`Tab` / `D-Pad Left`).
+## Returns the newly controlled team ("jedi" or "trooper"), or "" if unavailable.
+func debug_toggle_player_team() -> String:
+	if not GameConfig.is_debug_mode():
+		return ""
+	var target: Node3D = _debug_trooper_actor if _player_team == "jedi" else _debug_jedi_actor
+	var target_team := "trooper" if _player_team == "jedi" else "jedi"
+	if target == null or not is_instance_valid(target) or not target.is_inside_tree():
+		return ""
+
+	var outgoing := _player_node
+	if is_instance_valid(outgoing) and outgoing != target:
+		# Release active Force powers cleanly before leaving Jedi
+		var fs: Variant = outgoing.get("force") if "force" in outgoing else outgoing.get_node_or_null("ForceSystem")
+		if fs != null and is_instance_valid(fs) and fs.has_method("cancel_all"):
+			fs.call("cancel_all")
+		# Exit FPV, ADS, cover/roll, and buffered inputs on outgoing actor cleanly
+		if outgoing.has_method("set_first_person"):
+			outgoing.call("set_first_person", false)
+		if outgoing.has_method("_set_aiming"):
+			outgoing.call("_set_aiming", false)
+		if outgoing.has_method("_interrupt_actions"):
+			outgoing.call("_interrupt_actions")
+		if outgoing.has_method("ai_set_move"):
+			outgoing.call("ai_set_move", Vector3.ZERO, false)
+		if outgoing.has_method("ai_move"):
+			outgoing.call("ai_move", Vector3.ZERO, false, 0.0)
+		if "_want_fire" in outgoing:
+			outgoing.set("_want_fire", false)
+		if "_defend_input" in outgoing:
+			outgoing.set("_defend_input", false)
+		if "state" in outgoing and str(outgoing.get("team")) == "jedi":
+			outgoing.set("state", 0)
+		var out_rig := outgoing.get_node_or_null("CameraRig")
+		if out_rig != null and out_rig.has_method("set_aim_zoom"):
+			out_rig.call("set_aim_zoom", false)
+		if "velocity" in outgoing:
+			outgoing.set("velocity", Vector3.ZERO)
+		if "is_sprinting" in outgoing:
+			outgoing.set("is_sprinting", false)
+		if "is_defending" in outgoing:
+			outgoing.set("is_defending", false)
+		if "is_bot" in outgoing:
+			outgoing.set("is_bot", true)
+		if "peer_id" in outgoing:
+			outgoing.set("peer_id", 0)
+
+	# Ensure target is upright and ready if it was just Force-thrown / ragdolled
+	if target.has_method("force_recover_upright"):
+		target.call("force_recover_upright")
+	if "peer_id" in target:
+		target.set("peer_id", 1)
+	if "is_player_controlled" in target:
+		target.set("is_player_controlled", true)
+	if "is_player" in target:
+		target.set("is_player", true)
+	if "is_local_player" in target:
+		target.set("is_local_player", true)
+	if "is_bot" in target:
+		target.set("is_bot", false)
+	if target.has_method("set_player_controlled"):
+		target.call("set_player_controlled", true)
+
+	_set_active_player(target, target_team)
+	_align_character_camera_yaw(target, target.rotation.y)
+	AudioManager.play_2d("saber_ignite" if target_team == "jedi" else "weapon_swap", -8.0)
+	return target_team
+
+
 func _spawn_parked_explore_laat() -> void:
 	if _laat_script == null or _laat_root == null:
 		return
@@ -3277,6 +3461,9 @@ func _start_new_match() -> void:
 	_player_was_dead = false
 	_player_team = GameConfig.preferred_team
 
+	if GameConfig.is_debug_mode() and not NetworkManager.is_online:
+		_start_debug_hangar_mode()
+		return
 	if GameConfig.is_explore_mode() and not NetworkManager.is_online:
 		_start_explore_mode()
 		return
@@ -3340,7 +3527,7 @@ func _start_new_match() -> void:
 		for cid_key in waiting.keys():
 			_on_peer_arena_ready(int(cid_key), waiting[cid_key] as Dictionary)
 
-	if DisplayServer.get_name() != "headless" and NetworkManager.is_authority() and not GameConfig.is_explore_mode() and _laat_script != null:
+	if DisplayServer.get_name() != "headless" and NetworkManager.is_authority() and not GameConfig.is_sandbox_mode() and _laat_script != null:
 		_opening_laat_delay = 0.55
 
 	if DisplayServer.get_name() != "headless":
@@ -3686,7 +3873,7 @@ func _detach_ai(unit: Node3D) -> void:
 
 
 func _sync_trooper_count_live() -> void:
-	if GameConfig.is_explore_mode() or not MatchManager.match_active or not NetworkManager.is_authority():
+	if GameConfig.is_sandbox_mode() or not MatchManager.match_active or not NetworkManager.is_authority():
 		return
 	var desired := GameConfig.get_effective_trooper_count(_is_quest_mobile) + maxi(0, GameConfig.TOTAL_JEDI_SLOTS - MatchManager.jedi_alive)
 	var alive_troopers := get_trooper_nodes()
@@ -3959,7 +4146,7 @@ func _set_active_player(unit: Node3D, team_name: String) -> void:
 
 
 func _monitor_player_vitality() -> void:
-	if GameConfig.is_explore_mode() or not MatchManager.match_active:
+	if GameConfig.is_sandbox_mode() or not MatchManager.match_active:
 		return
 	if _player_was_dead:
 		return
@@ -4177,7 +4364,7 @@ func _tick_laat_system(delta: float) -> void:
 		if _opening_laat_delay <= 0.0:
 			_opening_laat_delay = -1.0
 			_launch_opening_laat_sortie()
-	if MatchManager.match_active and NetworkManager.is_authority() and not GameConfig.is_explore_mode():
+	if MatchManager.match_active and NetworkManager.is_authority() and not GameConfig.is_sandbox_mode():
 		_laat_wave_timer -= delta
 		if _laat_wave_timer <= 0.0:
 			_laat_wave_timer = LAAT_WAVE_INTERVAL_SEC

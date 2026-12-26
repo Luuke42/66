@@ -94,6 +94,7 @@ static var _shared_anim_lib_cache: Dictionary = {}
 @export var team: String = "jedi"
 @export var is_player_controlled: bool = false
 @export var is_peaceful_npc: bool = false
+@export var infinite_health: bool = false
 @export var peer_id: int = 1
 @export var max_health: float = 100.0
 ## Multiplier on project gravity for free movement.
@@ -760,12 +761,15 @@ func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockb
 	_last_damage_kind = damage_kind
 	if is_dead:
 		return
-	health = maxf(0.0, health - amount)
+	if infinite_health:
+		health = max_health
+	else:
+		health = maxf(0.0, health - amount)
 	last_attacker = attacker
 	_last_hit_pos = hit_pos
 	_last_knockback = knockback
 	health_changed.emit(health, max_health)
-	if health <= 0.0:
+	if not infinite_health and health <= 0.0:
 		if knockback.length_squared() > 0.01:
 			velocity += knockback
 		_die(attacker, damage_kind)
@@ -1071,6 +1075,29 @@ func is_thrown() -> bool:
 
 func is_ragdoll_active() -> bool:
 	return ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.is_active()
+
+
+## Immediately restores a thrown, ragdolled, or Force-suspended character upright on safe floor (used by Debug Hangar possession swap).
+func force_recover_upright() -> void:
+	if is_force_grabbed:
+		exit_force_grab(Vector3.ZERO)
+	if is_force_held:
+		exit_force_hold(Vector3.ZERO)
+	if is_ragdoll_active():
+		var hips_pos := ragdoll_system.get_hips_world_position()
+		global_position = _resolve_ragdoll_stand_position(hips_pos)
+		ragdoll_system.stop_ragdoll_with_blend(0.08)
+	collision_layer = LAYER_CHARACTER
+	collision_mask = CHARACTER_COLLISION_MASK
+	_reset_visual_root_pose(0.0, true)
+	velocity = Vector3.ZERO
+	_thrown_timer = 0.0
+	_ragdoll_settle_time = 0.0
+	thrower = null
+	stun_timer = 0.0
+	is_sprinting = false
+	is_defending = false
+	_current_anim = ""
 
 
 func get_camera_follow_position() -> Vector3:

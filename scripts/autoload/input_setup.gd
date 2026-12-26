@@ -47,6 +47,9 @@ func register_all_actions() -> void:
 	_ensure_button_action("trooper_select_pistol",[KEY_2],      [])
 	_ensure_button_action("trooper_cool_flush",   [KEY_R],      [JOY_BUTTON_DPAD_UP])        # R / D-Pad Up (also Square while overheated)
 
+	# Debug Hangar Sandbox controls (instant Jedi <-> Clone Trooper possession switch)
+	_ensure_button_action("debug_swap_team",      [KEY_TAB],    [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_BACK])
+
 	_configure_ui_gamepad_actions()
 
 

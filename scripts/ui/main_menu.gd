@@ -124,6 +124,7 @@ var _btn_quit: Button
 var _btn_mode_single: Button
 var _btn_mode_multi: Button
 var _btn_explore: Button
+var _btn_debug_hangar: Button
 var _btn_mode_back: Button
 
 var _btn_side_jedi: Button
@@ -639,6 +640,11 @@ func _build_left_minimal_menu() -> void:
 	)
 	_page_play_mode.add_child(_btn_explore)
 
+	_btn_debug_hangar = _make_minimal_button("DEBUG HANGAR", Color(0.95, 0.80, 0.44, 0.98))
+	_btn_debug_hangar.name = "DebugHangarButton"
+	_btn_debug_hangar.pressed.connect(_on_debug_hangar_pressed)
+	_page_play_mode.add_child(_btn_debug_hangar)
+
 	var pm_spacer := Control.new()
 	pm_spacer.custom_minimum_size = Vector2(0, 10)
 	pm_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -806,6 +812,13 @@ func _show_menu_page(page: String) -> void:
 	else:
 		if is_instance_valid(_btn_play):
 			_btn_play.grab_focus()
+
+
+func _on_debug_hangar_pressed() -> void:
+	GameConfig.game_mode = "debug"
+	GameConfig.preferred_team = "jedi"
+	NetworkManager.start_solo()
+	_launch_arena()
 
 
 func _on_side_chosen(team: String) -> void:
@@ -1007,6 +1020,7 @@ func _build_controls_modal() -> void:
 		["Look", "Right Stick", "Mouse"],
 		["Sprint Toggle", "L3 (Left Stick Click)", "Left Shift"],
 		["Center Camera", "R3 (Right Stick Click)", "C"],
+		["Switch Jedi / Clone (Debug Hangar)", "D-Pad Left / Select", "Tab"],
 		["Pause / Controls", "Options", "Escape"],
 	])
 	left_col.add_child(_make_divider())

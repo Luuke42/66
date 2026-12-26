@@ -401,16 +401,18 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 		_player.connect("health_changed", _on_player_health_changed)
 	var is_jedi := team_name == "jedi"
 	var exploring := GameConfig.is_explore_mode()
+	var sandbox := GameConfig.is_sandbox_mode()
+	var debug_mode := GameConfig.is_debug_mode()
 
 	if is_instance_valid(_top_status_box):
-		_top_status_box.visible = not exploring
+		_top_status_box.visible = not sandbox
 	_vital_box.visible = not exploring
 	_jedi_bars_box.visible = is_jedi and not exploring
 	if is_instance_valid(_push_charge_bar):
 		_push_charge_bar.visible = false
-	_reticle.visible = (not is_jedi) and (MatchManager.match_active or exploring) and not get_tree().paused
+	_reticle.visible = (not is_jedi) and (MatchManager.match_active or sandbox) and not get_tree().paused
 	if is_instance_valid(_jedi_radar):
-		_jedi_radar.visible = (not is_jedi) and MatchManager.match_active and (not exploring) and not get_tree().paused
+		_jedi_radar.visible = (not is_jedi) and (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
 		_jedi_radar.left_intensity = 0.0
 		_jedi_radar.center_intensity = 0.0
 		_jedi_radar.right_intensity = 0.0
@@ -486,7 +488,7 @@ func _build_top_status_indicators() -> void:
 	_top_status_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	_top_status_box.add_theme_constant_override("separation", 14)
 	_top_status_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_top_status_box.visible = not GameConfig.is_explore_mode()
+	_top_status_box.visible = not GameConfig.is_sandbox_mode()
 	_root.add_child(_top_status_box)
 
 	var pips_row := HBoxContainer.new()
@@ -758,7 +760,7 @@ func _update_player_vitals(delta: float) -> void:
 	else:
 		var is_crouch := _read_bool(_player, ["is_crouching", "crouching", "is_crouched"], false)
 		var is_aiming := _read_bool(_player, ["is_aiming", "aiming"], false) or (not GameConfig.gameplay_input_blocked and Input.is_action_pressed("trooper_aim"))
-		var show_reticle := (MatchManager.match_active or GameConfig.is_explore_mode()) and not _respawn_panel.visible and not get_tree().paused and not GameConfig.gameplay_input_blocked
+		var show_reticle := (MatchManager.match_active or GameConfig.is_sandbox_mode()) and not _respawn_panel.visible and not get_tree().paused and not GameConfig.gameplay_input_blocked
 		var rv_i := 1 if show_reticle else 0
 		if rv_i != _last_reticle_vis:
 			_last_reticle_vis = rv_i
@@ -816,7 +818,7 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 	var show_radar := (
 		is_instance_valid(_player)
 		and _player_team != "jedi"
-		and MatchManager.match_active
+		and (MatchManager.match_active or GameConfig.is_debug_mode())
 		and not GameConfig.is_explore_mode()
 		and not _respawn_panel.visible
 		and not get_tree().paused
@@ -918,10 +920,10 @@ func _update_respawn_label() -> void:
 # ------------------------------------------------------------------------------
 
 func _on_match_state_updated(jedi_alive: int, _trooper_alive: int, trooper_kills: int, kill_target: int) -> void:
-	var exploring := GameConfig.is_explore_mode()
+	var sandbox := GameConfig.is_sandbox_mode()
 	if is_instance_valid(_top_status_box):
-		_top_status_box.visible = not exploring
-	if exploring:
+		_top_status_box.visible = not sandbox
+	if sandbox:
 		return
 	for i in _jedi_pip_styles.size():
 		var alive := i < jedi_alive

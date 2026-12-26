@@ -54,6 +54,7 @@ func _run_all() -> void:
 	await _test_v1140_playtest_overhaul()
 	await _test_v1150_aaa_ai_and_blade_personalities()
 	await _test_v1160_rex_clone_and_fallen_order_sabers()
+	await _test_v1161_debug_hangar_sandbox()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -3882,3 +3883,142 @@ func _test_v1160_rex_clone_and_fallen_order_sabers() -> void:
 		"Clone Customizer Equip Captain Rex button applies full CT-7567 loadout live")
 	cust.queue_free()
 	await process_frame
+
+
+func _test_v1161_debug_hangar_sandbox() -> void:
+	print("\n[32] v1.16.1 Debug Hangar Sandbox, Infinite-Health Clones, Partner Jedi & 1-Button Team Swap")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_fpv := bool(game_cfg.get("trooper_first_person"))
+
+	# 1. Verify InputMap registers debug_swap_team (Tab / D-Pad Left / Select)
+	_assert(InputMap.has_action("debug_swap_team"), "InputMap registers debug_swap_team (Tab / D-Pad Left / Select)")
+
+	# 2. Verify Main Menu exposes dedicated DebugHangarButton inside PlayModePage
+	var menu_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var menu := menu_ps.instantiate() as Control
+	root.add_child(menu)
+	await process_frame
+	var dbg_btn := menu.find_child("DebugHangarButton", true, false) as Button
+	_assert(dbg_btn != null and dbg_btn.text.to_upper().contains("DEBUG"),
+		"Main Menu exposes dedicated DEBUG HANGAR button in Play Mode selection",
+		"btn=%s" % (dbg_btn.text if dbg_btn != null else "null"))
+	menu.queue_free()
+	await process_frame
+
+	# 3. Launch temple_arena.tscn in Debug Hangar Mode
+	game_cfg.set("game_mode", "debug")
+	game_cfg.set("preferred_team", "jedi")
+	game_cfg.set("trooper_first_person", false)
+	_assert(bool(game_cfg.call("is_debug_mode")) and bool(game_cfg.call("is_sandbox_mode")),
+		"GameConfig.is_debug_mode() and is_sandbox_mode() return true for game_mode='debug'")
+
+	var lvl := (load("res://scenes/temple_arena.tscn") as PackedScene).instantiate() as Node3D
+	root.add_child(lvl)
+	for _i in 4:
+		await physics_frame
+
+	var jedi_list: Array = lvl.call("get_jedi_nodes")
+	var trooper_list: Array = lvl.call("get_trooper_nodes")
+	var cur_player: Node3D = lvl.call("get_player_node") as Node3D
+	_assert(jedi_list.size() == 2 and trooper_list.size() == 3,
+		"Debug Hangar spawns exactly 2 Jedi (Player + Partner) and 3 Clone Troopers",
+		"jedi=%d troopers=%d" % [jedi_list.size(), trooper_list.size()])
+
+	var in_hangar_ok := (
+		cur_player != null
+		and String(cur_player.name) == "DebugJedi_Player"
+		and str(cur_player.get("team")) == "jedi"
+		and cur_player.global_position.x >= 78.0 and cur_player.global_position.x <= 126.0
+		and absf(cur_player.global_position.z) <= 26.0
+	)
+	_assert(in_hangar_ok,
+		"Player spawns as DebugJedi_Player inside the Starfighter Hangar Bay",
+		"name=%s pos=%s" % [str(cur_player.name) if cur_player != null else "null", str(cur_player.global_position) if cur_player != null else "none"])
+
+	# Verify infinite_health=true, zero AI nodes, non-peaceful (Force-interactive!) across all 3 Clones & Partner Jedi
+	var all_inf_ok := true
+	var zero_ai_ok := true
+	var force_interactive_ok := true
+	for u in jedi_list + trooper_list:
+		var n := u as Node3D
+		if n == null:
+			continue
+		if not bool(n.get("infinite_health")):
+			all_inf_ok = false
+		if n.get_node_or_null("JediAI") != null or n.get_node_or_null("TrooperAI") != null:
+			zero_ai_ok = false
+		if bool(n.get("is_peaceful_npc")):
+			force_interactive_ok = false
+	_assert(all_inf_ok and zero_ai_ok and force_interactive_ok,
+		"All 5 Hangar Debug actors have infinite_health=true, zero hostile AI, and full Force/combat physics interactivity",
+		"inf=%s zero_ai=%s force_ok=%s" % [str(all_inf_ok), str(zero_ai_ok), str(force_interactive_ok)])
+
+	# 4. Test lethal damage + Force Grab + Force Throw on an infinite-health Debug Clone (must survive at full HP & react physically!)
+	var target_clone: CharacterBody3D = trooper_list[0] as CharacterBody3D
+	target_clone.call("apply_damage", 500.0, cur_player, target_clone.global_position + Vector3(0, 1.0, 0), Vector3(4.0, 2.0, 0.0))
+	var survived_lethal := not bool(target_clone.get("is_dead")) and is_equal_approx(float(target_clone.get("health")), float(target_clone.get("max_health")))
+	target_clone.call("enter_force_grab", cur_player)
+	target_clone.call("set_force_target_position", target_clone.global_position + Vector3(0.0, 2.2, 0.0))
+	var grabbed_ok := bool(target_clone.get("is_force_grabbed"))
+	target_clone.call("exit_force_grab", Vector3(14.0, 3.0, 0.0))
+	await physics_frame
+	var thrown_and_alive := not bool(target_clone.get("is_dead")) and bool(target_clone.call("is_thrown"))
+	_assert(survived_lethal and grabbed_ok and thrown_and_alive,
+		"Infinite-health Debug Clone survives 500 dmg at full HP while reacting fully to Force Grab & Force Throw",
+		"survived=%s grabbed=%s thrown_alive=%s" % [str(survived_lethal), str(grabbed_ok), str(thrown_and_alive)])
+
+	# 5. Test 1-button team swap: Jedi -> Clone Trooper (auto-recovers upright from thrown state!) -> back to Jedi
+	var swap_to_clone := str(lvl.call("debug_toggle_player_team"))
+	await physics_frame
+	var after_clone_player: Node3D = lvl.call("get_player_node") as Node3D
+	var dbg_jedi: Node3D = lvl.get("_debug_jedi_actor") as Node3D
+	var dbg_trooper: Node3D = lvl.get("_debug_trooper_actor") as Node3D
+	var hud_node: Node = lvl.get_node_or_null("HUD")
+	var top_box := hud_node.find_child("TopStatusBar", true, false) as Control if hud_node != null else null
+	var hud_top_hidden := (top_box == null or not top_box.visible)
+	var swapped_clone_ok := (
+		swap_to_clone == "trooper"
+		and after_clone_player == dbg_trooper
+		and bool(dbg_trooper.get("is_player_controlled"))
+		and not bool(dbg_jedi.get("is_player_controlled"))
+		and not bool(dbg_trooper.call("is_thrown"))
+		and not bool(dbg_trooper.get("is_force_grabbed"))
+		and hud_top_hidden
+	)
+	_assert(swapped_clone_ok,
+		"debug_toggle_player_team() recovers DebugTrooper_0 upright and transfers player control + HUD cleanly",
+		"res=%s player=%s t_ctrl=%s j_ctrl=%s thrown=%s top_hidden=%s" % [
+			swap_to_clone,
+			str(after_clone_player.name) if after_clone_player != null else "null",
+			str(dbg_trooper.get("is_player_controlled")) if dbg_trooper != null else "n/a",
+			str(dbg_jedi.get("is_player_controlled")) if dbg_jedi != null else "n/a",
+			str(dbg_trooper.call("is_thrown")) if dbg_trooper != null else "n/a",
+			str(hud_top_hidden),
+		])
+
+	# Swap back Clone -> Jedi
+	var swap_to_jedi := str(lvl.call("debug_toggle_player_team"))
+	await physics_frame
+	var after_jedi_player: Node3D = lvl.call("get_player_node") as Node3D
+	var swapped_jedi_ok := (
+		swap_to_jedi == "jedi"
+		and after_jedi_player == dbg_jedi
+		and bool(dbg_jedi.get("is_player_controlled"))
+		and not bool(dbg_trooper.get("is_player_controlled"))
+	)
+	_assert(swapped_jedi_ok,
+		"Second debug_toggle_player_team() cleanly returns player control back to DebugJedi_Player",
+		"res=%s player=%s j_ctrl=%s t_ctrl=%s" % [
+			swap_to_jedi,
+			str(after_jedi_player.name) if after_jedi_player != null else "null",
+			str(dbg_jedi.get("is_player_controlled")) if dbg_jedi != null else "n/a",
+			str(dbg_trooper.get("is_player_controlled")) if dbg_trooper != null else "n/a",
+		])
+
+	lvl.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("trooper_first_person", saved_fpv)

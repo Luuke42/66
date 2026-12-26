@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.16.0`
+**Current Version:** `1.16.1`
+
+## Highlights in `v1.16.1`
+
+- **Debug Hangar Sandbox Mode (`main_menu.gd`, `temple_level.gd`, `character_base.gd`, `hud.gd`, `pause_menu.gd`, `input_setup.gd`):**
+  - Added a dedicated **`DEBUG HANGAR`** mode right under `PLAY -> EXPLORE` in the Main Menu that launches directly onto the open **Jedi Temple Starfighter Hangar Bay (Zone 9)** deck surrounded by all 7 parked Eta-2 Interceptors, astromech droids, and throwable Republic crates.
+  - Spawns you as a **Jedi** (`DebugJedi_Player`, using your custom Jedi & Fallen Order modular saber profile) alongside **1 Partner Jedi** (`DebugJedi_Partner` with ignited saber) and **3 infinite-health Clone Troopers** (`DebugTrooper_0..2`, with Slot 0 wearing your modular Clone loadout such as Captain Rex and Slots 1–2 in canonical 501st armor). All 5 Debug actors have `infinite_health = true` and zero hostile AI while keeping full Force Grip, Force Pull, Force Push, directional Force Throw ragdoll + stand-up recovery, and lightsaber/blaster hit-reaction physics enabled so you can test Force powers, combat, and animations endlessly without anyone dying.
+  - Added **instant 1-button Jedi ↔ Clone Trooper team swapping** (`debug_swap_team`: **`Tab`** on Keyboard/Mouse, **`D-Pad Left` / `Select`** on DualShock 4 / Xbox) that cleanly cancels outgoing Force powers / FPV / ADS, automatically recovers the incoming actor upright if mid-ragdoll or Force-thrown, transfers the camera / VR rig / HUD / controls immediately, and updates both Debug actors live when editing appearances from the Pause Menu Customizer.
 
 ## Highlights in `v1.16.0`
 

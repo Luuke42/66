@@ -471,7 +471,7 @@ var saved_loadouts: Array = [{}, {}, {}]
 
 var trooper_kill_target: int = DEFAULT_TROOPER_KILL_TARGET
 var preferred_team: String = "jedi" # "jedi" or "trooper"
-var game_mode: String = "battle"    # "battle" or "explore"
+var game_mode: String = "battle"    # "battle", "explore", or "debug"
 var network_mode: String = "solo"   # "solo", "host", or "join"
 var server_ip: String = "127.0.0.1"
 var server_port: int = 7777
@@ -554,6 +554,14 @@ func _is_vr_active() -> bool:
 
 func is_explore_mode() -> bool:
 	return game_mode == "explore"
+
+
+func is_debug_mode() -> bool:
+	return game_mode == "debug"
+
+
+func is_sandbox_mode() -> bool:
+	return game_mode == "explore" or game_mode == "debug"
 
 
 func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:
