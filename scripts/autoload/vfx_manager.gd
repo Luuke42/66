@@ -4,6 +4,9 @@ extends Node
 const SPARK_POOL_SIZE := 16
 const FLASH_POOL_SIZE := 8
 const FLASH_POOL_SIZE_MOBILE := 3
+const SCORCH_POOL_SIZE := 84
+const SCORCH_POOL_SIZE_MOBILE := 36
+const MAX_ARMOR_SCORCHES_PER_ACTOR := 6
 
 var _force_shader: Shader
 var _force_funnel_shader: Shader
@@ -15,6 +18,16 @@ var _heat_shimmer_shader: Shader
 var _ember_bed_mesh: ArrayMesh
 var _smoke_shader: Shader
 var _spark_shader: Shader
+var _scorch_shader: Shader
+var _scorch_quad_mesh: QuadMesh
+var _armor_scorch_mesh: ArrayMesh
+var _scorch_pool: Array[Dictionary] = []
+var _scorch_idx: int = 0
+var _scorch_parent: Node = null
+var _armor_scorches: Array[Dictionary] = []
+var _actor_armor_scorches: Dictionary = {}
+var _total_world_scorches_spawned: int = 0
+var _total_armor_scorches_spawned: int = 0
 var _spark_pool: Array[GPUParticles3D] = []
 var _spark_idx: int = 0
 var _spark_parent: Node = null
@@ -40,6 +53,8 @@ func _ready() -> void:
 		_smoke_shader = load("res://assets/shaders/volumetric_smoke_particle.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/soft_spark_particle.gdshader"):
 		_spark_shader = load("res://assets/shaders/soft_spark_particle.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/saber_scorch_mark.gdshader"):
+		_scorch_shader = load("res://assets/shaders/saber_scorch_mark.gdshader")
 
 
 func _ensure_spark_pool(parent: Node) -> void:
@@ -144,6 +159,7 @@ func _process(delta: float) -> void:
 			var dur := maxf(float(entry.get("duration", 0.16)), 0.04)
 			var k := clampf(timer / dur, 0.0, 1.0)
 			light.light_energy = float(entry.get("peak_energy", 6.5)) * k * k
+	_tick_saber_scorch_marks(delta)
 
 
 func _ensure_flash_pool(parent: Node) -> void:
@@ -797,3 +813,417 @@ func create_fire_node(
 		light.position = Vector3(0.0, 1.25 * s, 0.0)
 		root.add_child(light)
 	return root
+
+
+# ==============================================================================
+# GLOWING LIGHTSABER SCORCH MARKS (ENVIRONMENT SURFACES & CLONE TROOPER ARMOR)
+# ==============================================================================
+
+func _get_or_build_scorch_quad_mesh() -> QuadMesh:
+	if _scorch_quad_mesh != null:
+		return _scorch_quad_mesh
+	_scorch_quad_mesh = QuadMesh.new()
+	_scorch_quad_mesh.size = Vector2(1.0, 1.0)
+	return _scorch_quad_mesh
+
+
+## Subtly curved conformal strip mesh (local +Z outward normal, X width [-0.5..0.5], Y length [-0.5..0.5])
+## so glowing lightsaber cuts hug curved Clone Trooper plastoid chestplates, pauldrons, and limbs cleanly.
+func _get_or_build_armor_scorch_mesh() -> ArrayMesh:
+	if _armor_scorch_mesh != null:
+		return _armor_scorch_mesh
+	const SUB_U := 4
+	const SUB_V := 8
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for iv in SUB_V + 1:
+		var v := float(iv) / float(SUB_V)
+		var y := v - 0.5
+		# Gentle conformal cylindrical wrap so cut ends hug the chestplate/limb cleanly without dipping inside plastoid!
+		var z_long := -0.024 * (y * 2.0) * (y * 2.0)
+		for iu in SUB_U + 1:
+			var u := float(iu) / float(SUB_U)
+			var x := u - 0.5
+			var z_lat := -0.016 * (x * 2.0) * (x * 2.0)
+			var nrm := Vector3(x * 0.16, y * 0.18, 1.0).normalized()
+			st.set_uv(Vector2(u, v))
+			st.set_normal(nrm)
+			st.add_vertex(Vector3(x, y, z_long + z_lat))
+	var stride := SUB_U + 1
+	for iv in SUB_V:
+		for iu in SUB_U:
+			var a := iv * stride + iu
+			var b := a + 1
+			var c := (iv + 1) * stride + iu
+			var d := c + 1
+			st.add_index(a)
+			st.add_index(b)
+			st.add_index(c)
+			st.add_index(b)
+			st.add_index(d)
+			st.add_index(c)
+	_armor_scorch_mesh = st.commit()
+	return _armor_scorch_mesh
+
+
+func _make_scorch_material(blade_color: Color, glow_duration: float, total_lifetime: float, bias: float = 0.0045) -> Material:
+	if _scorch_shader != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = _scorch_shader
+		sm.set_shader_parameter("blade_color", blade_color)
+		sm.set_shader_parameter("burn_age", 0.0)
+		sm.set_shader_parameter("glow_duration", glow_duration)
+		sm.set_shader_parameter("total_lifetime", total_lifetime)
+		sm.set_shader_parameter("seed", randf_range(0.5, 97.5))
+		sm.set_shader_parameter("surface_bias", bias)
+		sm.render_priority = 2
+		return sm
+	var fb := StandardMaterial3D.new()
+	fb.albedo_color = Color(0.04, 0.035, 0.035, 0.9)
+	fb.emission_enabled = true
+	fb.emission = Color(1.0, 0.45, 0.08)
+	fb.emission_energy_multiplier = 4.0
+	fb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fb.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return fb
+
+
+func _ensure_scorch_pool(parent: Node) -> void:
+	if _scorch_parent == parent and not _scorch_pool.is_empty():
+		var first_raw: Variant = _scorch_pool[0].get("mesh", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _scorch_pool:
+		var old_raw: Variant = entry.get("mesh", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_scorch_pool.clear()
+	_scorch_parent = parent
+	_scorch_idx = 0
+	var pool_n := SCORCH_POOL_SIZE_MOBILE if (OS.has_feature("android") or OS.has_feature("mobile")) else SCORCH_POOL_SIZE
+	var qm := _get_or_build_scorch_quad_mesh()
+	for i in pool_n:
+		var mi := MeshInstance3D.new()
+		mi.name = "PooledSaberScorch_%d" % i
+		mi.mesh = qm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := _make_scorch_material(Color(0.18, 0.56, 1.0), 3.4, 11.0, 0.0055)
+		mi.material_override = mat
+		mi.visible = false
+		parent.add_child(mi)
+		_scorch_pool.append({
+			"mesh": mi,
+			"mat": mat,
+			"active": false,
+			"age": 0.0,
+			"lifetime": 11.0,
+			"glow_duration": 3.4,
+		})
+
+
+## Stamps a glowing, physically cooling molten lightsaber scorch mark onto world geometry or physics props.
+func spawn_saber_scorch_mark(
+	world_pos: Vector3,
+	surface_normal: Vector3,
+	tangent_dir: Vector3 = Vector3.ZERO,
+	length_m: float = 0.24,
+	width_m: float = 0.095,
+	blade_color: Color = Color(0.18, 0.56, 1.0),
+	glow_duration: float = 3.5,
+	total_lifetime: float = 11.5,
+	attach_parent: Node3D = null
+) -> MeshInstance3D:
+	var scene_root := get_tree().current_scene
+	if scene_root == null or not scene_root.is_inside_tree():
+		scene_root = get_tree().root
+	if scene_root == null:
+		return null
+	_ensure_scorch_pool(scene_root)
+	if _scorch_pool.is_empty():
+		return null
+
+	var entry: Dictionary = _scorch_pool[_scorch_idx]
+	_scorch_idx = (_scorch_idx + 1) % _scorch_pool.size()
+	var raw_mi: Variant = entry.get("mesh", null)
+	var mi: MeshInstance3D = (raw_mi as MeshInstance3D) if is_instance_valid(raw_mi) else null
+	if mi == null:
+		mi = MeshInstance3D.new()
+		mi.name = "PooledSaberScorch_Rebuilt"
+		mi.mesh = _get_or_build_scorch_quad_mesh()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var new_mat := _make_scorch_material(blade_color, glow_duration, total_lifetime, 0.0055)
+		mi.material_override = new_mat
+		scene_root.add_child(mi)
+		entry["mesh"] = mi
+		entry["mat"] = new_mat
+
+	var target_parent: Node = attach_parent if (attach_parent != null and is_instance_valid(attach_parent) and attach_parent.is_inside_tree()) else _scorch_parent
+	if target_parent == null or not is_instance_valid(target_parent):
+		return null
+	if mi.get_parent() != target_parent:
+		if mi.get_parent() != null:
+			mi.get_parent().remove_child(mi)
+		target_parent.add_child(mi)
+
+	var nrm := surface_normal.normalized() if surface_normal.length_squared() > 0.0001 else Vector3.UP
+	var tan_proj := tangent_dir - nrm * tangent_dir.dot(nrm)
+	if tan_proj.length_squared() < 0.0001:
+		var ref := Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+		tan_proj = ref - nrm * ref.dot(nrm)
+	var axis_y := tan_proj.normalized()
+	var axis_x := axis_y.cross(nrm).normalized()
+	var orient := Basis(axis_x, axis_y, nrm).orthonormalized()
+	var safe_w := clampf(width_m, 0.045, 0.28)
+	var safe_l := clampf(length_m, 0.09, 0.85)
+	var world_xf := Transform3D(orient.scaled_local(Vector3(safe_w, safe_l, 1.0)), world_pos + nrm * 0.006)
+	if target_parent is Node3D and target_parent != _scorch_parent:
+		mi.transform = (target_parent as Node3D).global_transform.affine_inverse() * world_xf
+	else:
+		mi.global_transform = world_xf
+
+	var sm := entry.get("mat", null) as ShaderMaterial
+	if sm != null:
+		sm.set_shader_parameter("blade_color", blade_color)
+		sm.set_shader_parameter("burn_age", 0.0)
+		sm.set_shader_parameter("glow_duration", glow_duration)
+		sm.set_shader_parameter("total_lifetime", total_lifetime)
+		sm.set_shader_parameter("seed", randf_range(0.5, 97.5))
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["lifetime"] = total_lifetime
+	entry["glow_duration"] = glow_duration
+	mi.visible = true
+	_total_world_scorches_spawned += 1
+	return mi
+
+
+## Attaches a conformal glowing molten lightsaber slash mark directly onto the closest Skeleton3D armor bone
+## of a Clone Trooper (moves seamlessly with animations, hit-reacts, Force throws, AND Jolt Physics ragdolls!).
+func spawn_armor_scorch_mark(
+	target: Node3D,
+	world_hit_pos: Vector3,
+	blade_color: Color = Color(0.18, 0.56, 1.0),
+	slash_dir: Vector3 = Vector3.ZERO,
+	kind: String = "light"
+) -> MeshInstance3D:
+	if target == null or not is_instance_valid(target) or not target.is_inside_tree():
+		return null
+
+	var skel: Skeleton3D = target.get("skeleton") as Skeleton3D if "skeleton" in target else null
+	if skel == null:
+		skel = target.find_child("Skeleton3D", true, false) as Skeleton3D
+
+	const ARMOR_BONES := [
+		{"name": "Spine2",       "r": 0.160, "offset_y": 0.00, "fwd": 0.064, "bias": 0.0},
+		{"name": "Spine1",       "r": 0.152, "offset_y": 0.01, "fwd": 0.058, "bias": 0.02},
+		{"name": "Spine",        "r": 0.145, "offset_y": 0.01, "fwd": 0.050, "bias": 0.04},
+		{"name": "LeftArm",      "r": 0.086, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.16},
+		{"name": "RightArm",     "r": 0.086, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.16},
+		{"name": "LeftForeArm",  "r": 0.070, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.18},
+		{"name": "RightForeArm", "r": 0.070, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.18},
+		{"name": "LeftUpLeg",    "r": 0.106, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.09},
+		{"name": "RightUpLeg",   "r": 0.106, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.09},
+		{"name": "LeftLeg",      "r": 0.080, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.11},
+		{"name": "RightLeg",     "r": 0.080, "offset_y": 0.0,  "fwd": 0.0,   "bias": 0.11},
+		{"name": "Head",         "r": 0.136, "offset_y": 0.05, "fwd": 0.015, "bias": 0.13},
+	]
+
+	var chosen_bone := ""
+	var chosen_idx := -1
+	var chosen_radius := 0.172
+	var chosen_world_center := target.global_position + Vector3(0.0, 1.24, 0.0)
+	var attach_parent: Node3D = target
+
+	if skel != null and is_instance_valid(skel) and skel.is_inside_tree():
+		var best_score := INF
+		var skel_xf := skel.global_transform
+		var body_fwd := -target.global_basis.z
+		body_fwd.y = 0.0
+		body_fwd = body_fwd.normalized() if body_fwd.length_squared() > 0.0001 else Vector3.FORWARD
+		for spec in ARMOR_BONES:
+			var bname: String = spec["name"]
+			var bi := skel.find_bone(bname)
+			if bi < 0:
+				continue
+			var b_pose := skel_xf * skel.get_bone_global_pose(bi)
+			# Offset Spine bones forward from the anatomical spine into the true ribcage center so front breastplate & backplate sit flush!
+			var b_center := b_pose.origin + b_pose.basis.y * float(spec["offset_y"]) + body_fwd * float(spec["fwd"])
+			var score := b_center.distance_to(world_hit_pos) + float(spec["bias"])
+			if score < best_score:
+				best_score = score
+				chosen_bone = bname
+				chosen_idx = bi
+				chosen_radius = float(spec["r"])
+				chosen_world_center = b_center
+		if chosen_idx >= 0:
+			var att_name := "SaberBurnAttach_%s" % chosen_bone
+			var att := skel.get_node_or_null(att_name) as BoneAttachment3D
+			if att == null:
+				att = BoneAttachment3D.new()
+				att.name = att_name
+				att.bone_name = chosen_bone
+				skel.add_child(att)
+			attach_parent = att
+
+	# Enforce per-actor scar cap (recycles oldest scar cleanly when testing endlessly in Debug Hangar!)
+	var actor_id := target.get_instance_id()
+	var actor_list: Array = _actor_armor_scorches.get(actor_id, [])
+	var cleaned: Array = []
+	for item in actor_list:
+		var raw_old: Variant = item.get("mesh", null)
+		if is_instance_valid(raw_old):
+			var m_old := raw_old as MeshInstance3D
+			if m_old != null and not m_old.is_queued_for_deletion():
+				cleaned.append(item)
+	while cleaned.size() >= MAX_ARMOR_SCORCHES_PER_ACTOR:
+		var oldest: Dictionary = cleaned.pop_front()
+		var raw_del: Variant = oldest.get("mesh", null)
+		if is_instance_valid(raw_del):
+			var old_mesh := raw_del as MeshInstance3D
+			if old_mesh != null:
+				if old_mesh.get_parent() != null:
+					old_mesh.get_parent().remove_child(old_mesh)
+				old_mesh.queue_free()
+		_armor_scorches.erase(oldest)
+
+	# Outward radial surface normal from bone center toward hit point (keeps slash strictly flush on outer armor shell!)
+	var out_vec := world_hit_pos - chosen_world_center
+	if out_vec.length_squared() < 0.0004:
+		out_vec = -target.global_basis.z
+	var out_nrm := out_vec.normalized()
+	# On torso bones, project cleanly onto the curved breastplate/backplate outer shell with generous forward clearance
+	if chosen_bone in ["Spine2", "Spine1", "Spine"]:
+		out_nrm = Vector3(out_nrm.x, clampf(out_nrm.y, -0.18, 0.18), out_nrm.z).normalized()
+	var surface_pos := chosen_world_center + out_nrm * chosen_radius
+
+	# Orient slash along actual swing vector projected onto the armor tangent plane
+	var cut_dir := slash_dir
+	if cut_dir.length_squared() < 0.001:
+		var right_v := target.global_basis.x
+		match kind:
+			"heavy":
+				cut_dir = (Vector3.DOWN * 0.85 + right_v * 0.52).normalized()
+			"stab":
+				cut_dir = (Vector3.UP * 0.7 + right_v * 0.3).normalized()
+			_:
+				var sign_x := 1.0 if (cleaned.size() % 2 == 0) else -1.0
+				cut_dir = (right_v * sign_x * 0.78 + Vector3.UP * 0.62).normalized()
+	var tan_cut := cut_dir - out_nrm * cut_dir.dot(out_nrm)
+	if tan_cut.length_squared() < 0.0004:
+		tan_cut = Vector3.UP.cross(out_nrm)
+		if tan_cut.length_squared() < 0.0004:
+			tan_cut = Vector3.RIGHT
+	var axis_y := tan_cut.normalized()
+	var axis_x := axis_y.cross(out_nrm).normalized()
+	var orient := Basis(axis_x, axis_y, out_nrm).orthonormalized()
+
+	var is_torso := chosen_bone in ["Spine2", "Spine1", "Spine", ""]
+	var cut_len := 0.24 if (kind == "heavy" and is_torso) else (0.12 if kind == "stab" else (0.20 if is_torso else 0.15))
+	var cut_w := 0.068 if kind == "stab" else (0.064 if kind == "heavy" else 0.052)
+	var glow_dur := 3.8 if kind != "light" else 3.2
+	var total_life := 14.0
+
+	var world_xf := Transform3D(orient.scaled_local(Vector3(cut_w, cut_len, 1.0)), surface_pos)
+	var parent_xf := attach_parent.global_transform
+	if attach_parent is BoneAttachment3D and skel != null and chosen_idx >= 0:
+		parent_xf = skel.global_transform * skel.get_bone_global_pose(chosen_idx)
+
+	var mi := MeshInstance3D.new()
+	mi.name = "ArmorSaberScorch_%d" % _total_armor_scorches_spawned
+	mi.mesh = _get_or_build_armor_scorch_mesh()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := _make_scorch_material(blade_color, glow_dur, total_life, 0.008)
+	mi.material_override = mat
+	attach_parent.add_child(mi)
+	mi.transform = parent_xf.affine_inverse() * world_xf
+
+	var rec := {
+		"mesh": mi,
+		"mat": mat,
+		"actor_id": actor_id,
+		"bone": chosen_bone,
+		"age": 0.0,
+		"glow_duration": glow_dur,
+		"lifetime": total_life,
+	}
+	cleaned.append(rec)
+	_actor_armor_scorches[actor_id] = cleaned
+	_armor_scorches.append(rec)
+	_total_armor_scorches_spawned += 1
+	return mi
+
+
+func _tick_saber_scorch_marks(delta: float) -> void:
+	for entry in _scorch_pool:
+		if not bool(entry.get("active", false)):
+			continue
+		var raw_mi: Variant = entry.get("mesh", null)
+		if not is_instance_valid(raw_mi):
+			entry["active"] = false
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi == null or mi.is_queued_for_deletion():
+			entry["active"] = false
+			continue
+		var age := float(entry["age"]) + delta
+		entry["age"] = age
+		if age >= float(entry["lifetime"]):
+			entry["active"] = false
+			mi.visible = false
+			if is_instance_valid(_scorch_parent) and mi.get_parent() != _scorch_parent:
+				if mi.get_parent() != null:
+					mi.get_parent().remove_child(mi)
+				_scorch_parent.add_child(mi)
+		else:
+			var sm := entry.get("mat", null) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("burn_age", age)
+
+	var i := _armor_scorches.size() - 1
+	while i >= 0:
+		var rec: Dictionary = _armor_scorches[i]
+		var raw_mi: Variant = rec.get("mesh", null)
+		if not is_instance_valid(raw_mi):
+			_armor_scorches.remove_at(i)
+			i -= 1
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi == null or mi.is_queued_for_deletion():
+			_armor_scorches.remove_at(i)
+			i -= 1
+			continue
+		var age := float(rec["age"]) + delta
+		rec["age"] = age
+		if age >= float(rec["lifetime"]):
+			if mi.get_parent() != null:
+				mi.get_parent().remove_child(mi)
+			mi.queue_free()
+			_armor_scorches.remove_at(i)
+			var aid := int(rec["actor_id"])
+			if _actor_armor_scorches.has(aid):
+				var arr: Array = _actor_armor_scorches[aid]
+				arr.erase(rec)
+				if arr.is_empty():
+					_actor_armor_scorches.erase(aid)
+		else:
+			var sm := rec.get("mat", null) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("burn_age", age)
+		i -= 1
+
+
+func get_active_scorch_counts() -> Dictionary:
+	var active_world := 0
+	for entry in _scorch_pool:
+		if bool(entry.get("active", false)):
+			active_world += 1
+	var active_armor := 0
+	for rec in _armor_scorches:
+		if is_instance_valid(rec.get("mesh", null)):
+			active_armor += 1
+	return {
+		"active_world": active_world,
+		"active_armor": active_armor,
+		"total_world": _total_world_scorches_spawned,
+		"total_armor": _total_armor_scorches_spawned,
+	}

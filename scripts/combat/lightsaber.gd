@@ -14,10 +14,12 @@ signal hit_landed(target: Node, damage: float, lethal: bool)
 signal ignition_changed(ignited: bool)
 
 const BLADE_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
+const TRAIL_SHADER_PATH := "res://assets/shaders/lightsaber_trail.gdshader"
 const SABER_PARTS_DIR := "res://assets/weapons/saber_parts"
-const QUILLON_LENGTH := 0.155
-const QUILLON_CORE_RADIUS := 0.0078
-const QUILLON_GLOW_RADIUS := 0.024
+const QUILLON_LENGTH := 0.165
+const QUILLON_CORE_RADIUS := 0.0062
+const QUILLON_AURA_RADIUS := 0.020
+const QUILLON_GLOW_RADIUS := 0.044
 const BLADE_LENGTH := 1.02
 const LIGHT_DAMAGE := 34.0
 const HEAVY_DAMAGE := 120.0
@@ -28,23 +30,26 @@ const HEAVY_HITSTOP := 0.07
 const CLASH_HITSTOP := 0.06
 const HIT_MASK := 2 | 4
 const WORLD_MASK := 1
-const TRAIL_MAX_SAMPLES := 18
-const TRAIL_FADE_TIME := 0.12
-const TRAIL_CATMULL_SUBDIV := 4
+const SCORCH_MASK := 1 | 4
+const TRAIL_MAX_SAMPLES := 22
+const TRAIL_FADE_TIME := 0.165
+const TRAIL_CATMULL_SUBDIV := 5
 const DEFAULT_EMITTER_HEIGHT := 0.14
 const IGNITE_TIME := 0.2
 const RETRACT_TIME := 0.24
 const ARC_RAY_COUNT := 5
 const CLASH_DISTANCE := 0.14
 const CLASH_COOLDOWN := 0.28
+const SCORCH_STEP_DIST := 0.068
 
 @export var hilt_scene_path: String = ""
 @export var blade_color: Color = Color(0.18, 0.56, 1.0)
 @export var blade_length: float = BLADE_LENGTH
-@export var core_radius: float = 0.011
-@export var glow_radius: float = 0.036
-@export var light_range: float = 9.5
-@export var light_energy: float = 3.4
+@export var core_radius: float = 0.0092
+@export var aura_radius: float = 0.0255
+@export var glow_radius: float = 0.058
+@export var light_range: float = 10.5
+@export var light_energy: float = 3.8
 @export var hit_radius: float = 0.09
 @export var start_ignited: bool = false
 ## Forgiving frontal arc check during swings (Ghost of Tsushima style), complements the swept blade test
@@ -60,25 +65,35 @@ var vr_physical_mode: bool = false
 var hilt_root: Node3D
 var blade_pivot: Node3D
 var blade_core: MeshInstance3D
+var blade_aura: MeshInstance3D
 var blade_glow: MeshInstance3D
+var emitter_flare: MeshInstance3D
+var blade_sparks: GPUParticles3D
 var blade_light: OmniLight3D
 var trail_instance: MeshInstance3D
 
 var _trail_mesh: ImmediateMesh
-var _trail_material: StandardMaterial3D
+var _trail_material: Material
 var _core_material: Material
+var _aura_material: Material
 var _glow_material: Material
+var _flare_material: StandardMaterial3D
+var _blade_sparks_mat: ParticleProcessMaterial
 var _ignition: float = 0.0
 var _ignite_tween: Tween
 var _emitter_height: float = DEFAULT_EMITTER_HEIGHT
 var _loaded_hilt_path: String = "__none__"
 var _modular_signature: String = ""
 var _using_modular_hilt: bool = false
+var _blade_color_id: String = "blue"
+var _acoustic_profile: Dictionary = {}
 var _blade_style: String = "standard"
 var _quillon_pivots: Array[Node3D] = []
 var _active_saber_parts: Dictionary = {}
 static var _saber_detail_tex_cache: Dictionary = {}
 static var _saber_pbr_mat_cache: Dictionary = {}
+static var _tapered_blade_mesh_cache: Dictionary = {}
+static var _emitter_flare_tex: ImageTexture = null
 var _swing_active: bool = false
 var _swing_damage: float = LIGHT_DAMAGE
 var _swing_kind: String = "light"
@@ -93,6 +108,8 @@ var _trail_tips: Array[Vector3] = []
 var _trail_fade: float = 0.0
 var _flicker_time: float = 0.0
 var _hum_player: AudioStreamPlayer3D
+var _hum_overtone_player: AudioStreamPlayer3D
+var _unstable_crackle_player: AudioStreamPlayer3D
 var _tip_speed: float = 0.0
 var _hum_speed_smooth: float = 0.0
 var _external_vr_speed: float = -1.0
@@ -102,6 +119,10 @@ var _scrape_player: AudioStreamPlayer3D = null
 var _scraping_wall: bool = false
 var _scrape_contact_t: float = 0.0
 var _scrape_haptic_cd: float = 0.0
+var _has_last_scorch: bool = false
+var _last_scorch_pos: Vector3 = Vector3.ZERO
+var _last_scorch_normal: Vector3 = Vector3.UP
+var _burn_sizzle_cd: float = 0.0
 var _clash_cooldown: float = 0.0
 var _emissive_boost_timer: float = 0.0
 var _trail_times: Array[float] = []
@@ -112,9 +133,9 @@ var _sweep_params: PhysicsShapeQueryParameters3D = null
 var _ray_query: PhysicsRayQueryParameters3D = null
 var _los_query: PhysicsRayQueryParameters3D = null
 var _wall_query: PhysicsRayQueryParameters3D = null
-var _base_core_intensity: float = 9.0
-var _base_edge_intensity: float = 5.2
-var _base_glow_edge: float = 4.4
+var _base_core_intensity: float = 2.65
+var _base_edge_intensity: float = 1.55
+var _base_glow_edge: float = 1.28
 
 
 func _ready() -> void:
@@ -160,7 +181,7 @@ func _build_cached_queries() -> void:
 	_los_query.collision_mask = WORLD_MASK
 	_los_query.collide_with_areas = false
 	_wall_query = PhysicsRayQueryParameters3D.new()
-	_wall_query.collision_mask = WORLD_MASK
+	_wall_query.collision_mask = SCORCH_MASK
 	_wall_query.collide_with_areas = false
 
 
@@ -171,59 +192,209 @@ func _build_scrape_audio() -> void:
 		_scrape_player = AudioManager.call("create_looping_player_3d", "saber_scrape_loop", self, -10.0, 4.5, 32.0) as AudioStreamPlayer3D
 
 
+## Builds a film-accurate Episode III tapered ogive lightsaber blade mesh (Y in [0.0..length]):
+## slightly thicker plasma choke at the emitter mouth, sleek shaft taper, and pointed parabolic tip.
+static func _build_tapered_blade_mesh(radius: float, length: float, radial_segs: int = 32, rings: int = 26) -> ArrayMesh:
+	var key := "%.4f|%.4f|%d|%d" % [radius, length, radial_segs, rings]
+	if _tapered_blade_mesh_cache.has(key):
+		return _tapered_blade_mesh_cache[key] as ArrayMesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ir in rings + 1:
+		var v := float(ir) / float(rings)
+		var y := v * length
+		var r_profile: float
+		if v < 0.04:
+			# Smooth rounded emitter choke entry
+			var k := v / 0.04
+			r_profile = radius * lerpf(0.62, 1.15, sqrt(k))
+		elif v < 0.87:
+			# Subtle film-accurate shaft taper (1.15x at emitter -> 0.84x before tip)
+			var k := (v - 0.04) / 0.83
+			r_profile = radius * lerpf(1.15, 0.84, k)
+		else:
+			# Refined pointed parabolic/ogive lightsaber tip (Revenge of the Sith / Jedi: Survivor)
+			var k := clampf((v - 0.87) / 0.13, 0.0, 1.0)
+			r_profile = radius * 0.84 * pow(maxf(1.0 - k * k, 0.0), 0.72)
+		var dr_dy := 0.0
+		if v >= 0.87:
+			dr_dy = -0.58 * clampf((v - 0.87) / 0.13, 0.0, 1.0)
+		for ix in radial_segs + 1:
+			var u := float(ix) / float(radial_segs)
+			var ang := TAU * u
+			var cx := cos(ang)
+			var sz := sin(ang)
+			var nrm := Vector3(cx, -dr_dy, sz).normalized()
+			if ir == rings:
+				nrm = Vector3.UP
+			st.set_uv(Vector2(u, v))
+			st.set_normal(nrm)
+			st.add_vertex(Vector3(cx * r_profile, y, sz * r_profile))
+	var stride := radial_segs + 1
+	for ir in rings:
+		for ix in radial_segs:
+			var a := ir * stride + ix
+			var b := a + 1
+			var c := (ir + 1) * stride + ix
+			var d := c + 1
+			st.add_index(a)
+			st.add_index(c)
+			st.add_index(b)
+			st.add_index(b)
+			st.add_index(c)
+			st.add_index(d)
+	var mesh := st.commit()
+	_tapered_blade_mesh_cache[key] = mesh
+	return mesh
+
+
+static func _get_emitter_flare_texture() -> ImageTexture:
+	if _emitter_flare_tex != null:
+		return _emitter_flare_tex
+	const SZ := 64
+	var img := Image.create(SZ, SZ, false, Image.FORMAT_RGBA8)
+	var ctr := Vector2(SZ * 0.5, SZ * 0.5)
+	var max_r := SZ * 0.48
+	for y in SZ:
+		for x in SZ:
+			var d := (Vector2(x + 0.5, y + 0.5) - ctr) / max_r
+			var r := d.length()
+			# Soft radial plasma bloom + subtle horizontal anamorphic star glint at the emitter mouth
+			var core := pow(clampf(1.0 - r * 1.65, 0.0, 1.0), 2.2)
+			var halo := pow(clampf(1.0 - r, 0.0, 1.0), 2.8) * 0.72
+			var streak := exp(-absf(d.y) * 9.5) * exp(-absf(d.x) * 2.1) * 0.42
+			var v := clampf(core + halo + streak, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, v))
+	_emitter_flare_tex = ImageTexture.create_from_image(img)
+	return _emitter_flare_tex
+
+
 func _build_blade() -> void:
 	var shader: Shader = null
 	if ResourceLoader.exists(BLADE_SHADER_PATH):
 		shader = load(BLADE_SHADER_PATH) as Shader
+
+	# Layer 0: Razor-white incandescent inner core (tapered ogive silhouette)
 	blade_core = MeshInstance3D.new()
 	blade_core.name = "BladeCore"
-	var core_mesh := CapsuleMesh.new()
-	core_mesh.radius = core_radius
-	core_mesh.height = blade_length
-	core_mesh.radial_segments = 32
-	core_mesh.rings = 10
-	blade_core.mesh = core_mesh
-	blade_core.position = Vector3(0.0, blade_length * 0.5, 0.0)
+	blade_core.mesh = _build_tapered_blade_mesh(core_radius, blade_length, 32, 26)
+	blade_core.position = Vector3.ZERO
 	blade_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blade_pivot.add_child(blade_core)
 
+	# Layer 1: Vivid deeply-saturated mid plasma sheath hugging the white core
+	blade_aura = MeshInstance3D.new()
+	blade_aura.name = "BladeAura"
+	blade_aura.mesh = _build_tapered_blade_mesh(aura_radius, blade_length + 0.014, 32, 26)
+	blade_aura.position = Vector3(0.0, -0.004, 0.0)
+	blade_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	blade_pivot.add_child(blade_aura)
+
+	# Layer 2: Wide feathered exponential-Fresnel optical bloom corona (zero hard edge)
 	blade_glow = MeshInstance3D.new()
 	blade_glow.name = "BladeGlow"
-	var glow_mesh := CapsuleMesh.new()
-	glow_mesh.radius = glow_radius
-	glow_mesh.height = blade_length + glow_radius
-	glow_mesh.radial_segments = 32
-	glow_mesh.rings = 10
-	blade_glow.mesh = glow_mesh
-	blade_glow.position = Vector3(0.0, blade_length * 0.5, 0.0)
+	blade_glow.mesh = _build_tapered_blade_mesh(glow_radius, blade_length + 0.036, 32, 22)
+	blade_glow.position = Vector3(0.0, -0.012, 0.0)
 	blade_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blade_pivot.add_child(blade_glow)
+
+	# Layer 3: Intense emitter-mouth plasma exit flare (anamorphic radial bloom right at choke)
+	emitter_flare = MeshInstance3D.new()
+	emitter_flare.name = "EmitterFlare"
+	var fq := QuadMesh.new()
+	fq.size = Vector2(0.145, 0.115)
+	emitter_flare.mesh = fq
+	emitter_flare.position = Vector3(0.0, 0.018, 0.0)
+	emitter_flare.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_flare_material = StandardMaterial3D.new()
+	_flare_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_flare_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_flare_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_flare_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_flare_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_flare_material.albedo_texture = _get_emitter_flare_texture()
+	_flare_material.albedo_color = Color(1.0, 1.0, 1.0, 0.92)
+	emitter_flare.material_override = _flare_material
+	blade_pivot.add_child(emitter_flare)
+
+	# Unstable cracked-kyber drifting plasma micro-sparks along the blade shaft (active only on unstable blades)
+	if DisplayServer.get_name() != "headless":
+		blade_sparks = GPUParticles3D.new()
+		blade_sparks.name = "BladeSparks"
+		blade_sparks.amount = 14
+		blade_sparks.lifetime = 0.24
+		blade_sparks.local_coords = false
+		blade_sparks.emitting = false
+		blade_sparks.position = Vector3(0.0, blade_length * 0.45, 0.0)
+		blade_sparks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_blade_sparks_mat = ParticleProcessMaterial.new()
+		_blade_sparks_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		_blade_sparks_mat.emission_box_extents = Vector3(0.016, blade_length * 0.44, 0.016)
+		_blade_sparks_mat.direction = Vector3(0.0, 1.0, 0.0)
+		_blade_sparks_mat.spread = 110.0
+		_blade_sparks_mat.initial_velocity_min = 0.45
+		_blade_sparks_mat.initial_velocity_max = 1.65
+		_blade_sparks_mat.gravity = Vector3(0.0, -3.5, 0.0)
+		_blade_sparks_mat.scale_min = 0.018
+		_blade_sparks_mat.scale_max = 0.042
+		blade_sparks.process_material = _blade_sparks_mat
+		var sq := QuadMesh.new()
+		sq.size = Vector2(0.032, 0.032)
+		var sm := StandardMaterial3D.new()
+		sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		sm.vertex_color_use_as_albedo = true
+		sm.albedo_texture = _get_emitter_flare_texture()
+		sq.material = sm
+		blade_sparks.draw_pass_1 = sq
+		blade_pivot.add_child(blade_sparks)
 
 	if shader != null:
 		var core_mat := ShaderMaterial.new()
 		core_mat.shader = shader
-		core_mat.set_shader_parameter("core_intensity", 9.0)
-		core_mat.set_shader_parameter("edge_intensity", 5.2)
-		core_mat.set_shader_parameter("flicker_amount", 0.05)
+		core_mat.set_shader_parameter("layer_mode", 0)
+		core_mat.set_shader_parameter("core_intensity", _base_core_intensity)
+		core_mat.set_shader_parameter("edge_intensity", _base_edge_intensity)
+		core_mat.set_shader_parameter("flicker_amount", 0.045)
+		core_mat.render_priority = 2
 		_core_material = core_mat
+
+		var aura_mat := ShaderMaterial.new()
+		aura_mat.shader = shader
+		aura_mat.set_shader_parameter("layer_mode", 1)
+		aura_mat.set_shader_parameter("core_intensity", 0.0)
+		aura_mat.set_shader_parameter("edge_intensity", _base_edge_intensity)
+		aura_mat.set_shader_parameter("flicker_amount", 0.075)
+		aura_mat.render_priority = 1
+		_aura_material = aura_mat
+
 		var glow_mat := ShaderMaterial.new()
 		glow_mat.shader = shader
+		glow_mat.set_shader_parameter("layer_mode", 2)
 		glow_mat.set_shader_parameter("core_intensity", 0.0)
-		glow_mat.set_shader_parameter("edge_intensity", 4.4)
-		glow_mat.set_shader_parameter("flicker_amount", 0.09)
-		glow_mat.render_priority = -1
+		glow_mat.set_shader_parameter("edge_intensity", _base_glow_edge)
+		glow_mat.set_shader_parameter("flicker_amount", 0.10)
+		glow_mat.render_priority = 0
 		_glow_material = glow_mat
 	else:
 		var core_std := StandardMaterial3D.new()
 		core_std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		core_std.albedo_color = Color(1, 1, 1)
 		_core_material = core_std
+		var aura_std := StandardMaterial3D.new()
+		aura_std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		aura_std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		aura_std.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_aura_material = aura_std
 		var glow_std := StandardMaterial3D.new()
 		glow_std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		glow_std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		glow_std.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		_glow_material = glow_std
 	blade_core.material_override = _core_material
+	blade_aura.material_override = _aura_material
 	blade_glow.material_override = _glow_material
 	_apply_blade_color()
 
@@ -248,34 +419,51 @@ func _build_trail() -> void:
 	trail_instance.mesh = _trail_mesh
 	trail_instance.top_level = true
 	trail_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_trail_material = StandardMaterial3D.new()
-	_trail_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_trail_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_trail_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_trail_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_trail_material.vertex_color_use_as_albedo = true
-	_trail_material.no_depth_test = false
+	if ResourceLoader.exists(TRAIL_SHADER_PATH):
+		var tsm := ShaderMaterial.new()
+		tsm.shader = load(TRAIL_SHADER_PATH) as Shader
+		tsm.set_shader_parameter("blade_color", blade_color)
+		tsm.set_shader_parameter("intensity", 4.2)
+		tsm.set_shader_parameter("unstable_amount", 0.0)
+		tsm.render_priority = 1
+		_trail_material = tsm
+	else:
+		var tstd := StandardMaterial3D.new()
+		tstd.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tstd.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		tstd.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		tstd.cull_mode = BaseMaterial3D.CULL_DISABLED
+		tstd.vertex_color_use_as_albedo = true
+		tstd.no_depth_test = false
+		_trail_material = tstd
 	trail_instance.material_override = _trail_material
 	add_child(trail_instance)
 	_apply_blade_color()
 
 
-func _build_hum() -> void:
-	if DisplayServer.get_name() == "headless":
-		return
-	var src := AudioManager.get_stream("saber_hum")
+func _make_looped_wav(sfx_name: String) -> AudioStreamWAV:
+	var src := AudioManager.get_stream(sfx_name)
 	var wav := src as AudioStreamWAV
 	if wav == null:
-		return
+		return null
 	var looped := wav.duplicate() as AudioStreamWAV
 	var bytes_per_sample := 2 if looped.format == AudioStreamWAV.FORMAT_16_BITS else 1
 	var channels := 2 if looped.stereo else 1
 	var frames := looped.data.size() / maxi(1, bytes_per_sample * channels)
 	if frames <= 0:
-		return
+		return null
 	looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	looped.loop_begin = 0
 	looped.loop_end = frames
+	return looped
+
+
+func _build_hum() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var looped := _make_looped_wav("saber_hum")
+	if looped == null:
+		return
 	_hum_player = AudioStreamPlayer3D.new()
 	_hum_player.name = "Hum"
 	_hum_player.stream = looped
@@ -286,6 +474,33 @@ func _build_hum() -> void:
 	_hum_player.area_mask = 0
 	_hum_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_player)
+
+	# Secondary harmonic crystal overtone player (gives each Kyber crystal distinct spectral character!)
+	_hum_overtone_player = AudioStreamPlayer3D.new()
+	_hum_overtone_player.name = "HumCrystalOvertone"
+	_hum_overtone_player.volume_db = -24.0
+	_hum_overtone_player.unit_size = 3.8
+	_hum_overtone_player.max_distance = 22.0
+	_hum_overtone_player.bus = "SFX_Direct"
+	_hum_overtone_player.area_mask = 0
+	_hum_overtone_player.position = Vector3(0.0, 0.5, 0.0)
+	add_child(_hum_overtone_player)
+
+	# Kylo Ren cracked-kyber unstable crackling loop (active when blade_style == "unstable")
+	var unst_wav := _make_looped_wav("saber_hum_unstable")
+	if unst_wav != null:
+		_unstable_crackle_player = AudioStreamPlayer3D.new()
+		_unstable_crackle_player.name = "HumUnstableCrackle"
+		_unstable_crackle_player.stream = unst_wav
+		_unstable_crackle_player.volume_db = -12.5
+		_unstable_crackle_player.unit_size = 4.2
+		_unstable_crackle_player.max_distance = 26.0
+		_unstable_crackle_player.bus = "SFX_Direct"
+		_unstable_crackle_player.area_mask = 0
+		_unstable_crackle_player.position = Vector3(0.0, 0.5, 0.0)
+		add_child(_unstable_crackle_player)
+
+	_apply_crystal_acoustics()
 
 
 # ==============================================================================
@@ -300,11 +515,71 @@ func configure(new_hilt_path: String, color: Color) -> void:
 
 func set_blade_color(color: Color) -> void:
 	blade_color = color
+	_blade_color_id = _infer_blade_color_id(color)
+	_acoustic_profile = GameConfig.get_kyber_acoustic_profile(_blade_color_id)
 	_apply_blade_color()
+	_apply_crystal_acoustics()
 
 
 func set_blade_color_id(color_id: String) -> void:
-	set_blade_color(GameConfig.get_blade_color(color_id))
+	_blade_color_id = color_id.strip_edges().to_lower()
+	blade_color = GameConfig.get_blade_color(_blade_color_id)
+	_acoustic_profile = GameConfig.get_kyber_acoustic_profile(_blade_color_id)
+	_apply_blade_color()
+	_apply_crystal_acoustics()
+
+
+func _infer_blade_color_id(color: Color) -> String:
+	var best_id := "blue"
+	var best_d := INF
+	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
+		var ec: Color = entry["color"]
+		var d := Vector3(color.r - ec.r, color.g - ec.g, color.b - ec.b).length_squared()
+		if d < best_d:
+			best_d = d
+			best_id = str(entry["id"])
+	return best_id
+
+
+func get_blade_color_id() -> String:
+	return _blade_color_id
+
+
+func get_crystal_acoustic_profile() -> Dictionary:
+	if _acoustic_profile.is_empty():
+		_acoustic_profile = GameConfig.get_kyber_acoustic_profile(_blade_color_id)
+	return _acoustic_profile.duplicate()
+
+
+func get_swing_pitch() -> float:
+	var base_p := float(_acoustic_profile.get("swing_pitch", 1.0))
+	if _blade_style == "unstable":
+		base_p *= 0.94
+	elif _blade_style == "high_republic":
+		base_p *= 1.04
+	return base_p
+
+
+func _apply_crystal_acoustics() -> void:
+	if _acoustic_profile.is_empty():
+		_acoustic_profile = GameConfig.get_kyber_acoustic_profile(_blade_color_id)
+	if _hum_overtone_player != null and is_instance_valid(_hum_overtone_player):
+		var ov_name := str(_acoustic_profile.get("overtone_sfx", "saber_hum_bright"))
+		var ov_wav := _make_looped_wav(ov_name)
+		if ov_wav != null:
+			var was_playing := _hum_overtone_player.playing
+			_hum_overtone_player.stream = ov_wav
+			_hum_overtone_player.volume_db = float(_acoustic_profile.get("overtone_db", -22.0))
+			_hum_overtone_player.pitch_scale = float(_acoustic_profile.get("overtone_pitch", 1.0))
+			if (was_playing or is_ignited) and _hum_overtone_player.is_inside_tree():
+				_hum_overtone_player.play()
+	if _unstable_crackle_player != null and is_instance_valid(_unstable_crackle_player):
+		var want_crackle := is_ignited and _blade_style == "unstable"
+		if want_crackle and _unstable_crackle_player.is_inside_tree() and not _unstable_crackle_player.playing:
+			_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0))
+			_unstable_crackle_player.play()
+		elif not want_crackle and _unstable_crackle_player.playing:
+			_unstable_crackle_player.stop()
 
 
 ## Applies full Jedi profile (modular Fallen Order 4-part saber + materials + wear + blade style + crossguard quillons,
@@ -331,12 +606,23 @@ func set_blade_style(style_id: String) -> void:
 	if core_sm != null:
 		core_sm.set_shader_parameter("unstable_amount", unstable_amt)
 		core_sm.set_shader_parameter("high_rep_boost", hr_boost)
-		core_sm.set_shader_parameter("flicker_amount", 0.14 if _blade_style == "unstable" else 0.05)
+		core_sm.set_shader_parameter("flicker_amount", 0.14 if _blade_style == "unstable" else 0.045)
+	var aura_sm := _aura_material as ShaderMaterial
+	if aura_sm != null:
+		aura_sm.set_shader_parameter("unstable_amount", unstable_amt)
+		aura_sm.set_shader_parameter("high_rep_boost", hr_boost)
+		aura_sm.set_shader_parameter("flicker_amount", 0.17 if _blade_style == "unstable" else 0.075)
 	var glow_sm := _glow_material as ShaderMaterial
 	if glow_sm != null:
 		glow_sm.set_shader_parameter("unstable_amount", unstable_amt)
 		glow_sm.set_shader_parameter("high_rep_boost", hr_boost)
-		glow_sm.set_shader_parameter("flicker_amount", 0.19 if _blade_style == "unstable" else 0.09)
+		glow_sm.set_shader_parameter("flicker_amount", 0.21 if _blade_style == "unstable" else 0.10)
+	var trail_sm := _trail_material as ShaderMaterial
+	if trail_sm != null:
+		trail_sm.set_shader_parameter("unstable_amount", unstable_amt)
+	if blade_sparks != null and is_instance_valid(blade_sparks):
+		blade_sparks.emitting = is_ignited and _blade_style == "unstable"
+	_apply_crystal_acoustics()
 
 
 func _has_modular_parts_on_disk(san: Dictionary) -> bool:
@@ -550,26 +836,24 @@ func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
 
 	var q_core := MeshInstance3D.new()
 	q_core.name = "QuillonCore"
-	var cmesh := CapsuleMesh.new()
-	cmesh.radius = QUILLON_CORE_RADIUS
-	cmesh.height = QUILLON_LENGTH
-	cmesh.radial_segments = 24
-	cmesh.rings = 8
-	q_core.mesh = cmesh
-	q_core.position = Vector3(0.0, QUILLON_LENGTH * 0.5, 0.0)
+	q_core.mesh = _build_tapered_blade_mesh(QUILLON_CORE_RADIUS, QUILLON_LENGTH, 24, 14)
+	q_core.position = Vector3.ZERO
 	q_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	q_core.material_override = _core_material
 	qp.add_child(q_core)
 
+	var q_aura := MeshInstance3D.new()
+	q_aura.name = "QuillonAura"
+	q_aura.mesh = _build_tapered_blade_mesh(QUILLON_AURA_RADIUS, QUILLON_LENGTH + 0.008, 24, 14)
+	q_aura.position = Vector3(0.0, -0.002, 0.0)
+	q_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	q_aura.material_override = _aura_material
+	qp.add_child(q_aura)
+
 	var q_glow := MeshInstance3D.new()
 	q_glow.name = "QuillonGlow"
-	var gmesh := CapsuleMesh.new()
-	gmesh.radius = QUILLON_GLOW_RADIUS
-	gmesh.height = QUILLON_LENGTH + QUILLON_GLOW_RADIUS * 0.8
-	gmesh.radial_segments = 24
-	gmesh.rings = 8
-	q_glow.mesh = gmesh
-	q_glow.position = Vector3(0.0, QUILLON_LENGTH * 0.5, 0.0)
+	q_glow.mesh = _build_tapered_blade_mesh(QUILLON_GLOW_RADIUS, QUILLON_LENGTH + 0.018, 24, 12)
+	q_glow.position = Vector3(0.0, -0.006, 0.0)
 	q_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	q_glow.material_override = _glow_material
 	qp.add_child(q_glow)
@@ -584,6 +868,8 @@ func get_saber_summary() -> Dictionary:
 		"quillon_count": _quillon_pivots.size(),
 		"has_crossguard": _quillon_pivots.size() > 0,
 		"blade_style": _blade_style,
+		"blade_color_id": _blade_color_id,
+		"blade_layers": 3,
 		"emitter_height": _emitter_height,
 	}
 
@@ -606,16 +892,31 @@ func _apply_blade_color() -> void:
 	var core_sm := _core_material as ShaderMaterial
 	if core_sm != null:
 		core_sm.set_shader_parameter("blade_color", blade_color)
+	var aura_sm := _aura_material as ShaderMaterial
+	if aura_sm != null:
+		aura_sm.set_shader_parameter("blade_color", blade_color)
+	var aura_std := _aura_material as StandardMaterial3D
+	if aura_std != null:
+		aura_std.albedo_color = Color(blade_color.r * 3.2, blade_color.g * 3.2, blade_color.b * 3.2, 0.72)
 	var glow_sm := _glow_material as ShaderMaterial
 	if glow_sm != null:
 		glow_sm.set_shader_parameter("blade_color", blade_color)
 	var glow_std := _glow_material as StandardMaterial3D
 	if glow_std != null:
-		glow_std.albedo_color = Color(blade_color.r * 3.0, blade_color.g * 3.0, blade_color.b * 3.0, 0.5)
+		glow_std.albedo_color = Color(blade_color.r * 2.4, blade_color.g * 2.4, blade_color.b * 2.4, 0.42)
+	if _flare_material != null:
+		var fc := blade_color.lerp(Color(1.0, 1.0, 1.0), 0.16)
+		_flare_material.albedo_color = Color(fc.r * 1.65, fc.g * 1.65, fc.b * 1.65, 0.86)
+	if _blade_sparks_mat != null:
+		_blade_sparks_mat.color = blade_color.lerp(Color(1.0, 0.94, 0.84), 0.38)
 	if blade_light != null:
-		blade_light.light_color = blade_color.lerp(Color(1, 1, 1), 0.15)
-	if _trail_material != null:
-		_trail_material.albedo_color = Color(blade_color.r * 2.6 + 0.4, blade_color.g * 2.6 + 0.4, blade_color.b * 2.6 + 0.4, 1.0)
+		blade_light.light_color = blade_color.lerp(Color(1, 1, 1), 0.14)
+	var trail_sm := _trail_material as ShaderMaterial
+	if trail_sm != null:
+		trail_sm.set_shader_parameter("blade_color", blade_color)
+	var trail_std := _trail_material as StandardMaterial3D
+	if trail_std != null:
+		trail_std.albedo_color = Color(blade_color.r * 2.6 + 0.4, blade_color.g * 2.6 + 0.4, blade_color.b * 2.6 + 0.4, 1.0)
 
 
 func _load_hilt(path: String) -> void:
@@ -683,10 +984,21 @@ func ignite(instant: bool = false) -> void:
 		return
 	is_ignited = true
 	_run_ignition_tween(1.0, IGNITE_TIME, instant)
+	var ign_pitch := float(_acoustic_profile.get("ignite_pitch", 1.0))
+	if _blade_style == "unstable":
+		ign_pitch *= 0.93
 	if not instant:
-		AudioManager.play_3d("saber_ignite", _safe_global_position(), -4.0)
+		AudioManager.play_3d("saber_ignite", _safe_global_position(), -4.0, 0.03, ign_pitch)
 	if _hum_player != null and _hum_player.is_inside_tree() and not _hum_player.playing:
+		_hum_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0))
 		_hum_player.play()
+	if _hum_overtone_player != null and _hum_overtone_player.is_inside_tree() and _hum_overtone_player.stream != null and not _hum_overtone_player.playing:
+		_hum_overtone_player.play()
+	if _unstable_crackle_player != null and _unstable_crackle_player.is_inside_tree() and _blade_style == "unstable" and not _unstable_crackle_player.playing:
+		_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0))
+		_unstable_crackle_player.play()
+	if blade_sparks != null and is_instance_valid(blade_sparks):
+		blade_sparks.emitting = (_blade_style == "unstable")
 	ignition_changed.emit(true)
 
 
@@ -696,11 +1008,19 @@ func retract(instant: bool = false) -> void:
 	is_ignited = false
 	end_swing()
 	_run_ignition_tween(0.0, RETRACT_TIME, instant)
+	var ret_pitch := float(_acoustic_profile.get("retract_pitch", 1.0))
 	if not instant:
-		AudioManager.play_3d("saber_retract", _safe_global_position(), -4.0)
+		AudioManager.play_3d("saber_retract", _safe_global_position(), -4.0, 0.03, ret_pitch)
 	if _hum_player != null:
 		_hum_player.stop()
+	if _hum_overtone_player != null:
+		_hum_overtone_player.stop()
+	if _unstable_crackle_player != null:
+		_unstable_crackle_player.stop()
+	if blade_sparks != null and is_instance_valid(blade_sparks):
+		blade_sparks.emitting = false
 	_set_wall_scrape(false, Vector3.ZERO, Vector3.UP)
+	_has_last_scorch = false
 	_blade_clip_scale = 1.0
 	ignition_changed.emit(false)
 
@@ -736,9 +1056,15 @@ func _set_ignition(v: float) -> void:
 	var core_sm := _core_material as ShaderMaterial
 	if core_sm != null:
 		core_sm.set_shader_parameter("ignition", _ignition)
+	var aura_sm := _aura_material as ShaderMaterial
+	if aura_sm != null:
+		aura_sm.set_shader_parameter("ignition", _ignition)
 	var glow_sm := _glow_material as ShaderMaterial
 	if glow_sm != null:
-		glow_sm.set_shader_parameter("ignition", _ignition * 0.55)
+		glow_sm.set_shader_parameter("ignition", _ignition * 0.85)
+	if emitter_flare != null and is_instance_valid(emitter_flare):
+		emitter_flare.visible = _ignition > 0.05
+		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition)
 	if blade_light != null:
 		blade_light.light_energy = light_energy * _ignition
 
@@ -765,6 +1091,9 @@ func _trigger_vr_emissive_boost() -> void:
 	if core_sm != null:
 		core_sm.set_shader_parameter("core_intensity", _base_core_intensity * 1.5)
 		core_sm.set_shader_parameter("edge_intensity", _base_edge_intensity * 1.5)
+	var aura_sm := _aura_material as ShaderMaterial
+	if aura_sm != null:
+		aura_sm.set_shader_parameter("edge_intensity", _base_edge_intensity * 1.5)
 	var glow_sm := _glow_material as ShaderMaterial
 	if glow_sm != null:
 		glow_sm.set_shader_parameter("edge_intensity", _base_glow_edge * 1.5)
@@ -841,6 +1170,9 @@ func _process(delta: float) -> void:
 			if core_sm != null:
 				core_sm.set_shader_parameter("core_intensity", _base_core_intensity)
 				core_sm.set_shader_parameter("edge_intensity", _base_edge_intensity)
+			var aura_sm := _aura_material as ShaderMaterial
+			if aura_sm != null:
+				aura_sm.set_shader_parameter("edge_intensity", _base_edge_intensity)
 			var glow_sm := _glow_material as ShaderMaterial
 			if glow_sm != null:
 				glow_sm.set_shader_parameter("edge_intensity", _base_glow_edge)
@@ -855,6 +1187,8 @@ func _physics_process(delta: float) -> void:
 		_clash_cooldown = maxf(0.0, _clash_cooldown - delta)
 	if _scrape_haptic_cd > 0.0:
 		_scrape_haptic_cd = maxf(0.0, _scrape_haptic_cd - delta)
+	if _burn_sizzle_cd > 0.0:
+		_burn_sizzle_cd = maxf(0.0, _burn_sizzle_cd - delta)
 	if not _vr_hit_cooldowns.is_empty():
 		var expired: Array = []
 		for k in _vr_hit_cooldowns.keys():
@@ -902,21 +1236,53 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	var hit := world.direct_space_state.intersect_ray(_wall_query)
 	if hit.is_empty():
 		_set_wall_scrape(false, Vector3.ZERO, Vector3.UP)
+		_has_last_scorch = false
 		_blade_clip_scale = lerpf(_blade_clip_scale, 1.0, 1.0 - exp(-22.0 * delta))
 		if blade_pivot != null:
 			blade_pivot.scale.y = maxf(_ignition * _blade_clip_scale, 0.001)
 		return full_tip
 	var pos: Vector3 = hit.get("position", full_tip)
 	var nrm: Vector3 = hit.get("normal", Vector3.UP)
+	var hit_col: Object = hit.get("collider", null)
 	var hit_dist := base.distance_to(pos)
 	_blade_clip_scale = clampf(hit_dist / maxf(blade_length, 0.01), 0.15, 1.0)
 	if blade_pivot != null:
 		blade_pivot.scale.y = maxf(_ignition * _blade_clip_scale, 0.001)
 	_set_wall_scrape(true, pos, nrm, delta)
+	_stamp_world_scorch_trail(pos, nrm, hit_col as Node3D)
 	if vr_physical_mode and _scrape_haptic_cd <= 0.0 and XRManager.is_vr_active():
 		_scrape_haptic_cd = 0.06
 		XRManager.trigger_haptic("right", 0.3, 0.05, 140.0)
 	return pos
+
+
+func _stamp_world_scorch_trail(pos: Vector3, nrm: Vector3, hit_body: Node3D) -> void:
+	if not VfxManager.has_method("spawn_saber_scorch_mark"):
+		return
+	var attach_prop: Node3D = hit_body if (hit_body is RigidBody3D) else null
+	if not _has_last_scorch or _last_scorch_normal.dot(nrm) < 0.70 or pos.distance_to(_last_scorch_pos) > 0.95:
+		var blade_tan := (get_unclipped_blade_tip() - get_blade_base())
+		VfxManager.spawn_saber_scorch_mark(pos, nrm, blade_tan, 0.22, 0.135, blade_color, 3.8, 12.5, attach_prop)
+		VfxManager.spawn_impact_flash(pos + nrm * 0.08, Color(1.0, 0.56, 0.18), 2.8, 3.6, 0.12)
+		if _burn_sizzle_cd <= 0.0:
+			_burn_sizzle_cd = 0.22
+			AudioManager.play_3d("saber_burn_sizzle", pos, -6.5, 0.08)
+		_last_scorch_pos = pos
+		_last_scorch_normal = nrm
+		_has_last_scorch = true
+		return
+	var seg_vec := pos - _last_scorch_pos
+	var seg_len := seg_vec.length()
+	if seg_len < SCORCH_STEP_DIST:
+		return
+	var mid := (_last_scorch_pos + pos) * 0.5
+	var stamp_len := clampf(seg_len * 1.75, 0.18, 0.62)
+	VfxManager.spawn_saber_scorch_mark(mid, nrm, seg_vec, stamp_len, 0.128, blade_color, 3.8, 12.5, attach_prop)
+	if _burn_sizzle_cd <= 0.0:
+		_burn_sizzle_cd = 0.18
+		AudioManager.play_3d("saber_burn_sizzle", pos, -8.0, 0.10)
+	_last_scorch_pos = pos
+	_last_scorch_normal = nrm
 
 
 func _set_wall_scrape(active: bool, pos: Vector3, nrm: Vector3, delta: float = 0.016) -> void:
@@ -1150,8 +1516,20 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	target.set_pending_damage_kind("saber")
 	target.apply_damage(damage, wielder, pos, kb_dir * knockback)
 	var lethal := was_alive and target.is_dead
+	# Stamp a glowing molten lightsaber slash scar directly onto the Clone's live armor bone!
+	if VfxManager.has_method("spawn_armor_scorch_mark"):
+		var slash_vec := Vector3.ZERO
+		if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
+			slash_vec = _vr_swing_vel
+		elif _has_prev_sample:
+			var cur_tip := get_blade_tip()
+			if cur_tip.distance_squared_to(_prev_tip) > 0.0025:
+				slash_vec = cur_tip - _prev_tip
+		VfxManager.spawn_armor_scorch_mark(target, pos, blade_color, slash_vec, kind)
+	VfxManager.spawn_impact_flash(pos, Color(1.0, 0.62, 0.20).lerp(blade_color, 0.35), 4.6 if lethal else 3.2, 4.8, 0.14)
 	VfxManager.spawn_spark_burst(pos, blade_color.lerp(Color(1.0, 0.92, 0.7), 0.45), 18 if lethal else 12, -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP, 42.0)
-	AudioManager.play_3d("saber_hit", pos, -1.0 if lethal else -3.0)
+	AudioManager.play_3d("saber_hit", pos, -1.0 if lethal else -3.0, 0.06, get_swing_pitch())
+	AudioManager.play_3d("saber_burn_sizzle", pos, -5.5, 0.08)
 	if AudioManager.has_method("report_noise"):
 		var wteam := (wielder as CharacterBase).team if wielder is CharacterBase else "jedi"
 		AudioManager.report_noise(pos, 28.0 if lethal else 22.0, wteam)
@@ -1186,9 +1564,10 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 # ==============================================================================
 
 func _sample_trail(base: Vector3, tip: Vector3, _delta: float) -> void:
-	var trail_active := (_swing_active or (vr_physical_mode and _tip_speed >= 1.2)) and is_ignited
+	var fast_flourish := (not vr_physical_mode and _tip_speed >= 4.2)
+	var trail_active := (_swing_active or fast_flourish or (vr_physical_mode and _tip_speed >= 1.2)) and is_ignited
 	if trail_active:
-		_trail_fade = 1.0 if _swing_active else clampf(_tip_speed / 4.0, 0.25, 1.0)
+		_trail_fade = 1.0 if _swing_active else clampf(_tip_speed / 5.5, 0.22, 0.85)
 		_trail_bases.append(base)
 		_trail_tips.append(tip)
 		_trail_times.append(_trail_clock)
@@ -1225,22 +1604,22 @@ func _rebuild_trail_mesh() -> void:
 	var n := bases.size()
 	if n == 0 or not is_ignited:
 		return
-	var use_live := _swing_active or (vr_physical_mode and _tip_speed >= 1.2)
+	var use_live := _swing_active or (not vr_physical_mode and _tip_speed >= 4.2) or (vr_physical_mode and _tip_speed >= 1.2)
 	var total := n + (1 if use_live else 0)
 	if total < 2:
 		return
-	var alpha_scale := clampf(_tip_speed / 4.0, 0.25, 1.0) if (vr_physical_mode and not _swing_active) else 1.0
+	var alpha_scale := 1.0 if _swing_active else clampf(_tip_speed / 5.5, 0.24, 0.85)
 	var pts_b: Array[Vector3] = []
 	var pts_t: Array[Vector3] = []
 	var pts_age: Array[float] = []
 	for i in n:
-		pts_b.append(bases[i].lerp(tips[i], 0.18))
+		pts_b.append(bases[i].lerp(tips[i], 0.08))
 		pts_t.append(tips[i])
 		pts_age.append(_trail_clock - times[i])
 	if use_live:
 		var lb := get_blade_base()
 		var lt := get_blade_tip()
-		pts_b.append(lb.lerp(lt, 0.18))
+		pts_b.append(lb.lerp(lt, 0.08))
 		pts_t.append(lt)
 		pts_age.append(0.0)
 	var cnt := pts_t.size()
@@ -1255,17 +1634,21 @@ func _rebuild_trail_mesh() -> void:
 			var t := float(s) / float(steps)
 			var age := lerpf(pts_age[i1], pts_age[i2], t)
 			var life := clampf(1.0 - age / TRAIL_FADE_TIME, 0.0, 1.0)
-			var a := life * life * 0.88 * alpha_scale
+			var a := life * life * 0.92 * alpha_scale
 			var vb := _catmull_rom(pts_b[i0], pts_b[i1], pts_b[i2], pts_b[i3], t)
 			var vt := _catmull_rom(pts_t[i0], pts_t[i1], pts_t[i2], pts_t[i3], t)
-			_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, a * 0.55))
+			_trail_mesh.surface_set_uv(Vector2(life, 0.0))
+			_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, a * 0.65))
 			_trail_mesh.surface_add_vertex(vb)
+			_trail_mesh.surface_set_uv(Vector2(life, 1.0))
 			_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, a))
 			_trail_mesh.surface_add_vertex(vt)
 	var last_life := clampf(1.0 - pts_age[cnt - 1] / TRAIL_FADE_TIME, 0.0, 1.0)
-	var la := last_life * last_life * 0.88 * alpha_scale
-	_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, la * 0.55))
+	var la := last_life * last_life * 0.92 * alpha_scale
+	_trail_mesh.surface_set_uv(Vector2(last_life, 0.0))
+	_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, la * 0.65))
 	_trail_mesh.surface_add_vertex(pts_b[cnt - 1])
+	_trail_mesh.surface_set_uv(Vector2(last_life, 1.0))
 	_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, la))
 	_trail_mesh.surface_add_vertex(pts_t[cnt - 1])
 	_trail_mesh.surface_end()
@@ -1274,14 +1657,28 @@ func _rebuild_trail_mesh() -> void:
 func _update_flicker(delta: float) -> void:
 	_flicker_time += delta
 	if blade_light != null and _ignition > 0.0:
-		var unstable_mul := 2.8 if _blade_style == "unstable" else 1.0
+		var unstable_mul := 3.0 if _blade_style == "unstable" else 1.0
 		var f := 1.0 + (sin(_flicker_time * 31.0) * 0.035 + sin(_flicker_time * 57.3 + 1.3) * 0.025) * unstable_mul
 		blade_light.light_energy = light_energy * _ignition * f
+	if emitter_flare != null and is_instance_valid(emitter_flare) and emitter_flare.visible:
+		var ef := 1.0 + sin(_flicker_time * 43.0) * (0.18 if _blade_style == "unstable" else 0.06)
+		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition) * ef
+	var base_hum_pitch := float(_acoustic_profile.get("hum_pitch", 1.0))
+	if _blade_style == "unstable":
+		base_hum_pitch *= 0.94
+	elif _blade_style == "high_republic":
+		base_hum_pitch *= 1.03
 	if _hum_player != null and _hum_player.playing:
 		# Smooth tip speed so 1-frame animation transitions never cause sudden pitch chirps/blips.
 		_hum_speed_smooth = lerpf(_hum_speed_smooth, minf(_tip_speed, 12.0), 1.0 - exp(-9.0 * delta))
-		_hum_player.pitch_scale = 1.0 + clampf(_hum_speed_smooth / 55.0, 0.0, 0.16)
+		var doppler := clampf(_hum_speed_smooth / 55.0, 0.0, 0.16)
+		_hum_player.pitch_scale = base_hum_pitch * (1.0 + doppler)
 		_hum_player.volume_db = -15.0 + clampf(_hum_speed_smooth / 8.0, 0.0, 4.5)
+		if _hum_overtone_player != null and _hum_overtone_player.playing:
+			var ov_pitch := float(_acoustic_profile.get("overtone_pitch", 1.0))
+			_hum_overtone_player.pitch_scale = ov_pitch * (1.0 + doppler * 0.85)
+		if _unstable_crackle_player != null and _unstable_crackle_player.playing:
+			_unstable_crackle_player.pitch_scale = base_hum_pitch * (1.0 + doppler * 1.15)
 
 
 # ==============================================================================

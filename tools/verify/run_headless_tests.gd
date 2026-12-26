@@ -55,6 +55,7 @@ func _run_all() -> void:
 	await _test_v1150_aaa_ai_and_blade_personalities()
 	await _test_v1160_rex_clone_and_fallen_order_sabers()
 	await _test_v1161_debug_hangar_sandbox()
+	await _test_v1170_kyber_crystals_blade_visuals_and_scorches()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -4022,3 +4023,129 @@ func _test_v1161_debug_hangar_sandbox() -> void:
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("trooper_first_person", saved_fpv)
+
+
+func _test_v1170_kyber_crystals_blade_visuals_and_scorches() -> void:
+	print("\n[33] v1.17.0 Sculpted Kyber Crystals, Per-Crystal Acoustics, Cinema Blade Visuals & Glowing Scorch Marks")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+
+	# 1. Verify all 10 crystal selection chimes + 3 hum layers + burn sizzle audio streams load cleanly
+	var missing_sfx: Array[String] = []
+	for cid in ["blue", "cyan", "green", "yellow", "orange", "purple", "indigo", "magenta", "white", "red"]:
+		if audio_mgr.call("get_stream", "kyber_select_%s" % cid) == null:
+			missing_sfx.append("kyber_select_%s" % cid)
+	for extra_sfx in ["saber_hum_bright", "saber_hum_deep", "saber_hum_unstable", "saber_burn_sizzle"]:
+		if audio_mgr.call("get_stream", extra_sfx) == null:
+			missing_sfx.append(extra_sfx)
+	_assert(missing_sfx.is_empty(), "AudioManager loads all 10 Kyber select chimes, 3 hum overtone layers & burn sizzle SFX", str(missing_sfx))
+
+	# 2. Verify every Kyber crystal has a distinct acoustic signature (distinct hum/ignite/swing pitches)
+	var unique_sigs := {}
+	for entry in (game_cfg.get("BLADE_COLOR_WEIGHTS") as Array):
+		var cid := str(entry["id"])
+		var prof: Dictionary = game_cfg.call("get_kyber_acoustic_profile", cid)
+		var sig := "%.3f|%.3f|%s|%.3f" % [
+			float(prof.get("ignite_pitch", 0.0)),
+			float(prof.get("hum_pitch", 0.0)),
+			str(prof.get("overtone_sfx", "")),
+			float(prof.get("overtone_pitch", 0.0)),
+		]
+		unique_sigs[sig] = cid
+	_assert(unique_sigs.size() == 10, "All 10 Kyber crystals define unique acoustic profiles", "unique=%d" % unique_sigs.size())
+
+	# 3. Verify Cinema 4-layer tapered Lightsaber blade + custom motion-blur trail + distinct crystal swing pitches
+	var saber_script := load("res://scripts/combat/lightsaber.gd") as Script
+	var saber := saber_script.new() as Node3D
+	root.add_child(saber)
+	await process_frame
+	saber.call("set_blade_color_id", "red")
+	var red_pitch := float(saber.call("get_swing_pitch"))
+	saber.call("set_blade_color_id", "blue")
+	var blue_pitch := float(saber.call("get_swing_pitch"))
+	saber.call("set_blade_color_id", "white")
+	var white_pitch := float(saber.call("get_swing_pitch"))
+	var has_layers := (
+		saber.get("blade_core") != null
+		and saber.get("blade_aura") != null
+		and saber.get("blade_glow") != null
+		and saber.get("emitter_flare") != null
+		and saber.get("_trail_material") is ShaderMaterial
+	)
+	_assert(has_layers, "Lightsaber builds 3-layer tapered plasma blade (Core+Aura+Glow), EmitterFlare, and shader SlashTrail")
+	_assert(red_pitch < blue_pitch and blue_pitch < white_pitch,
+		"Kyber crystals shift live saber swing/hum pitch across spectrum (Red < Blue < White)",
+		"red=%.2f blue=%.2f white=%.2f" % [red_pitch, blue_pitch, white_pitch])
+
+	# 4. Verify glowing environment scorch marks spawn, cool smoothly, and respect pool
+	var w_scorch: MeshInstance3D = vfx_mgr.call(
+		"spawn_saber_scorch_mark",
+		Vector3(0.0, 1.0, 0.0),
+		Vector3.UP,
+		Vector3.RIGHT,
+		0.32,
+		0.09,
+		Color(0.18, 0.56, 1.0),
+		3.5,
+		11.0
+	) as MeshInstance3D
+	var w_mat := w_scorch.material_override as ShaderMaterial if w_scorch != null else null
+	var age0 := float(w_mat.get_shader_parameter("burn_age")) if w_mat != null else -1.0
+	vfx_mgr.call("_tick_saber_scorch_marks", 1.2)
+	var age1 := float(w_mat.get_shader_parameter("burn_age")) if w_mat != null else -1.0
+	_assert(w_scorch != null and w_scorch.visible and age0 < 0.05 and age1 > 1.0,
+		"VfxManager stamps glowing environment lightsaber scorch marks that thermally cool over time",
+		"vis=%s age0=%.2f age1=%.2f" % [str(w_scorch != null and w_scorch.visible), age0, age1])
+
+	# 5. Verify Clone Trooper armor glowing slash scars attach to live Skeleton3D BoneAttachment3D and cap cleanly at 6
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var tr := trooper_ps.instantiate() as CharacterBody3D
+	tr.set("is_player_controlled", false)
+	tr.set("infinite_health", true)
+	root.add_child(tr)
+	for _f in 3:
+		await physics_frame
+	saber.call("set_blade_color_id", "blue")
+	saber.call("ignite", true)
+	for hit_i in 9:
+		saber.call("strike_target", tr, 34.0, tr.global_position + Vector3(0.0, 1.22, 0.14), "light", 1.0)
+	var skel := tr.get("skeleton") as Skeleton3D
+	var burn_att_found := false
+	var scar_nodes := 0
+	if skel != null:
+		for ch in skel.get_children():
+			if ch is BoneAttachment3D and String(ch.name).begins_with("SaberBurnAttach_"):
+				burn_att_found = true
+				for m in ch.get_children():
+					if m is MeshInstance3D and String(m.name).begins_with("ArmorSaberScorch_"):
+						scar_nodes += 1
+	_assert(burn_att_found and scar_nodes >= 1 and scar_nodes <= 6,
+		"Lightsaber strikes attach glowing conformal armor scars onto live Clone Skeleton3D BoneAttachment3D (capped <= 6)",
+		"att=%s scars=%d" % [str(burn_att_found), scar_nodes])
+	tr.queue_free()
+	saber.queue_free()
+	await process_frame
+
+	# 6. Verify 3D Kyber Crystal GLB exists and JediCustomizer replaces color circles with 10 sculpted KyberCrystalButtons
+	_assert(ResourceLoader.exists("res://assets/weapons/saber_parts/kyber_crystal.glb"),
+		"Sculpted 3D Ilum Kyber Crystal GLB exists and is importable")
+	var cust_ps := load("res://scenes/ui/jedi_customizer.tscn") as PackedScene
+	var cust := cust_ps.instantiate() as Control
+	cust.set("embedded_mode", true)
+	root.add_child(cust)
+	await process_frame
+	cust.call("set_mode", "saber")
+	cust.call("set_saber_subtab", "blade")
+	await process_frame
+	var crystal_btns: Array = cust.get("_saber_blade_col_btns")
+	var all_crystals := crystal_btns.size() == 10
+	for cb in crystal_btns:
+		if not String((cb as Node).name).begins_with("KyberCrystal_"):
+			all_crystals = false
+	var crystal_3d := cust.get("_saber_crystal_holder") as Node3D
+	_assert(all_crystals and crystal_3d != null and crystal_3d.visible,
+		"Lightsaber Customizer displays 10 faceted KyberCrystal widgets (no circles) + live 3D levitating Kyber Crystal",
+		"count=%d 3d_vis=%s" % [crystal_btns.size(), str(crystal_3d != null and crystal_3d.visible)])
+	cust.queue_free()
+	await process_frame

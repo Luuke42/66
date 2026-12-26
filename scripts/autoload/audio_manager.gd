@@ -16,9 +16,13 @@ extends Node
 signal noise_reported(pos: Vector3, radius: float, source_team: String)
 
 const SFX_NAMES := [
-	"saber_hum", "saber_ignite", "saber_retract",
-	"saber_swing_light", "saber_swing_heavy", "saber_hit",
+	"saber_hum", "saber_hum_bright", "saber_hum_deep", "saber_hum_unstable",
+	"saber_ignite", "saber_retract",
+	"saber_swing_light", "saber_swing_heavy", "saber_hit", "saber_burn_sizzle",
 	"saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4", "saber_scrape_loop",
+	"kyber_select_blue", "kyber_select_cyan", "kyber_select_green", "kyber_select_yellow",
+	"kyber_select_orange", "kyber_select_purple", "kyber_select_indigo", "kyber_select_magenta",
+	"kyber_select_white", "kyber_select_red",
 	"blaster_dc15s", "blaster_dc17", "weapon_swap",
 	"blaster_overheat", "blaster_cool_success", "blaster_super_cool", "blaster_cool_fail",
 	"blaster_deflect", "blaster_deflect_perfect",
@@ -678,7 +682,7 @@ func create_looping_player_3d(sfx_name: String, parent: Node, volume_db: float =
 # 2D / UI / STINGERS
 # ==============================================================================
 
-func play_2d(sfx_name: String, volume_db: float = 0.0) -> void:
+func play_2d(sfx_name: String, volume_db: float = 0.0, pitch_scale: float = 1.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if STINGER_SFX.has(sfx_name):
@@ -689,7 +693,19 @@ func play_2d(sfx_name: String, volume_db: float = 0.0) -> void:
 		return
 	_player_2d.stream = stream
 	_player_2d.volume_db = volume_db
+	_player_2d.pitch_scale = maxf(0.25, pitch_scale)
 	_player_2d.play()
+
+
+## Plays the crystal-specific Ilum resonance chime & snap-hiss preview in the Lightsaber Forge.
+func play_kyber_select(color_id: String, volume_db: float = -7.0) -> void:
+	var cid := color_id.strip_edges().to_lower()
+	var sfx := "kyber_select_%s" % cid
+	if _streams.has(sfx):
+		play_2d(sfx, volume_db, 1.0)
+	else:
+		var prof: Dictionary = GameConfig.get_kyber_acoustic_profile(cid) if GameConfig.has_method("get_kyber_acoustic_profile") else {}
+		play_2d("saber_ignite", volume_db, float(prof.get("ignite_pitch", 1.0)))
 
 
 ## Plays a victory/event stinger on its own player and ducks the music by 10 dB underneath it.

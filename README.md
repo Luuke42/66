@@ -2,7 +2,22 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.16.1`
+**Current Version:** `1.17.0`
+
+## Highlights in `v1.17.0`
+
+- **Sculpted Faceted Kyber Crystals in Customizer + 3D Levitating Workbench Crystal (`build_kyber_crystal.py`, `kyber_crystal.glb`, `kyber_crystal.gdshader`, `jedi_customizer.gd`):**
+  - Replaced all flat blade color circles in both the **`LIGHTSABER -> BLADE`** forge tab and the **`JEDI`** tab with custom multi-faceted, doubly-terminated Ilum **Kyber Crystal** widgets (`KyberCrystalButton`) featuring sculpted hexagonal shards, luminous internal cores, subtle natural tilt, and crimson fracture veining.
+  - Added a sculpted, Force-levitating, slowly rotating **3D Ilum Kyber Crystal** (`assets/weapons/saber_parts/kyber_crystal.glb`, 852 tris, procedural quartz striation PBR maps + AgX-calibrated gemstone shader) hovering beside the hilt on the `LIGHTSABER -> BLADE` workbench and updating live with crystal color and unstable crackle style.
+- **Unique Per-Crystal Acoustics for All 10 Kyber Crystals (`generate_kyber_crystal_sfx.py`, `game_config.gd`, `audio_manager.gd`, `lightsaber.gd`, `jedi_controller.gd`):**
+  - Synthesized 10 distinct crystal selection chimes + snap-hiss ignition previews (`kyber_select_<id>.wav`), 3 seamless harmonic overtone hum loops (`saber_hum_bright.wav`, `saber_hum_deep.wav`, `saber_hum_unstable.wav`), and a molten plasma burn sizzle (`saber_burn_sizzle.wav`).
+  - Each of the 10 Kyber Crystals now carries its own acoustic signature (`ignite_pitch`, `retract_pitch`, `hum_pitch`, `swing_pitch`, harmonic overtone layer & blend) audible immediately on selection in the Customizer and continuously during live ignition, idle hum, swings, and unstable Kylo crackle.
+- **Film-Reference Lightsaber Blade & Motion-Blur Ribbon Overhaul (`lightsaber_blade.gdshader`, `lightsaber_trail.gdshader`, `lightsaber.gd`):**
+  - Rebuilt the lightsaber blade geometry as a film-accurate *Episode III* **tapered ogive plasma blade** (`_build_tapered_blade_mesh`, 32×26 rings, subtle emitter choke flare, sleek shaft taper, pointed parabolic tip) across a 4-layer volumetric optical stack (`BladeCore` + `BladeAura` + `BladeGlow` + `EmitterFlare`, plus unstable `BladeSparks` and 3-layer tapered Kylo Crossguard quillons).
+  - Calibrated all plasma layers at AgX's peak-chroma sweet spot (`pow` chroma normalization + tight pure-white core + animated upward plasma current) so Cobalt Blue, Sith Crimson, Emerald Green, Mace Windu Purple, and Ahsoka White stay razor-sharp and richly saturated without bloom washout, paired with an additive motion-blur plasma slash ribbon shader (`lightsaber_trail.gdshader`).
+- **Glowing Molten Lightsaber Scorch Marks on Environment Surfaces & Clone Trooper Armor (`saber_scorch_mark.gdshader`, `vfx_manager.gd`, `lightsaber.gd`):**
+  - Added a physical thermal-cooling molten burn shader (`saber_scorch_mark.gdshader`: 3000K white-hot slit → fiery molten orange → magma crimson → soot-black carbonized slag → organic fade-out) with pooled continuous drag trails (`VfxManager.spawn_saber_scorch_mark`, 84 PC / 36 mobile pool) stamped automatically whenever an ignited blade scrapes Temple walls, floors, pillars, or `RigidBody3D` physics props alongside molten sparks and `saber_burn_sizzle`.
+  - Added live bone-attached, conformally curved **Clone Trooper armor slash scars** (`VfxManager.spawn_armor_scorch_mark` mounted on `BoneAttachment3D`, capped at `<= 6` per actor with instant oldest-scar recycling) that glow molten hot on impact and ride seamlessly with animations, hit-reacts, Force throws, and Jolt Physics ragdolls.
 
 ## Highlights in `v1.16.1`
 

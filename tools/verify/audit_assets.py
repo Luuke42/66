@@ -95,6 +95,7 @@ EXPECTED_GLBS = {
     "assets/weapons/saber_parts/pommel_kylo_jagged_vent.glb": 1.5,
     "assets/weapons/saber_parts/pommel_kanan_flat_cap.glb": 1.5,
     "assets/weapons/saber_parts/pommel_spiked_crown.glb": 1.5,
+    "assets/weapons/saber_parts/kyber_crystal.glb": 1.5,
     # Props (Delegate B)
     "assets/environment/props/jedi_crest.glb": 4.0,
     "assets/environment/props/astromech_r2.glb": 6.0,
@@ -167,6 +168,7 @@ EXPECTED_RENDERS = [
     "_renders/char_new_jedi_preview.png",
     "_renders/wpn_weapons_hilts.png",
     "_renders/saber_parts_sheet.png",
+    "_renders/wpn_kyber_crystal.png",
     "_renders/clone_legions_sheet.png",
     "_renders/clone_gear_sheet.png",
     "_renders/wpn_props_sheet.png",

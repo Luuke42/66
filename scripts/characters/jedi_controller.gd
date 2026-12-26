@@ -747,7 +747,8 @@ func _start_light_attack() -> void:
 	_lunge_timer = LUNGE_TIME
 	_combo_index = (_combo_index + 1) % LIGHT_ATTACKS.size()
 	_combo_reset_timer = (float(data["duration"]) / LIGHT_TEMPO) + COMBO_RESET_TIME
-	AudioManager.play_3d("saber_swing_light", global_position + Vector3.UP * 1.2, -3.0)
+	var swing_pitch := lightsaber.get_swing_pitch() if (lightsaber != null and lightsaber.has_method("get_swing_pitch")) else 1.0
+	AudioManager.play_3d("saber_swing_light", global_position + Vector3.UP * 1.2, -3.0, 0.05, swing_pitch)
 
 
 func _start_heavy_attack() -> void:
@@ -816,7 +817,8 @@ func _tick_attack(delta: float) -> void:
 		if lightsaber != null:
 			lightsaber.begin_swing(_attack_damage, _attack_kind, kb)
 		if _attack_kind == "heavy":
-			AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0)
+			var heavy_pitch := lightsaber.get_swing_pitch() if (lightsaber != null and lightsaber.has_method("get_swing_pitch")) else 1.0
+			AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0, 0.05, heavy_pitch)
 	if _attack_window_open and t >= active_end:
 		_attack_window_open = false
 		_attack_window_done = true

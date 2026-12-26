@@ -35,6 +35,22 @@ const BLADE_COLOR_WEIGHTS := [
 	{"id": "red",     "name": "Crimson Red",         "weight": 0,  "color": Color(0.98, 0.08, 0.08)},
 ]
 
+const KYBER_CRYSTAL_GLB_PATH := "res://assets/weapons/saber_parts/kyber_crystal.glb"
+
+## Canon-inspired acoustic signatures per Kyber crystal (distinct ignite, hum, overtone layer, retract & swing pitch).
+const KYBER_ACOUSTIC_PROFILES := {
+	"blue":    {"ignite_pitch": 1.00, "retract_pitch": 1.00, "hum_pitch": 1.00, "swing_pitch": 1.00, "overtone_sfx": "saber_hum_bright",   "overtone_pitch": 0.98, "overtone_db": -25.0, "select_sfx": "kyber_select_blue"},
+	"cyan":    {"ignite_pitch": 1.13, "retract_pitch": 1.11, "hum_pitch": 1.09, "swing_pitch": 1.08, "overtone_sfx": "saber_hum_bright",   "overtone_pitch": 1.12, "overtone_db": -17.5, "select_sfx": "kyber_select_cyan"},
+	"green":   {"ignite_pitch": 1.11, "retract_pitch": 1.04, "hum_pitch": 0.96, "swing_pitch": 1.04, "overtone_sfx": "saber_hum_bright",   "overtone_pitch": 1.04, "overtone_db": -22.0, "select_sfx": "kyber_select_green"},
+	"yellow":  {"ignite_pitch": 1.04, "retract_pitch": 1.02, "hum_pitch": 1.03, "swing_pitch": 1.02, "overtone_sfx": "saber_hum_bright",   "overtone_pitch": 0.92, "overtone_db": -19.0, "select_sfx": "kyber_select_yellow"},
+	"orange":  {"ignite_pitch": 0.87, "retract_pitch": 0.88, "hum_pitch": 0.86, "swing_pitch": 0.90, "overtone_sfx": "saber_hum_deep",     "overtone_pitch": 0.96, "overtone_db": -17.0, "select_sfx": "kyber_select_orange"},
+	"purple":  {"ignite_pitch": 0.89, "retract_pitch": 0.90, "hum_pitch": 0.89, "swing_pitch": 0.92, "overtone_sfx": "saber_hum_deep",     "overtone_pitch": 1.04, "overtone_db": -16.5, "select_sfx": "kyber_select_purple"},
+	"indigo":  {"ignite_pitch": 0.94, "retract_pitch": 0.93, "hum_pitch": 0.93, "swing_pitch": 0.95, "overtone_sfx": "saber_hum_deep",     "overtone_pitch": 1.12, "overtone_db": -18.5, "select_sfx": "kyber_select_indigo"},
+	"magenta": {"ignite_pitch": 1.09, "retract_pitch": 1.07, "hum_pitch": 1.07, "swing_pitch": 1.06, "overtone_sfx": "saber_hum_bright",   "overtone_pitch": 1.08, "overtone_db": -19.5, "select_sfx": "kyber_select_magenta"},
+	"white":   {"ignite_pitch": 1.19, "retract_pitch": 1.16, "hum_pitch": 1.16, "swing_pitch": 1.14, "overtone_sfx": "saber_hum_bright",   "overtone_pitch": 1.24, "overtone_db": -15.5, "select_sfx": "kyber_select_white"},
+	"red":     {"ignite_pitch": 0.79, "retract_pitch": 0.81, "hum_pitch": 0.81, "swing_pitch": 0.85, "overtone_sfx": "saber_hum_deep",     "overtone_pitch": 0.86, "overtone_db": -14.5, "select_sfx": "kyber_select_red"},
+}
+
 const HILT_CATALOG := [
 	{"id": "guardian", "name": "Temple Guardian Hilt", "path": "res://assets/weapons/hilt_guardian.glb"},
 	{"id": "sentinel", "name": "Sentinel Ribbed Hilt", "path": "res://assets/weapons/hilt_sentinel.glb"},
@@ -775,6 +791,13 @@ func get_blade_color(color_id: String) -> Color:
 		if entry["id"] == color_id:
 			return entry["color"]
 	return Color(0.18, 0.56, 1.00)
+
+
+func get_kyber_acoustic_profile(color_id: String) -> Dictionary:
+	var key := color_id.strip_edges().to_lower()
+	if KYBER_ACOUSTIC_PROFILES.has(key):
+		return (KYBER_ACOUSTIC_PROFILES[key] as Dictionary).duplicate()
+	return (KYBER_ACOUSTIC_PROFILES["blue"] as Dictionary).duplicate()
 
 
 func roll_weighted_blade_color(rng: RandomNumberGenerator = null) -> String:

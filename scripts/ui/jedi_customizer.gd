@@ -15,6 +15,7 @@ signal closed(saved: bool)
 const MAIN_MENU_SCENE := "res://scenes/ui/main_menu.tscn"
 const JEDI_APPEARANCE_SCRIPT := "res://scripts/characters/jedi_appearance.gd"
 const BLADE_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
+const KYBER_CRYSTAL_SHADER_PATH := "res://assets/shaders/kyber_crystal.gdshader"
 const CLONE_BASE_GLB_PATH := "res://assets/characters/clone_501st.glb"
 const DC15S_GLB_PATH := "res://assets/weapons/dc15s_blaster.glb"
 const JEDI_ANIM_LIB_PATH := "res://assets/animations/jedi_anim_lib.glb"
@@ -87,6 +88,10 @@ var _saber_anchor: Node3D = null
 var _saber_workbench_root: Node3D = null
 var _saber_workbench_holder: Node3D = null
 var _saber_workbench_saber: Lightsaber = null
+var _saber_crystal_holder: Node3D = null
+var _saber_crystal_outer_mat: ShaderMaterial = null
+var _saber_crystal_core_mat: StandardMaterial3D = null
+var _saber_crystal_light: OmniLight3D = null
 var _saber_macro_light: OmniLight3D = null
 var _trooper_preview_root: Node3D = null
 var _trooper_model_node: Node3D = null
@@ -464,6 +469,9 @@ func _process(delta: float) -> void:
 	if _mode == "saber" and is_instance_valid(_saber_workbench_holder):
 		# Gentle Force-suspended workbench levitation (Jedi: Fallen Order feel)
 		_saber_workbench_holder.position.y = 1.02 + sin(_flicker_time * 1.85) * 0.010
+		if is_instance_valid(_saber_crystal_holder) and _saber_crystal_holder.visible:
+			_saber_crystal_holder.position.y = 1.09 + sin(_flicker_time * 2.35 + 1.1) * 0.014
+			_saber_crystal_holder.rotation.y += 0.65 * delta
 
 	if _mode == "trooper":
 		_sync_trooper_preview_rifle()
@@ -960,6 +968,16 @@ func _build_3d_studio() -> void:
 	_saber_workbench_saber.start_ignited = false
 	_saber_workbench_holder.add_child(_saber_workbench_saber)
 
+	# Levitating 3D sculpted Ilum Kyber Crystal showcased beside the hilt on the BLADE sub-tab
+	_saber_crystal_holder = Node3D.new()
+	_saber_crystal_holder.name = "WorkbenchKyberCrystal"
+	_saber_crystal_holder.position = Vector3(-0.26, 1.09, 0.08)
+	_saber_crystal_holder.rotation_degrees = Vector3(8.0, 18.0, -14.0)
+	_saber_crystal_holder.scale = Vector3.ONE * 1.65
+	_saber_crystal_holder.visible = false
+	_saber_workbench_root.add_child(_saber_crystal_holder)
+	_build_workbench_kyber_crystal()
+
 	# Focused specular rim highlight for machined chrome/electrum/beskar greebles in Saber Workbench mode
 	_saber_macro_light = OmniLight3D.new()
 	_saber_macro_light.name = "SaberMacroStudioLight"
@@ -1032,10 +1050,67 @@ func _rebuild_active_preview() -> void:
 		_rebuild_preview()
 
 
+func _build_workbench_kyber_crystal() -> void:
+	if not is_instance_valid(_saber_crystal_holder):
+		return
+	var crystal_node: Node3D = null
+	if ResourceLoader.exists(GameConfig.KYBER_CRYSTAL_GLB_PATH):
+		crystal_node = _try_instance_glb(GameConfig.KYBER_CRYSTAL_GLB_PATH, _saber_crystal_holder)
+	if crystal_node == null:
+		return
+	crystal_node.name = "KyberCrystalMesh"
+	if ResourceLoader.exists(KYBER_CRYSTAL_SHADER_PATH):
+		_saber_crystal_outer_mat = ShaderMaterial.new()
+		_saber_crystal_outer_mat.shader = load(KYBER_CRYSTAL_SHADER_PATH) as Shader
+	_saber_crystal_core_mat = StandardMaterial3D.new()
+	_saber_crystal_core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_saber_crystal_core_mat.albedo_color = Color(1.0, 1.0, 1.0)
+	_saber_crystal_core_mat.emission_enabled = true
+	_saber_crystal_core_mat.emission_energy_multiplier = 7.5
+	for mi_n in crystal_node.find_children("*", "MeshInstance3D", true, false):
+		var mi := mi_n as MeshInstance3D
+		if mi == null:
+			continue
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var nlow := String(mi.name).to_lower()
+		if nlow.contains("core"):
+			mi.material_override = _saber_crystal_core_mat
+		elif _saber_crystal_outer_mat != null:
+			mi.material_override = _saber_crystal_outer_mat
+	_saber_crystal_light = OmniLight3D.new()
+	_saber_crystal_light.name = "WorkbenchCrystalGlow"
+	_saber_crystal_light.shadow_enabled = false
+	_saber_crystal_light.omni_range = 1.8
+	_saber_crystal_light.light_energy = 1.65
+	_saber_crystal_light.light_specular = 0.9
+	_saber_crystal_holder.add_child(_saber_crystal_light)
+
+
+func _update_workbench_kyber_crystal() -> void:
+	if not is_instance_valid(_saber_crystal_holder):
+		return
+	var show_crystal := (_mode == "saber" and _saber_subtab == "blade")
+	_saber_crystal_holder.visible = show_crystal
+	var col_id := str(_working_profile.get("blade_color", "blue"))
+	var col := GameConfig.get_blade_color(col_id)
+	var unstable := 1.0 if str(_working_profile.get("blade_style", "standard")) == "unstable" else (0.35 if col_id == "red" else 0.0)
+	if _saber_crystal_outer_mat != null:
+		_saber_crystal_outer_mat.set_shader_parameter("crystal_color", col)
+		_saber_crystal_outer_mat.set_shader_parameter("unstable_amount", unstable)
+	if _saber_crystal_core_mat != null:
+		var hc := col.lerp(Color(1.0, 1.0, 1.0), 0.62)
+		_saber_crystal_core_mat.albedo_color = hc
+		_saber_crystal_core_mat.emission = hc
+	if is_instance_valid(_saber_crystal_light):
+		_saber_crystal_light.light_color = col
+		_saber_crystal_light.visible = show_crystal
+
+
 func _rebuild_saber_workbench_preview() -> void:
 	if not is_instance_valid(_saber_workbench_saber):
 		return
 	_saber_workbench_saber.apply_profile(_working_profile)
+	_update_workbench_kyber_crystal()
 	if _saber_workbench_ignited:
 		if not _saber_workbench_saber.is_ignited:
 			_saber_workbench_saber.ignite(true)
@@ -1618,13 +1693,14 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 
 	var blade_grid := GridContainer.new()
 	blade_grid.columns = 5
-	blade_grid.add_theme_constant_override("h_separation", 7)
-	blade_grid.add_theme_constant_override("v_separation", 7)
+	blade_grid.add_theme_constant_override("h_separation", 6)
+	blade_grid.add_theme_constant_override("v_separation", 6)
 	blade_vbox.add_child(blade_grid)
 	_blade_color_btns.clear()
-	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
+	for ci in GameConfig.BLADE_COLOR_WEIGHTS.size():
+		var entry: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[ci]
 		var cid := str(entry["id"])
-		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		var sw := _make_kyber_crystal_btn(cid, entry["color"], str(entry["name"]), ci, 50)
 		sw.pressed.connect(func():
 			_select_nav_row_by_id("blade_color")
 			_select_blade_color(cid)
@@ -1825,15 +1901,16 @@ func _build_saber_forge_fields(parent: VBoxContainer) -> void:
 	sb_hdr.add_child(_lbl_saber_blade_col_val)
 
 	var sb_grid := GridContainer.new()
+	sb_grid.name = "KyberCrystalGrid"
 	sb_grid.columns = 5
 	sb_grid.add_theme_constant_override("h_separation", 7)
-	sb_grid.add_theme_constant_override("v_separation", 7)
+	sb_grid.add_theme_constant_override("v_separation", 8)
 	sb_vbox.add_child(sb_grid)
 	_saber_blade_col_btns.clear()
-	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
+	for ci in GameConfig.BLADE_COLOR_WEIGHTS.size():
+		var entry: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[ci]
 		var cid := str(entry["id"])
-		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
-		sw.custom_minimum_size = Vector2(0, 32)
+		var sw := _make_kyber_crystal_btn(cid, entry["color"], str(entry["name"]), ci, 64)
 		sw.pressed.connect(func():
 			_select_nav_row_by_id("saber_blade_color")
 			_select_blade_color(cid)
@@ -2055,6 +2132,7 @@ func _select_saber_subtab(tab_id: String, move_camera: bool = true) -> void:
 			_frame_camera_for_focus("saber_materials")
 		else:
 			_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+	_update_workbench_kyber_crystal()
 	_rebuild_nav_rows(get_selected_row_id())
 	_refresh_ui_values()
 
@@ -2266,7 +2344,7 @@ func _cycle_saber_preset(step: int) -> void:
 		nxt = (nxt + (1 if step >= 0 else -1) + cat.size()) % cat.size()
 		pid = str(cat[nxt]["id"])
 	_working_profile = GameConfig.apply_saber_preset(_working_profile, pid)
-	AudioManager.play_2d("saber_ignite", -9.0)
+	AudioManager.play_kyber_select(str(_working_profile.get("blade_color", "blue")), -8.0)
 	if _mode == "saber":
 		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
 	_refresh_ui_values()
@@ -2532,7 +2610,7 @@ func _select_robe_tint(index: int) -> void:
 func _select_blade_color(color_id: String) -> void:
 	_push_undo()
 	_working_profile["blade_color"] = color_id
-	AudioManager.play_2d("saber_ignite", -9.0)
+	AudioManager.play_kyber_select(color_id, -7.5)
 	_refresh_ui_values()
 	if _mode == "saber":
 		if not _saber_workbench_ignited:
@@ -2588,8 +2666,11 @@ func _apply_mode_state(move_focus: bool) -> void:
 		_style_underline_tab(_btn_mode_trooper, is_trooper, COL_IVORY)
 	if is_saber:
 		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+		_update_workbench_kyber_crystal()
 	else:
 		_frame_camera_for_focus("full")
+		if is_instance_valid(_saber_crystal_holder):
+			_saber_crystal_holder.visible = false
 	if move_focus:
 		_rebuild_nav_rows("mode")
 	else:
@@ -2637,7 +2718,7 @@ func _on_randomize_pressed() -> void:
 			_working_profile[k] = sf[k]
 		var bcols: Array = GameConfig.BLADE_COLOR_WEIGHTS
 		_working_profile["blade_color"] = str(bcols[randi_range(0, bcols.size() - 1)]["id"])
-		AudioManager.play_2d("saber_ignite", -8.0)
+		AudioManager.play_kyber_select(str(_working_profile["blade_color"]), -8.0)
 		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
 		_refresh_ui_values()
 		_rebuild_saber_workbench_preview()
@@ -2728,7 +2809,7 @@ func _refresh_ui_values() -> void:
 		_lbl_blade_val.text = "KYBER BLADE  ·  %s" % blade_name.to_upper()
 	for i in _blade_color_btns.size():
 		var e: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
-		_style_swatch_button(_blade_color_btns[i], e["color"], str(e["id"]) == blade_id)
+		_style_kyber_crystal_btn(_blade_color_btns[i], str(e["id"]) == blade_id)
 	if is_instance_valid(_btn_npc_jedi_no_robes) and _btn_npc_jedi_no_robes.button_pressed != _working_npc_jedi_no_robes:
 		_btn_npc_jedi_no_robes.set_pressed_no_signal(_working_npc_jedi_no_robes)
 
@@ -2769,7 +2850,7 @@ func _refresh_ui_values() -> void:
 		_lbl_saber_blade_col_val.text = blade_name
 	for i in _saber_blade_col_btns.size():
 		var be: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
-		_style_swatch_button(_saber_blade_col_btns[i], be["color"], str(be["id"]) == blade_id)
+		_style_kyber_crystal_btn(_saber_blade_col_btns[i], str(be["id"]) == blade_id)
 	if is_instance_valid(_lbl_saber_blade_style_val):
 		_lbl_saber_blade_style_val.text = str(GameConfig.find_entry(GameConfig.SABER_BLADE_STYLE_CATALOG, str(_working_profile.get("blade_style", "standard")))["name"])
 	if is_instance_valid(_btn_toggle_saber_blade):
@@ -2937,3 +3018,165 @@ func _style_swatch_button(b: Button, swatch_col: Color, active: bool) -> void:
 	b.add_theme_stylebox_override("normal", _make_flat_style(swatch_col, border, 3 if active else 1, false, 14))
 	b.add_theme_stylebox_override("hover", _make_flat_style(swatch_col.lightened(0.12), COL_IVORY, 2, false, 14))
 	b.add_theme_stylebox_override("focus", _make_flat_style(swatch_col.lightened(0.12), COL_GOLD, 3, false, 14))
+
+
+func _make_kyber_crystal_btn(crystal_id: String, col: Color, tooltip: String, variant_idx: int, min_h: int = 62) -> Button:
+	var b := KyberCrystalButton.new()
+	b.name = "KyberCrystal_%s" % crystal_id
+	b.crystal_id = crystal_id
+	b.crystal_color = col
+	b.variant_index = variant_idx
+	b.custom_minimum_size = Vector2(54, min_h)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_NONE
+	b.tooltip_text = tooltip
+	var empty_sb := StyleBoxEmpty.new()
+	b.add_theme_stylebox_override("normal", empty_sb)
+	b.add_theme_stylebox_override("hover", empty_sb)
+	b.add_theme_stylebox_override("pressed", empty_sb)
+	b.add_theme_stylebox_override("focus", empty_sb)
+	return b
+
+
+func _style_kyber_crystal_btn(b: Button, active: bool) -> void:
+	var kb := b as KyberCrystalButton
+	if kb != null:
+		kb.set_selected(active)
+
+
+## Sculpted multi-faceted Ilum Kyber Crystal button widget (replaces flat color circles in the Forge).
+class KyberCrystalButton extends Button:
+	var crystal_id: String = "blue"
+	var crystal_color: Color = Color(0.18, 0.56, 1.0)
+	var variant_index: int = 0
+	var is_selected: bool = false
+	var _pulse_t: float = 0.0
+	var _hovered: bool = false
+
+	func _ready() -> void:
+		mouse_entered.connect(func():
+			_hovered = true
+			queue_redraw()
+		)
+		mouse_exited.connect(func():
+			_hovered = false
+			queue_redraw()
+		)
+
+	func set_selected(sel: bool) -> void:
+		if is_selected == sel:
+			return
+		is_selected = sel
+		queue_redraw()
+
+	func _process(delta: float) -> void:
+		if is_selected or _hovered:
+			_pulse_t += delta
+			queue_redraw()
+
+	func _xform_pts(pts: PackedVector2Array, ctr: Vector2, rot_rad: float, sc: Vector2) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		out.resize(pts.size())
+		var c := cos(rot_rad)
+		var s := sin(rot_rad)
+		for i in pts.size():
+			var p := Vector2(pts[i].x * sc.x, pts[i].y * sc.y)
+			out[i] = ctr + Vector2(p.x * c - p.y * s, p.x * s + p.y * c)
+		return out
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		var ctr := r.size * 0.5
+		var c := crystal_color
+		var beat := 0.88 + 0.12 * sin(_pulse_t * 3.4 + float(variant_index)) if is_selected else 1.0
+
+		# 1. Dark frosted obsidian cradle cell with chamfered rim
+		var bg_col := Color(0.035, 0.042, 0.058, 0.72) if is_selected else (Color(0.06, 0.072, 0.095, 0.58) if _hovered else Color(0.025, 0.030, 0.042, 0.44))
+		draw_rect(r.grow(-1.0), bg_col, true)
+		var border_col := Color(0.96, 0.83, 0.52, 0.95) if is_selected else (Color(c.r, c.g, c.b, 0.62) if _hovered else Color(0.76, 0.64, 0.48, 0.24))
+		draw_rect(r.grow(-1.0), border_col, false, 2.0 if is_selected else 1.0)
+
+		# 2. Layered radial Kyber energy aura behind the sculpted gem
+		var aura_r := minf(r.size.x, r.size.y) * (0.46 if is_selected else (0.39 if _hovered else 0.34))
+		for ring in 4:
+			var k := 1.0 - float(ring) / 4.0
+			var rad := aura_r * (0.45 + 0.68 * k)
+			var alpha := (0.20 if is_selected else (0.12 if _hovered else 0.07)) * (1.0 - k * 0.65) * beat
+			draw_circle(ctr, rad, Color(c.r, c.g, c.b, alpha))
+
+		# Natural organic crystal orientation & aspect variation per Kyber crystal
+		const TILTS := [-0.20, 0.16, -0.11, 0.18, -0.22, 0.12, -0.15, 0.21, -0.08, 0.19]
+		var tilt := float(TILTS[variant_index % TILTS.size()])
+		var h_unit := minf(r.size.x, r.size.y) * (0.44 if is_selected else 0.40)
+		var sc := Vector2(h_unit * 0.66, h_unit * 1.06)
+
+		# 3. Optional small flanking mineral crystal side-shard (authentic harvested Ilum cluster silhouette!)
+		var shard_side := 1.0 if (variant_index % 2 == 0) else -1.0
+		var shard_poly := _xform_pts(PackedVector2Array([
+			Vector2(shard_side * 0.56, 0.48),
+			Vector2(shard_side * 0.92, 0.14),
+			Vector2(shard_side * 0.84, -0.24),
+			Vector2(shard_side * 0.52, -0.08),
+		]), ctr, tilt, sc)
+		var deep_col := Color(c.r * 0.36, c.g * 0.36, c.b * 0.36, 0.92)
+		var mid_col := Color(c.r * 0.78, c.g * 0.78, c.b * 0.78, 0.96)
+		var bright_col := c.lerp(Color(1.0, 1.0, 1.0), 0.42)
+		var core_col := c.lerp(Color(1.0, 1.0, 1.0), 0.82)
+		draw_colored_polygon(shard_poly, mid_col.lerp(deep_col, 0.35))
+
+		# 4. Main doubly-terminated 7-facet hexagonal Ilum Kyber Crystal
+		var top_tip := Vector2(0.0, -1.00)
+		var bot_tip := Vector2(0.0, 1.00)
+		var tl := Vector2(-0.56, -0.44)
+		var tr := Vector2(0.56, -0.40)
+		var bl := Vector2(-0.52, 0.44)
+		var br := Vector2(0.54, 0.40)
+		var c_tl := Vector2(-0.20, -0.40)
+		var c_tr := Vector2(0.20, -0.37)
+		var c_bl := Vector2(-0.18, 0.40)
+		var c_br := Vector2(0.18, 0.37)
+
+		# Left sunlit bevel & top-left crown facet
+		draw_colored_polygon(_xform_pts(PackedVector2Array([top_tip, c_tl, tl]), ctr, tilt, sc), bright_col)
+		draw_colored_polygon(_xform_pts(PackedVector2Array([tl, c_tl, c_bl, bl]), ctr, tilt, sc), c.lerp(bright_col, 0.55))
+		draw_colored_polygon(_xform_pts(PackedVector2Array([bl, c_bl, bot_tip]), ctr, tilt, sc), mid_col)
+
+		# Right shadow bevel & right-crown facet (strong 3D volumetric contrast!)
+		draw_colored_polygon(_xform_pts(PackedVector2Array([top_tip, tr, c_tr]), ctr, tilt, sc), mid_col)
+		draw_colored_polygon(_xform_pts(PackedVector2Array([c_tr, tr, br, c_br]), ctr, tilt, sc), deep_col)
+		draw_colored_polygon(_xform_pts(PackedVector2Array([c_br, br, bot_tip]), ctr, tilt, sc), deep_col.darkened(0.25))
+
+		# Center luminous prism crown, front table & lower termination
+		draw_colored_polygon(_xform_pts(PackedVector2Array([top_tip, c_tr, c_tl]), ctr, tilt, sc), core_col)
+		draw_colored_polygon(_xform_pts(PackedVector2Array([c_tl, c_tr, c_br, c_bl]), ctr, tilt, sc), c.lerp(core_col, 0.52 * beat))
+		draw_colored_polygon(_xform_pts(PackedVector2Array([c_bl, c_br, bot_tip]), ctr, tilt, sc), c.lerp(mid_col, 0.45))
+
+		# Inner incandescent Kyber heart spine
+		var heart := _xform_pts(PackedVector2Array([
+			Vector2(0.0, -0.64),
+			Vector2(0.11, -0.18),
+			Vector2(0.08, 0.36),
+			Vector2(0.0, 0.62),
+			Vector2(-0.08, 0.34),
+			Vector2(-0.11, -0.18),
+		]), ctr, tilt, sc)
+		draw_colored_polygon(heart, Color(1.0, 0.99, 0.98, 0.85 * beat))
+
+		# Crisp specular crystal facet ridge lines
+		var outline := _xform_pts(PackedVector2Array([top_tip, tr, br, bot_tip, bl, tl, top_tip]), ctr, tilt, sc)
+		draw_polyline(outline, Color(1.0, 0.99, 0.96, 0.82 if is_selected else 0.55), 1.35, true)
+		var ridge_l := _xform_pts(PackedVector2Array([top_tip, c_tl, c_bl, bot_tip]), ctr, tilt, sc)
+		draw_polyline(ridge_l, Color(1.0, 1.0, 1.0, 0.72), 1.05, true)
+		var ridge_r := _xform_pts(PackedVector2Array([top_tip, c_tr, c_br, bot_tip]), ctr, tilt, sc)
+		draw_polyline(ridge_r, Color(c.r * 0.45 + 0.55, c.g * 0.45 + 0.55, c.b * 0.45 + 0.55, 0.48), 0.95, true)
+
+		# Bled crimson crystal internal fracture vein accent
+		if crystal_id == "red":
+			var crack := _xform_pts(PackedVector2Array([
+				Vector2(-0.28, -0.22), Vector2(0.06, -0.02), Vector2(-0.12, 0.22), Vector2(0.24, 0.34),
+			]), ctr, tilt, sc)
+			draw_polyline(crack, Color(1.0, 0.88, 0.72, 0.85), 1.2, true)
+
+		# Subtle crystal sparkle glint on top-left crown facet
+		var glint_pos := _xform_pts(PackedVector2Array([Vector2(-0.18, -0.44)]), ctr, tilt, sc)[0]
+		draw_circle(glint_pos, 2.0 if is_selected else 1.5, Color(1.0, 1.0, 1.0, 0.92 * beat))
