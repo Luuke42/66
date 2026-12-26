@@ -2,7 +2,15 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.19.0`
+**Current Version:** `1.19.1`
+
+## Highlights in `v1.19.1`
+
+- **Deep Bass, Grounded Boots & 100% Pure Mechanical Cooling Audio Tuning (`generate_cinema_sfx.py`):**
+  - **Sub-Bass Force Powers (`< 380 Hz`):** Retuned `force_push_charge`, `force_push_release` (`×2`), `force_pull`, and `force_grab_loop` to focus almost exclusively on deep chest-rattling sub-bass & infrasonic gravitic pressure (`26–340 Hz`), removing high wind hiss and bright crack transients.
+  - **Heavy Grounded 501st Clone & Jedi Footsteps:** Completely rebuilt `footstep_trooper` (`×3`) and `footstep_jedi` (`×3`) with weighted low-end rubber-boot-on-stone floor weight (`32–920 Hz`), eliminating bright plasticky clacks.
+  - **100% Pure Mechanical Active Cooling & Overheat:** Rebuilt `blaster_cool_success`, `blaster_super_cool`, `blaster_cool_fail`, `blaster_overheat`, and `weapon_swap` using dry, tightly damped machined-steel firearm bolt clicks/slides & low-centered pneumatic vent bursts — zero musical chimes, tones, or hollow drum rings.
+  - **Global Warm/Low-Centered Voicing:** Lowered spectral balance across `melee_bash`, `dodge_roll`, `vault_climb`, `flashlight_click`, `fire_crackle`, `night_wind`, `cable_spark`, `victory_jedi`, `victory_trooper`, and `temple_ambient_theme` for heavier, warmer cinema weight.
 
 ## Highlights in `v1.19.0`
 
