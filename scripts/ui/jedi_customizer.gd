@@ -1093,7 +1093,8 @@ func _update_workbench_kyber_crystal() -> void:
 	_saber_crystal_holder.visible = show_crystal
 	var col_id := str(_working_profile.get("blade_color", "blue"))
 	var col := GameConfig.get_blade_color(col_id)
-	var unstable := 1.0 if str(_working_profile.get("blade_style", "standard")) == "unstable" else (0.35 if col_id == "red" else 0.0)
+	var style_id := str(_working_profile.get("blade_style", "standard"))
+	var unstable := 1.0 if (style_id == "unstable" or style_id == "darksaber") else (0.35 if col_id == "red" else 0.0)
 	if _saber_crystal_outer_mat != null:
 		_saber_crystal_outer_mat.set_shader_parameter("crystal_color", col)
 		_saber_crystal_outer_mat.set_shader_parameter("unstable_amount", unstable)
@@ -2365,6 +2366,8 @@ func _cycle_saber_part(key: String, catalog: Array, step: int, focus_cam: String
 	_working_profile["saber_preset"] = "custom"
 	if key == "saber_emitter" and new_id == "kylo_crossguard":
 		_working_profile["blade_style"] = "unstable"
+	elif key == "saber_emitter" and new_id == "darksaber":
+		_working_profile["blade_style"] = "darksaber"
 	AudioManager.play_2d("flashlight_click", -10.0)
 	if _mode == "saber":
 		_frame_camera_for_focus(focus_cam)

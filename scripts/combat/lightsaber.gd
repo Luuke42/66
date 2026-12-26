@@ -14,6 +14,7 @@ signal hit_landed(target: Node, damage: float, lethal: bool)
 signal ignition_changed(ignited: bool)
 
 const BLADE_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
+const DARKSABER_SHADER_PATH := "res://assets/shaders/lightsaber_darksaber.gdshader"
 const TRAIL_SHADER_PATH := "res://assets/shaders/lightsaber_trail.gdshader"
 const SABER_PARTS_DIR := "res://assets/weapons/saber_parts"
 const QUILLON_LENGTH := 0.165
@@ -93,6 +94,7 @@ var _active_saber_parts: Dictionary = {}
 static var _saber_detail_tex_cache: Dictionary = {}
 static var _saber_pbr_mat_cache: Dictionary = {}
 static var _tapered_blade_mesh_cache: Dictionary = {}
+static var _darksaber_blade_mesh_cache: Dictionary = {}
 static var _emitter_flare_tex: ImageTexture = null
 var _swing_active: bool = false
 var _swing_damage: float = LIGHT_DAMAGE
@@ -245,6 +247,69 @@ static func _build_tapered_blade_mesh(radius: float, length: float, radial_segs:
 			st.add_index(d)
 	var mesh := st.commit()
 	_tapered_blade_mesh_cache[key] = mesh
+	return mesh
+
+
+## Builds the iconic flat angular Mandalorian Darksaber katana / tanto-tip sword blade mesh (Y in [0..length]):
+## thin X thickness, wide Z chord with sharp spine (-Z) & swept katana cutting edge (+Z) tapering to a razor tanto tip.
+static func _build_darksaber_blade_mesh(thickness: float, width: float, length: float, rings: int = 28) -> ArrayMesh:
+	var key := "ds|%.4f|%.4f|%.4f|%d" % [thickness, width, length, rings]
+	if _darksaber_blade_mesh_cache.has(key):
+		return _darksaber_blade_mesh_cache[key] as ArrayMesh
+	const SEGS := 16
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for ir in rings + 1:
+		var v := float(ir) / float(rings)
+		var y := v * length
+		var w_scale: float
+		var t_scale: float
+		var z_shift: float = 0.0
+		if v < 0.03:
+			var k := v / 0.03
+			w_scale = lerpf(0.76, 1.0, sqrt(k))
+			t_scale = lerpf(0.80, 1.0, sqrt(k))
+		elif v < 0.78:
+			var k := (v - 0.03) / 0.75
+			w_scale = lerpf(1.0, 0.84, k)
+			t_scale = lerpf(1.0, 0.88, k)
+		else:
+			# Iconic sharp angled tanto / katana tip sweeping back toward the -Z spine!
+			var k := clampf((v - 0.78) / 0.22, 0.0, 1.0)
+			w_scale = 0.84 * maxf(1.0 - pow(k, 1.15), 0.0)
+			t_scale = 0.88 * maxf(1.0 - pow(k, 1.25), 0.0)
+			z_shift = -width * 0.42 * k
+		var half_x := thickness * 0.5 * t_scale
+		var half_z := width * 0.5 * w_scale
+		for ix in SEGS + 1:
+			var u := float(ix) / float(SEGS)
+			var ang := TAU * u
+			# Diamond-lenticular flat katana cross-section: sharp edges at Z=±half_z (u=0, 0.5, 1.0), sleek flat bevels on ±X!
+			var cz := cos(ang)
+			var sx := sin(ang)
+			var pz := signf(cz) * pow(absf(cz), 0.82) * half_z + z_shift
+			var px := signf(sx) * pow(absf(sx), 1.35) * half_x
+			var nrm := Vector3(sx / maxf(half_x, 0.001), 0.0, cz / maxf(half_z, 0.001)).normalized()
+			if ir == rings:
+				nrm = Vector3.UP
+			st.set_uv(Vector2(u, v))
+			st.set_normal(nrm)
+			st.add_vertex(Vector3(px, y, pz))
+	var stride := SEGS + 1
+	for ir in rings:
+		for ix in SEGS:
+			var a := ir * stride + ix
+			var b := a + 1
+			var c := (ir + 1) * stride + ix
+			var d := c + 1
+			st.add_index(a)
+			st.add_index(c)
+			st.add_index(b)
+			st.add_index(b)
+			st.add_index(c)
+			st.add_index(d)
+	var mesh := st.commit()
+	_darksaber_blade_mesh_cache[key] = mesh
 	return mesh
 
 
@@ -553,7 +618,9 @@ func get_crystal_acoustic_profile() -> Dictionary:
 
 func get_swing_pitch() -> float:
 	var base_p := float(_acoustic_profile.get("swing_pitch", 1.0))
-	if _blade_style == "unstable":
+	if _blade_style == "darksaber":
+		base_p *= 0.84
+	elif _blade_style == "unstable":
 		base_p *= 0.94
 	elif _blade_style == "high_republic":
 		base_p *= 1.04
@@ -574,9 +641,9 @@ func _apply_crystal_acoustics() -> void:
 			if (was_playing or is_ignited) and _hum_overtone_player.is_inside_tree():
 				_hum_overtone_player.play()
 	if _unstable_crackle_player != null and is_instance_valid(_unstable_crackle_player):
-		var want_crackle := is_ignited and _blade_style == "unstable"
+		var want_crackle := is_ignited and (_blade_style == "unstable" or _blade_style == "darksaber")
 		if want_crackle and _unstable_crackle_player.is_inside_tree() and not _unstable_crackle_player.playing:
-			_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0))
+			_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0)) * (0.85 if _blade_style == "darksaber" else 1.0)
 			_unstable_crackle_player.play()
 		elif not want_crackle and _unstable_crackle_player.playing:
 			_unstable_crackle_player.stop()
@@ -599,29 +666,55 @@ func apply_profile(profile: Dictionary) -> void:
 
 
 func set_blade_style(style_id: String) -> void:
-	_blade_style = style_id if style_id in ["standard", "unstable", "high_republic"] else "standard"
-	var unstable_amt := 1.0 if _blade_style == "unstable" else 0.0
+	_blade_style = style_id if style_id in ["standard", "unstable", "high_republic", "darksaber"] else "standard"
+	var is_ds := _blade_style == "darksaber"
+	var unstable_amt := 1.0 if (_blade_style == "unstable" or is_ds) else 0.0
 	var hr_boost := 1.0 if _blade_style == "high_republic" else 0.0
+	var target_shader_path := DARKSABER_SHADER_PATH if is_ds else BLADE_SHADER_PATH
+	var target_shader: Shader = load(target_shader_path) as Shader if ResourceLoader.exists(target_shader_path) else null
+
+	# Swap blade geometry seamlessly between Episode III tapered cylindrical plasma & Mandalorian flat katana blade!
+	if blade_core != null and is_instance_valid(blade_core):
+		blade_core.mesh = _build_darksaber_blade_mesh(0.0062, 0.036, blade_length + 0.02, 28) if is_ds else _build_tapered_blade_mesh(core_radius, blade_length, 32, 26)
+	if blade_aura != null and is_instance_valid(blade_aura):
+		blade_aura.mesh = _build_darksaber_blade_mesh(0.0155, 0.050, blade_length + 0.035, 28) if is_ds else _build_tapered_blade_mesh(aura_radius, blade_length + 0.014, 32, 26)
+	if blade_glow != null and is_instance_valid(blade_glow):
+		blade_glow.mesh = _build_darksaber_blade_mesh(0.0360, 0.078, blade_length + 0.055, 24) if is_ds else _build_tapered_blade_mesh(glow_radius, blade_length + 0.036, 32, 22)
+
 	var core_sm := _core_material as ShaderMaterial
 	if core_sm != null:
+		if target_shader != null and core_sm.shader != target_shader:
+			core_sm.shader = target_shader
+		core_sm.render_priority = 4 if is_ds else 2
+		core_sm.set_shader_parameter("core_intensity", 3.85 if is_ds else _base_core_intensity)
+		core_sm.set_shader_parameter("edge_intensity", 2.65 if is_ds else _base_edge_intensity)
 		core_sm.set_shader_parameter("unstable_amount", unstable_amt)
 		core_sm.set_shader_parameter("high_rep_boost", hr_boost)
-		core_sm.set_shader_parameter("flicker_amount", 0.14 if _blade_style == "unstable" else 0.045)
+		core_sm.set_shader_parameter("flicker_amount", 0.14 if (_blade_style == "unstable" or is_ds) else 0.045)
 	var aura_sm := _aura_material as ShaderMaterial
 	if aura_sm != null:
+		if target_shader != null and aura_sm.shader != target_shader:
+			aura_sm.shader = target_shader
+		aura_sm.render_priority = 1
+		aura_sm.set_shader_parameter("edge_intensity", 2.55 if is_ds else _base_edge_intensity)
 		aura_sm.set_shader_parameter("unstable_amount", unstable_amt)
 		aura_sm.set_shader_parameter("high_rep_boost", hr_boost)
-		aura_sm.set_shader_parameter("flicker_amount", 0.17 if _blade_style == "unstable" else 0.075)
+		aura_sm.set_shader_parameter("flicker_amount", 0.17 if (_blade_style == "unstable" or is_ds) else 0.075)
 	var glow_sm := _glow_material as ShaderMaterial
 	if glow_sm != null:
+		if target_shader != null and glow_sm.shader != target_shader:
+			glow_sm.shader = target_shader
+		glow_sm.render_priority = 0
+		glow_sm.set_shader_parameter("edge_intensity", 1.75 if is_ds else _base_glow_edge)
 		glow_sm.set_shader_parameter("unstable_amount", unstable_amt)
 		glow_sm.set_shader_parameter("high_rep_boost", hr_boost)
-		glow_sm.set_shader_parameter("flicker_amount", 0.21 if _blade_style == "unstable" else 0.10)
+		glow_sm.set_shader_parameter("flicker_amount", 0.21 if (_blade_style == "unstable" or is_ds) else 0.10)
 	var trail_sm := _trail_material as ShaderMaterial
 	if trail_sm != null:
 		trail_sm.set_shader_parameter("unstable_amount", unstable_amt)
 	if blade_sparks != null and is_instance_valid(blade_sparks):
-		blade_sparks.emitting = is_ignited and _blade_style == "unstable"
+		blade_sparks.emitting = is_ignited and (_blade_style == "unstable" or is_ds)
+	_apply_blade_color()
 	_apply_crystal_acoustics()
 
 
@@ -780,8 +873,9 @@ func _build_saber_pbr_material(mat_entry: Dictionary, wear_entry: Dictionary) ->
 		if ntex != null:
 			m.normal_enabled = true
 			m.normal_texture = ntex
-			m.normal_scale = norm_depth
-			m.uv1_scale = Vector3(3.0, 3.0, 3.0)
+			# Keep machined brushed metal grain silky and refined instead of noisy cast-iron bump
+			m.normal_scale = norm_depth * (0.28 if detail_kind == "brushed" else 0.85)
+			m.uv1_scale = Vector3(2.0, 2.0, 2.0) if detail_kind == "brushed" else Vector3(3.0, 3.0, 3.0)
 	# Godot multiplies roughness * roughness_texture.r; compensate by map mean when target roughness fits <= rgh_mean.
 	if not rgh_file.is_empty() and m.roughness <= rgh_mean * 1.02:
 		var rtex := _load_saber_detail_tex(rgh_file)
@@ -987,6 +1081,8 @@ func ignite(instant: bool = false) -> void:
 	var ign_pitch := float(_acoustic_profile.get("ignite_pitch", 1.0))
 	if _blade_style == "unstable":
 		ign_pitch *= 0.93
+	elif _blade_style == "darksaber":
+		ign_pitch *= 0.84
 	if not instant:
 		AudioManager.play_3d("saber_ignite", _safe_global_position(), -4.0, 0.03, ign_pitch)
 	if _hum_player != null and _hum_player.is_inside_tree() and not _hum_player.playing:
@@ -994,11 +1090,12 @@ func ignite(instant: bool = false) -> void:
 		_hum_player.play()
 	if _hum_overtone_player != null and _hum_overtone_player.is_inside_tree() and _hum_overtone_player.stream != null and not _hum_overtone_player.playing:
 		_hum_overtone_player.play()
-	if _unstable_crackle_player != null and _unstable_crackle_player.is_inside_tree() and _blade_style == "unstable" and not _unstable_crackle_player.playing:
-		_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0))
+	var is_crackling := (_blade_style == "unstable" or _blade_style == "darksaber")
+	if _unstable_crackle_player != null and _unstable_crackle_player.is_inside_tree() and is_crackling and not _unstable_crackle_player.playing:
+		_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0)) * (0.86 if _blade_style == "darksaber" else 1.0)
 		_unstable_crackle_player.play()
 	if blade_sparks != null and is_instance_valid(blade_sparks):
-		blade_sparks.emitting = (_blade_style == "unstable")
+		blade_sparks.emitting = is_crackling
 	ignition_changed.emit(true)
 
 
@@ -1063,7 +1160,8 @@ func _set_ignition(v: float) -> void:
 	if glow_sm != null:
 		glow_sm.set_shader_parameter("ignition", _ignition * 0.85)
 	if emitter_flare != null and is_instance_valid(emitter_flare):
-		emitter_flare.visible = _ignition > 0.05
+		var is_ds := (_blade_style == "darksaber")
+		emitter_flare.visible = (_ignition > 0.05) and not is_ds
 		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition)
 	if blade_light != null:
 		blade_light.light_energy = light_energy * _ignition
@@ -1664,7 +1762,9 @@ func _update_flicker(delta: float) -> void:
 		var ef := 1.0 + sin(_flicker_time * 43.0) * (0.18 if _blade_style == "unstable" else 0.06)
 		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition) * ef
 	var base_hum_pitch := float(_acoustic_profile.get("hum_pitch", 1.0))
-	if _blade_style == "unstable":
+	if _blade_style == "darksaber":
+		base_hum_pitch *= 0.84
+	elif _blade_style == "unstable":
 		base_hum_pitch *= 0.94
 	elif _blade_style == "high_republic":
 		base_hum_pitch *= 1.03

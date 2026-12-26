@@ -23,7 +23,8 @@ const SFX_NAMES := [
 	"kyber_select_blue", "kyber_select_cyan", "kyber_select_green", "kyber_select_yellow",
 	"kyber_select_orange", "kyber_select_purple", "kyber_select_indigo", "kyber_select_magenta",
 	"kyber_select_white", "kyber_select_red",
-	"blaster_dc15s", "blaster_dc17", "weapon_swap",
+	"blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3",
+	"blaster_dc17", "blaster_dc17_2", "weapon_swap",
 	"blaster_overheat", "blaster_cool_success", "blaster_super_cool", "blaster_cool_fail",
 	"blaster_deflect", "blaster_deflect_perfect",
 	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
@@ -34,6 +35,12 @@ const SFX_NAMES := [
 ]
 
 const SABER_CLASH_SFX := ["saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4"]
+
+## Organic round-robin variations for Republic Clone Trooper DC-15S & DC-17 blasters.
+const BLASTER_VARIANTS := {
+	"blaster_dc15s": ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3"],
+	"blaster_dc17": ["blaster_dc17", "blaster_dc17_2"],
+}
 
 const MUSIC_TRACKS := {
 	"beethoven_7_allegretto": "res://assets/audio/beethoven_7_allegretto.mp3",
@@ -104,6 +111,7 @@ const SOUND_CAPS := {
 
 var _streams: Dictionary = {}
 var _priority_map: Dictionary = {}
+var _blaster_rr_idx: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
 var _voice_name: PackedStringArray = PackedStringArray()
 var _voice_prio: PackedInt32Array = PackedInt32Array()
@@ -151,7 +159,7 @@ func _ready() -> void:
 		p.name = "Pool3D_%d" % i
 		p.max_distance = DIRECT_MAX_DISTANCE
 		p.unit_size = 11.5
-		p.attenuation_filter_cutoff_hz = 3200.0
+		p.attenuation_filter_cutoff_hz = 5200.0
 		p.attenuation_filter_db = -14.0
 		p.area_mask = REVERB_AREA_LAYER
 		p.bus = "SFX_Direct"
@@ -201,7 +209,7 @@ func _compute_priority(sfx_name: String) -> int:
 		return PRIORITY_FOOTSTEP
 	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum"]:
 		return PRIORITY_AMBIENT
-	if sfx_name in ["blaster_dc15s", "blaster_dc17", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "laat_laser_cannon"]:
+	if sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "laat_laser_cannon"]:
 		return PRIORITY_WEAPON
 	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_"):
 		return PRIORITY_SABER
@@ -514,10 +522,21 @@ func pick_saber_clash_sfx() -> String:
 	return str(SABER_CLASH_SFX[randi() % SABER_CLASH_SFX.size()])
 
 
+func _resolve_playback_stream(sfx_name: String) -> AudioStream:
+	if BLASTER_VARIANTS.has(sfx_name):
+		var variants: Array = BLASTER_VARIANTS[sfx_name]
+		var rr := int(_blaster_rr_idx.get(sfx_name, 0)) % variants.size()
+		_blaster_rr_idx[sfx_name] = (rr + 1) % variants.size()
+		var vstream: AudioStream = _streams.get(str(variants[rr]), null)
+		if vstream != null:
+			return vstream
+	return _streams.get(sfx_name, null)
+
+
 func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.06, pitch_scale: float = 1.0) -> void:
 	if DisplayServer.get_name() == "headless" or _pool_3d.is_empty():
 		return
-	var stream: AudioStream = _streams.get(sfx_name, null)
+	var stream: AudioStream = _resolve_playback_stream(sfx_name)
 	if stream == null:
 		return
 	var is_echoing: bool = ECHOING_COMBAT_SFX.has(sfx_name)
@@ -557,11 +576,12 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	p.unit_size = 11.5 if is_echoing else 6.0
 	if occluded:
 		p.volume_db = volume_db - 5.5
-		p.attenuation_filter_cutoff_hz = 1400.0
+		p.attenuation_filter_cutoff_hz = 1600.0
 	else:
 		p.volume_db = volume_db
-		p.attenuation_filter_cutoff_hz = 3200.0
-	p.pitch_scale = maxf(0.05, pitch_scale * (1.0 + randf_range(-pitch_var, pitch_var)))
+		p.attenuation_filter_cutoff_hz = 5200.0
+	var eff_pitch_var := minf(pitch_var, 0.025) if BLASTER_VARIANTS.has(sfx_name) else pitch_var
+	p.pitch_scale = maxf(0.05, pitch_scale * (1.0 + randf_range(-eff_pitch_var, eff_pitch_var)))
 	_voice_name[idx] = sfx_name
 	_voice_prio[idx] = prio
 	p.play()
@@ -630,7 +650,7 @@ func _acquire_voice(sfx_name: String, prio: int, new_dist: float, listener_pos: 
 func play_distant_siege_echo(sfx_name: String, world_pos: Vector3, volume_db: float = -13.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var stream: AudioStream = _streams.get(sfx_name, null)
+	var stream: AudioStream = _resolve_playback_stream(sfx_name)
 	if stream == null:
 		return
 	_spawn_echo_tail(stream, world_pos, volume_db)

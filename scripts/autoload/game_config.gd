@@ -59,23 +59,29 @@ const HILT_CATALOG := [
 ]
 
 ## Jedi: Fallen Order / Survivor-Grade Modular Lightsaber Forge Catalogs
-## 34 combinable sculpted parts (10 Emitters + 8 Switches + 8 Sleeves + 8 Pommels),
-## 12 PBR Metals, 8 Grip Materials, 4 Wear Conditions, 3 Blade Styles, and 8 Iconic Star Wars Presets.
+## 46 combinable sculpted parts (13 Emitters + 11 Switches + 11 Sleeves + 11 Pommels = 17,303 combinations),
+## 12 PBR Metals, 8 Grip Materials, 4 Wear Conditions, 4 Blade Styles (incl. Mandalorian Darksaber!), and 10 Iconic Presets.
 const SABER_EMITTER_CATALOG := [
-	{"id": "anakin_graflex",  "name": "Anakin Graflex Shroud",  "path": "res://assets/weapons/saber_parts/emitter_anakin_graflex.glb",  "has_crossguard": false},
-	{"id": "obiwan_thinneck", "name": "Obi-Wan Thin-Neck",      "path": "res://assets/weapons/saber_parts/emitter_obiwan_thinneck.glb", "has_crossguard": false},
-	{"id": "luke_v2",         "name": "Luke ROTJ Copper-Neck",  "path": "res://assets/weapons/saber_parts/emitter_luke_v2.glb",         "has_crossguard": false},
-	{"id": "mace_electrum",   "name": "Mace Windu Electrum",    "path": "res://assets/weapons/saber_parts/emitter_mace_electrum.glb",   "has_crossguard": false},
-	{"id": "rey_scavenger",   "name": "Rey Scavenger Cog",      "path": "res://assets/weapons/saber_parts/emitter_rey_scavenger.glb",   "has_crossguard": false},
-	{"id": "kylo_crossguard", "name": "Kylo Ren Crossguard",    "path": "res://assets/weapons/saber_parts/emitter_kylo_crossguard.glb", "has_crossguard": true},
-	{"id": "kanan_shroud",    "name": "Kanan Jarrus Guard",     "path": "res://assets/weapons/saber_parts/emitter_kanan_shroud.glb",    "has_crossguard": false},
-	{"id": "ahsoka_fluted",   "name": "Ahsoka Fluted Crown",    "path": "res://assets/weapons/saber_parts/emitter_ahsoka_fluted.glb",   "has_crossguard": false},
-	{"id": "sentinel_temple", "name": "Temple Guard Crest",     "path": "res://assets/weapons/saber_parts/emitter_sentinel_temple.glb", "has_crossguard": false},
-	{"id": "high_republic",   "name": "High Republic Cross",    "path": "res://assets/weapons/saber_parts/emitter_high_republic.glb",   "has_crossguard": false},
+	{"id": "anakin_graflex",  "name": "Anakin Graflex Shroud",     "path": "res://assets/weapons/saber_parts/emitter_anakin_graflex.glb",  "has_crossguard": false},
+	{"id": "graflex_hero",    "name": "Skywalker Hero Graflex",    "path": "res://assets/weapons/saber_parts/emitter_graflex_hero.glb",    "has_crossguard": false},
+	{"id": "darksaber",       "name": "Mandalorian Darksaber",     "path": "res://assets/weapons/saber_parts/emitter_darksaber.glb",       "has_crossguard": false, "is_darksaber": true},
+	{"id": "sovereign",       "name": "Sovereign Electrum Hood",   "path": "res://assets/weapons/saber_parts/emitter_sovereign.glb",       "has_crossguard": false},
+	{"id": "obiwan_thinneck", "name": "Obi-Wan Thin-Neck",         "path": "res://assets/weapons/saber_parts/emitter_obiwan_thinneck.glb", "has_crossguard": false},
+	{"id": "luke_v2",         "name": "Luke ROTJ Copper-Neck",     "path": "res://assets/weapons/saber_parts/emitter_luke_v2.glb",         "has_crossguard": false},
+	{"id": "mace_electrum",   "name": "Mace Windu Electrum",       "path": "res://assets/weapons/saber_parts/emitter_mace_electrum.glb",   "has_crossguard": false},
+	{"id": "rey_scavenger",   "name": "Rey Scavenger Cog",         "path": "res://assets/weapons/saber_parts/emitter_rey_scavenger.glb",   "has_crossguard": false},
+	{"id": "kylo_crossguard", "name": "Kylo Ren Crossguard",       "path": "res://assets/weapons/saber_parts/emitter_kylo_crossguard.glb", "has_crossguard": true},
+	{"id": "kanan_shroud",    "name": "Kanan Jarrus Guard",        "path": "res://assets/weapons/saber_parts/emitter_kanan_shroud.glb",    "has_crossguard": false},
+	{"id": "ahsoka_fluted",   "name": "Ahsoka Fluted Crown",       "path": "res://assets/weapons/saber_parts/emitter_ahsoka_fluted.glb",   "has_crossguard": false},
+	{"id": "sentinel_temple", "name": "Temple Guard Crest",        "path": "res://assets/weapons/saber_parts/emitter_sentinel_temple.glb", "has_crossguard": false},
+	{"id": "high_republic",   "name": "High Republic Cross",       "path": "res://assets/weapons/saber_parts/emitter_high_republic.glb",   "has_crossguard": false},
 ]
 
 const SABER_SWITCH_CATALOG := [
 	{"id": "graflex_clamp",      "name": "Graflex Activation Clamp",  "path": "res://assets/weapons/saber_parts/switch_graflex_clamp.glb"},
+	{"id": "graflex_knurled",    "name": "Graflex Knurled PCB Box",   "path": "res://assets/weapons/saber_parts/switch_graflex_knurled.glb"},
+	{"id": "darksaber",          "name": "Darksaber Beskar Switch",   "path": "res://assets/weapons/saber_parts/switch_darksaber.glb"},
+	{"id": "sovereign",          "name": "Sovereign Collar & Rail",   "path": "res://assets/weapons/saber_parts/switch_sovereign.glb"},
 	{"id": "obiwan_clamp",       "name": "Kenobi Bubble-Card Box",    "path": "res://assets/weapons/saber_parts/switch_obiwan_clamp.glb"},
 	{"id": "luke_control",       "name": "ROTJ Arrow Control Box",    "path": "res://assets/weapons/saber_parts/switch_luke_control.glb"},
 	{"id": "mace_gold_band",     "name": "Electrum Gold Collar",      "path": "res://assets/weapons/saber_parts/switch_mace_gold_band.glb"},
@@ -86,18 +92,24 @@ const SABER_SWITCH_CATALOG := [
 ]
 
 const SABER_SLEEVE_CATALOG := [
-	{"id": "t_track_grips",      "name": "Graflex 7-Fin T-Tracks",   "path": "res://assets/weapons/saber_parts/sleeve_t_track_grips.glb"},
-	{"id": "grenade_ribbed",     "name": "Kenobi Grenade Section",   "path": "res://assets/weapons/saber_parts/sleeve_grenade_ribbed.glb"},
-	{"id": "mace_rubber_bars",   "name": "Windu Ribbed Grip",        "path": "res://assets/weapons/saber_parts/sleeve_mace_rubber_bars.glb"},
-	{"id": "rey_cloth_wrap",     "name": "Jakku Cloth Wrap",         "path": "res://assets/weapons/saber_parts/sleeve_rey_cloth_wrap.glb"},
-	{"id": "kylo_scarred_steel", "name": "Ren Scarred Forged Steel", "path": "res://assets/weapons/saber_parts/sleeve_kylo_scarred_steel.glb"},
-	{"id": "kanan_ridged",       "name": "Kanan Tactical Ridges",    "path": "res://assets/weapons/saber_parts/sleeve_kanan_ridged.glb"},
-	{"id": "leather_wrap",       "name": "Coruscant Leather Wrap",   "path": "res://assets/weapons/saber_parts/sleeve_leather_wrap.glb"},
-	{"id": "wood_brylark",       "name": "Wookiee Brylark Wood",     "path": "res://assets/weapons/saber_parts/sleeve_wood_brylark.glb"},
+	{"id": "t_track_grips",      "name": "Graflex 7-Fin T-Tracks",    "path": "res://assets/weapons/saber_parts/sleeve_t_track_grips.glb"},
+	{"id": "darksaber",          "name": "Darksaber Stepped Beskar",  "path": "res://assets/weapons/saber_parts/sleeve_darksaber.glb"},
+	{"id": "sovereign",          "name": "Sovereign 16-Ring Fluted",  "path": "res://assets/weapons/saber_parts/sleeve_sovereign.glb"},
+	{"id": "rotj_grenade",       "name": "ROTJ Grenade & Brushed",    "path": "res://assets/weapons/saber_parts/sleeve_rotj_grenade.glb"},
+	{"id": "grenade_ribbed",     "name": "Kenobi Grenade Section",    "path": "res://assets/weapons/saber_parts/sleeve_grenade_ribbed.glb"},
+	{"id": "mace_rubber_bars",   "name": "Windu Ribbed Grip",         "path": "res://assets/weapons/saber_parts/sleeve_mace_rubber_bars.glb"},
+	{"id": "rey_cloth_wrap",     "name": "Jakku Cloth Wrap",          "path": "res://assets/weapons/saber_parts/sleeve_rey_cloth_wrap.glb"},
+	{"id": "kylo_scarred_steel", "name": "Ren Scarred Forged Steel",  "path": "res://assets/weapons/saber_parts/sleeve_kylo_scarred_steel.glb"},
+	{"id": "kanan_ridged",       "name": "Kanan Tactical Ridges",     "path": "res://assets/weapons/saber_parts/sleeve_kanan_ridged.glb"},
+	{"id": "leather_wrap",       "name": "Coruscant Leather Wrap",    "path": "res://assets/weapons/saber_parts/sleeve_leather_wrap.glb"},
+	{"id": "wood_brylark",       "name": "Wookiee Brylark Wood",      "path": "res://assets/weapons/saber_parts/sleeve_wood_brylark.glb"},
 ]
 
 const SABER_POMMEL_CATALOG := [
 	{"id": "graflex_dring",     "name": "Graflex D-Ring Base",      "path": "res://assets/weapons/saber_parts/pommel_graflex_dring.glb"},
+	{"id": "darksaber",         "name": "Darksaber Beskar Cap",     "path": "res://assets/weapons/saber_parts/pommel_darksaber.glb"},
+	{"id": "sovereign",         "name": "Sovereign Riveted Dome",   "path": "res://assets/weapons/saber_parts/pommel_sovereign.glb"},
+	{"id": "rotj_lug_cap",      "name": "ROTJ 6-Lug Weathered Cap", "path": "res://assets/weapons/saber_parts/pommel_rotj_lug_cap.glb"},
 	{"id": "obiwan_gear_cube",  "name": "Kenobi 8-Cube Gear Cap",   "path": "res://assets/weapons/saber_parts/pommel_obiwan_gear_cube.glb"},
 	{"id": "luke_beveled_cap",  "name": "ROTJ Tri-Ring Pommel",     "path": "res://assets/weapons/saber_parts/pommel_luke_beveled_cap.glb"},
 	{"id": "mace_electrum_cap", "name": "Electrum Stepped Cap",     "path": "res://assets/weapons/saber_parts/pommel_mace_electrum_cap.glb"},
@@ -144,17 +156,34 @@ const SABER_BLADE_STYLE_CATALOG := [
 	{"id": "standard",      "name": "Standard Plasma"},
 	{"id": "unstable",      "name": "Unstable Cracked Kyber"},
 	{"id": "high_republic", "name": "High Republic Pure"},
+	{"id": "darksaber",     "name": "Darksaber (Black Katana)"},
 ]
 
 const SABER_PRESET_CATALOG := [
 	{"id": "custom", "name": "Custom Build"},
 	{
 		"id": "anakin", "name": "Anakin Skywalker (Graflex)",
-		"saber_emitter": "anakin_graflex", "saber_switch": "graflex_clamp",
+		"saber_emitter": "graflex_hero",   "saber_switch": "graflex_knurled",
 		"saber_sleeve": "t_track_grips",   "saber_pommel": "graflex_dring",
 		"saber_primary_mat": "alloy_chrome", "saber_secondary_mat": "bronzed_copper",
 		"saber_grip_mat": "matte_rubber",    "saber_wear": "well_kept",
 		"blade_color": "blue", "blade_style": "standard", "hilt": "guardian",
+	},
+	{
+		"id": "darksaber", "name": "Mandalorian Darksaber",
+		"saber_emitter": "darksaber",      "saber_switch": "darksaber",
+		"saber_sleeve": "darksaber",       "saber_pommel": "darksaber",
+		"saber_primary_mat": "imperial_black", "saber_secondary_mat": "titanium_slate",
+		"saber_grip_mat": "bantha_leather_black", "saber_wear": "well_kept",
+		"blade_color": "white", "blade_style": "darksaber", "hilt": "sentinel",
+	},
+	{
+		"id": "sovereign", "name": "Sovereign Electrum Master",
+		"saber_emitter": "sovereign",      "saber_switch": "sovereign",
+		"saber_sleeve": "sovereign",       "saber_pommel": "sovereign",
+		"saber_primary_mat": "pearl_silver", "saber_secondary_mat": "electrum_gold",
+		"saber_grip_mat": "matte_rubber",     "saber_wear": "pristine",
+		"blade_color": "red", "blade_style": "standard", "hilt": "consular",
 	},
 	{
 		"id": "obiwan", "name": "Obi-Wan Kenobi (Ep. III)",
@@ -167,8 +196,8 @@ const SABER_PRESET_CATALOG := [
 	{
 		"id": "luke", "name": "Luke Skywalker (ROTJ)",
 		"saber_emitter": "luke_v2",       "saber_switch": "luke_control",
-		"saber_sleeve": "grenade_ribbed", "saber_pommel": "luke_beveled_cap",
-		"saber_primary_mat": "imperial_black", "saber_secondary_mat": "bronzed_copper",
+		"saber_sleeve": "rotj_grenade",   "saber_pommel": "rotj_lug_cap",
+		"saber_primary_mat": "alloy_chrome",   "saber_secondary_mat": "bronzed_copper",
 		"saber_grip_mat": "matte_rubber",      "saber_wear": "well_kept",
 		"blade_color": "green", "blade_style": "standard", "hilt": "master",
 	},
@@ -866,7 +895,7 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_ro
 func generate_random_saber_fields(rng: RandomNumberGenerator = null, include_dark_side: bool = true) -> Dictionary:
 	var emitters: Array = []
 	for e in SABER_EMITTER_CATALOG:
-		if include_dark_side or str(e["id"]) != "kylo_crossguard":
+		if include_dark_side or not (str(e["id"]) in ["kylo_crossguard", "darksaber"]):
 			emitters.append(e)
 	var ei: int = rng.randi_range(0, emitters.size() - 1) if rng != null else randi_range(0, emitters.size() - 1)
 	var swi: int = rng.randi_range(0, SABER_SWITCH_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_SWITCH_CATALOG.size() - 1)
@@ -880,7 +909,12 @@ func generate_random_saber_fields(rng: RandomNumberGenerator = null, include_dar
 	var bstyle := "standard"
 	if include_dark_side:
 		var bs_idx: int = rng.randi_range(0, SABER_BLADE_STYLE_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_BLADE_STYLE_CATALOG.size() - 1)
-		bstyle = "unstable" if em_id == "kylo_crossguard" else str(SABER_BLADE_STYLE_CATALOG[bs_idx]["id"])
+		if em_id == "kylo_crossguard":
+			bstyle = "unstable"
+		elif em_id == "darksaber":
+			bstyle = "darksaber"
+		else:
+			bstyle = str(SABER_BLADE_STYLE_CATALOG[bs_idx]["id"])
 	return {
 		"saber_preset": "custom",
 		"saber_emitter": em_id,

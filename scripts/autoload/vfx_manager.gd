@@ -146,8 +146,12 @@ func _process(delta: float) -> void:
 		var timer := float(entry.get("timer", 0.0))
 		if timer <= 0.0:
 			continue
-		var light := entry.get("light", null) as OmniLight3D
-		if light == null or not is_instance_valid(light):
+		var raw_light: Variant = entry.get("light", null)
+		if not is_instance_valid(raw_light):
+			entry["timer"] = 0.0
+			continue
+		var light := raw_light as OmniLight3D
+		if light == null:
 			entry["timer"] = 0.0
 			continue
 		timer -= delta

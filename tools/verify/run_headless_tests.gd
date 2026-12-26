@@ -3781,8 +3781,8 @@ func _test_v1160_rex_clone_and_fallen_order_sabers() -> void:
 	var sl_cat: Array = game_cfg.get("SABER_SLEEVE_CATALOG")
 	var pm_cat: Array = game_cfg.get("SABER_POMMEL_CATALOG")
 	_assert(
-		em_cat.size() == 10 and sw_cat.size() == 8 and sl_cat.size() == 8 and pm_cat.size() == 8,
-		"Modular saber catalogs contain 34 combinable parts (10 Emitters, 8 Switches, 8 Sleeves, 8 Pommels)",
+		em_cat.size() >= 13 and sw_cat.size() >= 11 and sl_cat.size() >= 11 and pm_cat.size() >= 11,
+		"Modular saber catalogs contain >= 46 combinable parts (13 Emitters, 11 Switches, 11 Sleeves, 11 Pommels)",
 		"%d/%d/%d/%d" % [em_cat.size(), sw_cat.size(), sl_cat.size(), pm_cat.size()]
 	)
 	var missing_saber_glbs: Array[String] = []
@@ -3791,7 +3791,7 @@ func _test_v1160_rex_clone_and_fallen_order_sabers() -> void:
 			var p := str(item.get("path", ""))
 			if p.is_empty() or not ResourceLoader.exists(p):
 				missing_saber_glbs.append(p)
-	_assert(missing_saber_glbs.is_empty(), "All 34 modular lightsaber part GLBs exist and are importable by Godot", str(missing_saber_glbs))
+	_assert(missing_saber_glbs.is_empty(), "All modular lightsaber part GLBs exist and are importable by Godot", str(missing_saber_glbs))
 
 	# 4. Verify all 8 iconic Star Wars presets + Kylo Ren twin live crossguard quillons + unstable shader
 	var presets: Array = game_cfg.get("SABER_PRESET_CATALOG")
@@ -4148,4 +4148,48 @@ func _test_v1170_kyber_crystals_blade_visuals_and_scorches() -> void:
 		"Lightsaber Customizer displays 10 faceted KyberCrystal widgets (no circles) + live 3D levitating Kyber Crystal",
 		"count=%d 3d_vis=%s" % [crystal_btns.size(), str(crystal_3d != null and crystal_3d.visible)])
 	cust.queue_free()
+	await process_frame
+
+	# 7. Verify v1.17.1 physically modeled Republic DC-15S & DC-17 blaster audio variants + round-robin playback
+	var bl_ok := true
+	for bname in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2"]:
+		if audio_mgr.call("get_stream", bname) == null:
+			bl_ok = false
+	var rr1: AudioStream = audio_mgr.call("_resolve_playback_stream", "blaster_dc15s") as AudioStream
+	var rr2: AudioStream = audio_mgr.call("_resolve_playback_stream", "blaster_dc15s") as AudioStream
+	var rr3: AudioStream = audio_mgr.call("_resolve_playback_stream", "blaster_dc15s") as AudioStream
+	_assert(bl_ok and rr1 != null and rr2 != null and rr3 != null and rr1 != rr2 and rr2 != rr3,
+		"AudioManager loads all 5 Republic DC-15S / DC-17 blaster variants and rotates organically via round-robin",
+		"ok=%s distinct=%s" % [str(bl_ok), str(rr1 != rr2 and rr2 != rr3)])
+
+	# 8. Verify v1.18.0 Sketchfab-inspired Saber Forge Expansion (12 new modular GLBs + Mandalorian Darksaber katana blade!)
+	var exp_parts_ok := true
+	for p_rel in [
+		"emitter_darksaber.glb", "switch_darksaber.glb", "sleeve_darksaber.glb", "pommel_darksaber.glb",
+		"emitter_graflex_hero.glb", "switch_graflex_knurled.glb",
+		"sleeve_rotj_grenade.glb", "pommel_rotj_lug_cap.glb",
+		"emitter_sovereign.glb", "switch_sovereign.glb", "sleeve_sovereign.glb", "pommel_sovereign.glb",
+	]:
+		if not ResourceLoader.exists("res://assets/weapons/saber_parts/" + p_rel):
+			exp_parts_ok = false
+	_assert(exp_parts_ok, "All 12 new v1.18.0 modular lightsaber GLBs exist and are importable")
+
+	var ds_saber := saber_script.new() as Node3D
+	root.add_child(ds_saber)
+	await process_frame
+	var ds_prof: Dictionary = game_cfg.call("apply_saber_preset", game_cfg.get("DEFAULT_JEDI_PROFILE"), "darksaber")
+	ds_saber.call("apply_profile", ds_prof)
+	ds_saber.call("ignite", true)
+	var ds_core_mat := ds_saber.get("_core_material") as ShaderMaterial
+	var ds_shader_ok := ds_core_mat != null and ds_core_mat.shader != null and ds_core_mat.shader.resource_path.ends_with("lightsaber_darksaber.gdshader")
+	var ds_mesh := (ds_saber.get("blade_core") as MeshInstance3D).mesh
+	var ds_aabb := ds_mesh.get_aabb() if ds_mesh != null else AABB()
+	var ds_flat_katana := ds_aabb.size.z > ds_aabb.size.x * 3.0
+	var sov_prof: Dictionary = game_cfg.call("apply_saber_preset", game_cfg.get("DEFAULT_JEDI_PROFILE"), "sovereign")
+	ds_saber.call("apply_profile", sov_prof)
+	var sov_shader_ok := (ds_saber.get("_core_material") as ShaderMaterial).shader.resource_path.ends_with("lightsaber_blade.gdshader")
+	_assert(ds_shader_ok and ds_flat_katana and sov_shader_ok,
+		"Mandalorian Darksaber builds flat katana black-plasma blade shader and Sovereign preset cleanly restores cylindrical plasma",
+		"ds_sh=%s flat=%s (%.4fx%.4f) sov_sh=%s" % [str(ds_shader_ok), str(ds_flat_katana), ds_aabb.size.x, ds_aabb.size.z, str(sov_shader_ok)])
+	ds_saber.queue_free()
 	await process_frame

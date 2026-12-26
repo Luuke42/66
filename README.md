@@ -2,7 +2,20 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.17.0`
+**Current Version:** `1.18.0`
+
+## Highlights in `v1.18.0`
+
+- **4 New Iconic Modular Lightsaber Hilt Archetypes & Real Mandalorian Darksaber Blade (`build_sketchfab_saber_expansion.py`, `lightsaber_darksaber.gdshader`, `lightsaber.gd`, `game_config.gd`):**
+  - Expanded the Jedi: Fallen Order Modular Lightsaber Forge from 34 to **46 combinable sculpted parts** (**17,303** seamless combinations: `13 Emitters × 11 Switches × 11 Sleeves × 11 Pommels`) with full Fallen Order PBR metal/grip/wear support:
+    - **Mandalorian Darksaber (4 parts + Preset + Real Flat Katana Black-Plasma Blade):** Angular beskar emitter with sweeping katana `tsuba` handguard and 4 glowing white vertical vents (`emitter_darksaber.glb`), beskar switch (`switch_darksaber.glb`), stepped bronze-ribbed beskar grip (`sleeve_darksaber.glb`), angled beskar pommel (`pommel_darksaber.glb`), plus a brand-new **`Darksaber (Black Katana)`** blade style (`_build_darksaber_blade_mesh` + `lightsaber_darksaber.gdshader`: opaque obsidian black tanto-tipped katana blade rimmed by crackling white plasma lightning and deep thunderous Beskar acoustics).
+    - **Skywalker Hero Graflex Knurled (2 parts + upgraded Anakin Preset):** Precision 45° oblique mirror-chrome Graflex emitter with twin bunny ears, copper thumb button & glass eye (`emitter_graflex_hero.glb`), plus a 3D diamond-knurled collar & etched golden Graflex PCB circuit-card clamp box (`switch_graflex_knurled.glb`).
+    - **Weathered ROTJ Grenade Master (2 parts + upgraded Luke ROTJ Preset):** 10-fin black anodized grenade grip transitioning into brushed steel (`sleeve_rotj_grenade.glb`) + 6-lug weathered pommel (`pommel_rotj_lug_cap.glb`).
+    - **Sovereign Electrum-Chrome Master (4 parts + Preset):** High-polish oblique hooded shroud with dorsal crest (`emitter_sovereign.glb`), flared collar with matte-black O-ring band, dual chrome retention pins & dorsal activation rail (`switch_sovereign.glb`), 16-ring precision-machined fluted barrel with 6 spine studs (`sleeve_sovereign.glb`), and 4-strap riveted domed pommel (`pommel_sovereign.glb`).
+- **Authentic Film-Reference Clone Trooper DC-15S & DC-17 Blaster Acoustics (`generate_clone_blaster_sfx.py`, `audio_manager.gd`, `blaster_dc15s*.wav`, `blaster_dc17*.wav`):**
+  - Replaced the simplistic sine-chirp blaster sounds with a physically modeled Star Wars Republic blaster synthesizer built on **coherent-impulse flexural guy-wire dispersion** (`H(f) = exp(-j * 2π * (t0*f + α*sqrt(f)))` + far-end cable reflections & metallic comb ripples) fused with a **heavy kinetic plasma muzzle punch** (`48–155 Hz` chest kick + `275/368/465 Hz` hollow steel DC-15 receiver bark), asymmetric analog overdrive, and tight Coruscant chamber reflections.
+  - Added **3 organic DC-15S rifle variations** (`blaster_dc15s*.wav`) and **2 Captain Rex DC-17 sidearm pistol variations** (`blaster_dc17*.wav`) wired into `AudioManager` round-robin playback (`_resolve_playback_stream`) with unified voice-cap accounting and crisp `5.2 kHz` attenuation headroom.
+- **Scene-Transition Stability Fix (`vfx_manager.gd`):** Hardened `VfxManager._process()` pooled flash-light cleanup with an `is_instance_valid()` guard prior to typed casting.
 
 ## Highlights in `v1.17.0`
 
