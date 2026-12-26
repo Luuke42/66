@@ -57,6 +57,10 @@ func _run_soak() -> void:
 	print("[SOAK] Spawned %d troopers (quality=%s)" % [troopers.size(), str(game_cfg.get("quality_preset")) if game_cfg != null else "?"])
 
 	for f in TOTAL_FRAMES:
+		if not is_instance_valid(jedi):
+			break
+		# Keep the soak benchmark Jedi alive so 28 AAA-AI troopers cannot trigger ragdoll/respawn mid-bench.
+		jedi.set("health", float(jedi.get("max_health")))
 		# Smooth player motion, camera orbit, attacks, dodges & Force pushes
 		var ang := float(f) * 0.025
 		jedi.call("ai_move", Vector3(sin(ang), 0.0, cos(ang)), (f % 160) < 40, 0.9)
@@ -133,6 +137,12 @@ func _run_soak() -> void:
 	var p95_ms := frame_times_ms[p95_idx] if not frame_times_ms.is_empty() else 0.0
 	var avg_fps := 1000.0 / maxf(avg_ms, 0.001)
 	print("[SOAK] killed=%d freed=%d min_hips_rel_y=%.3fm max_cam_offset_step=%.3fm" % [killed_count, freed_count, min_hips_rel_y, max_cam_offset_step])
+	print("[SOAK MON] proc=%.2fms phys=%.2fms draws=%d prims=%d" % [
+		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
+		Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+	])
 	print("[SOAK PERF] max-28 troopers: avg_ms=%.2f p95_ms=%.2f avg_fps=%.1f (samples=%d)" % [avg_ms, p95_ms, avg_fps, frame_times_ms.size()])
 	var ok := true
 	if min_hips_rel_y < 0.40:

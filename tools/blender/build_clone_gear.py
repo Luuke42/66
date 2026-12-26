@@ -1,28 +1,30 @@
 """
 Order 66: Fall of the Temple — Film-Reference Battlefront II (2017) Modular Clone Trooper Gear Pipeline.
 
-Imports clone_501st.glb as the exact anatomical fit reference and builds 8 AAA PBR modular attachments:
-  1. clone_gear_backpack.glb          (Spine2 — exact Phase II Field Backpack: weathered white plastoid shell,
-                                       draped olive-khaki stitched canvas top flap + snap rivet, stepped side bolsters,
-                                       stenciled black Galactic Republic Cog + Aurebesh ring, bottom bedroll canister,
-                                       corrugated black nylon shoulder/rib harness straps + buckles)
-  2. clone_gear_comms_pack.glb        (Spine2 — Republic Heavy/Officer Tactical Comms Pack: louvered vent housing,
-                                       side utility pods, twin antennas, subtle status LEDs, legion accent plate)
-  3. clone_gear_sun_visor.glb         (Head   — Phase II Commander/Officer Armored Sun Visor with beveled brim,
-                                       underside shadow baffle, ear-cap pivot hinges & legion-paintable brow)
-  4. clone_gear_macrobinoculars.glb   (Head   — EA DICE Battlefront II Flip-Down Macrobinocular Visor: charcoal
-                                       armored housing, recessed dual-aperture tinted optics, brow strap, side arms)
-  5. clone_gear_rangefinder.glb       (Head   — ARC/Commander right ear-cap mounting block, tapered antenna stalk,
-                                       beveled optical targeting viewfinder with recessed sensor lens)
-  6. clone_gear_kama.glb              (RIGGED to clone_501st.glb Skeleton! Phase II Clone Commander/ARC armored
-                                       leather/canvas waist half-cape ("kleines Cape") with pleated rear & side drapes,
-                                       belt hangers, stitched hem & customizable legion-colored trim border)
-  7. clone_gear_pauldron_officer.glb  (Spine2 — Asymmetric right-shoulder Officer/Captain padded ballistic leather
-                                       pauldron, dark gorget collar, diagonal chest retention strap & legion panel)
-  8. clone_gear_pauldron_heavy.glb    (Spine2 — Symmetric Battlefront II Heavy Trooper wide-wing corrugated black
-                                       padded leather double-shoulder pauldron with raised collar & legion trim)
+Imports clone_501st.glb as the exact anatomical fit reference and builds 14 AAA PBR modular attachments:
+  1.  clone_gear_backpack.glb          (Spine2 — Phase II Field Backpack w/ Republic Cog & Canvas Flap)
+  2.  clone_gear_comms_pack.glb        (Spine2 — Republic Heavy/Officer Tactical Comms Pack)
+  3.  clone_gear_sun_visor.glb         (Head   — Phase II Commander/Cody Armored Sun Visor)
+  4.  clone_gear_sniper_visor.glb      (Head   — Battlefront II Flip-Down Sniper Macrobinoculars)
+  5.  clone_gear_macrobinoculars.glb   (Head   — Battlefront II Flipped-Up Macrobinoculars)
+  6.  clone_gear_rangefinder.glb       (Head   — ARC/Commander Right Ear-Cap Rangefinder — Up)
+  7.  clone_gear_kama.glb              (RIGGED — Phase II Commander/ARC Kama Waist Half-Cape)
+  8.  clone_gear_pauldron_officer.glb  (Spine2 — Segmented Officer Asymmetric Pauldron)
+  9.  clone_gear_pauldron_heavy.glb    (Spine2 — Segmented Heavy Dual-Wing Pauldron)
+ 10.  clone_gear_pauldron_rex.glb      (Spine2 — Captain Rex CT-7567 Asymmetric Left-Shoulder Pauldron,
+                                        curved black gorget, white-trimmed LegionAccent pad, diagonal chest
+                                        strap + slide buckle & right-chest twin-cell ammo pouch w/ silver studs)
+ 11.  clone_gear_kama_holsters.glb     (RIGGED — Captain Rex Kama Skirt + Dual Sculpted Thigh DC-17 Holsters
+                                        with seated DC-17 Blaster Pistol grips & drop-leg belt hangers)
+ 12.  clone_gear_holsters.glb          (RIGGED — Standalone Dual DC-17 Thigh Holsters w/ thigh wrap straps,
+                                        drop-leg belt hangers & seated DC-17 Blaster Pistol grips)
+ 13.  clone_gear_rangefinder_down.glb  (Head   — Articulated Combat-Aim Rangefinder pivoted ~95 deg forward
+                                        with beveled optical viewfinder & cyan targeting reticle lens)
+ 14.  clone_gear_jetpack.glb           (Spine2 — Clone Wars JT-12 Republic Jetpack w/ central fuel tank,
+                                        launch cap, twin angled side tanks, chamfered LegionAccent cowl,
+                                        heat louvers & twin beveled gimbaled thrust nozzles)
 
-Exports all 8 GLBs to assets/characters/clone_gear/ (each <= 3.0 MB, >= 24 seg curves, 1024px PBR maps)
+Exports all 14 GLBs to assets/characters/clone_gear/ (each <= 3.0 MB, >= 24 seg curves, 1024px/512px PBR maps)
 and renders a 4x2 multi-angle EEVEE studio audit sheet (_renders/clone_gear_sheet.png) fitted on clone_501st.glb.
 """
 
@@ -33,6 +35,7 @@ import numpy as np
 import bpy
 import bmesh
 from mathutils import Vector, Matrix, Euler
+from mathutils.bvhtree import BVHTree
 from PIL import Image, ImageDraw, ImageFilter
 
 REPO = r"C:\Users\roese\Documents\Modding\order66"
@@ -331,6 +334,18 @@ def create_material_library(tex):
         "Gear_LegionAccent_Trim", tex["plastoid_bc"], tex["leather_r"], tex["leather_n"],
         base_color=(0.11, 0.30, 0.68, 1.0), metallic=0.04, roughness=0.58
     )
+    mats["silver_metal"] = make_pbr_mat(
+        "Gear_SilverMetal", None, tex["gunmetal_r"], tex["gunmetal_n"],
+        base_color=(0.76, 0.79, 0.83, 1.0), metallic=0.90, roughness=0.24, coat=0.25
+    )
+    mats["blaster_dark"] = make_pbr_mat(
+        "Gear_BlasterDark", tex["gunmetal_bc"], tex["gunmetal_r"], tex["gunmetal_n"],
+        base_color=(0.24, 0.26, 0.30, 1.0), metallic=0.80, roughness=0.32
+    )
+    mats["exhaust_soot"] = make_pbr_mat(
+        "Gear_ExhaustSoot", None, tex["gunmetal_r"], tex["gunmetal_n"],
+        base_color=(0.045, 0.048, 0.056, 1.0), metallic=0.62, roughness=0.58
+    )
     return mats
 
 
@@ -386,6 +401,143 @@ def add_cylinder(bm, center, radius_top, radius_bot, depth, segs=28, rot_euler=(
     mat_t = Matrix.Translation(Vector(center))
     bmesh.ops.transform(bm, matrix=mat_t @ mat_r, verts=verts)
     return verts
+
+
+def add_lathe_profile(bm, profile_rz, segs=32, matrix=None, cap_bot=True, cap_top=True):
+    """Creates a smooth high-segment (>=24) revolved solid from [(radius, z), ...] in local Z-up space."""
+    rings = []
+    for (r, z) in profile_rz:
+        ring = []
+        for k in range(segs):
+            ang = (2.0 * math.pi * k) / float(segs)
+            v = bm.verts.new(Vector((math.cos(ang) * r, math.sin(ang) * r, z)))
+            ring.append(v)
+        rings.append(ring)
+    created = [v for ring in rings for v in ring]
+    for j in range(len(rings) - 1):
+        r0, r1 = rings[j], rings[j + 1]
+        for k in range(segs):
+            kn = (k + 1) % segs
+            bm.faces.new([r0[k], r0[kn], r1[kn], r1[k]])
+    if cap_bot and profile_rz[0][0] > 1e-5:
+        bm.faces.new(list(reversed(rings[0])))
+    if cap_top and profile_rz[-1][0] > 1e-5:
+        bm.faces.new(rings[-1])
+    if matrix is not None:
+        bmesh.ops.transform(bm, matrix=matrix, verts=created)
+    return created
+
+
+def _build_filtered_bvh(pred_fn):
+    bm_ref = bmesh.new()
+    for o in bpy.data.objects:
+        if o.type == "MESH" and o.name in ("Clone_P2_Armor", "Undersuit"):
+            bm_tmp = bmesh.new()
+            bm_tmp.from_mesh(o.data)
+            bmesh.ops.transform(bm_tmp, matrix=o.matrix_world, verts=bm_tmp.verts)
+            keep_faces = [f for f in bm_tmp.faces if pred_fn(f.calc_center_median())]
+            vmap = {}
+            for f in keep_faces:
+                fverts = []
+                for v in f.verts:
+                    nv = vmap.get(v.index)
+                    if nv is None:
+                        nv = bm_ref.verts.new(v.co)
+                        vmap[v.index] = nv
+                    fverts.append(nv)
+                try:
+                    bm_ref.faces.new(fverts)
+                except ValueError:
+                    pass
+            bm_tmp.free()
+    bmesh.ops.triangulate(bm_ref, faces=bm_ref.faces)
+    bvh = BVHTree.FromBMesh(bm_ref)
+    bm_ref.free()
+    return bvh
+
+
+def build_clone_body_bvh():
+    """Builds region-isolated world-space BVHTrees (torso excluding T-pose arms, left_leg, right_leg)."""
+    return {
+        "torso": _build_filtered_bvh(lambda c: abs(c.x) < 0.205 and c.z >= 1.04),
+        "left_leg": _build_filtered_bvh(lambda c: c.x >= -0.005 and c.z < 1.04),
+        "right_leg": _build_filtered_bvh(lambda c: c.x <= 0.005 and c.z < 1.04),
+    }
+
+
+def surface_point_outside_bvh(bvh, center_ref, radial_dir, clearance=0.006, fallback_r=0.14):
+    """Casts inward from outside along -radial_dir to find the exact outermost armor surface + clearance."""
+    d = radial_dir.normalized()
+    far_origin = center_ref + d * 0.40
+    hit_loc, hit_nrm, _, _ = bvh.ray_cast(far_origin, -d, 0.40)
+    if hit_loc is not None:
+        r_surf = (hit_loc - center_ref).dot(d)
+        if r_surf > 0.01:
+            return center_ref + d * (r_surf + clearance), hit_nrm
+    return center_ref + d * (fallback_r + clearance), d
+
+
+def push_outside_bvh(pt, bvh, center_ref, clearance=0.006):
+    """Ensures pt lies at least `clearance` meters outside the outermost armor surface along (pt - center_ref)."""
+    v = pt - center_ref
+    if v.length < 1e-5:
+        return pt.copy()
+    d = v.normalized()
+    surf_pt, _ = surface_point_outside_bvh(bvh, center_ref, d, clearance=clearance, fallback_r=v.length)
+    r_min = (surf_pt - center_ref).dot(d)
+    if v.length < r_min:
+        return center_ref + d * r_min
+    return pt.copy()
+
+
+def add_swept_strap(bm, pts, width, thick, center_fn, closed=False, bevel_w=0.0012):
+    """Sweeps a crisp beveled 6-sided strap cross-section along 3D centerline pts hugging the body surface."""
+    n = len(pts)
+    rings = []
+    for i in range(n):
+        p = pts[i]
+        if closed:
+            tang = (pts[(i + 1) % n] - pts[(i - 1) % n]).normalized()
+        elif i == 0:
+            tang = (pts[1] - pts[0]).normalized()
+        elif i == n - 1:
+            tang = (pts[-1] - pts[-2]).normalized()
+        else:
+            tang = (pts[i + 1] - pts[i - 1]).normalized()
+        cref = center_fn(p)
+        out_d = p - cref
+        if out_d.length < 1e-5:
+            out_d = Vector((0.0, -1.0, 0.0))
+        out_d.normalize()
+        nrm = (out_d - tang * out_d.dot(tang))
+        if nrm.length < 1e-5:
+            nrm = out_d
+        nrm.normalize()
+        side = tang.cross(nrm).normalized()
+        hw = width * 0.5
+        ht = thick * 0.5
+        ch = min(bevel_w, hw * 0.35, ht * 0.55)
+        # 6-point chamfered-edge leather strap cross-section (flat back, softly domed outer face!)
+        profile = [
+            (-hw, -ht),
+            ( hw, -ht),
+            ( hw,  ht - ch),
+            ( hw - ch, ht),
+            (-hw + ch, ht),
+            (-hw,  ht - ch),
+        ]
+        rings.append([bm.verts.new(p + side * sx + nrm * sy) for (sx, sy) in profile])
+    seg_cnt = n if closed else (n - 1)
+    for i in range(seg_cnt):
+        a = rings[i]
+        b_r = rings[(i + 1) % n]
+        for k in range(6):
+            kn = (k + 1) % 6
+            bm.faces.new([a[k], a[kn], b_r[kn], b_r[k]])
+    if not closed:
+        bm.faces.new(list(reversed(rings[0])))
+        bm.faces.new(rings[-1])
+    return rings
 
 
 def export_objects_glb(objs, out_path, include_armature=None):
@@ -1334,14 +1486,1081 @@ def build_heavy_pauldron(mats):
 
 
 # ---------------------------------------------------------------------------
-# Multi-Angle EEVEE Film-Reference Studio Audit Sheet (4x2 fitted on clone_501st.glb)
+# 10. CAPTAIN REX (CT-7567) ASYMMETRIC LEFT-SHOULDER PAULDRON (Spine2)
+#     Multi-layered beveled matte-black curved gorget neck collar, broad arched
+#     LEFT-shoulder ballistic pad with raised stepped border molding, crisp white
+#     trim frame & LegionAccent painted top panel, diagonal black stitched leather
+#     cross-chest retention strap w/ metallic slide buckle, and signature right-chest
+#     twin-cell ammo pouch with beveled snap flaps + brushed silver studs!
+# ---------------------------------------------------------------------------
+
+def build_rex_pauldron(mats, body_bvhs):
+    torso_bvh = body_bvhs["torso"]
+    objs = []
+    bm_dark = bmesh.new()
+    bm_white = bmesh.new()
+    bm_leg = bmesh.new()
+    bm_metal = bmesh.new()
+    bm_silver = bmesh.new()
+
+    # Exact curved neck-collar evaluator matching Clone_P2_Armor neck seal (zero neck/chin clip!)
+    def rex_gorget_pt(ang_rad, v, z_off=0.0):
+        ca, sa = math.cos(ang_rad), math.sin(ang_rad)
+        front_k = max(0.0, -sa)
+        back_k = max(0.0, sa)
+        # Asymmetric radius: wider sweeping collar on wearer's LEFT (+X), sleek tight neck-ring on RIGHT (-X)!
+        left_k = max(0.0, ca)
+        right_k = max(0.0, -ca)
+        r_in_x = 0.091
+        r_in_y = 0.085
+        r_out_x = 0.158 + left_k * 0.032 - right_k * 0.038
+        r_out_y = 0.140 + front_k * 0.016 + back_k * 0.018 - right_k * 0.022
+        x = ca * (r_in_x + v * (r_out_x - r_in_x))
+        y = sa * (r_in_y + v * (r_out_y - r_in_y)) + 0.008
+        z_collar = 1.512 - 0.010 * front_k + 0.005 * back_k
+        v_pos = max(0.0, v)
+        z_lip = max(0.0, -v) * 0.24
+        drop = (v_pos ** 1.16) * (0.062 + front_k * 0.044 + back_k * 0.022)
+        p = Vector((x, y, z_collar - drop + z_lip + z_off))
+        if v > 0.18 and torso_bvh is not None:
+            # Guarantee zero chestplate/backplate clipping on lower gorget skirt
+            p = push_outside_bvh(p, torso_bvh, Vector((0.0, 0.010, p.z)), clearance=0.004 + max(0.0, z_off))
+        return p
+
+    def add_gorget_band(bm_t, ang0_deg, ang1_deg, v0, v1, nu, nv, z_bot, thick, bevel_w=0.0020):
+        top_g, bot_g = [], []
+        closed_ring = abs((ang1_deg - ang0_deg) - 360.0) < 0.1
+        n_cols = nu if closed_ring else (nu + 1)
+        for j in range(nv + 1):
+            v = v0 + (v1 - v0) * (j / float(nv))
+            rt, rb = [], []
+            for i in range(n_cols):
+                a = math.radians(ang0_deg + (ang1_deg - ang0_deg) * (i / float(nu)))
+                p0 = rex_gorget_pt(a, v, z_off=z_bot)
+                ca, sa = math.cos(a), math.sin(a)
+                nrm = Vector((ca * 0.34, sa * 0.34, 0.94)).normalized()
+                rb.append(bm_t.verts.new(p0))
+                rt.append(bm_t.verts.new(p0 + nrm * thick))
+            bot_g.append(rb)
+            top_g.append(rt)
+        for j in range(nv):
+            for i in range(nu):
+                i_n = (i + 1) % n_cols
+                bm_t.faces.new([top_g[j][i], top_g[j][i_n], top_g[j + 1][i_n], top_g[j + 1][i]])
+                bm_t.faces.new([bot_g[j][i], bot_g[j + 1][i], bot_g[j + 1][i_n], bot_g[j][i_n]])
+        for i in range(nu):
+            i_n = (i + 1) % n_cols
+            bm_t.faces.new([bot_g[0][i], bot_g[0][i_n], top_g[0][i_n], top_g[0][i]])
+            bm_t.faces.new([bot_g[nv][i_n], bot_g[nv][i], top_g[nv][i], top_g[nv][i_n]])
+        if not closed_ring:
+            for j in range(nv):
+                bm_t.faces.new([bot_g[j + 1][0], bot_g[j][0], top_g[j][0], top_g[j + 1][0]])
+                bm_t.faces.new([bot_g[j][nu], bot_g[j + 1][nu], top_g[j + 1][nu], top_g[j][nu]])
+        if bevel_w > 0.0:
+            perim_e = []
+            for i in range(nu):
+                i_n = (i + 1) % n_cols
+                for e in top_g[0][i].link_edges:
+                    if top_g[0][i_n] in e.verts:
+                        perim_e.append(e)
+                for e in top_g[nv][i].link_edges:
+                    if top_g[nv][i_n] in e.verts:
+                        perim_e.append(e)
+            if not closed_ring:
+                for j in range(nv):
+                    for e in top_g[j][0].link_edges:
+                        if top_g[j + 1][0] in e.verts:
+                            perim_e.append(e)
+                    for e in top_g[j][nu].link_edges:
+                        if top_g[j + 1][nu] in e.verts:
+                            perim_e.append(e)
+            if perim_e:
+                bmesh.ops.bevel(bm_t, geom=list(set(perim_e)), offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+
+    # A. Multi-Layered Matte-Black Curved Gorget Neck Collar (36 radial segs!)
+    #    1. Raised rolled neck-gasket collar rim
+    add_gorget_band(bm_dark, 0.0, 360.0, -0.04, 0.16, 36, 2, z_bot=0.005, thick=0.015, bevel_w=0.0022)
+    #    2. Main curved matte-black ballistic gorget shell (asymmetric: fuller on left +X, sleek on right -X)
+    add_gorget_band(bm_dark, 0.0, 360.0, 0.08, 0.96, 36, 5, z_bot=-0.002, thick=0.010, bevel_w=0.0020)
+    #    3. Stepped outer beveled leather border molding around front & left gorget edge
+    add_gorget_band(bm_dark, -145.0, 145.0, 0.84, 1.00, 32, 2, z_bot=0.005, thick=0.0115, bevel_w=0.0024)
+    #    4. Subtle sculpted 3-panel collar seam ribbing + Captain Rex front-left painted accent tab!
+    for (a0, a1) in [(-112.0, -82.0), (-78.0, -52.0)]:
+        add_gorget_band(bm_dark, a0, a1, 0.16, 0.80, 6, 3, z_bot=0.006, thick=0.0085, bevel_w=0.0018)
+    # Iconic Rex front-left collar white trim + LegionAccent blue collar wedge flowing seamlessly into the left shoulder pad!
+    add_gorget_band(bm_white, -50.0, -8.0, 0.18, 0.86, 8, 3, z_bot=0.0065, thick=0.0075, bevel_w=0.0018)
+    add_gorget_band(bm_leg,   -46.0, -12.0, 0.25, 0.78, 8, 3, z_bot=0.0100, thick=0.0068, bevel_w=0.0018)
+
+    # B. Captain Rex Iconic Asymmetric LEFT-Shoulder Ballistic Pad (+X ONLY!)
+    #    3-Layer Stepped Construction: Matte-Black Beveled Backing -> Crisp White Trim Border -> LegionAccent Painted Top Panel!
+    def rex_wing_pt(u, w, z_extra=0.0):
+        # u in [0, 1] from inner collar hinge (X=+0.104) outward over left deltoid bell (X=+0.348)
+        # w in [-1, 1] from front (-Y) to rear (+Y)
+        x = 0.104 + u * 0.244
+        # Classic Captain Rex curved shield/bell flare: broad rounded outer shoulder curve!
+        hw = 0.094 + 0.038 * math.sin(min(u, 1.0) * math.pi * 0.65) + 0.014 * u
+        corner_taper = 1.0 - 0.16 * (max(0.0, (u - 0.72) / 0.28) ** 2.0)
+        y_center = -0.014 - 0.018 * u
+        y = y_center + w * hw * corner_taper
+        # Heroic curved forward-canted dome arching cleanly over the left deltoid bell so the blue+white panel reads boldly from front & 3/4!
+        z_arch = 1.526 - 0.088 * (u ** 1.32) + math.sin(u * math.pi) * 0.018 + w * 0.036 - (w * w) * (0.012 + 0.012 * u)
+        return Vector((x, y, z_arch + z_extra))
+
+    def build_rex_wing_layer(bm_t, u_range, w_range, z_base, thick, nu=12, nv=10, bevel_w=0.0026):
+        top_g, bot_g = [], []
+        for j in range(nv + 1):
+            w = w_range[0] + (w_range[1] - w_range[0]) * (j / float(nv))
+            rt, rb = [], []
+            for i in range(nu + 1):
+                u = u_range[0] + (u_range[1] - u_range[0]) * (i / float(nu))
+                p0 = rex_wing_pt(u, w, z_base)
+                nrm = Vector((0.20 + 0.34 * u, w * 0.18, 0.92)).normalized()
+                rb.append(bm_t.verts.new(p0))
+                rt.append(bm_t.verts.new(p0 + nrm * thick))
+            bot_g.append(rb)
+            top_g.append(rt)
+        for j in range(nv):
+            for i in range(nu):
+                bm_t.faces.new([top_g[j][i], top_g[j][i + 1], top_g[j + 1][i + 1], top_g[j + 1][i]])
+                bm_t.faces.new([bot_g[j][i], bot_g[j + 1][i], bot_g[j + 1][i + 1], bot_g[j][i + 1]])
+        for i in range(nu):
+            bm_t.faces.new([bot_g[0][i], bot_g[0][i + 1], top_g[0][i + 1], top_g[0][i]])
+            bm_t.faces.new([bot_g[nv][i + 1], bot_g[nv][i], top_g[nv][i], top_g[nv][i + 1]])
+        for j in range(nv):
+            bm_t.faces.new([bot_g[j + 1][0], bot_g[j][0], top_g[j][0], top_g[j + 1][0]])
+            bm_t.faces.new([bot_g[j][nu], bot_g[j + 1][nu], top_g[j + 1][nu], top_g[j][nu]])
+        if bevel_w > 0.0:
+            perim_e = []
+            for i in range(nu):
+                for e in top_g[0][i].link_edges:
+                    if top_g[0][i + 1] in e.verts:
+                        perim_e.append(e)
+                for e in top_g[nv][i].link_edges:
+                    if top_g[nv][i + 1] in e.verts:
+                        perim_e.append(e)
+            for j in range(nv):
+                for e in top_g[j][0].link_edges:
+                    if top_g[j + 1][0] in e.verts:
+                        perim_e.append(e)
+                for e in top_g[j][nu].link_edges:
+                    if top_g[j + 1][nu] in e.verts:
+                        perim_e.append(e)
+            if perim_e:
+                bmesh.ops.bevel(bm_t, geom=list(set(perim_e)), offset=bevel_w, segments=2, affect="EDGES", clamp_overlap=True)
+
+    # Layer 1: Matte-black ballistic leather base pad + outer raised perimeter border molding
+    build_rex_wing_layer(bm_dark, (0.00, 1.00), (-1.00, 1.00), z_base=0.000, thick=0.0135, nu=12, nv=10, bevel_w=0.0028)
+    # Layer 2: Crisp weathered white plastoid trim border framing the painted blue top panel!
+    build_rex_wing_layer(bm_white, (0.06, 0.94), (-0.89, 0.89), z_base=0.0095, thick=0.0068, nu=12, nv=10, bevel_w=0.0020)
+    # Layer 3: Raised beveled LegionAccent primary painted top panel (split into collar tab + main curved shield!)
+    build_rex_wing_layer(bm_leg, (0.11, 0.25), (-0.78, 0.78), z_base=0.0138, thick=0.0068, nu=5, nv=8, bevel_w=0.0020)
+    build_rex_wing_layer(bm_leg, (0.28, 0.87), (-0.79, 0.79), z_base=0.0138, thick=0.0072, nu=10, nv=10, bevel_w=0.0022)
+    # Subtle metallic collar hinge rivets linking the left pad to the neck gorget
+    for wy in (-0.062, 0.052):
+        p_riv = rex_wing_pt(0.08, wy / 0.092, 0.016)
+        add_cylinder(bm_silver, p_riv, 0.0045, 0.0052, 0.005, segs=24)
+
+    # Right-neck compact metallic anchor rivet & strap grommet (no right wing — pure Rex asymmetry!)
+    p_rstud = rex_gorget_pt(math.radians(176.0), 0.72, z_off=0.010)
+    add_cylinder(bm_silver, p_rstud, 0.0055, 0.0062, 0.005, segs=24, rot_euler=(0.0, math.radians(-25.0), 0.0))
+
+    # C. Diagonal Black Stitched Leather Cross-Chest Retention Strap (BVH-conformed — ZERO chest/back clipping!)
+    #    Sweeps from left-front collar tab diagonally across chest -> under right lower ribs -> up backplate -> rear left collar!
+    raw_strap_pts = [
+        # Front diagonal sweep: left collar (+X) -> sternum -> right chest -> right lower rib (-X)
+        Vector(( 0.112, -0.095, 1.448)),
+        Vector(( 0.088, -0.108, 1.425)),
+        Vector(( 0.058, -0.125, 1.398)),
+        Vector(( 0.024, -0.138, 1.372)),
+        Vector((-0.014, -0.144, 1.344)),
+        Vector((-0.054, -0.145, 1.316)),
+        Vector((-0.094, -0.138, 1.288)),
+        Vector((-0.132, -0.120, 1.258)),
+        Vector((-0.162, -0.088, 1.232)),
+        # Wrapping snugly around right lower ribs
+        Vector((-0.180, -0.036, 1.210)),
+        Vector((-0.184,  0.026, 1.198)),
+        Vector((-0.172,  0.088, 1.204)),
+        Vector((-0.148,  0.140, 1.224)),
+        # Climbing back up right-center backplate to rear left pauldron collar
+        Vector((-0.112,  0.174, 1.258)),
+        Vector((-0.068,  0.194, 1.298)),
+        Vector((-0.022,  0.204, 1.338)),
+        Vector(( 0.024,  0.204, 1.376)),
+        Vector(( 0.066,  0.186, 1.412)),
+        Vector(( 0.104,  0.152, 1.444)),
+        Vector(( 0.122,  0.105, 1.462)),
+    ]
+    strap_pts = []
+    for p in raw_strap_pts:
+        cref = Vector((0.0, 0.012, p.z))
+        # Always hug exact torso armor contour (arms excluded!) with 6.5mm flush clearance!
+        surf_p, _ = surface_point_outside_bvh(torso_bvh, cref, p - cref, clearance=0.0065, fallback_r=(p - cref).length)
+        strap_pts.append(surf_p)
+
+    # Smooth strap spline mildly to eliminate tiny facet jitters, then re-enforce minimum 6.5mm torso clearance
+    smooth_pts = list(strap_pts)
+    for _ in range(2):
+        nxt = [smooth_pts[0]]
+        for i in range(1, len(smooth_pts) - 1):
+            m = smooth_pts[i - 1] * 0.22 + smooth_pts[i] * 0.56 + smooth_pts[i + 1] * 0.22
+            m = push_outside_bvh(m, torso_bvh, Vector((0.0, 0.012, m.z)), clearance=0.0065)
+            nxt.append(m)
+        nxt.append(smooth_pts[-1])
+        smooth_pts = nxt
+
+    add_swept_strap(bm_dark, smooth_pts, width=0.036, thick=0.0078, center_fn=lambda p: Vector((0.0, 0.012, p.z)), bevel_w=0.0014)
+
+    # Metallic Slide Buckle & Keeper Bars mounted directly on upper-chest section of the diagonal strap!
+    bk_idx = 3  # Sternum-left area (X≈+0.024, Z≈1.372)
+    p_bk = smooth_pts[bk_idx]
+    t_bk = (smooth_pts[bk_idx + 1] - smooth_pts[bk_idx - 1]).normalized()
+    n_bk = (p_bk - Vector((0.0, 0.012, p_bk.z))).normalized()
+    n_bk = (n_bk - t_bk * n_bk.dot(t_bk)).normalized()
+    s_bk = t_bk.cross(n_bk).normalized()
+    # Local frame: X = strap width (s_bk), Y = along strap (t_bk), Z = outward normal (n_bk)
+    mat_bk = Matrix((
+        (s_bk.x, t_bk.x, n_bk.x, p_bk.x + n_bk.x * 0.0045),
+        (s_bk.y, t_bk.y, n_bk.y, p_bk.y + n_bk.y * 0.0045),
+        (s_bk.z, t_bk.z, n_bk.z, p_bk.z + n_bk.z * 0.0045),
+        (0.0,    0.0,    0.0,    1.0),
+    ))
+    # Rectangular metallic slide buckle frame (top, bottom, left, right rails)
+    bm_bktmp = bmesh.new()
+    add_beveled_box(bm_bktmp, (0.0,  0.016, 0.0), (0.044, 0.006, 0.007), bevel=0.0012, segs=2)
+    add_beveled_box(bm_bktmp, (0.0, -0.016, 0.0), (0.044, 0.006, 0.007), bevel=0.0012, segs=2)
+    add_beveled_box(bm_bktmp, (-0.020, 0.0, 0.0), (0.006, 0.036, 0.007), bevel=0.0012, segs=2)
+    add_beveled_box(bm_bktmp, ( 0.020, 0.0, 0.0), (0.006, 0.036, 0.007), bevel=0.0012, segs=2)
+    bmesh.ops.transform(bm_bktmp, matrix=mat_bk, verts=bm_bktmp.verts)
+    vmap = [bm_metal.verts.new(v.co) for v in bm_bktmp.verts]
+    for f in bm_bktmp.faces:
+        bm_metal.faces.new([vmap[v.index] for v in f.verts])
+    bm_bktmp.free()
+    # Brushed silver buckle center pin & twin keeper bars
+    bm_svtmp = bmesh.new()
+    add_beveled_box(bm_svtmp, (0.0, 0.0, 0.001), (0.038, 0.004, 0.0055), bevel=0.0008, segs=2)
+    add_cylinder(bm_svtmp, (0.0, 0.004, 0.003), 0.0020, 0.0020, 0.022, segs=24, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    add_beveled_box(bm_svtmp, (0.0, 0.028, 0.0), (0.042, 0.006, 0.0065), bevel=0.001, segs=2)
+    bmesh.ops.transform(bm_svtmp, matrix=mat_bk, verts=bm_svtmp.verts)
+    vmap = [bm_silver.verts.new(v.co) for v in bm_svtmp.verts]
+    for f in bm_svtmp.faces:
+        bm_silver.faces.new([vmap[v.index] for v in f.verts])
+    bm_svtmp.free()
+
+    # D. Captain Rex's Signature Right-Chest Twin-Cell Ammo Pouch (snugly mounted on the right chest over strap!)
+    p_idx = 5  # Right pectoral (X≈-0.068..-0.095, Z≈1.316) — iconic Captain Rex upper-right chest placement!
+    p_pouch = smooth_pts[p_idx] * 0.65 + smooth_pts[p_idx + 1] * 0.35
+    # Outward chest surface normal at pouch anchor
+    cref_p = Vector((-0.020, 0.015, p_pouch.z))
+    surf_p, hit_n = surface_point_outside_bvh(torso_bvh, cref_p, p_pouch - cref_p, clearance=0.009, fallback_r=0.145)
+    # Blend exact radial outward & BVH hit normal for rock-solid flush seating
+    z_loc = ((p_pouch - cref_p).normalized() * 0.65 + hit_n.normalized() * 0.35).normalized()
+    # Slight upright cant (~12 deg) matching Captain Rex's pectoral pouch orientation
+    up_hint = Vector((0.20, 0.0, 0.980)).normalized()
+    y_loc = (up_hint - z_loc * up_hint.dot(z_loc)).normalized()
+    x_loc = y_loc.cross(z_loc).normalized()
+    mat_pouch = Matrix((
+        (x_loc.x, y_loc.x, z_loc.x, surf_p.x),
+        (x_loc.y, y_loc.y, z_loc.y, surf_p.y),
+        (x_loc.z, y_loc.z, z_loc.z, surf_p.z),
+        (0.0,     0.0,     0.0,     1.0),
+    ))
+
+    def append_transformed(bm_src, bm_dst, mat):
+        bmesh.ops.transform(bm_src, matrix=mat, verts=bm_src.verts)
+        vm = [bm_dst.verts.new(v.co) for v in bm_src.verts]
+        for f in bm_src.faces:
+            try:
+                bm_dst.faces.new([vm[v.index] for v in f.verts])
+            except ValueError:
+                pass
+        bm_src.free()
+
+    # Pouch leather body: back mounting plate + twin sculpted vertical ammo cells + overhanging beveled snap flaps!
+    bm_pl = bmesh.new()
+    # Back stiffener plate hugging the diagonal strap
+    add_beveled_box(bm_pl, (0.0, 0.0, 0.003), (0.080, 0.086, 0.007), bevel=0.002, segs=2)
+    # Twin individual ammo magazine cells separated by a crisp 4mm center stitch valley
+    for sx in (-1.0, 1.0):
+        cx = sx * 0.0195
+        # Main magazine pocket body
+        add_beveled_box(bm_pl, (cx, -0.003, 0.017), (0.035, 0.074, 0.024), bevel=0.0045, segs=3)
+        # Sculpted curved top-overhanging snap flap wrapping cleanly over top crown and down upper front face!
+        add_beveled_box(bm_pl, (cx,  0.033, 0.019), (0.037, 0.016, 0.027), bevel=0.0040, segs=3, rot_euler=(0.18, 0.0, 0.0))
+        add_beveled_box(bm_pl, (cx,  0.014, 0.0305), (0.037, 0.044, 0.0065), bevel=0.0024, segs=2, rot_euler=(0.06, 0.0, 0.0))
+        # Tapered lower flap tongue tab around the snap stud
+        add_beveled_box(bm_pl, (cx, -0.007, 0.0310), (0.026, 0.016, 0.0055), bevel=0.0020, segs=2, rot_euler=(-0.08, 0.0, 0.0))
+        # Bottom stitched leather reinforcement welt bar
+        add_beveled_box(bm_pl, (cx, -0.037, 0.018), (0.034, 0.009, 0.022), bevel=0.002, segs=2)
+    append_transformed(bm_pl, bm_dark, mat_pouch)
+
+    # Twin brushed silver snap studs on the ammo pouch flaps + top gunmetal keeper clasps!
+    bm_ps = bmesh.new()
+    for sx in (-1.0, 1.0):
+        cx = sx * 0.0195
+        # Iconic Rex silver circular snap button + inner domed pin (24 radial segs!)
+        add_cylinder(bm_ps, (cx, -0.006, 0.0342), 0.0052, 0.0058, 0.0038, segs=24)
+        add_cylinder(bm_ps, (cx, -0.006, 0.0365), 0.0026, 0.0030, 0.0022, segs=24)
+    append_transformed(bm_ps, bm_silver, mat_pouch)
+
+    bm_pm = bmesh.new()
+    for sx in (-1.0, 1.0):
+        # Twin upper strap-retention metal bars clamping pouch onto diagonal strap
+        add_beveled_box(bm_pm, (sx * 0.022, 0.044, 0.005), (0.016, 0.009, 0.010), bevel=0.0015, segs=2)
+    append_transformed(bm_pm, bm_metal, mat_pouch)
+
+    objs.append(finalize_mesh(bm_dark, "RexPauldron_BallisticLeather", mats["leather"], smooth=True, auto_uv_scale=3.8))
+    objs.append(finalize_mesh(bm_white, "RexPauldron_WhiteTrim", mats["plastoid"], smooth=True, auto_uv_scale=4.2))
+    objs.append(finalize_mesh(bm_leg, "RexPauldron_LegionTopPanel", mats["legion_accent"], smooth=True, auto_uv_scale=4.0))
+    objs.append(finalize_mesh(bm_metal, "RexPauldron_GunmetalHardware", mats["gunmetal"], smooth=True))
+    objs.append(finalize_mesh(bm_silver, "RexPauldron_SilverStuds", mats["silver_metal"], smooth=True))
+
+    export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_pauldron_rex.glb"))
+    return objs
+
+
+# ---------------------------------------------------------------------------
+# 11 & 12. RIGGED CAPTAIN REX KAMA + DUAL DC-17 THIGH HOLSTERS (clone_gear_kama_holsters.glb)
+#          AND STANDALONE RIGGED DUAL DC-17 THIGH HOLSTERS (clone_gear_holsters.glb)
+#          Skinned directly to clone_501st.glb Skeleton (Hips / LeftUpLeg / RightUpLeg / Leg)!
+# ---------------------------------------------------------------------------
+
+def _kama_surface_eval(u, v):
+    max_phi = math.radians(116.0)
+    z_top = 0.992
+    z_bot = 0.375
+    phi = (u - 0.5) * 2.0 * max_phi
+    z = z_top - v * (z_top - z_bot)
+    glute_arc = math.sin(min(v / 0.45, 1.0) * math.pi) * 0.018
+    rx = 0.232 + v * 0.088 + (v * v) * 0.030 + glute_arc * 0.55
+    ry_back = 0.198 + v * 0.082 + (v * v) * 0.028 + glute_arc
+    ry_front = 0.184 + v * 0.072
+    s_phi = math.sin(phi)
+    c_phi = math.cos(phi)
+    ry = ry_back if c_phi >= 0.0 else ry_front
+    pleat = math.sin(phi * 5.0) * 0.008 * (v ** 1.35) + math.cos(phi * 3.0) * 0.005 * v
+    edge_lift = max(0.0, (abs(u - 0.5) * 2.0 - 0.72) / 0.28) * 0.045 * v
+    return Vector((s_phi * (rx + pleat), c_phi * (ry + pleat), z + edge_lift))
+
+
+def _build_holsters_assembly(mats, clone_arm, body_bvhs, with_kama, out_filename):
+    objs = []
+    prefix = "KamaHolsters" if with_kama else "DualHolsters"
+
+    # Optional Captain Rex Pleated Kama Waist Half-Cape (exact same geometry & skinning contract as clone_gear_kama.glb!)
+    if with_kama:
+        bm_kmain = bmesh.new()
+        bm_ktrim = bmesh.new()
+        n_u, n_v = 36, 14
+
+        def build_kpanel(bm, u_range, v_range, nu, nv, thick=0.008):
+            uv_l = bm.loops.layers.uv.verify()
+            grid = []
+            for j in range(nv + 1):
+                v = v_range[0] + (v_range[1] - v_range[0]) * (j / float(nv))
+                row = []
+                for i in range(nu + 1):
+                    u = u_range[0] + (u_range[1] - u_range[0]) * (i / float(nu))
+                    row.append(bm.verts.new(_kama_surface_eval(u, v)))
+                grid.append(row)
+            for j in range(nv):
+                for i in range(nu):
+                    f = bm.faces.new([grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]])
+                    u0, u1 = i / float(nu), (i + 1) / float(nu)
+                    v0, v1 = j / float(nv), (j + 1) / float(nv)
+                    for lp, uv in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
+                        lp[uv_l].uv = uv
+            bmesh.ops.solidify(bm, geom=list(bm.faces), thickness=thick)
+
+        build_kpanel(bm_kmain, (0.035, 0.965), (0.0, 0.925), n_u, n_v, thick=0.008)
+        build_kpanel(bm_ktrim, (0.0, 1.0), (0.918, 1.0), n_u, 2, thick=0.0105)
+        build_kpanel(bm_ktrim, (0.0, 0.042), (0.0, 0.925), 2, n_v, thick=0.0105)
+        build_kpanel(bm_ktrim, (0.958, 1.0), (0.0, 0.925), 2, n_v, thick=0.0105)
+
+        k_body = finalize_mesh(bm_kmain, "Kama_BallisticCloth", mats["leather"], smooth=True)
+        k_trim = finalize_mesh(bm_ktrim, "Kama_LegionTrim", mats["kama_trim"], smooth=True)
+        if clone_arm is not None:
+            z_top, z_bot = 0.992, 0.375
+            for obj in (k_body, k_trim):
+                obj.parent = clone_arm
+                mod = obj.modifiers.new("Armature", "ARMATURE")
+                mod.object = clone_arm
+                vg_h = obj.vertex_groups.new(name="Hips")
+                vg_lu = obj.vertex_groups.new(name="LeftUpLeg")
+                vg_ru = obj.vertex_groups.new(name="RightUpLeg")
+                vg_ll = obj.vertex_groups.new(name="LeftLeg")
+                vg_rl = obj.vertex_groups.new(name="RightLeg")
+                for v in obj.data.vertices:
+                    co = v.co
+                    hv = max(0.0, min(1.0, (z_top - co.z) / max(z_top - z_bot, 0.01)))
+                    lr_t = max(0.0, min(1.0, (co.x + 0.09) / 0.18))
+                    w_hips = max(0.0, 1.0 - (hv / 0.34)) ** 1.3
+                    w_rem = 1.0 - w_hips
+                    w_lower = max(0.0, (hv - 0.52) / 0.48) * 0.42
+                    w_up = w_rem * (1.0 - w_lower)
+                    w_leg = w_rem * w_lower
+                    if w_hips > 0.001:
+                        vg_h.add([v.index], w_hips, "REPLACE")
+                    if w_up * lr_t > 0.001:
+                        vg_lu.add([v.index], w_up * lr_t, "REPLACE")
+                    if w_up * (1.0 - lr_t) > 0.001:
+                        vg_ru.add([v.index], w_up * (1.0 - lr_t), "REPLACE")
+                    if w_leg * lr_t > 0.001:
+                        vg_ll.add([v.index], w_leg * lr_t, "REPLACE")
+                    if w_leg * (1.0 - lr_t) > 0.001:
+                        vg_rl.add([v.index], w_leg * (1.0 - lr_t), "REPLACE")
+        objs.extend([k_body, k_trim])
+
+    # Build Sculpted Left (+1) & Right (-1) DC-17 Holsters + Seated DC-17 Blaster Pistols!
+    bm_holster = bmesh.new()
+    bm_straps = bmesh.new()
+    bm_pistol = bmesh.new()
+    bm_hw = bmesh.new()
+    bm_silver = bmesh.new()
+
+    def copy_bm_into(bm_src, bm_dst, mat):
+        bmesh.ops.transform(bm_src, matrix=mat, verts=bm_src.verts)
+        vm = [bm_dst.verts.new(v.co) for v in bm_src.verts]
+        for f in bm_src.faces:
+            try:
+                bm_dst.faces.new([vm[v.index] for v in f.verts])
+            except ValueError:
+                pass
+        bm_src.free()
+
+    # Track whether a vertex belongs to the drop-leg belt hanger (blends smoothly up to Hips!) vs rigid UpLeg
+    # We keep drop-leg belt straps in bm_straps, and all rigid holster/pistol/thigh-wrap parts in their respective meshes
+    # and weight by side (X>0 -> LeftUpLeg, X<0 -> RightUpLeg) + height blend above Z=0.865 ONLY for bm_straps!
+    for sx in (-1.0, 1.0):
+        leg_bvh = body_bvhs["left_leg"] if sx > 0 else body_bvhs["right_leg"]
+        # Compute exact thigh centerline from clone_501st.glb UpLeg rest bone
+        hip_c = Vector((sx * 0.074, 0.003, 0.972))
+        knee_c = Vector((sx * 0.131, 0.029, 0.539))
+        thigh_up = (hip_c - knee_c).normalized()  # points upward & subtly inward along thigh axis!
+
+        z_anchor = 0.778
+        t_z = (0.972 - z_anchor) / (0.972 - 0.539)
+        leg_axis_pt = hip_c.lerp(knee_c, t_z)
+
+        # Outward-forward flank direction (front-outer thigh quick-draw placement!)
+        flank_dir = Vector((sx * 0.94, -0.34, 0.0)).normalized()
+
+        if with_kama:
+            # Place holster cleanly OUTSIDE Captain Rex's Kama outer skirt flank (zero cloth intersection!)
+            u_k = 0.5 + sx * (97.0 / 232.0)  # phi = ±97 deg (front-outer side of Kama!)
+            v_k = (0.992 - z_anchor) / (0.992 - 0.375)
+            p_k = _kama_surface_eval(u_k, v_k)
+            p_k_u = _kama_surface_eval(u_k + sx * 0.02, v_k)
+            p_k_v = _kama_surface_eval(u_k, min(0.98, v_k + 0.04))
+            # Outward Kama surface normal
+            n_k = (p_k_u - p_k).cross(p_k_v - p_k)
+            if n_k.dot(Vector((sx, -0.25, 0.0))) < 0.0:
+                n_k = -n_k
+            n_k.normalize()
+            # Seat holster inner backing plate cleanly 11mm outside Kama centerline (clears 8mm Kama thickness + pleats!)
+            anchor_pt = p_k + n_k * 0.014
+            # Also guarantee strict >= 12mm clearance from underlying thigh armor
+            anchor_pt = push_outside_bvh(anchor_pt, leg_bvh, leg_axis_pt, clearance=0.014)
+            x_axis = (n_k - thigh_up * n_k.dot(thigh_up)).normalized()
+        else:
+            # Standalone holsters: strictly >= 11mm outside white Clone thigh armor via exact leg BVHTree probe!
+            surf_pt, _ = surface_point_outside_bvh(leg_bvh, leg_axis_pt, flank_dir, clearance=0.011, fallback_r=0.115)
+            anchor_pt = surf_pt
+            x_axis = (flank_dir - thigh_up * flank_dir.dot(thigh_up)).normalized()
+
+        # Local holster basis:
+        #   +X_loc = strictly OUTWARD from thigh (x_axis)
+        #   +Z_loc = UP along thigh (thigh_up, tilted slightly 6 deg forward-cant so grip points naturally back!)
+        #   +Y_loc = FORWARD (-Y world) along thigh flank
+        y_axis_raw = thigh_up.cross(x_axis) if sx > 0 else x_axis.cross(thigh_up)
+        # Ensure +Y_loc always points FORWARD (negative world Y)!
+        if y_axis_raw.y > 0.0:
+            y_axis_raw = -y_axis_raw
+        y_axis = y_axis_raw.normalized()
+        z_axis = (thigh_up + y_axis * 0.10).normalized()  # subtle tactical 6 deg forward muzzle cant!
+        y_axis = (y_axis - z_axis * y_axis.dot(z_axis)).normalized()
+        x_axis = (x_axis - z_axis * x_axis.dot(z_axis) - y_axis * x_axis.dot(y_axis)).normalized()
+
+        # Note: keep right-handed determinant (+1) cleanly by mirroring only local geometry if needed
+        if x_axis.cross(y_axis).dot(z_axis) < 0.0:
+            # Flip X_loc sign inside local builder? No — keep X_loc = outward ALWAYS, and handle determinant cleanly via recalc_face_normals!
+            pass
+        mat_h = Matrix((
+            (x_axis.x, y_axis.x, z_axis.x, anchor_pt.x),
+            (x_axis.y, y_axis.y, z_axis.y, anchor_pt.y),
+            (x_axis.z, y_axis.z, z_axis.z, anchor_pt.z),
+            (0.0,      0.0,      0.0,      1.0),
+        ))
+
+        # --- 1. Contoured Molded Leather/Plastoid Holster Shell (24-seg lofted curved shell + inner saddle!) ---
+        bm_sh = bmesh.new()
+        # Molded curved thigh backing saddle pad (sits at x_loc = 0.0..0.008)
+        add_beveled_box(bm_sh, (0.004, 0.000, 0.008), (0.008, 0.088, 0.188), bevel=0.0025, segs=2)
+
+        # Lofted hollow contoured molded holster pouch (x_loc from 0.005 inner wall to 0.044 outer molded bulge!)
+        # Stations: (z_loc, y_center, half_y_fore_aft, x_outer, mouth_slope_y)
+        h_stations = [
+            (-0.092,  0.006, 0.023, 0.036, 0.000),  # Open tapered bottom muzzle cuff
+            (-0.072,  0.005, 0.027, 0.040, 0.000),  # Barrel channel taper
+            (-0.038,  0.003, 0.033, 0.044, 0.000),  # Mid barrel molded swell
+            ( 0.005,  0.000, 0.039, 0.047, 0.000),  # Trigger-guard bulge
+            ( 0.044, -0.003, 0.043, 0.047, 0.000),  # Upper receiver housing
+            ( 0.074, -0.004, 0.044, 0.046, 0.008),  # Swept fast-draw top mouth (higher in front, scooped at grip rear!)
+        ]
+        n_ring = 24
+        h_rings = []
+        for (zl, yc, hy, xo, m_slope) in h_stations:
+            ring = []
+            xc = (0.006 + xo) * 0.5
+            hx = (xo - 0.006) * 0.5
+            for k in range(n_ring):
+                ang = (2.0 * math.pi * k) / float(n_ring)
+                ca, sa = math.cos(ang), math.sin(ang)
+                # Flatten inner wall slightly against saddle pad while rounding outer sculpted shell cleanly!
+                rx_mod = 0.85 if ca < 0.0 else 1.05
+                px = xc + ca * hx * rx_mod
+                py = yc + sa * hy
+                # Subtle outer trigger-guard / slide relief rib contour
+                if ca > 0.35 and abs(sa) < 0.45:
+                    px += 0.0025
+                pz = zl + sa * m_slope  # front (+Y_loc) slightly higher than rear (-Y_loc) for quick-draw sweep!
+                ring.append(bm_sh.verts.new(Vector((px, py, pz))))
+            h_rings.append(ring)
+        for j in range(len(h_rings) - 1):
+            r0, r1 = h_rings[j], h_rings[j + 1]
+            for k in range(n_ring):
+                kn = (k + 1) % n_ring
+                bm_sh.faces.new([r0[k], r0[kn], r1[kn], r1[k]])
+        bmesh.ops.solidify(bm_sh, geom=list(bm_sh.faces), thickness=0.0058)
+
+        # Raised beveled top mouth reinforcement collar lip + outer sculpted welt seam
+        add_beveled_box(bm_sh, (0.028,  0.042, 0.010), (0.012, 0.010, 0.145), bevel=0.0022, segs=2, rot_euler=(-0.10, 0.0, 0.0))
+        add_beveled_box(bm_sh, (0.044,  0.000, 0.068), (0.008, 0.084, 0.014), bevel=0.0025, segs=2, rot_euler=(0.08, 0.0, 0.0))
+        # Thumb-break retention strap looping cleanly over rear tang of seated DC-17 pistol!
+        add_beveled_box(bm_sh, (0.025, -0.028, 0.102), (0.036, 0.018, 0.007), bevel=0.0018, segs=2, rot_euler=(-0.20, 0.0, 0.0))
+        add_beveled_box(bm_sh, (0.045, -0.026, 0.080), (0.007, 0.018, 0.044), bevel=0.0016, segs=2)
+        copy_bm_into(bm_sh, bm_holster, mat_h)
+
+        # --- 2. Sculpted Seated DC-17 Blaster Pistol (protruding receiver, sights, trigger guard & angled grip!) ---
+        bm_dc = bmesh.new()
+        bm_dcm = bmesh.new()
+        bm_dcs = bmesh.new()
+        # Center of seated DC-17 inside holster cavity: x_loc = 0.026
+        px_c = 0.026
+        # Chamfered main DC-17 upper receiver & slide body (running from deep in holster up past mouth!)
+        add_beveled_box(bm_dc, (px_c, 0.006, 0.016), (0.023, 0.036, 0.188), bevel=0.0038, segs=3)
+        # Raised top optical sighting rail + twin rear sight ears protruding cleanly above holster mouth!
+        add_beveled_box(bm_dc, (px_c, 0.016, 0.082), (0.014, 0.012, 0.068), bevel=0.0020, segs=2)
+        for dx_e in (-0.0065, 0.0065):
+            add_beveled_box(bm_dc, (px_c + dx_e, 0.016, 0.114), (0.004, 0.012, 0.012), bevel=0.001, segs=2)
+        # Recessed lower barrel cylinder peeking cleanly 1.2cm out the open bottom muzzle cuff (24 segs!)
+        add_cylinder(bm_dc, (px_c, 0.006, -0.088), 0.0105, 0.0095, 0.044, segs=24)
+        add_cylinder(bm_dcm, (px_c, 0.006, -0.106), 0.0075, 0.0075, 0.010, segs=24)
+        # 5 crisp machined DC-17 cooling serration ribs along the upper receiver flanks
+        for k in range(5):
+            add_beveled_box(bm_dcm, (px_c, 0.008, 0.070 + k * 0.0085), (0.0255, 0.024, 0.0042), bevel=0.0008, segs=1)
+        # Swept beveled DC-17 trigger guard arch (upper front curve visible right at holster mouth!)
+        add_beveled_box(bm_dc, (px_c, -0.018, 0.072), (0.012, 0.024, 0.006), bevel=0.0012, segs=2, rot_euler=(0.35, 0.0, 0.0))
+        add_beveled_box(bm_dc, (px_c, -0.026, 0.092), (0.011, 0.006, 0.036), bevel=0.0012, segs=2, rot_euler=(-0.15, 0.0, 0.0))
+
+        # Iconic Angled Ergonomic DC-17 Pistol Grip sweeping UP (+Z_loc) and BACKWARD (-Y_loc, ~26 deg)!
+        grip_base = Vector((px_c, -0.010, 0.102))
+        grip_dir = Vector((0.0, -0.45, 0.893)).normalized()  # angled naturally backward for fast draw!
+        grip_fwd = Vector((0.0, 0.893, 0.45)).normalized()
+        # 6 contoured ergonomic grip stations (subtle palm swell + slight flare at magazine baseplate!)
+        g_prof = [
+            (0.000, 0.0110, 0.0185),
+            (0.020, 0.0118, 0.0195),
+            (0.044, 0.0124, 0.0190),
+            (0.068, 0.0120, 0.0185),
+            (0.088, 0.0128, 0.0200),
+            (0.096, 0.0140, 0.0225),  # Flared pommel baseplate
+        ]
+        g_rings = []
+        for (gl, gx_h, gy_h) in g_prof:
+            gc = grip_base + grip_dir * gl
+            ring = []
+            for k in range(16):
+                ang = (2.0 * math.pi * k) / 16.0
+                p = gc + Vector((math.cos(ang) * gx_h, 0.0, 0.0)) + grip_fwd * (math.sin(ang) * gy_h)
+                ring.append(bm_dc.verts.new(p))
+            g_rings.append(ring)
+        for j in range(len(g_rings) - 1):
+            r0, r1 = g_rings[j], g_rings[j + 1]
+            for k in range(16):
+                kn = (k + 1) % 16
+                bm_dc.faces.new([r0[k], r0[kn], r1[kn], r1[k]])
+        bm_dc.faces.new(list(reversed(g_rings[0])))
+        bm_dc.faces.new(g_rings[-1])
+
+        # Textured grip side scales (gunmetal) + flared brushed silver magazine pommel cap & side bolt pin!
+        grip_mid = grip_base + grip_dir * 0.048
+        add_beveled_box(bm_dcm, grip_mid, (0.0255, 0.024, 0.062), bevel=0.0022, segs=2, rot_euler=(math.radians(26.5), 0.0, 0.0))
+        pommel_pt = grip_base + grip_dir * 0.098
+        add_beveled_box(bm_dcs, pommel_pt, (0.027, 0.042, 0.009), bevel=0.002, segs=2, rot_euler=(math.radians(26.5), 0.0, 0.0))
+        # Brushed silver DC-17 side selector knob + thumb-break snap stud + holster corner rivets!
+        add_cylinder(bm_dcs, (px_c + 0.013, 0.004, 0.096), 0.0045, 0.0048, 0.004, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+        add_cylinder(bm_dcs, (0.049, -0.026, 0.066), 0.0052, 0.0058, 0.004, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+        for rz in (-0.055, 0.005, 0.058):
+            add_cylinder(bm_dcs, (0.036, 0.046, rz), 0.0036, 0.0038, 0.004, segs=24, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+
+        copy_bm_into(bm_dc, bm_pistol, mat_h)
+        copy_bm_into(bm_dcm, bm_hw, mat_h)
+        copy_bm_into(bm_dcs, bm_silver, mat_h)
+
+        # --- 3. Drop-Leg Belt Hanger Strap & Metallic Swivel Buckle (connects holster smoothly up to Utility Belt!) ---
+        hanger_pts = []
+        p_bot_h = mat_h @ Vector((0.008, 0.000, 0.065))
+        # Target right under the side pouch of the Clone utility belt (Z = 0.988)
+        if with_kama:
+            u_top = 0.5 + sx * (96.0 / 232.0)
+            p_top_h = _kama_surface_eval(u_top, 0.015) + Vector((sx * 0.008, -0.003, 0.0))
+        else:
+            p_top_h, _ = surface_point_outside_bvh(
+                leg_bvh, Vector((sx * 0.08, 0.0, 0.985)), Vector((sx * 0.94, -0.34, 0.0)), clearance=0.007, fallback_r=0.12
+            )
+        for i in range(9):
+            t = i / 8.0
+            p = p_bot_h.lerp(p_top_h, t)
+            if with_kama:
+                v_i = max(0.0, min(0.95, (0.992 - p.z) / (0.992 - 0.375)))
+                pk_i = _kama_surface_eval(0.5 + sx * (96.5 / 232.0), v_i)
+                out_v = Vector((sx * 0.94, -0.34, 0.0)).normalized()
+                if (p - Vector((0.0, 0.0, p.z))).dot(out_v) < (pk_i - Vector((0.0, 0.0, pk_i.z))).dot(out_v) + 0.011:
+                    p = pk_i + out_v * 0.011
+            else:
+                cref_i = hip_c.lerp(knee_c, max(0.0, (0.972 - p.z) / (0.972 - 0.539)))
+                p = push_outside_bvh(p, leg_bvh, cref_i, clearance=0.009)
+            hanger_pts.append(p)
+
+        add_swept_strap(
+            bm_straps, hanger_pts, width=0.044, thick=0.0075,
+            center_fn=lambda p: hip_c.lerp(knee_c, max(0.0, min(1.0, (0.972 - p.z) / (0.972 - 0.539)))),
+            bevel_w=0.0014
+        )
+
+        # Sculpted Metallic Tactical Swivel Buckle on the Drop-Leg Belt Hanger (at t=0.52, Z≈0.915!)
+        p_sw = hanger_pts[4]
+        t_sw = (hanger_pts[5] - hanger_pts[3]).normalized()
+        c_sw = hip_c.lerp(knee_c, max(0.0, (0.972 - p_sw.z) / (0.972 - 0.539)))
+        n_sw = (p_sw - c_sw).normalized()
+        n_sw = (n_sw - t_sw * n_sw.dot(t_sw)).normalized()
+        s_sw = t_sw.cross(n_sw).normalized()
+        mat_sw = Matrix((
+            (s_sw.x, t_sw.x, n_sw.x, p_sw.x + n_sw.x * 0.004),
+            (s_sw.y, t_sw.y, n_sw.y, p_sw.y + n_sw.y * 0.004),
+            (s_sw.z, t_sw.z, n_sw.z, p_sw.z + n_sw.z * 0.004),
+            (0.0,    0.0,    0.0,    1.0),
+        ))
+        bm_sw = bmesh.new()
+        add_beveled_box(bm_sw, (0.0, 0.0, 0.0), (0.052, 0.032, 0.009), bevel=0.002, segs=2)
+        copy_bm_into(bm_sw, bm_hw, mat_sw)
+        bm_sws = bmesh.new()
+        add_beveled_box(bm_sws, (0.0, 0.0, 0.0045), (0.044, 0.008, 0.004), bevel=0.001, segs=2)
+        for rx_r in (-0.016, 0.016):
+            add_cylinder(bm_sws, (rx_r, -0.022, 0.002), 0.0038, 0.0040, 0.005, segs=24)
+        copy_bm_into(bm_sws, bm_silver, mat_sw)
+
+        # --- 4. Thigh Leg-Wrap Retention Strap ---
+        if not with_kama:
+            # Standalone holsters: FULL 32-point contoured black leather thigh leg-wrap strap hugging isolated leg BVH (+10mm clearance!)
+            z_wrap = 0.722
+            t_w = (0.972 - z_wrap) / (0.972 - 0.539)
+            w_center = hip_c.lerp(knee_c, t_w)
+            wrap_pts = []
+            for k in range(32):
+                ang = (2.0 * math.pi * k) / 32.0
+                rdir = Vector((math.cos(ang), math.sin(ang), 0.0))
+                wp, _ = surface_point_outside_bvh(leg_bvh, w_center, rdir, clearance=0.010, fallback_r=0.100)
+                # Keep left & right straps strictly on their own side of center plane X=0!
+                if sx > 0 and wp.x < 0.012:
+                    wp.x = 0.012
+                elif sx < 0 and wp.x > -0.012:
+                    wp.x = -0.012
+                wrap_pts.append(wp)
+            # Smooth loop gently then re-enforce minimum 9.5mm clearance on isolated single-leg BVH!
+            for _ in range(2):
+                nxt = []
+                for k in range(32):
+                    m = wrap_pts[(k - 1) % 32] * 0.25 + wrap_pts[k] * 0.50 + wrap_pts[(k + 1) % 32] * 0.25
+                    m = push_outside_bvh(m, leg_bvh, w_center, clearance=0.0095)
+                    if sx > 0 and m.x < 0.012:
+                        m.x = 0.012
+                    elif sx < 0 and m.x > -0.012:
+                        m.x = -0.012
+                    nxt.append(m)
+                wrap_pts = nxt
+            add_swept_strap(bm_holster, wrap_pts, width=0.032, thick=0.0072, center_fn=lambda p, wc=w_center: Vector((wc.x, wc.y, p.z)), closed=True, bevel_w=0.0014)
+            # Front-outer metallic quick-release thigh buckle on the leg-wrap strap
+            p_tb, _ = surface_point_outside_bvh(leg_bvh, w_center, Vector((sx * 0.45, -0.89, 0.0)), clearance=0.014, fallback_r=0.105)
+            add_beveled_box(bm_hw, p_tb, (0.034, 0.012, 0.036), bevel=0.0025, segs=2, rot_euler=(0.0, 0.0, sx * 0.45))
+        else:
+            # With Kama: contoured outer leather stabilizing tabs + silver rivets anchoring holster cleanly to Kama flank!
+            bm_tab = bmesh.new()
+            add_beveled_box(bm_tab, (0.002,  0.056, -0.028), (0.008, 0.034, 0.030), bevel=0.002, segs=2)
+            add_beveled_box(bm_tab, (0.002, -0.056, -0.028), (0.008, 0.034, 0.030), bevel=0.002, segs=2)
+            copy_bm_into(bm_tab, bm_holster, mat_h)
+            bm_triv = bmesh.new()
+            for dy_t in (-0.062, 0.062):
+                add_cylinder(bm_triv, (0.007, dy_t, -0.028), 0.0045, 0.0048, 0.005, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+            copy_bm_into(bm_triv, bm_silver, mat_h)
+
+    hol_obj = finalize_mesh(bm_holster, f"{prefix}_HolsterShells", mats["leather"], smooth=True, auto_uv_scale=4.5)
+    str_obj = finalize_mesh(bm_straps, f"{prefix}_BeltHangers", mats["nylon"], smooth=True, auto_uv_scale=4.5)
+    pis_obj = finalize_mesh(bm_pistol, f"{prefix}_DC17Pistols", mats["blaster_dark"], smooth=True, auto_uv_scale=5.0)
+    hw_obj = finalize_mesh(bm_hw, f"{prefix}_Hardware", mats["gunmetal"], smooth=True)
+    sv_obj = finalize_mesh(bm_silver, f"{prefix}_SilverAccents", mats["silver_metal"], smooth=True)
+
+    # Skin all holster & pistol meshes cleanly onto clone_501st.glb Armature!
+    #   - Rigid holsters, DC-17 pistols & thigh straps: 100% LeftUpLeg (X>=0) or RightUpLeg (X<0) — ZERO warping!
+    #   - Drop-leg belt hangers (str_obj & upper swivel hardware): smooth linear blend from UpLeg (Z<=0.865) to Hips (Z>=0.970)!
+    if clone_arm is not None:
+        for obj, blend_hips in [(hol_obj, False), (pis_obj, False), (str_obj, True), (hw_obj, True), (sv_obj, True)]:
+            obj.parent = clone_arm
+            mod = obj.modifiers.new("Armature", "ARMATURE")
+            mod.object = clone_arm
+            vg_h = obj.vertex_groups.new(name="Hips")
+            vg_lu = obj.vertex_groups.new(name="LeftUpLeg")
+            vg_ru = obj.vertex_groups.new(name="RightUpLeg")
+            for v in obj.data.vertices:
+                co = v.co
+                vg_leg = vg_lu if co.x >= 0.0 else vg_ru
+                if blend_hips and co.z > 0.865:
+                    wh = max(0.0, min(1.0, (co.z - 0.865) / (0.972 - 0.865)))
+                    wl = 1.0 - wh
+                    if wh > 0.001:
+                        vg_h.add([v.index], wh, "REPLACE")
+                    if wl > 0.001:
+                        vg_leg.add([v.index], wl, "REPLACE")
+                else:
+                    vg_leg.add([v.index], 1.0, "REPLACE")
+
+    objs.extend([hol_obj, str_obj, pis_obj, hw_obj, sv_obj])
+    export_objects_glb(objs, os.path.join(OUT_DIR, out_filename), include_armature=clone_arm)
+    return objs
+
+
+def build_rigged_kama_holsters(mats, clone_arm, body_bvh):
+    return _build_holsters_assembly(mats, clone_arm, body_bvh, with_kama=True, out_filename="clone_gear_kama_holsters.glb")
+
+
+def build_rigged_holsters(mats, clone_arm, body_bvh):
+    return _build_holsters_assembly(mats, clone_arm, body_bvh, with_kama=False, out_filename="clone_gear_holsters.glb")
+
+
+# ---------------------------------------------------------------------------
+# 13. ARTICULATED RANGEFINDER — COMBAT AIM / DOWN (Head — Captain Rex / ARC)
+#     Identical right ear-cap mounting hub & circular pivot hinge as rangefinder UP,
+#     pivoted ~95 deg forward & down so the beveled optical targeting viewfinder sits
+#     cleanly in front of the right visor eye with glowing cyan targeting reticle lens!
+# ---------------------------------------------------------------------------
+
+def build_rangefinder_down(mats):
+    objs = []
+    bm_m = bmesh.new()
+    bm_s = bmesh.new()
+    bm_leg = bmesh.new()
+    bm_gl = bmesh.new()
+    bm_led = bmesh.new()
+
+    # A. Exact Matching Right Ear-Cap Mounting Block & 28-Seg Pivot Hinge (matches clone_gear_rangefinder.glb!)
+    add_beveled_box(bm_m, (-0.132, 0.004, 1.662), (0.022, 0.042, 0.048), bevel=0.004, segs=2)
+    add_cylinder(bm_m, (-0.144, 0.004, 1.666), 0.015, 0.016, 0.016, segs=28, rot_euler=(0.0, math.pi * 0.5, 0.0))
+    add_cylinder(bm_s, (-0.153, 0.004, 1.666), 0.0075, 0.0085, 0.006, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+    add_beveled_box(bm_s, (-0.156, 0.004, 1.666), (0.003, 0.011, 0.0035), bevel=0.0006, segs=1)
+
+    # B. Tapered 2-Stage Telescoping Stalk Pivoted ~95 deg Forward-Downward along Right Temple!
+    #    Pivot (-0.147, 0.004, 1.666) -> Front elbow (-0.144, -0.156, 1.654) (clears right cheek by ~2.0cm!)
+    # Rear stage (thicker armored strut from pivot to mid-stalk sleeve)
+    add_beveled_box(bm_m, (-0.147, -0.040, 1.663), (0.010, 0.092, 0.014), bevel=0.0022, segs=2, rot_euler=(math.radians(4.2), 0.0, 0.0))
+    # Telescoping mid-stalk locking collar sleeve
+    add_beveled_box(bm_m, (-0.146, -0.088, 1.660), (0.014, 0.020, 0.017), bevel=0.0022, segs=2, rot_euler=(math.radians(4.2), 0.0, 0.0))
+    add_cylinder(bm_s, (-0.153, -0.088, 1.660), 0.0035, 0.0035, 0.004, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+    # Front tapered stalk arm to optical head clevis
+    add_beveled_box(bm_m, (-0.145, -0.125, 1.657), (0.008, 0.068, 0.011), bevel=0.0018, segs=2, rot_euler=(math.radians(4.2), 0.0, 0.0))
+    # Chamfered front elbow knuckle turning smoothly inward toward right eye!
+    add_beveled_box(bm_m, (-0.140, -0.158, 1.657), (0.020, 0.020, 0.018), bevel=0.0032, segs=2)
+
+    # C. Beveled Trapezoidal Optical Targeting Viewfinder (centered right in front of Clone's right T-visor eye!)
+    #    Right T-visor eye sits at X ≈ -0.068, Y ≈ -0.115, Z ≈ 1.666 -> Viewfinder sits cleanly at Y = -0.158 (4.3cm clearance!)
+    # Main optical housing body (spanning X = -0.136 .. -0.044)
+    add_beveled_box(bm_m, (-0.090, -0.158, 1.662), (0.092, 0.032, 0.028), bevel=0.0042, segs=3)
+    # Overhanging chamfered top sun-glare visor hood
+    add_beveled_box(bm_m, (-0.082, -0.165, 1.676), (0.078, 0.036, 0.008), bevel=0.0022, segs=2, rot_euler=(0.14, 0.0, 0.0))
+    # Stepped front objective bezel frame around the main optical sensor
+    add_beveled_box(bm_m, (-0.070, -0.174, 1.662), (0.044, 0.012, 0.022), bevel=0.0024, segs=2)
+    # Contoured rear eye-cup shroud facing back toward the Clone's right visor eye (Y = -0.141)
+    add_beveled_box(bm_m, (-0.068, -0.142, 1.662), (0.038, 0.012, 0.022), bevel=0.0024, segs=2)
+    # Twin fine micro-vent fins on outer viewfinder cheek + silver telemetry dial
+    for k in range(3):
+        add_beveled_box(bm_m, (-0.118 + k * 0.008, -0.175, 1.662), (0.0035, 0.005, 0.014), bevel=0.0006, segs=1)
+    add_cylinder(bm_s, (-0.044, -0.158, 1.662), 0.0065, 0.0072, 0.006, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+
+    # Subtle LegionAccent painted identification stripe on the top hood of the viewfinder!
+    add_beveled_box(bm_leg, (-0.088, -0.160, 1.681), (0.056, 0.020, 0.004), bevel=0.001, segs=2, rot_euler=(0.10, 0.0, 0.0))
+
+    # D. Recessed Glossy Dark Optical Aperture + Glowing Subtle Cyan Targeting Reticle Lens!
+    # Front dark mirror optical glass window + 24-seg circular range-laser lens
+    add_beveled_box(bm_gl, (-0.070, -0.180, 1.662), (0.034, 0.004, 0.014), bevel=0.0008, segs=1)
+    add_cylinder(bm_gl, (-0.102, -0.175, 1.662), 0.0075, 0.0075, 0.005, segs=24, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    # Front cyan holographic targeting reticle bar + rear eye-facing glowing cyan targeting HUD lens!
+    add_beveled_box(bm_led, (-0.070, -0.1825, 1.662), (0.022, 0.0025, 0.0045), bevel=0.0004, segs=1)
+    add_cylinder(bm_led, (-0.102, -0.178, 1.662), 0.0032, 0.0032, 0.002, segs=24, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+    add_beveled_box(bm_led, (-0.068, -0.1355, 1.662), (0.028, 0.0025, 0.012), bevel=0.0006, segs=1)
+
+    objs.append(finalize_mesh(bm_m, "RangefinderDown_StalkAndHead", mats["gunmetal"], smooth=True))
+    objs.append(finalize_mesh(bm_s, "RangefinderDown_SilverHardware", mats["silver_metal"], smooth=True))
+    objs.append(finalize_mesh(bm_leg, "RangefinderDown_LegionTrim", mats["legion_accent"], smooth=True, auto_uv_scale=5.0))
+    objs.append(finalize_mesh(bm_gl, "RangefinderDown_OpticGlass", mats["optic_glass"], smooth=False))
+    objs.append(finalize_mesh(bm_led, "RangefinderDown_ReticleLED", mats["sensor_led"], smooth=False))
+
+    export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_rangefinder_down.glb"))
+    return objs
+
+
+# ---------------------------------------------------------------------------
+# 14. CLONE WARS JT-12 REPUBLIC JETPACK (Spine2 — Captain Rex / 501st Jet Trooper!)
+#     Contoured central fuel tank cylinder (>=32 segs) w/ ogive launch cap & dorsal fin,
+#     twin angled side propellant tanks (>=32 segs), chamfered upper fairing cowl with
+#     LegionAccent painted top panels, heat-vent louvers, flush dorsal mounting harness
+#     brackets against the Clone backplate, and twin beveled gimbaled thrust nozzles!
+# ---------------------------------------------------------------------------
+
+def build_jt12_jetpack(mats, body_bvh):
+    objs = []
+    bm_white = bmesh.new()
+    bm_leg = bmesh.new()
+    bm_metal = bmesh.new()
+    bm_silver = bmesh.new()
+    bm_soot = bmesh.new()
+    bm_led = bmesh.new()
+
+    # Backplate maxY sits at +0.168 (Z=1.22) .. +0.197 (Z=1.30..1.38) .. +0.148 (Z=1.44).
+    # Mounting cradle hugs Y = +0.175..+0.210 cleanly BELOW any Pauldron rear collar (Z<=1.44)!
+
+    # A. Flush Dorsal Magnetic Mounting Harness & Backplate Cradle Brackets (Gunmetal)
+    add_beveled_box(bm_metal, (0.0, 0.202, 1.305), (0.215, 0.036, 0.210), bevel=0.006, segs=2)
+    for sx in (-1.0, 1.0):
+        # Upper dorsal magnetic docking hooks hugging upper backplate ribs
+        add_beveled_box(bm_metal, (sx * 0.088, 0.186, 1.402), (0.038, 0.048, 0.036), bevel=0.005, segs=2, rot_euler=(0.24, 0.0, 0.0))
+        # Lower backplate stabilizer clamp feet hugging lower backplate curve
+        add_beveled_box(bm_metal, (sx * 0.092, 0.180, 1.198), (0.042, 0.046, 0.034), bevel=0.005, segs=2, rot_euler=(-0.22, 0.0, 0.0))
+        # Side retention harness lug brackets
+        add_beveled_box(bm_metal, (sx * 0.132, 0.212, 1.298), (0.022, 0.034, 0.072), bevel=0.004, segs=2)
+
+    # B. Contoured Central Fuel Tank Cylinder (32 radial segs!) + Aerodynamic Launch Cap & Dorsal Fin
+    #    Centered at X=0.0, Y=0.272, Z=1.158..1.472
+    center_tank_prof = [
+        (0.018, 1.148),
+        (0.036, 1.160),
+        (0.044, 1.185),
+        (0.046, 1.260),
+        (0.048, 1.385),
+        (0.045, 1.448),
+        (0.036, 1.470),
+    ]
+    add_lathe_profile(bm_white, center_tank_prof, segs=32, matrix=Matrix.Translation(Vector((0.0, 0.272, 0.0))))
+
+    # Iconic JT-12 Upper Aerodynamic Launch Cap / Warhead Tip (32 segs!) + Brushed Silver Tip + Dorsal Fin
+    cap_prof = [
+        (0.037, 1.466),
+        (0.035, 1.482),
+        (0.028, 1.504),
+        (0.018, 1.524),
+        (0.008, 1.536),
+        (0.003, 1.542),
+    ]
+    add_lathe_profile(bm_metal, cap_prof, segs=32, matrix=Matrix.Translation(Vector((0.0, 0.272, 0.0))))
+    # Machined silver collar flange at base of launch cap + LegionAccent cap stripe + beacon tip
+    add_cylinder(bm_silver, (0.0, 0.272, 1.470), 0.041, 0.041, 0.010, segs=32)
+    add_lathe_profile(bm_leg, [(0.0365, 1.476), (0.0355, 1.490)], segs=32, matrix=Matrix.Translation(Vector((0.0, 0.272, 0.0))), cap_bot=False, cap_top=False)
+    add_cylinder(bm_silver, (0.0, 0.272, 1.541), 0.005, 0.007, 0.010, segs=24)
+    # Sleek rear vertical dorsal stabilizer fin along top of central tank
+    add_beveled_box(bm_white, (0.0, 0.312, 1.476), (0.012, 0.036, 0.072), bevel=0.0025, segs=2, rot_euler=(0.28, 0.0, 0.0))
+    # Central tank mid compression clamp band & bottom auxiliary vent port (32 segs!)
+    add_cylinder(bm_metal, (0.0, 0.272, 1.392), 0.0505, 0.0505, 0.014, segs=32)
+    add_cylinder(bm_metal, (0.0, 0.272, 1.150), 0.022, 0.018, 0.018, segs=28)
+
+    # C. Twin Angled Side Propellant Tanks (32 radial segs each, subtle 4.5 deg outward aerodynamic V-rake!)
+    side_tank_prof = [
+        (0.022, -0.145),
+        (0.034, -0.128),
+        (0.037, -0.060),
+        (0.038,  0.065),
+        (0.035,  0.112),
+        (0.028,  0.134),
+        (0.016,  0.148),
+        (0.004,  0.153),
+    ]
+    for sx in (-1.0, 1.0):
+        tank_mat = Matrix.Translation(Vector((sx * 0.106, 0.264, 1.312))) @ Euler((0.02, sx * 0.075, 0.0), "XYZ").to_matrix().to_4x4()
+        add_lathe_profile(bm_white, side_tank_prof, segs=32, matrix=tank_mat)
+        # Machined gunmetal tank pressure collar rings + upper cap flange (32 segs!)
+        for z_ring in (-0.112, 0.005, 0.098):
+            ring_m = tank_mat @ Matrix.Translation(Vector((0.0, 0.0, z_ring)))
+            add_lathe_profile(bm_metal, [(0.0398, -0.006), (0.0410, 0.0), (0.0398, 0.006)], segs=32, matrix=ring_m, cap_bot=False, cap_top=False)
+        # LegionAccent painted circumferential stripe band around upper propellant tank!
+        leg_band_m = tank_mat @ Matrix.Translation(Vector((0.0, 0.0, 0.052)))
+        add_lathe_profile(bm_leg, [(0.0392, -0.024), (0.0398, 0.0), (0.0392, 0.024)], segs=32, matrix=leg_band_m, cap_bot=False, cap_top=False)
+        # External metallic fuel-feed crossover conduit bridging side tank into central fuel tank (24 segs!)
+        add_cylinder(bm_silver, (sx * 0.062, 0.278, 1.372), 0.0075, 0.0075, 0.072, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+        add_cylinder(bm_metal,  (sx * 0.062, 0.268, 1.212), 0.0085, 0.0085, 0.076, segs=24, rot_euler=(0.0, math.pi * 0.5, 0.0))
+
+    # D. Chamfered Upper Fairing Cowl & Armored Fuselage Shroud with LegionAccent Painted Top Panels!
+    #    Multi-station chamfered trapezoidal fuselage hull bridging central & side tanks seamlessly!
+    cowl_stations = [
+        # z,     half_w, y_front, y_back
+        (1.198,  0.112,  0.212,   0.296),
+        (1.235,  0.132,  0.214,   0.312),
+        (1.335,  0.140,  0.215,   0.316),
+        (1.415,  0.132,  0.210,   0.304),
+        (1.448,  0.102,  0.205,   0.286),
+    ]
+    c_rings = []
+    for (zc, hw, yf, yb) in cowl_stations:
+        ch = 0.018
+        pts = [
+            (-hw + ch, yf, zc), (hw - ch, yf, zc),
+            (hw, yf + ch, zc),  (hw, yb - ch, zc),
+            (hw - ch, yb, zc),  (-hw + ch, yb, zc),
+            (-hw, yb - ch, zc), (-hw, yf + ch, zc),
+        ]
+        c_rings.append([bm_white.verts.new(Vector(p)) for p in pts])
+    for i in range(len(c_rings) - 1):
+        r0, r1 = c_rings[i], c_rings[i + 1]
+        for k in range(8):
+            kn = (k + 1) % 8
+            bm_white.faces.new([r0[k], r0[kn], r1[kn], r1[k]])
+    bm_white.faces.new(list(reversed(c_rings[0])))
+    bm_white.faces.new(c_rings[-1])
+
+    # Chamfered Top Intake Cowls & Raised Beveled LegionAccent Painted Top Fairing Panels!
+    for sx in (-1.0, 1.0):
+        # White beveled aerodynamic shoulder-intake shroud
+        add_beveled_box(bm_white, (sx * 0.072, 0.258, 1.432), (0.074, 0.076, 0.036), bevel=0.007, segs=3, rot_euler=(0.30, sx * -0.18, 0.0))
+        # Raised beveled LegionAccent painted upper fairing wing panel (dynamically tinted by Legion!)
+        add_beveled_box(bm_leg, (sx * 0.074, 0.264, 1.448), (0.064, 0.062, 0.012), bevel=0.0032, segs=2, rot_euler=(0.32, sx * -0.18, 0.0))
+        # Bold angled LegionAccent rear-body tactical armor flank plates
+        add_beveled_box(bm_leg, (sx * 0.076, 0.316, 1.356), (0.056, 0.016, 0.072), bevel=0.0032, segs=2, rot_euler=(-0.10, sx * -0.06, 0.0))
+        # Recessed rear pressure-gauge dial bezel (24 segs!)
+        add_cylinder(bm_metal,  (sx * 0.076, 0.319, 1.258), 0.014, 0.016, 0.010, segs=24, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+        add_cylinder(bm_silver, (sx * 0.076, 0.324, 1.258), 0.009, 0.009, 0.004, segs=24, rot_euler=(math.pi * 0.5, 0.0, 0.0))
+
+    # Central LegionAccent dorsal crest shield plate on rear central tank
+    add_beveled_box(bm_leg, (0.0, 0.322, 1.368), (0.044, 0.014, 0.068), bevel=0.003, segs=2, rot_euler=(-0.08, 0.0, 0.0))
+
+    # E. Rear Heat Exhaust Louver Bank & Telemetry Status Strip (Gunmetal + Cyan LED)
+    add_beveled_box(bm_metal, (0.0, 0.316, 1.262), (0.082, 0.018, 0.108), bevel=0.0035, segs=2)
+    for k in range(6):
+        add_beveled_box(bm_metal, (0.0, 0.325, 1.222 + k * 0.0155), (0.068, 0.010, 0.007), bevel=0.0014, segs=2, rot_euler=(0.40, 0.0, 0.0))
+    # Subtle glowing cyan thruster telemetry status indicator bar
+    add_beveled_box(bm_led, (0.0, 0.330, 1.325), (0.026, 0.004, 0.006), bevel=0.0008, segs=1)
+
+    # F. Twin Beveled Bottom Gimbaled Thrust Nozzles (32 radial segs, spherical gimbals + recessed scorched exhaust cones!)
+    nozzle_outer_prof = [
+        (0.036, -0.066),  # Flared bottom exhaust rim outer edge
+        (0.038, -0.062),  # Beveled cooling lip ridge
+        (0.034, -0.046),
+        (0.027, -0.026),  # Throat waist
+        (0.030, -0.014),  # Upper throttle collar
+        (0.025,  0.002),  # Gimbal neck
+    ]
+    nozzle_inner_prof = [
+        (0.032, -0.066),  # Inner wall at exit lip (4mm real wall thickness!)
+        (0.024, -0.036),
+        (0.018, -0.016),
+        (0.003, -0.028),  # Central pointed thrust-vectoring igniter cone!
+    ]
+    for sx in (-1.0, 1.0):
+        gimbal_pos = Vector((sx * 0.104, 0.268, 1.174))
+        # Spherical metallic gimbal ball-joint seated inside lower tank socket (28 segs!)
+        ret_sp = bmesh.ops.create_uvsphere(bm_metal, u_segments=28, v_segments=16, radius=0.026)
+        bmesh.ops.translate(bm_metal, verts=ret_sp["verts"], vec=gimbal_pos)
+
+        # Angled thrust nozzle bell (~8 deg outward & ~6 deg rearward vectoring!)
+        noz_mat = Matrix.Translation(gimbal_pos) @ Euler((math.radians(-6.5), sx * math.radians(-8.5), 0.0), "XYZ").to_matrix().to_4x4()
+        add_lathe_profile(bm_metal, nozzle_outer_prof, segs=32, matrix=noz_mat, cap_bot=False, cap_top=True)
+        # Real beveled exhaust rim ring connecting outer & inner nozzle walls + brushed silver cooling collar!
+        rim_prof = [
+            (0.032, -0.066),
+            (0.036, -0.066),
+            (0.037, -0.063),
+            (0.032, -0.063),
+        ]
+        add_lathe_profile(bm_silver, rim_prof, segs=32, matrix=noz_mat, cap_bot=False, cap_top=False)
+        add_lathe_profile(bm_silver, [(0.0315, -0.022), (0.0332, -0.017), (0.0315, -0.012)], segs=32, matrix=noz_mat, cap_bot=False, cap_top=False)
+        # Deeply recessed dark scorched metallic exhaust cone interior + injector spike!
+        add_lathe_profile(bm_soot, nozzle_inner_prof, segs=32, matrix=noz_mat, cap_bot=False, cap_top=True)
+
+    objs.append(finalize_mesh(bm_white, "JT12_PlastoidHull", mats["plastoid"], smooth=True, auto_uv_scale=2.8))
+    objs.append(finalize_mesh(bm_leg, "JT12_LegionPanels", mats["legion_accent"], smooth=True, auto_uv_scale=3.2))
+    objs.append(finalize_mesh(bm_metal, "JT12_ThrustersAndHardware", mats["gunmetal"], smooth=True))
+    objs.append(finalize_mesh(bm_silver, "JT12_SilverTrim", mats["silver_metal"], smooth=True))
+    objs.append(finalize_mesh(bm_soot, "JT12_ExhaustInteriors", mats["exhaust_soot"], smooth=True))
+    objs.append(finalize_mesh(bm_led, "JT12_TelemetryLED", mats["sensor_led"], smooth=False))
+
+    export_objects_glb(objs, os.path.join(OUT_DIR, "clone_gear_jetpack.glb"))
+    return objs
+
+
+# ---------------------------------------------------------------------------
+# Helper: Apply Captain Rex (Pattern 7) Markings onto Clone Preview for Audit Renders
+# ---------------------------------------------------------------------------
+
+def apply_rex_preview_textures():
+    mod_dir = os.path.join(REPO, "assets", "characters", "clone_modular")
+    req = [
+        "clone_shiny_armor_bc.png", "clone_shiny_helmet_bc.png",
+        "clone_armor_part_wear.png", "clone_helmet_wear.png",
+        "clone_helmet_masks_b.png", "clone_torso_masks_b.png", "clone_legs_masks_b.png",
+    ]
+    if not all(os.path.exists(os.path.join(mod_dir, f)) for f in req):
+        return
+    shiny_a = np.asarray(Image.open(os.path.join(mod_dir, "clone_shiny_armor_bc.png")).convert("RGB"), np.float32) / 255.0
+    shiny_h = np.asarray(Image.open(os.path.join(mod_dir, "clone_shiny_helmet_bc.png")).convert("RGB"), np.float32) / 255.0
+    pw_a = np.asarray(Image.open(os.path.join(mod_dir, "clone_armor_part_wear.png")).convert("RGBA"), np.float32) / 255.0
+    pw_h = np.asarray(Image.open(os.path.join(mod_dir, "clone_helmet_wear.png")).convert("RGBA"), np.float32) / 255.0
+    hm_b = np.asarray(Image.open(os.path.join(mod_dir, "clone_helmet_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    tm_b = np.asarray(Image.open(os.path.join(mod_dir, "clone_torso_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    lm_b = np.asarray(Image.open(os.path.join(mod_dir, "clone_legs_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+
+    rex_blue = (0.08, 0.30, 0.68)
+
+    def paint_l(base, mask, col, wear, paintable):
+        luma = 0.299 * base[:, :, 0] + 0.587 * base[:, :, 1] + 0.114 * base[:, :, 2]
+        ao = np.clip(luma / 0.80, 0.25, 1.12)
+        eff = np.clip(mask * paintable * (1.0 - wear * 0.42), 0.0, 1.0)[:, :, None]
+        return base * (1.0 - eff) + np.array(col, np.float32)[None, None, :] * ao[:, :, None] * eff
+
+    comp_h = paint_l(shiny_h, hm_b[:, :, 2], rex_blue, pw_h[:, :, 2], pw_h[:, :, 3])
+    comp_a = paint_l(shiny_a, tm_b[:, :, 2] * pw_a[:, :, 0], rex_blue, pw_a[:, :, 2], pw_a[:, :, 3])
+    comp_a = paint_l(comp_a, lm_b[:, :, 2] * pw_a[:, :, 1], rex_blue, pw_a[:, :, 2], pw_a[:, :, 3])
+
+    p_h = os.path.join(TEX_TMP_DIR, "_rex_audit_helmet.png")
+    p_a = os.path.join(TEX_TMP_DIR, "_rex_audit_armor.png")
+    Image.fromarray((np.clip(comp_h, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(p_h)
+    Image.fromarray((np.clip(comp_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(p_a)
+
+    for mat_name, img_p in [("Clone_501st_Helmet", p_h), ("Clone_501st_Armor", p_a)]:
+        mat = bpy.data.materials.get(mat_name)
+        if not mat or not mat.use_nodes:
+            continue
+        for n in mat.node_tree.nodes:
+            if n.type == "TEX_IMAGE" and n.image and ("_bc" in n.image.name.lower() or "albedo" in n.image.name.lower()):
+                n.image = bpy.data.images.load(img_p, check_existing=False)
+                break
+
+
+# ---------------------------------------------------------------------------
+# Multi-Angle EEVEE Film-Reference Studio Audit Sheet (4x2 Captain Rex & Gear Showcase)
 # ---------------------------------------------------------------------------
 
 def render_gear_audit_sheet(gear_groups):
+    apply_rex_preview_textures()
     scene = bpy.context.scene
     scene.render.engine = "BLENDER_EEVEE"
-    scene.render.resolution_x = 720
-    scene.render.resolution_y = 720
+    scene.render.resolution_x = 760
+    scene.render.resolution_y = 760
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.exposure = 0.30
 
@@ -1366,6 +2585,7 @@ def render_gear_audit_sheet(gear_groups):
     add_area("KeyFront", (1.8, -2.2, 2.2), (62, 0, 38), 260, (1.0, 0.97, 0.94), 1.6)
     add_area("KeyBack", (-1.8, 2.4, 2.1), (62, 0, -142), 260, (1.0, 0.96, 0.90), 1.6)
     add_area("RimBlue", (2.0, 1.6, 1.8), (72, 0, 130), 140, (0.55, 0.78, 1.0), 1.5)
+    add_area("SideFill", (-2.2, -0.4, 1.2), (76, 0, -80), 115, (0.85, 0.92, 1.0), 1.8)
 
     cam_d = bpy.data.cameras.new("AuditCam")
     cam_d.lens = 58.0
@@ -1386,14 +2606,14 @@ def render_gear_audit_sheet(gear_groups):
                 o.hide_viewport = not vis
 
     shots = [
-        ("1. CODY COMMANDER VISOR (FRONT)", ["sun_visor"], (0.00, -0.76, 1.69), (0.0, -0.02, 1.66)),
-        ("2. CODY COMMANDER VISOR (3/4)", ["sun_visor"], (-0.54, -0.58, 1.72), (0.0, -0.02, 1.66)),
-        ("3. SNIPER VISOR DOWN (3/4)", ["sniper_visor"], (0.50, -0.58, 1.70), (0.0, -0.03, 1.66)),
-        ("4. SNIPER VISOR UP (3/4)", ["macrobinoculars"], (-0.48, -0.58, 1.73), (0.0, -0.03, 1.68)),
-        ("5. OFFICER PAULDRON (CLOSE-UP)", ["pauldron_officer"], (0.00, -0.98, 1.50), (0.0, -0.02, 1.44)),
-        ("6. HEAVY PAULDRON (CLOSE-UP)", ["pauldron_heavy"], (0.00, -1.04, 1.50), (0.0, -0.02, 1.44)),
-        ("7. COMMANDER LOADOUT (FRONT)", ["sun_visor", "pauldron_officer", "kama", "backpack"], (0.52, -2.55, 1.18), (0.0, 0.0, 1.00)),
-        ("8. SNIPER LOADOUT (FRONT)", ["sniper_visor", "pauldron_heavy", "kama", "comms_pack"], (-0.48, -2.55, 1.18), (0.0, 0.0, 1.00)),
+        ("1. CAPTAIN REX FULL KIT (3/4 FRONT)", ["pauldron_rex", "rangefinder", "kama_holsters"], (0.56, -2.68, 1.24), (0.0, 0.0, 1.05)),
+        ("2. REX PAULDRON & POUCH (CLOSE-UP)", ["pauldron_rex"], (0.16, -0.96, 1.58), (0.03, -0.02, 1.40)),
+        ("3. RANGEFINDER DOWN (CLOSE-UP 3/4)", ["rangefinder_down"], (-0.42, -0.62, 1.70), (-0.04, -0.06, 1.66)),
+        ("4. KAMA + DUAL DC-17 HOLSTERS", ["kama_holsters"], (0.64, -1.16, 0.86), (0.02, -0.02, 0.74)),
+        ("5. STANDALONE DUAL DC-17 HOLSTERS", ["holsters"], (-0.64, -1.12, 0.86), (-0.02, -0.02, 0.76)),
+        ("6. JT-12 REPUBLIC JETPACK (REAR 3/4)", ["jetpack", "pauldron_rex"], (-0.62, 1.16, 1.42), (0.0, 0.24, 1.30)),
+        ("7. JETPACK + REX KIT (SIDE PROFILE)", ["pauldron_rex", "rangefinder_down", "kama_holsters", "jetpack"], (-1.85, -0.35, 1.22), (0.0, 0.04, 1.08)),
+        ("8. REX AERIAL LOADOUT (FULL 3/4)", ["pauldron_rex", "rangefinder_down", "kama_holsters", "jetpack"], (-0.62, -2.68, 1.24), (0.0, 0.0, 1.05)),
     ]
 
     tiles = []
@@ -1412,14 +2632,14 @@ def render_gear_audit_sheet(gear_groups):
         cx = (idx % 4) * w
         cy = (idx // 4) * h
         sheet.paste(im, (cx, cy))
-        draw.rectangle([cx + 14, cy + 14, cx + 410, cy + 48], fill=(10, 14, 24))
+        draw.rectangle([cx + 14, cy + 14, cx + 445, cy + 48], fill=(10, 14, 24))
         draw.text((cx + 24, cy + 23), title, fill=(238, 224, 198))
     sheet.save(RENDER_OUT, optimize=True)
-    print("[Gear] Saved 4x2 film-reference gear audit sheet:", RENDER_OUT)
+    print("[Gear] Saved 4x2 Captain Rex & Clone Wars gear audit sheet:", RENDER_OUT)
 
 
 def main():
-    print("[Gear] Generating 1024px Battlefront II PBR textures ...")
+    print("[Gear] Generating 1024px/512px Battlefront II PBR textures ...")
     tex = generate_gear_textures()
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1430,6 +2650,9 @@ def main():
         if o.type == "ARMATURE":
             clone_arm = o
             break
+
+    print("[Gear] Building exact Clone_P2_Armor BVHTree for zero-clipping clearance ...")
+    body_bvh = build_clone_body_bvh()
 
     mats = create_material_library(tex)
     gear_groups = {}
@@ -1442,6 +2665,12 @@ def main():
     gear_groups["kama"] = build_rigged_kama(mats, clone_arm)
     gear_groups["pauldron_officer"] = build_officer_pauldron(mats)
     gear_groups["pauldron_heavy"] = build_heavy_pauldron(mats)
+    # 5 New Film-Reference Captain Rex & Clone Wars Gear GLBs:
+    gear_groups["pauldron_rex"] = build_rex_pauldron(mats, body_bvh)
+    gear_groups["kama_holsters"] = build_rigged_kama_holsters(mats, clone_arm, body_bvh)
+    gear_groups["holsters"] = build_rigged_holsters(mats, clone_arm, body_bvh)
+    gear_groups["rangefinder_down"] = build_rangefinder_down(mats)
+    gear_groups["jetpack"] = build_jt12_jetpack(mats, body_bvh)
 
     if "--render" in sys.argv:
         render_gear_audit_sheet(gear_groups)
@@ -1450,7 +2679,7 @@ def main():
     import shutil
     if os.path.exists(TEX_TMP_DIR):
         shutil.rmtree(TEX_TMP_DIR, ignore_errors=True)
-    print("[Gear] Completed all 9 film-grade Clone Trooper modular gear GLBs.")
+    print("[Gear] Completed all 14 film-grade Clone Trooper modular gear GLBs.")
 
 
 if __name__ == "__main__":

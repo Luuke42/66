@@ -8,14 +8,14 @@ with the base armor/helmet albedo maps, and generates:
   3. assets/characters/clone_modular/clone_armor_part_wear.png (R=Torso, G=Legs, B=Battlefront II chipping/wear, A=Paintable)
   4. assets/characters/clone_modular/clone_helmet_wear.png     (R=Helmet, G=1, B=Battlefront II chipping/wear, A=Paintable)
   5. assets/characters/clone_modular/clone_helmet_masks_a.png  (R=501st, G=Shock Guard, B=212th, A=41st)
-  6. assets/characters/clone_modular/clone_helmet_masks_b.png  (R=Commander/ARC, G=Wolfpack/Veteran)
+  6. assets/characters/clone_modular/clone_helmet_masks_b.png  (R=Commander/Bly, G=Wolfpack/Veteran, B=Captain Rex, A=ARC Trooper)
   7. assets/characters/clone_modular/clone_torso_masks_a.png   (R=501st, G=Shock Guard, B=212th, A=41st)
-  8. assets/characters/clone_modular/clone_torso_masks_b.png   (R=Commander/Officer, G=Heavy Veteran)
+  8. assets/characters/clone_modular/clone_torso_masks_b.png   (R=Commander/Officer, G=Heavy Veteran, B=Captain Rex, A=ARC Trooper)
   9. assets/characters/clone_modular/clone_legs_masks_a.png    (R=501st, G=Shock Guard, B=212th, A=41st)
- 10. assets/characters/clone_modular/clone_legs_masks_b.png    (R=Commander/ARC, G=Heavy Veteran)
+ 10. assets/characters/clone_modular/clone_legs_masks_b.png    (R=Commander/Bly, G=Heavy Veteran, B=Captain Rex, A=ARC Trooper)
 
-Also renders a 6-tile Battlefront II visual audit sheet (_renders/clone_legions_sheet.png) in Blender EEVEE
-showing Shiny, 501st, Coruscant Guard, 212th, 41st, and Commander side-by-side for visual verification.
+Also renders an 8-tile Battlefront II visual audit sheet (_renders/clone_legions_sheet.png) in Blender EEVEE
+showing Shiny, 501st, Coruscant Guard, 212th, 41st, Commander, Captain Rex (CT-7567), and ARC Trooper side-by-side.
 """
 
 import os
@@ -330,6 +330,54 @@ def soft_band(val, lo, hi, feather=0.0025):
     return smoothstep(lo - feather, lo + feather, val) * (1.0 - smoothstep(hi - feather, hi + feather, val))
 
 
+def poly_mask_2d(px, py, pts, feather=0.0012):
+    """Exact anti-aliased 2D polygon SDF mask in vectorized NumPy for razor-sharp emblems (e.g. Jaig Eyes)."""
+    inside = np.zeros_like(px, dtype=bool)
+    min_d2 = np.full_like(px, 1e9, dtype=np.float32)
+    n = len(pts)
+    for i in range(n):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % n]
+        # Ray-cast winding test for inside/outside
+        cond = ((y0 > py) != (y1 > py)) & (px < (x1 - x0) * (py - y0) / ((y1 - y0) + 1e-12) + x0)
+        inside ^= cond
+        # Distance to segment
+        dx = x1 - x0
+        dy = y1 - y0
+        l2 = dx * dx + dy * dy + 1e-12
+        t = np.clip(((px - x0) * dx + (py - y0) * dy) / l2, 0.0, 1.0)
+        qx = x0 + t * dx
+        qy = y0 + t * dy
+        d2 = (px - qx) ** 2 + (py - qy) ** 2
+        min_d2 = np.minimum(min_d2, d2)
+    dist = np.sqrt(min_d2)
+    sdf = np.where(inside, dist, -dist)
+    return smoothstep(-feather, feather, sdf)
+
+
+def tally_cluster_2d(coord_along, coord_across, centers_along, half_w, across_lo, across_hi,
+                     slash=True, feather=0.0009):
+    """Draws crisp Captain Rex 5-kill tally marks (4 crisp bars + optional diagonal 5th strike-through)."""
+    m = np.zeros_like(coord_along, dtype=np.float32)
+    band_across = soft_band(coord_across, across_lo, across_hi, feather)
+    for c in centers_along:
+        m = np.maximum(m, soft_band(np.abs(coord_along - c), 0.0, half_w, feather) * band_across)
+    if slash and len(centers_along) >= 4:
+        a0 = centers_along[0] - half_w * 1.4
+        a1 = centers_along[-1] + half_w * 1.4
+        b0 = across_lo + (across_hi - across_lo) * 0.14
+        b1 = across_hi - (across_hi - across_lo) * 0.14
+        dx = a1 - a0
+        dy = b1 - b0
+        l2 = dx * dx + dy * dy + 1e-12
+        t = np.clip(((coord_along - a0) * dx + (coord_across - b0) * dy) / l2, 0.0, 1.0)
+        qx = a0 + t * dx
+        qy = b0 + t * dy
+        dist = np.sqrt((coord_along - qx) ** 2 + (coord_across - qy) ** 2)
+        m = np.maximum(m, 1.0 - smoothstep(half_w * 0.72, half_w * 0.72 + feather, dist))
+    return np.clip(m, 0.0, 1.0)
+
+
 def build_all_masks():
     print("[Markings] Loading clone_501st.glb ...")
     meshes = load_glb_meshes(CLONE_GLB)
@@ -459,17 +507,104 @@ def build_all_masks():
     hm_wolf_fin = soft_band(ahx, 0.0, 0.016, 0.0018) * smoothstep(1.740, 1.748, hy)
     hm_wolf = np.clip(np.maximum.reduce([hm_wolf_arch, hm_wolf_cheek, hm_wolf_fin]), 0.0, 1.0) * h_valid
 
+    # 7. Captain Rex (CT-7567 — Sketchfab / Clone Wars / Ahsoka Phase I/II Welded Hybrid Helmet!):
+    #    Iconic twin Jaig Eyes shrieker-hawk forehead crests, Phase I/II welded brow & recessed cheek trim,
+    #    center chin-bridge stripe, rear mohawk crest, and unobstructed side-dome kill-tally hash clusters!
+    je_u = ahx
+    je_v = (hy - 1.703) + np.maximum(0.0, 0.105 - hz) * 0.22
+    je_front = smoothstep(0.032, 0.048, hz) * soft_band(hy, 1.705, 1.786, 0.0018)
+    # Upper sweeping Mandalorian hawk-brow horn arch (razor-crisp inner dip, fierce outward temple sweep!)
+    jaig_brow_poly = [
+        (0.009, 0.008),
+        (0.011, 0.036),
+        (0.020, 0.054),
+        (0.040, 0.064),
+        (0.066, 0.056),
+        (0.084, 0.034),
+        (0.070, 0.041),
+        (0.045, 0.049),
+        (0.027, 0.041),
+        (0.020, 0.023),
+        (0.018, 0.007),
+    ]
+    # Inner fierce angled hawk-eye core teardrop nestled cleanly inside the brow arch with crisp white halo
+    jaig_eye_poly = [
+        (0.026, 0.011),
+        (0.032, 0.030),
+        (0.048, 0.038),
+        (0.068, 0.027),
+        (0.075, 0.017),
+        (0.055, 0.016),
+        (0.039, 0.009),
+    ]
+    # Crisp lower-outer feathered flick accentuating the hawk-eye sweep
+    jaig_flick_poly = [
+        (0.050, 0.004),
+        (0.074, 0.010),
+        (0.084, 0.022),
+        (0.070, 0.015),
+    ]
+    hm_rex_jaig = np.maximum.reduce([
+        poly_mask_2d(je_u, je_v, jaig_brow_poly, feather=0.0009),
+        poly_mask_2d(je_u, je_v, jaig_eye_poly, feather=0.0009),
+        poly_mask_2d(je_u, je_v, jaig_flick_poly, feather=0.0008),
+    ]) * je_front
+    # Welded Phase I/II blue brow-rim stripe hugging tightly above the black brow band
+    hm_rex_brow = soft_band(hy, 1.696, 1.705, 0.0014) * soft_band(ahx, 0.0, 0.098, 0.002) * smoothstep(0.015, 0.030, hz)
+    # Sleek recessed cheek flank wedges (hug upper recessed cheek wall cleanly — stay ABOVE the cheek-vent slots!)
+    rex_cheek_bot = 1.594 + np.clip((0.090 - ahx) * 0.42, 0.0, 0.022)
+    rex_cheek_top = 1.632 + np.clip((ahx - 0.056) * 0.65, 0.0, 0.032)
+    hm_rex_cheeks = (
+        soft_band(ahx, 0.056, 0.104, 0.0018)
+        * smoothstep(rex_cheek_bot - 0.0018, rex_cheek_bot + 0.0018, hy)
+        * (1.0 - smoothstep(rex_cheek_top - 0.0018, rex_cheek_top + 0.0018, hy))
+        * smoothstep(0.028, 0.044, hz)
+    )
+    # Subtle welded cheek-tube upper seam accent + crisp center nose-bridge vertical stripe
+    hm_rex_weld = soft_band(hy, 1.576, 1.584, 0.0012) * soft_band(ahx, 0.032, 0.078, 0.0018) * smoothstep(0.072, 0.088, hz)
+    hm_rex_nose = soft_band(ahx, 0.0, 0.009, 0.0013) * soft_band(hy, 1.538, 1.598, 0.0018) * smoothstep(0.095, 0.108, hz)
+    # Mohawk crest stripe (starts cleanly behind the Jaig Eyes so forehead stays sharp!)
+    hm_rex_fin = soft_band(ahx, 0.0, 0.017, 0.0015) * smoothstep(1.744, 1.752, hy) * (1.0 - smoothstep(0.006, 0.024, hz))
+    # Iconic unobstructed side-dome kill-count tally hash clusters right on the bright white temple above the brow!
+    rex_dome_side = smoothstep(0.064, 0.078, ahx) * soft_band(hz, -0.036, 0.058, 0.004)
+    hm_rex_tally1 = tally_cluster_2d(hz, hy, [-0.022, -0.014, -0.006, 0.002], half_w=0.0018, across_lo=1.722, across_hi=1.745, slash=True, feather=0.0007)
+    hm_rex_tally2 = tally_cluster_2d(hz, hy, [0.014, 0.022, 0.030, 0.038], half_w=0.0018, across_lo=1.722, across_hi=1.745, slash=True, feather=0.0007)
+    # Secondary 5-kill tally cluster on the lower jaw cheek behind the cheek vents
+    rex_jaw_side = smoothstep(0.084, 0.096, ahx) * soft_band(hz, -0.048, 0.010, 0.004)
+    hm_rex_tally3 = tally_cluster_2d(hz, hy, [-0.034, -0.026, -0.018, -0.010], half_w=0.0018, across_lo=1.592, across_hi=1.615, slash=True, feather=0.0007)
+    hm_rex_tally = np.maximum.reduce([hm_rex_tally1 * rex_dome_side, hm_rex_tally2 * rex_dome_side, hm_rex_tally3 * rex_jaw_side])
+    hm_rex = np.clip(np.maximum.reduce([
+        hm_rex_jaig, hm_rex_brow, hm_rex_cheeks, hm_rex_weld, hm_rex_nose, hm_rex_fin, hm_rex_tally
+    ]), 0.0, 1.0) * h_valid
+
+    # 8. ARC Trooper (Fives / Echo — Elite Advanced Recon Commando Helmet!):
+    #    Twin parallel forehead crest stripes flanking a crisp white center ridge,
+    #    bold angular outer cheek wing plates, angular chin jaw accents & twin rear dome bands!
+    hm_arc_crest = soft_band(ahx, 0.017, 0.036, 0.0018) * smoothstep(1.702, 1.710, hy) * smoothstep(-0.085, -0.065, hz)
+    # Angular forward-swept cheek wing plates with crisp diagonal top bevel
+    arc_cheek_top = 1.622 + np.clip((ahx - 0.052) * 0.72, 0.0, 0.046)
+    hm_arc_cheeks = soft_band(ahx, 0.052, 0.114, 0.0020) * smoothstep(1.576, 1.584, hy) * (1.0 - smoothstep(arc_cheek_top - 0.002, arc_cheek_top + 0.002, hy)) * smoothstep(0.004, 0.024, hz)
+    # Angular jaw / chin wedge accents flanking the vocoder
+    arc_jaw_hi = 1.576 - np.clip((ahx - 0.028) * 0.35, 0.0, 0.022)
+    hm_arc_chin = soft_band(ahx, 0.026, 0.074, 0.0018) * smoothstep(1.532, 1.540, hy) * (1.0 - smoothstep(arc_jaw_hi - 0.002, arc_jaw_hi + 0.002, hy)) * smoothstep(0.068, 0.086, hz)
+    # Sleek center forehead diamond/chevron cleanly above brow between the twin stripes + rear vertical twin stripes
+    arc_mid_w = np.clip(0.010 - np.abs(hy - 1.724) * 0.55, 0.0, 0.010)
+    hm_arc_mid = (1.0 - smoothstep(arc_mid_w - 0.0014, arc_mid_w + 0.0014, ahx)) * soft_band(hy, 1.710, 1.740, 0.0016) * smoothstep(0.055, 0.072, hz)
+    hm_arc_rear = soft_band(ahx, 0.018, 0.040, 0.0020) * soft_band(hy, 1.585, 1.750, 0.0025) * smoothstep(-0.050, -0.070, hz)
+    hm_arc = np.clip(np.maximum.reduce([hm_arc_crest, hm_arc_cheeks, hm_arc_chin, hm_arc_mid, hm_arc_rear]), 0.0, 1.0) * h_valid
+
     hm_a = np.stack([
         dilate_mask(hm_501, h_cov, 5),
         dilate_mask(hm_shock, h_cov, 5),
         dilate_mask(hm_212, h_cov, 5),
         dilate_mask(hm_41, h_cov, 5),
     ], axis=2)
+    # Clamp Alpha channel (ARC) >= 1/255 so Godot's fix_alpha_border never modifies RGB (Cmd/Wolf/Rex)!
     hm_b = np.stack([
         dilate_mask(hm_cmd, h_cov, 5),
         dilate_mask(hm_wolf, h_cov, 5),
-        np.zeros((RES, RES), dtype=np.float32),
-        np.ones((RES, RES), dtype=np.float32),
+        dilate_mask(hm_rex, h_cov, 5),
+        np.clip(dilate_mask(hm_arc, h_cov, 5), 1.0 / 255.0, 1.0),
     ], axis=2)
     Image.fromarray((np.clip(hm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_helmet_masks_a.png"), optimize=True
@@ -544,6 +679,52 @@ def build_all_masks():
     tm_hvy_fore = forearm_zone * np.maximum(soft_band(abx, 0.445, 0.482, 0.0025), soft_band(abx, 0.535, 0.575, 0.0025))
     tm_hvy = np.clip(np.maximum.reduce([tm_hvy_chest, tm_hvy_back, tm_hvy_pauld, tm_hvy_bicep, tm_hvy_fore]), 0.0, 1.0) * t_valid
 
+    # 7. Captain Rex (CT-7567) Torso:
+    #    Classic 501st wide center chest-plate stripe with sleek inverted-Y lower notch, crisp shoulder bell stripes,
+    #    forearm cuff trim + kill-tally hash marks on upper chest & outer forearms, clean white abdomen!
+    rex_chest_outer = 0.036 + np.maximum(0.0, 1.278 - by) * 1.15
+    rex_chest_inner_cut = np.maximum(0.0, 1.252 - by) * 0.85
+    tm_rex_chest = (
+        chest_front
+        * (1.0 - smoothstep(rex_chest_outer - 0.0025, rex_chest_outer + 0.0025, abx))
+        * smoothstep(rex_chest_inner_cut - 0.0025, rex_chest_inner_cut + 0.0025, abx)
+        * soft_band(by, 1.206, 1.452, 0.0025)
+    )
+    # Keep upper center solid above the lower inverted-Y notch
+    tm_rex_chest = np.maximum(
+        tm_rex_chest,
+        chest_front * soft_band(abx, 0.0, 0.036, 0.0025) * soft_band(by, 1.248, 1.452, 0.0025)
+    )
+    # Subtle kill-count tally hash marks on upper chest flanks (visible beside diagonal pauldron strap!)
+    tm_rex_chest_tally = chest_front * tally_cluster_2d(
+        abx, by, [0.082, 0.093, 0.104, 0.115], half_w=0.0022, across_lo=1.356, across_hi=1.384, slash=True, feather=0.0010
+    )
+    tm_rex_back = chest_back * soft_band(abx, 0.0, 0.042, 0.0025) * soft_band(by, 1.215, 1.455, 0.003)
+    # Shoulder bell bold upper blue dome + crisp secondary lower stripe
+    tm_rex_pauld = pauldron_zone * np.maximum(smoothstep(1.366, 1.374, by), soft_band(by, 1.326, 1.344, 0.0022))
+    # Forearm wrist cuff trim + sleek top gauntlet stripe + outer forearm kill-tally marks
+    tm_rex_cuff = forearm_zone * soft_band(abx, 0.518, 0.572, 0.0022)
+    tm_rex_fore_tally = forearm_zone * tally_cluster_2d(
+        abx, by, [0.454, 0.465, 0.476, 0.487], half_w=0.0022, across_lo=1.155, across_hi=1.196, slash=True, feather=0.0010
+    ) * smoothstep(0.015, 0.035, bz)
+    tm_rex = np.clip(np.maximum.reduce([
+        tm_rex_chest, tm_rex_chest_tally, tm_rex_back, tm_rex_pauld, tm_rex_cuff, tm_rex_fore_tally
+    ]), 0.0, 1.0) * t_valid
+
+    # 8. ARC Trooper (Fives / Echo) Torso:
+    #    Broad angular double-stacked ARC tactical chest chevrons + full colored bicep/shoulder bands + crisp gauntlet cuffs!
+    arc_v1 = 1.330 + abx * 0.46
+    arc_v2 = 1.258 + abx * 0.46
+    tm_arc_chev1 = chest_front * soft_band(by - arc_v1, 0.0, 0.068, 0.0025) * soft_band(abx, 0.0, 0.168, 0.0028) * (1.0 - smoothstep(1.448, 1.456, by))
+    tm_arc_chev2 = chest_front * soft_band(by - arc_v2, 0.0, 0.036, 0.0024) * soft_band(abx, 0.0, 0.150, 0.0028)
+    tm_arc_back = chest_back * soft_band(abx, 0.030, 0.092, 0.0025) * soft_band(by, 1.220, 1.455, 0.003)
+    tm_arc_pauld = pauldron_zone * (1.0 - soft_band(by, 1.356, 1.374, 0.0022))
+    tm_arc_bicep = bicep_zone * soft_band(abx, 0.356, 0.456, 0.0025)
+    tm_arc_fore = forearm_zone * np.maximum(soft_band(abx, 0.440, 0.478, 0.0022), soft_band(abx, 0.514, 0.580, 0.0022))
+    tm_arc = np.clip(np.maximum.reduce([
+        tm_arc_chev1, tm_arc_chev2, tm_arc_back, tm_arc_pauld, tm_arc_bicep, tm_arc_fore
+    ]), 0.0, 1.0) * t_valid
+
     tm_a = np.stack([
         dilate_mask(tm_501, b_cov, 5),
         dilate_mask(tm_shock, b_cov, 5),
@@ -553,8 +734,8 @@ def build_all_masks():
     tm_b = np.stack([
         dilate_mask(tm_cmd, b_cov, 5),
         dilate_mask(tm_hvy, b_cov, 5),
-        np.zeros((RES, RES), dtype=np.float32),
-        np.ones((RES, RES), dtype=np.float32),
+        dilate_mask(tm_rex, b_cov, 5),
+        np.clip(dilate_mask(tm_arc, b_cov, 5), 1.0 / 255.0, 1.0),
     ], axis=2)
     Image.fromarray((np.clip(tm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_torso_masks_a.png"), optimize=True
@@ -614,6 +795,38 @@ def build_all_masks():
     lm_hvy_shin = shin_zone * np.maximum(soft_band(by, 0.185, 0.232, 0.0022), soft_band(by, 0.305, 0.352, 0.0022))
     lm_hvy = np.clip(np.maximum.reduce([lm_hvy_thigh, lm_hvy_knee, lm_hvy_shin]), 0.0, 1.0) * l_valid
 
+    # 7. Captain Rex (CT-7567) Legs:
+    #    Iconic vertical front-outer thigh stripes + bold front shin stripes + knee rim
+    #    + clustered horizontal kill-tally hash marks on the outer thighs and outer shins!
+    lm_rex_thigh = thigh_zone * soft_band(abx, 0.116, 0.152, 0.0022) * soft_band(by, 0.580, 0.858, 0.0025) * smoothstep(0.012, 0.028, bz)
+    lm_rex_thigh_tally = thigh_zone * tally_cluster_2d(
+        by, bz, [0.688, 0.703, 0.718, 0.733], half_w=0.0028, across_lo=-0.015, across_hi=0.042, slash=True, feather=0.0012
+    ) * smoothstep(0.160, 0.178, abx)
+    lm_rex_knee = knee_zone * soft_band(by, 0.482, 0.556, 0.0024)
+    lm_rex_shin = shin_zone * soft_band(np.abs(abx - 0.156), 0.0, 0.022, 0.0022) * soft_band(by, 0.155, 0.445, 0.0025) * smoothstep(0.015, 0.032, bz)
+    # Two stacked 5-kill horizontal hash clusters along the outer shins!
+    shin_outer = shin_zone * smoothstep(0.176, 0.192, abx) * soft_band(bz, -0.045, 0.048, 0.004)
+    lm_rex_shin_t1 = tally_cluster_2d(by, bz, [0.228, 0.242, 0.256, 0.270], half_w=0.0026, across_lo=-0.032, across_hi=0.022, slash=True, feather=0.0011)
+    lm_rex_shin_t2 = tally_cluster_2d(by, bz, [0.312, 0.326, 0.340, 0.354], half_w=0.0026, across_lo=-0.032, across_hi=0.022, slash=True, feather=0.0011)
+    lm_rex_shin_tally = np.maximum(lm_rex_shin_t1, lm_rex_shin_t2) * shin_outer
+    lm_rex = np.clip(np.maximum.reduce([
+        lm_rex_thigh, lm_rex_thigh_tally, lm_rex_knee, lm_rex_shin, lm_rex_shin_tally
+    ]), 0.0, 1.0) * l_valid
+
+    # 8. ARC Trooper (Fives / Echo) Legs:
+    #    Bold twin outer thigh racing bands + angular knee-pad trim + dual vertical shin panels!
+    lm_arc_thigh = thigh_zone * np.maximum(
+        soft_band(abx, 0.104, 0.128, 0.0022),
+        soft_band(abx, 0.144, 0.172, 0.0022)
+    ) * soft_band(by, 0.576, 0.865, 0.0025) * smoothstep(-0.010, 0.014, bz)
+    arc_knee_hi = 0.556 - np.abs(abx - 0.135) * 0.32
+    lm_arc_knee = knee_zone * smoothstep(0.474, 0.482, by) * (1.0 - smoothstep(arc_knee_hi - 0.002, arc_knee_hi + 0.002, by))
+    lm_arc_shin = shin_zone * np.maximum(
+        soft_band(np.abs(abx - 0.132), 0.0, 0.015, 0.0020),
+        soft_band(np.abs(abx - 0.178), 0.0, 0.016, 0.0020)
+    ) * soft_band(by, 0.150, 0.448, 0.0025) * smoothstep(0.004, 0.024, bz)
+    lm_arc = np.clip(np.maximum.reduce([lm_arc_thigh, lm_arc_knee, lm_arc_shin]), 0.0, 1.0) * l_valid
+
     lm_a = np.stack([
         dilate_mask(lm_501, b_cov, 5),
         dilate_mask(lm_shock, b_cov, 5),
@@ -623,8 +836,8 @@ def build_all_masks():
     lm_b = np.stack([
         dilate_mask(lm_cmd, b_cov, 5),
         dilate_mask(lm_hvy, b_cov, 5),
-        np.zeros((RES, RES), dtype=np.float32),
-        np.ones((RES, RES), dtype=np.float32),
+        dilate_mask(lm_rex, b_cov, 5),
+        np.clip(dilate_mask(lm_arc, b_cov, 5), 1.0 / 255.0, 1.0),
     ], axis=2)
     Image.fromarray((np.clip(lm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_legs_masks_a.png"), optimize=True
@@ -713,6 +926,8 @@ def render_legions_audit_sheet():
             return np.zeros((RES, RES), np.float32)
         if idx <= 4:
             return ma[:, :, idx - 1]
+        if idx == 8:
+            return np.clip((mb[:, :, 3] - 0.01) / 0.99, 0.0, 1.0)
         return mb[:, :, idx - 5]
 
     def paint_layer(base, mask, col_rgb, wear, paintable):
@@ -724,12 +939,14 @@ def render_legions_audit_sheet():
         return base * (1.0 - effective_m) + painted * effective_m
 
     presets = [
-        ("SHINY WHITE", 0, (0.92, 0.93, 0.91), 0, (0.92, 0.93, 0.91), 0, (0.92, 0.93, 0.91)),
-        ("501ST LEGION", 1, (0.09, 0.26, 0.62), 1, (0.09, 0.26, 0.62), 1, (0.09, 0.26, 0.62)),
-        ("CORUSCANT GUARD", 2, (0.64, 0.06, 0.09), 2, (0.64, 0.06, 0.09), 2, (0.64, 0.06, 0.09)),
-        ("212TH ATTACK", 3, (0.86, 0.46, 0.04), 3, (0.86, 0.46, 0.04), 3, (0.86, 0.46, 0.04)),
-        ("41ST ELITE CORPS", 4, (0.24, 0.42, 0.13), 4, (0.24, 0.42, 0.13), 4, (0.24, 0.42, 0.13)),
-        ("MODULAR MIX (CMD)", 5, (0.09, 0.26, 0.62), 5, (0.32, 0.35, 0.40), 5, (0.86, 0.46, 0.04)),
+        ("1. SHINY WHITE", 0, (0.92, 0.93, 0.91), 0, (0.92, 0.93, 0.91), 0, (0.92, 0.93, 0.91), False),
+        ("2. 501ST LEGION", 1, (0.09, 0.26, 0.62), 1, (0.09, 0.26, 0.62), 1, (0.09, 0.26, 0.62), False),
+        ("3. CORUSCANT GUARD", 2, (0.64, 0.06, 0.09), 2, (0.64, 0.06, 0.09), 2, (0.64, 0.06, 0.09), False),
+        ("4. 212TH ATTACK", 3, (0.86, 0.46, 0.04), 3, (0.86, 0.46, 0.04), 3, (0.86, 0.46, 0.04), False),
+        ("5. 41ST ELITE CORPS", 4, (0.24, 0.42, 0.13), 4, (0.24, 0.42, 0.13), 4, (0.24, 0.42, 0.13), False),
+        ("6. CAPTAIN REX (CT-7567)", 7, (0.08, 0.30, 0.68), 7, (0.08, 0.30, 0.68), 7, (0.08, 0.30, 0.68), False),
+        ("7. REX HELMET CLOSE-UP", 7, (0.08, 0.30, 0.68), 7, (0.08, 0.30, 0.68), 7, (0.08, 0.30, 0.68), True),
+        ("8. ARC TROOPER (FIVES)", 8, (0.09, 0.25, 0.64), 8, (0.09, 0.25, 0.64), 8, (0.09, 0.25, 0.64), False),
     ]
 
     armor_mat = bpy.data.materials.get("Clone_501st_Armor")
@@ -758,7 +975,7 @@ def render_legions_audit_sheet():
     tmp_a = os.path.join(OUT_DIR, "_tmp_preview_armor.png")
     tmp_h = os.path.join(OUT_DIR, "_tmp_preview_helmet.png")
     tiles = []
-    for idx_p, (title, hp, hc, tp, tc, lp, lc) in enumerate(presets):
+    for idx_p, (title, hp, hc, tp, tc, lp, lc, is_closeup) in enumerate(presets):
         comp_h = paint_layer(shiny_h, get_m(hm_a, hm_b, hp), hc, pw_h[:, :, 2], pw_h[:, :, 3])
         comp_a = paint_layer(shiny_a, get_m(tm_a, tm_b, tp) * pw_a[:, :, 0], tc, pw_a[:, :, 2], pw_a[:, :, 3])
         comp_a = paint_layer(comp_a, get_m(lm_a, lm_b, lp) * pw_a[:, :, 1], lc, pw_a[:, :, 2], pw_a[:, :, 3])
@@ -766,27 +983,35 @@ def render_legions_audit_sheet():
         Image.fromarray((np.clip(comp_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(tmp_a)
         swap_mat_albedo(armor_mat, tmp_a)
         swap_mat_albedo(helmet_mat, tmp_h)
+        if is_closeup:
+            # 3/4 tight helmet close-up proving Jaig Eyes + side-temple kill-tally hash marks!
+            cam_obj.location = (-0.34, -0.62, 1.72)
+            d_vec = mathutils.Vector((0.0, -0.01, 1.66)) - cam_obj.location
+            cam_obj.rotation_euler = d_vec.to_track_quat("-Z", "Y").to_euler()
+        else:
+            cam_obj.location = (0.0, -3.15, 1.02)
+            cam_obj.rotation_euler = (math.radians(87.0), 0.0, 0.0)
         tile_path = os.path.join(OUT_DIR, f"_tmp_tile_{idx_p}.png")
         scene.render.filepath = tile_path
         bpy.ops.render.render(write_still=True)
         tiles.append((title, Image.open(tile_path).convert("RGB")))
 
-    # Assemble 3x2 sheet with clean labels
+    # Assemble 4x2 sheet with clean labels
     from PIL import ImageDraw
     w, h = tiles[0][1].size
-    sheet = Image.new("RGB", (w * 3, h * 2), (10, 12, 18))
+    sheet = Image.new("RGB", (w * 4, h * 2), (10, 12, 18))
     draw = ImageDraw.Draw(sheet)
     for idx_p, (title, im) in enumerate(tiles):
-        cx = (idx_p % 3) * w
-        cy = (idx_p // 3) * h
+        cx = (idx_p % 4) * w
+        cy = (idx_p // 4) * h
         sheet.paste(im, (cx, cy))
-        draw.rectangle([cx + 18, cy + 18, cx + 310, cy + 56], fill=(12, 16, 26))
+        draw.rectangle([cx + 18, cy + 18, cx + 380, cy + 56], fill=(12, 16, 26))
         draw.text((cx + 30, cy + 28), title, fill=(235, 220, 195))
     sheet.save(RENDER_OUT, optimize=True)
     for fp in [tmp_a, tmp_h] + [os.path.join(OUT_DIR, f"_tmp_tile_{i}.png") for i in range(len(presets))]:
         if os.path.exists(fp):
             os.remove(fp)
-    print("[Markings] Saved 6-preset Battlefront II audit sheet:", RENDER_OUT)
+    print("[Markings] Saved 8-preset Battlefront II audit sheet:", RENDER_OUT)
 
 
 if __name__ == "__main__":

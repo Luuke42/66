@@ -11,7 +11,7 @@
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
       "clip_count": 29,
-      "size_bytes": 2135660
+      "size_bytes": 2135832
     }
   },
   "clips": {
@@ -384,8 +384,8 @@
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.05,
-        0.417
+        0.033,
+        0.583
       ],
       "ground_speed_mps": 3.85
     },
@@ -397,8 +397,9 @@
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.05,
-        0.383
+        0.283,
+        0.383,
+        0.55
       ],
       "ground_speed_mps": 4.55
     },

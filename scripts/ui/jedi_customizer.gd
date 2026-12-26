@@ -41,8 +41,10 @@ const COL_GLASS_HOVER := Color(0.10, 0.12, 0.17, 0.74)
 ## When true (opened inside PauseMenu), Save & Apply emits `closed` instead of changing scene.
 var embedded_mode: bool = false
 
-var _mode: String = "jedi"
+var _mode: String = "jedi" # "jedi" | "saber" | "trooper"
+var _saber_subtab: String = "parts" # "parts" | "materials" | "blade"
 var _clone_subtab: String = "helmet" # "helmet" | "torso" | "legs" | "gear"
+var _saber_workbench_ignited: bool = true
 var _working_profile: Dictionary = {}
 var _working_clone_profile: Dictionary = {}
 var _working_trooper_skin: String = "standard_501st"
@@ -82,6 +84,10 @@ var _jedi_preview_root: Node3D = null
 var _jedi_appearance_node: Node3D = null
 var _fallback_character_root: Node3D = null
 var _saber_anchor: Node3D = null
+var _saber_workbench_root: Node3D = null
+var _saber_workbench_holder: Node3D = null
+var _saber_workbench_saber: Lightsaber = null
+var _saber_macro_light: OmniLight3D = null
 var _trooper_preview_root: Node3D = null
 var _trooper_model_node: Node3D = null
 var _trooper_preview_rifle: Node3D = null
@@ -94,13 +100,16 @@ var _holo_ring: Node3D = null
 var _studio_camera: Camera3D = null
 
 var _btn_mode_jedi: Button = null
+var _btn_mode_saber: Button = null
 var _btn_mode_trooper: Button = null
 var _mode_bar_wrap: PanelContainer = null
 var _scroll_container: ScrollContainer = null
 var _jedi_fields: VBoxContainer = null
+var _saber_fields: VBoxContainer = null
 var _trooper_fields: VBoxContainer = null
 var _lbl_missing_asset: Label = null
 var _btn_auto_spin: Button = null
+var _btn_toggle_saber_blade: Button = null
 var _btn_rand: Button = null
 var _btn_reset: Button = null
 var _btn_cancel: Button = null
@@ -134,6 +143,28 @@ var _btn_npc_jedi_no_robes: CheckButton = null
 var _robe_swatch_btns: Array[Button] = []
 var _blade_color_btns: Array[Button] = []
 
+# Modular Fallen Order Lightsaber Forge UI refs
+var _lbl_saber_preset_val: Label = null
+var _saber_subtab_btns: Dictionary = {} # tab_id -> Button
+var _saber_parts_box: VBoxContainer = null
+var _saber_mats_box: VBoxContainer = null
+var _saber_blade_box: VBoxContainer = null
+var _lbl_saber_emitter_val: Label = null
+var _lbl_saber_switch_val: Label = null
+var _lbl_saber_sleeve_val: Label = null
+var _lbl_saber_pommel_val: Label = null
+var _lbl_saber_pmat_val: Label = null
+var _lbl_saber_smat_val: Label = null
+var _lbl_saber_gmat_val: Label = null
+var _lbl_saber_wear_val: Label = null
+var _saber_pmat_btns: Array[Button] = []
+var _saber_smat_btns: Array[Button] = []
+var _saber_gmat_btns: Array[Button] = []
+var _lbl_saber_blade_col_val: Label = null
+var _saber_blade_col_btns: Array[Button] = []
+var _lbl_saber_blade_style_val: Label = null
+var _btn_saber_ignite_toggle: Button = null
+
 # Modular Clone UI refs
 var _clone_subtab_btns: Dictionary = {} # tab_id -> Button
 var _clone_part_box: VBoxContainer = null
@@ -143,6 +174,7 @@ var _lbl_part_marking_val: Label = null
 var _lbl_part_color_val: Label = null
 var _clone_color_btns: Array[Button] = []
 var _btn_sync_all: Button = null
+var _btn_clone_rex_preset: Button = null
 var _lbl_visor_val: Label = null
 var _lbl_backpack_val: Label = null
 var _lbl_kama_val: Label = null
@@ -178,7 +210,12 @@ func _ready() -> void:
 
 	if not embedded_mode and not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
 		XRManager.vr_state_changed.connect(_on_vr_state_changed)
-	_rebuild_nav_rows("body" if _mode == "jedi" else "clone_subtab")
+	var init_row := "body"
+	if _mode == "saber":
+		init_row = "saber_preset"
+	elif _mode == "trooper":
+		init_row = "clone_subtab"
+	_rebuild_nav_rows(init_row)
 	call_deferred("_ensure_vr_stage")
 
 
@@ -302,10 +339,15 @@ func _ensure_vr_stage() -> void:
 	XRManager.register_rig_nodes(origin, cam, lc, rc)
 
 
-## Switches the live customizer between "jedi" and "trooper" modes.
+## Switches the live customizer between "jedi", "saber", and "trooper" modes.
 ## Safe to call before or after _ready() (also used by capture_views.gd).
 func set_mode(mode: String) -> void:
-	var target := "trooper" if mode.strip_edges().to_lower() == "trooper" else "jedi"
+	var low := mode.strip_edges().to_lower()
+	var target := "jedi"
+	if low == "trooper" or low == "clone":
+		target = "trooper"
+	elif low == "saber" or low == "lightsaber":
+		target = "saber"
 	if _mode == target and is_node_ready():
 		return
 	_mode = target
@@ -314,6 +356,54 @@ func set_mode(mode: String) -> void:
 	_apply_mode_state(true)
 	_refresh_ui_values()
 	_rebuild_active_preview()
+
+
+## Public helper (for tests and capture scripts) to set a full Jedi / Lightsaber profile live.
+func set_jedi_profile(profile: Dictionary) -> void:
+	_working_profile = GameConfig.sanitize_jedi_profile(profile)
+	if is_node_ready():
+		_refresh_ui_values()
+		_rebuild_active_preview()
+
+
+## Public helper to load one of the 8 iconic Star Wars saber presets live.
+func set_saber_preset(preset_id: String) -> void:
+	_working_profile = GameConfig.apply_saber_preset(_working_profile, preset_id)
+	if is_node_ready():
+		_refresh_ui_values()
+		_rebuild_active_preview()
+
+
+func set_saber_subtab(subtab: String) -> void:
+	if subtab in ["parts", "materials", "blade"]:
+		_select_saber_subtab(subtab, is_node_ready())
+
+
+func set_saber_blade_ignited(ignited: bool) -> void:
+	_saber_workbench_ignited = ignited
+	if is_instance_valid(_saber_workbench_saber):
+		if _saber_workbench_ignited:
+			_saber_workbench_saber.ignite(false)
+		else:
+			_saber_workbench_saber.retract(false)
+	if is_node_ready():
+		if _mode == "saber":
+			_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+		_refresh_ui_values()
+
+
+func apply_captain_rex_loadout() -> void:
+	_working_clone_profile = GameConfig.get_captain_rex_clone_profile()
+	if is_node_ready():
+		AudioManager.play_2d("flashlight_click", -8.0)
+		_frame_camera_for_focus("full")
+		_refresh_ui_values()
+		if _mode == "trooper":
+			_rebuild_trooper_preview()
+
+
+func get_workbench_lightsaber() -> Lightsaber:
+	return _saber_workbench_saber
 
 
 ## Public helper (for tests and capture scripts) to set Clone Trooper modular loadout live.
@@ -357,8 +447,9 @@ func _process(delta: float) -> void:
 			_target_pitch_deg = clampf(_target_pitch_deg - stick_y * 26.0 * delta, -8.0, 22.0)
 		var zoom_in := Input.get_action_strength("trooper_aim") if InputMap.has_action("trooper_aim") else 0.0
 		var zoom_out := Input.get_action_strength("trooper_shoot") if InputMap.has_action("trooper_shoot") else 0.0
+		var min_dist := 0.42 if _mode == "saber" else 1.25
 		if zoom_in > 0.25 or zoom_out > 0.25:
-			_target_orbit_dist = clampf(_target_orbit_dist + (zoom_out - zoom_in) * 1.8 * delta, 1.25, 4.0)
+			_target_orbit_dist = clampf(_target_orbit_dist + (zoom_out - zoom_in) * (1.2 if _mode == "saber" else 1.8) * delta, min_dist, 4.0)
 
 		var k := 1.0 - exp(-7.5 * delta)
 		_orbit_dist = lerpf(_orbit_dist, _target_orbit_dist, k)
@@ -369,6 +460,10 @@ func _process(delta: float) -> void:
 
 	if is_instance_valid(_holo_ring):
 		_holo_ring.rotate_y(-0.16 * delta)
+
+	if _mode == "saber" and is_instance_valid(_saber_workbench_holder):
+		# Gentle Force-suspended workbench levitation (Jedi: Fallen Order feel)
+		_saber_workbench_holder.position.y = 1.02 + sin(_flicker_time * 1.85) * 0.010
 
 	if _mode == "trooper":
 		_sync_trooper_preview_rifle()
@@ -386,10 +481,14 @@ func _gui_input(event: InputEvent) -> void:
 			elif not mb.pressed:
 				_dragging_turntable = false
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			_target_orbit_dist = clampf(_target_orbit_dist - 0.24, 1.25, 4.0)
+			var min_d := 0.42 if _mode == "saber" else 1.25
+			var step_d := 0.12 if _mode == "saber" else 0.24
+			_target_orbit_dist = clampf(_target_orbit_dist - step_d, min_d, 4.0)
 			accept_event()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			_target_orbit_dist = clampf(_target_orbit_dist + 0.24, 1.25, 4.0)
+			var min_d := 0.42 if _mode == "saber" else 1.25
+			var step_d := 0.12 if _mode == "saber" else 0.24
+			_target_orbit_dist = clampf(_target_orbit_dist + step_d, min_d, 4.0)
 			accept_event()
 	elif event is InputEventMouseMotion and _dragging_turntable:
 		var mm := event as InputEventMouseMotion
@@ -432,11 +531,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton and event.pressed:
 		var jb := event as InputEventJoypadButton
 		if jb.button_index == JOY_BUTTON_LEFT_SHOULDER:
-			_on_mode_tab_pressed("jedi")
+			_step_top_mode(-1)
 			get_viewport().set_input_as_handled()
 			return
 		elif jb.button_index == JOY_BUTTON_RIGHT_SHOULDER:
-			_on_mode_tab_pressed("trooper")
+			_step_top_mode(1)
 			get_viewport().set_input_as_handled()
 			return
 		elif jb.button_index == JOY_BUTTON_RIGHT_STICK:
@@ -455,7 +554,8 @@ func _update_studio_camera() -> void:
 	var pitch_rad := deg_to_rad(_orbit_pitch_deg)
 	var cam_y := target.y + sin(pitch_rad) * _orbit_dist
 	var cam_z := cos(pitch_rad) * _orbit_dist
-	_studio_camera.position = Vector3(_cam_target_x + 0.12, cam_y, cam_z)
+	var x_off := minf(0.12, _orbit_dist * 0.055)
+	_studio_camera.position = Vector3(_cam_target_x + x_off, cam_y, cam_z)
 	_studio_camera.look_at(target, Vector3.UP)
 
 
@@ -500,6 +600,55 @@ func _frame_camera_for_focus(focus_id: String, turn_rear: bool = false) -> void:
 			_target_orbit_dist = 2.38
 			_target_pitch_deg = 5.0
 			_target_orbit_yaw = 2.55 # 3/4 rear view showcasing the Republic Backpack / Comms Pack!
+		"saber_blade":
+			_target_cam_y = 1.38
+			_target_cam_x = 0.34
+			_target_orbit_dist = 1.96
+			_target_pitch_deg = 3.5
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.22
+		"saber_full":
+			_target_cam_y = 1.03
+			_target_cam_x = 0.16
+			_target_orbit_dist = 0.78
+			_target_pitch_deg = 4.0
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.28
+		"saber_emitter":
+			_target_cam_y = 1.16
+			_target_cam_x = 0.13
+			_target_orbit_dist = 0.58
+			_target_pitch_deg = 5.0
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.30
+		"saber_switch":
+			_target_cam_y = 1.07
+			_target_cam_x = 0.12
+			_target_orbit_dist = 0.54
+			_target_pitch_deg = 3.5
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.35
+		"saber_sleeve":
+			_target_cam_y = 0.99
+			_target_cam_x = 0.12
+			_target_orbit_dist = 0.56
+			_target_pitch_deg = 2.5
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.30
+		"saber_pommel":
+			_target_cam_y = 0.91
+			_target_cam_x = 0.12
+			_target_orbit_dist = 0.54
+			_target_pitch_deg = -1.5
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.32
+		"saber_materials":
+			_target_cam_y = 1.04
+			_target_cam_x = 0.15
+			_target_orbit_dist = 0.68
+			_target_pitch_deg = 4.0
+			if not _dragging_turntable:
+				_target_orbit_yaw = 0.34
 		_: # "full" / "gear"
 			_target_cam_y = 0.96
 			_target_cam_x = 0.44
@@ -512,8 +661,12 @@ func _frame_camera_for_focus(focus_id: String, turn_rear: bool = false) -> void:
 
 
 func _reset_camera_view() -> void:
-	_frame_camera_for_focus("full")
-	_target_orbit_yaw = 0.08 if _mode == "trooper" else 0.16
+	if _mode == "saber":
+		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+		_target_orbit_yaw = 0.26
+	else:
+		_frame_camera_for_focus("full")
+		_target_orbit_yaw = 0.08 if _mode == "trooper" else 0.16
 	_snap_camera_to_target()
 
 
@@ -790,6 +943,35 @@ func _build_3d_studio() -> void:
 	_saber_anchor.rotation_degrees = Vector3(14.0, 6.0, 22.0)
 	_turntable.add_child(_saber_anchor)
 
+	# Dedicated Jedi: Fallen Order Macro Lightsaber Workbench Stage
+	_saber_workbench_root = Node3D.new()
+	_saber_workbench_root.name = "SaberWorkbenchRoot"
+	_saber_workbench_root.visible = false
+	_turntable.add_child(_saber_workbench_root)
+
+	_saber_workbench_holder = Node3D.new()
+	_saber_workbench_holder.name = "SaberWorkbenchHolder"
+	_saber_workbench_holder.position = Vector3(0.0, 1.02, 0.0)
+	_saber_workbench_holder.rotation_degrees = Vector3(6.0, 0.0, -24.0)
+	_saber_workbench_root.add_child(_saber_workbench_holder)
+
+	_saber_workbench_saber = Lightsaber.new()
+	_saber_workbench_saber.name = "WorkbenchLightsaber"
+	_saber_workbench_saber.start_ignited = false
+	_saber_workbench_holder.add_child(_saber_workbench_saber)
+
+	# Focused specular rim highlight for machined chrome/electrum/beskar greebles in Saber Workbench mode
+	_saber_macro_light = OmniLight3D.new()
+	_saber_macro_light.name = "SaberMacroStudioLight"
+	_saber_macro_light.light_color = Color(0.96, 0.98, 1.0)
+	_saber_macro_light.light_energy = 1.45
+	_saber_macro_light.light_specular = 1.0
+	_saber_macro_light.omni_range = 3.2
+	_saber_macro_light.position = Vector3(-0.55, 1.28, 0.68)
+	_saber_macro_light.shadow_enabled = false
+	_saber_macro_light.visible = false
+	studio.add_child(_saber_macro_light)
+
 	_trooper_preview_root = Node3D.new()
 	_trooper_preview_root.name = "TrooperPreviewRoot"
 	_trooper_preview_root.visible = false
@@ -844,8 +1026,22 @@ func _ground_preview_character(char_root: Node3D, skel: Skeleton3D) -> void:
 func _rebuild_active_preview() -> void:
 	if _mode == "trooper":
 		_rebuild_trooper_preview()
+	elif _mode == "saber":
+		_rebuild_saber_workbench_preview()
 	else:
 		_rebuild_preview()
+
+
+func _rebuild_saber_workbench_preview() -> void:
+	if not is_instance_valid(_saber_workbench_saber):
+		return
+	_saber_workbench_saber.apply_profile(_working_profile)
+	if _saber_workbench_ignited:
+		if not _saber_workbench_saber.is_ignited:
+			_saber_workbench_saber.ignite(true)
+	else:
+		if _saber_workbench_saber.is_ignited:
+			_saber_workbench_saber.retract(true)
 
 
 func _rebuild_preview() -> void:
@@ -1206,7 +1402,7 @@ func _build_ui() -> void:
 	spin_bar.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	spin_bar.offset_left = 34.0
 	spin_bar.offset_top = -54.0
-	spin_bar.offset_right = 340.0
+	spin_bar.offset_right = 460.0
 	spin_bar.offset_bottom = -22.0
 	spin_bar.add_theme_constant_override("separation", 6)
 	add_child(spin_bar)
@@ -1231,32 +1427,48 @@ func _build_ui() -> void:
 	btn_cam_rst.pressed.connect(_reset_camera_view)
 	spin_bar.add_child(btn_cam_rst)
 
-	# Frameless Minimalist Right Column (380 px wide — no bulky box border!)
+	_btn_toggle_saber_blade = _make_ghost_btn("Blade: ON")
+	_btn_toggle_saber_blade.custom_minimum_size = Vector2(96, 30)
+	_btn_toggle_saber_blade.visible = false
+	_btn_toggle_saber_blade.pressed.connect(func(): set_saber_blade_ignited(not _saber_workbench_ignited))
+	spin_bar.add_child(_btn_toggle_saber_blade)
+
+	# Frameless Minimalist Right Column (390 px wide — no bulky box border!)
 	var outer := VBoxContainer.new()
 	outer.name = "CustomizerPanel"
 	outer.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	outer.offset_left = -408.0
+	outer.offset_left = -418.0
 	outer.offset_top = 34.0
-	outer.offset_right = -32.0
+	outer.offset_right = -30.0
 	outer.offset_bottom = -28.0
 	outer.add_theme_constant_override("separation", 14)
 	add_child(outer)
 
-	# Top Mode Tabs: JEDI  |  CLONE
+	# Top Mode Tabs: JEDI  |  LIGHTSABER  |  CLONE
 	_mode_bar_wrap = _wrap_nav_row("mode", outer, null)
 	var mode_bar := HBoxContainer.new()
 	mode_bar.name = "ModeSwitcher"
-	mode_bar.add_theme_constant_override("separation", 18)
+	mode_bar.add_theme_constant_override("separation", 10)
 	_mode_bar_wrap.add_child(mode_bar)
 
 	_btn_mode_jedi = _make_underline_tab("JEDI")
+	_btn_mode_jedi.add_theme_font_size_override("font_size", 14)
 	_btn_mode_jedi.pressed.connect(func():
 		_select_nav_row_by_id("mode")
 		_on_mode_tab_pressed("jedi")
 	)
 	mode_bar.add_child(_btn_mode_jedi)
 
+	_btn_mode_saber = _make_underline_tab("LIGHTSABER")
+	_btn_mode_saber.add_theme_font_size_override("font_size", 14)
+	_btn_mode_saber.pressed.connect(func():
+		_select_nav_row_by_id("mode")
+		_on_mode_tab_pressed("saber")
+	)
+	mode_bar.add_child(_btn_mode_saber)
+
 	_btn_mode_trooper = _make_underline_tab("CLONE")
+	_btn_mode_trooper.add_theme_font_size_override("font_size", 14)
 	_btn_mode_trooper.pressed.connect(func():
 		_select_nav_row_by_id("mode")
 		_on_mode_tab_pressed("trooper")
@@ -1276,6 +1488,7 @@ func _build_ui() -> void:
 	_scroll_container.add_child(scroll_stack)
 
 	_build_jedi_fields(scroll_stack)
+	_build_saber_forge_fields(scroll_stack)
 	_build_trooper_modular_fields(scroll_stack)
 
 	outer.add_child(_make_hairline())
@@ -1392,20 +1605,22 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 		robe_sw_row.add_child(sw)
 		_robe_swatch_btns.append(sw)
 
-	var hilt_row := _add_minimal_cycle(_jedi_fields, "hilt", "HILT", func(d: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, d))
+	var hilt_row := _add_minimal_cycle(_jedi_fields, "hilt", "LIGHTSABER", func(d: int): _cycle_saber_preset(d))
 	_lbl_hilt_val = hilt_row["label"]
 
-	var blade_hdr := _make_section_label("BLADE")
+	var blade_hdr := _make_section_label("KYBER BLADE")
 	_lbl_blade_val = blade_hdr
 	var blade_wrap := _wrap_nav_row("blade_color", _jedi_fields, blade_hdr)
 	var blade_vbox := VBoxContainer.new()
-	blade_vbox.add_theme_constant_override("separation", 4)
+	blade_vbox.add_theme_constant_override("separation", 5)
 	blade_wrap.add_child(blade_vbox)
 	blade_vbox.add_child(blade_hdr)
 
-	var blade_row := HBoxContainer.new()
-	blade_row.add_theme_constant_override("separation", 6)
-	blade_vbox.add_child(blade_row)
+	var blade_grid := GridContainer.new()
+	blade_grid.columns = 5
+	blade_grid.add_theme_constant_override("h_separation", 7)
+	blade_grid.add_theme_constant_override("v_separation", 7)
+	blade_vbox.add_child(blade_grid)
 	_blade_color_btns.clear()
 	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
 		var cid := str(entry["id"])
@@ -1414,7 +1629,7 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 			_select_nav_row_by_id("blade_color")
 			_select_blade_color(cid)
 		)
-		blade_row.add_child(sw)
+		blade_grid.add_child(sw)
 		_blade_color_btns.append(sw)
 
 	var npc_wrap := _wrap_nav_row("npc_no_robes", _jedi_fields, null)
@@ -1432,6 +1647,210 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 		_working_npc_jedi_no_robes = v
 	)
 	npc_wrap.add_child(_btn_npc_jedi_no_robes)
+
+
+func _build_saber_forge_fields(parent: VBoxContainer) -> void:
+	_saber_fields = VBoxContainer.new()
+	_saber_fields.name = "SaberForgeFields"
+	_saber_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_saber_fields.add_theme_constant_override("separation", 10)
+	_saber_fields.visible = false
+	parent.add_child(_saber_fields)
+
+	# Iconic One-Click Star Wars Presets (Anakin, Obi-Wan, Luke, Mace, Rey, Kylo, Kanan, Temple Guard)
+	var preset_row := _add_minimal_cycle(_saber_fields, "saber_preset", "CANON PRESET", func(d: int): _cycle_saber_preset(d))
+	_lbl_saber_preset_val = preset_row["label"]
+
+	# 3 Minimalist Fallen Order Sub-Tabs: PARTS · MATERIALS · BLADE
+	var sub_wrap := _wrap_nav_row("saber_subtab", _saber_fields, null)
+	var sub_bar := HBoxContainer.new()
+	sub_bar.name = "SaberSubTabs"
+	sub_bar.add_theme_constant_override("separation", 6)
+	sub_wrap.add_child(sub_bar)
+
+	_saber_subtab_btns.clear()
+	for pair in [["parts", "PARTS"], ["materials", "MATERIALS"], ["blade", "BLADE"]]:
+		var tid: String = pair[0]
+		var lbl: String = pair[1]
+		var tb := _make_subtab_btn(lbl)
+		tb.name = "SaberSubTab_%s" % tid
+		tb.pressed.connect(func():
+			_select_nav_row_by_id("saber_subtab")
+			_select_saber_subtab(tid, true)
+		)
+		sub_bar.add_child(tb)
+		_saber_subtab_btns[tid] = tb
+
+	# --- PARTS SUB-TAB (Emitter, Switch, Sleeve/Grip, Pommel) ---
+	_saber_parts_box = VBoxContainer.new()
+	_saber_parts_box.name = "SaberPartsBox"
+	_saber_parts_box.add_theme_constant_override("separation", 8)
+	_saber_fields.add_child(_saber_parts_box)
+
+	var em_row := _add_minimal_cycle(_saber_parts_box, "saber_emitter", "EMITTER", func(d: int): _cycle_saber_part("saber_emitter", GameConfig.SABER_EMITTER_CATALOG, d, "saber_emitter"))
+	_lbl_saber_emitter_val = em_row["label"]
+
+	var sw_row := _add_minimal_cycle(_saber_parts_box, "saber_switch", "SWITCH", func(d: int): _cycle_saber_part("saber_switch", GameConfig.SABER_SWITCH_CATALOG, d, "saber_switch"))
+	_lbl_saber_switch_val = sw_row["label"]
+
+	var sl_row := _add_minimal_cycle(_saber_parts_box, "saber_sleeve", "SLEEVE / GRIP", func(d: int): _cycle_saber_part("saber_sleeve", GameConfig.SABER_SLEEVE_CATALOG, d, "saber_sleeve"))
+	_lbl_saber_sleeve_val = sl_row["label"]
+
+	var pm_row := _add_minimal_cycle(_saber_parts_box, "saber_pommel", "POMMEL", func(d: int): _cycle_saber_part("saber_pommel", GameConfig.SABER_POMMEL_CATALOG, d, "saber_pommel"))
+	_lbl_saber_pommel_val = pm_row["label"]
+
+	# --- MATERIALS SUB-TAB (Primary Metal, Secondary Metal, Grip Material, Surface Wear) ---
+	_saber_mats_box = VBoxContainer.new()
+	_saber_mats_box.name = "SaberMaterialsBox"
+	_saber_mats_box.add_theme_constant_override("separation", 8)
+	_saber_mats_box.visible = false
+	_saber_fields.add_child(_saber_mats_box)
+
+	# Primary Metal (12 swatches in 6x2 grid)
+	var pmat_cap := _make_section_label("PRIMARY METAL")
+	pmat_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var pmat_wrap := _wrap_nav_row("saber_primary_mat", _saber_mats_box, pmat_cap)
+	var pmat_vbox := VBoxContainer.new()
+	pmat_vbox.add_theme_constant_override("separation", 5)
+	pmat_wrap.add_child(pmat_vbox)
+	var pmat_hdr := HBoxContainer.new()
+	pmat_vbox.add_child(pmat_hdr)
+	pmat_hdr.add_child(pmat_cap)
+	_lbl_saber_pmat_val = Label.new()
+	_lbl_saber_pmat_val.add_theme_font_size_override("font_size", 11)
+	_lbl_saber_pmat_val.add_theme_color_override("font_color", COL_IVORY)
+	pmat_hdr.add_child(_lbl_saber_pmat_val)
+	var pmat_grid := GridContainer.new()
+	pmat_grid.columns = 6
+	pmat_grid.add_theme_constant_override("h_separation", 6)
+	pmat_grid.add_theme_constant_override("v_separation", 6)
+	pmat_vbox.add_child(pmat_grid)
+	_saber_pmat_btns.clear()
+	for entry in GameConfig.SABER_METAL_CATALOG:
+		var mid := str(entry["id"])
+		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		sw.custom_minimum_size = Vector2(0, 26)
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("saber_primary_mat")
+			_select_saber_material("saber_primary_mat", mid)
+		)
+		pmat_grid.add_child(sw)
+		_saber_pmat_btns.append(sw)
+
+	# Secondary Metal (12 swatches in 6x2 grid)
+	var smat_cap := _make_section_label("SECONDARY / ACCENT")
+	smat_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var smat_wrap := _wrap_nav_row("saber_secondary_mat", _saber_mats_box, smat_cap)
+	var smat_vbox := VBoxContainer.new()
+	smat_vbox.add_theme_constant_override("separation", 5)
+	smat_wrap.add_child(smat_vbox)
+	var smat_hdr := HBoxContainer.new()
+	smat_vbox.add_child(smat_hdr)
+	smat_hdr.add_child(smat_cap)
+	_lbl_saber_smat_val = Label.new()
+	_lbl_saber_smat_val.add_theme_font_size_override("font_size", 11)
+	_lbl_saber_smat_val.add_theme_color_override("font_color", COL_IVORY)
+	smat_hdr.add_child(_lbl_saber_smat_val)
+	var smat_grid := GridContainer.new()
+	smat_grid.columns = 6
+	smat_grid.add_theme_constant_override("h_separation", 6)
+	smat_grid.add_theme_constant_override("v_separation", 6)
+	smat_vbox.add_child(smat_grid)
+	_saber_smat_btns.clear()
+	for entry in GameConfig.SABER_METAL_CATALOG:
+		var mid := str(entry["id"])
+		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		sw.custom_minimum_size = Vector2(0, 26)
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("saber_secondary_mat")
+			_select_saber_material("saber_secondary_mat", mid)
+		)
+		smat_grid.add_child(sw)
+		_saber_smat_btns.append(sw)
+
+	# Grip Material (8 swatches in 4x2 grid)
+	var gmat_cap := _make_section_label("GRIP FINISH")
+	gmat_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var gmat_wrap := _wrap_nav_row("saber_grip_mat", _saber_mats_box, gmat_cap)
+	var gmat_vbox := VBoxContainer.new()
+	gmat_vbox.add_theme_constant_override("separation", 5)
+	gmat_wrap.add_child(gmat_vbox)
+	var gmat_hdr := HBoxContainer.new()
+	gmat_vbox.add_child(gmat_hdr)
+	gmat_hdr.add_child(gmat_cap)
+	_lbl_saber_gmat_val = Label.new()
+	_lbl_saber_gmat_val.add_theme_font_size_override("font_size", 11)
+	_lbl_saber_gmat_val.add_theme_color_override("font_color", COL_IVORY)
+	gmat_hdr.add_child(_lbl_saber_gmat_val)
+	var gmat_grid := GridContainer.new()
+	gmat_grid.columns = 4
+	gmat_grid.add_theme_constant_override("h_separation", 6)
+	gmat_grid.add_theme_constant_override("v_separation", 6)
+	gmat_vbox.add_child(gmat_grid)
+	_saber_gmat_btns.clear()
+	for entry in GameConfig.SABER_GRIP_CATALOG:
+		var gid := str(entry["id"])
+		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		sw.custom_minimum_size = Vector2(0, 26)
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("saber_grip_mat")
+			_select_saber_material("saber_grip_mat", gid)
+		)
+		gmat_grid.add_child(sw)
+		_saber_gmat_btns.append(sw)
+
+	# Surface Wear Condition
+	var wear_row := _add_minimal_cycle(_saber_mats_box, "saber_wear", "SURFACE CONDITION", func(d: int): _cycle_saber_part("saber_wear", GameConfig.SABER_WEAR_CATALOG, d, "saber_materials"))
+	_lbl_saber_wear_val = wear_row["label"]
+
+	# --- BLADE SUB-TAB (10 Kyber Crystals, Blade Style, Ignite/Retract) ---
+	_saber_blade_box = VBoxContainer.new()
+	_saber_blade_box.name = "SaberBladeBox"
+	_saber_blade_box.add_theme_constant_override("separation", 10)
+	_saber_blade_box.visible = false
+	_saber_fields.add_child(_saber_blade_box)
+
+	var sb_cap := _make_section_label("KYBER CRYSTAL")
+	sb_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb_wrap := _wrap_nav_row("saber_blade_color", _saber_blade_box, sb_cap)
+	var sb_vbox := VBoxContainer.new()
+	sb_vbox.add_theme_constant_override("separation", 6)
+	sb_wrap.add_child(sb_vbox)
+	var sb_hdr := HBoxContainer.new()
+	sb_vbox.add_child(sb_hdr)
+	sb_hdr.add_child(sb_cap)
+	_lbl_saber_blade_col_val = Label.new()
+	_lbl_saber_blade_col_val.add_theme_font_size_override("font_size", 12)
+	_lbl_saber_blade_col_val.add_theme_color_override("font_color", COL_IVORY)
+	sb_hdr.add_child(_lbl_saber_blade_col_val)
+
+	var sb_grid := GridContainer.new()
+	sb_grid.columns = 5
+	sb_grid.add_theme_constant_override("h_separation", 7)
+	sb_grid.add_theme_constant_override("v_separation", 7)
+	sb_vbox.add_child(sb_grid)
+	_saber_blade_col_btns.clear()
+	for entry in GameConfig.BLADE_COLOR_WEIGHTS:
+		var cid := str(entry["id"])
+		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
+		sw.custom_minimum_size = Vector2(0, 32)
+		sw.pressed.connect(func():
+			_select_nav_row_by_id("saber_blade_color")
+			_select_blade_color(cid)
+		)
+		sb_grid.add_child(sw)
+		_saber_blade_col_btns.append(sw)
+
+	var bs_row := _add_minimal_cycle(_saber_blade_box, "saber_blade_style", "PLASMA STYLE", func(d: int): _cycle_saber_part("blade_style", GameConfig.SABER_BLADE_STYLE_CATALOG, d, "saber_blade"))
+	_lbl_saber_blade_style_val = bs_row["label"]
+
+	var ign_wrap := _wrap_nav_row("saber_ignite", _saber_blade_box, null)
+	_btn_saber_ignite_toggle = _make_ghost_btn("Retract Blade (Inspect Hilt)")
+	_btn_saber_ignite_toggle.pressed.connect(func():
+		_select_nav_row_by_id("saber_ignite")
+		set_saber_blade_ignited(not _saber_workbench_ignited)
+	)
+	ign_wrap.add_child(_btn_saber_ignite_toggle)
 
 
 func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
@@ -1537,6 +1956,14 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	var pld_row := _add_minimal_cycle(_clone_gear_box, "clone_pauldron", "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
 	_lbl_pauldron_val = pld_row["label"]
 
+	var rex_wrap := _wrap_nav_row("clone_rex_preset", _clone_gear_box, null)
+	_btn_clone_rex_preset = _make_ghost_btn("Equip Captain Rex (CT-7567)")
+	_btn_clone_rex_preset.pressed.connect(func():
+		_select_nav_row_by_id("clone_rex_preset")
+		apply_captain_rex_loadout()
+	)
+	rex_wrap.add_child(_btn_clone_rex_preset)
+
 
 func _wrap_nav_row(row_id: String, parent: Control, title_lbl: Label) -> PanelContainer:
 	var pc := PanelContainer.new()
@@ -1610,6 +2037,28 @@ func _add_minimal_cycle(parent: VBoxContainer, row_id: String, caption: String, 
 # Selection Logic & Persistence
 # ------------------------------------------------------------------------------
 
+func _select_saber_subtab(tab_id: String, move_camera: bool = true) -> void:
+	_saber_subtab = tab_id
+	if is_instance_valid(_saber_parts_box):
+		_saber_parts_box.visible = (tab_id == "parts")
+	if is_instance_valid(_saber_mats_box):
+		_saber_mats_box.visible = (tab_id == "materials")
+	if is_instance_valid(_saber_blade_box):
+		_saber_blade_box.visible = (tab_id == "blade")
+	if move_camera:
+		AudioManager.play_2d("flashlight_click", -11.0)
+		if tab_id == "blade":
+			if not _saber_workbench_ignited:
+				set_saber_blade_ignited(true)
+			_frame_camera_for_focus("saber_blade")
+		elif tab_id == "materials":
+			_frame_camera_for_focus("saber_materials")
+		else:
+			_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+	_rebuild_nav_rows(get_selected_row_id())
+	_refresh_ui_values()
+
+
 func _select_clone_subtab(tab_id: String, move_camera: bool = true) -> void:
 	_clone_subtab = tab_id
 	if is_instance_valid(_clone_part_box):
@@ -1646,8 +2095,8 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 	_nav_rows.clear()
 	_nav_rows.append({
 		"id": "mode",
-		"step": func(_d: int): _on_mode_tab_pressed("trooper" if _mode == "jedi" else "jedi"),
-		"confirm": func(): _on_mode_tab_pressed("trooper" if _mode == "jedi" else "jedi"),
+		"step": func(d: int): _step_top_mode(d),
+		"confirm": func(): _step_top_mode(1),
 		"enabled": func() -> bool: return true,
 	})
 	if _mode == "jedi":
@@ -1658,9 +2107,26 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 		_nav_rows.append({"id": "robe", "step": func(_d: int): _toggle_wear_robe(), "confirm": func(): _toggle_wear_robe(), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "hood", "step": func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d), "confirm": func(): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, 1), "enabled": func() -> bool: return bool(_working_profile.get("wear_robe", true))})
 		_nav_rows.append({"id": "robe_tint", "step": func(d: int): _step_robe_tint(d), "confirm": func(): _step_robe_tint(1), "enabled": func() -> bool: return true})
-		_nav_rows.append({"id": "hilt", "step": func(d: int): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, d), "confirm": func(): _cycle_catalog("hilt", GameConfig.HILT_CATALOG, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "hilt", "step": func(d: int): _cycle_saber_preset(d), "confirm": func(): _cycle_saber_preset(1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "blade_color", "step": func(d: int): _step_blade_color(d), "confirm": func(): _step_blade_color(1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "npc_no_robes", "step": func(_d: int): _toggle_npc_no_robes(), "confirm": func(): _toggle_npc_no_robes(), "enabled": func() -> bool: return true})
+	elif _mode == "saber":
+		_nav_rows.append({"id": "saber_preset", "step": func(d: int): _cycle_saber_preset(d), "confirm": func(): _cycle_saber_preset(1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "saber_subtab", "step": func(d: int): _step_saber_subtab(d), "confirm": func(): _step_saber_subtab(1), "enabled": func() -> bool: return true})
+		if _saber_subtab == "parts":
+			_nav_rows.append({"id": "saber_emitter", "step": func(d: int): _cycle_saber_part("saber_emitter", GameConfig.SABER_EMITTER_CATALOG, d, "saber_emitter"), "confirm": func(): _cycle_saber_part("saber_emitter", GameConfig.SABER_EMITTER_CATALOG, 1, "saber_emitter"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_switch", "step": func(d: int): _cycle_saber_part("saber_switch", GameConfig.SABER_SWITCH_CATALOG, d, "saber_switch"), "confirm": func(): _cycle_saber_part("saber_switch", GameConfig.SABER_SWITCH_CATALOG, 1, "saber_switch"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_sleeve", "step": func(d: int): _cycle_saber_part("saber_sleeve", GameConfig.SABER_SLEEVE_CATALOG, d, "saber_sleeve"), "confirm": func(): _cycle_saber_part("saber_sleeve", GameConfig.SABER_SLEEVE_CATALOG, 1, "saber_sleeve"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_pommel", "step": func(d: int): _cycle_saber_part("saber_pommel", GameConfig.SABER_POMMEL_CATALOG, d, "saber_pommel"), "confirm": func(): _cycle_saber_part("saber_pommel", GameConfig.SABER_POMMEL_CATALOG, 1, "saber_pommel"), "enabled": func() -> bool: return true})
+		elif _saber_subtab == "materials":
+			_nav_rows.append({"id": "saber_primary_mat", "step": func(d: int): _step_saber_material("saber_primary_mat", GameConfig.SABER_METAL_CATALOG, d), "confirm": func(): _step_saber_material("saber_primary_mat", GameConfig.SABER_METAL_CATALOG, 1), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_secondary_mat", "step": func(d: int): _step_saber_material("saber_secondary_mat", GameConfig.SABER_METAL_CATALOG, d), "confirm": func(): _step_saber_material("saber_secondary_mat", GameConfig.SABER_METAL_CATALOG, 1), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_grip_mat", "step": func(d: int): _step_saber_material("saber_grip_mat", GameConfig.SABER_GRIP_CATALOG, d), "confirm": func(): _step_saber_material("saber_grip_mat", GameConfig.SABER_GRIP_CATALOG, 1), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_wear", "step": func(d: int): _cycle_saber_part("saber_wear", GameConfig.SABER_WEAR_CATALOG, d, "saber_materials"), "confirm": func(): _cycle_saber_part("saber_wear", GameConfig.SABER_WEAR_CATALOG, 1, "saber_materials"), "enabled": func() -> bool: return true})
+		else:
+			_nav_rows.append({"id": "saber_blade_color", "step": func(d: int): _step_blade_color(d), "confirm": func(): _step_blade_color(1), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_blade_style", "step": func(d: int): _cycle_saber_part("blade_style", GameConfig.SABER_BLADE_STYLE_CATALOG, d, "saber_blade"), "confirm": func(): _cycle_saber_part("blade_style", GameConfig.SABER_BLADE_STYLE_CATALOG, 1, "saber_blade"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "saber_ignite", "step": func(_d: int): set_saber_blade_ignited(not _saber_workbench_ignited), "confirm": func(): set_saber_blade_ignited(not _saber_workbench_ignited), "enabled": func() -> bool: return true})
 	else:
 		_nav_rows.append({"id": "clone_subtab", "step": func(d: int): _step_clone_subtab(d), "confirm": func(): _step_clone_subtab(1), "enabled": func() -> bool: return true})
 		if _clone_subtab != "gear":
@@ -1672,6 +2138,7 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 			_nav_rows.append({"id": "clone_backpack", "step": func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"), "confirm": func(): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, 1, "back"), "enabled": func() -> bool: return true})
 			_nav_rows.append({"id": "clone_kama", "step": func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"), "confirm": func(): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, 1, "legs"), "enabled": func() -> bool: return true})
 			_nav_rows.append({"id": "clone_pauldron", "step": func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
+			_nav_rows.append({"id": "clone_rex_preset", "step": func(_d: int): apply_captain_rex_loadout(), "confirm": func(): apply_captain_rex_loadout(), "enabled": func() -> bool: return true})
 	_nav_rows.append({
 		"id": "footer_util",
 		"step": func(d: int):
@@ -1764,6 +2231,89 @@ func _refresh_nav_highlight() -> void:
 		var act_sel := (active_id == "footer_actions")
 		_btn_cancel.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS_HOVER if (act_sel and _footer_action_col == 0) else COL_GLASS, COL_GOLD if (act_sel and _footer_action_col == 0) else Color(COL_MUTED.r, COL_MUTED.g, COL_MUTED.b, 0.55), 2 if (act_sel and _footer_action_col == 0) else 1, false, 2))
 		_btn_save.add_theme_stylebox_override("normal", _make_flat_style(COL_GLASS_HOVER if (act_sel and _footer_action_col == 1) else COL_GLASS, COL_GOLD if (act_sel and _footer_action_col == 1) else Color(COL_IVORY.r, COL_IVORY.g, COL_IVORY.b, 0.55), 2 if (act_sel and _footer_action_col == 1) else 1, false, 2))
+
+
+func _step_top_mode(dir: int) -> void:
+	const ORDER := ["jedi", "saber", "trooper"]
+	var idx := ORDER.find(_mode)
+	if idx < 0:
+		idx = 0
+	var nxt := (idx + dir + ORDER.size()) % ORDER.size()
+	_on_mode_tab_pressed(ORDER[nxt])
+
+
+func _step_saber_subtab(dir: int) -> void:
+	const ORDER := ["parts", "materials", "blade"]
+	var idx := ORDER.find(_saber_subtab)
+	if idx < 0:
+		idx = 0
+	var nxt := (idx + dir + ORDER.size()) % ORDER.size()
+	_select_saber_subtab(ORDER[nxt], true)
+
+
+func _cycle_saber_preset(step: int) -> void:
+	_push_undo()
+	var cat := GameConfig.SABER_PRESET_CATALOG
+	var cur := str(_working_profile.get("saber_preset", "anakin"))
+	var idx := 0
+	for i in cat.size():
+		if str(cat[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + step + cat.size()) % cat.size()
+	var pid := str(cat[nxt]["id"])
+	if pid == "custom" and cat.size() > 1:
+		nxt = (nxt + (1 if step >= 0 else -1) + cat.size()) % cat.size()
+		pid = str(cat[nxt]["id"])
+	_working_profile = GameConfig.apply_saber_preset(_working_profile, pid)
+	AudioManager.play_2d("saber_ignite", -9.0)
+	if _mode == "saber":
+		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+	_refresh_ui_values()
+	_rebuild_active_preview()
+
+
+func _cycle_saber_part(key: String, catalog: Array, step: int, focus_cam: String) -> void:
+	_push_undo()
+	var cur := str(_working_profile.get(key, catalog[0]["id"]))
+	var idx := 0
+	for i in catalog.size():
+		if str(catalog[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + step + catalog.size()) % catalog.size()
+	var new_id := str(catalog[nxt]["id"])
+	_working_profile[key] = new_id
+	_working_profile["saber_preset"] = "custom"
+	if key == "saber_emitter" and new_id == "kylo_crossguard":
+		_working_profile["blade_style"] = "unstable"
+	AudioManager.play_2d("flashlight_click", -10.0)
+	if _mode == "saber":
+		_frame_camera_for_focus(focus_cam)
+	_refresh_ui_values()
+	_rebuild_active_preview()
+
+
+func _select_saber_material(key: String, mat_id: String) -> void:
+	_push_undo()
+	_working_profile[key] = mat_id
+	_working_profile["saber_preset"] = "custom"
+	AudioManager.play_2d("flashlight_click", -10.0)
+	if _mode == "saber":
+		_frame_camera_for_focus("saber_materials")
+	_refresh_ui_values()
+	_rebuild_active_preview()
+
+
+func _step_saber_material(key: String, catalog: Array, dir: int) -> void:
+	var cur := str(_working_profile.get(key, catalog[0]["id"]))
+	var idx := 0
+	for i in catalog.size():
+		if str(catalog[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + dir + catalog.size()) % catalog.size()
+	_select_saber_material(key, str(catalog[nxt]["id"]))
 
 
 func _step_clone_subtab(dir: int) -> void:
@@ -1984,6 +2534,11 @@ func _select_blade_color(color_id: String) -> void:
 	_working_profile["blade_color"] = color_id
 	AudioManager.play_2d("saber_ignite", -9.0)
 	_refresh_ui_values()
+	if _mode == "saber":
+		if not _saber_workbench_ignited:
+			_saber_workbench_ignited = true
+		_rebuild_saber_workbench_preview()
+		return
 	if is_instance_valid(_jedi_appearance_node) and _jedi_appearance_node.has_method("apply_profile"):
 		_jedi_appearance_node.call("apply_profile", _working_profile)
 	_rebuild_lightsaber_preview()
@@ -1997,9 +2552,17 @@ func _on_mode_tab_pressed(mode: String) -> void:
 
 
 func _apply_mode_state(move_focus: bool) -> void:
+	var is_jedi := (_mode == "jedi")
+	var is_saber := (_mode == "saber")
 	var is_trooper := (_mode == "trooper")
 	if is_instance_valid(_jedi_preview_root):
-		_jedi_preview_root.visible = not is_trooper
+		_jedi_preview_root.visible = is_jedi
+	if is_instance_valid(_saber_workbench_root):
+		_saber_workbench_root.visible = is_saber
+	if is_instance_valid(_saber_macro_light):
+		_saber_macro_light.visible = is_saber
+	if is_instance_valid(_btn_toggle_saber_blade):
+		_btn_toggle_saber_blade.visible = is_saber
 	if is_instance_valid(_saber_anchor):
 		var show_hand_saber := (
 			is_instance_valid(_jedi_appearance_node)
@@ -2008,22 +2571,34 @@ func _apply_mode_state(move_focus: bool) -> void:
 			and "using_fallback_body" in _jedi_appearance_node
 			and not bool(_jedi_appearance_node.get("using_fallback_body"))
 		)
-		_saber_anchor.visible = (not is_trooper) and (not show_hand_saber)
+		_saber_anchor.visible = is_jedi and (not show_hand_saber)
 	if is_instance_valid(_trooper_preview_root):
 		_trooper_preview_root.visible = is_trooper
 	if is_instance_valid(_jedi_fields):
-		_jedi_fields.visible = not is_trooper
+		_jedi_fields.visible = is_jedi
+	if is_instance_valid(_saber_fields):
+		_saber_fields.visible = is_saber
 	if is_instance_valid(_trooper_fields):
 		_trooper_fields.visible = is_trooper
 	if is_instance_valid(_btn_mode_jedi):
-		_style_underline_tab(_btn_mode_jedi, not is_trooper, COL_IVORY)
+		_style_underline_tab(_btn_mode_jedi, is_jedi, COL_IVORY)
+	if is_instance_valid(_btn_mode_saber):
+		_style_underline_tab(_btn_mode_saber, is_saber, COL_GOLD)
 	if is_instance_valid(_btn_mode_trooper):
 		_style_underline_tab(_btn_mode_trooper, is_trooper, COL_IVORY)
-	_frame_camera_for_focus("full")
+	if is_saber:
+		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+	else:
+		_frame_camera_for_focus("full")
 	if move_focus:
 		_rebuild_nav_rows("mode")
 	else:
-		_rebuild_nav_rows("body" if not is_trooper else "clone_subtab")
+		var def_row := "body"
+		if is_saber:
+			def_row = "saber_preset"
+		elif is_trooper:
+			def_row = "clone_subtab"
+		_rebuild_nav_rows(def_row)
 
 
 func _on_reset_default_pressed() -> void:
@@ -2033,6 +2608,13 @@ func _on_reset_default_pressed() -> void:
 		_frame_camera_for_focus("full")
 		_refresh_ui_values()
 		_rebuild_trooper_preview()
+		return
+	if _mode == "saber":
+		_push_undo()
+		_working_profile = GameConfig.apply_saber_preset(_working_profile, "anakin")
+		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+		_refresh_ui_values()
+		_rebuild_saber_workbench_preview()
 		return
 	_push_undo()
 	_working_profile = GameConfig.DEFAULT_JEDI_PROFILE.duplicate(true)
@@ -2047,6 +2629,18 @@ func _on_randomize_pressed() -> void:
 		_frame_camera_for_focus("full")
 		_refresh_ui_values()
 		_rebuild_trooper_preview()
+		return
+	if _mode == "saber":
+		_push_undo()
+		var sf: Dictionary = GameConfig.generate_random_saber_fields(null, true)
+		for k in sf.keys():
+			_working_profile[k] = sf[k]
+		var bcols: Array = GameConfig.BLADE_COLOR_WEIGHTS
+		_working_profile["blade_color"] = str(bcols[randi_range(0, bcols.size() - 1)]["id"])
+		AudioManager.play_2d("saber_ignite", -8.0)
+		_frame_camera_for_focus("saber_blade" if _saber_workbench_ignited else "saber_full")
+		_refresh_ui_values()
+		_rebuild_saber_workbench_preview()
 		return
 	_push_undo()
 	_working_profile = GameConfig.generate_random_jedi_profile(null, false)
@@ -2124,16 +2718,64 @@ func _refresh_ui_values() -> void:
 	var active_tint := int(_working_profile.get("robe_tint_index", 0))
 	for i in _robe_swatch_btns.size():
 		_style_swatch_button(_robe_swatch_btns[i], Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i], i == active_tint)
+	var s_preset_id := str(_working_profile.get("saber_preset", "anakin"))
+	var s_preset_name := str(GameConfig.find_entry(GameConfig.SABER_PRESET_CATALOG, s_preset_id)["name"])
 	if is_instance_valid(_lbl_hilt_val):
-		_lbl_hilt_val.text = str(GameConfig.find_entry(GameConfig.HILT_CATALOG, str(_working_profile.get("hilt", "guardian")))["name"])
+		_lbl_hilt_val.text = s_preset_name
 	var blade_id := str(_working_profile.get("blade_color", "blue"))
+	var blade_name := str(GameConfig.find_entry(GameConfig.BLADE_COLOR_WEIGHTS, blade_id)["name"])
 	if is_instance_valid(_lbl_blade_val):
-		_lbl_blade_val.text = "BLADE  ·  %s" % str(GameConfig.find_entry(GameConfig.BLADE_COLOR_WEIGHTS, blade_id)["name"]).to_upper()
+		_lbl_blade_val.text = "KYBER BLADE  ·  %s" % blade_name.to_upper()
 	for i in _blade_color_btns.size():
 		var e: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
 		_style_swatch_button(_blade_color_btns[i], e["color"], str(e["id"]) == blade_id)
 	if is_instance_valid(_btn_npc_jedi_no_robes) and _btn_npc_jedi_no_robes.button_pressed != _working_npc_jedi_no_robes:
 		_btn_npc_jedi_no_robes.set_pressed_no_signal(_working_npc_jedi_no_robes)
+
+	# Modular Fallen Order Lightsaber Forge fields
+	if is_instance_valid(_lbl_saber_preset_val):
+		_lbl_saber_preset_val.text = s_preset_name
+	for stid in _saber_subtab_btns.keys():
+		_style_subtab_btn(_saber_subtab_btns[stid], str(stid) == _saber_subtab)
+	if is_instance_valid(_lbl_saber_emitter_val):
+		_lbl_saber_emitter_val.text = str(GameConfig.find_entry(GameConfig.SABER_EMITTER_CATALOG, str(_working_profile.get("saber_emitter", "anakin_graflex")))["name"])
+	if is_instance_valid(_lbl_saber_switch_val):
+		_lbl_saber_switch_val.text = str(GameConfig.find_entry(GameConfig.SABER_SWITCH_CATALOG, str(_working_profile.get("saber_switch", "graflex_clamp")))["name"])
+	if is_instance_valid(_lbl_saber_sleeve_val):
+		_lbl_saber_sleeve_val.text = str(GameConfig.find_entry(GameConfig.SABER_SLEEVE_CATALOG, str(_working_profile.get("saber_sleeve", "t_track_grips")))["name"])
+	if is_instance_valid(_lbl_saber_pommel_val):
+		_lbl_saber_pommel_val.text = str(GameConfig.find_entry(GameConfig.SABER_POMMEL_CATALOG, str(_working_profile.get("saber_pommel", "graflex_dring")))["name"])
+	var pmat_id := str(_working_profile.get("saber_primary_mat", "alloy_chrome"))
+	var smat_id := str(_working_profile.get("saber_secondary_mat", "bronzed_copper"))
+	var gmat_id := str(_working_profile.get("saber_grip_mat", "matte_rubber"))
+	if is_instance_valid(_lbl_saber_pmat_val):
+		_lbl_saber_pmat_val.text = str(GameConfig.find_entry(GameConfig.SABER_METAL_CATALOG, pmat_id)["name"])
+	if is_instance_valid(_lbl_saber_smat_val):
+		_lbl_saber_smat_val.text = str(GameConfig.find_entry(GameConfig.SABER_METAL_CATALOG, smat_id)["name"])
+	if is_instance_valid(_lbl_saber_gmat_val):
+		_lbl_saber_gmat_val.text = str(GameConfig.find_entry(GameConfig.SABER_GRIP_CATALOG, gmat_id)["name"])
+	for i in _saber_pmat_btns.size():
+		var me: Dictionary = GameConfig.SABER_METAL_CATALOG[i]
+		_style_swatch_button(_saber_pmat_btns[i], me["color"], str(me["id"]) == pmat_id)
+	for i in _saber_smat_btns.size():
+		var me: Dictionary = GameConfig.SABER_METAL_CATALOG[i]
+		_style_swatch_button(_saber_smat_btns[i], me["color"], str(me["id"]) == smat_id)
+	for i in _saber_gmat_btns.size():
+		var ge: Dictionary = GameConfig.SABER_GRIP_CATALOG[i]
+		_style_swatch_button(_saber_gmat_btns[i], ge["color"], str(ge["id"]) == gmat_id)
+	if is_instance_valid(_lbl_saber_wear_val):
+		_lbl_saber_wear_val.text = str(GameConfig.find_entry(GameConfig.SABER_WEAR_CATALOG, str(_working_profile.get("saber_wear", "well_kept")))["name"])
+	if is_instance_valid(_lbl_saber_blade_col_val):
+		_lbl_saber_blade_col_val.text = blade_name
+	for i in _saber_blade_col_btns.size():
+		var be: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
+		_style_swatch_button(_saber_blade_col_btns[i], be["color"], str(be["id"]) == blade_id)
+	if is_instance_valid(_lbl_saber_blade_style_val):
+		_lbl_saber_blade_style_val.text = str(GameConfig.find_entry(GameConfig.SABER_BLADE_STYLE_CATALOG, str(_working_profile.get("blade_style", "standard")))["name"])
+	if is_instance_valid(_btn_toggle_saber_blade):
+		_btn_toggle_saber_blade.text = "Blade: ON" if _saber_workbench_ignited else "Blade: OFF"
+	if is_instance_valid(_btn_saber_ignite_toggle):
+		_btn_saber_ignite_toggle.text = "Retract Blade (Inspect Hilt)" if _saber_workbench_ignited else "Ignite Blade"
 
 	# Modular Clone fields
 	for tid in _clone_subtab_btns.keys():

@@ -16,6 +16,7 @@ from mathutils import Matrix, Vector
 from anim_lib.core import (
     MixamoCache,
     RigInfo,
+    damp_locomotion_bounce,
     ensure_exact_loop_seam,
     ground_mocap_stance_feet_ik,
     layer_upper_body_on_mocap,
@@ -37,6 +38,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         in_place=True,
         loop=True,
     )
+    damp_locomotion_bounce(rig, mc, hip_bob_scale=0.62, max_double_air_z=0.085, loop=True)
     ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.085, max_side_lift_fix=0.110)
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:

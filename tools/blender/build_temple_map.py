@@ -10262,7 +10262,7 @@ def build_layout_manifest() -> dict:
             })
 
     manifest = {
-        "version": "1.15.0",
+        "version": "1.16.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,

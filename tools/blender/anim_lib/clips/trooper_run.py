@@ -1,9 +1,10 @@
 """Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: trooper_run (trooper)
-Quaternius UAL 1 (CC0) 'Jog_Fwd_Loop' athletic human running locomotion retargeted
-onto Order66Rig with Battlefront II two-handed DC-15S combat carry, zero-hover foot
-grounding, and dead-straight forward visor (44 frames / 0.7333 s @ 60 FPS).
+Real human optical motion-capture ('Run Forward.fbx') retargeted onto Order66Rig with
+heavy-armor vertical bounce damping (eliminating cartoonish flight-phase hopping),
+Battlefront II two-handed DC-15S combat carry, zero-hover stance foot grounding,
+and dead-straight forward visor (44 frames / 0.7333 s @ 60 FPS).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from anim_lib.core import (
     UP,
     MixamoCache,
     RigInfo,
+    damp_locomotion_bounce,
     ensure_exact_loop_seam,
     ground_mocap_stance_feet_ik,
     layer_upper_body_on_mocap,
@@ -31,37 +33,37 @@ TOTAL_FRAMES = 44  # 0.7333 s @ 60 FPS (matches TrooperController.RUN_SPEED = 3.
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
-    mc = mixamo.load_quaternius(
-        "Jog_Fwd_Loop",
-        pack="ual1",
+    mc = mixamo.load_retargeted(
+        "Run Forward.fbx",
         target_frames=TOTAL_FRAMES,
         in_place=True,
         loop=True,
     )
-    ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.075)
+    damp_locomotion_bounce(rig, mc, hip_bob_scale=0.50, max_double_air_z=0.040, loop=True)
+    ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.068)
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
         ph_a = phase - 0.35
         return {
-            "target_spine2_rot": (9.5, -4.0, 0.0),
-            "spine_blend": 0.42,
-            "head_rot": (2.0, 0.0, 0.0),
+            "target_spine2_rot": (11.0, -3.5, 0.0),
+            "spine_blend": 0.48,
+            "head_rot": (1.5, 0.0, 0.0),
             "arm_mode": "rifle_2h",
             "rifle_pos": v3(
-                -0.155 + 0.020 * math.sin(ph_a),
-                -0.230 - 0.014 * math.sin(2.0 * ph_a),
-                1.168 + 0.010 * math.sin(2.0 * ph_a),
+                -0.155 + 0.016 * math.sin(ph_a),
+                -0.232 - 0.010 * math.sin(2.0 * ph_a),
+                1.168 + 0.006 * math.sin(2.0 * ph_a),
             ),
             "rifle_dir": safe_norm(v3(
-                0.64 + 0.040 * math.sin(ph_a),
-                -0.725,
-                -0.25 + 0.026 * math.cos(2.0 * ph_a),
+                0.63 + 0.032 * math.sin(ph_a),
+                -0.732,
+                -0.25 + 0.020 * math.cos(2.0 * ph_a),
             )),
             "rifle_up": UP.copy(),
             "rifle_fore_dist": 0.304,
             "r_elbow_pole": safe_norm(v3(-0.74, 0.20, -0.64)),
             "l_elbow_pole": safe_norm(v3(0.70, -0.16, -0.69)),
-            "shrug": 0.17,
+            "shrug": 0.16,
             "r_fingers": "grip_rifle_r",
             "l_fingers": "grip_rifle_l",
         }
@@ -70,7 +72,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         rig,
         mc,
         _upper_fn,
-        spine_lean_pitch=3.0,
+        spine_lean_pitch=3.5,
         enable_robe=False,
         ground_mode="cycle_shift",
         loop=True,

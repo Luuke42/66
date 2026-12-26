@@ -20,15 +20,19 @@ const MAX_TROOPER_COUNT := 28
 
 ## Weighted NPC Jedi lightsaber blade colors (weights sum to 100):
 ## Blue 45%, Green 45%, Yellow 5%, Orange 4%, White 1%.
-## Red & Magenta carry weight 0 (player-customizable without altering canon NPC Temple Jedi rolls).
+## Cyan, Purple, Indigo, Magenta & Red carry weight 0 (player-customizable Fallen Order Kyber crystals
+## without altering canon NPC Temple Jedi blade rolls).
 const BLADE_COLOR_WEIGHTS := [
-	{"id": "blue",    "name": "Guardian Blue",    "weight": 45, "color": Color(0.18, 0.56, 1.00)},
-	{"id": "green",   "name": "Consular Green",   "weight": 45, "color": Color(0.16, 0.96, 0.30)},
-	{"id": "yellow",  "name": "Sentinel Yellow",  "weight": 5,  "color": Color(1.00, 0.86, 0.14)},
-	{"id": "orange",  "name": "Sunset Orange",    "weight": 4,  "color": Color(1.00, 0.42, 0.08)},
-	{"id": "white",   "name": "Ahsoka White",     "weight": 1,  "color": Color(0.92, 0.96, 1.00)},
-	{"id": "magenta", "name": "Amethyst Magenta", "weight": 0,  "color": Color(0.94, 0.14, 0.74)},
-	{"id": "red",     "name": "Crimson Red",      "weight": 0,  "color": Color(0.98, 0.08, 0.08)},
+	{"id": "blue",    "name": "Guardian Blue",       "weight": 45, "color": Color(0.18, 0.56, 1.00)},
+	{"id": "cyan",    "name": "Classic Cyan",        "weight": 0,  "color": Color(0.24, 0.88, 1.00)},
+	{"id": "green",   "name": "Consular Green",      "weight": 45, "color": Color(0.16, 0.96, 0.30)},
+	{"id": "yellow",  "name": "Sentinel Yellow",     "weight": 5,  "color": Color(1.00, 0.86, 0.14)},
+	{"id": "orange",  "name": "Sunset Orange",       "weight": 4,  "color": Color(1.00, 0.42, 0.08)},
+	{"id": "purple",  "name": "Mace Windu Purple",   "weight": 0,  "color": Color(0.62, 0.16, 1.00)},
+	{"id": "indigo",  "name": "Fallen Order Indigo", "weight": 0,  "color": Color(0.32, 0.24, 1.00)},
+	{"id": "magenta", "name": "Amethyst Magenta",    "weight": 0,  "color": Color(0.94, 0.14, 0.74)},
+	{"id": "white",   "name": "Ahsoka White",        "weight": 1,  "color": Color(0.92, 0.96, 1.00)},
+	{"id": "red",     "name": "Crimson Red",         "weight": 0,  "color": Color(0.98, 0.08, 0.08)},
 ]
 
 const HILT_CATALOG := [
@@ -36,6 +40,162 @@ const HILT_CATALOG := [
 	{"id": "sentinel", "name": "Sentinel Ribbed Hilt", "path": "res://assets/weapons/hilt_sentinel.glb"},
 	{"id": "consular", "name": "Consular Emitter Hilt", "path": "res://assets/weapons/hilt_consular.glb"},
 	{"id": "master",   "name": "Master Thin-Neck Hilt", "path": "res://assets/weapons/hilt_master.glb"},
+]
+
+## Jedi: Fallen Order / Survivor-Grade Modular Lightsaber Forge Catalogs
+## 34 combinable sculpted parts (10 Emitters + 8 Switches + 8 Sleeves + 8 Pommels),
+## 12 PBR Metals, 8 Grip Materials, 4 Wear Conditions, 3 Blade Styles, and 8 Iconic Star Wars Presets.
+const SABER_EMITTER_CATALOG := [
+	{"id": "anakin_graflex",  "name": "Anakin Graflex Shroud",  "path": "res://assets/weapons/saber_parts/emitter_anakin_graflex.glb",  "has_crossguard": false},
+	{"id": "obiwan_thinneck", "name": "Obi-Wan Thin-Neck",      "path": "res://assets/weapons/saber_parts/emitter_obiwan_thinneck.glb", "has_crossguard": false},
+	{"id": "luke_v2",         "name": "Luke ROTJ Copper-Neck",  "path": "res://assets/weapons/saber_parts/emitter_luke_v2.glb",         "has_crossguard": false},
+	{"id": "mace_electrum",   "name": "Mace Windu Electrum",    "path": "res://assets/weapons/saber_parts/emitter_mace_electrum.glb",   "has_crossguard": false},
+	{"id": "rey_scavenger",   "name": "Rey Scavenger Cog",      "path": "res://assets/weapons/saber_parts/emitter_rey_scavenger.glb",   "has_crossguard": false},
+	{"id": "kylo_crossguard", "name": "Kylo Ren Crossguard",    "path": "res://assets/weapons/saber_parts/emitter_kylo_crossguard.glb", "has_crossguard": true},
+	{"id": "kanan_shroud",    "name": "Kanan Jarrus Guard",     "path": "res://assets/weapons/saber_parts/emitter_kanan_shroud.glb",    "has_crossguard": false},
+	{"id": "ahsoka_fluted",   "name": "Ahsoka Fluted Crown",    "path": "res://assets/weapons/saber_parts/emitter_ahsoka_fluted.glb",   "has_crossguard": false},
+	{"id": "sentinel_temple", "name": "Temple Guard Crest",     "path": "res://assets/weapons/saber_parts/emitter_sentinel_temple.glb", "has_crossguard": false},
+	{"id": "high_republic",   "name": "High Republic Cross",    "path": "res://assets/weapons/saber_parts/emitter_high_republic.glb",   "has_crossguard": false},
+]
+
+const SABER_SWITCH_CATALOG := [
+	{"id": "graflex_clamp",      "name": "Graflex Activation Clamp",  "path": "res://assets/weapons/saber_parts/switch_graflex_clamp.glb"},
+	{"id": "obiwan_clamp",       "name": "Kenobi Bubble-Card Box",    "path": "res://assets/weapons/saber_parts/switch_obiwan_clamp.glb"},
+	{"id": "luke_control",       "name": "ROTJ Arrow Control Box",    "path": "res://assets/weapons/saber_parts/switch_luke_control.glb"},
+	{"id": "mace_gold_band",     "name": "Electrum Gold Collar",      "path": "res://assets/weapons/saber_parts/switch_mace_gold_band.glb"},
+	{"id": "rey_twist_gear",     "name": "Scavenger Twist Gear",      "path": "res://assets/weapons/saber_parts/switch_rey_twist_gear.glb"},
+	{"id": "kylo_vented",        "name": "Ren Scorched Conduit Box",  "path": "res://assets/weapons/saber_parts/switch_kylo_vented.glb"},
+	{"id": "kanan_emitter_lock", "name": "Kanan Bayonet Coupler",     "path": "res://assets/weapons/saber_parts/switch_kanan_emitter_lock.glb"},
+	{"id": "consular_plate",     "name": "Temple Consular Plate",     "path": "res://assets/weapons/saber_parts/switch_consular_plate.glb"},
+]
+
+const SABER_SLEEVE_CATALOG := [
+	{"id": "t_track_grips",      "name": "Graflex 7-Fin T-Tracks",   "path": "res://assets/weapons/saber_parts/sleeve_t_track_grips.glb"},
+	{"id": "grenade_ribbed",     "name": "Kenobi Grenade Section",   "path": "res://assets/weapons/saber_parts/sleeve_grenade_ribbed.glb"},
+	{"id": "mace_rubber_bars",   "name": "Windu Ribbed Grip",        "path": "res://assets/weapons/saber_parts/sleeve_mace_rubber_bars.glb"},
+	{"id": "rey_cloth_wrap",     "name": "Jakku Cloth Wrap",         "path": "res://assets/weapons/saber_parts/sleeve_rey_cloth_wrap.glb"},
+	{"id": "kylo_scarred_steel", "name": "Ren Scarred Forged Steel", "path": "res://assets/weapons/saber_parts/sleeve_kylo_scarred_steel.glb"},
+	{"id": "kanan_ridged",       "name": "Kanan Tactical Ridges",    "path": "res://assets/weapons/saber_parts/sleeve_kanan_ridged.glb"},
+	{"id": "leather_wrap",       "name": "Coruscant Leather Wrap",   "path": "res://assets/weapons/saber_parts/sleeve_leather_wrap.glb"},
+	{"id": "wood_brylark",       "name": "Wookiee Brylark Wood",     "path": "res://assets/weapons/saber_parts/sleeve_wood_brylark.glb"},
+]
+
+const SABER_POMMEL_CATALOG := [
+	{"id": "graflex_dring",     "name": "Graflex D-Ring Base",      "path": "res://assets/weapons/saber_parts/pommel_graflex_dring.glb"},
+	{"id": "obiwan_gear_cube",  "name": "Kenobi 8-Cube Gear Cap",   "path": "res://assets/weapons/saber_parts/pommel_obiwan_gear_cube.glb"},
+	{"id": "luke_beveled_cap",  "name": "ROTJ Tri-Ring Pommel",     "path": "res://assets/weapons/saber_parts/pommel_luke_beveled_cap.glb"},
+	{"id": "mace_electrum_cap", "name": "Electrum Stepped Cap",     "path": "res://assets/weapons/saber_parts/pommel_mace_electrum_cap.glb"},
+	{"id": "rey_lug_cap",       "name": "Scavenger Lug Pommel",     "path": "res://assets/weapons/saber_parts/pommel_rey_lug_cap.glb"},
+	{"id": "kylo_jagged_vent",  "name": "Ren Jagged Vent Pommel",   "path": "res://assets/weapons/saber_parts/pommel_kylo_jagged_vent.glb"},
+	{"id": "kanan_flat_cap",    "name": "Kanan Covertec Cap",       "path": "res://assets/weapons/saber_parts/pommel_kanan_flat_cap.glb"},
+	{"id": "spiked_crown",      "name": "High Republic Crown",      "path": "res://assets/weapons/saber_parts/pommel_spiked_crown.glb"},
+]
+
+const SABER_METAL_CATALOG := [
+	{"id": "alloy_chrome",    "name": "Alloy Chrome",         "color": Color(0.84, 0.86, 0.90), "metallic": 0.96, "roughness": 0.16, "detail": "brushed"},
+	{"id": "beskar_steel",    "name": "Beskar Steel",         "color": Color(0.58, 0.62, 0.67), "metallic": 0.92, "roughness": 0.24, "detail": "brushed"},
+	{"id": "durasteel_matte", "name": "Matte Durasteel",      "color": Color(0.42, 0.44, 0.47), "metallic": 0.84, "roughness": 0.42, "detail": "brushed"},
+	{"id": "electrum_gold",   "name": "Electrum Gold",        "color": Color(0.91, 0.74, 0.30), "metallic": 0.96, "roughness": 0.18, "detail": "brushed"},
+	{"id": "imperial_black",  "name": "Imperial Black",       "color": Color(0.11, 0.115, 0.13), "metallic": 0.78, "roughness": 0.32, "detail": "brushed"},
+	{"id": "bronzed_copper",  "name": "Bronzed Copper",       "color": Color(0.76, 0.44, 0.24), "metallic": 0.92, "roughness": 0.26, "detail": "brushed"},
+	{"id": "coruscant_bronze","name": "Coruscant Bronze",     "color": Color(0.62, 0.48, 0.28), "metallic": 0.88, "roughness": 0.30, "detail": "brushed"},
+	{"id": "pearl_silver",    "name": "Pearl Silver",         "color": Color(0.92, 0.93, 0.95), "metallic": 0.94, "roughness": 0.12, "detail": "brushed"},
+	{"id": "titanium_slate",  "name": "Titanium Slate",       "color": Color(0.28, 0.32, 0.38), "metallic": 0.86, "roughness": 0.34, "detail": "brushed"},
+	{"id": "doonium_dark",    "name": "Scorched Doonium",     "color": Color(0.16, 0.15, 0.16), "metallic": 0.82, "roughness": 0.46, "detail": "brushed"},
+	{"id": "brylark_wood",    "name": "Brylark Wood",         "color": Color(0.42, 0.26, 0.14), "metallic": 0.04, "roughness": 0.56, "detail": "wood"},
+	{"id": "ceramic_white",   "name": "Temple Ceramic White", "color": Color(0.88, 0.86, 0.81), "metallic": 0.08, "roughness": 0.22, "detail": "none"},
+]
+
+const SABER_GRIP_CATALOG := [
+	{"id": "matte_rubber",         "name": "Matte Black Rubber",   "color": Color(0.032, 0.034, 0.038), "metallic": 0.02, "roughness": 0.82, "detail": "none"},
+	{"id": "bantha_leather_brown", "name": "Bantha Leather Brown", "color": Color(0.24, 0.12, 0.06),    "metallic": 0.02, "roughness": 0.74, "detail": "leather"},
+	{"id": "bantha_leather_black", "name": "Bantha Leather Black", "color": Color(0.045, 0.042, 0.042), "metallic": 0.03, "roughness": 0.70, "detail": "leather"},
+	{"id": "jakku_cloth_tan",      "name": "Jakku Cloth Wrap",     "color": Color(0.52, 0.44, 0.33),    "metallic": 0.01, "roughness": 0.88, "detail": "cloth"},
+	{"id": "obsidian_weave",       "name": "Obsidian Weave",       "color": Color(0.065, 0.070, 0.082), "metallic": 0.18, "roughness": 0.58, "detail": "leather"},
+	{"id": "brylark_wood",         "name": "Carved Brylark Wood",  "color": Color(0.36, 0.20, 0.10),    "metallic": 0.02, "roughness": 0.62, "detail": "wood"},
+	{"id": "electrum_gold",        "name": "Electrum Filigree",    "color": Color(0.88, 0.72, 0.28),    "metallic": 0.94, "roughness": 0.22, "detail": "brushed"},
+	{"id": "scorched_iron",        "name": "Scorched Forged Iron", "color": Color(0.11, 0.105, 0.115),  "metallic": 0.76, "roughness": 0.50, "detail": "brushed"},
+]
+
+const SABER_WEAR_CATALOG := [
+	{"id": "pristine",       "name": "Pristine",       "rough_add": -0.05, "dark_mul": 1.02, "metal_mul": 1.00, "normal_depth": 0.35},
+	{"id": "well_kept",      "name": "Well Kept",      "rough_add":  0.00, "dark_mul": 1.00, "metal_mul": 1.00, "normal_depth": 0.65},
+	{"id": "worn",           "name": "Field Worn",     "rough_add":  0.10, "dark_mul": 0.90, "metal_mul": 0.92, "normal_depth": 1.05},
+	{"id": "battle_scarred", "name": "Battle-Scarred", "rough_add":  0.20, "dark_mul": 0.78, "metal_mul": 0.82, "normal_depth": 1.45},
+]
+
+const SABER_BLADE_STYLE_CATALOG := [
+	{"id": "standard",      "name": "Standard Plasma"},
+	{"id": "unstable",      "name": "Unstable Cracked Kyber"},
+	{"id": "high_republic", "name": "High Republic Pure"},
+]
+
+const SABER_PRESET_CATALOG := [
+	{"id": "custom", "name": "Custom Build"},
+	{
+		"id": "anakin", "name": "Anakin Skywalker (Graflex)",
+		"saber_emitter": "anakin_graflex", "saber_switch": "graflex_clamp",
+		"saber_sleeve": "t_track_grips",   "saber_pommel": "graflex_dring",
+		"saber_primary_mat": "alloy_chrome", "saber_secondary_mat": "bronzed_copper",
+		"saber_grip_mat": "matte_rubber",    "saber_wear": "well_kept",
+		"blade_color": "blue", "blade_style": "standard", "hilt": "guardian",
+	},
+	{
+		"id": "obiwan", "name": "Obi-Wan Kenobi (Ep. III)",
+		"saber_emitter": "obiwan_thinneck", "saber_switch": "obiwan_clamp",
+		"saber_sleeve": "grenade_ribbed",   "saber_pommel": "obiwan_gear_cube",
+		"saber_primary_mat": "alloy_chrome", "saber_secondary_mat": "coruscant_bronze",
+		"saber_grip_mat": "matte_rubber",    "saber_wear": "well_kept",
+		"blade_color": "blue", "blade_style": "standard", "hilt": "master",
+	},
+	{
+		"id": "luke", "name": "Luke Skywalker (ROTJ)",
+		"saber_emitter": "luke_v2",       "saber_switch": "luke_control",
+		"saber_sleeve": "grenade_ribbed", "saber_pommel": "luke_beveled_cap",
+		"saber_primary_mat": "imperial_black", "saber_secondary_mat": "bronzed_copper",
+		"saber_grip_mat": "matte_rubber",      "saber_wear": "well_kept",
+		"blade_color": "green", "blade_style": "standard", "hilt": "master",
+	},
+	{
+		"id": "mace", "name": "Mace Windu (Electrum)",
+		"saber_emitter": "mace_electrum",    "saber_switch": "mace_gold_band",
+		"saber_sleeve": "mace_rubber_bars",  "saber_pommel": "mace_electrum_cap",
+		"saber_primary_mat": "pearl_silver", "saber_secondary_mat": "electrum_gold",
+		"saber_grip_mat": "matte_rubber",    "saber_wear": "pristine",
+		"blade_color": "purple", "blade_style": "standard", "hilt": "consular",
+	},
+	{
+		"id": "rey", "name": "Rey Skywalker (Scavenger)",
+		"saber_emitter": "rey_scavenger",  "saber_switch": "rey_twist_gear",
+		"saber_sleeve": "rey_cloth_wrap",  "saber_pommel": "rey_lug_cap",
+		"saber_primary_mat": "imperial_black", "saber_secondary_mat": "titanium_slate",
+		"saber_grip_mat": "jakku_cloth_tan",   "saber_wear": "worn",
+		"blade_color": "yellow", "blade_style": "standard", "hilt": "sentinel",
+	},
+	{
+		"id": "kylo", "name": "Kylo Ren (Crossguard)",
+		"saber_emitter": "kylo_crossguard",    "saber_switch": "kylo_vented",
+		"saber_sleeve": "kylo_scarred_steel",  "saber_pommel": "kylo_jagged_vent",
+		"saber_primary_mat": "doonium_dark",   "saber_secondary_mat": "titanium_slate",
+		"saber_grip_mat": "scorched_iron",     "saber_wear": "battle_scarred",
+		"blade_color": "red", "blade_style": "unstable", "hilt": "sentinel",
+	},
+	{
+		"id": "kanan", "name": "Kanan Jarrus (Ezra's Master)",
+		"saber_emitter": "kanan_shroud",       "saber_switch": "kanan_emitter_lock",
+		"saber_sleeve": "kanan_ridged",        "saber_pommel": "kanan_flat_cap",
+		"saber_primary_mat": "beskar_steel",   "saber_secondary_mat": "imperial_black",
+		"saber_grip_mat": "bantha_leather_black", "saber_wear": "worn",
+		"blade_color": "cyan", "blade_style": "standard", "hilt": "guardian",
+	},
+	{
+		"id": "temple_guard", "name": "Jedi Temple Guard",
+		"saber_emitter": "sentinel_temple",  "saber_switch": "consular_plate",
+		"saber_sleeve": "wood_brylark",      "saber_pommel": "spiked_crown",
+		"saber_primary_mat": "ceramic_white", "saber_secondary_mat": "electrum_gold",
+		"saber_grip_mat": "electrum_gold",    "saber_wear": "pristine",
+		"blade_color": "yellow", "blade_style": "high_republic", "hilt": "consular",
+	},
 ]
 
 const BODY_CATALOG := [
@@ -108,58 +268,69 @@ const CLONE_LEGION_COLORS := [
 ]
 
 const CLONE_HELMET_MARKINGS := [
-	{"id": "none",        "name": "Clean / Shiny",    "pattern_idx": 0},
-	{"id": "501st",       "name": "501st Classic",    "pattern_idx": 1},
-	{"id": "shock_guard", "name": "Coruscant Guard",  "pattern_idx": 2},
-	{"id": "212th",       "name": "212th Arrow",      "pattern_idx": 3},
-	{"id": "41st",        "name": "41st Twin-V",      "pattern_idx": 4},
-	{"id": "commander",   "name": "Commander Crest",  "pattern_idx": 5},
-	{"id": "wolfpack",    "name": "Wolfpack Fangs",   "pattern_idx": 6},
+	{"id": "none",        "name": "Clean / Shiny",       "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Classic",       "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Coruscant Guard",     "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Arrow",         "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Twin-V",         "pattern_idx": 4},
+	{"id": "commander",   "name": "Commander Crest",     "pattern_idx": 5},
+	{"id": "wolfpack",    "name": "Wolfpack Fangs",      "pattern_idx": 6},
+	{"id": "rex",         "name": "Captain Rex (Jaig)",  "pattern_idx": 7},
+	{"id": "arc_trooper", "name": "ARC Trooper",         "pattern_idx": 8},
 ]
 
 const CLONE_TORSO_MARKINGS := [
-	{"id": "none",        "name": "Clean / Shiny",    "pattern_idx": 0},
-	{"id": "501st",       "name": "501st Classic",    "pattern_idx": 1},
-	{"id": "shock_guard", "name": "Shock Yoke",       "pattern_idx": 2},
-	{"id": "212th",       "name": "212th Collar-V",   "pattern_idx": 3},
-	{"id": "41st",        "name": "41st Flanks",      "pattern_idx": 4},
-	{"id": "commander",   "name": "Officer Chevron",  "pattern_idx": 5},
-	{"id": "heavy",       "name": "Heavy Twin-Bar",   "pattern_idx": 6},
+	{"id": "none",        "name": "Clean / Shiny",       "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Classic",       "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Shock Yoke",          "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Collar-V",      "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Flanks",         "pattern_idx": 4},
+	{"id": "commander",   "name": "Officer Chevron",     "pattern_idx": 5},
+	{"id": "heavy",       "name": "Heavy Twin-Bar",      "pattern_idx": 6},
+	{"id": "rex",         "name": "Captain Rex (Tallies)","pattern_idx": 7},
+	{"id": "arc_trooper", "name": "ARC Trooper",         "pattern_idx": 8},
 ]
 
 const CLONE_LEGS_MARKINGS := [
-	{"id": "none",        "name": "Clean / Shiny",    "pattern_idx": 0},
-	{"id": "501st",       "name": "501st Stripes",    "pattern_idx": 1},
-	{"id": "shock_guard", "name": "Shock Greaves",    "pattern_idx": 2},
-	{"id": "212th",       "name": "212th Diagonal",   "pattern_idx": 3},
-	{"id": "41st",        "name": "41st Ranger",      "pattern_idx": 4},
-	{"id": "commander",   "name": "ARC Panels",       "pattern_idx": 5},
-	{"id": "heavy",       "name": "Heavy Bands",      "pattern_idx": 6},
+	{"id": "none",        "name": "Clean / Shiny",       "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Stripes",       "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Shock Greaves",       "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Diagonal",      "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Ranger",         "pattern_idx": 4},
+	{"id": "commander",   "name": "ARC Panels",          "pattern_idx": 5},
+	{"id": "heavy",       "name": "Heavy Bands",         "pattern_idx": 6},
+	{"id": "rex",         "name": "Captain Rex (Tallies)","pattern_idx": 7},
+	{"id": "arc_trooper", "name": "ARC Trooper",         "pattern_idx": 8},
 ]
 
 const CLONE_VISOR_CATALOG := [
-	{"id": "none",            "name": "None",                "path": ""},
-	{"id": "sun_visor",       "name": "Commander Visor",     "path": "res://assets/characters/clone_gear/clone_gear_sun_visor.glb"},
-	{"id": "sniper_visor",    "name": "Sniper Visor (Down)", "path": "res://assets/characters/clone_gear/clone_gear_sniper_visor.glb"},
-	{"id": "macrobinoculars", "name": "Sniper Visor (Up)",   "path": "res://assets/characters/clone_gear/clone_gear_macrobinoculars.glb"},
-	{"id": "rangefinder",     "name": "Rangefinder",         "path": "res://assets/characters/clone_gear/clone_gear_rangefinder.glb"},
+	{"id": "none",             "name": "None",                "path": ""},
+	{"id": "sun_visor",        "name": "Commander Visor",     "path": "res://assets/characters/clone_gear/clone_gear_sun_visor.glb"},
+	{"id": "sniper_visor",     "name": "Sniper Visor (Down)", "path": "res://assets/characters/clone_gear/clone_gear_sniper_visor.glb"},
+	{"id": "macrobinoculars",  "name": "Sniper Visor (Up)",   "path": "res://assets/characters/clone_gear/clone_gear_macrobinoculars.glb"},
+	{"id": "rangefinder",      "name": "Rangefinder (Up)",    "path": "res://assets/characters/clone_gear/clone_gear_rangefinder.glb"},
+	{"id": "rangefinder_down", "name": "Rangefinder (Down)",  "path": "res://assets/characters/clone_gear/clone_gear_rangefinder_down.glb"},
 ]
 
 const CLONE_BACKPACK_CATALOG := [
 	{"id": "none",           "name": "None",                "path": ""},
 	{"id": "field_backpack", "name": "Republic Field Pack", "path": "res://assets/characters/clone_gear/clone_gear_backpack.glb"},
 	{"id": "comms_pack",     "name": "Tactical Comms Pack", "path": "res://assets/characters/clone_gear/clone_gear_comms_pack.glb"},
+	{"id": "jetpack",        "name": "JT-12 Jetpack",       "path": "res://assets/characters/clone_gear/clone_gear_jetpack.glb"},
 ]
 
 const CLONE_KAMA_CATALOG := [
-	{"id": "none", "name": "None",           "path": ""},
-	{"id": "kama", "name": "Commander Kama", "path": "res://assets/characters/clone_gear/clone_gear_kama.glb"},
+	{"id": "none",          "name": "None",                     "path": ""},
+	{"id": "kama",          "name": "Commander Kama",           "path": "res://assets/characters/clone_gear/clone_gear_kama.glb"},
+	{"id": "kama_holsters", "name": "Rex Kama + Dual Holsters", "path": "res://assets/characters/clone_gear/clone_gear_kama_holsters.glb"},
+	{"id": "holsters",      "name": "Dual DC-17 Holsters",      "path": "res://assets/characters/clone_gear/clone_gear_holsters.glb"},
 ]
 
 const CLONE_PAULDRON_CATALOG := [
-	{"id": "none",    "name": "None",             "path": ""},
-	{"id": "officer", "name": "Officer Pauldron", "path": "res://assets/characters/clone_gear/clone_gear_pauldron_officer.glb"},
-	{"id": "heavy",   "name": "Heavy Pauldron",   "path": "res://assets/characters/clone_gear/clone_gear_pauldron_heavy.glb"},
+	{"id": "none",    "name": "None",                 "path": ""},
+	{"id": "officer", "name": "Officer Pauldron",     "path": "res://assets/characters/clone_gear/clone_gear_pauldron_officer.glb"},
+	{"id": "heavy",   "name": "Heavy Pauldron",       "path": "res://assets/characters/clone_gear/clone_gear_pauldron_heavy.glb"},
+	{"id": "rex",     "name": "Captain Rex Pauldron", "path": "res://assets/characters/clone_gear/clone_gear_pauldron_rex.glb"},
 ]
 
 ## Map-aware canon NPC Clone Legion table (ready for future maps like Utapau/Kashyyyk/Felucia).
@@ -256,6 +427,16 @@ const DEFAULT_JEDI_PROFILE := {
 	"robe_tint_index": 0,
 	"hilt": "guardian",
 	"blade_color": "blue",
+	"saber_preset": "anakin",
+	"saber_emitter": "anakin_graflex",
+	"saber_switch": "graflex_clamp",
+	"saber_sleeve": "t_track_grips",
+	"saber_pommel": "graflex_dring",
+	"saber_primary_mat": "alloy_chrome",
+	"saber_secondary_mat": "bronzed_copper",
+	"saber_grip_mat": "matte_rubber",
+	"saber_wear": "well_kept",
+	"blade_style": "standard",
 }
 const LOADOUT_SLOTS := 3
 
@@ -632,7 +813,8 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_ro
 		hair_color_idx = rng.randi_range(0, HAIR_COLORS.size() - 1) if rng != null else randi_range(0, HAIR_COLORS.size() - 1)
 	var hilt_idx: int = rng.randi_range(0, HILT_CATALOG.size() - 1) if rng != null else randi_range(0, HILT_CATALOG.size() - 1)
 	var tint_idx: int = rng.randi_range(0, ROBE_TINTS.size() - 1) if rng != null else randi_range(0, ROBE_TINTS.size() - 1)
-	return {
+	var saber_fields := generate_random_saber_fields(rng, false)
+	var prof := {
 		"body": body_id,
 		"head": str(head_entry["id"]),
 		"hair": hair_id,
@@ -643,6 +825,76 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_ro
 		"hilt": str(HILT_CATALOG[hilt_idx]["id"]),
 		"blade_color": roll_weighted_blade_color(rng),
 	}
+	for k in saber_fields.keys():
+		prof[k] = saber_fields[k]
+	return prof
+
+
+## Rolls random Fallen Order modular lightsaber components & metals.
+## When include_dark_side == false (canon Temple NPCs), keeps standard Jedi emitters & stable plasma.
+func generate_random_saber_fields(rng: RandomNumberGenerator = null, include_dark_side: bool = true) -> Dictionary:
+	var emitters: Array = []
+	for e in SABER_EMITTER_CATALOG:
+		if include_dark_side or str(e["id"]) != "kylo_crossguard":
+			emitters.append(e)
+	var ei: int = rng.randi_range(0, emitters.size() - 1) if rng != null else randi_range(0, emitters.size() - 1)
+	var swi: int = rng.randi_range(0, SABER_SWITCH_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_SWITCH_CATALOG.size() - 1)
+	var sli: int = rng.randi_range(0, SABER_SLEEVE_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_SLEEVE_CATALOG.size() - 1)
+	var pi: int = rng.randi_range(0, SABER_POMMEL_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_POMMEL_CATALOG.size() - 1)
+	var pm: int = rng.randi_range(0, SABER_METAL_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_METAL_CATALOG.size() - 1)
+	var sm: int = rng.randi_range(0, SABER_METAL_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_METAL_CATALOG.size() - 1)
+	var gm: int = rng.randi_range(0, SABER_GRIP_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_GRIP_CATALOG.size() - 1)
+	var wi: int = rng.randi_range(0, SABER_WEAR_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_WEAR_CATALOG.size() - 1)
+	var em_id := str(emitters[ei]["id"])
+	var bstyle := "standard"
+	if include_dark_side:
+		var bs_idx: int = rng.randi_range(0, SABER_BLADE_STYLE_CATALOG.size() - 1) if rng != null else randi_range(0, SABER_BLADE_STYLE_CATALOG.size() - 1)
+		bstyle = "unstable" if em_id == "kylo_crossguard" else str(SABER_BLADE_STYLE_CATALOG[bs_idx]["id"])
+	return {
+		"saber_preset": "custom",
+		"saber_emitter": em_id,
+		"saber_switch": str(SABER_SWITCH_CATALOG[swi]["id"]),
+		"saber_sleeve": str(SABER_SLEEVE_CATALOG[sli]["id"]),
+		"saber_pommel": str(SABER_POMMEL_CATALOG[pi]["id"]),
+		"saber_primary_mat": str(SABER_METAL_CATALOG[pm]["id"]),
+		"saber_secondary_mat": str(SABER_METAL_CATALOG[sm]["id"]),
+		"saber_grip_mat": str(SABER_GRIP_CATALOG[gm]["id"]),
+		"saber_wear": str(SABER_WEAR_CATALOG[wi]["id"]),
+		"blade_style": bstyle,
+	}
+
+
+## Applies one of the canonical Star Wars lightsaber presets onto a Jedi profile dictionary.
+func apply_saber_preset(profile: Dictionary, preset_id: String) -> Dictionary:
+	var out: Dictionary = sanitize_jedi_profile(profile)
+	var preset := find_entry(SABER_PRESET_CATALOG, preset_id)
+	out["saber_preset"] = str(preset["id"])
+	if str(preset["id"]) == "custom":
+		return out
+	for k in [
+		"saber_emitter", "saber_switch", "saber_sleeve", "saber_pommel",
+		"saber_primary_mat", "saber_secondary_mat", "saber_grip_mat", "saber_wear",
+		"blade_color", "blade_style", "hilt",
+	]:
+		if preset.has(k):
+			out[k] = preset[k]
+	return sanitize_jedi_profile(out)
+
+
+## Returns the canonical CT-7567 Captain Rex (501st Legion) modular armor loadout!
+func get_captain_rex_clone_profile() -> Dictionary:
+	return sanitize_clone_profile({
+		"helmet_marking": "rex",
+		"helmet_color": "501st",
+		"torso_marking": "rex",
+		"torso_color": "501st",
+		"legs_marking": "rex",
+		"legs_color": "501st",
+		"visor": "rangefinder",
+		"backpack": "none",
+		"kama": "kama_holsters",
+		"pauldron": "rex",
+	})
 
 
 func _catalog_has(catalog: Array, entry_id: String) -> bool:
@@ -676,6 +928,26 @@ func sanitize_jedi_profile(p: Dictionary) -> Dictionary:
 	out["hilt"] = hilt if _catalog_has(HILT_CATALOG, hilt) else DEFAULT_JEDI_PROFILE["hilt"]
 	var blade := str(p.get("blade_color", out["blade_color"]))
 	out["blade_color"] = blade if _catalog_has(BLADE_COLOR_WEIGHTS, blade) else DEFAULT_JEDI_PROFILE["blade_color"]
+	var s_preset := str(p.get("saber_preset", out["saber_preset"]))
+	out["saber_preset"] = s_preset if _catalog_has(SABER_PRESET_CATALOG, s_preset) else DEFAULT_JEDI_PROFILE["saber_preset"]
+	var s_em := str(p.get("saber_emitter", out["saber_emitter"]))
+	out["saber_emitter"] = s_em if _catalog_has(SABER_EMITTER_CATALOG, s_em) else DEFAULT_JEDI_PROFILE["saber_emitter"]
+	var s_sw := str(p.get("saber_switch", out["saber_switch"]))
+	out["saber_switch"] = s_sw if _catalog_has(SABER_SWITCH_CATALOG, s_sw) else DEFAULT_JEDI_PROFILE["saber_switch"]
+	var s_sl := str(p.get("saber_sleeve", out["saber_sleeve"]))
+	out["saber_sleeve"] = s_sl if _catalog_has(SABER_SLEEVE_CATALOG, s_sl) else DEFAULT_JEDI_PROFILE["saber_sleeve"]
+	var s_pm := str(p.get("saber_pommel", out["saber_pommel"]))
+	out["saber_pommel"] = s_pm if _catalog_has(SABER_POMMEL_CATALOG, s_pm) else DEFAULT_JEDI_PROFILE["saber_pommel"]
+	var s_pmat := str(p.get("saber_primary_mat", out["saber_primary_mat"]))
+	out["saber_primary_mat"] = s_pmat if _catalog_has(SABER_METAL_CATALOG, s_pmat) else DEFAULT_JEDI_PROFILE["saber_primary_mat"]
+	var s_smat := str(p.get("saber_secondary_mat", out["saber_secondary_mat"]))
+	out["saber_secondary_mat"] = s_smat if _catalog_has(SABER_METAL_CATALOG, s_smat) else DEFAULT_JEDI_PROFILE["saber_secondary_mat"]
+	var s_gmat := str(p.get("saber_grip_mat", out["saber_grip_mat"]))
+	out["saber_grip_mat"] = s_gmat if _catalog_has(SABER_GRIP_CATALOG, s_gmat) else DEFAULT_JEDI_PROFILE["saber_grip_mat"]
+	var s_wear := str(p.get("saber_wear", out["saber_wear"]))
+	out["saber_wear"] = s_wear if _catalog_has(SABER_WEAR_CATALOG, s_wear) else DEFAULT_JEDI_PROFILE["saber_wear"]
+	var b_style := str(p.get("blade_style", out["blade_style"]))
+	out["blade_style"] = b_style if _catalog_has(SABER_BLADE_STYLE_CATALOG, b_style) else DEFAULT_JEDI_PROFILE["blade_style"]
 	return out
 
 

@@ -813,7 +813,7 @@ func _update_preview_lightsaber() -> void:
 			preview_lightsaber.get_parent().remove_child(preview_lightsaber)
 		parent.add_child(preview_lightsaber)
 	preview_lightsaber.transform = get_right_hand_grip_transform() if right_hand_attachment != null else Transform3D(Basis.IDENTITY, Vector3(-0.62, 1.1, 0.1))
-	preview_lightsaber.configure(get_hilt_scene_path(), get_blade_color())
+	preview_lightsaber.apply_profile(profile)
 	if not preview_lightsaber.is_ignited:
 		preview_lightsaber.ignite(true)
 

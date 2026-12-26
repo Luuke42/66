@@ -2107,6 +2107,80 @@ def ground_mocap_stance_feet_ik(
     return min_z, footsteps
 
 
+def damp_locomotion_bounce(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    hip_bob_scale: float = 0.55,
+    max_double_air_z: float = 0.045,
+    loop: bool = True,
+) -> None:
+    """Damp excessive vertical hip hop & double-foot flight phase for grounded heavy-armor combat running.
+
+    Compresses vertical pelvis bounce around its cycle mean and smoothly lowers airborne peaks
+    where both boots float above `FOOT_SOLE_Z + max_double_air_z`, then resolves any resulting
+    stance-foot floor clip via 2-bone leg IK so knees naturally absorb the armored weight.
+    """
+    n = len(frames)
+    if n < 3:
+        return
+    # Work on unique cycle samples (exclude duplicate closing frame when loop=True)
+    m = (n - 1) if (loop and n > 2) else n
+    mean_hz = sum(frames[i][0].z for i in range(m)) / float(m)
+
+    raw_dz: List[float] = []
+    for i in range(m):
+        hp, wr = frames[i]
+        dz_bob = (hp.z - mean_hz) * (hip_bob_scale - 1.0)
+        hp_test = v3(hp.x, hp.y, hp.z + dz_bob)
+        pos = rig.fk_positions(wr, hp_test)
+        min_foot_z = min(pos["LeftToeBase"].z, pos["RightToeBase"].z)
+        air_excess = max(0.0, min_foot_z - (FOOT_SOLE_Z + max_double_air_z))
+        raw_dz.append(dz_bob - air_excess)
+
+    # C-infinity circular Gaussian smoothing so pelvis elevation never kinks
+    kernel = (0.12, 0.24, 0.28, 0.24, 0.12)
+    smooth_dz = list(raw_dz)
+    for _pass in range(2):
+        nxt: List[float] = []
+        for i in range(m):
+            acc = 0.0
+            for k_off, kw in enumerate(kernel, start=-2):
+                idx = (i + k_off) % m if loop else max(0, min(m - 1, i + k_off))
+                acc += smooth_dz[idx] * kw
+            nxt.append(acc)
+        smooth_dz = nxt
+
+    for i in range(m):
+        hp, wr = frames[i]
+        hp_new = v3(hp.x, hp.y, hp.z + smooth_dz[i])
+        pos = rig.fk_positions(wr, hp_new)
+        # Keep any foot pushed below floor level cleanly planted via 2-bone IK (natural knee flex!)
+        for side, toe_n, ank_n, knee_n, up_n in (
+            ("L", "LeftToeBase", "LeftFoot", "LeftLeg", "LeftUpLeg"),
+            ("R", "RightToeBase", "RightFoot", "RightLeg", "RightUpLeg"),
+        ):
+            tz = pos[toe_n].z
+            if tz < FOOT_SOLE_Z:
+                tgt = v3(pos[toe_n].x, pos[toe_n].y, FOOT_SOLE_Z)
+                R_rel = wr[ank_n] @ rig.rest_R[ank_n].transposed()
+                eul = R_rel.to_euler("ZXY")
+                fyaw = math.degrees(eul.z)
+                fpitch = math.degrees(eul.x)
+                froll = -math.degrees(eul.y)
+                leg_mid = (pos[up_n] + pos[ank_n]) * 0.5
+                kp = safe_norm(pos[knee_n] - leg_mid, v3(0.08 if side == "L" else -0.08, -1.0, 0.08))
+                solve_leg_ik(
+                    rig, wr, hp_new, side, tgt, fyaw, fpitch,
+                    knee_pole_hint=kp,
+                    toe_flat_on_ground=True,
+                    foot_roll_deg=froll,
+                )
+        frames[i] = (hp_new, wr)
+
+    if loop and n > 2:
+        frames[-1] = (frames[0][0].copy(), {k: v.copy() for k, v in frames[0][1].items()})
+
+
 def blend_mocap_breathing_onto_pose(
     rig: RigInfo,
     base_spec: dict,

@@ -14,6 +14,10 @@ signal hit_landed(target: Node, damage: float, lethal: bool)
 signal ignition_changed(ignited: bool)
 
 const BLADE_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
+const SABER_PARTS_DIR := "res://assets/weapons/saber_parts"
+const QUILLON_LENGTH := 0.155
+const QUILLON_CORE_RADIUS := 0.0078
+const QUILLON_GLOW_RADIUS := 0.024
 const BLADE_LENGTH := 1.02
 const LIGHT_DAMAGE := 34.0
 const HEAVY_DAMAGE := 120.0
@@ -68,6 +72,13 @@ var _ignition: float = 0.0
 var _ignite_tween: Tween
 var _emitter_height: float = DEFAULT_EMITTER_HEIGHT
 var _loaded_hilt_path: String = "__none__"
+var _modular_signature: String = ""
+var _using_modular_hilt: bool = false
+var _blade_style: String = "standard"
+var _quillon_pivots: Array[Node3D] = []
+var _active_saber_parts: Dictionary = {}
+static var _saber_detail_tex_cache: Dictionary = {}
+static var _saber_pbr_mat_cache: Dictionary = {}
 var _swing_active: bool = false
 var _swing_damage: float = LIGHT_DAMAGE
 var _swing_kind: String = "light"
@@ -296,15 +307,292 @@ func set_blade_color_id(color_id: String) -> void:
 	set_blade_color(GameConfig.get_blade_color(color_id))
 
 
-## Applies "hilt" and "blade_color" from a Jedi profile dictionary.
+## Applies full Jedi profile (modular Fallen Order 4-part saber + materials + wear + blade style + crossguard quillons,
+## falling back cleanly to legacy single-GLB hilt if modular part GLBs are absent).
 func apply_profile(profile: Dictionary) -> void:
 	_build()
-	set_hilt(str(profile.get("hilt", "guardian")))
-	set_blade_color_id(str(profile.get("blade_color", "blue")))
+	var san: Dictionary = GameConfig.sanitize_jedi_profile(profile)
+	set_blade_color_id(str(san.get("blade_color", "blue")))
+	set_blade_style(str(san.get("blade_style", "standard")))
+	if _has_modular_parts_on_disk(san):
+		set_modular_saber(san)
+	else:
+		_using_modular_hilt = false
+		_modular_signature = ""
+		_clear_quillons()
+		set_hilt(str(san.get("hilt", "guardian")))
+
+
+func set_blade_style(style_id: String) -> void:
+	_blade_style = style_id if style_id in ["standard", "unstable", "high_republic"] else "standard"
+	var unstable_amt := 1.0 if _blade_style == "unstable" else 0.0
+	var hr_boost := 1.0 if _blade_style == "high_republic" else 0.0
+	var core_sm := _core_material as ShaderMaterial
+	if core_sm != null:
+		core_sm.set_shader_parameter("unstable_amount", unstable_amt)
+		core_sm.set_shader_parameter("high_rep_boost", hr_boost)
+		core_sm.set_shader_parameter("flicker_amount", 0.14 if _blade_style == "unstable" else 0.05)
+	var glow_sm := _glow_material as ShaderMaterial
+	if glow_sm != null:
+		glow_sm.set_shader_parameter("unstable_amount", unstable_amt)
+		glow_sm.set_shader_parameter("high_rep_boost", hr_boost)
+		glow_sm.set_shader_parameter("flicker_amount", 0.19 if _blade_style == "unstable" else 0.09)
+
+
+func _has_modular_parts_on_disk(san: Dictionary) -> bool:
+	var em_path := str(GameConfig.find_entry(GameConfig.SABER_EMITTER_CATALOG, str(san.get("saber_emitter", "anakin_graflex"))).get("path", ""))
+	var sw_path := str(GameConfig.find_entry(GameConfig.SABER_SWITCH_CATALOG, str(san.get("saber_switch", "graflex_clamp"))).get("path", ""))
+	var sl_path := str(GameConfig.find_entry(GameConfig.SABER_SLEEVE_CATALOG, str(san.get("saber_sleeve", "t_track_grips"))).get("path", ""))
+	var pm_path := str(GameConfig.find_entry(GameConfig.SABER_POMMEL_CATALOG, str(san.get("saber_pommel", "graflex_dring"))).get("path", ""))
+	return (
+		not em_path.is_empty() and ResourceLoader.exists(em_path)
+		and not sw_path.is_empty() and ResourceLoader.exists(sw_path)
+		and not sl_path.is_empty() and ResourceLoader.exists(sl_path)
+		and not pm_path.is_empty() and ResourceLoader.exists(pm_path)
+	)
+
+
+func set_modular_saber(profile: Dictionary) -> void:
+	_build()
+	var san: Dictionary = GameConfig.sanitize_jedi_profile(profile)
+	var em_id := str(san["saber_emitter"])
+	var sw_id := str(san["saber_switch"])
+	var sl_id := str(san["saber_sleeve"])
+	var pm_id := str(san["saber_pommel"])
+	var pmat_id := str(san["saber_primary_mat"])
+	var smat_id := str(san["saber_secondary_mat"])
+	var gmat_id := str(san["saber_grip_mat"])
+	var wear_id := str(san["saber_wear"])
+	var sig := "%s|%s|%s|%s|%s|%s|%s|%s" % [em_id, sw_id, sl_id, pm_id, pmat_id, smat_id, gmat_id, wear_id]
+	if _using_modular_hilt and sig == _modular_signature:
+		return
+
+	_using_modular_hilt = true
+	_modular_signature = sig
+	_loaded_hilt_path = "__modular__"
+	_clear_quillons()
+	for child in hilt_root.get_children():
+		hilt_root.remove_child(child)
+		child.queue_free()
+	hilt_root.transform = Transform3D.IDENTITY
+	_active_saber_parts = {
+		"emitter": em_id, "switch": sw_id, "sleeve": sl_id, "pommel": pm_id,
+		"primary_mat": pmat_id, "secondary_mat": smat_id, "grip_mat": gmat_id, "wear": wear_id,
+	}
+
+	var part_specs := [
+		{"slot": "Pommel",  "entry": GameConfig.find_entry(GameConfig.SABER_POMMEL_CATALOG, pm_id)},
+		{"slot": "Sleeve",  "entry": GameConfig.find_entry(GameConfig.SABER_SLEEVE_CATALOG, sl_id)},
+		{"slot": "Switch",  "entry": GameConfig.find_entry(GameConfig.SABER_SWITCH_CATALOG, sw_id)},
+		{"slot": "Emitter", "entry": GameConfig.find_entry(GameConfig.SABER_EMITTER_CATALOG, em_id)},
+	]
+	var emitter_inst: Node3D = null
+	for spec in part_specs:
+		var path := str((spec["entry"] as Dictionary).get("path", ""))
+		if path.is_empty() or not ResourceLoader.exists(path):
+			continue
+		var scene := load(path) as PackedScene
+		if scene == null:
+			continue
+		var inst := scene.instantiate() as Node3D
+		if inst == null:
+			continue
+		inst.name = "Modular_%s" % str(spec["slot"])
+		hilt_root.add_child(inst)
+		if str(spec["slot"]) == "Emitter":
+			emitter_inst = inst
+
+	# Apply Fallen Order PBR materials + wear dynamically onto semantic slots
+	var pmat_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_METAL_CATALOG, pmat_id)
+	var smat_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_METAL_CATALOG, smat_id)
+	var gmat_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_GRIP_CATALOG, gmat_id)
+	var wear_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_WEAR_CATALOG, wear_id)
+	var mat_primary := _build_saber_pbr_material(pmat_e, wear_e)
+	var mat_secondary := _build_saber_pbr_material(smat_e, wear_e)
+	var mat_grip := _build_saber_pbr_material(gmat_e, wear_e)
+	var accent_e := smat_e.duplicate()
+	accent_e["color"] = (smat_e["color"] as Color).lerp(Color(0.95, 0.78, 0.34), 0.35)
+	var mat_accent := _build_saber_pbr_material(accent_e, wear_e)
+	_apply_modular_saber_materials(hilt_root, mat_primary, mat_secondary, mat_grip, mat_accent)
+
+	# Align BladePivot onto Emitter's BladeOrigin (or Emitter fallback) and spawn Kylo Crossguard Quillons!
+	_emitter_height = DEFAULT_EMITTER_HEIGHT
+	if emitter_inst != null:
+		var origin_node := emitter_inst.find_child("BladeOrigin", true, false) as Node3D
+		if origin_node == null:
+			origin_node = emitter_inst.find_child("Emitter", true, false) as Node3D
+		if origin_node != null:
+			var local_pos := _relative_transform(hilt_root, origin_node).origin
+			_emitter_height = local_pos.y
+			if blade_pivot != null:
+				blade_pivot.position = local_pos
+		else:
+			_place_blade_pivot()
+		for qname in ["QuillonLeft", "QuillonRight"]:
+			var qnode := emitter_inst.find_child(qname, true, false) as Node3D
+			if qnode != null:
+				_spawn_quillon_blade(qname, _relative_transform(hilt_root, qnode))
+	else:
+		_place_blade_pivot()
+
+	_set_ignition(_ignition)
+
+
+func _load_saber_detail_tex(filename: String) -> Texture2D:
+	if _saber_detail_tex_cache.has(filename):
+		return _saber_detail_tex_cache[filename] as Texture2D
+	var path := "%s/%s" % [SABER_PARTS_DIR, filename]
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		tex = load(path) as Texture2D
+	_saber_detail_tex_cache[filename] = tex
+	return tex
+
+
+func _build_saber_pbr_material(mat_entry: Dictionary, wear_entry: Dictionary) -> StandardMaterial3D:
+	var cache_key := "%s|%s|%s" % [str(mat_entry.get("id", "")), str(wear_entry.get("id", "")), (mat_entry.get("color", Color.WHITE) as Color).to_html()]
+	if _saber_pbr_mat_cache.has(cache_key):
+		return _saber_pbr_mat_cache[cache_key] as StandardMaterial3D
+	var m := StandardMaterial3D.new()
+	var base_col: Color = mat_entry.get("color", Color(0.75, 0.77, 0.80))
+	var dark_mul := float(wear_entry.get("dark_mul", 1.0))
+	var rough_add := float(wear_entry.get("rough_add", 0.0))
+	var metal_mul := float(wear_entry.get("metal_mul", 1.0))
+	var norm_depth := float(wear_entry.get("normal_depth", 0.65))
+	m.albedo_color = Color(
+		clampf(base_col.r * dark_mul, 0.02, 1.0),
+		clampf(base_col.g * dark_mul, 0.02, 1.0),
+		clampf(base_col.b * dark_mul, 0.02, 1.0),
+		1.0
+	)
+	m.metallic = clampf(float(mat_entry.get("metallic", 0.90)) * metal_mul, 0.0, 1.0)
+	m.metallic_specular = 0.72 if m.metallic >= 0.40 else 0.26
+	m.roughness = clampf(float(mat_entry.get("roughness", 0.24)) + rough_add, 0.06, 0.95)
+	var detail_kind := str(mat_entry.get("detail", "brushed"))
+	var nrm_file := ""
+	var rgh_file := ""
+	var rgh_mean := 1.0
+	match detail_kind:
+		"brushed":
+			nrm_file = "tex_metal_brushed_normal.png"
+			rgh_file = "tex_metal_brushed_roughness.png"
+			rgh_mean = 0.288
+		"leather":
+			nrm_file = "tex_leather_stitched_normal.png"
+			rgh_file = "tex_leather_stitched_roughness.png"
+			rgh_mean = 0.528
+		"cloth":
+			nrm_file = "tex_cloth_woven_normal.png"
+			rgh_file = "tex_cloth_woven_roughness.png"
+			rgh_mean = 0.873
+		"wood":
+			nrm_file = "tex_wood_brylark_normal.png"
+			rgh_file = "tex_wood_brylark_roughness.png"
+			rgh_mean = 0.444
+	if not nrm_file.is_empty():
+		var ntex := _load_saber_detail_tex(nrm_file)
+		if ntex != null:
+			m.normal_enabled = true
+			m.normal_texture = ntex
+			m.normal_scale = norm_depth
+			m.uv1_scale = Vector3(3.0, 3.0, 3.0)
+	# Godot multiplies roughness * roughness_texture.r; compensate by map mean when target roughness fits <= rgh_mean.
+	if not rgh_file.is_empty() and m.roughness <= rgh_mean * 1.02:
+		var rtex := _load_saber_detail_tex(rgh_file)
+		if rtex != null:
+			m.roughness_texture = rtex
+			m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+			m.roughness = clampf(m.roughness / maxf(rgh_mean, 0.05), 0.12, 1.0)
+	_saber_pbr_mat_cache[cache_key] = m
+	return m
+
+
+func _apply_modular_saber_materials(node: Node, mat_primary: Material, mat_secondary: Material, mat_grip: Material, mat_accent: Material) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		# Disable cascaded shadow casting on 2.5cm hilt greebles (~60k tris saved/frame across 4 Jedi!).
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var src_mat := mi.mesh.surface_get_material(s)
+				var rname := src_mat.resource_name.to_lower() if src_mat != null else ""
+				var sname := (mi.mesh as ArrayMesh).surface_get_name(s).to_lower() if mi.mesh is ArrayMesh else ""
+				var mname := "%s %s" % [rname, sname]
+				# Keep red braided Kylo power cable & glowing emitter/switch LEDs intact!
+				if mname.contains("wire") or mname.contains("emissive") or mname.contains("led") or mname.contains("glow") or mname.contains("crystal"):
+					continue
+				if mname.contains("grip") or mname.contains("cloth") or mname.contains("leather") or mname.contains("rubber"):
+					mi.set_surface_override_material(s, mat_grip)
+				elif mname.contains("secondary"):
+					mi.set_surface_override_material(s, mat_secondary)
+				elif mname.contains("accent") or mname.contains("gold") or mname.contains("brass") or mname.contains("copper"):
+					mi.set_surface_override_material(s, mat_accent)
+				else:
+					mi.set_surface_override_material(s, mat_primary)
+	for child in node.get_children():
+		_apply_modular_saber_materials(child, mat_primary, mat_secondary, mat_grip, mat_accent)
+
+
+func _clear_quillons() -> void:
+	for q in _quillon_pivots:
+		if is_instance_valid(q):
+			if q.get_parent() != null:
+				q.get_parent().remove_child(q)
+			q.queue_free()
+	_quillon_pivots.clear()
+
+
+func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
+	var qp := Node3D.new()
+	qp.name = "QuillonBlade_%s" % qname
+	qp.transform = local_xf
+	add_child(qp)
+
+	var q_core := MeshInstance3D.new()
+	q_core.name = "QuillonCore"
+	var cmesh := CapsuleMesh.new()
+	cmesh.radius = QUILLON_CORE_RADIUS
+	cmesh.height = QUILLON_LENGTH
+	cmesh.radial_segments = 24
+	cmesh.rings = 8
+	q_core.mesh = cmesh
+	q_core.position = Vector3(0.0, QUILLON_LENGTH * 0.5, 0.0)
+	q_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	q_core.material_override = _core_material
+	qp.add_child(q_core)
+
+	var q_glow := MeshInstance3D.new()
+	q_glow.name = "QuillonGlow"
+	var gmesh := CapsuleMesh.new()
+	gmesh.radius = QUILLON_GLOW_RADIUS
+	gmesh.height = QUILLON_LENGTH + QUILLON_GLOW_RADIUS * 0.8
+	gmesh.radial_segments = 24
+	gmesh.rings = 8
+	q_glow.mesh = gmesh
+	q_glow.position = Vector3(0.0, QUILLON_LENGTH * 0.5, 0.0)
+	q_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	q_glow.material_override = _glow_material
+	qp.add_child(q_glow)
+
+	_quillon_pivots.append(qp)
+
+
+func get_saber_summary() -> Dictionary:
+	return {
+		"modular": _using_modular_hilt,
+		"parts": _active_saber_parts.duplicate(),
+		"quillon_count": _quillon_pivots.size(),
+		"has_crossguard": _quillon_pivots.size() > 0,
+		"blade_style": _blade_style,
+		"emitter_height": _emitter_height,
+	}
 
 
 ## Accepts a hilt GLB path (res://...) or a GameConfig.HILT_CATALOG id ("guardian", "sentinel", ...).
 func set_hilt(path_or_id: String) -> void:
+	_using_modular_hilt = false
+	_modular_signature = ""
+	_clear_quillons()
 	var path := path_or_id
 	if path != "" and not path.begins_with("res://"):
 		var entry: Dictionary = GameConfig.find_entry(GameConfig.HILT_CATALOG, path)
@@ -439,6 +727,12 @@ func _set_ignition(v: float) -> void:
 	if blade_pivot != null:
 		blade_pivot.scale = Vector3(1.0, maxf(_ignition * _blade_clip_scale, 0.001), 1.0)
 		blade_pivot.visible = _ignition > 0.001
+	# Kylo Ren TFA iconic staggered quillon side-vent ignition (ignites shortly after main plasma beam!)
+	var q_ign := clampf((_ignition - 0.22) / 0.78, 0.0, 1.0)
+	for qp in _quillon_pivots:
+		if is_instance_valid(qp):
+			qp.scale = Vector3(1.0, maxf(q_ign, 0.001), 1.0)
+			qp.visible = q_ign > 0.001
 	var core_sm := _core_material as ShaderMaterial
 	if core_sm != null:
 		core_sm.set_shader_parameter("ignition", _ignition)
@@ -980,7 +1274,8 @@ func _rebuild_trail_mesh() -> void:
 func _update_flicker(delta: float) -> void:
 	_flicker_time += delta
 	if blade_light != null and _ignition > 0.0:
-		var f := 1.0 + sin(_flicker_time * 31.0) * 0.035 + sin(_flicker_time * 57.3 + 1.3) * 0.025
+		var unstable_mul := 2.8 if _blade_style == "unstable" else 1.0
+		var f := 1.0 + (sin(_flicker_time * 31.0) * 0.035 + sin(_flicker_time * 57.3 + 1.3) * 0.025) * unstable_mul
 		blade_light.light_energy = light_energy * _ignition * f
 	if _hum_player != null and _hum_player.playing:
 		# Smooth tip speed so 1-frame animation transitions never cause sudden pitch chirps/blips.

@@ -268,7 +268,7 @@ func _on_appearance_changed(_profile: Dictionary) -> void:
 		appearance.set_cloth_owner(self)
 	if lightsaber != null and appearance != null:
 		_mount_lightsaber()
-		lightsaber.configure(appearance.get_hilt_scene_path(), appearance.get_blade_color())
+		lightsaber.apply_profile(appearance.profile if not appearance.profile.is_empty() else jedi_profile)
 	if camera_rig != null:
 		camera_rig.refresh_first_person_visibility()
 

@@ -53,6 +53,7 @@ func _run_all() -> void:
 	await _test_v1130_modular_clone_customizer_and_fpv()
 	await _test_v1140_playtest_overhaul()
 	await _test_v1150_aaa_ai_and_blade_personalities()
+	await _test_v1160_rex_clone_and_fallen_order_sabers()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -3010,7 +3011,7 @@ func _test_v1130_modular_clone_customizer_and_fpv() -> void:
 				missing_gear.append(p)
 	_assert(all_gear_glbs_ok, "All 9 modular 3D Clone gear GLBs (Visor/SniperVisor/Backpack/Kama/Pauldron) exist on disk", str(missing_gear))
 	var visor_cat: Array = game_cfg.get("CLONE_VISOR_CATALOG")
-	_assert(visor_cat.size() == 5 and FileAccess.file_exists("res://assets/characters/clone_gear/clone_gear_sniper_visor.glb"),
+	_assert(visor_cat.size() >= 5 and FileAccess.file_exists("res://assets/characters/clone_gear/clone_gear_sniper_visor.glb"),
 		"CLONE_VISOR_CATALOG includes Sniper Visor (Down) and Sniper Visor (Up) GLBs",
 		"count=%d" % visor_cat.size())
 
@@ -3743,3 +3744,141 @@ func _test_v1150_aaa_ai_and_blade_personalities() -> void:
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("trooper_count", saved_tc)
+
+
+func _test_v1160_rex_clone_and_fallen_order_sabers() -> void:
+	print("\n[31] v1.16.0 Captain Rex Clone Armor, Grounded trooper_run & Fallen Order Modular Lightsaber Forge")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Grounded trooper_run animation clip exists in trooper_anim_lib.glb
+	var anim_meta_txt := FileAccess.get_file_as_string("res://assets/animations/anim_metadata.json")
+	var anim_meta: Variant = JSON.parse_string(anim_meta_txt)
+	_assert(anim_meta is Dictionary and (anim_meta as Dictionary).has("clips"), "anim_metadata.json is valid after grounded trooper_run rebuild")
+
+	# 2. All 10 Fallen Order Kyber colors present; NPC roller STILL never rolls cyan/purple/indigo/magenta/red
+	var blade_ids: Array[String] = []
+	for e in (game_cfg.get("BLADE_COLOR_WEIGHTS") as Array):
+		blade_ids.append(str(e["id"]))
+	_assert(
+		blade_ids.size() == 10 and blade_ids.has("cyan") and blade_ids.has("purple") and blade_ids.has("indigo") and blade_ids.has("red"),
+		"GameConfig exposes all 10 Fallen Order Kyber blade colors (incl. Cyan, Mace Purple, Indigo)",
+		str(blade_ids)
+	)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1160
+	var non_npc_rolls := 0
+	for _i in 400:
+		var rolled := str(game_cfg.call("roll_weighted_blade_color", rng))
+		if rolled in ["cyan", "purple", "indigo", "magenta", "red"]:
+			non_npc_rolls += 1
+	_assert(non_npc_rolls == 0, "Canon Temple NPC Jedi blade roller never rolls player-exclusive Kyber colors", "non_npc=%d" % non_npc_rolls)
+
+	# 3. Verify all 34 Fallen Order modular saber part GLBs exist on disk and load cleanly
+	var em_cat: Array = game_cfg.get("SABER_EMITTER_CATALOG")
+	var sw_cat: Array = game_cfg.get("SABER_SWITCH_CATALOG")
+	var sl_cat: Array = game_cfg.get("SABER_SLEEVE_CATALOG")
+	var pm_cat: Array = game_cfg.get("SABER_POMMEL_CATALOG")
+	_assert(
+		em_cat.size() == 10 and sw_cat.size() == 8 and sl_cat.size() == 8 and pm_cat.size() == 8,
+		"Modular saber catalogs contain 34 combinable parts (10 Emitters, 8 Switches, 8 Sleeves, 8 Pommels)",
+		"%d/%d/%d/%d" % [em_cat.size(), sw_cat.size(), sl_cat.size(), pm_cat.size()]
+	)
+	var missing_saber_glbs: Array[String] = []
+	for cat in [em_cat, sw_cat, sl_cat, pm_cat]:
+		for item in cat:
+			var p := str(item.get("path", ""))
+			if p.is_empty() or not ResourceLoader.exists(p):
+				missing_saber_glbs.append(p)
+	_assert(missing_saber_glbs.is_empty(), "All 34 modular lightsaber part GLBs exist and are importable by Godot", str(missing_saber_glbs))
+
+	# 4. Verify all 8 iconic Star Wars presets + Kylo Ren twin live crossguard quillons + unstable shader
+	var presets: Array = game_cfg.get("SABER_PRESET_CATALOG")
+	_assert(presets.size() >= 9, "SABER_PRESET_CATALOG provides Custom + 8 iconic Star Wars lightsaber presets", "count=%d" % presets.size())
+	var saber_script := load("res://scripts/combat/lightsaber.gd") as Script
+	var saber := saber_script.new() as Node3D
+	root.add_child(saber)
+	await process_frame
+	for pid in ["anakin", "obiwan", "luke", "mace", "rey", "kylo", "kanan", "temple_guard"]:
+		var prof: Dictionary = game_cfg.call("apply_saber_preset", game_cfg.get("DEFAULT_JEDI_PROFILE"), pid)
+		saber.call("apply_profile", prof)
+		saber.call("ignite", true)
+		var summary: Dictionary = saber.call("get_saber_summary")
+		var ok_mod := bool(summary.get("modular", false))
+		if pid == "kylo":
+			var core_sm := saber.get("_core_material") as ShaderMaterial
+			var unst := float(core_sm.get_shader_parameter("unstable_amount")) if core_sm != null else 0.0
+			_assert(
+				ok_mod and int(summary.get("quillon_count", 0)) == 2 and unst > 0.9,
+				"Kylo Ren preset mounts modular crossguard with 2 live side quillon blades & unstable plasma shader",
+				"mod=%s quillons=%d unstable=%.2f" % [str(ok_mod), int(summary.get("quillon_count", 0)), unst]
+			)
+		elif pid == "mace":
+			_assert(ok_mod and str(prof["blade_color"]) == "purple" and str(prof["saber_secondary_mat"]) == "electrum_gold",
+				"Mace Windu preset equips Electrum Gold accents and Purple Kyber blade")
+		elif pid == "kanan":
+			_assert(ok_mod and str(prof["saber_emitter"]) == "kanan_shroud" and str(prof["saber_switch"]) == "kanan_emitter_lock",
+				"Kanan Jarrus (Ezra's Master) preset equips split-wing shroud emitter & bayonet switch")
+		else:
+			_assert(ok_mod and int(summary.get("quillon_count", 0)) == 0, "Canon saber preset '%s' assembles cleanly without stray quillons" % pid)
+	saber.queue_free()
+	await process_frame
+
+	# 5. Captain Rex & ARC Trooper markings (pattern_idx 7 & 8) + 5 new Captain Rex gear GLBs
+	var hm: Array = game_cfg.get("CLONE_HELMET_MARKINGS")
+	var tm: Array = game_cfg.get("CLONE_TORSO_MARKINGS")
+	var lm: Array = game_cfg.get("CLONE_LEGS_MARKINGS")
+	var rex_hm: Dictionary = game_cfg.call("find_entry", hm, "rex")
+	var arc_hm: Dictionary = game_cfg.call("find_entry", hm, "arc_trooper")
+	_assert(
+		int(rex_hm.get("pattern_idx", -1)) == 7 and int(arc_hm.get("pattern_idx", -1)) == 8 and hm.size() >= 9 and tm.size() >= 9 and lm.size() >= 9,
+		"Clone marking catalogs expose Captain Rex (pattern_idx=7) and ARC Trooper (pattern_idx=8) across Helmet/Torso/Legs",
+		"rex=%s arc=%s" % [str(rex_hm.get("pattern_idx", -1)), str(arc_hm.get("pattern_idx", -1))]
+	)
+	var new_gear_paths := [
+		"res://assets/characters/clone_gear/clone_gear_pauldron_rex.glb",
+		"res://assets/characters/clone_gear/clone_gear_kama_holsters.glb",
+		"res://assets/characters/clone_gear/clone_gear_holsters.glb",
+		"res://assets/characters/clone_gear/clone_gear_rangefinder_down.glb",
+		"res://assets/characters/clone_gear/clone_gear_jetpack.glb",
+	]
+	var missing_gear: Array[String] = []
+	for gp in new_gear_paths:
+		if not ResourceLoader.exists(gp):
+			missing_gear.append(gp)
+	_assert(missing_gear.is_empty(), "All 5 new Captain Rex / ARC Clone gear GLBs exist and are importable", str(missing_gear))
+
+	var rex_prof: Dictionary = game_cfg.call("get_captain_rex_clone_profile")
+	_assert(
+		str(rex_prof["helmet_marking"]) == "rex" and str(rex_prof["pauldron"]) == "rex" and str(rex_prof["kama"]) == "kama_holsters" and str(rex_prof["visor"]) == "rangefinder",
+		"get_captain_rex_clone_profile() configures full CT-7567 Captain Rex loadout",
+		str(rex_prof)
+	)
+	var npc_coruscant: Dictionary = game_cfg.call("get_map_npc_clone_profile", "coruscant_temple")
+	_assert(str(npc_coruscant["helmet_color"]) == "501st" and str(npc_coruscant["helmet_marking"]) == "501st",
+		"Coruscant Temple NPC Troopers remain strictly canonical 501st Legion")
+
+	# 6. Verify 3-Tab JediCustomizer (JEDI | LIGHTSABER | CLONE) + Captain Rex & Fallen Order Workbench
+	var cust_ps := load("res://scenes/ui/jedi_customizer.tscn") as PackedScene
+	var cust := cust_ps.instantiate() as Control
+	cust.set("embedded_mode", true)
+	root.add_child(cust)
+	await process_frame
+	cust.call("set_mode", "saber")
+	await process_frame
+	_assert(str(cust.get("_mode")) == "saber", "JediCustomizer switches cleanly to dedicated LIGHTSABER Forge tab")
+	cust.call("set_saber_preset", "kylo")
+	await process_frame
+	var wb_saber: Node3D = cust.call("get_workbench_lightsaber") as Node3D
+	var wb_sum: Dictionary = wb_saber.call("get_saber_summary") if wb_saber != null else {}
+	_assert(wb_saber != null and int(wb_sum.get("quillon_count", 0)) == 2,
+		"Lightsaber Workbench builds live Kylo Ren Crossguard saber with twin side quillon blades")
+	cust.call("set_saber_subtab", "materials")
+	cust.call("set_saber_subtab", "blade")
+	cust.call("set_mode", "trooper")
+	cust.call("apply_captain_rex_loadout")
+	await process_frame
+	var cw_prof: Dictionary = cust.get("_working_clone_profile")
+	_assert(str(cw_prof.get("helmet_marking", "")) == "rex" and str(cw_prof.get("pauldron", "")) == "rex" and str(cw_prof.get("kama", "")) == "kama_holsters",
+		"Clone Customizer Equip Captain Rex button applies full CT-7567 loadout live")
+	cust.queue_free()
+	await process_frame

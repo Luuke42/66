@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 // Battlefront II (2017) Modular Phase II Clone Trooper Plastoid Armor & Helmet Shader.
-// Independently paints Helmet, Torso & Legs with 6 marking patterns + Shiny White / 8 Legion colors,
+// Independently paints Helmet, Torso & Legs with 8 marking patterns + Shiny White / 8 Legion colors,
 // preserving crevice AO, normal-mapped panel lines, edge paint-chipping, and ceramic clearcoat sheen.
 
 uniform bool is_helmet = false;
@@ -12,13 +12,13 @@ uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D orm_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D part_wear_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 
-// Packed 4-channel marking masks (A: 1=501st, 2=Shock, 3=212th, 4=41st; B: 5=Commander, 6=Heavy/Wolfpack)
+// Packed 4-channel marking masks (A: 1=501st, 2=Shock, 3=212th, 4=41st; B: 5=Commander, 6=Heavy/Wolfpack, 7=Captain Rex, 8=ARC Trooper)
 uniform sampler2D torso_or_helmet_masks_a : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform sampler2D torso_or_helmet_masks_b : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform sampler2D legs_masks_a : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform sampler2D legs_masks_b : hint_default_black, filter_linear_mipmap, repeat_enable;
 
-// Pattern IDs: 0 = Clean/Shiny, 1 = 501st, 2 = Coruscant Guard, 3 = 212th, 4 = 41st, 5 = Commander, 6 = Heavy/Wolfpack
+// Pattern IDs: 0 = Clean/Shiny, 1 = 501st, 2 = Coruscant Guard, 3 = 212th, 4 = 41st, 5 = Commander, 6 = Heavy/Wolfpack, 7 = Captain Rex, 8 = ARC Trooper
 uniform int primary_pattern = 1; // Helmet pattern when is_helmet=true, Torso pattern when is_helmet=false
 uniform vec3 primary_color : source_color = vec3(0.09, 0.27, 0.64);
 uniform float primary_is_shiny = 0.0; // 1.0 = pure glossy Shiny White (no colored paint)
@@ -41,7 +41,9 @@ float sample_pattern(sampler2D ma, sampler2D mb, vec2 uv, int pat) {
 	if (pat == 4) return a.a;
 	vec4 b = texture(mb, uv);
 	if (pat == 5) return b.r;
-	return b.g;
+	if (pat == 6) return b.g;
+	if (pat == 7) return b.b;
+	return max(0.0, (b.a - 0.01) / 0.99);
 }
 
 void fragment() {
