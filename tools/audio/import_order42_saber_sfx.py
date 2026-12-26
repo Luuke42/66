@@ -136,9 +136,13 @@ def main() -> int:
     #    Tuple: (src_name, dst_name, peak_db, pitch_ratio, start_sec, end_sec)
     oneshots = [
         ("saber_ignite.mp3", "saber_ignite.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_ignite2.mp3", "saber_ignite_2.wav", -1.5, 1.0, 0.0, 0.0),
         ("saber_retract.mp3", "saber_retract.wav", -1.5, 1.0, 0.0, 0.0),
+        ("saber_retract2.mp3", "saber_retract_2.wav", -1.5, 1.0, 0.0, 0.0),
         ("saber_swing4.mp3", "saber_swing_light.wav", -1.5, 1.0, 0.18, 0.88),
+        ("saber_swing3.mp3", "saber_swing_light_2.wav", -1.5, 1.06, 0.05, 0.82),
         ("saber_swing.mp3", "saber_swing_heavy.wav", -1.2, 1.0, 0.04, 1.25),
+        ("saber_swing3.mp3", "saber_swing_heavy_2.wav", -1.2, 0.88, 0.02, 0.94),
         ("saber_clash.mp3", "saber_clash_1.wav", -1.5, 1.0, 0.0, 0.0),
         ("saber_clash2.mp3", "saber_clash_2.wav", -1.5, 1.0, 0.0, 0.0),
         ("saber_clash3.mp3", "saber_clash_3.wav", -1.5, 1.0, 0.0, 0.0),
@@ -146,6 +150,8 @@ def main() -> int:
         ("saber_clash2.mp3", "saber_hit.wav", -1.2, 1.06, 0.0, 0.42),
         ("saber_deflect.mp3", "blaster_deflect.wav", -1.5, 1.0, 0.0, 0.0),
         ("saber_deflect2.mp3", "blaster_deflect_perfect.wav", -1.0, 1.0, 0.0, 0.0),
+        ("r2d2.wav", "droid_r2_chirp.wav", -3.0, 1.0, 0.0, 0.0),
+        ("r5.wav", "droid_r5_chirp.wav", -3.0, 1.0, 0.0, 0.0),
     ]
 
     for src_name, dst_name, peak_db, pitch_ratio, start_sec, end_sec in oneshots:

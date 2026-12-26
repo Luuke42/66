@@ -2,7 +2,17 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.18.0`
+**Current Version:** `1.19.0`
+
+## Highlights in `v1.19.0`
+
+- **Full Engine-Wide Cinema Audio Overhaul (`generate_cinema_sfx.py`, `import_order42_saber_sfx.py`, `audio_manager.gd`, `temple_level.gd`, `main_menu.gd`):**
+  - Replaced all 18 legacy procedural sine/white-noise SFX with physically modeled, multi-layered *Episode III* / *Battlefront II* / *Jedi: Survivor* sound design (25 rebuilt & new WAVs + 6 additional authentic Star Wars saber & astromech clips):
+    - **Seismic Force Powers:** Deep gravitic pressure build + swirling dual-band air vortex (`force_push_charge.wav`), chest-thumping seismic shockwave drop + concussive air-crack + marble hall tail (`force_push_release.wav` + `_2`), reverse-suction telekinetic whip & catch thump (`force_pull.wav`), and a seamless orbiting gravity-field loop (`force_grab_loop.wav`).
+    - **Footsteps, Parkour & Ragdoll Armor Impacts (Round-Robin):** 3 organic 501st Phase II plastoid-on-marble boot variants (`footstep_trooper*.wav`), 3 agile Jedi leather-and-cloak marble variants (`footstep_jedi*.wav`), curved Doppler cloth-whip `dodge_roll.wav`, 3-beat palm-slap `vault_climb.wav`, and 2 heavy plastoid-armor-crunch & stone-slam `melee_bash*.wav` variants (also driving Force-throw ragdoll wall impacts!).
+    - **Battlefront II Overheat, Active Cooling & UI Micro-Switch:** Pressurized cryo-steam blowout + steel breech pop (`blaster_overheat.wav`), pneumatic flush + bolt slam + glassy confirmation harmonic (`blaster_cool_success.wav`), magnetic rail lock + luminous plasma overcharge (`blaster_super_cool.wav`), tactile double-bolt jam (`blaster_cool_fail.wav`), two-stage magnetic holster draw (`weapon_swap.wav`), and an ultra-crisp tactical micro-switch `flashlight_click.wav` upgrading both the helmet lamp and every menu/customizer button.
+    - **Seamless Ambience, Spatial 3D Fires, Live Astromech Chirps & Orchestral Fanfares:** Seamless equal-power 4.5s roaring Temple blaze with 58 physically modeled decaying embers (`fire_crackle.wav`) mounted on up to 4 spatial 3D Temple blaze emitters alongside a subtle global bed; seamless 6.0s nocturnal Coruscant high-altitude wind (`night_wind.wav`, zero silence dips); crisp high-voltage `cable_spark.wav`; live 3D `droid_r2_chirp.wav` / `droid_r5_chirp.wav` chirps emitted organically by nearby Hangar/Temple astromechs; authentic round-robin film lightsaber swings/ignitions/retractions (`saber_swing_light_2`, `saber_swing_heavy_2`, `saber_ignite_2`, `saber_retract_2`); lush orchestral victory stingers (`victory_jedi.wav` French horns/strings/timpani roll/harp & `victory_trooper.wav` dark 501st low brass & war drums) and seamless orchestral `temple_ambient_theme.wav`.
+  - **Audio Engine Fixes:** Generalized `AudioManager` round-robin playback (`SFX_VARIANTS`) across blasters, footsteps, Force Push, melee/ragdoll slams, lightsabers & astromechs; fixed `main_menu.gd` and `temple_level.gd` ambient loops to use sample-accurate native `AudioStreamWAV.LOOP_FORWARD` routed through `SFX_Direct` (properly honoring the user's SFX volume slider).
 
 ## Highlights in `v1.18.0`
 

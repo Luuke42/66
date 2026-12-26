@@ -1938,18 +1938,9 @@ func _setup_ambient_audio() -> void:
 		return
 	if is_instance_valid(_ambient_player):
 		return
-	var stream := AudioManager.get_stream("night_wind")
-	if stream == null:
-		return
-	_ambient_player = AudioStreamPlayer.new()
-	_ambient_player.stream = stream
-	_ambient_player.volume_db = -20.0
-	_ambient_player.finished.connect(func():
-		if is_instance_valid(_ambient_player) and _ambient_player.is_inside_tree():
-			_ambient_player.play()
-	)
-	add_child(_ambient_player)
-	_ambient_player.play()
+	_ambient_player = AudioManager.create_looping_player_2d("night_wind", self, -20.0)
+	if _ambient_player != null:
+		_ambient_player.play()
 
 
 # ------------------------------------------------------------------------------

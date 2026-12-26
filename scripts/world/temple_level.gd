@@ -187,6 +187,8 @@ var _skyline_tower_mat_floor: ShaderMaterial = null
 var _water_mat_pool: ShaderMaterial = null
 var _water_mat_cascade: ShaderMaterial = null
 var _siege_echo_timer: float = 3.5
+var _astromech_nodes: Array[Node3D] = []
+var _astromech_chirp_timer: float = 7.0
 var _hud: Node = null
 var _pause_menu: Node = null
 var _ambient_players: Array[AudioStreamPlayer] = []
@@ -343,6 +345,7 @@ func _process(delta: float) -> void:
 	_animate_sparking_cables(delta)
 	_animate_traffic(delta)
 	_tick_distant_siege_audio(delta)
+	_tick_astromech_audio(delta)
 	_tick_laat_system(delta)
 	_update_black_vault_atmosphere(delta)
 	_monitor_player_vitality()
@@ -1905,6 +1908,7 @@ func _animate_holomap(delta: float) -> void:
 # ------------------------------------------------------------------------------
 
 func _spawn_physics_props() -> void:
+	_astromech_nodes.clear()
 	for idx in _prop_anchors.size():
 		var anchor: Dictionary = _prop_anchors[idx]
 		var prop_type: String = str(anchor["type"])
@@ -1979,6 +1983,8 @@ func _spawn_physics_props() -> void:
 		var spawn_pos: Vector3 = anchor["pos"]
 		prop_node.global_position = spawn_pos + Vector3(0.0, 0.03, 0.0)
 		prop_node.rotation.y = float(anchor.get("yaw", 0.0))
+		if prop_type.begins_with("astromech_r2"):
+			_astromech_nodes.append(prop_node)
 
 		if COVER_PROP_TYPES.has(prop_type):
 			var yaw_rad := float(anchor.get("yaw", 0.0))
@@ -2145,6 +2151,7 @@ func _spawn_fire_emitters() -> void:
 		return
 	var max_lights := MAX_FIRE_LIGHTS_QUEST3 if _is_quest_mobile else MAX_FIRE_LIGHTS
 	var lights_used := 0
+	var fire_audio_positions: Array[Vector3] = []
 	for i in _fire_emitters.size():
 		var spec: Dictionary = _fire_emitters[i]
 		var cast_light := lights_used < max_lights
@@ -2161,6 +2168,19 @@ func _spawn_fire_emitters() -> void:
 		)
 		fire_node.name = "TempleFire_%d" % i
 		_vfx_root.add_child(fire_node)
+		# Attach up to 4 well-spaced 3D spatial fire audio emitters so walking near roaring blazes feels alive!
+		if fire_audio_positions.size() < 4:
+			var fp: Vector3 = spec["pos"]
+			var too_close := false
+			for prev_fp in fire_audio_positions:
+				if prev_fp.distance_to(fp) < 14.0:
+					too_close = true
+					break
+			if not too_close:
+				var f_audio := AudioManager.create_looping_player_3d("fire_crackle", fire_node, -7.5, 4.5, 22.0)
+				if f_audio != null:
+					f_audio.play()
+					fire_audio_positions.append(fp)
 		var fl := fire_node.get_node_or_null("FireLight") as OmniLight3D
 		if fl != null:
 			_fire_lights.append({
@@ -2811,6 +2831,28 @@ func _tick_distant_siege_audio(delta: float) -> void:
 		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -18.5)
 
 
+func _tick_astromech_audio(delta: float) -> void:
+	if DisplayServer.get_name() == "headless" or _astromech_nodes.is_empty():
+		return
+	_astromech_chirp_timer -= delta
+	if _astromech_chirp_timer > 0.0:
+		return
+	_astromech_chirp_timer = _rng.randf_range(11.0, 20.0)
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam == null or not cam.is_inside_tree():
+		return
+	var cam_pos := cam.global_position
+	var nearby: Array[Node3D] = []
+	for dn in _astromech_nodes:
+		if is_instance_valid(dn) and dn.global_position.distance_to(cam_pos) <= 28.0:
+			nearby.append(dn)
+	if nearby.is_empty():
+		return
+	var chosen := nearby[_rng.randi() % nearby.size()]
+	AudioManager.play_3d("droid_astromech", chosen.global_position + Vector3.UP * 0.75, -11.5, 0.05)
+
+
 func _get_temple_water_shader_mat(is_cascade: bool) -> ShaderMaterial:
 	if is_cascade and _water_mat_cascade != null:
 		return _water_mat_cascade
@@ -3424,22 +3466,13 @@ func _setup_ambient_audio() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	_add_looping_ambient("night_wind", -16.0)
-	_add_looping_ambient("fire_crackle", -19.0)
+	_add_looping_ambient("fire_crackle", -25.0)
 
 
 func _add_looping_ambient(sfx_name: String, volume_db: float) -> void:
-	var stream := AudioManager.get_stream(sfx_name)
-	if stream == null:
+	var player := AudioManager.create_looping_player_2d(sfx_name, self, volume_db)
+	if player == null:
 		return
-	var player := AudioStreamPlayer.new()
-	player.name = "Ambient_%s" % sfx_name
-	player.stream = stream
-	player.volume_db = volume_db
-	player.finished.connect(func():
-		if is_instance_valid(player) and player.is_inside_tree():
-			player.play()
-	)
-	add_child(player)
 	player.play()
 	_ambient_players.append(player)
 

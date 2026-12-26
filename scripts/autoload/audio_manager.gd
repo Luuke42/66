@@ -17,8 +17,9 @@ signal noise_reported(pos: Vector3, radius: float, source_team: String)
 
 const SFX_NAMES := [
 	"saber_hum", "saber_hum_bright", "saber_hum_deep", "saber_hum_unstable",
-	"saber_ignite", "saber_retract",
-	"saber_swing_light", "saber_swing_heavy", "saber_hit", "saber_burn_sizzle",
+	"saber_ignite", "saber_ignite_2", "saber_retract", "saber_retract_2",
+	"saber_swing_light", "saber_swing_light_2", "saber_swing_heavy", "saber_swing_heavy_2",
+	"saber_hit", "saber_burn_sizzle",
 	"saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4", "saber_scrape_loop",
 	"kyber_select_blue", "kyber_select_cyan", "kyber_select_green", "kyber_select_yellow",
 	"kyber_select_orange", "kyber_select_purple", "kyber_select_indigo", "kyber_select_magenta",
@@ -27,9 +28,12 @@ const SFX_NAMES := [
 	"blaster_dc17", "blaster_dc17_2", "weapon_swap",
 	"blaster_overheat", "blaster_cool_success", "blaster_super_cool", "blaster_cool_fail",
 	"blaster_deflect", "blaster_deflect_perfect",
-	"force_push_charge", "force_push_release", "force_pull", "force_grab_loop",
-	"footstep_jedi", "footstep_trooper", "dodge_roll", "vault_climb",
-	"melee_bash", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
+	"force_push_charge", "force_push_release", "force_push_release_2", "force_pull", "force_grab_loop",
+	"footstep_jedi", "footstep_jedi_2", "footstep_jedi_3",
+	"footstep_trooper", "footstep_trooper_2", "footstep_trooper_3",
+	"dodge_roll", "vault_climb",
+	"melee_bash", "melee_bash_2", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
+	"droid_r2_chirp", "droid_r5_chirp",
 	"laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
@@ -40,6 +44,21 @@ const SABER_CLASH_SFX := ["saber_clash_1", "saber_clash_2", "saber_clash_3", "sa
 const BLASTER_VARIANTS := {
 	"blaster_dc15s": ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3"],
 	"blaster_dc17": ["blaster_dc17", "blaster_dc17_2"],
+}
+
+## Full cinema round-robin variant pools across combat, Force, footsteps, sabers & droids (v1.19.0).
+const SFX_VARIANTS := {
+	"blaster_dc15s": ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3"],
+	"blaster_dc17": ["blaster_dc17", "blaster_dc17_2"],
+	"footstep_trooper": ["footstep_trooper", "footstep_trooper_2", "footstep_trooper_3"],
+	"footstep_jedi": ["footstep_jedi", "footstep_jedi_2", "footstep_jedi_3"],
+	"force_push_release": ["force_push_release", "force_push_release_2"],
+	"melee_bash": ["melee_bash", "melee_bash_2"],
+	"saber_ignite": ["saber_ignite", "saber_ignite_2"],
+	"saber_retract": ["saber_retract", "saber_retract_2"],
+	"saber_swing_light": ["saber_swing_light", "saber_swing_light_2"],
+	"saber_swing_heavy": ["saber_swing_heavy", "saber_swing_heavy_2"],
+	"droid_astromech": ["droid_r2_chirp", "droid_r5_chirp"],
 }
 
 const MUSIC_TRACKS := {
@@ -207,9 +226,9 @@ func _ready() -> void:
 func _compute_priority(sfx_name: String) -> int:
 	if sfx_name.begins_with("footstep"):
 		return PRIORITY_FOOTSTEP
-	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum"]:
+	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech"]:
 		return PRIORITY_AMBIENT
-	if sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "laat_laser_cannon"]:
+	if sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
 		return PRIORITY_WEAPON
 	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_"):
 		return PRIORITY_SABER
@@ -523,8 +542,8 @@ func pick_saber_clash_sfx() -> String:
 
 
 func _resolve_playback_stream(sfx_name: String) -> AudioStream:
-	if BLASTER_VARIANTS.has(sfx_name):
-		var variants: Array = BLASTER_VARIANTS[sfx_name]
+	if SFX_VARIANTS.has(sfx_name):
+		var variants: Array = SFX_VARIANTS[sfx_name]
 		var rr := int(_blaster_rr_idx.get(sfx_name, 0)) % variants.size()
 		_blaster_rr_idx[sfx_name] = (rr + 1) % variants.size()
 		var vstream: AudioStream = _streams.get(str(variants[rr]), null)
@@ -698,6 +717,31 @@ func create_looping_player_3d(sfx_name: String, parent: Node, volume_db: float =
 	return p
 
 
+## Creates a sample-accurate looping 2D ambient player routed on SFX_Direct (respects user SFX volume slider).
+func create_looping_player_2d(sfx_name: String, parent: Node, volume_db: float = -16.0) -> AudioStreamPlayer:
+	if DisplayServer.get_name() == "headless" or parent == null:
+		return null
+	var wav := _streams.get(sfx_name, null) as AudioStreamWAV
+	if wav == null:
+		return null
+	var looped := wav.duplicate() as AudioStreamWAV
+	var bytes_per_sample := 2 if looped.format == AudioStreamWAV.FORMAT_16_BITS else 1
+	var channels := 2 if looped.stereo else 1
+	var frames := looped.data.size() / maxi(1, bytes_per_sample * channels)
+	if frames <= 0:
+		return null
+	looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	looped.loop_begin = 0
+	looped.loop_end = frames
+	var p := AudioStreamPlayer.new()
+	p.name = "Ambient_%s" % sfx_name
+	p.stream = looped
+	p.volume_db = volume_db
+	p.bus = "SFX_Direct"
+	parent.add_child(p)
+	return p
+
+
 # ==============================================================================
 # 2D / UI / STINGERS
 # ==============================================================================
@@ -708,12 +752,15 @@ func play_2d(sfx_name: String, volume_db: float = 0.0, pitch_scale: float = 1.0)
 	if STINGER_SFX.has(sfx_name):
 		play_stinger(sfx_name, volume_db)
 		return
-	var stream: AudioStream = _streams.get(sfx_name, null)
+	var stream: AudioStream = _resolve_playback_stream(sfx_name)
 	if stream == null:
 		return
 	_player_2d.stream = stream
 	_player_2d.volume_db = volume_db
-	_player_2d.pitch_scale = maxf(0.25, pitch_scale)
+	var ui_pitch := pitch_scale
+	if sfx_name == "flashlight_click" and absf(pitch_scale - 1.0) < 0.001:
+		ui_pitch = randf_range(0.975, 1.025)
+	_player_2d.pitch_scale = maxf(0.25, ui_pitch)
 	_player_2d.play()
 
 

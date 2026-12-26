@@ -4193,3 +4193,23 @@ func _test_v1170_kyber_crystals_blade_visuals_and_scorches() -> void:
 		"ds_sh=%s flat=%s (%.4fx%.4f) sov_sh=%s" % [str(ds_shader_ok), str(ds_flat_katana), ds_aabb.size.x, ds_aabb.size.z, str(sov_shader_ok)])
 	ds_saber.queue_free()
 	await process_frame
+
+	# 9. Verify v1.19.0 Cinema Audio Engine Overhaul (12 new round-robin/droid WAVs, full SFX_VARIANTS, native LOOP_FORWARD 2D bus)
+	var v119_ok := true
+	for aname in [
+		"force_push_release_2", "footstep_trooper_2", "footstep_trooper_3",
+		"footstep_jedi_2", "footstep_jedi_3", "melee_bash_2",
+		"saber_ignite_2", "saber_retract_2", "saber_swing_light_2", "saber_swing_heavy_2",
+		"droid_r2_chirp", "droid_r5_chirp",
+	]:
+		if audio_mgr.call("get_stream", aname) == null:
+			v119_ok = false
+	var rr_ok := true
+	for vkey in ["footstep_trooper", "footstep_jedi", "force_push_release", "melee_bash", "saber_swing_light", "saber_swing_heavy", "saber_ignite", "saber_retract", "droid_astromech"]:
+		var s_a: AudioStream = audio_mgr.call("_resolve_playback_stream", vkey) as AudioStream
+		var s_b: AudioStream = audio_mgr.call("_resolve_playback_stream", vkey) as AudioStream
+		if s_a == null or s_b == null or s_a == s_b:
+			rr_ok = false
+	_assert(v119_ok and rr_ok and audio_mgr.has_method("create_looping_player_2d"),
+		"AudioManager loads all 12 new v1.19.0 round-robin & Astromech WAVs, rotates all SFX_VARIANTS pools, and exposes create_looping_player_2d",
+		"wavs=%s rr=%s" % [str(v119_ok), str(rr_ok)])
