@@ -204,6 +204,14 @@ func swap_shoulder() -> void:
 	shoulder_side = -shoulder_side
 
 
+func get_shoulder_side() -> float:
+	return shoulder_side
+
+
+func set_shoulder_side(side: float) -> void:
+	shoulder_side = -1.0 if side < 0.0 else 1.0
+
+
 func add_recoil(pitch_deg: float, yaw_deg: float = 0.0) -> void:
 	var pr := deg_to_rad(pitch_deg)
 	var yr := deg_to_rad(yaw_deg)
@@ -287,19 +295,20 @@ func _update_transforms(delta: float, snap: bool) -> void:
 		want_height = grab_height
 		want_fov = grab_fov
 	elif is_sprinting:
-		want_fov += 3.5 if is_jedi else 2.5
-		want_distance += 0.25
+		want_fov += 3.5 if is_jedi else 3.0
+		want_distance += 0.25 if is_jedi else 0.32
 	if target_body != null and target_body.get("is_dead") == true:
 		want_height = 0.45
 		want_distance = maxf(want_distance, 3.8)
 	var k := 1.0 if snap else 1.0 - exp(-8.5 * delta)
+	var shoulder_k := 1.0 if snap else 1.0 - exp(-11.5 * delta)
 	if is_first_person:
 		# Snap eye height quickly so FPV never clips the inside of the head.
 		k = 1.0 if snap else 1.0 - exp(-22.0 * delta)
 	# Instant pull-in when shortening distance, smooth weighted ease-out when widening.
 	var dk := 1.0 if snap else (1.0 - exp(-18.0 * delta) if want_distance < _cur_distance else 1.0 - exp(-5.0 * delta))
 	_cur_distance = lerpf(_cur_distance, want_distance, dk)
-	_cur_shoulder = lerpf(_cur_shoulder, want_shoulder, k)
+	_cur_shoulder = lerpf(_cur_shoulder, want_shoulder, shoulder_k)
 	_cur_height = lerpf(_cur_height, want_height, k)
 	var fov_k := 1.0 if snap else (1.0 - exp(-12.5 * delta) if is_first_person else k)
 	_cur_fov = lerpf(_cur_fov, want_fov, fov_k)

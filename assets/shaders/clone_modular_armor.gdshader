@@ -111,11 +111,33 @@ void fragment() {
 	float painted_rough = clamp(src_rough * 1.04 + 0.08, 0.34, 0.90);
 	float final_rough = mix(plastoid_rough, painted_rough, final_paint);
 
+	// Frostbite-grade ceramic plastoid Fresnel grazing highlight so Phase II armor pops crisply in moody Temple corridors
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.6);
+	float plastoid_fresnel = fresnel * paintable;
+	vec3 rim_edge_lift = vec3(0.048, 0.055, 0.068) * plastoid_fresnel * (1.0 - final_paint * 0.45) * ao_factor;
+	final_albedo = min(final_albedo + rim_edge_lift, vec3(0.95));
+
+	float final_metal = mix(src_metal, src_metal * 0.5, final_paint * 0.6);
+	float final_spec = mix(0.54, 0.78, plastoid_fresnel);
+	float grazing_rough = clamp(final_rough - plastoid_fresnel * 0.06, 0.16, 0.92);
+	float final_coat = clamp((mix(0.38 + 0.14 * shiny_boost, 0.18, final_paint) + fresnel * 0.16) * paintable, 0.0, 0.90);
+	float final_coat_rough = clamp(mix(0.20, 0.34, final_paint) - plastoid_fresnel * 0.04, 0.10, 0.42);
+
+	// Helmet T-visor polarized black-glass optics so Temple fires and lightsaber blades reflect cinematically
+	if (is_helmet && paintable < 0.15 && base_luma < 0.14) {
+		grazing_rough = 0.08;
+		final_metal = 0.18;
+		final_coat = 0.92;
+		final_coat_rough = 0.06;
+		final_spec = 0.85;
+	}
+
 	ALBEDO = final_albedo;
-	METALLIC = mix(src_metal, src_metal * 0.5, final_paint * 0.6);
-	ROUGHNESS = final_rough;
-	CLEARCOAT = mix(0.38 + 0.14 * shiny_boost, 0.18, final_paint) * paintable;
-	CLEARCOAT_ROUGHNESS = mix(0.20, 0.34, final_paint);
+	METALLIC = final_metal;
+	ROUGHNESS = grazing_rough;
+	SPECULAR = final_spec;
+	CLEARCOAT = final_coat;
+	CLEARCOAT_ROUGHNESS = final_coat_rough;
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
 	NORMAL_MAP_DEPTH = normal_scale;
 }

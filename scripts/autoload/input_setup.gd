@@ -18,7 +18,8 @@ func register_all_actions() -> void:
 	_ensure_axis_action("look_down",    KEY_DOWN,  JOY_AXIS_RIGHT_Y,  1.0)
 
 	_ensure_button_action("sprint_toggle", [KEY_SHIFT], [JOY_BUTTON_LEFT_STICK])
-	_ensure_button_action("camera_center", [KEY_C],     [JOY_BUTTON_RIGHT_STICK])
+	_ensure_button_action("camera_center", [KEY_Z],     [JOY_BUTTON_RIGHT_STICK])
+	_ensure_button_action("shoulder_swap", [KEY_C],     [])
 	_ensure_button_action("pause",         [KEY_ESCAPE],[JOY_BUTTON_START])
 
 	# Jedi DualShock 4 controls
@@ -46,6 +47,8 @@ func register_all_actions() -> void:
 	_ensure_button_action("trooper_select_rifle", [KEY_1],      [])
 	_ensure_button_action("trooper_select_pistol",[KEY_2],      [])
 	_ensure_button_action("trooper_cool_flush",   [KEY_R],      [JOY_BUTTON_DPAD_UP])        # R / D-Pad Up (also Square while overheated)
+	_ensure_button_action("trooper_grenade",      [KEY_G, KEY_4], [])                        # Thermal Detonator (Battlefront II)
+	_ensure_button_action("trooper_scan_dart",    [KEY_X, KEY_3], [])                        # Tactical Scan Pulse (Battlefront II)
 
 	# Debug Hangar Sandbox controls (instant Jedi <-> Clone Trooper possession switch)
 	_ensure_button_action("debug_swap_team",      [KEY_TAB],    [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_BACK])

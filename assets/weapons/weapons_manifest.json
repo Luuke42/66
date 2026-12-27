@@ -13,12 +13,12 @@
       "type": "blaster_rifle",
       "length_m": 0.68,
       "dimensions_blender_m": [
-        0.1026,
+        0.1136,
         0.68,
         0.213
       ],
-      "tris": 7667,
-      "size_mb": 2.179,
+      "tris": 14567,
+      "size_mb": 2.36,
       "grip_origin": [
         0.0,
         0.0,
@@ -44,8 +44,19 @@
         0.06586,
         -0.48538
       ],
+      "foregrip_blender": [
+        0.0,
+        0.27,
+        0.056
+      ],
+      "foregrip_godot": [
+        0.0,
+        0.056,
+        -0.27
+      ],
       "exported_nodes": [
         "Flashlight",
+        "Foregrip",
         "Muzzle",
         "DC15S_Blaster"
       ],
@@ -56,12 +67,12 @@
       "type": "blaster_pistol",
       "length_m": 0.24,
       "dimensions_blender_m": [
-        0.0494,
+        0.0418,
         0.24,
-        0.1558
+        0.179
       ],
-      "tris": 1392,
-      "size_mb": 0.404,
+      "tris": 6908,
+      "size_mb": 1.436,
       "grip_origin": [
         0.0,
         0.0,
@@ -210,6 +221,23 @@
         "Hilt_Master"
       ],
       "axes": "Blender: +Z emitter | Godot (glTF): +Y emitter"
+    },
+    "thermal_detonator": {
+      "file": "assets/weapons/thermal_detonator.glb",
+      "type": "grenade",
+      "diameter_m": 0.092,
+      "dimensions_blender_m": [
+        0.0942,
+        0.0942,
+        0.0962
+      ],
+      "tris": 5760,
+      "size_mb": 0.492,
+      "exported_nodes": [
+        "LedGlow",
+        "ThermalDetonator_Body",
+        "ThermalDetonator"
+      ]
     }
   }
 }

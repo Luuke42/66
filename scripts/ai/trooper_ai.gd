@@ -86,12 +86,14 @@ static var _nav_ready_global: bool = false
 static var _cache_frame: int = -1
 static var _cached_jedi: Array[Node3D] = []
 static var _cached_troopers: Array[Node3D] = []
+static var _last_comm_time: float = -1000.0
 
 
 static func reset_squad() -> void:
 	_callout_pos = Vector3.ZERO
 	_callout_time = -1000.0
 	_clock = 0.0
+	_last_comm_time = -1000.0
 	_shooter_tokens.clear()
 	_reserved_anchors.clear()
 	_squad_roles.clear()
@@ -472,6 +474,9 @@ func _perceive() -> void:
 			_aim_windup_ready = false
 			_aim_windup_t = 0.0
 			BattleDirectorScript.report_event("contact", best.global_position)
+			if _clock - _last_comm_time >= 4.5:
+				_last_comm_time = _clock
+				AudioManager.play_3d("clone_comm_spotted", trooper.global_position + Vector3.UP * 1.55, -7.5, 0.06)
 		target = best
 		target_visible = true
 		_engagement_lost_t = 0.0

@@ -15,6 +15,7 @@ const FINGER_NAMES := ["Thumb", "Index", "Middle", "Ring", "Pinky"]
 @export var robed_sleeve: bool = false
 @export var show_wrist_hud: bool = true
 @export var tight_fpv_grip: bool = false
+@export var desktop_fpv_arms: bool = false
 
 var _visual_root: Node3D = null
 var _skeleton: Skeleton3D = null
@@ -184,6 +185,40 @@ func _rebuild() -> void:
 
 	apply_appearance_tint(_robe_tint, _clone_skin_id)
 	_apply_finger_curls()
+	_apply_fpv_arm_visibility()
+
+
+func set_desktop_fpv_arms(enabled: bool) -> void:
+	desktop_fpv_arms = enabled
+	_apply_fpv_arm_visibility()
+
+
+func has_sculpted_fpv_arms() -> bool:
+	if _visual_root == null:
+		return false
+	for n in _visual_root.find_children("*", "MeshInstance3D", true, false):
+		if String(n.name).begins_with("FPV_"):
+			return true
+	return false
+
+
+func _apply_fpv_arm_visibility() -> void:
+	if _visual_root == null:
+		return
+	var has_sculpted := false
+	for n in _visual_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null:
+			continue
+		var nm := String(mi.name)
+		if nm.begins_with("FPV_"):
+			has_sculpted = true
+			mi.visible = desktop_fpv_arms
+	if has_sculpted:
+		for n2 in _visual_root.find_children("*", "MeshInstance3D", true, false):
+			var mi2 := n2 as MeshInstance3D
+			if mi2 != null and String(mi2.name).to_lower().contains("fadecuff"):
+				mi2.visible = not desktop_fpv_arms
 
 
 static func _instantiate_hand_glb(glb_path: String) -> Node3D:

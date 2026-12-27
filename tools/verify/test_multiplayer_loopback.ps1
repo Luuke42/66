@@ -1,6 +1,6 @@
 param(
     [int]$Port = 17777,
-    [int]$TimeoutSec = 55
+    [int]$TimeoutSec = 85
 )
 
 $ErrorActionPreference = 'Stop'

@@ -35,6 +35,9 @@ signal melee_swung()
 signal weapon_switched(weapon_id: String)
 signal weapon_overheated(weapon_id: String)
 signal weapon_cooled(weapon_id: String, result: String)
+signal hit_confirmed(is_headshot: bool, is_kill: bool)
+signal grenade_thrown(detonator: Node3D)
+signal scan_pulse_triggered(revealed_count: int)
 
 const MODEL_PATH := "res://assets/characters/clone_501st.glb"
 const ANIM_LIB_PATH := "res://assets/animations/trooper_anim_lib.glb"
@@ -112,7 +115,29 @@ const COOL_FAIL_PENALTY_SEC := 0.45
 const ROLL_SPEED := 7.6
 const ROLL_DURATION := 0.56
 const ROLL_RECOVERY := 0.26
+const ROLL_CHAIN_RECOVERY := 0.16
+const ROLL_MAX_CHARGES := 2
+const ROLL_RECHARGE_SEC := 1.65
 const ROLL_TAP_MAX := 0.25
+
+# Star Wars Battlefront II (2017) Trooper Camera, Passive HP Regen, Abilities & Crosshair Bloom
+const TROOPER_TPV_DISTANCE := 2.58
+const TROOPER_TPV_SHOULDER := 0.56
+const TROOPER_TPV_HEIGHT := 1.54
+const TROOPER_ADS_DISTANCE := 1.45
+const TROOPER_ADS_SHOULDER := 0.64
+const TROOPER_ADS_FOV := 48.0
+const TROOPER_HP_REGEN_DELAY := 6.0
+const TROOPER_HP_REGEN_RATE := 22.0
+const GRENADE_COOLDOWN_SEC := 14.0
+const GRENADE_THROW_SPEED := 17.5
+const SCAN_PULSE_COOLDOWN_SEC := 18.0
+const SCAN_PULSE_RADIUS := 28.0
+const SCAN_PULSE_DURATION := 3.5
+const BLOOM_SHOT_RIFLE := 4.0
+const BLOOM_SHOT_PISTOL := 2.8
+const BLOOM_MAX_PX := 14.0
+const BLOOM_DECAY_PER_SEC := 28.0
 
 const CROUCH_HEIGHT := 1.15
 
@@ -247,7 +272,14 @@ var _want_fire: bool = false
 var _roll_t: float = 0.0
 var _roll_dir: Vector3 = Vector3.ZERO
 var _roll_cd: float = 0.0
+var _roll_charges: int = ROLL_MAX_CHARGES
+var _roll_recharge_t: float = 0.0
 var _roll_midpoint_done: bool = false
+var _hp_regen_delay: float = 0.0
+var _grenade_cd: float = 0.0
+var _scan_cd: float = 0.0
+var _crosshair_bloom: float = 0.0
+var _comm_cd: float = 0.0
 var _air_time: float = 0.0
 var _was_on_floor: bool = true
 var _land_recover_t: float = 0.0
@@ -769,6 +801,23 @@ func _setup_systems() -> void:
 	cover_system.cover_exited.connect(_on_cover_exited)
 	climb_vault.action_started.connect(_on_climb_vault_started)
 	climb_vault.action_finished.connect(_on_climb_vault_finished)
+	_configure_trooper_camera()
+
+
+func _configure_trooper_camera() -> void:
+	if camera_rig == null or not is_instance_valid(camera_rig):
+		return
+	camera_rig.third_person_distance = TROOPER_TPV_DISTANCE
+	camera_rig.third_person_shoulder = TROOPER_TPV_SHOULDER
+	camera_rig.follow_height = TROOPER_TPV_HEIGHT
+	camera_rig.aim_distance = TROOPER_ADS_DISTANCE
+	camera_rig.aim_shoulder = TROOPER_ADS_SHOULDER
+	camera_rig.aim_fov = TROOPER_ADS_FOV
+
+
+func set_player_controlled(enabled: bool) -> void:
+	super(enabled)
+	_configure_trooper_camera()
 
 
 # -----------------------------------------------------------------------------
@@ -985,11 +1034,13 @@ func _ensure_fpv_hands() -> void:
 	_fpv_hand_r.team_style = "trooper"
 	_fpv_hand_r.show_wrist_hud = false
 	_fpv_hand_r.tight_fpv_grip = false
+	_fpv_hand_r.desktop_fpv_arms = true
 	_fpv_hands_root.add_child(_fpv_hand_r)
 	_fpv_hand_r.apply_appearance_tint(Color.WHITE, _current_skin_id)
 	_fpv_hand_r.set_fpv_pose_mode("pistol_grip")
 	_fpv_hand_r.set_grip_pose(0.95, 0.18, true)
-	_attach_fpv_sleeve_extension(_fpv_hand_r, "right")
+	if not _fpv_hand_r.has_sculpted_fpv_arms():
+		_attach_fpv_sleeve_extension(_fpv_hand_r, "right")
 	CloneAppearance.tint_fpv_gauntlets(_fpv_hand_r, clone_profile)
 	_disable_fpv_hand_shadows(_fpv_hand_r)
 
@@ -999,11 +1050,13 @@ func _ensure_fpv_hands() -> void:
 	_fpv_hand_l.team_style = "trooper"
 	_fpv_hand_l.show_wrist_hud = false
 	_fpv_hand_l.tight_fpv_grip = false
+	_fpv_hand_l.desktop_fpv_arms = true
 	_fpv_hands_root.add_child(_fpv_hand_l)
 	_fpv_hand_l.apply_appearance_tint(Color.WHITE, _current_skin_id)
 	_fpv_hand_l.set_fpv_pose_mode("forend_cradle")
 	_fpv_hand_l.set_grip_pose(0.88, 0.82, true)
-	_attach_fpv_sleeve_extension(_fpv_hand_l, "left")
+	if not _fpv_hand_l.has_sculpted_fpv_arms():
+		_attach_fpv_sleeve_extension(_fpv_hand_l, "left")
 	CloneAppearance.tint_fpv_gauntlets(_fpv_hand_l, clone_profile)
 	_disable_fpv_hand_shadows(_fpv_hand_l)
 
@@ -1352,8 +1405,20 @@ func _always_tick(delta: float) -> void:
 	_fire_cd = maxf(_fire_cd - delta, 0.0)
 	_weapon_swap_t = maxf(_weapon_swap_t - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
+	_grenade_cd = maxf(_grenade_cd - delta, 0.0)
+	_scan_cd = maxf(_scan_cd - delta, 0.0)
+	_comm_cd = maxf(_comm_cd - delta, 0.0)
+	_crosshair_bloom = maxf(_crosshair_bloom - BLOOM_DECAY_PER_SEC * delta, 0.0)
 	_blind_fire_t = maxf(_blind_fire_t - delta, 0.0)
 	_land_recover_t = maxf(_land_recover_t - delta, 0.0)
+	if _roll_charges < ROLL_MAX_CHARGES:
+		_roll_recharge_t += delta
+		while _roll_recharge_t >= ROLL_RECHARGE_SEC and _roll_charges < ROLL_MAX_CHARGES:
+			_roll_recharge_t -= ROLL_RECHARGE_SEC
+			_roll_charges += 1
+		if _roll_charges >= ROLL_MAX_CHARGES:
+			_roll_recharge_t = 0.0
+	_tick_trooper_hp_regen(delta)
 	_tick_weapon_heat(delta)
 	_ai_move_age += delta
 	if not is_on_floor():
@@ -1409,12 +1474,28 @@ func _post_move(delta: float) -> void:
 
 func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	super(amount, attacker, hit_pos, knockback)
+	_hp_regen_delay = TROOPER_HP_REGEN_DELAY
 	if NetworkManager.is_authority():
 		BattleDirectorScript.report_event("damage", global_position)
 		if not is_player_controlled:
 			var ai := get_node_or_null("TrooperAI")
 			if ai != null and ai.has_method("on_damaged"):
 				ai.call("on_damaged", attacker)
+
+
+func _tick_trooper_hp_regen(delta: float) -> void:
+	if is_dead or infinite_health or not NetworkManager.is_authority():
+		return
+	if _hp_regen_delay > 0.0:
+		_hp_regen_delay = maxf(0.0, _hp_regen_delay - delta)
+		return
+	if health < max_health and health > 0.0:
+		var prev := health
+		health = minf(max_health, health + TROOPER_HP_REGEN_RATE * delta)
+		if health > prev + 0.001:
+			health_changed.emit(health, max_health)
+			if is_equal_approx(health, max_health) or int(health) != int(prev):
+				_net_push_health()
 
 
 func _on_death(killer: Node) -> void:
@@ -1424,6 +1505,12 @@ func _on_death(killer: Node) -> void:
 	_set_aiming(false)
 	_want_fire = false
 	_init_weapon_heat_states()
+	_roll_charges = ROLL_MAX_CHARGES
+	_roll_recharge_t = 0.0
+	_grenade_cd = 0.0
+	_scan_cd = 0.0
+	_crosshair_bloom = 0.0
+	_hp_regen_delay = 0.0
 	_overheat_anim_blend = 0.0
 	_vent_slap_t = 0.0
 	_vent_jam_t = 0.0
@@ -1673,6 +1760,10 @@ func _read_player_input(delta: float) -> void:
 		equip_weapon(WEAPON_RIFLE)
 	elif Input.is_action_just_pressed("trooper_select_pistol"):
 		equip_weapon(WEAPON_PISTOL)
+	if InputMap.has_action("trooper_grenade") and Input.is_action_just_pressed("trooper_grenade"):
+		throw_thermal_detonator()
+	if InputMap.has_action("trooper_scan_dart") and Input.is_action_just_pressed("trooper_scan_dart"):
+		trigger_scan_pulse()
 
 	# Circle: quick tap (< 0.25 s) = combat roll, hold (>= 0.25 s) = crouch toggle.
 	if Input.is_action_just_pressed("trooper_roll_crouch"):
@@ -1881,7 +1972,7 @@ func vault_or_climb(dir: Vector3 = Vector3.ZERO) -> String:
 
 
 func start_roll(dir: Vector3) -> bool:
-	if not can_act() or is_rolling or _roll_cd > 0.0 or climb_vault.is_active() or _melee_t > 0.0:
+	if not can_act() or is_rolling or _roll_cd > 0.0 or _roll_charges <= 0 or climb_vault.is_active() or _melee_t > 0.0:
 		return false
 	if not is_on_floor():
 		return false
@@ -1891,6 +1982,7 @@ func start_roll(dir: Vector3) -> bool:
 	if d.length_squared() < 0.01:
 		d = get_facing_direction()
 	_roll_dir = d.normalized()
+	_roll_charges = maxi(0, _roll_charges - 1)
 	is_rolling = true
 	is_sprinting = false
 	_roll_t = 0.0
@@ -1913,13 +2005,127 @@ func start_roll(dir: Vector3) -> bool:
 func _end_roll() -> void:
 	is_rolling = false
 	_roll_t = 0.0
-	_roll_cd = ROLL_RECOVERY
+	_roll_cd = ROLL_CHAIN_RECOVERY if _roll_charges > 0 else ROLL_RECOVERY
 	velocity.x *= 0.35
 	velocity.z *= 0.35
 	_current_anim = ""
 	_update_capsule()
 	if not is_dead:
 		_update_animation()
+
+
+## Battlefront II (2017) Tactical Abilities: Thermal Detonator (G/4) & Recon Scan Pulse (X/3)
+func throw_thermal_detonator(custom_dir: Vector3 = Vector3.ZERO) -> ThermalDetonator:
+	if not can_act() or _grenade_cd > 0.0 or not is_inside_tree():
+		return null
+	var throw_dir := custom_dir.normalized() if custom_dir.length_squared() > 0.0001 else _aim_dir
+	if throw_dir.length_squared() < 0.0001:
+		throw_dir = get_facing_direction()
+	var right_v := throw_dir.cross(Vector3.UP)
+	if right_v.length_squared() < 0.0001:
+		right_v = global_basis.x
+	else:
+		right_v = right_v.normalized()
+	var origin := get_aim_origin() + throw_dir * 0.52 + right_v * 0.22 + Vector3.UP * 0.08
+	var launch_vel := (throw_dir + Vector3.UP * 0.26).normalized() * GRENADE_THROW_SPEED + velocity * 0.25
+	var parent: Node = get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = get_parent()
+	var det := ThermalDetonator.create(parent, origin, launch_vel, self, team, false)
+	_grenade_cd = GRENADE_COOLDOWN_SEC
+	AudioManager.play_3d("thermal_detonator_throw", origin, -3.5, 0.05)
+	if _comm_cd <= 0.0:
+		_comm_cd = 2.6
+		AudioManager.play_3d("clone_comm_grenade", origin, -6.5, 0.05)
+	if _net_online() and is_locally_simulated():
+		rpc("_rpc_spawn_remote_detonator", origin, launch_vel)
+	grenade_thrown.emit(det)
+	return det
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_spawn_remote_detonator(origin: Vector3, launch_vel: Vector3) -> void:
+	if multiplayer.get_remote_sender_id() != get_simulation_peer_id() or not is_inside_tree():
+		return
+	var parent: Node = get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = get_parent()
+	ThermalDetonator.create(parent, origin, launch_vel, self, team, true)
+	AudioManager.play_3d("thermal_detonator_throw", origin, -3.5, 0.05)
+
+
+func trigger_scan_pulse() -> int:
+	if not can_act() or _scan_cd > 0.0 or not is_inside_tree():
+		return 0
+	var origin := get_chest_position()
+	_scan_cd = SCAN_PULSE_COOLDOWN_SEC
+	if VfxManager.has_method("spawn_scan_pulse_ring"):
+		VfxManager.call("spawn_scan_pulse_ring", origin, SCAN_PULSE_RADIUS)
+	AudioManager.play_3d("scan_dart_ping", origin, -2.5, 0.04)
+	var revealed := 0
+	var r_sq := SCAN_PULSE_RADIUS * SCAN_PULSE_RADIUS
+	for n in get_tree().get_nodes_in_group("jedi"):
+		var j := n as CharacterBase
+		if j == null or not is_instance_valid(j) or j.is_dead or j.team == team:
+			continue
+		if j.global_position.distance_squared_to(origin) <= r_sq:
+			if VfxManager.has_method("apply_scan_reveal"):
+				VfxManager.call("apply_scan_reveal", j, SCAN_PULSE_DURATION)
+			revealed += 1
+	if _net_online() and is_locally_simulated():
+		rpc("_rpc_trigger_remote_scan_pulse", origin)
+	scan_pulse_triggered.emit(revealed)
+	return revealed
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_trigger_remote_scan_pulse(origin: Vector3) -> void:
+	if multiplayer.get_remote_sender_id() != get_simulation_peer_id() or not is_inside_tree():
+		return
+	if VfxManager.has_method("spawn_scan_pulse_ring"):
+		VfxManager.call("spawn_scan_pulse_ring", origin, SCAN_PULSE_RADIUS)
+	AudioManager.play_3d("scan_dart_ping", origin, -2.5, 0.04)
+
+
+## Called by BlasterBolt & ThermalDetonator on hitting an enemy (crisp BF2 hitmarker / headshot / kill SFX & HUD).
+func notify_hit_confirmed(is_headshot: bool, is_kill: bool, _hit_pos: Vector3 = Vector3.ZERO) -> void:
+	if _net_online() and multiplayer.is_server() and is_player_controlled and peer_id > 1 and is_inside_tree():
+		rpc_id(peer_id, "_rpc_hit_confirmed", is_headshot, is_kill)
+		return
+	_apply_local_hit_confirmed(is_headshot, is_kill)
+
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
+	_apply_local_hit_confirmed(is_headshot, is_kill)
+
+
+func _apply_local_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
+	hit_confirmed.emit(is_headshot, is_kill)
+	if _has_local_input():
+		if is_headshot:
+			AudioManager.play_2d("hitmarker_headshot", -4.5)
+		else:
+			AudioManager.play_2d("hitmarker_body", -7.0)
+		if is_kill:
+			AudioManager.play_2d("kill_confirm", -4.0)
+	if is_kill and _comm_cd <= 0.0:
+		_comm_cd = 3.2
+		AudioManager.play_3d("clone_comm_kill", get_chest_position() + Vector3.UP * 0.35, -8.0, 0.05)
+
+
+func get_tactical_state() -> Dictionary:
+	return {
+		"bloom_px": _crosshair_bloom,
+		"roll_charges": _roll_charges,
+		"roll_max_charges": ROLL_MAX_CHARGES,
+		"roll_recharge_ratio": clampf(_roll_recharge_t / ROLL_RECHARGE_SEC, 0.0, 1.0) if _roll_charges < ROLL_MAX_CHARGES else 1.0,
+		"grenade_cd": _grenade_cd,
+		"grenade_ready_ratio": clampf(1.0 - (_grenade_cd / GRENADE_COOLDOWN_SEC), 0.0, 1.0),
+		"scan_cd": _scan_cd,
+		"scan_ready_ratio": clampf(1.0 - (_scan_cd / SCAN_PULSE_COOLDOWN_SEC), 0.0, 1.0),
+		"shoulder_side": camera_rig.get_shoulder_side() if (camera_rig != null and camera_rig.has_method("get_shoulder_side")) else 1.0,
+	}
 
 
 func toggle_crouch() -> void:
@@ -2140,6 +2346,8 @@ func _try_fire() -> bool:
 	dir = _apply_spread(dir.normalized(), _current_spread_deg())
 	_spawn_bolt(origin, dir)
 	_add_weapon_shot_heat(active_weapon, origin)
+	var bloom_kick := (BLOOM_SHOT_PISTOL if pistol else BLOOM_SHOT_RIFLE) * (0.55 if is_aiming else 1.0)
+	_crosshair_bloom = minf(BLOOM_MAX_PX, _crosshair_bloom + bloom_kick)
 	_kick = 0.72 if pistol else 1.0
 	_muzzle_flash_t = 0.045 if pistol else 0.05
 	if vr_rig != null and is_instance_valid(vr_rig):
@@ -2401,6 +2609,9 @@ func _add_weapon_shot_heat(weapon_id: String, muzzle_world: Vector3) -> void:
 		st["manual_flush_t"] = 0.0
 		st["cool_failed"] = false
 		AudioManager.play_3d("blaster_overheat", muzzle_world, -3.5)
+		if _comm_cd <= 0.0:
+			_comm_cd = 3.2
+			AudioManager.play_3d("clone_comm_overheat", get_chest_position() + Vector3.UP * 0.35, -8.0, 0.05)
 		VfxManager.spawn_spark_burst(muzzle_world, Color(1.0, 0.68, 0.32), 10, Vector3.UP, 65.0)
 		weapon_overheated.emit(weapon_id)
 
@@ -3021,6 +3232,9 @@ func _update_thermal_glow(heat_st: Dictionary, pistol: bool) -> void:
 		glow_e = hot_k * 0.36
 		strip_e = hot_k * 2.4
 		strip_alpha = hot_k * 0.75
+		if heat_v >= 0.65:
+			want_steam = true
+			steam_col = Color(0.95, 0.90, 0.84, 0.14 + 0.14 * hot_k)
 
 	_thermal_glow.light_color = glow_col
 	_thermal_glow.light_energy = glow_e

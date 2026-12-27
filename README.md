@@ -2,7 +2,24 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.21.0`
+**Current Version:** `1.22.0`
+
+## Highlights in `v1.22.0`
+
+- **Battlefront II (2017) Trooper Visuals, Weapons & Camera (`build_vr_hands.py`, `build_weapons_props.py`, `clone_modular_armor.gdshader`, `camera_rig.gd`):**
+  - Sculpted seamless desktop FPV Phase II Clone Trooper arms (`FPV_CorrugatedSleeve` 19-rib black bodyglove, contoured `FPV_ElbowGuard`, `FPV_BicepCuff`, 3 mm beveled proximal gauntlet collar inside `vr_hand_trooper_l/r.glb` — zero seam/cylinder gaps while keeping VR hands 100% intact).
+  - Upgraded `dc15s_blaster.glb` (`14,567 tris`, CNC cooling fins, perforated vents, hooded cyan-tritium iron sights, glowing rear Tibanna indicator pips, `1024px` PBR) and rebuilt `dc17_sidearm.glb` (`6,908 tris`, two-tone brushed titanium slide cowl + blued gunmetal frame, vented compensator, glowing cyan power strips).
+  - Enhanced `clone_modular_armor.gdshader` with Frostbite-grade ceramic Fresnel grazing highlights and crisp glossy polarized helmet T-visor optics (`ROUGHNESS 0.08`, `CLEARCOAT 0.92`).
+  - Upgraded Trooper 3rd-person camera framing to Battlefront II `2.58 m` over-shoulder distance (+ `0.32 m` sprint pullback, `1.45 m` ADS zoom) with smooth 1-button `shoulder_swap` (`C`).
+- **Battlefront II (2017) Gunplay Feel, Scorches & Pure-Graphic Feedback (`blaster_bolt.gd`, `trooper_controller.gd`, `vfx_manager.gd`, `hud.gd`):**
+  - Added `1.8×` headshot crit detection, dynamic per-shot crosshair bloom, pure-graphic X-Hitmarker / crimson Headshot Double-X / Kill-Confirm pulse, directional incoming-damage crimson arc, barrel heat steam wisps above `65%` heat, pooled circular cooling blaster scorch decals (`blaster_scorch_mark.gdshader`), and Trooper passive HP regeneration (`6.0 s` delay, `22 HP/s`).
+- **Battlefront II (2017) Tactical Abilities & 12-SFX Cinema Audio Pack (`thermal_detonator.gd`, `force_system.gd`, `generate_cinema_sfx.py`, `audio_manager.gd`):**
+  - **2-Charge Combat Roll** (`1.65 s` recharge) with 2 tiny pure-graphic dodge pips below the green Health Bar.
+  - **Republic Class-A Thermal Detonator** (`G` / `4`, new sculpted `thermal_detonator.glb` with blinking crimson `LedGlow`, metallic bounce, ascending beep, unblockable `110 dmg` splash blast that Jedi can Force Push straight back!).
+  - **Tactical Scan Pulse** (`X` / `3`, expanding cyan recon ring revealing stealth Jedi through walls for `3.5 s` via `scan_reveal_outline.gdshader` + radar lock pierce).
+  - Added 12 physically modeled Battlefront II WAVs (hitmarkers, headshot dink, kill ching, Thermal Detonator throw/bounce/beep/explode, scan dart ping, and 4 bandpass-filtered 3D Clone helmet-comm squelch callouts).
+- **100% Free Local Offline MediaPipe YouTube-to-Order66Rig Pipeline (`tools/mocap/`):**
+  - Added `extract_youtube_pose.py` & `retarget_to_order66_rig.py` using free Apache-2.0 MediaPipe Pose Landmarker Heavy + `yt-dlp` + Blender 5.3 retargeting onto `Order66Rig` with ground-locked feet and automated EEVEE GIF + Godot GLB export.
 
 ## Highlights in `v1.21.0`
 

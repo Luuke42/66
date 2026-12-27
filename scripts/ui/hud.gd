@@ -27,8 +27,15 @@ const COL_MUTED := Color(0.54, 0.62, 0.74, 1.0)
 
 class TrooperReticle extends Control:
 	var spread_px: float = 11.0
+	var bloom_px: float = 0.0
 	var aiming_alpha: float = 0.78
 	var reticle_color: Color = Color(0.82, 0.94, 1.0, 0.85)
+
+	# Battlefront II (2017) pure-graphic X-Hitmarker / Headshot Double-X / Kill Confirmation pulse
+	var hitmarker_t: float = 0.0
+	var hitmarker_dur: float = 0.18
+	var hitmarker_headshot: bool = false
+	var hitmarker_kill: bool = false
 
 	# Battlefront II (2017) curved blaster heat & active-cooling arc state (pure graphic, zero text)
 	var weapon_heat: float = 0.0
@@ -47,6 +54,13 @@ class TrooperReticle extends Control:
 	const ARC_RADIUS := 30.0
 	const ARC_START_RAD := deg_to_rad(142.0) # Left end of lower arc (0.0 heat)
 	const ARC_END_RAD := deg_to_rad(38.0)    # Right end of lower arc (1.0 heat)
+
+	func trigger_hitmarker(is_headshot: bool, is_kill: bool) -> void:
+		hitmarker_headshot = is_headshot
+		hitmarker_kill = is_kill
+		hitmarker_dur = 0.30 if is_kill else (0.24 if is_headshot else 0.17)
+		hitmarker_t = hitmarker_dur
+		queue_redraw()
 
 	func _draw_arc_band(center: Vector2, radius: float, t0: float, t1: float, col: Color, width: float) -> void:
 		var a0 := lerpf(ARC_START_RAD, ARC_END_RAD, clampf(t0, 0.0, 1.0))
@@ -70,7 +84,7 @@ class TrooperReticle extends Control:
 			col = Color(1.0, 0.34, 0.18, clampf(aiming_alpha + 0.12, 0.0, 1.0))
 		var shadow := Color(0.0, 0.0, 0.0, aiming_alpha * 0.65)
 		var tick_len := 7.0
-		var gap := spread_px
+		var gap := spread_px + bloom_px
 
 		# Subtle dark backing for readability against bright blaster bolts/fires
 		draw_rect(Rect2(c - Vector2(1.5, 1.5), Vector2(3.0, 3.0)), shadow)
@@ -82,6 +96,39 @@ class TrooperReticle extends Control:
 			var p1: Vector2 = c + d * (gap + tick_len)
 			draw_line(p0, p1, shadow, 3.0, true)
 			draw_line(p0, p1, col, 1.5, true)
+
+		# Battlefront II (2017) crisp diagonal X-Hitmarker / Crimson Headshot Double-X / Kill pulse
+		if hitmarker_t > 0.001:
+			var hk := clampf(hitmarker_t / maxf(hitmarker_dur, 0.05), 0.0, 1.0)
+			var punch := (1.0 - hk) * (5.5 if hitmarker_kill else 3.2)
+			var inner_r := 4.5 + punch
+			var outer_r := (14.5 if hitmarker_kill else (12.5 if hitmarker_headshot else 10.5)) + punch
+			var hm_col: Color
+			if hitmarker_kill:
+				hm_col = Color(1.0, 0.24, 0.16, hk)
+			elif hitmarker_headshot:
+				hm_col = Color(1.0, 0.42, 0.16, hk)
+			else:
+				hm_col = Color(0.98, 0.99, 1.0, hk * 0.95)
+			var hm_shadow := Color(0.0, 0.0, 0.0, hk * 0.72)
+			var diags := [
+				Vector2(-0.7071, -0.7071),
+				Vector2(0.7071, -0.7071),
+				Vector2(-0.7071, 0.7071),
+				Vector2(0.7071, 0.7071),
+			]
+			var line_w := 2.4 if (hitmarker_headshot or hitmarker_kill) else 1.8
+			for diag in diags:
+				var hp0: Vector2 = c + diag * inner_r
+				var hp1: Vector2 = c + diag * outer_r
+				draw_line(hp0, hp1, hm_shadow, line_w + 1.8, true)
+				draw_line(hp0, hp1, hm_col, line_w, true)
+				if hitmarker_headshot or hitmarker_kill:
+					var sp0: Vector2 = c + diag * (outer_r + 3.0)
+					var sp1: Vector2 = c + diag * (outer_r + (7.5 if hitmarker_kill else 5.5))
+					var crit_col := Color(1.0, 0.86, 0.30, hk * 0.92) if hitmarker_kill else Color(1.0, 0.22, 0.14, hk * 0.90)
+					draw_line(sp0, sp1, hm_shadow, 3.0, true)
+					draw_line(sp0, sp1, crit_col, 1.6, true)
 
 		# Battlefront II (2017) curved blaster heat / overheat / active-cooling arc below reticle
 		var show_arc := (
@@ -211,6 +258,91 @@ class TrooperJediRadar extends Control:
 		_draw_sector_wedge(origin, -68.0, -32.0, right_intensity)
 
 
+class DamageArcOverlay extends Control:
+	## Pure-graphic Battlefront II directional incoming-damage crimson arc around center screen (zero text).
+	var angle_rad: float = 0.0 # 0 = top (straight ahead), +PI/2 = right, PI = behind
+	var alpha: float = 0.0
+	const ARC_R := 66.0
+	const HALF_SPAN := deg_to_rad(28.0)
+
+	func trigger(rel_angle_rad: float, strength: float = 1.0) -> void:
+		angle_rad = rel_angle_rad
+		alpha = clampf(maxf(alpha, strength), 0.35, 1.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		if alpha <= 0.01:
+			return
+		var c := size * 0.5
+		# Screen angle: -PI/2 is straight UP (forward), +angle_rad rotates clockwise toward right.
+		var base_a := -PI * 0.5 + angle_rad
+		var segs := 14
+		var pts := PackedVector2Array()
+		pts.resize(segs + 1)
+		for i in segs + 1:
+			var a := lerpf(base_a - HALF_SPAN, base_a + HALF_SPAN, float(i) / float(segs))
+			pts[i] = c + Vector2(cos(a), sin(a)) * ARC_R
+		draw_polyline(pts, Color(0.0, 0.0, 0.0, alpha * 0.45), 7.5, true)
+		draw_polyline(pts, Color(0.98, 0.16, 0.14, alpha * 0.88), 4.2, true)
+
+
+class TrooperTacticalStrip extends Control:
+	## Ultra-minimal text-free, box-free Battlefront II Trooper dodge pips & circular ability rings below HP bar.
+	var roll_charges: int = 2
+	var roll_max_charges: int = 2
+	var roll_recharge_ratio: float = 1.0
+	var grenade_ready_ratio: float = 1.0
+	var scan_ready_ratio: float = 1.0
+
+	func _draw_ring(center: Vector2, radius: float, progress: float, ready_col: Color, charging_col: Color) -> void:
+		var segs := 20
+		var bg_pts := PackedVector2Array()
+		bg_pts.resize(segs + 1)
+		for i in segs + 1:
+			var a := -PI * 0.5 + TAU * float(i) / float(segs)
+			bg_pts[i] = center + Vector2(cos(a), sin(a)) * radius
+		draw_polyline(bg_pts, Color(0.02, 0.04, 0.08, 0.58), 3.4, true)
+		draw_polyline(bg_pts, Color(0.28, 0.36, 0.48, 0.34), 1.8, true)
+		var p := clampf(progress, 0.0, 1.0)
+		if p > 0.01:
+			var f_segs := maxi(3, int(ceilf(float(segs) * p)))
+			var fg_pts := PackedVector2Array()
+			fg_pts.resize(f_segs + 1)
+			for i in f_segs + 1:
+				var a2 := -PI * 0.5 + TAU * p * (float(i) / float(f_segs))
+				fg_pts[i] = center + Vector2(cos(a2), sin(a2)) * radius
+			var col := ready_col if p >= 0.995 else charging_col
+			draw_polyline(fg_pts, col, 2.2, true)
+
+	func _draw() -> void:
+		# 2 sleek horizontal Dodge Roll charge bars (zero text, zero card)
+		var pip_w := 24.0
+		var pip_h := 5.0
+		var pip_gap := 6.0
+		var y_pip := 7.0
+		for i in maxi(1, roll_max_charges):
+			var x := float(i) * (pip_w + pip_gap)
+			var rect := Rect2(Vector2(x, y_pip), Vector2(pip_w, pip_h))
+			draw_rect(rect, Color(0.02, 0.04, 0.08, 0.56))
+			if i < roll_charges:
+				draw_rect(rect, Color(0.76, 0.92, 1.0, 0.92))
+			elif i == roll_charges and roll_recharge_ratio > 0.01:
+				draw_rect(Rect2(Vector2(x, y_pip), Vector2(pip_w * clampf(roll_recharge_ratio, 0.0, 1.0), pip_h)), Color(0.32, 0.68, 0.98, 0.58))
+
+		# Thermal Detonator pure-graphic radial pip (crimson orb + ring, zero text)
+		var gx := float(maxi(1, roll_max_charges)) * (pip_w + pip_gap) + 18.0
+		var cy := 9.5
+		_draw_ring(Vector2(gx, cy), 7.5, grenade_ready_ratio, Color(1.0, 0.42, 0.20, 0.96), Color(0.88, 0.34, 0.16, 0.52))
+		var g_ready := grenade_ready_ratio >= 0.995
+		draw_circle(Vector2(gx, cy), 3.2 if g_ready else 2.2, Color(1.0, 0.24, 0.14, 0.96) if g_ready else Color(0.65, 0.24, 0.18, 0.45))
+
+		# Tactical Scan Pulse pure-graphic radial pip (cyan sonar orb + ring, zero text)
+		var sx := gx + 24.0
+		_draw_ring(Vector2(sx, cy), 7.5, scan_ready_ratio, Color(0.24, 0.88, 1.0, 0.96), Color(0.18, 0.62, 0.88, 0.52))
+		var s_ready := scan_ready_ratio >= 0.995
+		draw_circle(Vector2(sx, cy), 2.8 if s_ready else 1.8, Color(0.36, 0.94, 1.0, 0.96) if s_ready else Color(0.22, 0.58, 0.72, 0.45))
+
+
 var _player: Node3D = null
 var _player_team: String = "jedi"
 var _respawn_total: float = 0.0
@@ -240,8 +372,10 @@ var _jedi_bars_box: VBoxContainer
 var _force_bar: ProgressBar
 var _force_fill_style: StyleBoxFlat
 var _push_charge_bar: ProgressBar
+var _trooper_tactical_strip: TrooperTacticalStrip
 
 var _reticle: TrooperReticle
+var _damage_arc: DamageArcOverlay
 var _jedi_radar: TrooperJediRadar
 var _radar_poll_accum: float = 0.0
 var _radar_targets: Vector3 = Vector3.ZERO
@@ -370,8 +504,38 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _disconnect_player_signals() -> void:
-	if is_instance_valid(_player) and _player.has_signal("health_changed") and _player.is_connected("health_changed", _on_player_health_changed):
-		_player.disconnect("health_changed", _on_player_health_changed)
+	if is_instance_valid(_player):
+		if _player.has_signal("health_changed") and _player.is_connected("health_changed", _on_player_health_changed):
+			_player.disconnect("health_changed", _on_player_health_changed)
+		if _player.has_signal("hit_confirmed") and _player.is_connected("hit_confirmed", _on_player_hit_confirmed):
+			_player.disconnect("hit_confirmed", _on_player_hit_confirmed)
+		if _player.has_signal("damage_taken_from") and _player.is_connected("damage_taken_from", _on_player_damage_taken):
+			_player.disconnect("damage_taken_from", _on_player_damage_taken)
+
+
+func _on_player_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
+	if is_instance_valid(_reticle):
+		_reticle.trigger_hitmarker(is_headshot, is_kill)
+
+
+func _on_player_damage_taken(source_pos: Vector3, amount: float) -> void:
+	if not is_instance_valid(_damage_arc) or not is_instance_valid(_player):
+		return
+	var ppos := _player.global_position
+	var flat := Vector3(source_pos.x - ppos.x, 0.0, source_pos.z - ppos.z)
+	var rel_rad := 0.0
+	if flat.length_squared() > 0.01:
+		var fwd_xz := Vector3.ZERO
+		var rig := _player.get_node_or_null("CameraRig")
+		if rig != null and rig.has_method("get_flat_forward"):
+			fwd_xz = rig.call("get_flat_forward") as Vector3
+		if fwd_xz.length_squared() < 0.001:
+			fwd_xz = Vector3(-_player.global_basis.z.x, 0.0, -_player.global_basis.z.z)
+		fwd_xz = fwd_xz.normalized() if fwd_xz.length_squared() > 0.0001 else Vector3.FORWARD
+		var right_xz := Vector3(-fwd_xz.z, 0.0, fwd_xz.x)
+		var d := flat.normalized()
+		rel_rad = atan2(right_xz.dot(d), fwd_xz.dot(d))
+	_damage_arc.trigger(rel_rad, clampf(0.55 + amount / 45.0, 0.55, 1.0))
 
 
 func _on_player_health_changed(current: float, maximum: float) -> void:
@@ -403,6 +567,10 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 	_last_reticle_aim = -1
 	if is_instance_valid(_player) and _player.has_signal("health_changed"):
 		_player.connect("health_changed", _on_player_health_changed)
+	if is_instance_valid(_player) and _player.has_signal("hit_confirmed"):
+		_player.connect("hit_confirmed", _on_player_hit_confirmed)
+	if is_instance_valid(_player) and _player.has_signal("damage_taken_from"):
+		_player.connect("damage_taken_from", _on_player_damage_taken)
 	var is_jedi := team_name == "jedi"
 	var exploring := GameConfig.is_explore_mode()
 	var sandbox := GameConfig.is_sandbox_mode()
@@ -412,9 +580,14 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 		_top_status_box.visible = not sandbox
 	_vital_box.visible = not exploring
 	_jedi_bars_box.visible = is_jedi and not exploring
+	if is_instance_valid(_trooper_tactical_strip):
+		_trooper_tactical_strip.visible = (not is_jedi) and (not exploring)
 	if is_instance_valid(_push_charge_bar):
 		_push_charge_bar.visible = false
 	_reticle.visible = (not is_jedi) and (MatchManager.match_active or sandbox) and not get_tree().paused
+	if is_instance_valid(_damage_arc):
+		_damage_arc.alpha = 0.0
+		_damage_arc.queue_redraw()
 	if is_instance_valid(_jedi_radar):
 		_jedi_radar.visible = (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
 		_jedi_radar.left_intensity = 0.0
@@ -434,6 +607,34 @@ func get_jedi_radar_state() -> Dictionary:
 		"center": _jedi_radar.center_intensity,
 		"right": _jedi_radar.right_intensity,
 	}
+
+
+func get_hitmarker_state() -> Dictionary:
+	if not is_instance_valid(_reticle):
+		return {"active": false, "headshot": false, "kill": false, "bloom_px": 0.0}
+	return {
+		"active": _reticle.hitmarker_t > 0.001,
+		"headshot": _reticle.hitmarker_headshot,
+		"kill": _reticle.hitmarker_kill,
+		"bloom_px": _reticle.bloom_px,
+	}
+
+
+func get_tactical_hud_state() -> Dictionary:
+	if not is_instance_valid(_trooper_tactical_strip):
+		return {"visible": false, "roll_charges": 0, "grenade_ready": 0.0, "scan_ready": 0.0}
+	return {
+		"visible": _trooper_tactical_strip.visible,
+		"roll_charges": _trooper_tactical_strip.roll_charges,
+		"grenade_ready": _trooper_tactical_strip.grenade_ready_ratio,
+		"scan_ready": _trooper_tactical_strip.scan_ready_ratio,
+	}
+
+
+func get_damage_arc_state() -> Dictionary:
+	if not is_instance_valid(_damage_arc):
+		return {"alpha": 0.0, "angle_rad": 0.0}
+	return {"alpha": _damage_arc.alpha, "angle_rad": _damage_arc.angle_rad}
 
 
 func force_refresh_jedi_radar() -> void:
@@ -560,9 +761,9 @@ func _build_bottom_left_vitals() -> void:
 	_vital_box.name = "VitalsBars"
 	_vital_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_vital_box.offset_left = 30.0
-	_vital_box.offset_top = -76.0
+	_vital_box.offset_top = -98.0
 	_vital_box.offset_right = 274.0
-	_vital_box.offset_bottom = -28.0
+	_vital_box.offset_bottom = -26.0
 	_vital_box.alignment = BoxContainer.ALIGNMENT_END
 	_vital_box.add_theme_constant_override("separation", 8)
 	_vital_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -636,18 +837,37 @@ func _build_bottom_left_vitals() -> void:
 	_push_charge_bar.add_theme_stylebox_override("fill", _make_bar_fill(Color(0.75, 0.94, 1.0, 0.98), 2))
 	_jedi_bars_box.add_child(_push_charge_bar)
 
+	# Pure-graphic Battlefront II Trooper tactical strip (2 dodge pips + grenade & scan rings, ZERO text/boxes)
+	_trooper_tactical_strip = TrooperTacticalStrip.new()
+	_trooper_tactical_strip.name = "TrooperTacticalStrip"
+	_trooper_tactical_strip.custom_minimum_size = Vector2(236, 20)
+	_trooper_tactical_strip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_trooper_tactical_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_trooper_tactical_strip.visible = false
+	_vital_box.add_child(_trooper_tactical_strip)
+
 
 func _build_trooper_reticle() -> void:
 	_reticle = TrooperReticle.new()
 	_reticle.name = "TrooperReticle"
 	_reticle.visible = false
 	_reticle.set_anchors_preset(Control.PRESET_CENTER)
-	_reticle.offset_left = -48.0
-	_reticle.offset_top = -48.0
-	_reticle.offset_right = 48.0
-	_reticle.offset_bottom = 48.0
+	_reticle.offset_left = -72.0
+	_reticle.offset_top = -72.0
+	_reticle.offset_right = 72.0
+	_reticle.offset_bottom = 72.0
 	_reticle.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_reticle)
+
+	_damage_arc = DamageArcOverlay.new()
+	_damage_arc.name = "DamageArcOverlay"
+	_damage_arc.set_anchors_preset(Control.PRESET_CENTER)
+	_damage_arc.offset_left = -90.0
+	_damage_arc.offset_top = -90.0
+	_damage_arc.offset_right = 90.0
+	_damage_arc.offset_bottom = 90.0
+	_damage_arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_damage_arc)
 
 
 func _build_trooper_jedi_radar() -> void:
@@ -778,6 +998,9 @@ func _update_player_vitals(delta: float) -> void:
 		_last_hp_state = hp_state
 		_hp_fill_style.bg_color = COL_HP_LOW if hp_state == 0 else COL_HP_GREEN
 
+	if is_instance_valid(_damage_arc) and _damage_arc.alpha > 0.001:
+		_damage_arc.alpha = maxf(0.0, _damage_arc.alpha - delta * 1.45)
+		_damage_arc.queue_redraw()
 	if _player_team == "jedi":
 		var force_sys := _player.get_node_or_null("ForceSystem")
 		var force_pct := 1.0
@@ -811,6 +1034,26 @@ func _update_player_vitals(delta: float) -> void:
 		if _push_charge_bar.visible != show_push:
 			_push_charge_bar.visible = show_push
 	else:
+		if is_instance_valid(_trooper_tactical_strip) and _trooper_tactical_strip.visible and _player.has_method("get_tactical_state"):
+			var ts_strip: Dictionary = _player.call("get_tactical_state")
+			var rc := int(ts_strip.get("roll_charges", 2))
+			var rmax := int(ts_strip.get("roll_max_charges", 2))
+			var rrr := float(ts_strip.get("roll_recharge_ratio", 1.0))
+			var gr := float(ts_strip.get("grenade_ready_ratio", 1.0))
+			var sr := float(ts_strip.get("scan_ready_ratio", 1.0))
+			if (
+				_trooper_tactical_strip.roll_charges != rc
+				or _trooper_tactical_strip.roll_max_charges != rmax
+				or absf(_trooper_tactical_strip.roll_recharge_ratio - rrr) > 0.01
+				or absf(_trooper_tactical_strip.grenade_ready_ratio - gr) > 0.01
+				or absf(_trooper_tactical_strip.scan_ready_ratio - sr) > 0.01
+			):
+				_trooper_tactical_strip.roll_charges = rc
+				_trooper_tactical_strip.roll_max_charges = rmax
+				_trooper_tactical_strip.roll_recharge_ratio = rrr
+				_trooper_tactical_strip.grenade_ready_ratio = gr
+				_trooper_tactical_strip.scan_ready_ratio = sr
+				_trooper_tactical_strip.queue_redraw()
 		var is_crouch := _read_bool(_player, ["is_crouching", "crouching", "is_crouched"], false)
 		var is_aiming := _read_bool(_player, ["is_aiming", "aiming"], false) or (not GameConfig.gameplay_input_blocked and Input.is_action_pressed("trooper_aim"))
 		var show_reticle := (MatchManager.match_active or GameConfig.is_sandbox_mode()) and not _respawn_panel.visible and not get_tree().paused and not GameConfig.gameplay_input_blocked
@@ -825,6 +1068,15 @@ func _update_player_vitals(delta: float) -> void:
 			_reticle_spread = lerpf(_reticle_spread, target_spread, clampf(delta * 16.0, 0.0, 1.0))
 			var aim_i := 1 if is_aiming else 0
 			var heat_changed := false
+			if _reticle.hitmarker_t > 0.0:
+				_reticle.hitmarker_t = maxf(0.0, _reticle.hitmarker_t - delta)
+				heat_changed = true
+			if _player.has_method("get_tactical_state"):
+				var ts: Dictionary = _player.call("get_tactical_state")
+				var b_px := float(ts.get("bloom_px", 0.0))
+				if absf(_reticle.bloom_px - b_px) > 0.05:
+					_reticle.bloom_px = b_px
+					heat_changed = true
 			if _player.has_method("get_weapon_heat_state"):
 				var hs: Dictionary = _player.call("get_weapon_heat_state")
 				var h_val := float(hs.get("heat", 0.0))
@@ -916,16 +1168,19 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 			if dist > RADAR_MAX_RANGE:
 				continue
 			if not is_jedi_player:
-				# Respect Jedi hiding in dark zones with retracted blades until close proximity.
+				var scan_revealed := VfxManager.has_method("is_actor_scan_revealed") and bool(VfxManager.call("is_actor_scan_revealed", foe))
+				# Respect Jedi hiding in dark zones with retracted blades until close proximity (unless revealed by Scan Pulse!).
 				var saber_lit := true
 				if "lightsaber" in foe:
 					var sb: Variant = foe.get("lightsaber")
 					if sb != null and is_instance_valid(sb) and "is_ignited" in sb:
 						saber_lit = bool(sb.get("is_ignited"))
-				if not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", fpos)):
+				if not scan_revealed and not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", fpos)):
 					continue
 
 			var strength := clampf(1.0 - (dist - 4.0) / (RADAR_MAX_RANGE - 4.0), 0.24, 1.0)
+			if not is_jedi_player and VfxManager.has_method("is_actor_scan_revealed") and bool(VfxManager.call("is_actor_scan_revealed", foe)):
+				strength = maxf(strength, 0.78)
 			if is_jedi_player:
 				# Boost directional Force-sense warning when a Clone Trooper is aiming/winding up or firing at the Jedi!
 				var aiming_threat := ("is_aiming" in foe and bool(foe.get("is_aiming"))) or ("_ai_windup_active" in foe and bool(foe.get("_ai_windup_active")))

@@ -19,6 +19,7 @@ extends CharacterBody3D
 ## - Optional hooks: `_on_damaged(...)`, `_on_death(killer)`, `_on_force_state_changed()`.
 
 signal health_changed(current: float, maximum: float)
+signal damage_taken_from(source_pos: Vector3, amount: float)
 signal died(character: CharacterBase, killer: Node)
 signal force_state_changed(grabbed: bool, held: bool)
 signal thrown_impact(impact_speed: float, damage: float)
@@ -769,6 +770,12 @@ func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockb
 	_last_hit_pos = hit_pos
 	_last_knockback = knockback
 	health_changed.emit(health, max_health)
+	var src_pos := hit_pos
+	if attacker != null and is_instance_valid(attacker) and attacker is Node3D:
+		src_pos = (attacker as Node3D).global_position
+	elif src_pos == Vector3.ZERO:
+		src_pos = global_position - knockback.normalized() * 3.0 if knockback.length_squared() > 0.01 else global_position
+	damage_taken_from.emit(src_pos, amount)
 	if not infinite_health and health <= 0.0:
 		if knockback.length_squared() > 0.01:
 			velocity += knockback

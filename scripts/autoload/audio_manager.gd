@@ -35,6 +35,10 @@ const SFX_NAMES := [
 	"melee_bash", "melee_bash_2", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
 	"droid_r2_chirp", "droid_r5_chirp",
 	"laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon",
+	"hitmarker_body", "hitmarker_headshot", "kill_confirm",
+	"thermal_detonator_throw", "thermal_detonator_bounce", "thermal_detonator_beep", "thermal_detonator_explode",
+	"scan_dart_ping",
+	"clone_comm_spotted", "clone_comm_grenade", "clone_comm_overheat", "clone_comm_kill",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
 
@@ -95,6 +99,8 @@ const ECHOING_COMBAT_SFX := [
 	"melee_bash",
 	"laat_flyby",
 	"laat_laser_cannon",
+	"thermal_detonator_explode",
+	"scan_dart_ping",
 ]
 
 const STINGER_SFX := ["victory_jedi", "victory_trooper"]
@@ -126,6 +132,12 @@ const SOUND_CAPS := {
 	"footstep_jedi": 6,
 	"blaster_dc15s": 12,
 	"blaster_dc17": 12,
+	"clone_comm_spotted": 2,
+	"clone_comm_grenade": 2,
+	"clone_comm_overheat": 2,
+	"clone_comm_kill": 2,
+	"thermal_detonator_beep": 3,
+	"thermal_detonator_bounce": 4,
 }
 
 var _streams: Dictionary = {}
@@ -226,14 +238,14 @@ func _ready() -> void:
 func _compute_priority(sfx_name: String) -> int:
 	if sfx_name.begins_with("footstep"):
 		return PRIORITY_FOOTSTEP
-	if sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech"]:
+	if sfx_name.begins_with("clone_comm_") or sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech"]:
 		return PRIORITY_AMBIENT
-	if sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
+	if sfx_name == "thermal_detonator_explode" or sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
+		return PRIORITY_FORCE
+	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
 		return PRIORITY_WEAPON
 	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_"):
 		return PRIORITY_SABER
-	if sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
-		return PRIORITY_FORCE
 	return PRIORITY_WEAPON
 
 

@@ -2172,6 +2172,27 @@ def _prepare_dc15s_canon_textures(tex_dir: Path, max_dim: int = 1024):
     rsr[:] = np.where(bar_blue | bar_tick, 142.0, rsr)
 
     # Save cleaned 1024px textures with exact canonical names so glTF packs cleanly
+    # (Enhanced for 25 cm Battlefront II FPV close-ups: directional brushed steel micro-grain,
+    # subtle metallic edge-wear sheen, subtle muzzle heat-bluing, and crisp normal enhancement!)
+    yy_n, xx_n = np.mgrid[0:H, 0:W].astype(np.float32)
+    yy_u = yy_n / max(1.0, float(H))
+    xx_u = xx_n / max(1.0, float(W))
+    # Horizontal brushed anodized steel grain
+    brush_h = 0.55 * grain_full + 0.45 * np.roll(grain_full, 6, axis=1)
+    metal_area = (mt > 135.0).astype(np.float32)
+    # Crisp micro-brushed steel modulation + subtle bare-steel edge-wear sparkle
+    edge_wear = np.clip((grain_full - 0.68) * 4.2, 0.0, 1.0) * metal_area
+    for ch, boost in enumerate((10.0, 11.0, 13.0)):
+        bc[:, :, ch] = np.clip(bc[:, :, ch] + (brush_h - 0.5) * 14.0 * metal_area + edge_wear * boost * 2.2, 0.0, 255.0)
+    mt[:] = np.clip(mt + edge_wear * 28.0, 0.0, 255.0)
+    rg[:] = np.clip(rg - edge_wear * 38.0 + (brush_h - 0.5) * 18.0 * metal_area, 38.0, 238.0)
+
+    # Subtle muzzle heat-bluing temper shift across the forward barrel/shroud region (lower-right UV islands)
+    heat_zone = np.exp(-(((xx_u - 0.72) / 0.20) ** 2 + ((yy_u - 0.28) / 0.20) ** 2)) * metal_area
+    bc[:, :, 0] = np.clip(bc[:, :, 0] * (1.0 - 0.10 * heat_zone) + 26.0 * heat_zone * 0.28, 0.0, 255.0)
+    bc[:, :, 1] = np.clip(bc[:, :, 1] * (1.0 - 0.06 * heat_zone) + 32.0 * heat_zone * 0.25, 0.0, 255.0)
+    bc[:, :, 2] = np.clip(bc[:, :, 2] + 34.0 * heat_zone * 0.42, 0.0, 255.0)
+
     bc_out = TEMP_DIR / f"lambert2_Base_color_dc15s_{max_dim}.jpg"
     mt_out = TEMP_DIR / f"lambert2_Metallic_dc15s_{max_dim}.png"
     rg_out = TEMP_DIR / f"lambert2_Roughness_dc15s_{max_dim}.png"
@@ -2179,36 +2200,133 @@ def _prepare_dc15s_canon_textures(tex_dir: Path, max_dim: int = 1024):
     bc_img = Image.fromarray(np.clip(bc, 0, 255).astype(np.uint8), mode="RGB").resize(
         (max_dim, max_dim), Image.Resampling.LANCZOS
     )
-    mt_img = Image.fromarray(np.clip(mt, 0, 255).astype(np.uint8), mode="L").resize(
-        (max_dim, max_dim), Image.Resampling.LANCZOS
+    mt_arr_r = np.asarray(
+        Image.fromarray(np.clip(mt, 0, 255).astype(np.uint8), mode="L").resize((max_dim, max_dim), Image.Resampling.LANCZOS),
+        dtype=np.uint16,
     )
-    rg_img = Image.fromarray(np.clip(rg, 0, 255).astype(np.uint8), mode="L").resize(
-        (max_dim, max_dim), Image.Resampling.LANCZOS
+    rg_arr_r = np.asarray(
+        Image.fromarray(np.clip(rg, 0, 255).astype(np.uint8), mode="L").resize((max_dim, max_dim), Image.Resampling.LANCZOS),
+        dtype=np.uint16,
     )
-    bc_img.save(bc_out, format="JPEG", quality=90, optimize=True)
-    mt_img.save(mt_out, format="PNG", optimize=True)
-    rg_img.save(rg_out, format="PNG", optimize=True)
+    # Light 32-level quantization on Metallic/Roughness keeps packed GLB crisp & well under 3.8 MB cap
+    mt_img = Image.fromarray(((mt_arr_r + 4) // 8 * 8).clip(0, 255).astype(np.uint8), mode="L")
+    rg_img = Image.fromarray(((rg_arr_r + 4) // 8 * 8).clip(0, 255).astype(np.uint8), mode="L")
+    bc_img.save(bc_out, format="JPEG", quality=91, optimize=True)
+    mt_img.save(mt_out, format="PNG", optimize=True, compress_level=9)
+    rg_img.save(rg_out, format="PNG", optimize=True, compress_level=9)
 
-    # Also refresh Godot-extracted companion DC-15S textures in assets/weapons/ if present
-    ext_bc = WEAPONS_DIR / f"dc15s_blaster_lambert2_Base_color_dc15s_{max_dim}.jpg"
-    ext_mr = WEAPONS_DIR / f"dc15s_blaster_lambert2_Metallic_dc15s_{max_dim}-lambert2_Roughness_dc15s_{max_dim}.png"
-    if ext_bc.exists():
-        bc_img.save(ext_bc, format="JPEG", quality=90, optimize=True)
-    if ext_mr.exists():
-        # glTF 2.0 MetallicRoughness texture packing: R=255 (AO unused), G=Roughness, B=Metallic
-        mr_rgb = np.stack(
-            [np.full((max_dim, max_dim), 255, dtype=np.uint8), np.asarray(rg_img, dtype=np.uint8), np.asarray(mt_img, dtype=np.uint8)],
-            axis=-1,
-        )
-        Image.fromarray(mr_rgb, mode="RGB").save(ext_mr, format="PNG", optimize=True)
+    # Layer subtle micro-brushed steel + matte grip normal detail onto the FBX 1024px Normal map
+    nm_im = _to_rgb(Image.open(tex_dir / "lambert2_Normal.png")).resize((max_dim, max_dim), Image.Resampling.LANCZOS)
+    nm_arr = np.asarray(nm_im, dtype=np.float32)
+    micro_g = _fbm(max_dim, (16, 32, 64, 128), seed=5019)
+    micro_brush = 0.60 * micro_g + 0.40 * np.roll(micro_g, 5, axis=1)
+    micro_n = _height_to_normal(micro_brush, strength=1.25).astype(np.float32)
+    nm_blend = np.clip(nm_arr + (micro_n - 128.0) * 0.28, 0.0, 255.0).astype(np.uint16)
+    nm_q = ((nm_blend + 4) // 8 * 8).clip(0, 255).astype(np.uint8)
+    nm_out = TEMP_DIR / f"lambert2_Normal_dc15s_{max_dim}.png"
+    Image.fromarray(nm_q, mode="RGB").save(nm_out, format="PNG", optimize=True, compress_level=9)
 
-    nm_out = prepare_image_file(tex_dir / "lambert2_Normal.png", max_dim=max_dim, tag="dc15s")
-    em_out = prepare_image_file(tex_dir / "lambert2_Emissive.png", max_dim=max_dim, tag="dc15s")
+    em_out = prepare_image_file(tex_dir / "lambert2_Emissive.png", max_dim=max_dim, as_jpeg=True, tag="dc15s")
     return bc_out, mt_out, rg_out, nm_out, em_out
 
 
+def get_proc_blaster_metal_mat(name: str, variant: str = "anodized", seed: int = 701, size: int = 1024):
+    """1024px Battlefront II hero blaster & Republic ordnance PBR texture suite (compact_png=True)."""
+    cache_key = f"blaster_metal_{variant}_{seed}_{size}"
+    if cache_key not in TEX_CACHE:
+        n1 = _fbm(size, (4, 8, 16, 32, 64), seed=seed)
+        fine = _fbm(size, (16, 32, 64, 128), seed=seed + 23)
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
+        # Directional CNC-machined anodized brushing streaks
+        brush = 0.50 * fine + 0.30 * np.roll(fine, 4, axis=1) + 0.20 * np.roll(fine, 9, axis=1)
+        scratches = np.clip((fine - 0.69) * 4.8, 0.0, 1.0)
+
+        if variant == "anodized":
+            # Brushed dark blued-anodized gunmetal steel + silver bevel edge-wear specks
+            base = np.array([0.125, 0.135, 0.155], dtype=np.float32)
+            silver = np.array([0.52, 0.55, 0.60], dtype=np.float32)
+            oil = np.array([0.075, 0.082, 0.095], dtype=np.float32)
+            albedo = base[None, None, :] * (0.82 + 0.34 * brush[:, :, None])
+            patina = np.clip((0.46 - n1) * 2.2, 0.0, 0.55)
+            albedo = albedo * (1.0 - patina[:, :, None]) + oil[None, None, :] * patina[:, :, None]
+            albedo = albedo * (1.0 - scratches[:, :, None] * 0.72) + silver[None, None, :] * (scratches[:, :, None] * 0.72)
+            metal = np.clip(0.84 + scratches * 0.14 - patina * 0.12, 0.65, 0.98)
+            rough = np.clip(0.32 + 0.16 * brush + patina * 0.14 - scratches * 0.16, 0.18, 0.62)
+            height = 0.50 * brush + 0.25 * n1 - scratches * 0.22
+            nst = 2.4
+        elif variant == "heat_blued":
+            # Muzzle & cooling-fin heat-blued durasteel (subtle indigo-violet + temper-bronze iridescence)
+            steel = np.array([0.14, 0.15, 0.19], dtype=np.float32)
+            indigo = np.array([0.13, 0.15, 0.26], dtype=np.float32)
+            bronze = np.array([0.30, 0.22, 0.15], dtype=np.float32)
+            silver = np.array([0.54, 0.56, 0.62], dtype=np.float32)
+            t_band = 0.5 + 0.5 * np.sin((yy * 3.5 + n1 * 2.4) * math.pi)
+            albedo = steel[None, None, :] * (0.85 + 0.28 * brush[:, :, None])
+            albedo = albedo * (1.0 - t_band[:, :, None] * 0.48) + indigo[None, None, :] * (t_band[:, :, None] * 0.48)
+            b_mask = np.clip((n1 - 0.56) * 2.6, 0.0, 0.45)
+            albedo = albedo * (1.0 - b_mask[:, :, None]) + bronze[None, None, :] * b_mask[:, :, None]
+            albedo = albedo * (1.0 - scratches[:, :, None] * 0.60) + silver[None, None, :] * (scratches[:, :, None] * 0.60)
+            metal = np.clip(0.88 + scratches * 0.10, 0.74, 0.98)
+            rough = np.clip(0.24 + 0.16 * brush - scratches * 0.10, 0.16, 0.52)
+            height = 0.55 * brush + 0.25 * n1 - scratches * 0.18
+            nst = 2.2
+        elif variant == "titanium_slide":
+            # Iconic Clone Wars / Battlefront II brushed satin titanium-silver slide cowl & detonator shell
+            hi = np.array([0.66, 0.69, 0.73], dtype=np.float32)
+            lo = np.array([0.42, 0.45, 0.49], dtype=np.float32)
+            streak = 0.55 * brush + 0.45 * np.roll(brush, 12, axis=1)
+            albedo = lo[None, None, :] * (1.0 - streak[:, :, None]) + hi[None, None, :] * streak[:, :, None]
+            # Subtle warm carbon-handling tarnish in low-frequency patches
+            tarnish = np.clip((0.40 - n1) * 2.0, 0.0, 0.32)
+            albedo = albedo * (1.0 - tarnish[:, :, None]) + np.array([0.26, 0.28, 0.31], dtype=np.float32)[None, None, :] * tarnish[:, :, None]
+            albedo = np.clip(albedo + scratches[:, :, None] * 0.14, 0.0, 0.88)
+            metal = np.clip(0.91 - tarnish * 0.18 + scratches * 0.06, 0.72, 0.98)
+            rough = np.clip(0.24 + 0.14 * streak + tarnish * 0.18 - scratches * 0.10, 0.16, 0.54)
+            height = 0.55 * streak + 0.25 * fine - scratches * 0.20
+            nst = 2.0
+        elif variant == "knurled_grip":
+            # Precision CNC diamond-knurled & micro-stippled matte vulcanized tactical rubber grip
+            freq = 44.0
+            d1 = np.abs(((xx + yy) * freq) % 1.0 - 0.5) * 2.0
+            d2 = np.abs(((xx - yy) * freq) % 1.0 - 0.5) * 2.0
+            pyramid = np.clip(1.0 - np.maximum(d1, d2), 0.0, 1.0)
+            stipple = fine
+            height = np.clip(0.18 + pyramid * 0.64 + stipple * 0.18, 0.0, 1.0)
+            base = np.array([0.072, 0.076, 0.084], dtype=np.float32)
+            hi = np.array([0.135, 0.142, 0.155], dtype=np.float32)
+            albedo = base[None, None, :] * (1.0 - pyramid[:, :, None]) + hi[None, None, :] * pyramid[:, :, None]
+            albedo *= 0.90 + 0.20 * n1[:, :, None]
+            metal = np.full((size, size), 0.02, dtype=np.float32)
+            rough = np.clip(0.84 - pyramid * 0.16 + (n1 - 0.5) * 0.08, 0.64, 0.92)
+            nst = 3.8
+        else:  # equatorial_steel (machined dark gunmetal equatorial trench & knurl band)
+            lathe_grooves = 0.5 + 0.5 * np.sin(yy * 2.0 * math.pi * 56.0)
+            base = np.array([0.11, 0.12, 0.135], dtype=np.float32)
+            edge = np.array([0.44, 0.47, 0.52], dtype=np.float32)
+            albedo = base[None, None, :] * (0.80 + 0.35 * lathe_grooves[:, :, None])
+            albedo = albedo * (1.0 - scratches[:, :, None] * 0.65) + edge[None, None, :] * (scratches[:, :, None] * 0.65)
+            metal = np.clip(0.86 + scratches * 0.10, 0.72, 0.96)
+            rough = np.clip(0.30 + 0.18 * (1.0 - lathe_grooves) + 0.10 * n1 - scratches * 0.14, 0.18, 0.62)
+            height = 0.55 * lathe_grooves + 0.25 * brush - scratches * 0.18
+            nst = 2.8
+
+        TEX_CACHE[cache_key] = _save_pbr_set(
+            cache_key, albedo, height, rough, metal=metal, normal_strength=nst, compact_png=True
+        )
+
+    p = TEX_CACHE[cache_key]
+    return build_pbr_material(
+        name,
+        base_color_path=p["base_color"],
+        normal_path=p["normal"],
+        roughness_path=p["roughness"],
+        metallic_path=p["metallic"],
+        normal_strength=1.10 if variant == "knurled_grip" else 1.0,
+    )
+
+
 def build_dc15s():
-    print("\n[WEAPON 1/6] Building dc15s_blaster.glb ...")
+    print("\n[WEAPON 1/7] Building hero FPV dc15s_blaster.glb ...")
     reset_scene()
     src = UNPACK / "dc-15s-blaster-rifle-with-markings" / "source" / "DC-15s Final.fbx"
     tex_dir = UNPACK / "dc-15s-blaster-rifle-with-markings" / "textures"
@@ -2217,7 +2335,7 @@ def build_dc15s():
     obj = join_objects(meshes, "DC15S_Blaster")
     apply_all_transforms([obj])
 
-    # Wire cleaned canon 501st weathered gunmetal PBR textures (zero '5555'/'7567' decals!)
+    # Wire cleaned & upgraded canon 501st weathered gunmetal PBR textures (zero '5555'/'7567' decals!)
     bc, mt, rg, nm, em = _prepare_dc15s_canon_textures(tex_dir, max_dim=1024)
     mat_rifle = build_pbr_material(
         "Mat_DC15S",
@@ -2234,10 +2352,8 @@ def build_dc15s():
     # Ensure exact ~0.68m length along +Y, upright +Z, grip centered at (0, 0, 0)
     mn, mx, sz = world_bbox([obj])
     scale = 0.68 / sz.y
-    # Find grip center: vertices in lower third of Z (z < mn.z + 0.35*sz.z) and rear half (y < mn.y + 0.45*sz.y)
     pts = np.array([list(v.co) for v in obj.data.vertices])
     grip_pts = pts[(pts[:, 2] < mn.z + 0.35 * sz.z) & (pts[:, 1] < mn.y + 0.45 * sz.y)]
-    # Centerline X from upper barrel shroud (ignoring side folding stock protrusion)
     barrel_pts = pts[pts[:, 1] > mx.y - 0.12 * sz.y]
     center_x = float(np.median(barrel_pts[:, 0]))
     grip_y = float(np.median(grip_pts[:, 1]))
@@ -2250,22 +2366,25 @@ def build_dc15s():
     obj.data.update()
 
     mn, mx, sz = world_bbox([obj])
-    # Compute exact barrel bore center at the muzzle (+Y tip)
     pts_scaled = np.array([list(v.co) for v in obj.data.vertices])
     tip_pts = pts_scaled[pts_scaled[:, 1] > mx.y - 0.03]
-    # Bore sits below the raised front sight blade (median Z of upper-mid barrel)
     barrel_ring = tip_pts[tip_pts[:, 2] < mx.z - 0.028]
     muzzle_z = float(np.median(barrel_ring[:, 2])) if len(barrel_ring) > 0 else float(mx.z - 0.05)
     muzzle_loc = Vector((0.0, float(mx.y) + 0.006, muzzle_z))
 
-    # Build machined under-barrel tactical flashlight assembly (beveled clamp, knurled tube, bezel, glass lens)
-    fl_y_center = float(mx.y) - 0.095
-    fl_z_center = muzzle_z - 0.029
-    fl_x_center = 0.0
-    fl_lens_y = fl_y_center + 0.052
-
-    mat_fl_body = get_proc_republic_crate_mat("Mat_DC15S_FlashlightBody", variant="hardware", seed=511, size=256)
-    mat_fl_bezel = get_proc_bronze_mat("Mat_DC15S_FlashlightBezel", patina="scorched", seed=512, size=256)
+    # --- 1024px Hero FPV CNC Material Suite ---
+    mat_anodized = get_proc_blaster_metal_mat("Mat_DC15S_AnodizedCNC", variant="anodized", seed=711, size=1024)
+    mat_heatblue = get_proc_blaster_metal_mat("Mat_DC15S_HeatBlued", variant="heat_blued", seed=712, size=512)
+    mat_grip = get_proc_blaster_metal_mat("Mat_DC15S_KnurledGrip", variant="knurled_grip", seed=713, size=512)
+    mat_tibanna = build_pbr_material(
+        "Mat_DC15S_TibannaCyan",
+        base_color_val=(0.14, 0.86, 1.0, 1.0),
+        metallic_val=0.05,
+        roughness_val=0.08,
+        emission_color=(0.16, 0.90, 1.0, 1.0),
+        emission_strength=4.8,
+        coat_weight=0.92,
+    )
     mat_fl_lens = build_pbr_material(
         "Mat_DC15S_FlashlightLens",
         base_color_val=(0.82, 0.92, 1.0, 1.0),
@@ -2275,32 +2394,41 @@ def build_dc15s():
         emission_strength=3.5,
         coat_weight=0.9,
     )
+    mat_bore_dark = build_pbr_material(
+        "Mat_DC15S_RecessDark",
+        base_color_val=(0.018, 0.020, 0.024, 1.0),
+        metallic_val=0.28,
+        roughness_val=0.86,
+    )
+    # Material indices on hero CNC attachment mesh:
+    # 0=anodized, 1=heatblue, 2=grip, 3=tibanna, 4=fl_lens, 5=bore_dark
+    bm_hero = bmesh.new()
 
-    bm_fl = bmesh.new()
-    # Mounting saddle clamp bridging flashlight to under-barrel rail
-    bm_add_beveled_box(bm_fl, (0.020, 0.044, 0.024), center=(fl_x_center, fl_y_center - 0.008, fl_z_center + 0.015), bevel=0.0025, segments=2, mat_idx=0)
-    # Cross-bolt hex nuts on clamp sides
-    bm_add_cylinder_beveled(bm_fl, 0.0042, 0.025, segs=6, bevel=0.001, center=(fl_x_center, fl_y_center - 0.018, fl_z_center + 0.016), rot=(0, math.pi / 2, 0), mat_idx=1)
-    bm_add_cylinder_beveled(bm_fl, 0.0042, 0.025, segs=6, bevel=0.001, center=(fl_x_center, fl_y_center + 0.004, fl_z_center + 0.016), rot=(0, math.pi / 2, 0), mat_idx=1)
+    # --- A. Under-barrel tactical flashlight (upgraded with 1024px anodized steel & heat-blued bezel) ---
+    fl_y_center = float(mx.y) - 0.095
+    fl_z_center = muzzle_z - 0.029
+    fl_x_center = 0.0
+    fl_lens_y = fl_y_center + 0.052
 
-    # Turned tactical flashlight body along +Y (profile along local Z, rotated -90 deg X -> +Y!)
+    bm_add_beveled_box(bm_hero, (0.020, 0.044, 0.024), center=(fl_x_center, fl_y_center - 0.008, fl_z_center + 0.015), bevel=0.0025, segments=2, mat_idx=0)
+    bm_add_cylinder_beveled(bm_hero, 0.0042, 0.025, segs=6, bevel=0.001, center=(fl_x_center, fl_y_center - 0.018, fl_z_center + 0.016), rot=(0, math.pi / 2, 0), mat_idx=1)
+    bm_add_cylinder_beveled(bm_hero, 0.0042, 0.025, segs=6, bevel=0.001, center=(fl_x_center, fl_y_center + 0.004, fl_z_center + 0.016), rot=(0, math.pi / 2, 0), mat_idx=1)
+
     fl_profile = [
-        (0.0095, -0.048),  # tail switch cap
+        (0.0095, -0.048),
         (0.0112, -0.045),
         (0.0112, -0.036),
-        (0.0102, -0.034),  # waist groove
-        (0.0118, -0.030),  # main knurled housing
+        (0.0102, -0.034),
+        (0.0118, -0.030),
         (0.0118, 0.022),
-        (0.0138, 0.026),   # stepped heat-sink collar
+        (0.0138, 0.026),
         (0.0138, 0.033),
         (0.0124, 0.035),
-        (0.0146, 0.038),   # flared emitter head
+        (0.0146, 0.038),
         (0.0146, 0.050),
-        (0.0132, 0.053),   # beveled front crown
+        (0.0132, 0.053),
     ]
-    bm_add_lathe(bm_fl, fl_profile, segs=28, center=(fl_x_center, fl_y_center, fl_z_center), rot=(-math.pi / 2, 0, 0), mat_idx=0)
-
-    # Protective emitter bezel ring (hollowed front collar)
+    bm_add_lathe(bm_hero, fl_profile, segs=28, center=(fl_x_center, fl_y_center, fl_z_center), rot=(-math.pi / 2, 0, 0), mat_idx=0)
     bezel_prof = [
         (0.0135, 0.046),
         (0.0150, 0.048),
@@ -2309,34 +2437,170 @@ def build_dc15s():
         (0.0115, 0.051),
         (0.0115, 0.046),
     ]
-    bm_add_lathe(bm_fl, bezel_prof, segs=28, center=(fl_x_center, fl_y_center, fl_z_center), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=False, mat_idx=1)
-
-    # Recessed parabolic glass lens dome inside emitter bezel
+    bm_add_lathe(bm_hero, bezel_prof, segs=28, center=(fl_x_center, fl_y_center, fl_z_center), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=False, mat_idx=1)
     lens_prof = [
         (0.0112, 0.049),
         (0.0102, 0.0512),
         (0.0068, 0.0528),
         (0.0020, 0.0534),
     ]
-    bm_add_lathe(bm_fl, lens_prof, segs=28, center=(fl_x_center, fl_y_center, fl_z_center), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=True, mat_idx=2)
+    bm_add_lathe(bm_hero, lens_prof, segs=28, center=(fl_x_center, fl_y_center, fl_z_center), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=True, mat_idx=4)
 
-    fl_obj = new_mesh_obj("DC15S_FlashlightHardware", bm_fl, mat=mat_fl_body, smooth=True, edge_split_deg=36, uv_mode="box", uv_scale=8.0)
-    fl_obj.data.materials.append(mat_fl_bezel)
-    fl_obj.data.materials.append(mat_fl_lens)
+    # --- B. CNC-Machined Finned Barrel Cooling Ribs & Perforated Shroud Vents (Y=+0.224 .. +0.398) ---
+    n_fins = 12
+    for fi in range(n_fins):
+        fy = 0.228 + fi * 0.0148
+        fin_mat = 1 if fi >= 7 else 0  # Subtle heat-blued steel tint toward forward muzzle section!
+        fin_prof = [
+            (0.0202, -0.0022),
+            (0.0246, -0.0011),
+            (0.0246, 0.0011),
+            (0.0202, 0.0022),
+        ]
+        bm_add_lathe(bm_hero, fin_prof, segs=24, center=(0.0, fy, muzzle_z), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=False, mat_idx=fin_mat)
 
-    obj = join_objects([obj, fl_obj], "DC15S_Blaster")
+    # Twin perforated side barrel-shroud heat-shield rails with 5 milled vent bays per side
+    for sx in (-1.0, 1.0):
+        # Upper & lower chamfered longitudinal shroud bars
+        bm_add_beveled_box(bm_hero, (0.0052, 0.178, 0.0058), center=(sx * 0.0238, 0.312, muzzle_z + 0.0082), bevel=0.0010, segments=1, mat_idx=0)
+        bm_add_beveled_box(bm_hero, (0.0052, 0.178, 0.0058), center=(sx * 0.0238, 0.312, muzzle_z - 0.0082), bevel=0.0010, segments=1, mat_idx=0)
+        # 6 bridge struts creating 5 crisp recessed perforated cooling vent bays + recessed dark cavity backing
+        bm_add_beveled_box(bm_hero, (0.0026, 0.170, 0.0112), center=(sx * 0.0218, 0.312, muzzle_z), bevel=0.0004, segments=1, mat_idx=5)
+        for vi in range(6):
+            vy = 0.232 + vi * 0.032
+            bm_add_beveled_box(bm_hero, (0.0054, 0.0075, 0.0145), center=(sx * 0.0238, vy, muzzle_z), bevel=0.0010, segments=1, mat_idx=0)
+
+    # Stepped heat-blued muzzle crown collar + recessed dark bore (strictly <= mx.y so length stays 0.6800m!)
+    muzzle_collar_prof = [
+        (0.0130, -0.024),
+        (0.0156, -0.021),
+        (0.0156, -0.012),
+        (0.0144, -0.010),
+        (0.0160, -0.007),
+        (0.0160, 0.001),
+        (0.0136, 0.002),
+        (0.0082, 0.002),
+        (0.0078, -0.014),
+    ]
+    bm_add_lathe(
+        bm_hero, muzzle_collar_prof, segs=28, center=(0.0, float(mx.y) - 0.0025, muzzle_z),
+        rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=False, mat_idx=1,
+    )
+    bm_add_cylinder_beveled(
+        bm_hero, 0.0076, 0.006, segs=24, bevel=0.0005,
+        center=(0.0, float(mx.y) - 0.015, muzzle_z), rot=(-math.pi / 2, 0, 0), mat_idx=5,
+    )
+
+    # --- C. Detailed Upper Receiver Picatinny / Republic Dovetail Rail (Y=-0.108 .. +0.184, Z=0.1268) ---
+    # Chamfered dovetail base beam
+    bm_add_beveled_box(bm_hero, (0.0245, 0.292, 0.0062), center=(0.0, 0.038, 0.1292), bevel=0.0016, segments=2, mat_idx=0)
+    # Recessed dark center sight-channel groove
+    bm_add_beveled_box(bm_hero, (0.0082, 0.286, 0.0032), center=(0.0, 0.038, 0.1322), bevel=0.0005, segments=1, mat_idx=5)
+    # 13 crisp beveled Picatinny/Republic dovetail cross-lugs (clean chamfered ribs, optimal FPV tri budget)
+    for ri in range(13):
+        ry = -0.078 + ri * 0.0205
+        bm_add_beveled_box(bm_hero, (0.0258, 0.0092, 0.0046), center=(0.0, ry, 0.1338), bevel=0.0010, segments=1, mat_idx=0)
+
+    # --- D. Crisp Hooded Rear & Front Iron Sights (True Co-Witness Sightline at Z=0.148m!) ---
+    # Hooded Rear Iron Sight (Y=-0.106 .. -0.082)
+    bm_add_beveled_box(bm_hero, (0.0270, 0.026, 0.0080), center=(0.0, -0.094, 0.1342), bevel=0.0014, segments=1, mat_idx=0)
+    bm_add_cylinder_beveled(bm_hero, 0.0034, 0.031, segs=6, bevel=0.0007, center=(0.0, -0.094, 0.1342), rot=(0, math.pi / 2, 0), mat_idx=1)
+    # Twin protective angled rear sight hood wings + sight leaf + twin cyan tritium night-sight dots
+    for sx in (-1.0, 1.0):
+        bm_add_beveled_box(
+            bm_hero, (0.0038, 0.020, 0.0195),
+            center=(sx * 0.0112, -0.094, 0.1455), rot=(0.0, sx * math.radians(-14.0), 0.0),
+            bevel=0.0009, segments=1, mat_idx=0,
+        )
+        # Rear sight notch shoulders + glowing cyan tritium alignment beads facing shooter
+        bm_add_beveled_box(bm_hero, (0.0052, 0.0055, 0.0095), center=(sx * 0.0058, -0.096, 0.1432), bevel=0.0008, segments=1, mat_idx=0)
+        bm_add_beveled_box(bm_hero, (0.0022, 0.0018, 0.0022), center=(sx * 0.0054, -0.0992, 0.1462), bevel=0.0004, segments=1, mat_idx=3)
+
+    # Hooded Front Iron Sight (mounted on barrel collar at Y=+0.410, clear of front folding stock loop!)
+    bm_add_cylinder_beveled(bm_hero, 0.0240, 0.022, segs=28, bevel=0.0016, center=(0.0, 0.412, muzzle_z), rot=(-math.pi / 2, 0, 0), mat_idx=0)
+    bm_add_beveled_box(bm_hero, (0.0210, 0.024, 0.0140), center=(0.0, 0.412, 0.1235), bevel=0.0016, segments=1, mat_idx=0)
+    for sx in (-1.0, 1.0):
+        bm_add_beveled_box(
+            bm_hero, (0.0034, 0.019, 0.0240),
+            center=(sx * 0.0096, 0.412, 0.1410), rot=(0.0, sx * math.radians(-12.0), 0.0),
+            bevel=0.0008, segments=1, mat_idx=0,
+        )
+    # Protective top front hood arch bridge + fine tapered aiming post + cyan front tritium bead
+    bm_add_beveled_box(bm_hero, (0.0155, 0.017, 0.0032), center=(0.0, 0.412, 0.1530), bevel=0.0008, segments=1, mat_idx=0)
+    bm_add_beveled_box(bm_hero, (0.0024, 0.0068, 0.0175), center=(0.0, 0.412, 0.1388), bevel=0.0005, segments=1, mat_idx=1)
+    bm_add_beveled_box(bm_hero, (0.0022, 0.0022, 0.0024), center=(0.0, 0.4105, 0.1476), bevel=0.0004, segments=1, mat_idx=3)
+
+    # --- E. Recessed Tactile Bolt-Release / Thermal-Vent Latches Along Side Receiver ---
+    # Left Receiver Thermal-Vent Exhaust Bay & Tactile Release Latch (FPV Hero Face, X = -0.0258)
+    bm_add_beveled_box(bm_hero, (0.0062, 0.092, 0.0280), center=(-0.0262, 0.072, 0.098), bevel=0.0015, segments=1, mat_idx=0)
+    bm_add_beveled_box(bm_hero, (0.0034, 0.078, 0.0185), center=(-0.0282, 0.072, 0.098), bevel=0.0005, segments=1, mat_idx=5)
+    for li in range(5):
+        ly = 0.042 + li * 0.0145
+        bm_add_beveled_box(
+            bm_hero, (0.0042, 0.0040, 0.0175),
+            center=(-0.0284, ly, 0.098), rot=(0.0, 0.0, math.radians(-26.0)),
+            bevel=0.0006, segments=1, mat_idx=1,
+        )
+    # Recessed tactile bolt-release paddle + knurled cylindrical charging/vent latch handle
+    bm_add_beveled_box(bm_hero, (0.0055, 0.026, 0.0110), center=(-0.0278, 0.014, 0.095), bevel=0.0012, segments=1, mat_idx=0)
+    latch_prof = [
+        (0.0042, 0.0),
+        (0.0042, 0.008),
+        (0.0068, 0.010),
+        (0.0068, 0.016),
+        (0.0054, 0.018),
+    ]
+    bm_add_lathe(bm_hero, latch_prof, segs=24, center=(-0.0255, 0.128, 0.104), rot=(0.0, -math.pi / 2, 0.0), mat_idx=1)
+
+    # Right Receiver Ejection Vent Shroud + Ambidextrous Fire-Selector Levers & Receiver Pins
+    bm_add_beveled_box(bm_hero, (0.0055, 0.068, 0.0220), center=(0.0260, 0.064, 0.098), bevel=0.0014, segments=1, mat_idx=0)
+    bm_add_beveled_box(bm_hero, (0.0030, 0.056, 0.0130), center=(0.0278, 0.064, 0.098), bevel=0.0004, segments=1, mat_idx=5)
+    for sx in (-1.0, 1.0):
+        # Tactile beveled thumb fire-selector switch right above grip
+        bm_add_cylinder_beveled(bm_hero, 0.0056, 0.0045, segs=16, bevel=0.0008, center=(sx * 0.0195, -0.018, 0.072), rot=(0, math.pi / 2, 0), mat_idx=1)
+        bm_add_beveled_box(bm_hero, (0.0042, 0.0145, 0.0044), center=(sx * 0.0210, -0.012, 0.074), rot=(math.radians(18.0), 0, 0), bevel=0.0008, segments=1, mat_idx=0)
+        # Stainless receiver takedown cross-pins
+        for py_pin, pz_pin in ((-0.125, 0.092), (-0.045, 0.076), (0.026, 0.076)):
+            px_w = 0.0256 if py_pin < -0.08 or py_pin > 0.02 else 0.0182
+            bm_add_cylinder_beveled(bm_hero, 0.0030, 0.0036, segs=12, bevel=0.0006, center=(sx * px_w, py_pin, pz_pin), rot=(0, math.pi / 2, 0), mat_idx=1)
+
+    # --- F. Glowing Cyan-Blue Republic Tibanna Power-Cell Indicator Pips (Rear-Left + Rear-Top Receiver!) ---
+    # 1. Rear-left flank diagnostic bezel + 4 segmented glowing cyan Tibanna charge bars (prominent in FPV!)
+    bm_add_beveled_box(bm_hero, (0.0052, 0.056, 0.0165), center=(-0.0252, -0.102, 0.108), bevel=0.0012, segments=1, mat_idx=0)
+    bm_add_beveled_box(bm_hero, (0.0032, 0.048, 0.0105), center=(-0.0272, -0.102, 0.108), bevel=0.0004, segments=1, mat_idx=5)
+    for pi in range(4):
+        py_pip = -0.119 + pi * 0.0112
+        bm_add_beveled_box(bm_hero, (0.0026, 0.0074, 0.0074), center=(-0.0282, py_pip, 0.108), bevel=0.0006, segments=1, mat_idx=3)
+
+    # 2. Rear-top receiver Republic Tibanna telemetry strip facing shooter's eye in FPV/ADS!
+    bm_add_beveled_box(bm_hero, (0.0245, 0.022, 0.0056), center=(0.0, -0.130, 0.1268), rot=(math.radians(-10.0), 0, 0), bevel=0.0011, segments=1, mat_idx=0)
+    bm_add_beveled_box(bm_hero, (0.0195, 0.015, 0.0032), center=(0.0, -0.130, 0.1286), rot=(math.radians(-10.0), 0, 0), bevel=0.0004, segments=1, mat_idx=5)
+    for xi in (-0.0062, 0.0, 0.0062):
+        bm_add_beveled_box(bm_hero, (0.0044, 0.0102, 0.0026), center=(xi, -0.130, 0.1296), rot=(math.radians(-10.0), 0, 0), bevel=0.0005, segments=1, mat_idx=3)
+
+    # --- G. Knurled Matte Rubber Pistol Grip Side Panels (hugging FBX grip rake cleanly inside outline) ---
+    for sx in (-1.0, 1.0):
+        bm_add_beveled_box(
+            bm_hero, (0.0030, 0.021, 0.048),
+            center=(sx * 0.0132, -0.004, -0.007), rot=(math.radians(20.5), 0.0, 0.0),
+            bevel=0.0010, segments=1, mat_idx=2,
+        )
+
+    hero_obj = new_mesh_obj("DC15S_HeroCNCDetails", bm_hero, mat=mat_anodized, smooth=True, edge_split_deg=36, uv_mode="box", uv_scale=8.0)
+    for m_extra in (mat_heatblue, mat_grip, mat_tibanna, mat_fl_lens, mat_bore_dark):
+        hero_obj.data.materials.append(m_extra)
+
+    obj = join_objects([obj, hero_obj], "DC15S_Blaster")
     flashlight_loc = Vector((fl_x_center, fl_lens_y + 0.004, fl_z_center))
-    # Exact support-hand handguard palm cradle position (Y=0.270m forward of pistol grip,
-    # verified against DC15S handguard cross-section X=[-0.021,+0.021], Z=[0.050,0.122]).
     foregrip_loc = Vector((0.0, 0.270, 0.056))
     emp_muzzle = add_empty_marker("Muzzle", muzzle_loc, parent=obj)
     emp_flash = add_empty_marker("Flashlight", flashlight_loc, parent=obj)
     emp_foregrip = add_empty_marker("Foregrip", foregrip_loc, parent=obj)
-    print(f"    DC-15S Foregrip: Blender={[round(c, 5) for c in foregrip_loc]} | Godot={blender_to_godot(foregrip_loc)}")
+    print(f"    DC-15S Muzzle: Blender={[round(c, 5) for c in muzzle_loc]} | Foregrip: Blender={[round(c, 5) for c in foregrip_loc]}")
 
     mn, mx, sz = world_bbox([obj])
     out_glb = WEAPONS_DIR / "dc15s_blaster.glb"
-    size_mb, tris, nodes = export_glb([obj, emp_muzzle, emp_flash, emp_foregrip], out_glb, max_mb=5.0)
+    size_mb, tris, nodes = export_glb([obj, emp_muzzle, emp_flash, emp_foregrip], out_glb, max_mb=3.8)
     return {
         "file": "assets/weapons/dc15s_blaster.glb",
         "type": "blaster_rifle",
@@ -2356,65 +2620,336 @@ def build_dc15s():
     }
 
 
+def _bm_loft_sections(bm: bmesh.types.BMesh, sections: list[list[tuple[float, float, float]]], mat_idx: int = 0, cap_start: bool = True, cap_end: bool = True):
+    """Loft a watertight hard-surface profile across ordered 3D cross-section loops (same vertex count per section)."""
+    rings = [[bm.verts.new(p) for p in sec] for sec in sections]
+    n_s = len(rings[0])
+    for k in range(len(rings) - 1):
+        r0, r1 = rings[k], rings[k + 1]
+        for i in range(n_s):
+            ni = (i + 1) % n_s
+            f = bm.faces.new((r0[i], r0[ni], r1[ni], r1[i]))
+            f.material_index = mat_idx
+            f.smooth = True
+    if cap_start:
+        f0 = bm.faces.new(list(reversed(rings[0])))
+        f0.material_index = mat_idx
+    if cap_end:
+        f1 = bm.faces.new(rings[-1])
+        f1.material_index = mat_idx
+    return rings
+
+
 def build_dc17():
-    print("\n[WEAPON 2/6] Building dc17_sidearm.glb ...")
+    """Complete Film-Reference Battlefront II / Clone Wars ARC & Republic DC-17 Hand Blaster Rebuild!
+    Exact length 0.2400 m, grip origin (0,0,0), exact Muzzle empty at (0.0, 0.20162, 0.06068) Blender."""
+    print("\n[WEAPON 2/7] Building film-reference hero dc17_sidearm.glb ...")
     reset_scene()
-    src = UNPACK / "dc-17-side-arm" / "source" / "DC-17s UV Map.fbx"
-    tex_dir = UNPACK / "dc-17-side-arm" / "textures"
-    bpy.ops.import_scene.fbx(filepath=str(src))
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-    obj = join_objects(meshes, "DC17_Sidearm")
-    apply_all_transforms([obj])
 
-    # Rotate +90 deg around Z so muzzle (+X) points +Y (exports as -Z in Godot)
-    obj.rotation_euler = (0.0, 0.0, math.pi / 2.0)
-    apply_all_transforms([obj])
+    # Exact canonical coordinate contract (preserved 100% verbatim!)
+    muzzle_z = 0.06068
+    muzzle_loc = Vector((0.0, 0.20162, muzzle_z))
+    y_rear = -0.04200
+    y_front = 0.19800  # Exact total length = 0.24000 m!
 
-    # Scale to ~0.24m long along Y, center grip at (0,0,0)
-    mn, mx, sz = world_bbox([obj])
-    scale = 0.24 / sz.y
-    pts = np.array([list(v.co) for v in obj.data.vertices])
-    grip_pts = pts[(pts[:, 2] < mn.z + 0.40 * sz.z) & (pts[:, 1] < mn.y + 0.45 * sz.y)]
-    center_x = float((mn.x + mx.x) * 0.5)
-    grip_y = float(np.median(grip_pts[:, 1]))
-    grip_z = float(np.median(grip_pts[:, 2])) + 0.012
-
-    for v in obj.data.vertices:
-        v.co.x = (v.co.x - center_x) * scale
-        v.co.y = (v.co.y - grip_y) * scale
-        v.co.z = (v.co.z - grip_z) * scale
-    obj.data.update()
-
-    # Wire lambert1_* PBR (OpenGL normal -> flip_green=False, blend AO gently into base color)
-    bc = prepare_image_file(
-        tex_dir / "lambert1_Base_color.png",
-        max_dim=1024,
-        as_jpeg=True,
-        ao_path=tex_dir / "lambert1_Mixed_AO.png",
-        ao_strength=0.55,
-        tag="dc17",
+    # 1024px Battlefront II Material Suite:
+    # 0=Titanium Slide, 1=Blued Gunmetal Frame, 2=Stippled Rubber Grip, 3=Cyan Tibanna Glow, 4=Bore Dark
+    mat_titanium = get_proc_blaster_metal_mat("Mat_DC17_TitaniumSlide", variant="titanium_slide", seed=721, size=1024)
+    mat_gunmetal = get_proc_blaster_metal_mat("Mat_DC17_BluedGunmetal", variant="anodized", seed=722, size=1024)
+    mat_grip = get_proc_blaster_metal_mat("Mat_DC17_StippledGrip", variant="knurled_grip", seed=723, size=1024)
+    mat_tibanna = build_pbr_material(
+        "Mat_DC17_TibannaGlow",
+        base_color_val=(0.14, 0.86, 1.0, 1.0),
+        metallic_val=0.05,
+        roughness_val=0.08,
+        emission_color=(0.16, 0.90, 1.0, 1.0),
+        emission_strength=4.6,
+        coat_weight=0.92,
     )
-    rg = prepare_image_file(tex_dir / "lambert1_Roughness.png", max_dim=1024, grayscale=True, tag="dc17")
-    nm = prepare_image_file(tex_dir / "lambert1_Normal_OpenGL.png", max_dim=1024, flip_green=False, tag="dc17")
-    mat_dc17 = build_pbr_material(
-        "Mat_DC17",
-        base_color_path=bc,
-        roughness_path=rg,
-        normal_path=nm,
-        metallic_val=0.42,
+    mat_bore = build_pbr_material(
+        "Mat_DC17_BoreDark",
+        base_color_val=(0.016, 0.018, 0.022, 1.0),
+        metallic_val=0.30,
+        roughness_val=0.88,
     )
-    obj.data.materials.clear()
-    obj.data.materials.append(mat_dc17)
 
-    mn, mx, sz = world_bbox([obj])
-    pts_scaled = np.array([list(v.co) for v in obj.data.vertices])
-    tip_pts = pts_scaled[pts_scaled[:, 1] > mx.y - 0.02]
-    muzzle_z = float(np.median(tip_pts[:, 2])) if len(tip_pts) > 0 else float((mn.z + mx.z) * 0.5)
-    muzzle_loc = Vector((0.0, float(mx.y) + 0.004, muzzle_z))
+    bm = bmesh.new()
+
+    # --- 1. Iconic Two-Tone Brushed Titanium-Silver Upper Slide Cowl (Clone Wars / BF2 Faceted Profile) ---
+    # 10-point chamfered octagon/cowl cross-section lofted from rear bulkhead (Y=-0.038) to nose (Y=+0.164)
+    def _slide_loop(y: float, hw_bot: float, hw_mid: float, hw_top: float, z_bot: float, z_mid: float, z_top: float):
+        return [
+            (-hw_bot, y, z_bot),
+            (hw_bot, y, z_bot),
+            (hw_mid, y, z_bot + 0.0032),
+            (hw_mid, y, z_mid),
+            (hw_top, y, z_top),
+            (hw_top * 0.55, y, z_top + 0.0014),
+            (-hw_top * 0.55, y, z_top + 0.0014),
+            (-hw_top, y, z_top),
+            (-hw_mid, y, z_mid),
+            (-hw_mid, y, z_bot + 0.0032),
+        ]
+
+    # Authentic DC-17 stepped faceted titanium upper shroud (swept rear slant + crisp crown + tapered nose!)
+    slide_specs = [
+        (-0.0380, 0.0125, 0.0148, 0.0102, 0.0580, 0.0680, 0.0750),  # Rear lower chamfer
+        (-0.0270, 0.0158, 0.0182, 0.0122, 0.0565, 0.0820, 0.0915),  # Slanted Clone Wars rear crown transition
+        (-0.0180, 0.0164, 0.0188, 0.0128, 0.0560, 0.0845, 0.0938),  # Full-height rear slide shoulder
+        (0.0520,  0.0164, 0.0188, 0.0128, 0.0560, 0.0845, 0.0938),  # Mid receiver slide body
+        (0.0660,  0.0160, 0.0184, 0.0124, 0.0558, 0.0835, 0.0928),  # Slight forward step-down
+        (0.1280,  0.0156, 0.0180, 0.0120, 0.0555, 0.0825, 0.0918),  # Forward barrel cowl ridge
+        (0.1480,  0.0148, 0.0170, 0.0108, 0.0565, 0.0775, 0.0858),  # Iconic DC-17 angled front nose bevel
+        (0.1630,  0.0132, 0.0152, 0.0092, 0.0575, 0.0725, 0.0785),  # Nose collar before compensator
+        (0.1665,  0.0114, 0.0126, 0.0076, 0.0585, 0.0685, 0.0735),  # Front bevel lip
+    ]
+    _bm_loft_sections(bm, [_slide_loop(*sp) for sp in slide_specs], mat_idx=0, cap_start=True, cap_end=True)
+
+    # CNC Angled Slide Serrations (6 crisp milled diagonal grip ribs + dark recessed valleys on BOTH flanks!)
+    for sx in (-1.0, 1.0):
+        # Recessed dark serration bed
+        bm_add_beveled_box(bm, (0.0024, 0.058, 0.0185), center=(sx * 0.0182, 0.016, 0.076), bevel=0.0006, segments=1, mat_idx=1)
+        for si in range(6):
+            sy = -0.007 + si * 0.0092
+            bm_add_beveled_box(
+                bm, (0.0032, 0.0046, 0.0182),
+                center=(sx * 0.0190, sy, 0.076), rot=(math.radians(-22.0), 0.0, 0.0),
+                bevel=0.0007, segments=1, mat_idx=0,
+            )
+        # Forward CNC side cooling / lightening channel revealing blued inner ribs
+        bm_add_beveled_box(bm, (0.0028, 0.054, 0.0130), center=(sx * 0.0178, 0.098, 0.074), bevel=0.0008, segments=1, mat_idx=4)
+        for ci in range(4):
+            cy = 0.078 + ci * 0.0132
+            bm_add_beveled_box(bm, (0.0034, 0.0050, 0.0124), center=(sx * 0.0184, cy, 0.074), rot=(math.radians(-16.0), 0, 0), bevel=0.0006, segments=1, mat_idx=1)
+
+    # Top dark gunmetal recessed sight rib + crisp Rear Sight Ears + Front Sight Blade
+    bm_add_beveled_box(bm, (0.0112, 0.168, 0.0038), center=(0.0, 0.062, 0.0942), bevel=0.0008, segments=1, mat_idx=1)
+    # Rear sight ears (Y=-0.022 .. -0.004) with twin cyan tritium alignment dots
+    bm_add_beveled_box(bm, (0.0215, 0.018, 0.0054), center=(0.0, -0.014, 0.0948), bevel=0.0010, segments=1, mat_idx=1)
+    for sx in (-1.0, 1.0):
+        bm_add_beveled_box(
+            bm, (0.0048, 0.0155, 0.0096),
+            center=(sx * 0.0080, -0.014, 0.1005), rot=(0.0, sx * math.radians(-10.0), 0.0),
+            bevel=0.0009, segments=1, mat_idx=1,
+        )
+        bm_add_beveled_box(bm, (0.0020, 0.0016, 0.0020), center=(sx * 0.0072, -0.0220, 0.1012), bevel=0.0004, segments=1, mat_idx=3)
+    # Front sight blade (Y=+0.128 .. +0.146) + glowing cyan front tritium dot
+    bm_add_beveled_box(bm, (0.0046, 0.0185, 0.0108), center=(0.0, 0.134, 0.0982), rot=(math.radians(14.0), 0.0, 0.0), bevel=0.0009, segments=1, mat_idx=1)
+    bm_add_beveled_box(bm, (0.0020, 0.0018, 0.0022), center=(0.0, 0.1255, 0.1015), bevel=0.0004, segments=1, mat_idx=3)
+
+    # Iconic Circular Rear DC-17 Power-Core / Charging Cap Boss (ends cleanly at Y = -0.04200 m!)
+    rear_boss_prof = [
+        (0.0110, 0.008),
+        (0.0124, 0.005),
+        (0.0124, -0.0015),
+        (0.0108, -0.0038),
+        (0.0086, -0.0040),
+    ]
+    bm_add_lathe(bm, rear_boss_prof, segs=28, center=(0.0, -0.0380, muzzle_z), rot=(-math.pi / 2, 0, 0), mat_idx=1)
+    bm_add_cylinder_beveled(bm, 0.0072, 0.0032, segs=24, bevel=0.0006, center=(0.0, -0.0402, muzzle_z), rot=(-math.pi / 2, 0, 0), mat_idx=0)
+    # Rear shooter-facing Tibanna charge indicator pip right above rear boss!
+    bm_add_beveled_box(bm, (0.0088, 0.0036, 0.0048), center=(0.0, -0.0315, 0.0805), rot=(math.radians(22.0), 0, 0), bevel=0.0006, segments=1, mat_idx=1)
+    bm_add_beveled_box(bm, (0.0054, 0.0020, 0.0024), center=(0.0, -0.0328, 0.0808), rot=(math.radians(22.0), 0, 0), bevel=0.0004, segments=1, mat_idx=3)
+
+    # --- 2. Recessed Glowing Cyan-Blue Power-Cell Status Strips on BOTH Rear Flanks ---
+    for sx in (-1.0, 1.0):
+        # Chamfered gunmetal telemetry frame pocket
+        bm_add_beveled_box(bm, (0.0042, 0.038, 0.0108), center=(sx * 0.0176, -0.004, 0.0622), bevel=0.0010, segments=1, mat_idx=1)
+        bm_add_beveled_box(bm, (0.0024, 0.032, 0.0066), center=(sx * 0.0190, -0.004, 0.0622), bevel=0.0004, segments=1, mat_idx=4)
+        for pi in range(3):
+            py_p = -0.0138 + pi * 0.0098
+            bm_add_beveled_box(bm, (0.0022, 0.0068, 0.0044), center=(sx * 0.0198, py_p, 0.0622), bevel=0.0005, segments=1, mat_idx=3)
+
+    # --- 3. Lower Blued-Gunmetal Frame, Dust Cover, Beavertail & Controls ---
+    def _frame_loop(y: float, hw: float, z_bot: float, z_top: float, ch: float = 0.0035):
+        return [
+            (-hw + ch, y, z_bot),
+            (hw - ch, y, z_bot),
+            (hw, y, z_bot + ch),
+            (hw, y, z_top - ch * 0.6),
+            (hw - ch * 0.6, y, z_top),
+            (-hw + ch * 0.6, y, z_top),
+            (-hw, y, z_top - ch * 0.6),
+            (-hw, y, z_bot + ch),
+        ]
+
+    frame_specs = [
+        (-0.0365, 0.0135, 0.0410, 0.0585),  # Sculpted beavertail tang
+        (-0.0220, 0.0160, 0.0345, 0.0580),  # Grip tang junction
+        (0.0720,  0.0166, 0.0345, 0.0580),  # Mid frame above trigger guard
+        (0.0880,  0.0162, 0.0365, 0.0580),  # Dust cover step
+        (0.1560,  0.0154, 0.0395, 0.0585),  # Under-barrel recoil housing
+        (0.1690,  0.0136, 0.0445, 0.0580),  # Angled front dust-cover chamfer
+    ]
+    _bm_loft_sections(bm, [_frame_loop(*sp) for sp in frame_specs], mat_idx=1, cap_start=True, cap_end=True)
+
+    # Under-barrel tactical rail lug with 3 milled accessory slots (Y=+0.088 .. +0.154)
+    bm_add_beveled_box(bm, (0.0195, 0.064, 0.0075), center=(0.0, 0.122, 0.0355), bevel=0.0014, segments=1, mat_idx=1)
+    for ri in range(3):
+        bm_add_beveled_box(bm, (0.0205, 0.0055, 0.0038), center=(0.0, 0.102 + ri * 0.018, 0.0322), bevel=0.0006, segments=1, mat_idx=0)
+
+    # Ambidextrous beveled thumb safety, takedown lever, mag release & titanium cross-pins
+    for sx in (-1.0, 1.0):
+        bm_add_beveled_box(bm, (0.0044, 0.024, 0.0062), center=(sx * 0.0176, -0.008, 0.0475), bevel=0.0010, segments=1, mat_idx=0)
+        bm_add_beveled_box(bm, (0.0040, 0.018, 0.0054), center=(sx * 0.0174, 0.056, 0.0465), bevel=0.0009, segments=1, mat_idx=0)
+        for px_y, px_z in ((0.024, 0.046), (0.072, 0.048), (0.126, 0.048)):
+            bm_add_cylinder_beveled(bm, 0.0026, 0.0034, segs=12, bevel=0.0005, center=(sx * 0.0165, px_y, px_z), rot=(0, math.pi / 2, 0), mat_idx=0)
+    # Recessed left-side magazine release button
+    bm_add_cylinder_beveled(bm, 0.0044, 0.0050, segs=16, bevel=0.0008, center=(-0.0168, 0.018, 0.026), rot=(0, math.pi / 2, 0), mat_idx=0)
+
+    # --- 4. Flared Vented Muzzle Compensator & 32-Seg Hollow Rifled Barrel (ends cleanly at Y = +0.19800 m!) ---
+    # 32-seg precision inner barrel + stepped flared compensator muzzle crown (strictly coaxial with Z = 0.06068!)
+    comp_prof = [
+        (0.0118, 0.1560),   # Base seated inside nose cowl
+        (0.0138, 0.1590),   # Stepped mounting flange
+        (0.0138, 0.1660),
+        (0.0124, 0.1680),   # Relief neck
+        (0.0148, 0.1715),   # Compensator body flare
+        (0.0156, 0.1880),   # Iconic flared DC-17 muzzle cone
+        (0.0168, 0.1935),   # Wide flared crown rim
+        (0.0168, 0.1966),
+        (0.0154, y_front),  # Exact Y = +0.19800 m front muzzle crown!
+        (0.0086, y_front),  # Crown wall face
+        (0.0074, 0.1965),   # Chamfered bore lip
+        (0.0074, 0.1720),   # Deep dark recessed bore
+    ]
+    bm_add_lathe(bm, comp_prof, segs=32, center=(0.0, 0.0, muzzle_z), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=False, mat_idx=1)
+    # Dark bore back cap
+    bm_add_cylinder_beveled(bm, 0.0073, 0.004, segs=24, bevel=0.0004, center=(0.0, 0.172, muzzle_z), rot=(-math.pi / 2, 0, 0), mat_idx=4)
+    # Brushed titanium compensator trim collar ring
+    ti_ring_prof = [
+        (0.0136, 0.1600),
+        (0.0146, 0.1610),
+        (0.0146, 0.1652),
+        (0.0136, 0.1662),
+    ]
+    bm_add_lathe(bm, ti_ring_prof, segs=32, center=(0.0, 0.0, muzzle_z), rot=(-math.pi / 2, 0, 0), cap_bottom=False, cap_top=False, mat_idx=0)
+    # Milled Compensator Side & Top Gas Vent Ports (3 pairs of angled side slots + dark recessed gas ports!)
+    for sx in (-1.0, 1.0):
+        # Flared angular cheek shroud hugging compensator
+        bm_add_beveled_box(bm, (0.0048, 0.024, 0.0165), center=(sx * 0.0146, 0.181, muzzle_z), bevel=0.0012, segments=1, mat_idx=1)
+        for vi in range(3):
+            vy = 0.1735 + vi * 0.0072
+            # Dark milled angled gas vent port
+            bm_add_beveled_box(
+                bm, (0.0026, 0.0038, 0.0110),
+                center=(sx * 0.0165, vy, muzzle_z), rot=(math.radians(-18.0), 0, 0),
+                bevel=0.0005, segments=1, mat_idx=4,
+            )
+            # Crisp titanium divider rib next to gas port
+            bm_add_beveled_box(
+                bm, (0.0022, 0.0022, 0.0124),
+                center=(sx * 0.0162, vy + 0.0036, muzzle_z), rot=(math.radians(-18.0), 0, 0),
+                bevel=0.0004, segments=1, mat_idx=0,
+            )
+    # Twin top muzzle compensator gas ports
+    for vy in (0.176, 0.185):
+        bm_add_beveled_box(bm, (0.0095, 0.0042, 0.0028), center=(0.0, vy, muzzle_z + 0.0154), bevel=0.0005, segments=1, mat_idx=4)
+
+    # --- 5. Sculpted Ergonomic Stippled Grip, Trigger Guard, Curved Trigger & Beveled Magazine Baseplate ---
+    # Lofted anatomical pistol grip sweeping cleanly around grip origin (0, 0, 0) at ~15 deg rake
+    grip_segs = 24
+    grip_rings = []
+    grip_z_stations = [
+        # (z, y_ctr, rx_halfwidth, ry_halfdepth, front_groove)
+        (-0.0560, -0.0155, 0.0152, 0.0222, 0.0000),
+        (-0.0440, -0.0120, 0.0150, 0.0216, 0.0006),
+        (-0.0300, -0.0080, 0.0154, 0.0220, -0.0014),  # Pinky finger groove
+        (-0.0150, -0.0038, 0.0158, 0.0226, 0.0012),   # Finger ridge
+        (0.0000,   0.0005, 0.0160, 0.0228, -0.0014),  # Middle finger palm center (0,0,0)
+        (0.0140,   0.0045, 0.0156, 0.0224, 0.0010),   # Upper grip swell
+        (0.0260,   0.0078, 0.0150, 0.0235, -0.0012),  # High undercut under trigger guard
+        (0.0375,   0.0085, 0.0152, 0.0265, 0.0000),   # Tang merge into lower frame
+    ]
+    for z, yc, rx, ry, fg in grip_z_stations:
+        ring = []
+        for s in range(grip_segs):
+            ang = 2.0 * math.pi * s / grip_segs
+            ca, sa = math.cos(ang), math.sin(ang)
+            # Superellipse cross-section: flat tactile side panels + rounded ergonomic front/backstrap
+            sx_v = (1.0 if ca >= 0 else -1.0) * (abs(ca) ** 0.72) * rx
+            sy_v = (1.0 if sa >= 0 else -1.0) * (abs(sa) ** 0.78) * ry
+            if sa > 0.4:
+                sy_v += fg * ((sa - 0.4) / 0.6)
+            ring.append((sx_v, yc + sy_v, z))
+        grip_rings.append(ring)
+    _bm_loft_sections(bm, grip_rings, mat_idx=1, cap_start=True, cap_end=True)
+
+    # Raised ergonomic stippled rubber grip wrap panels (inset cleanly inside sculpted grip flanks!)
+    for sx in (-1.0, 1.0):
+        bm_add_beveled_box(
+            bm, (0.0030, 0.0245, 0.064),
+            center=(sx * 0.0146, -0.0030, -0.010), rot=(math.radians(15.5), 0.0, 0.0),
+            bevel=0.0011, segments=1, mat_idx=2,
+        )
+        # Twin titanium grip panel hex screws per flank
+        for gz_s, gy_s in ((-0.032, -0.009), (0.012, 0.003)):
+            bm_add_cylinder_beveled(
+                bm, 0.0030, 0.0026, segs=12, bevel=0.0005,
+                center=(sx * 0.0160, gy_s, gz_s), rot=(0, math.pi / 2, 0), mat_idx=0,
+            )
+    # Stippled rubber backstrap & frontstrap inserts (flush contoured!)
+    bm_add_beveled_box(bm, (0.0155, 0.0052, 0.062), center=(0.0, -0.0220, -0.011), rot=(math.radians(15.5), 0.0, 0.0), bevel=0.0016, segments=1, mat_idx=2)
+    bm_add_beveled_box(bm, (0.0145, 0.0046, 0.056), center=(0.0, 0.0178, -0.010), rot=(math.radians(15.5), 0.0, 0.0), bevel=0.0015, segments=1, mat_idx=2)
+
+    # Flared Beveled Magazine Well Collar + Removable-Look Beveled Magazine Baseplate
+    bm_add_beveled_box(bm, (0.0345, 0.0495, 0.0075), center=(0.0, -0.0158, -0.0562), rot=(math.radians(15.5), 0, 0), bevel=0.0018, segments=2, mat_idx=1)
+    bm_add_beveled_box(bm, (0.0320, 0.0475, 0.0095), center=(0.0, -0.0175, -0.0625), rot=(math.radians(15.5), 0, 0), bevel=0.0022, segments=2, mat_idx=0)
+    bm_add_beveled_box(bm, (0.0240, 0.0380, 0.0040), center=(0.0, -0.0182, -0.0668), rot=(math.radians(15.5), 0, 0), bevel=0.0012, segments=1, mat_idx=2)
+
+    # Monolithic Seamless Swept Beveled Trigger Guard (zero segment joints!)
+    def _sweep_beveled_bar(path_yz, hw: float, hh: float, ch: float, mat_idx: int):
+        secs = []
+        n_p = len(path_yz)
+        for pi in range(n_p):
+            py, pz = path_yz[pi]
+            if pi == 0:
+                dy, dz = path_yz[1][0] - py, path_yz[1][1] - pz
+            elif pi == n_p - 1:
+                dy, dz = py - path_yz[-2][0], pz - path_yz[-2][1]
+            else:
+                dy, dz = path_yz[pi + 1][0] - path_yz[pi - 1][0], path_yz[pi + 1][1] - path_yz[pi - 1][1]
+            ln = max(1e-5, math.hypot(dy, dz))
+            ny, nz = -dz / ln, dy / ln  # in-plane normal perpendicular to path
+            # 8-point chamfered rectangular cross-section
+            pts_2d = [
+                (-hw + ch, -hh), (hw - ch, -hh), (hw, -hh + ch), (hw, hh - ch),
+                (hw - ch, hh), (-hw + ch, hh), (-hw, hh - ch), (-hw, -hh + ch),
+            ]
+            secs.append([(lx, py + ny * lh, pz + nz * lh) for lx, lh in pts_2d])
+        _bm_loft_sections(bm, secs, mat_idx=mat_idx, cap_start=True, cap_end=True)
+
+    tg_path = [
+        (0.015, 0.0015),
+        (0.034, -0.0008),
+        (0.056, -0.0005),
+        (0.068, 0.0022),
+        (0.074, 0.0095),
+        (0.077, 0.0225),
+        (0.081, 0.0385),
+    ]
+    _sweep_beveled_bar(tg_path, hw=0.0066, hh=0.0031, ch=0.0011, mat_idx=1)
+
+    # Monolithic Seamless Curved Tactile Trigger inside guard (aligned for Trooper right Index finger!)
+    trig_path = [
+        (0.049, 0.0365),
+        (0.046, 0.0290),
+        (0.042, 0.0215),
+        (0.042, 0.0145),
+        (0.046, 0.0085),
+    ]
+    _sweep_beveled_bar(trig_path, hw=0.0032, hh=0.0020, ch=0.0007, mat_idx=0)
+
+    obj = new_mesh_obj("DC17_Sidearm", bm, mat=mat_titanium, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=8.5)
+    for m_extra in (mat_gunmetal, mat_grip, mat_tibanna, mat_bore):
+        obj.data.materials.append(m_extra)
+
     emp_muzzle = add_empty_marker("Muzzle", muzzle_loc, parent=obj)
+    mn, mx, sz = world_bbox([obj])
+    print(f"    DC-17 dims: {sz.x:.4f}W x {sz.y:.4f}L x {sz.z:.4f}H | Y=[{mn.y:.5f}, {mx.y:.5f}] | Muzzle={list(muzzle_loc)}")
 
     out_glb = WEAPONS_DIR / "dc17_sidearm.glb"
-    size_mb, tris, nodes = export_glb([obj, emp_muzzle], out_glb, max_mb=5.0)
+    size_mb, tris, nodes = export_glb([obj, emp_muzzle], out_glb, max_mb=2.5)
     return {
         "file": "assets/weapons/dc17_sidearm.glb",
         "type": "blaster_pistol",
@@ -2427,6 +2962,269 @@ def build_dc17():
         "muzzle_godot": blender_to_godot(muzzle_loc),
         "exported_nodes": nodes,
         "axes": "Blender: +Y muzzle, +Z up | Godot (glTF): -Z muzzle, +Y up",
+    }
+
+
+def build_thermal_detonator():
+    """NEW: Iconic Star Wars Republic Class-A Thermal Detonator sphere (diameter = 0.092 m, centered at (0,0,0)).
+    Root node 'ThermalDetonator' with child meshes 'ThermalDetonator_Body' & 'LedGlow'."""
+    print("\n[WEAPON 3/7] Building film-reference thermal_detonator.glb ...")
+    reset_scene()
+
+    R = 0.0460  # Exact diameter = 0.0920 m!
+    # 512px compact_png=True PBR maps so GLB stays ultra-crisp & well under 1.2 MB!
+    mat_titanium = get_proc_blaster_metal_mat("Mat_ThermDet_TitaniumShell", variant="titanium_slide", seed=731, size=512)
+    mat_equator = get_proc_blaster_metal_mat("Mat_ThermDet_EquatorialSteel", variant="equatorial_steel", seed=732, size=512)
+    mat_accent = get_proc_blaster_metal_mat("Mat_ThermDet_SwitchAccent", variant="heat_blued", seed=733, size=512)
+    mat_led = build_pbr_material(
+        "Mat_ThermDet_LedGlow",
+        base_color_val=(0.95, 0.02, 0.015, 1.0),
+        metallic_val=0.04,
+        roughness_val=0.07,
+        emission_color=(1.0, 0.018, 0.012, 1.0),
+        emission_strength=4.2,
+        coat_weight=0.94,
+    )
+    mat_dark = build_pbr_material(
+        "Mat_ThermDet_RecessDark",
+        base_color_val=(0.022, 0.024, 0.028, 1.0),
+        metallic_val=0.35,
+        roughness_val=0.78,
+    )
+
+    bm_body = bmesh.new()
+
+    # --- 1. Lower & Upper 32-Seg Brushed Steel/Titanium Hemispheres + Machined Equatorial Trench ---
+    # Build continuous precision lathed sphere profile with recessed dark equatorial trench (Z in [-0.0068, +0.0068])!
+    # Lower hemisphere (theta from 176 deg to 99 deg) -> chamfered equatorial step -> lower trench lip
+    lo_prof = []
+    # Bottom recessed charging socket
+    lo_prof.append((0.0072, -R + 0.0022))
+    lo_prof.append((0.0086, -R + 0.0018))
+    lo_prof.append((0.0094, -R + 0.0004))
+    for k in range(1, 9):
+        ang = math.radians(168.0 - k * (168.0 - 99.5) / 8.0)
+        lo_prof.append((R * math.sin(ang), R * math.cos(ang)))
+    # Crisp chamfered equatorial shoulder stepping into recessed trench
+    lo_prof.append((R * 0.986, -0.0072))
+    lo_prof.append((R * 0.942, -0.0062))
+    lo_prof.append((R * 0.916, -0.0058))
+    bm_add_lathe(bm_body, lo_prof, segs=32, cap_bottom=True, cap_top=False, mat_idx=0)
+
+    # Upper hemisphere (from upper trench chamfer lip up to +Z pole)
+    hi_prof = [
+        (R * 0.916, 0.0058),
+        (R * 0.942, 0.0062),
+        (R * 0.986, 0.0072),
+    ]
+    for k in range(9):
+        ang = math.radians(80.5 - k * (80.5 - 5.0) / 8.0)
+        hi_prof.append((R * math.sin(ang), R * math.cos(ang)))
+    hi_prof.append((0.0020, R))
+    bm_add_lathe(bm_body, hi_prof, segs=32, cap_bottom=False, cap_top=True, mat_idx=0)
+
+    # Recessed Dark-Gunmetal Equatorial Trench Drum + Inner Machined Bevel Ribs
+    trench_prof = [
+        (R * 0.922, -0.0064),
+        (R * 0.908, -0.0056),
+        (R * 0.908, -0.0016),
+        (R * 0.896, -0.0010),
+        (R * 0.896, 0.0010),
+        (R * 0.908, 0.0016),
+        (R * 0.908, 0.0056),
+        (R * 0.922, 0.0064),
+    ]
+    bm_add_lathe(bm_body, trench_prof, segs=32, cap_bottom=False, cap_top=False, mat_idx=1)
+
+    # --- 2. 32 Vertical Milled Knurling Grooves / Grip Lugs Recessed Inside Equatorial Trench ---
+    # Clean chamfered trapezoidal ribs (zero excess bevel tris -> keeps total Thermal Detonator squarely in 3.5k-5.5k tris!)
+    n_knurls = 32
+    for ki in range(n_knurls):
+        ang = 2.0 * math.pi * ki / float(n_knurls)
+        if ki % 8 == 0:
+            continue
+        r_in = R * 0.905
+        r_out = R * 0.962
+        da_in = 0.056
+        da_out = 0.034
+        hz = 0.0053
+        sec_b = [
+            (r_in * math.cos(ang - da_in), r_in * math.sin(ang - da_in), -hz),
+            (r_out * math.cos(ang - da_out), r_out * math.sin(ang - da_out), -hz),
+            (r_out * math.cos(ang + da_out), r_out * math.sin(ang + da_out), -hz),
+            (r_in * math.cos(ang + da_in), r_in * math.sin(ang + da_in), -hz),
+        ]
+        sec_t = [(x, y, hz) for (x, y, _) in sec_b]
+        _bm_loft_sections(bm_body, [sec_b, sec_t], mat_idx=1, cap_start=True, cap_end=True)
+
+    # Compact 1-step chamfered stud helper for rivets/bolts (crisp highlight bevel, zero bloat!)
+    def _add_chamfer_rivet(rad: float, h: float, segs: int, center, rot, mat_idx: int):
+        prof = [(rad, -h * 0.5), (rad, h * 0.25), (rad * 0.72, h * 0.5)]
+        bm_add_lathe(bm_body, prof, segs=segs, center=center, rot=rot, cap_bottom=False, cap_top=True, mat_idx=mat_idx)
+
+    # 4 Beveled Equatorial Locking Clasp Bridges + Recessed Rivet Detents
+    for ci in range(4):
+        ang = ci * (math.pi * 0.5)
+        cx = math.cos(ang) * (R * 0.962)
+        cy = math.sin(ang) * (R * 0.962)
+        bm_add_beveled_box(
+            bm_body, (0.0046, 0.0105, 0.0134),
+            center=(cx, cy, 0.0), rot=(0.0, 0.0, ang),
+            bevel=0.0010, segments=1, mat_idx=0,
+        )
+        px = math.cos(ang) * (R * 0.996)
+        py = math.sin(ang) * (R * 0.996)
+        _add_chamfer_rivet(0.0019, 0.0026, 8, (px, py, 0.0), (0.0, math.pi * 0.5, ang), 2)
+
+    # --- 3. Structural Rivets & Radial Machined Detents Along Upper & Lower Equatorial Shoulders ---
+    for z_sign, theta_deg in ((1.0, 71.0), (-1.0, 109.0)):
+        th = math.radians(theta_deg)
+        for ri in range(8):
+            phi = math.radians(22.5 + ri * 45.0)
+            nrm = Vector((math.sin(th) * math.cos(phi), math.sin(th) * math.sin(phi), math.cos(th)))
+            rot_e = nrm.to_track_quat("Z", "Y").to_euler()
+            _add_chamfer_rivet(0.0022, 0.0024, 8, tuple(nrm * (R - 0.0003)), tuple(rot_e), 1)
+
+    # Bottom charging socket core + 6 bottom structural micro-bolts
+    _add_chamfer_rivet(0.0068, 0.0024, 24, (0.0, 0.0, -R + 0.0024), (math.pi, 0.0, 0.0), 3)
+    for bi in range(6):
+        phi = bi * (math.pi / 3.0)
+        th = math.radians(152.0)
+        nrm = Vector((math.sin(th) * math.cos(phi), math.sin(th) * math.sin(phi), math.cos(th)))
+        rot_e = nrm.to_track_quat("Z", "Y").to_euler()
+        _add_chamfer_rivet(0.0018, 0.0020, 8, tuple(nrm * (R - 0.0002)), tuple(rot_e), 1)
+
+    # --- 4. Beveled Top Thumb-Actuated Dead-Man Slider Switch Collar & Tactile Thumb Slide ---
+    # Continuous curved lofted collar rails + recessed track (seamless curvature & clean tri budget!)
+    rail_thetas = [math.radians(3.0 - k * 53.5 / 6.0) for k in range(7)]
+    for sx in (-1.0, 1.0):
+        r_secs = []
+        for th in rail_thetas:
+            nrm = Vector((0.0, math.sin(th), math.cos(th)))
+            xc = sx * 0.0094
+            hw = 0.0022
+            r0, r1 = R - 0.0018, R + 0.0032
+            r_secs.append([
+                tuple(nrm * r0 + Vector((xc - hw, 0.0, 0.0))),
+                tuple(nrm * r0 + Vector((xc + hw, 0.0, 0.0))),
+                tuple(nrm * r1 + Vector((xc + hw * 0.72, 0.0, 0.0))),
+                tuple(nrm * r1 + Vector((xc - hw * 0.72, 0.0, 0.0))),
+            ])
+        _bm_loft_sections(bm_body, r_secs, mat_idx=1, cap_start=True, cap_end=True)
+    # Recessed dark curved slide channel floor
+    ch_secs = []
+    for th in rail_thetas:
+        nrm = Vector((0.0, math.sin(th), math.cos(th)))
+        r0, r1 = R - 0.0022, R + 0.0008
+        ch_secs.append([
+            tuple(nrm * r0 + Vector((-0.0074, 0.0, 0.0))),
+            tuple(nrm * r0 + Vector((0.0074, 0.0, 0.0))),
+            tuple(nrm * r1 + Vector((0.0074, 0.0, 0.0))),
+            tuple(nrm * r1 + Vector((-0.0074, 0.0, 0.0))),
+        ])
+    _bm_loft_sections(bm_body, ch_secs, mat_idx=3, cap_start=True, cap_end=True)
+    # Front & rear collar end-caps
+    for th_end in (math.radians(3.0), math.radians(-50.5)):
+        nrm = Vector((0.0, math.sin(th_end), math.cos(th_end)))
+        bm_add_beveled_box(
+            bm_body, (0.0232, 0.0048, 0.0056),
+            center=tuple(nrm * (R + 0.0005)), rot=(-th_end, 0.0, 0.0),
+            bevel=0.0010, segments=1, mat_idx=1,
+        )
+    # Beveled Thumb-Actuated Slider Block + 4 Tactile Grip Ridges
+    th_sl = math.radians(-22.0)
+    nrm_sl = Vector((0.0, math.sin(th_sl), math.cos(th_sl)))
+    bm_add_beveled_box(
+        bm_body, (0.0146, 0.0220, 0.0054),
+        center=tuple(nrm_sl * (R + 0.0018)), rot=(-th_sl, 0.0, 0.0),
+        bevel=0.0010, segments=1, mat_idx=0,
+    )
+    for gi in range(4):
+        th_g = math.radians(-14.5 - gi * 5.0)
+        nrm_g = Vector((0.0, math.sin(th_g), math.cos(th_g)))
+        bm_add_beveled_box(
+            bm_body, (0.0124, 0.0022, 0.0022),
+            center=tuple(nrm_g * (R + 0.0044)), rot=(-th_g, 0.0, 0.0),
+            bevel=0.0004, segments=1, mat_idx=2,
+        )
+
+    # Twin flanking Republic arming detent bosses on upper left/right shoulders (+X / -X, theta=44 deg)
+    for sx in (-1.0, 1.0):
+        th_d = math.radians(44.0)
+        nrm_d = Vector((sx * math.sin(th_d), 0.14 * math.sin(th_d), math.cos(th_d))).normalized()
+        rot_d = nrm_d.to_track_quat("Z", "Y").to_euler()
+        bm_add_cylinder_beveled(
+            bm_body, 0.0068, 0.0042, segs=24, bevel=0.0010,
+            center=tuple(nrm_d * (R - 0.0002)), rot=tuple(rot_d), mat_idx=1,
+        )
+        bm_add_cylinder_beveled(
+            bm_body, 0.0040, 0.0026, segs=20, bevel=0.0006,
+            center=tuple(nrm_d * (R + 0.0018)), rot=tuple(rot_d), mat_idx=2,
+        )
+
+    # --- 5. Machined Recessed Circular Crimson LED Bezel Collar on Upper-Front Face (+Y, theta=34 deg) ---
+    led_theta = math.radians(34.0)
+    led_nrm = Vector((0.0, math.sin(led_theta), math.cos(led_theta))).normalized()
+    led_rot = led_nrm.to_track_quat("Z", "Y").to_euler()
+    led_bezel_prof = [
+        (0.0102, -0.0028),
+        (0.0108, 0.0006),
+        (0.0096, 0.0024),
+        (0.0074, 0.0024),
+        (0.0066, 0.0008),
+        (0.0064, -0.0018),
+    ]
+    bm_add_lathe(
+        bm_body, led_bezel_prof, segs=28, center=tuple(led_nrm * (R - 0.0004)),
+        rot=tuple(led_rot), cap_bottom=False, cap_top=False, mat_idx=1,
+    )
+    # Secondary micro-status bezel right beside LED socket
+    sub_nrm = Vector((0.26, math.sin(math.radians(46.0)), math.cos(math.radians(46.0)))).normalized()
+    sub_rot = sub_nrm.to_track_quat("Z", "Y").to_euler()
+    bm_add_cylinder_beveled(
+        bm_body, 0.0038, 0.0032, segs=18, bevel=0.0007,
+        center=tuple(sub_nrm * (R - 0.0002)), rot=tuple(sub_rot), mat_idx=1,
+    )
+
+    body_obj = new_mesh_obj("ThermalDetonator_Body", bm_body, mat=mat_titanium, smooth=True, edge_split_deg=34, uv_mode="box", uv_scale=12.0)
+    for m_extra in (mat_equator, mat_accent, mat_dark):
+        body_obj.data.materials.append(m_extra)
+
+    # --- 6. Separate Child Mesh 'LedGlow' (Recessed Spherical Crimson Emissive Dome Lens!) ---
+    bm_led = bmesh.new()
+    led_r = 0.0064
+    led_dome_prof = []
+    for k in range(7):
+        a = math.radians(82.0 - k * 78.0 / 6.0)
+        led_dome_prof.append((led_r * math.sin(a), -0.0008 + (led_r * 0.58) * math.cos(a)))
+    led_dome_prof.append((0.0008, -0.0008 + led_r * 0.59))
+    bm_add_lathe(
+        bm_led, led_dome_prof, segs=24, center=tuple(led_nrm * (R + 0.0002)),
+        rot=tuple(led_rot), cap_bottom=True, cap_top=True, mat_idx=0,
+    )
+    led_obj = new_mesh_obj("LedGlow", bm_led, mat=mat_led, smooth=True, edge_split_deg=None, uv_mode="box", uv_scale=20.0)
+
+    # Parent cleanly under root empty 'ThermalDetonator' centered strictly at (0, 0, 0)
+    root_emp = bpy.data.objects.new("ThermalDetonator", None)
+    root_emp.empty_display_type = "PLAIN_AXES"
+    root_emp.empty_display_size = 0.04
+    root_emp.location = Vector((0.0, 0.0, 0.0))
+    bpy.context.scene.collection.objects.link(root_emp)
+    body_obj.parent = root_emp
+    led_obj.parent = root_emp
+
+    mn, mx, sz = world_bbox([body_obj, led_obj])
+    print(f"    Thermal Detonator dims: {sz.x:.4f} x {sz.y:.4f} x {sz.z:.4f} m | ctr={((mn+mx)*0.5)}")
+    out_glb = WEAPONS_DIR / "thermal_detonator.glb"
+    size_mb, tris, nodes = export_glb([root_emp, body_obj, led_obj], out_glb, max_mb=1.2)
+    return {
+        "file": "assets/weapons/thermal_detonator.glb",
+        "type": "grenade",
+        "diameter_m": round(float(R * 2.0), 4),
+        "dimensions_blender_m": [round(float(sz.x), 4), round(float(sz.y), 4), round(float(sz.z), 4)],
+        "tris": tris,
+        "size_mb": round(size_mb, 3),
+        "exported_nodes": nodes,
     }
 
 
@@ -6748,49 +7546,98 @@ def _load_font(size):
     return ImageFont.load_default()
 
 
+def render_weapons_sheet_only(weapon_stats):
+    """Render comprehensive Battlefront II studio verification sheet _renders/wpn_weapons_hilts.png:
+    Row 1: DC-15S, DC-17, Thermal Detonator (Full 3/4 Hero)
+    Row 2: DC-15S, DC-17, Thermal Detonator (FPV Macro Close-Ups showcasing CNC fins, rails, vents & emissive pips!)
+    Row 3: All 4 Lightsaber Hilts (Guardian, Sentinel, Consular, Master)"""
+    RENDERS_DIR.mkdir(parents=True, exist_ok=True)
+    font_title = _load_font(22)
+    font_sub = _load_font(15)
+    font_hdr = _load_font(28)
+
+    print("\n[RENDER] Rendering _renders/wpn_weapons_hilts.png (Hero Weapons + FPV Macros + Hilts) ...")
+    tw, th = 800, 560
+    hw, hh = 600, 440
+    hdr_h = 58
+    sheet_w = Image.new("RGB", (tw * 3, hdr_h + th * 2 + hh), (16, 20, 28))
+    dw = ImageDraw.Draw(sheet_w)
+    dw.rectangle([0, 0, tw * 3, hdr_h], fill=(10, 14, 22))
+    dw.text(
+        (22, 14),
+        "ORDER 66: FALL OF THE TEMPLE (v1.22.0)  |  HERO FPV BLASTERS, THERMAL DETONATOR & LIGHTSABER HILTS (Exported GLB Audit)",
+        fill=(238, 222, 175),
+        font=font_hdr,
+    )
+
+    # Row 1: Full 3/4 Hero views (left-side FPV hero flank facing camera!)
+    row1_tiles = [
+        ("DC-15S Blaster Rifle (Hero 3/4)", WEAPONS_DIR / "dc15s_blaster.glb", (-1.65, -0.58, 0.36), 1.04, False, None),
+        ("DC-17 Sidearm (Hero 3/4 Two-Tone)", WEAPONS_DIR / "dc17_sidearm.glb", (-1.55, -0.55, 0.34), 1.12, False, None),
+        ("Class-A Thermal Detonator (Hero 3/4)", WEAPONS_DIR / "thermal_detonator.glb", (0.75, 1.35, 0.85), 1.24, False, None),
+    ]
+    # Row 2: Macro FPV Close-Ups (nocturnal-accented studio lighting so cyan Tibanna pips & crimson LedGlow pop!)
+    row2_tiles = [
+        ("DC-15S Macro: Rail, Hooded Sights, Vents & Cyan Pips", WEAPONS_DIR / "dc15s_blaster.glb", (-1.35, -0.95, 0.42), 0.56, True, "25cm FPV: CNC fins, vents, Picatinny rail, cyan Tibanna pips"),
+        ("DC-17 Macro: Titanium Slide, Gas Ports & Cyan Strips", WEAPONS_DIR / "dc17_sidearm.glb", (-1.20, -0.90, 0.42), 0.72, True, "25cm FPV: brushed titanium slide, compensator, stippled grip"),
+        ("Thermal Detonator Macro: Slider, Knurls & Crimson LED", WEAPONS_DIR / "thermal_detonator.glb", (-0.55, 1.25, 1.05), 0.88, True, "32-seg titanium shell, knurled trench, slider & crimson LedGlow"),
+    ]
+    # Row 3: 4 Lightsaber Hilts
+    row3_tiles = [
+        ("Hilt: Guardian", WEAPONS_DIR / "hilt_guardian.glb", (1.2, -1.1, 0.48), 1.08),
+        ("Hilt: Sentinel", WEAPONS_DIR / "hilt_sentinel.glb", (1.2, -1.1, 0.45), 1.08),
+        ("Hilt: Consular", WEAPONS_DIR / "hilt_consular.glb", (1.2, -1.1, 0.45), 1.08),
+        ("Hilt: Master", WEAPONS_DIR / "hilt_master.glb", (1.2, -1.1, 0.45), 1.08),
+    ]
+
+    for row_idx, tile_list in enumerate((row1_tiles, row2_tiles)):
+        for col_idx, (label, glb_p, cdir, margin, noct, note) in enumerate(tile_list):
+            tmp_png = TEMP_DIR / f"tile_w_r{row_idx}_{col_idx}.png"
+            sz, _, measured_tris, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(tw, th), show_ground=False, fov_margin=margin, nocturnal=noct)
+            im = Image.open(tmp_png).convert("RGB")
+            x = col_idx * tw
+            y = hdr_h + row_idx * th
+            sheet_w.paste(im, (x, y))
+            st = weapon_stats.get(glb_p.stem, {})
+            size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
+            tris = st.get("tris", 0) or measured_tris
+            dim_val = st.get("diameter_m", st.get("length_m", max(sz.x, sz.y, sz.z)))
+            dim_lbl = f"D={dim_val:.3f}m" if "diameter_m" in st else f"L={dim_val:.2f}m"
+            dw.rectangle([x, y + th - 56, x + tw, y + th], fill=(10, 13, 20))
+            dw.rectangle([x, y, x + tw - 1, y + th - 1], outline=(55, 65, 85), width=2)
+            dw.text((x + 14, y + th - 50), label, fill=(245, 232, 190), font=font_title)
+            sub_txt = note if note else f"{glb_p.name}  |  {dim_lbl}  |  {tris:,} tris  |  {size_mb:.2f} MB"
+            dw.text((x + 14, y + th - 24), sub_txt, fill=(165, 195, 225), font=font_sub)
+
+    for col_idx, (label, glb_p, cdir, margin) in enumerate(row3_tiles):
+        tmp_png = TEMP_DIR / f"tile_w_h_{col_idx}.png"
+        sz, _, measured_tris, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(hw, hh), show_ground=False, fov_margin=margin)
+        im = Image.open(tmp_png).convert("RGB")
+        x = col_idx * hw
+        y = hdr_h + 2 * th
+        sheet_w.paste(im, (x, y))
+        st = weapon_stats.get(glb_p.stem, {})
+        size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
+        tris = st.get("tris", 0) or measured_tris
+        length = st.get("length_m", max(sz.x, sz.y, sz.z))
+        dw.rectangle([x, y + hh - 52, x + hw, y + hh], fill=(10, 13, 20))
+        dw.rectangle([x, y, x + hw - 1, y + hh - 1], outline=(55, 65, 85), width=2)
+        dw.text((x + 12, y + hh - 47), label, fill=(245, 232, 190), font=font_title)
+        dw.text((x + 12, y + hh - 22), f"{glb_p.name} | L={length:.2f}m | {tris:,} tris | {size_mb:.2f} MB", fill=(165, 195, 225), font=font_sub)
+
+    out_w = RENDERS_DIR / "wpn_weapons_hilts.png"
+    sheet_w.save(out_w, optimize=True)
+    print(f"  [SAVED] {out_w}")
+
+
 def render_contact_sheets(weapon_stats, prop_stats):
     RENDERS_DIR.mkdir(parents=True, exist_ok=True)
     font_title = _load_font(22)
     font_sub = _load_font(15)
     font_hdr = _load_font(28)
 
-    # 1. WEAPONS & HILTS 2x3 CONTACT SHEET
-    print("\n[RENDER] Rendering _renders/wpn_weapons_hilts.png (2x3) ...")
-    w_tiles = [
-        ("DC-15S Blaster Rifle", WEAPONS_DIR / "dc15s_blaster.glb", (1.65, -0.55, 0.35), 1.05),
-        ("DC-17 Sidearm", WEAPONS_DIR / "dc17_sidearm.glb", (1.65, -0.55, 0.32), 1.15),
-        ("Hilt: Guardian", WEAPONS_DIR / "hilt_guardian.glb", (1.2, -1.1, 0.48), 1.08),
-        ("Hilt: Sentinel", WEAPONS_DIR / "hilt_sentinel.glb", (1.2, -1.1, 0.45), 1.08),
-        ("Hilt: Consular", WEAPONS_DIR / "hilt_consular.glb", (1.2, -1.1, 0.45), 1.08),
-        ("Hilt: Master", WEAPONS_DIR / "hilt_master.glb", (1.2, -1.1, 0.45), 1.08),
-    ]
-    tw, th = 800, 580
-    hdr_h = 56
-    sheet_w = Image.new("RGB", (tw * 3, th * 2 + hdr_h), (18, 22, 30))
-    dw = ImageDraw.Draw(sheet_w)
-    dw.rectangle([0, 0, tw * 3, hdr_h], fill=(12, 16, 24))
-    dw.text((22, 13), "ORDER 66: FALL OF THE TEMPLE  |  WEAPONS & LIGHTSABER HILTS (Exported GLB Verification)", fill=(235, 220, 175), font=font_hdr)
-
-    for idx, (label, glb_p, cdir, margin) in enumerate(w_tiles):
-        tmp_png = TEMP_DIR / f"tile_w_{idx}.png"
-        sz, _, measured_tris, _ = render_glb_tile(glb_p, tmp_png, cdir, res=(tw, th), show_ground=False, fov_margin=margin)
-        im = Image.open(tmp_png).convert("RGB")
-        x = (idx % 3) * tw
-        y = hdr_h + (idx // 3) * th
-        sheet_w.paste(im, (x, y))
-        # Info overlay bar at bottom of tile
-        st = weapon_stats.get(glb_p.stem, {})
-        size_mb = st.get("size_mb", os.path.getsize(glb_p) / (1024 * 1024))
-        tris = st.get("tris", 0) or measured_tris
-        length = st.get("length_m", max(sz.x, sz.y, sz.z))
-        dw.rectangle([x, y + th - 56, x + tw, y + th], fill=(10, 13, 20))
-        dw.rectangle([x, y, x + tw - 1, y + th - 1], outline=(55, 65, 85), width=2)
-        dw.text((x + 14, y + th - 50), label, fill=(245, 232, 190), font=font_title)
-        dw.text((x + 14, y + th - 24), f"{glb_p.name}  |  L={length:.2f}m  |  {tris:,} tris  |  {size_mb:.2f} MB", fill=(165, 195, 225), font=font_sub)
-
-    out_w = RENDERS_DIR / "wpn_weapons_hilts.png"
-    sheet_w.save(out_w, optimize=True)
-    print(f"  [SAVED] {out_w}")
+    # 1. WEAPONS, THERMAL DETONATOR & HILTS VERIFICATION SHEET
+    render_weapons_sheet_only(weapon_stats)
 
     # 2. TEMPLE PROPS 4x4 CONTACT SHEET (14 props + Hero Close-up + Summary Metrics)
     print("\n[RENDER] Rendering _renders/wpn_props_sheet.png (4x4) ...")
@@ -7077,7 +7924,7 @@ def main():
     parser = argparse.ArgumentParser(description="Build Order 66 Weapons, Hilts, and Temple Props")
     parser.add_argument(
         "--only",
-        choices=["all", "weapons", "props", "render", "dc15s", "new_props", "dc15s_new_props", "destruction", "destruction_render"],
+        choices=["all", "weapons", "trooper_weapons", "weapons_render", "props", "render", "dc15s", "new_props", "dc15s_new_props", "destruction", "destruction_render"],
         default="all",
     )
     args = parser.parse_args(argv)
@@ -7097,38 +7944,55 @@ def main():
     weapon_stats = weapon_manifest.get("weapons", {})
     prop_stats = {}
 
+    def _write_weapons_manifest(w_stats):
+        manifest_doc = {
+            "schema_version": 1,
+            "coordinate_convention": weapon_manifest.get(
+                "coordinate_convention",
+                {
+                    "blasters_blender": "grip origin (0,0,0), muzzle +Y, up +Z",
+                    "blasters_godot_gltf": "grip origin (0,0,0), muzzle -Z, up +Y",
+                    "hilts_blender": "grip center origin (0,0,0), blade emitter +Z",
+                    "hilts_godot_gltf": "grip center origin (0,0,0), blade emitter +Y",
+                    "blender_to_godot_formula": "(x, y, z)_blender -> (x, z, -y)_godot",
+                },
+            ),
+            "weapons": w_stats,
+        }
+        with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
+            json.dump(manifest_doc, f, indent=2)
+        print(f"\n[MANIFEST] Wrote {MANIFEST_PATH}")
+
     if args.only in ("dc15s", "dc15s_new_props"):
         print("==========================================================")
         print("  ORDER 66 DELEGATE B: REBUILDING DC-15S BLASTER")
         print("==========================================================")
         weapon_stats["dc15s_blaster"] = build_dc15s()
+        _write_weapons_manifest(weapon_stats)
+
+    if args.only == "trooper_weapons":
+        print("==========================================================")
+        print("  ORDER 66: REBUILDING HERO TROOPER WEAPONS + DETONATOR")
+        print("==========================================================")
+        weapon_stats["dc15s_blaster"] = build_dc15s()
+        weapon_stats["dc17_sidearm"] = build_dc17()
+        weapon_stats["thermal_detonator"] = build_thermal_detonator()
+        _write_weapons_manifest(weapon_stats)
 
     if args.only in ("all", "weapons"):
         print("==========================================================")
-        print("  ORDER 66 DELEGATE B: BUILDING 6 WEAPONS & HILTS")
+        print("  ORDER 66 DELEGATE B: BUILDING 7 WEAPONS, DETONATOR & HILTS")
         print("==========================================================")
         weapon_stats = {
             "dc15s_blaster": build_dc15s(),
             "dc17_sidearm": build_dc17(),
+            "thermal_detonator": build_thermal_detonator(),
             "hilt_guardian": build_hilt_guardian(),
             "hilt_sentinel": build_hilt_sentinel(),
             "hilt_consular": build_hilt_consular(),
             "hilt_master": build_hilt_master(),
         }
-        manifest_doc = {
-            "schema_version": 1,
-            "coordinate_convention": {
-                "blasters_blender": "grip origin (0,0,0), muzzle +Y, up +Z",
-                "blasters_godot_gltf": "grip origin (0,0,0), muzzle -Z, up +Y",
-                "hilts_blender": "grip center origin (0,0,0), blade emitter +Z",
-                "hilts_godot_gltf": "grip center origin (0,0,0), blade emitter +Y",
-                "blender_to_godot_formula": "(x, y, z)_blender -> (x, z, -y)_godot",
-            },
-            "weapons": weapon_stats,
-        }
-        with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
-            json.dump(manifest_doc, f, indent=2)
-        print(f"\n[MANIFEST] Wrote {MANIFEST_PATH}")
+        _write_weapons_manifest(weapon_stats)
 
     if args.only in ("all", "props", "new_props", "dc15s_new_props", "destruction"):
         print("\n==========================================================")
@@ -7173,7 +8037,12 @@ def main():
             size_mb, tris, nodes = fn()
             prop_stats[key] = {"size_mb": round(size_mb, 3), "tris": tris, "nodes": nodes}
 
-    if args.only in ("all", "render", "dc15s_new_props"):
+    if args.only in ("trooper_weapons", "weapons_render"):
+        print("\n==========================================================")
+        print("  ORDER 66: RENDERING HERO WEAPONS & HILTS VERIFICATION")
+        print("==========================================================")
+        render_weapons_sheet_only(weapon_stats)
+    elif args.only in ("all", "render", "dc15s_new_props"):
         print("\n==========================================================")
         print("  ORDER 66 DELEGATE B: RENDERING VERIFICATION SHEETS")
         print("==========================================================")

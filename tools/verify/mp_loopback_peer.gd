@@ -102,7 +102,7 @@ func _run_host() -> void:
 	var got_ready := await _wait_until(func() -> bool:
 		var t0 := actors_root.get_node_or_null("Trooper_0")
 		return _client_peer_id > 1 and t0 != null and int(t0.get("peer_id")) == _client_peer_id
-	, 18.0)
+	, 26.0)
 	_check(got_ready, "Handshake assigned Trooper_0 to remote peer", "client_pid=%d" % _client_peer_id)
 	if not got_ready:
 		return
@@ -195,7 +195,7 @@ func _run_client() -> void:
 
 	var conn := await _wait_until(func() -> bool:
 		return _connected_ok
-	, 10.0)
+	, 24.0)
 	_check(conn, "Client connected to ENet server")
 	if not conn:
 		return

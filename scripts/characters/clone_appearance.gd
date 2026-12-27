@@ -371,7 +371,8 @@ static func tint_fpv_gauntlets(hand_node: Node3D, raw_profile: Dictionary) -> vo
 		var mi := child as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
-		if not String(mi.name).to_lower().contains("armor"):
+		var nm := String(mi.name).to_lower()
+		if not (nm.contains("armor") or nm.contains("elbowguard") or nm.contains("bicepcuff")):
 			continue
 		for s in mi.mesh.get_surface_count():
 			var base := _get_base_material(mi, s) as StandardMaterial3D

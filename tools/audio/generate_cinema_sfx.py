@@ -1,4 +1,4 @@
-"""Cinema-Grade Physical-Modeling & Multi-Layered SFX Synthesizer for Order 66 (v1.19.1).
+"""Cinema-Grade Physical-Modeling & Multi-Layered SFX Synthesizer for Order 66 (v1.22.0).
 
 Tuned for warm, heavy, low-centered Star Wars cinema acoustics:
   - Force Powers: Purely deep sub-bass & infrasonic gravitic pressure (< 340 Hz, zero bright hiss/whistle)
@@ -6,13 +6,16 @@ Tuned for warm, heavy, low-centered Star Wars cinema acoustics:
   - Active Cooling & Overheat: 100% pure mechanical steel/pneumatic weapon hardware (zero musical chimes or beeps)
   - Movement, Ragdoll Slams, Weapon Swap & Switch Click: Warm, weighty low-mid foley & dark tactical thock
   - Ambience & Orchestral Stingers: Warm deep Temple blaze, dark Coruscant night wind, low-register horns & brass
+  - Battlefront II (2017) Trooper Combat & Tactical SFX Pack (v1.22.0):
+    Hitmarkers, Kill Confirm, Thermal Detonator Suite, Recon Scan Dart & 501st Helmet-Radio Comms
 
 Runs in Blender 5.3's bundled Python (numpy 2.x, zero extra dependencies):
-  "C:\\Program Files\\Blender Foundation\\Blender 5.3\\5.3\\python\\bin\\python.exe" tools/audio/generate_cinema_sfx.py
+  "C:\\Program Files\\Blender Foundation\\Blender 5.3\\5.3\\python\\bin\\python.exe" tools/audio/generate_cinema_sfx.py --only-v1220
 """
 
 from __future__ import annotations
 
+import argparse
 import math
 import wave
 from pathlib import Path
@@ -936,8 +939,648 @@ def gen_temple_ambient_theme() -> None:
     write_wav("temple_ambient_theme", looped, peak_db=-3.0)
 
 
+# ==============================================================================
+# 6. BATTLEFRONT II (2017) TROOPER COMBAT & TACTICAL SFX PACK (v1.22.0)
+# ==============================================================================
+
+def _clean_v1220_edges(x: np.ndarray, fi_ms: float = 1.0, fo_ms: float = 18.0) -> np.ndarray:
+    """Zero-mean before and after fade_edges so short transient WAVs have click-free 0.0 endpoints."""
+    y = fade_edges(x - np.mean(x), fi_ms=fi_ms, fo_ms=fo_ms)
+    return y
+
+
+def gen_hitmarker_body() -> None:
+    """Ultra-crisp, tactile BF2 low-mid mechanical tick/thud (180 Hz damped thud + 1150 Hz ceramic click, zero shrill beep)."""
+    dur = 0.056
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4201)
+    pn = pink_noise(n, rng)
+    wn = rng.standard_normal(n)
+
+    # 1. Tactile low-mid damped transient centered around 180 Hz (210 -> 168 Hz tight drop)
+    f_thud = 168.0 + 44.0 * np.exp(-t * 155.0)
+    ph_thud = 2.0 * np.pi * np.cumsum(f_thud) / SR
+    thud = np.sin(ph_thud) * np.minimum(1.0, t / 0.0006) * np.exp(-t * 92.0) * 0.82
+    thud_body = fft_bandpass(pn, 130.0, 460.0, order=2.2) * np.minimum(1.0, t / 0.0006) * np.exp(-t * 120.0) * 0.58
+
+    # 2. Crisp muted ceramic click at 1150 Hz (distinct tactile tick under rapid DC-15S gunfire, zero shrill beep)
+    ceramic = np.zeros(n, dtype=np.float64)
+    add_modal_burst(ceramic, 0.0004, [
+        (1150.0, 1.15, 138.0),
+        (1580.0, 0.34, 195.0),
+        (690.0, 0.38, 130.0),
+    ], rng)
+    click_snap = fft_bandpass(wn, 820.0, 2200.0, order=2.2) * np.minimum(1.0, t / 0.0004) * np.exp(-t * 205.0) * 0.85
+
+    mix = soft_clip(thud + thud_body + ceramic + click_snap, 1.32)
+    mix = fft_bandpass(mix, 75.0, 2550.0, order=2.8)
+    write_wav("hitmarker_body", _clean_v1220_edges(mix, 0.4, 9.0), peak_db=-1.6)
+
+
+def gen_hitmarker_headshot() -> None:
+    """Iconic BF2 metallic-ceramic crit dink: double resonant damped chime (920 + 1780 Hz detuned) + crisp snap."""
+    dur = 0.112
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4202)
+    pn = pink_noise(n, rng)
+    wn = rng.standard_normal(n)
+
+    # 1. Crisp front-edge transient snap + compact low-mid tactile punch
+    snap = fft_bandpass(wn, 820.0, 2750.0, order=2.0) * np.minimum(1.0, t / 0.0004) * np.exp(-t * 215.0) * 0.65
+    f_punch = 135.0 + 62.0 * np.exp(-t * 120.0)
+    punch = np.sin(2.0 * np.pi * np.cumsum(f_punch) / SR) * np.minimum(1.0, t / 0.0008) * np.exp(-t * 72.0) * 0.52
+    grit = fft_bandpass(pn, 220.0, 900.0, order=2.0) * np.exp(-t * 130.0) * 0.32
+
+    # 2. Double resonant damped metallic-ceramic chime (920 Hz + 1780 Hz slightly detuned)
+    chime = np.zeros(n, dtype=np.float64)
+    add_modal_burst(chime, 0.0006, [
+        (920.0, 0.68, 31.0),
+        (931.0, 0.28, 35.0),
+        (1780.0, 0.54, 40.0),
+        (1796.0, 0.22, 44.0),
+        (2410.0, 0.14, 72.0),
+    ], rng)
+    # Articulated micro double-dink accent at +16 ms for rewarding headshot definition
+    add_modal_burst(chime, 0.0165, [
+        (926.0, 0.44, 28.0),
+        (1788.0, 0.38, 36.0),
+        (1380.0, 0.14, 48.0),
+    ], rng)
+
+    mix = soft_clip(snap + punch + grit + chime * 0.92, 1.25)
+    mix = fft_bandpass(mix, 85.0, 3100.0, order=2.6)
+    write_wav("hitmarker_headshot", _clean_v1220_edges(mix, 0.4, 16.0), peak_db=-1.4)
+
+
+def gen_kill_confirm() -> None:
+    """Iconic BF2 elimination ching-thud: tight deep sub-thump (95->52 Hz) + two-tone lock-click & brass-titanium ping (680->1020 Hz)."""
+    dur = 0.212
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4203)
+
+    # 1. Tight deep sub-thump (95 -> 52 Hz) with warm 2nd harmonic
+    f_sub = 52.0 + 43.0 * np.exp(-t * 36.0)
+    ph_sub = 2.0 * np.pi * np.cumsum(f_sub) / SR
+    sub_env = np.minimum(1.0, t / 0.0018) * np.exp(-t * 19.5)
+    sub = soft_clip((0.86 * np.sin(ph_sub) + 0.24 * np.sin(ph_sub * 2.0)) * sub_env, 1.55, asym=0.04)
+
+    # 2. Restrained mechanical two-stage lock-click
+    lock1 = _steel_click(n, t, 0.001, rng, body_hz=520.0, weight=0.46, dry_decay=185.0)
+    lock2 = _steel_click(n, t, 0.045, rng, body_hz=680.0, weight=0.40, dry_decay=175.0)
+
+    # 3. Clean damped brass-titanium harmonic ping (680 Hz -> 1020 Hz perfect fifth)
+    ping = np.zeros(n, dtype=np.float64)
+    add_modal_burst(ping, 0.0015, [
+        (680.0, 0.56, 27.0),
+        (684.5, 0.18, 32.0),
+        (1364.0, 0.22, 44.0),
+        (340.0, 0.20, 30.0),
+    ], rng)
+    add_modal_burst(ping, 0.046, [
+        (1020.0, 0.66, 17.5),
+        (1026.0, 0.22, 20.5),
+        (2045.0, 0.19, 36.0),
+        (510.0, 0.22, 22.0),
+    ], rng)
+
+    mix = soft_clip(sub * 1.15 + lock1 + lock2 + ping * 0.88, 1.25)
+    mix = fft_bandpass(mix, 36.0, 3200.0, order=2.5)
+    mix = temple_reverb(mix, rt60=0.22, wet=0.07, predelay_ms=6.0, bright=1900.0, seed=4203)
+    write_wav("kill_confirm", _clean_v1220_edges(mix, 0.6, 26.0), peak_db=-1.2)
+
+
+def gen_thermal_detonator_throw() -> None:
+    """Thumb-slider mechanical arming snap-click followed by a clean pressurized low-mid air whoosh."""
+    dur = 0.285
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4204)
+    pn = pink_noise(n, rng)
+    bn = brown_noise(n, rng)
+
+    # 1. Thumb-slider mechanical arming rail slide + crisp detent snap-click (0..65 ms)
+    rail = fft_bandpass(pn, 620.0, 2350.0, order=2.0) * np.exp(-((t - 0.019) / 0.011) ** 2) * 0.44
+    snap1 = _steel_click(n, t, 0.032, rng, body_hz=610.0, weight=0.95, dry_decay=155.0)
+    snap2 = _steel_click(n, t, 0.050, rng, body_hz=900.0, weight=0.52, dry_decay=195.0)
+    shell_ring = np.zeros(n, dtype=np.float64)
+    add_modal_burst(shell_ring, 0.033, [
+        (1460.0, 0.20, 82.0),
+        (2640.0, 0.10, 115.0),
+    ], rng)
+
+    # 2. Clean pressurized low-mid air whoosh (0.065..0.275 s)
+    u_w = np.clip((t - 0.062) / 0.210, 0.0, 1.0)
+    w_mask = ((t >= 0.062) & (t <= 0.275)).astype(np.float64)
+    arc = (np.sin(np.pi * u_w) ** 1.35) * w_mask
+    whoosh_f = 185.0 + 760.0 * arc
+    whoosh_mid = time_varying_bandpass(pn, whoosh_f, q=1.55) * arc * 1.08
+    whoosh_low = fft_bandpass(bn, 52.0, 250.0, order=2.2) * arc * 0.85
+    whoosh_air = fft_bandpass(pn, 880.0, 2200.0, order=2.0) * (arc ** 1.75) * 0.30
+
+    mix = soft_clip(rail + snap1 + snap2 + shell_ring + whoosh_mid + whoosh_low + whoosh_air, 1.28)
+    mix = fft_bandpass(mix, 42.0, 3000.0, order=2.4)
+    write_wav("thermal_detonator_throw", fade_edges(mix, 1.0, 26.0), peak_db=-1.5)
+
+
+def gen_thermal_detonator_bounce() -> None:
+    """Solid machined titanium sphere clink/ring on stone marble (1420/2680/3890 Hz inharmonic modes + 35 ms stone thud)."""
+    dur = 0.174
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4205)
+    pn = pink_noise(n, rng)
+    wn = rng.standard_normal(n)
+
+    # 1. Short ~35 ms dense marble stone impact thud + contact impulse
+    f_stone = 96.0 + 98.0 * np.exp(-t * 88.0)
+    stone_thud = np.sin(2.0 * np.pi * np.cumsum(f_stone) / SR) * np.minimum(1.0, t / 0.0008) * np.exp(-t * 76.0) * 1.15
+    stone_grit = fft_bandpass(pn, 180.0, 1380.0, order=2.0) * np.minimum(1.0, t / 0.0006) * np.exp(-t * 90.0) * 0.95
+    contact_tick = fft_bandpass(wn, 1200.0, 4200.0, order=2.0) * np.minimum(1.0, t / 0.0003) * np.exp(-t * 280.0) * 0.68
+
+    # 2. Machined titanium sphere inharmonic modal partials (1420, 2680, 3890 Hz + seam doublets)
+    titanium = np.zeros(n, dtype=np.float64)
+    add_modal_burst(titanium, 0.0005, [
+        (785.0, 0.24, 62.0),
+        (1420.0, 0.64, 25.0),
+        (1433.0, 0.22, 29.0),
+        (2680.0, 0.54, 31.0),
+        (2697.0, 0.20, 35.0),
+        (3890.0, 0.40, 42.0),
+    ], rng)
+    # Subtle micro-chatter second contact as heavy sphere settles on marble (+31 ms)
+    add_modal_burst(titanium, 0.031, [
+        (1424.0, 0.16, 48.0),
+        (2686.0, 0.12, 58.0),
+        (3896.0, 0.09, 72.0),
+    ], rng)
+
+    mix = soft_clip(stone_thud + stone_grit + contact_tick + titanium * 0.92, 1.30)
+    mix = fft_bandpass(mix, 55.0, 4800.0, order=2.4)
+    mix = temple_reverb(mix, rt60=0.28, wet=0.10, predelay_ms=6.0, bright=2800.0, seed=4205)
+    write_wav("thermal_detonator_bounce", _clean_v1220_edges(mix, 0.4, 22.0), peak_db=-1.6)
+
+
+def gen_thermal_detonator_beep() -> None:
+    """Iconic Star Wars Thermal Detonator ominous dual-harmonic pulse (540 + 810 Hz FM growl + crisp envelope; pitch-shifted in code)."""
+    dur = 0.140
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4206)
+    pn = pink_noise(n, rng)
+
+    # Taut sci-fi emitter pulse envelope (crisp 2.2 ms attack, solid hold to ~88 ms, controlled decay)
+    atk = np.minimum(1.0, t / 0.0022)
+    rel = np.where(t < 0.088, 1.0, np.exp(-(t - 0.088) * 52.0))
+    # Subtle pulsing mechanical modulation inside the hold
+    shimmer = 0.90 + 0.10 * np.sin(2.0 * np.pi * 45.0 * t)
+    env = atk * rel * shimmer
+
+    # Sub-harmonic FM growl modulator at 135 Hz (540/4 = 810/6 = 135 Hz) + slight pitch warble
+    warble = 1.0 + 0.0045 * np.sin(2.0 * np.pi * 28.0 * t)
+    fm_idx = 0.26 + 0.24 * np.exp(-t * 28.0)
+    fm_mod = np.sin(2.0 * np.pi * 135.0 * t)
+    ph_540 = 2.0 * np.pi * np.cumsum(540.0 * warble) / SR + fm_idx * fm_mod
+    ph_810 = 2.0 * np.pi * np.cumsum(810.0 * warble) / SR + (fm_idx * 1.15) * fm_mod
+    ph_270 = 2.0 * np.pi * np.cumsum(270.0 * warble) / SR + (fm_idx * 0.45) * fm_mod
+
+    tone = (
+        0.68 * np.sin(ph_540)
+        + 0.48 * np.sin(ph_810 + 0.35)
+        + 0.24 * np.sin(ph_270)
+        + 0.14 * np.sin(ph_540 * 2.0 + 0.7)
+    ) * env
+
+    # Micro electronic relay switch tick at onset & off-edge (hardware emitter feel)
+    tick_on = fft_bandpass(pn, 620.0, 2250.0, order=2.0) * np.exp(-t * 260.0) * np.minimum(1.0, t / 0.0004) * 0.30
+    t_off = np.maximum(0.0, t - 0.088)
+    tick_off = fft_bandpass(pn, 550.0, 1900.0, order=2.0) * np.exp(-t_off * 240.0) * (t >= 0.088) * 0.16
+
+    mix = soft_clip(tone + tick_on + tick_off, 1.55, asym=0.05)
+    # Keep upper spectrum restrained so upward pitch-shifting near fuse=0 stays ominous, never shrill
+    mix = fft_bandpass(mix, 135.0, 2550.0, order=2.6)
+    write_wav("thermal_detonator_beep", fade_edges(mix, 1.2, 16.0), peak_db=-1.8)
+
+
+def gen_thermal_detonator_explode() -> None:
+    """Authentic Star Wars Thermal Detonator blast: 55 ms vacuum-suck implosion (180->45 Hz) into seismic concussive boom & shrapnel."""
+    dur = 1.65
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4207)
+    pn = pink_noise(n, rng)
+    bn = brown_noise(n, rng)
+    wn = rng.standard_normal(n)
+
+    # 1. 55 ms vacuum-suck bass implosion sweep (180 -> 45 Hz) + inward suction rush
+    t_imp = 0.055
+    u_imp = np.clip(t / t_imp, 0.0, 1.0)
+    imp_choke = np.clip((t_imp - t) / 0.0026, 0.0, 1.0) * (t < t_imp)
+    f_imp = 45.0 + 135.0 * ((1.0 - u_imp) ** 1.40)
+    ph_imp = 2.0 * np.pi * np.cumsum(f_imp) / SR
+    imp_sub = (0.76 * np.sin(ph_imp) + 0.32 * np.sin(ph_imp * 2.0)) * (u_imp ** 1.35) * imp_choke * 1.15
+    imp_suck = time_varying_bandpass(pn, 1550.0 * (1.0 - 0.80 * u_imp) + 220.0, q=1.7) * (u_imp ** 1.65) * imp_choke * 0.95
+
+    # 2. MASSIVE seismic sub-bass concussive blast at t = 0.056 s (38..110 Hz punch)
+    t_det = 0.056
+    ct = np.maximum(0.0, t - t_det)
+    dg = (t >= t_det).astype(np.float64)
+    f_boom = 38.0 + 72.0 * np.exp(-ct * 13.5)
+    ph_boom = 2.0 * np.pi * np.cumsum(f_boom) / SR
+    # Immediate sledgehammer detonation peak at t=0.058..0.090s, decaying smoothly into seismic roll
+    sub_env = np.minimum(1.0, ct / 0.0022) * (0.78 * np.exp(-ct * 6.8) + 0.32 * np.exp(-ct * 2.15)) * dg
+    sub_blast = soft_clip(
+        (0.86 * np.sin(ph_boom) + 0.38 * np.sin(ph_boom * 1.99) + 0.16 * np.sin(ph_boom * 2.97)),
+        1.85, asym=0.05,
+    ) * sub_env
+
+    # 3. Visceral detonation crack transient + rich broadband shaped shockwave roar (amplitude-controlled before envelope)
+    flash_raw = fft_bandpass(wn, 200.0, 3800.0, order=1.8)
+    flash_raw /= max(1e-6, float(np.std(flash_raw)))
+    flash = soft_clip(flash_raw * 0.55, 1.35) * np.minimum(1.0, ct / 0.0008) * np.exp(-ct * 36.0) * dg * 1.35
+
+    roar_f = 1400.0 * np.exp(-ct * 4.2) + 160.0
+    roar_raw = time_varying_bandpass(pn, roar_f, q=0.88)
+    roar_raw /= max(1e-6, float(np.std(roar_raw)))
+    shock_roar = soft_clip(roar_raw * 0.52, 1.45) * np.minimum(1.0, ct / 0.0035) * np.exp(-ct * 2.75) * dg * 1.05
+
+    mid_raw = fft_bandpass(pn, 180.0, 1450.0, order=1.8)
+    mid_raw /= max(1e-6, float(np.std(mid_raw)))
+    mid_blast = soft_clip(mid_raw * 0.50, 1.35) * np.minimum(1.0, ct / 0.0025) * np.exp(-ct * 5.2) * dg * 0.95
+
+    seis_raw = fft_bandpass(bn, 32.0, 150.0, order=2.4)
+    seis_raw /= max(1e-6, float(np.std(seis_raw)))
+    seismic_tail = soft_clip(seis_raw * 0.55, 1.6) * np.minimum(1.0, ct / 0.006) * np.exp(-ct * 2.35) * dg * 0.68
+
+    # 4. Warm filtered plasma crackle (0.06..0.92 s)
+    crackle_lfo = fft_bandpass(rng.standard_normal(n), 3.0, 28.0, order=2.0)
+    crackle_mod = np.clip(0.55 + 0.75 * np.tanh(crackle_lfo * 1.8), 0.0, 1.4)
+    plasma_raw = fft_bandpass(pn, 540.0, 2850.0, order=2.0)
+    plasma_raw /= max(1e-6, float(np.std(plasma_raw)))
+    plasma_bed = plasma_raw * crackle_mod * np.minimum(1.0, ct / 0.008) * np.exp(-ct * 3.1) * dg * 0.24
+    plasma_pops = np.zeros(n, dtype=np.float64)
+    for pt in rng.uniform(0.065, 0.88, size=42):
+        i0 = int(pt * SR)
+        plen = int(SR * rng.uniform(0.005, 0.018))
+        if i0 + plen >= n:
+            continue
+        tp = np.arange(plen) / SR
+        fc = float(rng.uniform(620.0, 2600.0))
+        decay = float(rng.uniform(140.0, 360.0))
+        amp = float(rng.uniform(0.14, 0.36)) * math.exp(-(pt - t_det) * 2.5)
+        burst = (0.45 * np.sin(2.0 * np.pi * fc * tp) + 0.55 * pn[i0:i0 + plen]) * np.exp(-tp * decay) * np.minimum(1.0, tp / 0.0006)
+        plasma_pops[i0:i0 + plen] += burst * amp
+    plasma_pops = fft_bandpass(plasma_pops, 480.0, 2950.0, order=2.0)
+
+    # 5. Falling marble rubble & metallic shrapnel tail (0.22..1.54 s)
+    debris = np.zeros(n, dtype=np.float64)
+    for dt_hit in rng.uniform(0.24, 1.44, size=18):
+        i0 = int(dt_hit * SR)
+        dlen = int(SR * rng.uniform(0.018, 0.055))
+        if i0 + dlen >= n:
+            continue
+        td = np.arange(dlen) / SR
+        amp = float(rng.uniform(0.10, 0.26)) * math.exp(-(dt_hit - 0.22) * 1.55)
+        f_ch = float(rng.uniform(110.0, 280.0))
+        chunk = (
+            0.55 * np.sin(2.0 * np.pi * f_ch * td) * np.exp(-td * 58.0)
+            + 0.45 * pn[i0:i0 + dlen] * np.exp(-td * 76.0)
+        ) * np.minimum(1.0, td / 0.001)
+        debris[i0:i0 + dlen] += chunk * amp
+    debris = fft_bandpass(debris, 85.0, 1050.0, order=2.0)
+    shrapnel = np.zeros(n, dtype=np.float64)
+    for st_hit in rng.uniform(0.26, 1.38, size=10):
+        base_f = float(rng.uniform(1350.0, 2450.0))
+        amp = float(rng.uniform(0.04, 0.10)) * math.exp(-(st_hit - 0.24) * 1.65)
+        add_modal_burst(shrapnel, st_hit, [
+            (base_f, amp, 58.0),
+            (base_f * 1.78, amp * 0.55, 84.0),
+        ], rng)
+
+    mix = (
+        imp_sub * 0.65 + imp_suck * 0.48
+        + sub_blast * 1.65
+        + flash * 1.25
+        + shock_roar * 0.95
+        + mid_blast * 0.85
+        + seismic_tail * 0.72
+        + plasma_bed + plasma_pops * 0.55
+        + debris * 0.48 + shrapnel * 0.42
+    )
+    # Keep headroom into soft_clip so the detonation impact hits peak immediately after the 55 ms implosion
+    mix = soft_clip(mix * 0.36, 1.35)
+    mix = fft_bandpass(mix, 28.0, 4200.0, order=2.4)
+    mix = temple_reverb(mix, rt60=1.18, wet=0.22, predelay_ms=16.0, bright=1850.0, seed=4207)
+    # Strictly <= -0.8 dBFS (-1.0 dBFS ceiling, zero digital clipping)
+    write_wav("thermal_detonator_explode", _clean_v1220_edges(mix, 2.0, 85.0), peak_db=-1.0)
+
+
+def gen_scan_dart_ping() -> None:
+    """Tactile launcher thwip followed by deep atmospheric Star Wars holographic recon sonar sweep (260->780->340 Hz + shimmer)."""
+    dur = 0.90
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4208)
+    pn = pink_noise(n, rng)
+    bn = brown_noise(n, rng)
+
+    # 1. Tactile dart-launcher pneumatic thwip (0..82 ms)
+    latch = _steel_click(n, t, 0.002, rng, body_hz=470.0, weight=0.62, dry_decay=165.0)
+    f_kick = 62.0 + 82.0 * np.exp(-t * 68.0)
+    kick = np.sin(2.0 * np.pi * np.cumsum(f_kick) / SR) * np.minimum(1.0, t / 0.001) * np.exp(-t * 54.0) * 0.58
+    thwip_f = 310.0 + 1280.0 * np.exp(-t * 46.0)
+    thwip = time_varying_bandpass(pn, thwip_f, q=1.75) * np.minimum(1.0, t / 0.002) * np.exp(-t * 34.0) * 0.92
+
+    # 2. Holographic recon sonar sweep (0.074..0.88 s): smooth 260 -> 780 -> 340 Hz curve
+    t0 = 0.074
+    ts = np.maximum(0.0, t - t0)
+    sg = (t >= t0).astype(np.float64)
+    us = np.clip(ts / 0.78, 0.0, 1.0)
+    peak_u = 0.34
+    sweep_f = np.where(
+        us < peak_u,
+        260.0 + 520.0 * (0.5 - 0.5 * np.cos(np.pi * us / peak_u)),
+        340.0 + 440.0 * (0.5 + 0.5 * np.cos(np.pi * (us - peak_u) / (1.0 - peak_u))),
+    )
+
+    sonar_env = np.minimum(1.0, ts / 0.028) * np.exp(-ts * 2.55) * sg
+    holo_pulse = 0.88 + 0.12 * np.sin(2.0 * np.pi * 11.5 * ts)
+
+    # Sweeping resonant filter over textured air + subtle low holo-pulse train
+    pulse_src = pn * 0.78 + 0.22 * np.tanh(np.sin(2.0 * np.pi * 65.0 * ts) * 2.4)
+    res_sweep = time_varying_bandpass(pulse_src, sweep_f, q=3.8) * sonar_env * holo_pulse * 1.15
+
+    # Deep tracking tonal sonar core + warm sub-octave
+    ph_main = 2.0 * np.pi * np.cumsum(sweep_f) / SR
+    ph_sub = 2.0 * np.pi * np.cumsum(sweep_f * 0.5) / SR
+    sonar_core = (0.58 * np.sin(ph_main) + 0.34 * np.sin(ph_sub + 0.4)) * sonar_env * holo_pulse * 0.78
+
+    # Clean holographic harmonic shimmer tail (blooms slightly after sweep apex, zero harsh whine)
+    shimmer_env = np.minimum(1.0, np.maximum(0.0, ts - 0.08) / 0.12) * np.exp(-ts * 2.1) * sg
+    ph_5th_a = 2.0 * np.pi * np.cumsum(sweep_f * 1.5 - 2.5) / SR
+    ph_5th_b = 2.0 * np.pi * np.cumsum(sweep_f * 1.5 + 2.5) / SR
+    ph_oct = 2.0 * np.pi * np.cumsum(sweep_f * 2.0) / SR
+    shimmer = (
+        0.34 * np.sin(ph_5th_a)
+        + 0.34 * np.sin(ph_5th_b + 1.1)
+        + 0.18 * np.sin(ph_oct + 0.5)
+    ) * shimmer_env * 0.46
+
+    # Deep atmospheric sub-bed under the scan pulse
+    sub_bed = fft_bandpass(bn, 42.0, 185.0, order=2.2) * sonar_env * 0.48
+
+    mix = soft_clip(latch + kick + thwip + res_sweep + sonar_core + shimmer + sub_bed, 1.25)
+    mix = fft_bandpass(mix, 44.0, 2900.0, order=2.4)
+    mix = temple_reverb(mix, rt60=0.72, wet=0.22, predelay_ms=14.0, bright=2050.0, seed=4208)
+    write_wav("scan_dart_ping", fade_edges(mix, 1.5, 55.0), peak_db=-1.4)
+
+
+def _ptt_squelch(n: int, t: np.ndarray, t0: float, rng: np.random.Generator, dur_s: float = 0.022, gain: float = 0.65, bright_hi: float = 2350.0) -> np.ndarray:
+    """Authentic military Push-To-Talk helmet-comm squelch burst + micro transceiver detent click."""
+    dt = np.maximum(0.0, t - t0)
+    mask = ((t >= t0) & (t <= t0 + dur_s)).astype(np.float64)
+    wn = rng.standard_normal(n)
+    pn = pink_noise(n, rng)
+    # Sharp PTT carrier open/close static burst strictly inside comm bandwidth
+    burst_env = np.minimum(1.0, dt / 0.0012) * np.clip((dur_s - dt) / 0.0045, 0.0, 1.0) * mask
+    static_burst = fft_bandpass(wn, 540.0, bright_hi, order=2.6) * burst_env * 0.85
+    # Crisp micro PTT switch click
+    click = fft_bandpass(pn, 620.0, 2200.0, order=2.2) * np.exp(-dt * 280.0) * (t >= t0) * 0.72
+    return (static_burst + click) * gain
+
+
+def _clone_voice_cadence(
+    n: int,
+    t: np.ndarray,
+    rng: np.random.Generator,
+    syllables: list[tuple[float, float, float, float, float, float, float, float]],
+) -> np.ndarray:
+    """Formant-shaped synthetic Clone helmet-comm speech cadence (zero cheesy TTS — gravelly 501st radio harmonics).
+
+    Each syllable tuple: (t_start, t_end, f0_start, f0_end, f1_start, f1_end, f2_start, f2_end).
+    """
+    pn = pink_noise(n, rng)
+    wn = rng.standard_normal(n)
+    # Continuous pitch & formant trajectories across the utterance
+    f0 = np.full(n, 122.0, dtype=np.float64)
+    f1 = np.full(n, 520.0, dtype=np.float64)
+    f2 = np.full(n, 1250.0, dtype=np.float64)
+    amp_env = np.zeros(n, dtype=np.float64)
+    consonants = np.zeros(n, dtype=np.float64)
+
+    for t_a, t_b, p_a, p_b, f1_a, f1_b, f2_a, f2_b in syllables:
+        i_a = max(0, min(n, int(t_a * SR)))
+        i_b = max(0, min(n, int(t_b * SR)))
+        if i_b <= i_a + 4:
+            continue
+        seg_n = i_b - i_a
+        u = np.linspace(0.0, 1.0, seg_n)
+        f0[i_a:i_b] = p_a + (p_b - p_a) * u
+        f1[i_a:i_b] = f1_a + (f1_b - f1_a) * u
+        f2[i_a:i_b] = f2_a + (f2_b - f2_a) * u
+        # Asymmetric natural speech syllable envelope (quick consonant attack, warm vowel body, crisp release)
+        s_env = (np.minimum(1.0, u / 0.14) ** 0.85) * (np.minimum(1.0, (1.0 - u) / 0.24) ** 1.1)
+        amp_env[i_a:i_b] = np.maximum(amp_env[i_a:i_b], s_env)
+        # Brief consonant plosive/fricative onset burst (14 ms)
+        dt_c = np.maximum(0.0, t - t_a)
+        c_mask = (t >= t_a).astype(np.float64)
+        consonants += fft_bandpass(wn, 950.0, 2320.0, order=2.0) * np.exp(-dt_c * 175.0) * c_mask * 0.28
+
+    # Natural organic glottal jitter so vocal cord harmonics never sound robotic/flat
+    jitter = 1.0 + 0.012 * fft_bandpass(rng.standard_normal(n), 4.0, 26.0, order=2.0)
+    ph = 2.0 * np.pi * np.cumsum(f0 * jitter) / SR
+    glottal = np.zeros(n, dtype=np.float64)
+    for k in range(1, 17):
+        glottal += (1.0 / (k ** 1.32)) * np.sin(k * ph + k * 0.35)
+    glottal = soft_clip(glottal, 1.45, asym=0.08)
+
+    # Mix subtle husky breath aspiration into the glottal source
+    src = (glottal * 0.82 + pn * 0.22) * amp_env
+
+    # Three-formant male vocal tract filter bank
+    v_f1 = time_varying_bandpass(src, f1, q=3.4) * 0.88
+    v_f2 = time_varying_bandpass(src, f2, q=4.2) * 0.72
+    v_f3 = fft_bandpass(src, 2050.0, 2400.0, order=2.6) * 0.26
+    return v_f1 + v_f2 + v_f3 + consonants
+
+
+def _clone_radio_channel(x: np.ndarray, rng: np.random.Generator, drive: float = 2.1, noise_floor: float = 0.045) -> np.ndarray:
+    """Republic 501st Phase II helmet comm-link channel: 380-2450 Hz bandpass + mild radio saturation + static bed."""
+    # Pre-bandpass strictly to military comm-link spectrum (removes 110-150 Hz fundamental for true gravelly radio sound!)
+    band = fft_bandpass(x, 390.0, 2420.0, order=3.4)
+    # Subtle continuous helmet transceiver carrier hiss strictly inside radio bandwidth
+    carrier_hiss = fft_bandpass(pink_noise(x.size, rng), 460.0, 2380.0, order=2.4) * noise_floor
+    # Mild asymmetric radio preamp saturation
+    sat = soft_clip(band + carrier_hiss, drive=drive, asym=0.07)
+    # Post-saturation bandpass keeps all intermodulation distortion cleanly inside 380-2450 Hz
+    return fft_bandpass(sat, 390.0, 2420.0, order=3.2)
+
+
+def gen_clone_comm_spotted() -> None:
+    """501st Helmet-Comm: crisp double-pip radio alert + urgent low-mid 2-syllable cadence + closing squelch static."""
+    dur = 0.36
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4209)
+
+    # 1. Opening PTT squelch
+    ptt_open = _ptt_squelch(n, t, 0.002, rng, dur_s=0.020, gain=0.72)
+
+    # 2. Crisp tactical double-pip radio alert (1120 Hz -> 1360 Hz, 18 ms each, spaced 28 ms)
+    pips = np.zeros(n, dtype=np.float64)
+    for t_p, fp in ((0.018, 1120.0), (0.046, 1360.0)):
+        dt = np.maximum(0.0, t - t_p)
+        env = np.minimum(1.0, dt / 0.0015) * np.clip((0.019 - dt) / 0.0035, 0.0, 1.0) * (t >= t_p) * (t <= t_p + 0.019)
+        pips += (0.82 * np.sin(2.0 * np.pi * fp * dt) + 0.18 * np.sin(2.0 * np.pi * (fp * 1.5) * dt)) * env * 0.42
+
+    # 3. Urgent low-mid 2-syllable helmet-comm burst ("Con-tact!" cadence)
+    voice = _clone_voice_cadence(n, t, rng, [
+        (0.086, 0.174, 132.0, 146.0, 560.0, 490.0, 1220.0, 1480.0),
+        (0.184, 0.284, 142.0, 118.0, 620.0, 470.0, 1140.0, 1360.0),
+    ])
+
+    # 4. Closing PTT squelch static
+    ptt_close = _ptt_squelch(n, t, 0.296, rng, dur_s=0.046, gain=0.78)
+
+    mix = _clone_radio_channel(ptt_open + pips + voice * 1.15 + ptt_close, rng, drive=2.15, noise_floor=0.048)
+    write_wav("clone_comm_spotted", fade_edges(mix, 1.5, 18.0), peak_db=-1.8)
+
+
+def gen_clone_comm_grenade() -> None:
+    """501st Helmet-Comm: sharp warning comm-chirp + rapid 3-pulse tactical burst + PTT click."""
+    dur = 0.40
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4210)
+
+    # 1. Opening PTT squelch
+    ptt_open = _ptt_squelch(n, t, 0.002, rng, dur_s=0.018, gain=0.70)
+
+    # 2. Sharp warning comm-chirp (880 -> 1480 Hz over 40 ms)
+    t_ch = 0.015
+    dt_ch = np.maximum(0.0, t - t_ch)
+    u_ch = np.clip(dt_ch / 0.042, 0.0, 1.0)
+    ch_mask = ((t >= t_ch) & (t <= t_ch + 0.042)).astype(np.float64)
+    f_ch = 880.0 + 600.0 * (u_ch ** 1.3)
+    ch_env = np.minimum(1.0, dt_ch / 0.002) * np.clip((0.042 - dt_ch) / 0.006, 0.0, 1.0) * ch_mask
+    chirp = np.sin(2.0 * np.pi * np.cumsum(f_ch) / SR) * ch_env * 0.48
+
+    # 3. Rapid 3-pulse urgent tactical burst ("Frag out! Clear!" cadence)
+    voice = _clone_voice_cadence(n, t, rng, [
+        (0.076, 0.148, 138.0, 150.0, 600.0, 520.0, 1280.0, 1540.0),
+        (0.158, 0.232, 148.0, 154.0, 540.0, 620.0, 1460.0, 1220.0),
+        (0.244, 0.326, 144.0, 120.0, 580.0, 460.0, 1180.0, 1380.0),
+    ])
+
+    # 4. Closing PTT squelch + crisp mechanical click
+    ptt_close = _ptt_squelch(n, t, 0.338, rng, dur_s=0.044, gain=0.82)
+
+    mix = _clone_radio_channel(ptt_open + chirp + voice * 1.18 + ptt_close, rng, drive=2.25, noise_floor=0.052)
+    write_wav("clone_comm_grenade", fade_edges(mix, 1.5, 18.0), peak_db=-1.6)
+
+
+def gen_clone_comm_overheat() -> None:
+    """501st Helmet-Comm: short muted helmet-comm static hiss + crisp mechanical comm-beep."""
+    dur = 0.32
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4211)
+    pn = pink_noise(n, rng)
+
+    # 1. Opening muted PTT squelch
+    ptt_open = _ptt_squelch(n, t, 0.002, rng, dur_s=0.022, gain=0.65, bright_hi=2150.0)
+
+    # 2. Short muted helmet-comm static hiss with slight pressurized carrier flutter (0.018..0.195 s)
+    hiss_env = np.minimum(1.0, np.maximum(0.0, t - 0.015) / 0.012) * np.exp(-np.maximum(0.0, t - 0.055) * 10.5) * (t >= 0.015)
+    hiss_mod = 0.80 + 0.20 * np.sin(2.0 * np.pi * 32.0 * t)
+    hiss = fft_bandpass(pn, 520.0, 2180.0, order=2.4) * hiss_env * hiss_mod * 0.78
+
+    # Subtle terse 1-syllable helmet breath/grunt behind the hiss
+    grunt = _clone_voice_cadence(n, t, rng, [
+        (0.042, 0.145, 116.0, 102.0, 480.0, 430.0, 1080.0, 980.0),
+    ]) * 0.45
+
+    # 3. Crisp mechanical comm status beep (two-step hardware tone 960 -> 720 Hz + relay tick)
+    t_b1 = 0.168
+    dt1 = np.maximum(0.0, t - t_b1)
+    b1_env = np.minimum(1.0, dt1 / 0.0015) * np.clip((0.036 - dt1) / 0.005, 0.0, 1.0) * (t >= t_b1) * (t <= t_b1 + 0.036)
+    t_b2 = 0.208
+    dt2 = np.maximum(0.0, t - t_b2)
+    b2_env = np.minimum(1.0, dt2 / 0.0015) * np.clip((0.044 - dt2) / 0.007, 0.0, 1.0) * (t >= t_b2) * (t <= t_b2 + 0.044)
+    comm_beep = (
+        (0.78 * np.sin(2.0 * np.pi * 960.0 * dt1) + 0.22 * np.sin(2.0 * np.pi * 1440.0 * dt1)) * b1_env
+        + (0.78 * np.sin(2.0 * np.pi * 720.0 * dt2) + 0.22 * np.sin(2.0 * np.pi * 1080.0 * dt2)) * b2_env
+    ) * 0.56
+    relay = _steel_click(n, t, t_b1, rng, body_hz=640.0, weight=0.45, dry_decay=190.0)
+
+    # 4. Closing PTT squelch click
+    ptt_close = _ptt_squelch(n, t, 0.264, rng, dur_s=0.038, gain=0.68, bright_hi=2150.0)
+
+    mix = _clone_radio_channel(ptt_open + hiss + grunt + comm_beep + relay + ptt_close, rng, drive=1.95, noise_floor=0.055)
+    write_wav("clone_comm_overheat", fade_edges(mix, 1.5, 16.0), peak_db=-2.0)
+
+
+def gen_clone_comm_kill() -> None:
+    """501st Helmet-Comm: calm low-mid confirmation squelch click + brief descending affirmative comm cadence."""
+    dur = 0.34
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(4212)
+
+    # 1. Calm low-mid confirmation squelch click + subtle single steady confirmation pip (860 Hz)
+    ptt_open = _ptt_squelch(n, t, 0.002, rng, dur_s=0.020, gain=0.62, bright_hi=2100.0)
+    t_pip = 0.018
+    dt_p = np.maximum(0.0, t - t_pip)
+    pip_env = np.minimum(1.0, dt_p / 0.0018) * np.clip((0.022 - dt_p) / 0.005, 0.0, 1.0) * (t >= t_pip) * (t <= t_pip + 0.022)
+    pip = (0.84 * np.sin(2.0 * np.pi * 860.0 * dt_p) + 0.16 * np.sin(2.0 * np.pi * 1290.0 * dt_p)) * pip_env * 0.34
+
+    # 2. Brief descending affirmative comm cadence ("Got one" / "Target down" calm register 126 -> 102 Hz)
+    voice = _clone_voice_cadence(n, t, rng, [
+        (0.056, 0.148, 126.0, 116.0, 520.0, 480.0, 1200.0, 1120.0),
+        (0.160, 0.266, 114.0, 100.0, 490.0, 440.0, 1100.0, 1020.0),
+    ])
+
+    # 3. Clean closing PTT squelch tail
+    ptt_close = _ptt_squelch(n, t, 0.278, rng, dur_s=0.044, gain=0.68, bright_hi=2150.0)
+
+    mix = _clone_radio_channel(ptt_open + pip + voice * 1.12 + ptt_close, rng, drive=1.95, noise_floor=0.042)
+    write_wav("clone_comm_kill", fade_edges(mix, 1.5, 18.0), peak_db=-1.9)
+
+
+def generate_v1220_pack() -> None:
+    """Synthesize ONLY the 12 Battlefront II (2017) Trooper Combat & Tactical SFX WAVs (v1.22.0)."""
+    print("=== Order 66: Battlefront II (2017) Trooper Combat & Tactical SFX Pack (v1.22.0) ===")
+    gen_hitmarker_body()
+    gen_hitmarker_headshot()
+    gen_kill_confirm()
+    gen_thermal_detonator_throw()
+    gen_thermal_detonator_bounce()
+    gen_thermal_detonator_beep()
+    gen_thermal_detonator_explode()
+    gen_scan_dart_ping()
+    gen_clone_comm_spotted()
+    gen_clone_comm_grenade()
+    gen_clone_comm_overheat()
+    gen_clone_comm_kill()
+    print("=== [DONE] All 12 v1.22.0 Trooper Combat & Tactical SFX WAVs synthesized! ===")
+
+
 def main() -> None:
-    print("=== Order 66: Deep Bass & Mechanical Cinema Audio Synthesizer (v1.19.1) ===")
+    parser = argparse.ArgumentParser(description="Order 66 Cinema SFX Synthesizer")
+    parser.add_argument(
+        "--only-v1220",
+        action="store_true",
+        help="Generate ONLY the 12 v1.22.0 Battlefront II Trooper Combat & Tactical WAVs (preserves existing v1.19.1 WAVs).",
+    )
+    args = parser.parse_args()
+
+    if args.only_v1220:
+        generate_v1220_pack()
+        return
+
+    print("=== Order 66: Deep Bass & Mechanical Cinema Audio Synthesizer (v1.19.1 + v1.22.0) ===")
     gen_force_push_charge()
     gen_force_push_release(1)
     gen_force_push_release(2)
@@ -966,7 +1609,8 @@ def main() -> None:
     gen_victory_jedi()
     gen_victory_trooper()
     gen_temple_ambient_theme()
-    print("=== [DONE] All 27 deep & mechanical Cinema SFX WAVs synthesized! ===")
+    print("=== [DONE] All 27 v1.19.1 Cinema SFX WAVs synthesized! ===")
+    generate_v1220_pack()
 
 
 if __name__ == "__main__":

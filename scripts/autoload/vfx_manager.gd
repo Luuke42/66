@@ -6,6 +6,8 @@ const FLASH_POOL_SIZE := 8
 const FLASH_POOL_SIZE_MOBILE := 3
 const SCORCH_POOL_SIZE := 84
 const SCORCH_POOL_SIZE_MOBILE := 36
+const BLASTER_SCORCH_POOL_SIZE := 72
+const BLASTER_SCORCH_POOL_SIZE_MOBILE := 30
 const MAX_ARMOR_SCORCHES_PER_ACTOR := 6
 
 var _force_shader: Shader
@@ -19,11 +21,18 @@ var _ember_bed_mesh: ArrayMesh
 var _smoke_shader: Shader
 var _spark_shader: Shader
 var _scorch_shader: Shader
+var _blaster_scorch_shader: Shader
+var _scan_reveal_shader: Shader
 var _scorch_quad_mesh: QuadMesh
 var _armor_scorch_mesh: ArrayMesh
 var _scorch_pool: Array[Dictionary] = []
 var _scorch_idx: int = 0
 var _scorch_parent: Node = null
+var _blaster_scorch_pool: Array[Dictionary] = []
+var _blaster_scorch_idx: int = 0
+var _blaster_scorch_parent: Node = null
+var _total_blaster_scorches_spawned: int = 0
+var _scan_reveals: Array[Dictionary] = []
 var _armor_scorches: Array[Dictionary] = []
 var _actor_armor_scorches: Dictionary = {}
 var _total_world_scorches_spawned: int = 0
@@ -55,6 +64,10 @@ func _ready() -> void:
 		_spark_shader = load("res://assets/shaders/soft_spark_particle.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/saber_scorch_mark.gdshader"):
 		_scorch_shader = load("res://assets/shaders/saber_scorch_mark.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/blaster_scorch_mark.gdshader"):
+		_blaster_scorch_shader = load("res://assets/shaders/blaster_scorch_mark.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/scan_reveal_outline.gdshader"):
+		_scan_reveal_shader = load("res://assets/shaders/scan_reveal_outline.gdshader")
 
 
 func _ensure_spark_pool(parent: Node) -> void:
@@ -120,6 +133,8 @@ func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count
 		return
 	var parent := get_tree().current_scene
 	if parent == null or not parent.is_inside_tree():
+		parent = get_tree().root
+	if parent == null or not parent.is_inside_tree():
 		return
 	_ensure_spark_pool(parent)
 	if _spark_pool.is_empty():
@@ -164,6 +179,8 @@ func _process(delta: float) -> void:
 			var k := clampf(timer / dur, 0.0, 1.0)
 			light.light_energy = float(entry.get("peak_energy", 6.5)) * k * k
 	_tick_saber_scorch_marks(delta)
+	_tick_blaster_scorch_marks(delta)
+	_tick_scan_reveals(delta)
 
 
 func _ensure_flash_pool(parent: Node) -> void:
@@ -1230,4 +1247,371 @@ func get_active_scorch_counts() -> Dictionary:
 		"active_armor": active_armor,
 		"total_world": _total_world_scorches_spawned,
 		"total_armor": _total_armor_scorches_spawned,
+		"active_blaster": get_active_blaster_scorch_count(),
+		"total_blaster": _total_blaster_scorches_spawned,
 	}
+
+
+# ==============================================================================
+# BATTLEFRONT II (2017) BLASTER SCORCHES, THERMAL DETONATOR BLAST & SCAN REVEAL
+# ==============================================================================
+
+func _make_blaster_scorch_material(diameter_m: float) -> Material:
+	var glow_dur := 2.8 if diameter_m >= 0.8 else 1.85
+	var total_life := 18.0 if diameter_m >= 0.8 else 14.0
+	if _blaster_scorch_shader != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = _blaster_scorch_shader
+		sm.set_shader_parameter("bolt_color", Color(1.0, 0.48, 0.14) if diameter_m >= 0.8 else Color(0.32, 0.72, 1.0))
+		sm.set_shader_parameter("burn_age", 0.0)
+		sm.set_shader_parameter("glow_duration", glow_dur)
+		sm.set_shader_parameter("total_lifetime", total_life)
+		sm.set_shader_parameter("seed", randf_range(0.5, 97.5))
+		sm.set_shader_parameter("surface_bias", 0.006)
+		sm.render_priority = 2
+		return sm
+	var fb := StandardMaterial3D.new()
+	fb.albedo_color = Color(0.03, 0.03, 0.03, 0.88)
+	fb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fb.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return fb
+
+
+func _ensure_blaster_scorch_pool(parent: Node) -> void:
+	if _blaster_scorch_parent == parent and not _blaster_scorch_pool.is_empty():
+		var first_raw: Variant = _blaster_scorch_pool[0].get("mesh", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _blaster_scorch_pool:
+		var old_raw: Variant = entry.get("mesh", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_blaster_scorch_pool.clear()
+	_blaster_scorch_parent = parent
+	_blaster_scorch_idx = 0
+	var pool_n := BLASTER_SCORCH_POOL_SIZE_MOBILE if (OS.has_feature("android") or OS.has_feature("mobile")) else BLASTER_SCORCH_POOL_SIZE
+	var qm := _get_or_build_scorch_quad_mesh()
+	for i in pool_n:
+		var mi := MeshInstance3D.new()
+		mi.name = "PooledBlasterScorch_%d" % i
+		mi.mesh = qm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := _make_blaster_scorch_material(0.22)
+		mi.material_override = mat
+		mi.visible = false
+		parent.add_child(mi)
+		_blaster_scorch_pool.append({
+			"mesh": mi,
+			"mat": mat,
+			"active": false,
+			"age": 0.0,
+			"lifetime": 14.0,
+		})
+
+
+## Stamps a pooled circular carbonized blaster impact / thermal blast crater onto walls, floors, or props.
+func spawn_blaster_scorch_mark(
+	world_pos: Vector3,
+	surface_normal: Vector3,
+	diameter_m: float = 0.22,
+	attach_parent: Node3D = null
+) -> MeshInstance3D:
+	var scene_root := get_tree().current_scene
+	if scene_root == null or not scene_root.is_inside_tree():
+		scene_root = get_tree().root
+	if scene_root == null:
+		return null
+	_ensure_blaster_scorch_pool(scene_root)
+	if _blaster_scorch_pool.is_empty():
+		return null
+
+	var entry: Dictionary = _blaster_scorch_pool[_blaster_scorch_idx]
+	_blaster_scorch_idx = (_blaster_scorch_idx + 1) % _blaster_scorch_pool.size()
+	var raw_mi: Variant = entry.get("mesh", null)
+	var mi: MeshInstance3D = (raw_mi as MeshInstance3D) if is_instance_valid(raw_mi) else null
+	if mi == null:
+		mi = MeshInstance3D.new()
+		mi.name = "PooledBlasterScorch_Rebuilt"
+		mi.mesh = _get_or_build_scorch_quad_mesh()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var new_mat := _make_blaster_scorch_material(diameter_m)
+		mi.material_override = new_mat
+		scene_root.add_child(mi)
+		entry["mesh"] = mi
+		entry["mat"] = new_mat
+
+	var target_parent: Node = attach_parent if (attach_parent != null and is_instance_valid(attach_parent) and attach_parent.is_inside_tree()) else _blaster_scorch_parent
+	if target_parent == null or not is_instance_valid(target_parent):
+		return null
+	if mi.get_parent() != target_parent:
+		if mi.get_parent() != null:
+			mi.get_parent().remove_child(mi)
+		target_parent.add_child(mi)
+
+	var nrm := surface_normal.normalized() if surface_normal.length_squared() > 0.0001 else Vector3.UP
+	var ref := Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+	var axis_x := ref.cross(nrm).normalized()
+	var axis_y := nrm.cross(axis_x).normalized()
+	var spin := Basis(nrm, randf() * TAU)
+	var orient := (spin * Basis(axis_x, axis_y, nrm)).orthonormalized()
+	var safe_d := clampf(diameter_m, 0.12, 2.2)
+	var world_xf := Transform3D(orient.scaled_local(Vector3(safe_d, safe_d, 1.0)), world_pos + nrm * 0.007)
+	if target_parent is Node3D and target_parent != _blaster_scorch_parent:
+		mi.transform = (target_parent as Node3D).global_transform.affine_inverse() * world_xf
+	else:
+		mi.global_transform = world_xf
+
+	var is_blast := safe_d >= 0.8
+	var glow_dur := 2.9 if is_blast else 1.85
+	var total_life := 18.0 if is_blast else 14.0
+	var sm := entry.get("mat", null) as ShaderMaterial
+	if sm != null:
+		sm.set_shader_parameter("bolt_color", Color(1.0, 0.46, 0.12) if is_blast else Color(0.32, 0.72, 1.0))
+		sm.set_shader_parameter("burn_age", 0.0)
+		sm.set_shader_parameter("glow_duration", glow_dur)
+		sm.set_shader_parameter("total_lifetime", total_life)
+		sm.set_shader_parameter("seed", randf_range(0.5, 97.5))
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["lifetime"] = total_life
+	mi.visible = true
+	_total_blaster_scorches_spawned += 1
+	return mi
+
+
+func _tick_blaster_scorch_marks(delta: float) -> void:
+	for entry in _blaster_scorch_pool:
+		if not bool(entry.get("active", false)):
+			continue
+		var raw_mi: Variant = entry.get("mesh", null)
+		if not is_instance_valid(raw_mi):
+			entry["active"] = false
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi == null or mi.is_queued_for_deletion():
+			entry["active"] = false
+			continue
+		var age := float(entry["age"]) + delta
+		entry["age"] = age
+		if age >= float(entry["lifetime"]):
+			entry["active"] = false
+			mi.visible = false
+			if is_instance_valid(_blaster_scorch_parent) and mi.get_parent() != _blaster_scorch_parent:
+				if mi.get_parent() != null:
+					mi.get_parent().remove_child(mi)
+				_blaster_scorch_parent.add_child(mi)
+		else:
+			var sm := entry.get("mat", null) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("burn_age", age)
+
+
+func get_active_blaster_scorch_count() -> int:
+	var n := 0
+	for entry in _blaster_scorch_pool:
+		if bool(entry.get("active", false)):
+			n += 1
+	return n
+
+
+## Multi-layer Battlefront II Thermal Detonator plasma concussion detonation VFX.
+func spawn_thermal_detonator_blast(pos: Vector3, radius: float = 6.2) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = get_tree().root
+	if parent == null or not parent.is_inside_tree():
+		return
+	spawn_impact_flash(pos + Vector3.UP * 0.45, Color(1.0, 0.54, 0.16), 14.0, maxf(radius * 2.8, 16.0), 0.36)
+	spawn_spark_burst(pos + Vector3.UP * 0.2, Color(1.0, 0.72, 0.28), 14, Vector3.UP, 115.0)
+	spawn_force_ring(pos + Vector3.UP * 0.35, Vector3.UP, radius * 1.15)
+
+	var root := Node3D.new()
+	root.name = "ThermalDetonatorBlastVFX"
+	parent.add_child(root)
+	root.global_position = pos + Vector3.UP * 0.25
+
+	# Glowing plasma fireball shell expanding rapidly then collapsing into ember smoke
+	var core_mi := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 0.5
+	sph.height = 1.0
+	sph.radial_segments = 24
+	sph.rings = 14
+	core_mi.mesh = sph
+	core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cmat := StandardMaterial3D.new()
+	cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	cmat.albedo_color = Color(1.0, 0.62, 0.20, 0.92)
+	cmat.emission_enabled = true
+	cmat.emission = Color(1.0, 0.46, 0.12)
+	cmat.emission_energy_multiplier = 7.5
+	core_mi.material_override = cmat
+	core_mi.scale = Vector3.ONE * 0.35
+	root.add_child(core_mi)
+
+	# Expanding horizontal plasma shock ring
+	var ring_mi := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.76
+	torus.outer_radius = 1.0
+	torus.rings = 28
+	torus.ring_segments = 12
+	ring_mi.mesh = torus
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rmat.albedo_color = Color(0.52, 0.86, 1.0, 0.85)
+	rmat.emission_enabled = true
+	rmat.emission = Color(0.45, 0.82, 1.0)
+	rmat.emission_energy_multiplier = 5.5
+	ring_mi.material_override = rmat
+	ring_mi.scale = Vector3(0.4, 0.25, 0.4)
+	root.add_child(ring_mi)
+
+	var tw := root.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(core_mi, "scale", Vector3.ONE * (radius * 0.78), 0.28).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	tw.tween_property(cmat, "albedo_color:a", 0.0, 0.38).set_delay(0.06).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(ring_mi, "scale", Vector3(radius * 1.08, 0.18, radius * 1.08), 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(rmat, "albedo_color:a", 0.0, 0.42).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(root.queue_free)
+
+
+## Battlefront II expanding cyan holographic recon scan sphere / floor wave.
+func spawn_scan_pulse_ring(origin: Vector3, max_radius: float = 28.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = get_tree().root
+	if parent == null or not parent.is_inside_tree():
+		return
+	spawn_impact_flash(origin + Vector3.UP * 0.5, Color(0.22, 0.82, 1.0), 5.5, 10.0, 0.28)
+	var root := Node3D.new()
+	root.name = "ScanPulseWaveVFX"
+	parent.add_child(root)
+	root.global_position = origin
+
+	var ring_mi := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.94
+	torus.outer_radius = 1.0
+	torus.rings = 48
+	torus.ring_segments = 8
+	ring_mi.mesh = torus
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rmat.albedo_color = Color(0.20, 0.86, 1.0, 0.88)
+	rmat.emission_enabled = true
+	rmat.emission = Color(0.22, 0.88, 1.0)
+	rmat.emission_energy_multiplier = 4.6
+	ring_mi.material_override = rmat
+	ring_mi.scale = Vector3(0.6, 0.35, 0.6)
+	root.add_child(ring_mi)
+
+	var dome_mi := MeshInstance3D.new()
+	var sph := SphereMesh.new()
+	sph.radius = 1.0
+	sph.height = 2.0
+	sph.radial_segments = 32
+	sph.rings = 16
+	dome_mi.mesh = sph
+	dome_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dmat.albedo_color = Color(0.14, 0.72, 1.0, 0.16)
+	dome_mi.material_override = dmat
+	dome_mi.scale = Vector3.ONE * 0.6
+	root.add_child(dome_mi)
+
+	var tw := root.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring_mi, "scale", Vector3(max_radius, 0.25, max_radius), 1.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(rmat, "albedo_color:a", 0.0, 1.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_property(dome_mi, "scale", Vector3.ONE * max_radius, 1.15).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(dmat, "albedo_color:a", 0.0, 0.95).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(root.queue_free)
+
+
+## Highlights a scanned enemy (e.g. stealth Jedi) through walls for `duration` seconds using material_overlay.
+func apply_scan_reveal(target: Node3D, duration: float = 3.5) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	var tid := target.get_instance_id()
+	for rec in _scan_reveals:
+		if int(rec.get("id", 0)) == tid:
+			rec["remaining"] = maxf(float(rec["remaining"]), duration)
+			rec["duration"] = maxf(float(rec["duration"]), duration)
+			return
+	var overlay_mat: Material = null
+	if _scan_reveal_shader != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = _scan_reveal_shader
+		sm.set_shader_parameter("reveal_color", Color(1.0, 0.16, 0.12, 1.0))
+		sm.set_shader_parameter("reveal_strength", 1.0)
+		overlay_mat = sm
+	var meshes: Array[MeshInstance3D] = []
+	if overlay_mat != null and DisplayServer.get_name() != "headless":
+		for child in target.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi == null or mi.is_in_group("fpv_visible"):
+				continue
+			if mi.material_overlay == null:
+				mi.material_overlay = overlay_mat
+				meshes.append(mi)
+	_scan_reveals.append({
+		"id": tid,
+		"target": target,
+		"meshes": meshes,
+		"mat": overlay_mat,
+		"remaining": duration,
+		"duration": duration,
+	})
+
+
+func is_actor_scan_revealed(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	var tid := target.get_instance_id()
+	for rec in _scan_reveals:
+		if int(rec.get("id", 0)) == tid and float(rec.get("remaining", 0.0)) > 0.0:
+			return true
+	return false
+
+
+func _tick_scan_reveals(delta: float) -> void:
+	var i := _scan_reveals.size() - 1
+	while i >= 0:
+		var rec: Dictionary = _scan_reveals[i]
+		var rem := float(rec["remaining"]) - delta
+		rec["remaining"] = rem
+		var raw_t: Variant = rec.get("target", null)
+		var dead: bool = (not is_instance_valid(raw_t)) or (raw_t is Object and ("is_dead" in (raw_t as Object)) and bool((raw_t as Object).get("is_dead")))
+		if rem <= 0.0 or dead:
+			var ov_mat: Material = rec.get("mat", null) as Material
+			var meshes: Array = rec.get("meshes", [])
+			for raw_m in meshes:
+				if is_instance_valid(raw_m):
+					var mi := raw_m as MeshInstance3D
+					if mi != null and mi.material_overlay == ov_mat:
+						mi.material_overlay = null
+			_scan_reveals.remove_at(i)
+		else:
+			var sm := rec.get("mat", null) as ShaderMaterial
+			if sm != null:
+				var fade := clampf(rem / 0.65, 0.0, 1.0)
+				sm.set_shader_parameter("reveal_strength", fade)
+		i -= 1

@@ -682,6 +682,20 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 			var b_dir := b_to.normalized() if b_to.length_squared() > 0.04 else aim
 			var scatter_dir := aim.lerp(b_dir, 0.45).normalized()
 			bolt.deflect(scatter_dir, jedi, false)
+		# Classic Battlefront II / Star Wars counterplay: Force Push enemy Thermal Detonators straight back!
+		for td in jedi.get_tree().get_nodes_in_group("thermal_detonators"):
+			var det := td as Node3D
+			if det == null or not is_instance_valid(det) or not det.has_method("apply_force_push_deflect"):
+				continue
+			if str(det.get("team")) == jedi.team:
+				continue
+			var d_eval := evaluate_push_funnel(origin, aim, det.global_position, charge)
+			if not bool(d_eval["inside"]):
+				continue
+			var d_dir := (det.global_position - origin).normalized() if det.global_position.distance_squared_to(origin) > 0.04 else aim
+			var fling_dir := aim.lerp(d_dir, 0.25).normalized()
+			det.call("apply_force_push_deflect", fling_dir * (19.0 + 9.0 * charge) + Vector3.UP * 2.6, jedi)
+			affected.append(det)
 
 	VfxManager.spawn_force_push_funnel(origin, aim, eff_range, half_angle, charge)
 	AudioManager.play_3d("force_push_release", origin, -0.5)

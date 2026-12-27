@@ -16,6 +16,10 @@ const HIT_MASK := 1 | 2 | 4
 const WORLD_WALL_MASK := 1
 const DEFAULT_SPEED := 46.0
 const DEFAULT_DAMAGE := 16.0
+const HEADSHOT_MULTIPLIER := 1.8
+const HEAD_HEIGHT_STAND := 1.48
+const HEAD_HEIGHT_CROUCH := 0.92
+const HEAD_BONE_RADIUS := 0.24
 const DEFAULT_LIFETIME := 3.0
 const PERFECT_SPEED := 58.0
 const PERFECT_DAMAGE := 120.0
@@ -240,10 +244,28 @@ func _should_pass_through(col: Object) -> bool:
 	return false
 
 
+func _is_headshot_hit(target: CharacterBase, hit_pos: Vector3) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	if target.skeleton != null and is_instance_valid(target.skeleton) and target.skeleton.is_inside_tree():
+		var head_idx := target.skeleton.find_bone("Head")
+		if head_idx >= 0:
+			var head_world := (target.skeleton.global_transform * target.skeleton.get_bone_global_pose(head_idx)).origin
+			var head_center := head_world + Vector3(0.0, 0.07, 0.0)
+			if hit_pos.distance_to(head_center) <= HEAD_BONE_RADIUS or hit_pos.y >= head_world.y - 0.03:
+				return true
+			return false
+	var thresh := HEAD_HEIGHT_CROUCH if target.is_crouching else HEAD_HEIGHT_STAND
+	return hit_pos.y >= target.global_position.y + thresh
+
+
 func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 	if is_remote_visual:
 		VfxManager.spawn_spark_burst(pos + normal * 0.02, bolt_color.lerp(Color(1.0, 0.82, 0.45), 0.35), 8)
 		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 5.6, 7.0, 0.14)
+		if not (col is CharacterBase) and VfxManager.has_method("spawn_blaster_scorch_mark"):
+			var p_remote := col as PhysicsProp
+			VfxManager.call("spawn_blaster_scorch_mark", pos, normal, 0.22, p_remote if p_remote != null else null)
 		bolt_hit.emit(col as Node, pos)
 		_expire()
 		return
@@ -276,11 +298,18 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 			if res == "block":
 				deflect(compute_block_deflect_dir(pos), c, false)
 				return
-		var kb := direction * (6.0 if damage >= 50.0 else 1.6)
-		c.set_pending_damage_kind("deflect" if was_deflected else "blaster")
-		c.apply_damage(damage, shooter, pos, kb)
-		VfxManager.spawn_spark_burst(pos, bolt_color.lerp(Color(1, 1, 1), 0.35), 8)
-		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
+		var is_headshot := (not was_deflected) and _is_headshot_hit(c, pos)
+		var final_dmg := damage * (HEADSHOT_MULTIPLIER if is_headshot else 1.0)
+		var was_alive := not c.is_dead
+		var kb := direction * (6.0 if final_dmg >= 50.0 else (2.4 if is_headshot else 1.6))
+		c.set_pending_damage_kind("deflect" if was_deflected else ("headshot" if is_headshot else "blaster"))
+		c.apply_damage(final_dmg, shooter, pos, kb)
+		var is_kill := was_alive and c.is_dead
+		if shooter != null and is_instance_valid(shooter) and shooter.has_method("notify_hit_confirmed"):
+			shooter.call("notify_hit_confirmed", is_headshot, is_kill, pos)
+		var spark_col := Color(1.0, 0.84, 0.34) if is_headshot else bolt_color.lerp(Color(1, 1, 1), 0.35)
+		VfxManager.spawn_spark_burst(pos, spark_col, 13 if is_headshot else 8)
+		VfxManager.spawn_impact_flash(pos + normal * 0.18, spark_col, 7.6 if is_headshot else 6.2, 7.5, 0.15)
 		bolt_hit.emit(c, pos)
 		_expire()
 		return
@@ -289,11 +318,15 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		prop.apply_impulse(direction * 1.6, pos - prop.global_position)
 		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.82, 0.5), 8)
 		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
+		if VfxManager.has_method("spawn_blaster_scorch_mark"):
+			VfxManager.call("spawn_blaster_scorch_mark", pos, normal, 0.22, prop)
 		bolt_hit.emit(prop, pos)
 		_expire()
 		return
 	VfxManager.spawn_spark_burst(pos + normal * 0.02, Color(1.0, 0.78, 0.45), 9)
 	VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
+	if VfxManager.has_method("spawn_blaster_scorch_mark"):
+		VfxManager.call("spawn_blaster_scorch_mark", pos, normal, 0.22, null)
 	bolt_hit.emit(col as Node, pos)
 	_expire()
 

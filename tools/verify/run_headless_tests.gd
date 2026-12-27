@@ -58,6 +58,7 @@ func _run_all() -> void:
 	await _test_v1170_kyber_crystals_blade_visuals_and_scorches()
 	await _test_v1200_combat_customizer_and_polish()
 	await _test_v1210_cautious_npcs_and_balancing()
+	await _test_v1220_battlefront2_trooper_overhaul()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -4547,3 +4548,177 @@ func _test_v1210_cautious_npcs_and_balancing() -> void:
 	await process_frame
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("trooper_count", saved_tc)
+
+
+func _test_v1220_battlefront2_trooper_overhaul() -> void:
+	print("\n[36] v1.22.0 Battlefront II (2017) Trooper Overhaul (Weapons, FPV Arms, Crits, Abilities, Scorches, Audio, HUD)")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var hud_ps := load("res://scenes/ui/hud.tscn") as PackedScene
+
+	# 1. Verify all 12 new Battlefront II SFX streams load cleanly + new InputMap actions registered
+	var missing_sfx: Array[String] = []
+	for sfx_name in [
+		"hitmarker_body", "hitmarker_headshot", "kill_confirm",
+		"thermal_detonator_throw", "thermal_detonator_bounce", "thermal_detonator_beep", "thermal_detonator_explode",
+		"scan_dart_ping",
+		"clone_comm_spotted", "clone_comm_grenade", "clone_comm_overheat", "clone_comm_kill",
+	]:
+		if audio_mgr.call("get_stream", sfx_name) == null:
+			missing_sfx.append(sfx_name)
+	_assert(missing_sfx.is_empty(), "AudioManager loads all 12 v1.22.0 Battlefront II Trooper SFX", str(missing_sfx))
+	_assert(
+		InputMap.has_action("shoulder_swap") and InputMap.has_action("trooper_grenade") and InputMap.has_action("trooper_scan_dart"),
+		"InputMap registers shoulder_swap, trooper_grenade, and trooper_scan_dart actions"
+	)
+
+	# 2. Verify sculpted 3D assets exist (thermal_detonator.glb + FPV_ sculpted forearm meshes inside vr_hand_trooper_l/r.glb)
+	_assert(ResourceLoader.exists("res://assets/weapons/thermal_detonator.glb"),
+		"Sculpted Republic Class-A Thermal Detonator GLB exists and is importable")
+	var tr := trooper_ps.instantiate() as CharacterBody3D
+	tr.set("is_player_controlled", true)
+	root.add_child(tr)
+	await process_frame
+	tr.call("set_first_person", true)
+	await process_frame
+	var hand_r: Node = tr.get("_fpv_hand_r") as Node
+	var hand_l: Node = tr.get("_fpv_hand_l") as Node
+	var has_sculpted_arms := (
+		hand_r != null and bool(hand_r.call("has_sculpted_fpv_arms"))
+		and hand_l != null and bool(hand_l.call("has_sculpted_fpv_arms"))
+	)
+	_assert(has_sculpted_arms, "Trooper FPV mounts Blender-sculpted seamless corrugated sleeve, elbow guard & bicep cuff (no cylinder hack)")
+
+	# 3. Verify Battlefront II Trooper TPV camera distance (2.58m) & smooth shoulder swap
+	tr.call("set_first_person", false)
+	var cr: Node = tr.get("camera_rig") as Node
+	var tpv_d := float(cr.get("third_person_distance")) if cr != null else 0.0
+	var s0 := float(cr.call("get_shoulder_side")) if cr != null else 0.0
+	if cr != null:
+		cr.call("swap_shoulder")
+	var s1 := float(cr.call("get_shoulder_side")) if cr != null else 0.0
+	_assert(absf(tpv_d - 2.58) < 0.05 and is_equal_approx(s0, 1.0) and is_equal_approx(s1, -1.0),
+		"Trooper TPV Camera uses Battlefront II 2.58m over-shoulder framing with working shoulder_swap",
+		"dist=%.2f s0=%.1f s1=%.1f" % [tpv_d, s0, s1])
+
+	# 4. Verify 1.8x Headshot Crit multiplier + Hit Confirmation signal + Pure-Graphic HUD X-Hitmarker & Damage Arc
+	var hud := hud_ps.instantiate()
+	root.add_child(hud)
+	await process_frame
+	hud.call("bind_player", tr, "trooper")
+	var target_jedi := jedi_ps.instantiate() as CharacterBody3D
+	target_jedi.set("is_player_controlled", false)
+	root.add_child(target_jedi)
+	target_jedi.global_position = Vector3(0.0, 0.0, -8.0)
+	await physics_frame
+	var hp_before := float(target_jedi.get("health"))
+	var bolt: Node3D = bolt_script.new() as Node3D
+	root.add_child(bolt)
+	bolt.set("shooter", tr)
+	bolt.set("original_shooter", tr)
+	bolt.set("team", "trooper")
+	bolt.set("damage", 20.0)
+	bolt.set("direction", Vector3.FORWARD)
+	bolt.global_position = target_jedi.global_position + Vector3(0.0, 1.60, 0.35)
+	bolt.call("_handle_hit", target_jedi, target_jedi.global_position + Vector3(0.0, 1.60, 0.0), Vector3.BACK)
+	var hp_after_hs := float(target_jedi.get("health"))
+	var hs_dmg := hp_before - hp_after_hs
+	var hm_state: Dictionary = hud.call("get_hitmarker_state")
+	_assert(
+		absf(hs_dmg - 36.0) < 0.5 and bool(hm_state.get("active", false)) and bool(hm_state.get("headshot", false)),
+		"BlasterBolt deals 1.8x headshot crit damage (36 vs 20) and triggers pure-graphic HUD Headshot X-Hitmarker",
+		"dmg=%.1f hm=%s" % [hs_dmg, str(hm_state)]
+	)
+	# Directional incoming-damage arc + Trooper passive HP regen
+	tr.call("apply_damage", 30.0, target_jedi, tr.global_position + Vector3(0.0, 1.2, 0.0), Vector3.BACK)
+	var dmg_arc: Dictionary = hud.call("get_damage_arc_state")
+	tr.set("_hp_regen_delay", 0.0)
+	for _i in 30:
+		tr.call("_tick_trooper_hp_regen", 0.1)
+	_assert(
+		float(dmg_arc.get("alpha", 0.0)) > 0.4 and float(tr.get("health")) >= 99.5,
+		"Incoming hits drive directional crimson HUD damage arc and Trooper passive HP regen restores full health after delay",
+		"arc_alpha=%.2f hp=%.1f" % [float(dmg_arc.get("alpha", 0.0)), float(tr.get("health"))]
+	)
+
+	# 5. Verify 2-Charge Combat Roll & Recharge + Pure-Graphic Tactical HUD Strip (ZERO text labels!)
+	tr.set("stun_timer", 0.0)
+	tr.set("_roll_charges", 2)
+	tr.set("_roll_cd", 0.0)
+	tr.set("velocity", Vector3.ZERO)
+	# Simulate grounded floor via floor mesh underneath trooper for roll tests
+	var floor_b := StaticBody3D.new()
+	floor_b.collision_layer = 1
+	var fcs := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(20.0, 0.4, 20.0)
+	fcs.shape = fbox
+	floor_b.add_child(fcs)
+	root.add_child(floor_b)
+	floor_b.global_position = Vector3(0.0, -0.2, 0.0)
+	tr.global_position = Vector3(0.0, 0.05, 0.0)
+	for _f in 6:
+		await physics_frame
+	var r1 := bool(tr.call("start_roll", Vector3.FORWARD))
+	tr.call("_end_roll")
+	tr.set("_roll_cd", 0.0)
+	var r2 := bool(tr.call("start_roll", Vector3.RIGHT))
+	tr.call("_end_roll")
+	tr.set("_roll_cd", 0.0)
+	var r3_blocked := not bool(tr.call("start_roll", Vector3.LEFT))
+	tr.call("_always_tick", 1.70)
+	var recharged_1 := int((tr.call("get_tactical_state") as Dictionary).get("roll_charges", 0)) == 1
+	var tac_strip: Node = hud.find_child("TrooperTacticalStrip", true, false)
+	var strip_labels := tac_strip.find_children("*", "Label", true, false).size() if tac_strip != null else -1
+	_assert(
+		r1 and r2 and r3_blocked and recharged_1 and tac_strip != null and strip_labels == 0,
+		"Trooper has 2-charge Battlefront II Combat Roll with 1.65s recharge and zero-text TrooperTacticalStrip",
+		"r1=%s r2=%s r3blk=%s rech=%s labels=%d" % [str(r1), str(r2), str(r3_blocked), str(recharged_1), strip_labels]
+	)
+
+	# 6. Verify Thermal Detonator unblockable blast, Jedi Force Push deflect counterplay, Scan Pulse reveal & Blaster Scorch Pool
+	var det: Node3D = tr.call("throw_thermal_detonator", Vector3.FORWARD) as Node3D
+	var det_spawned := det != null and det.is_in_group("thermal_detonators")
+	var det_cd_active := float((tr.call("get_tactical_state") as Dictionary).get("grenade_cd", 0.0)) > 10.0
+	# Test Jedi Force Push counter-deflect on active Thermal Detonator!
+	if det != null:
+		det.global_position = target_jedi.global_position + Vector3(0.0, 1.2, 2.2)
+		det.call("apply_force_push_deflect", Vector3(0.0, 2.0, 20.0), target_jedi)
+	var det_flipped := det != null and str(det.get("team")) == "jedi" and bool(det.get("was_force_pushed"))
+	# Test unblockable detonation against defending Jedi (reset team back to trooper to test Jedi splash!)
+	if det != null:
+		det.set("team", "trooper")
+		det.set("thrower", tr)
+		det.global_position = target_jedi.global_position + Vector3(0.0, 0.4, 0.8)
+		target_jedi.set("is_defending", true)
+		var j_hp0 := float(target_jedi.get("health"))
+		det.call("detonate")
+		var j_hp1 := float(target_jedi.get("health"))
+		_assert(j_hp1 < j_hp0 - 40.0,
+			"Thermal Detonator splash blast breaks through held Jedi lightsaber block",
+			"hp0=%.1f hp1=%.1f" % [j_hp0, j_hp1])
+	_assert(det_spawned and det_cd_active and det_flipped,
+		"Thermal Detonator spawns cleanly with 14s cooldown and can be Force-Pushed back by Jedi",
+		"spawn=%s cd=%s flipped=%s" % [str(det_spawned), str(det_cd_active), str(det_flipped)])
+
+	# Scan Pulse reveals Jedi within 28m
+	target_jedi.global_position = Vector3(0.0, 0.0, -10.0)
+	var revealed_cnt := int(tr.call("trigger_scan_pulse"))
+	var jedi_revealed := bool(vfx_mgr.call("is_actor_scan_revealed", target_jedi))
+	var sc_before := int(vfx_mgr.call("get_active_blaster_scorch_count"))
+	vfx_mgr.call("spawn_blaster_scorch_mark", Vector3(1.0, 0.5, -2.0), Vector3.BACK, 0.24)
+	var sc_after := int(vfx_mgr.call("get_active_blaster_scorch_count"))
+	_assert(
+		revealed_cnt >= 1 and jedi_revealed and sc_after >= sc_before + 1,
+		"Tactical Scan Pulse reveals nearby Jedi (piercing stealth) and VfxManager stamps pooled blaster scorches",
+		"rev=%d is_rev=%s scorch=%d->%d" % [revealed_cnt, str(jedi_revealed), sc_before, sc_after]
+	)
+
+	hud.queue_free()
+	tr.queue_free()
+	target_jedi.queue_free()
+	floor_b.queue_free()
+	await process_frame

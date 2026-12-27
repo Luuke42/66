@@ -22,8 +22,10 @@ fade-out sleeves at the proximal end. Renders _renders/char_vr_hands_audit.png f
 
 from __future__ import annotations
 
+import argparse
 import math
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -390,6 +392,131 @@ def gen_clone_glove_textures(size: int = 512) -> tuple[Path, Path, Path]:
     r_arr = np.clip(0.72 - (h - 0.5) * 0.16, 0.58, 0.84)
     Image.fromarray(np.clip(np.round(r_arr * 255.0), 0, 255).astype(np.uint8), mode="L").save(r_p, optimize=True)
     return bc_p, n_p, r_p
+
+
+def gen_clone_bodyglove_textures(size: int = 512) -> tuple[Path, Path, Path]:
+    """Generate woven matte-satin rubberized tactical Clone bodyglove PBR maps for FPV corrugated sleeves."""
+    bc_p = TMP_DIR / "vr_clone_bodyglove_bc.png"
+    n_p = TMP_DIR / "vr_clone_bodyglove_n.png"
+    r_p = TMP_DIR / "vr_clone_bodyglove_r.png"
+    if bc_p.exists() and n_p.exists() and r_p.exists():
+        return bc_p, n_p, r_p
+
+    rng = np.random.default_rng(6646)
+    raw = rng.normal(0.0, 1.0, (size, size)).astype(np.float32)
+    fft = np.fft.rfft2(raw)
+    fy = np.fft.fftfreq(size)[:, None]
+    fx = np.fft.rfftfreq(size)[None, :]
+    f2 = fx * fx + fy * fy
+    rubber = np.fft.irfft2(fft * np.exp(-f2 / (0.18 ** 2)), s=(size, size)).astype(np.float32)
+    rubber /= max(float(rubber.std()), 1e-5)
+    scuff = np.fft.irfft2(fft * np.exp(-f2 / (0.045 ** 2)), s=(size, size)).astype(np.float32)
+    scuff /= max(float(scuff.std()), 1e-5)
+
+    v = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
+    u = np.linspace(0.0, 1.0, size, dtype=np.float32)[None, :]
+    # Subtle woven neoprene/elastomer diagonal twill micro-pattern + fine circumferential micro-ribs
+    twill = 0.5 + 0.5 * np.sin((u * 96.0 + v * 96.0) * math.pi) * np.sin((u * 96.0 - v * 96.0) * math.pi)
+    micro_rib = 0.5 + 0.5 * np.sin(v * 2.0 * math.pi * 64.0)
+    h = np.clip(0.50 + (twill - 0.5) * 0.20 + (micro_rib - 0.5) * 0.22 + rubber * 0.08, 0.0, 1.0)
+
+    # Readable tactical slate-charcoal bodyglove (~0.095..0.155) so 3D sculpted ribs catch rim highlights crisply
+    lum = np.clip(0.115 + (h - 0.5) * 0.055 + scuff * 0.012, 0.06, 0.19)
+    bc_arr = np.clip(np.stack([lum * 0.97, lum * 1.00, lum * 1.05], axis=-1) * 255.0, 0, 255).astype(np.uint8)
+    Image.fromarray(bc_arr, mode="RGB").save(bc_p, optimize=True)
+    _sobel_normal_from_height(h, 3.0, n_p)
+    r_arr = np.clip(0.66 - (micro_rib - 0.5) * 0.14 - scuff * 0.04, 0.50, 0.78)
+    Image.fromarray(np.clip(np.round(r_arr * 255.0), 0, 255).astype(np.uint8), mode="L").save(r_p, optimize=True)
+    return bc_p, n_p, r_p
+
+
+def _loft_axial_tube(
+    bm: bmesh.types.BMesh,
+    points: list[Vector],
+    radii: list[tuple[float, float]],
+    segments: int,
+    axis_dir: Vector,
+    up_hint: Vector,
+    cap_start: bool = False,
+    cap_end: bool = False,
+    shape_fn=None,
+    uv_v_list: list[float] | None = None,
+    uv_v_range: tuple[float, float] = (0.0, 1.0),
+    mat_index: int = 0,
+    axial_shift_fn=None,
+) -> tuple[list[list[bmesh.types.BMVert]], list[bmesh.types.BMVert]]:
+    """Loft a twist-free tube using a fixed axis_dir tangent frame (safe for inward-returning armor collar rims!)."""
+    uv_layer = bm.loops.layers.uv.verify()
+    tangent = axis_dir.normalized()
+    side = tangent.cross(up_hint)
+    if side.length < 1e-4:
+        side = tangent.cross(Vector((0.0, 1.0, 0.0)))
+    side.normalize()
+    up = side.cross(tangent).normalized()
+
+    rings: list[list[bmesh.types.BMVert]] = []
+    all_verts: list[bmesh.types.BMVert] = []
+    n_pts = len(points)
+    for i, pt in enumerate(points):
+        rx, ry = radii[i]
+        ring = []
+        for s in range(segments):
+            ang = 2.0 * math.pi * s / segments
+            lx = math.cos(ang) * rx
+            ly = math.sin(ang) * ry
+            if shape_fn is not None:
+                lx, ly = shape_fn(i, ang, lx, ly, rx, ry)
+            shift = axial_shift_fn(i, ang) if axial_shift_fn is not None else 0.0
+            v = bm.verts.new(pt + side * lx + up * ly + tangent * shift)
+            ring.append(v)
+            all_verts.append(v)
+        rings.append(ring)
+
+    v0_uv, v1_uv = uv_v_range
+    for i in range(n_pts - 1):
+        r0 = rings[i]
+        r1 = rings[i + 1]
+        va = uv_v_list[i] if uv_v_list is not None else (v0_uv + (v1_uv - v0_uv) * (i / float(n_pts - 1)))
+        vb = uv_v_list[i + 1] if uv_v_list is not None else (v0_uv + (v1_uv - v0_uv) * ((i + 1) / float(n_pts - 1)))
+        for s in range(segments):
+            sn = (s + 1) % segments
+            ua = s / float(segments)
+            ub = (s + 1) / float(segments)
+            f = bm.faces.new((r0[s], r0[sn], r1[sn], r1[s]))
+            f.material_index = mat_index
+            f.smooth = True
+            f.loops[0][uv_layer].uv = (ua, va)
+            f.loops[1][uv_layer].uv = (ub, va)
+            f.loops[2][uv_layer].uv = (ub, vb)
+            f.loops[3][uv_layer].uv = (ua, vb)
+
+    if cap_start:
+        c0 = bm.verts.new(points[0])
+        all_verts.append(c0)
+        va = uv_v_list[0] if uv_v_list is not None else v0_uv
+        for s in range(segments):
+            sn = (s + 1) % segments
+            f = bm.faces.new((rings[0][sn], rings[0][s], c0))
+            f.material_index = mat_index
+            f.smooth = True
+            f.loops[0][uv_layer].uv = ((s + 1) / float(segments), va)
+            f.loops[1][uv_layer].uv = (s / float(segments), va)
+            f.loops[2][uv_layer].uv = (0.5, va)
+
+    if cap_end:
+        c1 = bm.verts.new(points[-1])
+        all_verts.append(c1)
+        vb = uv_v_list[-1] if uv_v_list is not None else v1_uv
+        for s in range(segments):
+            sn = (s + 1) % segments
+            f = bm.faces.new((rings[-1][s], rings[-1][sn], c1))
+            f.material_index = mat_index
+            f.smooth = True
+            f.loops[0][uv_layer].uv = (s / float(segments), vb)
+            f.loops[1][uv_layer].uv = ((s + 1) / float(segments), vb)
+            f.loops[2][uv_layer].uv = (0.5, vb)
+
+    return rings, all_verts
 
 
 # ==============================================================================
@@ -868,8 +995,11 @@ def build_trooper_vambrace_meshes(
     mat_armor_fade: bpy.types.Material,
     mat_us_fade: bpy.types.Material,
     mat_comm_dark: bpy.types.Material,
+    mat_bodyglove: bpy.types.Material,
+    mat_glove: bpy.types.Material,
 ) -> list[bpy.types.Object]:
-    """Build AAA 501st Phase II forearm vambrace + dorsal hand-back plate + tapered alpha-fade proximal cuff."""
+    """Build AAA 501st Phase II forearm vambrace + dorsal hand-back plate + VR alpha-fade cuff +
+    seamless desktop FPV forearm continuation meshes (FPV_CorrugatedSleeve, FPV_ElbowGuard, FPV_BicepCuff)."""
     m = 1.0 if side == "Right" else -1.0
     b_fa = arm.data.bones[f"{side}ForeArm"]
     b_h = arm.data.bones[f"{side}Hand"]
@@ -879,37 +1009,48 @@ def build_trooper_vambrace_meshes(
     hand_dir = (palm_p - wrist_p).normalized()
     dorsal = Vector((m, 0.0, 0.0))
 
-    # --- 1. Opaque main 501st Phase II vambrace + beveled dorsal hand-back armor plate ---
+    # --- 1. Opaque main 501st Phase II vambrace + beveled 3 mm inward-returning proximal collar + dorsal hand plate ---
     bm = bmesh.new()
     hints_raw: list[tuple[bmesh.types.BMVert, dict[str, float]]] = []
 
-    # Tapered anatomical Episode III Clone forearm vambrace (y = -0.215 .. -0.072) with crisp wrist cuff bevel & inner lip
+    # Twist-free axial loft from recessed proximal inner wall -> beveled 3 mm proximal collar rim ->
+    # main Episode III Phase II forearm vambrace (y = -0.214 .. -0.086) -> distal beveled wrist cuff -> inner lining.
     # Sized so Left inner forearm (+X) at y=-0.115 sits at x ~ +0.056 (flush with WristHUD at x=0.060!).
     vam_pts = [
-        wrist_p - fa_dir * 0.130,   # 0: proximal vambrace rim (meets alpha-fade extension cleanly)
-        wrist_p - fa_dir * 0.105,   # 1: upper forearm
-        wrist_p - fa_dir * 0.075,   # 2: mid forearm
-        wrist_p - fa_dir * 0.042,   # 3: lower forearm (where WristHUD mounts on Left at y~-0.115)
-        wrist_p - fa_dir * 0.015,   # 4: distal 501st blue-stripe wrist band
-        wrist_p - fa_dir * 0.002,   # 5: beveled distal armor edge
-        wrist_p - fa_dir * 0.006,   # 6: recessed inner armor cuff lip (real wall thickness!)
-        wrist_p - fa_dir * 0.022,   # 7: deep inner cuff lining
+        wrist_p - fa_dir * 0.112,   # 0: deep proximal inner collar return (zero hollow gap at any angle!)
+        wrist_p - fa_dir * 0.1295,  # 1: proximal inner collar bevel transition
+        wrist_p - fa_dir * 0.1322,  # 2: proximal inner bevel corner (3.2 mm wall thickness!)
+        wrist_p - fa_dir * 0.1332,  # 3: proximal beveled collar crown
+        wrist_p - fa_dir * 0.1300,  # 4: proximal outer vambrace rim (meets VR FadeCuff seamlessly)
+        wrist_p - fa_dir * 0.105,   # 5: upper forearm
+        wrist_p - fa_dir * 0.075,   # 6: mid forearm
+        wrist_p - fa_dir * 0.042,   # 7: lower forearm (where WristHUD mounts on Left at y~-0.115)
+        wrist_p - fa_dir * 0.015,   # 8: distal 501st blue-stripe wrist band
+        wrist_p - fa_dir * 0.002,   # 9: beveled distal armor edge
+        wrist_p - fa_dir * 0.006,   # 10: recessed inner armor cuff lip (real wall thickness!)
+        wrist_p - fa_dir * 0.022,   # 11: deep inner cuff lining
     ]
     vam_rads = [
-        (0.052, 0.049),
-        (0.050, 0.047),
-        (0.046, 0.043),
-        (0.042, 0.039),
-        (0.039, 0.036),
-        (0.038, 0.035),
-        (0.034, 0.031),
-        (0.033, 0.030),
+        (0.0472, 0.0442),
+        (0.0480, 0.0450),
+        (0.0490, 0.0460),
+        (0.0508, 0.0478),
+        (0.0520, 0.0490),
+        (0.0500, 0.0470),
+        (0.0460, 0.0430),
+        (0.0420, 0.0390),
+        (0.0390, 0.0360),
+        (0.0380, 0.0350),
+        (0.0340, 0.0310),
+        (0.0330, 0.0300),
     ]
+    # Keep outer vambrace UV V mapping exact so 501st blue stripe stays locked on the distal wrist band [0.56..0.68]!
+    vam_uv_v = [0.06, 0.10, 0.14, 0.16, 0.18, 0.30, 0.42, 0.54, 0.66, 0.78, 0.88, 1.00]
 
     def _vam_shape(ri: int, ang: float, lx: float, ly: float, rx: float, ry: float):
         ca, sa = math.cos(ang), math.sin(ang)
         # Subtle sculpted armored ridge on dorsal & radial edges (Episode III Phase II silhouette)
-        if ri <= 5:
+        if 2 <= ri <= 9:
             sx = 1.0 if ca >= 0.0 else -1.0
             sy = 1.0 if sa >= 0.0 else -1.0
             lx = sx * (abs(ca) ** 0.90) * rx
@@ -919,9 +1060,9 @@ def build_trooper_vambrace_meshes(
                 lx *= 1.045
         return lx, ly
 
-    _, vam_verts = _loft_sculpted_tube(
-        bm, vam_pts, vam_rads, segments=32, up_hint=dorsal, cap_start=False, cap_end=False,
-        shape_fn=_vam_shape, uv_v_range=(0.18, 1.0), mat_index=0,
+    _, vam_verts = _loft_axial_tube(
+        bm, vam_pts, vam_rads, segments=32, axis_dir=fa_dir, up_hint=dorsal,
+        cap_start=False, cap_end=False, shape_fn=_vam_shape, uv_v_list=vam_uv_v, mat_index=0,
     )
     for v in vam_verts:
         hints_raw.append((v, {f"{side}ForeArm": 1.0}))
@@ -1024,7 +1165,7 @@ def build_trooper_vambrace_meshes(
     ]
     _loft_sculpted_tube(
         bm_f, fade_pts, fade_rads, segments=32, up_hint=dorsal, cap_start=False, cap_end=False,
-        shape_fn=lambda ri, a, lx, ly, rx, ry: _vam_shape(0, a, lx, ly, rx, ry),
+        shape_fn=lambda ri, a, lx, ly, rx, ry: _vam_shape(4, a, lx, ly, rx, ry),
         uv_v_range=(0.0, 0.20), mat_index=0,
     )
     # Tapered dark inner ribbed undersuit lining sleeve fading out inside the vambrace rim
@@ -1058,7 +1199,326 @@ def build_trooper_vambrace_meshes(
     vg_fa = fade_obj.vertex_groups.new(name=f"{side}ForeArm")
     vg_fa.add(list(range(len(fade_obj.data.vertices))), 1.0, "REPLACE")
 
-    return [armor_obj, fade_obj]
+    # ==========================================================================
+    # --- 3. SEAMLESS SCULPTED DESKTOP FPV FOREARM CONTINUATION MESHES (FPV_*) -
+    # All prefixed with "FPV_" and skinned 100% to {side}ForeArm!
+    # ==========================================================================
+    def _arm_center_at_y(y_val: float) -> Vector:
+        """Continuous anatomical arm centerline coaxial with gauntlet from Y=-0.17m through elbow into lower bicep."""
+        d = (wrist_p.y - y_val) / max(abs(fa_dir.y), 1e-4)
+        base = wrist_p - fa_dir * d
+        # Gentle organic elbow dip (-4 mm at elbow Y=-0.385m) tapering smoothly to zero inside gauntlet
+        elbow_bump = math.exp(-((y_val + 0.385) / 0.105) ** 2) * smoothstep(-0.22, -0.29, y_val)
+        return base + Vector((0.0, 0.0, -0.0045 * elbow_bump))
+
+    def _sleeve_base_radii(y_val: float) -> tuple[float, float]:
+        """Anatomical black bodyglove radius profile (rx = Z/ulnar-radial span, ry = X/dorsal-palmar span)."""
+        # Control knots: (y, rx, ry) from deep inside gauntlet (-0.17) -> elbow (-0.38) -> lower bicep (-0.56)
+        knots = [
+            (-0.560, 0.0535, 0.0505),
+            (-0.500, 0.0525, 0.0495),
+            (-0.445, 0.0492, 0.0465),
+            (-0.385, 0.0458, 0.0434),
+            (-0.320, 0.0472, 0.0445),
+            (-0.255, 0.0485, 0.0455),
+            (-0.214, 0.0458, 0.0428),
+            (-0.195, 0.0435, 0.0405),
+            (-0.170, 0.0408, 0.0378),
+        ]
+        if y_val <= knots[0][0]:
+            return knots[0][1], knots[0][2]
+        if y_val >= knots[-1][0]:
+            return knots[-1][1], knots[-1][2]
+        for ki in range(len(knots) - 1):
+            y0, rx0, ry0 = knots[ki]
+            y1, rx1, ry1 = knots[ki + 1]
+            if y0 <= y_val <= y1:
+                t = smoothstep(y0, y1, y_val)
+                return rx0 + (rx1 - rx0) * t, ry0 + (ry1 - ry0) * t
+        return 0.046, 0.043
+
+    # --- 3A. FPV_CorrugatedSleeve (Y = -0.170m to -0.560m, starting 4.4 cm INSIDE gauntlet rim!) ---
+    bm_slv = bmesh.new()
+    # Build axial station Y samples: smooth bicep insertion -> 19 sculpted 3D circumferential ribs -> smooth inner gauntlet anchor
+    y_samples: list[float] = [-0.560, -0.530, -0.500, -0.472]
+    n_ribs = 19
+    y_rib_start = -0.462
+    y_rib_end = -0.204
+    for ri_idx in range(n_ribs):
+        t0 = ri_idx / float(n_ribs)
+        t1 = (ri_idx + 1) / float(n_ribs)
+        ya = y_rib_start + (y_rib_end - y_rib_start) * t0
+        yb = y_rib_start + (y_rib_end - y_rib_start) * t1
+        # 4 axial stations per rib cycle: deep trough -> rising shoulder -> plump rounded crest -> falling shoulder
+        y_samples.append(ya)
+        y_samples.append(ya + (yb - ya) * 0.24)
+        y_samples.append(ya + (yb - ya) * 0.50)
+        y_samples.append(ya + (yb - ya) * 0.76)
+    y_samples.extend([-0.204, -0.192, -0.180, -0.170])
+
+    slv_pts: list[Vector] = []
+    slv_rads: list[tuple[float, float]] = []
+    slv_uvs: list[float] = []
+    for yv in y_samples:
+        slv_pts.append(_arm_center_at_y(yv))
+        rx, ry = _sleeve_base_radii(yv)
+        # True 3D sculpted circumferential bellows/ribbing between Y = -0.462m and -0.204m
+        if y_rib_start <= yv <= y_rib_end:
+            u_rib = (yv - y_rib_start) / (y_rib_end - y_rib_start)
+            fade_in = smoothstep(0.0, 0.05, u_rib)
+            fade_out = 1.0 - smoothstep(0.93, 1.0, u_rib)
+            env = fade_in * fade_out
+            phase = (u_rib * n_ribs) * 2.0 * math.pi
+            # Rounded convex rib crests + tight crisp recessed V-valleys
+            wave = ((0.5 - 0.5 * math.cos(phase)) ** 0.72) - 0.5
+            rib_amp = 0.0044 * env
+            rx += rib_amp * wave
+            ry += rib_amp * wave
+        slv_rads.append((rx, ry))
+        slv_uvs.append((yv + 0.560) / 0.390 * 2.2)
+
+    def _corrugated_shape(ri: int, ang: float, lx: float, ly: float, rx: float, ry: float):
+        # Subtle longitudinal stitched armor-undersuit seam piping at inner & outer arm midline
+        seam = math.exp(-((math.sin(ang)) / 0.12) ** 2) * 0.0012
+        r_scale = 1.0 - (seam / max(rx, 0.02))
+        return lx * r_scale, ly * r_scale
+
+    _loft_axial_tube(
+        bm_slv, slv_pts, slv_rads, segments=32, axis_dir=fa_dir, up_hint=dorsal,
+        cap_start=True, cap_end=True, shape_fn=_corrugated_shape, uv_v_list=slv_uvs, mat_index=0,
+    )
+    bmesh.ops.recalc_face_normals(bm_slv, faces=bm_slv.faces)
+    slv_mesh = bpy.data.meshes.new("FPV_CorrugatedSleeve_Mesh")
+    bm_slv.to_mesh(slv_mesh)
+    bm_slv.free()
+    fpv_sleeve_obj = bpy.data.objects.new("FPV_CorrugatedSleeve", slv_mesh)
+    bpy.context.scene.collection.objects.link(fpv_sleeve_obj)
+    fpv_sleeve_obj.data.materials.append(mat_bodyglove)
+    set_smooth_shading(fpv_sleeve_obj)
+    vg_slv = fpv_sleeve_obj.vertex_groups.new(name=f"{side}ForeArm")
+    vg_slv.add(list(range(len(fpv_sleeve_obj.data.vertices))), 1.0, "REPLACE")
+
+    # --- 3B. FPV_ElbowGuard (Contoured Phase II white plastoid elbow cop + beveled strap shell, 32-seg loft) ---
+    bm_elb = bmesh.new()
+    uv_elb = bm_elb.loops.layers.uv.verify()
+
+    # Build axis frame matching _loft_axial_tube: tangent = fa_dir, side = fa_dir x dorsal, up = side x fa_dir (= dorsal)
+    # On Right: side = (+Y) x (+X) = -Z (ulnar/down), up = +X (dorsal/outward) -> outer-lower elbow is ang = +42 deg!
+    # On Left : side = (+Y) x (-X) = +Z (radial/up),  up = -X (dorsal/outward) -> outer-lower elbow is ang = +138 deg!
+    e_tang = fa_dir.normalized()
+    e_side = e_tang.cross(dorsal).normalized()
+    e_up = e_side.cross(e_tang).normalized()
+    elbow_center_ang = math.radians(42.0) if side == "Right" else math.radians(138.0)
+
+    # Thick-walled contoured Phase II kidney/shield elbow cop shell (32 arc segs x 9 axial stations, outer + inner wall + beveled rim!)
+    n_arc = 32
+    n_ax = 9
+    half_arc_max = math.radians(102.0)  # wraps cleanly ~204 deg around outer elbow curvature
+    y_elb_lo, y_elb_hi = -0.436, -0.334
+    shell_thick = 0.0046
+
+    outer_grid: list[list[bmesh.types.BMVert]] = []
+    inner_grid: list[list[bmesh.types.BMVert]] = []
+    for ia in range(n_ax):
+        ty = ia / float(n_ax - 1)  # 0 = proximal (-0.436), 1 = distal (-0.334)
+        # Smooth axial spacing concentrated slightly near beveled ends
+        ty_s = 0.5 - 0.5 * math.cos(ty * math.pi)
+        yv = y_elb_lo + (y_elb_hi - y_elb_lo) * ty_s
+        ctr = _arm_center_at_y(yv)
+        rx_b, ry_b = _sleeve_base_radii(yv)
+
+        # Kidney/shield axial contour: broad across center, gracefully narrowed near proximal/distal tips
+        ax_env = math.sin(ty_s * math.pi) ** 0.58
+        cur_half_arc = half_arc_max * (0.42 + 0.58 * ax_env)
+        # Sculpted Phase II outer dome lift (pronounced smooth olecranon crest at center, beveled down at ends)
+        edge_bevel_y = math.sin(ty_s * math.pi) ** 0.35
+
+        o_row: list[bmesh.types.BMVert] = []
+        i_row: list[bmesh.types.BMVert] = []
+        for ic in range(n_arc + 1):
+            tu = ic / float(n_arc)  # 0..1 across arc
+            du = (tu - 0.5) * 2.0  # -1..+1
+            ang = elbow_center_ang + du * cur_half_arc
+            ca, sa = math.cos(ang), math.sin(ang)
+
+            # Edge bevel taper along arc sides too so the perimeter forms a crisp chamfered plastoid shield!
+            arc_env = max(0.0, 1.0 - (abs(du) ** 3.2)) ** 0.42
+            # Subtle Episode III central vertical/longitudinal ridge crest along outer elbow
+            crest = math.exp(-((du / 0.42) ** 2)) * (math.sin(ty_s * math.pi) ** 1.1) * 0.0052
+            # Inner shell sits just outside corrugated sleeve ribs (+0.0028m)
+            r_in_x = rx_b + 0.0028
+            r_in_y = ry_b + 0.0028
+            # Outer shell adds plastoid thickness + contoured bevel + olecranon dome crest
+            t_local = shell_thick * (0.38 + 0.62 * edge_bevel_y * arc_env) + crest
+            r_out_x = r_in_x + t_local
+            r_out_y = r_in_y + t_local
+
+            # Slight axial scallop: center extends 4 mm further along elbow spine than side wings
+            ax_flare = (0.0045 if ty_s > 0.5 else -0.0045) * (1.0 - du * du) * (abs(ty_s - 0.5) * 2.0)
+
+            p_out = ctr + e_side * (ca * r_out_x) + e_up * (sa * r_out_y) + e_tang * ax_flare
+            p_in = ctr + e_side * (ca * r_in_x) + e_up * (sa * r_in_y) + e_tang * (ax_flare * 0.85)
+            o_row.append(bm_elb.verts.new(p_out))
+            i_row.append(bm_elb.verts.new(p_in))
+        outer_grid.append(o_row)
+        inner_grid.append(i_row)
+
+    # Map UVs strictly into v_blender in [0.58, 0.94] (PIL rows [0.06, 0.42] = pure weathered white Phase II plastoid, ZERO blue band!)
+    def _elb_uv(tu: float, tv: float) -> tuple[float, float]:
+        return (0.30 + tu * 0.40, 0.58 + tv * 0.36)
+
+    # Outer & inner faces
+    for ia in range(n_ax - 1):
+        v0 = ia / float(n_ax - 1)
+        v1 = (ia + 1) / float(n_ax - 1)
+        for ic in range(n_arc):
+            u0 = ic / float(n_arc)
+            u1 = (ic + 1) / float(n_arc)
+            fo = bm_elb.faces.new((outer_grid[ia][ic], outer_grid[ia][ic + 1], outer_grid[ia + 1][ic + 1], outer_grid[ia + 1][ic]))
+            fo.material_index = 0
+            fo.smooth = True
+            fo.loops[0][uv_elb].uv = _elb_uv(u0, v0)
+            fo.loops[1][uv_elb].uv = _elb_uv(u1, v0)
+            fo.loops[2][uv_elb].uv = _elb_uv(u1, v1)
+            fo.loops[3][uv_elb].uv = _elb_uv(u0, v1)
+
+            fi = bm_elb.faces.new((inner_grid[ia][ic + 1], inner_grid[ia][ic], inner_grid[ia + 1][ic], inner_grid[ia + 1][ic + 1]))
+            fi.material_index = 0
+            fi.smooth = True
+            fi.loops[0][uv_elb].uv = _elb_uv(u1, v0)
+            fi.loops[1][uv_elb].uv = _elb_uv(u0, v0)
+            fi.loops[2][uv_elb].uv = _elb_uv(u0, v1)
+            fi.loops[3][uv_elb].uv = _elb_uv(u1, v1)
+
+    # Beveled perimeter border walls closing all 4 edges watertight!
+    for ic in range(n_arc):
+        u0, u1 = ic / float(n_arc), (ic + 1) / float(n_arc)
+        # Proximal edge (ia=0)
+        fp = bm_elb.faces.new((inner_grid[0][ic], inner_grid[0][ic + 1], outer_grid[0][ic + 1], outer_grid[0][ic]))
+        fp.material_index = 0
+        fp.smooth = True
+        for lp, uv in zip(fp.loops, (_elb_uv(u0, 0.0), _elb_uv(u1, 0.0), _elb_uv(u1, 0.02), _elb_uv(u0, 0.02))):
+            lp[uv_elb].uv = uv
+        # Distal edge (ia=n_ax-1)
+        fd = bm_elb.faces.new((outer_grid[-1][ic], outer_grid[-1][ic + 1], inner_grid[-1][ic + 1], inner_grid[-1][ic]))
+        fd.material_index = 0
+        fd.smooth = True
+        for lp, uv in zip(fd.loops, (_elb_uv(u0, 1.0), _elb_uv(u1, 1.0), _elb_uv(u1, 0.98), _elb_uv(u0, 0.98))):
+            lp[uv_elb].uv = uv
+    for ia in range(n_ax - 1):
+        v0, v1 = ia / float(n_ax - 1), (ia + 1) / float(n_ax - 1)
+        # Left arc edge (ic=0)
+        fl = bm_elb.faces.new((outer_grid[ia][0], outer_grid[ia + 1][0], inner_grid[ia + 1][0], inner_grid[ia][0]))
+        fl.material_index = 0
+        fl.smooth = True
+        for lp, uv in zip(fl.loops, (_elb_uv(0.0, v0), _elb_uv(0.0, v1), _elb_uv(0.02, v1), _elb_uv(0.02, v0))):
+            lp[uv_elb].uv = uv
+        # Right arc edge (ic=n_arc)
+        fr = bm_elb.faces.new((inner_grid[ia][-1], inner_grid[ia + 1][-1], outer_grid[ia + 1][-1], outer_grid[ia][-1]))
+        fr.material_index = 0
+        fr.smooth = True
+        for lp, uv in zip(fr.loops, (_elb_uv(1.0, v0), _elb_uv(1.0, v1), _elb_uv(0.98, v1), _elb_uv(0.98, v0))):
+            lp[uv_elb].uv = uv
+
+    # Contoured 32-seg dark tactical retaining strap band hugging the elbow crease beneath the cop wings
+    strap_y = [-0.400, -0.397, -0.373, -0.370]
+    strap_pts = [_arm_center_at_y(yv) for yv in strap_y]
+    srx, sry = _sleeve_base_radii(-0.385)
+    strap_rads = [
+        (srx + 0.0018, sry + 0.0018),
+        (srx + 0.0044, sry + 0.0044),
+        (srx + 0.0044, sry + 0.0044),
+        (srx + 0.0018, sry + 0.0018),
+    ]
+    _loft_axial_tube(
+        bm_elb, strap_pts, strap_rads, segments=32, axis_dir=fa_dir, up_hint=dorsal,
+        cap_start=False, cap_end=False, uv_v_range=(0.15, 0.35), mat_index=1,
+    )
+
+    bmesh.ops.recalc_face_normals(bm_elb, faces=bm_elb.faces)
+    elb_mesh = bpy.data.meshes.new("FPV_ElbowGuard_Mesh")
+    bm_elb.to_mesh(elb_mesh)
+    bm_elb.free()
+    fpv_elbow_obj = bpy.data.objects.new("FPV_ElbowGuard", elb_mesh)
+    bpy.context.scene.collection.objects.link(fpv_elbow_obj)
+    fpv_elbow_obj.data.materials.append(mat_armor)
+    fpv_elbow_obj.data.materials.append(mat_glove)
+    set_smooth_shading(fpv_elbow_obj)
+    vg_elb = fpv_elbow_obj.vertex_groups.new(name=f"{side}ForeArm")
+    vg_elb.add(list(range(len(fpv_elbow_obj.data.vertices))), 1.0, "REPLACE")
+
+    # --- 3C. FPV_BicepCuff (Flared Phase II white plastoid bicep armor cuff, Y = -0.440m to -0.580m) ---
+    bm_bic = bmesh.new()
+    # Closed proximal end (-0.580m) -> flared contoured bicep shell -> recessed trim groove ->
+    # crisp beveled 4 mm inward-returning distal cuff lip (-0.440m -> -0.458m inside!)
+    bic_y = [
+        -0.580,   # 0: proximal back cap closing FPV frame cleanly
+        -0.576,   # 1: proximal bevel corner
+        -0.550,   # 2: upper-mid flared bicep cuff
+        -0.518,   # 3: recessed Phase II bicep panel groove outer
+        -0.514,   # 4: recessed Phase II bicep panel groove floor
+        -0.510,   # 5: recessed Phase II bicep panel groove distal
+        -0.476,   # 6: lower bicep contour
+        -0.446,   # 7: distal flare lip
+        -0.440,   # 8: beveled distal armor rim outer edge
+        -0.439,   # 9: beveled distal armor rim crown
+        -0.441,   # 10: inward-returning 4 mm armor lip inner bevel
+        -0.458,   # 11: deep inner bicep cuff return (zero gap around sleeve!)
+    ]
+    bic_pts = [_arm_center_at_y(yv) for yv in bic_y]
+    bic_rads = [
+        (0.0620, 0.0585),
+        (0.0648, 0.0610),
+        (0.0642, 0.0604),
+        (0.0624, 0.0586),
+        (0.0604, 0.0568),
+        (0.0618, 0.0580),
+        (0.0596, 0.0560),
+        (0.0574, 0.0540),
+        (0.0562, 0.0528),
+        (0.0544, 0.0512),
+        (0.0522, 0.0492),
+        (0.0512, 0.0482),
+    ]
+    # Pure weathered white plastoid UVs strictly in v_blender in [0.56, 0.94] (PIL rows [0.06, 0.44], zero stray blue stripe!)
+    bic_uv_v = [0.56, 0.59, 0.65, 0.72, 0.74, 0.76, 0.82, 0.88, 0.92, 0.94, 0.90, 0.84]
+
+    def _bic_shape(ri: int, ang: float, lx: float, ly: float, rx: float, ry: float):
+        ca, sa = math.cos(ang), math.sin(ang)
+        if 1 <= ri <= 9:
+            sx = 1.0 if ca >= 0.0 else -1.0
+            sy = 1.0 if sa >= 0.0 else -1.0
+            lx = sx * (abs(ca) ** 0.90) * rx
+            ly = sy * (abs(sa) ** 0.90) * ry
+            # Crisp Phase II sculpted bicep ridge along dorsal/outer crest (sa > 0.7)
+            if sa > 0.65:
+                ly *= 1.0 + 0.045 * ((sa - 0.65) / 0.35)
+        return lx, ly
+
+    def _bic_scoop(ri: int, ang: float) -> float:
+        # Authentic Phase II bicep cut: dips +6 mm toward outer elbow, scoops -5 mm over inner elbow crease!
+        if ri >= 7:
+            w = 1.0 if ri <= 10 else 0.5
+            return 0.0055 * math.cos(ang - elbow_center_ang) * w
+        return 0.0
+
+    _loft_axial_tube(
+        bm_bic, bic_pts, bic_rads, segments=32, axis_dir=fa_dir, up_hint=dorsal,
+        cap_start=True, cap_end=False, shape_fn=_bic_shape, uv_v_list=bic_uv_v,
+        mat_index=0, axial_shift_fn=_bic_scoop,
+    )
+    bmesh.ops.recalc_face_normals(bm_bic, faces=bm_bic.faces)
+    bic_mesh = bpy.data.meshes.new("FPV_BicepCuff_Mesh")
+    bm_bic.to_mesh(bic_mesh)
+    bm_bic.free()
+    fpv_bicep_obj = bpy.data.objects.new("FPV_BicepCuff", bic_mesh)
+    bpy.context.scene.collection.objects.link(fpv_bicep_obj)
+    fpv_bicep_obj.data.materials.append(mat_armor)
+    set_smooth_shading(fpv_bicep_obj)
+    vg_bic = fpv_bicep_obj.vertex_groups.new(name=f"{side}ForeArm")
+    vg_bic.add(list(range(len(fpv_bicep_obj.data.vertices))), 1.0, "REPLACE")
+
+    return [armor_obj, fade_obj, fpv_sleeve_obj, fpv_elbow_obj, fpv_bicep_obj]
 
 
 def build_jedi_sleeve_meshes(
@@ -1276,14 +1736,18 @@ def build_and_export_vr_hand(style: str, side: str, out_glb: Path) -> dict:
     if style == "trooper":
         a_bc, a_n, a_r = gen_clone_armor_textures(512)
         g_bc, g_n, g_r = gen_clone_glove_textures(512)
+        bg_bc, bg_n, bg_r = gen_clone_bodyglove_textures(512)
         mat_armor = make_pbr_mat("Clone_501st_Armor", a_bc, a_n, a_r, rough_val=0.46, metal_val=0.04, normal_strength=0.90)
         mat_armor_fade = make_pbr_mat("Clone_501st_Armor_Fade", a_bc, a_n, a_r, rough_val=0.48, metal_val=0.04, normal_strength=0.80, use_vertex_alpha_fade=True, double_sided=True)
         mat_glove = make_pbr_mat("Clone_501st_Undersuit", g_bc, g_n, g_r, rough_val=0.68, metal_val=0.0, normal_strength=0.95)
+        mat_bodyglove = make_pbr_mat("Clone_501st_Bodyglove", bg_bc, bg_n, bg_r, rough_val=0.62, metal_val=0.02, normal_strength=1.05)
         mat_us_fade = make_pbr_mat("Clone_501st_Undersuit_Fade", g_bc, g_n, g_r, rough_val=0.72, metal_val=0.0, normal_strength=0.75, use_vertex_alpha_fade=True, double_sided=True)
         mat_comm_dark = make_pbr_mat("Clone_Comm_Buttons", bc_fallback=(0.06, 0.07, 0.08, 1.0), rough_val=0.38, metal_val=0.25)
 
         glove_obj = build_sculpted_glove_mesh("Undersuit", arm, side, mat_glove, is_trooper=True)
-        vam_objs = build_trooper_vambrace_meshes(arm, side, mat_armor, mat_armor_fade, mat_us_fade, mat_comm_dark)
+        vam_objs = build_trooper_vambrace_meshes(
+            arm, side, mat_armor, mat_armor_fade, mat_us_fade, mat_comm_dark, mat_bodyglove, mat_glove
+        )
         meshes = [glove_obj] + vam_objs
     else:
         robed = (style == "jedi_robed")
@@ -1442,42 +1906,58 @@ def render_audit_sheet() -> None:
         scene.render.filepath = str(out_p)
         bpy.ops.render.render(write_still=True)
 
-    # Panel 1: Clone Trooper Right + DC-15S at EXACT IDENTITY (palmar/trigger side + blue wrist band!)
+    def set_trooper_mode(fpv_mode: bool):
+        for o in bpy.data.objects:
+            if o.type != "MESH":
+                continue
+            if o.name.startswith("FPV_"):
+                o.hide_render = not fpv_mode
+                o.hide_viewport = not fpv_mode
+            elif "FadeCuff" in o.name:
+                o.hide_render = fpv_mode
+                o.hide_viewport = fpv_mode
+
+    # Panel 1: Clone Trooper Right FPV Full Arm + DC-15S (Palmar/Side view: Grip -> Gauntlet -> Sleeve -> Elbow -> Bicep!)
     sc = setup_env()
     bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "vr_hand_trooper_r.glb"))
     c_arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     pose_hand_grip_blender(c_arm, "Right", trigger_curl=0.42, grip_curl=0.95, is_trooper=True)
+    set_trooper_mode(fpv_mode=True)
     bpy.ops.import_scene.gltf(filepath=str(DC15S_GLB))  # EXACT IDENTITY!
-    p1 = TMP_DIR / "vr_p1_trooper_r.png"
-    render_cam(sc, Vector((-0.48, 0.14, 0.14)), Vector((0.0, -0.02, 0.02)), 46.0, p1)
-    panels.append(("501st Trooper Right + DC-15S (Identity Grip — Palmar/Trigger Side)", p1))
+    p1 = TMP_DIR / "vr_p1_trooper_r_fpv.png"
+    render_cam(sc, Vector((-0.62, -0.06, 0.16)), Vector((0.0, -0.22, 0.00)), 42.0, p1)
+    panels.append(("1. 501st Trooper Right FPV Full Arm + DC-15S (Seamless Sleeve, Elbow & Bicep)", p1))
 
-    # Panel 2: Clone Trooper Right + DC-15S dorsal 3/4 view (showing 501st blue band + fade-out cuff!)
-    p2 = TMP_DIR / "vr_p2_trooper_r_dorsal.png"
-    render_cam(sc, Vector((0.52, 0.06, 0.16)), Vector((0.0, -0.05, 0.02)), 44.0, p2)
-    panels.append(("501st Trooper Right + DC-15S (Dorsal Vambrace, Hand Plate & Alpha Fade)", p2))
-
-    # Panel 3: Jedi Tunic Right + Guardian Hilt at EXACT IDENTITY (ZERO -24 deg hack!)
+    # Panel 2: Clone Trooper Left FPV Full Arm (Outer/Dorsal 3/4 Forend-Cradle View — Zero Seam Gap Audit!)
     sc = setup_env()
-    bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "vr_hand_jedi_r.glb"))
-    j_arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
-    pose_hand_grip_blender(j_arm, "Right", trigger_curl=0.92, grip_curl=0.95)
-    bpy.ops.import_scene.gltf(filepath=str(HILT_GLB))  # EXACT IDENTITY!
-    p3 = TMP_DIR / "vr_p3_jedi_tunic_r.png"
-    render_cam(sc, Vector((-0.40, 0.10, 0.10)), Vector((0.0, -0.06, 0.0)), 46.0, p3)
-    panels.append(("Jedi Tunic Right + Guardian Hilt (Identity Grip, Matte Leather & Fade)", p3))
+    bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "vr_hand_trooper_l.glb"))
+    l_arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    pose_hand_grip_blender(l_arm, "Left", trigger_curl=0.62, grip_curl=0.72, is_trooper=True)
+    set_trooper_mode(fpv_mode=True)
+    p2 = TMP_DIR / "vr_p2_trooper_l_fpv.png"
+    render_cam(sc, Vector((-0.52, 0.06, -0.14)), Vector((-0.02, -0.26, -0.02)), 44.0, p2)
+    panels.append(("2. 501st Trooper Left FPV Forearm (Outer Elbow Cop, Ribbed Sleeve & Bicep Cuff)", p2))
 
-    # Panel 4: Jedi Robed Right + Guardian Hilt at EXACT IDENTITY (showing fine twill wool + smooth fade cuff!)
+    # Panel 3: Macro Seam Audit — Beveled 3mm Proximal Gauntlet Collar + Corrugated Sleeve + Elbow Cop
     sc = setup_env()
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "vr_hand_jedi_robed_r.glb"))
-    r_objs = [o for o in bpy.data.objects if o not in before]
-    jr_arm = next(o for o in r_objs if o.type == "ARMATURE")
-    pose_hand_grip_blender(jr_arm, "Right", trigger_curl=0.92, grip_curl=0.95)
-    bpy.ops.import_scene.gltf(filepath=str(HILT_GLB))  # EXACT IDENTITY!
-    p4 = TMP_DIR / "vr_p4_jedi_robed_r.png"
-    render_cam(sc, Vector((-0.44, 0.08, 0.12)), Vector((0.0, -0.08, 0.0)), 44.0, p4)
-    panels.append(("Jedi Robed Wool Sleeve Right + Guardian Hilt (Identity + Smooth Fade)", p4))
+    bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "vr_hand_trooper_r.glb"))
+    c_arm3 = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    pose_hand_grip_blender(c_arm3, "Right", trigger_curl=0.42, grip_curl=0.95, is_trooper=True)
+    set_trooper_mode(fpv_mode=True)
+    p3 = TMP_DIR / "vr_p3_trooper_seam_macro.png"
+    render_cam(sc, Vector((0.38, -0.10, -0.12)), Vector((0.02, -0.30, -0.02)), 52.0, p3)
+    panels.append(("3. Macro Seam Audit: 3mm Beveled Collar -> Ribbed Sleeve -> Contoured Elbow Cop", p3))
+
+    # Panel 4: VR Mode Compatibility Audit (FPV_* hidden, FadeCuff visible + DC-15S Identity Grip!)
+    sc = setup_env()
+    bpy.ops.import_scene.gltf(filepath=str(OUT_DIR / "vr_hand_trooper_r.glb"))
+    c_arm4 = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    pose_hand_grip_blender(c_arm4, "Right", trigger_curl=0.42, grip_curl=0.95, is_trooper=True)
+    set_trooper_mode(fpv_mode=False)
+    bpy.ops.import_scene.gltf(filepath=str(DC15S_GLB))  # EXACT IDENTITY!
+    p4 = TMP_DIR / "vr_p4_trooper_vr_fadecuff.png"
+    render_cam(sc, Vector((0.52, 0.06, 0.16)), Vector((0.0, -0.05, 0.02)), 44.0, p4)
+    panels.append(("4. 501st Trooper VR Mode Check (FPV_* Hidden, Smooth Alpha FadeCuff Intact)", p4))
 
     # Assemble crisp 2x2 studio sheet
     pad = 14
@@ -1491,7 +1971,7 @@ def render_audit_sheet() -> None:
     draw = ImageDraw.Draw(sheet)
     draw.text(
         (pad + 6, 13),
-        "Order 66: Fall of the Temple (v1.4.0) — AAA VR Hands Audit (OpenXR Identity Grip, Fade Cuffs, All 3 Styles)",
+        "Order 66: Fall of the Temple (v1.22.0) — AAA Trooper FPV & VR Hands Audit (Seamless Corrugated Sleeve, Elbow Cop, Bicep Cuff & VR FadeCuff)",
         fill=(232, 238, 250),
     )
     for idx, (label, path) in enumerate(panels):
@@ -1509,9 +1989,13 @@ def render_audit_sheet() -> None:
 
 
 def main() -> None:
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    parser = argparse.ArgumentParser(description="Build Order 66 AAA VR & FPV Hands")
+    parser.add_argument("--only", choices=["all", "trooper", "jedi", "render"], default="all")
+    args = parser.parse_args(argv)
     try:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        specs = [
+        all_specs = [
             ("trooper",    "Right", OUT_DIR / "vr_hand_trooper_r.glb"),
             ("trooper",    "Left",  OUT_DIR / "vr_hand_trooper_l.glb"),
             ("jedi",       "Right", OUT_DIR / "vr_hand_jedi_r.glb"),
@@ -1519,10 +2003,19 @@ def main() -> None:
             ("jedi_robed", "Right", OUT_DIR / "vr_hand_jedi_robed_r.glb"),
             ("jedi_robed", "Left",  OUT_DIR / "vr_hand_jedi_robed_l.glb"),
         ]
+        if args.only == "trooper":
+            specs = [s for s in all_specs if s[0] == "trooper"]
+        elif args.only == "jedi":
+            specs = [s for s in all_specs if s[0] != "trooper"]
+        elif args.only == "render":
+            specs = []
+        else:
+            specs = all_specs
+
         for style, side, out_glb in specs:
             build_and_export_vr_hand(style, side, out_glb)
         render_audit_sheet()
-        print("[VR HANDS] All 6 AAA film-reference VR hand GLBs exported and audited.")
+        print(f"[VR HANDS] Completed --only={args.only} ({len(specs)} GLBs exported + audit sheet).")
     finally:
         shutil.rmtree(TMP_DIR, ignore_errors=True)
 
