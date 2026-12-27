@@ -1,8 +1,10 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// PBR surface properties mirrored from StandardMaterial3D (ORM-aware) so woven wool textures
-// and all GameConfig.ROBE_TINTS stay film-reference faithful.
+// Triple-A Jedi Outer Robe / Sentinel Coat cloth shader (v1.27.0):
+// Combines PBR ORM woven-wool shading + grazing velvet sheen with live multi-node Verlet
+// secondary S-curve bend vectors, 3-octave downward aerodynamic ripples, freefall updraft
+// parachuting, centrifugal spin flare, and wide Episode III bell-sleeve hanging drape.
 uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform float use_albedo_tex = 0.0;
@@ -30,39 +32,81 @@ uniform float ao_light_affect : hint_range(0.0, 1.0) = 0.75;
 uniform vec3 uv1_scale = vec3(1.0, 1.0, 1.0);
 uniform vec3 uv1_offset = vec3(0.0, 0.0, 0.0);
 
-// Live secondary hem-flutter uniforms driven by RobeClothModifier every frame.
+// Live multi-node Verlet cloth & aerodynamics uniforms driven by RobeClothModifier every frame.
 uniform vec3 u_cloth_local_vel = vec3(0.0, 0.0, 0.0);
 uniform vec3 u_cloth_gust = vec3(0.0, 0.0, 0.0);
-uniform float u_cloth_flutter_amp = 0.012;
+uniform float u_cloth_flutter_amp = 0.015;
 uniform float u_cloth_time = 0.0;
-// 1.0 when mesh carries baked COLOR.r hem mask (COLOR.g = 0.0 sentinel); 0.0 disables vertex flutter safely.
+uniform vec3 u_bend_back_l = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_bend_back_r = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_bend_front_l = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_bend_front_r = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_sleeve_lag_l = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_sleeve_lag_r = vec3(0.0, 0.0, 0.0);
+uniform float u_updraft = 0.0;
+uniform float u_spin_flare = 0.0;
+uniform vec3 u_hips_origin_local = vec3(0.0, 1.02, 0.0);
+uniform vec3 u_hips_left_local = vec3(1.0, 0.0, 0.0);
+
+// 1.0 when mesh carries baked 4-channel COLOR_0 mask (R=hem, G=0.0 sentinel, B=front/back, A=sleeve drape).
 uniform float u_use_vertex_hem_mask = 1.0;
-// Retained for API compatibility with RobeClothModifier presets; never drives world-space VERTEX.y masking.
-uniform float u_waist_y = 0.95;
+uniform float u_waist_y = 0.98;
 uniform float u_hem_y = 0.14;
 
 void vertex() {
 	UV = UV * uv1_scale.xy + uv1_offset.xy;
 
-	// Drive hem flutter strictly from baked vertex color COLOR.r (0.0 torso/shoulders/sleeves -> 1.0 hem).
-	// Safe guard: unbaked meshes default to COLOR=(1,1,1,1) in Godot, so require u_use_vertex_hem_mask >= 0.5
-	// AND COLOR.g <= 0.5 (baked sentinel = 0.0) so chest/shoulders NEVER flutter when ragdolled or horizontal.
+	// Strict sentinel guard: unbaked meshes default to COLOR=(1,1,1,1), so require u_use_vertex_hem_mask >= 0.5
+	// AND COLOR.g <= 0.5 (baked sentinel = 0.0) so shoulders/chest/belt NEVER deform.
 	float has_baked_mask = step(0.5, u_use_vertex_hem_mask) * step(COLOR.g, 0.5);
-	float hem = has_baked_mask * pow(clamp(COLOR.r, 0.0, 1.0), 1.65);
+	float hem_lin = has_baked_mask * clamp(COLOR.r, 0.0, 1.0);
+	float sleeve_w = has_baked_mask * clamp(COLOR.a, 0.0, 1.0);
 
-	if (hem > 0.001) {
-		float wave_a = sin(VERTEX.x * 11.0 + VERTEX.z * 9.0 + u_cloth_time * 4.5);
-		float wave_b = cos(VERTEX.z * 16.0 - VERTEX.y * 8.0 + u_cloth_time * 6.8);
-		float ripple = (wave_a * 0.65 + wave_b * 0.35) * u_cloth_flutter_amp * hem;
+	vec3 rel_hips = VERTEX - u_hips_origin_local;
+	float side_l = smoothstep(-0.15, 0.15, dot(rel_hips, u_hips_left_local));
 
-		// Subtle aerodynamic drag + Force shockwave gust strictly on the lower hem.
-		vec3 nrm = length(NORMAL) > 0.001 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
-		vec3 disp = nrm * ripple + (-u_cloth_local_vel * 0.010 + u_cloth_gust * 0.008) * hem;
+	if (hem_lin > 0.002) {
+		float hem_curve = pow(hem_lin, 1.90);
+		float hem_ripple = pow(hem_lin, 1.50);
+
+		// Smoothly interpolate the 4 live Verlet secondary bend vectors across back cape & front lapels.
+		vec3 bend_back = mix(u_bend_back_r, u_bend_back_l, side_l);
+		vec3 bend_front = mix(u_bend_front_r, u_bend_front_l, side_l);
+		vec3 panel_bend = mix(bend_back, bend_front, clamp(COLOR.b, 0.0, 1.0));
+
+		// 3-octave downward-traveling aerodynamic cloth waves along the cloak skirt.
+		float phase_y = VERTEX.y * 9.0 + u_cloth_time * 4.8;
+		float wave_a = sin(VERTEX.x * 10.0 + VERTEX.z * 8.0 + phase_y);
+		float wave_b = cos(VERTEX.z * 15.0 - VERTEX.x * 11.0 + u_cloth_time * 7.0 + VERTEX.y * 5.5);
+		float wave_c = sin((VERTEX.x - VERTEX.z) * 19.0 + u_cloth_time * 9.6);
+		float ripple = (wave_a * 0.58 + wave_b * 0.28 + wave_c * 0.14) * u_cloth_flutter_amp * hem_ripple;
+
+		vec3 nrm = length(NORMAL) > 0.001 ? normalize(NORMAL) : vec3(0.0, 0.0, -1.0);
+		vec3 radial = vec3(rel_hips.x, 0.0, rel_hips.z);
+		float rlen = length(radial);
+		radial = rlen > 0.01 ? (radial / rlen) : nrm;
+
+		// Freefall updraft ballooning & centrifugal spin flare expand the open hem radially outward.
+		vec3 flare_disp = (radial * (u_updraft * 0.10 + u_spin_flare * 0.12) + vec3(0.0, u_updraft * 0.045, 0.0)) * hem_curve;
+		vec3 aero_disp = (-u_cloth_local_vel * 0.0085 + u_cloth_gust * 0.008) * hem_curve;
+		vec3 disp = panel_bend * hem_curve + nrm * ripple + flare_disp + aero_disp;
+
 		float dlen = length(disp);
-		if (dlen > 0.095) {
-			disp *= (0.095 / dlen);
+		if (dlen > 0.22) {
+			disp *= (0.22 / dlen);
 		}
 		VERTEX += disp;
+	} else if (sleeve_w > 0.005) {
+		// Wide Episode III hanging bell-sleeve cloth sway driven by forearm Verlet pendulums.
+		vec3 slag = mix(u_sleeve_lag_r, u_sleeve_lag_l, side_l);
+		float sw = sin(VERTEX.x * 15.0 + VERTEX.z * 13.0 + u_cloth_time * 6.0) * (u_cloth_flutter_amp * 0.32);
+		vec3 nrm = length(NORMAL) > 0.001 ? normalize(NORMAL) : vec3(0.0, -1.0, 0.0);
+		vec3 sdisp = (slag + nrm * sw) * sleeve_w;
+		float slen = length(sdisp);
+		if (slen > 0.09) {
+			sdisp *= (0.09 / slen);
+		}
+		VERTEX += sdisp;
 	}
 }
 
@@ -102,6 +146,10 @@ void fragment() {
 		NORMAL_MAP_DEPTH = FRONT_FACING ? normal_scale : (normal_scale * 0.45);
 	}
 
+	// Grazing-angle heavy wool velvet sheen catches Temple firelight & lightsaber plasma glow.
+	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float wool_sheen = pow(1.0 - ndotv, 3.4) * (1.0 - step(0.3, m)) * 0.14;
+
 	if (!FRONT_FACING) {
 		// Real inner/backface dark-wool robe lining: removes bright orange backface rim shards (P0-16).
 		ALBEDO = base * vec3(0.46, 0.44, 0.42);
@@ -109,7 +157,7 @@ void fragment() {
 		METALLIC = 0.0;
 		SPECULAR = 0.06;
 	} else {
-		ALBEDO = base;
+		ALBEDO = mix(base, base * 1.42 + vec3(0.045, 0.040, 0.036), wool_sheen);
 		ROUGHNESS = clamp(r, 0.04, 1.0);
 		METALLIC = clamp(m, 0.0, 1.0);
 		SPECULAR = 0.18;

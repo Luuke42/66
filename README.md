@@ -2,7 +2,15 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.26.0`
+**Current Version:** `1.27.0`
+
+## Highlights in `v1.27.0`
+
+- **Triple-A Jedi Cloth Physics Overhaul (`robe_cloth_modifier.gd`, `jedi_robe_cloth.gdshader`, `jedi_robe_cloth_backculled.gdshader`, `upgrade_jedi_cloth_glbs.py`, `jedi_controller.gd`):**
+  - **Multi-Node Verlet Cloth Chains:** Upgraded all 4 canonical Jedi cloth panels (`RobeFrontL/R`, `RobeBackL/R`) from single-particle bone swings to 3-node world-space Verlet chains (`anchor -> mid_pos -> hem_pos`) with lateral back-cape sheet cohesion, anatomically calibrated thigh/shin capsule push-out (`0.092 m` / `0.072 m`), open-front lateral parting when sprinting (so cloaks billow dramatically behind the legs without tenting forward), and `0.085 m` Temple floor clearance.
+  - **Live Secondary S-Curve Hem Bending, Freefall Updraft & Wide Bell-Sleeve Pendulums:** Streams skeleton-local Verlet secondary curvature vectors, 3-octave downward aerodynamic ripples, freefall updraft parachuting, centrifugal spin flare, and 2-pendulum Episode III hanging bell-sleeve cloth drape onto baked 4-channel `COLOR_0` vertex masks (`R=hem`, `G=0.0 sentinel`, `B=front/back`, `A=bell-sleeve drape`) with grazing-angle heavy wool velvet sheen.
+  - **Full Outfit & Stitched Embroidery Coverage (`jedi_body_male.glb`, `jedi_body_female.glb`, `jedi_body_sentinel.glb`):** Freed lower cloak/coat vertices up to `96%` onto cloth bones, unified inner tunic skirts & hanging front/back tabards (`80%` cloth transfer for Robe-OFF duels), and baked matching `COLOR_0` masks + bone weights onto the Sentinel coat and its stitched `Jedi_Sentinel_Antique_Gold` hem embroidery so gold trim tracks billowing wool pixel-for-pixel.
+  - **Combat & Force Wind Integration:** Lightsaber light/heavy/sprint-slash arcs, Boomerang Saber Throw, Force-Jump Launch, Force-Jump Slam plunge & radial shockwave, Force Air-Dash, Ground Dodge, and Force Pull all inject directional aerodynamic wind impulses into Jedi robes and nearby allies.
 
 ## Highlights in `v1.26.0`
 

@@ -720,6 +720,7 @@ func _try_start_jump() -> void:
 	_coyote_timer = 0.0
 	if play_first_available(PackedStringArray(["jedi_jump_launch", "jedi_jump"]), 0.06, true) != "":
 		_anim_lock_timer = 0.16
+	_pulse_robe_wind(Vector3.DOWN * 6.5 - get_facing_direction() * 3.5)
 
 
 # ------------------------------------------------------------------------------
@@ -872,6 +873,10 @@ func _start_light_attack() -> void:
 	_combo_reset_timer = (float(data["duration"]) / LIGHT_TEMPO) + COMBO_RESET_TIME
 	var swing_pitch := lightsaber.get_swing_pitch() if (lightsaber != null and lightsaber.has_method("get_swing_pitch")) else 1.0
 	AudioManager.play_3d("saber_swing_light", global_position + Vector3.UP * 1.2, -3.0, 0.05, swing_pitch * (1.08 if is_sprint_slash else 1.0))
+	var swing_side := _lunge_dir.cross(Vector3.UP)
+	var arc_sign := -1.0 if (_combo_index == 1) else 1.0
+	var swing_wind := -_lunge_dir * (10.5 if is_sprint_slash else 5.8) + swing_side * (5.6 * arc_sign) + Vector3.UP * (2.6 if is_sprint_slash else 1.4)
+	_pulse_robe_wind(swing_wind)
 
 
 func _start_heavy_attack() -> void:
@@ -887,6 +892,7 @@ func _start_heavy_attack() -> void:
 	_combo_reset_timer = 0.0
 	_lunge_timer = 0.0
 	_lunge_speed_cur = LUNGE_SPEED
+	_pulse_robe_wind(-_lunge_dir * 7.8 + _lunge_dir.cross(Vector3.UP) * 6.8 + Vector3.UP * 2.8)
 
 
 ## Throws the ignited lightsaber in a spinning boomerang arc (costs 25 Force, 18 m range).
@@ -907,6 +913,7 @@ func start_saber_throw(custom_dir: Vector3 = Vector3.ZERO) -> bool:
 	_anim_lock_timer = 0.24
 	if _has_local_input() and camera_rig != null and camera_rig.has_method("add_fov_punch"):
 		camera_rig.call("add_fov_punch", 2.0)
+	_pulse_robe_wind(dir * 8.5 + Vector3.UP * 1.8)
 	attack_started.emit("saber_throw")
 	return true
 
@@ -942,6 +949,7 @@ func _start_force_slam() -> void:
 	velocity.y = -FORCE_SLAM_PLUNGE_SPEED
 	play_first_available(PackedStringArray(["jedi_attack_heavy", "jedi_fall"]), 0.05, true)
 	AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0, 0.06, 0.90)
+	_pulse_robe_wind(Vector3.UP * 11.0 - _slam_dir * 6.0)
 	attack_started.emit("force_slam")
 
 
@@ -968,6 +976,9 @@ func _detonate_force_slam() -> void:
 	VfxManager.spawn_force_ring(origin, Vector3.UP, FORCE_SLAM_RADIUS * 1.15)
 	VfxManager.spawn_impact_flash(origin + Vector3.UP * 0.2, blade_col.lerp(Color(0.85, 0.92, 1.0), 0.45), 6.5, 7.2, 0.22)
 	VfxManager.spawn_spark_burst(origin + Vector3.UP * 0.12, blade_col.lerp(Color(1.0, 0.86, 0.52), 0.5), 26, Vector3.UP, 68.0)
+	_pulse_robe_wind(Vector3.UP * 9.5 - _slam_dir * 8.5)
+	if is_inside_tree():
+		RobeClothModifier.broadcast_force_gust(get_tree(), origin, Vector3.UP, 22.0, FORCE_SLAM_RADIUS + 4.5)
 	if _has_local_input() and camera_rig != null:
 		camera_rig.add_shake(0.55)
 		if camera_rig.has_method("add_landing_dip"):
@@ -1192,6 +1203,7 @@ func _start_dodge() -> bool:
 		AudioManager.play_3d("force_pull", global_position + Vector3.UP * 1.0, -6.5, 0.08, 1.32)
 		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_fov_punch"):
 			camera_rig.call("add_fov_punch", 3.0)
+		_pulse_robe_wind(-dir * 13.5 + Vector3.UP * 3.5)
 		return true
 	_is_air_dash = false
 	invulnerable_timer = DODGE_IFRAMES
@@ -1214,6 +1226,7 @@ func _start_dodge() -> bool:
 		anim = "jedi_dodge_l"
 	play_first_available(PackedStringArray([anim, "jedi_dodge"]), 0.05, true)
 	AudioManager.play_3d("dodge_roll", global_position, -3.0)
+	_pulse_robe_wind(-dir * 9.0 + Vector3.UP * 2.2)
 	return true
 
 
@@ -1642,7 +1655,13 @@ func _start_force_pull() -> Node3D:
 		play_first_available(PackedStringArray(["jedi_force_pull", "jedi_force_grab_hold"]), 0.08, true)
 	else:
 		_start_force_cast("jedi_force_pull")
+	_pulse_robe_wind(-get_aim_direction() * 9.5 + Vector3.UP * 2.2)
 	return t
+
+
+func _pulse_robe_wind(impulse_world: Vector3) -> void:
+	if appearance != null and appearance.robe_cloth != null and is_instance_valid(appearance.robe_cloth):
+		appearance.robe_cloth.apply_wind_impulse(impulse_world)
 
 
 func _tick_force_hold(delta: float) -> void:

@@ -63,6 +63,7 @@ func _run_all() -> void:
 	await _test_v1240_dismemberment_vr_physics_and_rebindings()
 	await _test_v1250_visceral_trooper_hit_reactions_and_echo_mix()
 	await _test_v1260_aaa_seven_packages_upgrade()
+	await _test_v1270_aaa_jedi_cloth_physics()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -5469,5 +5470,161 @@ func _test_v1260_aaa_seven_packages_upgrade() -> void:
 		tr.get("ragdoll_system").call("cleanup")
 	tr.queue_free()
 	jd.queue_free()
+	arena.queue_free()
+	await process_frame
+
+
+func _test_v1270_aaa_jedi_cloth_physics() -> void:
+	print("\n[41] v1.27.0 Triple-A Jedi Cloth Physics (Multi-Node Verlet, S-Curve Hem, Bell Sleeves, Sentinel Trim & Combat Wind)")
+	var arena := Node3D.new()
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80.0, 1.0, 80.0)
+	fcol.shape = fbox
+	fcol.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi_sc := load("res://scenes/characters/jedi.tscn") as PackedScene
+
+	# 1. Male Jedi (Outer Robe ON): multi-node Verlet chain + secondary S-curve bend + bell-sleeve pendulums + updraft
+	var jm: Node3D = jedi_sc.instantiate() as Node3D
+	jm.set("is_player_controlled", false)
+	jm.set("jedi_ai_override", true)
+	jm.set("jedi_profile", {"body": "male", "head": "human_male_a", "hood": "down", "wear_robe": true, "robe_tint_index": 0, "hilt": "guardian", "blade_color": "blue"})
+	arena.add_child(jm)
+	jm.global_position = Vector3(0.0, 0.02, 0.0)
+	for _w in 6:
+		await physics_frame
+		await process_frame
+
+	var rc_m = jm.get("appearance").get("robe_cloth") if jm.get("appearance") != null else null
+	_assert(rc_m != null, "Male Jedi initializes upgraded multi-node RobeClothModifier")
+	if rc_m != null:
+		rc_m.call("apply_wind_impulse", Vector3(0.0, 1.5, 18.0))
+		for _f in 14:
+			await physics_frame
+			await process_frame
+		var defl_m := float(rc_m.call("get_max_deflection_deg"))
+		var bend_m := float(rc_m.call("get_secondary_bend_magnitude"))
+		var slv_m := float(rc_m.call("get_sleeve_lag_magnitude"))
+		_assert(not is_nan(defl_m) and defl_m > 10.0 and not is_nan(bend_m) and bend_m > 0.04,
+			"Male Outer Robe exhibits fluid bone swing & secondary Verlet S-curve hem bend",
+			"defl=%.1fdeg bend=%.3fm" % [defl_m, bend_m])
+		_assert(not is_nan(slv_m) and slv_m > 0.008,
+			"Wide Episode III Jedi outer-robe bell sleeves respond dynamically to wind/motion",
+			"sleeve_lag=%.4fm" % slv_m)
+
+		# Verify grounded hem floor-clearance under strong downward gust, then mid-air freefall updraft parachuting
+		rc_m.call("apply_wind_impulse", Vector3(0.0, -16.0, 6.0))
+		for _fl in 8:
+			await physics_frame
+			await process_frame
+		var panels_m: Array = rc_m.get("_panels")
+		var min_hem_y := 999.0
+		for p in panels_m:
+			var hp: Vector3 = p["hem_pos"]
+			if hp.y < min_hem_y:
+				min_hem_y = hp.y
+		jm.global_position = Vector3(0.0, 14.0, 0.0)
+		rc_m.call("reset_simulation")
+		await physics_frame
+		await process_frame
+		jm.set("velocity", Vector3(0.0, -11.0, -4.0))
+		for _u in 14:
+			jm.set("velocity", Vector3(0.0, -11.0, -4.0))
+			await physics_frame
+			await process_frame
+		var updraft_val := float(rc_m.get("_updraft_smooth"))
+		_assert(updraft_val > 0.30 and min_hem_y >= 0.07,
+			"Freefall updraft activates cleanly while hem floor-clearance blocks floor clipping",
+			"updraft=%.2f min_hem_y=%.3fm" % [updraft_val, min_hem_y])
+		jm.global_position = Vector3(0.0, 0.02, 0.0)
+		jm.set("velocity", Vector3.ZERO)
+		rc_m.call("reset_simulation")
+		for _rs in 4:
+			await physics_frame
+			await process_frame
+
+	# 2. Sentinel Jedi: baked COLOR_0 mask + stitched gold hem trim bound + fluid deflection & secondary bend
+	var js: Node3D = jedi_sc.instantiate() as Node3D
+	js.set("is_player_controlled", false)
+	js.set("jedi_ai_override", true)
+	js.set("jedi_profile", {"body": "sentinel", "head": "human_male_b", "hood": "none", "wear_robe": true, "robe_tint_index": 0, "hilt": "sentinel", "blade_color": "yellow"})
+	arena.add_child(js)
+	js.global_position = Vector3(3.2, 0.02, 0.0)
+	for _w2 in 6:
+		await physics_frame
+		await process_frame
+	var rc_s = js.get("appearance").get("robe_cloth") if js.get("appearance") != null else null
+	var sent_has_vcol := false
+	if js.get("appearance") != null and js.get("appearance").get("body_root") != null:
+		var br: Node = js.get("appearance").get("body_root")
+		for mi in br.find_children("*", "MeshInstance3D", true, false):
+			var m3 := mi as MeshInstance3D
+			if m3 == null or m3.mesh == null:
+				continue
+			for s in m3.mesh.get_surface_count():
+				var mmat := m3.mesh.surface_get_material(s)
+				if mmat != null and mmat.resource_name.to_lower().contains("sentinel_coat"):
+					if (int(m3.mesh.surface_get_format(s)) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+						sent_has_vcol = true
+	if rc_s != null:
+		rc_s.call("apply_wind_impulse", Vector3(2.0, 1.0, 16.0))
+		for _fs in 14:
+			await physics_frame
+			await process_frame
+	var defl_s := float(rc_s.call("get_max_deflection_deg")) if rc_s != null else 0.0
+	var bend_s := float(rc_s.call("get_secondary_bend_magnitude")) if rc_s != null else 0.0
+	_assert(sent_has_vcol and rc_s != null and int(rc_s.call("get_cloth_mesh_count")) >= 1 and defl_s > 6.0 and bend_s > 0.03,
+		"Sentinel coat carries baked COLOR_0 mask + stitched gold trim and bends fluidly under wind",
+		"vcol=%s meshes=%d defl=%.1fdeg bend=%.3fm" % [str(sent_has_vcol), int(rc_s.call("get_cloth_mesh_count")) if rc_s != null else 0, defl_s, bend_s])
+
+	# 3. Male Jedi (Outer Robe OFF — Tunic & Tabards): swings cleanly without bell-sleeve lag
+	var jt: Node3D = jedi_sc.instantiate() as Node3D
+	jt.set("is_player_controlled", false)
+	jt.set("jedi_ai_override", true)
+	jt.set("jedi_profile", {"body": "male", "head": "human_male_c", "hood": "none", "wear_robe": false, "robe_tint_index": 0, "hilt": "consular", "blade_color": "green"})
+	arena.add_child(jt)
+	jt.global_position = Vector3(-3.2, 0.02, 0.0)
+	for _w3 in 6:
+		await physics_frame
+		await process_frame
+	var rc_t = jt.get("appearance").get("robe_cloth") if jt.get("appearance") != null else null
+	if rc_t != null:
+		rc_t.call("apply_wind_impulse", Vector3(0.0, 0.8, 16.0))
+		for _ft in 14:
+			await physics_frame
+			await process_frame
+	var defl_t := float(rc_t.call("get_max_deflection_deg")) if rc_t != null else 0.0
+	var bend_t := float(rc_t.call("get_secondary_bend_magnitude")) if rc_t != null else 0.0
+	var slv_t := float(rc_t.call("get_sleeve_lag_magnitude")) if rc_t != null else -1.0
+	_assert(rc_t != null and int(rc_t.call("get_cloth_mesh_count")) >= 1 and defl_t > 4.0 and bend_t > 0.015 and is_equal_approx(slv_t, 0.0),
+		"Robe-OFF Jedi tunic & hanging tabards simulate Verlet cloth cleanly with bell-sleeve drape disabled",
+		"meshes=%d defl=%.1fdeg bend=%.3fm slv=%.3f" % [int(rc_t.call("get_cloth_mesh_count")) if rc_t != null else 0, defl_t, bend_t, slv_t])
+
+	# 4. Combat & Force-Jump Slam wind impulse integration on JediController
+	if rc_m != null and rc_s != null:
+		rc_m.call("reset_simulation")
+		rc_s.call("reset_simulation")
+		for _w4 in 3:
+			await physics_frame
+			await process_frame
+		jm.call("_start_light_attack")
+		var gust_after_slash := (rc_m.get("_gust_vel") as Vector3).length()
+		jm.call("_detonate_force_slam")
+		var gust_self_slam := (rc_m.get("_gust_vel") as Vector3).length()
+		var gust_neighbor_slam := (rc_s.get("_gust_vel") as Vector3).length()
+		_assert(gust_after_slash > 3.0 and gust_self_slam > 6.0 and gust_neighbor_slam > 4.0,
+			"Lightsaber swings & Force-Jump Slam inject live wind impulses into self & nearby Jedi robes",
+			"slash=%.1f self_slam=%.1f neighbor_slam=%.1f" % [gust_after_slash, gust_self_slam, gust_neighbor_slam])
+
+	jm.queue_free()
+	js.queue_free()
+	jt.queue_free()
 	arena.queue_free()
 	await process_frame

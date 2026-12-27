@@ -1,12 +1,16 @@
 class_name RobeClothModifier
 extends SkeletonModifier3D
-## Hybrid two-layer real-time Jedi robe cloth physics:
-## - Layer 1 (SkeletonModifier3D): world-space Verlet simulation on the four canonical
-##   robe bones (RobeFrontL, RobeFrontR, RobeBackL, RobeBackR) with gravity, linear
-##   velocity drag, Hips centripetal spin flare, ambient Temple night draft, Force
-##   shockwave gusts, leg-capsule collision, and floor clearance.
-## - Layer 2 (Spatial shader): per-instance ShaderMaterial driving multi-octave hem
-##   flutter on cloth surfaces while keeping shoulders/chest/belt/armor rigid.
+## Triple-A hybrid two-layer real-time Jedi cloth physics engine (v1.27.0):
+## - Layer 1 (SkeletonModifier3D): 3-node multi-segment world-space Verlet chains
+##   (anchor -> mid_pos -> hem_pos) on the four canonical cloth panels
+##   (RobeFrontL, RobeFrontR, RobeBackL, RobeBackR) with lateral back-cape sheet
+##   cohesion, gravity, strong aerodynamic velocity drag, Hips centrifugal spin
+##   flare, freefall updraft parachuting, ambient Temple night breeze, Force &
+##   lightsaber-swing impulses, multi-capsule thigh/shin/pelvis collision, and
+##   floor clearance — plus 2-pendulum hanging bell-sleeve cloth simulation.
+## - Layer 2 (Spatial shader): per-instance ShaderMaterial streaming live Verlet
+##   secondary S-curve bend vectors, sleeve drape lag, updraft ballooning, spin
+##   flare, and 3-octave traveling wool ripples onto baked 4-channel COLOR_0 masks.
 ##
 ## Always keep this modifier as the last child of Skeleton3D so robes drape over
 ## both live AnimationPlayer combat poses and active PhysicalBoneSimulator3D ragdolls.
@@ -27,6 +31,10 @@ const CLOTH_SURFACE_KEYWORDS := [
 	"jedi_outer_robe_wool", "jedi_outer_tunic", "jedi_tabard",
 	"jedi_sentinel_coat_wool", "jedi_sentinel_tunic_wool",
 ]
+## Stitched embroidery surfaces that share exact cloth hem vertex masks (only bound when COLOR_0 exists).
+const STITCHED_TRIM_KEYWORDS := [
+	"jedi_sentinel_antique_gold",
+]
 const EXCLUDED_KEYWORDS := [
 	"skin", "face", "head", "eye", "hair", "hand", "teeth", "tongue", "lash", "brow", "beard",
 	"metal", "leather", "boot", "belt", "buckle", "lekku", "montral", "horn", "mask", "glove",
@@ -35,68 +43,85 @@ const EXCLUDED_KEYWORDS := [
 
 const PRESETS := {
 	"male": {
-		"panel_len": 0.72,
-		"stiffness": 14.0,
+		"panel_len": 0.74,
+		"stiffness": 13.0,
+		"hem_stiffness": 8.5,
 		"damping": 4.6,
-		"drag": 0.58,
-		"spin_flare": 0.34,
-		"max_angle_deg": 58.0,
+		"drag": 0.82,
+		"spin_flare": 0.48,
+		"max_angle_deg": 62.0,
+		"max_bend_m": 0.19,
+		"open_front": true,
 		"shader_enabled": true,
-		"waist_y": 0.95,
+		"waist_y": 0.98,
 		"hem_y": 0.14,
 	},
 	"female": {
-		"panel_len": 0.72,
-		"stiffness": 14.0,
+		"panel_len": 0.74,
+		"stiffness": 13.0,
+		"hem_stiffness": 8.5,
 		"damping": 4.6,
-		"drag": 0.58,
-		"spin_flare": 0.34,
-		"max_angle_deg": 58.0,
+		"drag": 0.82,
+		"spin_flare": 0.48,
+		"max_angle_deg": 62.0,
+		"max_bend_m": 0.19,
+		"open_front": true,
 		"shader_enabled": true,
-		"waist_y": 0.95,
+		"waist_y": 0.98,
 		"hem_y": 0.14,
 	},
 	"sentinel": {
-		"panel_len": 0.68,
-		"stiffness": 16.5,
-		"damping": 5.0,
-		"drag": 0.52,
-		"spin_flare": 0.30,
-		"max_angle_deg": 52.0,
+		"panel_len": 0.70,
+		"stiffness": 14.5,
+		"hem_stiffness": 9.5,
+		"damping": 4.8,
+		"drag": 0.78,
+		"spin_flare": 0.44,
+		"max_angle_deg": 58.0,
+		"max_bend_m": 0.17,
+		"open_front": true,
 		"shader_enabled": true,
-		"waist_y": 0.95,
-		"hem_y": 0.28,
+		"waist_y": 0.96,
+		"hem_y": 0.30,
 	},
 	"armored": {
 		"panel_len": 0.38,
-		"stiffness": 26.0,
-		"damping": 6.5,
-		"drag": 0.32,
-		"spin_flare": 0.22,
+		"stiffness": 24.0,
+		"hem_stiffness": 16.0,
+		"damping": 6.2,
+		"drag": 0.38,
+		"spin_flare": 0.24,
 		"max_angle_deg": 36.0,
+		"max_bend_m": 0.0,
+		"open_front": false,
 		"shader_enabled": false,
 		"waist_y": 0.95,
 		"hem_y": 0.64,
 	},
 	"tunic_only": {
 		"panel_len": 0.42,
-		"stiffness": 22.0,
-		"damping": 5.8,
-		"drag": 0.38,
-		"spin_flare": 0.26,
+		"stiffness": 18.0,
+		"hem_stiffness": 12.0,
+		"damping": 5.4,
+		"drag": 0.62,
+		"spin_flare": 0.34,
 		"max_angle_deg": 40.0,
+		"max_bend_m": 0.10,
+		"open_front": false,
 		"shader_enabled": true,
-		"waist_y": 0.96,
-		"hem_y": 0.68,
+		"waist_y": 0.94,
+		"hem_y": 0.72,
 	},
 }
 
 const GRAVITY := Vector3(0.0, -9.81, 0.0)
-const THIGH_RADIUS := 0.13
-const SHIN_RADIUS := 0.10
-const FLOOR_CLEARANCE := 0.05
+const THIGH_RADIUS := 0.092
+const SHIN_RADIUS := 0.072
+const FLOOR_CLEARANCE := 0.085
 const TELEPORT_SNAP_DIST := 1.8
 const WORLD_FLOOR_MASK := 1
+const SLEEVE_PENDULUM_LEN := 0.22
+const SLEEVE_MAX_LAG_M := 0.085
 
 var owner_body: Node3D = null
 var body_id: String = "male"
@@ -105,11 +130,26 @@ var wear_robe: bool = true
 var _preset: Dictionary = PRESETS["male"]
 var _skeleton: Skeleton3D = null
 var _hips_idx: int = -1
+var _spine_idx: int = -1
 var _leg_indices := {
 	"l_up": -1, "l_leg": -1, "l_foot": -1,
 	"r_up": -1, "r_leg": -1, "r_foot": -1,
 }
+var _arm_indices := {
+	"l_fore": -1, "l_hand": -1,
+	"r_fore": -1, "r_hand": -1,
+}
 var _panels: Array[Dictionary] = []
+var _back_l_i: int = -1
+var _back_r_i: int = -1
+var _front_l_i: int = -1
+var _front_r_i: int = -1
+var _back_rest_sep_mid: float = 0.26
+var _back_rest_sep_hem: float = 0.30
+
+var _sleeve_l := {"pos": Vector3.ZERO, "prev_pos": Vector3.ZERO, "last_anchor": Vector3.ZERO, "lag_local": Vector3.ZERO}
+var _sleeve_r := {"pos": Vector3.ZERO, "prev_pos": Vector3.ZERO, "last_anchor": Vector3.ZERO, "lag_local": Vector3.ZERO}
+
 var _cloth_materials: Array[ShaderMaterial] = []
 var _cloth_mesh_count: int = 0
 var _shader: Shader = null
@@ -119,10 +159,14 @@ var _initialized: bool = false
 var _last_hips_world: Vector3 = Vector3.ZERO
 var _last_hips_fwd: Vector3 = Vector3.FORWARD
 var _hips_vel_smooth: Vector3 = Vector3.ZERO
+var _hips_ang_smooth: float = 0.0
+var _updraft_smooth: float = 0.0
 var _gust_vel: Vector3 = Vector3.ZERO
 var _time: float = 0.0
 var _cloth_phase: float = 0.0
 var _max_deflection_deg: float = 0.0
+var _max_bend_mag: float = 0.0
+var _sleeve_lag_mag: float = 0.0
 var _floor_ray_cd: float = 0.0
 var _cached_floor_y: float = 0.0
 var _rng_seed: float = 0.0
@@ -157,7 +201,13 @@ func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node
 	influence = 1.0
 	_initialized = false
 	_max_deflection_deg = 0.0
+	_max_bend_mag = 0.0
+	_sleeve_lag_mag = 0.0
 	_panels.clear()
+	_back_l_i = -1
+	_back_r_i = -1
+	_front_l_i = -1
+	_front_r_i = -1
 
 	if _skeleton == null:
 		return
@@ -169,12 +219,17 @@ func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node
 			_skeleton.move_child(self, last)
 
 	_hips_idx = _skeleton.find_bone("Hips")
+	_spine_idx = _skeleton.find_bone("Spine")
 	_leg_indices["l_up"] = _skeleton.find_bone("LeftUpLeg")
 	_leg_indices["l_leg"] = _skeleton.find_bone("LeftLeg")
 	_leg_indices["l_foot"] = _skeleton.find_bone("LeftFoot")
 	_leg_indices["r_up"] = _skeleton.find_bone("RightUpLeg")
 	_leg_indices["r_leg"] = _skeleton.find_bone("RightLeg")
 	_leg_indices["r_foot"] = _skeleton.find_bone("RightFoot")
+	_arm_indices["l_fore"] = _skeleton.find_bone("LeftForeArm")
+	_arm_indices["l_hand"] = _skeleton.find_bone("LeftHand")
+	_arm_indices["r_fore"] = _skeleton.find_bone("RightForeArm")
+	_arm_indices["r_hand"] = _skeleton.find_bone("RightHand")
 
 	for bname: String in ROBE_BONES:
 		var idx := _skeleton.find_bone(bname)
@@ -185,6 +240,15 @@ func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node
 		var is_left: bool = bname.ends_with("L")
 		var rest_xf := _skeleton.get_bone_rest(idx)
 		var rest_rot := rest_xf.basis.get_rotation_quaternion().normalized()
+		var p_idx := _panels.size()
+		if bname == "RobeBackL":
+			_back_l_i = p_idx
+		elif bname == "RobeBackR":
+			_back_r_i = p_idx
+		elif bname == "RobeFrontL":
+			_front_l_i = p_idx
+		elif bname == "RobeFrontR":
+			_front_r_i = p_idx
 		_panels.append({
 			"name": bname,
 			"idx": idx,
@@ -193,8 +257,11 @@ func setup(skel: Skeleton3D, body_root: Node3D, p_body_id: String, p_owner: Node
 			"is_left": is_left,
 			"rest_xf": rest_xf,
 			"rest_rot": rest_rot,
-			"pos": Vector3.ZERO,
-			"prev_pos": Vector3.ZERO,
+			"mid_pos": Vector3.ZERO,
+			"mid_prev": Vector3.ZERO,
+			"hem_pos": Vector3.ZERO,
+			"hem_prev": Vector3.ZERO,
+			"bend_local": Vector3.ZERO,
 			"deflection_deg": 0.0,
 		})
 
@@ -235,7 +302,10 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 		var mesh_bound := false
 		for s in mi.mesh.get_surface_count():
 			var label := _surface_label(mi, s)
-			if not _is_pure_cloth_surface(label):
+			var has_vcol: bool = (int(mi.mesh.surface_get_format(s)) & Mesh.ARRAY_FORMAT_COLOR) != 0
+			var is_pure_cloth := _is_pure_cloth_surface(label)
+			var is_stitched_trim := (not is_pure_cloth) and has_vcol and _is_stitched_trim_surface(label)
+			if not (is_pure_cloth or is_stitched_trim):
 				continue
 			var is_open_robe := _is_open_outer_robe_surface(label)
 			var target_shader: Shader = _shader if is_open_robe else (_shader_backculled if _shader_backculled != null else _shader)
@@ -276,8 +346,6 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 				src_std.cull_mode = BaseMaterial3D.CULL_DISABLED
 			mi.set_meta(BASE_MAT_META_PREFIX + str(s), src_std)
 
-			var has_vcol: bool = (int(mi.mesh.surface_get_format(s)) & Mesh.ARRAY_FORMAT_COLOR) != 0
-
 			var smat := ShaderMaterial.new()
 			smat.shader = target_shader
 			smat.set_shader_parameter("albedo_color", src_std.albedo_color)
@@ -312,11 +380,11 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 			_cloth_mesh_count += 1
 
 
-## Adds a world-space Force or blast wind impulse to this robe.
+## Adds a world-space Force, saber-swing, dash, or blast wind impulse to this robe.
 func apply_wind_impulse(impulse_world: Vector3) -> void:
 	if not impulse_world.is_finite():
 		return
-	_gust_vel = (_gust_vel + impulse_world).limit_length(24.0)
+	_gust_vel = (_gust_vel + impulse_world).limit_length(28.0)
 
 
 ## Broadcasts a distance-attenuated Force shockwave gust to all active Jedi robes.
@@ -338,7 +406,7 @@ static func broadcast_force_gust(tree: SceneTree, origin: Vector3, direction: Ve
 		var atten := 1.0 - (d / radius)
 		atten = atten * atten
 		var radial := to / d if d > 0.25 else dir
-		var push_dir := dir.lerp(radial, 0.35).normalized()
+		var push_dir := dir.lerp(radial, 0.40).normalized()
 		mod.apply_wind_impulse(push_dir * strength * atten)
 
 
@@ -353,6 +421,14 @@ func get_max_deflection_deg() -> float:
 	return _max_deflection_deg
 
 
+func get_secondary_bend_magnitude() -> float:
+	return _max_bend_mag
+
+
+func get_sleeve_lag_magnitude() -> float:
+	return _sleeve_lag_mag
+
+
 func get_cloth_mesh_count() -> int:
 	return _cloth_mesh_count
 
@@ -361,7 +437,11 @@ func reset_simulation() -> void:
 	_initialized = false
 	_gust_vel = Vector3.ZERO
 	_hips_vel_smooth = Vector3.ZERO
+	_hips_ang_smooth = 0.0
+	_updraft_smooth = 0.0
 	_max_deflection_deg = 0.0
+	_max_bend_mag = 0.0
+	_sleeve_lag_mag = 0.0
 
 
 # ==============================================================================
@@ -382,147 +462,371 @@ func _process_modification_with_delta(delta: float) -> void:
 	_time += dt
 
 	var skel_xf := skel.global_transform if skel.is_inside_tree() else Transform3D.IDENTITY
+	var inv_skel_basis := skel_xf.basis.orthonormalized().inverse()
 	var hips_global := skel.get_bone_global_pose(_hips_idx) if _hips_idx >= 0 else Transform3D.IDENTITY
 	var hips_world := skel_xf * hips_global.origin
 	var hips_basis_world := (skel_xf.basis * hips_global.basis).orthonormalized()
 	var hips_fwd := hips_basis_world.z
 	hips_fwd.y = 0.0
 	hips_fwd = hips_fwd.normalized() if hips_fwd.length_squared() > 0.0001 else Vector3.FORWARD
+	var hips_left := hips_basis_world.x
+	hips_left.y = 0.0
+	hips_left = hips_left.normalized() if hips_left.length_squared() > 0.0001 else Vector3.RIGHT
 
 	if not _initialized or hips_world.distance_to(_last_hips_world) > TELEPORT_SNAP_DIST:
 		_snap_particles(skel, skel_xf)
 		_last_hips_world = hips_world
 		_last_hips_fwd = hips_fwd
 		_hips_vel_smooth = Vector3.ZERO
+		_hips_ang_smooth = 0.0
+		_updraft_smooth = 0.0
 		_initialized = true
-		_update_shader_uniforms(skel_xf, dt)
+		_update_shader_uniforms(skel_xf, inv_skel_basis, hips_global, dt)
 		return
 
 	var inst_vel := (hips_world - _last_hips_world) / dt
 	if owner_body is CharacterBody3D:
 		var cb_vel := (owner_body as CharacterBody3D).velocity
-		if cb_vel.length_squared() > inst_vel.length_squared() * 0.25:
-			inst_vel = inst_vel.lerp(cb_vel, 0.45)
-	_hips_vel_smooth = _hips_vel_smooth.lerp(inst_vel.limit_length(30.0), 1.0 - exp(-10.0 * dt))
+		if cb_vel.length_squared() > inst_vel.length_squared() * 0.20:
+			inst_vel = inst_vel.lerp(cb_vel, 0.55)
+	_hips_vel_smooth = _hips_vel_smooth.lerp(inst_vel.limit_length(32.0), 1.0 - exp(-11.0 * dt))
 
 	var yaw_delta := _last_hips_fwd.signed_angle_to(hips_fwd, Vector3.UP)
-	var hips_ang_speed := clampf(yaw_delta / dt, -18.0, 18.0)
+	var hips_ang_speed := clampf(yaw_delta / dt, -20.0, 20.0)
+	_hips_ang_smooth = lerpf(_hips_ang_smooth, absf(hips_ang_speed), 1.0 - exp(-10.0 * dt))
+
+	# Freefall / Force-Jump descent updraft parachutes robes outward & upward dramatically.
+	var target_updraft := clampf(-_hips_vel_smooth.y / 10.5, 0.0, 1.0)
+	_updraft_smooth = lerpf(_updraft_smooth, target_updraft, 1.0 - exp(-8.0 * dt))
 
 	_last_hips_world = hips_world
 	_last_hips_fwd = hips_fwd
 
 	var floor_y := _sample_floor_y(hips_world, dt)
 
-	# Ambient Temple night draft keeps robes alive during idle and Customizer turntable previews.
+	# Ambient Temple night draft keeps cloaks alive during idle and Customizer turntable previews.
 	var t := _time + _rng_seed
 	var ambient_wind := Vector3(
-		sin(t * 1.15) * 0.85 + cos(t * 2.43) * 0.35,
-		sin(t * 1.72) * 0.14,
-		cos(t * 0.91) * 0.85 + sin(t * 2.11) * 0.30
+		sin(t * 1.15) * 1.15 + cos(t * 2.53) * 0.48,
+		sin(t * 1.72) * 0.18,
+		cos(t * 0.91) * 1.15 + sin(t * 2.21) * 0.42
 	)
 	var wind_total := ambient_wind + _gust_vel
-	_gust_vel *= exp(-4.2 * dt)
+	_gust_vel *= exp(-3.8 * dt)
 
-	# Gather live leg capsules in world space to prevent thigh/shin clipping.
-	var leg_capsules := _gather_leg_capsules(skel, skel_xf)
+	# Gather live pelvis + thigh + shin capsules in world space to prevent leg clipping.
+	var body_capsules := _gather_body_capsules(skel, skel_xf)
 
 	var panel_len := float(_preset["panel_len"])
+	var len_upper := panel_len * 0.48
+	var len_lower := panel_len * 0.52
 	var stiffness := float(_preset["stiffness"])
+	var hem_stiffness := float(_preset.get("hem_stiffness", stiffness * 0.6))
 	var damping := float(_preset["damping"])
 	var drag := float(_preset["drag"])
 	var spin_flare := float(_preset["spin_flare"])
 	var max_angle_rad := deg_to_rad(float(_preset["max_angle_deg"]))
+	var max_bend_m := float(_preset.get("max_bend_m", 0.18))
+	var is_open_front := bool(_preset.get("open_front", true))
 
-	var steps := 2 if dt > 0.018 else 1
+	# Run 3 Verlet substeps on slow frames and 2 on 60Hz+ for crisp, rock-solid chain constraints.
+	var steps := 3 if dt > 0.022 else 2
 	var sub_dt := dt / float(steps)
-	var damp_factor := clampf(1.0 - damping * sub_dt, 0.65, 0.985)
+	var sub_dt2 := sub_dt * sub_dt
+	var damp_mid := clampf(1.0 - damping * sub_dt, 0.72, 0.988)
+	var damp_hem := clampf(1.0 - (damping * 0.78) * sub_dt, 0.76, 0.992)
 	var peak_defl := 0.0
+	var peak_bend := 0.0
+
+	# Precompute per-panel anchors & rest frames once per tick.
+	var anchors: Array[Vector3] = []
+	var rest_bases: Array[Basis] = []
+	var rest_dirs: Array[Vector3] = []
+	anchors.resize(_panels.size())
+	rest_bases.resize(_panels.size())
+	rest_dirs.resize(_panels.size())
+	for i in _panels.size():
+		var p: Dictionary = _panels[i]
+		var parent_idx: int = int(p["parent_idx"])
+		var parent_global := skel.get_bone_global_pose(parent_idx) if parent_idx >= 0 else Transform3D.IDENTITY
+		var rest_xf: Transform3D = p["rest_xf"]
+		anchors[i] = skel_xf * (parent_global * rest_xf.origin)
+		var rb := (skel_xf.basis * (parent_global.basis * rest_xf.basis)).orthonormalized()
+		rest_bases[i] = rb
+		rest_dirs[i] = rb.y.normalized()
 
 	for step in steps:
 		for i in _panels.size():
 			var p: Dictionary = _panels[i]
-			var parent_idx: int = int(p["parent_idx"])
-			var parent_global := skel.get_bone_global_pose(parent_idx) if parent_idx >= 0 else Transform3D.IDENTITY
-			var rest_xf: Transform3D = p["rest_xf"]
-			var rest_origin_skel := parent_global * rest_xf.origin
-			var rest_basis_skel := (parent_global.basis * rest_xf.basis).orthonormalized()
-			var head_world := skel_xf * rest_origin_skel
-			var rest_basis_world := (skel_xf.basis * rest_basis_skel).orthonormalized()
-			var rest_dir_world := rest_basis_world.y.normalized()
-			var rest_tip_world := head_world + rest_dir_world * panel_len
+			var head_world: Vector3 = anchors[i]
+			var rest_dir_world: Vector3 = rest_dirs[i]
+			var rest_mid_world := head_world + rest_dir_world * len_upper
+			var rest_hem_world := head_world + rest_dir_world * panel_len
+			var is_front: bool = bool(p["is_front"])
 
-			var cur_pos: Vector3 = p["pos"]
-			var prev_pos: Vector3 = p["prev_pos"]
-			var vel := (cur_pos - prev_pos) * damp_factor
+			var cur_mid: Vector3 = p["mid_pos"]
+			var prev_mid: Vector3 = p["mid_prev"]
+			var cur_hem: Vector3 = p["hem_pos"]
+			var prev_hem: Vector3 = p["hem_prev"]
 
-			var outward := cur_pos - hips_world
-			outward.y = 0.0
-			outward = outward.normalized() if outward.length_squared() > 0.0004 else hips_fwd
-			var flare_accel := outward * (absf(hips_ang_speed) * spin_flare * 2.2)
-			var panel_wind := wind_total + Vector3(
-				sin(t * 2.9 + float(i) * 1.7) * 0.25,
-				0.0,
-				cos(t * 2.5 + float(i) * 2.1) * 0.25
+			var outward_mid := cur_mid - hips_world
+			outward_mid.y = 0.0
+			outward_mid = outward_mid.normalized() if outward_mid.length_squared() > 0.0004 else (hips_fwd if is_front else -hips_fwd)
+
+			var outward_hem := cur_hem - hips_world
+			outward_hem.y = 0.0
+			outward_hem = outward_hem.normalized() if outward_hem.length_squared() > 0.0004 else outward_mid
+
+			# Phase-shifted micro turbulence per panel so panels never move identically like cardboard.
+			var panel_turb := Vector3(
+				sin(t * 3.1 + float(i) * 1.73) * 0.42,
+				sin(t * 2.3 + float(i) * 1.29) * 0.12,
+				cos(t * 2.7 + float(i) * 2.17) * 0.42
 			)
-			var aero_accel := (panel_wind - _hips_vel_smooth * drag) * 1.65
-			var spring_accel := (rest_tip_world - cur_pos) * stiffness
-			var accel := GRAVITY + spring_accel + aero_accel + flare_accel
+			var panel_wind := wind_total + panel_turb
+			# Back cape catches slightly more slipstream behind the running Jedi.
+			var aero_gain := 1.85 if not is_front else 1.55
+			var aero_mid := (panel_wind - _hips_vel_smooth * drag) * aero_gain
+			var aero_hem := (panel_wind * 1.20 - _hips_vel_smooth * (drag * 1.28)) * (aero_gain * 1.10)
 
-			var next_pos := cur_pos + vel + accel * (sub_dt * sub_dt)
+			var spin_mid := outward_mid * (_hips_ang_smooth * spin_flare * 2.2)
+			var spin_hem := outward_hem * (_hips_ang_smooth * spin_flare * 3.2)
 
-			# Leg capsule push-out (thighs & shins) + gentle front/back hemisphere clearance.
-			for cap in leg_capsules:
-				next_pos = _push_out_of_capsule(next_pos, cap["a"], cap["b"], cap["r"])
+			var updraft_mid := outward_mid * (_updraft_smooth * 5.8) + Vector3.UP * (_updraft_smooth * 4.2)
+			var updraft_hem := outward_hem * (_updraft_smooth * 11.0) + Vector3.UP * (_updraft_smooth * 8.5)
 
-			var rel_hips := next_pos - hips_world
-			var fwd_dot := rel_hips.dot(hips_fwd)
-			if bool(p["is_front"]) and fwd_dot < 0.05:
-				next_pos += hips_fwd * (0.05 - fwd_dot) * 0.65
-			elif (not bool(p["is_front"])) and fwd_dot > -0.05:
-				next_pos -= hips_fwd * (fwd_dot + 0.05) * 0.65
+			var spring_mid := (rest_mid_world - cur_mid) * stiffness
+			var spring_hem := (rest_hem_world - cur_hem) * hem_stiffness
 
-			# Keep hems cleanly above the Temple floor / ground plane.
-			if next_pos.y < floor_y + FLOOR_CLEARANCE:
-				next_pos.y = floor_y + FLOOR_CLEARANCE
+			var accel_mid := GRAVITY + spring_mid + aero_mid + spin_mid + updraft_mid
+			var accel_hem := GRAVITY + spring_hem + aero_hem + spin_hem + updraft_hem
 
-			# Exact length projection + cone clamp around rest direction.
-			var d := next_pos - head_world
-			if d.length_squared() < 0.00001 or not d.is_finite():
-				d = rest_dir_world * panel_len
-			var dir := d.normalized()
-			var angle := rest_dir_world.angle_to(dir)
+			var next_mid := cur_mid + (cur_mid - prev_mid) * damp_mid + accel_mid * sub_dt2
+			var next_hem := cur_hem + (cur_hem - prev_hem) * damp_hem + accel_hem * sub_dt2
+
+			# --- 2-iteration distance + collision constraint solve ---
+			var side_sign := 1.0 if bool(p["is_left"]) else -1.0
+			for _iter in 2:
+				# 1. Anchor -> Mid exact length
+				var dm := next_mid - head_world
+				if dm.length_squared() < 0.00001 or not dm.is_finite():
+					dm = rest_dir_world * len_upper
+				next_mid = head_world + dm.normalized() * len_upper
+
+				# 2. Mid -> Hem exact length (78% moved on hem, 22% coupled back onto mid for whip inertia)
+				var dh := next_hem - next_mid
+				var dh_len := dh.length()
+				if dh_len < 0.0001 or not dh.is_finite():
+					next_hem = next_mid + rest_dir_world * len_lower
+				else:
+					var err := (dh_len - len_lower) / dh_len
+					next_mid += dh * (err * 0.22)
+					next_hem -= dh * (err * 0.78)
+					var dm2 := next_mid - head_world
+					if dm2.length_squared() > 0.00001:
+						next_mid = head_world + dm2.normalized() * len_upper
+
+				# 3. Anatomical thigh/shin capsule push-out (with natural lateral parting on open outer robes!)
+				for cap in body_capsules:
+					next_mid = _push_out_of_capsule(next_mid, cap["a"], cap["b"], cap["r"])
+					next_hem = _push_out_of_capsule(next_hem, cap["a"], cap["b"], cap["r"] * 1.04)
+
+				# 4. Panel clearance:
+				#    - Back cape stays cleanly behind legs (`fm <= -0.05`)
+				#    - Open front lapels part laterally outside the thighs (`lat >= 0.10`) so they sweep
+				#      dramatically BACKWARD when sprinting instead of jutting forward in front of the knee!
+				#    - Closed tunic/tabard front panels stay cleanly in front of the upper thighs.
+				var rel_m := next_mid - hips_world
+				var fm := rel_m.dot(hips_fwd)
+				var rel_h := next_hem - hips_world
+				var fh := rel_h.dot(hips_fwd)
+				if not is_front:
+					if fm > -0.078:
+						next_mid -= hips_fwd * (fm + 0.078) * 0.78
+					if fh > -0.068:
+						next_hem -= hips_fwd * (fh + 0.068) * 0.72
+				elif is_open_front:
+					var lat_m := rel_m.dot(hips_left) * side_sign
+					if lat_m < 0.095:
+						next_mid += hips_left * (side_sign * (0.095 - lat_m) * 0.60)
+					var lat_h := rel_h.dot(hips_left) * side_sign
+					if lat_h < 0.105:
+						next_hem += hips_left * (side_sign * (0.105 - lat_h) * 0.55)
+				else:
+					if fm < 0.03:
+						next_mid += hips_fwd * (0.03 - fm) * 0.55
+					if fh < 0.02:
+						next_hem += hips_fwd * (0.02 - fh) * 0.50
+
+				# 5. Floor clearance
+				if next_mid.y < floor_y + FLOOR_CLEARANCE + 0.08:
+					next_mid.y = floor_y + FLOOR_CLEARANCE + 0.08
+				if next_hem.y < floor_y + FLOOR_CLEARANCE:
+					next_hem.y = floor_y + FLOOR_CLEARANCE
+
+			# Final cone clamp on upper segment (head -> mid)
+			var d_up := next_mid - head_world
+			if d_up.length_squared() < 0.00001 or not d_up.is_finite():
+				d_up = rest_dir_world * len_upper
+			var up_dir := d_up.normalized()
+			var angle := rest_dir_world.angle_to(up_dir)
 			if angle > max_angle_rad:
-				var axis := rest_dir_world.cross(dir)
+				var axis := rest_dir_world.cross(up_dir)
 				if axis.length_squared() > 0.00001:
-					dir = rest_dir_world.rotated(axis.normalized(), max_angle_rad).normalized()
+					up_dir = rest_dir_world.rotated(axis.normalized(), max_angle_rad).normalized()
 					angle = max_angle_rad
 				else:
-					dir = rest_dir_world
+					up_dir = rest_dir_world
 					angle = 0.0
-			next_pos = head_world + dir * panel_len
+			next_mid = head_world + up_dir * len_upper
 
-			p["prev_pos"] = cur_pos
-			p["pos"] = next_pos
-			var defl_deg := rad_to_deg(angle)
-			p["deflection_deg"] = defl_deg
-			if defl_deg > peak_defl:
-				peak_defl = defl_deg
+			# Final length & soft bend-angle clamp on lower segment (mid -> hem, up to 48 deg secondary bend!)
+			var d_lo := next_hem - next_mid
+			if d_lo.length_squared() < 0.00001 or not d_lo.is_finite():
+				d_lo = up_dir * len_lower
+			var lo_dir := d_lo.normalized()
+			var max_sec_rad := deg_to_rad(48.0)
+			var sec_ang := up_dir.angle_to(lo_dir)
+			if sec_ang > max_sec_rad:
+				var sax := up_dir.cross(lo_dir)
+				if sax.length_squared() > 0.00001:
+					lo_dir = up_dir.rotated(sax.normalized(), max_sec_rad).normalized()
+				else:
+					lo_dir = up_dir
+			next_hem = next_mid + lo_dir * len_lower
+			if next_hem.y < floor_y + FLOOR_CLEARANCE:
+				next_hem.y = floor_y + FLOOR_CLEARANCE
 
-			if step == steps - 1:
-				var desired_local := (rest_basis_world.inverse() * dir).normalized()
-				var swing := _quat_from_to(Vector3.UP, desired_local)
-				var rest_rot: Quaternion = p["rest_rot"]
-				var final_rot := (rest_rot * swing).normalized()
-				if final_rot.is_finite():
-					skel.set_bone_pose_rotation(int(p["idx"]), final_rot)
+			p["mid_prev"] = cur_mid
+			p["mid_pos"] = next_mid
+			p["hem_prev"] = cur_hem
+			p["hem_pos"] = next_hem
+			p["deflection_deg"] = rad_to_deg(angle)
 			_panels[i] = p
 
+		# Lateral back-cape sheet cohesion constraint so RobeBackL & RobeBackR billow as one woven cloak!
+		if _back_l_i >= 0 and _back_r_i >= 0:
+			var bl: Dictionary = _panels[_back_l_i]
+			var br: Dictionary = _panels[_back_r_i]
+			var mid_l: Vector3 = bl["mid_pos"]
+			var mid_r: Vector3 = br["mid_pos"]
+			var d_m := mid_r - mid_l
+			var dist_m := d_m.length()
+			if dist_m > 0.001:
+				var min_m := _back_rest_sep_mid * 0.76
+				var max_m := _back_rest_sep_mid * 1.32
+				if dist_m < min_m or dist_m > max_m:
+					var target_m := clampf(dist_m, min_m, max_m)
+					var corr_m := (d_m / dist_m) * ((dist_m - target_m) * 0.35)
+					bl["mid_pos"] = mid_l + corr_m
+					br["mid_pos"] = mid_r - corr_m
+			var hem_l: Vector3 = bl["hem_pos"]
+			var hem_r: Vector3 = br["hem_pos"]
+			var d_h := hem_r - hem_l
+			var dist_h := d_h.length()
+			if dist_h > 0.001:
+				var min_h := _back_rest_sep_hem * 0.72
+				var max_h := _back_rest_sep_hem * 1.38
+				if dist_h < min_h or dist_h > max_h:
+					var target_h := clampf(dist_h, min_h, max_h)
+					var corr_h := (d_h / dist_h) * ((dist_h - target_h) * 0.42)
+					bl["hem_pos"] = hem_l + corr_h
+					br["hem_pos"] = hem_r - corr_h
+			_panels[_back_l_i] = bl
+			_panels[_back_r_i] = br
+
+	# Apply final bone rotations & extract live skeleton-local secondary curvature vectors for Layer 2 shader.
+	for i in _panels.size():
+		var p: Dictionary = _panels[i]
+		var head_world: Vector3 = anchors[i]
+		var rest_basis_world: Basis = rest_bases[i]
+		var mid_pos: Vector3 = p["mid_pos"]
+		var hem_pos: Vector3 = p["hem_pos"]
+		var up_vec := mid_pos - head_world
+		var up_dir := up_vec.normalized() if up_vec.length_squared() > 0.00001 else rest_dirs[i]
+
+		var desired_local := (rest_basis_world.inverse() * up_dir).normalized()
+		var swing := _quat_from_to(Vector3.UP, desired_local)
+		var rest_rot: Quaternion = p["rest_rot"]
+		var final_rot := (rest_rot * swing).normalized()
+		if final_rot.is_finite():
+			skel.set_bone_pose_rotation(int(p["idx"]), final_rot)
+
+		# Secondary bend = actual curved hem position minus straight-plank bone extrapolation!
+		var linear_hem_world := head_world + up_dir * panel_len
+		var bend_world := hem_pos - linear_hem_world
+		var bend_local := (inv_skel_basis * bend_world).limit_length(max_bend_m)
+		if not bend_local.is_finite():
+			bend_local = Vector3.ZERO
+		p["bend_local"] = bend_local
+		var defl := float(p["deflection_deg"])
+		if defl > peak_defl:
+			peak_defl = defl
+		var bmag := bend_local.length()
+		if bmag > peak_bend:
+			peak_bend = bmag
+		_panels[i] = p
+
 	_max_deflection_deg = peak_defl
-	_update_shader_uniforms(skel_xf, dt)
+	_max_bend_mag = peak_bend
+
+	# Simulate wide Episode III outer-robe hanging bell-sleeves (2 lightweight world-space pendulums).
+	_step_sleeve_pendulums(skel, skel_xf, inv_skel_basis, wind_total, dt)
+	_update_shader_uniforms(skel_xf, inv_skel_basis, hips_global, dt)
+
+
+func _step_sleeve_pendulums(skel: Skeleton3D, skel_xf: Transform3D, inv_skel_basis: Basis, wind_total: Vector3, dt: float) -> void:
+	if not wear_robe or (body_id != "male" and body_id != "female"):
+		_sleeve_l["lag_local"] = Vector3.ZERO
+		_sleeve_r["lag_local"] = Vector3.ZERO
+		_sleeve_lag_mag = 0.0
+		return
+	var lag_l := _step_one_sleeve(skel, skel_xf, inv_skel_basis, int(_arm_indices["l_fore"]), int(_arm_indices["l_hand"]), _sleeve_l, wind_total, dt)
+	var lag_r := _step_one_sleeve(skel, skel_xf, inv_skel_basis, int(_arm_indices["r_fore"]), int(_arm_indices["r_hand"]), _sleeve_r, wind_total, dt)
+	_sleeve_lag_mag = maxf(lag_l.length(), lag_r.length())
+
+
+func _step_one_sleeve(skel: Skeleton3D, skel_xf: Transform3D, inv_skel_basis: Basis, fore_idx: int, hand_idx: int, st: Dictionary, wind_total: Vector3, dt: float) -> Vector3:
+	if fore_idx < 0:
+		st["lag_local"] = Vector3.ZERO
+		return Vector3.ZERO
+	var fore_p := skel_xf * skel.get_bone_global_pose(fore_idx).origin
+	var anchor := fore_p
+	if hand_idx >= 0:
+		var hand_p := skel_xf * skel.get_bone_global_pose(hand_idx).origin
+		anchor = fore_p.lerp(hand_p, 0.52)
+	var rest_tip := anchor + Vector3.DOWN * SLEEVE_PENDULUM_LEN
+	var cur: Vector3 = st["pos"]
+	var prev: Vector3 = st["prev_pos"]
+	var last_anchor: Vector3 = st["last_anchor"]
+	if cur.distance_to(anchor) > 1.2 or not cur.is_finite():
+		st["pos"] = rest_tip
+		st["prev_pos"] = rest_tip
+		st["last_anchor"] = anchor
+		st["lag_local"] = Vector3.ZERO
+		return Vector3.ZERO
+	var arm_vel := ((anchor - last_anchor) / dt).limit_length(22.0)
+	var damp := clampf(1.0 - 6.8 * dt, 0.68, 0.94)
+	var accel := GRAVITY + (rest_tip - cur) * 28.0 + (wind_total * 0.60 - arm_vel * 0.85) * 1.15
+	var nxt := cur + (cur - prev) * damp + accel * (dt * dt)
+	var d := nxt - anchor
+	if d.length_squared() < 0.00001 or not d.is_finite():
+		d = Vector3.DOWN * SLEEVE_PENDULUM_LEN
+	nxt = anchor + d.normalized() * SLEEVE_PENDULUM_LEN
+	st["prev_pos"] = cur
+	st["pos"] = nxt
+	st["last_anchor"] = anchor
+	var lag_world := nxt - rest_tip
+	var lag_local := (inv_skel_basis * lag_world).limit_length(SLEEVE_MAX_LAG_M)
+	if not lag_local.is_finite():
+		lag_local = Vector3.ZERO
+	st["lag_local"] = lag_local
+	return lag_local
 
 
 func _snap_particles(skel: Skeleton3D, skel_xf: Transform3D) -> void:
 	var panel_len := float(_preset["panel_len"])
+	var len_upper := panel_len * 0.48
 	for i in _panels.size():
 		var p: Dictionary = _panels[i]
 		var parent_idx := int(p["parent_idx"])
@@ -530,11 +834,36 @@ func _snap_particles(skel: Skeleton3D, skel_xf: Transform3D) -> void:
 		var rest_xf: Transform3D = p["rest_xf"]
 		var head_world := skel_xf * (parent_global * rest_xf.origin)
 		var rest_basis_world := (skel_xf.basis * (parent_global.basis * rest_xf.basis)).orthonormalized()
-		var tip := head_world + rest_basis_world.y.normalized() * panel_len
-		p["pos"] = tip
-		p["prev_pos"] = tip
+		var rdir := rest_basis_world.y.normalized()
+		var mid := head_world + rdir * len_upper
+		var hem := head_world + rdir * panel_len
+		p["mid_pos"] = mid
+		p["mid_prev"] = mid
+		p["hem_pos"] = hem
+		p["hem_prev"] = hem
+		p["bend_local"] = Vector3.ZERO
 		p["deflection_deg"] = 0.0
 		_panels[i] = p
+	if _back_l_i >= 0 and _back_r_i >= 0:
+		_back_rest_sep_mid = maxf((_panels[_back_l_i]["mid_pos"] as Vector3).distance_to(_panels[_back_r_i]["mid_pos"] as Vector3), 0.18)
+		_back_rest_sep_hem = maxf((_panels[_back_l_i]["hem_pos"] as Vector3).distance_to(_panels[_back_r_i]["hem_pos"] as Vector3), 0.22)
+	_snap_one_sleeve(skel, skel_xf, int(_arm_indices["l_fore"]), int(_arm_indices["l_hand"]), _sleeve_l)
+	_snap_one_sleeve(skel, skel_xf, int(_arm_indices["r_fore"]), int(_arm_indices["r_hand"]), _sleeve_r)
+
+
+func _snap_one_sleeve(skel: Skeleton3D, skel_xf: Transform3D, fore_idx: int, hand_idx: int, st: Dictionary) -> void:
+	if fore_idx < 0:
+		st["lag_local"] = Vector3.ZERO
+		return
+	var fore_p := skel_xf * skel.get_bone_global_pose(fore_idx).origin
+	var anchor := fore_p
+	if hand_idx >= 0:
+		anchor = fore_p.lerp(skel_xf * skel.get_bone_global_pose(hand_idx).origin, 0.52)
+	var rest_tip := anchor + Vector3.DOWN * SLEEVE_PENDULUM_LEN
+	st["pos"] = rest_tip
+	st["prev_pos"] = rest_tip
+	st["last_anchor"] = anchor
+	st["lag_local"] = Vector3.ZERO
 
 
 func _sample_floor_y(hips_world: Vector3, dt: float) -> float:
@@ -559,7 +888,7 @@ func _sample_floor_y(hips_world: Vector3, dt: float) -> float:
 	return _cached_floor_y
 
 
-func _gather_leg_capsules(skel: Skeleton3D, skel_xf: Transform3D) -> Array[Dictionary]:
+func _gather_body_capsules(skel: Skeleton3D, skel_xf: Transform3D) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var l_up := int(_leg_indices["l_up"])
 	var l_leg := int(_leg_indices["l_leg"])
@@ -608,15 +937,26 @@ static func _quat_from_to(from_v: Vector3, to_v: Vector3) -> Quaternion:
 	return Quaternion(a, b)
 
 
-func _update_shader_uniforms(skel_xf: Transform3D, dt: float) -> void:
+func _update_shader_uniforms(_skel_xf: Transform3D, inv_basis: Basis, hips_global: Transform3D, dt: float) -> void:
 	if _cloth_materials.is_empty():
 		return
-	var inv_basis := skel_xf.basis.orthonormalized().inverse()
-	var local_vel := (inv_basis * _hips_vel_smooth).limit_length(12.0)
-	var local_gust := (inv_basis * _gust_vel).limit_length(14.0)
-	var speed := _hips_vel_smooth.length() + _gust_vel.length() * 0.6
-	var amp := clampf(0.008 + speed * 0.0042, 0.008, 0.055)
-	_cloth_phase += dt * (1.0 + clampf(speed * 0.16, 0.0, 2.2))
+	var local_vel := (inv_basis * _hips_vel_smooth).limit_length(16.0)
+	var local_gust := (inv_basis * _gust_vel).limit_length(18.0)
+	var speed := _hips_vel_smooth.length() + _gust_vel.length() * 0.65
+	var amp := clampf(0.008 + speed * 0.0048, 0.008, 0.056)
+	_cloth_phase += dt * (1.15 + clampf(speed * 0.22, 0.0, 3.2))
+
+	var bend_bl: Vector3 = _panels[_back_l_i]["bend_local"] if _back_l_i >= 0 else Vector3.ZERO
+	var bend_br: Vector3 = _panels[_back_r_i]["bend_local"] if _back_r_i >= 0 else Vector3.ZERO
+	var bend_fl: Vector3 = _panels[_front_l_i]["bend_local"] if _front_l_i >= 0 else Vector3.ZERO
+	var bend_fr: Vector3 = _panels[_front_r_i]["bend_local"] if _front_r_i >= 0 else Vector3.ZERO
+	var sleeve_l_lag: Vector3 = _sleeve_l["lag_local"]
+	var sleeve_r_lag: Vector3 = _sleeve_r["lag_local"]
+	var spin_norm := clampf(_hips_ang_smooth * float(_preset["spin_flare"]) * 0.08, 0.0, 0.22)
+	var hips_origin_local := hips_global.origin
+	var hips_left_local := hips_global.basis.x
+	hips_left_local.y = 0.0
+	hips_left_local = hips_left_local.normalized() if hips_left_local.length_squared() > 0.0001 else Vector3.RIGHT
 
 	for smat in _cloth_materials:
 		if smat == null or not is_instance_valid(smat):
@@ -625,10 +965,27 @@ func _update_shader_uniforms(skel_xf: Transform3D, dt: float) -> void:
 		smat.set_shader_parameter("u_cloth_gust", local_gust)
 		smat.set_shader_parameter("u_cloth_flutter_amp", amp)
 		smat.set_shader_parameter("u_cloth_time", _cloth_phase + _rng_seed * 0.1)
+		smat.set_shader_parameter("u_bend_back_l", bend_bl)
+		smat.set_shader_parameter("u_bend_back_r", bend_br)
+		smat.set_shader_parameter("u_bend_front_l", bend_fl)
+		smat.set_shader_parameter("u_bend_front_r", bend_fr)
+		smat.set_shader_parameter("u_sleeve_lag_l", sleeve_l_lag)
+		smat.set_shader_parameter("u_sleeve_lag_r", sleeve_r_lag)
+		smat.set_shader_parameter("u_updraft", _updraft_smooth)
+		smat.set_shader_parameter("u_spin_flare", spin_norm)
+		smat.set_shader_parameter("u_hips_origin_local", hips_origin_local)
+		smat.set_shader_parameter("u_hips_left_local", hips_left_local)
 
 
 func _is_open_outer_robe_surface(label: String) -> bool:
 	for kw in OPEN_ROBE_SURFACE_KEYWORDS:
+		if label.contains(kw):
+			return true
+	return false
+
+
+func _is_stitched_trim_surface(label: String) -> bool:
+	for kw in STITCHED_TRIM_KEYWORDS:
 		if label.contains(kw):
 			return true
 	return false
