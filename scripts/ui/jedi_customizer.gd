@@ -44,7 +44,6 @@ var embedded_mode: bool = false
 
 var _mode: String = "jedi" # "jedi" | "saber" | "trooper"
 var _saber_subtab: String = "parts" # "parts" | "materials" | "blade"
-var _clone_subtab: String = "helmet" # "helmet" | "torso" | "legs" | "gear"
 var _saber_workbench_ignited: bool = true
 var _working_profile: Dictionary = {}
 var _working_clone_profile: Dictionary = {}
@@ -93,6 +92,8 @@ var _saber_crystal_outer_mat: ShaderMaterial = null
 var _saber_crystal_core_mat: StandardMaterial3D = null
 var _saber_crystal_light: OmniLight3D = null
 var _saber_macro_light: OmniLight3D = null
+var _saber_kicker_light: OmniLight3D = null
+var _saber_rim_light: OmniLight3D = null
 var _trooper_preview_root: Node3D = null
 var _trooper_model_node: Node3D = null
 var _trooper_preview_rifle: Node3D = null
@@ -145,7 +146,10 @@ var _btn_hood_next: Button = null
 var _lbl_hilt_val: Label = null
 var _lbl_blade_val: Label = null
 var _btn_npc_jedi_no_robes: CheckButton = null
+var _lbl_robe_tint_val: Label = null
 var _robe_swatch_btns: Array[Button] = []
+var _lbl_tunic_tint_val: Label = null
+var _tunic_swatch_btns: Array[Button] = []
 var _blade_color_btns: Array[Button] = []
 
 # Modular Fallen Order Lightsaber Forge UI refs
@@ -170,20 +174,17 @@ var _saber_blade_col_btns: Array[Button] = []
 var _lbl_saber_blade_style_val: Label = null
 var _btn_saber_ignite_toggle: Button = null
 
-# Modular Clone UI refs
-var _clone_subtab_btns: Dictionary = {} # tab_id -> Button
-var _clone_part_box: VBoxContainer = null
-var _clone_gear_box: VBoxContainer = null
-var _lbl_part_marking_title: Label = null
-var _lbl_part_marking_val: Label = null
-var _lbl_part_color_val: Label = null
+# Modular Clone UI refs (flat single-list layout)
+var _lbl_legion_color_val: Label = null
 var _clone_color_btns: Array[Button] = []
-var _btn_sync_all: Button = null
-var _btn_clone_rex_preset: Button = null
+var _lbl_helmet_marking_val: Label = null
+var _lbl_torso_marking_val: Label = null
+var _lbl_legs_marking_val: Label = null
 var _lbl_visor_val: Label = null
 var _lbl_backpack_val: Label = null
 var _lbl_kama_val: Label = null
 var _lbl_pauldron_val: Label = null
+var _btn_clone_rex_preset: Button = null
 
 
 func _ready() -> void:
@@ -219,7 +220,7 @@ func _ready() -> void:
 	if _mode == "saber":
 		init_row = "saber_preset"
 	elif _mode == "trooper":
-		init_row = "clone_subtab"
+		init_row = "clone_color"
 	_rebuild_nav_rows(init_row)
 	call_deferred("_ensure_vr_stage")
 
@@ -414,9 +415,13 @@ func get_workbench_lightsaber() -> Lightsaber:
 ## Public helper (for tests and capture scripts) to set Clone Trooper modular loadout live.
 func set_clone_profile(profile: Dictionary, subtab: String = "") -> void:
 	_working_clone_profile = GameConfig.sanitize_clone_profile(profile)
-	if not subtab.is_empty():
-		_select_clone_subtab(subtab, false)
 	if is_node_ready():
+		if not subtab.is_empty():
+			var st := subtab.strip_edges().to_lower()
+			if st in ["helmet", "torso", "legs", "back"]:
+				_frame_camera_for_focus(st)
+			else:
+				_frame_camera_for_focus("full")
 		_refresh_ui_values()
 		if _mode == "trooper":
 			_rebuild_trooper_preview()
@@ -808,6 +813,7 @@ func _reposition_backdrop_embers() -> void:
 func _build_3d_studio() -> void:
 	var vp_container := get_node_or_null("StudioViewportContainer") as SubViewportContainer
 	var vp := get_node_or_null("StudioViewportContainer/StudioViewport") as SubViewport
+	var mobile_studio := GameConfig.is_mobile_renderer()
 	if vp_container == null or vp == null:
 		vp_container = SubViewportContainer.new()
 		vp_container.name = "StudioViewportContainer"
@@ -820,11 +826,16 @@ func _build_3d_studio() -> void:
 		vp.name = "StudioViewport"
 		vp.own_world_3d = true
 		vp.transparent_bg = true
-		vp.msaa_3d = Viewport.MSAA_2X
 		vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 		vp_container.add_child(vp)
 	else:
 		vp.transparent_bg = true
+	if not mobile_studio:
+		vp.msaa_3d = Viewport.MSAA_4X
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		vp.scaling_3d_scale = 1.25
+	else:
+		vp.msaa_3d = Viewport.MSAA_2X
 
 	var studio := Node3D.new()
 	studio.name = "Studio3D"
@@ -858,7 +869,6 @@ func _build_3d_studio() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.06
 	env.tonemap_white = 8.0
-	var mobile_studio := GameConfig.is_mobile_renderer()
 	env.ssao_enabled = not mobile_studio
 	env.ssao_radius = 0.85
 	env.ssao_intensity = 1.65
@@ -965,6 +975,7 @@ func _build_3d_studio() -> void:
 
 	_saber_workbench_saber = Lightsaber.new()
 	_saber_workbench_saber.name = "WorkbenchLightsaber"
+	_saber_workbench_saber.hero_detail_mode = true
 	_saber_workbench_saber.start_ignited = false
 	_saber_workbench_holder.add_child(_saber_workbench_saber)
 
@@ -978,17 +989,42 @@ func _build_3d_studio() -> void:
 	_saber_workbench_root.add_child(_saber_crystal_holder)
 	_build_workbench_kyber_crystal()
 
-	# Focused specular rim highlight for machined chrome/electrum/beskar greebles in Saber Workbench mode
+	# Museum-grade Jedi: Survivor macro watch-photography 3-point saber showcase rig:
+	# 1) Overhead cool-ivory softbox key
 	_saber_macro_light = OmniLight3D.new()
 	_saber_macro_light.name = "SaberMacroStudioLight"
 	_saber_macro_light.light_color = Color(0.96, 0.98, 1.0)
-	_saber_macro_light.light_energy = 1.45
+	_saber_macro_light.light_energy = 1.65
 	_saber_macro_light.light_specular = 1.0
-	_saber_macro_light.omni_range = 3.2
-	_saber_macro_light.position = Vector3(-0.55, 1.28, 0.68)
+	_saber_macro_light.omni_range = 3.5
+	_saber_macro_light.position = Vector3(-0.52, 1.48, 0.72)
 	_saber_macro_light.shadow_enabled = false
 	_saber_macro_light.visible = false
 	studio.add_child(_saber_macro_light)
+
+	# 2) Warm amber chamfer kicker catching machined bevels, brass collars & electrum accents
+	_saber_kicker_light = OmniLight3D.new()
+	_saber_kicker_light.name = "SaberAmberKickerLight"
+	_saber_kicker_light.light_color = Color(1.0, 0.78, 0.46)
+	_saber_kicker_light.light_energy = 1.45
+	_saber_kicker_light.light_specular = 1.0
+	_saber_kicker_light.omni_range = 3.2
+	_saber_kicker_light.position = Vector3(0.68, 1.18, -0.45)
+	_saber_kicker_light.shadow_enabled = false
+	_saber_kicker_light.visible = false
+	studio.add_child(_saber_kicker_light)
+
+	# 3) Subtle under-rim chrome reflection fill illuminating pommel ribs & underside greebles
+	_saber_rim_light = OmniLight3D.new()
+	_saber_rim_light.name = "SaberUnderRimLight"
+	_saber_rim_light.light_color = Color(0.66, 0.82, 1.0)
+	_saber_rim_light.light_energy = 0.95
+	_saber_rim_light.light_specular = 0.92
+	_saber_rim_light.omni_range = 2.8
+	_saber_rim_light.position = Vector3(0.28, 0.52, 0.62)
+	_saber_rim_light.shadow_enabled = false
+	_saber_rim_light.visible = false
+	studio.add_child(_saber_rim_light)
 
 	_trooper_preview_root = Node3D.new()
 	_trooper_preview_root.name = "TrooperPreviewRoot"
@@ -1347,6 +1383,8 @@ func _build_direct_or_fallback_jedi() -> void:
 	var hood_entry := GameConfig.find_entry(GameConfig.HOOD_CATALOG, str(_working_profile.get("hood", "up")))
 	var tint_idx := clampi(int(_working_profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
 	var robe_tint: Color = GameConfig.ROBE_TINTS[tint_idx]
+	var tunic_idx := clampi(int(_working_profile.get("tunic_tint_index", 0)), 0, GameConfig.TUNIC_TINTS.size() - 1)
+	var tunic_tint: Color = GameConfig.TUNIC_TINTS[tunic_idx]
 	var loaded_body := _try_instance_glb(str(body_entry["path"]), _fallback_character_root)
 	var loaded_head := _try_instance_glb(str(head_entry["path"]), _fallback_character_root)
 	var hood_path := str(hood_entry.get("path", ""))
@@ -1355,7 +1393,7 @@ func _build_direct_or_fallback_jedi() -> void:
 		if loaded_hood != null:
 			_apply_tint_to_meshes(loaded_hood, robe_tint)
 	if loaded_body != null:
-		_apply_tint_to_meshes(loaded_body, robe_tint)
+		_apply_tint_to_meshes(loaded_body, robe_tint if wear_robe else tunic_tint)
 	if loaded_body == null and loaded_head == null and is_instance_valid(_lbl_missing_asset):
 		_lbl_missing_asset.text = "Missing Jedi character GLB asset."
 		_lbl_missing_asset.visible = true
@@ -1661,12 +1699,19 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 	_btn_hood_prev = hood_row["prev_btn"]
 	_btn_hood_next = hood_row["next_btn"]
 
-	var robe_col_cap := _make_section_label("ROBE TINT")
+	var robe_col_cap := _make_section_label("OUTER ROBE COLOR")
+	robe_col_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var robe_sw_wrap := _wrap_nav_row("robe_tint", _jedi_fields, robe_col_cap)
 	var robe_sw_vbox := VBoxContainer.new()
 	robe_sw_vbox.add_theme_constant_override("separation", 4)
 	robe_sw_wrap.add_child(robe_sw_vbox)
-	robe_sw_vbox.add_child(robe_col_cap)
+	var robe_hdr := HBoxContainer.new()
+	robe_sw_vbox.add_child(robe_hdr)
+	robe_hdr.add_child(robe_col_cap)
+	_lbl_robe_tint_val = Label.new()
+	_lbl_robe_tint_val.add_theme_font_size_override("font_size", 11)
+	_lbl_robe_tint_val.add_theme_color_override("font_color", COL_IVORY)
+	robe_hdr.add_child(_lbl_robe_tint_val)
 	var robe_sw_row := HBoxContainer.new()
 	robe_sw_row.add_theme_constant_override("separation", 8)
 	robe_sw_vbox.add_child(robe_sw_row)
@@ -1680,6 +1725,33 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 		)
 		robe_sw_row.add_child(sw)
 		_robe_swatch_btns.append(sw)
+
+	var tunic_col_cap := _make_section_label("INNER TUNIC COLOR")
+	tunic_col_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var tunic_sw_wrap := _wrap_nav_row("tunic_tint", _jedi_fields, tunic_col_cap)
+	var tunic_sw_vbox := VBoxContainer.new()
+	tunic_sw_vbox.add_theme_constant_override("separation", 4)
+	tunic_sw_wrap.add_child(tunic_sw_vbox)
+	var tunic_hdr := HBoxContainer.new()
+	tunic_sw_vbox.add_child(tunic_hdr)
+	tunic_hdr.add_child(tunic_col_cap)
+	_lbl_tunic_tint_val = Label.new()
+	_lbl_tunic_tint_val.add_theme_font_size_override("font_size", 11)
+	_lbl_tunic_tint_val.add_theme_color_override("font_color", COL_IVORY)
+	tunic_hdr.add_child(_lbl_tunic_tint_val)
+	var tunic_sw_row := HBoxContainer.new()
+	tunic_sw_row.add_theme_constant_override("separation", 6)
+	tunic_sw_vbox.add_child(tunic_sw_row)
+	_tunic_swatch_btns.clear()
+	for ti in GameConfig.TUNIC_TINTS.size():
+		var tcol: Color = Color(0.88, 0.80, 0.70) * GameConfig.TUNIC_TINTS[ti]
+		var tsw := _make_swatch_btn(tcol, str(GameConfig.TUNIC_TINT_NAMES[ti]))
+		tsw.pressed.connect(func():
+			_select_nav_row_by_id("tunic_tint")
+			_select_tunic_tint(ti)
+		)
+		tunic_sw_row.add_child(tsw)
+		_tunic_swatch_btns.append(tsw)
 
 	var hilt_row := _add_minimal_cycle(_jedi_fields, "hilt", "LIGHTSABER", func(d: int): _cycle_saber_preset(d))
 	_lbl_hilt_val = hilt_row["label"]
@@ -1935,46 +2007,14 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	_trooper_fields = VBoxContainer.new()
 	_trooper_fields.name = "TrooperFields"
 	_trooper_fields.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_trooper_fields.add_theme_constant_override("separation", 12)
+	_trooper_fields.add_theme_constant_override("separation", 8)
 	_trooper_fields.visible = false
 	parent.add_child(_trooper_fields)
 
-	# 4 Minimalist Clone Part Sub-Tabs: HELMET · TORSO · LEGS · GEAR
-	var sub_wrap := _wrap_nav_row("clone_subtab", _trooper_fields, null)
-	var sub_bar := HBoxContainer.new()
-	sub_bar.name = "CloneSubTabs"
-	sub_bar.add_theme_constant_override("separation", 6)
-	sub_wrap.add_child(sub_bar)
-
-	_clone_subtab_btns.clear()
-	_first_trooper_focus_btn = null
-	for pair in [["helmet", "HELMET"], ["torso", "TORSO"], ["legs", "LEGS"], ["gear", "GEAR"]]:
-		var tid: String = pair[0]
-		var lbl: String = pair[1]
-		var tb := _make_subtab_btn(lbl)
-		tb.name = "SubTab_%s" % tid
-		tb.pressed.connect(func():
-			_select_nav_row_by_id("clone_subtab")
-			_select_clone_subtab(tid, true)
-		)
-		sub_bar.add_child(tb)
-		_clone_subtab_btns[tid] = tb
-		if _first_trooper_focus_btn == null:
-			_first_trooper_focus_btn = tb
-
-	# --- PART BOX (Shared cleanly for Helmet / Torso / Legs: Marking + 9 Legion/Shiny Colors) ---
-	_clone_part_box = VBoxContainer.new()
-	_clone_part_box.name = "ClonePartBox"
-	_clone_part_box.add_theme_constant_override("separation", 10)
-	_trooper_fields.add_child(_clone_part_box)
-
-	var m_row := _add_minimal_cycle(_clone_part_box, "clone_marking", "MARKING", func(d: int): _cycle_active_part_marking(d))
-	_lbl_part_marking_title = m_row["title"]
-	_lbl_part_marking_val = m_row["label"]
-
-	var col_cap := _make_section_label("COLOR")
+	# 1. LEGION COLOR (single unified color swatch grid applying simultaneously to Helmet, Torso & Legs!)
+	var col_cap := _make_section_label("LEGION COLOR")
 	col_cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var col_wrap := _wrap_nav_row("clone_color", _clone_part_box, col_cap)
+	var col_wrap := _wrap_nav_row("clone_color", _trooper_fields, col_cap)
 	var col_vbox := VBoxContainer.new()
 	col_vbox.add_theme_constant_override("separation", 6)
 	col_wrap.add_child(col_vbox)
@@ -1982,12 +2022,11 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	var col_hdr := HBoxContainer.new()
 	col_vbox.add_child(col_hdr)
 	col_hdr.add_child(col_cap)
-	_lbl_part_color_val = Label.new()
-	_lbl_part_color_val.add_theme_font_size_override("font_size", 12)
-	_lbl_part_color_val.add_theme_color_override("font_color", COL_IVORY)
-	col_hdr.add_child(_lbl_part_color_val)
+	_lbl_legion_color_val = Label.new()
+	_lbl_legion_color_val.add_theme_font_size_override("font_size", 12)
+	_lbl_legion_color_val.add_theme_color_override("font_color", COL_IVORY)
+	col_hdr.add_child(_lbl_legion_color_val)
 
-	# Clean Swatch Grid (Shiny White + 8 Iconic Battlefront II Legion Colors!)
 	var swatch_grid := GridContainer.new()
 	swatch_grid.columns = 5
 	swatch_grid.add_theme_constant_override("h_separation", 8)
@@ -1995,46 +2034,46 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	col_vbox.add_child(swatch_grid)
 
 	_clone_color_btns.clear()
+	_first_trooper_focus_btn = null
 	for entry in GameConfig.CLONE_LEGION_COLORS:
 		var cid := str(entry["id"])
 		var sw := _make_swatch_btn(entry["color"], str(entry["name"]))
 		sw.name = "LegionColor_%s" % cid
-		sw.custom_minimum_size = Vector2(0, 34)
+		sw.custom_minimum_size = Vector2(0, 32)
 		sw.pressed.connect(func():
 			_select_nav_row_by_id("clone_color")
-			_select_active_part_color(cid)
+			_select_legion_color(cid)
 		)
 		swatch_grid.add_child(sw)
 		_clone_color_btns.append(sw)
+		if _first_trooper_focus_btn == null:
+			_first_trooper_focus_btn = sw
 
-	var sync_wrap := _wrap_nav_row("clone_apply_all", _clone_part_box, null)
-	_btn_sync_all = _make_ghost_btn("Apply Color to Full Armor")
-	_btn_sync_all.pressed.connect(func():
-		_select_nav_row_by_id("clone_apply_all")
-		_apply_active_color_to_all_parts()
-	)
-	sync_wrap.add_child(_btn_sync_all)
+	# 2-4. Per-part Markings (13 iconic Battlefront II / Clone Wars patterns each)
+	var hm_row := _add_minimal_cycle(_trooper_fields, "clone_helmet_marking", "HELMET MARKING", func(d: int): _cycle_clone_marking("helmet_marking", GameConfig.CLONE_HELMET_MARKINGS, d, "helmet"))
+	_lbl_helmet_marking_val = hm_row["label"]
 
-	# --- GEAR BOX (Visor, Backpack, Kama Waist Cape, Shoulder Pauldron) ---
-	_clone_gear_box = VBoxContainer.new()
-	_clone_gear_box.name = "CloneGearBox"
-	_clone_gear_box.add_theme_constant_override("separation", 10)
-	_clone_gear_box.visible = false
-	_trooper_fields.add_child(_clone_gear_box)
+	var tm_row := _add_minimal_cycle(_trooper_fields, "clone_torso_marking", "TORSO MARKING", func(d: int): _cycle_clone_marking("torso_marking", GameConfig.CLONE_TORSO_MARKINGS, d, "torso"))
+	_lbl_torso_marking_val = tm_row["label"]
 
-	var vis_row := _add_minimal_cycle(_clone_gear_box, "clone_visor", "VISOR", func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"))
+	var lm_row := _add_minimal_cycle(_trooper_fields, "clone_legs_marking", "LEGS MARKING", func(d: int): _cycle_clone_marking("legs_marking", GameConfig.CLONE_LEGS_MARKINGS, d, "legs"))
+	_lbl_legs_marking_val = lm_row["label"]
+
+	# 5-8. Film-grade 3D Tactical Gear
+	var vis_row := _add_minimal_cycle(_trooper_fields, "clone_visor", "VISOR", func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"))
 	_lbl_visor_val = vis_row["label"]
 
-	var bp_row := _add_minimal_cycle(_clone_gear_box, "clone_backpack", "BACKPACK", func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"))
+	var bp_row := _add_minimal_cycle(_trooper_fields, "clone_backpack", "BACKPACK", func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"))
 	_lbl_backpack_val = bp_row["label"]
 
-	var kama_row := _add_minimal_cycle(_clone_gear_box, "clone_kama", "KAMA CAPE", func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"))
+	var kama_row := _add_minimal_cycle(_trooper_fields, "clone_kama", "KAMA CAPE", func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"))
 	_lbl_kama_val = kama_row["label"]
 
-	var pld_row := _add_minimal_cycle(_clone_gear_box, "clone_pauldron", "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
+	var pld_row := _add_minimal_cycle(_trooper_fields, "clone_pauldron", "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
 	_lbl_pauldron_val = pld_row["label"]
 
-	var rex_wrap := _wrap_nav_row("clone_rex_preset", _clone_gear_box, null)
+	# 9. Iconic Captain Rex Preset
+	var rex_wrap := _wrap_nav_row("clone_rex_preset", _trooper_fields, null)
 	_btn_clone_rex_preset = _make_ghost_btn("Equip Captain Rex (CT-7567)")
 	_btn_clone_rex_preset.pressed.connect(func():
 		_select_nav_row_by_id("clone_rex_preset")
@@ -2138,17 +2177,18 @@ func _select_saber_subtab(tab_id: String, move_camera: bool = true) -> void:
 	_refresh_ui_values()
 
 
-func _select_clone_subtab(tab_id: String, move_camera: bool = true) -> void:
-	_clone_subtab = tab_id
-	if is_instance_valid(_clone_part_box):
-		_clone_part_box.visible = (tab_id != "gear")
-	if is_instance_valid(_clone_gear_box):
-		_clone_gear_box.visible = (tab_id == "gear")
-	if move_camera:
-		AudioManager.play_2d("flashlight_click", -11.0)
-		_frame_camera_for_focus("full" if tab_id == "gear" else tab_id)
-	_rebuild_nav_rows(get_selected_row_id())
-	_refresh_ui_values()
+func _frame_camera_for_clone_row(row_id: String) -> void:
+	match row_id:
+		"clone_helmet_marking", "clone_visor":
+			_frame_camera_for_focus("helmet")
+		"clone_torso_marking", "clone_pauldron":
+			_frame_camera_for_focus("torso")
+		"clone_legs_marking", "clone_kama":
+			_frame_camera_for_focus("legs")
+		"clone_backpack":
+			_frame_camera_for_focus("back")
+		"clone_color", "clone_rex_preset":
+			_frame_camera_for_focus("full")
 
 
 # ------------------------------------------------------------------------------
@@ -2186,6 +2226,7 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 		_nav_rows.append({"id": "robe", "step": func(_d: int): _toggle_wear_robe(), "confirm": func(): _toggle_wear_robe(), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "hood", "step": func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d), "confirm": func(): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, 1), "enabled": func() -> bool: return bool(_working_profile.get("wear_robe", true))})
 		_nav_rows.append({"id": "robe_tint", "step": func(d: int): _step_robe_tint(d), "confirm": func(): _step_robe_tint(1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "tunic_tint", "step": func(d: int): _step_tunic_tint(d), "confirm": func(): _step_tunic_tint(1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "hilt", "step": func(d: int): _cycle_saber_preset(d), "confirm": func(): _cycle_saber_preset(1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "blade_color", "step": func(d: int): _step_blade_color(d), "confirm": func(): _step_blade_color(1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "npc_no_robes", "step": func(_d: int): _toggle_npc_no_robes(), "confirm": func(): _toggle_npc_no_robes(), "enabled": func() -> bool: return true})
@@ -2207,17 +2248,15 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 			_nav_rows.append({"id": "saber_blade_style", "step": func(d: int): _cycle_saber_part("blade_style", GameConfig.SABER_BLADE_STYLE_CATALOG, d, "saber_blade"), "confirm": func(): _cycle_saber_part("blade_style", GameConfig.SABER_BLADE_STYLE_CATALOG, 1, "saber_blade"), "enabled": func() -> bool: return true})
 			_nav_rows.append({"id": "saber_ignite", "step": func(_d: int): set_saber_blade_ignited(not _saber_workbench_ignited), "confirm": func(): set_saber_blade_ignited(not _saber_workbench_ignited), "enabled": func() -> bool: return true})
 	else:
-		_nav_rows.append({"id": "clone_subtab", "step": func(d: int): _step_clone_subtab(d), "confirm": func(): _step_clone_subtab(1), "enabled": func() -> bool: return true})
-		if _clone_subtab != "gear":
-			_nav_rows.append({"id": "clone_marking", "step": func(d: int): _cycle_active_part_marking(d), "confirm": func(): _cycle_active_part_marking(1), "enabled": func() -> bool: return true})
-			_nav_rows.append({"id": "clone_color", "step": func(d: int): _step_active_part_color(d), "confirm": func(): _step_active_part_color(1), "enabled": func() -> bool: return true})
-			_nav_rows.append({"id": "clone_apply_all", "step": func(_d: int): _apply_active_color_to_all_parts(), "confirm": func(): _apply_active_color_to_all_parts(), "enabled": func() -> bool: return true})
-		else:
-			_nav_rows.append({"id": "clone_visor", "step": func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"), "confirm": func(): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, 1, "helmet"), "enabled": func() -> bool: return true})
-			_nav_rows.append({"id": "clone_backpack", "step": func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"), "confirm": func(): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, 1, "back"), "enabled": func() -> bool: return true})
-			_nav_rows.append({"id": "clone_kama", "step": func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"), "confirm": func(): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, 1, "legs"), "enabled": func() -> bool: return true})
-			_nav_rows.append({"id": "clone_pauldron", "step": func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
-			_nav_rows.append({"id": "clone_rex_preset", "step": func(_d: int): apply_captain_rex_loadout(), "confirm": func(): apply_captain_rex_loadout(), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_color", "step": func(d: int): _step_legion_color(d), "confirm": func(): _step_legion_color(1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_helmet_marking", "step": func(d: int): _cycle_clone_marking("helmet_marking", GameConfig.CLONE_HELMET_MARKINGS, d, "helmet"), "confirm": func(): _cycle_clone_marking("helmet_marking", GameConfig.CLONE_HELMET_MARKINGS, 1, "helmet"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_torso_marking", "step": func(d: int): _cycle_clone_marking("torso_marking", GameConfig.CLONE_TORSO_MARKINGS, d, "torso"), "confirm": func(): _cycle_clone_marking("torso_marking", GameConfig.CLONE_TORSO_MARKINGS, 1, "torso"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_legs_marking", "step": func(d: int): _cycle_clone_marking("legs_marking", GameConfig.CLONE_LEGS_MARKINGS, d, "legs"), "confirm": func(): _cycle_clone_marking("legs_marking", GameConfig.CLONE_LEGS_MARKINGS, 1, "legs"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_visor", "step": func(d: int): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, d, "helmet"), "confirm": func(): _cycle_clone_gear("visor", GameConfig.CLONE_VISOR_CATALOG, 1, "helmet"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_backpack", "step": func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"), "confirm": func(): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, 1, "back"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_kama", "step": func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"), "confirm": func(): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, 1, "legs"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_pauldron", "step": func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_rex_preset", "step": func(_d: int): apply_captain_rex_loadout(), "confirm": func(): apply_captain_rex_loadout(), "enabled": func() -> bool: return true})
 	_nav_rows.append({
 		"id": "footer_util",
 		"step": func(d: int):
@@ -2268,6 +2307,8 @@ func nav_move(dir: int) -> void:
 			_selected_row_idx = cand
 			AudioManager.play_2d("flashlight_click", -14.0)
 			_refresh_nav_highlight()
+			if _mode == "trooper":
+				_frame_camera_for_clone_row(get_selected_row_id())
 			return
 
 
@@ -2397,18 +2438,8 @@ func _step_saber_material(key: String, catalog: Array, dir: int) -> void:
 	_select_saber_material(key, str(catalog[nxt]["id"]))
 
 
-func _step_clone_subtab(dir: int) -> void:
-	const ORDER := ["helmet", "torso", "legs", "gear"]
-	var idx := ORDER.find(_clone_subtab)
-	if idx < 0:
-		idx = 0
-	var nxt := (idx + dir + ORDER.size()) % ORDER.size()
-	_select_clone_subtab(ORDER[nxt], true)
-
-
-func _step_active_part_color(dir: int) -> void:
-	var ckey := _active_part_color_key()
-	var cur := str(_working_clone_profile.get(ckey, "501st"))
+func _step_legion_color(dir: int) -> void:
+	var cur := str(_working_clone_profile.get("torso_color", _working_clone_profile.get("helmet_color", "501st")))
 	var list := GameConfig.CLONE_LEGION_COLORS
 	var idx := 0
 	for i in list.size():
@@ -2416,7 +2447,7 @@ func _step_active_part_color(dir: int) -> void:
 			idx = i
 			break
 	var nxt := (idx + dir + list.size()) % list.size()
-	_select_active_part_color(str(list[nxt]["id"]))
+	_select_legion_color(str(list[nxt]["id"]))
 
 
 func _step_hair_color(dir: int) -> void:
@@ -2429,6 +2460,12 @@ func _step_robe_tint(dir: int) -> void:
 	var cur := clampi(int(_working_profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
 	var nxt := (cur + dir + GameConfig.ROBE_TINTS.size()) % GameConfig.ROBE_TINTS.size()
 	_select_robe_tint(nxt)
+
+
+func _step_tunic_tint(dir: int) -> void:
+	var cur := clampi(int(_working_profile.get("tunic_tint_index", 0)), 0, GameConfig.TUNIC_TINTS.size() - 1)
+	var nxt := (cur + dir + GameConfig.TUNIC_TINTS.size()) % GameConfig.TUNIC_TINTS.size()
+	_select_tunic_tint(nxt)
 
 
 func _step_blade_color(dir: int) -> void:
@@ -2449,72 +2486,44 @@ func _toggle_npc_no_robes() -> void:
 	_refresh_ui_values()
 
 
-func _active_part_marking_key() -> String:
-	match _clone_subtab:
-		"torso": return "torso_marking"
-		"legs": return "legs_marking"
-		_: return "helmet_marking"
-
-
-func _active_part_color_key() -> String:
-	match _clone_subtab:
-		"torso": return "torso_color"
-		"legs": return "legs_color"
-		_: return "helmet_color"
-
-
-func _active_part_marking_catalog() -> Array:
-	match _clone_subtab:
-		"torso": return GameConfig.CLONE_TORSO_MARKINGS
-		"legs": return GameConfig.CLONE_LEGS_MARKINGS
-		_: return GameConfig.CLONE_HELMET_MARKINGS
-
-
-func _cycle_active_part_marking(step: int) -> void:
-	var key := _active_part_marking_key()
-	var cat := _active_part_marking_catalog()
-	var cur := str(_working_clone_profile.get(key, cat[0]["id"]))
-	var idx := 0
-	for i in cat.size():
-		if str(cat[i]["id"]) == cur:
-			idx = i
-			break
-	var nxt := (idx + step + cat.size()) % cat.size()
-	var new_id := str(cat[nxt]["id"])
-	_working_clone_profile[key] = new_id
-	# If player chose a visible marking while color was Shiny White, keep Shiny only if they chose "none",
-	# otherwise switch color to matching default 501st so they immediately see the new marking!
-	var ckey := _active_part_color_key()
-	if new_id != "none" and str(_working_clone_profile.get(ckey, "501st")) == "shiny":
-		_working_clone_profile[ckey] = "501st"
-	AudioManager.play_2d("flashlight_click", -10.0)
-	_refresh_ui_values()
-	_rebuild_trooper_preview()
-
-
-func _select_active_part_color(color_id: String) -> void:
-	var ckey := _active_part_color_key()
-	var mkey := _active_part_marking_key()
-	_working_clone_profile[ckey] = color_id
-	# If selecting a painted Legion color on a "none" clean part, auto-enable 501st Classic pattern so color shows immediately!
-	if color_id != "shiny" and str(_working_clone_profile.get(mkey, "none")) == "none":
-		_working_clone_profile[mkey] = "501st"
-	AudioManager.play_2d("flashlight_click", -10.0)
-	_refresh_ui_values()
-	_rebuild_trooper_preview()
-
-
-func _apply_active_color_to_all_parts() -> void:
-	var col_id := str(_working_clone_profile.get(_active_part_color_key(), "501st"))
-	_working_clone_profile["helmet_color"] = col_id
-	_working_clone_profile["torso_color"] = col_id
-	_working_clone_profile["legs_color"] = col_id
-	if col_id != "shiny":
-		for mk in ["helmet_marking", "torso_marking", "legs_marking"]:
-			if str(_working_clone_profile.get(mk, "none")) == "none":
-				_working_clone_profile[mk] = "501st"
+func _select_legion_color(color_id: String) -> void:
+	_working_clone_profile["helmet_color"] = color_id
+	_working_clone_profile["torso_color"] = color_id
+	_working_clone_profile["legs_color"] = color_id
+	# If selecting a painted Legion color while all markings are clean "none", auto-enable 501st Classic so color shows immediately!
+	if color_id != "shiny":
+		var all_none := (
+			str(_working_clone_profile.get("helmet_marking", "none")) == "none"
+			and str(_working_clone_profile.get("torso_marking", "none")) == "none"
+			and str(_working_clone_profile.get("legs_marking", "none")) == "none"
+		)
+		if all_none:
+			_working_clone_profile["helmet_marking"] = "501st"
+			_working_clone_profile["torso_marking"] = "501st"
+			_working_clone_profile["legs_marking"] = "501st"
 	AudioManager.play_2d("flashlight_click", -9.0)
 	_frame_camera_for_focus("full")
+	_refresh_ui_values()
+	_rebuild_trooper_preview()
+
+
+func _cycle_clone_marking(key: String, catalog: Array, step: int, focus_cam: String) -> void:
+	var cur := str(_working_clone_profile.get(key, catalog[0]["id"]))
+	var idx := 0
+	for i in catalog.size():
+		if str(catalog[i]["id"]) == cur:
+			idx = i
+			break
+	var nxt := (idx + step + catalog.size()) % catalog.size()
+	var new_id := str(catalog[nxt]["id"])
+	_working_clone_profile[key] = new_id
+	# If player picks a visible marking while wearing Shiny White, switch to 501st Blue so the new pattern is immediately visible!
+	if new_id != "none" and str(_working_clone_profile.get("torso_color", "501st")) == "shiny":
+		_working_clone_profile["helmet_color"] = "501st"
+		_working_clone_profile["torso_color"] = "501st"
+		_working_clone_profile["legs_color"] = "501st"
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_frame_camera_for_focus(focus_cam)
 	_refresh_ui_values()
 	_rebuild_trooper_preview()
 
@@ -2610,6 +2619,14 @@ func _select_robe_tint(index: int) -> void:
 	_rebuild_preview()
 
 
+func _select_tunic_tint(index: int) -> void:
+	_push_undo()
+	_working_profile["tunic_tint_index"] = clampi(index, 0, GameConfig.TUNIC_TINTS.size() - 1)
+	AudioManager.play_2d("flashlight_click", -10.0)
+	_refresh_ui_values()
+	_rebuild_preview()
+
+
 func _select_blade_color(color_id: String) -> void:
 	_push_undo()
 	_working_profile["blade_color"] = color_id
@@ -2642,6 +2659,10 @@ func _apply_mode_state(move_focus: bool) -> void:
 		_saber_workbench_root.visible = is_saber
 	if is_instance_valid(_saber_macro_light):
 		_saber_macro_light.visible = is_saber
+	if is_instance_valid(_saber_kicker_light):
+		_saber_kicker_light.visible = is_saber
+	if is_instance_valid(_saber_rim_light):
+		_saber_rim_light.visible = is_saber
 	if is_instance_valid(_btn_toggle_saber_blade):
 		_btn_toggle_saber_blade.visible = is_saber
 	if is_instance_valid(_saber_anchor):
@@ -2681,7 +2702,7 @@ func _apply_mode_state(move_focus: bool) -> void:
 		if is_saber:
 			def_row = "saber_preset"
 		elif is_trooper:
-			def_row = "clone_subtab"
+			def_row = "clone_color"
 		_rebuild_nav_rows(def_row)
 
 
@@ -2799,9 +2820,16 @@ func _refresh_ui_values() -> void:
 		_btn_hood_prev.disabled = not wear_robe
 	if is_instance_valid(_btn_hood_next):
 		_btn_hood_next.disabled = not wear_robe
-	var active_tint := int(_working_profile.get("robe_tint_index", 0))
+	var active_tint := clampi(int(_working_profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
+	if is_instance_valid(_lbl_robe_tint_val):
+		_lbl_robe_tint_val.text = str(GameConfig.ROBE_TINT_NAMES[active_tint])
 	for i in _robe_swatch_btns.size():
 		_style_swatch_button(_robe_swatch_btns[i], Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i], i == active_tint)
+	var active_tunic := clampi(int(_working_profile.get("tunic_tint_index", 0)), 0, GameConfig.TUNIC_TINTS.size() - 1)
+	if is_instance_valid(_lbl_tunic_tint_val):
+		_lbl_tunic_tint_val.text = str(GameConfig.TUNIC_TINT_NAMES[active_tunic])
+	for ti in _tunic_swatch_btns.size():
+		_style_swatch_button(_tunic_swatch_btns[ti], Color(0.88, 0.80, 0.70) * GameConfig.TUNIC_TINTS[ti], ti == active_tunic)
 	var s_preset_id := str(_working_profile.get("saber_preset", "anakin"))
 	var s_preset_name := str(GameConfig.find_entry(GameConfig.SABER_PRESET_CATALOG, s_preset_id)["name"])
 	if is_instance_valid(_lbl_hilt_val):
@@ -2861,31 +2889,27 @@ func _refresh_ui_values() -> void:
 	if is_instance_valid(_btn_saber_ignite_toggle):
 		_btn_saber_ignite_toggle.text = "Retract Blade (Inspect Hilt)" if _saber_workbench_ignited else "Ignite Blade"
 
-	# Modular Clone fields
-	for tid in _clone_subtab_btns.keys():
-		_style_subtab_btn(_clone_subtab_btns[tid], str(tid) == _clone_subtab)
-	if _clone_subtab != "gear":
-		var cat := _active_part_marking_catalog()
-		var m_id := str(_working_clone_profile.get(_active_part_marking_key(), "501st"))
-		var c_id := str(_working_clone_profile.get(_active_part_color_key(), "501st"))
-		if is_instance_valid(_lbl_part_marking_title):
-			_lbl_part_marking_title.text = "%s MARKING" % _clone_subtab.to_upper()
-		if is_instance_valid(_lbl_part_marking_val):
-			_lbl_part_marking_val.text = str(GameConfig.find_entry(cat, m_id)["name"])
-		if is_instance_valid(_lbl_part_color_val):
-			_lbl_part_color_val.text = str(GameConfig.get_clone_legion_color_entry(c_id)["name"])
-		for i in _clone_color_btns.size():
-			var ce: Dictionary = GameConfig.CLONE_LEGION_COLORS[i]
-			_style_swatch_button(_clone_color_btns[i], ce["color"], str(ce["id"]) == c_id)
-	else:
-		if is_instance_valid(_lbl_visor_val):
-			_lbl_visor_val.text = str(GameConfig.find_entry(GameConfig.CLONE_VISOR_CATALOG, str(_working_clone_profile.get("visor", "none")))["name"])
-		if is_instance_valid(_lbl_backpack_val):
-			_lbl_backpack_val.text = str(GameConfig.find_entry(GameConfig.CLONE_BACKPACK_CATALOG, str(_working_clone_profile.get("backpack", "none")))["name"])
-		if is_instance_valid(_lbl_kama_val):
-			_lbl_kama_val.text = str(GameConfig.find_entry(GameConfig.CLONE_KAMA_CATALOG, str(_working_clone_profile.get("kama", "none")))["name"])
-		if is_instance_valid(_lbl_pauldron_val):
-			_lbl_pauldron_val.text = str(GameConfig.find_entry(GameConfig.CLONE_PAULDRON_CATALOG, str(_working_clone_profile.get("pauldron", "none")))["name"])
+	# Modular Clone fields (flat single-list layout)
+	var legion_col_id := str(_working_clone_profile.get("torso_color", _working_clone_profile.get("helmet_color", "501st")))
+	if is_instance_valid(_lbl_legion_color_val):
+		_lbl_legion_color_val.text = str(GameConfig.get_clone_legion_color_entry(legion_col_id)["name"])
+	for i in _clone_color_btns.size():
+		var ce: Dictionary = GameConfig.CLONE_LEGION_COLORS[i]
+		_style_swatch_button(_clone_color_btns[i], ce["color"], str(ce["id"]) == legion_col_id)
+	if is_instance_valid(_lbl_helmet_marking_val):
+		_lbl_helmet_marking_val.text = str(GameConfig.find_entry(GameConfig.CLONE_HELMET_MARKINGS, str(_working_clone_profile.get("helmet_marking", "501st")))["name"])
+	if is_instance_valid(_lbl_torso_marking_val):
+		_lbl_torso_marking_val.text = str(GameConfig.find_entry(GameConfig.CLONE_TORSO_MARKINGS, str(_working_clone_profile.get("torso_marking", "501st")))["name"])
+	if is_instance_valid(_lbl_legs_marking_val):
+		_lbl_legs_marking_val.text = str(GameConfig.find_entry(GameConfig.CLONE_LEGS_MARKINGS, str(_working_clone_profile.get("legs_marking", "501st")))["name"])
+	if is_instance_valid(_lbl_visor_val):
+		_lbl_visor_val.text = str(GameConfig.find_entry(GameConfig.CLONE_VISOR_CATALOG, str(_working_clone_profile.get("visor", "none")))["name"])
+	if is_instance_valid(_lbl_backpack_val):
+		_lbl_backpack_val.text = str(GameConfig.find_entry(GameConfig.CLONE_BACKPACK_CATALOG, str(_working_clone_profile.get("backpack", "none")))["name"])
+	if is_instance_valid(_lbl_kama_val):
+		_lbl_kama_val.text = str(GameConfig.find_entry(GameConfig.CLONE_KAMA_CATALOG, str(_working_clone_profile.get("kama", "none")))["name"])
+	if is_instance_valid(_lbl_pauldron_val):
+		_lbl_pauldron_val.text = str(GameConfig.find_entry(GameConfig.CLONE_PAULDRON_CATALOG, str(_working_clone_profile.get("pauldron", "none")))["name"])
 
 
 # ------------------------------------------------------------------------------

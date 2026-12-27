@@ -2259,6 +2259,7 @@ def blend_mocap_breathing_onto_pose(
         l_target=base_spec["l_foot"], r_target=base_spec["r_foot"],
         l_yaw=base_spec["l_foot_yaw"], r_yaw=base_spec["r_foot_yaw"],
         l_pitch=base_spec.get("l_foot_pitch", 0.0), r_pitch=base_spec.get("r_foot_pitch", 0.0),
+        l_knee_pole=base_spec.get("l_knee_pole"), r_knee_pole=base_spec.get("r_knee_pole"),
         toe_flat=True, lock_l=True, lock_r=True,
     )
     if loop:
@@ -2653,52 +2654,52 @@ def jedi_ready_pose() -> dict:
 # Shared Trooper & Jedi Stance / Cover / Roll / Deflect Helpers
 # ---------------------------------------------------------------------------
 def trooper_aim_pose() -> dict:
-    """Crisp Battlefront II / Division 2 shouldered DC-15S cheek-weld ADS stance."""
+    """Episode III 501st Jedi Temple Hangar high-shouldered combat ADS & wind-up telegraph stance."""
     return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.958),
-        hips_rot=(4.0, -20.0, 0.0),
-        spine_rot=(6.5, -4.0, 0.0),
-        head_rot=(2.0, 0.0, -3.5),  # Disciplined straight downrange sightline + subtle cheek weld
-        l_foot=v3(0.155, -0.175, FOOT_SOLE_Z), l_foot_yaw=7.0,
-        r_foot=v3(-0.170, 0.165, FOOT_SOLE_Z), r_foot_yaw=-16.0,
-        l_knee_pole=safe_norm(v3(0.05, -1.0, 0.08)),
-        r_knee_pole=safe_norm(v3(-0.07, -1.0, 0.08)),
+        hips_pos=v3(0.0, -0.018, 0.928),
+        hips_rot=(7.5, -20.0, 0.0),
+        spine_rot=(11.5, -4.0, 0.0),
+        head_rot=(3.0, 0.0, -3.5),  # Disciplined straight downrange sightline + cheek weld
+        l_foot=v3(0.180, -0.245, FOOT_SOLE_Z), l_foot_yaw=9.5,
+        r_foot=v3(-0.188, -0.010, FOOT_SOLE_Z), r_foot_yaw=-12.5,
+        l_knee_pole=safe_norm(v3(0.01, -1.0, 0.08)),
+        r_knee_pole=safe_norm(v3(-0.01, -1.0, 0.08)),
         arm_mode="rifle_2h",
-        rifle_pos=v3(-0.155, -0.255, 1.368),
+        rifle_pos=v3(-0.144, -0.285, 1.386),
         rifle_dir=safe_norm(v3(0.0, -1.0, 0.0)),
         rifle_up=UP.copy(),
         rifle_fore_dist=0.304,
-        # Natural tucked CQB shooting elbows (zero chicken-wing, clean chestplate clearance!)
-        r_elbow_pole=safe_norm(v3(-0.72, 0.12, -0.68)),
-        l_elbow_pole=safe_norm(v3(0.64, -0.16, -0.75)),
+        # Crisp tucked CQB shooting elbows with clean Phase II chestplate clearance (u >= 1.0)
+        r_elbow_pole=safe_norm(v3(-0.68, 0.22, -0.70)),
+        l_elbow_pole=safe_norm(v3(0.58, -0.08, -0.81)),
         r_fingers="grip_rifle_r",
         l_fingers="grip_rifle_l",
-        shrug=0.20,
+        shrug=0.22,
     )
 
 
 def trooper_low_ready_pose() -> dict:
-    """501st Clone Trooper forward-facing Battlefront II tactical low-ready DC-15S stance."""
+    """Episode III 501st Jedi Temple Hangar upright guard stance with diagonal low-ready DC-15S."""
     return make_pose(
-        hips_pos=v3(0.0, 0.0, 0.988),
-        hips_rot=(1.5, -8.0, 0.0),
-        spine_rot=(2.5, 3.0, 0.0),
-        head_rot=(0.0, 0.0, 0.0),
-        l_foot=v3(0.148, -0.065, FOOT_SOLE_Z), l_foot_yaw=6.0,
-        r_foot=v3(-0.158, 0.075, FOOT_SOLE_Z), r_foot_yaw=-10.0,
-        l_knee_pole=safe_norm(v3(0.04, -1.0, 0.08)),
-        r_knee_pole=safe_norm(v3(-0.05, -1.0, 0.08)),
+        hips_pos=v3(0.0, 0.0, 1.020),
+        hips_rot=(3.5, -6.0, 0.0),
+        spine_rot=(6.5, 4.0, 0.0),
+        head_rot=(0.5, 0.0, 0.0),
+        l_foot=v3(0.168, -0.185, FOOT_SOLE_Z), l_foot_yaw=9.0,
+        r_foot=v3(-0.175, -0.065, FOOT_SOLE_Z), r_foot_yaw=-11.0,
+        l_knee_pole=safe_norm(v3(-0.02, -1.0, 0.08)),
+        r_knee_pole=safe_norm(v3(0.02, -1.0, 0.08)),
         arm_mode="rifle_2h",
-        # Natural Battlefront II low-ready: upright athletic legs + relaxed downward-outward elbows, exact 0.266m palm sep!
-        rifle_pos=v3(-0.155, -0.220, 1.212),
-        rifle_dir=safe_norm(v3(0.58, -0.76, -0.28)),
+        # Authoritative Episode III low-ready across lower chest/upper abdomen, exact 0.266m palm sep, zero chest clip!
+        rifle_pos=v3(-0.118, -0.258, 1.178),
+        rifle_dir=safe_norm(v3(0.84, -0.50, -0.20)),
         rifle_up=UP.copy(),
         rifle_fore_dist=0.304,
-        r_elbow_pole=safe_norm(v3(-0.74, 0.18, -0.65)),
-        l_elbow_pole=safe_norm(v3(0.70, -0.18, -0.69)),
+        r_elbow_pole=safe_norm(v3(-0.82, 0.20, -0.54)),
+        l_elbow_pole=safe_norm(v3(0.92, -0.14, -0.36)),
         r_fingers="grip_rifle_r",
         l_fingers="grip_rifle_l",
-        shrug=0.14,
+        shrug=0.16,
     )
 
 
@@ -2797,6 +2798,12 @@ def enforce_foot_lock_ik(
     if r_yaw is None:
         rf0 = frames[0][1]["RightFoot"].col[2]
         r_yaw = math.degrees(math.atan2(rf0.x, -rf0.y))
+    if l_knee_pole is None:
+        l_bend = pos0["LeftLeg"] - (pos0["LeftUpLeg"] + pos0["LeftFoot"]) * 0.5
+        l_knee_pole = safe_norm(l_bend) if l_bend.length > 0.02 else safe_norm(frames[0][1]["LeftUpLeg"].col[2])
+    if r_knee_pole is None:
+        r_bend = pos0["RightLeg"] - (pos0["RightUpLeg"] + pos0["RightFoot"]) * 0.5
+        r_knee_pole = safe_norm(r_bend) if r_bend.length > 0.02 else safe_norm(frames[0][1]["RightUpLeg"].col[2])
 
     l1_l, l2_l = rig.rest_len["LeftUpLeg"], rig.rest_len["LeftLeg"]
     l1_r, l2_r = rig.rest_len["RightUpLeg"], rig.rest_len["RightLeg"]

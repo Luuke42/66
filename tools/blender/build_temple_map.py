@@ -699,6 +699,17 @@ def finalize_bmesh_object(
     if uv_scale is not None and not bm.loops.layers.uv:
         apply_box_uv(bm, scale=uv_scale)
 
+    compact_materials: list[bpy.types.Material] | None = None
+    if materials is not None:
+        used_indices = sorted({f.material_index for f in bm.faces if 0 <= f.material_index < len(materials)})
+        if used_indices:
+            remap = {old_i: new_i for new_i, old_i in enumerate(used_indices)}
+            for f in bm.faces:
+                f.material_index = remap.get(f.material_index, 0)
+            compact_materials = [materials[i] for i in used_indices]
+        else:
+            compact_materials = []
+
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
@@ -711,8 +722,8 @@ def finalize_bmesh_object(
     obj = bpy.data.objects.new(name, mesh)
     link_object(obj, collection_name)
 
-    if materials:
-        for m in materials:
+    if compact_materials is not None:
+        for m in compact_materials:
             obj.data.materials.append(m)
     elif material is not None:
         obj.data.materials.append(material)
@@ -745,8 +756,8 @@ def bm_add_box(
     ret = bmesh.ops.create_cube(bm, size=1.0, matrix=mat @ scale_mat)
     verts = ret["verts"]
     vset = set(verts)
-    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
-    edges = [e for e in bm.edges if e.verts[0] in vset and e.verts[1] in vset]
+    faces = list({f for v in verts for f in v.link_faces if all(fv in vset for fv in f.verts)})
+    edges = list({e for v in verts for e in v.link_edges if e.verts[0] in vset and e.verts[1] in vset})
 
     # CRITICAL: Assign material_index BEFORE bevel so every shrunk main face
     # AND every newly created bevel chamfer inherits mat_idx cleanly!
@@ -799,8 +810,9 @@ def bm_add_cylinder(
         depth=height,
         matrix=mat,
     )
-    vset = set(ret["verts"])
-    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+    verts = ret["verts"]
+    vset = set(verts)
+    faces = list({f for v in verts for f in v.link_faces if all(fv in vset for fv in f.verts)})
     for f in faces:
         f.material_index = mat_idx
     return faces
@@ -1240,8 +1252,9 @@ def bm_add_uv_sphere(
         matrix=mat,
         calc_uvs=True,
     )
-    vset = set(ret["verts"])
-    faces = [f for f in bm.faces if all(v in vset for v in f.verts)]
+    verts = ret["verts"]
+    vset = set(verts)
+    faces = list({f for v in verts for f in v.link_faces if all(fv in vset for fv in f.verts)})
     for f in faces:
         f.material_index = mat_idx
     if invert_normals and faces:
@@ -1621,6 +1634,114 @@ def _streak_noise(h: int, w: int, seed: int, cols: int = 48, rows: int = 6) -> n
     return np.asarray(up, dtype=np.float32)[:h, :w] / 255.0
 
 
+def _micro_grain(h: int, w: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    True high-frequency tileable stone micro-grain (256/512/1024px octaves),
+    crystalline mineral flecks & micro-pores, and subtle sedimentary bedding.
+    Eliminates blurry upscaled low-frequency mud clouds on architectural stonework.
+    """
+    rng = np.random.default_rng(seed)
+
+    def _tile_oct(gh: int, gw: int, resample: Image.Resampling) -> np.ndarray:
+        raw = rng.random((max(4, gh), max(4, gw)), dtype=np.float32)
+        pad = np.pad(raw, ((0, 1), (0, 1)), mode="wrap")
+        im = Image.fromarray((pad * 255.0).astype(np.uint8), mode="L")
+        up = im.resize((w + 1, h + 1), resample)
+        return np.asarray(up, dtype=np.float32)[:h, :w] / 255.0
+
+    g256 = _tile_oct(h // 4, w // 4, Image.Resampling.BILINEAR)
+    g512 = _tile_oct(h // 2, w // 2, Image.Resampling.BILINEAR)
+    g1024_raw = rng.random((h, w), dtype=np.float32)
+    g1024 = (
+        0.56 * g1024_raw
+        + 0.11 * np.roll(g1024_raw, 1, axis=1)
+        + 0.11 * np.roll(g1024_raw, -1, axis=1)
+        + 0.11 * np.roll(g1024_raw, 1, axis=0)
+        + 0.11 * np.roll(g1024_raw, -1, axis=0)
+    )
+    grain = np.clip(0.42 * g256 + 0.36 * g512 + 0.22 * g1024, 0.0, 1.0)
+
+    # Fine crystalline mineral flecks (+) and micro-pores (-) at true 512/1024px sharpness
+    flecks = np.clip((g1024_raw - 0.85) / 0.15, 0.0, 1.0)
+    pores = np.clip((0.16 - g512) / 0.16, 0.0, 1.0) * (0.45 + 0.55 * (1.0 - g256))
+    speckle = flecks - pores
+
+    # Subtle tileable horizontal travertine/slate sedimentary bedding gently warped along X
+    def _row_1d(gh: int, resample: Image.Resampling) -> np.ndarray:
+        raw = rng.random((max(4, gh), 1), dtype=np.float32)
+        pad = np.pad(raw, ((0, 1), (0, 0)), mode="wrap")
+        im = Image.fromarray((pad * 255.0).astype(np.uint8), mode="L")
+        up = im.resize((1, h + 1), resample)
+        return np.asarray(up, dtype=np.float32)[:h, 0] / 255.0
+
+    strata_1d = (
+        0.26 * _row_1d(h // 2, Image.Resampling.BILINEAR)
+        + 0.44 * _row_1d(h // 8, Image.Resampling.BICUBIC)
+        + 0.30 * _row_1d(h // 32, Image.Resampling.BICUBIC)
+    )
+    warp_y = (_fbm_noise(h, w, seed + 17, octaves=3, base_grid=6) - 0.5) * 24.0
+    yy_w = (np.arange(h, dtype=np.int32)[:, None] + warp_y.astype(np.int32)) % h
+    bedding = strata_1d[yy_w]
+    return grain, speckle, bedding
+
+
+def _fine_capillary_streaks(
+    h: int,
+    w: int,
+    seed: int,
+    cols: int = 256,
+    rows: int = 16,
+) -> np.ndarray:
+    """Delicate high-frequency vertical capillary weathering (cols=256/512, ZERO broad muddy blotches!)."""
+    s1 = _streak_noise(h, w, seed, cols=cols, rows=rows)
+    s2 = _streak_noise(h, w, seed + 23, cols=min(w, cols * 2), rows=min(h // 4, rows * 2))
+    return np.clip(0.56 * s1 + 0.44 * s2, 0.0, 1.0)
+
+
+def _ashlar_panel_fields(
+    s: int,
+    course_h: int = 256,
+    block_w: int = 512,
+    running_bond: bool = True,
+    seed_salt: int = 17,
+) -> dict[str, np.ndarray]:
+    """Compute monumental honed Coruscant ashlar slab indices, per-slab hashes, and beveled V-groove masks."""
+    yy, xx = np.mgrid[0:s, 0:s]
+    row_idx = yy // course_h
+    x_shifted = (xx + (row_idx % 2) * (block_w // 2)) % s if running_bond else xx
+    col_idx = x_shifted // block_w
+    y_local = yy % course_h
+    x_local = x_shifted % block_w
+
+    h1 = (((row_idx * 37 + col_idx * 91 + seed_salt) * 2654435761) & 0xFFFF) / 65535.0
+    h2 = (((row_idx * 73 + col_idx * 149 + seed_salt * 3) * 2246822519) & 0xFFFF) / 65535.0
+
+    dy_edge = np.minimum(y_local, course_h - 1 - y_local)
+    dx_edge = np.minimum(x_local, block_w - 1 - x_local)
+    d_joint = np.minimum(dy_edge, dx_edge)
+
+    seam = d_joint < 3
+    bevel_zone = (d_joint >= 3) & (d_joint < 8)
+    ao_factor = 1.0 - 0.14 * np.power(np.clip(1.0 - d_joint / 13.0, 0.0, 1.0), 1.8)
+    top_lip = (y_local >= 4) & (y_local <= 7) & (dx_edge >= 5)
+    drip_fade = np.power(np.clip(1.0 - y_local / 30.0, 0.0, 1.0), 1.8)
+
+    return {
+        "yy": yy,
+        "xx": xx,
+        "y_local": y_local,
+        "x_local": x_local,
+        "block_hash": h1.astype(np.float32),
+        "block_hash2": h2.astype(np.float32),
+        "d_joint": d_joint,
+        "seam": seam,
+        "bevel_zone": bevel_zone,
+        "ao_factor": ao_factor.astype(np.float32),
+        "top_lip": top_lip,
+        "drip_fade": drip_fade.astype(np.float32),
+    }
+
+
 def _height_to_normal(height: np.ndarray, strength: float = 2.5) -> Image.Image:
     """Convert a [0, 1] float heightmap to an OpenGL tangent-space RGB normal map."""
     gx = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) * strength
@@ -1636,11 +1757,21 @@ def _height_to_normal(height: np.ndarray, strength: float = 2.5) -> Image.Image:
     return Image.fromarray((rgb * 255.0).astype(np.uint8), mode="RGB")
 
 
-def _save_tex(tex_dir: Path, name: str, img: Image.Image, fmt: str = "JPEG", quality: int = 88) -> Path:
+def _save_tex(
+    tex_dir: Path,
+    name: str,
+    img: Image.Image,
+    fmt: str = "JPEG",
+    quality: int = 88,
+    subsampling: int | None = None,
+) -> Path:
     ext = ".png" if fmt == "PNG" else ".jpg"
     path = tex_dir / f"{name}{ext}"
     if fmt == "JPEG":
-        img.convert("RGB").save(path, format="JPEG", quality=quality, optimize=True)
+        save_kw: dict = {"format": "JPEG", "quality": quality, "optimize": True}
+        if subsampling is not None:
+            save_kw["subsampling"] = subsampling
+        img.convert("RGB").save(path, **save_kw)
     else:
         img.save(path, format="PNG", optimize=True)
     return path
@@ -1689,44 +1820,52 @@ class TextureLibrary:
         print(f"[TEX] Generated {len(self.maps)} film-reference PBR texture sets.")
 
     def _gen_marble_cream_inlay(self) -> None:
-        """Ref #16 & #17 warm honed Coruscant travertine slabs with subtle cool-bronze geometric floor inlays."""
+        """Ref #16 & #17 crisp honed Coruscant travertine slabs with 1024px micro-grain & cool-bronze floor inlays."""
         S = 1024
-        n1 = _fbm_noise(S, S, 101, 5, 8)
-        n2 = _fbm_noise(S, S, 102, 5, 24)
-        n3 = _fbm_noise(S, S, 103, 4, 48)
+        n1 = _fbm_noise(S, S, 101, 4, 8)
+        grain, speckle, bedding = _micro_grain(S, S, 104)
         yy, xx = np.mgrid[0:S, 0:S]
-        vein = np.sin((xx * 0.014 + yy * 0.009) + n1 * 6.5)
-        vein = np.power(np.abs(vein), 0.42)
-        # Warm honed golden-beige Coruscant travertine (Ref #17!)
-        r = 0.56 + 0.12 * vein + 0.06 * n2 - 0.04 * n3
-        g = 0.46 + 0.10 * vein + 0.05 * n2 - 0.03 * n3
-        b = 0.34 + 0.08 * vein + 0.04 * n2 - 0.03 * n3
-        hmap = 0.52 + 0.08 * n2 + 0.04 * n3
-        # Large monumental slab expansion joints (every 512px) with soft crevice AO
-        seam = (xx % 512 < 4) | (yy % 512 < 4)
-        seam_ao = (xx % 512 < 12) | (yy % 512 < 12)
-        r[seam_ao] *= 0.88; g[seam_ao] *= 0.86; b[seam_ao] *= 0.84
-        r[seam] *= 0.52; g[seam] *= 0.50; b[seam] *= 0.48
-        hmap[seam] -= 0.30
+        vein = np.sin((xx * 0.014 + yy * 0.009) + n1 * 5.2 + bedding * 1.4)
+        vein = np.power(np.abs(vein), 0.44)
+        # Warm honed golden-beige Coruscant travertine with crisp micro-pores & calcite grain
+        r = 0.555 + 0.105 * vein + 0.028 * (grain - 0.5) + 0.018 * (bedding - 0.5) + 0.020 * speckle
+        g = 0.458 + 0.088 * vein + 0.024 * (grain - 0.5) + 0.015 * (bedding - 0.5) + 0.017 * speckle
+        b = 0.340 + 0.068 * vein + 0.020 * (grain - 0.5) + 0.012 * (bedding - 0.5) + 0.014 * speckle
+        hmap = 0.54 + 0.036 * (grain - 0.5) + 0.024 * speckle + 0.018 * (bedding - 0.5)
+        # Crisp beveled monumental 512px slab expansion joints + tight smooth AO
+        dx_e = np.minimum(xx % 512, 511 - (xx % 512))
+        dy_e = np.minimum(yy % 512, 511 - (yy % 512))
+        d_j = np.minimum(dx_e, dy_e)
+        seam = d_j < 3
+        bev = (d_j >= 3) & (d_j < 8)
+        ao = 1.0 - 0.13 * np.power(np.clip(1.0 - d_j / 12.0, 0.0, 1.0), 1.8)
+        r *= ao; g *= ao; b *= ao
+        r[seam] *= 0.50; g[seam] *= 0.48; b[seam] *= 0.46
+        hmap[bev] -= (8.0 - d_j[bev]) * 0.044
+        hmap[seam] -= 0.32
         # Subtle Ref #16/#17 cool pewter-slate geometric floor inlay border + elongated center bar motif
         lx = xx % 512
         ly = yy % 512
         inlay = ((np.abs(lx - 42) < 4) | (np.abs(lx - 470) < 4)) & (ly > 36) & (ly < 476)
         inlay |= ((np.abs(ly - 42) < 4) | (np.abs(ly - 470) < 4)) & (lx > 36) & (lx < 476)
-        # Elongated slate-pewter key medallion centered in slab (exact Ref #16 & #17!)
         med = (np.abs(lx - 256) < 16) & (ly > 140) & (ly < 372)
         med |= (np.hypot(lx - 256, ly - 140) < 28) | (np.hypot(lx - 256, ly - 372) < 28)
-        r[inlay] = 0.25; g[inlay] = 0.24; b[inlay] = 0.25
-        r[med] = 0.28 + 0.04 * n2[med]; g[med] = 0.29 + 0.04 * n2[med]; b[med] = 0.33 + 0.04 * n2[med]
+        r[inlay] = 0.25 + 0.02 * (grain[inlay] - 0.5)
+        g[inlay] = 0.24 + 0.02 * (grain[inlay] - 0.5)
+        b[inlay] = 0.25 + 0.02 * (grain[inlay] - 0.5)
+        r[med] = 0.28 + 0.03 * (grain[med] - 0.5)
+        g[med] = 0.29 + 0.03 * (grain[med] - 0.5)
+        b[med] = 0.33 + 0.03 * (grain[med] - 0.5)
         hmap[inlay | med] -= 0.14
 
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.24 + 0.16 * (1.0 - vein) + 0.10 * n1 + 0.18 * seam, 0.16, 0.56)
-        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(0.24 + 0.12 * (1.0 - vein) + 0.08 * (1.0 - grain) - 0.04 * speckle + 0.18 * seam, 0.16, 0.56)
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.0)
         self.maps["marble_cream"] = {
             "albedo": _save_tex(self.tex_dir, "marble_cream_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "marble_cream_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "marble_cream_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "marble_cream_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "marble_cream_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_crimson_carpet_runner(self) -> None:
@@ -1907,59 +2046,108 @@ class TextureLibrary:
 
     def _gen_monolithic_temple_stone(self) -> None:
         """
-        ZERO BRICKS! Ref #16/#17/#24 monumental honed Coruscant warm-taupe/umber travertine wall slabs.
-        Large architectural panel expansion seams (only 2 seams per 1024px!), vertical soot streaks, fine pores.
+        AAA Episode III monumental honed Coruscant travertine ashlar wall panels (ZERO bricks, ZERO blurry smears!).
+        Large running-bond slabs (256x512px) with per-slab tonal variation, per-slab sedimentary veining,
+        razor-sharp beveled V-groove reveal seams, true 256/512/1024px mineral micro-grain, and full 1024px normal map.
         """
         S = 1024
-        n1 = _fbm_noise(S, S, 511, 5, 8)
-        n2 = _fbm_noise(S, S, 512, 5, 24)
-        streaks = _streak_noise(S, S, 513, cols=40, rows=6)
-        yy, xx = np.mgrid[0:S, 0:S]
-        # Warm muted architectural sandstone-taupe (darkens nicely under night mood lighting!)
-        r = 0.30 + 0.08 * n1 + 0.03 * n2 - 0.055 * (1.0 - streaks)
-        g = 0.25 + 0.07 * n1 + 0.025 * n2 - 0.048 * (1.0 - streaks)
-        b = 0.20 + 0.055 * n1 + 0.02 * n2 - 0.040 * (1.0 - streaks)
-        hmap = 0.50 + 0.10 * n2
-        # Large monolithic panel reveal joints (NO running-bond bricks!)
-        seam = (xx % 512 < 4) | (yy % 512 < 4)
-        seam_ao = (xx % 512 < 14) | (yy % 512 < 14)
-        r[seam_ao] *= 0.86; g[seam_ao] *= 0.85; b[seam_ao] *= 0.84
-        r[seam] *= 0.45; g[seam] *= 0.44; b[seam] *= 0.44
-        hmap[seam] -= 0.34
+        n_broad = _fbm_noise(S, S, 511, octaves=4, base_grid=6)
+        grain, speckle, bedding = _micro_grain(S, S, 514)
+        cap = _fine_capillary_streaks(S, S, 513, cols=256, rows=16)
+        ash = _ashlar_panel_fields(S, course_h=256, block_w=512, running_bond=True, seed_salt=19)
+
+        # Per-slab independent sedimentary bedding phase so veins terminate cleanly at beveled ashlar joints!
+        slab_shift = (ash["block_hash2"] * 420.0).astype(np.int32)
+        bedding_slab = bedding[(ash["yy"] + slab_shift) % S, ash["xx"]]
+
+        # Subtle monumental per-slab mineral tonal shift (±4.5%) + delicate warm/cool drift
+        tone = 0.955 + 0.090 * ash["block_hash"]
+        warm_shift = (ash["block_hash2"] - 0.5) * 0.016
+
+        # Honed Coruscant warm-taupe sandstone-travertine (zero blurry blotches!)
+        base_mod = 0.022 * (n_broad - 0.5) + 0.024 * (grain - 0.5) + 0.022 * (bedding_slab - 0.5) + 0.024 * speckle
+        r = (0.310 + warm_shift + base_mod) * tone
+        g = (0.260 + 0.4 * warm_shift + base_mod * 0.88) * tone
+        b = (0.208 - 0.6 * warm_shift + base_mod * 0.74) * tone
+
+        # Delicate fine capillary weathering strictly directly beneath horizontal joints (never wall-wide smears!)
+        drip = ash["drip_fade"] * (0.35 + 0.65 * (1.0 - cap))
+        r *= 1.0 - 0.075 * drip
+        g *= 1.0 - 0.075 * drip
+        b *= 1.0 - 0.070 * drip
+
+        # Razor-sharp beveled V-groove reveal seams + smooth tight crevice AO + subtle upper-lip light catch
+        hmap = (
+            0.55
+            + 0.036 * (grain - 0.5)
+            + 0.026 * (bedding_slab - 0.5)
+            + 0.024 * speckle
+            + 0.018 * (ash["block_hash"] - 0.5)
+        )
+        bev = ash["bevel_zone"]
+        seam = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.048
+        hmap[seam] -= 0.36
+
+        top_lip = ash["top_lip"]
+        r[top_lip] *= 1.065; g[top_lip] *= 1.065; b[top_lip] *= 1.055
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[seam] *= 0.44; g[seam] *= 0.43; b[seam] *= 0.43
+
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.42 + 0.20 * n1 + 0.14 * (1.0 - streaks) + 0.16 * seam, 0.30, 0.78)
-        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(
+            0.40 + 0.06 * (ash["block_hash2"] - 0.5) + 0.11 * (1.0 - grain) - 0.05 * speckle + 0.06 * drip + 0.20 * seam,
+            0.30,
+            0.76,
+        )
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.2)
         self.maps["monolithic_warm"] = {
             "albedo": _save_tex(self.tex_dir, "monolithic_warm_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "monolithic_warm_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "monolithic_warm_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "monolithic_warm_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "monolithic_warm_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_temple_slate_floor(self) -> None:
-        """Dark honed slate-marble side-aisle & foyer floor with large monolithic slabs & bronze medallions."""
+        """Dark honed slate-marble side-aisle & foyer floor with crisp 256px slabs, 1024px grain & bronze medallions."""
         S = 1024
-        n1 = _fbm_noise(S, S, 501, 5, 10)
-        n2 = _fbm_noise(S, S, 502, 5, 28)
-        yy, xx = np.mgrid[0:S, 0:S]
-        r = 0.16 + 0.06 * n1 + 0.025 * n2
-        g = 0.155 + 0.055 * n1 + 0.025 * n2
-        b = 0.165 + 0.06 * n1 + 0.025 * n2
-        hmap = 0.50 + 0.10 * n2
-        # Large 256px slab joints
-        tile = (xx % 256 < 3) | (yy % 256 < 3)
-        r[tile] *= 0.46; g[tile] *= 0.46; b[tile] *= 0.46
+        n_broad = _fbm_noise(S, S, 501, 4, 8)
+        grain, speckle, bedding = _micro_grain(S, S, 504)
+        ash = _ashlar_panel_fields(S, course_h=256, block_w=256, running_bond=False, seed_salt=31)
+        yy, xx = ash["yy"], ash["xx"]
+
+        slab_shift = (ash["block_hash2"] * 340.0).astype(np.int32)
+        bedding_slab = bedding[(yy + slab_shift) % S, xx]
+        tone = 0.965 + 0.070 * ash["block_hash"]
+
+        m_var = 0.016 * (n_broad - 0.5) + 0.020 * (grain - 0.5) + 0.014 * (bedding_slab - 0.5) + 0.020 * speckle
+        r = (0.165 + m_var) * tone
+        g = (0.160 + m_var) * tone
+        b = (0.172 + m_var * 1.05) * tone
+
+        hmap = 0.54 + 0.032 * (grain - 0.5) + 0.020 * speckle + 0.014 * (bedding_slab - 0.5)
+        bev = ash["bevel_zone"]
+        tile = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.042
         hmap[tile] -= 0.30
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[tile] *= 0.46; g[tile] *= 0.46; b[tile] *= 0.46
+
         dist = np.hypot(xx - 512, yy - 512)
         ring = ((dist > 330) & (dist < 354)) | ((dist > 192) & (dist < 208))
-        r[ring] = 0.25; g[ring] = 0.21; b[ring] = 0.16
+        r[ring] = 0.25 + 0.02 * (grain[ring] - 0.5)
+        g[ring] = 0.21 + 0.02 * (grain[ring] - 0.5)
+        b[ring] = 0.16 + 0.015 * (grain[ring] - 0.5)
         hmap[ring] -= 0.14
+
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.20 + 0.16 * n1 + 0.14 * tile, 0.14, 0.52)
-        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(0.20 + 0.09 * (1.0 - grain) + 0.04 * (ash["block_hash2"] - 0.5) - 0.03 * speckle + 0.18 * tile, 0.14, 0.52)
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.0)
         self.maps["slate_floor"] = {
             "albedo": _save_tex(self.tex_dir, "slate_floor_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "slate_floor_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "slate_floor_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "slate_floor_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "slate_floor_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_jedi_banner(self) -> None:
@@ -2048,18 +2236,23 @@ class TextureLibrary:
 
         # Fine architectural hairline inlay seams
         seam = (xx % 256 < 3) | (yy % 256 < 3) | (np.abs(yy - 136) < 4) | (np.abs(yy - (S - 136)) < 4)
+        grain, speckle, _ = _micro_grain(S, S, 704)
+        r += 0.015 * (grain - 0.5) + 0.010 * speckle
+        g += 0.015 * (grain - 0.5) + 0.010 * speckle
+        b += 0.014 * (grain - 0.5) + 0.010 * speckle
         r[seam] *= 0.55; g[seam] *= 0.55; b[seam] *= 0.55
-        hmap = 0.50 + 0.04 * n2
-        hmap[seam] -= 0.22
+        hmap = 0.50 + 0.022 * (grain - 0.5) + 0.014 * speckle
+        hmap[seam] -= 0.24
 
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
         # Ultra-sleek glossy polished marble (0.12 - 0.22) for crisp cyan shelf & lamp reflections!
-        rough = np.clip(0.13 + 0.07 * n1 + 0.04 * (1.0 - vein) + 0.22 * seam, 0.11, 0.42)
-        norm_img = _height_to_normal(hmap, 1.8).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(0.13 + 0.05 * n1 + 0.04 * (1.0 - vein) + 0.03 * (1.0 - grain) + 0.22 * seam, 0.11, 0.42)
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 2.2)
         self.maps["archives_floor"] = {
             "albedo": _save_tex(self.tex_dir, "archives_floor_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "archives_floor_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "archives_floor_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "archives_floor_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "archives_floor_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_archives_holoshelf(self, damaged: bool) -> None:
@@ -2145,32 +2338,58 @@ class TextureLibrary:
 
     def _gen_archives_stone_charcoal(self) -> None:
         """
-        ZERO BRICKS! Refs #11 & #12 smooth monumental dark charcoal-slate neoclassical architectural stone.
-        Large vertical architectural panel reveals, soft atmospheric grime streaks, zero brick courses!
+        AAA Refs #11 & #12 monumental dark charcoal-slate honed ashlar panels (ZERO bricks, ZERO blurry smears!).
+        Crisp beveled architectural reveals, fine 1024px slate mineral micro-grain & subtle veined stratification.
         """
         S = 1024
-        n1 = _fbm_noise(S, S, 901, 5, 8)
-        n2 = _fbm_noise(S, S, 902, 5, 24)
-        streaks = _streak_noise(S, S, 903, cols=44, rows=6)
-        yy, xx = np.mgrid[0:S, 0:S]
-        # Smooth dark charcoal-slate (Ref #12 moody deep cathedral stone!)
-        r = 0.102 + 0.038 * n1 + 0.018 * n2 - 0.024 * (1.0 - streaks)
-        g = 0.108 + 0.040 * n1 + 0.018 * n2 - 0.024 * (1.0 - streaks)
-        b = 0.122 + 0.044 * n1 + 0.020 * n2 - 0.022 * (1.0 - streaks)
-        hmap = 0.50 + 0.08 * n2
-        # Large monolithic neoclassical stone slab expansion reveals (only 2 per tile!)
-        seam = (xx % 512 < 3) | (yy % 512 < 3)
-        seam_ao = (xx % 512 < 12) | (yy % 512 < 12)
-        r[seam_ao] *= 0.86; g[seam_ao] *= 0.86; b[seam_ao] *= 0.86
-        r[seam] *= 0.45; g[seam] *= 0.45; b[seam] *= 0.45
-        hmap[seam] -= 0.28
+        n_broad = _fbm_noise(S, S, 901, octaves=4, base_grid=6)
+        grain, speckle, bedding = _micro_grain(S, S, 904)
+        cap = _fine_capillary_streaks(S, S, 903, cols=256, rows=16)
+        ash = _ashlar_panel_fields(S, course_h=256, block_w=512, running_bond=True, seed_salt=43)
+
+        slab_shift = (ash["block_hash2"] * 380.0).astype(np.int32)
+        bedding_slab = bedding[(ash["yy"] + slab_shift) % S, ash["xx"]]
+        tone = 0.955 + 0.090 * ash["block_hash"]
+
+        m_var = 0.014 * (n_broad - 0.5) + 0.016 * (grain - 0.5) + 0.015 * (bedding_slab - 0.5) + 0.016 * speckle
+        r = (0.106 + m_var) * tone
+        g = (0.112 + m_var * 1.03) * tone
+        b = (0.126 + m_var * 1.08) * tone
+
+        drip = ash["drip_fade"] * (0.30 + 0.70 * (1.0 - cap))
+        r *= 1.0 - 0.055 * drip
+        g *= 1.0 - 0.055 * drip
+        b *= 1.0 - 0.050 * drip
+
+        hmap = (
+            0.55
+            + 0.032 * (grain - 0.5)
+            + 0.022 * (bedding_slab - 0.5)
+            + 0.020 * speckle
+            + 0.016 * (ash["block_hash"] - 0.5)
+        )
+        bev = ash["bevel_zone"]
+        seam = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.046
+        hmap[seam] -= 0.34
+
+        top_lip = ash["top_lip"]
+        r[top_lip] *= 1.07; g[top_lip] *= 1.07; b[top_lip] *= 1.08
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[seam] *= 0.44; g[seam] *= 0.44; b[seam] *= 0.45
+
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.38 + 0.18 * n1 + 0.12 * (1.0 - streaks) + 0.16 * seam, 0.28, 0.74)
-        norm_img = _height_to_normal(hmap, 2.2).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(
+            0.36 + 0.06 * (ash["block_hash2"] - 0.5) + 0.11 * (1.0 - grain) - 0.04 * speckle + 0.05 * drip + 0.18 * seam,
+            0.26,
+            0.70,
+        )
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.0)
         self.maps["archives_stone"] = {
             "albedo": _save_tex(self.tex_dir, "archives_stone_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "archives_stone_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "archives_stone_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "archives_stone_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "archives_stone_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_archives_marble_trim(self) -> None:
@@ -2193,53 +2412,107 @@ class TextureLibrary:
 
     def _gen_amphitheater_espresso(self) -> None:
         """
-        ZERO BRICKS! Ref #8 Panel 1 sleek dark warm-espresso / charcoal-bronze curved amphitheater stone!
-        Smooth honed monolithic panels with subtle recessed architectural reveal seams & warm sheen.
+        AAA Ref #8 Panel 1 sleek honed dark warm-espresso / charcoal-bronze curved amphitheater stone panels!
+        Crisp recessed vertical & horizontal beveled reveals, subtle bronze-tinted mineral sheen, fine 1024px grain,
+        ZERO blurry smudge smears!
         """
         S = 1024
-        n1 = _fbm_noise(S, S, 971, 5, 8)
-        n2 = _fbm_noise(S, S, 972, 5, 24)
-        streaks = _streak_noise(S, S, 973, cols=40, rows=6)
-        yy, xx = np.mgrid[0:S, 0:S]
-        # Rich dark warm-espresso / chocolate-bronze (exact Ref #8 Panel 1!)
-        r = 0.148 + 0.052 * n1 + 0.020 * n2 - 0.026 * (1.0 - streaks)
-        g = 0.108 + 0.038 * n1 + 0.016 * n2 - 0.020 * (1.0 - streaks)
-        b = 0.084 + 0.030 * n1 + 0.014 * n2 - 0.016 * (1.0 - streaks)
-        hmap = 0.50 + 0.08 * n2
-        seam = (xx % 512 < 3) | (yy % 512 < 3)
-        r[seam] *= 0.48; g[seam] *= 0.48; b[seam] *= 0.48
-        hmap[seam] -= 0.28
+        n_broad = _fbm_noise(S, S, 971, octaves=4, base_grid=6)
+        grain, speckle, bedding = _micro_grain(S, S, 974)
+        ash = _ashlar_panel_fields(S, course_h=256, block_w=512, running_bond=False, seed_salt=59)
+
+        slab_shift = (ash["block_hash2"] * 410.0).astype(np.int32)
+        bedding_slab = bedding[(ash["yy"] + slab_shift) % S, ash["xx"]]
+        tone = 0.960 + 0.080 * ash["block_hash"]
+
+        # Sleek dark warm-espresso with subtle burnished bronze-mineral flecks
+        m_var = 0.014 * (n_broad - 0.5) + 0.017 * (grain - 0.5) + 0.014 * (bedding_slab - 0.5) + 0.018 * speckle
+        r = (0.152 + m_var * 1.15) * tone
+        g = (0.111 + m_var * 0.88) * tone
+        b = (0.086 + m_var * 0.70) * tone
+
+        hmap = (
+            0.55
+            + 0.028 * (grain - 0.5)
+            + 0.018 * (bedding_slab - 0.5)
+            + 0.018 * speckle
+            + 0.014 * (ash["block_hash"] - 0.5)
+        )
+        bev = ash["bevel_zone"]
+        seam = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.048
+        hmap[seam] -= 0.36
+
+        top_lip = ash["top_lip"]
+        r[top_lip] *= 1.08; g[top_lip] *= 1.07; b[top_lip] *= 1.06
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[seam] *= 0.42; g[seam] *= 0.42; b[seam] *= 0.42
+
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.30 + 0.16 * n1 + 0.10 * (1.0 - streaks) + 0.14 * seam, 0.22, 0.62)
-        norm_img = _height_to_normal(hmap, 2.2).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(
+            0.27 + 0.05 * (ash["block_hash2"] - 0.5) + 0.10 * (1.0 - grain) - 0.05 * speckle + 0.18 * seam,
+            0.20,
+            0.56,
+        )
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.0)
         self.maps["amphitheater_espresso"] = {
             "albedo": _save_tex(self.tex_dir, "amph_espresso_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "amph_espresso_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "amph_espresso_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "amph_espresso_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "amph_espresso_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_dark_cloister_stone(self) -> None:
-        """ZERO BRICKS! Refs #4 & #5 pitch-dark monolithic Coruscant Temple basalt slabs for dark stealth cloisters."""
+        """AAA Refs #4 & #5 crisp monolithic honed dark Coruscant basalt ashlar slabs (ZERO blurry grey smudges!)."""
         S = 1024
-        n1 = _fbm_noise(S, S, 1001, 5, 10)
-        n2 = _fbm_noise(S, S, 1002, 5, 24)
-        streaks = _streak_noise(S, S, 1003, cols=36, rows=6)
-        yy, xx = np.mgrid[0:S, 0:S]
-        r = 0.062 + 0.032 * n1 + 0.014 * n2 - 0.016 * (1.0 - streaks)
-        g = 0.064 + 0.032 * n1 + 0.014 * n2 - 0.016 * (1.0 - streaks)
-        b = 0.072 + 0.036 * n1 + 0.016 * n2 - 0.015 * (1.0 - streaks)
-        hmap = 0.50 + 0.12 * n2
-        # Large monolithic vertical stone expansion reveals ONLY (NO bricks!)
-        seam = (xx % 512 < 4) | (yy % 512 < 4)
-        r[seam] *= 0.42; g[seam] *= 0.42; b[seam] *= 0.42
-        hmap[seam] -= 0.34
+        n_broad = _fbm_noise(S, S, 1001, octaves=4, base_grid=6)
+        grain, speckle, bedding = _micro_grain(S, S, 1004)
+        cap = _fine_capillary_streaks(S, S, 1003, cols=256, rows=16)
+        ash = _ashlar_panel_fields(S, course_h=256, block_w=512, running_bond=True, seed_salt=71)
+
+        slab_shift = (ash["block_hash2"] * 360.0).astype(np.int32)
+        bedding_slab = bedding[(ash["yy"] + slab_shift) % S, ash["xx"]]
+        tone = 0.955 + 0.090 * ash["block_hash"]
+
+        m_var = 0.010 * (n_broad - 0.5) + 0.015 * (grain - 0.5) + 0.012 * (bedding_slab - 0.5) + 0.018 * speckle
+        r = (0.068 + m_var) * tone
+        g = (0.070 + m_var) * tone
+        b = (0.078 + m_var * 1.06) * tone
+
+        drip = ash["drip_fade"] * (0.30 + 0.70 * (1.0 - cap))
+        r *= 1.0 - 0.055 * drip
+        g *= 1.0 - 0.055 * drip
+        b *= 1.0 - 0.050 * drip
+
+        hmap = (
+            0.55
+            + 0.038 * (grain - 0.5)
+            + 0.022 * (bedding_slab - 0.5)
+            + 0.026 * speckle
+            + 0.016 * (ash["block_hash"] - 0.5)
+        )
+        bev = ash["bevel_zone"]
+        seam = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.050
+        hmap[seam] -= 0.36
+
+        top_lip = ash["top_lip"]
+        r[top_lip] *= 1.08; g[top_lip] *= 1.08; b[top_lip] *= 1.09
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[seam] *= 0.40; g[seam] *= 0.40; b[seam] *= 0.42
+
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.48 + 0.20 * n1 + 0.12 * (1.0 - streaks), 0.36, 0.84)
-        norm_img = _height_to_normal(hmap, 2.8).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(
+            0.44 + 0.07 * (ash["block_hash2"] - 0.5) + 0.13 * (1.0 - grain) - 0.06 * speckle + 0.06 * drip + 0.18 * seam,
+            0.34,
+            0.80,
+        )
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.2)
         self.maps["cloister_stone"] = {
             "albedo": _save_tex(self.tex_dir, "cloister_stone_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "cloister_stone_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "cloister_stone_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "cloister_stone_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "cloister_stone_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_temple_blast_door(self) -> None:
@@ -2270,88 +2543,84 @@ class TextureLibrary:
     def _gen_terrace_facade_stone(self) -> None:
         """
         Authentic nocturnal Episode III Jedi Temple weathered monolithic warm-slate ashlar masonry!
-        Warm dark-charcoal/taupe mineral stone (mean RGB ~ 0.145, 0.138, 0.134), large running-bond
-        monumental ashlar block courses with subtle bevel AO reveals, horizontal course drip staining,
-        and Coruscant nocturnal rain streaks — cohesive with Ziggurat & warm travertine/bronze accents.
+        Crisp 1024px mineral micro-grain, per-slab sedimentary bedding, beveled V-groove ashlar courses,
+        fine capillary rain runoff beneath joints (ZERO blurry smudge bars!), and full 1024px normal map.
         """
         S = 1024
-        n1 = _fbm_noise(S, S, 1381, 5, 8)
-        n2 = _fbm_noise(S, S, 1382, 5, 24)
-        n3 = _fbm_noise(S, S, 1384, 4, 48)
-        streaks = _streak_noise(S, S, 1383, cols=56, rows=5)
-        yy, xx = np.mgrid[0:S, 0:S]
+        n_broad = _fbm_noise(S, S, 1381, octaves=4, base_grid=6)
+        grain, speckle, bedding = _micro_grain(S, S, 1385)
+        cap = _fine_capillary_streaks(S, S, 1383, cols=256, rows=16)
+        ash = _ashlar_panel_fields(S, course_h=256, block_w=512, running_bond=True, seed_salt=17)
 
-        # Large monumental ashlar courses: 256px tall (1.25m @ uv_scale=0.20) x 512px wide (2.50m)
-        course_h = 256
-        block_w = 512
-        row_idx = yy // course_h
-        x_shifted = (xx + (row_idx % 2) * (block_w // 2)) % S
-        col_idx = x_shifted // block_w
-        y_local = yy % course_h
-        x_local = x_shifted % block_w
+        slab_shift = (ash["block_hash2"] * 400.0).astype(np.int32)
+        bedding_slab = bedding[(ash["yy"] + slab_shift) % S, ash["xx"]]
+        block_tone = 0.945 + 0.110 * ash["block_hash"]
 
-        # Deterministic subtle per-block mineral tone variation (±5.5%) — monumental stone, NOT bricks!
-        block_hash = (((row_idx * 37 + col_idx * 91 + 17) * 2654435761) & 0xFFFF) / 65535.0
-        block_tone = 0.945 + 0.110 * block_hash
+        m_var = 0.018 * (n_broad - 0.5) + 0.022 * (grain - 0.5) + 0.018 * (bedding_slab - 0.5) + 0.022 * speckle
+        r = (0.156 + m_var - 0.012 * (1.0 - cap)) * block_tone
+        g = (0.148 + m_var * 0.96 - 0.011 * (1.0 - cap)) * block_tone
+        b = (0.143 + m_var * 0.92 - 0.010 * (1.0 - cap)) * block_tone
 
-        # Warm dark-charcoal/taupe monolithic mineral undertone (~0.145, 0.138, 0.134)
-        r = (0.158 + 0.040 * (n1 - 0.5) + 0.022 * (n2 - 0.5) + 0.011 * (n3 - 0.5) - 0.025 * (1.0 - streaks)) * block_tone
-        g = (0.150 + 0.038 * (n1 - 0.5) + 0.020 * (n2 - 0.5) + 0.010 * (n3 - 0.5) - 0.023 * (1.0 - streaks)) * block_tone
-        b = (0.145 + 0.036 * (n1 - 0.5) + 0.019 * (n2 - 0.5) + 0.009 * (n3 - 0.5) - 0.021 * (1.0 - streaks)) * block_tone
+        # Crisp fine rain-drip capillary weathering directly beneath each horizontal ashlar joint
+        drip_mask = ash["drip_fade"] * (0.35 + 0.65 * (1.0 - cap))
+        r *= 1.0 - 0.12 * drip_mask
+        g *= 1.0 - 0.12 * drip_mask
+        b *= 1.0 - 0.11 * drip_mask
 
-        # Subtle rain-drip mineral weathering directly beneath each horizontal ashlar joint
-        drip_fade = np.clip(1.0 - y_local / 38.0, 0.0, 1.0) ** 1.6
-        drip_mask = drip_fade * (0.35 + 0.65 * (1.0 - streaks))
-        r *= 1.0 - 0.14 * drip_mask
-        g *= 1.0 - 0.14 * drip_mask
-        b *= 1.0 - 0.13 * drip_mask
+        hmap = (
+            0.55
+            + 0.036 * (grain - 0.5)
+            + 0.024 * (bedding_slab - 0.5)
+            + 0.024 * speckle
+            + 0.022 * (ash["block_hash"] - 0.5)
+        )
+        bev = ash["bevel_zone"]
+        seam = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.050
+        hmap[seam] -= 0.38
 
-        # Crisp beveled ashlar V-grooves & soft crevice AO reveals
-        dy_edge = np.minimum(y_local, course_h - 1 - y_local)
-        dx_edge = np.minimum(x_local, block_w - 1 - x_local)
-        d_joint = np.minimum(dy_edge, dx_edge)
-
-        seam = d_joint < 3
-        bevel_zone = (d_joint >= 3) & (d_joint < 9)
-        seam_ao = d_joint < 16
-
-        # Smooth beveled height profile for crisp normal-map ashlar chamfers
-        hmap = 0.54 + 0.085 * n2 + 0.040 * n3 + 0.025 * (block_hash - 0.5)
-        hmap[bevel_zone] -= (9.0 - d_joint[bevel_zone]) * 0.042
-        hmap[seam] -= 0.36
-
-        # Subtle upper-lip moonlight catch along lower bevel edge + recessed AO shadow in reveal
-        top_lip = (y_local >= 4) & (y_local <= 9)
+        top_lip = ash["top_lip"]
         r[top_lip] *= 1.10; g[top_lip] *= 1.10; b[top_lip] *= 1.08
-        r[seam_ao] *= 0.87; g[seam_ao] *= 0.87; b[seam_ao] *= 0.87
-        r[seam] *= 0.44; g[seam] *= 0.44; b[seam] *= 0.45
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[seam] *= 0.42; g[seam] *= 0.42; b[seam] *= 0.43
 
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        # Damp nocturnal Coruscant stone sheen along vertical rain streaks + matte ashlar grooves
-        rough = np.clip(0.46 + 0.16 * n1 + 0.07 * n3 - 0.11 * streaks + 0.08 * drip_mask + 0.18 * seam, 0.32, 0.82)
-        norm_img = _height_to_normal(hmap, 2.8).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(
+            0.44 + 0.07 * (ash["block_hash2"] - 0.5) + 0.12 * (1.0 - grain) - 0.06 * cap - 0.04 * speckle + 0.08 * drip_mask + 0.18 * seam,
+            0.30,
+            0.80,
+        )
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.2)
         self.maps["terrace_facade"] = {
             "albedo": _save_tex(self.tex_dir, "terrace_facade_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "terrace_facade_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "terrace_facade_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "terrace_facade_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "terrace_facade_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_terrace_landing_pad(self) -> None:
-        """Refs #1 & #3 sleek dark wet-stone elevated veranda deck catching crisp lantern & lightsaber reflections."""
+        """Refs #1 & #3 sleek dark wet-stone elevated veranda deck with 1024px basalt micro-grain & crisp reflections."""
         S = 1024
-        n1 = _fbm_noise(S, S, 1401, 5, 8)
-        n2 = _fbm_noise(S, S, 1402, 5, 24)
+        n_broad = _fbm_noise(S, S, 1401, 4, 8)
+        grain, speckle, _ = _micro_grain(S, S, 1404)
         puddle = _fbm_noise(S, S, 1403, 4, 6)
-        yy, xx = np.mgrid[0:S, 0:S]
-        r = 0.095 + 0.042 * n1 + 0.018 * n2
-        g = 0.090 + 0.038 * n1 + 0.016 * n2
-        b = 0.098 + 0.040 * n1 + 0.018 * n2
-        hmap = 0.50 + 0.08 * n2
-        # Large sleek dark deck slab seams (512px)
-        seam = (xx % 512 < 4) | (yy % 512 < 4)
-        r[seam] *= 0.40; g[seam] *= 0.40; b[seam] *= 0.40
+        ash = _ashlar_panel_fields(S, course_h=512, block_w=512, running_bond=False, seed_salt=83)
+        yy, xx = ash["yy"], ash["xx"]
+
+        tone = 0.96 + 0.08 * ash["block_hash"]
+        m_var = 0.015 * (n_broad - 0.5) + 0.016 * (grain - 0.5) + 0.016 * speckle
+        r = (0.098 + m_var) * tone
+        g = (0.093 + m_var) * tone
+        b = (0.102 + m_var * 1.05) * tone
+
+        hmap = 0.54 + 0.030 * (grain - 0.5) + 0.022 * speckle
+        bev = ash["bevel_zone"]
+        seam = ash["seam"]
+        hmap[bev] -= (8.0 - ash["d_joint"][bev]) * 0.044
         hmap[seam] -= 0.34
-        # Subtle Ref #1 recessed deck ventilation grate slot clusters!
+        r *= ash["ao_factor"]; g *= ash["ao_factor"]; b *= ash["ao_factor"]
+        r[seam] *= 0.40; g[seam] *= 0.40; b[seam] *= 0.40
+
         gx = xx % 256
         gy = yy % 256
         grate = ((gx > 108) & (gx < 148)) & ((gy > 96) & (gy < 160)) & ((gy % 10) < 4) & ((gx % 12) < 8)
@@ -2359,14 +2628,14 @@ class TextureLibrary:
         hmap[grate] -= 0.32
 
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        # Glossy damp/wet-stone sheen (0.14 - 0.32!) catching warm pole-lantern specular trails (Ref #1!)
         wet_patch = np.clip((puddle - 0.42) * 2.5, 0.0, 1.0)
-        rough = np.clip(0.30 - 0.16 * wet_patch + 0.06 * n2 + 0.20 * seam + 0.18 * grate, 0.12, 0.56)
-        norm_img = _height_to_normal(hmap, 2.6).resize((512, 512), Image.Resampling.LANCZOS)
+        rough = np.clip(0.28 - 0.15 * wet_patch + 0.06 * (1.0 - grain) - 0.03 * speckle + 0.20 * seam + 0.18 * grate, 0.12, 0.56)
+        rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
+        norm_img = _height_to_normal(hmap, 3.0)
         self.maps["terrace_deck"] = {
             "albedo": _save_tex(self.tex_dir, "terrace_deck_alb", albedo, quality=88),
-            "roughness": _save_tex(self.tex_dir, "terrace_deck_rgh", Image.fromarray((rough * 255).astype(np.uint8), mode="L"), quality=86),
-            "normal": _save_tex(self.tex_dir, "terrace_deck_nrm", norm_img, fmt="PNG"),
+            "roughness": _save_tex(self.tex_dir, "terrace_deck_rgh", rough_img, quality=86),
+            "normal": _save_tex(self.tex_dir, "terrace_deck_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_coruscant_tower_atlas(self) -> None:
@@ -2731,46 +3000,42 @@ class TextureLibrary:
     def _gen_temple_ziggurat_burning(self) -> None:
         """
         Ref #0 smooth dark monolithic burning Jedi Temple ziggurat stone cladding!
-        NO coarse diagonal texture stripes (real 3D basal colonnade slits are modeled in geometry!).
-        Organic smoky fiery orange Order 66 radiance kissing the upper battlements!
+        Crisp 1024px obsidian-slate micro-grain & beveled tier seams + organic Order 66 fire radiance!
         """
         S = 1024
-        n1 = _fbm_noise(S, S, 1301, 5, 10)
-        n2 = _fbm_noise(S, S, 1302, 5, 24)
-        streaks = _streak_noise(S, S, 1303, cols=44, rows=6)
+        n1 = _fbm_noise(S, S, 1301, 4, 8)
+        grain, speckle, bedding = _micro_grain(S, S, 1304)
+        cap = _fine_capillary_streaks(S, S, 1303, cols=256, rows=16)
         yy, xx = np.mgrid[0:S, 0:S]
         # Deep dark weathered obsidian-slate ziggurat cladding (exact Ref #0 dark silhouette!)
+        m_var = 0.012 * (n1 - 0.5) + 0.012 * (grain - 0.5) + 0.010 * (bedding - 0.5) + 0.012 * speckle
         alb = np.stack([
-            0.045 + 0.022 * n1 + 0.010 * n2 - 0.014 * (1.0 - streaks),
-            0.042 + 0.020 * n1 + 0.009 * n2 - 0.012 * (1.0 - streaks),
-            0.045 + 0.021 * n1 + 0.009 * n2 - 0.011 * (1.0 - streaks),
+            0.048 + m_var - 0.008 * (1.0 - cap),
+            0.045 + m_var * 0.96 - 0.007 * (1.0 - cap),
+            0.049 + m_var * 1.02 - 0.007 * (1.0 - cap),
         ], -1)
         # Subtle vertical structural ribbing & large horizontal tier seams
         seam = (xx % 128 < 3) | (yy % 256 < 3)
         alb[seam] *= 0.48
         emi = np.zeros((S, S, 3), dtype=np.float32)
-        # Organic localized Order 66 fire-breach glow pockets licking battlements (no uniform stripe!)
-        # Note: v=1.0 is top in Blender UV, which corresponds to yy=0 in PIL image space!
         top_norm = yy / float(S)
         pockets = np.power(np.clip((np.sin(xx * 0.028 + n1 * 3.8) * 0.5 + 0.5), 0.0, 1.0), 2.2)
         pockets *= np.clip((n1 - 0.30) * 2.1, 0.0, 1.0)
-        fire_wave = 0.05 + 0.21 * pockets + 0.07 * n2 * pockets
-        fire_int = np.clip((fire_wave - top_norm) * 5.6, 0.0, 1.0) * (0.35 + 0.65 * n2)
-        # Subtle warm amber basal uplift glow near bottom 10%
+        fire_wave = 0.05 + 0.21 * pockets + 0.07 * grain * pockets
+        fire_int = np.clip((fire_wave - top_norm) * 5.6, 0.0, 1.0) * (0.35 + 0.65 * grain)
         bot_glow = np.clip((top_norm - 0.88) * 7.5, 0.0, 1.0) * (0.20 + 0.22 * n1)
-        # Tiny scattered breached upper window glows
         win_breach = ((xx % 64 < 12) & (yy > 180) & (yy < 460) & (yy % 48 < 10)).astype(np.float32) * (n1 > 0.56).astype(np.float32)
         emi[:, :, 0] = np.clip(fire_int * 1.0 + bot_glow * 0.72 + win_breach * 0.85, 0.0, 1.0)
         emi[:, :, 1] = np.clip(fire_int * 0.34 + bot_glow * 0.36 + win_breach * 0.32, 0.0, 1.0)
         emi[:, :, 2] = np.clip(fire_int * 0.05 + bot_glow * 0.11 + win_breach * 0.06, 0.0, 1.0)
 
-        hmap = 0.50 + 0.08 * n2
-        hmap[seam] -= 0.26
-        norm_img = _height_to_normal(hmap, 2.4).resize((512, 512), Image.Resampling.LANCZOS)
+        hmap = 0.54 + 0.032 * (grain - 0.5) + 0.020 * (bedding - 0.5) + 0.020 * speckle
+        hmap[seam] -= 0.28
+        norm_img = _height_to_normal(hmap, 2.8)
         self.maps["ziggurat_burning"] = {
             "albedo": _save_tex(self.tex_dir, "ziggurat_burning_alb", Image.fromarray((np.clip(alb, 0, 1) * 255).astype(np.uint8)), quality=88),
             "emissive": _save_tex(self.tex_dir, "ziggurat_burning_emi", Image.fromarray((np.clip(emi, 0, 1) * 255).astype(np.uint8)), quality=88),
-            "normal": _save_tex(self.tex_dir, "ziggurat_burning_nrm", norm_img, fmt="PNG"),
+            "normal": _save_tex(self.tex_dir, "ziggurat_burning_nrm", norm_img, fmt="JPEG", quality=92, subsampling=0),
         }
 
     def _gen_rose_window_moonlight(self) -> None:
@@ -4705,6 +4970,7 @@ def _bm_add_coruscant_tower(
     mat_dark: int,
     mat_glow_a: int,
     mat_glow_b: int,
+    far_lod: bool = False,
 ) -> tuple[float, float, float]:
     """Build one of 6 authentic Star Wars Episode III Coruscant megastructure archetypes (ZERO cones!).
 
@@ -4712,23 +4978,24 @@ def _bm_add_coruscant_tower(
     """
     r = w * 0.5
     c, s = math.cos(yaw), math.sin(yaw)
+    bev_scale = 0.0 if far_lod else 1.0
 
     def _rot_off(lx: float, ly: float) -> tuple[float, float]:
         return (tx + c * lx - s * ly, ty + s * lx + c * ly)
 
     if arch == 0:
         # Arch 0: Stepped Trapezoidal Ziggurat Megatower (battered base, 3 setbacks, buttresses, crown slit, mast)
-        bm_add_box(bm, (tx, ty, z_base + h * 0.24), (w * 1.18, w * 1.06, h * 0.48), bevel=w * 0.06, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-        bm_add_box(bm, (tx, ty, z_base + h * 0.58), (w * 0.90, w * 0.84, h * 0.24), bevel=w * 0.05, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-        bm_add_box(bm, (tx, ty, z_base + h * 0.80), (w * 0.64, w * 0.60, h * 0.22), bevel=w * 0.04, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-        bm_add_box(bm, (tx, ty, z_base + h * 0.94), (w * 0.44, w * 0.44, h * 0.08), bevel=w * 0.03, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.24), (w * 1.18, w * 1.06, h * 0.48), bevel=w * 0.06 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.58), (w * 0.90, w * 0.84, h * 0.24), bevel=w * 0.05 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.80), (w * 0.64, w * 0.60, h * 0.22), bevel=w * 0.04 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.94), (w * 0.44, w * 0.44, h * 0.08), bevel=w * 0.03 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         # Glowing recessed crown fascia slit (crisp architectural line, never a wide band)
         bm_add_box(bm, (tx, ty, z_base + h * 0.90), (w * 0.67, w * 0.63, min(0.42, max(0.24, h * 0.004))), bevel=0.0, mat_idx=mat_glow_a, rot_euler=(0, 0, yaw))
         # 4 corner Art-Deco vertical buttress piers
         for sx in (-1.0, 1.0):
             for sy in (-1.0, 1.0):
                 px, py = _rot_off(sx * w * 0.56, sy * w * 0.50)
-                bm_add_box(bm, (px, py, z_base + h * 0.32), (w * 0.14, w * 0.14, h * 0.64), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+                bm_add_box(bm, (px, py, z_base + h * 0.32), (w * 0.14, w * 0.14, h * 0.64), bevel=w * 0.02 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         mast_h = max(8.0, h * 0.16)
         bm_add_cylinder(bm, (tx, ty, z_base + h * 0.98 + mast_h * 0.5), r * 0.07, 0.14, mast_h, segments=24, mat_idx=mat_dark)
         return (tx, ty, z_base + h * 0.98 + mast_h)
@@ -4746,7 +5013,7 @@ def _bm_add_coruscant_tower(
             (r * 0.82, z_base + h * 0.84),
         ]
         bm_add_revolved_profile(bm, (tx, ty), prof_shaft, segments=24, mat_idx=mat_body, cap_top=False)
-        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.54), r * 1.27, r * 1.27, min(0.42, max(0.26, h * 0.005)), segments=24, mat_idx=mat_glow_b)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.54), r * 1.27, r * 1.27, min(0.42, max(0.26, h * 0.005)), segments=24, cap_ends=False, mat_idx=mat_glow_b)
         # Stepped dark mechanical penthouse & rim ring
         prof_top = [
             (r * 0.86, z_base + h * 0.84),
@@ -4767,14 +5034,14 @@ def _bm_add_coruscant_tower(
         for side in (-1.0, 1.0):
             px, py = _rot_off(side * sep, 0.0)
             bh = h * (1.0 if side < 0 else 0.90)
-            bm_add_box(bm, (px, py, z_base + bh * 0.46), (w * 0.36, w * 0.92, bh * 0.92), bevel=w * 0.05, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-            bm_add_box(bm, (px, py, z_base + bh * 0.96), (w * 0.28, w * 0.72, bh * 0.08), bevel=w * 0.03, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_base + bh * 0.46), (w * 0.36, w * 0.92, bh * 0.92), bevel=w * 0.05 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_base + bh * 0.96), (w * 0.28, w * 0.72, bh * 0.08), bevel=w * 0.03 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         # Two illuminated connecting skybridges
         for frac in (0.38, 0.68):
-            bm_add_box(bm, (tx, ty, z_base + h * frac), (sep * 2.0, w * 0.32, max(1.6, h * 0.035)), bevel=0.25, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (tx, ty, z_base + h * frac), (sep * 2.0, w * 0.32, max(1.6, h * 0.035)), bevel=0.25 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
             bm_add_box(bm, (tx, ty, z_base + h * frac), (sep * 1.9, w * 0.35, min(0.42, max(0.26, h * 0.006))), bevel=0.0, mat_idx=mat_glow_b, rot_euler=(0, 0, yaw))
         # Dark recessed central spine accented by a razor-thin vertical architectural light slit
-        bm_add_box(bm, (tx, ty, z_base + h * 0.44), (w * 0.16, w * 0.22, h * 0.72), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.44), (w * 0.16, w * 0.22, h * 0.72), bevel=w * 0.02 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         slit_w = min(0.32, w * 0.025)
         bm_add_box(bm, (tx, ty, z_base + h * 0.46), (slit_w, w * 0.24, h * 0.55), bevel=0.0, mat_idx=mat_glow_a, rot_euler=(0, 0, yaw))
         px_m, py_m = _rot_off(-sep, 0.0)
@@ -4785,9 +5052,9 @@ def _bm_add_coruscant_tower(
     elif arch == 3:
         # Arch 3: Tiered Galactic Concourse Complex (broad terraced base + shallow Senate-style ribbed cupola + twin obelisks)
         bw = w * 1.48
-        bm_add_box(bm, (tx, ty, z_base + h * 0.22), (bw, bw * 0.92, h * 0.44), bevel=w * 0.08, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.22), (bw, bw * 0.92, h * 0.44), bevel=w * 0.08 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
         bm_add_cylinder(bm, (tx, ty, z_base + h * 0.46), bw * 0.56, bw * 0.56, max(1.2, h * 0.04), segments=24, mat_idx=mat_dark)
-        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.44), bw * 0.58, bw * 0.58, min(0.42, max(0.28, h * 0.006)), segments=24, mat_idx=mat_glow_a)
+        bm_add_cylinder(bm, (tx, ty, z_base + h * 0.44), bw * 0.58, bw * 0.58, min(0.42, max(0.28, h * 0.006)), segments=24, cap_ends=False, mat_idx=mat_glow_a)
         # Broad, low-profile ceremonial dome (flatter Senate silhouette, NOT pointy!)
         dr = bw * 0.44
         dh = max(5.5, h * 0.14)
@@ -4803,20 +5070,20 @@ def _bm_add_coruscant_tower(
         tip_pt = (tx, ty, z_base + h * 0.48 + dh)
         for side in (-1.0, 1.0):
             px, py = _rot_off(side * bw * 0.48, 0.0)
-            bm_add_box(bm, (px, py, z_base + h * 0.46), (w * 0.24, w * 0.30, h * 0.92), bevel=w * 0.04, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-            bm_add_box(bm, (px, py, z_base + h * 0.94), (w * 0.16, w * 0.20, h * 0.08), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_base + h * 0.46), (w * 0.24, w * 0.30, h * 0.92), bevel=w * 0.04 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_base + h * 0.94), (w * 0.16, w * 0.20, h * 0.08), bevel=w * 0.02 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
             if side < 0:
                 tip_pt = (px, py, z_base + h * 0.98)
         return tip_pt
 
     elif arch == 4:
         # Arch 4: Razor-Slender Coruscant Needle Spire (stepped prism shaft, asymmetric fins, glowing vertical spine)
-        bm_add_box(bm, (tx, ty, z_base + h * 0.25), (w * 0.92, w * 0.92, h * 0.50), bevel=w * 0.10, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-        bm_add_box(bm, (tx, ty, z_base + h * 0.62), (w * 0.64, w * 0.64, h * 0.30), bevel=w * 0.08, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-        bm_add_box(bm, (tx, ty, z_base + h * 0.85), (w * 0.40, w * 0.40, h * 0.20), bevel=w * 0.05, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.25), (w * 0.92, w * 0.92, h * 0.50), bevel=w * 0.10 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.62), (w * 0.64, w * 0.64, h * 0.30), bevel=w * 0.08 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.85), (w * 0.40, w * 0.40, h * 0.20), bevel=w * 0.05 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         # Asymmetric vertical blade fin + glowing spine
         fx, fy = _rot_off(w * 0.34, 0.0)
-        bm_add_box(bm, (fx, fy, z_base + h * 0.46), (w * 0.18, w * 0.62, h * 0.82), bevel=w * 0.02, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (fx, fy, z_base + h * 0.46), (w * 0.18, w * 0.62, h * 0.82), bevel=w * 0.02 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         sx_g, sy_g = _rot_off(-w * 0.34, 0.0)
         spine_w = min(0.22, w * 0.022)
         bm_add_box(bm, (sx_g, sy_g, z_base + h * 0.52), (spine_w, spine_w * 1.2, h * 0.48), bevel=0.0, mat_idx=mat_glow_b, rot_euler=(0, 0, yaw))
@@ -4828,14 +5095,14 @@ def _bm_add_coruscant_tower(
 
     else:
         # Arch 5: Cantilevered Landing-Deck Megatower (stepped core + 2 jutting circular sky-landing pads)
-        bm_add_box(bm, (tx, ty, z_base + h * 0.44), (w * 0.96, w * 0.90, h * 0.88), bevel=w * 0.07, mat_idx=mat_body, rot_euler=(0, 0, yaw))
-        bm_add_box(bm, (tx, ty, z_base + h * 0.92), (w * 0.64, w * 0.62, h * 0.12), bevel=w * 0.05, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.44), (w * 0.96, w * 0.90, h * 0.88), bevel=w * 0.07 * bev_scale, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (tx, ty, z_base + h * 0.92), (w * 0.64, w * 0.62, h * 0.12), bevel=w * 0.05 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
         for pad_frac, pad_dir in ((0.46, 1.0), (0.72, -1.0)):
             px, py = _rot_off(pad_dir * w * 0.66, 0.0)
             pz = z_base + h * pad_frac
-            bm_add_box(bm, _rot_off(pad_dir * w * 0.34, 0.0) + (pz - 0.8,), (w * 0.62, w * 0.32, 1.6), bevel=0.18, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, _rot_off(pad_dir * w * 0.34, 0.0) + (pz - 0.8,), (w * 0.62, w * 0.32, 1.6), bevel=0.18 * bev_scale, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
             bm_add_cylinder(bm, (px, py, pz), r * 0.64, r * 0.64, 1.2, segments=24, mat_idx=mat_dark)
-            bm_add_cylinder(bm, (px, py, pz + 0.65), r * 0.66, r * 0.66, 0.32, segments=24, mat_idx=mat_glow_a)
+            bm_add_cylinder(bm, (px, py, pz + 0.15), r * 0.66, r * 0.66, 0.30, segments=24, cap_ends=False, mat_idx=mat_glow_a)
         mast_h = max(8.0, h * 0.15)
         bm_add_cylinder(bm, (tx, ty, z_base + h * 0.98 + mast_h * 0.5), r * 0.07, 0.12, mast_h, segments=24, mat_idx=mat_dark)
         return (tx, ty, z_base + h * 0.98 + mast_h)
@@ -5614,7 +5881,7 @@ def _bm_add_battered_prism(
         d_min = min(abs(y_back - y_front_bot), abs(y_back - y_front_top))
         b = min(bevel, w_top * 0.30, d_min * 0.30, h * 0.30)
         if b > 1e-4:
-            edges = [e for e in bm.edges if e.verts[0] in vset and e.verts[1] in vset]
+            edges = list({e for v in vset for e in v.link_edges if e.verts[0] in vset and e.verts[1] in vset})
             b_ret = bmesh.ops.bevel(
                 bm,
                 geom=edges,
@@ -6086,6 +6353,165 @@ def _bm_add_wing_exterior_portico(
         bm_add_box(bm_vis, (cx + cx_cb, y_front_top - 0.18, 4.46), (0.26, 0.42, 0.34), bevel=0.0, mat_idx=mat_trav)
 
 
+def _bm_add_battered_prism_x(
+    bm: bmesh.types.BMesh,
+    y0: float,
+    y1: float,
+    z0: float,
+    z1: float,
+    x_lo_bot: float,
+    x_hi_bot: float,
+    x_lo_top: float,
+    x_hi_top: float,
+    mat_idx: int = 1,
+) -> list[bmesh.types.BMFace]:
+    """Build a watertight battered monolithic wall/pier prism with sloped X faces and guaranteed outward normals."""
+    if y1 - y0 < 1e-4 or z1 - z0 < 1e-4:
+        return []
+    xb0, xb1 = (x_lo_bot, x_hi_bot) if x_lo_bot < x_hi_bot else (x_hi_bot, x_lo_bot)
+    xt0, xt1 = (x_lo_top, x_hi_top) if x_lo_top < x_hi_top else (x_hi_top, x_lo_top)
+    v0 = bm.verts.new((xb0, y0, z0))
+    v1 = bm.verts.new((xb1, y0, z0))
+    v2 = bm.verts.new((xb1, y1, z0))
+    v3 = bm.verts.new((xb0, y1, z0))
+    v4 = bm.verts.new((xt0, y0, z1))
+    v5 = bm.verts.new((xt1, y0, z1))
+    v6 = bm.verts.new((xt1, y1, z1))
+    v7 = bm.verts.new((xt0, y1, z1))
+    quads = [
+        (v0, v3, v2, v1),  # -Z
+        (v4, v5, v6, v7),  # +Z
+        (v0, v1, v5, v4),  # -Y
+        (v2, v3, v7, v6),  # +Y
+        (v3, v0, v4, v7),  # -X
+        (v1, v2, v6, v5),  # +X
+    ]
+    faces = []
+    for q in quads:
+        f = bm.faces.new(q)
+        f.material_index = mat_idx
+        faces.append(f)
+    return faces
+
+
+def _bm_add_coruscant_city_block(
+    bm: bmesh.types.BMesh,
+    bx: float,
+    by: float,
+    z_floor: float,
+    bw: float,
+    bd: float,
+    bh: float,
+    yaw: float,
+    style: int,
+    z_max_allowed: float = -6.0,
+    mat_body: int = 6,
+    mat_dark: int = 10,
+    mat_trim: int = 3,
+    mat_glow: int = 13,
+) -> float:
+    """
+    Build an articulated Episode III Coruscant lower/mid-rise urban megablock (4 Art-Deco styles)
+    seated solidly on z_floor with setbacks, corner piers, rooftop mechanical decks & antenna masts,
+    strictly capped below z_max_allowed (protecting LAAT flight corridors!).
+    Returns mid-tier Z suitable for connecting skybridges.
+    """
+    max_total_h = max(8.0, z_max_allowed - z_floor)
+    h = min(bh, max_total_h)
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    def _rot(lx: float, ly: float) -> tuple[float, float]:
+        return (bx + c * lx - s * ly, by + s * lx + c * ly)
+
+    if style == 0:
+        # Style 0: Stepped Art-Deco Terrace Megablock with corner fins, cornice band & mechanical penthouse
+        h1 = h * 0.56
+        h2 = h * 0.28
+        h3 = min(h * 0.10, max(1.4, max_total_h - (h1 + h2) - 2.0))
+        bm_add_box(bm, (bx, by, z_floor + h1 * 0.5), (bw, bd, h1), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (bx, by, z_floor + h1 + 0.45), (bw + 0.7, bd + 0.7, 0.90), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (bx, by, z_floor + h1 + h2 * 0.5), (bw * 0.72, bd * 0.70, h2), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        # 4 dark-steel Art-Deco corner buttress ribs
+        for sx in (-1.0, 1.0):
+            for sy in (-1.0, 1.0):
+                px, py = _rot(sx * bw * 0.47, sy * bd * 0.47)
+                bm_add_box(bm, (px, py, z_floor + (h1 + h2 * 0.45) * 0.5), (bw * 0.11, bd * 0.11, h1 + h2 * 0.45), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        # Offset mechanical penthouse + vent housing
+        top_z = z_floor + h1 + h2
+        if h3 > 0.8:
+            px, py = _rot(bw * 0.08, -bd * 0.06)
+            bm_add_box(bm, (px, py, top_z + h3 * 0.5), (bw * 0.42, bd * 0.38, h3), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            vx, vy = _rot(-bw * 0.16, bd * 0.14)
+            bm_add_box(bm, (vx, vy, top_z + h3 * 0.35), (bw * 0.18, bd * 0.22, h3 * 0.70), bevel=0.0, mat_idx=mat_trim, rot_euler=(0, 0, yaw))
+            top_z += h3
+        mast_h = min(6.5, max(0.0, z_max_allowed - top_z - 0.5))
+        if mast_h >= 1.8:
+            mx, my = _rot(bw * 0.08, -bd * 0.06)
+            bm_add_box(bm, (mx, my, top_z + mast_h * 0.5), (0.55, 0.55, mast_h), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        return z_floor + h1 * 0.82
+
+    elif style == 1:
+        # Style 1: Twin-Wing Industrial Concourse with recessed service bridge & rooftop landing bezel
+        h1 = h * 0.44
+        h2 = h * 0.46
+        bm_add_box(bm, (bx, by, z_floor + h1 * 0.5), (bw, bd, h1), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (bx, by, z_floor + h1 + 0.40), (bw + 0.5, bd + 0.5, 0.80), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        sep = bw * 0.27
+        for side in (-1.0, 1.0):
+            px, py = _rot(side * sep, 0.0)
+            wh = h2 * (1.0 if side < 0 else 0.82)
+            bm_add_box(bm, (px, py, z_floor + h1 + wh * 0.5), (bw * 0.34, bd * 0.82, wh), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+            bm_add_box(bm, (px, py, z_floor + h1 + wh + 0.45), (bw * 0.36, bd * 0.84, 0.90), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        # Recessed dark-steel connector bridge between twin wings
+        bm_add_box(bm, (bx, by, z_floor + h1 + h2 * 0.48), (sep * 1.9, bd * 0.30, max(1.6, h2 * 0.16)), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        # Subtle muted rooftop landing deck pad bezel on lower wing
+        pad_z = z_floor + h1 + h2 * 0.82 + 0.95
+        if pad_z + 0.6 < z_max_allowed:
+            px, py = _rot(sep, 0.0)
+            pr = min(bw * 0.16, bd * 0.26)
+            bm_add_cylinder(bm, (px, py, pad_z), pr, pr, 0.45, segments=24, mat_idx=mat_trim)
+            bm_add_box(bm, (px, py, pad_z + 0.26), (pr * 1.4, pr * 0.22, 0.14), bevel=0.0, mat_idx=mat_glow, rot_euler=(0, 0, yaw))
+        return z_floor + h1 + h2 * 0.35
+
+    elif style == 2:
+        # Style 2: Faceted Coruscant Rotunda Mid-Rise (broad podium + 24-seg cylindrical drum + collar + mast)
+        h1 = h * 0.42
+        h2 = h * 0.44
+        r_drum = min(bw, bd) * 0.38
+        bm_add_box(bm, (bx, by, z_floor + h1 * 0.5), (bw, bd, h1), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        bm_add_cylinder(bm, (bx, by, z_floor + h1 + h2 * 0.5), r_drum * 1.04, r_drum * 0.94, h2, segments=24, mat_idx=mat_body)
+        # Cantilevered dark-steel observation collar & subtle thin trim line
+        bm_add_cylinder(bm, (bx, by, z_floor + h1 + h2 * 0.68), r_drum * 1.16, r_drum * 1.16, max(1.0, h * 0.045), segments=24, mat_idx=mat_dark)
+        # Stepped mechanical crown
+        crown_h = min(h * 0.10, max(0.8, z_max_allowed - (z_floor + h1 + h2) - 1.0))
+        top_z = z_floor + h1 + h2
+        if crown_h > 0.7:
+            bm_add_box(bm, (bx, by, top_z + crown_h * 0.5), (r_drum * 1.05, r_drum * 1.05, crown_h), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+            top_z += crown_h
+        mast_h = min(7.0, max(0.0, z_max_allowed - top_z - 0.5))
+        if mast_h >= 1.8:
+            bm_add_box(bm, (bx, by, top_z + mast_h * 0.5), (0.50, 0.50, mast_h), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        return z_floor + h1 + h2 * 0.40
+
+    else:
+        # Style 3: Triple-Stepped Canyon Megastructure with vertical piers & thin recessed horizon light slit
+        h1 = h * 0.46
+        h2 = h * 0.30
+        h3 = h * 0.16
+        bm_add_box(bm, (bx, by, z_floor + h1 * 0.5), (bw, bd, h1), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        ox2, oy2 = _rot(bw * 0.06, bd * 0.05)
+        bm_add_box(bm, (ox2, oy2, z_floor + h1 + h2 * 0.5), (bw * 0.78, bd * 0.74, h2), bevel=0.0, mat_idx=mat_body, rot_euler=(0, 0, yaw))
+        # Crisp narrow horizon trim line (never thick blinding block!)
+        bm_add_box(bm, (ox2, oy2, z_floor + h1 + h2 - 0.5), (bw * 0.80, bd * 0.76, 0.28), bevel=0.0, mat_idx=mat_glow, rot_euler=(0, 0, yaw))
+        bm_add_box(bm, (ox2, oy2, z_floor + h1 + h2 + 0.35), (bw * 0.81, bd * 0.77, 0.70), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        ox3, oy3 = _rot(-bw * 0.08, -bd * 0.06)
+        bm_add_box(bm, (ox3, oy3, z_floor + h1 + h2 + h3 * 0.5), (bw * 0.48, bd * 0.46, h3), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        for side in (-1.0, 1.0):
+            px, py = _rot(side * bw * 0.46, 0.0)
+            bm_add_box(bm, (px, py, z_floor + (h1 + h2 * 0.65) * 0.5), (bw * 0.12, bd * 0.28, h1 + h2 * 0.65), bevel=0.0, mat_idx=mat_dark, rot_euler=(0, 0, yaw))
+        return z_floor + h1 * 0.85
+
+
 def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     print("\n=== Building Zone 5: Exterior Night Terrace, Burning Ziggurat & 360 Coruscant Skyline ===")
     clear_scene()
@@ -6504,6 +6930,141 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     _bm_add_wing_exterior_portico(bm_deck, bm_deck_col, -50.00, _y_wing_face, y_inner_face=Y_WING_BACK_LOW, width=3.60, height=4.15)
 
     # -------------------------------------------------------------------------
+    # A1c. EAST & WEST FLANK BASTION EXTENSIONS + SOUTH HANGAR EXTERIOR FACADE
+    # Seals the raw grey East Training / Hangar exterior & matching West flank
+    # seamlessly in monumental Episode III battered dark-ashlar architecture
+    # (100% outside all playable interiors, SE Corridor, LAAT Pad & Hangar East aperture!).
+    # -------------------------------------------------------------------------
+    # 1. East & West Flank Bastion Extensions (X = ±[56.20, 78.60], Y = _y_wing_face(z), Z = 0.0..19.8)
+    for side in (-1.0, 1.0):
+        fx0, fx1 = sorted((side * 56.20, side * 78.60))
+        fxc = 0.5 * (fx0 + fx1)
+        fxw = fx1 - fx0
+        _bm_add_battered_prism(bm_deck, fx0, fx1, 0.0, 18.80, _y_wing_face(0.0), _y_wing_face(18.80), -35.80, bevel=0.0, mat_idx=1)
+        _bm_add_battered_prism(bm_deck, fx0, fx1, -5.50, 0.0, -39.12, _y_wing_face(0.0), -35.80, bevel=0.0, mat_idx=1)
+        _bm_add_battered_prism(bm_deck, fx0, fx1, 0.0, 1.20, _y_wing_face(0.0) - 0.30, _y_wing_face(1.20) - 0.22, _y_wing_face(1.20) + 0.08, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (fxc, _y_wing_face(1.26) - 0.16, 1.26), (fxw + 0.08, 0.44, 0.14), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck_col, (fxc, -37.50, 9.40), (fxw, 2.20, 18.80), bevel=0.0, mat_idx=0)
+        # 3 Continuous Horizontal Bronze-Trimmed Entablature Bands (matching A1b seamlessly!)
+        y54 = _y_wing_face(5.40)
+        bm_add_box(bm_deck, (fxc, y54 - 0.16, 5.38), (fxw, 0.56, 0.36), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (fxc, y54 - 0.22, 5.62), (fxw + 0.14, 0.66, 0.14), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (fxc, y54 - 0.12, 5.14), (fxw - 0.06, 0.46, 0.12), bevel=0.0, mat_idx=8)
+        y122 = _y_wing_face(12.20)
+        bm_add_box(bm_deck, (fxc, y122 - 0.20, 12.16), (fxw, 0.68, 0.42), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (fxc, y122 - 0.26, 12.46), (fxw + 0.16, 0.78, 0.18), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (fxc, y122 - 0.16, 11.88), (fxw - 0.06, 0.56, 0.14), bevel=0.0, mat_idx=8)
+        y188 = _y_wing_face(18.80)
+        bm_add_box(bm_deck, (fxc, y188 + 0.72, 19.04), (fxw + 0.20, 2.52, 0.52), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (fxc, y188 - 0.46, 18.76), (fxw + 0.06, 0.38, 0.16), bevel=0.0, mat_idx=8)
+        bm_add_box(bm_deck, (fxc, y188 - 0.40, 19.48), (fxw + 0.16, 0.72, 0.40), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (fxc, y188 - 0.44, 19.78), (fxw + 0.30, 0.88, 0.20), bevel=0.0, mat_idx=2)
+        # Rhythmic Battered Buttress Piers + Clean Architectural Lantern Sconces along Extension
+        for px_abs in (61.4, 67.2, 73.0, 78.2):
+            bx_p = side * px_abs
+            _bm_add_battered_prism(bm_deck, bx_p - 0.62, bx_p + 0.62, 0.0, 18.80, -39.66, -38.30, -35.80, bevel=0.0, mat_idx=1, taper_x_top=0.14)
+            bm_add_box(bm_deck, (bx_p, -39.04, 0.52), (1.44, 1.56, 1.04), bevel=0.0, mat_idx=2)
+            bm_add_box(bm_deck, (bx_p, -39.06, 1.18), (1.36, 1.48, 0.28), bevel=0.0, mat_idx=3)
+            bm_add_box(bm_deck, (bx_p, -39.18, 5.42), (1.38, 1.18, 0.34), bevel=0.0, mat_idx=2)
+            bm_add_box(bm_deck, (bx_p, -38.74, 12.22), (1.30, 1.06, 0.36), bevel=0.0, mat_idx=2)
+            bm_add_box(bm_deck, (bx_p, -38.32, 19.35), (1.24, 1.16, 0.96), bevel=0.0, mat_idx=1)
+            bm_add_box(bm_deck, (bx_p, -38.34, 19.92), (1.34, 1.26, 0.22), bevel=0.0, mat_idx=2)
+            y_pier_sconce = -39.66 + (3.35 / 18.80) * 1.36
+            bm_add_box(bm_deck, (bx_p, y_pier_sconce - 0.14, 3.35), (0.40, 0.26, 1.38), bevel=0.0, mat_idx=18)
+            bm_add_box(bm_deck, (bx_p, y_pier_sconce - 0.22, 3.35), (0.20, 0.14, 1.04), bevel=0.0, mat_idx=17)
+        # Articulated Recessed Blind Niches & Double-Tier Amber Slit Clerestories
+        for a0, a1 in ((56.4, 60.8), (62.0, 66.6), (67.8, 72.4), (73.6, 77.6)):
+            bx0_e, bx1_e = sorted((side * a0, side * a1))
+            _bm_add_wing_bay_articulation(bm_deck, bx0_e, bx1_e, _y_wing_face, has_lower_niche=True)
+
+        # Watertight Wing Bastion Roof Cap (X = ±[20.75, 78.60], Y = [-37.75, -18.00], Z = 18.70..19.25)
+        # Seals over SE Guardhouse / SE Corridor / SW Shadow Gallery & hides naked Dojo/WestSanctum South walls!
+        rc0, rc1 = sorted((side * 20.75, side * 78.60))
+        rcx = 0.5 * (rc0 + rc1)
+        rcw = rc1 - rc0
+        bm_add_box(bm_deck, (rcx, -27.85, 18.96), (rcw, 19.85, 0.54), bevel=0.0, mat_idx=1)
+        # Stepped North parapet curtain landing solidly onto Dojo / Archives / MapRoom / WestSanctum roofs
+        z_curt_bot = 13.75 if side > 0 else 12.10
+        bm_add_box(bm_deck, (rcx, -18.30, 0.5 * (z_curt_bot + 19.25)), (rcw, 0.65, 19.25 - z_curt_bot), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (rcx, -18.18, 19.48), (rcw + 0.16, 0.72, 0.42), bevel=0.0, mat_idx=2)
+        # Dark weathered Temple roof armor over Archives/Dojo (East) & MapRoom/WestSanctum (West)
+        ra0, ra1 = sorted((side * 24.10, side * 77.95))
+        z_arm = 14.85 if side > 0 else 12.85
+        bm_add_box(bm_deck, (0.5 * (ra0 + ra1), 0.0, z_arm), (ra1 - ra0, 36.2, 0.48), bevel=0.0, mat_idx=1)
+        for ry_arm in (-12.0, 0.0, 12.0):
+            bm_add_box(bm_deck, (0.5 * (ra0 + ra1), ry_arm, z_arm + 0.34), (ra1 - ra0 - 0.6, 0.55, 0.24), bevel=0.0, mat_idx=2)
+
+    # 2. East Return Bastion Wall (X = 77.0..79.5, Y = [-38.8, -27.2], Z = -5.5..19.8)
+    # Cleanly turns North toward the Hangar South Facade with ZERO clipping into SE Corridor (X<=78.04, Y in [-28,-21])!
+    _bm_add_battered_prism_x(bm_deck, -38.80, -29.35, -5.50, 18.80, 76.80, 79.35, 76.80, 78.60, mat_idx=1)
+    _bm_add_battered_prism_x(bm_deck, -29.45, -27.40, -5.50, 6.60, 78.80, 79.55, 78.80, 79.25, mat_idx=1)
+    _bm_add_battered_prism_x(bm_deck, -29.45, -27.20, 6.60, 18.80, 76.80, 79.25, 76.80, 78.60, mat_idx=1)
+    # East Return Wall bronze entablature bands, battered piers & vertical amber lancet slits
+    bm_add_box(bm_deck, (79.32, -33.10, 0.65), (0.55, 11.4, 1.30), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (79.18, -33.10, 5.45), (0.68, 11.4, 0.42), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (78.95, -33.10, 12.22), (0.76, 11.4, 0.46), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (78.72, -33.10, 19.35), (0.96, 11.8, 0.96), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (78.76, -33.10, 19.84), (1.12, 12.0, 0.22), bevel=0.0, mat_idx=2)
+    for py_er in (-38.2, -33.0, -28.2):
+        _bm_add_battered_prism_x(bm_deck, py_er - 0.64, py_er + 0.64, 0.0, 18.80, 78.40, 80.10, 78.20, 79.15, mat_idx=1)
+        bm_add_box(bm_deck, (79.55, py_er, 5.45), (1.05, 1.44, 0.36), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (79.25, py_er, 12.22), (1.00, 1.36, 0.38), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (78.90, py_er, 19.45), (1.10, 1.34, 0.96), bevel=0.0, mat_idx=1)
+    for sy_er in (-35.6, -30.6):
+        for z_lo_e, z_hi_e in ((6.30, 11.70), (12.75, 16.25)):
+            xm_e = 79.35 - (0.5 * (z_lo_e + z_hi_e) / 18.80) * 0.75
+            bm_add_box(bm_deck, (xm_e + 0.04, sy_er, 0.5 * (z_lo_e + z_hi_e)), (0.16, 1.04, z_hi_e - z_lo_e), bevel=0.0, mat_idx=3)
+            bm_add_box(bm_deck, (xm_e + 0.10, sy_er, 0.5 * (z_lo_e + z_hi_e)), (0.10, 0.44, (z_hi_e - z_lo_e) - 0.16), bevel=0.0, mat_idx=17)
+
+    # Matching West Return Bastion Wall (X = -79.6..-78.72, Y = [-38.8, -18.0], Z = -5.5..19.8, outside WestSanctum!)
+    _bm_add_battered_prism_x(bm_deck, -38.80, -18.00, -5.50, 18.80, -79.55, -78.72, -78.80, -78.00, mat_idx=1)
+    bm_add_box(bm_deck, (-79.35, -28.40, 5.45), (0.68, 20.8, 0.42), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (-79.10, -28.40, 12.22), (0.76, 20.8, 0.46), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (-78.85, -28.40, 19.35), (0.96, 21.0, 0.96), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (-78.90, -28.40, 19.84), (1.12, 21.2, 0.22), bevel=0.0, mat_idx=2)
+    for py_wr in (-38.2, -31.6, -25.0, -18.6):
+        _bm_add_battered_prism_x(bm_deck, py_wr - 0.64, py_wr + 0.64, 0.0, 18.80, -80.25, -78.72, -79.30, -78.40, mat_idx=1)
+
+    # 3. South Hangar Exterior Facade Cladding (X = [78.60, 126.40], Y = -29.10 -> -27.95, Z = 0.0..19.6)
+    # Cleanly envelops Hangar's plain South wall & 5.5-deg buttresses with ZERO Z-fighting; leaves X > 126.4 open!
+    def _y_hangar_s(z: float) -> float:
+        return -29.10 + (z / 18.80) * 1.15
+
+    _bm_add_battered_prism(bm_deck, 78.60, 126.40, 0.0, 18.80, _y_hangar_s(0.0), _y_hangar_s(18.80), -27.45, bevel=0.0, mat_idx=1)
+    _bm_add_battered_prism(bm_deck, 78.60, 126.40, -5.50, 0.0, -29.40, _y_hangar_s(0.0), -27.45, bevel=0.0, mat_idx=1)
+    _bm_add_battered_prism(bm_deck, 78.60, 126.40, 0.0, 1.20, _y_hangar_s(0.0) - 0.28, _y_hangar_s(1.20) - 0.20, _y_hangar_s(1.20) + 0.08, bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (102.50, _y_hangar_s(1.26) - 0.14, 1.26), (47.90, 0.44, 0.14), bevel=0.0, mat_idx=2)
+    # 3 Horizontal Bronze Entablature Bands & Parapet along Hangar South Facade (Z=5.4, 12.2, 18.8..19.6)
+    yh54 = _y_hangar_s(5.40)
+    bm_add_box(bm_deck, (102.50, yh54 - 0.16, 5.38), (47.90, 0.58, 0.36), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (102.50, yh54 - 0.22, 5.62), (48.05, 0.68, 0.14), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (102.50, yh54 - 0.12, 5.14), (47.80, 0.48, 0.12), bevel=0.0, mat_idx=8)
+    yh122 = _y_hangar_s(12.20)
+    bm_add_box(bm_deck, (102.50, yh122 - 0.20, 12.16), (47.90, 0.70, 0.42), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (102.50, yh122 - 0.26, 12.46), (48.05, 0.80, 0.18), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_deck, (102.50, yh122 - 0.16, 11.88), (47.80, 0.58, 0.14), bevel=0.0, mat_idx=8)
+    yh188 = _y_hangar_s(18.80)
+    bm_add_box(bm_deck, (102.50, yh188 + 0.60, 19.00), (48.00, 2.20, 0.50), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (102.50, yh188 - 0.42, 19.44), (48.00, 0.72, 0.38), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_deck, (102.50, yh188 - 0.46, 19.72), (48.16, 0.88, 0.20), bevel=0.0, mat_idx=2)
+    # Seamless upper parapet deck joining Hangar South Parapet (Y=-27.9) flush to Hangar Roof Ridge (Y=-14.5, Z=19.25)
+    bm_add_box(bm_deck, (102.50, -21.20, 19.04), (47.80, 13.50, 0.42), bevel=0.0, mat_idx=1)
+    # 7 Monumental Battered Hangar South Buttress Piers (cleanly enveloping Hangar's 5.5-deg buttresses at X=82..122!)
+    for hx_p in (82.0, 90.0, 98.0, 106.0, 114.0, 122.0, 125.6):
+        _bm_add_battered_prism(bm_deck, hx_p - 0.74, hx_p + 0.74, 0.0, 18.80, -29.98, -28.56, -27.45, bevel=0.0, mat_idx=1, taper_x_top=0.14)
+        bm_add_box(bm_deck, (hx_p, -29.32, 0.52), (1.68, 1.62, 1.04), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (hx_p, -29.46, 5.42), (1.62, 1.24, 0.34), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (hx_p, -29.00, 12.22), (1.54, 1.12, 0.36), bevel=0.0, mat_idx=2)
+        bm_add_box(bm_deck, (hx_p, -28.58, 19.32), (1.46, 1.18, 0.92), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_deck, (hx_p, -28.60, 19.86), (1.56, 1.28, 0.22), bevel=0.0, mat_idx=2)
+        y_hs = -29.98 + (3.35 / 18.80) * 1.42
+        bm_add_box(bm_deck, (hx_p, y_hs - 0.14, 3.35), (0.40, 0.26, 1.38), bevel=0.0, mat_idx=18)
+        bm_add_box(bm_deck, (hx_p, y_hs - 0.22, 3.35), (0.20, 0.14, 1.04), bevel=0.0, mat_idx=17)
+    # 6 Articulated Hangar South Gallery Bays with Recessed Blind Arches & Vertical Amber Slits
+    for hb0, hb1 in ((82.8, 89.2), (90.8, 97.2), (98.8, 105.2), (106.8, 113.2), (114.8, 121.2), (122.8, 124.8)):
+        _bm_add_wing_bay_articulation(bm_deck, hb0, hb1, _y_hangar_s, has_lower_niche=True)
+
+    # -------------------------------------------------------------------------
     # A2. Episode III Monumental Processional Causeway (X=[-14,14], Y=[-94,-60], Z=-2.40..0.00)
     # -------------------------------------------------------------------------
     bm_add_stair_flight(
@@ -6699,15 +7260,15 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
             r_ang = (2.0 * math.pi * rib_i / 8.0)
             rx = lx + math.cos(r_ang) * 0.205
             ry = ly + math.sin(r_ang) * 0.205
-            bm_add_box(bm_deck, (rx, ry, lz + 0.62), (0.042, 0.036, 0.56), bevel=0.008, mat_idx=2, rot_euler=(0.0, 0.0, r_ang))
-        bm_add_cylinder(bm_deck, (lx, ly, lz + 1.46), 0.128, 0.122, 0.80, segments=28, mat_idx=17)
+            bm_add_box(bm_deck, (rx, ry, lz + 0.62), (0.042, 0.036, 0.56), bevel=0.0, mat_idx=2, rot_euler=(0.0, 0.0, r_ang))
+        bm_add_cylinder(bm_deck, (lx, ly, lz + 1.46), 0.128, 0.122, 0.80, segments=24, mat_idx=17)
         for cage_i in range(8):
             c_ang = (2.0 * math.pi * cage_i / 8.0) + (math.pi / 8.0)
             cx_m = lx + math.cos(c_ang) * 0.168
             cy_m = ly + math.sin(c_ang) * 0.168
-            bm_add_box(bm_deck, (cx_m, cy_m, lz + 1.46), (0.046, 0.038, 0.84), bevel=0.007, mat_idx=2, rot_euler=(0.0, 0.0, c_ang))
+            bm_add_box(bm_deck, (cx_m, cy_m, lz + 1.46), (0.046, 0.038, 0.84), bevel=0.0, mat_idx=2, rot_euler=(0.0, 0.0, c_ang))
         for lz_ring in (lz + 1.30, lz + 1.62):
-            bm_add_torus_ring(bm_deck, (lx, ly, lz_ring), major_r=0.168, minor_r=0.016, major_segs=28, minor_segs=10, mat_idx=3)
+            bm_add_torus_ring(bm_deck, (lx, ly, lz_ring), major_r=0.168, minor_r=0.016, major_segs=24, minor_segs=8, mat_idx=3)
         bollard_cap = [
             (0.175, lz + 1.84), (0.245, lz + 1.90), (0.265, lz + 1.95),
             (0.215, lz + 2.02), (0.155, lz + 2.08), (0.115, lz + 2.13),
@@ -6746,6 +7307,138 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     apply_box_uv(bm_ext_rub, 0.40)
     finalize_bmesh_object("Terrace_EntranceRubble", bm_ext_rub, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
     finalize_bmesh_object("Terrace_EntranceRubble-colonly", bm_ext_rub_col, material=mats["collider"], hide_render=True)
+
+    # -------------------------------------------------------------------------
+    # B0. Monumental Ziggurat Base Support Skirts & Flank Bastions (Z=12..28.6)
+    # Anchors the Burning Ziggurat lower podium (X=±24.2, Y=[-37,+35], Z=28.2) solidly
+    # down onto the Grand Hall, Archives, Map Room & Wing Bastion roofs — ZERO floating gap!
+    # -------------------------------------------------------------------------
+    bm_zskirt = bmesh.new()
+    # Solid underside podium seal slab bridging the 0.8m sliver above Grand Hall roof cap (Z=27.40 -> 28.50)
+    bm_add_box(bm_zskirt, (0.0, -0.90, 28.00), (48.40, 71.80, 1.05), bevel=0.0, mat_idx=1)
+    for side in (-1.0, 1.0):
+        # 3 Y-segments per side tailored to exact roof heights underneath (ZERO interior clipping!)
+        # South Wing Bastion (Y=[-36.6,-18.0], Z_bot=18.2), Center Archives/MapRoom (Y=[-18.0,+18.0]),
+        # North Fountains/Reflection (Y=[+18.0,+35.0], Z_bot=11.9)
+        z_mid_bot = 14.50 if side > 0 else 12.25
+        skirt_segs = [
+            (-36.60, -18.00, 18.20),
+            (-18.00,  18.00, z_mid_bot),
+            ( 18.00,  35.00, 11.95),
+        ]
+        for sy0, sy1, sz_lo in skirt_segs:
+            x_out_b = side * (24.30 + (28.60 - sz_lo) * 0.045)
+            x_out_t = side * 24.25
+            x_in = side * 20.68
+            _bm_add_battered_prism_x(bm_zskirt, sy0, sy1, sz_lo, 28.60, x_in, x_out_b, x_in, x_out_t, mat_idx=1)
+
+        # Continuous Horizontal Bronze Entablature Bands & Stone Cornices along full Ziggurat Flank (Y=[-36.6,+35.0])
+        for bz_z, b_h, b_mat in ((19.35, 0.36, 2), (24.00, 0.44, 2), (23.70, 0.16, 8), (28.18, 0.46, 2)):
+            x_b = side * (24.30 + (28.60 - bz_z) * 0.045 + 0.14)
+            bm_add_box(bm_zskirt, (x_b, -0.80, bz_z), (0.85, 71.80, b_h), bevel=0.0, mat_idx=b_mat)
+
+        # 9 Rhythmic Battered Flank Buttress Piers along Y=[-32..+32]
+        for py_z in (-32.0, -24.0, -16.0, -8.0, 0.0, 8.0, 16.0, 24.0, 32.0):
+            sz_p = 18.20 if py_z < -18.0 else (z_mid_bot if py_z <= 18.0 else 11.95)
+            x_pb = side * (24.30 + (28.60 - sz_p) * 0.045 + 0.85)
+            x_pt = side * 24.95
+            _bm_add_battered_prism_x(bm_zskirt, py_z - 0.72, py_z + 0.72, sz_p, 28.55, side * 23.60, x_pb, side * 23.60, x_pt, mat_idx=1)
+            bm_add_box(bm_zskirt, (side * 24.98, py_z, 24.00), (1.05, 1.62, 0.46), bevel=0.0, mat_idx=2)
+            bm_add_box(bm_zskirt, (side * 24.85, py_z, 28.20), (1.12, 1.66, 0.48), bevel=0.0, mat_idx=2)
+
+        # 8 Pairs of Recessed Vertical Warm-Amber Flank Lancet Slits (Z=20.2..23.2 & Z=24.7..27.4)
+        for ly_z in (-28.0, -20.0, -12.0, -4.0, 4.0, 12.0, 20.0, 28.0):
+            for zl_a, zl_b in ((20.20, 23.20), (24.75, 27.45)):
+                zm = 0.5 * (zl_a + zl_b)
+                x_face = side * (24.30 + (28.60 - zm) * 0.045)
+                bm_add_box(bm_zskirt, (x_face + side * 0.04, ly_z, zm), (0.16, 1.08, zl_b - zl_a), bevel=0.0, mat_idx=3)
+                bm_add_box(bm_zskirt, (x_face + side * 0.10, ly_z, zm), (0.10, 0.42, (zl_b - zl_a) - 0.18), bevel=0.0, mat_idx=17)
+
+    apply_box_uv(bm_zskirt, 0.20)
+    finalize_bmesh_object("Temple_Ziggurat_BaseSkirt", bm_zskirt, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
+
+    # -------------------------------------------------------------------------
+    # B1. Monumental Under-Temple Megastructure Foundation Podium (Z = -60.5 .. -2.5m)
+    # Anchors Terrace, Causeway, East LAAT Pad, West Courtyard & Hangar solidly to the
+    # Coruscant canyon floor (strictly below Black Vault floor Z=-6.8 under West Wing!).
+    # -------------------------------------------------------------------------
+    bm_found = bmesh.new()
+
+    # 1. Sub-Temple Deep Megastructure Core (Z = -60.5 .. -9.0, safely 2.2m below Black Vault floor -6.8!)
+    bm_add_box(bm_found, (0.0, 0.0, -34.75), (154.0, 78.0, 51.5), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (0.0, 0.0, -24.00), (156.5, 80.5, 1.40), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_found, (0.0, 0.0, -44.00), (160.0, 84.0, 1.60), bevel=0.0, mat_idx=2)
+
+    # 2. Main Terrace Stepped Battered Foundation Bastion (X=[-31.5,+31.5], Y=[-58.5,-36.5], Z=-60.5..-5.0)
+    bm_add_box(bm_found, (0.0, -47.5, -11.5), (62.0, 21.0, 13.0), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (0.0, -47.5, -27.0), (65.5, 24.0, 18.0), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (0.0, -47.5, -48.25), (70.0, 28.0, 24.5), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (0.0, -47.5, -18.0), (66.5, 24.8, 1.20), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_found, (0.0, -47.5, -36.0), (71.0, 28.8, 1.40), bevel=0.0, mat_idx=2)
+    for fx_b in (-26.0, -14.0, 0.0, 14.0, 26.0):
+        _bm_add_battered_prism(bm_found, fx_b - 1.6, fx_b + 1.6, -60.5, -5.0, -63.0, -58.2, -55.0, bevel=0.0, mat_idx=1)
+        # Diagonal cantilevered dark-steel under-deck truss strut supporting Terrace edge
+        bm_add_box(bm_found, (fx_b, -58.6, -3.4), (0.85, 5.2, 0.95), bevel=0.0, mat_idx=10, rot_euler=(math.radians(38.0), 0.0, 0.0))
+
+    # 3. East Promenade & East Flank Bastion Deep Foundation (X=[31.5, 78.6], Y=[-55.0,-28.0], Z=-60.5..-5.0)
+    bm_add_box(bm_found, (55.0, -42.5, -13.5), (46.0, 25.0, 17.0), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (55.0, -42.5, -41.25), (50.0, 29.0, 38.5), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (55.0, -42.5, -22.0), (50.8, 29.8, 1.20), bevel=0.0, mat_idx=2)
+    for fx_e in (36.0, 46.0, 56.0, 66.0, 76.0):
+        _bm_add_battered_prism(bm_found, fx_e - 1.4, fx_e + 1.4, -60.5, -5.0, -58.5, -54.5, -51.0, bevel=0.0, mat_idx=1)
+    for fz_s in (-18.0, -36.0):
+        for fx_sl in (41.0, 51.0, 61.0, 71.0):
+            bm_add_box(bm_found, (fx_sl, -57.1, fz_s), (0.65, 0.16, 7.5), bevel=0.0, mat_idx=17)
+
+    # 4. West Promenade & West Memorial Courtyard Deep Foundation (Y <= -36.5, strictly South of Black Vault!)
+    bm_add_box(bm_found, (-51.5, -53.0, -13.5), (41.0, 33.0, 17.0), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (-51.5, -53.0, -41.25), (45.0, 37.0, 38.5), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (-51.5, -53.0, -22.0), (45.8, 37.8, 1.20), bevel=0.0, mat_idx=2)
+    for fx_w in (-68.0, -56.0, -44.0, -36.0):
+        _bm_add_battered_prism(bm_found, fx_w - 1.4, fx_w + 1.4, -60.5, -5.0, -73.0, -69.5, -66.0, bevel=0.0, mat_idx=1)
+
+    # 5. East Circular LAAT Landing Pad Monumental Foundation Column & 6 Radial Cantilever Trusses (PX=60, PY=-60)
+    bm_add_cylinder(bm_found, (60.0, -60.0, -38.0), 10.6, 5.4, 45.0, segments=24, mat_idx=1)
+    bm_add_cylinder(bm_found, (60.0, -60.0, -57.0), 13.8, 11.2, 7.2, segments=24, mat_idx=1)
+    for rz_p, rr_p in ((-16.0, 7.6), (-32.0, 8.8), (-48.0, 10.4)):
+        bm_add_cylinder(bm_found, (60.0, -60.0, rz_p), rr_p, rr_p, 1.15, segments=24, mat_idx=2)
+    for k_tr in range(6):
+        ang_tr = k_tr * (math.pi / 3.0) + math.pi / 6.0
+        tx_tr = 60.0 + math.cos(ang_tr) * 8.2
+        ty_tr = -60.0 + math.sin(ang_tr) * 8.2
+        bm_add_box(bm_found, (tx_tr, ty_tr, -6.2), (10.8, 1.25, 1.35), bevel=0.0, mat_idx=10, rot_euler=(0.0, math.radians(-46.0), ang_tr))
+
+    # 6. Processional Causeway Viaduct Piers & East/West Sky-Bridge Piers extended solidly down to Z = -60.5m!
+    bm_add_box(bm_found, (0.0, -81.0, -34.5), (22.0, 18.0, 52.0), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (0.0, -81.0, -24.0), (23.2, 19.2, 1.20), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_found, (0.0, -81.0, -44.0), (24.6, 20.6, 1.40), bevel=0.0, mat_idx=2)
+    for px_v in (-10.5, 10.5):
+        for py_v in (-72.0, -90.0):
+            bm_add_box(bm_found, (px_v, py_v, -45.0), (4.4, 4.4, 31.0), bevel=0.0, mat_idx=1)
+            bm_add_box(bm_found, (px_v, py_v, -57.5), (6.2, 6.2, 6.0), bevel=0.0, mat_idx=1)
+    for sx_sb in (-27.0, 27.0):
+        bm_add_box(bm_found, (sx_sb, -73.0, -44.5), (3.8, 4.8, 32.0), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_found, (sx_sb, -73.0, -57.5), (5.8, 6.6, 6.0), bevel=0.0, mat_idx=1)
+        for side_br in (-1.0, 1.0):
+            bm_add_box(bm_found, (sx_sb + side_br * 5.2, -73.0, -6.4), (9.8, 1.20, 1.15), bevel=0.0, mat_idx=10, rot_euler=(0.0, side_br * math.radians(-32.0), 0.0))
+
+    # 7. Starfighter Hangar Deep Megastructure Foundation Podium (X=[78,127], Y=[-29,+27], Z=-60.5..-5.2)
+    # Flush with South Hangar Exterior Facade (Y=-29.1, Z=-5.5) so zero floating overhang is ever visible!
+    bm_add_box(bm_found, (102.5, -1.5, -13.8), (48.0, 54.5, 17.2), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (102.5, -1.5, -41.5), (51.5, 57.5, 38.2), bevel=0.0, mat_idx=1)
+    bm_add_box(bm_found, (102.5, -1.5, -22.4), (52.4, 58.4, 1.30), bevel=0.0, mat_idx=2)
+    bm_add_box(bm_found, (102.5, -1.5, -42.5), (54.5, 60.5, 1.40), bevel=0.0, mat_idx=2)
+    for hx_f in (82.0, 90.0, 98.0, 106.0, 114.0, 122.0, 125.6):
+        _bm_add_battered_prism(bm_found, hx_f - 1.5, hx_f + 1.5, -60.5, -5.0, -33.2, -29.4, -26.5, bevel=0.0, mat_idx=1)
+        bm_add_box(bm_found, (hx_f, -29.2, -3.4), (0.90, 4.8, 0.95), bevel=0.0, mat_idx=10, rot_euler=(math.radians(38.0), 0.0, 0.0))
+    for hy_f in (-16.0, -5.5, 5.5, 16.0):
+        bm_add_box(bm_found, (126.2, hy_f, -4.6), (5.2, 1.15, 1.15), bevel=0.0, mat_idx=10, rot_euler=(0.0, math.radians(-40.0), 0.0))
+    for fz_h in (-18.0, -36.0):
+        for hx_sl in (86.0, 94.0, 102.0, 110.0, 118.0):
+            bm_add_box(bm_found, (hx_sl, -29.4, fz_h), (0.65, 0.16, 7.5), bevel=0.0, mat_idx=17)
+
+    apply_box_uv(bm_found, 0.08)
+    finalize_bmesh_object("Temple_Foundation_Megastructure", bm_found, materials=mat_list, smooth_angle_deg=35.0, uv_scale=None)
 
     # -------------------------------------------------------------------------
     # B. Monumental Smooth Dark Burning Jedi Temple Ziggurat & 5 Ultra-Slender Spires (EXACT Ref #0!)
@@ -6878,40 +7571,136 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
     rng = random.Random(6609)
 
     bm_floor = bmesh.new()
-    # Interlocking dense Art-Deco lower/mid-rise urban megablocks (strictly outside Temple/Causeway/LAAT/Memorial footprint)
+
+    # 1. Continuous Coruscant Deep-City Canyon Floor Plate (Z = -60.0m, R = 540m) + Stepped Infrastructure Grid
+    # Eliminates ALL black void holes when looking down from the LAAT gunship!
+    bm_add_cylinder(bm_floor, (0.0, 0.0, -61.0), 540.0, 540.0, 2.0, segments=48, mat_idx=6)
+    # 6 Concentric Stepped Dark-Steel Lower-City Ring Viaducts
+    for r_ring, w_ring in ((115.0, 4.8), (165.0, 5.4), (225.0, 6.0), (295.0, 6.5), (380.0, 7.0), (470.0, 7.5)):
+        n_seg = 24
+        for k_s in range(n_seg):
+            a0 = 2.0 * math.pi * k_s / n_seg
+            a1 = 2.0 * math.pi * (k_s + 1) / n_seg
+            am = 0.5 * (a0 + a1)
+            seg_l = 2.0 * r_ring * math.sin(0.5 * (a1 - a0)) + 1.2
+            bm_add_box(
+                bm_floor,
+                (math.cos(am) * r_ring, math.sin(am) * r_ring, -59.3),
+                (w_ring, seg_l, 1.4),
+                bevel=0.0,
+                mat_idx=10,
+                rot_euler=(0.0, 0.0, am),
+            )
+    # 16 Radial Deep-City Canyon Viaduct Infrastructure Spines
+    for k_rad in range(16):
+        ang_r = 2.0 * math.pi * k_rad / 16.0
+        r_mid = 0.5 * (96.0 + 532.0)
+        bm_add_box(
+            bm_floor,
+            (math.cos(ang_r) * r_mid, math.sin(ang_r) * r_mid, -59.2),
+            (436.0, 4.2, 1.6),
+            bevel=0.0,
+            mat_idx=10,
+            rot_euler=(0.0, 0.0, ang_r),
+        )
+
+    # Strict 30m clear flight tunnel guard for all 3 LAAT approach splines (+ SE entry extension)
+    laat_splines = [
+        ((58.0, -102.0, 26.0), (-1.2, -55.8, 0.24)),   # CentralTerrace
+        ((88.0, -102.0, 28.0), (61.8, -60.0, 0.24)),   # EastLaatPad
+        ((74.0, -100.0, 26.0), (24.8, -53.8, 0.24)),   # EastTerrace
+    ]
+
+    def _laat_clearance_z_cap(px: float, py: float, foot_r: float) -> float:
+        """Return max allowed building top Z so every LAAT approach spline retains a strict >=30m flight tunnel."""
+        z_cap = -6.5
+        for (x0, y0, z0), (x1, y1, z1) in laat_splines:
+            # Extend entry ray 1.6x backward Southeast so t=0 spawn & incoming frames stay clear
+            ex0 = x1 + (x0 - x1) * 1.85
+            ey0 = y1 + (y0 - y1) * 1.85
+            ez0 = z1 + (z0 - z1) * 1.85
+            dx = x1 - ex0
+            dy = y1 - ey0
+            seg_len2 = dx * dx + dy * dy
+            t = max(0.0, min(1.0, ((px - ex0) * dx + (py - ey0) * dy) / max(seg_len2, 1e-6)))
+            cx = ex0 + t * dx
+            cy = ey0 + t * dy
+            cz = ez0 + t * (z1 - ez0)
+            d_xy = math.hypot(px - cx, py - cy) - foot_r
+            if d_xy < 32.0:
+                z_cap = min(z_cap, cz - 30.0, -8.0)
+        return z_cap
+
+    def _in_temple_exclusion(px: float, py: float, pad: float = 0.0) -> bool:
+        return (
+            (-86.0 - pad <= px <= 86.0 + pad and -98.0 - pad <= py <= 68.0 + pad)
+            or (70.0 - pad <= px <= 142.0 + pad and -42.0 - pad <= py <= 42.0 + pad)
+        )
+
+    # 2. Dense Articulated Episode III Coruscant Mid-Rise & Canyon Blocks (strictly obeying 30m LAAT tunnel!)
     block_centers: list[tuple[float, float, float]] = []
-    for _attempt in range(380):
-        ang = rng.uniform(0.0, 2.0 * math.pi)
-        rad = rng.uniform(96.0, 420.0)
+
+    # 2a. Priority dense inner SE / South / SW Coruscant canyon infill blocks along LAAT arrival vista (R = 92..195m)
+    for k_in in range(74):
+        ang = math.radians(-172.0 + (164.0 * k_in / 73.0)) + rng.uniform(-0.035, 0.035)
+        rad = rng.uniform(94.0, 196.0)
         bx = math.cos(ang) * rad
         by = math.sin(ang) * rad
-        if (-92.0 <= bx <= 92.0 and -102.0 <= by <= 76.0) or (72.0 <= bx <= 150.0 and -46.0 <= by <= 46.0):
+        bw = rng.uniform(18.0, 34.0)
+        bd = rng.uniform(18.0, 34.0)
+        foot_r = 0.60 * max(bw, bd)
+        if _in_temple_exclusion(bx, by, pad=foot_r * 0.45):
             continue
-        bw = rng.uniform(18.0, 42.0)
-        bd = rng.uniform(18.0, 40.0)
-        bh = rng.uniform(22.0, 52.0)  # Z from -62 .. -10m (stays cleanly below Terrace Z=0!)
+        z_cap = _laat_clearance_z_cap(bx, by, foot_r)
+        if z_cap < -48.0:
+            continue
+        bh = min(rng.uniform(22.0, 50.0), max(10.0, z_cap + 60.0))
+        yaw_b = rng.uniform(-0.18, 0.18) + (math.pi * 0.5 if (k_in % 2 == 0) else 0.0)
+        mid_z = _bm_add_coruscant_city_block(
+            bm_floor, bx, by, -60.0, bw, bd, bh, yaw_b, style=k_in % 4, z_max_allowed=z_cap,
+            mat_body=6, mat_dark=10, mat_trim=3, mat_glow=13 if (k_in % 3 != 0) else 14,
+        )
+        block_centers.append((bx, by, mid_z))
+
+    # 2b. Full 360-degree dense articulated mid-ground city blocks (R = 96..455m)
+    for _attempt in range(360):
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        rad = rng.uniform(96.0, 455.0)
+        bx = math.cos(ang) * rad
+        by = math.sin(ang) * rad
+        bw = rng.uniform(20.0, 44.0)
+        bd = rng.uniform(20.0, 42.0)
+        foot_r = 0.60 * max(bw, bd)
+        if _in_temple_exclusion(bx, by, pad=foot_r * 0.40):
+            continue
+        z_cap = _laat_clearance_z_cap(bx, by, foot_r)
+        if z_cap < -48.0:
+            continue
+        bh = min(rng.uniform(24.0, 52.0), max(10.0, z_cap + 60.0))
         yaw_b = rng.uniform(-0.18, 0.18) + (math.pi * 0.5 if rng.random() < 0.5 else 0.0)
-        bm_add_box(bm_floor, (bx, by, -62.0 + bh * 0.5), (bw, bd, bh), bevel=0.75, mat_idx=6, rot_euler=(0, 0, yaw_b))
-        # Stepped upper rooftop terrace cap (50% of blocks)
-        if rng.random() < 0.55:
-            bm_add_box(bm_floor, (bx, by, -62.0 + bh + 2.8), (bw * 0.66, bd * 0.64, 5.6), bevel=0.45, mat_idx=10, rot_euler=(0, 0, yaw_b))
-        block_centers.append((bx, by, -62.0 + bh * 0.72))
-        if len(block_centers) >= 272:
+        style_i = len(block_centers) % 4
+        mid_z = _bm_add_coruscant_city_block(
+            bm_floor, bx, by, -60.0, bw, bd, bh, yaw_b, style=style_i, z_max_allowed=z_cap,
+            mat_body=6, mat_dark=10, mat_trim=3, mat_glow=13 if (style_i % 2 == 0) else 14,
+        )
+        block_centers.append((bx, by, mid_z))
+        if len(block_centers) >= 256:
             break
 
-    # Glowing warm-amber sunken avenue/boulevard canyon strips weaving between blocks (Z = -48..-34m)
-    for av_i in range(44):
-        ang = (2.0 * math.pi * av_i / 44.0) + rng.uniform(-0.04, 0.04)
-        rad = rng.uniform(122.0, 355.0)
+    # 3. Structural Steel Canyon Viaduct Girders seated ON the deep undercity canyon floor (Z = -59.2m)
+    # Procedural arterial glow now renders via coruscant_skyline_tower.gdshader (zero bright neon planks!).
+    for av_i in range(36):
+        ang = (2.0 * math.pi * av_i / 36.0) + rng.uniform(-0.04, 0.04)
+        rad = rng.uniform(118.0, 395.0)
         ax = math.cos(ang) * rad
         ay = math.sin(ang) * rad
-        if (-96.0 <= ax <= 96.0 and -108.0 <= ay <= 80.0) or (72.0 <= ax <= 150.0 and -48.0 <= ay <= 48.0):
+        if _in_temple_exclusion(ax, ay, pad=12.0):
             continue
-        av_len = rng.uniform(44.0, 108.0)
-        av_z = rng.uniform(-48.0, -34.0)
-        bm_add_box(bm_floor, (ax, ay, av_z), (av_len, rng.uniform(1.2, 2.6), 0.75), bevel=0.0, mat_idx=5 if av_i % 3 != 0 else 13, rot_euler=(0, 0, ang + math.pi * 0.5))
+        av_len = rng.uniform(34.0, 74.0)
+        av_w = rng.uniform(2.2, 3.8)
+        bm_add_box(bm_floor, (ax, ay, -59.2), (av_len, av_w, 1.25), bevel=0.0, mat_idx=10, rot_euler=(0, 0, ang + math.pi * 0.5))
 
-    # Elevated skybridge ribbons linking nearby megablocks
+    # 4. Articulated Elevated Skybridge Viaducts linking nearby megablocks (muted trim, strictly obeying 30m LAAT tunnel!)
     bridges_added = 0
     for i in range(0, len(block_centers) - 1, 4):
         x0, y0, z0 = block_centers[i]
@@ -6919,13 +7708,15 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         d = math.hypot(x1 - x0, y1 - y0)
         if 26.0 <= d <= 72.0:
             mx, my, mz = (x0 + x1) * 0.5, (y0 + y1) * 0.5, min(z0, z1)
-            if (-92.0 <= mx <= 92.0 and -102.0 <= my <= 76.0) or (72.0 <= mx <= 148.0 and -46.0 <= my <= 46.0):
+            if _in_temple_exclusion(mx, my, pad=8.0):
+                continue
+            if mz > _laat_clearance_z_cap(mx, my, d * 0.35) - 2.0:
                 continue
             ba = math.atan2(y1 - y0, x1 - x0)
-            bm_add_box(bm_floor, (mx, my, mz), (d, 2.6, 1.4), bevel=0.2, mat_idx=10, rot_euler=(0, 0, ba))
-            bm_add_box(bm_floor, (mx, my, mz - 0.55), (d, 2.9, 0.45), bevel=0.0, mat_idx=5, rot_euler=(0, 0, ba))
+            bm_add_box(bm_floor, (mx, my, mz), (d, 2.4, 1.25), bevel=0.0, mat_idx=10, rot_euler=(0, 0, ba))
+            bm_add_box(bm_floor, (mx, my, mz - 0.50), (d, 2.55, 0.24), bevel=0.0, mat_idx=13 if bridges_added % 3 != 0 else 14, rot_euler=(0, 0, ba))
             bridges_added += 1
-            if bridges_added >= 48:
+            if bridges_added >= 46:
                 break
 
     apply_box_uv(bm_floor, 0.018)
@@ -6943,6 +7734,11 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         # Keep East Starfighter Hangar & launch flight corridor (X <= 154, |Y| <= 44) clear!
         if 72.0 <= tx <= 158.0 and abs(ty) <= 44.0:
             tx = 166.0 + rng.uniform(0.0, 22.0)
+        # Keep strict >=36m horizontal clearance from LAAT entry spline spawn corridor
+        if _laat_clearance_z_cap(tx, ty, 16.0) < -7.0:
+            r_cur = max(1.0, math.hypot(tx, ty))
+            tx += (tx / r_cur) * 44.0
+            ty += (ty / r_cur) * 44.0
         is_north_council_arc = ty > 52.0 and abs(tx) < 215.0
         if is_north_council_arc:
             if i % 3 == 1:
@@ -7001,12 +7797,12 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
         archetype = [0, 1, 3, 4, 2, 5][i % 6]
         tower_specs.append((tx, ty, w, h, archetype, rng.uniform(0.0, math.pi), True))
 
-    z_base_city = -58.0
+    z_base_city = -60.0
     beacon_candidates: list[tuple[float, dict]] = []
     for idx_tw, (tx, ty, w, h, arch, yaw, dark_needle) in enumerate(tower_specs):
         body_mat = 6
         glow_a = 13
-        glow_b = 5 if (idx_tw % 3 == 0) else 14
+        glow_b = 17 if (idx_tw % 3 == 0) else 14
         tip_x, tip_y, tip_z = _bm_add_coruscant_tower(
             bm_sky,
             tx,
@@ -7020,6 +7816,7 @@ def build_terrace_skyline(tex: TextureLibrary) -> tuple[float, int]:
             mat_dark=10,
             mat_glow_a=glow_a,
             mat_glow_b=glow_b,
+            far_lod=(math.hypot(tx, ty) > 140.0),
         )
         color_sel = 0.25 if (idx_tw % 5 < 3) else (0.72 if (idx_tw % 5 == 3) else 0.92)
         beacon_candidates.append((tip_z, {"pos": to_godot(tip_x, tip_y, tip_z + 0.6), "phase": round((idx_tw * 0.37) % 1.0, 3), "color_sel": color_sel}))
@@ -10262,7 +11059,7 @@ def build_layout_manifest() -> dict:
             })
 
     manifest = {
-        "version": "1.19.1",
+        "version": "1.20.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,
@@ -10873,6 +11670,9 @@ def main() -> None:
 
     all_targets = {"grand_hall", "archives", "council", "map_room", "terrace", "east_training", "west_sanctum", "black_vault", "hangar", "venator", "layout"}
     targets = {t.strip() for t in args.only.split(",") if t.strip()} if args.only else all_targets
+    if "terrace_skyline" in targets:
+        targets.discard("terrace_skyline")
+        targets.add("terrace")
 
     stats: dict[str, dict] = {}
 

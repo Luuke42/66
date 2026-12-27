@@ -2,7 +2,24 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.19.1`
+**Current Version:** `1.20.0`
+
+## Highlights in `v1.20.0`
+
+- **Combat Fairness, Telegraphs, 40ms Jedi Hitstop & Jedi Threat Radar (`blaster_bolt.gd`, `trooper_controller.gd`, `trooper_ai.gd`, `character_base.gd`, `jedi_controller.gd`, `lightsaber.gd`, `hud.gd`):**
+  - **Strict Wall-Hit Occlusion:** Added chest-to-muzzle `LAYER_WORLD` wall checks (`hit_from_inside = true`, `hit_back_faces = true`) on firing, swept raycasts, and final impact validation so Jedi can never be hit through walls or barrel-poking geometry.
+  - **AI Opening Warning Shots & Aiming Wind-Up Telegraph:** 501st Troopers now plant and raise their DC-15S into a crisp ADS aiming wind-up (`0.34–0.50 s`, subtle cyan muzzle charge glint) and fire 2–3 laterally offset opening warning shots past the Jedi's shoulders on fresh engagements so Jedi players can immediately read incoming attack directions.
+  - **40ms Jedi Hitstop:** Standardized all Jedi melee/deflect/Force hitstop windows to `40 ms` (`0.040 s`) with true `AnimationPlayer` freeze-frame impact punch (kept motion-safe in VR via haptics and blade flash).
+  - **3-Quadrant Jedi Threat Radar:** Extended the minimal, text-free translucent-red 3-quadrant bottom threat radar to Jedi players, tracking nearby 501st squads with boosted urgency when a trooper is aiming/winding up.
+- **Episode III Standard Clone Poses (`trooper_anim_lib.glb`, `anim_lib/`):**
+  - Rebuilt `trooper_idle_rifle`, `trooper_aim_idle`, `trooper_walk`, and `trooper_fire_recoil` with straight grounded Episode III Jedi Temple Hangar stances (eliminating O-legs, spine hunch, and chestplate rifle clipping) plus an unmistakable raised-rifle ADS wind-up pose.
+- **Customizer Overhaul & Hero Macro Lightsaber Showcase (`jedi_customizer.gd`, `lightsaber.gd`, `jedi_appearance.gd`, `clone_appearance.gd`, `game_config.gd`, `build_clone_markings.py`, `build_modular_sabers.py`):**
+  - **Flat Single-List Clone Customizer & 4 New Markings:** Replaced nested sub-sub-tabs with one clean vertical list, unified Legion Color selection into a single swatch row, and added 4 new canonical markings (`Commander Cody`, `ARC Fives`, `ARC Echo (Handprint)`, `501st Siege Veteran` — 13 markings per armor slot).
+  - **Independent Jedi Outer Robe & Inner Tunic Colors:** Split Jedi customization into separate `Outer Robe Color` and `Inner Tunic Color` swatch palettes across all 4 Jedi body archetypes.
+  - **Hero Macro Lightsaber Showcase:** Upgraded shared hilt PBR normal/roughness maps to `1024×1024`, added `Lightsaber.hero_detail_mode` (48-seg blades, watch-macro metallic clearcoat/anisotropy), and enabled MSAA 4× + FXAA + `1.25×` supersampling + 4-point macro studio lighting on the Lightsaber workbench.
+- **AAA 1024px Temple Stone Textures & Sealed LAAT Coruscant Arrival Scenery (`build_temple_map.py`, `coruscant_skyline_tower.gdshader`, `temple_level.gd`):**
+  - Replaced all blurry procedural stone/floor maps with razor-sharp `1024×1024` ashlar masonry Albedo/Roughness/Normal suites across 8 rebuilt Temple zones.
+  - Sealed every unfinished exterior gap visible during the LAAT approach with battered East/West Flank Bastions, South Hangar Exterior Facade, Ziggurat Base Skirt, 60 m deep Temple & Hangar Foundation Megastructures (protected from distance culling), articulated Coruscant canyon mid-rise districts, and procedural deep-undercity canyon grid shading.
 
 ## Highlights in `v1.19.1`
 

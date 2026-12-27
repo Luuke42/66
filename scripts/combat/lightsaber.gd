@@ -25,10 +25,10 @@ const BLADE_LENGTH := 1.02
 const LIGHT_DAMAGE := 34.0
 const HEAVY_DAMAGE := 120.0
 const STAB_DAMAGE := 120.0
-const LETHAL_HITSTOP := 0.09
-const LIGHT_HITSTOP := 0.035
-const HEAVY_HITSTOP := 0.07
-const CLASH_HITSTOP := 0.06
+const LETHAL_HITSTOP := 0.040
+const LIGHT_HITSTOP := 0.040
+const HEAVY_HITSTOP := 0.040
+const CLASH_HITSTOP := 0.040
 const HIT_MASK := 2 | 4
 const WORLD_MASK := 1
 const SCORCH_MASK := 1 | 4
@@ -53,6 +53,8 @@ const SCORCH_STEP_DIST := 0.068
 @export var light_energy: float = 3.8
 @export var hit_radius: float = 0.09
 @export var start_ignited: bool = false
+## Enables museum-grade Hero Macro LOD showcase polish (ultra-smooth 48-seg blades + clearcoat/anisotropy metallic PBR).
+@export var hero_detail_mode: bool = false
 ## Forgiving frontal arc check during swings (Ghost of Tsushima style), complements the swept blade test
 ## so strikes connect even when animation blade paths are imprecise. Set range <= 0 to disable.
 @export var swing_assist_range: float = 1.9
@@ -339,10 +341,14 @@ func _build_blade() -> void:
 	if ResourceLoader.exists(BLADE_SHADER_PATH):
 		shader = load(BLADE_SHADER_PATH) as Shader
 
+	var rad_segs := 48 if hero_detail_mode else 32
+	var body_rings := 34 if hero_detail_mode else 26
+	var glow_rings := 30 if hero_detail_mode else 22
+
 	# Layer 0: Razor-white incandescent inner core (tapered ogive silhouette)
 	blade_core = MeshInstance3D.new()
 	blade_core.name = "BladeCore"
-	blade_core.mesh = _build_tapered_blade_mesh(core_radius, blade_length, 32, 26)
+	blade_core.mesh = _build_tapered_blade_mesh(core_radius, blade_length, rad_segs, body_rings)
 	blade_core.position = Vector3.ZERO
 	blade_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blade_pivot.add_child(blade_core)
@@ -350,7 +356,7 @@ func _build_blade() -> void:
 	# Layer 1: Vivid deeply-saturated mid plasma sheath hugging the white core
 	blade_aura = MeshInstance3D.new()
 	blade_aura.name = "BladeAura"
-	blade_aura.mesh = _build_tapered_blade_mesh(aura_radius, blade_length + 0.014, 32, 26)
+	blade_aura.mesh = _build_tapered_blade_mesh(aura_radius, blade_length + 0.014, rad_segs, body_rings)
 	blade_aura.position = Vector3(0.0, -0.004, 0.0)
 	blade_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blade_pivot.add_child(blade_aura)
@@ -358,7 +364,7 @@ func _build_blade() -> void:
 	# Layer 2: Wide feathered exponential-Fresnel optical bloom corona (zero hard edge)
 	blade_glow = MeshInstance3D.new()
 	blade_glow.name = "BladeGlow"
-	blade_glow.mesh = _build_tapered_blade_mesh(glow_radius, blade_length + 0.036, 32, 22)
+	blade_glow.mesh = _build_tapered_blade_mesh(glow_radius, blade_length + 0.036, rad_segs, glow_rings)
 	blade_glow.position = Vector3(0.0, -0.012, 0.0)
 	blade_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	blade_pivot.add_child(blade_glow)
@@ -665,6 +671,27 @@ func apply_profile(profile: Dictionary) -> void:
 		set_hilt(str(san.get("hilt", "guardian")))
 
 
+## Toggles Hero Macro LOD / Showcase quality and cleanly rebuilds blade geometry + metallic PBR materials.
+func set_hero_detail_mode(enabled: bool) -> void:
+	hero_detail_mode = enabled
+	_modular_signature = ""
+	if not _built:
+		return
+	set_blade_style(_blade_style)
+	if _using_modular_hilt and hilt_root != null and is_instance_valid(hilt_root) and not _active_saber_parts.is_empty():
+		var pmat_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_METAL_CATALOG, str(_active_saber_parts.get("primary_mat", "alloy_chrome")))
+		var smat_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_METAL_CATALOG, str(_active_saber_parts.get("secondary_mat", "bronzed_copper")))
+		var gmat_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_GRIP_CATALOG, str(_active_saber_parts.get("grip_mat", "matte_rubber")))
+		var wear_e: Dictionary = GameConfig.find_entry(GameConfig.SABER_WEAR_CATALOG, str(_active_saber_parts.get("wear", "well_kept")))
+		var mat_primary := _build_saber_pbr_material(pmat_e, wear_e)
+		var mat_secondary := _build_saber_pbr_material(smat_e, wear_e)
+		var mat_grip := _build_saber_pbr_material(gmat_e, wear_e)
+		var accent_e := smat_e.duplicate()
+		accent_e["color"] = (smat_e["color"] as Color).lerp(Color(0.95, 0.78, 0.34), 0.35)
+		var mat_accent := _build_saber_pbr_material(accent_e, wear_e)
+		_apply_modular_saber_materials(hilt_root, mat_primary, mat_secondary, mat_grip, mat_accent)
+
+
 func set_blade_style(style_id: String) -> void:
 	_blade_style = style_id if style_id in ["standard", "unstable", "high_republic", "darksaber"] else "standard"
 	var is_ds := _blade_style == "darksaber"
@@ -673,13 +700,19 @@ func set_blade_style(style_id: String) -> void:
 	var target_shader_path := DARKSABER_SHADER_PATH if is_ds else BLADE_SHADER_PATH
 	var target_shader: Shader = load(target_shader_path) as Shader if ResourceLoader.exists(target_shader_path) else null
 
+	var rad_segs := 48 if hero_detail_mode else 32
+	var body_rings := 34 if hero_detail_mode else 26
+	var glow_rings := 30 if hero_detail_mode else 22
+	var ds_rings := 36 if hero_detail_mode else 28
+	var ds_glow_rings := 32 if hero_detail_mode else 24
+
 	# Swap blade geometry seamlessly between Episode III tapered cylindrical plasma & Mandalorian flat katana blade!
 	if blade_core != null and is_instance_valid(blade_core):
-		blade_core.mesh = _build_darksaber_blade_mesh(0.0062, 0.036, blade_length + 0.02, 28) if is_ds else _build_tapered_blade_mesh(core_radius, blade_length, 32, 26)
+		blade_core.mesh = _build_darksaber_blade_mesh(0.0062, 0.036, blade_length + 0.02, ds_rings) if is_ds else _build_tapered_blade_mesh(core_radius, blade_length, rad_segs, body_rings)
 	if blade_aura != null and is_instance_valid(blade_aura):
-		blade_aura.mesh = _build_darksaber_blade_mesh(0.0155, 0.050, blade_length + 0.035, 28) if is_ds else _build_tapered_blade_mesh(aura_radius, blade_length + 0.014, 32, 26)
+		blade_aura.mesh = _build_darksaber_blade_mesh(0.0155, 0.050, blade_length + 0.035, ds_rings) if is_ds else _build_tapered_blade_mesh(aura_radius, blade_length + 0.014, rad_segs, body_rings)
 	if blade_glow != null and is_instance_valid(blade_glow):
-		blade_glow.mesh = _build_darksaber_blade_mesh(0.0360, 0.078, blade_length + 0.055, 24) if is_ds else _build_tapered_blade_mesh(glow_radius, blade_length + 0.036, 32, 22)
+		blade_glow.mesh = _build_darksaber_blade_mesh(0.0360, 0.078, blade_length + 0.055, ds_glow_rings) if is_ds else _build_tapered_blade_mesh(glow_radius, blade_length + 0.036, rad_segs, glow_rings)
 
 	var core_sm := _core_material as ShaderMaterial
 	if core_sm != null:
@@ -829,7 +862,12 @@ func _load_saber_detail_tex(filename: String) -> Texture2D:
 
 
 func _build_saber_pbr_material(mat_entry: Dictionary, wear_entry: Dictionary) -> StandardMaterial3D:
-	var cache_key := "%s|%s|%s" % [str(mat_entry.get("id", "")), str(wear_entry.get("id", "")), (mat_entry.get("color", Color.WHITE) as Color).to_html()]
+	var cache_key := "%s|%s|%s|%d" % [
+		str(mat_entry.get("id", "")),
+		str(wear_entry.get("id", "")),
+		(mat_entry.get("color", Color.WHITE) as Color).to_html(),
+		1 if hero_detail_mode else 0
+	]
 	if _saber_pbr_mat_cache.has(cache_key):
 		return _saber_pbr_mat_cache[cache_key] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
@@ -845,7 +883,14 @@ func _build_saber_pbr_material(mat_entry: Dictionary, wear_entry: Dictionary) ->
 		1.0
 	)
 	m.metallic = clampf(float(mat_entry.get("metallic", 0.90)) * metal_mul, 0.0, 1.0)
-	m.metallic_specular = 0.72 if m.metallic >= 0.40 else 0.26
+	if hero_detail_mode:
+		m.metallic_specular = 0.88 if m.metallic >= 0.40 else 0.34
+		if m.metallic >= 0.40:
+			m.clearcoat_enabled = true
+			m.clearcoat = 0.42
+			m.clearcoat_roughness = 0.14
+	else:
+		m.metallic_specular = 0.72 if m.metallic >= 0.40 else 0.26
 	m.roughness = clampf(float(mat_entry.get("roughness", 0.24)) + rough_add, 0.06, 0.95)
 	var detail_kind := str(mat_entry.get("detail", "brushed"))
 	var nrm_file := ""
@@ -868,14 +913,21 @@ func _build_saber_pbr_material(mat_entry: Dictionary, wear_entry: Dictionary) ->
 			nrm_file = "tex_wood_brylark_normal.png"
 			rgh_file = "tex_wood_brylark_roughness.png"
 			rgh_mean = 0.444
+	if hero_detail_mode and detail_kind == "brushed":
+		m.anisotropy_enabled = true
+		m.anisotropy = 0.48
 	if not nrm_file.is_empty():
 		var ntex := _load_saber_detail_tex(nrm_file)
 		if ntex != null:
 			m.normal_enabled = true
 			m.normal_texture = ntex
 			# Keep machined brushed metal grain silky and refined instead of noisy cast-iron bump
-			m.normal_scale = norm_depth * (0.28 if detail_kind == "brushed" else 0.85)
-			m.uv1_scale = Vector3(2.0, 2.0, 2.0) if detail_kind == "brushed" else Vector3(3.0, 3.0, 3.0)
+			if hero_detail_mode:
+				m.normal_scale = norm_depth * (0.22 if detail_kind == "brushed" else 0.85)
+				m.uv1_scale = Vector3(3.0, 3.0, 3.0)
+			else:
+				m.normal_scale = norm_depth * (0.28 if detail_kind == "brushed" else 0.85)
+				m.uv1_scale = Vector3(2.0, 2.0, 2.0) if detail_kind == "brushed" else Vector3(3.0, 3.0, 3.0)
 	# Godot multiplies roughness * roughness_texture.r; compensate by map mean when target roughness fits <= rgh_mean.
 	if not rgh_file.is_empty() and m.roughness <= rgh_mean * 1.02:
 		var rtex := _load_saber_detail_tex(rgh_file)
@@ -928,9 +980,13 @@ func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
 	qp.transform = local_xf
 	add_child(qp)
 
+	var q_segs := 32 if hero_detail_mode else 24
+	var q_rings := 18 if hero_detail_mode else 14
+	var q_glow_rings := 16 if hero_detail_mode else 12
+
 	var q_core := MeshInstance3D.new()
 	q_core.name = "QuillonCore"
-	q_core.mesh = _build_tapered_blade_mesh(QUILLON_CORE_RADIUS, QUILLON_LENGTH, 24, 14)
+	q_core.mesh = _build_tapered_blade_mesh(QUILLON_CORE_RADIUS, QUILLON_LENGTH, q_segs, q_rings)
 	q_core.position = Vector3.ZERO
 	q_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	q_core.material_override = _core_material
@@ -938,7 +994,7 @@ func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
 
 	var q_aura := MeshInstance3D.new()
 	q_aura.name = "QuillonAura"
-	q_aura.mesh = _build_tapered_blade_mesh(QUILLON_AURA_RADIUS, QUILLON_LENGTH + 0.008, 24, 14)
+	q_aura.mesh = _build_tapered_blade_mesh(QUILLON_AURA_RADIUS, QUILLON_LENGTH + 0.008, q_segs, q_rings)
 	q_aura.position = Vector3(0.0, -0.002, 0.0)
 	q_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	q_aura.material_override = _aura_material
@@ -946,7 +1002,7 @@ func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
 
 	var q_glow := MeshInstance3D.new()
 	q_glow.name = "QuillonGlow"
-	q_glow.mesh = _build_tapered_blade_mesh(QUILLON_GLOW_RADIUS, QUILLON_LENGTH + 0.018, 24, 12)
+	q_glow.mesh = _build_tapered_blade_mesh(QUILLON_GLOW_RADIUS, QUILLON_LENGTH + 0.018, q_segs, q_glow_rings)
 	q_glow.position = Vector3(0.0, -0.006, 0.0)
 	q_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	q_glow.material_override = _glow_material
@@ -965,6 +1021,7 @@ func get_saber_summary() -> Dictionary:
 		"blade_color_id": _blade_color_id,
 		"blade_layers": 3,
 		"emitter_height": _emitter_height,
+		"hero_detail_mode": hero_detail_mode,
 	}
 
 

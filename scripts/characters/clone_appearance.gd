@@ -19,10 +19,13 @@ const ARMOR_PART_WEAR := TEX_DIR + "clone_armor_part_wear.png"
 const HELMET_WEAR := TEX_DIR + "clone_helmet_wear.png"
 const HELMET_MASKS_A := TEX_DIR + "clone_helmet_masks_a.png"
 const HELMET_MASKS_B := TEX_DIR + "clone_helmet_masks_b.png"
+const HELMET_MASKS_C := TEX_DIR + "clone_helmet_masks_c.png"
 const TORSO_MASKS_A := TEX_DIR + "clone_torso_masks_a.png"
 const TORSO_MASKS_B := TEX_DIR + "clone_torso_masks_b.png"
+const TORSO_MASKS_C := TEX_DIR + "clone_torso_masks_c.png"
 const LEGS_MASKS_A := TEX_DIR + "clone_legs_masks_a.png"
 const LEGS_MASKS_B := TEX_DIR + "clone_legs_masks_b.png"
+const LEGS_MASKS_C := TEX_DIR + "clone_legs_masks_c.png"
 
 const GEAR_META_KEY := "o66_modular_clone_gear"
 
@@ -200,6 +203,7 @@ static func _apply_modular_materials(model_root: Node3D, profile: Dictionary) ->
 				if is_helmet:
 					sm.set_shader_parameter("torso_or_helmet_masks_a", _load_tex(HELMET_MASKS_A))
 					sm.set_shader_parameter("torso_or_helmet_masks_b", _load_tex(HELMET_MASKS_B))
+					sm.set_shader_parameter("torso_or_helmet_masks_c", _load_tex(HELMET_MASKS_C))
 					sm.set_shader_parameter("primary_pattern", h_pat)
 					sm.set_shader_parameter("primary_color", h_ci["color"])
 					sm.set_shader_parameter("primary_is_shiny", 1.0 if bool(h_ci["is_shiny"]) else 0.0)
@@ -207,8 +211,10 @@ static func _apply_modular_materials(model_root: Node3D, profile: Dictionary) ->
 				else:
 					sm.set_shader_parameter("torso_or_helmet_masks_a", _load_tex(TORSO_MASKS_A))
 					sm.set_shader_parameter("torso_or_helmet_masks_b", _load_tex(TORSO_MASKS_B))
+					sm.set_shader_parameter("torso_or_helmet_masks_c", _load_tex(TORSO_MASKS_C))
 					sm.set_shader_parameter("legs_masks_a", _load_tex(LEGS_MASKS_A))
 					sm.set_shader_parameter("legs_masks_b", _load_tex(LEGS_MASKS_B))
+					sm.set_shader_parameter("legs_masks_c", _load_tex(LEGS_MASKS_C))
 					sm.set_shader_parameter("primary_pattern", t_pat)
 					sm.set_shader_parameter("primary_color", t_ci["color"])
 					sm.set_shader_parameter("primary_is_shiny", 1.0 if bool(t_ci["is_shiny"]) else 0.0)

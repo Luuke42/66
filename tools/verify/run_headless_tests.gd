@@ -56,6 +56,7 @@ func _run_all() -> void:
 	await _test_v1160_rex_clone_and_fallen_order_sabers()
 	await _test_v1161_debug_hangar_sandbox()
 	await _test_v1170_kyber_crystals_blade_visuals_and_scorches()
+	await _test_v1200_combat_customizer_and_polish()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -3666,6 +3667,7 @@ func _test_v1150_aaa_ai_and_blade_personalities() -> void:
 
 	# Trooper Dark-Zone Breach & Clear flashlight sweep produces non-zero horizontal sweep angles
 	sq_troopers[1].call("ai_set_flashlight", true)
+	sq_ais[1].set("_squad_slot_idx", 0) # Lead sweeper
 	sq_ais[1].set("state", 0) # PATROL
 	sq_ais[1].set("_opening_hold_t", 0.0)
 	sq_ais[1].set("_patrol_pause_t", 0.0)
@@ -4213,3 +4215,185 @@ func _test_v1170_kyber_crystals_blade_visuals_and_scorches() -> void:
 	_assert(v119_ok and rr_ok and audio_mgr.has_method("create_looping_player_2d"),
 		"AudioManager loads all 12 new v1.19.0 round-robin & Astromech WAVs, rotates all SFX_VARIANTS pools, and exposes create_looping_player_2d",
 		"wavs=%s rr=%s" % [str(v119_ok), str(rr_ok)])
+
+
+func _test_v1200_combat_customizer_and_polish() -> void:
+	print("\n[34] v1.20.0 Wall-Hit Fix, Opening Warning Misses, Wind-Up, 40ms Hitstop, Jedi Radar & Customizer Overhaul")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var saber_script := load("res://scripts/combat/lightsaber.gd") as Script
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+
+	# 1. Wall-hit prevention: BlasterBolt cannot damage a Jedi through a world wall (flight occlusion OR barrel-poke occlusion)
+	var wall_body := StaticBody3D.new()
+	wall_body.name = "V1200_TestWall"
+	wall_body.collision_layer = 1
+	wall_body.collision_mask = 0
+	var wall_cs := CollisionShape3D.new()
+	var wall_box := BoxShape3D.new()
+	wall_box.size = Vector3(8.0, 5.0, 0.6)
+	wall_cs.shape = wall_box
+	wall_body.add_child(wall_cs)
+	root.add_child(wall_body)
+	wall_body.global_position = Vector3(0.0, 2.5, 0.0)
+
+	var test_jedi := jedi_ps.instantiate() as CharacterBody3D
+	test_jedi.set("is_player_controlled", false)
+	root.add_child(test_jedi)
+	test_jedi.global_position = Vector3(0.0, 0.0, -2.8)
+
+	var test_shooter := trooper_ps.instantiate() as CharacterBody3D
+	test_shooter.set("is_player_controlled", false)
+	root.add_child(test_shooter)
+	test_shooter.global_position = Vector3(0.0, 0.0, 2.8)
+
+	for _f in 4:
+		await physics_frame
+
+	var hp_before_wall := float(test_jedi.get("health"))
+	# 1a. Bolt fired from shooter side straight through wall toward Jedi
+	var b1: Node = bolt_script.new()
+	root.add_child(b1)
+	b1.call("launch", Vector3(0.0, 1.35, 2.0), Vector3(0.0, 0.0, -1.0), test_shooter, "trooper")
+	# 1b. Barrel-poke bolt whose muzzle clips past the wall while shooter chest is behind the wall
+	test_shooter.global_position = Vector3(0.0, 0.0, 0.45)
+	var b2: Node = bolt_script.new()
+	root.add_child(b2)
+	b2.call("launch", Vector3(0.0, 1.35, -0.45), Vector3(0.0, 0.0, -1.0), test_shooter, "trooper")
+
+	for _f in 14:
+		await physics_frame
+
+	var hp_after_wall := float(test_jedi.get("health"))
+	_assert(is_equal_approx(hp_after_wall, hp_before_wall),
+		"BlasterBolt strictly blocks hits through world walls (both flight raycast and chest-to-muzzle barrel poke)",
+		"hp_before=%.1f hp_after=%.1f" % [hp_before_wall, hp_after_wall])
+	if is_instance_valid(b1):
+		b1.queue_free()
+	if is_instance_valid(b2):
+		b2.queue_free()
+	wall_body.queue_free()
+
+	# 2. 40ms Jedi hitstop constants & true anim_player.speed_scale == 0.0 freeze-frame
+	var s_consts: Dictionary = saber_script.get_script_constant_map()
+	var saber_40ms := (
+		is_equal_approx(float(s_consts.get("LIGHT_HITSTOP", 0.0)), 0.040)
+		and is_equal_approx(float(s_consts.get("HEAVY_HITSTOP", 0.0)), 0.040)
+		and is_equal_approx(float(s_consts.get("LETHAL_HITSTOP", 0.0)), 0.040)
+		and is_equal_approx(float(s_consts.get("CLASH_HITSTOP", 0.0)), 0.040)
+	)
+	var j_consts: Dictionary = (test_jedi.get_script() as Script).get_script_constant_map()
+	var jedi_40ms := (
+		is_equal_approx(float(j_consts.get("JEDI_HITSTOP_SEC", 0.0)), 0.040)
+		and is_equal_approx(float(j_consts.get("HEAVY_HIT_STOP", 0.0)), 0.040)
+		and is_equal_approx(float(j_consts.get("PERFECT_DEFLECT_HITSTOP", 0.0)), 0.040)
+	)
+	test_jedi.call("trigger_hitstop", 0.040)
+	var hs_timer := float(test_jedi.get("_hitstop_timer"))
+	var hs_ap := test_jedi.get("anim_player") as AnimationPlayer
+	var hs_frozen := (hs_ap == null) or is_equal_approx(hs_ap.speed_scale, 0.0)
+	_assert(saber_40ms and jedi_40ms and hs_timer >= 0.039 and hs_frozen,
+		"Jedi hitstop standardized at 40ms (0.040s) across Lightsaber & JediController with true anim_player freeze",
+		"saber=%s jedi=%s timer=%.3f frozen=%s" % [str(saber_40ms), str(jedi_40ms), hs_timer, str(hs_frozen)])
+
+	# 3. Clone Trooper AI opening warning/miss shots & aiming wind-up telegraph API
+	var tai_script := load("res://scripts/ai/trooper_ai.gd") as Script
+	var tai: Node = tai_script.new()
+	test_shooter.add_child(tai)
+	await process_frame
+	var warn_init := bool(tai.call("is_warning_miss_active")) and int(tai.call("get_engagement_shots_fired")) == 0
+	var windup_api := tai.has_method("is_aim_winding_up") and test_shooter.has_method("ai_set_windup") and test_shooter.has_method("is_ai_winding_up")
+	test_shooter.call("ai_set_windup", true, 0.75)
+	var wu_on := bool(test_shooter.call("is_ai_winding_up")) and float(test_shooter.get("_ai_windup_progress")) >= 0.70
+	test_shooter.call("ai_set_windup", false, 0.0)
+	var wu_off := not bool(test_shooter.call("is_ai_winding_up"))
+	_assert(warn_init and windup_api and wu_on and wu_off,
+		"Clone Trooper AI starts engagements with warning/miss shots and drives aiming wind-up ADS stance cleanly",
+		"warn=%s api=%s on=%s off=%s" % [str(warn_init), str(windup_api), str(wu_on), str(wu_off)])
+
+	test_jedi.queue_free()
+	test_shooter.queue_free()
+	await process_frame
+
+	# 4. Jedi 3-quadrant bottom directional threat radar (illuminates Left / Center / Right toward living 501st Troopers)
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("preferred_team", "jedi")
+	game_cfg.set("trooper_count", 4)
+	var arena: Node = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(arena)
+	for _i in 4:
+		await process_frame
+	var pl: Node3D = arena.call("get_player_node") as Node3D
+	var hud: Node = arena.get_node_or_null("HUD")
+	var trs: Array = arena.call("get_trooper_nodes")
+	if pl != null and hud != null and trs.size() >= 3:
+		pl.global_position = Vector3(0.0, 0.42, 6.0)
+		var rig := pl.get_node_or_null("CameraRig")
+		if rig != null and rig.has_method("set_yaw_pitch"):
+			rig.call("set_yaw_pitch", 0.0, -0.08)
+		(trs[0] as Node3D).global_position = Vector3(0.0, 0.42, -9.0)
+		(trs[1] as Node3D).global_position = Vector3(-9.5, 0.42, 4.0)
+		(trs[2] as Node3D).global_position = Vector3(9.5, 0.42, 4.0)
+		hud.call("force_refresh_jedi_radar")
+		var jr: Dictionary = hud.call("get_jedi_radar_state")
+		_assert(bool(jr.get("visible", false)) and float(jr.get("center", 0.0)) > 0.15 and float(jr.get("left", 0.0)) > 0.15 and float(jr.get("right", 0.0)) > 0.15,
+			"Jedi player receives active 3-quadrant bottom directional threat radar pointing toward 501st Troopers",
+			"vis=%s L=%.2f C=%.2f R=%.2f" % [str(jr.get("visible", false)), float(jr.get("left", 0.0)), float(jr.get("center", 0.0)), float(jr.get("right", 0.0))])
+	arena.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("trooper_count", saved_tc)
+
+	# 5. Flat Clone Customizer (1x Legion Color, zero CloneSubTabs, 13 markings incl. cody/fives/echo/siege_vet) + Separate Jedi Robe/Tunic + Hero Saber LOD
+	var h_marks: Array = game_cfg.get("CLONE_HELMET_MARKINGS")
+	var t_marks: Array = game_cfg.get("CLONE_TORSO_MARKINGS")
+	var l_marks: Array = game_cfg.get("CLONE_LEGS_MARKINGS")
+	var masks_c_ok := (
+		FileAccess.file_exists("res://assets/characters/clone_modular/clone_helmet_masks_c.png")
+		and FileAccess.file_exists("res://assets/characters/clone_modular/clone_torso_masks_c.png")
+		and FileAccess.file_exists("res://assets/characters/clone_modular/clone_legs_masks_c.png")
+	)
+	_assert(h_marks.size() >= 13 and t_marks.size() >= 13 and l_marks.size() >= 13 and masks_c_ok,
+		"Clone armor catalog provides >= 13 markings per slot (incl. Cody, Fives, Echo, Siege Vet) with masks_c PNGs",
+		"H=%d T=%d L=%d masks_c=%s" % [h_marks.size(), t_marks.size(), l_marks.size(), str(masks_c_ok)])
+
+	var tunic_tints: Array = game_cfg.get("TUNIC_TINTS")
+	var def_jedi: Dictionary = game_cfg.get("DEFAULT_JEDI_PROFILE")
+	var san_jedi: Dictionary = game_cfg.call("sanitize_jedi_profile", {"robe_tint_index": 3, "tunic_tint_index": 5})
+	_assert(tunic_tints.size() >= 8 and def_jedi.has("tunic_tint_index") and int(san_jedi.get("robe_tint_index", -1)) == 3 and int(san_jedi.get("tunic_tint_index", -1)) == 5,
+		"GameConfig exposes >= 8 independent Inner Tunic colors alongside Outer Robe tints",
+		"tints=%d robe=%d tunic=%d" % [tunic_tints.size(), int(san_jedi.get("robe_tint_index", -1)), int(san_jedi.get("tunic_tint_index", -1))])
+
+	var cust_ps := load("res://scenes/ui/jedi_customizer.tscn") as PackedScene
+	var cust := cust_ps.instantiate() as Control
+	cust.set("embedded_mode", true)
+	root.add_child(cust)
+	await process_frame
+	cust.call("set_mode", "trooper")
+	await process_frame
+	var no_subtabs := cust.find_child("CloneSubTabs", true, false) == null
+	var col_btns: Array = cust.get("_clone_color_btns")
+	var unified_ok := false
+	if col_btns.size() >= 4:
+		(col_btns[3] as Button).emit_signal("pressed")
+		var cp: Dictionary = cust.get("_working_clone_profile")
+		unified_ok = (str(cp.get("helmet_color", "")) == str(cp.get("torso_color", "")) and str(cp.get("torso_color", "")) == str(cp.get("legs_color", "")) and str(cp.get("torso_color", "")) != "501st")
+	var wb_saber: Node = cust.get("_saber_workbench_saber")
+	var hero_saber_ok := wb_saber != null and bool(wb_saber.get("hero_detail_mode"))
+	var tunic_btns: Array = cust.get("_tunic_swatch_btns")
+	_assert(no_subtabs and unified_ok and hero_saber_ok and tunic_btns.size() >= 8,
+		"Customizer mounts flat Clone panel (1x unified Legion Color, zero sub-sub-tabs), Jedi Inner Tunic swatches, and Hero Macro Lightsaber LOD",
+		"no_sub=%s unified=%s hero_saber=%s tunic_btns=%d" % [str(no_subtabs), str(unified_ok), str(hero_saber_ok), tunic_btns.size()])
+	cust.queue_free()
+	await process_frame
+
+	var nrm_img := Image.new()
+	var nrm_err := nrm_img.load(ProjectSettings.globalize_path("res://assets/weapons/saber_parts/tex_metal_brushed_normal.png"))
+	_assert(nrm_err == OK and nrm_img.get_width() >= 1024 and nrm_img.get_height() >= 1024,
+		"Hero Lightsaber shared brushed-metal PBR normal map upgraded to 1024x1024",
+		"err=%d size=%dx%d" % [nrm_err, nrm_img.get_width(), nrm_img.get_height()])

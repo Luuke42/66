@@ -1,12 +1,13 @@
 """Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: trooper_idle_rifle (trooper)
-AAA Star Wars Battlefront II (2017) 501st Phase II Clone Trooper Forward-Facing
-Tactical Low-Ready Idle driven by Quaternius UAL 1 (CC0) 'Idle_Loop' organic
-ribcage breathing & subtle weight shift (216 frames / 3.60 s @ 60 FPS, seamless loop):
-  - Dead-straight forward visor gaze (|head_yaw| <= 1.0 deg)
+Authentic Star Wars: Episode III Jedi Temple Hangar 501st Phase II Clone Trooper
+Upright Guard & Diagonal Low-Ready Idle driven by Quaternius UAL 1 (CC0) 'Idle_Loop'
+organic ribcage breathing & subtle weight shift (216 frames / 3.60 s @ 60 FPS, seamless loop):
+  - Tall, grounded, authoritative guard stance (hips_z ~ 1.02m, +2.6 deg forward poise, zero bow-legs)
+  - Dead-straight forward visor gaze (|head_yaw| <= 1.0 deg) for gameplay & Customizer armory preview
   - BOTH armored boots 100% bolted via exact 2-bone IK at Z = FOOT_SOLE_Z (0.0000 m drift)
-  - Crisp two-handed DC-15S low-ready carriage (~0.266 m palm separation, zero chest clipping)
+  - Crisp two-handed DC-15S diagonal low-ready across lower chest (0.266 m palm sep, u >= 1.06 clearance)
 """
 
 from __future__ import annotations

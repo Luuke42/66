@@ -25,6 +25,8 @@ Canonical Semantic Material Slots (for runtime Fallen Order customization in God
   - Saber_Wire  (Kylo Ren red braided conduit)
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import math
@@ -35,10 +37,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-import bmesh
-import bpy
+try:
+    import bmesh
+    import bpy
+    from mathutils import Euler, Matrix, Quaternion, Vector
+except ImportError:
+    bmesh = None
+    bpy = None
+    Euler = Matrix = Quaternion = Vector = None
+
 import numpy as np
-from mathutils import Euler, Matrix, Quaternion, Vector
 from PIL import Image, ImageDraw, ImageFont
 
 # ---------------------------------------------------------------------------
@@ -179,71 +187,78 @@ def _save_png(arr: np.ndarray, path: Path, mode: str, quant_step: int = 4):
     Image.fromarray(arr, mode=mode).save(path, format="PNG", optimize=True, compress_level=9)
 
 
-def generate_shared_pbr_textures(size: int = 512):
-    """Generate and save 4 tileable 512px normal/roughness detail sets into assets/weapons/saber_parts/."""
+def generate_shared_pbr_textures(size: int = 1024):
+    """Generate and save 4 tileable 1024px CNC macro normal/roughness detail sets into assets/weapons/saber_parts/."""
     PARTS_DIR.mkdir(parents=True, exist_ok=True)
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
 
-    # 1. Brushed Machined Metal (silky CNC lathe-turned micro-brushing + subtle micro-wear)
+    # 1. Brushed Machined Metal (razor-sharp 1024px CNC lathe-turned micro-brushing + micro-chamfer tooling grain)
     rng_m = np.random.default_rng(101)
-    streak1 = _tileable_aniso_noise(size, 256, 12, rng_m)
-    streak2 = _tileable_aniso_noise(size, 512, 24, rng_m)
-    wear = _fbm(size, (4, 8, 16, 32), seed=107)
-    fine_m = _fbm(size, (32, 64, 128), seed=113)
-    h_metal = 0.44 * streak1 + 0.34 * streak2 + 0.14 * wear + 0.08 * fine_m
-    r_metal = np.clip(0.16 + 0.12 * streak1 + 0.09 * wear + 0.05 * (1.0 - streak2), 0.13, 0.38)
-    n_metal = _height_to_normal(h_metal, strength=0.68)
+    streak1 = _tileable_aniso_noise(size, min(size, 512), 16, rng_m)
+    streak2 = _tileable_aniso_noise(size, size, 32, rng_m)
+    # Fine concentric CNC lathe micro-turnings along the circumferential axis
+    lathe_micro = 0.5 + 0.5 * np.sin(yy * (size * 0.45) * math.pi * 2.0 + streak1 * 1.4)
+    wear = _fbm(size, (4, 8, 16, 32, 64), seed=107)
+    fine_m = _fbm(size, (64, 128, 256), seed=113)
+    h_metal = 0.38 * streak1 + 0.30 * streak2 + 0.14 * lathe_micro + 0.11 * wear + 0.07 * fine_m
+    r_metal = np.clip(0.155 + 0.115 * streak1 + 0.085 * wear + 0.045 * (1.0 - streak2) + 0.020 * lathe_micro, 0.12, 0.38)
+    n_metal = _height_to_normal(h_metal, strength=0.82)
     p_mn = PARTS_DIR / "tex_metal_brushed_normal.png"
     p_mr = PARTS_DIR / "tex_metal_brushed_roughness.png"
-    _save_png(n_metal, p_mn, "RGB", quant_step=2)
-    _save_png(np.clip(r_metal * 255.0, 0, 255).astype(np.uint8), p_mr, "L", quant_step=4)
+    _save_png(n_metal, p_mn, "RGB", quant_step=1)
+    _save_png(np.clip(r_metal * 255.0, 0, 255).astype(np.uint8), p_mr, "L", quant_step=2)
 
-    # 2. Woven Jakku Linen Cloth (real interlocking warp & weft basketweave + fiber slub)
-    threads = 48.0
+    # 2. Woven Jakku Linen Cloth (1024px interlocking warp & weft basketweave + fine spun yarn fibers)
+    threads = 64.0
     u_ph = xx * threads * math.pi * 2.0
     v_ph = yy * threads * math.pi * 2.0
     warp_wave = 0.5 + 0.5 * np.sin(u_ph)
     weft_wave = 0.5 + 0.5 * np.sin(v_ph)
+    # Fine multi-ply yarn twist fibers inside each woven thread
+    yarn_u = 0.5 + 0.5 * np.sin((xx * threads * 4.0 + yy * threads * 1.5) * math.pi * 2.0)
+    yarn_v = 0.5 + 0.5 * np.sin((yy * threads * 4.0 - xx * threads * 1.5) * math.pi * 2.0)
     checker = ((np.floor(xx * threads).astype(np.int32) + np.floor(yy * threads).astype(np.int32)) % 2).astype(np.float32)
-    weave = checker * (0.65 * warp_wave + 0.35 * (1.0 - weft_wave)) + (1.0 - checker) * (0.65 * weft_wave + 0.35 * (1.0 - warp_wave))
-    slub = _fbm(size, (8, 16, 32, 64), seed=209)
-    wrinkle = 0.5 + 0.5 * np.sin((yy * 10.0 + slub * 2.4) * math.pi)
+    weave = checker * (0.58 * warp_wave + 0.30 * (1.0 - weft_wave) + 0.12 * yarn_u) + (1.0 - checker) * (0.58 * weft_wave + 0.30 * (1.0 - warp_wave) + 0.12 * yarn_v)
+    slub = _fbm(size, (8, 16, 32, 64, 128), seed=209)
+    wrinkle = 0.5 + 0.5 * np.sin((yy * 12.0 + slub * 2.6) * math.pi)
     h_cloth = 0.62 * weave + 0.24 * slub + 0.14 * wrinkle
     r_cloth = np.clip(0.74 + 0.18 * (1.0 - weave) + 0.08 * slub, 0.68, 0.96)
-    n_cloth = _height_to_normal(h_cloth, strength=3.4)
+    n_cloth = _height_to_normal(h_cloth, strength=3.8)
     p_cn = PARTS_DIR / "tex_cloth_woven_normal.png"
     p_cr = PARTS_DIR / "tex_cloth_woven_roughness.png"
-    _save_png(n_cloth, p_cn, "RGB", quant_step=4)
-    _save_png(np.clip(r_cloth * 255.0, 0, 255).astype(np.uint8), p_cr, "L", quant_step=4)
+    _save_png(n_cloth, p_cn, "RGB", quant_step=2)
+    _save_png(np.clip(r_cloth * 255.0, 0, 255).astype(np.uint8), p_cr, "L", quant_step=2)
 
-    # 3. Stitched Bantha Saddle Leather (Voronoi hide pebble grain + edge saddle-stitch tracks)
-    pebble = _voronoi_pebble(size, cells=28, seed=307)
-    crease = _fbm(size, (4, 8, 16, 32), seed=311)
-    # Recessed stitch channel near V=0.14 and V=0.86 with periodic thread stitches along U
+    # 3. Stitched Bantha Saddle Leather (1024px multi-scale Voronoi pebble hide + micro-pores + saddle-stitch tracks)
+    pebble = _voronoi_pebble(size, cells=40, seed=307)
+    micro_pore = _voronoi_pebble(size, cells=96, seed=319)
+    crease = _fbm(size, (4, 8, 16, 32, 64), seed=311)
+    # Recessed stitch channel near V=0.14 and V=0.86 with crisp periodic waxed-thread stitches along U
     ch_dist = np.minimum(np.abs(yy - 0.14), np.abs(yy - 0.86))
-    stitch_groove = np.clip(1.0 - ch_dist / 0.022, 0.0, 1.0)
-    dash = np.power(np.clip(np.sin(xx * 24.0 * math.pi), 0.0, 1.0), 0.6)
-    stitch_thread = np.clip(1.0 - ch_dist / 0.011, 0.0, 1.0) * dash
-    h_leather = 0.55 * pebble + 0.25 * crease - 0.35 * stitch_groove + 0.42 * stitch_thread
-    r_leather = np.clip(0.42 + 0.24 * (1.0 - pebble) + 0.14 * stitch_groove - 0.10 * stitch_thread + 0.08 * crease, 0.34, 0.82)
-    n_leather = _height_to_normal(h_leather, strength=3.2)
+    stitch_groove = np.clip(1.0 - ch_dist / 0.020, 0.0, 1.0)
+    dash = np.power(np.clip(np.sin(xx * 28.0 * math.pi), 0.0, 1.0), 0.55)
+    stitch_thread = np.clip(1.0 - ch_dist / 0.010, 0.0, 1.0) * dash
+    h_leather = 0.46 * pebble + 0.14 * micro_pore + 0.22 * crease - 0.36 * stitch_groove + 0.44 * stitch_thread
+    r_leather = np.clip(0.41 + 0.22 * (1.0 - pebble) + 0.05 * (1.0 - micro_pore) + 0.14 * stitch_groove - 0.10 * stitch_thread + 0.08 * crease, 0.34, 0.82)
+    n_leather = _height_to_normal(h_leather, strength=3.6)
     p_ln = PARTS_DIR / "tex_leather_stitched_normal.png"
     p_lr = PARTS_DIR / "tex_leather_stitched_roughness.png"
-    _save_png(n_leather, p_ln, "RGB", quant_step=4)
-    _save_png(np.clip(r_leather * 255.0, 0, 255).astype(np.uint8), p_lr, "L", quant_step=4)
+    _save_png(n_leather, p_ln, "RGB", quant_step=2)
+    _save_png(np.clip(r_leather * 255.0, 0, 255).astype(np.uint8), p_lr, "L", quant_step=2)
 
-    # 4. Carved Brylark Hardwood Grain (flowing longitudinal cathedral wood rings + pore vessels)
-    w_n1 = _fbm(size, (4, 8, 16, 32), seed=401)
-    w_fine = _tileable_aniso_noise(size, 16, 128, np.random.default_rng(409))
-    ring_wave = 0.5 + 0.5 * np.sin((xx * 18.0 + w_n1 * 4.8 + np.sin(yy * math.pi * 2.0) * 0.6) * math.pi)
-    pores = np.power(w_fine, 2.2)
-    h_wood = 0.56 * ring_wave + 0.28 * (1.0 - pores) + 0.16 * w_n1
-    r_wood = np.clip(0.32 + 0.18 * (1.0 - ring_wave) + 0.14 * pores, 0.26, 0.66)
-    n_wood = _height_to_normal(h_wood, strength=2.6)
+    # 4. Carved Brylark Hardwood Grain (1024px flowing cathedral wood rings + crisp vascular micro-pores)
+    w_n1 = _fbm(size, (4, 8, 16, 32, 64), seed=401)
+    w_fine = _tileable_aniso_noise(size, 24, 256, np.random.default_rng(409))
+    w_ultra = _tileable_aniso_noise(size, 48, 512, np.random.default_rng(419))
+    ring_wave = 0.5 + 0.5 * np.sin((xx * 22.0 + w_n1 * 5.2 + np.sin(yy * math.pi * 2.0) * 0.65) * math.pi)
+    pores = 0.65 * np.power(w_fine, 2.2) + 0.35 * np.power(w_ultra, 2.6)
+    h_wood = 0.54 * ring_wave + 0.30 * (1.0 - pores) + 0.16 * w_n1
+    r_wood = np.clip(0.31 + 0.18 * (1.0 - ring_wave) + 0.15 * pores, 0.25, 0.66)
+    n_wood = _height_to_normal(h_wood, strength=3.0)
     p_wn = PARTS_DIR / "tex_wood_brylark_normal.png"
     p_wr = PARTS_DIR / "tex_wood_brylark_roughness.png"
-    _save_png(n_wood, p_wn, "RGB", quant_step=4)
-    _save_png(np.clip(r_wood * 255.0, 0, 255).astype(np.uint8), p_wr, "L", quant_step=4)
+    _save_png(n_wood, p_wn, "RGB", quant_step=2)
+    _save_png(np.clip(r_wood * 255.0, 0, 255).astype(np.uint8), p_wr, "L", quant_step=2)
 
     TEX_PATHS.update({
         "metal_n": p_mn, "metal_r": p_mr,
@@ -251,7 +266,7 @@ def generate_shared_pbr_textures(size: int = 512):
         "leather_n": p_ln, "leather_r": p_lr,
         "wood_n": p_wn, "wood_r": p_wr,
     })
-    print("[TEX] Generated 8 shared 512px PBR detail textures in assets/weapons/saber_parts/:")
+    print(f"[TEX] Generated 8 shared {size}px PBR detail textures in assets/weapons/saber_parts/:")
     for k, p in sorted(TEX_PATHS.items()):
         print(f"  - {p.name}: {os.path.getsize(p) / 1024.0:.1f} KB")
 
@@ -499,7 +514,7 @@ def assign_cylindrical_uvs(bm, z_scale=12.0, u_repeats=2.0):
                 loop[uv_layer].uv = (u, v)
 
 
-def finalize_mesh(name: str, bm: bmesh.types.BMesh, mats_dict: dict, edge_split_deg: float = 34.0):
+def finalize_mesh(name: str, bm, mats_dict: dict, edge_split_deg: float = 34.0):
     """Recalc normals, compact material slots to ONLY used canonical slots, assign UVs & shading."""
     bm.normal_update()
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -3146,7 +3161,7 @@ def render_audit_sheet(report: dict):
 # Entry Point
 # ---------------------------------------------------------------------------
 def main():
-    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     parser = argparse.ArgumentParser(description="Build Order 66 Modular Lightsaber Forge Library (34 Parts)")
     parser.add_argument("--only", choices=["all", "textures", "parts", "verify", "render"], default="all")
     args = parser.parse_args(argv)
@@ -3156,7 +3171,7 @@ def main():
 
     try:
         if args.only in ("all", "textures", "parts"):
-            generate_shared_pbr_textures(size=512)
+            generate_shared_pbr_textures(size=1024)
         if args.only in ("all", "parts"):
             build_all_parts()
         report = None

@@ -13,6 +13,7 @@ signal bolt_deflected(deflector: Node3D, perfect: bool)
 
 const LAYER_PROJECTILE := 8
 const HIT_MASK := 1 | 2 | 4
+const WORLD_WALL_MASK := 1
 const DEFAULT_SPEED := 46.0
 const DEFAULT_DAMAGE := 16.0
 const DEFAULT_LIFETIME := 3.0
@@ -63,6 +64,8 @@ var _halo_base_len: float = 1.02
 var _traveled_dist: float = 0.0
 var _base_light_energy: float = LIGHT_ENERGY_PC
 var _flicker_phase: float = 0.0
+var _shooter_chest_origin: Vector3 = Vector3.ZERO
+var _has_shooter_origin: bool = false
 var _has_light_slot: bool = true
 
 
@@ -112,12 +115,33 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 	_traveled_dist = 0.0
 	_alive = true
 	_exclude.clear()
+	_has_shooter_origin = false
 	var body := shooter_node as CollisionObject3D
 	if body != null:
 		_exclude.append(body.get_rid())
+	if shooter_node != null and is_instance_valid(shooter_node):
+		if shooter_node.has_method("get_aim_origin"):
+			_shooter_chest_origin = shooter_node.call("get_aim_origin") as Vector3
+			_has_shooter_origin = true
+		elif shooter_node is Node3D:
+			_shooter_chest_origin = (shooter_node as Node3D).global_position + Vector3.UP * 1.32
+			_has_shooter_origin = true
 	_acquire_light_slot()
 	_orient()
 	_update_visual_muzzle_clamp()
+	# World-wall muzzle occlusion guard: never let a bolt materialize on the far side of a wall.
+	if not is_remote_visual and _has_shooter_origin and is_inside_tree():
+		var w := get_world_3d()
+		if w != null and w.direct_space_state != null and _shooter_chest_origin.distance_squared_to(origin) > 0.0025:
+			var wq := PhysicsRayQueryParameters3D.create(_shooter_chest_origin, origin, WORLD_WALL_MASK, _exclude)
+			wq.collide_with_areas = false
+			wq.collide_with_bodies = true
+			wq.hit_from_inside = true
+			wq.hit_back_faces = true
+			var whit := w.direct_space_state.intersect_ray(wq)
+			if not whit.is_empty():
+				_handle_hit(whit.get("collider", null), whit["position"], whit["normal"])
+				return
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 35.0, team_name)
 
@@ -153,6 +177,8 @@ func _physics_process(delta: float) -> void:
 		var q := PhysicsRayQueryParameters3D.create(from, to, HIT_MASK, exclude)
 		q.collide_with_areas = false
 		q.collide_with_bodies = true
+		q.hit_from_inside = true
+		q.hit_back_faces = true
 		var hit := space.intersect_ray(q)
 		if hit.is_empty():
 			break
@@ -223,6 +249,22 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		return
 	var c := col as CharacterBase
 	if c != null:
+		# Final wall-occlusion safety check so bolts grazing doorway jambs/thin walls never hurt characters behind walls.
+		var w := get_world_3d()
+		if w != null and w.direct_space_state != null:
+			var check_from := global_position
+			if check_from.distance_squared_to(pos) > 0.0025:
+				var wall_q := PhysicsRayQueryParameters3D.create(check_from, pos, WORLD_WALL_MASK, _exclude)
+				wall_q.collide_with_areas = false
+				wall_q.collide_with_bodies = true
+				wall_q.hit_from_inside = true
+				wall_q.hit_back_faces = true
+				var wall_hit := w.direct_space_state.intersect_ray(wall_q)
+				if not wall_hit.is_empty():
+					var wpos: Vector3 = wall_hit["position"]
+					if check_from.distance_squared_to(wpos) < check_from.distance_squared_to(pos) - 0.002:
+						_handle_hit(wall_hit.get("collider", null), wpos, wall_hit["normal"])
+						return
 		if c.is_in_group("jedi") and team != "jedi":
 			global_position = pos - direction * 0.05
 			var res := c.try_deflect_bolt(self)

@@ -35,16 +35,30 @@ const DEFAULT_PROFILE := {
 	"hood": "up",
 	"wear_robe": true,
 	"robe_tint_index": 0,
+	"tunic_tint_index": 0,
 	"hilt": "guardian",
 	"blade_color": "blue",
 }
 
-const ROBE_KEYWORDS := ["robe", "cloak", "tunic", "cloth", "fabric", "tabard", "hood", "garment", "sash", "outer", "wrap"]
+const ROBE_KEYWORDS := ["robe", "cloak", "tunic", "cloth", "fabric", "tabard", "trousers", "collar_liner", "armored_body", "coat", "hood", "garment", "sash", "wrap"]
 const NON_ROBE_KEYWORDS := [
 	"skin", "face", "head", "eye", "hair", "hand", "teeth", "tongue", "lash", "brow", "beard",
-	"metal", "leather", "boot", "belt", "buckle", "lekku", "montral", "horn", "mask", "glove",
+	"metal", "leather", "boot", "sole", "belt", "buckle", "clasp", "pouch", "gold", "gunmetal",
+	"lekku", "montral", "horn", "mask", "glove", "gear", "neck_seal",
 ]
-const OUTER_ROBE_KEYWORDS := ["outer rove", "outer_rove", "outer_robe", "outer robe", "jedi_outer_robe_wool"]
+## Standalone outer-cloak mesh identifiers toggled by `wear_robe` (keeps Sentinel combined body visible).
+const OUTER_ROBE_VIS_KEYWORDS := ["outer rove", "outer_rove", "outer_robe", "outer robe", "jedi_outer_robe_wool"]
+## Outer robe / cloak / coat / sentinel coat surfaces tinted by `robe_tint_index`.
+const OUTER_ROBE_KEYWORDS := [
+	"outer rove", "outer_rove", "outer_robe", "outer robe",
+	"jedi_outer_robe_wool", "jedi_sentinel_coat_wool", "cloak",
+]
+## Inner tunic / outer tunic / tabards / trousers / armored under-suit surfaces tinted by `tunic_tint_index`.
+const TUNIC_KEYWORDS := [
+	"inner_tunic", "outer_tunic", "inner tunic", "outer tunic", "tunic",
+	"tabard", "trousers", "collar_liner", "armored_body",
+	"jedi_sentinel_tunic_wool", "jedi_sentinel_trousers",
+]
 const OUTER_TUNIC_COVERED_KEYWORDS := ["outer tunic covered", "outer_tunic_covered"]
 const BUILTIN_HOOD_KEYWORDS := ["hooddown", "hood_down", "hood-down"]
 
@@ -83,6 +97,7 @@ var _hair_color_index: int = -1
 var _hair_in_hood: bool = false
 var _hood_id: String = ""
 var _tint_index: int = -1
+var _tunic_tint_index: int = -1
 var _wear_robe: bool = true
 var _robe_vis_applied: bool = false
 var _attachments: Dictionary = {}
@@ -119,6 +134,7 @@ func apply_profile(new_profile: Dictionary) -> void:
 	if not wear_robe:
 		hood_id = "none"
 	var tint_idx := int(profile["robe_tint_index"])
+	var tunic_idx := int(profile.get("tunic_tint_index", 0))
 
 	if body_root == null or not is_instance_valid(body_root) or body_id != _body_id:
 		_build_body(body_id)
@@ -127,6 +143,7 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_hair_color_index = -1
 		_hood_id = ""
 		_tint_index = -1
+		_tunic_tint_index = -1
 		_robe_vis_applied = false
 	if head_id != _head_id:
 		_build_head(head_id)
@@ -140,6 +157,7 @@ func apply_profile(new_profile: Dictionary) -> void:
 	if hood_changed:
 		_build_hood(hood_id)
 		_tint_index = -1
+		_tunic_tint_index = -1
 	var req_hair := str(profile.get("hair", "default"))
 	var req_hair_color := clampi(int(profile.get("hair_color_index", 1)), 0, GameConfig.HAIR_COLORS.size() - 1)
 	var in_hood_up := wear_robe and hood_id == "up"
@@ -155,8 +173,9 @@ func apply_profile(new_profile: Dictionary) -> void:
 	if not _robe_vis_applied or wear_robe != _wear_robe or hood_changed:
 		_apply_outer_robe_visibility(wear_robe, hood_id)
 		_tint_index = -1
-	if tint_idx != _tint_index:
-		_apply_robe_tint(tint_idx)
+		_tunic_tint_index = -1
+	if tint_idx != _tint_index or tunic_idx != _tunic_tint_index:
+		_apply_robe_and_tunic_tints(tint_idx, tunic_idx)
 	_setup_robe_cloth(wear_robe)
 	_update_preview_lightsaber()
 	appearance_changed.emit(profile)
@@ -205,6 +224,11 @@ func get_blade_color() -> Color:
 func get_robe_tint() -> Color:
 	var idx := clampi(int(profile.get("robe_tint_index", 0)), 0, GameConfig.ROBE_TINTS.size() - 1)
 	return GameConfig.ROBE_TINTS[idx]
+
+
+func get_tunic_tint() -> Color:
+	var idx := clampi(int(profile.get("tunic_tint_index", 0)), 0, GameConfig.TUNIC_TINTS.size() - 1)
+	return GameConfig.TUNIC_TINTS[idx]
 
 
 ## Local transform (relative to the right-hand BoneAttachment3D) that seats a saber hilt in the palm,
@@ -632,14 +656,21 @@ func _skeleton_to_model() -> Transform3D:
 
 
 # ==============================================================================
-# ROBE TINT
+# OUTER ROBE & INNER TUNIC TINTS
 # ==============================================================================
 
 func _apply_robe_tint(tint_idx: int) -> void:
-	_tint_index = tint_idx
+	var tunic_idx := clampi(int(profile.get("tunic_tint_index", 0)), 0, GameConfig.TUNIC_TINTS.size() - 1)
+	_apply_robe_and_tunic_tints(tint_idx, tunic_idx)
+
+
+func _apply_robe_and_tunic_tints(robe_idx: int, tunic_idx: int) -> void:
+	_tint_index = robe_idx
+	_tunic_tint_index = tunic_idx
 	if body_root == null:
 		return
-	var tint := GameConfig.ROBE_TINTS[clampi(tint_idx, 0, GameConfig.ROBE_TINTS.size() - 1)] as Color
+	var robe_tint := GameConfig.ROBE_TINTS[clampi(robe_idx, 0, GameConfig.ROBE_TINTS.size() - 1)] as Color
+	var tunic_tint := GameConfig.TUNIC_TINTS[clampi(tunic_idx, 0, GameConfig.TUNIC_TINTS.size() - 1)] as Color
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(body_root, meshes)
 	var body_meshes: Array[MeshInstance3D] = []
@@ -649,18 +680,30 @@ func _apply_robe_tint(tint_idx: int) -> void:
 		if slot == "head" or slot == "hair":
 			continue
 		if slot == "hood":
-			_tint_mesh(mi, tint, false)
+			_tint_surface_uniform(mi, robe_tint)
 			continue
 		body_meshes.append(mi)
 		if mi.mesh != null:
 			for s in mi.mesh.get_surface_count():
-				if _matches_keywords(_surface_label(mi, s), ROBE_KEYWORDS):
+				var lbl := _surface_label(mi, s)
+				if _matches_keywords(lbl, OUTER_ROBE_KEYWORDS) or _matches_keywords(lbl, TUNIC_KEYWORDS) or _matches_keywords(lbl, ROBE_KEYWORDS):
 					any_keyword = true
 	for mi in body_meshes:
-		_tint_mesh(mi, tint, any_keyword)
+		_tint_body_mesh(mi, robe_tint, tunic_tint, any_keyword)
 
 
-func _tint_mesh(mi: MeshInstance3D, tint: Color, require_robe_keyword: bool) -> void:
+func _tint_surface_uniform(mi: MeshInstance3D, tint: Color) -> void:
+	if mi.mesh == null:
+		return
+	for s in mi.mesh.get_surface_count():
+		var base := mi.mesh.surface_get_material(s) as BaseMaterial3D
+		if base == null:
+			continue
+		base.vertex_color_use_as_albedo = false
+		_apply_tinted_override(mi, s, base, tint, false)
+
+
+func _tint_body_mesh(mi: MeshInstance3D, robe_tint: Color, tunic_tint: Color, require_keyword: bool) -> void:
 	if mi.mesh == null:
 		return
 	for s in mi.mesh.get_surface_count():
@@ -668,31 +711,46 @@ func _tint_mesh(mi: MeshInstance3D, tint: Color, require_robe_keyword: bool) -> 
 		if base == null:
 			continue
 		var label := _surface_label(mi, s)
+		var is_outer_robe := _matches_keywords(label, OUTER_ROBE_KEYWORDS) or _matches_keywords(label, BUILTIN_HOOD_KEYWORDS)
+		var is_tunic := (not is_outer_robe) and _matches_keywords(label, TUNIC_KEYWORDS)
 		# Never let baked hem-weight COLOR_0 darken fallback StandardMaterial3D cloth surfaces.
-		if _matches_keywords(label, ROBE_KEYWORDS):
+		if is_outer_robe or is_tunic or _matches_keywords(label, ROBE_KEYWORDS):
 			base.vertex_color_use_as_albedo = false
 			if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
 				base.cull_mode = BaseMaterial3D.CULL_DISABLED
-		if require_robe_keyword:
-			if not _matches_keywords(label, ROBE_KEYWORDS):
-				mi.set_surface_override_material(s, null)
-				continue
-		elif _matches_keywords(label, NON_ROBE_KEYWORDS):
+		# Always protect belts, boots, gloves, metal clasps, skin, hair, etc.
+		if _matches_keywords(label, NON_ROBE_KEYWORDS):
 			mi.set_surface_override_material(s, null)
 			continue
-		if tint.is_equal_approx(Color(1, 1, 1)):
+		var chosen_tint: Color
+		if is_outer_robe:
+			chosen_tint = robe_tint
+		elif is_tunic:
+			chosen_tint = tunic_tint
+		elif not require_keyword:
+			chosen_tint = robe_tint
+		elif _matches_keywords(label, ROBE_KEYWORDS):
+			chosen_tint = robe_tint
+		else:
 			mi.set_surface_override_material(s, null)
 			continue
-		var key := "%d_%s" % [base.get_instance_id(), tint.to_html()]
-		var dup: BaseMaterial3D = _tint_cache.get(key, null)
-		if dup == null:
-			dup = base.duplicate() as BaseMaterial3D
-			dup.vertex_color_use_as_albedo = false
-			if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
-				dup.cull_mode = BaseMaterial3D.CULL_DISABLED
-			dup.albedo_color = Color(base.albedo_color.r * tint.r, base.albedo_color.g * tint.g, base.albedo_color.b * tint.b, base.albedo_color.a)
-			_tint_cache[key] = dup
-		mi.set_surface_override_material(s, dup)
+		_apply_tinted_override(mi, s, base, chosen_tint, _matches_keywords(label, OUTER_ROBE_KEYWORDS))
+
+
+func _apply_tinted_override(mi: MeshInstance3D, surface: int, base: BaseMaterial3D, tint: Color, double_sided: bool) -> void:
+	if tint.is_equal_approx(Color(1, 1, 1)):
+		mi.set_surface_override_material(surface, null)
+		return
+	var key := "%d_%s_%d" % [base.get_instance_id(), tint.to_html(), 1 if double_sided else 0]
+	var dup: BaseMaterial3D = _tint_cache.get(key, null)
+	if dup == null:
+		dup = base.duplicate() as BaseMaterial3D
+		dup.vertex_color_use_as_albedo = false
+		if double_sided:
+			dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+		dup.albedo_color = Color(base.albedo_color.r * tint.r, base.albedo_color.g * tint.g, base.albedo_color.b * tint.b, base.albedo_color.a)
+		_tint_cache[key] = dup
+	mi.set_surface_override_material(surface, dup)
 
 
 func _surface_label(mi: MeshInstance3D, surface: int) -> String:
@@ -732,7 +790,7 @@ func _apply_outer_robe_visibility(wear_robe: bool, effective_hood: String) -> vo
 			# Hide tunic faces covered by Outer rove when robed (0.0mm poke-through + cuts overdraw),
 			# and show them seamlessly when wear_robe = false.
 			mi.visible = not wear_robe
-		elif _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+		elif _matches_keywords(label, OUTER_ROBE_VIS_KEYWORDS):
 			mi.visible = wear_robe
 			if mi.mesh != null:
 				for s in mi.mesh.get_surface_count():
@@ -763,7 +821,7 @@ func has_visible_outer_robe_mesh() -> bool:
 		if mi.mesh != null:
 			for s in mi.mesh.get_surface_count():
 				label += " " + _surface_label(mi, s)
-		if _matches_keywords(label, OUTER_ROBE_KEYWORDS):
+		if _matches_keywords(label, OUTER_ROBE_VIS_KEYWORDS):
 			return true
 	return false
 

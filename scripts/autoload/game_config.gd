@@ -313,39 +313,51 @@ const CLONE_LEGION_COLORS := [
 ]
 
 const CLONE_HELMET_MARKINGS := [
-	{"id": "none",        "name": "Clean / Shiny",       "pattern_idx": 0},
-	{"id": "501st",       "name": "501st Classic",       "pattern_idx": 1},
-	{"id": "shock_guard", "name": "Coruscant Guard",     "pattern_idx": 2},
-	{"id": "212th",       "name": "212th Arrow",         "pattern_idx": 3},
-	{"id": "41st",        "name": "41st Twin-V",         "pattern_idx": 4},
-	{"id": "commander",   "name": "Commander Crest",     "pattern_idx": 5},
-	{"id": "wolfpack",    "name": "Wolfpack Fangs",      "pattern_idx": 6},
-	{"id": "rex",         "name": "Captain Rex (Jaig)",  "pattern_idx": 7},
-	{"id": "arc_trooper", "name": "ARC Trooper",         "pattern_idx": 8},
+	{"id": "none",        "name": "Clean / Shiny",          "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Classic",          "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Coruscant Guard",        "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Arrow",            "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Twin-V",            "pattern_idx": 4},
+	{"id": "commander",   "name": "Commander Crest",        "pattern_idx": 5},
+	{"id": "wolfpack",    "name": "Wolfpack Fangs",         "pattern_idx": 6},
+	{"id": "rex",         "name": "Captain Rex (Jaig)",     "pattern_idx": 7},
+	{"id": "arc_trooper", "name": "ARC Trooper",            "pattern_idx": 8},
+	{"id": "cody",        "name": "Commander Cody (212th)", "pattern_idx": 9},
+	{"id": "fives",       "name": "ARC Fives (CT-5555)",    "pattern_idx": 10},
+	{"id": "echo",        "name": "ARC Echo (Chevron)",     "pattern_idx": 11},
+	{"id": "siege_vet",   "name": "501st Siege Veteran",    "pattern_idx": 12},
 ]
 
 const CLONE_TORSO_MARKINGS := [
-	{"id": "none",        "name": "Clean / Shiny",       "pattern_idx": 0},
-	{"id": "501st",       "name": "501st Classic",       "pattern_idx": 1},
-	{"id": "shock_guard", "name": "Shock Yoke",          "pattern_idx": 2},
-	{"id": "212th",       "name": "212th Collar-V",      "pattern_idx": 3},
-	{"id": "41st",        "name": "41st Flanks",         "pattern_idx": 4},
-	{"id": "commander",   "name": "Officer Chevron",     "pattern_idx": 5},
-	{"id": "heavy",       "name": "Heavy Twin-Bar",      "pattern_idx": 6},
-	{"id": "rex",         "name": "Captain Rex (Tallies)","pattern_idx": 7},
-	{"id": "arc_trooper", "name": "ARC Trooper",         "pattern_idx": 8},
+	{"id": "none",        "name": "Clean / Shiny",          "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Classic",          "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Shock Yoke",             "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Collar-V",         "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Flanks",            "pattern_idx": 4},
+	{"id": "commander",   "name": "Officer Chevron",        "pattern_idx": 5},
+	{"id": "heavy",       "name": "Heavy Twin-Bar",         "pattern_idx": 6},
+	{"id": "rex",         "name": "Captain Rex (Tallies)",  "pattern_idx": 7},
+	{"id": "arc_trooper", "name": "ARC Trooper",            "pattern_idx": 8},
+	{"id": "cody",        "name": "Commander Cody (212th)", "pattern_idx": 9},
+	{"id": "fives",       "name": "ARC Fives (CT-5555)",    "pattern_idx": 10},
+	{"id": "echo",        "name": "ARC Echo (Handprint)",   "pattern_idx": 11},
+	{"id": "siege_vet",   "name": "501st Siege Veteran",    "pattern_idx": 12},
 ]
 
 const CLONE_LEGS_MARKINGS := [
-	{"id": "none",        "name": "Clean / Shiny",       "pattern_idx": 0},
-	{"id": "501st",       "name": "501st Stripes",       "pattern_idx": 1},
-	{"id": "shock_guard", "name": "Shock Greaves",       "pattern_idx": 2},
-	{"id": "212th",       "name": "212th Diagonal",      "pattern_idx": 3},
-	{"id": "41st",        "name": "41st Ranger",         "pattern_idx": 4},
-	{"id": "commander",   "name": "ARC Panels",          "pattern_idx": 5},
-	{"id": "heavy",       "name": "Heavy Bands",         "pattern_idx": 6},
-	{"id": "rex",         "name": "Captain Rex (Tallies)","pattern_idx": 7},
-	{"id": "arc_trooper", "name": "ARC Trooper",         "pattern_idx": 8},
+	{"id": "none",        "name": "Clean / Shiny",          "pattern_idx": 0},
+	{"id": "501st",       "name": "501st Stripes",          "pattern_idx": 1},
+	{"id": "shock_guard", "name": "Shock Greaves",          "pattern_idx": 2},
+	{"id": "212th",       "name": "212th Diagonal",         "pattern_idx": 3},
+	{"id": "41st",        "name": "41st Ranger",            "pattern_idx": 4},
+	{"id": "commander",   "name": "ARC Panels",             "pattern_idx": 5},
+	{"id": "heavy",       "name": "Heavy Bands",            "pattern_idx": 6},
+	{"id": "rex",         "name": "Captain Rex (Tallies)",  "pattern_idx": 7},
+	{"id": "arc_trooper", "name": "ARC Trooper",            "pattern_idx": 8},
+	{"id": "cody",        "name": "Commander Cody (212th)", "pattern_idx": 9},
+	{"id": "fives",       "name": "ARC Fives (CT-5555)",    "pattern_idx": 10},
+	{"id": "echo",        "name": "ARC Echo (Greaves)",     "pattern_idx": 11},
+	{"id": "siege_vet",   "name": "501st Siege Veteran",    "pattern_idx": 12},
 ]
 
 const CLONE_VISOR_CATALOG := [
@@ -462,6 +474,22 @@ const ROBE_TINTS := [
 ]
 const ROBE_TINT_NAMES := ["Sand", "Umber", "Chocolate", "Charcoal", "Oat"]
 
+## Film-canon Episode III Jedi inner-tunic / tabard / trousers tints (multiplied onto cream linen base).
+const TUNIC_TINTS := [
+	Color(1.00, 0.99, 0.96),   # Ivory Cream (Obi-Wan Ep. III)
+	Color(0.86, 0.77, 0.62),   # Warm Sand
+	Color(0.70, 0.58, 0.44),   # Tan Linen
+	Color(0.82, 0.60, 0.30),   # Tatooine Ochre
+	Color(0.56, 0.34, 0.20),   # Sienna Brown
+	Color(0.32, 0.22, 0.16),   # Dark Espresso (Anakin Ep. III)
+	Color(0.18, 0.19, 0.21),   # Ash Charcoal
+	Color(0.42, 0.48, 0.32),   # Temple Olive
+]
+const TUNIC_TINT_NAMES := [
+	"Ivory Cream", "Warm Sand", "Tan Linen", "Tatooine Ochre",
+	"Sienna Brown", "Dark Espresso", "Ash Charcoal", "Temple Olive",
+]
+
 const DEFAULT_JEDI_PROFILE := {
 	"body": "male",
 	"head": "human_male_a",
@@ -470,6 +498,7 @@ const DEFAULT_JEDI_PROFILE := {
 	"hood": "up",
 	"wear_robe": true,
 	"robe_tint_index": 0,
+	"tunic_tint_index": 0,
 	"hilt": "guardian",
 	"blade_color": "blue",
 	"saber_preset": "anakin",
@@ -873,6 +902,7 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_ro
 		hair_color_idx = rng.randi_range(0, HAIR_COLORS.size() - 1) if rng != null else randi_range(0, HAIR_COLORS.size() - 1)
 	var hilt_idx: int = rng.randi_range(0, HILT_CATALOG.size() - 1) if rng != null else randi_range(0, HILT_CATALOG.size() - 1)
 	var tint_idx: int = rng.randi_range(0, ROBE_TINTS.size() - 1) if rng != null else randi_range(0, ROBE_TINTS.size() - 1)
+	var tunic_tint_idx: int = rng.randi_range(0, TUNIC_TINTS.size() - 1) if rng != null else randi_range(0, TUNIC_TINTS.size() - 1)
 	var saber_fields := generate_random_saber_fields(rng, false)
 	var prof := {
 		"body": body_id,
@@ -882,6 +912,7 @@ func generate_random_jedi_profile(rng: RandomNumberGenerator = null, force_no_ro
 		"hood": hood_id,
 		"wear_robe": wear_robe,
 		"robe_tint_index": tint_idx,
+		"tunic_tint_index": tunic_tint_idx,
 		"hilt": str(HILT_CATALOG[hilt_idx]["id"]),
 		"blade_color": roll_weighted_blade_color(rng),
 	}
@@ -989,6 +1020,9 @@ func sanitize_jedi_profile(p: Dictionary) -> Dictionary:
 	var tint_raw = p.get("robe_tint_index", 0)
 	var tint_idx := int(tint_raw) if (typeof(tint_raw) == TYPE_INT or typeof(tint_raw) == TYPE_FLOAT) else 0
 	out["robe_tint_index"] = clampi(tint_idx, 0, ROBE_TINTS.size() - 1)
+	var tunic_raw = p.get("tunic_tint_index", 0)
+	var tunic_idx := int(tunic_raw) if (typeof(tunic_raw) == TYPE_INT or typeof(tunic_raw) == TYPE_FLOAT) else 0
+	out["tunic_tint_index"] = clampi(tunic_idx, 0, TUNIC_TINTS.size() - 1)
 	var hilt := str(p.get("hilt", out["hilt"]))
 	out["hilt"] = hilt if _catalog_has(HILT_CATALOG, hilt) else DEFAULT_JEDI_PROFILE["hilt"]
 	var blade := str(p.get("blade_color", out["blade_color"]))
@@ -1021,18 +1055,23 @@ func sanitize_clone_profile(p: Variant) -> Dictionary:
 	if typeof(p) != TYPE_DICTIONARY or p == null:
 		return out
 	var d: Dictionary = p
+	var unified_col: String = str(DEFAULT_CLONE_PROFILE["helmet_color"])
+	if d.has("legion_color"):
+		var cand_uni := str(d.get("legion_color", ""))
+		if _catalog_has(CLONE_LEGION_COLORS, cand_uni):
+			unified_col = cand_uni
 	var hm := str(d.get("helmet_marking", out["helmet_marking"]))
 	out["helmet_marking"] = hm if _catalog_has(CLONE_HELMET_MARKINGS, hm) else DEFAULT_CLONE_PROFILE["helmet_marking"]
-	var hc := str(d.get("helmet_color", out["helmet_color"]))
-	out["helmet_color"] = hc if _catalog_has(CLONE_LEGION_COLORS, hc) else DEFAULT_CLONE_PROFILE["helmet_color"]
+	var hc := str(d.get("helmet_color", unified_col))
+	out["helmet_color"] = hc if _catalog_has(CLONE_LEGION_COLORS, hc) else unified_col
 	var tm := str(d.get("torso_marking", out["torso_marking"]))
 	out["torso_marking"] = tm if _catalog_has(CLONE_TORSO_MARKINGS, tm) else DEFAULT_CLONE_PROFILE["torso_marking"]
-	var tc := str(d.get("torso_color", out["torso_color"]))
-	out["torso_color"] = tc if _catalog_has(CLONE_LEGION_COLORS, tc) else DEFAULT_CLONE_PROFILE["torso_color"]
+	var tc := str(d.get("torso_color", unified_col))
+	out["torso_color"] = tc if _catalog_has(CLONE_LEGION_COLORS, tc) else unified_col
 	var lm := str(d.get("legs_marking", out["legs_marking"]))
 	out["legs_marking"] = lm if _catalog_has(CLONE_LEGS_MARKINGS, lm) else DEFAULT_CLONE_PROFILE["legs_marking"]
-	var lc := str(d.get("legs_color", out["legs_color"]))
-	out["legs_color"] = lc if _catalog_has(CLONE_LEGION_COLORS, lc) else DEFAULT_CLONE_PROFILE["legs_color"]
+	var lc := str(d.get("legs_color", unified_col))
+	out["legs_color"] = lc if _catalog_has(CLONE_LEGION_COLORS, lc) else unified_col
 	var vis := str(d.get("visor", out["visor"]))
 	out["visor"] = vis if _catalog_has(CLONE_VISOR_CATALOG, vis) else DEFAULT_CLONE_PROFILE["visor"]
 	var bp := str(d.get("backpack", out["backpack"]))

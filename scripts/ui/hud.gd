@@ -412,7 +412,7 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 		_push_charge_bar.visible = false
 	_reticle.visible = (not is_jedi) and (MatchManager.match_active or sandbox) and not get_tree().paused
 	if is_instance_valid(_jedi_radar):
-		_jedi_radar.visible = (not is_jedi) and (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
+		_jedi_radar.visible = (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
 		_jedi_radar.left_intensity = 0.0
 		_jedi_radar.center_intensity = 0.0
 		_jedi_radar.right_intensity = 0.0
@@ -817,7 +817,6 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 		return
 	var show_radar := (
 		is_instance_valid(_player)
-		and _player_team != "jedi"
 		and (MatchManager.match_active or GameConfig.is_debug_mode())
 		and not GameConfig.is_explore_mode()
 		and not _respawn_panel.visible
@@ -849,28 +848,36 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 		var tl := 0.0
 		var tc := 0.0
 		var tr := 0.0
+		var is_jedi_player := (_player_team == "jedi")
+		var target_group := "trooper" if is_jedi_player else "jedi"
 		var level := get_tree().get_first_node_in_group("temple_level")
-		for n in get_tree().get_nodes_in_group("jedi"):
-			var j := n as Node3D
-			if j == null or not is_instance_valid(j) or not j.is_inside_tree() or j == _player:
+		for n in get_tree().get_nodes_in_group(target_group):
+			var foe := n as Node3D
+			if foe == null or not is_instance_valid(foe) or not foe.is_inside_tree() or foe == _player:
 				continue
-			if "is_dead" in j and bool(j.get("is_dead")):
+			if "is_dead" in foe and bool(foe.get("is_dead")):
 				continue
-			var jpos := j.global_position
-			var flat := Vector3(jpos.x - ppos.x, 0.0, jpos.z - ppos.z)
+			var fpos := foe.global_position
+			var flat := Vector3(fpos.x - ppos.x, 0.0, fpos.z - ppos.z)
 			var dist := flat.length()
 			if dist > RADAR_MAX_RANGE:
 				continue
-			# Respect Jedi hiding in dark zones with retracted blades until close proximity.
-			var saber_lit := true
-			if "lightsaber" in j:
-				var sb: Variant = j.get("lightsaber")
-				if sb != null and is_instance_valid(sb) and "is_ignited" in sb:
-					saber_lit = bool(sb.get("is_ignited"))
-			if not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", jpos)):
-				continue
+			if not is_jedi_player:
+				# Respect Jedi hiding in dark zones with retracted blades until close proximity.
+				var saber_lit := true
+				if "lightsaber" in foe:
+					var sb: Variant = foe.get("lightsaber")
+					if sb != null and is_instance_valid(sb) and "is_ignited" in sb:
+						saber_lit = bool(sb.get("is_ignited"))
+				if not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", fpos)):
+					continue
 
 			var strength := clampf(1.0 - (dist - 4.0) / (RADAR_MAX_RANGE - 4.0), 0.24, 1.0)
+			if is_jedi_player:
+				# Boost directional Force-sense warning when a Clone Trooper is aiming/winding up or firing at the Jedi!
+				var aiming_threat := ("is_aiming" in foe and bool(foe.get("is_aiming"))) or ("_ai_windup_active" in foe and bool(foe.get("_ai_windup_active")))
+				if aiming_threat:
+					strength = clampf(strength + 0.22, 0.34, 1.0)
 			if dist < 0.05:
 				tc = maxf(tc, 1.0)
 				continue

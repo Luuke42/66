@@ -1,10 +1,13 @@
 """Standalone 60 FPS animation clip module for Order 66: Fall of the Temple.
 
 Clip: trooper_aim_idle (trooper)
-AAA Battlefront II / Division 2 Shouldered DC-15S ADS Idle with subtle Quaternius
-UAL 1 (CC0) 'Idle_Loop' organic marksman breathing (120 frames / 2.00 s @ 60 FPS):
+Authentic Star Wars: Episode III Jedi Temple Hangar 501st High-Shouldered Combat ADS
+& Wind-Up Telegraph Stance with subtle Quaternius UAL 1 (CC0) 'Idle_Loop' marksman
+breathing (120 frames / 2.00 s @ 60 FPS, seamless loop):
+  - Athletic lowered combat base (hips_z ~ 0.928m, ~0.235m foot stagger, zero bow-legs)
+  - Assertive ~11 deg forward torso lean into DC-15S stock raised high to cheek-weld (z ~ 1.386m)
   - BOTH armored boots 100% locked at Z = FOOT_SOLE_Z (0.0000 m XY & Z drift)
-  - Dead-straight forward sightline + cheek weld, zero Phase II chestplate elbow clipping
+  - Dead-straight downrange sightline, crisp tucked CQB elbows (u >= 1.17 Phase II clearance)
 """
 
 from __future__ import annotations

@@ -106,16 +106,65 @@ void fragment() {
 
 	// Warm lower-city canyon upglow bouncing off lower facade masonry
 	float low_t = smoothstep(26.0, -52.0, y_coord);
-	float up_mask = mix(0.42, 1.0, roof_mask);
+	float up_mask = mix(0.24, 1.0, roof_mask);
 	vec3 canyon_bounce = canyon_glow_color * (low_t * canyon_glow_strength * up_mask);
-	base_alb += canyon_bounce * 0.085;
+	base_alb += canyon_bounce * 0.075;
+
+	// Horizontal rooftops & deep undercity canyon floor detail (eliminates flat untextured slabs!)
+	float horiz_mask = 1.0 - roof_mask;
+	vec3 horiz_emit = vec3(0.0);
+	if (horiz_mask > 0.05) {
+		float is_deep_floor = smoothstep(-53.5, -58.5, y_coord);
+		// Multi-scale Coruscant arterial city grid & undercity micro-lights on the deep canyon floor
+		vec2 p_xz = v_world_pos.xz;
+		vec2 maj_cell = floor(p_xz / 26.0);
+		vec2 maj_loc = fract(p_xz / 26.0);
+		float maj_road = max(
+			smoothstep(0.065, 0.018, abs(maj_loc.x - 0.5)),
+			smoothstep(0.065, 0.018, abs(maj_loc.y - 0.5))
+		);
+		vec2 min_loc = fract(p_xz / 6.5);
+		float min_grid = max(
+			smoothstep(0.07, 0.02, abs(min_loc.x - 0.5)),
+			smoothstep(0.07, 0.02, abs(min_loc.y - 0.5))
+		);
+		// Undercity micro-window / traffic pinpoints
+		vec2 dot_cell = floor(p_xz / 3.2);
+		vec2 dot_loc = fract(p_xz / 3.2);
+		float dot_shape = smoothstep(0.36, 0.14, length(dot_loc - 0.5));
+		float dot_occ = step(0.76, hash21(dot_cell + vec2(19.1, 47.3)));
+		float dot_cool = step(0.78, hash21(dot_cell + vec2(71.2, 13.7)));
+		vec3 dot_col = mix(warm_window * 0.85, cool_window * 0.85, dot_cool);
+		float road_pulse = 0.55 + 0.45 * hash21(maj_cell + vec2(5.7, 9.2));
+		// Deep canyon dark basalt block contrast + muted arterial glow
+		float block_tone = 0.45 + 0.55 * hash21(floor(p_xz / 13.0));
+		vec3 floor_alb = vec3(0.014, 0.016, 0.024) * block_tone;
+		vec3 floor_emit = vec3(0.18, 0.075, 0.028) * (0.28 + 0.35 * min_grid)
+			+ warm_window * (maj_road * 0.22 * road_pulse)
+			+ dot_col * (dot_shape * dot_occ * 0.55);
+
+		// Articulated rooftop mechanical deck plating & sparse skylight/beacon vents on mid-rise roofs
+		vec2 roof_panel = fract(p_xz / 5.5);
+		float panel_seam = max(smoothstep(0.06, 0.01, roof_panel.x), smoothstep(0.06, 0.01, roof_panel.y));
+		float panel_var = 0.72 + 0.28 * hash21(floor(p_xz / 5.5) + vec2(3.1, 8.4));
+		vec2 vent_cell = floor(p_xz / 9.0);
+		vec2 vent_loc = fract(p_xz / 9.0);
+		float vent_glow = smoothstep(0.20, 0.06, max(abs(vent_loc.x - 0.5), abs(vent_loc.y - 0.5)))
+			* step(0.84, hash21(vent_cell + vec2(23.4, 61.8)));
+		vec3 roof_alb = wall_color * panel_var * (1.0 - 0.35 * panel_seam);
+		vec3 roof_emit = mix(warm_window, cool_window, step(0.65, hash21(vent_cell))) * (vent_glow * 0.32);
+
+		base_alb = mix(base_alb, mix(roof_alb, floor_alb, is_deep_floor), horiz_mask);
+		horiz_emit = mix(roof_emit, floor_emit, is_deep_floor) * horiz_mask;
+	}
 
 	vec3 rib_col = mix(warm_window, cool_window, step(0.68, hash21(vec2(rib_id, 88.1))));
 	vec3 gal_col = mix(warm_window, ivory_window, 0.35);
 	vec3 emit = win_col * (win_mask * lit * room_bright * interior_mod) * emissive_power;
 	emit += gal_col * (gallery_lit * 0.52) * emissive_power;
 	emit += rib_col * (rib_mask * rib_fade * 0.42) * emissive_power;
-	emit += canyon_bounce * 0.16;
+	emit += canyon_bounce * mix(0.04, 0.16, roof_mask);
+	emit += horiz_emit * emissive_power;
 
 	// Seamless atmospheric aerial perspective blending distant rings into painted skybox
 	float haze_t = smoothstep(haze_start, haze_end, dist) * 0.80;

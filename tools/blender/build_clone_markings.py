@@ -13,6 +13,9 @@ with the base armor/helmet albedo maps, and generates:
   8. assets/characters/clone_modular/clone_torso_masks_b.png   (R=Commander/Officer, G=Heavy Veteran, B=Captain Rex, A=ARC Trooper)
   9. assets/characters/clone_modular/clone_legs_masks_a.png    (R=501st, G=Shock Guard, B=212th, A=41st)
  10. assets/characters/clone_modular/clone_legs_masks_b.png    (R=Commander/Bly, G=Heavy Veteran, B=Captain Rex, A=ARC Trooper)
+ 11. assets/characters/clone_modular/clone_helmet_masks_c.png  (R=Commander Cody, G=ARC Fives, B=ARC Echo, A=501st Siege Veteran)
+ 12. assets/characters/clone_modular/clone_torso_masks_c.png   (R=Commander Cody, G=ARC Fives, B=ARC Echo Handprint, A=501st Siege Veteran)
+ 13. assets/characters/clone_modular/clone_legs_masks_c.png    (R=Commander Cody, G=ARC Fives, B=ARC Echo, A=501st Siege Veteran)
 
 Also renders an 8-tile Battlefront II visual audit sheet (_renders/clone_legions_sheet.png) in Blender EEVEE
 showing Shiny, 501st, Coruscant Guard, 212th, 41st, Commander, Captain Rex (CT-7567), and ARC Trooper side-by-side.
@@ -355,6 +358,18 @@ def poly_mask_2d(px, py, pts, feather=0.0012):
     return smoothstep(-feather, feather, sdf)
 
 
+def capsule_mask_2d(px, py, x0, y0, x1, y1, radius, feather=0.0012):
+    """Anti-aliased 2D rounded capsule/stroke SDF mask in vectorized NumPy."""
+    dx = x1 - x0
+    dy = y1 - y0
+    l2 = dx * dx + dy * dy + 1e-12
+    t = np.clip(((px - x0) * dx + (py - y0) * dy) / l2, 0.0, 1.0)
+    qx = x0 + t * dx
+    qy = y0 + t * dy
+    dist = np.sqrt((px - qx) ** 2 + (py - qy) ** 2)
+    return 1.0 - smoothstep(radius - feather, radius + feather, dist)
+
+
 def tally_cluster_2d(coord_along, coord_across, centers_along, half_w, across_lo, across_hi,
                      slash=True, feather=0.0009):
     """Draws crisp Captain Rex 5-kill tally marks (4 crisp bars + optional diagonal 5th strike-through)."""
@@ -593,24 +608,148 @@ def build_all_masks():
     hm_arc_rear = soft_band(ahx, 0.018, 0.040, 0.0020) * soft_band(hy, 1.585, 1.750, 0.0025) * smoothstep(-0.050, -0.070, hz)
     hm_arc = np.clip(np.maximum.reduce([hm_arc_crest, hm_arc_cheeks, hm_arc_chin, hm_arc_mid, hm_arc_rear]), 0.0, 1.0) * h_valid
 
+    # 9. Commander Cody (CC-2224 — 212th Attack Battalion / Recon Marshal Commander!):
+    #    Iconic bold forehead brow band + twin vertical forehead bars + horseshoe cheek wraps + temple side stripes + rear fin!
+    hm_cody_brow = soft_band(hy, 1.696, 1.720, 0.0018) * soft_band(ahx, 0.0, 0.104, 0.0020) * smoothstep(0.014, 0.030, hz)
+    # Vertical forehead bars rising cleanly above the brow band (center gap + twin bars + crown crest)
+    hm_cody_bars = soft_band(ahx, 0.011, 0.032, 0.0016) * soft_band(hy, 1.716, 1.786, 0.0020) * smoothstep(0.018, 0.036, hz)
+    hm_cody_fin = soft_band(ahx, 0.0, 0.019, 0.0018) * smoothstep(1.744, 1.752, hy) * (1.0 - smoothstep(0.025, 0.045, hz))
+    # Iconic horseshoe cheek wraps: outer U-band framing the white recessed cheek center!
+    cody_cheek_outer = soft_band(ahx, 0.050, 0.112, 0.0020) * soft_band(hy, 1.564, 1.656, 0.0020) * smoothstep(0.010, 0.028, hz)
+    cody_cheek_hole = soft_band(ahx, 0.068, 0.095, 0.0020) * soft_band(hy, 1.584, 1.632, 0.0020)
+    hm_cody_cheek = np.clip(cody_cheek_outer * (1.0 - cody_cheek_hole * 0.96), 0.0, 1.0)
+    hm_cody_temple = soft_band(hy, 1.662, 1.694, 0.0020) * soft_band(hz, -0.072, 0.024, 0.0025) * smoothstep(0.068, 0.082, ahx)
+    hm_cody_rear = soft_band(ahx, 0.0, 0.034, 0.0020) * soft_band(hy, 1.580, 1.740, 0.0025) * smoothstep(-0.048, -0.068, hz)
+    hm_cody = np.clip(np.maximum.reduce([
+        hm_cody_brow, hm_cody_bars, hm_cody_fin, hm_cody_cheek, hm_cody_temple, hm_cody_rear
+    ]), 0.0, 1.0) * h_valid
+
+    # 10. ARC Fives (CT-5555 — Rishi-Eel Crest + Twin Angular Forehead & Cheek Streaks + Fin Trim!):
+    #     Iconic sweeping angled forehead streaks evoking his Rishi Eel tattoo, bold fin trim,
+    #     forward-slashed cheek daggers, and sharp chin fangs!
+    fives_u = ahx
+    fives_v = (hy - 1.698) + np.maximum(0.0, 0.105 - hz) * 0.20
+    fives_front = smoothstep(0.018, 0.036, hz) * soft_band(hy, 1.696, 1.805, 0.0020)
+    # Primary sweeping outer Rishi-eel forehead streak (crisp angled talon sweeping from brow up across dome)
+    fives_streak_outer = poly_mask_2d(fives_u, fives_v, [
+        (0.014, 0.004),
+        (0.032, 0.004),
+        (0.082, 0.056),
+        (0.094, 0.078),
+        (0.074, 0.084),
+        (0.058, 0.058),
+    ], feather=0.0012) * fives_front
+    # Inner parallel Rishi-eel forehead streak flanking the center white ridge
+    fives_streak_inner = poly_mask_2d(fives_u, fives_v, [
+        (0.004, 0.012),
+        (0.016, 0.016),
+        (0.042, 0.066),
+        (0.034, 0.088),
+        (0.022, 0.086),
+        (0.024, 0.056),
+    ], feather=0.0011) * fives_front
+    hm_fives_fin = soft_band(ahx, 0.0, 0.022, 0.0018) * smoothstep(1.738, 1.748, hy)
+    # Angular forward-sweeping cheek dagger streaks flanking the T-visor
+    fives_cheek_top = 1.612 + np.clip((ahx - 0.046) * 0.88, 0.0, 0.056)
+    fives_cheek_bot = 1.564 + np.clip((ahx - 0.046) * 0.62, 0.0, 0.038)
+    hm_fives_cheeks = (
+        soft_band(ahx, 0.046, 0.114, 0.0020)
+        * smoothstep(fives_cheek_bot - 0.0020, fives_cheek_bot + 0.0020, hy)
+        * (1.0 - smoothstep(fives_cheek_top - 0.0020, fives_cheek_top + 0.0020, hy))
+        * smoothstep(0.006, 0.024, hz)
+    )
+    hm_fives_chin = soft_band(ahx, 0.020, 0.052, 0.0018) * soft_band(hy, 1.534, 1.578, 0.0020) * smoothstep(0.076, 0.092, hz)
+    hm_fives_rear = soft_band(ahx, 0.014, 0.044, 0.0020) * soft_band(hy, 1.585, 1.760, 0.0025) * smoothstep(-0.045, -0.065, hz)
+    hm_fives = np.clip(np.maximum.reduce([
+        fives_streak_outer, fives_streak_inner, hm_fives_fin, hm_fives_cheeks, hm_fives_chin, hm_fives_rear
+    ]), 0.0, 1.0) * h_valid
+
+    # 11. ARC Echo (CT-1409 — Sleek Fin + Visor-Brow Chevron + Jaw Stripes!):
+    #     Crisp downward-dipping V-chevron right over the visor brow, sleek mohawk crest,
+    #     sharp lower jaw stripes tracing the breathing tubes, and clean temple accents!
+    hm_echo_fin = soft_band(ahx, 0.0, 0.018, 0.0016) * smoothstep(1.738, 1.746, hy)
+    echo_chev_y = 1.702 + ahx * 0.42
+    hm_echo_brow = (
+        soft_band(hy - echo_chev_y, 0.0, 0.024, 0.0018)
+        * soft_band(ahx, 0.0, 0.092, 0.0020)
+        * smoothstep(0.018, 0.036, hz)
+    )
+    # Crisp secondary upper brow notch chevron echoing the lower V
+    hm_echo_brow2 = (
+        soft_band(hy - (echo_chev_y + 0.032), 0.0, 0.012, 0.0016)
+        * soft_band(ahx, 0.020, 0.078, 0.0020)
+        * smoothstep(0.022, 0.038, hz)
+    )
+    # Iconic bold jaw stripes along lower cheek tubes + upper recessed cheek trim
+    hm_echo_jaw = soft_band(hy, 1.542, 1.588, 0.0020) * soft_band(ahx, 0.034, 0.098, 0.0020) * smoothstep(0.032, 0.050, hz)
+    hm_echo_cheek_line = soft_band(hy, 1.622, 1.644, 0.0018) * soft_band(ahx, 0.062, 0.112, 0.0020) * smoothstep(-0.010, 0.015, hz)
+    hm_echo_rear = soft_band(ahx, 0.0, 0.028, 0.0020) * soft_band(hy, 1.590, 1.740, 0.0025) * smoothstep(-0.052, -0.070, hz)
+    hm_echo = np.clip(np.maximum.reduce([
+        hm_echo_fin, hm_echo_brow, hm_echo_brow2, hm_echo_jaw, hm_echo_cheek_line, hm_echo_rear
+    ]), 0.0, 1.0) * h_valid
+
+    # 12. 501st Siege Veteran (Ahsoka / 332nd Company Mandalore War-Paint!):
+    #     Bold tapered Togruta-style forehead/dome war-paint crest with sharp white center diamond,
+    #     sweeping angular cheek flashes flanking the visor, and full painted upper dome & rear!
+    siege_u = ahx
+    siege_v = (hy - 1.696) + np.maximum(0.0, 0.110 - hz) * 0.18
+    siege_front = smoothstep(-0.045, -0.015, hz) * smoothstep(1.694, 1.702, hy)
+    # Wide sweeping 332nd forehead & crown war-paint tapering sharply to a crisp point at the brow center!
+    siege_crown_poly = poly_mask_2d(siege_u, siege_v, [
+        (0.000, 0.006),
+        (0.024, 0.022),
+        (0.068, 0.010),
+        (0.112, 0.028),
+        (0.122, 0.135),
+        (0.000, 0.145),
+    ], feather=0.0016) * siege_front
+    # Crisp iconic white forehead diamond / Togruta chevron cutout right above the brow center!
+    siege_diamond = poly_mask_2d(siege_u, siege_v, [
+        (0.000, 0.016),
+        (0.020, 0.040),
+        (0.000, 0.064),
+        (-0.020, 0.040),
+    ], feather=0.0012) * smoothstep(0.040, 0.058, hz)
+    hm_siege_crest = np.clip(siege_crown_poly * (1.0 - siege_diamond * 0.98), 0.0, 1.0)
+    # Bold swept Togruta cheek flashes framing the T-visor & sweeping down the outer cheeks
+    siege_cheek_top = 1.648 - np.clip((ahx - 0.052) * 0.25, 0.0, 0.020)
+    siege_cheek_bot = 1.552 + np.clip((0.104 - ahx) * 0.65, 0.0, 0.036)
+    hm_siege_cheeks = (
+        soft_band(ahx, 0.048, 0.116, 0.0020)
+        * smoothstep(siege_cheek_bot - 0.0020, siege_cheek_bot + 0.0020, hy)
+        * (1.0 - smoothstep(siege_cheek_top - 0.0020, siege_cheek_top + 0.0020, hy))
+        * smoothstep(0.008, 0.026, hz)
+    )
+    hm_siege_rear = soft_band(ahx, 0.0, 0.072, 0.0025) * smoothstep(1.620, 1.635, hy) * smoothstep(-0.030, -0.052, hz)
+    hm_siege = np.clip(np.maximum.reduce([hm_siege_crest, hm_siege_cheeks, hm_siege_rear]), 0.0, 1.0) * h_valid
+
     hm_a = np.stack([
         dilate_mask(hm_501, h_cov, 5),
         dilate_mask(hm_shock, h_cov, 5),
         dilate_mask(hm_212, h_cov, 5),
         dilate_mask(hm_41, h_cov, 5),
     ], axis=2)
-    # Clamp Alpha channel (ARC) >= 1/255 so Godot's fix_alpha_border never modifies RGB (Cmd/Wolf/Rex)!
+    # Clamp Alpha channel (ARC / Siege Vet) >= 1/255 so Godot's fix_alpha_border never modifies RGB!
     hm_b = np.stack([
         dilate_mask(hm_cmd, h_cov, 5),
         dilate_mask(hm_wolf, h_cov, 5),
         dilate_mask(hm_rex, h_cov, 5),
         np.clip(dilate_mask(hm_arc, h_cov, 5), 1.0 / 255.0, 1.0),
     ], axis=2)
+    hm_c = np.stack([
+        dilate_mask(hm_cody, h_cov, 5),
+        dilate_mask(hm_fives, h_cov, 5),
+        dilate_mask(hm_echo, h_cov, 5),
+        np.clip(dilate_mask(hm_siege, h_cov, 5), 1.0 / 255.0, 1.0),
+    ], axis=2)
     Image.fromarray((np.clip(hm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_helmet_masks_a.png"), optimize=True
     )
     Image.fromarray((np.clip(hm_b, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_helmet_masks_b.png"), optimize=True
+    )
+    Image.fromarray((np.clip(hm_c, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_helmet_masks_c.png"), optimize=True
     )
 
     # -----------------------------------------------------------------------
@@ -725,6 +864,95 @@ def build_all_masks():
         tm_arc_chev1, tm_arc_chev2, tm_arc_back, tm_arc_pauld, tm_arc_bicep, tm_arc_fore
     ]), 0.0, 1.0) * t_valid
 
+    # 9. Commander Cody (CC-2224 — 212th Recon) Torso:
+    #    Iconic thick upper chest collar stripe + twin pectoral recon blocks + painted shoulder domes + dual forearm cuffs!
+    tm_cody_collar = chest_front * soft_band(by, 1.372, 1.448, 0.0025) * soft_band(abx, 0.0, 0.172, 0.0028)
+    tm_cody_pec = chest_front * soft_band(by, 1.298, 1.350, 0.0024) * soft_band(abx, 0.058, 0.132, 0.0025)
+    tm_cody_back = chest_back * np.maximum(
+        soft_band(by, 1.365, 1.455, 0.0028) * soft_band(abx, 0.0, 0.165, 0.003),
+        soft_band(abx, 0.0, 0.036, 0.0025) * soft_band(by, 1.215, 1.375, 0.0028),
+    )
+    tm_cody_pauld = pauldron_zone * smoothstep(1.344, 1.354, by)
+    tm_cody_bicep = bicep_zone * soft_band(abx, 0.368, 0.418, 0.0024)
+    tm_cody_cuffs = forearm_zone * np.maximum(
+        soft_band(abx, 0.448, 0.486, 0.0022),
+        soft_band(abx, 0.526, 0.578, 0.0022),
+    )
+    tm_cody = np.clip(np.maximum.reduce([
+        tm_cody_collar, tm_cody_pec, tm_cody_back, tm_cody_pauld, tm_cody_bicep, tm_cody_cuffs
+    ]), 0.0, 1.0) * t_valid
+
+    # 10. ARC Fives (CT-5555) Torso:
+    #     Broad steep-angled ARC chest chevrons with crisp white center divider + twin bicep stripes + shoulder trim!
+    fives_v1 = 1.295 + abx * 0.72
+    fives_v2 = 1.224 + abx * 0.72
+    tm_fives_c1 = chest_front * soft_band(by - fives_v1, 0.0, 0.056, 0.0024) * soft_band(abx, 0.012, 0.172, 0.0024) * (1.0 - smoothstep(1.452, 1.460, by))
+    tm_fives_c2 = chest_front * soft_band(by - fives_v2, 0.0, 0.034, 0.0022) * soft_band(abx, 0.012, 0.156, 0.0024) * (1.0 - smoothstep(1.430, 1.440, by))
+    tm_fives_back = chest_back * soft_band(abx, 0.018, 0.072, 0.0024) * soft_band(by, 1.215, 1.455, 0.0028)
+    tm_fives_pauld = pauldron_zone * np.maximum(soft_band(by, 1.385, 1.445, 0.0024), soft_band(by, 1.326, 1.352, 0.0022))
+    tm_fives_bicep = bicep_zone * np.maximum(
+        soft_band(abx, 0.354, 0.384, 0.0022),
+        soft_band(abx, 0.408, 0.440, 0.0022),
+    )
+    tm_fives_fore = forearm_zone * soft_band(abx, 0.468, 0.562, 0.0024)
+    tm_fives = np.clip(np.maximum.reduce([
+        tm_fives_c1, tm_fives_c2, tm_fives_back, tm_fives_pauld, tm_fives_bicep, tm_fives_fore
+    ]), 0.0, 1.0) * t_valid
+
+    # 11. ARC Echo (CT-1409 — Iconic Handprint!) Torso:
+    #     Unmistakable bold 5-finger handprint emblem slapped onto the RIGHT chestplate (bx < 0 in Clone model space!)
+    #     plus crisp shoulder stripes, sleek wrist gauntlets, and back trim!
+    # Right chest center around (bx=-0.084, by=1.345), slightly angled organically like Rex's handprint in "Rookies"!
+    hx_c, hy_c = -0.084, 1.342
+    ang_h = math.radians(-14.0)
+    ch_a, sh_a = math.cos(ang_h), math.sin(ang_h)
+    # Local handprint coords: u > 0 toward sternum (thumb side for right-hand print on Echo's right chest!), v > 0 upward
+    hp_u = (bx - hx_c) * ch_a - (by - hy_c) * sh_a
+    hp_v = (bx - hx_c) * sh_a + (by - hy_c) * ch_a
+    # Organic rounded palm polygon
+    hp_palm = poly_mask_2d(hp_u, hp_v, [
+        (-0.025, -0.036),
+        (0.018, -0.038),
+        (0.028, -0.012),
+        (0.024, 0.016),
+        (-0.024, 0.014),
+        (-0.028, -0.014),
+    ], feather=0.0018)
+    # 4 splayed anatomical fingers (pinky on outer -u side -> index on inner +u side) + angled thumb on +u sternum side!
+    hp_pinky = capsule_mask_2d(hp_u, hp_v, -0.023, 0.008, -0.035, 0.044, 0.0062, feather=0.0014)
+    hp_ring  = capsule_mask_2d(hp_u, hp_v, -0.009, 0.012, -0.015, 0.062, 0.0068, feather=0.0014)
+    hp_mid   = capsule_mask_2d(hp_u, hp_v,  0.006, 0.013,  0.006, 0.068, 0.0070, feather=0.0014)
+    hp_index = capsule_mask_2d(hp_u, hp_v,  0.020, 0.010,  0.028, 0.058, 0.0068, feather=0.0014)
+    hp_thumb = capsule_mask_2d(hp_u, hp_v,  0.020, -0.018, 0.052, 0.004, 0.0074, feather=0.0014)
+    # Subtle heel-of-palm pad for unmistakably crisp palm silhouette
+    hp_heel = capsule_mask_2d(hp_u, hp_v, -0.010, -0.028, 0.010, -0.030, 0.014, feather=0.0018)
+    tm_echo_hand = chest_front * np.clip(np.maximum.reduce([
+        hp_palm, hp_heel, hp_pinky, hp_ring, hp_mid, hp_index, hp_thumb
+    ]), 0.0, 1.0) * smoothstep(0.045, 0.068, bz)
+    # Crisp shoulder stripes, bicep accent, forearm gauntlet cuffs & back plates (keeping left chest clean white so handprint pops!)
+    tm_echo_pauld = pauldron_zone * np.maximum(soft_band(abx, 0.195, 0.232, 0.0022), soft_band(abx, 0.252, 0.288, 0.0022))
+    tm_echo_bicep = bicep_zone * soft_band(abx, 0.376, 0.424, 0.0022)
+    tm_echo_fore = forearm_zone * soft_band(abx, 0.454, 0.566, 0.0024)
+    tm_echo_back = chest_back * soft_band(abx, 0.042, 0.098, 0.0025) * soft_band(by, 1.225, 1.448, 0.0028)
+    tm_echo = np.clip(np.maximum.reduce([
+        tm_echo_hand, tm_echo_pauld, tm_echo_bicep, tm_echo_fore, tm_echo_back
+    ]), 0.0, 1.0) * t_valid
+
+    # 12. 501st Siege Veteran (Ahsoka / 332nd Mandalore) Torso:
+    #     Rugged twin-stripe heavy chest + full solid shoulder caps + rugged bicep wraps + FULL painted vambraces!
+    tm_siege_chest = chest_front * np.maximum(
+        soft_band(abx, 0.014, 0.056, 0.0024) * soft_band(by, 1.208, 1.452, 0.0026),
+        soft_band(abx, 0.076, 0.126, 0.0024) * soft_band(by, 1.268, 1.442, 0.0026),
+    )
+    tm_siege_back = chest_back * soft_band(abx, 0.016, 0.068, 0.0025) * soft_band(by, 1.215, 1.455, 0.0028)
+    tm_siege_pauld = pauldron_zone
+    tm_siege_bicep = bicep_zone * soft_band(abx, 0.352, 0.448, 0.0025)
+    # Full painted vambraces across the entire forearm gauntlet plates!
+    tm_siege_fore = forearm_zone * soft_band(abx, 0.432, 0.610, 0.0026)
+    tm_siege = np.clip(np.maximum.reduce([
+        tm_siege_chest, tm_siege_back, tm_siege_pauld, tm_siege_bicep, tm_siege_fore
+    ]), 0.0, 1.0) * t_valid
+
     tm_a = np.stack([
         dilate_mask(tm_501, b_cov, 5),
         dilate_mask(tm_shock, b_cov, 5),
@@ -737,11 +965,20 @@ def build_all_masks():
         dilate_mask(tm_rex, b_cov, 5),
         np.clip(dilate_mask(tm_arc, b_cov, 5), 1.0 / 255.0, 1.0),
     ], axis=2)
+    tm_c = np.stack([
+        dilate_mask(tm_cody, b_cov, 5),
+        dilate_mask(tm_fives, b_cov, 5),
+        dilate_mask(tm_echo, b_cov, 5),
+        np.clip(dilate_mask(tm_siege, b_cov, 5), 1.0 / 255.0, 1.0),
+    ], axis=2)
     Image.fromarray((np.clip(tm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_torso_masks_a.png"), optimize=True
     )
     Image.fromarray((np.clip(tm_b, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_torso_masks_b.png"), optimize=True
+    )
+    Image.fromarray((np.clip(tm_c, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_torso_masks_c.png"), optimize=True
     )
 
     # -----------------------------------------------------------------------
@@ -827,6 +1064,53 @@ def build_all_masks():
     ) * soft_band(by, 0.150, 0.448, 0.0025) * smoothstep(0.004, 0.024, bz)
     lm_arc = np.clip(np.maximum.reduce([lm_arc_thigh, lm_arc_knee, lm_arc_shin]), 0.0, 1.0) * l_valid
 
+    # 9. Commander Cody (212th Recon) Legs:
+    #    Iconic outer thigh stripes + painted knee rim border + bold twin front-shin bars!
+    lm_cody_thigh = thigh_zone * soft_band(abx, 0.136, 0.186, 0.0024) * soft_band(by, 0.585, 0.855, 0.0025) * smoothstep(-0.025, 0.005, bz)
+    lm_cody_knee_out = knee_zone * soft_band(by, 0.474, 0.566, 0.0024)
+    lm_cody_knee_in = knee_zone * soft_band(by, 0.498, 0.542, 0.0022) * soft_band(np.abs(abx - 0.140), 0.0, 0.022, 0.0020)
+    lm_cody_knee = np.clip(lm_cody_knee_out * (1.0 - lm_cody_knee_in * 0.92), 0.0, 1.0)
+    lm_cody_shin = shin_zone * np.maximum(
+        soft_band(np.abs(abx - 0.130), 0.0, 0.015, 0.0020),
+        soft_band(np.abs(abx - 0.178), 0.0, 0.017, 0.0020),
+    ) * soft_band(by, 0.155, 0.445, 0.0025) * smoothstep(0.010, 0.028, bz)
+    lm_cody = np.clip(np.maximum.reduce([lm_cody_thigh, lm_cody_knee, lm_cody_shin]), 0.0, 1.0) * l_valid
+
+    # 10. ARC Fives (CT-5555) Legs:
+    #     Dual angled leg stripes down front thighs + sculpted sharp V-chevron knee pads + twin tapered shin stripes!
+    lm_fives_thigh = thigh_zone * np.maximum(
+        soft_band(abx, 0.092, 0.118, 0.0022),
+        soft_band(abx, 0.138, 0.168, 0.0022),
+    ) * soft_band(by, 0.580, 0.862, 0.0025) * smoothstep(0.006, 0.024, bz)
+    # Sculpted upward-pointing V-chevron across the kneecap!
+    fives_knee_v = 0.515 - np.abs(abx - 0.142) * 0.65
+    lm_fives_knee = knee_zone * soft_band(by - fives_knee_v, -0.022, 0.032, 0.0022)
+    fives_shin_off = np.clip((by - 0.16) * 0.035, 0.0, 0.014)
+    lm_fives_shin = shin_zone * np.maximum(
+        soft_band(np.abs(abx - (0.128 - fives_shin_off)), 0.0, 0.014, 0.0020),
+        soft_band(np.abs(abx - (0.180 + fives_shin_off)), 0.0, 0.016, 0.0020),
+    ) * soft_band(by, 0.152, 0.450, 0.0025) * smoothstep(0.004, 0.022, bz)
+    lm_fives = np.clip(np.maximum.reduce([lm_fives_thigh, lm_fives_knee, lm_fives_shin]), 0.0, 1.0) * l_valid
+
+    # 11. ARC Echo (CT-1409) Legs:
+    #     Bold wrap-around thigh bands + solid painted knees + bold full front shin guards!
+    lm_echo_thigh = thigh_zone * np.maximum(
+        soft_band(by, 0.630, 0.668, 0.0022),
+        soft_band(by, 0.728, 0.766, 0.0022),
+    )
+    lm_echo_knee = knee_zone * soft_band(by, 0.474, 0.562, 0.0024)
+    lm_echo_shin = shin_zone * soft_band(by, 0.150, 0.452, 0.0025) * smoothstep(-0.005, 0.018, bz)
+    lm_echo = np.clip(np.maximum.reduce([lm_echo_thigh, lm_echo_knee, lm_echo_shin]), 0.0, 1.0) * l_valid
+
+    # 12. 501st Siege Veteran (Ahsoka / 332nd) Legs:
+    #     Bold thigh flank armor stripes + continuous knee-to-ankle greave armor paint!
+    lm_siege_thigh = thigh_zone * soft_band(abx, 0.118, 0.172, 0.0024) * soft_band(by, 0.578, 0.865, 0.0025) * smoothstep(0.008, 0.026, bz)
+    lm_siege_greave = np.maximum(
+        knee_zone * soft_band(by, 0.450, 0.572, 0.0024),
+        shin_zone * soft_band(by, 0.135, 0.468, 0.0025),
+    ) * smoothstep(-0.028, 0.005, bz)
+    lm_siege = np.clip(np.maximum(lm_siege_thigh, lm_siege_greave), 0.0, 1.0) * l_valid
+
     lm_a = np.stack([
         dilate_mask(lm_501, b_cov, 5),
         dilate_mask(lm_shock, b_cov, 5),
@@ -839,14 +1123,23 @@ def build_all_masks():
         dilate_mask(lm_rex, b_cov, 5),
         np.clip(dilate_mask(lm_arc, b_cov, 5), 1.0 / 255.0, 1.0),
     ], axis=2)
+    lm_c = np.stack([
+        dilate_mask(lm_cody, b_cov, 5),
+        dilate_mask(lm_fives, b_cov, 5),
+        dilate_mask(lm_echo, b_cov, 5),
+        np.clip(dilate_mask(lm_siege, b_cov, 5), 1.0 / 255.0, 1.0),
+    ], axis=2)
     Image.fromarray((np.clip(lm_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_legs_masks_a.png"), optimize=True
     )
     Image.fromarray((np.clip(lm_b, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
         os.path.join(OUT_DIR, "clone_legs_masks_b.png"), optimize=True
     )
+    Image.fromarray((np.clip(lm_c, 0.0, 1.0) * 255.0).astype(np.uint8), "RGBA").save(
+        os.path.join(OUT_DIR, "clone_legs_masks_c.png"), optimize=True
+    )
 
-    print("[Markings] Saved all 10 Battlefront II modular textures to:", OUT_DIR)
+    print("[Markings] Saved all 13 Battlefront II modular textures to:", OUT_DIR)
     for fn in sorted(os.listdir(OUT_DIR)):
         fp = os.path.join(OUT_DIR, fn)
         print(f"  {fn:34s} {os.path.getsize(fp)/1024.0:7.1f} KB")
@@ -916,19 +1209,26 @@ def render_legions_audit_sheet():
     pw_h = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_wear.png")).convert("RGBA"), np.float32) / 255.0
     hm_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_masks_a.png")).convert("RGBA"), np.float32) / 255.0
     hm_b = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    hm_c = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_helmet_masks_c.png")).convert("RGBA"), np.float32) / 255.0
     tm_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_torso_masks_a.png")).convert("RGBA"), np.float32) / 255.0
     tm_b = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_torso_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    tm_c = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_torso_masks_c.png")).convert("RGBA"), np.float32) / 255.0
     lm_a = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_legs_masks_a.png")).convert("RGBA"), np.float32) / 255.0
     lm_b = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_legs_masks_b.png")).convert("RGBA"), np.float32) / 255.0
+    lm_c = np.asarray(Image.open(os.path.join(OUT_DIR, "clone_legs_masks_c.png")).convert("RGBA"), np.float32) / 255.0
 
-    def get_m(ma, mb, idx):
+    def get_m(ma, mb, mc, idx):
         if idx == 0:
             return np.zeros((RES, RES), np.float32)
         if idx <= 4:
             return ma[:, :, idx - 1]
-        if idx == 8:
-            return np.clip((mb[:, :, 3] - 0.01) / 0.99, 0.0, 1.0)
-        return mb[:, :, idx - 5]
+        if idx <= 8:
+            if idx == 8:
+                return np.clip((mb[:, :, 3] - 0.01) / 0.99, 0.0, 1.0)
+            return mb[:, :, idx - 5]
+        if idx == 12:
+            return np.clip((mc[:, :, 3] - 0.01) / 0.99, 0.0, 1.0)
+        return mc[:, :, idx - 9]
 
     def paint_layer(base, mask, col_rgb, wear, paintable):
         # Battlefront II realistic weathered paint: multiply-preserve AO crevices + crisp edge chips!
@@ -976,9 +1276,9 @@ def render_legions_audit_sheet():
     tmp_h = os.path.join(OUT_DIR, "_tmp_preview_helmet.png")
     tiles = []
     for idx_p, (title, hp, hc, tp, tc, lp, lc, is_closeup) in enumerate(presets):
-        comp_h = paint_layer(shiny_h, get_m(hm_a, hm_b, hp), hc, pw_h[:, :, 2], pw_h[:, :, 3])
-        comp_a = paint_layer(shiny_a, get_m(tm_a, tm_b, tp) * pw_a[:, :, 0], tc, pw_a[:, :, 2], pw_a[:, :, 3])
-        comp_a = paint_layer(comp_a, get_m(lm_a, lm_b, lp) * pw_a[:, :, 1], lc, pw_a[:, :, 2], pw_a[:, :, 3])
+        comp_h = paint_layer(shiny_h, get_m(hm_a, hm_b, hm_c, hp), hc, pw_h[:, :, 2], pw_h[:, :, 3])
+        comp_a = paint_layer(shiny_a, get_m(tm_a, tm_b, tm_c, tp) * pw_a[:, :, 0], tc, pw_a[:, :, 2], pw_a[:, :, 3])
+        comp_a = paint_layer(comp_a, get_m(lm_a, lm_b, lm_c, lp) * pw_a[:, :, 1], lc, pw_a[:, :, 2], pw_a[:, :, 3])
         Image.fromarray((np.clip(comp_h, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(tmp_h)
         Image.fromarray((np.clip(comp_a, 0.0, 1.0) * 255.0).astype(np.uint8), "RGB").save(tmp_a)
         swap_mat_albedo(armor_mat, tmp_a)

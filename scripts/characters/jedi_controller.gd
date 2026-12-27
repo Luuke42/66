@@ -66,7 +66,8 @@ const HEAVY_LUNGE_END := 0.42
 const LIGHT_TEMPO := 0.92
 const HEAVY_TEMPO := 0.86
 const SOFT_LOCK_STOP_DIST := 1.05
-const HEAVY_HIT_STOP := 0.07
+const JEDI_HITSTOP_SEC := 0.040
+const HEAVY_HIT_STOP := JEDI_HITSTOP_SEC
 const INPUT_BUFFER_TIME := 0.35
 const COMBO_RESET_TIME := 0.55
 
@@ -78,7 +79,7 @@ const DODGE_COOLDOWN := 0.52
 const PERFECT_DEFLECT_WINDOW := 0.22
 const DEFEND_WHIFF_LOCKOUT := 0.35
 const DEFLECT_CONE_DEG := 140.0
-const PERFECT_DEFLECT_HITSTOP := 0.035
+const PERFECT_DEFLECT_HITSTOP := JEDI_HITSTOP_SEC
 const DEFLECT_HIGH_HEIGHT := 1.45
 
 const SOFT_LOCK_RANGE := 3.6
@@ -888,8 +889,10 @@ func _soft_lock_direction() -> Vector3:
 
 
 func _on_saber_hit(_target: Node, _damage: float, _lethal: bool) -> void:
+	var is_vr := vr_rig != null and is_instance_valid(vr_rig) and XRManager.is_vr_active()
+	if not is_vr:
+		trigger_hitstop(JEDI_HITSTOP_SEC)
 	if state == JediState.ATTACK and _attack_kind == "heavy":
-		trigger_hitstop(HEAVY_HIT_STOP)
 		if camera_rig != null:
 			camera_rig.add_shake(0.4)
 
@@ -996,7 +999,7 @@ func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> S
 	if _now() - _defend_press_time <= PERFECT_DEFLECT_WINDOW:
 		_defend_whiff_lockout = 0.0
 		_ensure_saber_ignited()
-		trigger_hitstop(0.05)
+		trigger_hitstop(JEDI_HITSTOP_SEC)
 		AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), global_position + Vector3.UP * 1.2, -1.0)
 		VfxManager.spawn_spark_burst(global_position + Vector3.UP * 1.2 + get_facing_direction() * 0.45, Color(0.85, 0.95, 1.0), 14)
 		if _has_local_input() and camera_rig != null:
@@ -1314,7 +1317,7 @@ func _tick_force_stab(delta: float) -> void:
 		_stab_struck = true
 		if _stab_target != null and is_instance_valid(_stab_target) and not _stab_target.is_dead and lightsaber != null:
 			lightsaber.strike_target(_stab_target, STAB_DAMAGE, _stab_target.get_chest_position(), "stab", STAB_KNOCKBACK)
-			trigger_hitstop(0.06)
+			trigger_hitstop(JEDI_HITSTOP_SEC)
 		if force.is_holding():
 			force.release_hold(Vector3.ZERO)
 		_stab_target = null

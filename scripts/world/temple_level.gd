@@ -1600,10 +1600,13 @@ func _build_temple_environment() -> void:
 				for zmi in z_meshes:
 					var zn := String(zmi.name).to_lower()
 					var is_distant_sky := zn.contains("skyline") or zn.contains("distant") or zn.contains("cityfloor") or zn.contains("traffic") or zn.contains("cloud") or zn.contains("fx_ziggurat")
+					var is_macro_exterior := zn.contains("foundation") or zn.contains("ziggurat") or zn.contains("terrace") or zn.contains("megastructure") or zn.contains("skirt")
 					if is_distant_sky:
 						zmi.visibility_range_end = 0.0
 						zmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-					elif not (zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall") or zn.contains("hangar")):
+					elif is_macro_exterior or zn.contains("outer") or zn.contains("spire") or zn.contains("floor") or zn.contains("wall") or zn.contains("hangar"):
+						zmi.visibility_range_end = 0.0
+					else:
 						zmi.visibility_range_end = vis_end
 				loaded_zones += 1
 

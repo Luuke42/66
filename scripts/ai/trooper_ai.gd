@@ -64,6 +64,13 @@ const REGROUP_COOLDOWN := 14.0
 const REGROUP_FALLBACK_RALLY := Vector3(0.0, 0.1, 34.0)
 const FLASHLIGHT_SWEEP_MAX_DEG := 35.0
 const FLASHLIGHT_SWEEP_SPEED := 1.85
+const AIM_WINDUP_EASY_SEC := 0.50
+const AIM_WINDUP_HARD_SEC := 0.34
+const WARNING_MISS_SHOTS_NORMAL := 3
+const WARNING_MISS_SHOTS_HARD := 2
+const WARNING_MISS_RESET_SEC := 3.5
+const WARNING_MISS_OFFSET_MIN := 0.78
+const WARNING_MISS_OFFSET_MAX := 1.22
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 ## Squad-wide shared tactical state (reset cleanly between matches via reset_squad()).
@@ -198,6 +205,13 @@ var _last_scatter_time: float = -1000.0
 var _regroup_t: float = 0.0
 var _regroup_cd: float = 0.0
 var _regroup_goal: Vector3 = REGROUP_FALLBACK_RALLY
+var _aim_windup_t: float = 0.0
+var _aim_windup_total: float = 0.42
+var _aim_windup_ready: bool = false
+var _engagement_target_id: int = 0
+var _engagement_shots_fired: int = 0
+var _engagement_lost_t: float = 99.0
+var _warning_miss_side: float = 1.0
 
 
 func _ready() -> void:
@@ -298,6 +312,9 @@ func _physics_process(delta: float) -> void:
 			_release_squad_role()
 			trooper.ai_set_move(Vector3.ZERO)
 			trooper.ai_set_flashlight(false)
+			trooper.ai_set_windup(false)
+			_aim_windup_t = 0.0
+			_aim_windup_ready = false
 		return
 	if state == State.DEAD:
 		state = State.PATROL
@@ -363,8 +380,16 @@ func _tick(delta: float) -> void:
 			_drop_charge_t = maxf(_drop_charge_t - delta, 0.0)
 	if target_visible:
 		_track_time += delta
+		_engagement_lost_t = 0.0
 	else:
 		_track_time = maxf(_track_time - delta * 2.0, 0.0)
+		_engagement_lost_t += delta
+		if _engagement_lost_t >= 1.5:
+			_aim_windup_ready = false
+			_aim_windup_t = 0.0
+			trooper.ai_set_windup(false)
+		if _engagement_lost_t >= WARNING_MISS_RESET_SEC:
+			_engagement_shots_fired = 0
 
 
 ## Immediate taking-fire / ally-hit cover reflex: drops retry timer and snaps squadmates toward cover.
@@ -436,12 +461,20 @@ func _perceive() -> void:
 			best_d = score
 			best = j
 	if best != null:
-		if not target_visible:
+		var best_id := best.get_instance_id()
+		if best_id != _engagement_target_id or _engagement_lost_t >= WARNING_MISS_RESET_SEC:
+			_engagement_target_id = best_id
+			_engagement_shots_fired = 0
+			_warning_miss_side = 1.0 if _rng.randf() < 0.5 else -1.0
+		if not target_visible or best != target:
 			var diff := clampf(float(GameConfig.difficulty) / 2.0, 0.0, 1.0)
-			_react_delay = maxf(_react_delay, lerpf(0.6, 0.25, diff))
+			_react_delay = maxf(_react_delay, lerpf(0.45, 0.18, diff))
+			_aim_windup_ready = false
+			_aim_windup_t = 0.0
 			BattleDirectorScript.report_event("contact", best.global_position)
 		target = best
 		target_visible = true
+		_engagement_lost_t = 0.0
 		last_known_pos = best.global_position
 		last_seen_time = _clock
 		_callout_pos = last_known_pos
@@ -451,6 +484,11 @@ func _perceive() -> void:
 		if target != null and (not is_instance_valid(target) or _is_dead(target)):
 			_release_token()
 			target = null
+			_engagement_target_id = 0
+			_engagement_shots_fired = 0
+			_aim_windup_ready = false
+			_aim_windup_t = 0.0
+			trooper.ai_set_windup(false)
 
 
 func _detection_range_for(j: Node3D, dist: float) -> float:
@@ -489,13 +527,42 @@ func _saber_ignited(j: Node3D) -> bool:
 
 func _has_los(j: Node3D) -> bool:
 	var space := trooper.get_world_3d().direct_space_state
-	var from := trooper.global_position + Vector3.UP * 1.6
-	var to := j.global_position + Vector3.UP * 1.2
+	var from := trooper.global_position + Vector3.UP * 1.55
+	var to := j.global_position + Vector3.UP * 1.18
 	var excl: Array[RID] = [trooper.get_rid()]
 	if j is CollisionObject3D:
 		excl.append((j as CollisionObject3D).get_rid())
 	var q := PhysicsRayQueryParameters3D.create(from, to, LOS_MASK, excl)
+	q.hit_from_inside = true
+	q.hit_back_faces = true
 	return space.intersect_ray(q).is_empty()
+
+
+func _has_clear_muzzle_shot(j: Node3D) -> bool:
+	if j == null or not is_instance_valid(j):
+		return false
+	var w := trooper.get_world_3d()
+	if w == null or w.direct_space_state == null:
+		return true
+	var space := w.direct_space_state
+	var excl: Array[RID] = [trooper.get_rid()]
+	if j is CollisionObject3D:
+		excl.append((j as CollisionObject3D).get_rid())
+	var chest := trooper.get_aim_origin()
+	var muzzle := trooper.get_muzzle_position()
+	var target_pt := j.global_position + Vector3.UP * 1.15
+	# 1) Never fire if a wall separates torso from rifle muzzle.
+	if chest.distance_squared_to(muzzle) > 0.0025:
+		var q_barrel := PhysicsRayQueryParameters3D.create(chest, muzzle, 1, excl)
+		q_barrel.hit_from_inside = true
+		q_barrel.hit_back_faces = true
+		if not space.intersect_ray(q_barrel).is_empty():
+			return false
+	# 2) Verify clear world-wall LOS from rifle muzzle straight to target.
+	var q_shot := PhysicsRayQueryParameters3D.create(muzzle, target_pt, 1, excl)
+	q_shot.hit_from_inside = true
+	q_shot.hit_back_faces = true
+	return space.intersect_ray(q_shot).is_empty()
 
 
 func _refresh_actor_cache() -> void:
@@ -899,6 +966,11 @@ func _set_state(s: State) -> void:
 		if trooper != null and trooper.is_in_cover() and s != State.IN_COVER:
 			trooper.ai_exit_cover()
 	state = s
+	if s != State.ENGAGE and s != State.EVADE and s != State.IN_COVER and s != State.REGROUP:
+		_aim_windup_t = 0.0
+		_aim_windup_ready = false
+		if trooper != null:
+			trooper.ai_set_windup(false)
 	match s:
 		State.IN_COVER:
 			_cover_phase = "hide"
@@ -1351,6 +1423,9 @@ func _act_seek_cover(delta: float) -> void:
 
 
 func _act_in_cover(delta: float) -> void:
+	if target != null and not is_instance_valid(target):
+		target = null
+		target_visible = false
 	if not trooper.is_in_cover():
 		_release_anchor()
 		_cover_retry_t = 1.6
@@ -1360,33 +1435,42 @@ func _act_in_cover(delta: float) -> void:
 	_cover_phase_t -= delta
 	match _cover_phase:
 		"hide":
+			trooper.ai_set_windup(false)
 			_aim_at_point(aim_pt, false)
 			_cover_wait_t += delta
 			if _cover_phase_t <= 0.0 and (target_visible or _clock - last_seen_time < 3.5):
 				if _has_attack_token() or _cover_wait_t >= 1.35:
 					_cover_phase = "peek"
-					_cover_phase_t = _rng.randf_range(0.26, 0.38)
+					_aim_windup_total = _rng.randf_range(0.32, 0.44)
+					_cover_phase_t = _aim_windup_total
 					_cover_wait_t = 0.0
 				else:
 					_cover_phase_t = 0.25
 		"peek":
+			var peek_prog := 1.0 - clampf(_cover_phase_t / maxf(_aim_windup_total, 0.1), 0.0, 1.0)
+			trooper.ai_set_windup(true, peek_prog)
 			_aim_at_point(aim_pt, true)
 			if _cover_phase_t <= 0.0 and trooper.cover_system.peek_blend >= 0.55:
+				trooper.ai_set_windup(false)
+				_aim_windup_ready = true
 				_cover_phase = "burst"
 				_burst_left = 2 if is_split_timing_active() else _rng.randi_range(3, 5)
 				_cover_phase_t = 1.9
 				_no_los_t = 0.0
 			elif _cover_phase_t <= -0.6:
 				# Fallback if peek blend was obstructed: duck back into cover.
+				trooper.ai_set_windup(false)
 				_cover_phase = "hide"
 				_cover_phase_t = _rng.randf_range(0.75, 1.35)
 		"burst":
+			trooper.ai_set_windup(false)
 			_aim_at_point(aim_pt, true)
 			_manage_ai_sidearm()
 			if not target_visible:
 				_no_los_t += delta
 			var split_active := is_split_timing_active()
-			if (not split_active or _split_shot_delay <= 0.0) and trooper.ai_try_fire():
+			if (not split_active or _split_shot_delay <= 0.0) and target != null and is_instance_valid(target) and _has_clear_muzzle_shot(target) and trooper.ai_try_fire():
+				_on_ai_shot_fired()
 				_burst_left -= 1
 				if split_active and _burst_left > 0:
 					_split_shot_delay = _rng.randf_range(0.10, 0.24)
@@ -1451,9 +1535,10 @@ func _act_engage(delta: float) -> void:
 			_strafe_sign = -_strafe_sign
 			move = -side * 0.45
 	if move.length_squared() > 0.001:
-		_steer(move.normalized(), squad_role == SquadRole.FLANKER and d > 12.0 and _is_inside_jedi_front_cone(target))
+		var windup_slow := 0.22 if _aim_windup_t > 0.0 else 1.0
+		_steer(move.normalized(), (squad_role == SquadRole.FLANKER and d > 12.0 and _is_inside_jedi_front_cone(target) and _aim_windup_t <= 0.0), windup_slow)
 	_aim_at_point(_aim_point(target), true)
-	_fire_bursts()
+	_fire_bursts(delta)
 
 
 func _act_evade(delta: float) -> void:
@@ -1473,7 +1558,7 @@ func _act_evade(delta: float) -> void:
 			_roll_cd = ROLL_COOLDOWN + _rng.randf_range(0.0, 0.8)
 	_aim_at_point(_aim_point(target), true)
 	_steer((-dir + Vector3.UP.cross(dir) * _strafe_sign * 0.4).normalized(), false)
-	_fire_bursts()
+	_fire_bursts(delta)
 	if d > EVADE_EXIT_RANGE:
 		_set_state(State.ENGAGE)
 
@@ -1496,32 +1581,75 @@ func _act_regroup(_delta: float) -> void:
 	var arrived := _move_to(_regroup_goal, false, 3.8, 0.92)
 	if target != null and is_instance_valid(target) and not _is_dead(target):
 		_aim_at_point(_aim_point(target), true)
-		_fire_bursts()
+		_fire_bursts(_delta)
 	else:
+		trooper.ai_set_windup(false)
 		_aim_at_point(last_known_pos + Vector3.UP * 1.2, false)
 	if arrived or _regroup_t <= 0.0 or _count_nearby_allies(trooper.global_position, 6.5) >= 2:
 		_regroup_t = 0.0
 		_set_state(State.ENGAGE if target != null else State.PATROL)
 
 
-func _fire_bursts() -> void:
+func _warning_miss_quota() -> int:
+	return WARNING_MISS_SHOTS_HARD if GameConfig.difficulty >= 2 else WARNING_MISS_SHOTS_NORMAL
+
+
+func is_warning_miss_active() -> bool:
+	return _engagement_shots_fired < _warning_miss_quota()
+
+
+func is_aim_winding_up() -> bool:
+	return _aim_windup_t > 0.0
+
+
+func get_engagement_shots_fired() -> int:
+	return _engagement_shots_fired
+
+
+func _on_ai_shot_fired() -> void:
+	_engagement_shots_fired += 1
+	# Alternate left/right warning tracer streaks past the Jedi's shoulders on opening shots.
+	_warning_miss_side = -_warning_miss_side
+
+
+func _fire_bursts(delta: float = 0.016) -> void:
 	_manage_ai_sidearm()
 	if _burst_cd > 0.0 or _react_delay > 0.0:
+		trooper.ai_set_windup(false)
 		return
 	if not _force_rescue_active and not _has_attack_token():
+		trooper.ai_set_windup(false)
 		return
+	if not target_visible or target == null or not is_instance_valid(target):
+		trooper.ai_set_windup(false)
+		return
+	# Visible aiming wind-up telegraph before opening fire: clone plants & shoulders DC-15S into ADS!
+	if not _aim_windup_ready:
+		if _aim_windup_t <= 0.0:
+			var diff := clampf(float(GameConfig.difficulty) / 2.0, 0.0, 1.0)
+			_aim_windup_total = lerpf(AIM_WINDUP_EASY_SEC, AIM_WINDUP_HARD_SEC, diff) + _rng.randf_range(-0.04, 0.06)
+			_aim_windup_t = _aim_windup_total
+		_aim_windup_t = maxf(0.0, _aim_windup_t - delta)
+		var prog := 1.0 - clampf(_aim_windup_t / maxf(_aim_windup_total, 0.1), 0.0, 1.0)
+		trooper.ai_set_windup(true, prog)
+		if _aim_windup_t > 0.0:
+			return
+		_aim_windup_ready = true
+		trooper.ai_set_windup(false)
 	var split_active := is_split_timing_active()
 	if _burst_left <= 0:
 		_burst_left = 2 if split_active else _rng.randi_range(3, 5)
-	if not target_visible:
-		return
 	if split_active and _split_shot_delay > 0.0:
 		return
+	if not _has_clear_muzzle_shot(target):
+		return
 	if trooper.ai_try_fire():
+		_on_ai_shot_fired()
 		_burst_left -= 1
 		if split_active and _burst_left > 0:
 			_split_shot_delay = _rng.randf_range(0.10, 0.24)
 		elif _burst_left <= 0:
+			_aim_windup_ready = false
 			if split_active:
 				_burst_cd = _rng.randf_range(0.28, 0.92)
 			else:
@@ -1536,6 +1664,17 @@ func _aim_point(t: Node3D) -> Vector3:
 		vel = (t as CharacterBody3D).velocity
 	# Imperfect lead (troopers under-lead fast Jedi).
 	chest += vel * (d / BOLT_SPEED_GUESS) * 0.7
+	# First 2-3 shots of every fresh engagement purposefully streak visibly past the Jedi's shoulder
+	# so the player clearly sees/hears where enemy fire is coming from instead of taking cheap blind hits!
+	if is_warning_miss_active():
+		var to_j := chest - trooper.global_position
+		to_j.y = 0.0
+		var fwd_xz := to_j.normalized() if to_j.length_squared() > 0.001 else Vector3.FORWARD
+		var side_xz := Vector3.UP.cross(fwd_xz).normalized()
+		var miss_mag := lerpf(WARNING_MISS_OFFSET_MAX, WARNING_MISS_OFFSET_MIN, clampf(float(_engagement_shots_fired) / float(max(_warning_miss_quota(), 1)), 0.0, 1.0))
+		chest += side_xz * (_warning_miss_side * miss_mag) + Vector3.UP * (0.18 if (_engagement_shots_fired % 2) == 0 else -0.10)
+		trooper.ai_spread_deg = 0.65 # Tight enough that the warning bolt stays clearly beside the Jedi rather than drifting onto them!
+		return chest
 	var speed_pen := clampf(vel.length() / 8.0, 0.0, 1.0) * 1.2
 	trooper.ai_spread_deg = lerpf(3.6, 1.3, clampf(_track_time / 2.5, 0.0, 1.0)) + d * 0.035 + speed_pen
 	return chest

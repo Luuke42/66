@@ -820,12 +820,12 @@ func is_alive() -> bool:
 	return not is_dead
 
 
-func trigger_hitstop(duration: float = 0.045) -> void:
+func trigger_hitstop(duration: float = 0.040) -> void:
 	if duration <= 0.0:
 		return
 	if _hitstop_timer <= 0.0 and anim_player != null:
 		_anim_speed_before_hitstop = anim_player.speed_scale
-		anim_player.speed_scale = 0.02
+		anim_player.speed_scale = 0.0
 	_hitstop_timer = maxf(_hitstop_timer, duration)
 
 

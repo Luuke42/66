@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 // Battlefront II (2017) Modular Phase II Clone Trooper Plastoid Armor & Helmet Shader.
-// Independently paints Helmet, Torso & Legs with 8 marking patterns + Shiny White / 8 Legion colors,
+// Independently paints Helmet, Torso & Legs with 12 marking patterns + Shiny White / 8 Legion colors,
 // preserving crevice AO, normal-mapped panel lines, edge paint-chipping, and ceramic clearcoat sheen.
 
 uniform bool is_helmet = false;
@@ -12,13 +12,19 @@ uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D orm_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D part_wear_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 
-// Packed 4-channel marking masks (A: 1=501st, 2=Shock, 3=212th, 4=41st; B: 5=Commander, 6=Heavy/Wolfpack, 7=Captain Rex, 8=ARC Trooper)
+// Packed 4-channel marking masks:
+//   A: 1=501st, 2=Shock, 3=212th, 4=41st
+//   B: 5=Commander, 6=Heavy/Wolfpack, 7=Captain Rex, 8=ARC Trooper
+//   C: 9=Commander Cody, 10=ARC Fives, 11=ARC Echo, 12=501st Siege Veteran
 uniform sampler2D torso_or_helmet_masks_a : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform sampler2D torso_or_helmet_masks_b : hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform sampler2D torso_or_helmet_masks_c : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform sampler2D legs_masks_a : hint_default_black, filter_linear_mipmap, repeat_enable;
 uniform sampler2D legs_masks_b : hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform sampler2D legs_masks_c : hint_default_black, filter_linear_mipmap, repeat_enable;
 
-// Pattern IDs: 0 = Clean/Shiny, 1 = 501st, 2 = Coruscant Guard, 3 = 212th, 4 = 41st, 5 = Commander, 6 = Heavy/Wolfpack, 7 = Captain Rex, 8 = ARC Trooper
+// Pattern IDs: 0=Clean/Shiny, 1=501st, 2=Coruscant Guard, 3=212th, 4=41st, 5=Commander, 6=Heavy/Wolfpack,
+//              7=Captain Rex, 8=ARC Trooper, 9=Commander Cody, 10=ARC Fives, 11=ARC Echo, 12=501st Siege Veteran
 uniform int primary_pattern = 1; // Helmet pattern when is_helmet=true, Torso pattern when is_helmet=false
 uniform vec3 primary_color : source_color = vec3(0.09, 0.27, 0.64);
 uniform float primary_is_shiny = 0.0; // 1.0 = pure glossy Shiny White (no colored paint)
@@ -30,20 +36,29 @@ uniform float legs_is_shiny = 0.0;
 uniform float wear_strength : hint_range(0.0, 1.0) = 0.44;
 uniform float normal_scale : hint_range(0.0, 2.0) = 1.0;
 
-float sample_pattern(sampler2D ma, sampler2D mb, vec2 uv, int pat) {
+float sample_pattern(sampler2D ma, sampler2D mb, sampler2D mc, vec2 uv, int pat) {
 	if (pat <= 0) {
 		return 0.0;
 	}
-	vec4 a = texture(ma, uv);
-	if (pat == 1) return a.r;
-	if (pat == 2) return a.g;
-	if (pat == 3) return a.b;
-	if (pat == 4) return a.a;
-	vec4 b = texture(mb, uv);
-	if (pat == 5) return b.r;
-	if (pat == 6) return b.g;
-	if (pat == 7) return b.b;
-	return max(0.0, (b.a - 0.01) / 0.99);
+	if (pat <= 4) {
+		vec4 a = texture(ma, uv);
+		if (pat == 1) return a.r;
+		if (pat == 2) return a.g;
+		if (pat == 3) return a.b;
+		return a.a;
+	}
+	if (pat <= 8) {
+		vec4 b = texture(mb, uv);
+		if (pat == 5) return b.r;
+		if (pat == 6) return b.g;
+		if (pat == 7) return b.b;
+		return max(0.0, (b.a - 0.01) / 0.99);
+	}
+	vec4 c = texture(mc, uv);
+	if (pat == 9) return c.r;
+	if (pat == 10) return c.g;
+	if (pat == 11) return c.b;
+	return max(0.0, (c.a - 0.01) / 0.99);
 }
 
 void fragment() {
@@ -62,15 +77,15 @@ void fragment() {
 	float shiny_boost = 0.0;
 
 	if (is_helmet) {
-		float m = sample_pattern(torso_or_helmet_masks_a, torso_or_helmet_masks_b, UV, primary_pattern);
+		float m = sample_pattern(torso_or_helmet_masks_a, torso_or_helmet_masks_b, torso_or_helmet_masks_c, UV, primary_pattern);
 		paint_mask = m * (1.0 - primary_is_shiny);
 		paint_rgb = primary_color;
 		shiny_boost = primary_is_shiny;
 	} else {
 		float w_torso = pw.r;
 		float w_legs = pw.g;
-		float mt = sample_pattern(torso_or_helmet_masks_a, torso_or_helmet_masks_b, UV, primary_pattern) * w_torso * (1.0 - primary_is_shiny);
-		float ml = sample_pattern(legs_masks_a, legs_masks_b, UV, legs_pattern) * w_legs * (1.0 - legs_is_shiny);
+		float mt = sample_pattern(torso_or_helmet_masks_a, torso_or_helmet_masks_b, torso_or_helmet_masks_c, UV, primary_pattern) * w_torso * (1.0 - primary_is_shiny);
+		float ml = sample_pattern(legs_masks_a, legs_masks_b, legs_masks_c, UV, legs_pattern) * w_legs * (1.0 - legs_is_shiny);
 		paint_mask = clamp(mt + ml, 0.0, 1.0);
 		vec3 sum_c = primary_color * mt + legs_color * ml;
 		paint_rgb = (paint_mask > 0.001) ? (sum_c / max(mt + ml, 0.001)) : vec3(1.0);

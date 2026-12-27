@@ -181,6 +181,8 @@ var _vr_has_prev_rifle: bool = false
 var _vr_melee_cd: float = 0.0
 ## Extra AI inaccuracy (degrees), driven by TrooperAI.
 var ai_spread_deg: float = 0.0
+var _ai_windup_active: bool = false
+var _ai_windup_progress: float = 0.0
 
 var _capsule_crouched: bool = false
 var _crouch_toggle: bool = false
@@ -1476,6 +1478,17 @@ func _fire_force_grab_panic_shot() -> bool:
 	else:
 		var vbasis2 := visual_root.global_basis if visual_root != null else global_basis
 		raw_dir = (vbasis2 * Vector3(-0.15, 0.12, 1.0)).normalized()
+	var chest_o := get_chest_position()
+	var w_p := get_world_3d()
+	if w_p != null and w_p.direct_space_state != null and chest_o.distance_squared_to(origin) > 0.0025:
+		var wq_p := PhysicsRayQueryParameters3D.create(chest_o, origin, LAYER_WORLD, [get_rid()])
+		wq_p.collide_with_areas = false
+		wq_p.collide_with_bodies = true
+		wq_p.hit_from_inside = true
+		wq_p.hit_back_faces = true
+		var whit_p := w_p.direct_space_state.intersect_ray(wq_p)
+		if not whit_p.is_empty():
+			return false
 	var dir := _apply_spread(raw_dir, 7.5)
 	_spawn_bolt(origin, dir)
 	# Force Unleashed physical recoil torque whips and spins the levitating trooper.
@@ -1569,17 +1582,35 @@ func _process(delta: float) -> void:
 	_kick = move_toward(_kick, 0.0, delta * 9.0)
 	if _muzzle_flash != null:
 		_muzzle_flash_t = maxf(_muzzle_flash_t - delta, 0.0)
-		_muzzle_flash.visible = _muzzle_flash_t > 0.0
-		var k := clampf(_muzzle_flash_t / 0.08, 0.0, 1.0)
-		_muzzle_flash.light_energy = 5.2 * k if _muzzle_flash_t > 0.0 else 0.0
-		if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
-			var fm_vis := _muzzle_flash_t > 0.005
-			_muzzle_flash_mesh.visible = fm_vis
-			if fm_vis:
-				var fk := clampf(_muzzle_flash_t / 0.05, 0.0, 1.0)
-				_muzzle_flash_mesh.scale = Vector3(0.75 + 0.55 * fk, 0.65 + 0.75 * fk, 0.75 + 0.55 * fk)
+		var show_windup := _ai_windup_active and _muzzle_flash_t <= 0.0 and not is_dead and not is_player_controlled
+		if _muzzle_flash_t > 0.0:
+			_muzzle_flash.visible = true
+			var k := clampf(_muzzle_flash_t / 0.08, 0.0, 1.0)
+			_muzzle_flash.light_energy = 5.2 * k
+			if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+				var fm_vis := _muzzle_flash_t > 0.005
+				_muzzle_flash_mesh.visible = fm_vis
+				if fm_vis:
+					var fk := clampf(_muzzle_flash_t / 0.05, 0.0, 1.0)
+					_muzzle_flash_mesh.scale = Vector3(0.75 + 0.55 * fk, 0.65 + 0.75 * fk, 0.75 + 0.55 * fk)
+					if _muzzle_flash_mat != null:
+						_muzzle_flash_mat.albedo_color.a = fk * 0.95
+		elif show_windup:
+			# Subtle cyan barrel-tip power-up telegraph while a Clone aims/winds up before firing.
+			var wk := clampf(_ai_windup_progress, 0.15, 1.0)
+			_muzzle_flash.visible = true
+			_muzzle_flash.light_energy = 0.72 * wk
+			if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+				_muzzle_flash_mesh.visible = true
+				var sc_w := lerpf(0.24, 0.42, wk)
+				_muzzle_flash_mesh.scale = Vector3(sc_w, sc_w, sc_w)
 				if _muzzle_flash_mat != null:
-					_muzzle_flash_mat.albedo_color.a = fk * 0.95
+					_muzzle_flash_mat.albedo_color.a = lerpf(0.22, 0.52, wk)
+		else:
+			_muzzle_flash.visible = false
+			_muzzle_flash.light_energy = 0.0
+			if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+				_muzzle_flash_mesh.visible = false
 
 
 # -----------------------------------------------------------------------------
@@ -1664,8 +1695,8 @@ func _read_ai_intent() -> void:
 	if _ai_move_age > 0.3:
 		_ai_move = Vector3.ZERO
 	_move_world = _ai_move
-	is_sprinting = _ai_sprint and _ai_move.length() > 0.3 and not _ai_aiming and not is_crouching
-	_set_aiming(_ai_aiming and _ai_has_aim)
+	is_sprinting = _ai_sprint and _ai_move.length() > 0.3 and not _ai_aiming and not _ai_windup_active and not is_crouching
+	_set_aiming((_ai_aiming or _ai_windup_active) and _ai_has_aim)
 	# Map the world move onto cover-local input (AI view is assumed to face the cover).
 	if cover_system != null and cover_system.in_cover:
 		_move_input = Vector2(_move_world.dot(cover_system.cover_tangent), _move_world.dot(cover_system.cover_normal))
@@ -2080,7 +2111,21 @@ func _try_fire() -> bool:
 	if is_first_person and _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("_update_transforms"):
 		camera_rig.call("_update_transforms", 0.0, true)
 	_update_weapon_pose(0.0, true)
-	var origin := _muzzle.global_position if (_muzzle != null and is_instance_valid(_muzzle) and _muzzle.is_inside_tree()) else get_aim_origin() + _aim_dir * 0.6
+	var eye_origin := get_aim_origin()
+	var origin := _muzzle.global_position if (_muzzle != null and is_instance_valid(_muzzle) and _muzzle.is_inside_tree()) else eye_origin + _aim_dir * 0.6
+	# Strict chest-to-muzzle wall guard: never allow a rifle barrel poking into/through a wall to shoot targets behind it!
+	var w_fire := get_world_3d()
+	if w_fire != null and w_fire.direct_space_state != null and eye_origin.distance_squared_to(origin) > 0.0025:
+		var wq := PhysicsRayQueryParameters3D.create(eye_origin, origin, LAYER_WORLD, [get_rid()])
+		wq.collide_with_areas = false
+		wq.collide_with_bodies = true
+		wq.hit_from_inside = true
+		wq.hit_back_faces = true
+		var whit := w_fire.direct_space_state.intersect_ray(wq)
+		if not whit.is_empty():
+			if not _has_local_input():
+				return false
+			origin = (whit["position"] as Vector3) + (whit["normal"] as Vector3) * 0.06
 	var barrel_fwd := -_weapon_pivot.global_basis.z.normalized() if (_weapon_pivot != null and is_instance_valid(_weapon_pivot) and _weapon_pivot.is_inside_tree()) else _aim_dir
 	var dir: Vector3
 	if vr_rig != null and is_instance_valid(vr_rig) and _weapon_pivot != null and _weapon_pivot.is_inside_tree():
@@ -3072,7 +3117,7 @@ func _update_animation() -> void:
 			names = ["trooper_run", "trooper_sprint", "trooper_walk"]
 		else:
 			names = ["trooper_walk", "trooper_run"]
-	elif is_aiming:
+	elif is_aiming or _ai_windup_active:
 		names = ["trooper_aim_idle", "trooper_idle_rifle", "trooper_idle"]
 	else:
 		names = ["trooper_idle_rifle", "trooper_idle"]
@@ -3229,6 +3274,18 @@ func ai_set_aim(target_point: Vector3, aiming: bool = true) -> void:
 func ai_clear_aim() -> void:
 	_ai_has_aim = false
 	_ai_aiming = false
+	_ai_windup_active = false
+	_ai_windup_progress = 0.0
+
+
+## Drives visible AI raise-rifle wind-up telegraph state (forces crisp ADS stance + subtle barrel charge glint).
+func ai_set_windup(active: bool, progress: float = 0.0) -> void:
+	_ai_windup_active = active
+	_ai_windup_progress = clampf(progress, 0.0, 1.0) if active else 0.0
+
+
+func is_ai_winding_up() -> bool:
+	return _ai_windup_active
 
 
 ## Fires one active-weapon bolt if the cooldown allows. Returns true when a bolt was fired.

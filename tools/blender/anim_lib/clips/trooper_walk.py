@@ -2,7 +2,8 @@
 
 Clip: trooper_walk (trooper)
 Quaternius UAL 1 (CC0) 'Walk_Loop' human lower-body & spine locomotion retargeted
-onto Order66Rig with Battlefront II two-handed DC-15S tactical low-ready carriage,
+onto Order66Rig with Episode III 501st two-handed DC-15S diagonal low-ready patrol
+carriage matching trooper_idle_rifle (0.266 m palm sep, u >= 1.05 chestplate clearance),
 zero-hover stance foot grounding, and horizon-locked forward visor (46 frames / 0.7667 s).
 """
 
@@ -43,25 +44,25 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
         ph_a = phase - 0.40
         return {
-            "target_spine2_rot": (5.5, -5.0, 0.0),
-            "spine_blend": 0.45,
-            "head_rot": (1.0, 0.0, 0.0),
+            "target_spine2_rot": (9.0, -2.5, 0.0),
+            "spine_blend": 0.48,
+            "head_rot": (0.8, 0.0, 0.0),
             "arm_mode": "rifle_2h",
             "rifle_pos": v3(
-                -0.155 + 0.012 * math.sin(ph_a),
-                -0.215 - 0.008 * math.sin(2.0 * ph_a),
-                1.175 - 0.005 * math.cos(2.0 * ph_a),
+                -0.118 + 0.010 * math.sin(ph_a),
+                -0.273 - 0.007 * math.sin(2.0 * ph_a),
+                1.200 - 0.005 * math.cos(2.0 * ph_a),
             ),
             "rifle_dir": safe_norm(v3(
-                0.62 + 0.022 * math.sin(ph_a),
-                -0.735,
-                -0.27 + 0.016 * math.cos(2.0 * ph_a),
+                0.84 + 0.018 * math.sin(ph_a),
+                -0.50,
+                -0.20 + 0.014 * math.cos(2.0 * ph_a),
             )),
             "rifle_up": UP.copy(),
             "rifle_fore_dist": 0.304,
-            "r_elbow_pole": safe_norm(v3(-0.74, 0.18, -0.65)),
-            "l_elbow_pole": safe_norm(v3(0.70, -0.18, -0.69)),
-            "shrug": 0.15,
+            "r_elbow_pole": safe_norm(v3(-0.82, 0.20, -0.54)),
+            "l_elbow_pole": safe_norm(v3(0.93, -0.16, -0.33)),
+            "shrug": 0.16,
             "r_fingers": "grip_rifle_r",
             "l_fingers": "grip_rifle_l",
         }

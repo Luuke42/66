@@ -11,7 +11,7 @@
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
       "clip_count": 29,
-      "size_bytes": 2135832
+      "size_bytes": 2138952
     }
   },
   "clips": {
