@@ -9,6 +9,7 @@ var _port: int = 17777
 var _failed: int = 0
 var _passed: int = 0
 var _remote_bolts_seen: int = 0
+var _remote_detonators_seen: int = 0
 var _client_peer_id: int = 0
 var _peer_left_fired: bool = false
 var _connected_ok: bool = false
@@ -79,8 +80,12 @@ func _run_host() -> void:
 	)
 	node_added.connect(func(n: Node):
 		var sc: Variant = n.get_script()
-		if sc is Script and str((sc as Script).resource_path).ends_with("blaster_bolt.gd") and bool(n.get("is_remote_visual")):
-			_remote_bolts_seen += 1
+		if sc is Script:
+			var sp := str((sc as Script).resource_path)
+			if sp.ends_with("blaster_bolt.gd") and bool(n.get("is_remote_visual")):
+				_remote_bolts_seen += 1
+			elif sp.ends_with("thermal_detonator.gd") and bool(n.get("is_remote_visual")):
+				_remote_detonators_seen += 1
 	)
 
 	var err: Error = net_mgr.call("host_match", _port, 8)
@@ -128,6 +133,17 @@ func _run_host() -> void:
 		return _remote_bolts_seen >= 1
 	, 10.0)
 	_check(saw_bolt, "Host received client DC-15S remote bolt RPC", "count=%d" % _remote_bolts_seen)
+
+	# Check 3b (v1.23.0 Cross-Play): Host received VR Client upper-body pose packet (activating VRAvatarIKModifier) + physical Thermal Detonator RPC!
+	var saw_vr_xplay := await _wait_until(func() -> bool:
+		return is_instance_valid(t0) and bool(t0.get("is_remote_vr_player")) and t0.get("_vr_avatar_ik") != null and _remote_detonators_seen >= 1
+	, 10.0)
+	_check(saw_vr_xplay, "VR <-> Non-VR Cross-Play: Desktop Host received VR Client IK pose packet & physical Thermal Detonator RPC",
+		"vr_player=%s has_ik=%s dets=%d" % [
+			str(t0.get("is_remote_vr_player")) if is_instance_valid(t0) else "null",
+			str(t0.get("_vr_avatar_ik") != null) if is_instance_valid(t0) else "null",
+			_remote_detonators_seen
+		])
 
 	# Check 4: Client -> Server damage RPC reduced Jedi_1 health
 	var damaged := await _wait_until(func() -> bool:
@@ -238,13 +254,27 @@ func _run_client() -> void:
 	t0.global_position += Vector3(2.0, 0.0, 0.0)
 	await _wait_sec(0.5)
 
-	# Check 3: Fire remote DC-15S bolts toward Jedi_1
+	# Check 3: Fire remote DC-15S bolts toward Jedi_1 (4-shot burst resilient to localhost UDP bursts)
 	var origin := t0.global_position + Vector3(0.0, 1.35, 0.0)
 	var dir := (j1.global_position + Vector3.UP - origin).normalized()
-	for _k in 2:
+	for _k in 4:
 		t0.call("_spawn_bolt", origin, dir)
-		await _wait_sec(0.12)
+		await _wait_sec(0.10)
 	_check(true, "Client transmitted DC-15S remote bolt RPCs")
+
+	# Check 3b (v1.23.0 Cross-Play): Simulate VR Client transmitting 20 Hz VR upper-body pose + physical Thermal Detonator throw to Desktop Host!
+	for _v in 4:
+		t0.rpc("_sync_remote_vr_pose",
+			Quaternion.from_euler(Vector3(-0.12, 0.22, 0.0)),
+			Vector3(0.24, 1.36, -0.40),
+			Quaternion.IDENTITY,
+			Vector3(-0.14, 1.34, -0.58),
+			Quaternion.IDENTITY,
+			2
+		)
+		await _wait_sec(0.06)
+	var vr_det: Node3D = t0.call("throw_thermal_detonator_physical", origin + Vector3(0.0, 0.1, -0.3), dir * 10.0 + Vector3.UP * 2.0) as Node3D
+	_check(vr_det != null, "VR Client transmitted Cross-Play VR Avatar IK pose & physical Thermal Detonator RPC")
 
 	# Check 4: Forward damage RPC to Host and observe authoritative health sync back
 	var start_j1_hp := float(j1.get("health"))

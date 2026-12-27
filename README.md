@@ -2,7 +2,21 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.22.0`
+**Current Version:** `1.23.0`
+
+## Highlights in `v1.23.0`
+
+- **VRAF ("VR As F***") Physical Diegetic Trooper & Jedi Mechanics (`vr_blaster_vraf_handler.gd`, `vr_telekinesis_handler.gd`, `vr_lightsaber_handler.gd`, `vr_player_rig.gd`):**
+  - **Diegetic 3D Blaster Receiver Heat & Active-Cooling Gauge:** Mounted directly atop the DC-15S & DC-17 in VR (pure-graphic luminous bar with live heat fill, Blue Active-Cool zone, Gold Super-Cool zone, razor-bright sweeping needle, and Detonator/Scan ready micro-LEDs — zero 2D HUD text).
+  - **Physical HK-Slap Vent Cooling & Heat-Flick Shake:** Slap your off-hand rapidly onto the hot/overheated blaster receiver vent (or sharply shake the blaster one-handed) to trigger Battlefront II Blue Active-Cooling flush or 4.5 s Gold Super-Cooling overcharge with distinct dual-hand haptics.
+  - **Physical Holsters, Chest Thermal Detonator & Temple-Tap Scan Pulse:** Reach dominant hand to hip holster (`DC-17`) or over-shoulder back-sling (`DC-15S`) + Grip to physically swap weapons; reach off-hand to chest pouch + Grip to grab a live 3D `thermal_detonator.glb`, press Trigger to arm (blinking crimson LED + beep + palm tick haptics), and throw with 1:1 peak arm velocity; tap off-hand to helmet temple + Trigger to unleash Recon Scan Pulse.
+  - **Physical Jedi Force Gestures & Belt Saber Recall:** Thrust your charging palm forward (`>= 1.45 m/s`) to fire a directional Force Push along your palm normal (with dual-hand surge bonus); yank sharply backward while Force-grabbing a distant Trooper to rip them straight into VR Close Force Hold (`1.35 m`); twist your Force-Grip wrist to spin levitating Troopers in mid-air; clip/unclip your retracted lightsaber on your belt or flick upward with Grip for Force Saber Recall.
+- **Extreme Close-Up VR Quality (`build_vr_hands.py`, `vr_hand_visual.gd`, `lightsaber.gd`, `vr_player_rig.gd`):**
+  - Upgraded all 6 VR hand GLBs (`vr_hand_trooper_l/r`, `vr_hand_jedi_l/r`, `vr_hand_jedi_robed_l/r`) to `1024×1024` macro-inspection PBR (stitched espresso leather + brass buckle/rivets, ribbed linen tunic cuff, diagonal-twill wool robe, weathered Phase II plastoid vambrace + beveled dorsal wrist comlink pad).
+  - Upgraded VR `WristHUD` to a **100% pure-graphic, zero-text `512×224` holographic emitter** (sleek green Health bar, blue Force bar, Trooper Shield/Flashlight/Detonator/Scan vector icons), tightened `XRCamera3D.near = 0.03 m` for 12 cm stereo inspection, auto-enabled `Lightsaber.hero_detail_mode` (`48`-seg blades) in VR, and matched Trooper VR gauntlets to the player's chosen Legion armor color.
+- **100% VR ↔ Non-VR Cross-Play Multiplayer (`vr_avatar_ik_modifier.gd`, `character_base.gd`, `jedi_controller.gd`, `trooper_controller.gd`, `temple_level.gd`, `network_manager.gd`):**
+  - **20 Hz VR Avatar Upper-Body IK Replication:** VR players transmit compact local-space head/hand tracking packets over ENet; Desktop & other VR peers mount `VRAvatarIKModifier` (`SkeletonModifier3D` analytical 2-bone limb IK + clamped HMD head tracking) and lock remote VR lightsabers & blasters to the replicated hands in real time.
+  - **Authoritative Cross-Play Combat RPCs:** Wired VR client physical lightsaber bolt deflections (`_rpc_request_vr_deflect`), VR physical saber swing audio (`_rpc_vr_saber_swing`), VR wrist-twist Force spin (`_rpc_request_force_spin`), VR physical Thermal Detonator throws, and backward-compatible `is_vr` peer metadata in `NetworkManager`.
 
 ## Highlights in `v1.22.0`
 

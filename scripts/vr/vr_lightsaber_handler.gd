@@ -28,22 +28,32 @@ const TWO_HAND_EXIT_RADIUS := 0.34
 const GRIP_HOLD_THRESHOLD := 0.65
 const GRIP_EXIT_THRESHOLD := 0.35
 const VELOCITY_SMOOTH_RATE := 25.0
+const BELT_HOLSTER_Y_OFFSET := -0.62
+const BELT_HOLSTER_RADIUS := 0.30
+const FORCE_RECALL_MIN_SPEED := 1.35
 
 var jedi: JediController = null
 var saber: Lightsaber = null
 var right_ctrl: XRController3D = null
 var left_ctrl: XRController3D = null
 var xr_origin: XROrigin3D = null
+var xr_cam: XRCamera3D = null
 var weapon_mount: Node3D = null
 var hand_side: String = "right"
 var off_hand_side: String = "left"
 var off_hand_vis: VRHandVisual = null
 
 var is_two_handed: bool = false
+var is_holstered: bool = false
 var current_tip_speed: float = 0.0
 var _current_axial_speed: float = 0.0
 var _smoothed_tip_vel: Vector3 = Vector3.ZERO
 var _smoothed_base_vel: Vector3 = Vector3.ZERO
+var _dom_grip_prev: bool = false
+var _holster_cd: float = 0.0
+var _prev_dom_hand_local: Vector3 = Vector3.ZERO
+var _has_prev_dom_hand: bool = false
+var _in_belt_zone_prev: bool = false
 
 var _prev_tip: Vector3 = Vector3.ZERO
 var _prev_base: Vector3 = Vector3.ZERO
@@ -57,17 +67,20 @@ var _axial_thrust_dist: float = 0.0
 var _default_mount_xf: Transform3D = Transform3D.IDENTITY
 
 
-func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRController3D, mount: Node3D, origin: XROrigin3D = null, dom_side: String = "right", off_vis: VRHandVisual = null) -> void:
+func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRController3D, mount: Node3D, origin: XROrigin3D = null, dom_side: String = "right", off_vis: VRHandVisual = null, cam: XRCamera3D = null) -> void:
 	jedi = jedi_node
 	saber = jedi_node.lightsaber if jedi_node != null else null
 	right_ctrl = right_c
 	left_ctrl = left_c
 	weapon_mount = mount
 	xr_origin = origin
+	xr_cam = cam
 	hand_side = dom_side if dom_side in ["left", "right"] else "right"
 	off_hand_side = "left" if hand_side == "right" else "right"
 	off_hand_vis = off_vis
 	_has_prev = false
+	_has_prev_dom_hand = false
+	is_holstered = false
 	_smoothed_tip_vel = Vector3.ZERO
 	_smoothed_base_vel = Vector3.ZERO
 	_swing_arc_dist = 0.0
@@ -76,6 +89,9 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 	add_to_group("vr_blades")
 	if saber != null:
 		saber.vr_physical_mode = true
+		saber.visible = true
+		if saber.has_method("set_hero_detail_mode"):
+			saber.call("set_hero_detail_mode", true)
 		saber.add_to_group("fpv_visible")
 	if right_ctrl != null and not right_ctrl.button_pressed.is_connected(_on_dom_button_pressed):
 		right_ctrl.button_pressed.connect(_on_dom_button_pressed)
@@ -88,10 +104,12 @@ func teardown() -> void:
 		right_ctrl.button_pressed.disconnect(_on_dom_button_pressed)
 	if saber != null and is_instance_valid(saber):
 		saber.vr_physical_mode = false
+		saber.visible = true
 		saber.set_vr_tip_speed(-1.0)
 		saber.set_vr_swing_velocity(Vector3.ZERO)
 		saber.end_swing()
 	is_two_handed = false
+	is_holstered = false
 
 
 func _input_blocked() -> bool:
@@ -103,8 +121,44 @@ func _on_dom_button_pressed(btn_name: String) -> void:
 		return
 	if jedi == null or jedi.is_dead or saber == null:
 		return
+	if is_holstered:
+		set_holstered(false, true)
 	saber.toggle_ignition()
 	XRManager.trigger_haptic(hand_side, 0.55 if saber.is_ignited else 0.35, 0.14, 140.0)
+
+
+func set_holstered(holstered: bool, force_recall_sfx: bool = false) -> void:
+	if is_holstered == holstered:
+		return
+	is_holstered = holstered
+	if saber != null and is_instance_valid(saber):
+		if holstered and saber.is_ignited:
+			saber.retract()
+		saber.visible = not holstered
+		if holstered:
+			saber.end_swing()
+	if holstered:
+		is_two_handed = false
+		AudioManager.play_3d("weapon_swap", right_ctrl.global_position if right_ctrl != null else jedi.global_position, -7.0)
+		XRManager.trigger_haptic(hand_side, 0.34, 0.055, 165.0)
+	else:
+		var pos := right_ctrl.global_position if right_ctrl != null else jedi.global_position
+		AudioManager.play_3d("force_pull" if force_recall_sfx else "weapon_swap", pos, -5.5 if force_recall_sfx else -6.5)
+		XRManager.trigger_haptic(hand_side, 0.52 if force_recall_sfx else 0.38, 0.075, 190.0)
+
+
+## Pure testable helper: true when dominant hand is at the Jedi belt lightsaber clip.
+static func evaluate_belt_holster_zone(head_pos: Vector3, head_right: Vector3, hand_pos: Vector3, dom_side_sign: float = 1.0) -> bool:
+	var right := Vector3(head_right.x, 0.0, head_right.z)
+	right = right.normalized() if right.length_squared() > 0.0001 else Vector3.RIGHT
+	var side := 1.0 if dom_side_sign >= 0.0 else -1.0
+	var belt_anchor := head_pos + Vector3(0.0, BELT_HOLSTER_Y_OFFSET, 0.0) + right * (0.20 * side)
+	return hand_pos.distance_to(belt_anchor) <= BELT_HOLSTER_RADIUS
+
+
+## Pure testable helper: true when flicking an empty dominant hand with Grip recalls the holstered hilt.
+static func evaluate_force_saber_recall(hand_vel_world: Vector3, holstered: bool, grip_held: bool) -> bool:
+	return holstered and grip_held and hand_vel_world.length() >= FORCE_RECALL_MIN_SPEED and hand_vel_world.y >= 0.35
 
 
 func get_vr_blade_sweep() -> Dictionary:
@@ -141,6 +195,11 @@ func _physics_process(delta: float) -> void:
 		saber.end_swing()
 		return
 	_default_mount_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0)), Vector3.ZERO)
+	_holster_cd = maxf(0.0, _holster_cd - delta)
+	_tick_belt_holster_and_recall(delta)
+	if is_holstered:
+		saber.end_swing()
+		return
 	_update_two_hand_grip(delta)
 
 	var base := saber.get_blade_base()
@@ -198,6 +257,40 @@ func _physics_process(delta: float) -> void:
 	_prev_base = base
 	_prev_tip = tip
 	_has_prev = true
+
+
+func _tick_belt_holster_and_recall(delta: float) -> void:
+	if right_ctrl == null or jedi == null or saber == null:
+		return
+	var dom_grip: bool = (right_ctrl.get_float("grip") if right_ctrl.has_method("get_float") else 0.0) >= GRIP_HOLD_THRESHOLD
+	var dom_loc := xr_origin.to_local(right_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else right_ctrl.position
+	var ob := xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var hand_vel_w := Vector3.ZERO
+	if _has_prev_dom_hand and delta > 0.0001:
+		hand_vel_w = ob * ((dom_loc - _prev_dom_hand_local) / delta)
+	_prev_dom_hand_local = dom_loc
+	_has_prev_dom_hand = true
+
+	var head_p := xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_position + Vector3.UP * 1.62
+	var head_r := xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_basis.x
+	var dom_sign := 1.0 if hand_side == "right" else -1.0
+	var in_belt := evaluate_belt_holster_zone(head_p, head_r, right_ctrl.global_position, dom_sign)
+	if in_belt and not _in_belt_zone_prev and (is_holstered or not saber.is_ignited):
+		XRManager.trigger_haptic(hand_side, 0.12, 0.02, 170.0)
+	_in_belt_zone_prev = in_belt
+
+	if _holster_cd <= 0.0:
+		if is_holstered:
+			if in_belt and dom_grip and not _dom_grip_prev:
+				set_holstered(false, false)
+				_holster_cd = 0.40
+			elif evaluate_force_saber_recall(hand_vel_w, true, dom_grip):
+				set_holstered(false, true)
+				_holster_cd = 0.45
+		elif not saber.is_ignited and in_belt and dom_grip and not _dom_grip_prev:
+			set_holstered(true, false)
+			_holster_cd = 0.40
+	_dom_grip_prev = dom_grip
 
 
 func _update_two_hand_grip(delta: float) -> void:
@@ -266,6 +359,8 @@ func _tick_velocity_slash(delta: float) -> void:
 			var sfx_name := "saber_swing_light" if kind == "light" else "saber_swing_heavy"
 			var pitch := 1.0 + clampf((current_tip_speed - LIGHT_SWING_SPEED) / 10.0, 0.0, 0.3)
 			AudioManager.play_3d(sfx_name, saber.get_blade_tip(), -4.0 if kind == "light" else -1.5, 0.04, pitch)
+			if jedi.has_method("broadcast_vr_saber_swing"):
+				jedi.call("broadcast_vr_saber_swing", kind, saber.get_blade_tip(), pitch)
 		if current_tip_speed >= LIGHT_SWING_SPEED and _swing_haptic_cd <= 0.0:
 			_swing_haptic_cd = 0.075
 			var h_amp := clampf((current_tip_speed - LIGHT_SWING_SPEED) * 0.08 + 0.10, 0.10, 0.34)
@@ -346,6 +441,7 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 		if bolt.is_inside_tree():
 			bolt.global_position = hit_pt
 		bolt.deflect(out_dir, jedi, true)
+		_notify_network_vr_deflect(hit_pt, out_dir, true)
 		XRManager.trigger_haptic(hand_side, 0.85, 0.11, 220.0)
 		if is_two_handed:
 			XRManager.trigger_haptic(off_hand_side, 0.58, 0.09, 200.0)
@@ -369,11 +465,20 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 	if bolt.is_inside_tree():
 		bolt.global_position = hit_pt
 	bolt.deflect(blk_dir, jedi, false)
+	_notify_network_vr_deflect(hit_pt, blk_dir, false)
 	XRManager.trigger_haptic(hand_side, 0.45, 0.08, 160.0)
 	if is_two_handed:
 		XRManager.trigger_haptic(off_hand_side, 0.30, 0.07, 150.0)
 	jedi.bolt_deflected.emit("block")
 	return "block"
+
+
+func _notify_network_vr_deflect(origin: Vector3, new_dir: Vector3, perfect: bool) -> void:
+	if not NetworkManager.is_online or multiplayer.is_server() or not is_inside_tree() or jedi == null or not jedi.is_locally_simulated():
+		return
+	var lvl := get_tree().get_first_node_in_group("temple_level")
+	if lvl != null and lvl.has_method("request_vr_deflected_bolt"):
+		lvl.call("request_vr_deflected_bolt", origin, new_dir, String(jedi.name), perfect)
 
 
 func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weight: float, bolt: BlasterBolt) -> Vector3:

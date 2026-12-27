@@ -31,14 +31,13 @@ var _last_hud_key: String = ""
 
 var _wrist_hud_root: Node3D = null
 var _wrist_viewport: SubViewport = null
+var _wrist_canvas: Control = null
 var _hp_bar: ColorRect = null
 var _force_bar: ColorRect = null
 var _force_row: Control = null
 var _trooper_row: Control = null
 var _cover_led: ColorRect = null
 var _flash_led: ColorRect = null
-var _cover_label: Label = null
-var _flash_label: Label = null
 
 static var _scene_cache: Dictionary = {}
 static var _housing_mat: StandardMaterial3D = null
@@ -110,43 +109,47 @@ func apply_appearance_tint(robe_tint: Color, clone_skin_id: String = "standard_5
 				mi.set_surface_override_material(s, dup2)
 
 
-func update_wrist_hud(hp_ratio: float, force_ratio: float, is_jedi: bool, cover_anchored: bool = false, flashlight_on: bool = false) -> void:
+func update_wrist_hud(
+	hp_ratio: float,
+	force_ratio: float,
+	is_jedi: bool,
+	cover_anchored: bool = false,
+	flashlight_on: bool = false,
+	grenade_ready: bool = true,
+	scan_ready: bool = true
+) -> void:
 	if _wrist_hud_root == null:
 		return
 	var hp := clampf(hp_ratio, 0.0, 1.0)
 	var fr := clampf(force_ratio, 0.0, 1.0)
-	var hud_key := "%d|%d|%d|%d|%d" % [int(round(hp * 100.0)), int(round(fr * 100.0)), int(is_jedi), int(cover_anchored), int(flashlight_on)]
+	var hud_key := "%d|%d|%d|%d|%d|%d|%d" % [
+		int(round(hp * 100.0)), int(round(fr * 100.0)), int(is_jedi),
+		int(cover_anchored), int(flashlight_on), int(grenade_ready), int(scan_ready)
+	]
 	if hud_key == _last_hud_key:
 		return
 	_last_hud_key = hud_key
-	if _hp_bar != null:
-		_hp_bar.anchor_right = hp
-		if hp > 0.55:
-			_hp_bar.color = Color(0.24, 0.90, 0.44, 0.95)
-		elif hp > 0.25:
-			_hp_bar.color = Color(0.98, 0.72, 0.18, 0.95)
-		else:
-			_hp_bar.color = Color(0.96, 0.24, 0.20, 0.95)
-	if _force_row != null:
-		_force_row.visible = is_jedi
-	if _trooper_row != null:
-		_trooper_row.visible = not is_jedi
-	if is_jedi and _force_bar != null:
-		_force_bar.anchor_right = fr
-		_force_bar.color = Color(0.22, 0.80, 1.0, 0.96) if fr > 0.2 else Color(0.95, 0.42, 0.20, 0.96)
-	if not is_jedi:
-		if _cover_led != null:
-			_cover_led.color = Color(0.24, 0.86, 1.0, 1.0) if cover_anchored else Color(0.20, 0.26, 0.34, 1.0)
-		if _cover_label != null:
-			_cover_label.text = "COV"
-			_cover_label.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0) if cover_anchored else Color(0.55, 0.62, 0.72))
-		if _flash_led != null:
-			_flash_led.color = Color(1.0, 0.94, 0.62, 1.0) if flashlight_on else Color(0.20, 0.26, 0.34, 1.0)
-		if _flash_label != null:
-			_flash_label.text = "LGT"
-			_flash_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72) if flashlight_on else Color(0.55, 0.62, 0.72))
+	if _wrist_canvas != null and is_instance_valid(_wrist_canvas):
+		_wrist_canvas.set("hp_ratio", hp)
+		_wrist_canvas.set("force_ratio", fr)
+		_wrist_canvas.set("is_jedi", is_jedi)
+		_wrist_canvas.set("cover_anchored", cover_anchored)
+		_wrist_canvas.set("flashlight_on", flashlight_on)
+		_wrist_canvas.set("grenade_ready", grenade_ready)
+		_wrist_canvas.set("scan_ready", scan_ready)
+		_wrist_canvas.queue_redraw()
 	if _wrist_viewport != null:
 		_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func get_wrist_hud_label_count() -> int:
+	if _wrist_hud_root == null or not is_instance_valid(_wrist_hud_root):
+		return 0
+	return _wrist_hud_root.find_children("*", "Label", true, false).size()
+
+
+func get_wrist_viewport_size() -> Vector2i:
+	return _wrist_viewport.size if (_wrist_viewport != null and is_instance_valid(_wrist_viewport)) else Vector2i.ZERO
 
 
 func _rebuild() -> void:
@@ -332,6 +335,12 @@ func _apply_finger_curls() -> void:
 		elif _force_pose_mode == "force_grip":
 			var claw := 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
 			ang = claw * lerpf(0.75, 1.0, _grip_curl)
+		elif _force_pose_mode == "grenade_hold":
+			# Natural cupped palm wrapping an 8.8 cm spherical Thermal Detonator (thumb poised on top switch!)
+			if fn == "Thumb":
+				ang = 0.26 if ph == 1 else (0.34 if ph == 2 else 0.22)
+			else:
+				ang = 0.62 if ph == 1 else (0.74 if ph == 2 else 0.52)
 		elif _fpv_pose_mode == "pistol_grip":
 			# Exact anatomical pistol/rifle grip calibrated to vr_hand_trooper_r.glb:
 			# - Thumb drops down onto upper grip web & wraps back flush against left side (zero poke-out!).
@@ -391,15 +400,123 @@ func _apply_finger_curls() -> void:
 
 
 # ------------------------------------------------------------------------------
-# Sleek Flush Left Inner-Wrist Micro-HUD (NO trick names, NO combo lines)
+# Pure-Graphic Holographic Inner-Wrist Micro-HUD (512x224, ZERO text labels!)
 # ------------------------------------------------------------------------------
+
+class _WristHudCanvas extends Control:
+	var hp_ratio: float = 1.0
+	var force_ratio: float = 1.0
+	var is_jedi: bool = true
+	var cover_anchored: bool = false
+	var flashlight_on: bool = false
+	var grenade_ready: bool = true
+	var scan_ready: bool = true
+
+	func _draw() -> void:
+		var w := size.x
+		var h := size.y
+		# Recessed holographic obsidian screen plate with fine chamfered cyan rim
+		var bg_sb := StyleBoxFlat.new()
+		bg_sb.bg_color = Color(0.015, 0.028, 0.052, 0.90)
+		bg_sb.border_color = Color(0.24, 0.76, 1.0, 0.78)
+		bg_sb.set_border_width_all(3)
+		bg_sb.set_corner_radius_all(14)
+		draw_style_box(bg_sb, Rect2(4, 4, w - 8, h - 8))
+
+		# Subtle Star Wars holographic scanlines
+		for sy in range(18, int(h) - 16, 12):
+			draw_line(Vector2(14, sy), Vector2(w - 14, sy), Color(0.22, 0.72, 1.0, 0.06), 1.0)
+
+		var pad_x := 28.0
+		var bar_w := w - pad_x * 2.0
+
+		# Row 1: Pure-graphic sleek Health bar (Green -> Amber -> Crimson, ZERO text!)
+		var hp_rect := Rect2(pad_x, 38.0, bar_w, 46.0)
+		var track_sb := StyleBoxFlat.new()
+		track_sb.bg_color = Color(0.08, 0.12, 0.18, 0.92)
+		track_sb.set_corner_radius_all(8)
+		draw_style_box(track_sb, hp_rect)
+
+		var hp_col := Color(0.20, 0.92, 0.44, 0.96)
+		if hp_ratio <= 0.25:
+			hp_col = Color(0.98, 0.22, 0.18, 0.98)
+		elif hp_ratio <= 0.55:
+			hp_col = Color(0.98, 0.74, 0.16, 0.96)
+		var hp_fill_w := maxf(0.0, (bar_w - 6.0) * clampf(hp_ratio, 0.0, 1.0))
+		if hp_fill_w > 2.0:
+			var fill_sb := StyleBoxFlat.new()
+			fill_sb.bg_color = hp_col
+			fill_sb.set_corner_radius_all(6)
+			draw_style_box(fill_sb, Rect2(hp_rect.position.x + 3.0, hp_rect.position.y + 3.0, hp_fill_w, hp_rect.size.y - 6.0))
+			# Crisp top specular highlight line
+			draw_line(
+				Vector2(hp_rect.position.x + 8.0, hp_rect.position.y + 7.0),
+				Vector2(hp_rect.position.x + 3.0 + hp_fill_w - 5.0, hp_rect.position.y + 7.0),
+				Color(1.0, 1.0, 1.0, 0.34), 2.5
+			)
+		# Clean tactical quartile ticks
+		for q: float in [0.25, 0.50, 0.75]:
+			var tx: float = hp_rect.position.x + bar_w * q
+			draw_line(Vector2(tx, hp_rect.position.y + 4.0), Vector2(tx, hp_rect.position.y + hp_rect.size.y - 4.0), Color(0.02, 0.04, 0.07, 0.55), 2.0)
+
+		if is_jedi:
+			# Row 2A: Pure-graphic sleek Force bar (Radiant Force Blue, ZERO text!)
+			var f_rect := Rect2(pad_x, 114.0, bar_w, 46.0)
+			draw_style_box(track_sb, f_rect)
+			var f_col := Color(0.18, 0.78, 1.0, 0.96) if force_ratio > 0.2 else Color(0.96, 0.42, 0.18, 0.96)
+			var f_fill_w := maxf(0.0, (bar_w - 6.0) * clampf(force_ratio, 0.0, 1.0))
+			if f_fill_w > 2.0:
+				var f_sb := StyleBoxFlat.new()
+				f_sb.bg_color = f_col
+				f_sb.set_corner_radius_all(6)
+				draw_style_box(f_sb, Rect2(f_rect.position.x + 3.0, f_rect.position.y + 3.0, f_fill_w, f_rect.size.y - 6.0))
+				draw_line(
+					Vector2(f_rect.position.x + 8.0, f_rect.position.y + 7.0),
+					Vector2(f_rect.position.x + 3.0 + f_fill_w - 5.0, f_rect.position.y + 7.0),
+					Color(0.85, 0.97, 1.0, 0.38), 2.5
+				)
+		else:
+			# Row 2B: Pure-graphic Trooper Diegetic Status Icons (Cover Shield, Flashlight Beam, Detonator Orb, Scan Wave)
+			var cy := 146.0
+			var dim := Color(0.18, 0.24, 0.32, 0.75)
+			var xs: Array[float] = [pad_x + 48.0, pad_x + 162.0, pad_x + 286.0, pad_x + 402.0]
+
+			# Icon 1: Cover Anchor Chevron Shield
+			var c_col := Color(0.24, 0.90, 1.0, 1.0) if cover_anchored else dim
+			var p1 := Vector2(xs[0], cy)
+			draw_polyline(PackedVector2Array([p1 + Vector2(-22, -14), p1 + Vector2(0, -24), p1 + Vector2(22, -14), p1 + Vector2(18, 10), p1 + Vector2(0, 24), p1 + Vector2(-18, 10), p1 + Vector2(-22, -14)]), c_col, 4.5, true)
+			if cover_anchored:
+				draw_circle(p1, 7.0, c_col)
+
+			# Icon 2: Tactical Flashlight Beam Cone
+			var l_col := Color(1.0, 0.92, 0.54, 1.0) if flashlight_on else dim
+			var p2 := Vector2(xs[1], cy)
+			draw_circle(p2 + Vector2(-10, 0), 8.5, l_col)
+			draw_line(p2 + Vector2(2, -6), p2 + Vector2(24, -18), l_col, 4.0, true)
+			draw_line(p2 + Vector2(4, 0), p2 + Vector2(28, 0), l_col, 4.0, true)
+			draw_line(p2 + Vector2(2, 6), p2 + Vector2(24, 18), l_col, 4.0, true)
+
+			# Icon 3: Thermal Detonator Orb
+			var g_col := Color(1.0, 0.34, 0.18, 1.0) if grenade_ready else dim
+			var p3 := Vector2(xs[2], cy)
+			draw_arc(p3, 20.0, 0.0, TAU, 24, g_col, 4.0, true)
+			draw_line(p3 + Vector2(-18, 0), p3 + Vector2(18, 0), g_col, 3.0, true)
+			draw_circle(p3 + Vector2(0, -8), 5.5, Color(1.0, 0.18, 0.10, 1.0) if grenade_ready else dim)
+
+			# Icon 4: Recon Scan Pulse Concentric Wave
+			var s_col := Color(0.26, 0.90, 1.0, 1.0) if scan_ready else dim
+			var p4 := Vector2(xs[3], cy)
+			draw_circle(p4, 5.5, s_col)
+			draw_arc(p4, 13.0, -PI * 0.72, PI * 0.72, 16, s_col, 3.5, true)
+			draw_arc(p4, 22.0, -PI * 0.62, PI * 0.62, 18, s_col, 3.5, true)
+
 
 func _build_wrist_hud() -> void:
 	if _housing_mat == null:
 		_housing_mat = StandardMaterial3D.new()
 		_housing_mat.albedo_color = Color(0.08, 0.095, 0.12, 1.0)
-		_housing_mat.roughness = 0.30
-		_housing_mat.metallic = 0.82
+		_housing_mat.roughness = 0.26
+		_housing_mat.metallic = 0.86
 
 	_wrist_hud_root = Node3D.new()
 	_wrist_hud_root.name = "WristHUD"
@@ -412,113 +529,30 @@ func _build_wrist_hud() -> void:
 
 	var housing := MeshInstance3D.new()
 	housing.name = "Housing"
-	housing.mesh = _make_rounded_housing_mesh(Vector3(0.068, 0.032, 0.006), 0.002)
-	housing.position = Vector3(0.0, 0.0, -0.0032)
+	housing.mesh = _make_rounded_housing_mesh(Vector3(0.070, 0.032, 0.0065), 0.0022)
+	housing.position = Vector3(0.0, 0.0, -0.0034)
 	housing.material_override = _housing_mat
 	housing.add_to_group("fpv_visible")
 	_wrist_hud_root.add_child(housing)
 
 	_wrist_viewport = SubViewport.new()
 	_wrist_viewport.name = "WristHUDViewport"
-	_wrist_viewport.size = Vector2i(320, 140)
+	_wrist_viewport.size = Vector2i(512, 224)
 	_wrist_viewport.transparent_bg = true
 	_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_wrist_hud_root.add_child(_wrist_viewport)
 
-	var bg := PanelContainer.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.02, 0.035, 0.065, 0.92)
-	sb.border_color = Color(0.28, 0.72, 0.96, 0.70)
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(8)
-	sb.content_margin_left = 12
-	sb.content_margin_right = 12
-	sb.content_margin_top = 10
-	sb.content_margin_bottom = 10
-	bg.add_theme_stylebox_override("panel", sb)
-	_wrist_viewport.add_child(bg)
-
-	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	bg.add_child(vb)
-
-	# Row 1: Health meter
-	var hp_row := HBoxContainer.new()
-	hp_row.add_theme_constant_override("separation", 8)
-	vb.add_child(hp_row)
-	var hp_lbl := Label.new()
-	hp_lbl.text = "HP"
-	hp_lbl.custom_minimum_size = Vector2(48, 0)
-	hp_lbl.add_theme_font_size_override("font_size", 24)
-	hp_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
-	hp_row.add_child(hp_lbl)
-	var hp_track := ColorRect.new()
-	hp_track.color = Color(0.12, 0.16, 0.22, 1.0)
-	hp_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hp_track.custom_minimum_size = Vector2(0, 18)
-	hp_row.add_child(hp_track)
-	_hp_bar = ColorRect.new()
-	_hp_bar.color = Color(0.24, 0.90, 0.44, 0.95)
-	_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hp_track.add_child(_hp_bar)
-
-	# Row 2A: Jedi Force meter
-	_force_row = HBoxContainer.new()
-	(_force_row as HBoxContainer).add_theme_constant_override("separation", 8)
-	vb.add_child(_force_row)
-	var f_lbl := Label.new()
-	f_lbl.text = "FRC"
-	f_lbl.custom_minimum_size = Vector2(48, 0)
-	f_lbl.add_theme_font_size_override("font_size", 24)
-	f_lbl.add_theme_color_override("font_color", Color(0.56, 0.86, 1.0))
-	_force_row.add_child(f_lbl)
-	var f_track := ColorRect.new()
-	f_track.color = Color(0.10, 0.16, 0.24, 1.0)
-	f_track.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	f_track.custom_minimum_size = Vector2(0, 18)
-	_force_row.add_child(f_track)
-	_force_bar = ColorRect.new()
-	_force_bar.color = Color(0.22, 0.80, 1.0, 0.96)
-	_force_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-	f_track.add_child(_force_bar)
-
-	# Row 2B: Trooper Cover Anchor + Flashlight status LEDs
-	_trooper_row = HBoxContainer.new()
-	(_trooper_row as HBoxContainer).add_theme_constant_override("separation", 18)
-	_trooper_row.visible = false
-	vb.add_child(_trooper_row)
-
-	var c_box := HBoxContainer.new()
-	c_box.add_theme_constant_override("separation", 6)
-	_trooper_row.add_child(c_box)
-	_cover_led = ColorRect.new()
-	_cover_led.custom_minimum_size = Vector2(16, 16)
-	_cover_led.color = Color(0.20, 0.26, 0.34, 1.0)
-	c_box.add_child(_cover_led)
-	_cover_label = Label.new()
-	_cover_label.text = "COV"
-	_cover_label.add_theme_font_size_override("font_size", 24)
-	c_box.add_child(_cover_label)
-
-	var l_box := HBoxContainer.new()
-	l_box.add_theme_constant_override("separation", 6)
-	_trooper_row.add_child(l_box)
-	_flash_led = ColorRect.new()
-	_flash_led.custom_minimum_size = Vector2(16, 16)
-	_flash_led.color = Color(0.20, 0.26, 0.34, 1.0)
-	l_box.add_child(_flash_led)
-	_flash_label = Label.new()
-	_flash_label.text = "LGT"
-	_flash_label.add_theme_font_size_override("font_size", 24)
-	l_box.add_child(_flash_label)
+	_wrist_canvas = _WristHudCanvas.new()
+	_wrist_canvas.name = "PureGraphicWristCanvas"
+	_wrist_canvas.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_wrist_viewport.add_child(_wrist_canvas)
 
 	var screen := MeshInstance3D.new()
 	screen.name = "WristHUDScreen"
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.062, 0.027)
+	quad.size = Vector2(0.064, 0.028)
 	screen.mesh = quad
-	screen.position = Vector3(0.0, 0.0, 0.0004)
+	screen.position = Vector3(0.0, 0.0, 0.0005)
 	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	screen.add_to_group("fpv_visible")
 	var sm := StandardMaterial3D.new()
@@ -529,7 +563,7 @@ func _build_wrist_hud() -> void:
 	_wrist_hud_root.add_child(screen)
 
 	_last_hud_key = ""
-	update_wrist_hud(1.0, 1.0, team_style == "jedi", false, false)
+	update_wrist_hud(1.0, 1.0, team_style == "jedi", false, false, true, true)
 
 
 static func _make_rounded_housing_mesh(size: Vector3, bevel: float) -> Mesh:

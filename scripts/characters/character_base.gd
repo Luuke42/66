@@ -73,6 +73,7 @@ const NET_FLAG_AIMING := 64
 const NET_FLAG_FLASHLIGHT := 128
 const NET_FLAG_SABER_LIT := 256
 const NET_FLAG_SIDEARM := 512
+const NET_FLAG_VR_PLAYER := 1024
 
 const LOOPING_ANIM_KEYWORDS := [
 	"idle", "walk", "run", "sprint", "loop", "guard", "hold", "fall", "crouch",
@@ -168,8 +169,14 @@ var _net_vel: Vector3 = Vector3.ZERO
 var _net_yaw: float = 0.0
 var _net_anim: String = ""
 var _net_anim_seq: int = 0
+const VR_AVATAR_IK_SCRIPT := preload("res://scripts/characters/vr_avatar_ik_modifier.gd")
+
 var _net_last_anim_seq: int = -1
 var _net_force_target_timer: float = 0.0
+var is_remote_vr_player: bool = false
+var _vr_remote_flags: int = 0
+var _vr_remote_pose_age: float = 99.0
+var _vr_avatar_ik: SkeletonModifier3D = null
 
 
 # ==============================================================================
@@ -1711,6 +1718,9 @@ func _get_net_flags() -> int:
 		flags |= NET_FLAG_HELD
 	if is_dead:
 		flags |= NET_FLAG_DEAD
+	var rig_v: Variant = get("vr_rig") if "vr_rig" in self else null
+	if rig_v != null and is_instance_valid(rig_v):
+		flags |= NET_FLAG_VR_PLAYER
 	return flags
 
 
@@ -1733,6 +1743,19 @@ func _net_broadcast(delta: float) -> void:
 	var flags := _get_net_flags() | _get_extra_net_flags()
 	var aim_dir := get_aim_direction()
 	rpc("_sync_remote_state", global_position, rotation.y, velocity, _net_anim, _net_anim_seq, flags, aim_dir)
+	var rig_v: Variant = get("vr_rig") if "vr_rig" in self else null
+	if rig_v != null and is_instance_valid(rig_v) and rig_v.has_method("get_vr_pose_packet"):
+		var pkt: Dictionary = rig_v.call("get_vr_pose_packet", self)
+		if not pkt.is_empty():
+			rpc(
+				"_sync_remote_vr_pose",
+				pkt["head_rot"],
+				pkt["dom_pos"],
+				pkt["dom_rot"],
+				pkt["off_pos"],
+				pkt["off_rot"],
+				int(pkt["vr_flags"])
+			)
 
 
 ## Unreliable transform/animation/aim sync from the simulating peer to everyone else.
@@ -1749,11 +1772,83 @@ func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: Strin
 	is_defending = (flags & NET_FLAG_DEFEND) != 0
 	is_force_grabbed = (flags & NET_FLAG_GRABBED) != 0
 	is_force_held = (flags & NET_FLAG_HELD) != 0
+	if (flags & NET_FLAG_VR_PLAYER) != 0:
+		is_remote_vr_player = true
 	_apply_remote_net_state(flags, aim_dir)
 	if anim_name != "" and (anim_name != _current_anim or anim_seq != _net_last_anim_seq):
 		var restarted := (anim_seq != _net_last_anim_seq and anim_name == _current_anim)
 		_net_last_anim_seq = anim_seq
 		play_anim(anim_name, 0.12, restarted)
+
+
+## 20 Hz VR upper-body pose packet from VR owner peer -> Desktop & other VR peers.
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _sync_remote_vr_pose(
+	head_rot: Quaternion,
+	dom_pos: Vector3,
+	dom_rot: Quaternion,
+	off_pos: Vector3,
+	off_rot: Quaternion,
+	vr_flags: int
+) -> void:
+	if multiplayer.get_remote_sender_id() != get_simulation_peer_id():
+		return
+	apply_remote_vr_pose(head_rot, dom_pos, dom_rot, off_pos, off_rot, vr_flags, false)
+
+
+## Applies replicated character-local VR head & hand transforms onto this remote avatar's Skeleton3D IK.
+func apply_remote_vr_pose(
+	head_rot: Quaternion,
+	dom_pos: Vector3,
+	dom_rot: Quaternion,
+	off_pos: Vector3,
+	off_rot: Quaternion,
+	vr_flags: int,
+	snap: bool = false
+) -> void:
+	is_remote_vr_player = true
+	_vr_remote_flags = vr_flags
+	_vr_remote_pose_age = 0.0
+	_ensure_vr_avatar_ik()
+	if _vr_avatar_ik != null and is_instance_valid(_vr_avatar_ik):
+		_vr_avatar_ik.call("set_vr_targets", head_rot, dom_pos, dom_rot, off_pos, off_rot, (vr_flags & 1) != 0, snap)
+
+
+func _ensure_vr_avatar_ik() -> void:
+	if skeleton == null or not is_instance_valid(skeleton):
+		refresh_visual_nodes()
+	if skeleton == null or not is_instance_valid(skeleton):
+		return
+	if _vr_avatar_ik != null and is_instance_valid(_vr_avatar_ik) and _vr_avatar_ik.get_parent() == skeleton:
+		return
+	_vr_avatar_ik = VR_AVATAR_IK_SCRIPT.new() as SkeletonModifier3D
+	_vr_avatar_ik.name = "VRAvatarIKModifier"
+	_vr_avatar_ik.set("owner_char", self)
+	skeleton.add_child(_vr_avatar_ik)
+
+
+func has_active_remote_vr_pose() -> bool:
+	return is_remote_vr_player and _vr_remote_pose_age < 1.5 and _vr_avatar_ik != null and is_instance_valid(_vr_avatar_ik)
+
+
+func is_remote_vr_two_handed() -> bool:
+	return has_active_remote_vr_pose() and (_vr_remote_flags & 2) != 0
+
+
+func is_remote_vr_saber_holstered() -> bool:
+	return has_active_remote_vr_pose() and (_vr_remote_flags & 16) != 0
+
+
+func get_remote_vr_dom_world_transform() -> Transform3D:
+	if _vr_avatar_ik != null and is_instance_valid(_vr_avatar_ik):
+		return _vr_avatar_ik.call("get_smoothed_dom_world_transform") as Transform3D
+	return global_transform
+
+
+func get_remote_vr_off_world_transform() -> Transform3D:
+	if _vr_avatar_ik != null and is_instance_valid(_vr_avatar_ik):
+		return _vr_avatar_ik.call("get_smoothed_off_world_transform") as Transform3D
+	return global_transform
 
 
 ## Reliable authoritative health sync (server -> clients).
@@ -1836,6 +1931,22 @@ func request_network_force_release(throw_vel: Vector3, is_hold: bool) -> void:
 	rpc_id(1, "_rpc_request_force_release", throw_vel.limit_length(38.0), is_hold)
 
 
+func request_network_force_spin(ang_impulse: Vector3) -> void:
+	if not _net_online() or multiplayer.is_server() or not is_inside_tree():
+		return
+	rpc_id(1, "_rpc_request_force_spin", ang_impulse.limit_length(8.0))
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_request_force_spin(ang_impulse: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	var holder := force_holder as CharacterBase
+	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
+		return
+	add_force_spin_impulse(ang_impulse.limit_length(8.0))
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_request_force_release(throw_vel: Vector3, is_hold: bool) -> void:
 	if not multiplayer.is_server():
@@ -1885,6 +1996,10 @@ func _net_push_health(hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vect
 
 
 func _process_remote_interpolation(delta: float) -> void:
+	if is_remote_vr_player:
+		_vr_remote_pose_age += delta
+		if _vr_remote_pose_age > 1.5 and _vr_avatar_ik != null and is_instance_valid(_vr_avatar_ik):
+			_vr_avatar_ik.call("clear_vr_active")
 	if not _net_has_state:
 		return
 	var predicted := _net_pos + _net_vel * 0.05

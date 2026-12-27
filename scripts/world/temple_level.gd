@@ -3577,7 +3577,8 @@ func _request_client_join_snapshot() -> void:
 		GameConfig.preferred_team,
 		GameConfig.player_jedi_profile,
 		GameConfig.player_trooper_skin,
-		GameConfig.player_clone_profile
+		GameConfig.player_clone_profile,
+		XRManager.is_vr_active()
 	)
 
 
@@ -3742,6 +3743,7 @@ func _serialize_actor(node: Node3D) -> Dictionary:
 		"clone_profile": (node.get("clone_profile") as Dictionary).duplicate(true) if (ut == "trooper" and node.get("clone_profile") is Dictionary) else {},
 		"trooper_skin_id": str(node.get("trooper_skin_id")) if ut == "trooper" else "",
 		"saber_ignited": saber_lit,
+		"is_vr_peer": bool(node.get("is_remote_vr_player")) or (node.get("vr_rig") != null),
 	}
 
 
@@ -3775,6 +3777,8 @@ func _instantiate_snapshot_actor(data: Dictionary) -> Node3D:
 		unit = _spawn_trooper(pos, yaw, human, pid, 0, aname, skin, cprof)
 	if unit == null:
 		return null
+	if bool(data.get("is_vr_peer", false)) and not is_local and "is_remote_vr_player" in unit:
+		unit.set("is_remote_vr_player", true)
 	unit.set("health", hp)
 	if dead:
 		unit.set("is_dead", true)
@@ -3876,9 +3880,54 @@ func _rpc_assign_actor_owner(actor_name: String, new_peer_id: int, human: bool, 
 		_set_character_camera_active(node, false)
 
 
-func broadcast_deflected_bolt(origin: Vector3, new_dir: Vector3, deflector_name: String, perfect: bool) -> void:
-	if NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
+func broadcast_deflected_bolt(origin: Vector3, new_dir: Vector3, deflector_name: String, perfect: bool, exclude_peer_id: int = 0) -> void:
+	if not (NetworkManager.is_online and multiplayer.is_server() and is_inside_tree()):
+		return
+	if exclude_peer_id <= 1:
 		rpc("_rpc_spawn_deflected_bolt", origin, new_dir, deflector_name, perfect)
+	else:
+		for cid in NetworkManager.connected_peers:
+			if cid != 1 and cid != exclude_peer_id:
+				rpc_id(cid, "_rpc_spawn_deflected_bolt", origin, new_dir, deflector_name, perfect)
+
+
+## VR Client -> Server authoritative physical lightsaber bolt deflection RPC (VR <-> Non-VR Cross-Play).
+func request_vr_deflected_bolt(origin: Vector3, new_dir: Vector3, deflector_name: String, perfect: bool) -> void:
+	if not (NetworkManager.is_online and not multiplayer.is_server() and is_inside_tree()):
+		return
+	rpc_id(1, "_rpc_request_vr_deflect", origin, new_dir.normalized(), deflector_name, perfect)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_vr_deflect(origin: Vector3, new_dir: Vector3, deflector_name: String, perfect: bool) -> void:
+	if not multiplayer.is_server() or _actors_root == null:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var deflector := _actors_root.get_node_or_null(deflector_name) as CharacterBase
+	if deflector == null or deflector.is_dead or deflector.team != "jedi":
+		return
+	if deflector.get_simulation_peer_id() != sender:
+		return
+	# Reject spoofed distant origins (> 3.2 m from the Jedi's body).
+	if origin.distance_to(deflector.get_chest_position()) > 3.2:
+		return
+	var safe_dir := new_dir.normalized() if new_dir.length_squared() > 0.0001 else deflector.get_facing_direction()
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	if bolt_script == null:
+		return
+	var bolt := bolt_script.call("create", self, origin + safe_dir * 0.22, safe_dir, deflector, "jedi") as Node3D
+	if bolt == null:
+		return
+	bolt.set("is_remote_visual", false)
+	bolt.set("was_deflected", true)
+	bolt.set("is_perfect_deflect", perfect)
+	if perfect:
+		bolt.set("speed", float(bolt_script.get("PERFECT_SPEED")))
+		bolt.set("damage", float(bolt_script.get("PERFECT_DAMAGE")))
+		AudioManager.play_3d("blaster_deflect_perfect", origin, -1.0)
+	else:
+		AudioManager.play_3d("blaster_deflect", origin, -2.0)
+	broadcast_deflected_bolt(origin, safe_dir, deflector_name, perfect, sender)
 
 
 @rpc("any_peer", "call_remote", "unreliable")

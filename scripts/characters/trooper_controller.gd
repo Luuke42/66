@@ -1860,7 +1860,14 @@ func _tick_locomotion(delta: float) -> void:
 	apply_gravity(delta)
 	var face := _move_world
 	var turn_rate := SPRINT_TURN_RATE if is_sprinting else TURN_RATE
-	if is_first_person and _has_local_input():
+	if vr_rig != null and is_instance_valid(vr_rig) and "xr_camera" in vr_rig:
+		var xcam := vr_rig.get("xr_camera") as Node3D
+		if xcam != null and xcam.is_inside_tree():
+			var hf := Vector3(-xcam.global_basis.z.x, 0.0, -xcam.global_basis.z.z)
+			if hf.length_squared() > 0.001:
+				face = hf.normalized()
+				turn_rate = 10.0
+	elif is_first_person and _has_local_input():
 		face = _view_flat_forward()
 		turn_rate = 18.0
 	elif is_aiming or _want_fire or (_ai_has_aim and (_ai_aiming or _move_world.length() < 0.2)):
@@ -2039,6 +2046,26 @@ func throw_thermal_detonator(custom_dir: Vector3 = Vector3.ZERO) -> ThermalDeton
 		AudioManager.play_3d("clone_comm_grenade", origin, -6.5, 0.05)
 	if _net_online() and is_locally_simulated():
 		rpc("_rpc_spawn_remote_detonator", origin, launch_vel)
+	grenade_thrown.emit(det)
+	return det
+
+
+## VRAF physical VR palm throw: launches Thermal Detonator from exact hand pose with 1:1 arm velocity + ENet RPC!
+func throw_thermal_detonator_physical(origin: Vector3, launch_vel: Vector3) -> ThermalDetonator:
+	if not can_act() or _grenade_cd > 0.0 or not is_inside_tree():
+		return null
+	var parent: Node = get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = get_parent()
+	var safe_vel := launch_vel.limit_length(24.0)
+	var det := ThermalDetonator.create(parent, origin, safe_vel, self, team, false)
+	_grenade_cd = GRENADE_COOLDOWN_SEC
+	AudioManager.play_3d("thermal_detonator_throw", origin, -3.5, 0.05)
+	if _comm_cd <= 0.0:
+		_comm_cd = 2.6
+		AudioManager.play_3d("clone_comm_grenade", origin, -6.5, 0.05)
+	if _net_online() and is_locally_simulated():
+		rpc("_rpc_spawn_remote_detonator", origin, safe_vel)
 	grenade_thrown.emit(det)
 	return det
 
@@ -2851,6 +2878,12 @@ static func compute_two_hand_rifle_transform(
 # Weapon pose (aim-aligned, follows the RightHand bone)
 # -----------------------------------------------------------------------------
 
+func _process_remote_interpolation(delta: float) -> void:
+	super(delta)
+	if not is_dead and has_active_remote_vr_pose():
+		_update_weapon_pose(delta)
+
+
 func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> void:
 	if _weapon_pivot == null:
 		return
@@ -2870,10 +2903,11 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		_pistol_stance_blend = move_toward(_pistol_stance_blend, want_pistol_pose, dt * 7.5)
 		var slap_pulse := sin(clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0) * PI) if _vent_slap_t > 0.0 else 0.0
 		if _pistol_pose_mod != null and is_instance_valid(_pistol_pose_mod):
-			_pistol_pose_mod.set("pistol_weight", _pistol_stance_blend)
-			_pistol_pose_mod.set("aim_weight", _pistol_stance_blend if combat_ready else 0.0)
-			_pistol_pose_mod.set("vent_weight", clampf(slap_pulse + _overheat_anim_blend * 0.45, 0.0, 1.0))
-			var want_clear := not is_dead and not is_ragdoll_active() and not is_rolling and not climbing and _melee_t <= 0.0 and not is_force_grabbed and not is_force_held
+			var remote_vr_now := has_active_remote_vr_pose() and vr_rig == null
+			_pistol_pose_mod.set("pistol_weight", 0.0 if remote_vr_now else _pistol_stance_blend)
+			_pistol_pose_mod.set("aim_weight", 0.0 if remote_vr_now else (_pistol_stance_blend if combat_ready else 0.0))
+			_pistol_pose_mod.set("vent_weight", 0.0 if remote_vr_now else clampf(slap_pulse + _overheat_anim_blend * 0.45, 0.0, 1.0))
+			var want_clear := (not remote_vr_now) and not is_dead and not is_ragdoll_active() and not is_rolling and not climbing and _melee_t <= 0.0 and not is_force_grabbed and not is_force_held
 			_pistol_pose_mod.set("arm_clearance_enabled", want_clear)
 		_update_thermal_glow(heat_st, pistol)
 	if vr_rig != null and is_instance_valid(vr_rig):
@@ -2934,6 +2968,20 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 			_vr_prev_rifle_local = rifle_loc
 			_vr_has_prev_rifle = true
 			return
+	# Remote VR Clone Trooper on Desktop / other VR peers: lock blaster smoothly to replicated VR hand(s)!
+	if has_active_remote_vr_pose() and vr_rig == null and not is_dead and not is_ragdoll_active() and not is_force_grabbed and not is_force_held:
+		var dom_xf := get_remote_vr_dom_world_transform()
+		var target_b := dom_xf.basis.orthonormalized()
+		if (not pistol) and is_remote_vr_two_handed():
+			var off_xf := get_remote_vr_off_world_transform()
+			var aim_v := off_xf.origin - dom_xf.origin
+			if aim_v.length_squared() > 0.0025:
+				var up_r := dom_xf.basis.y
+				target_b = Basis.looking_at(aim_v.normalized(), up_r if absf(aim_v.normalized().dot(up_r)) < 0.94 else Vector3.UP)
+		var grip_drop := Vector3(0.0, 0.028, 0.0) if not pistol else Vector3(0.0, 0.012, 0.0)
+		_weapon_pivot.top_level = true
+		_weapon_pivot.global_transform = Transform3D(target_b, dom_xf.origin - target_b * grip_drop)
+		return
 	if is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held:
 		var has_skel_dead := skeleton != null and is_instance_valid(skeleton) and skeleton.is_inside_tree() and skeleton.find_bone("RightHand") >= 0
 		if has_skel_dead:

@@ -28,6 +28,13 @@ const FLICK_MAX_LAUNCH_SPEED := 22.0
 const THROW_ASSIST_DEG := 14.0
 const THROW_ASSIST_BLEND := 0.28
 const POMMEL_EXCLUSION_PAD := 0.05
+const PALM_THRUST_MIN_SPEED := 1.45
+const PALM_THRUST_MIN_CHARGE_SEC := 0.08
+const PULL_YANK_MIN_SPEED := 1.65
+const PULL_YANK_WINDOW_SEC := 0.30
+const PULL_YANK_MIN_DIST := 3.2
+const WRIST_SPIN_GAIN := 1.45
+const WRIST_SPIN_MIN_RAD_S := 1.6
 
 var jedi: JediController = null
 var force: ForceSystem = null
@@ -59,6 +66,12 @@ var _vel_samples: Array[Dictionary] = [] # {"t": float, "pos": Vector3}
 var _sample_clock: float = 0.0
 var _charge_haptic_cd: float = 0.0
 var _drag_haptic_cd: float = 0.0
+var _push_thrust_fired: bool = false
+var _grab_elapsed: float = 0.0
+var _grab_yank_eligible: bool = false
+var _prev_hand_basis: Basis = Basis.IDENTITY
+var _has_prev_hand_basis: bool = false
+var _spin_rpc_cd: float = 0.0
 
 
 func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D, grip_c: XRController3D = null, side: String = "left", vis: VRHandVisual = null) -> void:
@@ -201,7 +214,23 @@ func _physics_process(delta: float) -> void:
 	_lock_keep_timer = maxf(0.0, _lock_keep_timer - delta)
 	_charge_haptic_cd = maxf(0.0, _charge_haptic_cd - delta)
 	_drag_haptic_cd = maxf(0.0, _drag_haptic_cd - delta)
+	_spin_rpc_cd = maxf(0.0, _spin_rpc_cd - delta)
 	_record_hand_sample(_get_hand_local(), _sample_clock)
+	var ob_now := xr_origin.global_basis if xr_origin != null else Basis.IDENTITY
+	var cur_hand_vel_world := ob_now * _compute_instant_hand_velocity()
+	var cur_hand_ang_vel := Vector3.ZERO
+	if left_ctrl.is_inside_tree():
+		var cur_b := left_ctrl.global_basis.orthonormalized()
+		if _has_prev_hand_basis and delta > 0.0001:
+			var dq := (cur_b * _prev_hand_basis.transposed()).orthonormalized().get_rotation_quaternion()
+			var ang := dq.get_angle()
+			if ang > PI:
+				ang -= TAU
+			var axis := dq.get_axis()
+			if axis.length_squared() > 0.0001 and absf(ang) > 0.0005:
+				cur_hand_ang_vel = axis.normalized() * (ang / delta)
+		_prev_hand_basis = cur_b
+		_has_prev_hand_basis = true
 
 	var grip_now: bool = (left_ctrl.get_float("grip") if left_ctrl.has_method("get_float") else 0.0) >= GRIP_THRESHOLD
 	var trig_now: bool = (left_ctrl.get_float("trigger") if left_ctrl.has_method("get_float") else 0.0) >= TRIGGER_THRESHOLD
@@ -238,14 +267,38 @@ func _physics_process(delta: float) -> void:
 				hand_vis.call("set_force_pose", "none")
 	else:
 		var gt := force.grabbed_target
+		_grab_elapsed += delta
 		_update_halo(gt, true)
 		_update_tether(gt, true)
 		if hand_vis != null and is_instance_valid(hand_vis) and hand_vis.has_method("set_force_pose"):
 			hand_vis.call("set_force_pose", "force_grip")
+		# VRAF Physical Backward-Yank Force Pull: yanking sharply toward chest right after grabbing
+		# a distant Trooper rips them straight into VR Close Force Hold (1.35 m in front of your eyes!).
+		if _grab_yank_eligible and _grab_elapsed <= PULL_YANK_WINDOW_SEC and gt is CharacterBase and is_instance_valid(gt):
+			var head_p := xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_position + Vector3.UP * 1.62
+			var to_head := head_p - left_ctrl.global_position
+			var to_head_dir := to_head.normalized() if to_head.length_squared() > 0.001 else -aim
+			var target_dist := head_p.distance_to(gt.global_position)
+			if evaluate_pull_yank(cur_hand_vel_world, to_head_dir, target_dist):
+				_grab_yank_eligible = false
+				force.grab_release(Vector3.ZERO, false)
+				var pulled_yank := force.pull_execute((gt.global_position - jedi.get_chest_position()).normalized())
+				if pulled_yank != null:
+					XRManager.trigger_haptic(hand_side, 0.72, 0.14, 165.0)
+				_grip_held_prev = grip_now
+				_trigger_held_prev = trig_now
+				return
 		var ob := xr_origin.global_basis if xr_origin != null else Basis.IDENTITY
 		var anchor_w := xr_origin.to_global(_anchor_target_local) if (_anchor_has_origin_local and xr_origin != null and xr_origin.is_inside_tree()) else _anchor_target_world
 		var new_target_world := compute_amplified_target(anchor_w, _anchor_hand_local, _get_hand_local(), ob, _anchor_amp)
 		force.set_vr_grab_world_target(new_target_world)
+		# VRAF Physical Wrist-Twist Force Spin: rotating your off-hand wrist spins the suspended Trooper in mid-air!
+		if gt is CharacterBase and is_instance_valid(gt) and cur_hand_ang_vel.length() >= WRIST_SPIN_MIN_RAD_S:
+			var spin_imp := (cur_hand_ang_vel * WRIST_SPIN_GAIN * delta * 6.0).limit_length(5.5)
+			(gt as CharacterBase).add_force_spin_impulse(spin_imp)
+			if _spin_rpc_cd <= 0.0 and not NetworkManager.is_authority() and jedi.is_locally_simulated():
+				_spin_rpc_cd = 0.08
+				(gt as CharacterBase).request_network_force_spin(spin_imp)
 		if _drag_haptic_cd <= 0.0 and gt != null and is_instance_valid(gt):
 			var spd := (gt as CharacterBase).velocity.length() if gt is CharacterBase else ((gt as RigidBody3D).linear_velocity.length() if gt is RigidBody3D else 0.0)
 			var drag_amp := clampf(0.06 + spd * 0.02, 0.06, 0.26)
@@ -271,17 +324,33 @@ func _physics_process(delta: float) -> void:
 			if launch_vel.length() > 1.0:
 				XRManager.trigger_haptic(hand_side, 0.72, 0.12, 160.0)
 
-	# Empty-hand Force Push charge & palm release
+	# Empty-hand VRAF Force Push: charge swirling aura on palm -> unleash on PHYSICAL PALM THRUST or Trigger release!
 	if not force.is_grabbing() and not force.is_holding():
+		if not trig_now:
+			_push_thrust_fired = false
 		if trig_now and not _trigger_held_prev:
+			_push_thrust_fired = false
 			force.push_begin()
-		elif trig_now and force.is_push_charging:
-			force.push_charge(delta)
-			if _charge_haptic_cd <= 0.0:
+		elif trig_now and force.is_push_charging and not _push_thrust_fired:
+			var charge_mult := 1.0
+			# Dual-hand Force Push surge when dominant hand joins beside palm (with saber retracted/holstered)
+			if saber_handler != null and saber_handler.right_ctrl != null and jedi.lightsaber != null and not jedi.lightsaber.is_ignited:
+				if saber_handler.right_ctrl.global_position.distance_to(left_ctrl.global_position) <= 0.45:
+					charge_mult = 1.45
+			force.push_charge(delta * charge_mult)
+			var palm_dir_live := (-left_ctrl.global_basis.z).normalized()
+			if evaluate_palm_thrust_push(cur_hand_vel_world, palm_dir_live, force.push_charge_time):
+				_push_thrust_fired = true
+				var used_thrust := force.push_release(palm_dir_live, left_ctrl.global_position)
+				if used_thrust > 0.0:
+					XRManager.trigger_haptic(hand_side, clampf(0.62 + 0.35 * used_thrust, 0.62, 1.0), 0.16, 155.0)
+					if charge_mult > 1.1 and saber_handler != null:
+						XRManager.trigger_haptic(saber_handler.hand_side, clampf(0.50 + 0.30 * used_thrust, 0.50, 0.92), 0.14, 150.0)
+			elif _charge_haptic_cd <= 0.0:
 				var ratio := force.get_push_charge_progress()
 				XRManager.trigger_haptic(hand_side, lerpf(0.08, 0.38, ratio), 0.06, lerpf(90.0, 210.0, ratio))
 				_charge_haptic_cd = 0.10
-		elif not trig_now and _trigger_held_prev and force.is_push_charging:
+		elif not trig_now and _trigger_held_prev and force.is_push_charging and not _push_thrust_fired:
 			var palm_dir := (-left_ctrl.global_basis.z).normalized()
 			var used := force.push_release(palm_dir, left_ctrl.global_position)
 			if used > 0.0:
@@ -300,7 +369,9 @@ func begin_vr_grab(target: Node3D, hand_local: Vector3, aim_dir: Vector3) -> boo
 		return false
 	_anchor_hand_local = hand_local
 	_anchor_target_world = grabbed.global_position + Vector3.UP * ForceSystem.GRAB_INITIAL_LIFT
+	_grab_elapsed = 0.0
 	var dist := jedi.get_chest_position().distance_to(grabbed.global_position) if (jedi != null and jedi.is_inside_tree()) else 4.0
+	_grab_yank_eligible = (grabbed is CharacterBase) and dist > PULL_YANK_MIN_DIST
 	_anchor_amp = compute_distance_amplification(dist)
 	if xr_origin != null and xr_origin.is_inside_tree():
 		_anchor_target_local = xr_origin.to_local(_anchor_target_world)
@@ -319,6 +390,33 @@ static func compute_distance_amplification(dist: float) -> float:
 ## Amplifies 3D hand displacement in XR origin space (default 3.2x preserves Suite [14]).
 static func compute_amplified_target(anchor_target_world: Vector3, anchor_hand_local: Vector3, current_hand_local: Vector3, origin_basis: Basis = Basis.IDENTITY, amp_scale: float = DISPLACEMENT_AMP) -> Vector3:
 	return anchor_target_world + origin_basis * ((current_hand_local - anchor_hand_local) * amp_scale)
+
+
+## True when the Jedi physically thrusts their charging Force palm forward along palm_forward_world.
+static func evaluate_palm_thrust_push(hand_vel_world: Vector3, palm_forward_world: Vector3, charge_time: float) -> bool:
+	if charge_time < PALM_THRUST_MIN_CHARGE_SEC:
+		return false
+	var fwd := palm_forward_world.normalized() if palm_forward_world.length_squared() > 0.0001 else Vector3.FORWARD
+	return hand_vel_world.dot(fwd) >= PALM_THRUST_MIN_SPEED
+
+
+## True when the Jedi physically yanks their Force hand sharply back toward their chest to Force-Pull.
+static func evaluate_pull_yank(hand_vel_world: Vector3, hand_to_head_dir: Vector3, target_dist: float) -> bool:
+	if target_dist <= PULL_YANK_MIN_DIST:
+		return false
+	var to_h := hand_to_head_dir.normalized() if hand_to_head_dir.length_squared() > 0.0001 else Vector3.BACK
+	return hand_vel_world.dot(to_h) >= PULL_YANK_MIN_SPEED
+
+
+func _compute_instant_hand_velocity() -> Vector3:
+	if _vel_samples.size() < 2:
+		return Vector3.ZERO
+	var b: Dictionary = _vel_samples[_vel_samples.size() - 1]
+	var a: Dictionary = _vel_samples[maxi(0, _vel_samples.size() - 3)]
+	var dt := float(b["t"]) - float(a["t"])
+	if dt < 0.005:
+		return Vector3.ZERO
+	return ((b["pos"] as Vector3) - (a["pos"] as Vector3)) / dt
 
 
 func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector3:

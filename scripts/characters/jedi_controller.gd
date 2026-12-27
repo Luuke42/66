@@ -258,8 +258,12 @@ func _mount_lightsaber() -> void:
 			lightsaber.transform = Transform3D.IDENTITY
 			lightsaber.add_to_group("fpv_visible")
 			lightsaber.vr_physical_mode = true
+			if lightsaber.has_method("set_hero_detail_mode"):
+				lightsaber.call("set_hero_detail_mode", true)
 			return
 	lightsaber.vr_physical_mode = false
+	if lightsaber.has_method("set_hero_detail_mode"):
+		lightsaber.call("set_hero_detail_mode", false)
 	var hand: BoneAttachment3D = appearance.get_right_hand_attachment() if appearance != null else null
 	var parent: Node = hand if hand != null else visual_root
 	if lightsaber.get_parent() != parent:
@@ -679,11 +683,16 @@ func _tick_locomotion(delta: float) -> void:
 	elif mag > 0.08:
 		var turn_spd := AIR_TURN_SPEED if not is_on_floor() else (SPRINT_TURN_SPEED if is_sprinting else TURN_SPEED)
 		face_direction(dir, delta, turn_spd)
+	elif vr_rig != null and is_instance_valid(vr_rig) and "xr_camera" in vr_rig:
+		var xcam := vr_rig.get("xr_camera") as Node3D
+		if xcam != null and xcam.is_inside_tree():
+			var h_fwd := _flat(-xcam.global_basis.z)
+			if h_fwd.length_squared() > 0.001:
+				face_direction(h_fwd, delta, 8.5)
 	elif aim_direction_override.length_squared() > 0.0001 and (not is_player_controlled or jedi_ai_override):
 		face_direction(aim_direction_override, delta, IDLE_AIM_TURN_SPEED)
 	_try_start_jump()
-	if vr_rig == null:
-		_update_locomotion_anim(defending, dir)
+	_update_locomotion_anim(defending, dir)
 	_try_queued_actions()
 
 
@@ -1290,6 +1299,55 @@ func _tick_force_push(delta: float) -> void:
 func broadcast_force_push_vfx(origin: Vector3, aim: Vector3, push_range: float, half_angle_deg: float, charge: float) -> void:
 	if _net_online() and is_inside_tree():
 		rpc("_rpc_play_force_push_vfx", origin, aim, push_range, half_angle_deg, charge)
+
+
+func broadcast_vr_saber_swing(kind: String, tip_pos: Vector3, pitch: float) -> void:
+	if _net_online() and is_inside_tree():
+		rpc("_rpc_vr_saber_swing", kind, tip_pos, pitch)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _rpc_vr_saber_swing(kind: String, tip_pos: Vector3, pitch: float) -> void:
+	var sender := multiplayer.get_remote_sender_id()
+	if sender != get_simulation_peer_id() and sender != 1:
+		return
+	var sfx_name := "saber_swing_light" if kind == "light" else "saber_swing_heavy"
+	AudioManager.play_3d(sfx_name, tip_pos, -4.0 if kind == "light" else -1.5, 0.04, clampf(pitch, 0.75, 1.45))
+
+
+func _process(_delta: float) -> void:
+	if has_active_remote_vr_pose() and vr_rig == null:
+		_sync_remote_vr_saber()
+
+
+func _process_remote_interpolation(delta: float) -> void:
+	super(delta)
+	_sync_remote_vr_saber()
+
+
+func _sync_remote_vr_saber() -> void:
+	if lightsaber != null and is_instance_valid(lightsaber) and not is_dead:
+		if has_active_remote_vr_pose():
+			lightsaber.visible = not is_remote_vr_saber_holstered()
+			var dom_xf := get_remote_vr_dom_world_transform()
+			var pitch_b := Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0))
+			var target_b := (dom_xf.basis * pitch_b).orthonormalized()
+			if is_remote_vr_two_handed():
+				var off_xf := get_remote_vr_off_world_transform()
+				var dir_v := dom_xf.origin - off_xf.origin
+				if dir_v.length_squared() > 0.0004:
+					var y_ax := dir_v.normalized()
+					var x_ax := y_ax.cross(dom_xf.basis.z)
+					if x_ax.length_squared() < 0.0001:
+						x_ax = y_ax.cross(Vector3.RIGHT)
+					x_ax = x_ax.normalized()
+					target_b = Basis(x_ax, y_ax, x_ax.cross(y_ax).normalized())
+			lightsaber.top_level = true
+			lightsaber.global_transform = Transform3D(target_b, dom_xf.origin)
+		elif lightsaber.top_level:
+			lightsaber.top_level = false
+			lightsaber.visible = true
+			_mount_lightsaber()
 
 
 @rpc("any_peer", "call_remote", "unreliable")

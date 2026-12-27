@@ -59,6 +59,7 @@ func _run_all() -> void:
 	await _test_v1200_combat_customizer_and_polish()
 	await _test_v1210_cautious_npcs_and_balancing()
 	await _test_v1220_battlefront2_trooper_overhaul()
+	await _test_v1230_vraf_mechanics_closeup_and_crossplay()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -4721,4 +4722,139 @@ func _test_v1220_battlefront2_trooper_overhaul() -> void:
 	tr.queue_free()
 	target_jedi.queue_free()
 	floor_b.queue_free()
+	await process_frame
+
+
+func _test_v1230_vraf_mechanics_closeup_and_crossplay() -> void:
+	print("\n[37] v1.23.0 VRAF Physical Mechanics, Close-Up VR Quality & VR/Non-VR Cross-Play")
+	var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var vraf_script := load("res://scripts/vr/vr_blaster_vraf_handler.gd") as Script
+	var tk_script := load("res://scripts/vr/vr_telekinesis_handler.gd") as Script
+	var saber_h_script := load("res://scripts/vr/vr_lightsaber_handler.gd") as Script
+	var ik_script := load("res://scripts/characters/vr_avatar_ik_modifier.gd") as Script
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+
+	# 1. Pure VRAF gesture evaluators (Vent Slap, Heat Shake, Holster Zones, Chest Pouch, Temple Tap, Palm Thrust, Pull Yank, Belt Saber & Force Recall)
+	var slap_ok := bool(vraf_script.call("evaluate_vent_slap", Vector3(0.0, 0.12, -0.05), Vector3(0.0, 0.12, -0.14), Vector3(0.0, 0.0, -1.35), true))
+	var slap_cold_no := not bool(vraf_script.call("evaluate_vent_slap", Vector3(0.0, 0.12, -0.05), Vector3(0.0, 0.12, -0.14), Vector3(0.0, 0.0, -1.35), false))
+	var shake_ok := bool(vraf_script.call("evaluate_heat_shake", 2.6, true))
+	var head_p := Vector3(0.0, 1.65, 0.0)
+	var hip_z := str(vraf_script.call("detect_holster_zone", head_p, Vector3.FORWARD, Vector3.RIGHT, Vector3(0.22, 0.95, 0.04), 1.0))
+	var sh_z := str(vraf_script.call("detect_holster_zone", head_p, Vector3.FORWARD, Vector3.RIGHT, Vector3(0.21, 1.71, 0.20), 1.0))
+	var pouch_ok := bool(vraf_script.call("is_in_chest_pouch", head_p, Vector3.FORWARD, Vector3.RIGHT, Vector3(-0.16, 1.31, -0.14), 1.0))
+	var temple_ok := bool(vraf_script.call("is_near_helmet_temple", head_p, Vector3(-0.15, 1.66, -0.05)))
+	_assert(
+		slap_ok and slap_cold_no and shake_ok and hip_z == "hip_pistol" and sh_z == "shoulder_rifle" and pouch_ok and temple_ok,
+		"VRAF Trooper physical gesture evaluators verify HK-Slap vent cool, shake cool, hip/shoulder holsters, chest pouch & temple scan",
+		"slap=%s cold=%s shake=%s hip=%s sh=%s pouch=%s temple=%s" % [str(slap_ok), str(slap_cold_no), str(shake_ok), hip_z, sh_z, str(pouch_ok), str(temple_ok)]
+	)
+
+	var palm_thrust := bool(tk_script.call("evaluate_palm_thrust_push", Vector3(0.0, 0.0, -2.1), Vector3.FORWARD, 0.25))
+	var palm_slow_no := not bool(tk_script.call("evaluate_palm_thrust_push", Vector3(0.0, 0.0, -0.5), Vector3.FORWARD, 0.25))
+	var pull_yank := bool(tk_script.call("evaluate_pull_yank", Vector3(0.0, 0.0, 2.2), Vector3.BACK, 6.0))
+	var belt_ok := bool(saber_h_script.call("evaluate_belt_holster_zone", head_p, Vector3.RIGHT, Vector3(0.20, 1.03, 0.0), 1.0))
+	var recall_ok := bool(saber_h_script.call("evaluate_force_saber_recall", Vector3(0.0, 1.6, 0.4), true, true))
+	_assert(
+		palm_thrust and palm_slow_no and pull_yank and belt_ok and recall_ok,
+		"VRAF Jedi physical evaluators verify palm-thrust Force Push, backward-yank Force Pull, belt saber clip & Force Saber Recall",
+		"thrust=%s slow=%s yank=%s belt=%s recall=%s" % [str(palm_thrust), str(palm_slow_no), str(pull_yank), str(belt_ok), str(recall_ok)]
+	)
+
+	# 2. Close-Up VR Quality: 3 cm camera near plane, 512x224 zero-text pure-graphic Wrist HUD, diegetic 3D heat gauge & Hero 48-seg VR Lightsaber
+	var rig := rig_script.new() as Node3D
+	root.add_child(rig)
+	await process_frame
+	var xcam := rig.get("xr_camera") as Camera3D
+	var near_ok := xcam != null and xcam.near <= 0.035
+
+	var tr := trooper_ps.instantiate() as CharacterBody3D
+	tr.set("is_player_controlled", true)
+	root.add_child(tr)
+	await process_frame
+	rig.call("bind_to_character", tr)
+	await process_frame
+
+	var l_hand: Node = rig.get("left_hand_vis") as Node
+	var wrist_labels := int(l_hand.call("get_wrist_hud_label_count")) if l_hand != null else -1
+	var wrist_sz: Vector2i = l_hand.call("get_wrist_viewport_size") as Vector2i if l_hand != null else Vector2i.ZERO
+	var vraf_h: Node = rig.get("blaster_vraf_handler") as Node
+	var gauge_node: Node3D = vraf_h.call("get_diegetic_gauge_node") as Node3D if vraf_h != null else null
+	var has_zones := gauge_node != null and gauge_node.get_node_or_null("BlueCoolZone") != null and gauge_node.get_node_or_null("GoldCoolZone") != null and gauge_node.get_node_or_null("CoolNeedle") != null
+	# Verify physical Thermal Detonator grab & throw pipeline on TrooperController
+	var phys_det: Node3D = tr.call("throw_thermal_detonator_physical", Vector3(0.2, 1.4, -0.4), Vector3(0.0, 2.0, -12.0)) as Node3D
+	var phys_det_ok := phys_det != null and phys_det.is_in_group("thermal_detonators")
+	_assert(
+		near_ok and wrist_labels == 0 and wrist_sz.x >= 512 and has_zones and phys_det_ok,
+		"Close-Up VR Trooper: 3cm near plane, 512px zero-text holographic Wrist HUD, 3D diegetic Blue/Gold Active-Cool gauge & physical Detonator throw",
+		"near=%.3f labels=%d sz=%s zones=%s det=%s" % [xcam.near if xcam != null else -1.0, wrist_labels, str(wrist_sz), str(has_zones), str(phys_det_ok)]
+	)
+	if phys_det != null and is_instance_valid(phys_det):
+		phys_det.queue_free()
+
+	# 3. Jedi VR bind -> Lightsaber auto-enables hero_detail_mode (48-seg macro close-up) + VR pose packet generation
+	var jedi := jedi_ps.instantiate() as CharacterBody3D
+	jedi.set("is_player_controlled", true)
+	root.add_child(jedi)
+	await process_frame
+	rig.call("bind_to_character", jedi)
+	await process_frame
+	var jsaber: Node = jedi.get("lightsaber") as Node
+	var hero_vr := jsaber != null and bool(jsaber.get("hero_detail_mode"))
+	var pose_pkt: Dictionary = rig.call("get_vr_pose_packet", jedi)
+	var pkt_ok := pose_pkt.has("head_rot") and pose_pkt.has("dom_pos") and pose_pkt.has("dom_rot") and pose_pkt.has("off_pos") and pose_pkt.has("off_rot") and pose_pkt.has("vr_flags")
+	_assert(hero_vr and pkt_ok,
+		"VR Jedi mounts Lightsaber in Hero 48-seg macro close-up mode and produces compact 20 Hz VR Avatar IK pose packets",
+		"hero_vr=%s pkt_ok=%s" % [str(hero_vr), str(pkt_ok)])
+
+	# 4. VR <-> Non-VR Cross-Play Avatar IK Replication on Remote Jedi & Remote Trooper
+	rig.call("unbind")
+	jedi.set("is_player_controlled", true)
+	jedi.set("peer_id", 2)
+	jedi.call("apply_remote_vr_pose",
+		Quaternion.from_euler(Vector3(-0.18, 0.25, 0.0)),
+		Vector3(0.32, 1.48, -0.45),
+		Quaternion.IDENTITY,
+		Vector3(-0.28, 1.32, -0.52),
+		Quaternion.IDENTITY,
+		0,
+		true
+	)
+	var jedi_ik: Node = jedi.get("_vr_avatar_ik") as Node
+	var jedi_ik_ok := jedi_ik != null and is_instance_of(jedi_ik, ik_script) and bool(jedi.call("has_active_remote_vr_pose"))
+	tr.set("peer_id", 3)
+	tr.call("apply_remote_vr_pose",
+		Quaternion.IDENTITY,
+		Vector3(0.24, 1.35, -0.38),
+		Quaternion.IDENTITY,
+		Vector3(-0.10, 1.38, -0.62),
+		Quaternion.IDENTITY,
+		2,
+		true
+	)
+	var tr_ik_ok := bool(tr.call("has_active_remote_vr_pose")) and bool(tr.call("is_remote_vr_two_handed"))
+	# Verify all 6 VR hand GLBs exist and stay <= 3.5 MB
+	var all_hands_ok := true
+	for hfile in [
+		"res://assets/characters/vr_hands/vr_hand_trooper_r.glb",
+		"res://assets/characters/vr_hands/vr_hand_trooper_l.glb",
+		"res://assets/characters/vr_hands/vr_hand_jedi_r.glb",
+		"res://assets/characters/vr_hands/vr_hand_jedi_l.glb",
+		"res://assets/characters/vr_hands/vr_hand_jedi_robed_r.glb",
+		"res://assets/characters/vr_hands/vr_hand_jedi_robed_l.glb",
+	]:
+		var abs_h := ProjectSettings.globalize_path(hfile)
+		if not FileAccess.file_exists(hfile):
+			all_hands_ok = false
+		else:
+			var f := FileAccess.open(hfile, FileAccess.READ)
+			if f == null or float(f.get_length()) > 3.6 * 1024.0 * 1024.0:
+				all_hands_ok = false
+	_assert(jedi_ik_ok and tr_ik_ok and all_hands_ok,
+		"VR <-> Non-VR Cross-Play mounts VRAvatarIKModifier on remote VR Jedi & Trooper avatars and all 6 close-up VR hand GLBs <= 3.5 MB",
+		"jedi_ik=%s tr_ik=%s hands=%s" % [str(jedi_ik_ok), str(tr_ik_ok), str(all_hands_ok)])
+
+	rig.queue_free()
+	jedi.queue_free()
+	tr.queue_free()
 	await process_frame

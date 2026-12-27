@@ -17,6 +17,7 @@ const TEMPLE_ARENA_SCENE := "res://scenes/temple_arena.tscn"
 
 var peer: ENetMultiplayerPeer = null
 var connected_peers: Array[int] = []
+var peer_is_vr: Dictionary = {}
 var is_online: bool = false
 var is_connecting: bool = false
 var host_port: int = 7777
@@ -109,6 +110,7 @@ func close_session() -> void:
 		peer = null
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	connected_peers.clear()
+	peer_is_vr.clear()
 	_pending_arena_peers.clear()
 	is_online = false
 	is_connecting = false
@@ -237,25 +239,27 @@ func _poll_lan_packets() -> void:
 
 
 ## Autoload reliable arena-ready handshake so late/fast clients never race scene load.
-func notify_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String, clone_profile: Dictionary = {}) -> void:
+func notify_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String, clone_profile: Dictionary = {}, is_vr: bool = false) -> void:
 	if not is_online or multiplayer.is_server():
 		return
 	var cprof := GameConfig.sanitize_clone_profile(clone_profile) if not clone_profile.is_empty() else GameConfig.player_clone_profile.duplicate(true)
-	rpc_id(1, "_rpc_peer_arena_ready", team, jedi_profile, trooper_skin, cprof)
+	rpc_id(1, "_rpc_peer_arena_ready", team, jedi_profile, trooper_skin, cprof, is_vr)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_peer_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String, clone_profile: Dictionary = {}) -> void:
+func _rpc_peer_arena_ready(team: String, jedi_profile: Dictionary, trooper_skin: String, clone_profile: Dictionary = {}, is_vr: bool = false) -> void:
 	if not multiplayer.is_server():
 		return
 	var cid := multiplayer.get_remote_sender_id()
 	if cid <= 1:
 		return
+	peer_is_vr[cid] = is_vr
 	var prefs := {
 		"team": "trooper" if team == "trooper" else "jedi",
 		"jedi_profile": GameConfig.sanitize_jedi_profile(jedi_profile),
 		"trooper_skin": trooper_skin if not trooper_skin.is_empty() else "standard_501st",
 		"clone_profile": GameConfig.sanitize_clone_profile(clone_profile),
+		"is_vr": is_vr,
 	}
 	_pending_arena_peers[cid] = prefs
 	peer_arena_ready.emit(cid, prefs)
@@ -309,6 +313,7 @@ func _on_peer_connected(id: int) -> void:
 
 func _on_peer_disconnected(id: int) -> void:
 	connected_peers.erase(id)
+	peer_is_vr.erase(id)
 	_pending_arena_peers.erase(id)
 	peer_left.emit(id)
 

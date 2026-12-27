@@ -1011,6 +1011,28 @@ func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
 	_quillon_pivots.append(qp)
 
 
+func _get_vr_dom_hand() -> String:
+	var wc := wielder as CharacterBase
+	if wc != null:
+		var rig: Variant = wc.get("vr_rig")
+		if rig != null and is_instance_valid(rig) and rig.has_method("get_dominant_hand_name"):
+			return str(rig.call("get_dominant_hand_name"))
+	return "left" if GameConfig.vr_dominant_hand == "left" else "right"
+
+
+func _get_vr_off_hand() -> String:
+	return "right" if _get_vr_dom_hand() == "left" else "left"
+
+
+func _is_vr_two_handing() -> bool:
+	var wc := wielder as CharacterBase
+	if wc != null:
+		var rig: Variant = wc.get("vr_rig")
+		if rig != null and is_instance_valid(rig) and rig.has_method("is_two_handing"):
+			return bool(rig.call("is_two_handing"))
+	return false
+
+
 func get_saber_summary() -> Dictionary:
 	return {
 		"modular": _using_modular_hilt,
@@ -1406,8 +1428,11 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	_set_wall_scrape(true, pos, nrm, delta)
 	_stamp_world_scorch_trail(pos, nrm, hit_col as Node3D)
 	if vr_physical_mode and _scrape_haptic_cd <= 0.0 and XRManager.is_vr_active():
-		_scrape_haptic_cd = 0.06
-		XRManager.trigger_haptic("right", 0.3, 0.05, 140.0)
+		_scrape_haptic_cd = 0.055
+		var dom_h := _get_vr_dom_hand()
+		XRManager.trigger_haptic(dom_h, 0.34, 0.05, 145.0)
+		if _is_vr_two_handing():
+			XRManager.trigger_haptic(_get_vr_off_hand(), 0.22, 0.05, 140.0)
 	return pos
 
 
@@ -1497,10 +1522,14 @@ func _check_saber_clash(base: Vector3, tip: Vector3) -> void:
 		oc.velocity -= push_dir * 2.8
 		if XRManager.is_vr_active():
 			if vr_physical_mode:
-				XRManager.trigger_haptic("right", 0.9, 0.08, 190.0)
+				XRManager.trigger_haptic(_get_vr_dom_hand(), 0.9, 0.08, 190.0)
+				if _is_vr_two_handing():
+					XRManager.trigger_haptic(_get_vr_off_hand(), 0.65, 0.08, 185.0)
 				_trigger_vr_emissive_boost()
 			if other.vr_physical_mode:
-				XRManager.trigger_haptic("right", 0.9, 0.08, 190.0)
+				XRManager.trigger_haptic(other._get_vr_dom_hand(), 0.9, 0.08, 190.0)
+				if other._is_vr_two_handing():
+					XRManager.trigger_haptic(other._get_vr_off_hand(), 0.65, 0.08, 185.0)
 				other._trigger_vr_emissive_boost()
 		else:
 			wc.trigger_hitstop(CLASH_HITSTOP)
@@ -1650,7 +1679,7 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 		VfxManager.spawn_spark_burst(point, blade_color.lerp(Color(1.0, 0.8, 0.4), 0.5), 10, -push_dir, 38.0)
 		AudioManager.play_3d("saber_hit", point, -6.0)
 		if vr_physical_mode and XRManager.is_vr_active():
-			XRManager.trigger_haptic("right", 0.35, 0.04, 160.0)
+			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.35, 0.04, 160.0)
 			_trigger_vr_emissive_boost()
 
 
@@ -1694,10 +1723,9 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 		# Never freeze VR rig with hit-stop: use crisp haptics + 1-frame blade emissive pulse instead.
 		var amp := 0.9 if lethal else 0.6
 		var dur := 0.07 if lethal else 0.045
-		XRManager.trigger_haptic("right", amp, dur, 180.0)
-		var vr_rig = wc.get("vr_rig") if wc != null else null
-		if vr_rig != null and vr_rig.has_method("is_two_handing") and bool(vr_rig.call("is_two_handing")):
-			XRManager.trigger_haptic("left", amp * 0.7, dur, 180.0)
+		XRManager.trigger_haptic(_get_vr_dom_hand(), amp, dur, 180.0)
+		if _is_vr_two_handing():
+			XRManager.trigger_haptic(_get_vr_off_hand(), amp * 0.7, dur, 180.0)
 		_trigger_vr_emissive_boost()
 	else:
 		var stop_sec := LETHAL_HITSTOP if lethal else (HEAVY_HITSTOP if kind == "heavy" or kind == "stab" else LIGHT_HITSTOP)

@@ -46,6 +46,7 @@ var left_weapon_mount: Node3D = null
 var saber_handler: VRLightsaberHandler = null
 var tk_handler: VRTelekinesisHandler = null
 var wall_cover_handler: VRWallCoverHandler = null
+var blaster_vraf_handler: VRBlasterVRAFHandler = null
 
 var bound_character: CharacterBase = null
 var _snap_cd: float = 0.0
@@ -95,7 +96,8 @@ func _build_rig() -> void:
 
 	xr_camera = XRCamera3D.new()
 	xr_camera.name = "XRCamera3D"
-	xr_camera.near = 0.05
+	# 3 cm near plane guarantees zero near-plane slicing during 12-25 cm close-up VR weapon/hilt inspection!
+	xr_camera.near = 0.03
 	xr_camera.far = 1400.0
 	xr_origin.add_child(xr_camera)
 	if XRManager.is_vr_active():
@@ -280,6 +282,10 @@ func bind_to_character(actor: CharacterBase) -> void:
 	right_hand_vis.configure("right", team_style, robed)
 	left_hand_vis.apply_appearance_tint(robe_tint, skin_id)
 	right_hand_vis.apply_appearance_tint(robe_tint, skin_id)
+	if actor is TrooperController:
+		var tc_tint := actor as TrooperController
+		CloneAppearance.tint_fpv_gauntlets(left_hand_vis, tc_tint.clone_profile)
+		CloneAppearance.tint_fpv_gauntlets(right_hand_vis, tc_tint.clone_profile)
 	_yaw_offset = actor.global_rotation.y if actor.is_inside_tree() else actor.rotation.y
 	_has_prev_cam_xz = false
 	_dom_trigger_prev = false
@@ -305,7 +311,7 @@ func bind_to_character(actor: CharacterBase) -> void:
 		saber_handler = VRLightsaberHandler.new()
 		saber_handler.name = "VRLightsaberHandler"
 		add_child(saber_handler)
-		saber_handler.setup(jc, dom_grip, off_grip, dom_mount, xr_origin, dom_name, off_vis)
+		saber_handler.setup(jc, dom_grip, off_grip, dom_mount, xr_origin, dom_name, off_vis, xr_camera)
 		tk_handler = VRTelekinesisHandler.new()
 		tk_handler.name = "VRTelekinesisHandler"
 		tk_handler.saber_handler = saber_handler
@@ -318,6 +324,10 @@ func bind_to_character(actor: CharacterBase) -> void:
 		wall_cover_handler.name = "VRWallCoverHandler"
 		add_child(wall_cover_handler)
 		wall_cover_handler.setup(tc, off_grip, xr_camera, xr_origin, off_name)
+		blaster_vraf_handler = VRBlasterVRAFHandler.new()
+		blaster_vraf_handler.name = "VRBlasterVRAFHandler"
+		add_child(blaster_vraf_handler)
+		blaster_vraf_handler.setup(tc, dom_grip, off_grip, off_aim, xr_camera, xr_origin, dom_name, off_vis)
 
 
 func unbind() -> void:
@@ -339,6 +349,10 @@ func unbind() -> void:
 		wall_cover_handler.teardown()
 		wall_cover_handler.queue_free()
 	wall_cover_handler = null
+	if blaster_vraf_handler != null and is_instance_valid(blaster_vraf_handler):
+		blaster_vraf_handler.teardown()
+		blaster_vraf_handler.queue_free()
+	blaster_vraf_handler = null
 	if bound_character != null and is_instance_valid(bound_character):
 		if bound_character.has_method("set_vr_rig"):
 			bound_character.call("set_vr_rig", null)
@@ -588,9 +602,12 @@ func _update_hands_and_hud() -> void:
 	right_hand_vis.set_grip_pose(rg, rt, dom_name == "right")
 
 	# Visual off-hand locking onto saber pommel, DC-15S forend, or cover wall anchor.
+	var holding_det := blaster_vraf_handler != null and is_instance_valid(blaster_vraf_handler) and blaster_vraf_handler.is_holding_detonator()
 	var off_vis := get_off_hand_visual()
 	if off_vis != null:
-		if saber_handler != null and is_instance_valid(saber_handler) and saber_handler.is_two_handed and saber_handler.saber != null:
+		if holding_det:
+			off_vis.transform = Transform3D.IDENTITY
+		elif saber_handler != null and is_instance_valid(saber_handler) and saber_handler.is_two_handed and saber_handler.saber != null:
 			var sb := saber_handler.saber
 			var pommel := sb.global_position - sb.global_basis.y * 0.12
 			off_vis.global_position = pommel
@@ -608,4 +625,55 @@ func _update_hands_and_hud() -> void:
 		frc_ratio = fs.force_energy / maxf(1.0, fs.max_force_energy)
 	var cov_on := wall_cover_handler != null and wall_cover_handler.is_anchored()
 	var fl_on := (bound_character as TrooperController).flashlight_on if bound_character is TrooperController else false
-	left_hand_vis.update_wrist_hud(hp_ratio, frc_ratio, is_jedi, cov_on, fl_on)
+	var g_ready := true
+	var s_ready := true
+	if bound_character is TrooperController:
+		var tact := (bound_character as TrooperController).get_tactical_state()
+		g_ready = float(tact.get("grenade_ready_ratio", 1.0)) >= 0.999
+		s_ready = float(tact.get("scan_ready_ratio", 1.0)) >= 0.999
+	left_hand_vis.update_wrist_hud(hp_ratio, frc_ratio, is_jedi, cov_on, fl_on, g_ready, s_ready)
+
+
+## Packs compact character-local VR head & hand transforms for 20 Hz Cross-Play Avatar IK replication.
+func get_vr_pose_packet(actor: CharacterBase) -> Dictionary:
+	if actor == null or not is_instance_valid(actor) or not actor.is_inside_tree():
+		return {}
+	var char_inv := actor.global_transform.affine_inverse()
+	var dom_c := get_dominant_grip_controller()
+	var off_c := get_off_grip_controller()
+	var head_rot := Quaternion.IDENTITY
+	if xr_camera != null and xr_camera.is_inside_tree():
+		head_rot = (char_inv.basis * xr_camera.global_basis).orthonormalized().get_rotation_quaternion()
+	var dom_pos := Vector3(0.24, 1.24, -0.34)
+	var dom_rot := Quaternion.IDENTITY
+	if dom_c != null and dom_c.is_inside_tree():
+		var dxf := char_inv * dom_c.global_transform
+		dom_pos = dxf.origin
+		dom_rot = dxf.basis.orthonormalized().get_rotation_quaternion()
+	var off_pos := Vector3(-0.24, 1.22, -0.34)
+	var off_rot := Quaternion.IDENTITY
+	if off_c != null and off_c.is_inside_tree():
+		var oxf := char_inv * off_c.global_transform
+		off_pos = oxf.origin
+		off_rot = oxf.basis.orthonormalized().get_rotation_quaternion()
+	var vr_flags := 0
+	if get_dominant_hand_name() == "left":
+		vr_flags |= 1
+	if is_two_handing():
+		vr_flags |= 2
+	if tk_handler != null and is_instance_valid(tk_handler) and actor is JediController:
+		var fs := (actor as JediController).force
+		if fs != null and (fs.is_grabbing() or fs.is_push_charging or fs.is_holding()):
+			vr_flags |= 4
+	if blaster_vraf_handler != null and is_instance_valid(blaster_vraf_handler) and blaster_vraf_handler.is_holding_detonator():
+		vr_flags |= 8
+	if saber_handler != null and is_instance_valid(saber_handler) and saber_handler.is_holstered:
+		vr_flags |= 16
+	return {
+		"head_rot": head_rot,
+		"dom_pos": dom_pos,
+		"dom_rot": dom_rot,
+		"off_pos": off_pos,
+		"off_rot": off_rot,
+		"vr_flags": vr_flags,
+	}

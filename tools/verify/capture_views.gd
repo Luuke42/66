@@ -56,6 +56,12 @@ func _vec3(arr, fallback: Vector3) -> Vector3:
 
 
 func _capture_all() -> void:
+	if "--v1230-only" in OS.get_cmdline_user_args():
+		await _capture_v1230_vraf_closeup_and_crossplay()
+		print("[CAPTURE] v1.23.0 VRAF & Cross-Play subset complete.")
+		quit(0)
+		return
+
 	# 1. Main Menu
 	var menu = load("res://scenes/ui/main_menu.tscn").instantiate()
 	root.add_child(menu)
@@ -370,6 +376,7 @@ func _capture_all() -> void:
 
 	# 10. VR Hands & Weapons Studio Preview (501st Clone gauntlet + DC-15S & Jedi leather gauntlet + ignited hilt + wrist HUD)
 	await _capture_vr_hands_preview()
+	await _capture_v1230_vraf_closeup_and_crossplay()
 	print("[CAPTURE] Complete.")
 	quit(0)
 
@@ -478,5 +485,240 @@ func _capture_vr_hands_preview() -> void:
 	var path := OUT_DIR.path_join("10_vr_hands_weapons_preview.png")
 	var err := img.save_png(path)
 	print("[CAPTURE] 10_vr_hands_weapons_preview.png (%dx%d, err=%d)" % [img.get_width(), img.get_height(), err])
+	vp.queue_free()
+	await _wait_frames(2)
+
+
+func _capture_v1230_vraf_closeup_and_crossplay() -> void:
+	# Dedicated 22 cm true VR HMD-POV macro audit captures + Desktop Cross-Play VR Avatar IK capture!
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1600, 900)
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+
+	var studio := Node3D.new()
+	vp.add_child(studio)
+
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.045, 0.056, 0.088)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.46, 0.52, 0.66)
+	env.ambient_light_energy = 0.92
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.glow_enabled = true
+	env.glow_intensity = 0.52
+	env.glow_hdr_threshold = 1.12
+	we.environment = env
+	studio.add_child(we)
+
+	# Grounded marble Temple floor deck so physics actors never fall & reflections read naturally
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcs := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(24.0, 0.4, 24.0)
+	fcs.shape = fbox
+	floor_body.position = Vector3(0.0, -0.2, 0.0)
+	floor_body.add_child(fcs)
+	var fmi := MeshInstance3D.new()
+	var fpm := PlaneMesh.new()
+	fpm.size = Vector2(24.0, 24.0)
+	fmi.mesh = fpm
+	fmi.position = Vector3(0.0, 0.2, 0.0)
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(0.14, 0.13, 0.125)
+	fmat.roughness = 0.34
+	fmat.metallic = 0.08
+	fmi.material_override = fmat
+	floor_body.add_child(fmi)
+	studio.add_child(floor_body)
+
+	var key_l := DirectionalLight3D.new()
+	key_l.rotation_degrees = Vector3(-34.0, 32.0, 0.0)
+	key_l.light_color = Color(1.0, 0.94, 0.86)
+	key_l.light_energy = 2.35
+	studio.add_child(key_l)
+
+	var rim_l := DirectionalLight3D.new()
+	rim_l.rotation_degrees = Vector3(-16.0, -142.0, 0.0)
+	rim_l.light_color = Color(0.45, 0.76, 1.0)
+	rim_l.light_energy = 1.65
+	studio.add_child(rim_l)
+
+	var fill_l := OmniLight3D.new()
+	fill_l.position = Vector3(0.0, 2.2, 1.6)
+	fill_l.light_color = Color(0.86, 0.90, 1.0)
+	fill_l.light_energy = 1.4
+	fill_l.omni_range = 10.0
+	studio.add_child(fill_l)
+
+	var cam := Camera3D.new()
+	cam.fov = 56.0
+	cam.near = 0.03
+	studio.add_child(cam)
+	cam.current = true
+
+	var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+
+	# Shot 17: True VR HMD-POV 28cm macro inspection of Trooper VRAF:
+	# Right 1024px 501st gauntlet + DC-15S + glowing 3D Diegetic Blue/Gold Active-Cool Gauge + sweeping needle
+	# Left 1024px 501st gauntlet + zero-text 512px Wrist HUD + armed glowing crimson Thermal Detonator!
+	var tr := trooper_ps.instantiate() as CharacterBody3D
+	tr.set("is_player_controlled", true)
+	tr.position = Vector3(0.0, 0.0, 0.0)
+	studio.add_child(tr)
+	var vr_rig := rig_script.new() as Node3D
+	studio.add_child(vr_rig)
+	await _wait_frames(3)
+	vr_rig.call("bind_to_character", tr)
+	await _wait_frames(3)
+	tr.set_physics_process(false)
+	var tr_cr: Node = tr.get("camera_rig") as Node
+	if tr_cr != null and tr_cr.has_method("set_active"):
+		tr_cr.call("set_active", false)
+	var xr_cam: Camera3D = vr_rig.get("xr_camera") as Camera3D
+	if xr_cam != null:
+		xr_cam.current = false
+	cam.make_current()
+	var tr_vis := tr.get_node_or_null("VisualRoot") as Node3D
+	if tr_vis != null:
+		tr_vis.visible = false
+	var r_grip := vr_rig.get("right_grip_ctrl") as Node3D
+	var l_grip := vr_rig.get("left_grip_ctrl") as Node3D
+	var vraf_h := vr_rig.get("blaster_vraf_handler") as Node
+	if r_grip != null:
+		r_grip.position = Vector3(0.12, 1.44, -0.35)
+		r_grip.rotation_degrees = Vector3(14.0, 32.0, 16.0)
+	if l_grip != null:
+		l_grip.position = Vector3(-0.14, 1.43, -0.30)
+		l_grip.rotation_degrees = Vector3(12.0, -76.0, -10.0)
+	# Force overheat mid-sweep so the diegetic 3D Blue/Gold Active-Cooling zones & white needle glow crisply!
+	var hmap: Dictionary = tr.get("_weapon_heat_state")
+	if hmap.has("dc15s"):
+		var dst: Dictionary = hmap["dc15s"]
+		dst["heat"] = 0.44
+		dst["overheated"] = true
+		dst["overheat_progress"] = 0.44
+		dst["cool_failed"] = false
+	if vraf_h != null and vraf_h.has_method("force_showcase_held_detonator"):
+		vraf_h.call("force_showcase_held_detonator", true)
+	var l_vis := vr_rig.get("left_hand_vis") as Node
+	if l_vis != null and l_vis.has_method("update_wrist_hud"):
+		l_vis.call("update_wrist_hud", 0.84, 1.0, false, true, true, true, true)
+	await _wait_frames(3)
+	var mid_tr := (r_grip.global_position + l_grip.global_position) * 0.5 + Vector3(0.0, 0.03, -0.02)
+	cam.fov = 54.0
+	cam.global_position = mid_tr + Vector3(0.0, 0.14, 0.42)
+	cam.look_at(mid_tr, Vector3.UP)
+	cam.make_current()
+	await _wait_frames(10)
+	var img_tr := vp.get_texture().get_image()
+	var err_tr := img_tr.save_png(OUT_DIR.path_join("17_v1230_vr_closeup_trooper_vraf.png"))
+	print("[CAPTURE] 17_v1230_vr_closeup_trooper_vraf.png (%dx%d, err=%d)" % [img_tr.get_width(), img_tr.get_height(), err_tr])
+
+	# Shot 18: True VR HMD-POV 28cm macro inspection of Jedi VRAF:
+	# Right 1024px stitched leather hand + bronze buckle + Hero 48-seg Lightsaber hilt/emitter plasma
+	# Left 1024px stitched leather hand + zero-text 512px green-HP / blue-Force Wrist HUD!
+	vr_rig.call("unbind")
+	tr.queue_free()
+	await _wait_frames(2)
+
+	var jedi := jedi_ps.instantiate() as CharacterBody3D
+	jedi.set("is_player_controlled", true)
+	jedi.set("ignite_on_spawn", false)
+	jedi.position = Vector3(0.0, 0.0, 0.0)
+	studio.add_child(jedi)
+	await _wait_frames(3)
+	vr_rig.call("bind_to_character", jedi)
+	await _wait_frames(3)
+	jedi.set_physics_process(false)
+	var j_cr: Node = jedi.get("camera_rig") as Node
+	if j_cr != null and j_cr.has_method("set_active"):
+		j_cr.call("set_active", false)
+	if xr_cam != null:
+		xr_cam.current = false
+	cam.make_current()
+	var j_vis := jedi.get_node_or_null("VisualRoot") as Node3D
+	if j_vis != null:
+		j_vis.visible = false
+	var jsaber: Node = jedi.get("lightsaber") as Node
+	if jsaber != null and jsaber.has_method("ignite"):
+		jsaber.call("ignite", true)
+	if r_grip != null:
+		r_grip.position = Vector3(0.13, 1.44, -0.34)
+		r_grip.rotation_degrees = Vector3(-18.0, 32.0, 14.0)
+	if l_grip != null:
+		l_grip.position = Vector3(-0.13, 1.44, -0.30)
+		l_grip.rotation_degrees = Vector3(14.0, -96.0, 14.0)
+	if l_vis != null and l_vis.has_method("update_wrist_hud"):
+		l_vis.call("update_wrist_hud", 0.92, 0.76, true, false, false, true, true)
+	await _wait_frames(3)
+	var mid_j := (r_grip.global_position + l_grip.global_position) * 0.5 + Vector3(0.0, 0.06, -0.02)
+	cam.fov = 52.0
+	cam.global_position = mid_j + Vector3(0.0, 0.13, 0.36)
+	cam.look_at(mid_j, Vector3.UP)
+	cam.make_current()
+	await _wait_frames(10)
+	var img_j := vp.get_texture().get_image()
+	var err_j := img_j.save_png(OUT_DIR.path_join("18_v1230_vr_closeup_jedi_saber.png"))
+	print("[CAPTURE] 18_v1230_vr_closeup_jedi_saber.png (%dx%d, err=%d)" % [img_j.get_width(), img_j.get_height(), err_j])
+
+	# Shot 19: Desktop 3rd-Person Cross-Play View of Remote VR Jedi + Remote VR Clone facing camera, driven live by VRAvatarIKModifier!
+	vr_rig.call("unbind")
+	vr_rig.queue_free()
+	if j_vis != null:
+		j_vis.visible = true
+	jedi.set("is_player_controlled", true)
+	jedi.set("peer_id", 2)
+	jedi.global_position = Vector3(-0.78, 0.0, 0.0)
+	jedi.rotation.y = PI - deg_to_rad(16.0)
+	jedi.call("apply_remote_vr_pose",
+		Quaternion.from_euler(Vector3(-0.08, 0.18, 0.04)),
+		Vector3(0.28, 1.48, -0.44),
+		Quaternion.from_euler(Vector3(-0.22, -0.15, 0.28)),
+		Vector3(-0.32, 1.32, -0.48),
+		Quaternion.IDENTITY,
+		0,
+		true
+	)
+	var tr2 := trooper_ps.instantiate() as CharacterBody3D
+	tr2.set("is_player_controlled", true)
+	tr2.set("peer_id", 3)
+	studio.add_child(tr2)
+	tr2.global_position = Vector3(0.78, 0.0, 0.0)
+	tr2.rotation.y = PI + deg_to_rad(20.0)
+	tr2.set_physics_process(false)
+	await _wait_frames(3)
+	var tr2_cr: Node = tr2.get("camera_rig") as Node
+	if tr2_cr != null and tr2_cr.has_method("set_active"):
+		tr2_cr.call("set_active", false)
+	tr2.call("apply_remote_vr_pose",
+		Quaternion.from_euler(Vector3(-0.06, -0.16, 0.0)),
+		Vector3(0.20, 1.34, -0.34),
+		Quaternion.IDENTITY,
+		Vector3(-0.06, 1.36, -0.58),
+		Quaternion.IDENTITY,
+		2,
+		true
+	)
+	jedi.call("_sync_remote_vr_saber")
+	tr2.call("_update_weapon_pose", 0.016)
+	cam.fov = 44.0
+	cam.global_position = Vector3(0.0, 1.38, 3.15)
+	cam.look_at(Vector3(0.0, 1.15, 0.0), Vector3.UP)
+	cam.make_current()
+	await _wait_frames(12)
+	var img_xp := vp.get_texture().get_image()
+	var err_xp := img_xp.save_png(OUT_DIR.path_join("19_v1230_vr_crossplay_avatars.png"))
+	print("[CAPTURE] 19_v1230_vr_crossplay_avatars.png (%dx%d, err=%d)" % [img_xp.get_width(), img_xp.get_height(), err_xp])
+
+	jedi.queue_free()
+	tr2.queue_free()
 	vp.queue_free()
 	await _wait_frames(2)
