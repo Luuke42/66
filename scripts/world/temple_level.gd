@@ -230,6 +230,18 @@ var force_laat_wave_in_headless: bool = false
 var force_opening_laat_in_headless: bool = false
 var _debug_jedi_actor: Node3D = null
 var _debug_trooper_actor: Node3D = null
+var _god_rays_root: Node3D = null
+var _god_ray_count: int = 0
+var _knightfall_ring_root: Node3D = null
+var _knightfall_ring_mat: ShaderMaterial = null
+var _knightfall_ring_light: OmniLight3D = null
+var _intro_cam: Camera3D = null
+var _intro_active: bool = false
+var _intro_t: float = 0.0
+var _intro_duration: float = 2.8
+var _slowmo_active: bool = false
+const GOD_RAY_SHADER_PATH := "res://assets/shaders/volumetric_god_ray.gdshader"
+const CAPTURE_HOLO_SHADER_PATH := "res://assets/shaders/capture_zone_holo.gdshader"
 
 
 func _ready() -> void:
@@ -256,10 +268,11 @@ func _ready() -> void:
 	_spawn_skyline_beacons()
 	_spawn_ziggurat_roof_smoke()
 	_spawn_ambient_ash()
+	_spawn_volumetric_god_rays()
+	_setup_knightfall_capture_ring()
 	_setup_vignette_overlay()
 	_setup_navigation()
-	if AudioManager.has_method("play_music"):
-		AudioManager.play_music("beethoven_7_allegretto", -15.0)
+	_start_level_music()
 	_setup_ambient_audio()
 
 	_hud = get_node_or_null("HUD")
@@ -285,6 +298,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+	_slowmo_active = false
+	_stop_cinematic_intro()
 	MatchManager.stop_match()
 	TrooperAI.reset_squad()
 	BattleDirectorScript.reset()
@@ -334,6 +350,14 @@ func _on_vr_state_changed(active: bool) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _intro_active:
+		if event.is_action_pressed("ui_accept") or event.is_action_pressed("ui_cancel") \
+			or event.is_action_pressed("jedi_jump") or event.is_action_pressed("jedi_light_attack") \
+			or (event is InputEventMouseButton and (event as InputEventMouseButton).pressed):
+			_stop_cinematic_intro()
+			if get_viewport() != null:
+				get_viewport().set_input_as_handled()
+			return
 	if GameConfig.is_debug_mode() and not GameConfig.gameplay_input_blocked and event.is_action_pressed("debug_swap_team"):
 		debug_toggle_player_team()
 		if get_viewport() != null:
@@ -350,6 +374,9 @@ func _process(delta: float) -> void:
 	_tick_distant_siege_audio(delta)
 	_tick_astromech_audio(delta)
 	_tick_laat_system(delta)
+	_tick_adaptive_music(delta)
+	_tick_knightfall_siege(delta)
+	_tick_cinematic_intro(delta)
 	_update_black_vault_atmosphere(delta)
 	_monitor_player_vitality()
 	_shadow_cull_t -= delta
@@ -889,6 +916,7 @@ func _apply_quality_preset() -> void:
 
 func _on_game_settings_changed() -> void:
 	_apply_quality_preset()
+	_start_level_music()
 	if not GameConfig.is_sandbox_mode():
 		_sync_trooper_count_live()
 	if is_instance_valid(_player_node) and _player_team == "trooper" and not XRManager.is_vr_active():
@@ -3232,6 +3260,9 @@ func _start_explore_mode() -> void:
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_sync_knightfall_ring_to_active_sector()
+	if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active():
+		_start_cinematic_intro()
 
 
 ## Dedicated Starfighter Hangar Debug Sandbox (Zone 9):
@@ -3320,6 +3351,9 @@ func _start_debug_hangar_mode() -> void:
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_sync_knightfall_ring_to_active_sector()
+	if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active():
+		_start_cinematic_intro()
 
 
 func _align_character_camera_yaw(unit: Node3D, yaw_rad: float) -> void:
@@ -3591,6 +3625,9 @@ func _start_new_match() -> void:
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_sync_knightfall_ring_to_active_sector()
+	if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active():
+		_start_cinematic_intro()
 
 
 func _request_client_join_snapshot() -> void:
@@ -3846,6 +3883,9 @@ func _rpc_receive_match_snapshot(match_state: Dictionary, actors_arr: Array) -> 
 			_instantiate_snapshot_actor(entry)
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_sync_knightfall_ring_to_active_sector()
+	if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active():
+		_start_cinematic_intro()
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -4838,12 +4878,284 @@ func _pick_safe_trooper_spawn() -> Dictionary:
 
 
 func _on_match_ended(_winner: String, _reason: String) -> void:
+	_stop_cinematic_intro()
 	_stop_laat_ride_camera()
 	_pending_laat_manifest.clear()
 	_laat_inflight_manifest.clear()
 	_laat_wave_timer = LAAT_WAVE_INTERVAL_SEC
+	if not NetworkManager.is_online and not XRManager.is_vr_active():
+		_trigger_final_killcam_slowmo()
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+# ==============================================================================
+# v1.26.0 AAA SYSTEMS: GOD-RAYS, ADAPTIVE SCORE, OPERATION KNIGHTFALL & CINEMATICS
+# ==============================================================================
+
+func _spawn_volumetric_god_rays() -> void:
+	if _god_rays_root != null and is_instance_valid(_god_rays_root):
+		_god_rays_root.queue_free()
+	_god_rays_root = Node3D.new()
+	_god_rays_root.name = "VolumetricGodRays"
+	add_child(_god_rays_root)
+	_god_ray_count = 0
+	var ray_shader: Shader = load(GOD_RAY_SHADER_PATH) as Shader if ResourceLoader.exists(GOD_RAY_SHADER_PATH) else null
+	if ray_shader == null:
+		return
+	# Carefully placed angled cathedral shafts avoiding the pitch-black Black Vault!
+	var specs := [
+		# Grand Hall Clerestory Lancets (warm Coruscant siege twilight & firelight)
+		{"pos": Vector3(-13.5, 13.5, -18.0), "rot": Vector3(0.0, 0.0, -0.44), "r_top": 1.15, "r_bot": 3.4, "h": 17.5, "col": Color(0.95, 0.72, 0.44), "op": 0.145, "mobile": true},
+		{"pos": Vector3(13.5, 13.5, -18.0),  "rot": Vector3(0.0, 0.0, 0.44),  "r_top": 1.15, "r_bot": 3.4, "h": 17.5, "col": Color(0.86, 0.76, 0.62), "op": 0.13,  "mobile": false},
+		{"pos": Vector3(-13.5, 13.5, 0.0),   "rot": Vector3(0.0, 0.0, -0.44), "r_top": 1.25, "r_bot": 3.7, "h": 18.0, "col": Color(0.98, 0.68, 0.40), "op": 0.155, "mobile": true},
+		{"pos": Vector3(13.5, 13.5, 0.0),    "rot": Vector3(0.0, 0.0, 0.44),  "r_top": 1.25, "r_bot": 3.7, "h": 18.0, "col": Color(0.76, 0.80, 0.94), "op": 0.125, "mobile": false},
+		{"pos": Vector3(-13.5, 13.5, 18.0),  "rot": Vector3(0.0, 0.0, -0.42), "r_top": 1.2,  "r_bot": 3.5, "h": 17.5, "col": Color(1.00, 0.62, 0.32), "op": 0.15,  "mobile": false},
+		{"pos": Vector3(13.5, 13.5, 18.0),   "rot": Vector3(0.0, 0.0, 0.42),  "r_top": 1.2,  "r_bot": 3.5, "h": 17.5, "col": Color(0.92, 0.66, 0.38), "op": 0.14,  "mobile": false},
+		# High Council Chamber Spire Windows (cool silver-blue Coruscant moonlight)
+		{"pos": Vector3(0.0, 10.5, -55.0),   "rot": Vector3(0.46, 0.0, 0.0),  "r_top": 1.4,  "r_bot": 3.8, "h": 14.0, "col": Color(0.64, 0.78, 1.00), "op": 0.16,  "mobile": true},
+		{"pos": Vector3(-6.2, 10.2, -52.5),  "rot": Vector3(0.32, 0.0, -0.34),"r_top": 1.0,  "r_bot": 2.9, "h": 13.5, "col": Color(0.60, 0.75, 0.98), "op": 0.135, "mobile": false},
+		{"pos": Vector3(6.2, 10.2, -52.5),   "rot": Vector3(0.32, 0.0, 0.34), "r_top": 1.0,  "r_bot": 2.9, "h": 13.5, "col": Color(0.60, 0.75, 0.98), "op": 0.135, "mobile": false},
+		# Jedi Archives Tall Gallery Windows (cerulean holocron glow + warm skylight)
+		{"pos": Vector3(35.0, 11.2, -8.0),   "rot": Vector3(0.16, 0.0, 0.24), "r_top": 1.1,  "r_bot": 3.2, "h": 14.5, "col": Color(0.54, 0.78, 1.00), "op": 0.13,  "mobile": true},
+		{"pos": Vector3(35.0, 11.2, 8.0),    "rot": Vector3(-0.16, 0.0, 0.24),"r_top": 1.1,  "r_bot": 3.2, "h": 14.5, "col": Color(0.76, 0.80, 0.92), "op": 0.12,  "mobile": false},
+		# Starfighter Hangar Bay Skylight / Aperture
+		{"pos": Vector3(88.0, 11.5, 22.0),   "rot": Vector3(0.0, 0.0, 0.35),  "r_top": 1.8,  "r_bot": 5.2, "h": 16.0, "col": Color(0.95, 0.66, 0.36), "op": 0.145, "mobile": true},
+		{"pos": Vector3(88.0, 11.5, 32.0),   "rot": Vector3(0.0, 0.0, 0.35),  "r_top": 1.6,  "r_bot": 4.8, "h": 16.0, "col": Color(0.66, 0.76, 0.96), "op": 0.125, "mobile": false},
+	]
+	var mobile := _is_quest_mobile or GameConfig.is_mobile_renderer()
+	for i in specs.size():
+		var sp: Dictionary = specs[i]
+		if mobile and not bool(sp["mobile"]):
+			continue
+		var pos_v: Vector3 = sp["pos"]
+		if is_position_in_black_vault(pos_v):
+			continue
+		var mi := MeshInstance3D.new()
+		mi.name = "GodRay_%d" % i
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = float(sp["r_top"])
+		cyl.bottom_radius = float(sp["r_bot"])
+		cyl.height = float(sp["h"])
+		cyl.radial_segments = 24
+		cyl.rings = 1
+		cyl.cap_top = false
+		cyl.cap_bottom = false
+		mi.mesh = cyl
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var sm := ShaderMaterial.new()
+		sm.shader = ray_shader
+		sm.set_shader_parameter("ray_color", sp["col"])
+		sm.set_shader_parameter("opacity", float(sp["op"]))
+		sm.set_shader_parameter("dust_strength", 0.24 if mobile else 0.38)
+		mi.material_override = sm
+		mi.position = pos_v
+		mi.rotation = sp["rot"] as Vector3
+		_god_rays_root.add_child(mi)
+		_god_ray_count += 1
+
+
+func get_god_ray_count() -> int:
+	return _god_ray_count
+
+
+func _start_level_music() -> void:
+	if GameConfig.adaptive_music_enabled and not GameConfig.is_explore_mode():
+		if AudioManager.has_method("start_adaptive_score"):
+			if not bool(AudioManager.call("is_adaptive_score_active")):
+				AudioManager.call("start_adaptive_score", -14.5, 0.0)
+	else:
+		if AudioManager.has_method("play_music"):
+			AudioManager.play_music("beethoven_7_allegretto", -15.0)
+
+
+func _tick_adaptive_music(delta: float) -> void:
+	if not GameConfig.adaptive_music_enabled or GameConfig.is_explore_mode():
+		return
+	if not AudioManager.has_method("is_adaptive_score_active") or not bool(AudioManager.call("is_adaptive_score_active")):
+		return
+	var target_intensity := 0.0
+	if MatchManager.match_active:
+		var phase := BattleDirectorScript.get_phase()
+		match phase:
+			BattleDirectorScript.Phase.QUIET_HUNT:
+				target_intensity = 0.08
+			BattleDirectorScript.Phase.SKIRMISH:
+				target_intensity = 1.05
+			BattleDirectorScript.Phase.HECTIC_ASSAULT:
+				target_intensity = 1.85
+		var ls_tier := MatchManager.get_jedi_last_stand_tier()
+		if ls_tier >= 2:
+			target_intensity = 2.0
+		elif ls_tier == 1:
+			target_intensity = maxf(target_intensity, 1.45)
+		if MatchManager.is_knightfall and MatchManager.knightfall_phase >= 2:
+			target_intensity = maxf(target_intensity, 1.65)
+	AudioManager.call("update_adaptive_score", target_intensity, delta)
+
+
+func _setup_knightfall_capture_ring() -> void:
+	if _knightfall_ring_root != null and is_instance_valid(_knightfall_ring_root):
+		_knightfall_ring_root.queue_free()
+	_knightfall_ring_root = Node3D.new()
+	_knightfall_ring_root.name = "KnightfallCaptureRing"
+	_knightfall_ring_root.visible = false
+	add_child(_knightfall_ring_root)
+	var disc := MeshInstance3D.new()
+	disc.name = "HoloDisc"
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(15.0, 15.0)
+	disc.mesh = plane
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if ResourceLoader.exists(CAPTURE_HOLO_SHADER_PATH):
+		_knightfall_ring_mat = ShaderMaterial.new()
+		_knightfall_ring_mat.shader = load(CAPTURE_HOLO_SHADER_PATH) as Shader
+		disc.material_override = _knightfall_ring_mat
+	_knightfall_ring_root.add_child(disc)
+	_knightfall_ring_light = OmniLight3D.new()
+	_knightfall_ring_light.name = "CaptureBeaconLight"
+	_knightfall_ring_light.position = Vector3(0.0, 1.8, 0.0)
+	_knightfall_ring_light.light_color = Color(0.32, 0.72, 1.0)
+	_knightfall_ring_light.light_energy = 2.2
+	_knightfall_ring_light.omni_range = 10.5
+	_knightfall_ring_light.shadow_enabled = false
+	_knightfall_ring_root.add_child(_knightfall_ring_light)
+
+
+func _sync_knightfall_ring_to_active_sector() -> void:
+	if _knightfall_ring_root == null or not is_instance_valid(_knightfall_ring_root):
+		return
+	if not MatchManager.is_knightfall or not MatchManager.match_active:
+		_knightfall_ring_root.visible = false
+		return
+	var sec := MatchManager.get_active_knightfall_sector()
+	if sec.is_empty():
+		_knightfall_ring_root.visible = false
+		return
+	var center: Vector3 = sec.get("center", Vector3.ZERO)
+	var radius := float(sec.get("radius", 7.5))
+	_knightfall_ring_root.visible = true
+	_knightfall_ring_root.global_position = center + Vector3(0.0, 0.06, 0.0)
+	var disc := _knightfall_ring_root.get_node_or_null("HoloDisc") as MeshInstance3D
+	if disc != null:
+		disc.scale = Vector3(radius / 7.5, 1.0, radius / 7.5)
+
+
+func _tick_knightfall_siege(delta: float) -> void:
+	if not MatchManager.is_knightfall or not MatchManager.match_active:
+		if _knightfall_ring_root != null and _knightfall_ring_root.visible:
+			_knightfall_ring_root.visible = false
+		return
+	var sec := MatchManager.get_active_knightfall_sector()
+	if sec.is_empty():
+		return
+	_sync_knightfall_ring_to_active_sector()
+	var center: Vector3 = sec.get("center", Vector3.ZERO)
+	var r := float(sec.get("radius", 7.5))
+	var r2 := r * r
+	var troopers_in := 0
+	var jedi_in := 0
+	if NetworkManager.is_authority():
+		for t in _trooper_nodes:
+			if _is_character_alive(t):
+				var dp := (t as Node3D).global_position - center
+				if dp.x * dp.x + dp.z * dp.z <= r2 and absf(dp.y) <= 3.5:
+					troopers_in += 1
+		for j in _jedi_nodes:
+			if _is_character_alive(j):
+				var dpj := (j as Node3D).global_position - center
+				if dpj.x * dpj.x + dpj.z * dpj.z <= r2 and absf(dpj.y) <= 3.5:
+					jedi_in += 1
+		MatchManager.step_knightfall_capture(troopers_in, jedi_in, delta)
+	if _knightfall_ring_mat != null:
+		_knightfall_ring_mat.set_shader_parameter("progress", MatchManager.knightfall_progress)
+		_knightfall_ring_mat.set_shader_parameter("contested", 1.0 if MatchManager.knightfall_contested else 0.0)
+	if _knightfall_ring_light != null and is_instance_valid(_knightfall_ring_light):
+		if MatchManager.knightfall_contested:
+			_knightfall_ring_light.light_color = Color(1.0, 0.34, 0.18)
+		else:
+			_knightfall_ring_light.light_color = Color(0.95, 0.78, 0.34).lerp(Color(0.24, 0.62, 1.0), MatchManager.knightfall_progress)
+
+
+func get_knightfall_capture_ring() -> Node3D:
+	return _knightfall_ring_root
+
+
+func _start_cinematic_intro() -> void:
+	if _intro_active or XRManager.is_vr_active() or NetworkManager.is_online:
+		return
+	_intro_active = true
+	_intro_t = 0.0
+	_intro_cam = Camera3D.new()
+	_intro_cam.name = "CinematicIntroCamera"
+	_intro_cam.fov = 58.0
+	_intro_cam.near = 0.1
+	_intro_cam.far = 900.0
+	add_child(_intro_cam)
+	_intro_cam.current = true
+	GameConfig.set_gameplay_input_blocked(true, "cinematic_intro")
+	_tick_cinematic_intro(0.0)
+
+
+func start_cinematic_intro_for_test() -> bool:
+	if XRManager.is_vr_active() or NetworkManager.is_online:
+		return false
+	_start_cinematic_intro()
+	return _intro_active
+
+
+func is_cinematic_intro_active() -> bool:
+	return _intro_active
+
+
+func _tick_cinematic_intro(delta: float) -> void:
+	if not _intro_active or _intro_cam == null or not is_instance_valid(_intro_cam):
+		return
+	_intro_t += delta
+	var u := clampf(_intro_t / _intro_duration, 0.0, 1.0)
+	var ease_u := u * u * (3.0 - 2.0 * u)
+	var p0 := Vector3(16.0, 15.0, 62.0)
+	var p1 := Vector3(-6.0, 9.5, 42.0)
+	var p2 := Vector3(0.0, 3.8, 12.0)
+	var look_target := Vector3(0.0, 4.5, 0.0)
+	if is_instance_valid(_player_node):
+		p2 = _player_node.global_position + Vector3(0.0, 2.2, 4.2)
+		look_target = _player_node.global_position + Vector3(0.0, 1.4, 0.0)
+	var q0 := p0.lerp(p1, ease_u)
+	var q1 := p1.lerp(p2, ease_u)
+	var cam_pos := q0.lerp(q1, ease_u)
+	_intro_cam.global_position = cam_pos
+	if cam_pos.distance_squared_to(look_target) > 0.01:
+		_intro_cam.look_at(look_target, Vector3.UP)
+	if u >= 1.0:
+		_stop_cinematic_intro()
+
+
+func _stop_cinematic_intro() -> void:
+	if not _intro_active:
+		return
+	_intro_active = false
+	GameConfig.set_gameplay_input_blocked(false, "cinematic_intro")
+	if _intro_cam != null and is_instance_valid(_intro_cam):
+		_intro_cam.current = false
+		_intro_cam.queue_free()
+	_intro_cam = null
+	if is_instance_valid(_player_node) and not XRManager.is_vr_active():
+		_set_character_camera_active(_player_node, true)
+
+
+func _trigger_final_killcam_slowmo() -> void:
+	if _slowmo_active or NetworkManager.is_online or XRManager.is_vr_active() or not is_inside_tree():
+		return
+	_slowmo_active = true
+	Engine.time_scale = 0.28
+	var tree := get_tree()
+	if tree != null:
+		# ignore_time_scale = true so 1.4 real seconds elapse cleanly before restoring 1.0!
+		tree.create_timer(1.4, true, false, true).timeout.connect(func():
+			Engine.time_scale = 1.0
+			_slowmo_active = false
+		)
 
 
 func _is_character_alive(node: Node) -> bool:

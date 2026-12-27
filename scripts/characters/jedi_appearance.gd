@@ -457,12 +457,37 @@ func _fix_head_alpha_materials(inst: Node3D) -> void:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var label := _surface_label(mi, s)
+			var orig := mi.mesh.surface_get_material(s) as BaseMaterial3D
+			if orig == null:
+				continue
 			if label.contains("brow") or label.contains("lash"):
-				var bm := mi.mesh.surface_get_material(s) as BaseMaterial3D
-				if bm != null:
-					bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-					bm.alpha_scissor_threshold = 0.35
-					bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+				var bm := orig.duplicate() as BaseMaterial3D
+				bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+				bm.alpha_scissor_threshold = 0.35
+				bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+				mi.set_surface_override_material(s, bm)
+			elif label.contains("eye") or label.contains("cornea") or label.contains("iris") or label.contains("sclera"):
+				# Wet cornea gloss + crisp corneal reflection for film-grade portraits.
+				var em := orig.duplicate() as BaseMaterial3D
+				em.metallic = 0.0
+				em.roughness = 0.05
+				em.metallic_specular = 0.92
+				em.clearcoat_enabled = true
+				em.clearcoat = 1.0
+				em.clearcoat_roughness = 0.03
+				mi.set_surface_override_material(s, em)
+			elif not label.contains("hair") and not label.contains("beard") and not label.contains("teeth") and not label.contains("mouth_in") and not label.contains("cloth"):
+				# Hardware Godot 4.8 Subsurface Scattering Skin Mode + warm soft edge rim.
+				var sm := orig.duplicate() as BaseMaterial3D
+				sm.subsurf_scatter_enabled = true
+				sm.subsurf_scatter_skin_mode = true
+				sm.subsurf_scatter_strength = 0.42
+				sm.roughness = clampf(sm.roughness, 0.42, 0.62)
+				sm.metallic = minf(sm.metallic, 0.04)
+				sm.rim_enabled = true
+				sm.rim = 0.16
+				sm.rim_tint = 0.45
+				mi.set_surface_override_material(s, sm)
 
 
 func _apply_hair_material(inst: Node3D, color_idx: int, is_opaque: bool, in_hood_up: bool = false) -> void:

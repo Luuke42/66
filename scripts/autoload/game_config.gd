@@ -536,6 +536,7 @@ var vsync_enabled: bool = true
 var ui_scale: float = 1.0
 var trooper_first_person: bool = false
 var dismemberment_enabled: bool = true
+var adaptive_music_enabled: bool = true
 var vr_hand_collision_enabled: bool = true
 var vr_saber_grip_mode: String = "persistent" # "persistent" (no button needed!) or "hold_grip"
 var vr_two_hand_mode: String = "hold"         # "hold" or "toggle"
@@ -573,8 +574,10 @@ var _input_blockers: Dictionary = {}
 var saved_loadouts: Array = [{}, {}, {}]
 
 var trooper_kill_target: int = DEFAULT_TROOPER_KILL_TARGET
+const MATCH_MODES := ["skirmish", "knightfall"]
 var preferred_team: String = "jedi" # "jedi" or "trooper"
 var game_mode: String = "battle"    # "battle", "explore", or "debug"
+var match_mode: String = "skirmish" # "skirmish" (TDM) or "knightfall" (3-Phase Siege)
 var network_mode: String = "solo"   # "solo", "host", or "join"
 var server_ip: String = "127.0.0.1"
 var server_port: int = 7777
@@ -669,6 +672,10 @@ func is_sandbox_mode() -> bool:
 	return game_mode == "explore" or game_mode == "debug"
 
 
+func is_knightfall_mode() -> bool:
+	return game_mode == "battle" and match_mode == "knightfall"
+
+
 func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:
 	var cap := 14 if is_quest_mobile else MAX_TROOPER_COUNT
 	return clampi(trooper_count, MIN_TROOPER_COUNT, cap)
@@ -692,6 +699,8 @@ func _clamp_settings() -> void:
 		vr_saber_grip_mode = "persistent"
 	if not (vr_two_hand_mode in ["hold", "toggle"]):
 		vr_two_hand_mode = "hold"
+	if not MATCH_MODES.has(match_mode):
+		match_mode = "skirmish"
 
 
 ## Pushes the current settings to the window, viewport and audio, then emits settings_changed.
@@ -766,6 +775,7 @@ func get_settings_dict() -> Dictionary:
 		"ui_scale": ui_scale,
 		"trooper_first_person": trooper_first_person,
 		"dismemberment_enabled": dismemberment_enabled,
+		"adaptive_music_enabled": adaptive_music_enabled,
 		"vr_hand_collision_enabled": vr_hand_collision_enabled,
 		"vr_saber_grip_mode": vr_saber_grip_mode,
 		"vr_two_hand_mode": vr_two_hand_mode,
@@ -800,6 +810,7 @@ func load_settings() -> void:
 	ui_scale = float(_num(d, "ui_scale", ui_scale))
 	trooper_first_person = bool(d.get("trooper_first_person", trooper_first_person))
 	dismemberment_enabled = bool(d.get("dismemberment_enabled", dismemberment_enabled))
+	adaptive_music_enabled = bool(d.get("adaptive_music_enabled", adaptive_music_enabled))
 	vr_hand_collision_enabled = bool(d.get("vr_hand_collision_enabled", vr_hand_collision_enabled))
 	vr_saber_grip_mode = str(d.get("vr_saber_grip_mode", vr_saber_grip_mode))
 	vr_two_hand_mode = str(d.get("vr_two_hand_mode", vr_two_hand_mode))
@@ -853,6 +864,7 @@ func reset_settings_to_defaults() -> void:
 	ui_scale = 1.0
 	trooper_first_person = false
 	dismemberment_enabled = true
+	adaptive_music_enabled = true
 	vr_hand_collision_enabled = true
 	vr_saber_grip_mode = "persistent"
 	vr_two_hand_mode = "hold"

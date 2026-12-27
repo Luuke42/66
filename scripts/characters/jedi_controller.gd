@@ -19,7 +19,7 @@ signal attack_started(kind: String)
 signal bolt_deflected(result: String)
 signal state_changed(new_state: String)
 
-enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST }
+enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST, FORCE_SLAM }
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 const JEDI_MAX_HEALTH := 320.0 # ~20 DC-15S blaster hits (16 dmg each)
@@ -98,6 +98,19 @@ const SOFT_LOCK_DOT := 0.35
 const STAB_STRIKE_TIME := 0.28
 const STAB_DURATION := 0.78
 const FORCE_CAST_TIME := 0.38
+const SABER_THROW_FORCE_COST := 25.0
+const SABER_THROW_COOLDOWN := 3.2
+const SABER_THROW_RANGE := 18.0
+const SABER_THROW_SPEED := 18.5
+const FORCE_SLAM_MIN_AIR_TIME := 0.20
+const FORCE_SLAM_PLUNGE_SPEED := 18.5
+const FORCE_SLAM_RADIUS := 5.5
+const FORCE_SLAM_DAMAGE := 85.0
+const FORCE_SLAM_LAUNCH_SPEED := 10.5
+const SPRINT_SLASH_MIN_SPEED := 5.6
+const SPRINT_SLASH_LUNGE_MULT := 1.42
+const SPRINT_SLASH_TIME_MULT := 1.55
+const SPRINT_SLASH_BONUS_DAMAGE := 12.0
 const AI_MOVE_TIMEOUT := 0.3
 const SMALL_KNOCKBACK_RESIST := 4.0
 
@@ -140,7 +153,12 @@ var _attack_damage: float = 0.0
 var _attack_window_open: bool = false
 var _attack_window_done: bool = false
 var _lunge_timer: float = 0.0
+var _lunge_speed_cur: float = LUNGE_SPEED
 var _lunge_dir: Vector3 = Vector3.FORWARD
+var _saber_throw_cd: float = 0.0
+var _slam_dir: Vector3 = Vector3.FORWARD
+var _slam_detonated: bool = false
+var _last_attack_was_sprint_slash: bool = false
 var _soft_lock_target: CharacterBase = null
 var _dodge_dir: Vector3 = Vector3.BACK
 var _dodge_cooldown: float = 0.0
@@ -183,6 +201,8 @@ var _hp_regen_delay_timer: float = 0.0
 var _hp_cap_recovery_timer: float = 0.0
 var _hp_regen_net_accum: float = 0.0
 var hp_regen_cap: float = JEDI_MAX_HEALTH
+var _ik_mod: CharacterIKModifier = null
+var _ik_prev_yaw: float = 0.0
 
 
 # ==============================================================================
@@ -198,6 +218,7 @@ func _ready() -> void:
 	_resolve_profile()
 	_setup_force_system()
 	_setup_appearance()
+	_setup_character_ik_modifier()
 	_setup_lightsaber()
 	load_animation_directory(animation_directory, PackedStringArray(["jedi", "shared", "common"]))
 	play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.0)
@@ -285,6 +306,7 @@ func _mount_lightsaber() -> void:
 
 func _on_appearance_changed(_profile: Dictionary) -> void:
 	refresh_visual_nodes()
+	_setup_character_ik_modifier()
 	if appearance != null:
 		appearance.set_cloth_owner(self)
 	if lightsaber != null and appearance != null:
@@ -292,6 +314,28 @@ func _on_appearance_changed(_profile: Dictionary) -> void:
 		lightsaber.apply_profile(appearance.profile if not appearance.profile.is_empty() else jedi_profile)
 	if camera_rig != null:
 		camera_rig.refresh_first_person_visibility()
+
+
+func _setup_character_ik_modifier() -> void:
+	if skeleton == null or not is_instance_valid(skeleton):
+		return
+	var existing := skeleton.get_node_or_null("CharacterIKModifier") as CharacterIKModifier
+	if existing != null:
+		_ik_mod = existing
+		_ik_mod.setup(self)
+	else:
+		var ikm := CharacterIKModifier.new()
+		ikm.name = "CharacterIKModifier"
+		ikm.setup(self)
+		skeleton.add_child(ikm)
+		_ik_mod = ikm
+	# Keep RobeClothModifier strictly last on Skeleton3D so flowing cloth always evaluates on final poses.
+	if appearance != null and appearance.robe_cloth != null and is_instance_valid(appearance.robe_cloth) and appearance.robe_cloth.get_parent() == skeleton:
+		skeleton.move_child(appearance.robe_cloth, skeleton.get_child_count() - 1)
+
+
+func get_ik_modifier() -> CharacterIKModifier:
+	return _ik_mod
 
 
 func _on_spawn_ignite() -> void:
@@ -434,7 +478,9 @@ func _gather_input(_delta: float) -> void:
 		_queue_action("push")
 	if Input.is_action_just_pressed("jedi_force_pull"):
 		_queue_action("pull")
-	if Input.is_action_just_pressed("jedi_toggle_saber") and lightsaber != null:
+	if InputMap.has_action("jedi_saber_throw") and Input.is_action_just_pressed("jedi_saber_throw"):
+		_queue_action("saber_throw")
+	if Input.is_action_just_pressed("jedi_toggle_saber") and lightsaber != null and not lightsaber.is_thrown():
 		lightsaber.toggle_ignition()
 
 
@@ -492,6 +538,7 @@ func _always_tick(delta: float) -> void:
 		_queued_action = ""
 	_combo_reset_timer = maxf(0.0, _combo_reset_timer - delta)
 	_dodge_cooldown = maxf(0.0, _dodge_cooldown - delta)
+	_saber_throw_cd = maxf(0.0, _saber_throw_cd - delta)
 	_defend_whiff_lockout = maxf(0.0, _defend_whiff_lockout - delta)
 	_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
 	_ai_move_timer = maxf(0.0, _ai_move_timer - delta)
@@ -541,6 +588,8 @@ func _physics_tick(delta: float) -> void:
 			_tick_force_stab(delta)
 		JediState.FORCE_CAST:
 			_tick_force_cast(delta)
+		JediState.FORCE_SLAM:
+			_tick_force_slam(delta)
 	if state != JediState.LOCOMOTION:
 		is_defending = false
 	_update_vertical(delta)
@@ -571,6 +620,28 @@ func _post_move(delta: float) -> void:
 	else:
 		_coyote_timer = maxf(0.0, _coyote_timer - delta)
 	_was_on_floor = on_floor
+	_update_character_ik(delta)
+
+
+func _update_character_ik(delta: float) -> void:
+	if _ik_mod == null or not is_instance_valid(_ik_mod):
+		return
+	var suppressed := is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held \
+		or state == JediState.DODGE or state == JediState.ATTACK or state == JediState.FORCE_STAB \
+		or (vr_rig != null and is_instance_valid(vr_rig))
+	var yaw_rate := wrapf(rotation.y - _ik_prev_yaw, -PI, PI) / maxf(delta, 0.004)
+	_ik_prev_yaw = rotation.y
+	var h_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var hs := h_vel.length()
+	var fwd := get_facing_direction()
+	var right := fwd.cross(Vector3.UP).normalized()
+	var strafe_v := h_vel.dot(right)
+	var fwd_v := h_vel.dot(fwd)
+	var lean_roll := clampf(yaw_rate * 0.055 + strafe_v * 0.022, -0.17, 0.17) * clampf(hs / 4.2, 0.0, 1.0)
+	var lean_pitch := clampf(fwd_v * 0.015, -0.06, 0.11) if is_sprinting else 0.0
+	var look_pt := global_position + Vector3.UP * EYE_HEIGHT + get_aim_direction() * 14.0
+	var has_look := not suppressed and (state == JediState.LOCOMOTION or state == JediState.FORCE_HOLD or state == JediState.FORCE_PUSH)
+	_ik_mod.update_ik_inputs(look_pt, has_look, 0.0, lean_roll, lean_pitch, is_on_floor(), suppressed, 0)
 
 
 func _set_state(new_state: int) -> void:
@@ -768,6 +839,8 @@ func _try_queued_actions() -> void:
 			_start_force_push()
 		"pull":
 			_start_force_pull()
+		"saber_throw":
+			consumed = start_saber_throw()
 	if consumed and _queued_action == action:
 		_queued_action = ""
 
@@ -777,22 +850,160 @@ func _try_queued_actions() -> void:
 # ------------------------------------------------------------------------------
 
 func _start_light_attack() -> void:
+	if lightsaber != null and lightsaber.is_thrown():
+		lightsaber.recall_throw()
+		return
+	if not is_on_floor() and _air_time >= FORCE_SLAM_MIN_AIR_TIME:
+		_start_force_slam()
+		return
+	var hs := Vector2(velocity.x, velocity.z).length()
+	var is_sprint_slash := is_sprinting and hs >= SPRINT_SLASH_MIN_SPEED
+	_last_attack_was_sprint_slash = is_sprint_slash
 	if _combo_reset_timer <= 0.0:
 		_combo_index = 0
 	var data: Dictionary = LIGHT_ATTACKS[_combo_index]
-	_begin_attack(data, LIGHT_DAMAGE, "light")
-	_lunge_timer = LUNGE_TIME
+	var dmg := LIGHT_DAMAGE + (SPRINT_SLASH_BONUS_DAMAGE if is_sprint_slash else 0.0)
+	_begin_attack(data, dmg, "light")
+	_lunge_speed_cur = LUNGE_SPEED * (SPRINT_SLASH_LUNGE_MULT if is_sprint_slash else 1.0)
+	_lunge_timer = LUNGE_TIME * (SPRINT_SLASH_TIME_MULT if is_sprint_slash else 1.0)
+	if is_sprint_slash and _has_local_input() and camera_rig != null and camera_rig.has_method("add_fov_punch"):
+		camera_rig.call("add_fov_punch", 2.2)
 	_combo_index = (_combo_index + 1) % LIGHT_ATTACKS.size()
 	_combo_reset_timer = (float(data["duration"]) / LIGHT_TEMPO) + COMBO_RESET_TIME
 	var swing_pitch := lightsaber.get_swing_pitch() if (lightsaber != null and lightsaber.has_method("get_swing_pitch")) else 1.0
-	AudioManager.play_3d("saber_swing_light", global_position + Vector3.UP * 1.2, -3.0, 0.05, swing_pitch)
+	AudioManager.play_3d("saber_swing_light", global_position + Vector3.UP * 1.2, -3.0, 0.05, swing_pitch * (1.08 if is_sprint_slash else 1.0))
 
 
 func _start_heavy_attack() -> void:
+	if lightsaber != null and lightsaber.is_thrown():
+		lightsaber.recall_throw()
+		return
+	if not is_on_floor() and _air_time >= FORCE_SLAM_MIN_AIR_TIME:
+		_start_force_slam()
+		return
+	_last_attack_was_sprint_slash = false
 	_begin_attack(HEAVY_ATTACK, HEAVY_DAMAGE, "heavy")
 	_combo_index = 0
 	_combo_reset_timer = 0.0
 	_lunge_timer = 0.0
+	_lunge_speed_cur = LUNGE_SPEED
+
+
+## Throws the ignited lightsaber in a spinning boomerang arc (costs 25 Force, 18 m range).
+func start_saber_throw(custom_dir: Vector3 = Vector3.ZERO) -> bool:
+	if is_dead or lightsaber == null or lightsaber.is_thrown() or _saber_throw_cd > 0.0:
+		return false
+	if force != null and not force.spend(SABER_THROW_FORCE_COST):
+		return false
+	var dir := custom_dir.normalized() if custom_dir.length_squared() > 0.0001 else get_aim_direction()
+	if dir.length_squared() < 0.0001:
+		dir = get_facing_direction()
+	var origin := global_position + Vector3.UP * 1.32 + dir * 0.65
+	if not lightsaber.launch_throw(origin, dir, SABER_THROW_RANGE, SABER_THROW_SPEED):
+		return false
+	_saber_throw_cd = SABER_THROW_COOLDOWN
+	face_direction(_flat(dir), 0.0, 0.0)
+	play_first_available(PackedStringArray(["jedi_force_push_release", "jedi_attack_light_1"]), 0.05, true)
+	_anim_lock_timer = 0.24
+	if _has_local_input() and camera_rig != null and camera_rig.has_method("add_fov_punch"):
+		camera_rig.call("add_fov_punch", 2.0)
+	attack_started.emit("saber_throw")
+	return true
+
+
+func is_saber_thrown() -> bool:
+	return lightsaber != null and lightsaber.is_thrown()
+
+
+func get_saber_throw_cooldown() -> float:
+	return _saber_throw_cd
+
+
+func was_last_attack_sprint_slash() -> bool:
+	return _last_attack_was_sprint_slash
+
+
+## Force-Jump Slam Attack: plunges straight down from mid-air into a 5.5 m radial Force-Plasma shockwave.
+func _start_force_slam() -> void:
+	_ensure_saber_ignited()
+	if lightsaber != null:
+		lightsaber.end_swing()
+	_queued_action = ""
+	_jump_boosting = false
+	_slam_detonated = false
+	_slam_dir = _soft_lock_direction()
+	face_direction(_slam_dir, 0.0, 0.0)
+	_set_state(JediState.FORCE_SLAM)
+	is_defending = false
+	is_sprinting = false
+	set_root_motion_enabled(false)
+	velocity.x = _slam_dir.x * 4.5
+	velocity.z = _slam_dir.z * 4.5
+	velocity.y = -FORCE_SLAM_PLUNGE_SPEED
+	play_first_available(PackedStringArray(["jedi_attack_heavy", "jedi_fall"]), 0.05, true)
+	AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0, 0.06, 0.90)
+	attack_started.emit("force_slam")
+
+
+func _tick_force_slam(delta: float) -> void:
+	if not _slam_detonated:
+		velocity.y = minf(velocity.y - get_gravity_strength() * 1.5 * delta, -FORCE_SLAM_PLUNGE_SPEED)
+		if is_on_floor() or _state_time >= 1.4:
+			_detonate_force_slam()
+	else:
+		_accelerate_horizontal(Vector3.ZERO, delta)
+		if _state_time >= 0.42:
+			_set_state(JediState.LOCOMOTION)
+
+
+func _detonate_force_slam() -> void:
+	_slam_detonated = true
+	_state_time = 0.0
+	velocity = Vector3.ZERO
+	var origin := global_position + Vector3.UP * 0.25
+	var blade_col := lightsaber.blade_color if lightsaber != null else Color(0.24, 0.68, 1.0)
+	AudioManager.play_3d("force_slam_boom", origin, 0.5, 0.05)
+	if AudioManager.has_method("report_noise"):
+		AudioManager.report_noise(origin, 42.0, team)
+	VfxManager.spawn_force_ring(origin, Vector3.UP, FORCE_SLAM_RADIUS * 1.15)
+	VfxManager.spawn_impact_flash(origin + Vector3.UP * 0.2, blade_col.lerp(Color(0.85, 0.92, 1.0), 0.45), 6.5, 7.2, 0.22)
+	VfxManager.spawn_spark_burst(origin + Vector3.UP * 0.12, blade_col.lerp(Color(1.0, 0.86, 0.52), 0.5), 26, Vector3.UP, 68.0)
+	if _has_local_input() and camera_rig != null:
+		camera_rig.add_shake(0.55)
+		if camera_rig.has_method("add_landing_dip"):
+			camera_rig.call("add_landing_dip", 0.30)
+	if not is_inside_tree():
+		return
+	var r2 := FORCE_SLAM_RADIUS * FORCE_SLAM_RADIUS
+	for n in get_tree().get_nodes_in_group("character"):
+		var c := n as CharacterBase
+		if c == null or c == self or c.is_dead or c.team == team:
+			continue
+		var diff := c.global_position - global_position
+		if diff.length_squared() > r2:
+			continue
+		var flat_d := Vector3(diff.x, 0.0, diff.z)
+		var away := flat_d.normalized() if flat_d.length_squared() > 0.0001 else get_facing_direction()
+		var falloff := clampf(1.0 - (diff.length() / FORCE_SLAM_RADIUS) * 0.35, 0.55, 1.0)
+		var launch_v := away * (FORCE_SLAM_LAUNCH_SPEED * falloff) + Vector3.UP * (5.2 * falloff)
+		c.set_pending_damage_kind("force")
+		c.set_pending_hit_context("heavy", away)
+		c.apply_damage(FORCE_SLAM_DAMAGE * falloff, self, c.get_chest_position(), launch_v)
+		if not c.is_dead and c.has_method("launch_as_thrown"):
+			c.launch_as_thrown(launch_v, self)
+	var prop_r2 := (FORCE_SLAM_RADIUS + 0.8) * (FORCE_SLAM_RADIUS + 0.8)
+	for pn in get_tree().get_nodes_in_group("physics_prop"):
+		var prop := pn as PhysicsProp
+		if prop == null or not is_instance_valid(prop):
+			continue
+		var diff_p := prop.global_position - global_position
+		if diff_p.length_squared() > prop_r2:
+			continue
+		var pdir := (diff_p.normalized() + Vector3.UP * 0.45).normalized()
+		if prop.has_method("take_prop_damage"):
+			prop.call("take_prop_damage", 120.0, prop.global_position, pdir * 13.0)
+		else:
+			prop.apply_impulse(pdir * prop.mass * 8.5)
 
 
 func _begin_attack(data: Dictionary, damage: float, kind: String) -> void:
@@ -835,7 +1046,7 @@ func _tick_attack(delta: float) -> void:
 	if _attack_kind == "light":
 		if _lunge_timer > 0.0 and not too_close:
 			_lunge_timer -= delta
-			_set_horizontal(_lunge_dir * LUNGE_SPEED)
+			_set_horizontal(_lunge_dir * _lunge_speed_cur)
 		else:
 			_lunge_timer = 0.0
 			_accelerate_horizontal(Vector3.ZERO, delta)
@@ -1544,6 +1755,7 @@ func _on_force_state_changed() -> void:
 func _on_death(killer: Node) -> void:
 	_interrupt_actions()
 	if lightsaber != null:
+		lightsaber.cancel_throw_immediate()
 		lightsaber.retract()
 	super._on_death(killer)
 

@@ -307,6 +307,9 @@ func _physics_process(delta: float) -> void:
 		if state != State.DEAD:
 			state = State.DEAD
 			notify_ally_killed(trooper.global_position)
+			if _clock - _last_comm_time >= 4.5:
+				_last_comm_time = _clock
+				AudioManager.play_3d("clone_comm_down", trooper.global_position + Vector3.UP * 1.4, -7.5, 0.05)
 			_release_token()
 			_release_anchor()
 			_release_squad_role()
@@ -958,6 +961,9 @@ func _enter_regroup() -> void:
 	_regroup_goal = _pick_regroup_goal()
 	_regroup_t = REGROUP_DURATION
 	_regroup_cd = REGROUP_COOLDOWN
+	if _clock - _last_comm_time >= 4.5:
+		_last_comm_time = _clock
+		AudioManager.play_3d("clone_comm_retreat", trooper.global_position + Vector3.UP * 1.55, -7.5, 0.05)
 	_set_state(State.REGROUP)
 
 
@@ -1219,6 +1225,9 @@ func start_laat_drop_charge(goal_pos: Vector3, duration: float = 2.0) -> void:
 	_patrol_goal = goal_pos
 	_has_patrol_goal = true
 	_patrol_t = 6.0
+	if trooper != null and _clock - _last_comm_time >= 4.5:
+		_last_comm_time = _clock
+		AudioManager.play_3d("clone_comm_breach", trooper.global_position + Vector3.UP * 1.55, -7.0, 0.05)
 
 
 func _act(delta: float) -> void:
@@ -1522,6 +1531,9 @@ func _act_engage(delta: float) -> void:
 	var move := side * 0.45
 	if squad_role == SquadRole.FLANKER and _is_inside_jedi_front_cone(target) and my_pos.distance_to(slot_goal) > 2.6:
 		# Actively orbit out of the Jedi's frontal deflect arc while keeping distance safe.
+		if _clock - _last_comm_time >= 5.5:
+			_last_comm_time = _clock
+			AudioManager.play_3d("clone_comm_flank", my_pos + Vector3.UP * 1.55, -7.5, 0.05)
 		var to_flank := _flat(slot_goal - my_pos)
 		if d < ENGAGE_MIN:
 			move = (-dir * 0.55 + to_flank * 0.75).normalized()

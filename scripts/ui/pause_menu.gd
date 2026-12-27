@@ -50,6 +50,7 @@ var _set_chk_invert: CheckButton
 var _set_chk_vsync: CheckButton
 var _set_chk_trooper_fpv: CheckButton
 var _set_chk_dismember: CheckButton
+var _set_chk_adaptive_music: CheckButton
 var _set_chk_vr_hand_col: CheckButton
 var _controls_rebind_panel: ControlsRebindPanel = null
 var _btn_vr_saber_hold: Button
@@ -612,6 +613,11 @@ func _build_settings_card() -> void:
 	_set_chk_dismember.toggled.connect(func(on: bool): GameConfig.dismemberment_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_dismember)
 
+	_set_chk_adaptive_music = CheckButton.new()
+	_set_chk_adaptive_music.text = "Adaptive Orchestral Score (Uncheck for Beethoven 7)"
+	_set_chk_adaptive_music.toggled.connect(func(on: bool): GameConfig.adaptive_music_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_adaptive_music)
+
 	_set_chk_vr_hand_col = CheckButton.new()
 	_set_chk_vr_hand_col.text = "VR Physical Hand Wall & Object Collision"
 	_set_chk_vr_hand_col.toggled.connect(func(on: bool): GameConfig.vr_hand_collision_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
@@ -720,6 +726,8 @@ func _refresh_settings_ui() -> void:
 		_set_chk_trooper_fpv.set_pressed_no_signal(GameConfig.trooper_first_person)
 	if is_instance_valid(_set_chk_dismember):
 		_set_chk_dismember.set_pressed_no_signal(GameConfig.dismemberment_enabled)
+	if is_instance_valid(_set_chk_adaptive_music):
+		_set_chk_adaptive_music.set_pressed_no_signal(GameConfig.adaptive_music_enabled)
 	if is_instance_valid(_set_chk_vr_hand_col):
 		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
 

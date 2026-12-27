@@ -2,7 +2,33 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.25.0`
+**Current Version:** `1.26.0`
+
+## Highlights in `v1.26.0`
+
+- **Triple-A Procedural Character IK (`character_ik_modifier.gd`, `jedi_controller.gd`, `trooper_controller.gd`):**
+  - Added `CharacterIKModifier` (`SkeletonModifier3D`) running cleanly before `HitReactionModifier` / `PistolStanceModifier` / `RobeClothModifier`: analytical 2-bone Foot-IK on stairs, slopes, and rubble (pelvis settle + Law-of-Cosines knee bend + surface-normal ankle tilt), procedural `Spine2` / `Neck` / `Head` Look-At tracking combat targets (`±52°` yaw, `±28°` pitch, zero owl-neck twist), Trooper vertical upper-body aim pitch (`±32°`), and athletic turn/strafe banking lean (`±10°`).
+- **AAA Rendering, Volumetric God-Rays & Hardware SSS Portraits (`volumetric_god_ray.gdshader`, `temple_level.gd`, `jedi_appearance.gd`):**
+  - Added Fresnel-feathered cathedral **Volumetric God-Ray Light Shafts** with animated drifting dust motes across the Grand Hall clerestory, High Council spire windows, Jedi Archives galleries, and Starfighter Hangar aperture (preserving total darkness inside the Black Vault).
+  - Upgraded Jedi facial skin materials to Godot 4.8 **Hardware Subsurface Scattering Skin Mode** (`subsurf_scatter_skin_mode = true`) and wet corneal clearcoat reflections on eye meshes.
+- **Combat Depth Overhaul (Jedi + 1-Class 501st Clone Trooper Polish) (`lightsaber.gd`, `jedi_controller.gd`, `trooper_controller.gd`, `input_setup.gd`):**
+  - **Jedi Boomerang Lightsaber Throw (`X` / `Middle Mouse` / `D-Pad Down`, rebindable):** Throws the spinning ignited blade (`18.5 m/s`, `18 m` range, `25 Force`), slicing enemies outbound & on return, rebounding cleanly off walls, and snapping back into the palm.
+  - **Jedi Force-Jump Slam Attack:** Attacking while airborne plunges vertically (`-18.5 m/s`) into a `5.5 m` radial Force-Plasma shockwave (`85 dmg`, ragdoll launch, shatters nearby cover props).
+  - **Jedi Sprint Gap-Closer Slash & Dynamic Saber Clash Lockup:** Sprinting attacks gain boosted lunge momentum & bonus damage; opposing blades engage in a `0.42 s` spark-welding clash lockup with crackling plasma sparks and mutual break recoil (strict `40 ms` hitstop contract preserved).
+  - **501st Clone Trooper Tactical Crouch-Slide:** Tapping Crouch (`Ctrl`) while sprinting triggers a responsive `0.52 s` low-profile momentum slide into cover (`7.6 → 2.0 m/s`) with crouched hitbox, boot dust trail, camera dip, and full freedom to aim & fire.
+- **Destructible Temple Props & Force-Grabbable Jolt Debris (`physics_prop.gd`, `blaster_bolt.gd`, `thermal_detonator.gd`, `force_system.gd`):**
+  - Temple crates, holo-consoles, and cover props shatter under heavy saber strikes, Force-Jump Slams, Thermal Detonators, high-speed Force Throws, or sustained blaster fire into `4–6` sculpted faceted Jolt `RigidBody3D` debris shards (strictly capped at `24` PC / `10` Quest 3) that Jedi can immediately **Force-Grab and hurl** at enemies.
+- **Adaptive 3-Layer Orchestral Score, Surface-Aware Footsteps & Expanded 501st Radio Callouts (`generate_aaa_audio_pack.py`, `audio_manager.gd`, `trooper_ai.gd`):**
+  - Added 3 phase-locked 108 BPM D-minor orchestral stems (`score_layer_stealth`, `score_layer_combat`, `score_layer_climax`) crossfading smoothly in real time with `BattleDirector` combat intensity & Heroic Last-Stand tier (with a live Settings toggle preserving Beethoven 7 Allegretto).
+  - Added surface-aware footsteps (`footstep_metal_1..2` on Hangar grates/LAAT pad, `footstep_carpet_1..2` on the Grand Hall crimson runner, stone/marble elsewhere) and 4 new 501st tactical helmet-vocoder callouts (`clone_comm_flank`, `clone_comm_down`, `clone_comm_breach`, `clone_comm_retreat`).
+- **Operation Knightfall 3-Phase Siege Mode, Multi-Map Registry & Cinematics (`map_registry.gd`, `capture_zone_holo.gdshader`, `match_manager.gd`, `temple_level.gd`, `hud.gd`, `main_menu.gd`):**
+  - Added data-driven `MapRegistry` (Coruscant Jedi Temple live + expansion theater definitions for Utapau, Kashyyyk, Mustafar & Venator Hangar).
+  - Added selectable **Operation Knightfall (3-Phase Siege)** (*South Portico Breach → Jedi Archives → High Council Chamber*) with diegetic holographic floor capture rings and a zero-text 3-pip sector strip in HUD.
+  - Added skippable `2.8 s` Desktop singleplayer **Cinematic Intro Fly-In Camera** and brief `1.4 s` `0.28×` **Slow-Mo Final Killcam** (strictly disabled in VR & online multiplayer).
+- **VR Triple-A Immersion (`vr_arm_ik_visual.gd`, `vr_player_rig.gd`, `vr_lightsaber_handler.gd`, `vr_telekinesis_handler.gd`):**
+  - **Connected Full-Arm VR IK:** Analytical 2-bone shoulder-elbow-wrist sculpted sleeves/robe drapes (Jedi) and Legion-colored Phase II plastoid shoulder pauldrons & bicep cuffs (Trooper) anchored to HMD-derived shoulders.
+  - **VR Blade-on-Wall Melting & Drag Resistance:** Proportional speed-scaled haptic drag resistance, molten wall scorch trenches, and blade tracking stiffness resistance while slicing solid Temple walls.
+  - **VR Physical Saber Throw & Dual-Hand 360° Force Repulse:** Throw your ignited VR blade with Trigger + Grip release (`>= 2.2 m/s`) and recall with Grip; thrust both trigger-held hands outward (`>= 1.55 m/s`) for a `360°` Force Repulse; upgraded `14°` cone-assisted Force-Throw magnetism for both enemy troopers and solid wall slams.
 
 ## Highlights in `v1.25.0`
 

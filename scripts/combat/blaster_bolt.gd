@@ -316,6 +316,8 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 	var prop := col as PhysicsProp
 	if prop != null:
 		prop.apply_impulse(direction * 1.6, pos - prop.global_position)
+		if prop.has_method("take_prop_damage"):
+			prop.call("take_prop_damage", damage, pos, direction * 4.5 + Vector3.UP * 1.4)
 		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.82, 0.5), 8)
 		VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
 		if VfxManager.has_method("spawn_blaster_scorch_mark"):

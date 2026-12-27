@@ -213,6 +213,14 @@ func has_energy(amount: float) -> bool:
 	return force_energy >= amount
 
 
+## Public energy spend helper (used by Saber Throw, VR Force Repulse, etc.).
+func spend(amount: float) -> bool:
+	if force_energy < amount:
+		return false
+	_spend(amount)
+	return true
+
+
 func restore_energy(amount: float = MAX_ENERGY) -> void:
 	force_energy = clampf(force_energy + amount, 0.0, MAX_ENERGY)
 	energy_changed.emit(force_energy, MAX_ENERGY)
@@ -666,7 +674,12 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 				if not NetworkManager.is_authority() and jedi.is_locally_simulated():
 					c.request_network_force_impulse(vel, jedi)
 			else:
-				(node as PhysicsProp).apply_force_push(vel, jedi)
+				var p_prop := node as PhysicsProp
+				if p_prop != null:
+					if charge >= 0.72 and p_prop.has_method("take_prop_damage") and p_prop.destructible:
+						p_prop.call("take_prop_damage", 48.0 * charge, p_prop.global_position, vel * 0.55)
+					if is_instance_valid(p_prop) and not p_prop.is_shattered:
+						p_prop.apply_force_push(vel, jedi)
 		affected.append(node)
 
 	# Scatter enemy blaster bolts caught inside the funnel shockwave.
@@ -713,6 +726,46 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 func cancel_push() -> void:
 	is_push_charging = false
 	push_charge_time = 0.0
+
+
+## 360-degree omnidirectional Force Repulse (used by VR dual-hand outward gesture).
+func trigger_force_repulse(origin: Vector3, radius: float = 6.2, force_cost: float = 40.0) -> Array:
+	if jedi == null or jedi.is_dead or not spend(force_cost):
+		return []
+	var affected: Array = []
+	var r2 := radius * radius
+	for n in _candidates(true, true):
+		var node := n as Node3D
+		var p := _target_point(node)
+		var diff := p - origin
+		if diff.length_squared() > r2 or diff.length_squared() < 0.01:
+			continue
+		if not _has_line_of_sight(origin, p, node):
+			continue
+		var d := diff.length()
+		var falloff := clampf(1.0 - (d / radius) * 0.45, 0.45, 1.0)
+		var away := Vector3(diff.x, 0.0, diff.z).normalized()
+		if away.length_squared() < 0.001:
+			away = Vector3.FORWARD
+		var vel := away * (16.5 * falloff) + Vector3.UP * (5.8 * falloff)
+		var c := node as CharacterBase
+		if c != null:
+			c.apply_force_impulse(vel, jedi)
+			affected.append(c)
+		else:
+			var prop := node as PhysicsProp
+			if prop != null:
+				if prop.has_method("take_prop_damage") and prop.destructible:
+					prop.call("take_prop_damage", 95.0 * falloff, p, vel * 0.5)
+				if is_instance_valid(prop) and not prop.is_shattered:
+					prop.apply_force_push(vel, jedi)
+				affected.append(prop)
+	VfxManager.spawn_force_ring(origin, Vector3.UP, radius * 1.1)
+	VfxManager.spawn_impact_flash(origin, Color(0.45, 0.85, 1.0), 6.0, 7.5, 0.22)
+	AudioManager.play_3d("force_slam_boom", origin, 0.0, 0.05)
+	if AudioManager.has_method("report_noise"):
+		AudioManager.report_noise(origin, 45.0, "jedi")
+	return affected
 	_stop_push_charge_vfx()
 
 

@@ -62,6 +62,11 @@ const SKIN_FLAT_PARTS := ["armor", "helmet"]
 const WALK_SPEED := 2.25
 const SPRINT_SPEED := 4.55
 const CROUCH_SPEED := 1.40
+const SLIDE_DURATION := 0.52
+const SLIDE_START_SPEED := 7.6
+const SLIDE_END_SPEED := 2.0
+const SLIDE_COOLDOWN := 0.90
+const SLIDE_MIN_SPRINT_SPEED := 3.6
 const AIM_SPEED := 1.45
 const GROUND_ACCEL := 9.5
 const GROUND_DECEL := 10.5
@@ -194,6 +199,11 @@ var is_aiming: bool = false
 var flashlight_on: bool = false
 var in_cover: bool = false
 var is_rolling: bool = false
+var is_sliding: bool = false
+var _slide_t: float = 0.0
+var _slide_cd: float = 0.0
+var _slide_dir: Vector3 = Vector3.FORWARD
+var _slide_dust_accum: float = 0.0
 var active_weapon: String = WEAPON_RIFLE
 var vr_rig: Node3D = null
 var _vr_wall_crouched: bool = false
@@ -239,6 +249,8 @@ var _fpv_hand_l: VRHandVisual = null
 var _sidearm: Node3D = null
 var _holster_root: Node3D = null
 var _back_sling_root: Node3D = null
+var _ik_mod: CharacterIKModifier = null
+var _ik_prev_yaw: float = 0.0
 var _hit_react_mod: HitReactionModifier = null
 var _pistol_pose_mod: SkeletonModifier3D = null
 var _bolt_scene: PackedScene = null
@@ -1012,6 +1024,7 @@ func _setup_weapons() -> void:
 
 	_setup_sidearm(pistol_cfg)
 	_setup_back_sling(rifle_cfg)
+	_setup_character_ik_modifier()
 	_setup_hit_reaction_modifier()
 	_setup_pistol_stance_modifier()
 	_apply_active_weapon_visuals()
@@ -1296,6 +1309,21 @@ func _setup_back_sling(cfg: Dictionary) -> void:
 	_refresh_back_sling_clearance()
 
 
+func _setup_character_ik_modifier() -> void:
+	if skeleton == null or not is_instance_valid(skeleton):
+		return
+	var existing := skeleton.get_node_or_null("CharacterIKModifier") as CharacterIKModifier
+	if existing != null:
+		_ik_mod = existing
+		_ik_mod.setup(self)
+		return
+	var ikm := CharacterIKModifier.new()
+	ikm.name = "CharacterIKModifier"
+	ikm.setup(self)
+	skeleton.add_child(ikm)
+	_ik_mod = ikm
+
+
 func _setup_hit_reaction_modifier() -> void:
 	if skeleton == null or not is_instance_valid(skeleton):
 		return
@@ -1418,6 +1446,7 @@ func _always_tick(delta: float) -> void:
 	_fire_cd = maxf(_fire_cd - delta, 0.0)
 	_weapon_swap_t = maxf(_weapon_swap_t - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
+	_slide_cd = maxf(_slide_cd - delta, 0.0)
 	_grenade_cd = maxf(_grenade_cd - delta, 0.0)
 	_scan_cd = maxf(_scan_cd - delta, 0.0)
 	_comm_cd = maxf(_comm_cd - delta, 0.0)
@@ -1458,6 +1487,8 @@ func _physics_tick(delta: float) -> void:
 		return
 	if is_rolling:
 		_tick_roll(delta)
+	elif is_sliding:
+		_tick_slide(delta)
 	elif cover_system.in_cover:
 		_tick_cover(delta)
 	else:
@@ -1484,8 +1515,37 @@ func _post_move(delta: float) -> void:
 	_was_on_floor = on_floor
 	if is_rolling and _roll_t >= ROLL_DURATION:
 		_end_roll()
+	if is_sliding and _slide_t >= SLIDE_DURATION:
+		_end_slide()
 	_update_animation()
+	_update_character_ik(delta)
 	_update_footsteps(delta)
+
+
+func _update_character_ik(delta: float) -> void:
+	if _ik_mod == null or not is_instance_valid(_ik_mod):
+		return
+	var suppressed := is_dead or is_ragdoll_active() or is_rolling or is_sliding or is_force_grabbed or is_force_held \
+		or (vr_rig != null and is_instance_valid(vr_rig)) or (is_first_person and _has_local_input())
+	var yaw_rate := wrapf(rotation.y - _ik_prev_yaw, -PI, PI) / maxf(delta, 0.004)
+	_ik_prev_yaw = rotation.y
+	var h_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var hs := h_vel.length()
+	var fwd := get_facing_direction()
+	var right := fwd.cross(Vector3.UP).normalized()
+	var strafe_v := h_vel.dot(right)
+	var fwd_v := h_vel.dot(fwd)
+	var lean_roll := clampf(yaw_rate * 0.045 + strafe_v * 0.018, -0.15, 0.15) * clampf(hs / 3.5, 0.0, 1.0)
+	var lean_pitch := clampf(fwd_v * 0.016, -0.07, 0.11) if is_sprinting else 0.0
+	var aim_pitch := 0.0
+	if not suppressed and (is_aiming or _ai_aiming or _fire_cd > 0.0):
+		aim_pitch = clampf(asin(clampf(-_aim_dir.y, -0.58, 0.58)), -0.52, 0.52)
+	var has_look := not suppressed and (is_aiming or _ai_aiming or _aim_point.distance_squared_to(global_position) > 2.0)
+	_ik_mod.update_ik_inputs(_aim_point, has_look, aim_pitch, lean_roll, lean_pitch, is_on_floor(), suppressed, perf_lod_tier)
+
+
+func get_ik_modifier() -> CharacterIKModifier:
+	return _ik_mod
 
 
 func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
@@ -1655,6 +1715,7 @@ func get_hud_state() -> Dictionary:
 	s["aiming"] = is_aiming
 	s["first_person"] = is_first_person
 	s["rolling"] = is_rolling
+	s["sliding"] = is_sliding
 	s["climbing"] = climb_vault != null and climb_vault.is_active()
 	s["climb_action"] = climb_vault.get_action_type() if climb_vault != null else "none"
 	s["meleeing"] = _melee_t > 0.0
@@ -1791,7 +1852,11 @@ func _read_player_input(delta: float) -> void:
 	if Input.is_action_just_pressed("trooper_vault_climb"):
 		vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
 	if Input.is_action_just_pressed("trooper_crouch_kb"):
-		toggle_crouch()
+		var hs_slide := Vector2(velocity.x, velocity.z).length()
+		if is_sprinting and is_on_floor() and hs_slide >= SLIDE_MIN_SPRINT_SPEED and not is_sliding and not is_rolling:
+			start_slide(_move_world)
+		else:
+			toggle_crouch()
 	if Input.is_action_just_pressed("trooper_cool_flush"):
 		try_cooling_flush()
 	if Input.is_action_just_pressed("trooper_melee"):
@@ -1981,6 +2046,8 @@ func _interrupt_actions() -> void:
 		climb_vault.cancel()
 	if is_rolling:
 		_end_roll()
+	if is_sliding:
+		_end_slide(false)
 	_melee_t = 0.0
 	_melee_hit_done = true
 	is_sprinting = false
@@ -2070,6 +2137,59 @@ func _end_roll() -> void:
 	_update_capsule()
 	if not is_dead:
 		_update_animation()
+
+
+## Battlefront II / AAA Tactical Crouch-Slide into cover while sprinting (full freedom to aim & fire).
+func start_slide(dir: Vector3 = Vector3.ZERO) -> bool:
+	if not can_act() or is_sliding or is_rolling or _slide_cd > 0.0 or climb_vault.is_active() or _melee_t > 0.0:
+		return false
+	if not is_on_floor():
+		return false
+	if cover_system.in_cover:
+		cover_system.exit_cover("slide")
+	var d := Vector3(dir.x, 0.0, dir.z)
+	if d.length_squared() < 0.01:
+		var hvel := Vector3(velocity.x, 0.0, velocity.z)
+		d = hvel if hvel.length_squared() > 0.04 else get_facing_direction()
+	_slide_dir = d.normalized()
+	is_sliding = true
+	is_sprinting = false
+	_crouch_toggle = true
+	_slide_t = 0.0
+	_slide_dust_accum = 0.0
+	_update_capsule()
+	if _has_local_input() and camera_rig != null:
+		if camera_rig.has_method("add_landing_dip"):
+			camera_rig.call("add_landing_dip", 0.16)
+		if camera_rig.has_method("add_fov_punch"):
+			camera_rig.call("add_fov_punch", 2.6)
+	AudioManager.play_3d("dodge_roll", global_position + Vector3.UP * 0.25, -6.0, 0.05, 0.78)
+	VfxManager.spawn_spark_burst(global_position + Vector3.UP * 0.06, DUST_COLOR, 10, Vector3.UP, 42.0)
+	return true
+
+
+func _tick_slide(delta: float) -> void:
+	_slide_t += delta
+	_slide_dust_accum += delta
+	var k := clampf(_slide_t / SLIDE_DURATION, 0.0, 1.0)
+	var ease_out := 1.0 - pow(1.0 - k, 2.2)
+	var spd := lerpf(SLIDE_START_SPEED, SLIDE_END_SPEED, ease_out)
+	velocity.x = _slide_dir.x * spd
+	velocity.z = _slide_dir.z * spd
+	apply_gravity(delta)
+	face_direction(_aim_dir if (is_aiming or _want_fire) else _slide_dir, delta, AIM_TURN_RATE)
+	if _slide_dust_accum >= 0.12 and is_on_floor():
+		_slide_dust_accum = 0.0
+		VfxManager.spawn_spark_burst(global_position + Vector3.UP * 0.05, DUST_COLOR, 4, Vector3.UP, 30.0)
+	_update_capsule()
+
+
+func _end_slide(keep_crouch: bool = true) -> void:
+	is_sliding = false
+	_slide_t = 0.0
+	_slide_cd = SLIDE_COOLDOWN
+	_crouch_toggle = keep_crouch
+	_update_capsule()
 
 
 ## Battlefront II (2017) Tactical Abilities: Thermal Detonator (G/4) & Recon Scan Pulse (X/3)
@@ -3372,7 +3492,7 @@ func _update_capsule() -> void:
 	var crouch := _crouch_toggle or _vr_wall_crouched
 	if cover_system != null and cover_system.in_cover and not _cover_res.is_empty():
 		crouch = str(_cover_res.get("stance", "stand")) == "crouch"
-	var want_small := crouch or is_rolling
+	var want_small := crouch or is_rolling or is_sliding
 	if not want_small and _capsule_crouched and not _can_stand():
 		want_small = true
 		crouch = true
@@ -3407,6 +3527,8 @@ func _update_animation() -> void:
 	var names: PackedStringArray
 	if not is_on_floor() and velocity.y < -5.5:
 		names = ["trooper_fall", "trooper_run", "trooper_idle_rifle"]
+	elif is_sliding:
+		names = ["trooper_crouch_walk", "trooper_crouch_idle"]
 	elif cover_system.in_cover and not _cover_res.is_empty():
 		var low := str(_cover_res.get("type", "low")) == "low"
 		var peek := str(_cover_res.get("peek", "none"))
@@ -3506,7 +3628,7 @@ func _update_footsteps(delta: float) -> void:
 	if _footstep_t >= interval:
 		_footstep_t = 0.0
 		var vol_db := (FPV_FOOTSTEP_CROUCH_DB if is_crouching else FPV_FOOTSTEP_WALK_DB) if local_fpv else (-16.0 if is_crouching else -11.0)
-		AudioManager.play_3d("footstep_trooper", global_position, vol_db, 0.1)
+		AudioManager.play_footstep("trooper", global_position, vol_db, 0.1)
 
 
 # -----------------------------------------------------------------------------

@@ -31,8 +31,10 @@ const SFX_NAMES := [
 	"force_push_charge", "force_push_release", "force_push_release_2", "force_pull", "force_grab_loop",
 	"footstep_jedi", "footstep_jedi_2", "footstep_jedi_3",
 	"footstep_trooper", "footstep_trooper_2", "footstep_trooper_3",
+	"footstep_metal_1", "footstep_metal_2", "footstep_carpet_1", "footstep_carpet_2",
 	"dodge_roll", "vault_climb",
 	"melee_bash", "melee_bash_2", "armor_impact_1", "armor_impact_2", "armor_impact_3",
+	"prop_shatter_1", "prop_shatter_2", "saber_throw_loop", "force_slam_boom",
 	"fire_crackle", "night_wind", "flashlight_click", "cable_spark",
 	"droid_r2_chirp", "droid_r5_chirp",
 	"laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon",
@@ -40,9 +42,13 @@ const SFX_NAMES := [
 	"thermal_detonator_throw", "thermal_detonator_bounce", "thermal_detonator_beep", "thermal_detonator_explode",
 	"scan_dart_ping",
 	"clone_comm_spotted", "clone_comm_grenade", "clone_comm_overheat", "clone_comm_kill",
+	"clone_comm_flank", "clone_comm_down", "clone_comm_breach", "clone_comm_retreat",
 	"clone_pain_1", "clone_pain_2", "clone_pain_3", "clone_death_1", "clone_death_2",
+	"score_layer_stealth", "score_layer_combat", "score_layer_climax",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
+
+const ADAPTIVE_SCORE_LAYERS := ["score_layer_stealth", "score_layer_combat", "score_layer_climax"]
 
 const SABER_CLASH_SFX := ["saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4"]
 
@@ -58,6 +64,9 @@ const SFX_VARIANTS := {
 	"blaster_dc17": ["blaster_dc17", "blaster_dc17_2"],
 	"footstep_trooper": ["footstep_trooper", "footstep_trooper_2", "footstep_trooper_3"],
 	"footstep_jedi": ["footstep_jedi", "footstep_jedi_2", "footstep_jedi_3"],
+	"footstep_metal": ["footstep_metal_1", "footstep_metal_2"],
+	"footstep_carpet": ["footstep_carpet_1", "footstep_carpet_2"],
+	"prop_shatter": ["prop_shatter_1", "prop_shatter_2"],
 	"force_push_release": ["force_push_release", "force_push_release_2"],
 	"melee_bash": ["melee_bash", "melee_bash_2"],
 	"armor_impact": ["armor_impact_1", "armor_impact_2", "armor_impact_3"],
@@ -105,6 +114,8 @@ const ECHOING_COMBAT_SFX := [
 	"laat_flyby",
 	"laat_laser_cannon",
 	"thermal_detonator_explode",
+	"force_slam_boom",
+	"prop_shatter",
 	"scan_dart_ping",
 ]
 
@@ -139,12 +150,19 @@ const PRIORITY_FORCE := 4
 const SOUND_CAPS := {
 	"footstep_trooper": 6,
 	"footstep_jedi": 6,
+	"footstep_metal": 6,
+	"footstep_carpet": 6,
+	"prop_shatter": 4,
 	"blaster_dc15s": 12,
 	"blaster_dc17": 12,
 	"clone_comm_spotted": 2,
 	"clone_comm_grenade": 2,
 	"clone_comm_overheat": 2,
 	"clone_comm_kill": 2,
+	"clone_comm_flank": 2,
+	"clone_comm_down": 2,
+	"clone_comm_breach": 2,
+	"clone_comm_retreat": 2,
 	"armor_impact": 6,
 	"clone_pain": 3,
 	"clone_death": 3,
@@ -168,6 +186,11 @@ var _music_players: Array[AudioStreamPlayer] = []
 var _music_active: int = 0
 var _music_target_db: float = -12.0
 var _music_tween: Tween
+var _adaptive_players: Array[AudioStreamPlayer] = []
+var _adaptive_active: bool = false
+var _adaptive_base_db: float = -13.5
+var _adaptive_intensity: float = 0.0
+var _adaptive_layer_dbs: PackedFloat32Array = PackedFloat32Array([MUSIC_SILENT_DB, MUSIC_SILENT_DB, MUSIC_SILENT_DB])
 var _duck_tween: Tween
 var _duck_db: float = 0.0
 var _occlusion_query: PhysicsRayQueryParameters3D
@@ -244,7 +267,32 @@ func _ready() -> void:
 		)
 		add_child(mp)
 		_music_players.append(mp)
+	_init_adaptive_score_players()
 	_init_volume_from_config()
+
+
+func _init_adaptive_score_players() -> void:
+	_adaptive_players.clear()
+	for i in ADAPTIVE_SCORE_LAYERS.size():
+		var layer_name := str(ADAPTIVE_SCORE_LAYERS[i])
+		var ap := AudioStreamPlayer.new()
+		ap.name = "AdaptiveScore_%d" % i
+		ap.bus = "Music"
+		ap.process_mode = Node.PROCESS_MODE_ALWAYS
+		ap.volume_db = MUSIC_SILENT_DB
+		var wav := _streams.get(layer_name, null) as AudioStreamWAV
+		if wav != null:
+			var looped := wav.duplicate() as AudioStreamWAV
+			var bps := 2 if looped.format == AudioStreamWAV.FORMAT_16_BITS else 1
+			var ch := 2 if looped.stereo else 1
+			var frames := looped.data.size() / maxi(1, bps * ch)
+			if frames > 0:
+				looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
+				looped.loop_begin = 0
+				looped.loop_end = frames
+			ap.stream = looped
+		add_child(ap)
+		_adaptive_players.append(ap)
 
 
 func _compute_priority(sfx_name: String) -> int:
@@ -482,6 +530,8 @@ func _set_duck_db(v: float) -> void:
 # ==============================================================================
 
 func play_music(track_name: String = "beethoven_7_allegretto", volume_db: float = -12.0) -> void:
+	if _adaptive_active:
+		stop_adaptive_score(0.4)
 	if DisplayServer.get_name() == "headless" or _music_players.is_empty():
 		return
 	var stream: AudioStream = _streams.get(track_name, null)
@@ -514,6 +564,8 @@ func play_music(track_name: String = "beethoven_7_allegretto", volume_db: float 
 
 
 func stop_music(fade_sec: float = 0.0) -> void:
+	if _adaptive_active:
+		stop_adaptive_score(fade_sec)
 	_kill_music_tween()
 	if fade_sec <= 0.0 or not is_inside_tree():
 		for mp in _music_players:
@@ -550,6 +602,100 @@ func _make_unpausable_tween() -> Tween:
 	var tw := create_tween()
 	tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 	return tw
+
+
+# ==============================================================================
+# ADAPTIVE 3-LAYER ORCHESTRAL SCORE (v1.26.0)
+# ==============================================================================
+
+## Starts all 3 phase-locked 108 BPM D-minor orchestral stems (stealth / combat / climax)
+## simultaneously so live intensity crossfades happen seamlessly on the beat.
+func start_adaptive_score(base_volume_db: float = -13.5, initial_intensity: float = 0.0) -> void:
+	_kill_music_tween()
+	for mp in _music_players:
+		if is_instance_valid(mp) and mp.playing:
+			mp.stop()
+	_adaptive_base_db = base_volume_db
+	_adaptive_intensity = clampf(initial_intensity, 0.0, 2.0)
+	_adaptive_active = true
+	var targets := _compute_adaptive_layer_targets(_adaptive_intensity)
+	for i in range(mini(3, _adaptive_players.size())):
+		_adaptive_layer_dbs[i] = targets[i]
+		var ap := _adaptive_players[i]
+		if not is_instance_valid(ap):
+			continue
+		ap.volume_db = targets[i]
+		if DisplayServer.get_name() != "headless" and ap.stream != null:
+			if not ap.playing:
+				ap.play(0.0)
+
+
+## Smoothly crossfades the 3 orchestral layers according to live combat intensity in [0.0 .. 2.0]:
+## 0.0 = Quiet Hunt (stealth), 1.0 = Firefight (combat), 2.0 = High Council Siege / Last Stand (climax).
+func update_adaptive_score(intensity_0_to_2: float, delta: float) -> void:
+	if not _adaptive_active:
+		return
+	var target_i := clampf(intensity_0_to_2, 0.0, 2.0)
+	var k := clampf(delta * 1.35, 0.0, 1.0)
+	_adaptive_intensity = lerpf(_adaptive_intensity, target_i, k) if delta > 0.0 else target_i
+	var targets := _compute_adaptive_layer_targets(_adaptive_intensity)
+	var db_k := clampf(delta * 2.4, 0.0, 1.0)
+	for i in range(mini(3, _adaptive_players.size())):
+		_adaptive_layer_dbs[i] = lerpf(_adaptive_layer_dbs[i], targets[i], db_k) if delta > 0.0 else targets[i]
+		var ap := _adaptive_players[i]
+		if is_instance_valid(ap):
+			ap.volume_db = _adaptive_layer_dbs[i]
+
+
+func stop_adaptive_score(fade_sec: float = 0.0) -> void:
+	_adaptive_active = false
+	for i in range(mini(3, _adaptive_players.size())):
+		_adaptive_layer_dbs[i] = MUSIC_SILENT_DB
+	if fade_sec <= 0.0 or not is_inside_tree() or DisplayServer.get_name() == "headless":
+		for ap in _adaptive_players:
+			if is_instance_valid(ap):
+				ap.stop()
+				ap.volume_db = MUSIC_SILENT_DB
+		return
+	var tw := _make_unpausable_tween()
+	tw.set_parallel(true)
+	for ap in _adaptive_players:
+		if is_instance_valid(ap) and ap.playing:
+			tw.tween_property(ap, "volume_db", MUSIC_SILENT_DB, fade_sec)
+	tw.chain().tween_callback(func():
+		if _adaptive_active:
+			return
+		for ap2 in _adaptive_players:
+			if is_instance_valid(ap2):
+				ap2.stop()
+	)
+
+
+func is_adaptive_score_active() -> bool:
+	return _adaptive_active
+
+
+func get_adaptive_score_intensity() -> float:
+	return _adaptive_intensity
+
+
+func get_adaptive_layer_dbs() -> PackedFloat32Array:
+	return _adaptive_layer_dbs.duplicate()
+
+
+func _compute_adaptive_layer_targets(intensity: float) -> PackedFloat32Array:
+	var x := clampf(intensity, 0.0, 2.0)
+	# Stealth bed dominates quiet moments, tucks gently underneath brass/ostinato in battle.
+	var stealth_rel := lerpf(0.0, -5.0, clampf(x, 0.0, 1.0)) + lerpf(0.0, -3.5, clampf(x - 1.0, 0.0, 1.0))
+	var combat_gain := clampf(x, 0.0, 1.0)
+	var combat_db := MUSIC_SILENT_DB if combat_gain <= 0.02 else (_adaptive_base_db + linear_to_db(combat_gain) - lerpf(0.0, 1.2, clampf(x - 1.0, 0.0, 1.0)))
+	var climax_gain := clampf(x - 0.85, 0.0, 1.15) / 1.15
+	var climax_db := MUSIC_SILENT_DB if climax_gain <= 0.02 else (_adaptive_base_db + 1.0 + linear_to_db(climax_gain))
+	return PackedFloat32Array([
+		clampf(_adaptive_base_db + stealth_rel, MUSIC_SILENT_DB, 0.0),
+		clampf(combat_db, MUSIC_SILENT_DB, 0.0),
+		clampf(climax_db, MUSIC_SILENT_DB, 0.0),
+	])
 
 
 # ==============================================================================
@@ -644,9 +790,34 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 				)
 
 
-## Footstep helper that finally wires the (previously unused) Jedi footstep SFX.
+## Detects floor surface acoustic material at a Temple world position ("metal" / "carpet" / "stone").
+func detect_floor_surface(world_pos: Vector3) -> String:
+	# Starfighter Hangar steel deck grating (West wing Z=10..48, X<=-17) or Exterior LAAT landing pad.
+	if world_pos.x <= -17.0 and world_pos.z >= 10.0 and world_pos.z <= 48.0:
+		return "metal"
+	if world_pos.z >= 46.0 and absf(world_pos.x) <= 18.0:
+		return "metal"
+	# Grand Hall central ceremonial crimson carpet runner.
+	if absf(world_pos.x) <= 4.35 and world_pos.z >= -34.0 and world_pos.z <= 34.0 and absf(world_pos.y) <= 1.2:
+		return "carpet"
+	return "stone"
+
+
+## Plays a surface-aware footstep SFX (metal deck grating, ceremonial carpet runner, or marble/stone).
+func play_surface_footstep(team: String, world_pos: Vector3, surface_kind: String, volume_db: float = -11.0, pitch_var: float = 0.1) -> void:
+	match surface_kind:
+		"metal":
+			var adj_db := volume_db - (2.0 if team == "jedi" else 0.0)
+			play_3d("footstep_metal", world_pos, adj_db, pitch_var, 1.06 if team == "jedi" else 0.96)
+		"carpet":
+			play_3d("footstep_carpet", world_pos, volume_db - 2.2, pitch_var, 1.04 if team == "jedi" else 0.95)
+		_:
+			play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, volume_db, pitch_var)
+
+
+## Footstep helper routing automatically through surface material detection.
 func play_footstep(team: String, world_pos: Vector3, volume_db: float = -11.0, pitch_var: float = 0.1) -> void:
-	play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, volume_db, pitch_var)
+	play_surface_footstep(team, world_pos, detect_floor_surface(world_pos), volume_db, pitch_var)
 
 
 ## Voice allocation: per-sound cap -> first idle -> lowest priority -> farthest.

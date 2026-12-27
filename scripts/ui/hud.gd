@@ -397,6 +397,10 @@ var _btn_main_menu: Button
 var _vr_overlay_ui: VRSpatialUI = null
 var _vr_hosted_panel: Control = null
 var _vr_saved_offsets: Dictionary = {}
+var _knightfall_row: HBoxContainer = null
+var _knightfall_pips: Array[Panel] = []
+var _knightfall_pip_styles: Array[StyleBoxFlat] = []
+var _knightfall_prog_bar: ProgressBar = null
 
 
 func _ready() -> void:
@@ -405,6 +409,8 @@ func _ready() -> void:
 
 	if not MatchManager.state_updated.is_connected(_on_match_state_updated):
 		MatchManager.state_updated.connect(_on_match_state_updated)
+	if MatchManager.has_signal("knightfall_updated") and not MatchManager.knightfall_updated.is_connected(_on_knightfall_updated):
+		MatchManager.knightfall_updated.connect(_on_knightfall_updated)
 	if not MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.connect(_on_match_ended)
 	if not XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
@@ -422,6 +428,8 @@ func _exit_tree() -> void:
 	_disconnect_player_signals()
 	if MatchManager.state_updated.is_connected(_on_match_state_updated):
 		MatchManager.state_updated.disconnect(_on_match_state_updated)
+	if MatchManager.has_signal("knightfall_updated") and MatchManager.knightfall_updated.is_connected(_on_knightfall_updated):
+		MatchManager.knightfall_updated.disconnect(_on_knightfall_updated)
 	if MatchManager.match_ended.is_connected(_on_match_ended):
 		MatchManager.match_ended.disconnect(_on_match_ended)
 	if XRManager.vr_state_changed.is_connected(_on_vr_state_changed):
@@ -753,6 +761,40 @@ func _build_top_status_indicators() -> void:
 	_trooper_progress_bar.add_theme_stylebox_override("background", _make_bar_bg(3))
 	_trooper_progress_bar.add_theme_stylebox_override("fill", _make_bar_fill(COL_BLUE_501, 3))
 	_top_status_box.add_child(_trooper_progress_bar)
+
+	# Operation Knightfall 3-sector pure-graphic progress strip (zero text, zero boxes)
+	_knightfall_row = HBoxContainer.new()
+	_knightfall_row.name = "KnightfallSectorStrip"
+	_knightfall_row.add_theme_constant_override("separation", 6)
+	_knightfall_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_knightfall_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_knightfall_row.visible = false
+	_top_status_box.add_child(_knightfall_row)
+	_knightfall_pips.clear()
+	_knightfall_pip_styles.clear()
+	for s_i in 3:
+		var sp := Panel.new()
+		sp.name = "KnightfallPip_%d" % s_i
+		sp.custom_minimum_size = Vector2(12, 8)
+		sp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sps := _make_pip_style(COL_GOLD)
+		sp.add_theme_stylebox_override("panel", sps)
+		_knightfall_row.add_child(sp)
+		_knightfall_pips.append(sp)
+		_knightfall_pip_styles.append(sps)
+	_knightfall_prog_bar = ProgressBar.new()
+	_knightfall_prog_bar.name = "KnightfallCaptureBar"
+	_knightfall_prog_bar.custom_minimum_size = Vector2(88, 6)
+	_knightfall_prog_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_knightfall_prog_bar.show_percentage = false
+	_knightfall_prog_bar.min_value = 0.0
+	_knightfall_prog_bar.max_value = 1.0
+	_knightfall_prog_bar.value = 0.0
+	_knightfall_prog_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_knightfall_prog_bar.add_theme_stylebox_override("background", _make_bar_bg(3))
+	_knightfall_prog_bar.add_theme_stylebox_override("fill", _make_bar_fill(COL_CYAN, 3))
+	_knightfall_row.add_child(_knightfall_prog_bar)
 
 
 func _build_bottom_left_vitals() -> void:
@@ -1257,6 +1299,38 @@ func _on_match_state_updated(jedi_alive: int, _trooper_alive: int, trooper_kills
 	if is_instance_valid(_trooper_progress_bar):
 		_trooper_progress_bar.max_value = float(maxi(1, kill_target))
 		_trooper_progress_bar.value = float(clampi(trooper_kills, 0, maxi(1, kill_target)))
+	if MatchManager.has_method("get_knightfall_state"):
+		var ks: Dictionary = MatchManager.get_knightfall_state()
+		_on_knightfall_updated(int(ks["phase"]), int(ks["sector_count"]), float(ks["progress"]), bool(ks["contested"]), str(ks["sector_name"]))
+
+
+func _on_knightfall_updated(phase_idx: int, sector_count: int, progress: float, contested: bool, _sector_name: String) -> void:
+	if not is_instance_valid(_knightfall_row):
+		return
+	var show_kf := MatchManager.is_knightfall and not GameConfig.is_sandbox_mode() and sector_count > 0
+	_knightfall_row.visible = show_kf
+	if not show_kf:
+		return
+	for i in _knightfall_pip_styles.size():
+		if i < phase_idx:
+			_knightfall_pip_styles[i].bg_color = COL_BLUE_501
+			_knightfall_pip_styles[i].border_color = COL_CYAN
+		elif i == phase_idx:
+			_knightfall_pip_styles[i].bg_color = Color(1.0, 0.32, 0.20, 1.0) if contested else COL_CYAN
+			_knightfall_pip_styles[i].border_color = Color(1.0, 0.95, 0.80, 0.95)
+		else:
+			_knightfall_pip_styles[i].bg_color = COL_GOLD
+			_knightfall_pip_styles[i].border_color = Color(1.0, 0.92, 0.65, 0.85)
+	if is_instance_valid(_knightfall_prog_bar):
+		_knightfall_prog_bar.value = clampf(progress, 0.0, 1.0)
+
+
+func get_knightfall_hud_state() -> Dictionary:
+	return {
+		"visible": is_instance_valid(_knightfall_row) and _knightfall_row.visible,
+		"value": _knightfall_prog_bar.value if is_instance_valid(_knightfall_prog_bar) else 0.0,
+		"pip_count": _knightfall_pips.size(),
+	}
 
 
 func _on_match_ended(winner: String, reason: String) -> void:

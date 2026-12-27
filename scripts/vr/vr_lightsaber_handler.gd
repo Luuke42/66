@@ -31,6 +31,8 @@ const VELOCITY_SMOOTH_RATE := 25.0
 const BELT_HOLSTER_Y_OFFSET := -0.62
 const BELT_HOLSTER_RADIUS := 0.30
 const FORCE_RECALL_MIN_SPEED := 1.35
+const VR_SABER_THROW_MIN_SPEED := 2.2
+const VR_SABER_THROW_FORCE_COST := 25.0
 
 var jedi: JediController = null
 var saber: Lightsaber = null
@@ -182,6 +184,29 @@ static func evaluate_force_saber_recall(hand_vel_world: Vector3, holstered: bool
 	return holstered and grip_held and hand_vel_world.length() >= FORCE_RECALL_MIN_SPEED and hand_vel_world.y >= 0.35
 
 
+## Pure testable helper: true when releasing Grip with Trigger held during a brisk forward VR throw.
+static func evaluate_vr_saber_throw(hand_vel_world: Vector3, ignited: bool, trigger_held: bool, grip_just_released: bool) -> bool:
+	return ignited and trigger_held and grip_just_released and hand_vel_world.length() >= VR_SABER_THROW_MIN_SPEED
+
+
+## Physically throws the ignited VR lightsaber along hand velocity (25 Force, boomerang return).
+func try_vr_saber_throw(hand_vel_world: Vector3) -> bool:
+	if jedi == null or saber == null or not saber.is_ignited or saber.is_thrown() or is_holstered:
+		return false
+	if hand_vel_world.length() < VR_SABER_THROW_MIN_SPEED:
+		return false
+	if jedi.force != null and not jedi.force.spend(VR_SABER_THROW_FORCE_COST):
+		return false
+	var dir := hand_vel_world.normalized()
+	var origin := saber.global_position + dir * 0.25
+	var spd := clampf(hand_vel_world.length() * 4.5, 16.0, 24.0)
+	if saber.launch_throw(origin, dir, 18.0, spd):
+		is_two_handed = false
+		XRManager.trigger_haptic(hand_side, 0.78, 0.11, 180.0)
+		return true
+	return false
+
+
 func get_vr_blade_sweep() -> Dictionary:
 	if saber == null or not is_instance_valid(saber) or jedi == null or not is_instance_valid(jedi) or jedi.is_dead:
 		return {"ignited": false}
@@ -218,6 +243,14 @@ func _physics_process(delta: float) -> void:
 	_default_mount_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0)), Vector3.ZERO)
 	_holster_cd = maxf(0.0, _holster_cd - delta)
 	_tick_belt_holster_and_recall(delta)
+	if saber.is_thrown():
+		# Squeezing dominant Grip recalls an airborne VR lightsaber straight back to your palm!
+		var dom_g := GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
+		if dom_g >= GRIP_HOLD_THRESHOLD and not _dom_grip_prev:
+			saber.recall_throw()
+			XRManager.trigger_haptic(hand_side, 0.44, 0.06, 165.0)
+		_dom_grip_prev = dom_g >= GRIP_HOLD_THRESHOLD
+		return
 	if is_holstered:
 		saber.end_swing()
 		return
@@ -322,6 +355,12 @@ func _tick_belt_holster_and_recall(delta: float) -> void:
 		XRManager.trigger_haptic(hand_side, 0.12, 0.02, 170.0)
 	_in_belt_zone_prev = in_belt
 
+	# VR Physical Saber Throw: hold dominant Trigger + release Grip while throwing forward >= 2.2 m/s!
+	var dom_trig := right_ctrl.get_float("trigger") >= 0.55
+	if not is_holstered and not saber.is_thrown() and evaluate_vr_saber_throw(hand_vel_w, saber.is_ignited, dom_trig, (not dom_grip and _dom_grip_prev)):
+		if try_vr_saber_throw(hand_vel_w):
+			_dom_grip_prev = dom_grip
+			return
 	# Optional "hold_grip" mode: releasing dominant grip auto-holsters; default "persistent" mode
 	# holds the saber effortlessly with ZERO buttons pressed until explicitly clipped to the belt!
 	if not is_persistent_grip_active():
@@ -374,6 +413,8 @@ func _update_two_hand_grip(delta: float) -> void:
 		if is_two_handed:
 			XRManager.trigger_haptic(off_hand_side, 0.36, 0.06, 155.0)
 			XRManager.trigger_haptic(hand_side, 0.24, 0.045, 155.0)
+	# Physical blade-on-wall melting drag resistance slows mount response slightly while carving stone/metal
+	var wall_drag_mult := 0.42 if (saber != null and saber.is_wall_melting()) else 1.0
 	if is_two_handed:
 		var dir_vec := (right_ctrl.global_position - left_ctrl.global_position)
 		if dir_vec.length_squared() > 0.0004:
@@ -385,9 +426,9 @@ func _update_two_hand_grip(delta: float) -> void:
 			x_axis = x_axis.normalized()
 			var z_axis := x_axis.cross(y_axis).normalized()
 			var world_b := Basis(x_axis, y_axis, z_axis)
-			weapon_mount.global_basis = weapon_mount.global_basis.slerp(world_b, 1.0 - exp(-26.0 * delta))
+			weapon_mount.global_basis = weapon_mount.global_basis.slerp(world_b, 1.0 - exp(-26.0 * wall_drag_mult * delta))
 	else:
-		weapon_mount.transform = weapon_mount.transform.interpolate_with(_default_mount_xf, 1.0 - exp(-18.0 * delta))
+		weapon_mount.transform = weapon_mount.transform.interpolate_with(_default_mount_xf, 1.0 - exp(-18.0 * wall_drag_mult * delta))
 
 
 ## Pure evaluation helper for controller-velocity slashing (0 Force cost).

@@ -35,6 +35,10 @@ const PULL_YANK_WINDOW_SEC := 0.30
 const PULL_YANK_MIN_DIST := 3.2
 const WRIST_SPIN_GAIN := 1.45
 const WRIST_SPIN_MIN_RAD_S := 1.6
+const REPULSE_MIN_OUTWARD_SPEED := 1.55
+const REPULSE_COOLDOWN_SEC := 2.4
+const REPULSE_RADIUS := 6.2
+const REPULSE_FORCE_COST := 40.0
 
 var jedi: JediController = null
 var force: ForceSystem = null
@@ -76,6 +80,9 @@ var _grab_yank_eligible: bool = false
 var _prev_hand_basis: Basis = Basis.IDENTITY
 var _has_prev_hand_basis: bool = false
 var _spin_rpc_cd: float = 0.0
+var _repulse_cd: float = 0.0
+var _prev_dom_ctrl_local: Vector3 = Vector3.ZERO
+var _has_prev_dom_ctrl: bool = false
 
 
 func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D, grip_c: XRController3D = null, side: String = "left", vis: VRHandVisual = null, dom_aim_c: XRController3D = null) -> void:
@@ -235,9 +242,18 @@ func _physics_process(delta: float) -> void:
 	_charge_haptic_cd = maxf(0.0, _charge_haptic_cd - delta)
 	_drag_haptic_cd = maxf(0.0, _drag_haptic_cd - delta)
 	_spin_rpc_cd = maxf(0.0, _spin_rpc_cd - delta)
+	_repulse_cd = maxf(0.0, _repulse_cd - delta)
 	_record_hand_sample(_get_hand_local(), _sample_clock)
 	var ob_now := xr_origin.global_basis if xr_origin != null else Basis.IDENTITY
 	var cur_hand_vel_world := ob_now * _compute_instant_hand_velocity()
+	var dom_vel_world := Vector3.ZERO
+	var dom_c_live := _all_right_ctrl if _dom_side == "right" else _all_left_ctrl
+	if dom_c_live != null and is_instance_valid(dom_c_live) and dom_c_live.is_inside_tree():
+		var dom_loc := xr_origin.to_local(dom_c_live.global_position) if xr_origin != null else dom_c_live.position
+		if _has_prev_dom_ctrl and delta > 0.0001:
+			dom_vel_world = ob_now * ((dom_loc - _prev_dom_ctrl_local) / delta)
+		_prev_dom_ctrl_local = dom_loc
+		_has_prev_dom_ctrl = true
 	var cur_hand_ang_vel := Vector3.ZERO
 	if left_ctrl.is_inside_tree():
 		var cur_b := left_ctrl.global_basis.orthonormalized()
@@ -352,6 +368,20 @@ func _physics_process(delta: float) -> void:
 			if launch_vel.length() > 1.0:
 				XRManager.trigger_haptic(hand_side, 0.72, 0.12, 160.0)
 
+	# Dual-Hand 360-degree Force Repulse: hold BOTH triggers and thrust both hands sharply outward!
+	var dom_trig_now := dom_c_live != null and is_instance_valid(dom_c_live) and dom_c_live.get_float("trigger") >= TRIGGER_THRESHOLD
+	if _repulse_cd <= 0.0 and trig_now and dom_trig_now and not force.is_grabbing():
+		var head_r := xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_basis.x
+		var left_v := cur_hand_vel_world if hand_side == "left" else dom_vel_world
+		var right_v := dom_vel_world if hand_side == "left" else cur_hand_vel_world
+		if evaluate_dual_hand_repulse(left_v, right_v, head_r):
+			if try_dual_hand_repulse():
+				_push_thrust_fired = true
+				force.cancel_push()
+				_grip_held_prev = grip_now
+				_trigger_held_prev = trig_now
+				return
+
 	# Empty-hand VRAF Force Push: charge swirling aura on palm -> unleash on PHYSICAL PALM THRUST or Trigger release!
 	if not force.is_grabbing() and not force.is_holding():
 		if not trig_now:
@@ -447,6 +477,32 @@ func _compute_instant_hand_velocity() -> Vector3:
 	return ((b["pos"] as Vector3) - (a["pos"] as Vector3)) / dt
 
 
+## True when BOTH hands thrust outward away from the Jedi's torso at >= 1.55 m/s simultaneously.
+static func evaluate_dual_hand_repulse(left_vel_world: Vector3, right_vel_world: Vector3, head_right_world: Vector3) -> bool:
+	var r := Vector3(head_right_world.x, 0.0, head_right_world.z)
+	r = r.normalized() if r.length_squared() > 0.0001 else Vector3.RIGHT
+	return left_vel_world.dot(-r) >= REPULSE_MIN_OUTWARD_SPEED and right_vel_world.dot(r) >= REPULSE_MIN_OUTWARD_SPEED
+
+
+## Unleashes a 360-degree omnidirectional Force Repulse centered on the VR Jedi.
+func try_dual_hand_repulse() -> bool:
+	if jedi == null or force == null or _repulse_cd > 0.0:
+		return false
+	var origin := jedi.get_chest_position()
+	var affected := force.trigger_force_repulse(origin, REPULSE_RADIUS, REPULSE_FORCE_COST)
+	if not affected.is_empty() or force.force_energy >= 0.0:
+		_repulse_cd = REPULSE_COOLDOWN_SEC
+		XRManager.trigger_haptic("left", 1.0, 0.18, 175.0)
+		XRManager.trigger_haptic("right", 1.0, 0.18, 175.0)
+		return true
+	return false
+
+
+## Public wrapper for 14-degree cone-assisted VR Force Throw magnetism (enemy troopers OR nearby walls).
+func apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector3:
+	return _apply_throw_aim_assist(origin_pos, launch_vel)
+
+
 func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector3:
 	var spd := launch_vel.length()
 	if spd < 0.5 or not is_inside_tree():
@@ -459,7 +515,7 @@ func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector
 	if tree != null:
 		for n in tree.get_nodes_in_group("trooper"):
 			var c := n as CharacterBase
-			if c == null or c.is_dead or c == force.grabbed_target:
+			if c == null or c.is_dead or (force != null and c == force.grabbed_target):
 				continue
 			var to := c.get_chest_position() - origin_pos
 			var d := to.length()
@@ -470,6 +526,24 @@ func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector
 			if dt > best_dot:
 				best_dot = dt
 				best_dir = nd
+	# Wall-slam magnetism fallback: if no enemy trooper is in the 14 deg cone, gently guide toward
+	# a solid Temple wall/pillar within 14 deg so Force-throwing clones into walls feels effortless!
+	if best_dir == Vector3.ZERO:
+		var world := get_world_3d()
+		if world != null and world.direct_space_state != null:
+			var excl: Array[RID] = []
+			if jedi != null:
+				excl.append(jedi.get_rid())
+			for ang_deg in [-10.0, 10.0, -5.0, 5.0]:
+				var probe_dir := base_dir.rotated(Vector3.UP, deg_to_rad(ang_deg)).normalized()
+				var q := PhysicsRayQueryParameters3D.create(origin_pos, origin_pos + probe_dir * 16.0, 1, excl)
+				q.collide_with_areas = false
+				var wh := world.direct_space_state.intersect_ray(q)
+				if not wh.is_empty():
+					var wn: Vector3 = wh.get("normal", Vector3.UP)
+					if absf(wn.y) < 0.45:
+						best_dir = probe_dir
+						break
 	if best_dir != Vector3.ZERO:
 		return base_dir.lerp(best_dir, THROW_ASSIST_BLEND).normalized() * spd
 	return launch_vel

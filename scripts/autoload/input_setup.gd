@@ -32,6 +32,7 @@ func register_all_actions() -> void:
 	_ensure_trigger_action("jedi_force_push",  KEY_G,       JOY_AXIS_TRIGGER_RIGHT)     # R2
 	_ensure_button_action("jedi_force_pull",   [KEY_R],     [JOY_BUTTON_RIGHT_SHOULDER])# R1
 	_ensure_button_action("jedi_toggle_saber", [KEY_T],     [JOY_BUTTON_DPAD_UP])
+	_ensure_button_action("jedi_saber_throw",  [KEY_X],     [JOY_BUTTON_DPAD_DOWN], [MOUSE_BUTTON_MIDDLE])
 
 	# Clone Trooper DualShock 4 controls
 	_ensure_button_action("trooper_toggle_fpv",  [KEY_V],      [JOY_BUTTON_DPAD_DOWN])
@@ -78,6 +79,7 @@ const REBINDABLE_ACTIONS := [
 	{"action": "jedi_force_push",     "label": "Force Push (Hold to Charge)",   "category": "jedi"},
 	{"action": "jedi_force_pull",     "label": "Force Pull",                    "category": "jedi"},
 	{"action": "jedi_force_grab",     "label": "Force Grab / Fling",            "category": "jedi"},
+	{"action": "jedi_saber_throw",    "label": "Lightsaber Throw (Boomerang)",  "category": "jedi"},
 	{"action": "jedi_toggle_saber",   "label": "Ignite / Retract Lightsaber",   "category": "jedi"},
 	# Clone Trooper Combat & Gear
 	{"action": "trooper_shoot",       "label": "Fire Blaster",                  "category": "trooper"},

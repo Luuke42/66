@@ -314,7 +314,11 @@ func detonate() -> Array:
 			if d > BLAST_RADIUS * 1.15 or d < 0.05:
 				continue
 			var fall := 1.0 - clampf(d / (BLAST_RADIUS * 1.15), 0.0, 1.0)
-			prop.apply_central_impulse(((dp / d) + Vector3.UP * 0.65).normalized() * 14.0 * fall)
+			var imp := ((dp / d) + Vector3.UP * 0.65).normalized() * 14.0 * fall
+			if prop.has_method("take_prop_damage") and prop.destructible and fall >= 0.35:
+				prop.call("take_prop_damage", 130.0 * fall, prop.global_position, imp)
+			else:
+				prop.apply_central_impulse(imp)
 
 		if any_hit and thrower != null and is_instance_valid(thrower) and thrower.has_method("notify_hit_confirmed"):
 			thrower.call("notify_hit_confirmed", false, any_kill, blast_pos)

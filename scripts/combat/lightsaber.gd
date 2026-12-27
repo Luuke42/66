@@ -12,6 +12,8 @@ extends Node3D
 
 signal hit_landed(target: Node, damage: float, lethal: bool)
 signal ignition_changed(ignited: bool)
+signal saber_returned()
+signal clash_lockup_started(pos: Vector3)
 
 const BLADE_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
 const DARKSABER_SHADER_PATH := "res://assets/shaders/lightsaber_darksaber.gdshader"
@@ -41,7 +43,14 @@ const RETRACT_TIME := 0.24
 const ARC_RAY_COUNT := 5
 const CLASH_DISTANCE := 0.14
 const CLASH_COOLDOWN := 0.28
+const CLASH_LOCKUP_SEC := 0.42
 const SCORCH_STEP_DIST := 0.068
+const THROW_DAMAGE := 65.0
+const THROW_SPIN_RAD_S := 28.0
+const THROW_HIT_RADIUS := 1.15
+const THROW_DEFAULT_SPEED := 18.5
+const THROW_RETURN_SPEED := 22.0
+const THROW_DEFAULT_RANGE := 18.0
 
 @export var hilt_scene_path: String = ""
 @export var blade_color: Color = Color(0.18, 0.56, 1.0)
@@ -123,11 +132,30 @@ var _scrape_player: AudioStreamPlayer3D = null
 var _scraping_wall: bool = false
 var _scrape_contact_t: float = 0.0
 var _scrape_haptic_cd: float = 0.0
+var _wall_melt_drag_speed: float = 0.0
+var _last_wall_hit_pos: Vector3 = Vector3.ZERO
+var _has_last_wall_hit: bool = false
 var _has_last_scorch: bool = false
 var _last_scorch_pos: Vector3 = Vector3.ZERO
 var _last_scorch_normal: Vector3 = Vector3.UP
 var _burn_sizzle_cd: float = 0.0
 var _clash_cooldown: float = 0.0
+var _clash_lockup_t: float = 0.0
+var _clash_lockup_pos: Vector3 = Vector3.ZERO
+var _clash_lockup_other: Lightsaber = null
+var _clash_spark_accum: float = 0.0
+var _thrown_active: bool = false
+var _thrown_returning: bool = false
+var _thrown_origin: Vector3 = Vector3.ZERO
+var _thrown_dir: Vector3 = Vector3.FORWARD
+var _thrown_speed: float = THROW_DEFAULT_SPEED
+var _thrown_max_range: float = THROW_DEFAULT_RANGE
+var _thrown_traveled: float = 0.0
+var _thrown_spin_angle: float = 0.0
+var _thrown_elapsed: float = 0.0
+var _thrown_saved_local_xf: Transform3D = Transform3D.IDENTITY
+var _thrown_hit_ids: Dictionary = {}
+var _throw_loop_player: AudioStreamPlayer3D = null
 var _emissive_boost_timer: float = 0.0
 var _trail_times: Array[float] = []
 var _trail_clock: float = 0.0
@@ -1362,6 +1390,11 @@ func _physics_process(delta: float) -> void:
 	_update_flicker(delta)
 	if _clash_cooldown > 0.0:
 		_clash_cooldown = maxf(0.0, _clash_cooldown - delta)
+	if _clash_lockup_t > 0.0:
+		_tick_clash_lockup(delta)
+	if _thrown_active:
+		_tick_thrown_flight(delta)
+		return
 	if _scrape_haptic_cd > 0.0:
 		_scrape_haptic_cd = maxf(0.0, _scrape_haptic_cd - delta)
 	if _burn_sizzle_cd > 0.0:
@@ -1414,6 +1447,8 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	if hit.is_empty():
 		_set_wall_scrape(false, Vector3.ZERO, Vector3.UP)
 		_has_last_scorch = false
+		_has_last_wall_hit = false
+		_wall_melt_drag_speed = 0.0
 		_blade_clip_scale = lerpf(_blade_clip_scale, 1.0, 1.0 - exp(-22.0 * delta))
 		if blade_pivot != null:
 			blade_pivot.scale.y = maxf(_ignition * _blade_clip_scale, 0.001)
@@ -1421,6 +1456,12 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	var pos: Vector3 = hit.get("position", full_tip)
 	var nrm: Vector3 = hit.get("normal", Vector3.UP)
 	var hit_col: Object = hit.get("collider", null)
+	if _has_last_wall_hit and delta > 0.0001:
+		_wall_melt_drag_speed = lerpf(_wall_melt_drag_speed, pos.distance_to(_last_wall_hit_pos) / delta, 0.35)
+	else:
+		_wall_melt_drag_speed = 0.0
+	_last_wall_hit_pos = pos
+	_has_last_wall_hit = true
 	var hit_dist := base.distance_to(pos)
 	_blade_clip_scale = clampf(hit_dist / maxf(blade_length, 0.01), 0.15, 1.0)
 	if blade_pivot != null:
@@ -1428,12 +1469,23 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	_set_wall_scrape(true, pos, nrm, delta)
 	_stamp_world_scorch_trail(pos, nrm, hit_col as Node3D)
 	if vr_physical_mode and _scrape_haptic_cd <= 0.0 and XRManager.is_vr_active():
-		_scrape_haptic_cd = 0.055
+		_scrape_haptic_cd = 0.048
+		# Proportional physical drag resistance haptics while melting through Temple stone/metal!
+		var drag_amp := clampf(0.28 + _wall_melt_drag_speed * 0.14, 0.28, 0.92)
+		var drag_freq := clampf(122.0 + _wall_melt_drag_speed * 22.0, 122.0, 205.0)
 		var dom_h := _get_vr_dom_hand()
-		XRManager.trigger_haptic(dom_h, 0.34, 0.05, 145.0)
+		XRManager.trigger_haptic(dom_h, drag_amp, 0.05, drag_freq)
 		if _is_vr_two_handing():
-			XRManager.trigger_haptic(_get_vr_off_hand(), 0.22, 0.05, 140.0)
+			XRManager.trigger_haptic(_get_vr_off_hand(), drag_amp * 0.72, 0.05, drag_freq)
 	return pos
+
+
+func is_wall_melting() -> bool:
+	return _scraping_wall
+
+
+func get_wall_melt_drag() -> float:
+	return _wall_melt_drag_speed if _scraping_wall else 0.0
 
 
 func _stamp_world_scorch_trail(pos: Vector3, nrm: Vector3, hit_body: Node3D) -> void:
@@ -1507,14 +1559,18 @@ func _check_saber_clash(base: Vector3, tip: Vector3) -> void:
 		# Only clash when at least one blade is swinging or defending actively
 		if not (_swing_active or other._swing_active or wc.is_defending or oc.is_defending or vr_physical_mode):
 			continue
-		_clash_cooldown = CLASH_COOLDOWN
-		other._clash_cooldown = CLASH_COOLDOWN
+		_clash_cooldown = CLASH_COOLDOWN + CLASH_LOCKUP_SEC
+		other._clash_cooldown = CLASH_COOLDOWN + CLASH_LOCKUP_SEC
 		var mid := (pa + pb) * 0.5
 		VfxManager.spawn_spark_burst(mid, Color(1.0, 0.92, 0.55), 22, Vector3.UP, 68.0)
+		VfxManager.spawn_impact_flash(mid, Color(1.0, 0.94, 0.72), 5.2, 5.5, 0.18)
 		var clash_sfx := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_hit"
 		AudioManager.play_3d(clash_sfx, mid, 1.5, 0.08)
 		if AudioManager.has_method("report_noise"):
 			AudioManager.report_noise(mid, 32.0, wc.team)
+		_begin_clash_lockup(mid, other)
+		other._begin_clash_lockup(mid, self)
+		clash_lockup_started.emit(mid)
 		var push_dir := (wc.global_position - oc.global_position)
 		push_dir.y = 0.0
 		push_dir = push_dir.normalized() if push_dir.length_squared() > 0.0001 else Vector3.BACK
@@ -1676,6 +1732,8 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 		push_dir.y = 0.0
 		push_dir = push_dir.normalized() if push_dir.length_squared() > 0.0001 else Vector3.FORWARD
 		prop.apply_impulse(push_dir * prop.mass * 2.5 + Vector3.UP * prop.mass * 1.2, point - prop.global_position)
+		if prop.has_method("take_prop_damage"):
+			prop.call("take_prop_damage", maxf(_swing_damage, 45.0), point, push_dir * 7.5 + Vector3.UP * 2.5)
 		VfxManager.spawn_spark_burst(point, blade_color.lerp(Color(1.0, 0.8, 0.4), 0.5), 10, -push_dir, 38.0)
 		AudioManager.play_3d("saber_hit", point, -6.0)
 		if vr_physical_mode and XRManager.is_vr_active():
@@ -1762,6 +1820,225 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 			target.trigger_hitstop(target_stop, shudder_axis)
 	hit_landed.emit(target, damage, lethal)
 	return lethal
+
+
+# ==============================================================================
+# DYNAMIC SABER CLASH LOCKUP & BOOMERANG LIGHTSABER THROW (v1.26.0)
+# ==============================================================================
+
+func _begin_clash_lockup(mid_pos: Vector3, other_saber: Lightsaber) -> void:
+	_clash_lockup_t = CLASH_LOCKUP_SEC
+	_clash_lockup_pos = mid_pos
+	_clash_lockup_other = other_saber
+	_clash_spark_accum = 0.0
+	_trigger_vr_emissive_boost()
+	if _scrape_player != null and _scrape_player.is_inside_tree():
+		_scrape_player.global_position = mid_pos
+		if not _scrape_player.playing:
+			_scrape_player.play()
+
+
+func is_in_clash_lockup() -> bool:
+	return _clash_lockup_t > 0.0
+
+
+func _tick_clash_lockup(delta: float) -> void:
+	_clash_lockup_t = maxf(0.0, _clash_lockup_t - delta)
+	_clash_spark_accum += delta
+	if _clash_lockup_other != null and is_instance_valid(_clash_lockup_other):
+		_clash_lockup_pos = (get_blade_base().lerp(get_blade_tip(), 0.55) + _clash_lockup_other.get_blade_base().lerp(_clash_lockup_other.get_blade_tip(), 0.55)) * 0.5
+	if _scrape_player != null and _scrape_player.is_inside_tree():
+		_scrape_player.global_position = _clash_lockup_pos
+	if _clash_spark_accum >= 0.065:
+		_clash_spark_accum = 0.0
+		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.90, 0.52), 8, Vector3.UP, 58.0)
+		if vr_physical_mode and XRManager.is_vr_active():
+			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.58, 0.05, 165.0)
+	if _clash_lockup_t <= 0.0:
+		_clash_lockup_other = null
+		if not _scraping_wall and _scrape_player != null:
+			_scrape_player.stop()
+		# Crisp clash-break spark flare & pushback impulse
+		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.95, 0.65), 14, Vector3.UP, 64.0)
+		var wc := wielder as CharacterBase
+		if wc != null and is_instance_valid(wc) and not wc.is_dead:
+			var back := -wc.get_facing_direction()
+			wc.velocity += back * 2.4
+
+
+func is_thrown() -> bool:
+	return _thrown_active
+
+
+func is_throw_returning() -> bool:
+	return _thrown_active and _thrown_returning
+
+
+## Detaches the ignited blade into a spinning boomerang trajectory that slices enemies
+## outbound & on return, rebounds cleanly off walls, and snaps back to the wielder's palm.
+func launch_throw(origin_world: Vector3, aim_dir: Vector3, max_range: float = THROW_DEFAULT_RANGE, speed: float = THROW_DEFAULT_SPEED) -> bool:
+	if _thrown_active or not is_inside_tree():
+		return false
+	if not is_ignited:
+		ignite(true)
+	end_swing()
+	_thrown_saved_local_xf = transform
+	_thrown_active = true
+	_thrown_returning = false
+	_thrown_origin = origin_world
+	_thrown_dir = aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else Vector3.FORWARD
+	_thrown_speed = clampf(speed, 10.0, 32.0)
+	_thrown_max_range = clampf(max_range, 5.0, 26.0)
+	_thrown_traveled = 0.0
+	_thrown_spin_angle = 0.0
+	_thrown_elapsed = 0.0
+	_thrown_hit_ids.clear()
+	_has_prev_sample = false
+	_trail_bases.clear()
+	_trail_tips.clear()
+	_trail_times.clear()
+	_trail_fade = 1.0
+	top_level = true
+	global_position = origin_world
+	if _throw_loop_player == null and AudioManager.has_method("create_looping_player_3d"):
+		_throw_loop_player = AudioManager.create_looping_player_3d("saber_throw_loop", self, -3.5, 8.0, 42.0)
+	if _throw_loop_player != null and _throw_loop_player.is_inside_tree():
+		_throw_loop_player.play()
+	AudioManager.play_3d("saber_swing_heavy", origin_world, -2.5, 0.06, get_swing_pitch() * 1.12)
+	return true
+
+
+## Immediately forces an airborne thrown saber to reverse and return to the wielder's hand.
+func recall_throw() -> void:
+	if _thrown_active and not _thrown_returning:
+		_thrown_returning = true
+		_thrown_hit_ids.clear()
+
+
+func cancel_throw_immediate() -> void:
+	if not _thrown_active:
+		return
+	_finish_throw(true)
+
+
+func _tick_thrown_flight(delta: float) -> void:
+	_thrown_elapsed += delta
+	var wc := wielder as CharacterBase
+	if wc == null or not is_instance_valid(wc) or wc.is_dead or _thrown_elapsed > 4.0:
+		_finish_throw(true)
+		return
+	var hand_pos := _get_throw_return_target()
+	var prev_pos := global_position
+	if not _thrown_returning:
+		var step := _thrown_speed * delta
+		var next_pos := prev_pos + _thrown_dir * step
+		# Check solid world rebound along flight path
+		var world := get_world_3d()
+		if world != null and world.direct_space_state != null:
+			var wq := PhysicsRayQueryParameters3D.create(prev_pos, next_pos + _thrown_dir * 0.45, WORLD_MASK, [wc.get_rid()])
+			wq.collide_with_areas = false
+			var hit := world.direct_space_state.intersect_ray(wq)
+			if not hit.is_empty():
+				var hp: Vector3 = hit["position"]
+				var hn: Vector3 = hit["normal"]
+				global_position = hp + hn * 0.28
+				VfxManager.spawn_spark_burst(hp, Color(1.0, 0.85, 0.45), 14, hn, 55.0)
+				_stamp_world_scorch_trail(hp, hn, hit.get("collider", null) as Node3D)
+				AudioManager.play_3d("saber_hit", hp, -3.5, 0.08)
+				_thrown_returning = true
+				_thrown_hit_ids.clear()
+			else:
+				global_position = next_pos
+				_thrown_traveled += step
+				if _thrown_traveled >= _thrown_max_range:
+					_thrown_returning = true
+					_thrown_hit_ids.clear()
+		else:
+			global_position = next_pos
+			_thrown_traveled += step
+			if _thrown_traveled >= _thrown_max_range:
+				_thrown_returning = true
+				_thrown_hit_ids.clear()
+	else:
+		var to_hand := hand_pos - prev_pos
+		var dist := to_hand.length()
+		var step := THROW_RETURN_SPEED * delta
+		if dist <= maxf(step + 0.35, 0.65):
+			_finish_throw(false)
+			return
+		global_position = prev_pos + (to_hand / dist) * step
+
+	# Spin rapidly in a horizontal plasma disc plane perpendicular to UP
+	_thrown_spin_angle += THROW_SPIN_RAD_S * delta
+	var flat_spin := Basis(Vector3.UP, _thrown_spin_angle) * Basis(Vector3.RIGHT, PI * 0.5)
+	global_basis = flat_spin.orthonormalized()
+
+	# Slice enemy characters & destructible props within the spinning blade radius
+	_check_thrown_hits(wc)
+
+	var base := get_blade_base()
+	var tip := get_blade_tip()
+	_sample_trail(base, tip, delta)
+	_prev_base = base
+	_prev_tip = tip
+	_has_prev_sample = true
+
+
+func _check_thrown_hits(wc: CharacterBase) -> void:
+	if not is_inside_tree():
+		return
+	var r2 := (THROW_HIT_RADIUS + CharacterBase.CAPSULE_RADIUS) * (THROW_HIT_RADIUS + CharacterBase.CAPSULE_RADIUS)
+	var center := global_position
+	for n in get_tree().get_nodes_in_group("character"):
+		var c := n as CharacterBase
+		if c == null or c == wc or c.is_dead or c.team == wc.team:
+			continue
+		var cid := c.get_instance_id()
+		if _thrown_hit_ids.has(cid):
+			continue
+		var chest := c.get_chest_position()
+		if chest.distance_squared_to(center) <= r2:
+			_thrown_hit_ids[cid] = true
+			strike_target(c, THROW_DAMAGE, chest, "heavy", 5.2)
+	for pn in get_tree().get_nodes_in_group("physics_prop"):
+		var prop := pn as PhysicsProp
+		if prop == null or not is_instance_valid(prop):
+			continue
+		var pid := prop.get_instance_id()
+		if _thrown_hit_ids.has(pid):
+			continue
+		if prop.global_position.distance_squared_to(center) <= r2:
+			_thrown_hit_ids[pid] = true
+			var push := (prop.global_position - center).normalized()
+			if prop.has_method("take_prop_damage"):
+				prop.call("take_prop_damage", THROW_DAMAGE, prop.global_position, push * 9.0 + Vector3.UP * 3.0)
+			else:
+				prop.apply_impulse(push * prop.mass * 4.0 + Vector3.UP * prop.mass * 1.5)
+
+
+func _get_throw_return_target() -> Vector3:
+	var par := get_parent() as Node3D
+	if par != null and is_instance_valid(par) and par.is_inside_tree():
+		return par.global_position
+	if wielder != null and is_instance_valid(wielder):
+		return wielder.global_position + Vector3.UP * 1.25
+	return _thrown_origin
+
+
+func _finish_throw(silent: bool) -> void:
+	_thrown_active = false
+	_thrown_returning = false
+	_thrown_hit_ids.clear()
+	if _throw_loop_player != null and is_instance_valid(_throw_loop_player):
+		_throw_loop_player.stop()
+	top_level = false
+	transform = _thrown_saved_local_xf
+	_has_prev_sample = false
+	if not silent:
+		AudioManager.play_3d("saber_swing_light", _safe_global_position(), -4.5, 0.05, get_swing_pitch() * 1.18)
+		if vr_physical_mode and XRManager.is_vr_active():
+			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.55, 0.06, 175.0)
+	saber_returned.emit()
 
 
 # ==============================================================================

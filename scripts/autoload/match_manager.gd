@@ -15,6 +15,7 @@ signal state_updated(jedi_alive: int, trooper_alive: int, trooper_kills: int, ki
 signal match_ended(winner: String, reason: String)
 signal respawn_requested(team_to_spawn: String, is_player: bool, peer_id: int)
 signal last_stand_changed(tier: int)
+signal knightfall_updated(phase_idx: int, sector_count: int, progress: float, contested: bool, sector_name: String)
 
 const JEDI_RESPAWN_DELAY := 1.5
 const JEDI_REINFORCE_RESPAWN_DELAY := 5.0
@@ -34,6 +35,11 @@ var elapsed_time: float = 0.0
 
 var _pending_respawns: Array[Dictionary] = []
 var _last_stand_tier: int = 0
+var is_knightfall: bool = false
+var knightfall_phase: int = 0
+var knightfall_progress: float = 0.0
+var knightfall_contested: bool = false
+var knightfall_sectors: Array = []
 
 
 func start_match(initial_jedi: int = 4, initial_troopers: int = -1, target_kills: int = -1, initial_jedi_reinforcements: int = DEFAULT_JEDI_REINFORCEMENTS) -> void:
@@ -48,9 +54,15 @@ func start_match(initial_jedi: int = 4, initial_troopers: int = -1, target_kills
 	elapsed_time = 0.0
 	_pending_respawns.clear()
 	_last_stand_tier = 0
+	is_knightfall = GameConfig.is_knightfall_mode()
+	knightfall_phase = 0
+	knightfall_progress = 0.0
+	knightfall_contested = false
+	knightfall_sectors = MapRegistry.get_siege_sectors(GameConfig.active_map_id) if is_knightfall else []
 	match_active = true
 	_refresh_last_stand_tier(false)
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_emit_knightfall_update()
 	_sync_state_to_clients()
 
 
@@ -58,7 +70,75 @@ func stop_match() -> void:
 	match_active = false
 	_pending_respawns.clear()
 	_last_stand_tier = 0
+	is_knightfall = false
+	knightfall_phase = 0
+	knightfall_progress = 0.0
+	knightfall_contested = false
+	knightfall_sectors.clear()
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_emit_knightfall_update()
+
+
+func get_active_knightfall_sector() -> Dictionary:
+	if not is_knightfall or knightfall_phase < 0 or knightfall_phase >= knightfall_sectors.size():
+		return {}
+	return knightfall_sectors[knightfall_phase] as Dictionary
+
+
+func get_knightfall_state() -> Dictionary:
+	var sec := get_active_knightfall_sector()
+	return {
+		"active": is_knightfall,
+		"phase": knightfall_phase,
+		"sector_count": knightfall_sectors.size(),
+		"progress": knightfall_progress,
+		"contested": knightfall_contested,
+		"sector_name": str(sec.get("name", "")),
+		"center": sec.get("center", Vector3.ZERO),
+		"radius": float(sec.get("radius", 7.5)),
+	}
+
+
+func step_knightfall_capture(troopers_in_zone: int, jedi_in_zone: int, delta: float) -> void:
+	if not match_active or not is_knightfall or knightfall_sectors.is_empty():
+		return
+	if knightfall_phase >= knightfall_sectors.size():
+		return
+	var sec: Dictionary = knightfall_sectors[knightfall_phase]
+	var cap_sec := maxf(float(sec.get("capture_sec", 16.0)), 1.0)
+	var prev_prog := knightfall_progress
+	var prev_cont := knightfall_contested
+	knightfall_contested = (troopers_in_zone > 0 and jedi_in_zone > 0)
+	if troopers_in_zone > 0 and jedi_in_zone == 0:
+		var mult := 1.0 + 0.35 * minf(float(troopers_in_zone - 1), 3.0)
+		knightfall_progress = minf(1.0, knightfall_progress + (mult / cap_sec) * delta)
+	elif jedi_in_zone > 0 and troopers_in_zone == 0 and knightfall_progress > 0.0:
+		knightfall_progress = maxf(0.0, knightfall_progress - (0.65 / cap_sec) * delta)
+	if knightfall_progress >= 1.0:
+		knightfall_phase += 1
+		knightfall_progress = 0.0
+		knightfall_contested = false
+		if knightfall_phase >= knightfall_sectors.size():
+			_emit_knightfall_update()
+			_finish_match("troopers", "The 501st Legion has seized the High Council Chamber — Operation Knightfall complete.")
+			return
+		if DisplayServer.get_name() != "headless":
+			AudioManager.play_2d("force_push_charge", -7.0)
+		_emit_knightfall_update()
+		return
+	if absf(knightfall_progress - prev_prog) > 0.002 or knightfall_contested != prev_cont:
+		_emit_knightfall_update()
+
+
+func _emit_knightfall_update() -> void:
+	var sec := get_active_knightfall_sector()
+	knightfall_updated.emit(
+		knightfall_phase,
+		knightfall_sectors.size(),
+		knightfall_progress,
+		knightfall_contested,
+		str(sec.get("name", ""))
+	)
 
 
 func cancel_pending_respawns_for_peer(left_peer_id: int) -> void:

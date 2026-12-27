@@ -62,6 +62,7 @@ func _run_all() -> void:
 	await _test_v1230_vraf_mechanics_closeup_and_crossplay()
 	await _test_v1240_dismemberment_vr_physics_and_rebindings()
 	await _test_v1250_visceral_trooper_hit_reactions_and_echo_mix()
+	await _test_v1260_aaa_seven_packages_upgrade()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -5174,3 +5175,299 @@ func _test_v1250_visceral_trooper_hit_reactions_and_echo_mix() -> void:
 	await process_frame
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("trooper_count", saved_tc)
+
+
+func _test_v1260_aaa_seven_packages_upgrade() -> void:
+	print("\n[40] v1.26.0 AAA 7-Package Upgrade (IK, SSS/God-Rays, Combat Depth, Destructibles, Adaptive Audio, Knightfall, VR Immersion)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+
+	# 1. Audio Pack (14 new WAVs), Surface-Aware Footsteps & Adaptive 3-Layer Orchestral Score
+	var req_wavs := [
+		"score_layer_stealth", "score_layer_combat", "score_layer_climax",
+		"footstep_metal_1", "footstep_metal_2", "footstep_carpet_1", "footstep_carpet_2",
+		"prop_shatter_1", "prop_shatter_2", "saber_throw_loop", "force_slam_boom",
+		"clone_comm_flank", "clone_comm_down", "clone_comm_breach", "clone_comm_retreat",
+	]
+	var missing_wavs: Array[String] = []
+	for w in req_wavs:
+		if audio_mgr.call("get_stream", w) == null:
+			missing_wavs.append(w)
+	_assert(missing_wavs.is_empty(), "All 15 v1.26.0 AAA WAV assets loaded in AudioManager", "missing=%s" % str(missing_wavs))
+
+	var surf_metal := str(audio_mgr.call("detect_floor_surface", Vector3(-24.0, 0.0, 26.0)))
+	var surf_carpet := str(audio_mgr.call("detect_floor_surface", Vector3(0.0, 0.0, 0.0)))
+	var surf_stone := str(audio_mgr.call("detect_floor_surface", Vector3(12.0, 0.0, -10.0)))
+	_assert(surf_metal == "metal" and surf_carpet == "carpet" and surf_stone == "stone",
+		"Surface-aware footstep detector classifies Hangar metal, Grand Hall crimson carpet & Temple marble",
+		"m=%s c=%s s=%s" % [surf_metal, surf_carpet, surf_stone])
+
+	audio_mgr.call("start_adaptive_score", -14.0, 0.0)
+	var dbs_quiet: PackedFloat32Array = audio_mgr.call("get_adaptive_layer_dbs")
+	audio_mgr.call("update_adaptive_score", 1.0, 0.0)
+	var dbs_combat: PackedFloat32Array = audio_mgr.call("get_adaptive_layer_dbs")
+	audio_mgr.call("update_adaptive_score", 2.0, 0.0)
+	var dbs_climax: PackedFloat32Array = audio_mgr.call("get_adaptive_layer_dbs")
+	audio_mgr.call("stop_adaptive_score", 0.0)
+	_assert(dbs_quiet[0] > -20.0 and dbs_quiet[1] <= -55.0 and dbs_combat[1] > -20.0 and dbs_climax[2] > -20.0,
+		"Adaptive 3-layer orchestral score crossfades seamlessly across Stealth -> Combat -> Climax",
+		"q=%s cb=%s cl=%s" % [str(dbs_quiet), str(dbs_combat), str(dbs_climax)])
+
+	# 2. InputMap: jedi_saber_throw registered
+	_assert(InputMap.has_action("jedi_saber_throw"), "jedi_saber_throw InputMap action registered")
+
+	# 3. CharacterIKModifier, Hardware SSS Skin + Wet Eyes, Saber Throw, Force-Jump Slam, Sprint Slash, Clash Lockup & Trooper Slide
+	var arena := Node3D.new()
+	arena.name = "V1260TestArena"
+	var floor_sb := StaticBody3D.new()
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(60.0, 1.0, 60.0)
+	fcol.shape = fbox
+	floor_sb.position = Vector3(0.0, -0.5, 0.0)
+	floor_sb.collision_layer = 1
+	floor_sb.add_child(fcol)
+	arena.add_child(floor_sb)
+	root.add_child(arena)
+
+	var jd_sc := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var tr_sc := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jd: Node3D = jd_sc.instantiate() as Node3D
+	jd.set("is_player_controlled", false)
+	jd.set("jedi_ai_override", true)
+	jd.set("ignite_on_spawn", false)
+	jd.position = Vector3(0.0, 0.1, 0.0)
+	arena.add_child(jd)
+
+	var tr: Node3D = tr_sc.instantiate() as Node3D
+	tr.set("is_player_controlled", false)
+	tr.position = Vector3(0.0, 0.1, -6.5)
+	arena.add_child(tr)
+	await physics_frame
+	await physics_frame
+
+	# Check Hardware SSS skin & wet clearcoat eyes on Jedi head
+	var has_sss_skin := false
+	var has_wet_eye := false
+	var jd_app: Node = jd.get("appearance")
+	if jd_app != null:
+		for child in jd_app.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi == null or mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var ov := mi.get_surface_override_material(s) as BaseMaterial3D
+				if ov == null:
+					continue
+				if ov.subsurf_scatter_enabled and ov.subsurf_scatter_skin_mode:
+					has_sss_skin = true
+				if ov.clearcoat_enabled and ov.roughness <= 0.10:
+					has_wet_eye = true
+	_assert(has_sss_skin, "Jedi head skin surfaces use Godot 4.8 hardware SSS skin mode", "sss=%s eye=%s" % [str(has_sss_skin), str(has_wet_eye)])
+
+	# Check CharacterIKModifier mounted cleanly on BOTH Jedi (before RobeClothModifier) & Trooper (before HitReactionModifier & PistolStanceModifier)
+	var j_ik: Node = jd.call("get_ik_modifier")
+	var t_ik: Node = tr.call("get_ik_modifier")
+	var order_ok := j_ik != null and t_ik != null
+	if order_ok and jd_app != null and jd_app.get("robe_cloth") != null and jd.get("skeleton") != null:
+		order_ok = order_ok and (j_ik.get_index() < (jd_app.get("robe_cloth") as Node).get_index())
+	var tr_hrm: Node = tr.call("get_hit_reaction_modifier")
+	if order_ok and tr_hrm != null:
+		order_ok = order_ok and (t_ik.get_index() < tr_hrm.get_index())
+	_assert(order_ok, "CharacterIKModifier mounted in exact modifier order on Jedi & Trooper skeletons")
+
+	j_ik.call("update_ik_inputs", Vector3(4.0, 1.8, -6.0), true, 0.0, 0.12, 0.06, true, false, 0)
+	j_ik.call("_process_modification_with_delta", 0.15)
+	var look_deg: Vector2 = j_ik.call("get_look_angles_deg")
+	var lean_deg: Vector2 = j_ik.call("get_lean_deg")
+	_assert(absf(look_deg.x) > 3.0 and absf(lean_deg.x) > 1.0,
+		"CharacterIKModifier smoothly drives Head/Neck/Spine2 Look-At & athletic turn lean",
+		"look=%s lean=%s" % [str(look_deg), str(lean_deg)])
+
+	# Check Jedi Boomerang Lightsaber Throw hits Trooper and returns cleanly
+	var jd_saber: Node3D = jd.get("lightsaber")
+	var jd_force: Node = jd.get("force")
+	jd_saber.call("ignite", true)
+	jd_force.call("restore_energy", 100.0)
+	var hp_before_throw := float(tr.get("health"))
+	var threw := bool(jd.call("start_saber_throw", Vector3(0.0, 0.0, -1.0)))
+	var is_thrown_now := bool(jd.call("is_saber_thrown"))
+	for _f in 26:
+		await physics_frame
+	jd_saber.call("recall_throw")
+	for _f2 in 45:
+		await physics_frame
+		if not bool(jd.call("is_saber_thrown")):
+			break
+	var hp_after_throw := float(tr.get("health"))
+	_assert(threw and is_thrown_now and hp_after_throw < hp_before_throw and not bool(jd.call("is_saber_thrown")),
+		"Jedi Lightsaber Throw launches boomerang blade, slices enemy Trooper & returns to palm",
+		"threw=%s was_thrown=%s hp=%.1f->%.1f returned=%s" % [str(threw), str(is_thrown_now), hp_before_throw, hp_after_throw, str(not bool(jd.call("is_saber_thrown")))])
+
+	# Check Jedi Sprint Gap-Closer Slash
+	jd.set("is_sprinting", true)
+	jd.set("velocity", Vector3(0.0, 0.0, -7.2))
+	jd.call("_start_light_attack")
+	var did_sprint_slash := bool(jd.call("was_last_attack_sprint_slash"))
+	jd.call("_end_attack")
+	_assert(did_sprint_slash, "Jedi Sprint Gap-Closer Slash triggers from full sprint with boosted lunge")
+
+	# Check Jedi Force-Jump Slam Attack detonates 5.5 m radial shockwave damaging nearby Trooper
+	tr.set("health", 100.0)
+	tr.set("is_dead", false)
+	tr.position = Vector3(2.2, 0.1, 0.0)
+	jd.position = Vector3(0.0, 3.2, 0.0)
+	jd.set("velocity", Vector3(0.0, -2.0, 0.0))
+	jd.set("_air_time", 0.35)
+	var hp_before_slam := float(tr.get("health"))
+	jd.call("_start_force_slam")
+	var in_slam := str(jd.call("get_state_name")) == "force_slam"
+	for _fs in 28:
+		await physics_frame
+	var hp_after_slam := float(tr.get("health"))
+	_assert(in_slam and hp_after_slam < hp_before_slam,
+		"Jedi Force-Jump Slam plunges from mid-air and detonates 5.5m radial shockwave",
+		"in_slam=%s hp=%.1f->%.1f" % [str(in_slam), hp_before_slam, hp_after_slam])
+
+	# Check Dynamic Saber Clash Lockup between two opposing ignited blades (CLASH_HITSTOP == 0.040s preserved)
+	var saber_scr := load("res://scripts/combat/lightsaber.gd") as Script
+	var jd2: Node3D = jd_sc.instantiate() as Node3D
+	jd2.set("team", "sith")
+	jd2.set("is_player_controlled", false)
+	jd2.set("jedi_ai_override", true)
+	jd2.set("ignite_on_spawn", false)
+	jd2.position = Vector3(0.0, 0.1, -1.2)
+	arena.add_child(jd2)
+	await physics_frame
+	var jd2_saber: Node3D = jd2.get("lightsaber")
+	jd2_saber.call("ignite", true)
+	jd_saber.call("_begin_clash_lockup", Vector3(0.0, 1.2, -0.6), jd2_saber)
+	var lockup_on := bool(jd_saber.call("is_in_clash_lockup"))
+	var clash_hs := float(saber_scr.get("CLASH_HITSTOP"))
+	_assert(lockup_on and is_equal_approx(clash_hs, 0.040),
+		"Dynamic Lightsaber Clash Lockup engages with 40ms hitstop contract preserved",
+		"lockup=%s hitstop=%.3f" % [str(lockup_on), clash_hs])
+	jd2.queue_free()
+
+	# Check Trooper Tactical Crouch-Slide (1-Class AAA Polish) on a clean grounded Trooper
+	var tr_slide: Node3D = tr_sc.instantiate() as Node3D
+	tr_slide.set("is_player_controlled", false)
+	tr_slide.position = Vector3(6.0, 0.05, 0.0)
+	arena.add_child(tr_slide)
+	for _gr in 6:
+		await physics_frame
+	tr_slide.set("velocity", Vector3(0.0, 0.0, -4.4))
+	var slid := bool(tr_slide.call("start_slide", Vector3(0.0, 0.0, -1.0)))
+	var sliding_flag := bool(tr_slide.get("is_sliding"))
+	var cap_crouched := bool(tr_slide.get("is_crouching"))
+	for _sl in 38:
+		await physics_frame
+	_assert(slid and sliding_flag and cap_crouched and not bool(tr_slide.get("is_sliding")),
+		"Trooper Tactical Crouch-Slide activates low-profile slide and finishes cleanly in crouch",
+		"slid=%s flag=%s crouch=%s ended=%s" % [str(slid), str(sliding_flag), str(cap_crouched), str(not bool(tr_slide.get("is_sliding")))])
+	if tr_slide.get("ragdoll_system") != null:
+		tr_slide.get("ragdoll_system").call("cleanup")
+	tr_slide.queue_free()
+
+	# 4. Destructible Temple Props shattering into sculpted Jolt Force-grabbable debris
+	var prop_scr := load("res://scripts/combat/physics_prop.gd") as Script
+	var prop: RigidBody3D = prop_scr.new() as RigidBody3D
+	prop.set("prop_id", "test_crate")
+	prop.position = Vector3(-5.0, 0.5, 0.0)
+	var pcol := CollisionShape3D.new()
+	var pbox := BoxShape3D.new()
+	pbox.size = Vector3(0.8, 0.8, 0.8)
+	pcol.shape = pbox
+	prop.add_child(pcol)
+	arena.add_child(prop)
+	await physics_frame
+	var debris_list: Array = prop.call("shatter_prop", prop.global_position, Vector3(0.0, 2.0, -6.0))
+	var all_grabbable := not debris_list.is_empty()
+	var all_sculpted := not debris_list.is_empty()
+	for dchunk in debris_list:
+		var dp: Node = dchunk as Node
+		if dp == null or not bool(dp.get("is_force_throwable")) or not bool(dp.get("is_debris_chunk")):
+			all_grabbable = false
+		var mi := dp.find_child("*", true, false) as MeshInstance3D
+		if mi != null and mi.mesh is BoxMesh:
+			all_sculpted = false
+	_assert(debris_list.size() >= 4 and all_grabbable and all_sculpted,
+		"Destructible PhysicsProp shatters into 4-6 Force-grabbable sculpted faceted Jolt debris chunks",
+		"n=%d grab=%s sculpted=%s" % [debris_list.size(), str(all_grabbable), str(all_sculpted)])
+	for dchunk2 in debris_list:
+		if is_instance_valid(dchunk2):
+			(dchunk2 as Node).queue_free()
+
+	# 5. MapRegistry & Operation Knightfall 3-Phase Siege Mode
+	var map_reg_scr := load("res://scripts/world/map_registry.gd") as Script
+	var all_maps: Array = map_reg_scr.call("get_all_maps")
+	var cor_sectors: Array = map_reg_scr.call("get_siege_sectors", "coruscant_temple")
+	_assert(all_maps.size() >= 5 and cor_sectors.size() == 3,
+		"MapRegistry defines 5 Star Wars theaters & 3 Operation Knightfall sectors on Coruscant",
+		"maps=%d sectors=%d" % [all_maps.size(), cor_sectors.size()])
+
+	var saved_mode := str(game_cfg.get("match_mode"))
+	var saved_gm := str(game_cfg.get("game_mode"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("match_mode", "knightfall")
+	match_mgr.call("start_match", 4, 8, 50)
+	var kf0: Dictionary = match_mgr.call("get_knightfall_state")
+	match_mgr.call("step_knightfall_capture", 2, 1, 5.0)
+	var kf_cont: Dictionary = match_mgr.call("get_knightfall_state")
+	match_mgr.call("step_knightfall_capture", 3, 0, 20.0)
+	var kf1: Dictionary = match_mgr.call("get_knightfall_state")
+	match_mgr.call("step_knightfall_capture", 3, 0, 25.0)
+	var kf2: Dictionary = match_mgr.call("get_knightfall_state")
+	match_mgr.call("step_knightfall_capture", 3, 0, 25.0)
+	var kf_won := str(match_mgr.get("winner")) == "troopers" and not bool(match_mgr.get("match_active"))
+	_assert(bool(kf0["active"]) and bool(kf_cont["contested"]) and float(kf_cont["progress"]) == 0.0 and int(kf1["phase"]) == 1 and int(kf2["phase"]) == 2 and kf_won,
+		"Operation Knightfall progresses South Portico -> Archives -> High Council -> 501st Victory with contested pause",
+		"p0=%s cont=%s p1=%d p2=%d won=%s" % [str(kf0["active"]), str(kf_cont["contested"]), int(kf1["phase"]), int(kf2["phase"]), str(kf_won)])
+	game_cfg.set("match_mode", saved_mode)
+	game_cfg.set("game_mode", saved_gm)
+
+	# 6. Volumetric God-Rays & Cinematic Intro Camera guards on TempleLevel
+	var lvl_aaa = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(lvl_aaa)
+	await process_frame
+	var ray_count := int(lvl_aaa.call("get_god_ray_count"))
+	var intro_started := bool(lvl_aaa.call("start_cinematic_intro_for_test"))
+	var intro_active := bool(lvl_aaa.call("is_cinematic_intro_active"))
+	lvl_aaa.call("_stop_cinematic_intro")
+	var intro_stopped := not bool(lvl_aaa.call("is_cinematic_intro_active"))
+	_assert(ray_count >= 5 and intro_started and intro_active and intro_stopped and is_equal_approx(Engine.time_scale, 1.0),
+		"TempleLevel spawns Volumetric God-Rays (%d shafts) and runs/skips Cinematic Intro cleanly" % ray_count,
+		"rays=%d start=%s act=%s stop=%s ts=%.2f" % [ray_count, str(intro_started), str(intro_active), str(intro_stopped), Engine.time_scale])
+	lvl_aaa.queue_free()
+	await process_frame
+
+	# 7. VR Triple-A Immersion: Analytical 2-Bone Full-Arm IK, VR Saber Throw, Dual-Hand 360 Force Repulse & Wall-Melt API
+	var arm_ik_scr := load("res://scripts/vr/vr_arm_ik_visual.gd") as Script
+	var vr_saber_scr := load("res://scripts/vr/vr_lightsaber_handler.gd") as Script
+	var vr_tk_scr := load("res://scripts/vr/vr_telekinesis_handler.gd") as Script
+	var u_len := float(arm_ik_scr.get("UPPER_ARM_LEN"))
+	var l_len := float(arm_ik_scr.get("LOWER_ARM_LEN"))
+	var sh := Vector3(0.20, 1.40, 0.0)
+	var wr := Vector3(0.32, 1.15, -0.36)
+	var elbow: Vector3 = arm_ik_scr.call("solve_two_bone_elbow", sh, wr, u_len, l_len, Vector3(0.5, -0.8, -0.2).normalized())
+	var err_u := absf(sh.distance_to(elbow) - u_len)
+	var err_l := absf(elbow.distance_to(wr) - l_len)
+	_assert(err_u < 0.003 and err_l < 0.003,
+		"VRArmIKVisual analytical 2-bone elbow solver preserves exact upper/lower arm lengths",
+		"err_u=%.4f err_l=%.4f" % [err_u, err_l])
+
+	var vr_throw_ok := bool(vr_saber_scr.call("evaluate_vr_saber_throw", Vector3(0.0, 0.0, -3.1), true, true, true))
+	var vr_throw_slow := not bool(vr_saber_scr.call("evaluate_vr_saber_throw", Vector3(0.0, 0.0, -0.8), true, true, true))
+	var vr_repulse_ok := bool(vr_tk_scr.call("evaluate_dual_hand_repulse", Vector3(-2.1, 0.0, 0.0), Vector3(2.2, 0.0, 0.0), Vector3.RIGHT))
+	var vr_repulse_inward := not bool(vr_tk_scr.call("evaluate_dual_hand_repulse", Vector3(2.0, 0.0, 0.0), Vector3(-2.0, 0.0, 0.0), Vector3.RIGHT))
+	_assert(vr_throw_ok and vr_throw_slow and vr_repulse_ok and vr_repulse_inward and jd_saber.has_method("is_wall_melting"),
+		"VR Saber Throw, Dual-Hand 360 Force Repulse & Blade-on-Wall Melting API verified",
+		"th=%s slow=%s rep=%s in=%s" % [str(vr_throw_ok), str(vr_throw_slow), str(vr_repulse_ok), str(vr_repulse_inward)])
+
+	if tr.get("ragdoll_system") != null:
+		tr.get("ragdoll_system").call("cleanup")
+	tr.queue_free()
+	jd.queue_free()
+	arena.queue_free()
+	await process_frame

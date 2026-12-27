@@ -129,6 +129,7 @@ var _btn_mode_back: Button
 
 var _btn_side_jedi: Button
 var _btn_side_trooper: Button
+var _btn_match_mode: Button
 var _btn_trooper_count: Button
 var _btn_side_back: Button
 
@@ -165,6 +166,7 @@ var _set_chk_invert: CheckButton
 var _set_chk_vsync: CheckButton
 var _set_chk_trooper_fpv: CheckButton
 var _set_chk_dismember: CheckButton
+var _set_chk_adaptive_music: CheckButton
 var _set_chk_vr_hand_col: CheckButton
 var _controls_rebind_panel: ControlsRebindPanel = null
 var _style_cache: Dictionary = {}
@@ -681,6 +683,11 @@ func _build_left_minimal_menu() -> void:
 	_btn_side_trooper.pressed.connect(func(): _on_side_chosen("trooper"))
 	_page_choose_side.add_child(_btn_side_trooper)
 
+	_btn_match_mode = _make_minimal_button("", COL_ROTS_SUBTITLE)
+	_btn_match_mode.name = "MatchModeButton"
+	_btn_match_mode.pressed.connect(_toggle_match_mode)
+	_page_choose_side.add_child(_btn_match_mode)
+
 	_btn_trooper_count = _make_minimal_button("", COL_ROTS_SUBTITLE)
 	_btn_trooper_count.name = "TrooperCountButton"
 	_btn_trooper_count.pressed.connect(_cycle_trooper_count_preset)
@@ -805,6 +812,8 @@ func _show_menu_page(page: String) -> void:
 		if is_instance_valid(_lbl_choose_side_header):
 			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE TEMPLE")
 			_lbl_choose_side_header.text = "%s  ·  CHOOSE SIDE" % mode_lbl
+		if is_instance_valid(_btn_match_mode):
+			_btn_match_mode.visible = (_selected_play_mode != "explore")
 		if is_instance_valid(_btn_trooper_count):
 			_btn_trooper_count.visible = (_selected_play_mode != "explore")
 		if is_instance_valid(_btn_side_jedi):
@@ -1598,6 +1607,11 @@ func _build_settings_modal() -> void:
 	_set_chk_dismember.toggled.connect(func(on: bool): GameConfig.dismemberment_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_dismember)
 
+	_set_chk_adaptive_music = CheckButton.new()
+	_set_chk_adaptive_music.text = "Adaptive Orchestral Score (Uncheck for Beethoven 7)"
+	_set_chk_adaptive_music.toggled.connect(func(on: bool): GameConfig.adaptive_music_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_adaptive_music)
+
 	_set_chk_vr_hand_col = CheckButton.new()
 	_set_chk_vr_hand_col.text = "VR Physical Hand Wall & Object Collision"
 	_set_chk_vr_hand_col.toggled.connect(func(on: bool): GameConfig.vr_hand_collision_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
@@ -1697,7 +1711,15 @@ func _on_trooper_count_gui_input(event: InputEvent) -> void:
 		_btn_trooper_count.accept_event()
 
 
+func _toggle_match_mode() -> void:
+	GameConfig.match_mode = "knightfall" if GameConfig.match_mode == "skirmish" else "skirmish"
+	_refresh_trooper_count_ui()
+
+
 func _refresh_trooper_count_ui() -> void:
+	if is_instance_valid(_btn_match_mode):
+		var mode_txt := "OPERATION KNIGHTFALL (3-PHASE SIEGE)" if GameConfig.match_mode == "knightfall" else "SKIRMISH (DEATHMATCH)"
+		_btn_match_mode.text = "MODE:  %s   ◀ ▶" % mode_txt
 	if is_instance_valid(_btn_trooper_count):
 		_btn_trooper_count.text = "501ST TROOPERS:  %d   ◀ ▶" % GameConfig.trooper_count
 	if is_instance_valid(_set_sld_troopers):
@@ -1747,6 +1769,8 @@ func _refresh_settings_ui() -> void:
 		_set_chk_trooper_fpv.set_pressed_no_signal(GameConfig.trooper_first_person)
 	if is_instance_valid(_set_chk_dismember):
 		_set_chk_dismember.set_pressed_no_signal(GameConfig.dismemberment_enabled)
+	if is_instance_valid(_set_chk_adaptive_music):
+		_set_chk_adaptive_music.set_pressed_no_signal(GameConfig.adaptive_music_enabled)
 	if is_instance_valid(_set_chk_vr_hand_col):
 		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
 

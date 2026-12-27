@@ -40,6 +40,7 @@ var left_grip_ctrl: XRController3D = null
 var right_grip_ctrl: XRController3D = null
 var left_hand_vis: VRHandVisual = null
 var right_hand_vis: VRHandVisual = null
+var arm_ik_vis: VRArmIKVisual = null
 var right_weapon_mount: Node3D = null
 var left_weapon_mount: Node3D = null
 
@@ -167,6 +168,11 @@ func _build_rig() -> void:
 	right_hand_vis.configure("right", "jedi")
 	right_grip_ctrl.add_child(right_hand_vis)
 
+	arm_ik_vis = VRArmIKVisual.new()
+	arm_ik_vis.name = "VRArmIKVisual"
+	arm_ik_vis.visible = false
+	add_child(arm_ik_vis)
+
 	right_weapon_mount = Node3D.new()
 	right_weapon_mount.name = "RightWeaponMount"
 	right_weapon_mount.add_to_group("fpv_visible")
@@ -260,6 +266,11 @@ func get_right_controller() -> XRController3D:
 	return right_ctrl
 
 
+func get_arm_ik_visual() -> VRArmIKVisual:
+	_build_rig()
+	return arm_ik_vis
+
+
 func is_vr_jump_held() -> bool:
 	return GameConfig.is_vr_action_down("vr_jump", left_ctrl, right_ctrl, get_dominant_hand_name(), 0.55)
 
@@ -305,6 +316,10 @@ func bind_to_character(actor: CharacterBase) -> void:
 		var tc_tint := actor as TrooperController
 		CloneAppearance.tint_fpv_gauntlets(left_hand_vis, tc_tint.clone_profile)
 		CloneAppearance.tint_fpv_gauntlets(right_hand_vis, tc_tint.clone_profile)
+	if arm_ik_vis != null and is_instance_valid(arm_ik_vis):
+		var cprof := (actor as TrooperController).clone_profile if actor is TrooperController else {}
+		arm_ik_vis.configure(team_style, robed, robe_tint, cprof)
+		arm_ik_vis.visible = true
 	_yaw_offset = actor.global_rotation.y if actor.is_inside_tree() else actor.rotation.y
 	_has_prev_cam_xz = false
 	_dom_trigger_prev = false
@@ -371,6 +386,8 @@ func unbind() -> void:
 	if right_hand_vis != null and is_instance_valid(right_hand_vis):
 		right_hand_vis.transform = Transform3D.IDENTITY
 		right_hand_vis.set_force_pose("none")
+	if arm_ik_vis != null and is_instance_valid(arm_ik_vis):
+		arm_ik_vis.visible = false
 	if saber_handler != null and is_instance_valid(saber_handler):
 		saber_handler.teardown()
 		saber_handler.queue_free()
@@ -721,6 +738,8 @@ func _update_hands_and_hud() -> void:
 			off_vis.global_transform = wall_cover_handler.get_anchor_world_transform()
 		elif not (_has_resolved_hands and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active()):
 			off_vis.transform = Transform3D.IDENTITY
+	if arm_ik_vis != null and is_instance_valid(arm_ik_vis) and arm_ik_vis.visible:
+		arm_ik_vis.update_arms(xr_camera, left_hand_vis, right_hand_vis)
 
 	var hp_ratio := bound_character.health / maxf(1.0, bound_character.max_health)
 	var frc_ratio := 1.0
