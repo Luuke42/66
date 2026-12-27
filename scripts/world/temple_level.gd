@@ -5174,7 +5174,7 @@ func _start_level_music() -> void:
 				AudioManager.call("start_adaptive_score", -14.5, 0.0)
 	else:
 		if AudioManager.has_method("play_music"):
-			AudioManager.play_music("beethoven_7_allegretto", -15.0)
+			AudioManager.play_music("beethoven_7_allegretto", -13.0)
 
 
 func _tick_adaptive_music(delta: float) -> void:

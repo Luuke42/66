@@ -614,7 +614,7 @@ func _build_settings_card() -> void:
 	list.add_child(_set_chk_dismember)
 
 	_set_chk_adaptive_music = CheckButton.new()
-	_set_chk_adaptive_music.text = "Adaptive Orchestral Score (Uncheck for Beethoven 7)"
+	_set_chk_adaptive_music.text = "Adaptive Synth Score (Off = Beethoven Symphony No. 7)"
 	_set_chk_adaptive_music.toggled.connect(func(on: bool): GameConfig.adaptive_music_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_adaptive_music)
 

@@ -488,7 +488,8 @@ func grab_throw(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 		return grab_release(Vector3.ZERO, false)
 	_spend(GRAB_THROW_COST)
 	var aim := _resolve_aim(aim_dir)
-	var vel := aim * GRAB_THROW_SPEED + Vector3.UP * 1.5
+	var lift := Vector3.UP * 1.5 if aim.y > -0.35 else Vector3.ZERO
+	var vel := aim * GRAB_THROW_SPEED + lift
 	AudioManager.play_3d("force_push_release", grabbed_target.global_position, -2.0)
 	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), aim, 12.0, 12.0)
 	if AudioManager.has_method("report_noise"):
@@ -744,6 +745,7 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 func cancel_push() -> void:
 	is_push_charging = false
 	push_charge_time = 0.0
+	_stop_push_charge_vfx()
 
 
 ## 360-degree omnidirectional Force Repulse (used by VR dual-hand outward gesture).
@@ -784,7 +786,6 @@ func trigger_force_repulse(origin: Vector3, radius: float = 6.2, force_cost: flo
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 45.0, "jedi")
 	return affected
-	_stop_push_charge_vfx()
 
 
 # ==============================================================================
@@ -841,6 +842,8 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 
 func _start_hold_window() -> void:
 	is_hold_pulling = false
+	hold_timer = HOLD_DURATION
+	hold_started.emit(held_trooper)
 
 
 func _find_chandelier_target(aim_dir: Vector3) -> Node3D:
@@ -863,8 +866,6 @@ func _find_chandelier_target(aim_dir: Vector3) -> Node3D:
 			best_score = dot
 			best = ch
 	return best
-	hold_timer = HOLD_DURATION
-	hold_started.emit(held_trooper)
 
 
 func _hold_point() -> Vector3:
@@ -923,9 +924,11 @@ func release_hold(throw_vel: Vector3 = Vector3.ZERO) -> CharacterBase:
 func hold_throw(aim_dir: Vector3 = Vector3.ZERO) -> CharacterBase:
 	if held_trooper == null:
 		return null
-	var vel := _resolve_aim(aim_dir) * HOLD_THROW_SPEED + Vector3.UP * 2.0
+	var aim := _resolve_aim(aim_dir)
+	var lift := Vector3.UP * 2.0 if aim.y > -0.35 else Vector3.ZERO
+	var vel := aim * HOLD_THROW_SPEED + lift
 	AudioManager.play_3d("force_push_release", held_trooper.global_position, -2.0)
-	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), _resolve_aim(aim_dir), 12.0, 12.0)
+	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), jedi.get_chest_position(), aim, 12.0, 12.0)
 	return release_hold(vel)
 
 

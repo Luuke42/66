@@ -1503,16 +1503,22 @@ func _tick_force_grab(delta: float) -> void:
 	else:
 		var ctrl_basis := _get_control_basis()
 		force.grab_update(_move_input, _look_input, ctrl_basis, delta)
-		if _move_input.length() >= 0.20:
-			var d_flat := _flat(ctrl_basis.x) * _move_input.x + _flat(-ctrl_basis.z) * (-_move_input.y)
-			if d_flat.length_squared() > 0.001:
-				_grab_fling_dir = d_flat.normalized()
-				_grab_fling_timer = 0.14
+		var stick_fling := _compute_grab_fling_dir(ctrl_basis)
+		if stick_fling.length_squared() > 0.001:
+			_grab_fling_dir = stick_fling
+			_grab_fling_timer = 0.14
 		else:
 			_grab_fling_timer = maxf(_grab_fling_timer - delta, 0.0)
 	if _queued_action == "push" or (ai_driven and not _grab_input and _ai_grab_throw):
 		_queued_action = ""
-		force.grab_throw(get_aim_direction())
+		var throw_dir := get_aim_direction()
+		if not ai_driven:
+			var stick_dir := _compute_grab_fling_dir(_get_control_basis())
+			if stick_dir.length_squared() > 0.001:
+				throw_dir = stick_dir
+			elif _grab_fling_timer > 0.0 and _grab_fling_dir.length_squared() > 0.001:
+				throw_dir = _grab_fling_dir
+		force.grab_throw(throw_dir)
 		_end_force_grab()
 		_start_force_cast("jedi_force_push_release")
 		if camera_rig != null:
@@ -1520,14 +1526,10 @@ func _tick_force_grab(delta: float) -> void:
 		return
 	if not _grab_input:
 		if not ai_driven:
-			var fling_flat := Vector3.ZERO
-			if _move_input.length() >= 0.20:
-				var ctrl_b := _get_control_basis()
-				fling_flat = _flat(ctrl_b.x) * _move_input.x + _flat(-ctrl_b.z) * (-_move_input.y)
-			elif _grab_fling_timer > 0.0 and _grab_fling_dir.length_squared() > 0.001:
-				fling_flat = _grab_fling_dir
-			if fling_flat.length_squared() > 0.001:
-				var fling_dir := (fling_flat.normalized() + Vector3.UP * 0.24).normalized()
+			var fling_dir := _compute_grab_fling_dir(_get_control_basis())
+			if fling_dir.length_squared() <= 0.001 and _grab_fling_timer > 0.0 and _grab_fling_dir.length_squared() > 0.001:
+				fling_dir = _grab_fling_dir
+			if fling_dir.length_squared() > 0.001:
 				force.grab_release_with_velocity(fling_dir * ForceSystem.GRAB_THROW_SPEED)
 				_end_force_grab()
 				_start_force_cast("jedi_force_push_release")
@@ -1536,6 +1538,29 @@ func _tick_force_grab(delta: float) -> void:
 				return
 		force.grab_release(Vector3.ZERO, true)
 		_end_force_grab()
+
+
+## Computes a 3D Force-Throw direction from BOTH sticks (Left Stick: lateral + forward/back;
+## Right Stick: lateral + vertical launch/floor-slam) in camera-relative space.
+func _compute_grab_fling_dir(ctrl_basis: Basis) -> Vector3:
+	var has_left := _move_input.length() >= 0.20
+	var has_right := _look_input.length() >= 0.20
+	if not has_left and not has_right:
+		return Vector3.ZERO
+	var ctrl_right := _flat(ctrl_basis.x)
+	var ctrl_fwd := _flat(-ctrl_basis.z)
+	var lat := clampf((_move_input.x if has_left else 0.0) + (_look_input.x if has_right else 0.0), -1.0, 1.0)
+	var fwd := (-_move_input.y) if has_left else 0.0
+	var horiz := ctrl_right * lat + ctrl_fwd * fwd
+	var has_right_vert := has_right and absf(_look_input.y) >= 0.20
+	if has_right_vert:
+		var vert := -_look_input.y  # Stick Up (-Y) -> +UP skyward launch; Stick Down (+Y) -> -UP floor slam
+		var fwd_assist := (0.30 if vert > 0.0 else 0.28) if horiz.length_squared() < 0.04 else 0.0
+		var v3 := horiz + ctrl_fwd * fwd_assist + Vector3.UP * vert
+		return v3.normalized() if v3.length_squared() > 0.0001 else Vector3.ZERO
+	if horiz.length_squared() <= 0.0001:
+		return Vector3.ZERO
+	return (horiz.normalized() + Vector3.UP * 0.24).normalized()
 
 
 func _end_force_grab() -> void:
@@ -1682,7 +1707,12 @@ func _tick_force_hold(delta: float) -> void:
 				_start_force_stab()
 		"push":
 			_queued_action = ""
-			force.hold_throw(get_aim_direction())
+			var hold_dir := get_aim_direction()
+			if _has_local_input():
+				var stick_hold := _compute_grab_fling_dir(_get_control_basis())
+				if stick_hold.length_squared() > 0.001:
+					hold_dir = stick_hold
+			force.hold_throw(hold_dir)
 			_start_force_cast("jedi_force_push_release")
 			if camera_rig != null:
 				camera_rig.add_shake(0.35)

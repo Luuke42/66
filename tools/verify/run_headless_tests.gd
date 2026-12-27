@@ -65,6 +65,7 @@ func _run_all() -> void:
 	await _test_v1260_aaa_seven_packages_upgrade()
 	await _test_v1270_aaa_jedi_cloth_physics()
 	await _test_v1280_coruscant_temple_aaa_map_overhaul()
+	await _test_v1281_dual_stick_force_throw_and_beethoven_music()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -5886,3 +5887,158 @@ func _test_v1280_coruscant_temple_aaa_map_overhaul() -> void:
 	game_cfg.set("match_mode", saved_match_mode)
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("temple_arena_size", saved_arena_size)
+
+
+func _test_v1281_dual_stick_force_throw_and_beethoven_music() -> void:
+	print("\n[43] v1.28.1 Dual-Stick 3D Force Throw, Close Hold Fix & Beethoven Symphony No. 7 Default Soundtrack")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Verify Beethoven Symphony No. 7 Allegretto is the default in-game soundtrack (adaptive_music_enabled == false)
+	var saved_adapt := bool(game_cfg.get("adaptive_music_enabled"))
+	game_cfg.call("reset_settings_to_defaults")
+	var default_beethoven := not bool(game_cfg.get("adaptive_music_enabled"))
+	var schema_v := int(game_cfg.get("SETTINGS_SCHEMA_VERSION"))
+	_assert(default_beethoven and schema_v >= 5,
+		"Beethoven Symphony No. 7 Allegretto is default in-game soundtrack (adaptive_music_enabled=false, schema>=5)",
+		"default_beethoven=%s schema=%d" % [str(default_beethoven), schema_v])
+	game_cfg.set("adaptive_music_enabled", saved_adapt)
+
+	# 2. Verify Right-Stick Force Throw directions (Left/Right, Up skyward launch, Down floor slam, R2 directional throw)
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(60.0, 1.0, 60.0)
+	fcol.shape = fbox
+	fcol.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi := jedi_ps.instantiate() as CharacterBody3D
+	jedi.set("is_player_controlled", true)
+	jedi.set("jedi_ai_override", false)
+	jedi.set("team", "jedi")
+	arena.add_child(jedi)
+	jedi.global_position = Vector3(0.0, 0.1, 0.0)
+	jedi.rotation = Vector3.ZERO
+
+	var tr := trooper_ps.instantiate() as CharacterBody3D
+	tr.set("is_player_controlled", false)
+	tr.set("team", "trooper")
+	arena.add_child(tr)
+	tr.add_to_group("trooper")
+	tr.add_to_group("character")
+	await physics_frame
+
+	var force_ref: Node = jedi.get_node_or_null("ForceSystem")
+	_assert(force_ref != null, "Jedi has ForceSystem for dual-stick throw tests")
+	if force_ref != null:
+		# 2a. Right Stick LEFT (-1, 0) while Left Stick is neutral -> flings violently LEFT (-X)
+		tr.global_position = Vector3(0.0, 0.1, -4.0)
+		tr.velocity = Vector3.ZERO
+		force_ref.call("restore_energy", 100.0)
+		jedi.set("_ai_grab_target", tr)
+		jedi.call("_start_force_grab")
+		jedi.set("_move_input", Vector2.ZERO)
+		jedi.set("_look_input", Vector2(-1.0, 0.0))
+		jedi.set("_grab_input", false)
+		jedi.call("_tick_force_grab", 1.0 / 60.0)
+		var v_left: Vector3 = tr.velocity
+		var flat_left := Vector3(v_left.x, 0.0, v_left.z).normalized()
+		_assert(v_left.length() >= 22.0 and flat_left.dot(Vector3.LEFT) >= 0.90,
+			"Right Stick LEFT flings grabbed Trooper violently left on Force Grip release",
+			"v=%s dot=%.2f" % [str(v_left), flat_left.dot(Vector3.LEFT)])
+
+		# Reset trooper cleanly
+		if tr.has_method("deactivate_ragdoll"):
+			tr.call("deactivate_ragdoll")
+		tr.set("_thrown_timer", 0.0)
+		tr.set("is_force_grabbed", false)
+		jedi.set("state", 0)
+
+		# 2b. Right Stick UP (0, -1) while Left Stick is neutral -> launches skyward (+Y)
+		tr.global_position = Vector3(0.0, 1.2, -4.0)
+		tr.velocity = Vector3.ZERO
+		force_ref.call("restore_energy", 100.0)
+		jedi.set("_ai_grab_target", tr)
+		jedi.call("_start_force_grab")
+		jedi.set("_move_input", Vector2.ZERO)
+		jedi.set("_look_input", Vector2(0.0, -1.0))
+		jedi.set("_grab_input", false)
+		jedi.call("_tick_force_grab", 1.0 / 60.0)
+		var v_up: Vector3 = tr.velocity
+		_assert(v_up.length() >= 22.0 and v_up.normalized().y >= 0.85,
+			"Right Stick UP launches grabbed Trooper skyward on Force Grip release",
+			"v=%s ny=%.2f" % [str(v_up), v_up.normalized().y])
+
+		if tr.has_method("deactivate_ragdoll"):
+			tr.call("deactivate_ragdoll")
+		tr.set("_thrown_timer", 0.0)
+		tr.set("is_force_grabbed", false)
+		jedi.set("state", 0)
+
+		# 2c. Right Stick DOWN (0, +1) -> slams Trooper violently downward into floor (-Y)
+		tr.global_position = Vector3(0.0, 3.0, -4.0)
+		tr.velocity = Vector3.ZERO
+		force_ref.call("restore_energy", 100.0)
+		jedi.set("_ai_grab_target", tr)
+		jedi.call("_start_force_grab")
+		jedi.set("_move_input", Vector2.ZERO)
+		jedi.set("_look_input", Vector2(0.0, 1.0))
+		jedi.set("_grab_input", false)
+		jedi.call("_tick_force_grab", 1.0 / 60.0)
+		var v_down: Vector3 = tr.velocity
+		_assert(v_down.length() >= 22.0 and v_down.normalized().y <= -0.85,
+			"Right Stick DOWN slams grabbed Trooper violently into floor on Force Grip release",
+			"v=%s ny=%.2f" % [str(v_down), v_down.normalized().y])
+
+		if tr.has_method("deactivate_ragdoll"):
+			tr.call("deactivate_ragdoll")
+		tr.set("_thrown_timer", 0.0)
+		tr.set("is_force_grabbed", false)
+		jedi.set("state", 0)
+
+		# 2d. R2 push throw during Force Grab also obeys Right Stick direction
+		tr.global_position = Vector3(0.0, 1.2, -4.0)
+		tr.velocity = Vector3.ZERO
+		force_ref.call("restore_energy", 100.0)
+		jedi.set("_ai_grab_target", tr)
+		jedi.call("_start_force_grab")
+		jedi.set("_move_input", Vector2.ZERO)
+		jedi.set("_look_input", Vector2(1.0, 0.0))
+		jedi.set("_grab_input", true)
+		jedi.set("_queued_action", "push")
+		jedi.call("_tick_force_grab", 1.0 / 60.0)
+		var v_r2: Vector3 = tr.velocity
+		var flat_r2 := Vector3(v_r2.x, 0.0, v_r2.z).normalized()
+		_assert(v_r2.length() >= 22.0 and flat_r2.dot(Vector3.RIGHT) >= 0.90,
+			"R2 Force Throw during Force Grab also obeys Right Stick directional aim",
+			"v=%s dot=%.2f" % [str(v_r2), flat_r2.dot(Vector3.RIGHT)])
+
+		# 3. Verify Force Pull Close Hold window starts cleanly with full HOLD_DURATION (2.5 s)
+		if tr.has_method("deactivate_ragdoll"):
+			tr.call("deactivate_ragdoll")
+		tr.set("_thrown_timer", 0.0)
+		tr.set("is_force_grabbed", false)
+		tr.set("is_force_held", false)
+		tr.global_position = Vector3(0.0, 0.1, -2.2)
+		tr.velocity = Vector3.ZERO
+		jedi.set("state", 0)
+		force_ref.call("restore_energy", 100.0)
+		force_ref.call("pull_execute", Vector3.FORWARD)
+		var hold_t := float(force_ref.get("hold_timer"))
+		_assert(bool(force_ref.call("is_holding")) and hold_t >= 2.4,
+			"Force Pull close-range hold initializes full 2.5s hold_timer cleanly",
+			"holding=%s hold_timer=%.2f" % [str(force_ref.call("is_holding")), hold_t])
+		force_ref.call("release_hold", Vector3.ZERO)
+
+	if tr.get("ragdoll_system") != null:
+		tr.get("ragdoll_system").call("cleanup")
+	tr.queue_free()
+	jedi.queue_free()
+	arena.queue_free()
+	await process_frame

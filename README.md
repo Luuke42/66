@@ -2,7 +2,15 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.28.0`
+**Current Version:** `1.28.1`
+
+## Highlights in `v1.28.1`
+
+- **Dual-Stick 3D Force Throw (`jedi_controller.gd`, `force_system.gd`):**
+  - Directional Force Throw on **Force Grip (`L1`) release**, **R2 Force Throw**, and **Close Force Hold (`R1` → `R2`)** now responds to **BOTH analog sticks** (Left Stick for forward/back/left/right + Right Stick for left/right, skyward upward launch, and brutal downward floor slam, plus full 3D diagonal combinations across both sticks).
+  - Restored the `2.5 s` Close Force Hold duration (`_start_hold_window`) and `cancel_push()` VFX cleanup in `force_system.gd`.
+- **Beethoven Symphony No. 7 Allegretto Restored as Default In-Game Soundtrack (`game_config.gd`, `temple_level.gd`, `main_menu.gd`, `pause_menu.gd`):**
+  - Switched the default in-game soundtrack back to **Beethoven — Symphony No. 7, II. Allegretto** (`adaptive_music_enabled = false`, raised to `-13.0 dB` in-game, with automatic `schema_version = 5` migration for existing `settings.json` installations; the optional adaptive synth score toggle remains available in Settings).
 
 ## Highlights in `v1.28.0`
 

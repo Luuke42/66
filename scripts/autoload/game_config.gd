@@ -10,7 +10,7 @@ signal gameplay_input_block_changed(blocked: bool)
 const PROFILE_PATH := "user://jedi_profile.json"
 const SETTINGS_PATH := "user://settings.json"
 const PROFILE_SCHEMA_VERSION := 2
-const SETTINGS_SCHEMA_VERSION := 4
+const SETTINGS_SCHEMA_VERSION := 5
 const DEFAULT_TROOPER_KILL_TARGET := 50
 const TOTAL_JEDI_SLOTS := 4
 const TOTAL_TROOPER_SLOTS := 28
@@ -536,7 +536,7 @@ var vsync_enabled: bool = true
 var ui_scale: float = 1.0
 var trooper_first_person: bool = false
 var dismemberment_enabled: bool = true
-var adaptive_music_enabled: bool = true
+var adaptive_music_enabled: bool = false
 var vr_hand_collision_enabled: bool = true
 var vr_saber_grip_mode: String = "persistent" # "persistent" (no button needed!) or "hold_grip"
 var vr_two_hand_mode: String = "hold"         # "hold" or "toggle"
@@ -851,6 +851,10 @@ func load_settings() -> void:
 		if trooper_count == 4:
 			trooper_count = DEFAULT_TROOPER_COUNT
 		migrated = true
+	if loaded_ver < 5:
+		# v1.28.1: Restore Beethoven Symphony No. 7 Allegretto as the default in-game soundtrack.
+		adaptive_music_enabled = false
+		migrated = true
 	_clamp_settings()
 	if migrated:
 		save_settings()
@@ -872,7 +876,7 @@ func reset_settings_to_defaults() -> void:
 	ui_scale = 1.0
 	trooper_first_person = false
 	dismemberment_enabled = true
-	adaptive_music_enabled = true
+	adaptive_music_enabled = false
 	vr_hand_collision_enabled = true
 	vr_saber_grip_mode = "persistent"
 	vr_two_hand_mode = "hold"
