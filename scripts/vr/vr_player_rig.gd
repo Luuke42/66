@@ -47,6 +47,12 @@ var saber_handler: VRLightsaberHandler = null
 var tk_handler: VRTelekinesisHandler = null
 var wall_cover_handler: VRWallCoverHandler = null
 var blaster_vraf_handler: VRBlasterVRAFHandler = null
+var physical_grab_handler: VRPhysicalGrabHandler = null
+var left_hand_collider: VRPhysicalHandCollider = null
+var right_hand_collider: VRPhysicalHandCollider = null
+var _resolved_left_hand_xf: Transform3D = Transform3D.IDENTITY
+var _resolved_right_hand_xf: Transform3D = Transform3D.IDENTITY
+var _has_resolved_hands: bool = false
 
 var bound_character: CharacterBase = null
 var _snap_cd: float = 0.0
@@ -80,6 +86,10 @@ func _exit_tree() -> void:
 	if XRManager.recenter_requested.is_connected(_on_recenter_requested):
 		XRManager.recenter_requested.disconnect(_on_recenter_requested)
 	unbind()
+	if left_hand_collider != null and is_instance_valid(left_hand_collider):
+		left_hand_collider.teardown()
+	if right_hand_collider != null and is_instance_valid(right_hand_collider):
+		right_hand_collider.teardown()
 	if xr_origin != null:
 		XRManager.clear_rig_nodes(xr_origin)
 
@@ -167,6 +177,16 @@ func _build_rig() -> void:
 	left_weapon_mount.add_to_group("fpv_visible")
 	left_grip_ctrl.add_child(left_weapon_mount)
 
+	left_hand_collider = VRPhysicalHandCollider.new()
+	left_hand_collider.name = "LeftHandCollider"
+	add_child(left_hand_collider)
+	left_hand_collider.setup("left")
+
+	right_hand_collider = VRPhysicalHandCollider.new()
+	right_hand_collider.name = "RightHandCollider"
+	add_child(right_hand_collider)
+	right_hand_collider.setup("right")
+
 	_head_sphere = SphereShape3D.new()
 	_head_sphere.radius = HEAD_WALL_RADIUS
 	_head_query = PhysicsShapeQueryParameters3D.new()
@@ -241,8 +261,7 @@ func get_right_controller() -> XRController3D:
 
 
 func is_vr_jump_held() -> bool:
-	var dom := get_dominant_controller()
-	return dom != null and dom.is_button_pressed("by_button")
+	return GameConfig.is_vr_action_down("vr_jump", left_ctrl, right_ctrl, get_dominant_hand_name(), 0.55)
 
 
 func is_two_handing() -> bool:
@@ -301,9 +320,15 @@ func bind_to_character(actor: CharacterBase) -> void:
 	var off_name := get_off_hand_name()
 	var dom_grip := get_dominant_grip_controller()
 	var off_grip := get_off_grip_controller()
+	var dom_aim := get_dominant_controller()
 	var off_aim := get_off_controller()
 	var off_vis := get_off_hand_visual()
 	var dom_mount := get_right_weapon_mount()
+
+	physical_grab_handler = VRPhysicalGrabHandler.new()
+	physical_grab_handler.name = "VRPhysicalGrabHandler"
+	add_child(physical_grab_handler)
+	physical_grab_handler.setup(actor, off_grip, xr_origin, off_vis, off_name, dom_name)
 
 	if actor is JediController:
 		var jc := actor as JediController
@@ -312,11 +337,13 @@ func bind_to_character(actor: CharacterBase) -> void:
 		saber_handler.name = "VRLightsaberHandler"
 		add_child(saber_handler)
 		saber_handler.setup(jc, dom_grip, off_grip, dom_mount, xr_origin, dom_name, off_vis, xr_camera)
+		physical_grab_handler.saber_handler = saber_handler
 		tk_handler = VRTelekinesisHandler.new()
 		tk_handler.name = "VRTelekinesisHandler"
 		tk_handler.saber_handler = saber_handler
+		tk_handler.physical_grab_handler = physical_grab_handler
 		add_child(tk_handler)
-		tk_handler.setup(jc, off_aim, xr_camera, xr_origin, off_grip, off_name, off_vis)
+		tk_handler.setup(jc, off_aim, xr_camera, xr_origin, off_grip, off_name, off_vis, dom_aim)
 	elif actor is TrooperController:
 		var tc := actor as TrooperController
 		tc.set_vr_rig(self)
@@ -328,6 +355,13 @@ func bind_to_character(actor: CharacterBase) -> void:
 		blaster_vraf_handler.name = "VRBlasterVRAFHandler"
 		add_child(blaster_vraf_handler)
 		blaster_vraf_handler.setup(tc, dom_grip, off_grip, off_aim, xr_camera, xr_origin, dom_name, off_vis)
+		physical_grab_handler.blaster_vraf_handler = blaster_vraf_handler
+
+	_has_resolved_hands = false
+	if left_hand_collider != null and left_grip_ctrl != null and left_grip_ctrl.is_inside_tree():
+		left_hand_collider.reset_to(left_grip_ctrl.global_transform)
+	if right_hand_collider != null and right_grip_ctrl != null and right_grip_ctrl.is_inside_tree():
+		right_hand_collider.reset_to(right_grip_ctrl.global_transform)
 
 
 func unbind() -> void:
@@ -353,6 +387,11 @@ func unbind() -> void:
 		blaster_vraf_handler.teardown()
 		blaster_vraf_handler.queue_free()
 	blaster_vraf_handler = null
+	if physical_grab_handler != null and is_instance_valid(physical_grab_handler):
+		physical_grab_handler.teardown()
+		physical_grab_handler.queue_free()
+	physical_grab_handler = null
+	_has_resolved_hands = false
 	if bound_character != null and is_instance_valid(bound_character):
 		if bound_character.has_method("set_vr_rig"):
 			bound_character.call("set_vr_rig", null)
@@ -374,8 +413,7 @@ func get_move_input_world() -> Vector3:
 
 
 func is_right_trigger_pressed() -> bool:
-	var dom := get_dominant_controller()
-	return dom != null and dom.get_float("trigger") >= 0.55
+	return GameConfig.is_vr_action_down("vr_blaster_fire", left_ctrl, right_ctrl, get_dominant_hand_name(), 0.55)
 
 
 func _on_left_ctrl_btn(btn_name: String) -> void:
@@ -387,42 +425,45 @@ func _on_right_ctrl_btn(btn_name: String) -> void:
 
 
 func _handle_ctrl_btn(side: String, btn_name: String) -> void:
-	var is_dom := (side == get_dominant_hand_name())
-	if btn_name == "menu_button" or (btn_name == "by_button" and not is_dom):
+	var dom := get_dominant_hand_name()
+	if btn_name == "menu_button" or GameConfig.matches_vr_button("vr_pause_menu", side, btn_name, dom):
 		var pm := get_tree().get_first_node_in_group("pause_menu")
 		if pm != null and pm.has_method("toggle_pause"):
 			pm.call("toggle_pause")
 		return
 	if _input_blocked() or bound_character == null or bound_character.is_dead:
 		return
-	if btn_name == "primary_click":
-		if side == "left":
-			bound_character.is_sprinting = not bound_character.is_sprinting
-		elif bound_character is TrooperController:
-			(bound_character as TrooperController).vr_toggle_crouch()
+	if GameConfig.matches_vr_button("vr_sprint_toggle", side, btn_name, dom):
+		bound_character.is_sprinting = not bound_character.is_sprinting
 		return
-	if not is_dom:
-		if btn_name == "ax_button" and bound_character is TrooperController:
-			(bound_character as TrooperController).toggle_weapon()
-			XRManager.trigger_haptic(get_dominant_hand_name(), 0.35, 0.06, 175.0)
+	if GameConfig.matches_vr_button("vr_crouch_toggle", side, btn_name, dom) and bound_character is TrooperController:
+		(bound_character as TrooperController).vr_toggle_crouch()
 		return
-	if btn_name == "by_button":
-		if bound_character is JediController:
+	if bound_character is TrooperController:
+		var tc_b := bound_character as TrooperController
+		if GameConfig.matches_vr_button("vr_blaster_swap", side, btn_name, dom):
+			tc_b.toggle_weapon()
+			XRManager.trigger_haptic(dom, 0.35, 0.06, 175.0)
+			return
+		if GameConfig.matches_vr_button("vr_flashlight", side, btn_name, dom):
+			tc_b.toggle_flashlight()
+			return
+		if GameConfig.matches_vr_button("vr_blaster_cool", side, btn_name, dom) and tc_b.has_method("is_weapon_overheated") and bool(tc_b.call("is_weapon_overheated")):
+			var cool_res := str(tc_b.call("try_cooling_flush"))
+			if cool_res == "gold":
+				XRManager.trigger_haptic(dom, 0.72, 0.14, 240.0)
+			elif cool_res == "blue":
+				XRManager.trigger_haptic(dom, 0.52, 0.08, 200.0)
+			elif cool_res == "fail":
+				XRManager.trigger_haptic(dom, 0.65, 0.12, 95.0)
+			return
+		if GameConfig.matches_vr_button("vr_jump", side, btn_name, dom):
+			tc_b.vr_trigger_hop()
+			return
+	elif bound_character is JediController:
+		if GameConfig.matches_vr_button("vr_jump", side, btn_name, dom):
 			(bound_character as JediController).vr_trigger_jump()
-		elif bound_character is TrooperController:
-			var tc_b := bound_character as TrooperController
-			if tc_b.has_method("is_weapon_overheated") and bool(tc_b.call("is_weapon_overheated")):
-				var cool_res := str(tc_b.call("try_cooling_flush"))
-				if cool_res == "gold":
-					XRManager.trigger_haptic(get_dominant_hand_name(), 0.72, 0.14, 240.0)
-				elif cool_res == "blue":
-					XRManager.trigger_haptic(get_dominant_hand_name(), 0.52, 0.08, 200.0)
-				elif cool_res == "fail":
-					XRManager.trigger_haptic(get_dominant_hand_name(), 0.65, 0.12, 95.0)
-			else:
-				tc_b.vr_trigger_hop()
-	elif btn_name == "ax_button" and bound_character is TrooperController:
-		(bound_character as TrooperController).toggle_flashlight()
+			return
 
 
 func _input_blocked() -> bool:
@@ -470,11 +511,32 @@ func _physics_process(delta: float) -> void:
 		_dom_trigger_prev = false
 		return
 
-	# Dominant trigger edge on Jedi -> Force Dash / Dodge
-	var trig_now := is_right_trigger_pressed()
+	# Dominant trigger (or rebound VR Dodge input) on Jedi -> Force Dash / Dodge
+	var trig_now := GameConfig.is_vr_action_down("vr_jedi_dodge", left_ctrl, right_ctrl, get_dominant_hand_name(), 0.55)
 	if trig_now and not _dom_trigger_prev and bound_character is JediController and not bound_character.is_dead:
 		(bound_character as JediController).vr_trigger_dodge(get_move_input_world())
 	_dom_trigger_prev = trig_now
+
+	# Step swept physical VR hand collision (prevents hands clipping through Temple walls & props!)
+	var world_phys := get_world_3d()
+	var space_phys := world_phys.direct_space_state if world_phys != null else null
+	var excl_rids: Array[RID] = [bound_character.get_rid()]
+	if physical_grab_handler != null and is_instance_valid(physical_grab_handler):
+		var held_rid := physical_grab_handler.get_held_prop_rid()
+		if held_rid.is_valid():
+			excl_rids.append(held_rid)
+	var col_on := GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active()
+	if left_hand_collider != null and left_grip_ctrl != null and left_grip_ctrl.is_inside_tree():
+		_resolved_left_hand_xf = left_hand_collider.step_hand(left_grip_ctrl.global_transform, space_phys, excl_rids, delta, col_on)
+		_has_resolved_hands = true
+	if right_hand_collider != null and right_grip_ctrl != null and right_grip_ctrl.is_inside_tree():
+		_resolved_right_hand_xf = right_hand_collider.step_hand(right_grip_ctrl.global_transform, space_phys, excl_rids, delta, col_on)
+		_has_resolved_hands = true
+	if physical_grab_handler != null and is_instance_valid(physical_grab_handler):
+		if _has_resolved_hands:
+			var off_res := _resolved_right_hand_xf.origin if get_dominant_hand_name() == "left" else _resolved_left_hand_xf.origin
+			physical_grab_handler.set_resolved_hand_pos(off_res)
+		physical_grab_handler.step_grab(delta, left_ctrl, right_ctrl)
 
 	_snap_cd = maxf(0.0, _snap_cd - delta)
 	var turn_vec := right_ctrl.get_vector2("primary") if right_ctrl != null else Vector2.ZERO
@@ -598,24 +660,66 @@ func _update_hands_and_hud() -> void:
 	var rg := right_ctrl.get_float("grip")
 	var rt := right_ctrl.get_float("trigger")
 	var is_jedi := bound_character is JediController
-	left_hand_vis.set_grip_pose(lg, lt, dom_name == "left")
-	right_hand_vis.set_grip_pose(rg, rt, dom_name == "right")
-
-	# Visual off-hand locking onto saber pommel, DC-15S forend, or cover wall anchor.
-	var holding_det := blaster_vraf_handler != null and is_instance_valid(blaster_vraf_handler) and blaster_vraf_handler.is_holding_detonator()
+	var dom_vis := get_dominant_hand_visual()
 	var off_vis := get_off_hand_visual()
+	var holding_saber := is_jedi and (saber_handler == null or not saber_handler.is_holstered)
+	var holding_det := blaster_vraf_handler != null and is_instance_valid(blaster_vraf_handler) and blaster_vraf_handler.is_holding_detonator()
+	var phys_holding := physical_grab_handler != null and is_instance_valid(physical_grab_handler) and physical_grab_handler.is_holding()
+	var two_hand_saber := saber_handler != null and is_instance_valid(saber_handler) and saber_handler.is_two_handed and saber_handler.saber != null
+	var two_hand_blaster := bound_character is TrooperController and (bound_character as TrooperController).is_vr_two_handed()
+
+	# Dominant hand pose: persistent tightly wrapped saber grip (NO button holding required!) or crisp blaster trigger grip
+	if dom_vis != null:
+		if holding_saber:
+			dom_vis.set_fpv_pose_mode("none")
+			dom_vis.set_force_pose("saber_grip")
+		elif not is_jedi:
+			dom_vis.set_force_pose("none")
+			dom_vis.set_fpv_pose_mode("pistol_grip")
+		else:
+			dom_vis.set_fpv_pose_mode("none")
+			dom_vis.set_force_pose("none")
+
+	# Off-hand pose priority: 2H Saber Pommel -> Direct Physical Grab -> Thermal Detonator -> Blaster Forend -> Telekinesis/Free
+	if off_vis != null:
+		if two_hand_saber:
+			off_vis.set_fpv_pose_mode("none")
+			off_vis.set_force_pose("saber_two_hand_off")
+		elif phys_holding:
+			off_vis.set_fpv_pose_mode("none")
+			off_vis.set_force_pose("physical_grab")
+		elif holding_det:
+			off_vis.set_fpv_pose_mode("none")
+			off_vis.set_force_pose("grenade_hold")
+		elif two_hand_blaster:
+			off_vis.set_force_pose("none")
+			off_vis.set_fpv_pose_mode("forend_cradle")
+		else:
+			off_vis.set_fpv_pose_mode("none")
+
+	left_hand_vis.set_grip_pose(lg, lt, (dom_name == "left" and (holding_saber or not is_jedi)))
+	right_hand_vis.set_grip_pose(rg, rt, (dom_name == "right" and (holding_saber or not is_jedi)))
+
+	# Apply swept physical wall/prop collision transforms to BOTH hands (zero wall clipping!)
+	if _has_resolved_hands and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active():
+		left_hand_vis.global_transform = _resolved_left_hand_xf
+		right_hand_vis.global_transform = _resolved_right_hand_xf
+	else:
+		if dom_vis != null:
+			dom_vis.transform = Transform3D.IDENTITY
+
+	# Visual off-hand locking onto 2-handed saber pommel (BOTH position & hilt rotation!), DC-15S forend, or cover wall anchor.
 	if off_vis != null:
 		if holding_det:
-			off_vis.transform = Transform3D.IDENTITY
-		elif saber_handler != null and is_instance_valid(saber_handler) and saber_handler.is_two_handed and saber_handler.saber != null:
-			var sb := saber_handler.saber
-			var pommel := sb.global_position - sb.global_basis.y * 0.12
-			off_vis.global_position = pommel
-		elif bound_character is TrooperController and (bound_character as TrooperController).is_vr_two_handed():
+			if not (_has_resolved_hands and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active()):
+				off_vis.transform = Transform3D.IDENTITY
+		elif two_hand_saber:
+			off_vis.global_transform = saber_handler.get_two_hand_off_palm_transform()
+		elif two_hand_blaster:
 			off_vis.global_position = (bound_character as TrooperController).get_dc15s_forend_world_pos()
 		elif wall_cover_handler != null and is_instance_valid(wall_cover_handler) and wall_cover_handler.is_anchored():
 			off_vis.global_transform = wall_cover_handler.get_anchor_world_transform()
-		else:
+		elif not (_has_resolved_hands and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active()):
 			off_vis.transform = Transform3D.IDENTITY
 
 	var hp_ratio := bound_character.health / maxf(1.0, bound_character.max_health)

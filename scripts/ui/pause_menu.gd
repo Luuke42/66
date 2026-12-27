@@ -49,6 +49,11 @@ var _set_sld_scale: HSlider
 var _set_chk_invert: CheckButton
 var _set_chk_vsync: CheckButton
 var _set_chk_trooper_fpv: CheckButton
+var _set_chk_dismember: CheckButton
+var _set_chk_vr_hand_col: CheckButton
+var _controls_rebind_panel: ControlsRebindPanel = null
+var _btn_vr_saber_hold: Button
+var _btn_vr_two_hand: Button
 var _style_cache: Dictionary = {}
 var _vr_box: VBoxContainer
 var _mp_info_lbl: Label
@@ -142,6 +147,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _is_open and (_controls_card.visible or (is_instance_valid(_settings_card) and _settings_card.visible)):
+		if _controls_card.visible and _controls_rebind_panel != null and _controls_rebind_panel.is_capturing():
+			_controls_rebind_panel.cancel_capture()
+			get_viewport().set_input_as_handled()
+			return
 		if is_instance_valid(_settings_card) and _settings_card.visible:
 			GameConfig.save_settings()
 		_show_main_pause_card()
@@ -290,7 +299,7 @@ func _build_pause_card() -> void:
 	_btn_settings.pressed.connect(_show_settings_card)
 	vbox.add_child(_btn_settings)
 
-	_btn_controls = _make_menu_btn("Controls Reference", COL_BLUE_501)
+	_btn_controls = _make_menu_btn("Controls & Keybindings", COL_BLUE_501)
 	_btn_controls.pressed.connect(_show_controls_card)
 	vbox.add_child(_btn_controls)
 
@@ -340,6 +349,14 @@ func _build_pause_card() -> void:
 	_btn_vr_vig.pressed.connect(_on_toggle_vr_vignette)
 	_vr_box.add_child(_btn_vr_vig)
 
+	_btn_vr_saber_hold = _make_menu_btn("Saber Hold: %s" % ("PERSISTENT" if GameConfig.vr_saber_grip_mode == "persistent" else "HOLD GRIP"), COL_GOLD)
+	_btn_vr_saber_hold.pressed.connect(_on_toggle_vr_saber_hold)
+	_vr_box.add_child(_btn_vr_saber_hold)
+
+	_btn_vr_two_hand = _make_menu_btn("2H Saber: %s" % ("TOGGLE" if GameConfig.vr_two_hand_mode == "toggle" else "HOLD OFF-GRIP"), COL_CYAN)
+	_btn_vr_two_hand.pressed.connect(_on_toggle_vr_two_hand)
+	_vr_box.add_child(_btn_vr_two_hand)
+
 	_btn_vr_recenter = _make_menu_btn("Recenter View", COL_GOLD_DIM)
 	_btn_vr_recenter.pressed.connect(func(): XRManager.recenter_view())
 	_vr_box.add_child(_btn_vr_recenter)
@@ -386,7 +403,7 @@ func _build_controls_reference_card() -> void:
 	outer.add_child(head)
 
 	var title := Label.new()
-	title.text = "CONTROLS REFERENCE  —  DUALSHOCK 4 & KEYBOARD / MOUSE"
+	title.text = "CONTROLS & KEYBINDINGS  —  KB/MOUSE · GAMEPAD · VR"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 18)
 	title.add_theme_color_override("font_color", COL_GOLD)
@@ -399,86 +416,18 @@ func _build_controls_reference_card() -> void:
 
 	outer.add_child(_make_divider())
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	outer.add_child(scroll)
-
-	var cols := HBoxContainer.new()
-	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cols.add_theme_constant_override("separation", 26)
-	scroll.add_child(cols)
-
-	var left_col := VBoxContainer.new()
-	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_col.add_theme_constant_override("separation", 6)
-	cols.add_child(left_col)
-
-	var right_col := VBoxContainer.new()
-	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_col.add_theme_constant_override("separation", 6)
-	cols.add_child(right_col)
-
-	_add_control_table(left_col, "SHARED CONTROLS", COL_CYAN, [
-		["Move", "Left Stick", "WASD"],
-		["Look", "Right Stick", "Mouse"],
-		["Sprint Toggle", "L3 (Left Stick Click)", "Left Shift"],
-		["Center Camera", "R3 (Right Stick Click)", "C"],
-		["Switch Jedi / Clone (Debug Hangar)", "D-Pad Left / Select", "Tab"],
-		["Pause / Controls", "Options", "Escape"],
-	])
-
-	left_col.add_child(_make_divider())
-
-	_add_control_table(left_col, "JEDI CONTROLS (THIRD-PERSON)", COL_GOLD, [
-		["Force Jump (hold higher)", "X (Cross)", "Space"],
-		["Light Attack (3 hits to kill)", "Square", "Left Mouse Button"],
-		["Heavy Attack (1 hit to kill)", "Triangle", "Q"],
-		["Dodge (directional i-frames)", "Circle", "Left Alt"],
-		["Defend / Timed Perfect Deflect", "L2", "RMB (hold) / E"],
-		["Force Grab (hold; push dir + release = fling)", "L1", "F (hold + WASD release)"],
-		["Force Push (hold to charge)", "R2", "G (hold/release)"],
-		["Force Pull (near -> Hold -> Stab/Throw)", "R1", "R"],
-		["Ignite / Retract Lightsaber", "D-Pad Up", "T"],
-	])
-
-	_add_control_table(right_col, "CLONE TROOPER CONTROLS (TPV / FPV)", COL_BLUE_501, [
-		["Toggle First / Third Person", "D-Pad Down", "V"],
-		["Aim / Zoom", "L2", "Right Mouse Button"],
-		["Fire Blaster (DC-15S / DC-17)", "R2", "Left Mouse Button"],
-		["Vent / Active Cooling (Blue & Gold)", "Square (overheat) / D-Pad Up", "R"],
-		["Switch Weapon (DC-15S / DC-17)", "L1 / D-Pad Right", "Q (or 1 / 2)"],
-		["Take Cover (Division-style)", "R1", "E"],
-		["Vault Low / Climb Tall (up to 2m)", "X (Cross)", "Space"],
-		["Dodge Roll (tap) / Crouch (hold >= 0.25s)", "Circle", "Alt (roll) / Ctrl (crouch)"],
-		["Melee Bash", "Square", "F"],
-		["Toggle Tactical Flashlight", "Triangle", "T"],
-	])
-
-	right_col.add_child(_make_divider())
-
-	var deflect_note := Label.new()
-	deflect_note.text = "Blaster Deflect Rule:\n• Holding L2 forces defensive walk speed and deflects frontal blaster bolts at safe non-lethal angles.\n• Pressing L2 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the Trooper who fired it."
-	deflect_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	deflect_note.add_theme_font_size_override("font_size", 12)
-	deflect_note.add_theme_color_override("font_color", COL_MUTED)
-	right_col.add_child(deflect_note)
+	_controls_rebind_panel = ControlsRebindPanel.new()
+	_controls_rebind_panel.name = "ControlsRebindPanel"
+	_controls_rebind_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_controls_rebind_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer.add_child(_controls_rebind_panel)
 
 	_lbl_controls_match_note = Label.new()
-	_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
+	_lbl_controls_match_note.text = "Match Rules: 4 Jedi vs %d 501st Clone Troopers · First to %d kills" % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_lbl_controls_match_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_controls_match_note.add_theme_font_size_override("font_size", 12)
+	_lbl_controls_match_note.add_theme_font_size_override("font_size", 11)
 	_lbl_controls_match_note.add_theme_color_override("font_color", COL_MUTED)
-	right_col.add_child(_lbl_controls_match_note)
-
-	left_col.add_child(_make_divider())
-	_add_control_table(left_col, "VR CONTROLS (OPENXR / META QUEST 3)", COL_GOLD, [
-		["Move / Turn", "Left Stick / Right Stick", "Menu: Left Y / Menu"],
-		["Ignite Saber / Flashlight", "Dominant A", "Swap Pistol: Off-Hand X"],
-		["Force Jump / Vault Hop", "Dominant B", "Sprint: Left Stick Click"],
-		["Force Dash (Jedi) / Fire (Clone)", "Dominant Trigger", "Crouch: Right Stick Click"],
-		["2H Grip / Wall Cover Anchor", "Off-Hand Grip", "Swing >=2.2 / 4.0 m/s"],
-		["Telekinesis / Pull->Throw", "Off-Hand Grip + Trigger", "Cross-Body Flick Deflect"],
-	])
+	outer.add_child(_lbl_controls_match_note)
 
 
 func _add_control_table(parent: VBoxContainer, title: String, accent: Color, rows: Array) -> void:
@@ -658,6 +607,16 @@ func _build_settings_card() -> void:
 	_set_chk_trooper_fpv.toggled.connect(func(on: bool): GameConfig.trooper_first_person = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_trooper_fpv)
 
+	_set_chk_dismember = CheckButton.new()
+	_set_chk_dismember.text = "Lightsaber Dismemberment (Exact Slash Plane)"
+	_set_chk_dismember.toggled.connect(func(on: bool): GameConfig.dismemberment_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_dismember)
+
+	_set_chk_vr_hand_col = CheckButton.new()
+	_set_chk_vr_hand_col.text = "VR Physical Hand Wall & Object Collision"
+	_set_chk_vr_hand_col.toggled.connect(func(on: bool): GameConfig.vr_hand_collision_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_vr_hand_col)
+
 	var btn_reset := _make_menu_btn("Reset Defaults", COL_GOLD_DIM)
 	btn_reset.pressed.connect(func():
 		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
@@ -759,6 +718,10 @@ func _refresh_settings_ui() -> void:
 		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
 	if is_instance_valid(_set_chk_trooper_fpv):
 		_set_chk_trooper_fpv.set_pressed_no_signal(GameConfig.trooper_first_person)
+	if is_instance_valid(_set_chk_dismember):
+		_set_chk_dismember.set_pressed_no_signal(GameConfig.dismemberment_enabled)
+	if is_instance_valid(_set_chk_vr_hand_col):
+		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
 
 
 func _refresh_vr_settings_ui() -> void:
@@ -770,6 +733,10 @@ func _refresh_vr_settings_ui() -> void:
 		_btn_vr_hand.text = "Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper()
 	if is_instance_valid(_btn_vr_vig):
 		_btn_vr_vig.text = "Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF")
+	if is_instance_valid(_btn_vr_saber_hold):
+		_btn_vr_saber_hold.text = "Saber Hold: %s" % ("PERSISTENT" if GameConfig.vr_saber_grip_mode == "persistent" else "HOLD GRIP")
+	if is_instance_valid(_btn_vr_two_hand):
+		_btn_vr_two_hand.text = "2H Saber: %s" % ("TOGGLE" if GameConfig.vr_two_hand_mode == "toggle" else "HOLD OFF-GRIP")
 	if is_instance_valid(_sld_vr_height):
 		_sld_vr_height.set_value_no_signal(GameConfig.vr_height_offset)
 	if is_instance_valid(_lbl_vr_height):
@@ -805,13 +772,27 @@ func _on_toggle_vr_vignette() -> void:
 	_refresh_vr_settings_ui()
 
 
+func _on_toggle_vr_saber_hold() -> void:
+	GameConfig.vr_saber_grip_mode = "hold_grip" if GameConfig.vr_saber_grip_mode == "persistent" else "persistent"
+	GameConfig.save_settings()
+	_refresh_vr_settings_ui()
+
+
+func _on_toggle_vr_two_hand() -> void:
+	GameConfig.vr_two_hand_mode = "toggle" if GameConfig.vr_two_hand_mode == "hold" else "hold"
+	GameConfig.save_settings()
+	_refresh_vr_settings_ui()
+
+
 func _show_controls_card() -> void:
 	_menu_card.visible = false
 	if is_instance_valid(_settings_card):
 		_settings_card.visible = false
 	if is_instance_valid(_lbl_controls_match_note):
-		_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
+		_lbl_controls_match_note.text = "Match Rules: 4 Jedi vs %d 501st Clone Troopers · First to %d kills" % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_controls_card.visible = true
+	if is_instance_valid(_controls_rebind_panel):
+		_controls_rebind_panel.refresh()
 	if is_instance_valid(_btn_controls_back):
 		_btn_controls_back.grab_focus()
 

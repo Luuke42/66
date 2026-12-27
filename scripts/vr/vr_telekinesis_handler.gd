@@ -45,6 +45,10 @@ var hand_vis: VRHandVisual = null
 var xr_cam: XRCamera3D = null
 var xr_origin: XROrigin3D = null
 var saber_handler: VRLightsaberHandler = null
+var physical_grab_handler: VRPhysicalGrabHandler = null
+var _all_left_ctrl: XRController3D = null
+var _all_right_ctrl: XRController3D = null
+var _dom_side: String = "right"
 
 var highlighted_target: Node3D = null
 var _prev_highlighted: Node3D = null
@@ -74,12 +78,15 @@ var _has_prev_hand_basis: bool = false
 var _spin_rpc_cd: float = 0.0
 
 
-func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D, grip_c: XRController3D = null, side: String = "left", vis: VRHandVisual = null) -> void:
+func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D, grip_c: XRController3D = null, side: String = "left", vis: VRHandVisual = null, dom_aim_c: XRController3D = null) -> void:
 	jedi = jedi_node
 	force = jedi_node.force if jedi_node != null else null
 	left_ctrl = left_c
 	left_grip_ctrl = grip_c if grip_c != null else left_c
 	hand_side = side
+	_dom_side = "right" if side == "left" else "left"
+	_all_left_ctrl = left_c if side == "left" else dom_aim_c
+	_all_right_ctrl = dom_aim_c if side == "left" else left_c
 	hand_vis = vis
 	xr_cam = cam
 	xr_origin = origin
@@ -87,11 +94,16 @@ func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, o
 	_build_tether()
 	if left_ctrl != null and not left_ctrl.button_pressed.is_connected(_on_left_button_pressed):
 		left_ctrl.button_pressed.connect(_on_left_button_pressed)
+	if dom_aim_c != null and not dom_aim_c.button_pressed.is_connected(_on_dom_button_pressed):
+		dom_aim_c.button_pressed.connect(_on_dom_button_pressed)
 
 
 func teardown() -> void:
 	if left_ctrl != null and is_instance_valid(left_ctrl) and left_ctrl.button_pressed.is_connected(_on_left_button_pressed):
 		left_ctrl.button_pressed.disconnect(_on_left_button_pressed)
+	var dom_c := _all_right_ctrl if _dom_side == "right" else _all_left_ctrl
+	if dom_c != null and is_instance_valid(dom_c) and dom_c.button_pressed.is_connected(_on_dom_button_pressed):
+		dom_c.button_pressed.disconnect(_on_dom_button_pressed)
 	if _halo_mesh != null and is_instance_valid(_halo_mesh):
 		_halo_mesh.visible = false
 	if _tether_mesh != null and is_instance_valid(_tether_mesh):
@@ -152,9 +164,17 @@ func _input_blocked() -> bool:
 
 
 func _on_left_button_pressed(btn_name: String) -> void:
-	if btn_name != "ax_button" or _input_blocked():
+	_handle_pull_button(hand_side, btn_name)
+
+
+func _on_dom_button_pressed(btn_name: String) -> void:
+	_handle_pull_button(_dom_side, btn_name)
+
+
+func _handle_pull_button(side: String, btn_name: String) -> void:
+	if _input_blocked() or jedi == null or jedi.is_dead or force == null:
 		return
-	if jedi == null or jedi.is_dead or force == null:
+	if not GameConfig.matches_vr_button("vr_force_pull", side, btn_name, _dom_side):
 		return
 	var aim := _get_blended_aim()
 	var pulled := force.pull_execute(aim)
@@ -232,9 +252,17 @@ func _physics_process(delta: float) -> void:
 		_prev_hand_basis = cur_b
 		_has_prev_hand_basis = true
 
-	var grip_now: bool = (left_ctrl.get_float("grip") if left_ctrl.has_method("get_float") else 0.0) >= GRIP_THRESHOLD
-	var trig_now: bool = (left_ctrl.get_float("trigger") if left_ctrl.has_method("get_float") else 0.0) >= TRIGGER_THRESHOLD
+	var grip_now: bool = GameConfig.is_vr_action_down("vr_force_grab", _all_left_ctrl, _all_right_ctrl, _dom_side, GRIP_THRESHOLD)
+	var trig_now: bool = GameConfig.is_vr_action_down("vr_force_push", _all_left_ctrl, _all_right_ctrl, _dom_side, TRIGGER_THRESHOLD)
+	var direct_phys_active := physical_grab_handler != null and is_instance_valid(physical_grab_handler) and physical_grab_handler.has_touch_target()
 	var aim := _get_blended_aim()
+
+	if direct_phys_active and not force.is_grabbing():
+		_update_halo(null, false)
+		_update_tether(null, false)
+		_grip_held_prev = grip_now
+		_trigger_held_prev = trig_now
+		return
 
 	if force.is_holding() and not force.is_grabbing():
 		var held := force.get_held_trooper()

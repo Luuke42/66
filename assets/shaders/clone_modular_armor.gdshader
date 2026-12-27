@@ -36,6 +36,21 @@ uniform float legs_is_shiny = 0.0;
 uniform float wear_strength : hint_range(0.0, 1.0) = 0.44;
 uniform float normal_scale : hint_range(0.0, 2.0) = 1.0;
 
+// Optional v1.24.0 Exact-Plane Lightsaber Dismemberment + Molten Cauterization Rim (zero-cost when inactive)
+uniform float dismember_active = 0.0;
+uniform vec3 dismember_origin = vec3(0.0);
+uniform vec3 dismember_normal = vec3(0.0, 1.0, 0.0);
+uniform float dismember_side = -1.0;
+uniform float dismember_radius = 2.5;
+uniform float dismember_heat : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 dismember_blade_col : source_color = vec3(0.25, 0.68, 1.0);
+
+varying vec3 v_dismember_world;
+
+void vertex() {
+	v_dismember_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
 float sample_pattern(sampler2D ma, sampler2D mb, sampler2D mc, vec2 uv, int pat) {
 	if (pat <= 0) {
 		return 0.0;
@@ -140,4 +155,33 @@ void fragment() {
 	CLEARCOAT_ROUGHNESS = final_coat_rough;
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
 	NORMAL_MAP_DEPTH = normal_scale;
+
+	if (dismember_active > 0.5) {
+		vec3 dn = normalize(dismember_normal);
+		vec3 rel = v_dismember_world - dismember_origin;
+		float signed_d = dot(rel, dn);
+		float radial_d = length(rel - dn * signed_d);
+		bool in_zone = radial_d <= dismember_radius && abs(signed_d) <= 1.25;
+		if (dismember_side < 0.0) {
+			if (in_zone && signed_d > 0.0) {
+				discard;
+			}
+		} else {
+			if (!in_zone || signed_d < 0.0) {
+				discard;
+			}
+		}
+		float edge_d = abs(signed_d);
+		if (in_zone && edge_d < 0.044) {
+			float char_t = 1.0 - smoothstep(0.010, 0.044, edge_d);
+			ALBEDO = mix(ALBEDO, vec3(0.032, 0.024, 0.022), char_t * 0.94);
+			ROUGHNESS = mix(ROUGHNESS, 0.92, char_t);
+			CLEARCOAT = mix(CLEARCOAT, 0.0, char_t);
+			float hot_rim = (1.0 - smoothstep(0.0, 0.022, edge_d)) * dismember_heat;
+			float core_white = (1.0 - smoothstep(0.0, 0.0065, edge_d)) * dismember_heat;
+			vec3 ember = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.88, 0.54), core_white);
+			ember = mix(ember, dismember_blade_col * 1.35, core_white * 0.24);
+			EMISSION = ember * (hot_rim * 5.0 + core_white * 4.4);
+		}
+	}
 }

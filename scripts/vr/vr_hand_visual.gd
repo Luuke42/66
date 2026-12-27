@@ -293,31 +293,36 @@ func _cache_finger_bones() -> void:
 			if bone_dir.length_squared() < 0.0001:
 				continue
 			var world_axis: Vector3
+			var saber_axis: Vector3
 			if fn == "Thumb":
 				# Real-world rifle/pistol thumb kinematics (mirrored cleanly for Left hand):
-				# - Thumb1 (CMC): crosses backstrap DOWN & INWARD onto the upper-left grip shoulder.
-				# - Thumb2 (MCP): counter-turns FORWARD (-Z) & slightly DOWN so the thumb rides flush
-				#   along the left side of the receiver/grip (just like a real soldier's firing grip!).
-				# - Thumb3 (IP): presses thumb pad gently down-inward against the grip side.
 				if phalanx == 1:
 					world_axis = Vector3(-0.72, 0.69 * mirror, 0.0).normalized()
+					# Martial lightsaber grip thumb wrap: CMC rolls inward & forward over the upper index knuckle!
+					saber_axis = Vector3(0.24, 0.94 * mirror, 0.22 * mirror).normalized()
 				elif phalanx == 2:
 					world_axis = Vector3(-0.55, -0.83 * mirror, 0.0).normalized()
+					# MCP bends cleanly around the cylindrical hilt front, locking over the middle/index finger!
+					saber_axis = Vector3(-0.18, 0.92 * mirror, 0.34 * mirror).normalized()
 				else:
 					world_axis = Vector3(-0.85, -0.52 * mirror, 0.0).normalized()
+					saber_axis = Vector3(-0.22, 0.90 * mirror, 0.36 * mirror).normalized()
 			else:
 				world_axis = bone_dir.cross(palm_in)
 				if world_axis.length_squared() < 0.0001:
 					world_axis = Vector3.UP * mirror
 				else:
 					world_axis = world_axis.normalized()
+				saber_axis = world_axis
 			var local_axis := (b_grest.basis.inverse() * world_axis).normalized()
+			var local_saber_axis := (b_grest.basis.inverse() * saber_axis).normalized()
 			_finger_bones.append({
 				"idx": b_idx,
 				"finger": fn,
 				"phalanx": phalanx,
 				"rest_q": _skeleton.get_bone_rest(b_idx).basis.get_rotation_quaternion(),
 				"local_axis": local_axis,
+				"saber_axis": local_saber_axis,
 			})
 
 
@@ -336,11 +341,35 @@ func _apply_finger_curls() -> void:
 			var claw := 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
 			ang = claw * lerpf(0.75, 1.0, _grip_curl)
 		elif _force_pose_mode == "grenade_hold":
-			# Natural cupped palm wrapping an 8.8 cm spherical Thermal Detonator (thumb poised on top switch!)
+			# Natural cupped palm wrapping an 8.5 cm spherical Thermal Detonator (thumb poised on top switch!)
 			if fn == "Thumb":
 				ang = 0.26 if ph == 1 else (0.34 if ph == 2 else 0.22)
 			else:
 				ang = 0.62 if ph == 1 else (0.74 if ph == 2 else 0.52)
+		elif _force_pose_mode == "physical_grab":
+			# Strong closed-fist / collar-grapple grip when directly holding a crate or Clone Trooper by hand
+			if fn == "Thumb":
+				ang = 0.78 if ph == 1 else (0.64 if ph == 2 else 0.42)
+			else:
+				ang = 1.04 if ph == 1 else (1.28 if ph == 2 else 0.86)
+		elif _force_pose_mode == "saber_grip" or _force_pose_mode == "saber_two_hand_off":
+			# Precision-calibrated 360 deg Star Wars lightsaber hilt wrap (r = 1.75 cm cylinder along +Y):
+			# All 4 fingers wrap tightly around the knurled sleeve (progressive cascade, ZERO air gap & ZERO poke-out!)
+			# Thumb wraps cleanly FORWARD & INWARD across the front of the index/middle knuckle!
+			var squeeze := lerpf(0.95, 1.04, _grip_curl)
+			if fn == "Thumb":
+				var t1 := 0.72 if _force_pose_mode == "saber_grip" else 0.68
+				var t2 := 0.54 if _force_pose_mode == "saber_grip" else 0.50
+				var t3 := 0.42 if _force_pose_mode == "saber_grip" else 0.38
+				ang = (t1 if ph == 1 else (t2 if ph == 2 else t3)) * squeeze
+			elif fn == "Index":
+				ang = (1.06 if ph == 1 else (1.28 if ph == 2 else 0.86)) * squeeze
+			elif fn == "Middle":
+				ang = (1.10 if ph == 1 else (1.32 if ph == 2 else 0.88)) * squeeze
+			elif fn == "Ring":
+				ang = (1.14 if ph == 1 else (1.34 if ph == 2 else 0.90)) * squeeze
+			else: # Pinky
+				ang = (1.18 if ph == 1 else (1.36 if ph == 2 else 0.92)) * squeeze
 		elif _fpv_pose_mode == "pistol_grip":
 			# Exact anatomical pistol/rifle grip calibrated to vr_hand_trooper_r.glb:
 			# - Thumb drops down onto upper grip web & wraps back flush against left side (zero poke-out!).
@@ -395,7 +424,8 @@ func _apply_finger_curls() -> void:
 			var g_base := 0.88 if ph == 1 else (1.06 if ph == 2 else 0.76)
 			ang = g_base * gc
 		var rest_q: Quaternion = entry["rest_q"]
-		var local_axis: Vector3 = entry["local_axis"]
+		var use_saber_ax := (_force_pose_mode == "saber_grip" or _force_pose_mode == "saber_two_hand_off") and fn == "Thumb"
+		var local_axis: Vector3 = entry["saber_axis"] if use_saber_ax else entry["local_axis"]
 		_skeleton.set_bone_pose_rotation(int(entry["idx"]), rest_q * Quaternion(local_axis, ang))
 
 

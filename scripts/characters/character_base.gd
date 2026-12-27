@@ -1960,6 +1960,42 @@ func _rpc_request_force_release(throw_vel: Vector3, is_hold: bool) -> void:
 		exit_force_grab(throw_vel)
 
 
+func broadcast_dismemberment(
+	bone_name: String,
+	local_origin: Vector3,
+	local_normal: Vector3,
+	slash_vel: Vector3,
+	blade_color: Color,
+	zone_radius: float,
+	cap_radius: float,
+	zone_name: String
+) -> void:
+	if not _net_online() or not is_inside_tree():
+		return
+	rpc("_rpc_apply_dismemberment", bone_name, local_origin, local_normal, slash_vel.limit_length(24.0), blade_color, zone_radius, cap_radius, zone_name)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_apply_dismemberment(
+	bone_name: String,
+	local_origin: Vector3,
+	local_normal: Vector3,
+	slash_vel: Vector3,
+	blade_color: Color,
+	zone_radius: float,
+	cap_radius: float,
+	zone_name: String
+) -> void:
+	if not GameConfig.dismemberment_enabled:
+		return
+	var safe_norm := local_normal.normalized() if local_normal.length_squared() > 0.0001 else Vector3.UP
+	var safe_rad := clampf(zone_radius, 0.14, 3.0)
+	var safe_cap := clampf(cap_radius, 0.035, 0.22)
+	var d_scr := load("res://scripts/combat/dismemberment_system.gd") as Script
+	if d_scr != null:
+		d_scr.call("apply_dismemberment_local", self, bone_name, local_origin, safe_norm, slash_vel.limit_length(24.0), blade_color, safe_rad, safe_cap, zone_name)
+
+
 ## Fallback receiver if notify RPC lands on a non-Jedi subclass.
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_notify_enemy_killed(_kill_kind: String) -> void:

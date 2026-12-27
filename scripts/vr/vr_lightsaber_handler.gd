@@ -45,6 +45,10 @@ var off_hand_vis: VRHandVisual = null
 
 var is_two_handed: bool = false
 var is_holstered: bool = false
+var _two_hand_toggle_locked: bool = false
+var _off_two_hand_prev: bool = false
+var _dom_ctrl_all_left: XRController3D = null
+var _dom_ctrl_all_right: XRController3D = null
 var current_tip_speed: float = 0.0
 var _current_axial_speed: float = 0.0
 var _smoothed_tip_vel: Vector3 = Vector3.ZERO
@@ -81,6 +85,11 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 	_has_prev = false
 	_has_prev_dom_hand = false
 	is_holstered = false
+	is_two_handed = false
+	_two_hand_toggle_locked = false
+	_off_two_hand_prev = false
+	_dom_ctrl_all_left = left_c if hand_side == "right" else right_c
+	_dom_ctrl_all_right = right_c if hand_side == "right" else left_c
 	_smoothed_tip_vel = Vector3.ZERO
 	_smoothed_base_vel = Vector3.ZERO
 	_swing_arc_dist = 0.0
@@ -95,6 +104,8 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 		saber.add_to_group("fpv_visible")
 	if right_ctrl != null and not right_ctrl.button_pressed.is_connected(_on_dom_button_pressed):
 		right_ctrl.button_pressed.connect(_on_dom_button_pressed)
+	if left_ctrl != null and not left_ctrl.button_pressed.is_connected(_on_off_button_pressed):
+		left_ctrl.button_pressed.connect(_on_off_button_pressed)
 
 
 func teardown() -> void:
@@ -102,6 +113,8 @@ func teardown() -> void:
 		remove_from_group("vr_blades")
 	if right_ctrl != null and is_instance_valid(right_ctrl) and right_ctrl.button_pressed.is_connected(_on_dom_button_pressed):
 		right_ctrl.button_pressed.disconnect(_on_dom_button_pressed)
+	if left_ctrl != null and is_instance_valid(left_ctrl) and left_ctrl.button_pressed.is_connected(_on_off_button_pressed):
+		left_ctrl.button_pressed.disconnect(_on_off_button_pressed)
 	if saber != null and is_instance_valid(saber):
 		saber.vr_physical_mode = false
 		saber.visible = true
@@ -109,6 +122,7 @@ func teardown() -> void:
 		saber.set_vr_swing_velocity(Vector3.ZERO)
 		saber.end_swing()
 	is_two_handed = false
+	_two_hand_toggle_locked = false
 	is_holstered = false
 
 
@@ -117,14 +131,21 @@ func _input_blocked() -> bool:
 
 
 func _on_dom_button_pressed(btn_name: String) -> void:
-	if btn_name != "ax_button" or _input_blocked():
+	_handle_saber_button(hand_side, btn_name)
+
+
+func _on_off_button_pressed(btn_name: String) -> void:
+	_handle_saber_button(off_hand_side, btn_name)
+
+
+func _handle_saber_button(side: String, btn_name: String) -> void:
+	if _input_blocked() or jedi == null or jedi.is_dead or saber == null:
 		return
-	if jedi == null or jedi.is_dead or saber == null:
-		return
-	if is_holstered:
-		set_holstered(false, true)
-	saber.toggle_ignition()
-	XRManager.trigger_haptic(hand_side, 0.55 if saber.is_ignited else 0.35, 0.14, 140.0)
+	if GameConfig.matches_vr_button("vr_saber_ignite", side, btn_name, hand_side):
+		if is_holstered:
+			set_holstered(false, true)
+		saber.toggle_ignition()
+		XRManager.trigger_haptic(hand_side, 0.55 if saber.is_ignited else 0.35, 0.14, 140.0)
 
 
 func set_holstered(holstered: bool, force_recall_sfx: bool = false) -> void:
@@ -259,10 +280,32 @@ func _physics_process(delta: float) -> void:
 	_has_prev = true
 
 
+## Pure testable helper: persistent hold mode keeps saber in hand with ZERO buttons pressed!
+static func is_persistent_grip_active(grip_mode: String = "") -> bool:
+	var mode := grip_mode if not grip_mode.is_empty() else (GameConfig.vr_saber_grip_mode if GameConfig != null else "persistent")
+	return mode != "hold_grip"
+
+
+## Computes exact world-space lower-pommel grip Transform3D (BOTH position & hilt-aligned rotation!)
+## so the off-hand palm faces INWARD and wraps 360 deg around the lower lightsaber hilt during 2H combat.
+func get_two_hand_off_palm_transform() -> Transform3D:
+	if saber == null or not is_instance_valid(saber):
+		return Transform3D.IDENTITY
+	var sb := saber.global_basis.orthonormalized()
+	var pommel_pos := saber.global_position - sb.y * 0.095
+	# Both left & right vr_hand_*.glb share the exact same canonical hilt frame (+Y = thumb/blade axis,
+	# -Z = fingers forward, +X = right dorsal / left palm), so keeping sb with a subtle natural forearm
+	# angle around the hilt axis locks the left palm flush against the lower sleeve & pommel!
+	var yaw_nudge := deg_to_rad(18.0) if off_hand_side == "left" else deg_to_rad(-18.0)
+	var hand_b := (sb * Basis(Vector3.UP, yaw_nudge)).orthonormalized()
+	return Transform3D(hand_b, pommel_pos)
+
+
 func _tick_belt_holster_and_recall(delta: float) -> void:
 	if right_ctrl == null or jedi == null or saber == null:
 		return
-	var dom_grip: bool = (right_ctrl.get_float("grip") if right_ctrl.has_method("get_float") else 0.0) >= GRIP_HOLD_THRESHOLD
+	var dom_grip_val := GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
+	var dom_grip := dom_grip_val >= GRIP_HOLD_THRESHOLD
 	var dom_loc := xr_origin.to_local(right_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else right_ctrl.position
 	var ob := xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	var hand_vel_w := Vector3.ZERO
@@ -278,6 +321,13 @@ func _tick_belt_holster_and_recall(delta: float) -> void:
 	if in_belt and not _in_belt_zone_prev and (is_holstered or not saber.is_ignited):
 		XRManager.trigger_haptic(hand_side, 0.12, 0.02, 170.0)
 	_in_belt_zone_prev = in_belt
+
+	# Optional "hold_grip" mode: releasing dominant grip auto-holsters; default "persistent" mode
+	# holds the saber effortlessly with ZERO buttons pressed until explicitly clipped to the belt!
+	if not is_persistent_grip_active():
+		if not is_holstered and not dom_grip and _dom_grip_prev and not saber.is_ignited and _holster_cd <= 0.0:
+			set_holstered(true, false)
+			_holster_cd = 0.35
 
 	if _holster_cd <= 0.0:
 		if is_holstered:
@@ -296,18 +346,34 @@ func _tick_belt_holster_and_recall(delta: float) -> void:
 func _update_two_hand_grip(delta: float) -> void:
 	if weapon_mount == null or right_ctrl == null or left_ctrl == null or saber == null:
 		return
-	var off_grip: float = left_ctrl.get_float("grip") if left_ctrl.has_method("get_float") else 0.0
-	var pommel_pos := saber.global_position - saber.global_basis.y * 0.12
+	var off_grip := GameConfig.get_vr_action_analog("vr_saber_two_hand", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
+	var pommel_pos := saber.global_position - saber.global_basis.y * 0.105
 	var dist := left_ctrl.global_position.distance_to(pommel_pos)
 	var radius := TWO_HAND_EXIT_RADIUS if is_two_handed else TWO_HAND_GRAB_RADIUS
-	var grip_req := GRIP_EXIT_THRESHOLD if is_two_handed else GRIP_HOLD_THRESHOLD
-	var can_two := off_grip >= grip_req and dist <= radius
+	var toggle_mode := GameConfig.vr_two_hand_mode == "toggle"
+	var off_down := off_grip >= (GRIP_EXIT_THRESHOLD if is_two_handed else GRIP_HOLD_THRESHOLD)
+	var can_two := false
+	if toggle_mode:
+		if off_down and not _off_two_hand_prev:
+			if _two_hand_toggle_locked:
+				_two_hand_toggle_locked = false
+			elif dist <= TWO_HAND_GRAB_RADIUS:
+				_two_hand_toggle_locked = true
+		if _two_hand_toggle_locked and dist > TWO_HAND_EXIT_RADIUS * 1.45:
+			_two_hand_toggle_locked = false
+		can_two = _two_hand_toggle_locked
+	else:
+		_two_hand_toggle_locked = false
+		can_two = off_down and dist <= radius
+	_off_two_hand_prev = off_down
 	if jedi.force != null and jedi.force.is_grabbing():
 		can_two = false
+		_two_hand_toggle_locked = false
 	if can_two != is_two_handed:
 		is_two_handed = can_two
 		if is_two_handed:
-			XRManager.trigger_haptic(off_hand_side, 0.34, 0.06, 150.0)
+			XRManager.trigger_haptic(off_hand_side, 0.36, 0.06, 155.0)
+			XRManager.trigger_haptic(hand_side, 0.24, 0.045, 155.0)
 	if is_two_handed:
 		var dir_vec := (right_ctrl.global_position - left_ctrl.global_position)
 		if dir_vec.length_squared() > 0.0004:

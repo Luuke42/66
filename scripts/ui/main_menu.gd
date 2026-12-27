@@ -164,6 +164,9 @@ var _set_sld_scale: HSlider
 var _set_chk_invert: CheckButton
 var _set_chk_vsync: CheckButton
 var _set_chk_trooper_fpv: CheckButton
+var _set_chk_dismember: CheckButton
+var _set_chk_vr_hand_col: CheckButton
+var _controls_rebind_panel: ControlsRebindPanel = null
 var _style_cache: Dictionary = {}
 
 var _mp_modal: PanelContainer
@@ -275,7 +278,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_toggle_update_modal(false)
 			get_viewport().set_input_as_handled()
 		elif _controls_modal != null and _controls_modal.visible:
-			_toggle_controls_modal(false)
+			if _controls_rebind_panel != null and _controls_rebind_panel.is_capturing():
+				_controls_rebind_panel.cancel_capture()
+			else:
+				_toggle_controls_modal(false)
 			get_viewport().set_input_as_handled()
 		elif _credits_modal != null and _credits_modal.visible:
 			_toggle_credits_modal(false)
@@ -982,7 +988,7 @@ func _build_controls_modal() -> void:
 	outer.add_child(head_row)
 
 	var title := Label.new()
-	title.text = "CONTROLS REFERENCE  ·  DUALSHOCK 4 & KEYBOARD / MOUSE"
+	title.text = "CONTROLS & KEYBINDINGS  ·  KB/MOUSE · GAMEPAD · VR"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_override("font", _font_subtitle)
 	title.add_theme_font_size_override("font_size", 17)
@@ -996,77 +1002,11 @@ func _build_controls_modal() -> void:
 
 	outer.add_child(_make_divider())
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	outer.add_child(scroll)
-
-	var cols := HBoxContainer.new()
-	cols.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cols.add_theme_constant_override("separation", 24)
-	scroll.add_child(cols)
-
-	var left_col := VBoxContainer.new()
-	left_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left_col.add_theme_constant_override("separation", 6)
-	cols.add_child(left_col)
-
-	var right_col := VBoxContainer.new()
-	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_col.add_theme_constant_override("separation", 6)
-	cols.add_child(right_col)
-
-	_populate_controls_section(left_col, "SHARED CONTROLS", COL_ROTS_SILVER, [
-		["Move", "Left Stick", "WASD"],
-		["Look", "Right Stick", "Mouse"],
-		["Sprint Toggle", "L3 (Left Stick Click)", "Left Shift"],
-		["Center Camera", "R3 (Right Stick Click)", "C"],
-		["Switch Jedi / Clone (Debug Hangar)", "D-Pad Left / Select", "Tab"],
-		["Pause / Controls", "Options", "Escape"],
-	])
-	left_col.add_child(_make_divider())
-	_populate_controls_section(left_col, "JEDI CONTROLS (THIRD-PERSON)", COL_ROTS_TITLE, [
-		["Force Jump (hold higher)", "X (Cross)", "Space"],
-		["Light Attack (3 hits to kill)", "Square", "Left Mouse"],
-		["Heavy Attack (1 hit to kill)", "Triangle", "Q"],
-		["Dodge (directional i-frames)", "Circle", "Left Alt"],
-		["Defend / Timed Perfect Deflect (0.22s)", "L2", "RMB (hold) / E"],
-		["Force Grab (hold; push dir + release = fling)", "L1", "F (hold + WASD release)"],
-		["Force Push (hold to charge)", "R2", "G (hold/release)"],
-		["Force Pull (near -> Hold -> Stab/Throw)", "R1", "R"],
-		["Ignite / Retract Lightsaber", "D-Pad Up", "T"],
-	])
-
-	_populate_controls_section(right_col, "501ST CLONE TROOPER CONTROLS (TPV / FPV)", COL_BLUE_501, [
-		["Toggle First / Third Person", "D-Pad Down", "V"],
-		["Aim / Zoom", "L2", "Right Mouse"],
-		["Fire Blaster (DC-15S / DC-17)", "R2", "Left Mouse"],
-		["Vent / Active Cooling (Blue & Gold)", "Square (overheat) / D-Pad Up", "R"],
-		["Switch Weapon (DC-15S / DC-17)", "L1 / D-Pad Right", "Q (or 1 / 2)"],
-		["Take Cover (Division-style)", "R1", "E"],
-		["Vault Low / Climb Tall (up to 2m)", "X (Cross)", "Space"],
-		["Dodge Roll (tap) / Crouch (hold >= 0.25s)", "Circle", "Alt / Ctrl"],
-		["Melee Bash", "Square", "F"],
-		["Toggle Tactical Flashlight", "Triangle", "T"],
-	])
-
-	right_col.add_child(_make_divider())
-	var note := Label.new()
-	note.text = "Deflect Rule: Holding L2 safely deflects frontal bolts away at defensive walk speed. Tapping L2 within 0.22s before impact performs a Perfect Deflect, reflecting the bolt straight back at the firing Trooper."
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.add_theme_font_override("font", _font_credits)
-	note.add_theme_font_size_override("font_size", 12)
-	note.add_theme_color_override("font_color", COL_ROTS_MUTED)
-	right_col.add_child(note)
-
-	left_col.add_child(_make_divider())
-	_populate_controls_section(left_col, "VR CONTROLS (OPENXR / META QUEST 3)", COL_ROTS_TITLE, [
-		["Move / Smooth or Snap Turn", "Left Stick / Right Stick", "Menu: Left Y / Menu"],
-		["Ignite Saber / Flashlight", "Dominant A", "Swap Pistol: Off-Hand X"],
-		["Force Jump / Vault Hop", "Dominant B", "Sprint: Left Stick Click"],
-		["Force Dash (Jedi) / Fire (Clone)", "Dominant Trigger", "Crouch: Right Stick Click"],
-		["2H Grip / Wall Cover Anchor", "Off-Hand Grip", "Swing >=2.2/4.0 m/s"],
-		["Telekinesis / Force Pull->Throw", "Off-Hand Grip + Trigger", "Cross-Body Flick Deflect"],
-	])
+	_controls_rebind_panel = ControlsRebindPanel.new()
+	_controls_rebind_panel.name = "ControlsRebindPanel"
+	_controls_rebind_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_controls_rebind_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer.add_child(_controls_rebind_panel)
 
 
 func _build_credits_modal() -> void:
@@ -1532,6 +1472,10 @@ func _toggle_controls_modal(show_modal: bool) -> void:
 		if _credits_modal != null:
 			_credits_modal.visible = false
 	_controls_modal.visible = show_modal
+	if show_modal and is_instance_valid(_controls_rebind_panel):
+		_controls_rebind_panel.refresh()
+	elif not show_modal and is_instance_valid(_controls_rebind_panel):
+		_controls_rebind_panel.cancel_capture()
 	_set_modal_blocker(show_modal)
 	if show_modal and is_instance_valid(_btn_controls_close):
 		_btn_controls_close.grab_focus()
@@ -1648,6 +1592,16 @@ func _build_settings_modal() -> void:
 	_set_chk_trooper_fpv.text = "Trooper First-Person Mode (V / D-Pad Down)"
 	_set_chk_trooper_fpv.toggled.connect(func(on: bool): GameConfig.trooper_first_person = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_trooper_fpv)
+
+	_set_chk_dismember = CheckButton.new()
+	_set_chk_dismember.text = "Lightsaber Dismemberment (Exact Slash Plane)"
+	_set_chk_dismember.toggled.connect(func(on: bool): GameConfig.dismemberment_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_dismember)
+
+	_set_chk_vr_hand_col = CheckButton.new()
+	_set_chk_vr_hand_col.text = "VR Physical Hand Wall & Object Collision"
+	_set_chk_vr_hand_col.toggled.connect(func(on: bool): GameConfig.vr_hand_collision_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_vr_hand_col)
 
 	var btn_reset := _make_modal_button("RESET DEFAULTS", COL_ROTS_RULE, 36)
 	btn_reset.pressed.connect(func():
@@ -1791,6 +1745,10 @@ func _refresh_settings_ui() -> void:
 		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
 	if is_instance_valid(_set_chk_trooper_fpv):
 		_set_chk_trooper_fpv.set_pressed_no_signal(GameConfig.trooper_first_person)
+	if is_instance_valid(_set_chk_dismember):
+		_set_chk_dismember.set_pressed_no_signal(GameConfig.dismemberment_enabled)
+	if is_instance_valid(_set_chk_vr_hand_col):
+		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
 
 
 func _on_update_install_pressed() -> void:

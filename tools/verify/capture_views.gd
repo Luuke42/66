@@ -61,6 +61,11 @@ func _capture_all() -> void:
 		print("[CAPTURE] v1.23.0 VRAF & Cross-Play subset complete.")
 		quit(0)
 		return
+	if "--v1240-only" in OS.get_cmdline_user_args():
+		await _capture_v1240_dismemberment_grip_and_rebind()
+		print("[CAPTURE] v1.24.0 Dismemberment, Saber Grip & Rebind UI subset complete.")
+		quit(0)
+		return
 
 	# 1. Main Menu
 	var menu = load("res://scenes/ui/main_menu.tscn").instantiate()
@@ -377,6 +382,7 @@ func _capture_all() -> void:
 	# 10. VR Hands & Weapons Studio Preview (501st Clone gauntlet + DC-15S & Jedi leather gauntlet + ignited hilt + wrist HUD)
 	await _capture_vr_hands_preview()
 	await _capture_v1230_vraf_closeup_and_crossplay()
+	await _capture_v1240_dismemberment_grip_and_rebind()
 	print("[CAPTURE] Complete.")
 	quit(0)
 
@@ -721,4 +727,178 @@ func _capture_v1230_vraf_closeup_and_crossplay() -> void:
 	jedi.queue_free()
 	tr2.queue_free()
 	vp.queue_free()
+	await _wait_frames(2)
+
+
+func _capture_v1240_dismemberment_grip_and_rebind() -> void:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(1600, 900)
+	vp.own_world_3d = true
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(vp)
+
+	var studio := Node3D.new()
+	vp.add_child(studio)
+
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.045, 0.056, 0.088)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.46, 0.52, 0.66)
+	env.ambient_light_energy = 0.94
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_hdr_threshold = 1.10
+	we.environment = env
+	studio.add_child(we)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcs := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(24.0, 0.4, 24.0)
+	fcs.shape = fbox
+	floor_body.position = Vector3(0.0, -0.2, 0.0)
+	floor_body.add_child(fcs)
+	var fmi := MeshInstance3D.new()
+	var fpm := PlaneMesh.new()
+	fpm.size = Vector2(24.0, 24.0)
+	fmi.mesh = fpm
+	fmi.position = Vector3(0.0, 0.2, 0.0)
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(0.14, 0.13, 0.125)
+	fmat.roughness = 0.34
+	fmat.metallic = 0.08
+	fmi.material_override = fmat
+	floor_body.add_child(fmi)
+	studio.add_child(floor_body)
+
+	var key_l := DirectionalLight3D.new()
+	key_l.rotation_degrees = Vector3(-34.0, 32.0, 0.0)
+	key_l.light_color = Color(1.0, 0.94, 0.86)
+	key_l.light_energy = 2.35
+	studio.add_child(key_l)
+
+	var rim_l := DirectionalLight3D.new()
+	rim_l.rotation_degrees = Vector3(-16.0, -142.0, 0.0)
+	rim_l.light_color = Color(0.45, 0.76, 1.0)
+	rim_l.light_energy = 1.75
+	studio.add_child(rim_l)
+
+	var fill_l := OmniLight3D.new()
+	fill_l.position = Vector3(0.0, 2.0, 1.6)
+	fill_l.light_color = Color(0.88, 0.92, 1.0)
+	fill_l.light_energy = 1.45
+	fill_l.omni_range = 10.0
+	studio.add_child(fill_l)
+
+	var cam := Camera3D.new()
+	cam.fov = 44.0
+	cam.near = 0.03
+	studio.add_child(cam)
+	cam.make_current()
+
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var dism_scr := load("res://scripts/combat/dismemberment_system.gd") as Script
+
+	# Shot 20: Exact-Plane Diagonal Lightsaber Dismemberment on a 501st Clone Trooper (glowing molten seam + cauterized cap + severed upper torso!)
+	var tr_d := trooper_ps.instantiate() as CharacterBody3D
+	tr_d.set("is_player_controlled", false)
+	tr_d.position = Vector3(0.0, 0.0, 0.0)
+	tr_d.rotation.y = PI + deg_to_rad(14.0)
+	studio.add_child(tr_d)
+	await _wait_frames(5)
+	tr_d.set_physics_process(false)
+	var diag_n := Vector3(-0.46, 0.86, 0.22).normalized()
+	dism_scr.call("try_dismember", tr_d, Vector3(0.0, 1.15, 0.0), diag_n, Vector3(4.4, 1.2, -0.5), Color(0.18, 0.62, 1.0), true)
+	var sev_d := tr_d.get_meta("o66_severed_piece") as RigidBody3D if tr_d.has_meta("o66_severed_piece") else null
+	if sev_d != null:
+		sev_d.freeze = true
+		sev_d.global_position += diag_n * 0.34 + Vector3(0.24, 0.14, 0.06)
+		sev_d.rotate_z(-0.34)
+		sev_d.rotate_y(0.28)
+	cam.fov = 42.0
+	cam.global_position = Vector3(0.15, 1.48, 2.25)
+	cam.look_at(Vector3(0.08, 1.14, 0.0), Vector3.UP)
+	cam.make_current()
+	await _wait_frames(10)
+	var img_d := vp.get_texture().get_image()
+	var err_d := img_d.save_png(OUT_DIR.path_join("20_v1240_dismemberment_exact_plane.png"))
+	print("[CAPTURE] 20_v1240_dismemberment_exact_plane.png (%dx%d, err=%d)" % [img_d.get_width(), img_d.get_height(), err_d])
+	if sev_d != null and is_instance_valid(sev_d):
+		sev_d.queue_free()
+	tr_d.queue_free()
+	await _wait_frames(2)
+
+	# Shot 21: Extreme 20cm Macro of Upgraded Sculpted Jedi Hands in Persistent 2-Handed Lightsaber Grip!
+	var jedi := jedi_ps.instantiate() as CharacterBody3D
+	jedi.set("is_player_controlled", true)
+	jedi.set("ignite_on_spawn", false)
+	jedi.position = Vector3(0.0, 0.0, 0.0)
+	studio.add_child(jedi)
+	var vr_rig := rig_script.new() as Node3D
+	studio.add_child(vr_rig)
+	await _wait_frames(3)
+	vr_rig.call("bind_to_character", jedi)
+	await _wait_frames(3)
+	jedi.set_physics_process(false)
+	var j_cr: Node = jedi.get("camera_rig") as Node
+	if j_cr != null and j_cr.has_method("set_active"):
+		j_cr.call("set_active", false)
+	var xr_cam: Camera3D = vr_rig.get("xr_camera") as Camera3D
+	if xr_cam != null:
+		xr_cam.current = false
+	var j_vis := jedi.get_node_or_null("VisualRoot") as Node3D
+	if j_vis != null:
+		j_vis.visible = false
+	var jsaber: Node = jedi.get("lightsaber") as Node
+	if jsaber != null and jsaber.has_method("ignite"):
+		jsaber.call("ignite", true)
+	var r_grip := vr_rig.get("right_grip_ctrl") as Node3D
+	var l_grip := vr_rig.get("left_grip_ctrl") as Node3D
+	if r_grip != null:
+		r_grip.position = Vector3(0.06, 1.44, -0.34)
+		r_grip.rotation_degrees = Vector3(-16.0, 26.0, 12.0)
+	if l_grip != null:
+		l_grip.position = Vector3(0.02, 1.33, -0.32)
+		l_grip.rotation_degrees = Vector3(-16.0, 26.0, 12.0)
+	var sh := vr_rig.get("saber_handler") as Node
+	if sh != null:
+		sh.set_physics_process(false)
+		sh.set("is_two_handed", true)
+	await _wait_frames(5)
+	var grip_center := r_grip.global_position + Vector3(-0.02, -0.04, -0.01)
+	cam.fov = 44.0
+	cam.global_position = grip_center + Vector3(-0.20, 0.14, 0.36)
+	cam.look_at(grip_center + Vector3(0.0, 0.01, 0.0), Vector3.UP)
+	cam.make_current()
+	await _wait_frames(10)
+	var img_g := vp.get_texture().get_image()
+	var err_g := img_g.save_png(OUT_DIR.path_join("21_v1240_vr_saber_grip_1h_2h.png"))
+	print("[CAPTURE] 21_v1240_vr_saber_grip_1h_2h.png (%dx%d, err=%d)" % [img_g.get_width(), img_g.get_height(), err_g])
+
+	vr_rig.call("unbind")
+	vr_rig.queue_free()
+	jedi.queue_free()
+	vp.queue_free()
+	await _wait_frames(2)
+
+	# Shot 22: Interactive Controls & Keybindings UI (VR & Desktop/Gamepad full rebinding!)
+	var pm_scr := load("res://scripts/ui/pause_menu.gd") as Script
+	var pm := pm_scr.new() as CanvasLayer
+	root.add_child(pm)
+	await _wait_frames(3)
+	pm.call("open_pause")
+	pm.call("_show_controls_card")
+	var rbp := pm.get("_controls_rebind_panel") as Control
+	if rbp != null and rbp.has_method("select_tab"):
+		rbp.call("select_tab", "vr")
+	await _save_shot("22_v1240_controls_rebind_ui.png")
+	pm.call("close_pause")
+	pm.queue_free()
 	await _wait_frames(2)

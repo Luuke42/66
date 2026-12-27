@@ -535,6 +535,35 @@ var window_mode: String = "borderless"
 var vsync_enabled: bool = true
 var ui_scale: float = 1.0
 var trooper_first_person: bool = false
+var dismemberment_enabled: bool = true
+var vr_hand_collision_enabled: bool = true
+var vr_saber_grip_mode: String = "persistent" # "persistent" (no button needed!) or "hold_grip"
+var vr_two_hand_mode: String = "hold"         # "hold" or "toggle"
+
+const VR_BINDABLE_ACTIONS := [
+	{"id": "vr_saber_ignite",  "label": "Ignite / Retract Lightsaber", "category": "jedi",    "hand": "dominant", "input": "ax_button"},
+	{"id": "vr_saber_holster", "label": "Holster / Draw Saber (Belt)", "category": "jedi",    "hand": "dominant", "input": "grip"},
+	{"id": "vr_saber_two_hand","label": "Two-Hand Saber Pommel Grip",  "category": "jedi",    "hand": "off",      "input": "grip"},
+	{"id": "vr_jedi_dodge",    "label": "Force Dash / Dodge",          "category": "jedi",    "hand": "dominant", "input": "trigger"},
+	{"id": "vr_force_grab",    "label": "Force Telekinesis Grab",      "category": "jedi",    "hand": "off",      "input": "grip"},
+	{"id": "vr_force_push",    "label": "Force Push Charge / Release", "category": "jedi",    "hand": "off",      "input": "trigger"},
+	{"id": "vr_force_pull",    "label": "Force Pull",                  "category": "jedi",    "hand": "off",      "input": "ax_button"},
+	{"id": "vr_physical_grab", "label": "Direct Hand Grab (Prop/Enemy)","category": "shared", "hand": "off",      "input": "grip"},
+	{"id": "vr_jump",          "label": "Jump / Vault Hop",            "category": "shared",  "hand": "dominant", "input": "by_button"},
+	{"id": "vr_sprint_toggle", "label": "Sprint Toggle",               "category": "shared",  "hand": "left",     "input": "primary_click"},
+	{"id": "vr_crouch_toggle", "label": "Crouch Toggle",               "category": "shared",  "hand": "right",    "input": "primary_click"},
+	{"id": "vr_pause_menu",    "label": "Pause Menu",                  "category": "shared",  "hand": "off",      "input": "by_button"},
+	{"id": "vr_blaster_fire",  "label": "Fire Blaster",                "category": "trooper", "hand": "dominant", "input": "trigger"},
+	{"id": "vr_blaster_cool",  "label": "Blaster Active Cooling",      "category": "trooper", "hand": "dominant", "input": "by_button"},
+	{"id": "vr_blaster_swap",  "label": "Swap DC-15S / DC-17",         "category": "trooper", "hand": "off",      "input": "ax_button"},
+	{"id": "vr_flashlight",    "label": "Toggle Tactical Flashlight",  "category": "trooper", "hand": "dominant", "input": "ax_button"},
+	{"id": "vr_grenade_arm",   "label": "Arm Thermal Detonator",       "category": "trooper", "hand": "off",      "input": "trigger"},
+]
+const VR_HAND_CHOICES := ["dominant", "off", "left", "right"]
+const VR_INPUT_CHOICES := ["trigger", "grip", "ax_button", "by_button", "primary_click", "menu_button"]
+
+var custom_input_bindings: Dictionary = {}
+var vr_bindings: Dictionary = {}
 
 ## True while a pause menu, settings modal, customizer or other menu owns input.
 ## Controllers, the camera rig and VR handlers must ignore local gameplay input while set.
@@ -570,9 +599,11 @@ var active_map_id: String = "coruscant_temple"
 
 
 func _ready() -> void:
+	_init_default_vr_bindings()
 	load_profile()
 	load_settings()
 	call_deferred("apply_settings")
+	call_deferred("_apply_custom_input_bindings")
 
 
 # ==============================================================================
@@ -657,6 +688,10 @@ func _clamp_settings() -> void:
 	if not WINDOW_MODES.has(window_mode):
 		window_mode = "borderless"
 	ui_scale = clampf(ui_scale, UI_SCALE_RANGE.x, UI_SCALE_RANGE.y)
+	if not (vr_saber_grip_mode in ["persistent", "hold_grip"]):
+		vr_saber_grip_mode = "persistent"
+	if not (vr_two_hand_mode in ["hold", "toggle"]):
+		vr_two_hand_mode = "hold"
 
 
 ## Pushes the current settings to the window, viewport and audio, then emits settings_changed.
@@ -730,6 +765,12 @@ func get_settings_dict() -> Dictionary:
 		"vsync_enabled": vsync_enabled,
 		"ui_scale": ui_scale,
 		"trooper_first_person": trooper_first_person,
+		"dismemberment_enabled": dismemberment_enabled,
+		"vr_hand_collision_enabled": vr_hand_collision_enabled,
+		"vr_saber_grip_mode": vr_saber_grip_mode,
+		"vr_two_hand_mode": vr_two_hand_mode,
+		"custom_input_bindings": custom_input_bindings.duplicate(true),
+		"vr_bindings": vr_bindings.duplicate(true),
 	}
 
 
@@ -758,6 +799,22 @@ func load_settings() -> void:
 	vsync_enabled = bool(d.get("vsync_enabled", vsync_enabled))
 	ui_scale = float(_num(d, "ui_scale", ui_scale))
 	trooper_first_person = bool(d.get("trooper_first_person", trooper_first_person))
+	dismemberment_enabled = bool(d.get("dismemberment_enabled", dismemberment_enabled))
+	vr_hand_collision_enabled = bool(d.get("vr_hand_collision_enabled", vr_hand_collision_enabled))
+	vr_saber_grip_mode = str(d.get("vr_saber_grip_mode", vr_saber_grip_mode))
+	vr_two_hand_mode = str(d.get("vr_two_hand_mode", vr_two_hand_mode))
+	if d.has("custom_input_bindings") and typeof(d["custom_input_bindings"]) == TYPE_DICTIONARY:
+		custom_input_bindings = (d["custom_input_bindings"] as Dictionary).duplicate(true)
+	if d.has("vr_bindings") and typeof(d["vr_bindings"]) == TYPE_DICTIONARY:
+		_init_default_vr_bindings()
+		var loaded_vr: Dictionary = d["vr_bindings"]
+		for k in loaded_vr.keys():
+			var entry = loaded_vr[k]
+			if typeof(entry) == TYPE_DICTIONARY and vr_bindings.has(k):
+				var h := str((entry as Dictionary).get("hand", vr_bindings[k]["hand"]))
+				var inp := str((entry as Dictionary).get("input", vr_bindings[k]["input"]))
+				if h in VR_HAND_CHOICES and inp in VR_INPUT_CHOICES:
+					vr_bindings[k] = {"hand": h, "input": inp}
 	var migrated := false
 	if loaded_ver < 2:
 		if window_mode == "windowed":
@@ -795,6 +852,118 @@ func reset_settings_to_defaults() -> void:
 	vsync_enabled = true
 	ui_scale = 1.0
 	trooper_first_person = false
+	dismemberment_enabled = true
+	vr_hand_collision_enabled = true
+	vr_saber_grip_mode = "persistent"
+	vr_two_hand_mode = "hold"
+
+
+func _init_default_vr_bindings() -> void:
+	vr_bindings.clear()
+	for spec in VR_BINDABLE_ACTIONS:
+		vr_bindings[str(spec["id"])] = {
+			"hand": str(spec["hand"]),
+			"input": str(spec["input"]),
+		}
+
+
+func _apply_custom_input_bindings() -> void:
+	var inp := get_node_or_null("/root/InputSetup")
+	if inp != null and inp.has_method("apply_custom_bindings"):
+		inp.call("apply_custom_bindings", custom_input_bindings)
+
+
+func get_vr_binding(action_id: String) -> Dictionary:
+	if vr_bindings.is_empty():
+		_init_default_vr_bindings()
+	if vr_bindings.has(action_id):
+		return (vr_bindings[action_id] as Dictionary).duplicate()
+	return {"hand": "dominant", "input": "ax_button"}
+
+
+func set_vr_binding(action_id: String, hand: String, input_name: String) -> void:
+	if vr_bindings.is_empty():
+		_init_default_vr_bindings()
+	if not (hand in VR_HAND_CHOICES) or not (input_name in VR_INPUT_CHOICES):
+		return
+	vr_bindings[action_id] = {"hand": hand, "input": input_name}
+	save_settings()
+	settings_changed.emit()
+
+
+func reset_vr_bindings() -> void:
+	_init_default_vr_bindings()
+	save_settings()
+	settings_changed.emit()
+
+
+func resolve_vr_hand_side(hand_role: String, dom_hand_override: String = "") -> String:
+	var dom := dom_hand_override if (dom_hand_override == "left" or dom_hand_override == "right") else ("left" if vr_dominant_hand == "left" else "right")
+	match hand_role:
+		"dominant":
+			return dom
+		"off":
+			return "right" if dom == "left" else "left"
+		"left":
+			return "left"
+		"right":
+			return "right"
+	return dom
+
+
+func matches_vr_button(action_id: String, side: String, btn_name: String, dom_hand_override: String = "") -> bool:
+	var b := get_vr_binding(action_id)
+	var target_side := resolve_vr_hand_side(str(b["hand"]), dom_hand_override)
+	if side != target_side:
+		return false
+	var target_inp := str(b["input"])
+	if target_inp == "trigger":
+		return btn_name == "trigger_click" or btn_name == "trigger"
+	if target_inp == "grip":
+		return btn_name == "grip_click" or btn_name == "grip"
+	return btn_name == target_inp
+
+
+func get_vr_action_analog(action_id: String, left_c: XRController3D, right_c: XRController3D, dom_hand_override: String = "") -> float:
+	var b := get_vr_binding(action_id)
+	var side := resolve_vr_hand_side(str(b["hand"]), dom_hand_override)
+	var ctrl := left_c if side == "left" else right_c
+	if ctrl == null or not is_instance_valid(ctrl):
+		return 0.0
+	var inp := str(b["input"])
+	if inp == "trigger" or inp == "grip":
+		var v := float(ctrl.get_float(inp)) if ctrl.has_method("get_float") else 0.0
+		if v <= 0.01 and ctrl.has_method("is_button_pressed"):
+			if ctrl.is_button_pressed(inp + "_click"):
+				v = 1.0
+		return v
+	if ctrl.has_method("is_button_pressed") and ctrl.is_button_pressed(inp):
+		return 1.0
+	return 0.0
+
+
+func is_vr_action_down(action_id: String, left_c: XRController3D, right_c: XRController3D, dom_hand_override: String = "", threshold: float = 0.55) -> bool:
+	return get_vr_action_analog(action_id, left_c, right_c, dom_hand_override) >= threshold
+
+
+func format_vr_binding(action_id: String) -> String:
+	var b := get_vr_binding(action_id)
+	var h_lbl := ""
+	match str(b["hand"]):
+		"dominant": h_lbl = "Dom"
+		"off": h_lbl = "Off"
+		"left": h_lbl = "Left"
+		"right": h_lbl = "Right"
+	var i_lbl := ""
+	match str(b["input"]):
+		"trigger": i_lbl = "Trigger"
+		"grip": i_lbl = "Grip"
+		"ax_button": i_lbl = "A / X"
+		"by_button": i_lbl = "B / Y"
+		"primary_click": i_lbl = "Stick Click"
+		"menu_button": i_lbl = "Menu"
+		_: i_lbl = str(b["input"])
+	return "%s %s" % [h_lbl, i_lbl]
 
 
 func _num(d: Dictionary, key: String, fallback: float) -> float:

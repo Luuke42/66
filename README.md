@@ -2,7 +2,24 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.23.0`
+**Current Version:** `1.24.0`
+
+## Highlights in `v1.24.0`
+
+- **Exact-Plane Lightsaber Dismemberment (VR + Non-VR, Settings Toggleable) (`dismemberment_system.gd`, `clone_modular_armor.gdshader`, `dismember_pbr_clip.gdshader`, `lightsaber.gd`, `character_base.gd`):**
+  - Lethal lightsaber slashes slice targets along the **exact 3D VR or Non-VR swing plane** (decapitation, diagonal/horizontal torso bisection, arm severing, leg severing) while preserving 100% of custom Legion armor markings (`501st`, `212th`, `Rex`, `Shiny`, etc.).
+  - Renders cooling **white-hot → molten-orange → charred slag cauterized seams** (`6.5 s` cool-down) plus solid sculpted dark-charred molten interior cross-section caps on BOTH the ragdoll stump and the tumbling physics `RigidBody3D` severed piece (zero hollow gaps even at 15 cm in VR).
+  - Toggleable anytime in Settings (`Lightsaber Dismemberment`, default `ON`, persisted in `settings.json`) and replicated over ENet multiplayer across VR & Desktop peers.
+- **Upgraded Sculpted VR Hands & Precision 1-Hand / 2-Hand Lightsaber Grip (`build_vr_hands.py`, `vr_hand_visual.gd`, `vr_lightsaber_handler.gd`, `vr_player_rig.gd`):**
+  - Re-sculpted all 6 VR hand GLBs (`vr_hand_jedi_l/r`, `vr_hand_jedi_robed_l/r`, `vr_hand_trooper_l/r`) with organic thenar/hypothenar palm pads, sculpted dorsal knuckles & tendon ridges, tapered gloved fingers with accordion flex ribs & segmented plastoid knuckle-guards, and smooth pinch-free thumb opposition.
+  - **Persistent No-Button Saber Hold (Default):** Lightsabers stay firmly held in your hand automatically with **zero buttons held down** (`vr_saber_grip_mode = "persistent"`, optional `"hold_grip"` in Settings) with a calibrated 360° `"saber_grip"` finger wrap.
+  - **Full 2-Handed VR Lightsaber Support:** Grab the lower pommel with your off-hand (either Hold Off-Grip or Toggle Off-Grip mode in Settings) to snap BOTH position and hilt-aligned wrist rotation (`"saber_two_hand_off"` wrap), unlocking faster heavy-slash thresholds, better block efficiency, and stereo dual-hand haptics.
+- **Physical VR Hand Collision & Direct Touch Grabbing (`vr_physical_hand_collider.gd`, `vr_physical_grab_handler.gd`, `vr_telekinesis_handler.gd`):**
+  - **Zero Wall / Object Clipping:** Swept 3D physics sphere hand colliders stop visible VR hands cleanly on Temple walls, pillars, consoles, and props, glide along tangents, trigger tactile surface-touch haptics, and fade in a subtle ghost indicator only on deep penetration (`> 14 cm`).
+  - **Direct Hand Grabbing (0 Force Cost):** Reach directly onto nearby `PhysicsProp` objects (`<= 28 cm`) or close-quarters enemy collars (`<= 36 cm`) and squeeze Grip to physically carry, wall-slam, saber-stab, or throw them with true 1:1 arm velocity — taking clean priority over ranged Force Telekinesis.
+- **Complete Rebindable Controls for Desktop, Gamepad & OpenXR VR (`controls_rebind_panel.gd`, `input_setup.gd`, `game_config.gd`, `pause_menu.gd`, `main_menu.gd`):**
+  - Full live keybinding editor in both Main Menu and Pause Menu (including VR Spatial Laser UI!) with dedicated **Shared**, **Jedi**, **Clone Trooper**, and **VR (OpenXR)** tabs.
+  - Supports separate Keyboard/Mouse and Gamepad button/trigger capture per action, full OpenXR VR hand-role + button/axis remapping (plus live VR button capture), automatic persistence in `settings.json`, and 1-click Reset Defaults.
 
 ## Highlights in `v1.23.0`
 

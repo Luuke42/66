@@ -54,6 +54,223 @@ func register_all_actions() -> void:
 	_ensure_button_action("debug_swap_team",      [KEY_TAB],    [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_BACK])
 
 	_configure_ui_gamepad_actions()
+	if GameConfig != null and not GameConfig.custom_input_bindings.is_empty():
+		apply_custom_bindings(GameConfig.custom_input_bindings)
+
+
+const REBINDABLE_ACTIONS := [
+	# Shared / Movement
+	{"action": "move_forward",        "label": "Move Forward",                  "category": "shared"},
+	{"action": "move_back",           "label": "Move Backward",                 "category": "shared"},
+	{"action": "move_left",           "label": "Strafe Left",                   "category": "shared"},
+	{"action": "move_right",          "label": "Strafe Right",                  "category": "shared"},
+	{"action": "sprint_toggle",       "label": "Sprint Toggle",                 "category": "shared"},
+	{"action": "camera_center",       "label": "Center Camera",                 "category": "shared"},
+	{"action": "shoulder_swap",       "label": "Swap Camera Shoulder",          "category": "shared"},
+	{"action": "debug_swap_team",     "label": "Swap Jedi / Clone (Debug Bay)", "category": "shared"},
+	{"action": "pause",               "label": "Pause Menu",                    "category": "shared"},
+	# Jedi Combat & Force
+	{"action": "jedi_light_attack",   "label": "Light Lightsaber Strike",       "category": "jedi"},
+	{"action": "jedi_heavy_attack",   "label": "Heavy Lightsaber Strike",       "category": "jedi"},
+	{"action": "jedi_defend",         "label": "Defend / Perfect Deflect",      "category": "jedi"},
+	{"action": "jedi_dodge",          "label": "Dodge / Dash",                  "category": "jedi"},
+	{"action": "jedi_jump",           "label": "Force Jump",                    "category": "jedi"},
+	{"action": "jedi_force_push",     "label": "Force Push (Hold to Charge)",   "category": "jedi"},
+	{"action": "jedi_force_pull",     "label": "Force Pull",                    "category": "jedi"},
+	{"action": "jedi_force_grab",     "label": "Force Grab / Fling",            "category": "jedi"},
+	{"action": "jedi_toggle_saber",   "label": "Ignite / Retract Lightsaber",   "category": "jedi"},
+	# Clone Trooper Combat & Gear
+	{"action": "trooper_shoot",       "label": "Fire Blaster",                  "category": "trooper"},
+	{"action": "trooper_aim",         "label": "Aim / Zoom (ADS)",              "category": "trooper"},
+	{"action": "trooper_cool_flush",  "label": "Vent / Active Cooling",         "category": "trooper"},
+	{"action": "trooper_swap_weapon", "label": "Swap Rifle / Sidearm",          "category": "trooper"},
+	{"action": "trooper_select_rifle","label": "Select DC-15S Carbine",         "category": "trooper"},
+	{"action": "trooper_select_pistol","label": "Select DC-17 Sidearm",         "category": "trooper"},
+	{"action": "trooper_grenade",     "label": "Throw Thermal Detonator",       "category": "trooper"},
+	{"action": "trooper_scan_dart",   "label": "Tactical Scan Pulse",           "category": "trooper"},
+	{"action": "trooper_cover",       "label": "Take / Leave Cover",            "category": "trooper"},
+	{"action": "trooper_vault_climb", "label": "Vault / Climb / Hop",           "category": "trooper"},
+	{"action": "trooper_roll_crouch", "label": "Combat Roll / Hold Crouch",     "category": "trooper"},
+	{"action": "trooper_crouch_kb",   "label": "Crouch Toggle (Keyboard)",      "category": "trooper"},
+	{"action": "trooper_melee",       "label": "Rifle-Butt Melee Bash",         "category": "trooper"},
+	{"action": "trooper_flashlight",  "label": "Toggle Tactical Flashlight",    "category": "trooper"},
+	{"action": "trooper_toggle_fpv",  "label": "First / Third Person Toggle",   "category": "trooper"},
+]
+
+
+static func is_gamepad_event(ev: InputEvent) -> bool:
+	return ev is InputEventJoypadButton or ev is InputEventJoypadMotion
+
+
+static func serialize_input_event(ev: InputEvent) -> Dictionary:
+	if ev is InputEventKey:
+		var k := ev as InputEventKey
+		var code := k.physical_keycode if k.physical_keycode != KEY_NONE else k.keycode
+		return {"type": "key", "code": int(code)}
+	if ev is InputEventMouseButton:
+		return {"type": "mouse", "button": int((ev as InputEventMouseButton).button_index)}
+	if ev is InputEventJoypadButton:
+		return {"type": "joy_btn", "button": int((ev as InputEventJoypadButton).button_index)}
+	if ev is InputEventJoypadMotion:
+		var jm := ev as InputEventJoypadMotion
+		return {"type": "joy_axis", "axis": int(jm.axis), "value": 1.0 if jm.axis_value >= 0.0 else -1.0}
+	return {}
+
+
+static func deserialize_input_event(d: Dictionary) -> InputEvent:
+	var t := str(d.get("type", ""))
+	match t:
+		"key":
+			var ek := InputEventKey.new()
+			ek.physical_keycode = int(d.get("code", KEY_NONE)) as Key
+			return ek if ek.physical_keycode != KEY_NONE else null
+		"mouse":
+			var em := InputEventMouseButton.new()
+			em.button_index = int(d.get("button", MOUSE_BUTTON_NONE)) as MouseButton
+			return em if em.button_index != MOUSE_BUTTON_NONE else null
+		"joy_btn":
+			var ej := InputEventJoypadButton.new()
+			ej.button_index = int(d.get("button", 0)) as JoyButton
+			return ej
+		"joy_axis":
+			var ea := InputEventJoypadMotion.new()
+			ea.axis = int(d.get("axis", 0)) as JoyAxis
+			ea.axis_value = float(d.get("value", 1.0))
+			return ea
+	return null
+
+
+static func format_input_event(ev: InputEvent) -> String:
+	if ev == null:
+		return "Unbound"
+	if ev is InputEventKey:
+		var k := ev as InputEventKey
+		var code := k.physical_keycode if k.physical_keycode != KEY_NONE else k.keycode
+		return OS.get_keycode_string(code)
+	if ev is InputEventMouseButton:
+		match (ev as InputEventMouseButton).button_index:
+			MOUSE_BUTTON_LEFT: return "LMB"
+			MOUSE_BUTTON_RIGHT: return "RMB"
+			MOUSE_BUTTON_MIDDLE: return "MMB"
+			MOUSE_BUTTON_WHEEL_UP: return "Wheel Up"
+			MOUSE_BUTTON_WHEEL_DOWN: return "Wheel Down"
+			MOUSE_BUTTON_XBUTTON1: return "Mouse 4"
+			MOUSE_BUTTON_XBUTTON2: return "Mouse 5"
+			_: return "Mouse %d" % int((ev as InputEventMouseButton).button_index)
+	if ev is InputEventJoypadButton:
+		match (ev as InputEventJoypadButton).button_index:
+			JOY_BUTTON_A: return "Cross / A"
+			JOY_BUTTON_B: return "Circle / B"
+			JOY_BUTTON_X: return "Square / X"
+			JOY_BUTTON_Y: return "Triangle / Y"
+			JOY_BUTTON_LEFT_SHOULDER: return "L1 / LB"
+			JOY_BUTTON_RIGHT_SHOULDER: return "R1 / RB"
+			JOY_BUTTON_LEFT_STICK: return "L3"
+			JOY_BUTTON_RIGHT_STICK: return "R3"
+			JOY_BUTTON_DPAD_UP: return "D-Pad Up"
+			JOY_BUTTON_DPAD_DOWN: return "D-Pad Down"
+			JOY_BUTTON_DPAD_LEFT: return "D-Pad Left"
+			JOY_BUTTON_DPAD_RIGHT: return "D-Pad Right"
+			JOY_BUTTON_START: return "Options / Start"
+			JOY_BUTTON_BACK: return "Share / Back"
+			_: return "Pad %d" % int((ev as InputEventJoypadButton).button_index)
+	if ev is InputEventJoypadMotion:
+		var jm := ev as InputEventJoypadMotion
+		if jm.axis == JOY_AXIS_TRIGGER_LEFT:
+			return "L2 / LT"
+		if jm.axis == JOY_AXIS_TRIGGER_RIGHT:
+			return "R2 / RT"
+		if jm.axis == JOY_AXIS_LEFT_X:
+			return "L-Stick Right" if jm.axis_value > 0.0 else "L-Stick Left"
+		if jm.axis == JOY_AXIS_LEFT_Y:
+			return "L-Stick Down" if jm.axis_value > 0.0 else "L-Stick Up"
+		if jm.axis == JOY_AXIS_RIGHT_X:
+			return "R-Stick Right" if jm.axis_value > 0.0 else "R-Stick Left"
+		if jm.axis == JOY_AXIS_RIGHT_Y:
+			return "R-Stick Down" if jm.axis_value > 0.0 else "R-Stick Up"
+		return "Axis %d %s" % [int(jm.axis), "+" if jm.axis_value >= 0.0 else "-"]
+	return "Bound"
+
+
+func get_action_binding_label(action_name: String, gamepad_slot: bool) -> String:
+	if not InputMap.has_action(action_name):
+		return "Unbound"
+	var parts: PackedStringArray = PackedStringArray()
+	for ev in InputMap.action_get_events(action_name):
+		if is_gamepad_event(ev) == gamepad_slot:
+			parts.append(format_input_event(ev))
+	return " / ".join(parts) if not parts.is_empty() else "Unbound"
+
+
+## Replaces either the Keyboard/Mouse slot (gamepad_slot=false) or Gamepad slot (gamepad_slot=true)
+## for `action_name`, preserving the opposite device's bindings and persisting to GameConfig.
+func rebind_action(action_name: String, new_event: InputEvent, gamepad_slot: bool) -> bool:
+	if not InputMap.has_action(action_name) or new_event == null:
+		return false
+	if is_gamepad_event(new_event) != gamepad_slot:
+		return false
+	var keep: Array[InputEvent] = []
+	for ev in InputMap.action_get_events(action_name):
+		if is_gamepad_event(ev) != gamepad_slot:
+			keep.append(ev)
+	InputMap.action_erase_events(action_name)
+	for kev in keep:
+		InputMap.action_add_event(action_name, kev)
+	InputMap.action_add_event(action_name, new_event)
+	_persist_action_to_config(action_name)
+	return true
+
+
+func clear_action_slot(action_name: String, gamepad_slot: bool) -> void:
+	if not InputMap.has_action(action_name):
+		return
+	var keep: Array[InputEvent] = []
+	for ev in InputMap.action_get_events(action_name):
+		if is_gamepad_event(ev) != gamepad_slot:
+			keep.append(ev)
+	InputMap.action_erase_events(action_name)
+	for kev in keep:
+		InputMap.action_add_event(action_name, kev)
+	_persist_action_to_config(action_name)
+
+
+func _persist_action_to_config(action_name: String) -> void:
+	if GameConfig == null:
+		return
+	var serialized: Array = []
+	for ev in InputMap.action_get_events(action_name):
+		var d := serialize_input_event(ev)
+		if not d.is_empty():
+			serialized.append(d)
+	GameConfig.custom_input_bindings[action_name] = serialized
+	GameConfig.save_settings()
+
+
+func apply_custom_bindings(bindings: Dictionary) -> void:
+	if bindings == null or bindings.is_empty():
+		return
+	for action_name in bindings.keys():
+		var act := str(action_name)
+		if not InputMap.has_action(act):
+			continue
+		var arr = bindings[action_name]
+		if typeof(arr) != TYPE_ARRAY:
+			continue
+		InputMap.action_erase_events(act)
+		for item in (arr as Array):
+			if typeof(item) == TYPE_DICTIONARY:
+				var ev := deserialize_input_event(item as Dictionary)
+				if ev != null:
+					InputMap.action_add_event(act, ev)
+
+
+func reset_all_bindings_to_defaults() -> void:
+	if GameConfig != null:
+		GameConfig.custom_input_bindings.clear()
+	register_all_actions()
+	if GameConfig != null:
+		GameConfig.save_settings()
+		GameConfig.settings_changed.emit()
 
 
 func _configure_ui_gamepad_actions() -> void:

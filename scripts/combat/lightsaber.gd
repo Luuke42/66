@@ -1700,15 +1700,21 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	target.set_pending_damage_kind("saber")
 	target.apply_damage(damage, wielder, pos, kb_dir * knockback)
 	var lethal := was_alive and target.is_dead
+	var slash_vec := Vector3.ZERO
+	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
+		slash_vec = _vr_swing_vel
+	elif _has_prev_sample:
+		var cur_tip_s := get_blade_tip()
+		if cur_tip_s.distance_squared_to(_prev_tip) > 0.0025:
+			slash_vec = cur_tip_s - _prev_tip
+	# v1.24.0 Exact-Plane Lightsaber Dismemberment along real VR or Non-VR slash plane (toggleable in Settings)
+	if lethal and kind != "stab" and GameConfig.dismemberment_enabled:
+		var d_scr := load("res://scripts/combat/dismemberment_system.gd") as Script
+		if d_scr != null:
+			var cut_norm: Vector3 = d_scr.call("compute_slash_plane", get_blade_base(), get_blade_tip(), slash_vec, kind) as Vector3
+			d_scr.call("try_dismember", target, pos, cut_norm, slash_vec, blade_color, false)
 	# Stamp a glowing molten lightsaber slash scar directly onto the Clone's live armor bone!
 	if VfxManager.has_method("spawn_armor_scorch_mark"):
-		var slash_vec := Vector3.ZERO
-		if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
-			slash_vec = _vr_swing_vel
-		elif _has_prev_sample:
-			var cur_tip := get_blade_tip()
-			if cur_tip.distance_squared_to(_prev_tip) > 0.0025:
-				slash_vec = cur_tip - _prev_tip
 		VfxManager.spawn_armor_scorch_mark(target, pos, blade_color, slash_vec, kind)
 	VfxManager.spawn_impact_flash(pos, Color(1.0, 0.62, 0.20).lerp(blade_color, 0.35), 4.6 if lethal else 3.2, 4.8, 0.14)
 	VfxManager.spawn_spark_burst(pos, blade_color.lerp(Color(1.0, 0.92, 0.7), 0.45), 18 if lethal else 12, -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP, 42.0)

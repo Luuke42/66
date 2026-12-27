@@ -619,7 +619,9 @@ func _physics_process(delta: float) -> void:
 
 	var dom_grip: bool = (dom_ctrl.get_float("grip") if dom_ctrl.has_method("get_float") else 0.0) >= GRIP_THRESHOLD
 	var off_grip: bool = (off_ctrl.get_float("grip") if off_ctrl.has_method("get_float") else 0.0) >= GRIP_THRESHOLD
-	var off_trig: bool = (off_aim_ctrl.get_float("trigger") if off_aim_ctrl != null and off_aim_ctrl.has_method("get_float") else 0.0) >= TRIGGER_THRESHOLD
+	var all_l := off_aim_ctrl if off_side == "left" else dom_ctrl
+	var all_r := dom_ctrl if dom_side == "right" else off_aim_ctrl
+	var off_trig: bool = GameConfig.is_vr_action_down("vr_grenade_arm", all_l, all_r, dom_side, TRIGGER_THRESHOLD)
 
 	var dom_sign := 1.0 if dom_side == "right" else -1.0
 	var head_pos := xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else trooper.global_position + Vector3.UP * 1.62

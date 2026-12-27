@@ -60,6 +60,7 @@ func _run_all() -> void:
 	await _test_v1210_cautious_npcs_and_balancing()
 	await _test_v1220_battlefront2_trooper_overhaul()
 	await _test_v1230_vraf_mechanics_closeup_and_crossplay()
+	await _test_v1240_dismemberment_vr_physics_and_rebindings()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1897,7 +1898,7 @@ func _test_v180_vr_overhaul() -> void:
 	# 2. MainMenu & JediCustomizer reparent guards exist
 	var mm_txt := FileAccess.get_file_as_string("res://scripts/ui/main_menu.gd")
 	var jc_txt := FileAccess.get_file_as_string("res://scripts/ui/jedi_customizer.gd")
-	_assert(mm_txt.contains("_reparenting_to_vr") and mm_txt.contains("VR CONTROLS (OPENXR / META QUEST 3)"), "MainMenu guards VR reparent and shows VR Controls table")
+	_assert(mm_txt.contains("_reparenting_to_vr") and (mm_txt.contains("ControlsRebindPanel") or mm_txt.contains("VR CONTROLS (OPENXR / META QUEST 3)")), "MainMenu guards VR reparent and shows VR Controls panel")
 	_assert(jc_txt.contains("_reparenting_to_vr") and jc_txt.contains("is_mobile_renderer"), "JediCustomizer guards VR reparent and disables mobile heavy FX")
 
 	# 3. GameConfig vr_saber_pitch_deg persistence & Quest standalone cap
@@ -4858,3 +4859,156 @@ func _test_v1230_vraf_mechanics_closeup_and_crossplay() -> void:
 	jedi.queue_free()
 	tr.queue_free()
 	await process_frame
+
+
+func _test_v1240_dismemberment_vr_physics_and_rebindings() -> void:
+	print("\n[38] v1.24.0 Exact-Plane Dismemberment, VR Hand Collision, Direct Physical Grab, Persistent 1H/2H Saber & Full Rebindings")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var inp_setup: Node = root.get_node("/root/InputSetup")
+	var dism_scr := load("res://scripts/combat/dismemberment_system.gd") as Script
+	var col_scr := load("res://scripts/vr/vr_physical_hand_collider.gd") as Script
+	var grab_scr := load("res://scripts/vr/vr_physical_grab_handler.gd") as Script
+	var saber_h_scr := load("res://scripts/vr/vr_lightsaber_handler.gd") as Script
+	var rig_scr := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var rebind_scr := load("res://scripts/ui/controls_rebind_panel.gd") as Script
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+
+	# 1. Exact-Plane Lightsaber Dismemberment (VR + Non-VR slash plane math, toggle OFF/ON, live severed RigidBody3D + cauterize cap)
+	var saved_dism := bool(game_cfg.get("dismemberment_enabled"))
+	var n_diag: Vector3 = dism_scr.call("compute_slash_plane", Vector3(0, 1.0, 0), Vector3(0.4, 1.8, -0.2), Vector3(4.2, -2.5, 0.3), "heavy")
+	var n_horiz: Vector3 = dism_scr.call("compute_slash_plane", Vector3(0, 1.2, 0), Vector3(0.0, 1.2, -1.0), Vector3(4.5, 0.0, 0.0), "light")
+	var plane_ok := n_diag.length() > 0.99 and n_horiz.length() > 0.99 and n_horiz.y > 0.85 and absf(n_diag.dot(n_horiz)) < 0.96
+
+	var tr_off := trooper_ps.instantiate() as CharacterBody3D
+	var tr_cut := trooper_ps.instantiate() as CharacterBody3D
+	var tr_alive := trooper_ps.instantiate() as CharacterBody3D
+	tr_off.position = Vector3(-4.0, 0.0, 0.0)
+	tr_cut.position = Vector3(0.0, 0.0, 0.0)
+	tr_alive.position = Vector3(4.0, 0.0, 0.0)
+	root.add_child(tr_off)
+	root.add_child(tr_cut)
+	root.add_child(tr_alive)
+	await process_frame
+	await process_frame
+
+	var z_head: Dictionary = dism_scr.call("classify_cut_zone", tr_cut, tr_cut.global_position + Vector3(0.0, 1.56, 0.0), Vector3(0.15, 0.98, 0.0))
+	var z_torso: Dictionary = dism_scr.call("classify_cut_zone", tr_cut, tr_cut.global_position + Vector3(0.0, 1.16, 0.0), n_diag)
+	var z_leg: Dictionary = dism_scr.call("classify_cut_zone", tr_cut, tr_cut.global_position + Vector3(0.12, 0.52, 0.0), Vector3(0.0, -1.0, 0.0))
+	var zones_ok := str(z_head.get("zone", "")) == "head" and str(z_torso.get("zone", "")) == "torso" and str(z_leg.get("zone", "")).ends_with("_leg")
+
+	# Toggle OFF must cleanly block dismemberment
+	game_cfg.set("dismemberment_enabled", false)
+	var blocked_when_off := not bool(dism_scr.call("try_dismember", tr_off, tr_off.global_position + Vector3(0.0, 1.18, 0.0), n_diag, Vector3(4.0, -1.2, 0.0), Color(0.2, 0.65, 1.0), false))
+	# Toggle ON must cleanly dismember tr_cut into stump + molten cap + severed RigidBody3D WITHOUT clipping living tr_alive!
+	game_cfg.set("dismemberment_enabled", true)
+	var did_cut := bool(dism_scr.call("try_dismember", tr_cut, tr_cut.global_position + Vector3(0.0, 1.18, 0.0), n_diag, Vector3(4.5, -1.4, 0.4), Color(0.2, 0.65, 1.0), false))
+	var sev_piece: Node = tr_cut.get_meta("o66_severed_piece") if tr_cut.has_meta("o66_severed_piece") else null
+	var has_cap := tr_cut.find_child("CauterizeCap", true, false) != null
+	var alive_unclipped := true
+	for mi_a in tr_alive.find_children("*", "MeshInstance3D", true, false):
+		var mia := mi_a as MeshInstance3D
+		if mia != null and mia.mesh != null:
+			for s in mia.mesh.get_surface_count():
+				var sm := mia.get_surface_override_material(s) as ShaderMaterial
+				if sm != null:
+					var dv: Variant = sm.get_shader_parameter("dismember_active")
+					if dv != null and float(dv) > 0.5:
+						alive_unclipped = false
+	_assert(
+		plane_ok and zones_ok and blocked_when_off and did_cut and sev_piece is RigidBody3D and has_cap and alive_unclipped,
+		"Exact-plane Lightsaber Dismemberment respects Settings toggle, slices along exact VR/Non-VR slash angle with molten cap & severed RigidBody3D, and isolates living Clones",
+		"plane=%s zones=%s off=%s cut=%s sev=%s cap=%s alive_ok=%s" % [str(plane_ok), str(zones_ok), str(blocked_when_off), str(did_cut), str(sev_piece is RigidBody3D), str(has_cap), str(alive_unclipped)]
+	)
+	if sev_piece != null and is_instance_valid(sev_piece):
+		sev_piece.queue_free()
+	tr_off.queue_free()
+	tr_cut.queue_free()
+	tr_alive.queue_free()
+	game_cfg.set("dismemberment_enabled", saved_dism)
+	await process_frame
+
+	# 2. VR Physical Hand Collision (Zero Wall/Object Clipping!) + Wall-Tangent Sliding
+	var slide_v: Vector3 = col_scr.call("compute_wall_slide_delta", Vector3(0.2, 0.1, -0.4), Vector3(0.0, 0.0, 1.0))
+	var slide_ok := absf(slide_v.z) < 0.001 and absf(slide_v.x - 0.2) < 0.001
+	var wall := StaticBody3D.new()
+	wall.collision_layer = 1
+	var wcs := CollisionShape3D.new()
+	var wbox := BoxShape3D.new()
+	wbox.size = Vector3(4.0, 4.0, 0.4)
+	wcs.shape = wbox
+	wall.add_child(wcs)
+	wall.position = Vector3(0.0, 2.0, -1.0) # Front face at Z = -0.80
+	root.add_child(wall)
+	var hcol := col_scr.new() as Node3D
+	root.add_child(hcol)
+	hcol.call("setup", "right")
+	await physics_frame
+	await physics_frame
+	hcol.call("reset_to", Transform3D(Basis.IDENTITY, Vector3(0.0, 1.4, -0.55)))
+	var sp := wall.get_world_3d().direct_space_state
+	var res_xf: Transform3D = hcol.call("step_hand", Transform3D(Basis.IDENTITY, Vector3(0.12, 1.4, -0.96)), sp, [] as Array[RID], 0.016, true)
+	var stopped_at_wall := res_xf.origin.z >= -0.80 and bool(hcol.get("is_touching_surface"))
+	_assert(slide_ok and stopped_at_wall,
+		"VRPhysicalHandCollider stops VR hands cleanly on solid Temple walls & slides along tangents (zero wall clipping)",
+		"slide=%s z=%.3f touching=%s" % [str(slide_ok), res_xf.origin.z, str(hcol.get("is_touching_surface"))])
+	hcol.call("teardown")
+	hcol.queue_free()
+	wall.queue_free()
+	await process_frame
+
+	# 3. Direct Physical VR Hand Grab (Props & Close Enemies, 0 Force Cost!) + Persistent Saber Hold + 2H Pommel Align
+	var reach_prop := bool(grab_scr.call("can_direct_grab_target", Vector3(0, 1.2, 0), Vector3(0, 1.2, -0.22), false))
+	var far_prop_no := not bool(grab_scr.call("can_direct_grab_target", Vector3(0, 1.2, 0), Vector3(0, 1.2, -1.2), false))
+	var reach_enemy := bool(grab_scr.call("can_direct_grab_target", Vector3(0, 1.3, 0), Vector3(0, 1.3, -0.30), true))
+	var pers_ok := bool(saber_h_scr.call("is_persistent_grip_active", "persistent")) and not bool(saber_h_scr.call("is_persistent_grip_active", "hold_grip"))
+	var rig2 := rig_scr.new() as Node3D
+	var jedi2 := jedi_ps.instantiate() as CharacterBody3D
+	jedi2.set("is_player_controlled", true)
+	root.add_child(rig2)
+	root.add_child(jedi2)
+	await process_frame
+	rig2.call("bind_to_character", jedi2)
+	await process_frame
+	var sh2: Node = rig2.get("saber_handler") as Node
+	var pgrab2: Node = rig2.get("physical_grab_handler") as Node
+	var lcol2: Node = rig2.get("left_hand_collider") as Node
+	var rcol2: Node = rig2.get("right_hand_collider") as Node
+	var pom_xf: Transform3D = sh2.call("get_two_hand_off_palm_transform") as Transform3D if sh2 != null else Transform3D.IDENTITY
+	var vr_stack_ok := sh2 != null and pgrab2 != null and lcol2 != null and rcol2 != null and pom_xf.basis.get_scale().length() > 1.5 and not bool(sh2.get("is_holstered"))
+	_assert(reach_prop and far_prop_no and reach_enemy and pers_ok and vr_stack_ok,
+		"VR stack mounts VRPhysicalGrabHandler (0-Force direct prop/enemy grab), dual hand colliders, persistent no-button saber hold & aligned 2H pommel transform",
+		"prop=%s far=%s enemy=%s pers=%s stack=%s" % [str(reach_prop), str(far_prop_no), str(reach_enemy), str(pers_ok), str(vr_stack_ok)])
+	rig2.queue_free()
+	jedi2.queue_free()
+	await process_frame
+
+	# 4. Complete Desktop KB/Mouse + Gamepad + VR Keybinding Remapping & ControlsRebindPanel UI
+	var old_pad_lbl := str(inp_setup.call("get_action_binding_label", "jedi_heavy_attack", true))
+	var new_k := InputEventKey.new()
+	new_k.physical_keycode = KEY_K
+	var did_rebind := bool(inp_setup.call("rebind_action", "jedi_heavy_attack", new_k, false))
+	var kb_now := str(inp_setup.call("get_action_binding_label", "jedi_heavy_attack", false))
+	var pad_preserved := str(inp_setup.call("get_action_binding_label", "jedi_heavy_attack", true)) == old_pad_lbl
+	inp_setup.call("reset_all_bindings_to_defaults")
+	var kb_restored := str(inp_setup.call("get_action_binding_label", "jedi_heavy_attack", false)) == "Q"
+
+	game_cfg.call("set_vr_binding", "vr_saber_ignite", "off", "by_button")
+	var vr_match_new := bool(game_cfg.call("matches_vr_button", "vr_saber_ignite", "left", "by_button", "right"))
+	var vr_no_old := not bool(game_cfg.call("matches_vr_button", "vr_saber_ignite", "right", "ax_button", "right"))
+	game_cfg.call("reset_vr_bindings")
+	var vr_restored := bool(game_cfg.call("matches_vr_button", "vr_saber_ignite", "right", "ax_button", "right"))
+
+	var panel := rebind_scr.new() as VBoxContainer
+	root.add_child(panel)
+	await process_frame
+	panel.call("select_tab", "vr")
+	await process_frame
+	var vr_rows_ok := panel.find_children("*", "Button", true, false).size() >= 24
+	panel.queue_free()
+	await process_frame
+	_assert(
+		did_rebind and kb_now == "K" and pad_preserved and kb_restored and vr_match_new and vr_no_old and vr_restored and vr_rows_ok,
+		"Full Desktop KB/M, Gamepad & OpenXR VR keybinding remapping preserves per-device slots, updates live, resets cleanly & renders interactive ControlsRebindPanel",
+		"rebind=%s kb=%s pad_keep=%s rest=%s vr_new=%s vr_no_old=%s vr_rest=%s rows=%s" % [str(did_rebind), kb_now, str(pad_preserved), str(kb_restored), str(vr_match_new), str(vr_no_old), str(vr_restored), str(vr_rows_ok)]
+	)
