@@ -130,6 +130,7 @@ var _btn_mode_back: Button
 var _btn_side_jedi: Button
 var _btn_side_trooper: Button
 var _btn_match_mode: Button
+var _btn_arena_size: Button
 var _btn_trooper_count: Button
 var _btn_side_back: Button
 
@@ -688,6 +689,11 @@ func _build_left_minimal_menu() -> void:
 	_btn_match_mode.pressed.connect(_toggle_match_mode)
 	_page_choose_side.add_child(_btn_match_mode)
 
+	_btn_arena_size = _make_minimal_button("", COL_ROTS_SUBTITLE)
+	_btn_arena_size.name = "ArenaSizeButton"
+	_btn_arena_size.pressed.connect(_toggle_arena_size)
+	_page_choose_side.add_child(_btn_arena_size)
+
 	_btn_trooper_count = _make_minimal_button("", COL_ROTS_SUBTITLE)
 	_btn_trooper_count.name = "TrooperCountButton"
 	_btn_trooper_count.pressed.connect(_cycle_trooper_count_preset)
@@ -814,6 +820,8 @@ func _show_menu_page(page: String) -> void:
 			_lbl_choose_side_header.text = "%s  ·  CHOOSE SIDE" % mode_lbl
 		if is_instance_valid(_btn_match_mode):
 			_btn_match_mode.visible = (_selected_play_mode != "explore")
+		if is_instance_valid(_btn_arena_size):
+			_btn_arena_size.visible = (_selected_play_mode != "explore" and GameConfig.match_mode == "skirmish")
 		if is_instance_valid(_btn_trooper_count):
 			_btn_trooper_count.visible = (_selected_play_mode != "explore")
 		if is_instance_valid(_btn_side_jedi):
@@ -1716,10 +1724,19 @@ func _toggle_match_mode() -> void:
 	_refresh_trooper_count_ui()
 
 
+func _toggle_arena_size() -> void:
+	GameConfig.temple_arena_size = "compact" if GameConfig.temple_arena_size == "full" else "full"
+	_refresh_trooper_count_ui()
+
+
 func _refresh_trooper_count_ui() -> void:
 	if is_instance_valid(_btn_match_mode):
 		var mode_txt := "OPERATION KNIGHTFALL (3-PHASE SIEGE)" if GameConfig.match_mode == "knightfall" else "SKIRMISH (DEATHMATCH)"
 		_btn_match_mode.text = "MODE:  %s   ◀ ▶" % mode_txt
+	if is_instance_valid(_btn_arena_size):
+		_btn_arena_size.visible = (_selected_play_mode != "explore" and GameConfig.match_mode == "skirmish")
+		var size_txt := "GRAND HALL SKIRMISH (COMPACT)" if GameConfig.temple_arena_size == "compact" else "FULL JEDI TEMPLE (9 ZONES)"
+		_btn_arena_size.text = "ARENA:  %s   ◀ ▶" % size_txt
 	if is_instance_valid(_btn_trooper_count):
 		_btn_trooper_count.text = "501ST TROOPERS:  %d   ◀ ▶" % GameConfig.trooper_count
 	if is_instance_valid(_set_sld_troopers):

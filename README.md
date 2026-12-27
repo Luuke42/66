@@ -2,7 +2,16 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.27.0`
+**Current Version:** `1.28.0`
+
+## Highlights in `v1.28.0`
+
+- **Coruscant Jedi Temple Triple-A Map Overhaul — Packages M1–M5 (`build_temple_map.py`, `build_temple_v1280_assets.py`, `temple_level.gd`, `temple_chandelier.gd`, `temple_blast_door.gd`, `physics_prop.gd`, `coruscant_skyline_tower.gdshader`):**
+  - **M1 Tactical Battlefield Storytelling & Sculpted Hero Statues:** Upgraded the 8 Grand Hall Jedi Master bronze statues to fluted hooded sculptural figures clasping vertical greatsabers; added staggered 501st durasteel field barricades (`clone_field_barricade.glb`), permanent blaster carbon craters & cooling lightsaber scorch scars, and subtle vaulted ceiling smoke plumes in Battle/Knightfall modes while keeping peaceful Explore pristine.
+  - **M2 Living *Room of a Thousand Fountains*, Wall Dressing & Honed Stone Calibration:** Added 10 sculpted botanical sanctuary trees (`temple_fountain_tree.glb`) with forked branches, layered diamond foliage fronds & hanging vines, shimmering aqua fountain caustic lights & water mist across the NW Reflection Rotunda, West Healing Halls & East Fountains Annex; dressed interior stone walls with 12 crimson Jedi Starbird tapestries (`temple_wall_tapestry.glb`) and 6 marble/bronze lightsaber & glowing Holocron shrines (`temple_weapon_rack.glb`); recalibrated marble/slate floor roughness (`0.24–0.82`) for realistic worn honed stone without plastic shine.
+  - **M3 Verticality & Interactive Environmental Gameplay:** Built 2 walkable **Ceremonial Skybridges** spanning the Grand Hall upper galleries (`Y = 4.6 m`, open center jump-down Force-Slam notches, registered for AI high-ground perches); added 8 volatile **Explosive Republic Power Cells** (`explosive_power_cell.glb`) with `0.14 s` staggered chain-reaction detonations, 4 **Force-Pullable Hanging Temple Chandeliers** (`temple_chandelier.glb`) that snap and crush squads into permanent fallen cover wreckage, and 3 **Interactive Temple Security Blast Doors** (`temple_blast_door.glb`) flush-fitted to wing portals (Trooper keypad hack/re-lock, Jedi lightsaber melt-breach & Force Push breach with AI anti-stuck safeguards).
+  - **M4 Cinematic Coruscant Skyline & Starfighter Hangar Upgrade:** Upgraded `coruscant_skyline_tower.gdshader` with 2-layer amber-smog & indigo-mist aerial perspective, animated holographic billboards & rooftop sky-pad rings; expanded Coruscant speeder traffic to `340` PC / `140` Quest 3 multi-altitude streaks; added sweeping overhead Venator searchlight cones & distant siege flak flashes; outfitted the Starfighter Hangar with 2 industrial A-frame gantry cranes (`hangar_gantry_crane.glb`), runway guide beacons, damaged-fighter maintenance sparks, and shimmering cyan containment force-field impact ripple flashes when struck by blaster bolts.
+  - **M5 Zone Color-Grading Fingerprints, Compact Arena Mode & Proximity Spawning:** Added smooth per-zone ambient/fog color-grading signatures across all Temple wings (strictly preserving pitch-black darkness inside the Black Vault), a selectable **Grand Hall Skirmish (Compact)** vs **Full Jedi Temple (9 Zones)** toggle on the Choose Side menu (`GameConfig.temple_arena_size`), and combat-centroid proximity-weighted Jedi/Trooper/LAAT spawning so respawns stay close to the action.
 
 ## Highlights in `v1.27.0`
 

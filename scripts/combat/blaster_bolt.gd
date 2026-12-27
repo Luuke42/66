@@ -325,6 +325,14 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		bolt_hit.emit(prop, pos)
 		_expire()
 		return
+	if col != null and col.has_meta("temple_blast_door"):
+		var bdoor := col.get_meta("temple_blast_door") as Node
+		if bdoor != null and is_instance_valid(bdoor) and bdoor.has_method("apply_blaster_hit"):
+			bdoor.call("apply_blaster_hit", damage, pos)
+	if pos.x > 123.0 and absf(pos.z) < 25.5 and pos.y > 0.2 and pos.y < 18.0:
+		# M4 Hangar atmospheric containment force-field impact ripple!
+		VfxManager.spawn_force_ring(pos, Vector3.LEFT, 2.2)
+		VfxManager.spawn_impact_flash(pos, Color(0.24, 0.86, 1.0), 6.2, 5.5, 0.18)
 	VfxManager.spawn_spark_burst(pos + normal * 0.02, Color(1.0, 0.78, 0.45), 9)
 	VfxManager.spawn_impact_flash(pos + normal * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 6.2, 7.5, 0.15)
 	if VfxManager.has_method("spawn_blaster_scorch_mark"):

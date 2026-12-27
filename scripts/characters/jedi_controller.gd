@@ -482,6 +482,8 @@ func _gather_input(_delta: float) -> void:
 		_queue_action("saber_throw")
 	if Input.is_action_just_pressed("jedi_toggle_saber") and lightsaber != null and not lightsaber.is_thrown():
 		lightsaber.toggle_ignition()
+	if Input.is_action_just_pressed("trooper_cover"):
+		try_interact_nearest_blast_door(3.4)
 
 
 func _gather_ai_input() -> void:

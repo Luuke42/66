@@ -1848,7 +1848,8 @@ func _read_player_input(delta: float) -> void:
 		_blind_fire_t = 0.35
 
 	if Input.is_action_just_pressed("trooper_cover"):
-		toggle_cover()
+		if not try_interact_nearest_blast_door():
+			toggle_cover()
 	if Input.is_action_just_pressed("trooper_vault_climb"):
 		vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
 	if Input.is_action_just_pressed("trooper_crouch_kb"):

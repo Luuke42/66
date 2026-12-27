@@ -1739,6 +1739,16 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 		if vr_physical_mode and XRManager.is_vr_active():
 			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.35, 0.04, 160.0)
 			_trigger_vr_emissive_boost()
+		return
+	# v1.28.0 M3: Jedi Lightsaber melt-breaches closed Temple Security Blast Doors!
+	if collider != null and collider.has_meta("temple_blast_door"):
+		_hit_this_swing[id] = true
+		var bdoor := collider.get_meta("temple_blast_door") as Node
+		if bdoor != null and is_instance_valid(bdoor) and bdoor.has_method("apply_saber_cut"):
+			bdoor.call("apply_saber_cut", maxf(_swing_damage, 45.0), point, wielder)
+		if vr_physical_mode and XRManager.is_vr_active():
+			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.55, 0.06, 180.0)
+			_trigger_vr_emissive_boost()
 
 
 ## Applies saber damage directly (used by swings and by the Force-hold stab). Returns true on a lethal strike.
@@ -2014,6 +2024,21 @@ func _check_thrown_hits(wc: CharacterBase) -> void:
 				prop.call("take_prop_damage", THROW_DAMAGE, prop.global_position, push * 9.0 + Vector3.UP * 3.0)
 			else:
 				prop.apply_impulse(push * prop.mass * 4.0 + Vector3.UP * prop.mass * 1.5)
+	# v1.28.0 M3: Thrown spinning lightsaber slices hanging Temple chandeliers & cuts closed blast doors!
+	for ch in get_tree().get_nodes_in_group("temple_chandelier"):
+		var ch_node := ch as Node3D
+		if ch_node == null or not is_instance_valid(ch_node) or not ch_node.has_method("is_hanging") or not bool(ch_node.call("is_hanging")):
+			continue
+		if ch_node.global_position.distance_squared_to(center) <= 12.25:
+			ch_node.call("trigger_drop", wielder)
+	for bd in get_tree().get_nodes_in_group("temple_blast_door"):
+		var bd_node := bd as Node3D
+		if bd_node == null or not is_instance_valid(bd_node) or not bd_node.has_method("apply_saber_cut"):
+			continue
+		var bid := bd_node.get_instance_id()
+		if not _thrown_hit_ids.has(bid) and (bd_node.global_position + Vector3.UP * 1.8).distance_squared_to(center) <= 6.25:
+			_thrown_hit_ids[bid] = true
+			bd_node.call("apply_saber_cut", THROW_DAMAGE, center, wielder)
 
 
 func _get_throw_return_target() -> Vector3:

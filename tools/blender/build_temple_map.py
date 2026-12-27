@@ -1406,71 +1406,123 @@ def bm_add_sculpted_jedi_statue(
         )
     bm_add_cylinder(bm_col, (cx, cy, cz + 2.2 * s), 1.18 * s, 0.72 * s, 4.4 * s, segments=8, mat_idx=0)
 
-    # 2. Draped flowing bronze Jedi robes (fluted lower skirt + cinched obi belt + torso)
+    # 2. Museum-Grade Sculpted Hooded Jedi Master Bronze Sculpture (v1.28.0 AAA Upgrade):
+    #    16-fold pleated lower robes, wide layered cloak mantle, cinched obi sash & buckle,
+    #    deep gothic hood cowl framing carved facial portrait, and wide Episode III bell sleeves
+    #    clasping a fluted ceremonial lightsaber hilt vertically before the chest!
     z0 = cz + 0.88 * s
     robe_profile = [
-        (0.62 * s, z0 + 0.00 * s),
-        (0.58 * s, z0 + 0.45 * s),
-        (0.49 * s, z0 + 1.05 * s),
-        (0.41 * s, z0 + 1.55 * s),
-        (0.36 * s, z0 + 1.82 * s),
-        (0.40 * s, z0 + 1.92 * s),  # Obi sash belt bulge
-        (0.37 * s, z0 + 2.04 * s),
-        (0.46 * s, z0 + 2.55 * s),  # Broad robed chest
-        (0.52 * s, z0 + 2.82 * s),  # Shoulders
-        (0.24 * s, z0 + 2.98 * s),  # Neck collar
-        (0.16 * s, z0 + 3.06 * s),
+        (0.64 * s, z0 + 0.00 * s),
+        (0.60 * s, z0 + 0.42 * s),
+        (0.51 * s, z0 + 1.02 * s),
+        (0.42 * s, z0 + 1.56 * s),
+        (0.35 * s, z0 + 1.84 * s),
+        (0.41 * s, z0 + 1.94 * s),  # Sculpted obi sash waist cinch
+        (0.37 * s, z0 + 2.06 * s),
+        (0.44 * s, z0 + 2.48 * s),  # Broad chest
+        (0.51 * s, z0 + 2.76 * s),  # Draped cloak shoulders
+        (0.34 * s, z0 + 2.94 * s),  # Hood collar base
+        (0.20 * s, z0 + 3.04 * s),
     ]
-    bm_add_revolved_profile(bm_vis, (cx, cy), robe_profile, segments=24, mat_idx=mat_bronze)
+    bm_add_revolved_profile(bm_vis, (cx, cy), robe_profile, segments=28, mat_idx=mat_bronze)
 
-    # Vertical robe fold ridges & flowing outer cloak mantle for museum-grade silhouette
-    for k in range(8):
-        ang = facing_yaw + (2.0 * math.pi * k / 8.0)
-        fx = cx + math.cos(ang) * 0.44 * s
-        fy = cy + math.sin(ang) * 0.44 * s
-        bm_add_cylinder(bm_vis, (fx, fy, z0 + 0.82 * s), 0.14 * s, 0.07 * s, 1.62 * s, segments=24, mat_idx=mat_bronze)
+    # 16 deeply fluted vertical drapery pleats tapering smoothly up to the obi sash
+    for k in range(16):
+        ang = facing_yaw + (2.0 * math.pi * k / 16.0)
+        # Deeper pleats on back & flanks, open front tunic channel at facing_yaw
+        ang_diff = abs(((ang - facing_yaw + math.pi) % (2.0 * math.pi)) - math.pi)
+        pleat_r = (0.49 if ang_diff > 0.55 else 0.36) * s
+        fx = cx + math.cos(ang) * pleat_r
+        fy = cy + math.sin(ang) * pleat_r
+        r_bot = (0.115 if k % 2 == 0 else 0.085) * s
+        bm_add_cylinder(bm_vis, (fx, fy, z0 + 0.88 * s), r_bot, r_bot * 0.48, 1.76 * s, segments=24, mat_idx=mat_bronze)
 
-    # Sculpted outer cloak shoulder pauldrons & lapel folds
+    # Engraved bronze obi belt ring & geometric clasp medallion
+    bm_add_cylinder(bm_vis, (cx, cy, z0 + 1.94 * s), 0.425 * s, 0.415 * s, 0.14 * s, segments=28, mat_idx=mat_trim)
+    bx_c, by_c, bz_c = xform(0.42, 0.0, 0.88 + 1.94)
+    bm_add_box(bm_vis, (bx_c, by_c, bz_c), (0.08 * s, 0.20 * s, 0.16 * s), bevel=0.02 * s, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
+
+    # Sweeping outer cloak mantle draped over broad sloped shoulders + cascading front lapels & rear cape
     for side in (-1.0, 1.0):
-        px, py, pz = xform(0.0, side * 0.36, 0.88 + 2.66)
-        bm_add_uv_sphere(bm_vis, (px, py, pz), 0.24 * s, segments=24, rings=16, mat_idx=mat_bronze, scale_xyz=(1.0, 0.9, 1.15))
-        # Draped lapel tabards down torso front
-        lx, ly, lz = xform(0.33, side * 0.16, 0.88 + 2.28)
-        bm_add_box(bm_vis, (lx, ly, lz), (0.14 * s, 0.18 * s, 0.95 * s), bevel=0.04 * s, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, facing_yaw))
+        # Sloped bronze shoulder mantle cowl (layered beveled drapery instead of bare spheres)
+        sh_x, sh_y, sh_z = xform(-0.04, side * 0.34, 0.88 + 2.74)
+        bm_add_box(
+            bm_vis,
+            (sh_x, sh_y, sh_z),
+            (0.46 * s, 0.34 * s, 0.34 * s),
+            bevel=0.10 * s,
+            mat_idx=mat_bronze,
+            rot_euler=(side * math.radians(16), math.radians(-10), facing_yaw),
+        )
+        # Wide cascading Episode III front cloak lapels from collar down past knees
+        lp_x, lp_y, lp_z = xform(0.32, side * 0.22, 0.88 + 1.56)
+        bm_add_box(
+            bm_vis,
+            (lp_x, lp_y, lp_z),
+            (0.16 * s, 0.22 * s, 2.38 * s),
+            bevel=0.045 * s,
+            mat_idx=mat_bronze,
+            rot_euler=(side * math.radians(5), math.radians(-4), facing_yaw),
+        )
+        # Draped inner V-tunic tabards crossing chest
+        tb_x, tb_y, tb_z = xform(0.36, side * 0.12, 0.88 + 2.38)
+        bm_add_box(
+            bm_vis,
+            (tb_x, tb_y, tb_z),
+            (0.08 * s, 0.15 * s, 0.82 * s),
+            bevel=0.025 * s,
+            mat_idx=mat_trim,
+            rot_euler=(side * math.radians(14), 0.0, facing_yaw),
+        )
 
-    # Sculpted bronze Jedi Master head & brow ridge
-    hx, hy, hz = xform(0.02, 0.0, 0.88 + 3.24)
-    bm_add_uv_sphere(bm_vis, (hx, hy, hz), 0.21 * s, segments=24, rings=16, mat_idx=mat_bronze, scale_xyz=(1.02, 0.90, 1.18), rot_euler=(0.0, 0.0, facing_yaw))
-    # Rear sculpted hood/collar cowl framing the head
-    cx_h, cy_h, cz_h = xform(-0.08, 0.0, 0.88 + 3.16)
-    bm_add_uv_sphere(bm_vis, (cx_h, cy_h, cz_h), 0.25 * s, segments=24, rings=16, mat_idx=mat_bronze, scale_xyz=(0.88, 1.05, 1.15), rot_euler=(0.0, 0.0, facing_yaw))
+    # Flowing rear ceremonial cloak cascade (adds regal Episode III depth from side & rear angles!)
+    rc_x, rc_y, rc_z = xform(-0.34, 0.0, 0.88 + 1.42)
+    bm_add_box(bm_vis, (rc_x, rc_y, rc_z), (0.30 * s, 0.86 * s, 2.72 * s), bevel=0.08 * s, mat_idx=mat_bronze, rot_euler=(0.0, math.radians(7), facing_yaw))
 
-    # Right arm raised outward in iconic Ref #16 Jedi Master gesture!
-    ax1, ay1, az1 = xform(0.18, -0.58, 0.88 + 2.68)
-    bm_add_cylinder(
-        bm_vis,
-        (ax1, ay1, az1),
-        0.14 * s,
-        0.10 * s,
-        0.72 * s,
-        segments=24,
-        mat_idx=mat_bronze,
-        rot_euler=(math.radians(78), 0.0, facing_yaw + math.radians(16)),
-    )
-    # Left forearm angled across waist holding ceremonial bronze lightsaber hilt
-    ax2, ay2, az2 = xform(0.34, 0.22, 0.88 + 2.22)
-    bm_add_cylinder(
-        bm_vis,
-        (ax2, ay2, az2),
-        0.13 * s,
-        0.10 * s,
-        0.58 * s,
-        segments=24,
-        mat_idx=mat_bronze,
-        rot_euler=(math.radians(58), math.radians(24), facing_yaw),
-    )
-    sx, sy, sz = xform(0.48, 0.02, 0.88 + 2.15)
-    bm_add_cylinder(bm_vis, (sx, sy, sz), 0.036 * s, 0.032 * s, 0.42 * s, segments=24, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
+    # Deep Gothic Sculpted Jedi Master Hood Cowl + Shadowed Carved Face & Beard Portrait
+    hd_x, hd_y, hd_z = xform(0.02, 0.0, 0.88 + 3.24)
+    # Recessed stylized facial portrait (cranium, sculpted brow ridge, nose bridge, jaw/beard)
+    bm_add_uv_sphere(bm_vis, (hd_x, hd_y, hd_z), 0.175 * s, segments=24, rings=16, mat_idx=mat_bronze, scale_xyz=(1.04, 0.84, 1.22), rot_euler=(0.0, 0.0, facing_yaw))
+    br_x, br_y, br_z = xform(0.16, 0.0, 0.88 + 3.29)
+    bm_add_box(bm_vis, (br_x, br_y, br_z), (0.07 * s, 0.17 * s, 0.055 * s), bevel=0.016 * s, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, facing_yaw))
+    ns_x, ns_y, ns_z = xform(0.18, 0.0, 0.88 + 3.22)
+    bm_add_box(bm_vis, (ns_x, ns_y, ns_z), (0.06 * s, 0.042 * s, 0.11 * s), bevel=0.012 * s, mat_idx=mat_bronze, rot_euler=(0.0, 0.0, facing_yaw))
+    bd_x, bd_y, bd_z = xform(0.14, 0.0, 0.88 + 3.09)
+    bm_add_cylinder(bm_vis, (bd_x, bd_y, bd_z), 0.085 * s, 0.125 * s, 0.18 * s, segments=24, mat_idx=mat_bronze, rot_euler=(0.0, math.radians(-10), facing_yaw))
+    # Pointed sculpted outer hood crown, arched rim & twin draped hood cheeks
+    hc_x, hc_y, hc_z = xform(-0.04, 0.0, 0.88 + 3.30)
+    bm_add_uv_sphere(bm_vis, (hc_x, hc_y, hc_z), 0.275 * s, segments=24, rings=16, mat_idx=mat_bronze, scale_xyz=(1.12, 1.06, 1.26), rot_euler=(0.0, math.radians(8), facing_yaw))
+    hr_x, hr_y, hr_z = xform(0.10, 0.0, 0.88 + 3.44)
+    bm_add_box(bm_vis, (hr_x, hr_y, hr_z), (0.28 * s, 0.34 * s, 0.11 * s), bevel=0.04 * s, mat_idx=mat_bronze, rot_euler=(0.0, math.radians(18), facing_yaw))
+    for side in (-1.0, 1.0):
+        ck_x, ck_y, ck_z = xform(0.08, side * 0.21, 0.88 + 3.16)
+        bm_add_box(bm_vis, (ck_x, ck_y, ck_z), (0.26 * s, 0.10 * s, 0.44 * s), bevel=0.035 * s, mat_idx=mat_bronze, rot_euler=(side * math.radians(10), math.radians(6), facing_yaw))
+
+    # Anatomically draped wide bell-sleeve arms clasping a vertical ceremonial greatsaber hilt before the chest!
+    for side in (-1.0, 1.0):
+        # Upper arm descending cleanly from shoulder mantle
+        ua_x, ua_y, ua_z = xform(0.06, side * 0.43, 0.88 + 2.38)
+        bm_add_cylinder(bm_vis, (ua_x, ua_y, ua_z), 0.15 * s, 0.12 * s, 0.56 * s, segments=24, mat_idx=mat_bronze,
+                        rot_euler=(side * math.radians(-14), math.radians(-14), facing_yaw))
+        # Wide hanging Episode III bell-sleeve forearm folded inward to grip ceremonial saber
+        fa_x, fa_y, fa_z = xform(0.32, side * 0.24, 0.88 + 2.12 + (0.08 if side < 0 else -0.08))
+        bm_add_cylinder(bm_vis, (fa_x, fa_y, fa_z), 0.18 * s, 0.11 * s, 0.54 * s, segments=24, mat_idx=mat_bronze,
+                        rot_euler=(side * math.radians(62), math.radians(-58), facing_yaw))
+        # Sculpted gauntleted hand clasping hilt
+        hn_x, hn_y, hn_z = xform(0.49, 0.0, 0.88 + 2.15 + (0.11 if side < 0 else -0.11))
+        bm_add_uv_sphere(bm_vis, (hn_x, hn_y, hn_z), 0.082 * s, segments=24, rings=12, mat_idx=mat_bronze, scale_xyz=(1.1, 1.0, 0.95), rot_euler=(0.0, 0.0, facing_yaw))
+
+    # Monumental Vertical Ceremonial Jedi Greatsaber Hilt + Fluted Emitter Shroud + Rested Blade Point!
+    sx, sy, sz = xform(0.51, 0.0, 0.88 + 2.16)
+    bm_add_cylinder(bm_vis, (sx, sy, sz), 0.044 * s, 0.044 * s, 0.56 * s, segments=24, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
+    # Crossguard emitter collar & pommel ring
+    gx, gy, gz = xform(0.51, 0.0, 0.88 + 1.84)
+    bm_add_box(bm_vis, (gx, gy, gz), (0.11 * s, 0.34 * s, 0.08 * s), bevel=0.02 * s, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
+    px_s, py_s, pz_s = xform(0.51, 0.0, 0.88 + 2.48)
+    bm_add_cylinder(bm_vis, (px_s, py_s, pz_s), 0.068 * s, 0.052 * s, 0.12 * s, segments=24, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
+    # Broad ceremonial downward-resting bronze greatsaber blade planted cleanly on the plinth!
+    bl_x, bl_y, bl_z = xform(0.51, 0.0, 0.88 + 0.92)
+    bm_add_box(bm_vis, (bl_x, bl_y, bl_z), (0.045 * s, 0.13 * s, 1.82 * s), bevel=0.014 * s, mat_idx=mat_trim, rot_euler=(0.0, 0.0, facing_yaw))
 
 
 def bm_add_sculpted_jedi_bust(
@@ -1859,7 +1911,9 @@ class TextureLibrary:
         hmap[inlay | med] -= 0.14
 
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.24 + 0.12 * (1.0 - vein) + 0.08 * (1.0 - grain) - 0.04 * speckle + 0.18 * seam, 0.16, 0.56)
+        # Natural honed travertine wear variation (worn smooth walkways vs matte mineral grain & dusty grout)
+        wear_pat = _fbm_noise(S, S, 188, 4, 6)
+        rough = np.clip(0.32 + 0.18 * (1.0 - vein) + 0.14 * wear_pat + 0.10 * (1.0 - grain) + 0.22 * seam, 0.24, 0.76)
         rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
         norm_img = _height_to_normal(hmap, 3.0)
         self.maps["marble_cream"] = {
@@ -2141,7 +2195,8 @@ class TextureLibrary:
         hmap[ring] -= 0.14
 
         albedo = Image.fromarray((np.clip(np.stack([r, g, b], -1), 0, 1) * 255).astype(np.uint8))
-        rough = np.clip(0.20 + 0.09 * (1.0 - grain) + 0.04 * (ash["block_hash2"] - 0.5) - 0.03 * speckle + 0.18 * tile, 0.14, 0.52)
+        # Realistic honed Coruscant basalt/slate roughness: worn foot-traffic polish vs dusty matte stone & mortar joints!
+        rough = np.clip(0.36 + 0.22 * (1.0 - n_broad) + 0.12 * (1.0 - grain) + 0.08 * (ash["block_hash2"] - 0.5) + 0.24 * tile, 0.28, 0.82)
         rough_img = Image.fromarray((rough * 255).astype(np.uint8), mode="L").resize((512, 512), Image.Resampling.LANCZOS)
         norm_img = _height_to_normal(hmap, 3.0)
         self.maps["slate_floor"] = {
@@ -3870,11 +3925,14 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_box(bm_balc, (side * 9.52, ly, 5.66), (0.36, 6.50, 0.11), bevel=0.03, mat_idx=3)
             bm_add_box(bm_balc_col, (side * 9.52, ly, 5.12), (0.32, 6.40, 1.08), bevel=0.0, mat_idx=0)
 
-        # Upper gallery balustrade along X = ±12.92 (leave Y=±[31.0, 37.6] open for stair landings)
-        bm_add_box(bm_balc, (side * 12.92, 0.0, 5.06), (0.26, 61.8, 0.92), bevel=0.04, mat_idx=5)
-        bm_add_box(bm_balc, (side * 12.92, 0.0, 5.58), (0.38, 62.0, 0.12), bevel=0.03, mat_idx=3)
-        bm_add_box(bm_balc_col, (side * 12.92, 0.0, 5.10), (0.32, 61.8, 1.06), bevel=0.0, mat_idx=0)
-        for by in range(-29, 30, 5):
+        # Upper gallery balustrade along X = ±12.92 — cleanly split around Y = ±13.0 for the 2 Ceremonial Skybridges!
+        for seg_y0, seg_y1 in ((-30.9, -14.8), (-11.2, 11.2), (14.8, 30.9)):
+            ymid = 0.5 * (seg_y0 + seg_y1)
+            slen = seg_y1 - seg_y0
+            bm_add_box(bm_balc, (side * 12.92, ymid, 5.06), (0.26, slen, 0.92), bevel=0.04, mat_idx=5)
+            bm_add_box(bm_balc, (side * 12.92, ymid, 5.58), (0.38, slen + 0.10, 0.12), bevel=0.03, mat_idx=3)
+            bm_add_box(bm_balc_col, (side * 12.92, ymid, 5.10), (0.32, slen, 1.06), bevel=0.0, mat_idx=0)
+        for by in (-29, -24, -19, -14.8, -11.2, -6, 0, 6, 11.2, 14.8, 19, 24, 29):
             bm_add_box(bm_balc, (side * 12.92, float(by), 5.12), (0.38, 0.30, 1.04), bevel=0.04, mat_idx=3)
 
         # Towering slim secondary outer colonnade along X = ±13.05
@@ -3945,6 +4003,30 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
                 balustrade_height=1.05,
                 balustrade_thick=0.26,
             )
+
+    # 3b. Two Monumental Ceremonial Skybridges spanning Grand Hall galleries (Y = ±13.0, Z = 4.60, 4.1m clear headroom!)
+    #     Gives vertical crossfire for 501st squads & elevated Force-Jump Slam dive perches for Jedi!
+    for br_y in (-13.0, 13.0):
+        # Main travertine bridge deck (X = [-12.92, +12.92], W = 3.40m, top Z = 4.60) + crimson center runner inlay
+        bm_add_box(bm_balc, (0.0, br_y, 4.40), (25.84, 3.40, 0.40), bevel=0.04, mat_idx=5)
+        bm_add_box(bm_balc, (0.0, br_y, 4.605), (25.20, 1.60, 0.02), bevel=0.0, mat_idx=1)
+        bm_add_box(bm_balc_col, (0.0, br_y, 4.40), (25.84, 3.40, 0.40), bevel=0.0, mat_idx=0)
+        # Sculpted pewter-bronze underside fascia & structural transverse arch ribs
+        for edge_s in (-1.0, 1.0):
+            bm_add_box(bm_balc, (0.0, br_y + edge_s * 1.66, 4.24), (25.84, 0.24, 0.44), bevel=0.04, mat_idx=3)
+            # Low side balustrades with an open 2.8m center jump-down notch for Jedi Force-Jump Slams!
+            for seg_x0, seg_x1 in ((-12.80, -1.45), (1.45, 12.80)):
+                xmid = 0.5 * (seg_x0 + seg_x1)
+                xlen = seg_x1 - seg_x0
+                bm_add_box(bm_balc, (xmid, br_y + edge_s * 1.56, 5.02), (xlen, 0.22, 0.84), bevel=0.035, mat_idx=5)
+                bm_add_box(bm_balc, (xmid, br_y + edge_s * 1.56, 5.49), (xlen + 0.08, 0.30, 0.10), bevel=0.025, mat_idx=3)
+                bm_add_box(bm_balc_col, (xmid, br_y + edge_s * 1.56, 5.04), (xlen, 0.28, 0.96), bevel=0.0, mat_idx=0)
+            for post_x in (-11.0, -6.5, -1.45, 1.45, 6.5, 11.0):
+                bm_add_box(bm_balc, (post_x, br_y + edge_s * 1.56, 5.08), (0.30, 0.32, 0.98), bevel=0.035, mat_idx=3)
+        # Decorative arched soffit haunches anchoring the skybridge into East & West gallery edges
+        for haunch_s in (-1.0, 1.0):
+            bm_add_box(bm_balc, (haunch_s * 11.4, br_y, 3.88), (2.8, 3.10, 0.65), bevel=0.08, mat_idx=3,
+                       rot_euler=(0.0, haunch_s * math.radians(16), 0.0))
 
     apply_box_uv(bm_balc, 0.24)
     apply_box_uv(bm_step_vis, 0.28)
@@ -11059,7 +11141,7 @@ def build_layout_manifest() -> dict:
             })
 
     manifest = {
-        "version": "1.27.0",
+        "version": "1.28.0",
         "map_name": "Coruscant Jedi Temple (Night - Order 66)",
         "map_metrics": {
             "original_area_m2": 5350,

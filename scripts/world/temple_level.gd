@@ -27,6 +27,10 @@ const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
 const SPARK_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
 const TEMPLE_WATER_SHADER_PATH := "res://assets/shaders/temple_water.gdshader"
+const BLASTER_SCORCH_SHADER_PATH := "res://assets/shaders/blaster_scorch_mark.gdshader"
+const SABER_SCORCH_SHADER_PATH := "res://assets/shaders/saber_scorch_mark.gdshader"
+const TEMPLE_CHANDELIER_SCRIPT_PATH := "res://scripts/world/temple_chandelier.gd"
+const TEMPLE_BLAST_DOOR_SCRIPT_PATH := "res://scripts/world/temple_blast_door.gd"
 
 const TEMPLE_ZONE_GLBS := [
 	{"id": "grand_hall", "path": "res://assets/environment/temple_grand_hall.glb"},
@@ -60,6 +64,8 @@ const PROP_MASS_TABLE := {
 	"burning_arch_keystone": 74.0,
 	"burning_holo_wreck": 46.0,
 	"scorched_gunship_panel": 58.0,
+	"clone_field_barricade": 62.0,
+	"explosive_power_cell": 26.0,
 }
 
 const PROP_FALLBACK_SIZES := {
@@ -82,6 +88,8 @@ const PROP_FALLBACK_SIZES := {
 	"burning_arch_keystone": Vector3(2.57, 1.48, 1.76),
 	"burning_holo_wreck": Vector3(2.48, 1.04, 1.33),
 	"scorched_gunship_panel": Vector3(2.73, 1.32, 1.66),
+	"clone_field_barricade": Vector3(2.36, 1.18, 0.72),
+	"explosive_power_cell": Vector3(0.76, 1.38, 0.76),
 }
 
 const COVER_PROP_TYPES := [
@@ -95,6 +103,7 @@ const COVER_PROP_TYPES := [
 	"burning_arch_keystone",
 	"burning_holo_wreck",
 	"scorched_gunship_panel",
+	"clone_field_barricade",
 ]
 
 const MAX_FIRE_LIGHTS := 6
@@ -240,6 +249,25 @@ var _intro_active: bool = false
 var _intro_t: float = 0.0
 var _intro_duration: float = 2.8
 var _slowmo_active: bool = false
+var _v1280_root: Node3D = null
+var _v1280_chandeliers: Array[Node3D] = []
+var _v1280_blast_doors: Array[Node3D] = []
+var _v1280_power_cells: Array[Node3D] = []
+var _v1280_barricade_count: int = 0
+var _v1280_scorch_decal_count: int = 0
+var _v1280_tree_count: int = 0
+var _v1280_tapestry_count: int = 0
+var _v1280_weapon_rack_count: int = 0
+var _v1280_gantry_count: int = 0
+var _v1280_caustic_lights: Array[Dictionary] = []
+var _v1280_venator_beams: Array[Dictionary] = []
+var _v1280_flak_light: OmniLight3D = null
+var _v1280_flak_timer: float = 2.8
+var _zone_ambient_color: Color = Color(0.24, 0.28, 0.40)
+var _zone_fog_color: Color = Color(0.082, 0.092, 0.138)
+var _zone_vol_albedo: Color = Color(0.20, 0.24, 0.34)
+var _zone_vol_emission: Color = Color(0.035, 0.024, 0.018)
+var _active_zone_id: String = "grand_hall"
 const GOD_RAY_SHADER_PATH := "res://assets/shaders/volumetric_god_ray.gdshader"
 const CAPTURE_HOLO_SHADER_PATH := "res://assets/shaders/capture_zone_holo.gdshader"
 
@@ -261,6 +289,7 @@ func _ready() -> void:
 	_spawn_fire_emitters()
 	_spawn_fallen_battlefield_casualties()
 	_spawn_sparking_cables()
+	_spawn_v1280_temple_overhaul()
 	GameConfig.active_map_id = "coruscant_temple"
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
@@ -370,6 +399,7 @@ func _process(delta: float) -> void:
 	_animate_venator()
 	_animate_fires()
 	_animate_sparking_cables(delta)
+	_animate_v1280_atmosphere(delta)
 	_animate_traffic(delta)
 	_tick_distant_siege_audio(delta)
 	_tick_astromech_audio(delta)
@@ -457,6 +487,30 @@ func get_zone_display_name(pos: Vector3) -> String:
 	if pos.x <= -20.0:
 		return "DARK MEDITATION CLOISTERS"
 	return "GRAND PROCESSIONAL HALL"
+
+
+func get_zone_id_at(pos: Vector3) -> String:
+	if is_position_in_black_vault(pos):
+		return "black_vault"
+	if pos.z >= 38.0:
+		return "terrace_skyline"
+	if pos.z <= -38.0 and absf(pos.x) <= 14.0:
+		return "council_chamber"
+	if pos.x >= 78.0 or (pos.x >= 56.0 and pos.z >= 21.0 and pos.z <= 28.0):
+		return "hangar"
+	if pos.x >= 50.0 and pos.z >= -18.0 and pos.z <= 18.0:
+		return "east_training"
+	if pos.x >= 20.0 and pos.z <= -18.0:
+		return "fountains"
+	if pos.x >= 20.0:
+		return "archives"
+	if pos.x <= -20.0 and pos.z <= -18.0:
+		return "west_sanctum"
+	if pos.x <= -48.0 and pos.z >= -18.0 and pos.z <= 18.0:
+		return "west_sanctum"
+	if pos.x <= -20.0:
+		return "map_room"
+	return "grand_hall"
 
 
 func get_nearest_cover_anchor(pos: Vector3) -> Vector3:
@@ -1367,6 +1421,10 @@ func _add_architectural_cover_anchors() -> void:
 		_cover_anchors.append(Vector3(4.45, 0.40, z_val))
 		_cover_anchors.append(Vector3(-7.85, 0.0, z_val))
 		_cover_anchors.append(Vector3(7.85, 0.0, z_val))
+	# Grand Hall twin Ceremonial Skybridges (v1.28.0 M3, Z=+/-13.0, Y=4.60)
+	for sz_br in [-13.0, 13.0]:
+		_cover_anchors.append(Vector3(-7.4, 4.60, sz_br))
+		_cover_anchors.append(Vector3(7.4, 4.60, sz_br))
 
 	# Grand Hall 8 Jedi Statues (X=+/-10.05, plinth radius 1.18, shifted to Z=+/-17.5 clear of stairs) -> north/south stand-off
 	for z_val in [-17.5, -9.0, 9.0, 17.5]:
@@ -1565,6 +1623,10 @@ func _validate_jedi_hiding_spots_on_navmesh() -> void:
 func _populate_high_ground_perches() -> void:
 	# Elevated vantage ledges & galleries verified clear of walls and excluded from the East LAAT Pad.
 	_high_ground_perches = [
+		{"id": "grand_hall_skybridge_north", "zone": "grand_hall", "pos": Vector3(0.0, 4.6, -13.0), "drop_dir": Vector3(0.0, 0.0, 1.0)},
+		{"id": "grand_hall_skybridge_south", "zone": "grand_hall", "pos": Vector3(0.0, 4.6, 13.0), "drop_dir": Vector3(0.0, 0.0, -1.0)},
+		{"id": "grand_hall_skybridge_nw", "zone": "grand_hall", "pos": Vector3(-7.5, 4.6, -13.0), "drop_dir": Vector3(0.35, 0.0, 0.94).normalized()},
+		{"id": "grand_hall_skybridge_se", "zone": "grand_hall", "pos": Vector3(7.5, 4.6, 13.0), "drop_dir": Vector3(-0.35, 0.0, -0.94).normalized()},
 		{"id": "archives_north_balcony_w", "zone": "archives", "pos": Vector3(32.8, 4.6, -8.0), "drop_dir": Vector3(0.0, 0.0, 1.0)},
 		{"id": "archives_north_balcony_e", "zone": "archives", "pos": Vector3(41.5, 4.6, -7.8), "drop_dir": Vector3(0.0, 0.0, 1.0)},
 		{"id": "archives_south_balcony_w", "zone": "archives", "pos": Vector3(32.8, 4.6, 8.0), "drop_dir": Vector3(0.0, 0.0, -1.0)},
@@ -1944,94 +2006,108 @@ func _animate_holomap(delta: float) -> void:
 func _spawn_physics_props() -> void:
 	_astromech_nodes.clear()
 	for idx in _prop_anchors.size():
-		var anchor: Dictionary = _prop_anchors[idx]
-		var prop_type: String = str(anchor["type"])
-		var prop_node: RigidBody3D
-		if _prop_scene != null:
-			prop_node = _prop_scene.instantiate() as RigidBody3D
-		else:
-			prop_node = RigidBody3D.new()
-			prop_node.collision_layer = 4
-			prop_node.collision_mask = 7
+		_spawn_single_physics_prop(_prop_anchors[idx], idx)
 
-		prop_node.name = "Prop_%s_%d" % [prop_type, idx]
-		prop_node.mass = float(anchor.get("mass", PROP_MASS_TABLE.get(prop_type, 20.0)))
-		if "prop_type" in prop_node:
-			prop_node.set("prop_type", prop_type)
-		if "prop_id" in prop_node:
-			prop_node.set("prop_id", prop_type)
-		if not prop_node.is_in_group("physics_prop"):
-			prop_node.add_to_group("physics_prop")
-		if not prop_node.is_in_group("physics_props"):
-			prop_node.add_to_group("physics_props")
-		if COVER_PROP_TYPES.has(prop_type) and not prop_node.is_in_group("cover_surface"):
-			prop_node.add_to_group("cover_surface")
-		_props_root.add_child(prop_node)
 
-		var visual_anchor := prop_node.get_node_or_null("VisualAnchor") as Node3D
-		if visual_anchor == null:
-			visual_anchor = Node3D.new()
-			visual_anchor.name = "VisualAnchor"
-			prop_node.add_child(visual_anchor)
+func _spawn_single_physics_prop(anchor: Dictionary, idx: int, name_prefix: String = "Prop") -> RigidBody3D:
+	var prop_type: String = str(anchor["type"])
+	var prop_node: RigidBody3D
+	if _prop_scene != null:
+		prop_node = _prop_scene.instantiate() as RigidBody3D
+	else:
+		prop_node = RigidBody3D.new()
+		prop_node.collision_layer = 4
+		prop_node.collision_mask = 7
 
-		var glb_path := "res://assets/environment/props/%s.glb" % prop_type
-		var prop_scale: Vector3 = anchor.get("scale", Vector3.ONE)
-		var bounds := AABB()
+	prop_node.name = "%s_%s_%d" % [name_prefix, prop_type, idx]
+	prop_node.mass = float(anchor.get("mass", PROP_MASS_TABLE.get(prop_type, 20.0)))
+	if "prop_type" in prop_node:
+		prop_node.set("prop_type", prop_type)
+	if "prop_id" in prop_node:
+		prop_node.set("prop_id", prop_type)
+	if prop_type == "explosive_power_cell":
+		if "is_explosive" in prop_node:
+			prop_node.set("is_explosive", true)
+		if "prop_max_hp" in prop_node:
+			prop_node.set("prop_max_hp", 36.0)
+		if "prop_hp" in prop_node:
+			prop_node.set("prop_hp", 36.0)
+		if not prop_node.is_in_group("explosive_power_cell"):
+			prop_node.add_to_group("explosive_power_cell")
+	if not prop_node.is_in_group("physics_prop"):
+		prop_node.add_to_group("physics_prop")
+	if not prop_node.is_in_group("physics_props"):
+		prop_node.add_to_group("physics_props")
+	if COVER_PROP_TYPES.has(prop_type) and not prop_node.is_in_group("cover_surface"):
+		prop_node.add_to_group("cover_surface")
+	_props_root.add_child(prop_node)
 
-		if ResourceLoader.exists(glb_path):
-			var packed := load(glb_path) as PackedScene
-			if packed != null:
-				var mesh_scene := packed.instantiate() as Node3D
-				if mesh_scene != null:
-					mesh_scene.scale = prop_scale
-					visual_anchor.add_child(mesh_scene)
-					bounds = _compute_hierarchy_aabb(visual_anchor)
+	var visual_anchor := prop_node.get_node_or_null("VisualAnchor") as Node3D
+	if visual_anchor == null:
+		visual_anchor = Node3D.new()
+		visual_anchor.name = "VisualAnchor"
+		prop_node.add_child(visual_anchor)
 
-		if bounds.size.length_squared() < 0.0001:
-			var fallback_size: Vector3 = PROP_FALLBACK_SIZES.get(prop_type, Vector3(0.95, 0.85, 0.95)) * prop_scale
-			_attach_fallback_prop_mesh(visual_anchor, prop_type, fallback_size)
-			bounds = AABB(Vector3(-fallback_size.x * 0.5, 0.0, -fallback_size.z * 0.5), fallback_size)
+	var glb_path := "res://assets/environment/props/%s.glb" % prop_type
+	var prop_scale: Vector3 = anchor.get("scale", Vector3.ONE)
+	var bounds := AABB()
 
-		# Shift visual so its bottom rests cleanly at local Y = 0
-		var y_offset := -bounds.position.y
-		if absf(y_offset) > 0.001:
-			visual_anchor.position.y += y_offset
-			bounds.position.y = 0.0
+	if ResourceLoader.exists(glb_path):
+		var packed := load(glb_path) as PackedScene
+		if packed != null:
+			var mesh_scene := packed.instantiate() as Node3D
+			if mesh_scene != null:
+				mesh_scene.scale = prop_scale
+				visual_anchor.add_child(mesh_scene)
+				bounds = _compute_hierarchy_aabb(visual_anchor)
 
-		var col_shape_node := prop_node.get_node_or_null("CollisionShape3D") as CollisionShape3D
-		if col_shape_node == null:
-			col_shape_node = CollisionShape3D.new()
-			col_shape_node.name = "CollisionShape3D"
-			prop_node.add_child(col_shape_node)
-		var box := BoxShape3D.new()
-		box.size = Vector3(
-			maxf(0.28, bounds.size.x),
-			maxf(0.22, bounds.size.y),
-			maxf(0.28, bounds.size.z)
-		)
-		col_shape_node.shape = box
-		col_shape_node.position = bounds.get_center()
-		if "cover_height" in prop_node:
-			prop_node.set("cover_height", box.size.y)
+	if bounds.size.length_squared() < 0.0001:
+		var fallback_size: Vector3 = PROP_FALLBACK_SIZES.get(prop_type, Vector3(0.95, 0.85, 0.95)) * prop_scale
+		_attach_fallback_prop_mesh(visual_anchor, prop_type, fallback_size)
+		bounds = AABB(Vector3(-fallback_size.x * 0.5, 0.0, -fallback_size.z * 0.5), fallback_size)
 
-		var spawn_pos: Vector3 = anchor["pos"]
-		prop_node.global_position = spawn_pos + Vector3(0.0, 0.03, 0.0)
-		prop_node.rotation.y = float(anchor.get("yaw", 0.0))
-		if prop_type.begins_with("astromech_r2"):
-			_astromech_nodes.append(prop_node)
+	# Shift visual so its bottom rests cleanly at local Y = 0
+	var y_offset := -bounds.position.y
+	if absf(y_offset) > 0.001:
+		visual_anchor.position.y += y_offset
+		bounds.position.y = 0.0
 
-		if COVER_PROP_TYPES.has(prop_type):
-			var yaw_rad := float(anchor.get("yaw", 0.0))
-			var basis_y := Basis(Vector3.UP, yaw_rad)
-			var standoff_x := maxf(1.15, box.size.x * 0.5 + 0.58)
-			var standoff_z := maxf(1.15, box.size.z * 0.5 + 0.58)
-			for local_off in [
-				Vector3(standoff_x, 0.0, 0.0),
-				Vector3(-standoff_x, 0.0, 0.0),
-				Vector3(0.0, 0.0, standoff_z),
-				Vector3(0.0, 0.0, -standoff_z),
-			]:
-				_cover_anchors.append(spawn_pos + basis_y * local_off)
+	var col_shape_node := prop_node.get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if col_shape_node == null:
+		col_shape_node = CollisionShape3D.new()
+		col_shape_node.name = "CollisionShape3D"
+		prop_node.add_child(col_shape_node)
+	var box := BoxShape3D.new()
+	box.size = Vector3(
+		maxf(0.28, bounds.size.x),
+		maxf(0.22, bounds.size.y),
+		maxf(0.28, bounds.size.z)
+	)
+	col_shape_node.shape = box
+	col_shape_node.position = bounds.get_center()
+	if "cover_height" in prop_node:
+		prop_node.set("cover_height", box.size.y)
+
+	var spawn_pos: Vector3 = anchor["pos"]
+	var spawn_lift := 0.005 if prop_type == "clone_field_barricade" else 0.03
+	prop_node.global_position = spawn_pos + Vector3(0.0, spawn_lift, 0.0)
+	prop_node.rotation.y = float(anchor.get("yaw", 0.0))
+	if prop_type.begins_with("astromech_r2"):
+		_astromech_nodes.append(prop_node)
+
+	if COVER_PROP_TYPES.has(prop_type):
+		var yaw_rad := float(anchor.get("yaw", 0.0))
+		var basis_y := Basis(Vector3.UP, yaw_rad)
+		var standoff_x := maxf(1.15, box.size.x * 0.5 + 0.58)
+		var standoff_z := maxf(1.15, box.size.z * 0.5 + 0.58)
+		for local_off in [
+			Vector3(standoff_x, 0.0, 0.0),
+			Vector3(-standoff_x, 0.0, 0.0),
+			Vector3(0.0, 0.0, standoff_z),
+			Vector3(0.0, 0.0, -standoff_z),
+		]:
+			_cover_anchors.append(spawn_pos + basis_y * local_off)
+	return prop_node
 
 
 func _spawn_hangar_ships() -> void:
@@ -2940,14 +3016,14 @@ func _spawn_coruscant_traffic_lanes() -> void:
 	_traffic_streams.clear()
 
 	var is_mob := _is_quest_mobile or GameConfig.is_mobile_renderer()
-	var total_cars := 110 if is_mob else 260
+	var total_cars := 140 if is_mob else 340
 	var stream_defs := [
 		{"name": "TrafficStream_Headlights", "color": Color(1.0, 0.78, 0.42), "energy": 2.6, "count": int(total_cars * 0.42)},
 		{"name": "TrafficStream_Taillights", "color": Color(1.0, 0.30, 0.12), "energy": 2.9, "count": int(total_cars * 0.36)},
 		{"name": "TrafficStream_CyanExpress", "color": Color(0.42, 0.88, 1.0), "energy": 2.5, "count": total_cars - int(total_cars * 0.42) - int(total_cars * 0.36)},
 	]
 
-	# 10 sweeping multi-altitude Coruscant aerial highways covering Terrace, Flanks & High Council windows
+	# 12 sweeping multi-altitude Coruscant aerial highways covering Terrace, Flanks, Hangar & High Council windows
 	var highway_arcs := [
 		{"cx": 0.0, "cz": 0.0, "rx": 182.0, "rz": 148.0, "y": -20.0, "dir": 1.0, "spd": 0.14},
 		{"cx": 0.0, "cz": 0.0, "rx": 218.0, "rz": 168.0, "y": -6.0,  "dir": -1.0, "spd": 0.11},
@@ -2959,6 +3035,8 @@ func _spawn_coruscant_traffic_lanes() -> void:
 		{"cx": 0.0, "cz": -28.0, "rx": 195.0, "rz": 142.0, "y": 16.0, "dir": -1.0, "spd": 0.12},
 		{"cx": 0.0, "cz": -10.0, "rx": 240.0, "rz": 180.0, "y": 32.0, "dir": 1.0, "spd": 0.088},
 		{"cx": 0.0, "cz": 8.0, "rx": 388.0, "rz": 318.0, "y": 46.0, "dir": -1.0, "spd": 0.055},
+		{"cx": 65.0, "cz": 2.0, "rx": 148.0, "rz": 135.0, "y": 12.0, "dir": 1.0, "spd": 0.145},
+		{"cx": 42.0, "cz": 14.0, "rx": 210.0, "rz": 172.0, "y": 28.0, "dir": -1.0, "spd": 0.105},
 	]
 
 	var streak_mesh := BoxMesh.new()
@@ -3129,14 +3207,88 @@ func _spawn_ziggurat_roof_smoke() -> void:
 # Runtime NavigationRegion3D (Safe in Headless Mode)
 # ------------------------------------------------------------------------------
 
+func _get_zone_atmosphere_palette(zone_id: String) -> Dictionary:
+	match zone_id:
+		"archives":
+			return {
+				"ambient": Color(0.18, 0.28, 0.44),
+				"fog": Color(0.064, 0.098, 0.165),
+				"vol_albedo": Color(0.16, 0.26, 0.40),
+				"vol_emission": Color(0.014, 0.032, 0.052),
+			}
+		"council_chamber":
+			return {
+				"ambient": Color(0.20, 0.26, 0.45),
+				"fog": Color(0.068, 0.088, 0.168),
+				"vol_albedo": Color(0.18, 0.24, 0.42),
+				"vol_emission": Color(0.018, 0.024, 0.044),
+			}
+		"fountains", "west_sanctum":
+			return {
+				"ambient": Color(0.17, 0.30, 0.34),
+				"fog": Color(0.056, 0.106, 0.124),
+				"vol_albedo": Color(0.15, 0.28, 0.32),
+				"vol_emission": Color(0.012, 0.036, 0.040),
+			}
+		"east_training":
+			return {
+				"ambient": Color(0.28, 0.25, 0.32),
+				"fog": Color(0.102, 0.086, 0.112),
+				"vol_albedo": Color(0.25, 0.22, 0.28),
+				"vol_emission": Color(0.040, 0.024, 0.014),
+			}
+		"hangar":
+			return {
+				"ambient": Color(0.24, 0.25, 0.34),
+				"fog": Color(0.086, 0.088, 0.128),
+				"vol_albedo": Color(0.22, 0.23, 0.32),
+				"vol_emission": Color(0.038, 0.026, 0.022),
+			}
+		"map_room":
+			return {
+				"ambient": Color(0.15, 0.20, 0.36),
+				"fog": Color(0.052, 0.068, 0.132),
+				"vol_albedo": Color(0.14, 0.19, 0.34),
+				"vol_emission": Color(0.012, 0.022, 0.046),
+			}
+		"terrace_skyline":
+			return {
+				"ambient": Color(0.26, 0.27, 0.38),
+				"fog": Color(0.095, 0.088, 0.132),
+				"vol_albedo": Color(0.22, 0.22, 0.32),
+				"vol_emission": Color(0.044, 0.026, 0.016),
+			}
+		_:
+			return {
+				"ambient": Color(0.27, 0.26, 0.35),
+				"fog": Color(0.094, 0.088, 0.126),
+				"vol_albedo": Color(0.24, 0.23, 0.31),
+				"vol_emission": Color(0.042, 0.026, 0.016),
+			}
+
+
 func _update_black_vault_atmosphere(delta: float) -> void:
 	if _world_env == null or _world_env.environment == null:
 		return
 	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var ref_pos := cam.global_position if cam != null else (_player_node.global_position if is_instance_valid(_player_node) else Vector3.ZERO)
 	var in_vault := cam != null and is_position_in_black_vault(cam.global_position)
+	_active_zone_id = get_zone_id_at(ref_pos)
 	var target := 1.0 if in_vault else 0.0
 	_black_vault_blend = move_toward(_black_vault_blend, target, delta * 4.0)
 	var env := _world_env.environment
+	# M5: smooth per-zone atmospheric color-grading fingerprint (overridden cleanly by Black Vault pitch-black!)
+	if not in_vault:
+		var pal := _get_zone_atmosphere_palette(_active_zone_id)
+		var rate := clampf(delta * 2.2, 0.0, 1.0)
+		_zone_ambient_color = _zone_ambient_color.lerp(pal["ambient"] as Color, rate)
+		_zone_fog_color = _zone_fog_color.lerp(pal["fog"] as Color, rate)
+		_zone_vol_albedo = _zone_vol_albedo.lerp(pal["vol_albedo"] as Color, rate)
+		_zone_vol_emission = _zone_vol_emission.lerp(pal["vol_emission"] as Color, rate)
+	env.ambient_light_color = _zone_ambient_color
+	env.fog_light_color = _zone_fog_color
+	env.volumetric_fog_albedo = _zone_vol_albedo
+	env.volumetric_fog_emission = _zone_vol_emission
 	env.ambient_light_energy = lerpf(_base_env_ambient, 0.008, _black_vault_blend)
 	env.fog_light_energy = lerpf(_base_env_fog_energy, 0.010, _black_vault_blend)
 	env.volumetric_fog_ambient_inject = lerpf(_base_env_vol_inject, 0.0, _black_vault_blend)
@@ -4344,31 +4496,64 @@ func _on_respawn_requested(team_to_spawn: String, is_player_respawn: bool, peer_
 	_spawn_trooper_ground_respawn(is_player_respawn, peer_id)
 
 
+func _compute_combat_centroid() -> Vector3:
+	var sum := Vector3.ZERO
+	var weight_sum := 0.0
+	if is_instance_valid(_player_node) and _is_character_alive(_player_node):
+		sum += _player_node.global_position * 2.5
+		weight_sum += 2.5
+	for j in get_jedi_nodes():
+		sum += j.global_position
+		weight_sum += 1.0
+	if weight_sum <= 0.01:
+		return Vector3(0.0, 0.4, 2.0)
+	return sum / weight_sum
+
+
+func _is_compact_core_pos(pos: Vector3) -> bool:
+	return absf(pos.x) <= 46.0 and pos.z >= -62.0 and pos.z <= 58.0 and pos.y >= -1.0
+
+
 func _pick_safe_jedi_spawn() -> Dictionary:
 	var candidates: Array[Dictionary] = []
 	for sp in _jedi_spawns:
 		candidates.append(sp)
-	# Also include safe interior Temple sanctuaries across all wings so Jedi respawns never bottleneck!
-	for extra in [
+	# Include Grand Hall Skybridges & interior sanctuaries across Temple wings
+	var extras: Array[Dictionary] = [
 		{"pos": Vector3(0.0, 1.2, -52.0), "yaw": 0.0},        # High Council Chamber
+		{"pos": Vector3(0.0, 4.6, -13.0), "yaw": 0.0},        # Grand Hall North Skybridge
 		{"pos": Vector3(36.0, 4.6, -7.5), "yaw": -PI * 0.5},  # Archives Mezzanine
 		{"pos": Vector3(-34.0, 0.1, -9.0), "yaw": PI * 0.5},  # Map Room
-		{"pos": Vector3(-56.0, 0.1, -14.0), "yaw": 0.0},      # West Sanctum
-		{"pos": Vector3(-52.0, -6.7, 6.0), "yaw": 0.0},       # Black Vault
-		{"pos": Vector3(82.0, 4.6, -10.0), "yaw": -PI * 0.5}, # Starfighter Hangar Mezzanine
-	]:
+	]
+	if not GameConfig.is_compact_temple_arena():
+		extras.append({"pos": Vector3(-56.0, 0.1, -14.0), "yaw": 0.0})      # West Sanctum
+		extras.append({"pos": Vector3(-52.0, -6.7, 6.0), "yaw": 0.0})       # Black Vault
+		extras.append({"pos": Vector3(82.0, 4.6, -10.0), "yaw": -PI * 0.5}) # Starfighter Hangar Mezzanine
+	for extra in extras:
 		candidates.append(extra)
+	if GameConfig.is_compact_temple_arena():
+		var core_only: Array[Dictionary] = []
+		for c in candidates:
+			if _is_compact_core_pos(c["pos"] as Vector3):
+				core_only.append(c)
+		if not core_only.is_empty():
+			candidates = core_only
 	var troopers := get_trooper_nodes()
 	if troopers.is_empty():
 		return candidates[_rng.randi_range(0, candidates.size() - 1)]
+	var centroid := _compute_combat_centroid()
 	var best_idx := 0
-	var best_score := -1.0
+	var best_score := -1e9
 	for i in candidates.size():
 		var cpos: Vector3 = candidates[i]["pos"]
 		var min_t_dist := INF
 		for t in troopers:
 			min_t_dist = minf(min_t_dist, cpos.distance_to(t.global_position))
-		var score := minf(min_t_dist, 55.0) + _rng.randf_range(0.0, 6.0)
+		# M5 proximity-weighted scoring: safe distance from enemies (>=14m) AND close enough to rejoin combat (22..46m)!
+		var safety := minf(min_t_dist, 34.0)
+		var d_action := cpos.distance_to(centroid)
+		var prox_bonus := clampf(26.0 - absf(d_action - 32.0) * 0.55, -24.0, 26.0)
+		var score := safety + prox_bonus + _rng.randf_range(0.0, 6.0)
 		if score > best_score:
 			best_score = score
 			best_idx = i
@@ -4679,7 +4864,17 @@ func _flush_laat_respawn_batch() -> void:
 					wave_manifest.insert(1, player_entry)
 				break
 	var lz_idx := _laat_lz_cursor % LAAT_DROP_ZONES.size()
-	_laat_lz_cursor = (_laat_lz_cursor + 1) % LAAT_DROP_ZONES.size()
+	if GameConfig.is_compact_temple_arena():
+		# Compact Arena: focus LAAT waves on Central & East Terrace right outside the Grand Hall!
+		var compact_lzs := [0, 2]
+		lz_idx = compact_lzs[_laat_lz_cursor % compact_lzs.size()]
+		_laat_lz_cursor = (_laat_lz_cursor + 1) % compact_lzs.size()
+	else:
+		# Proximity-aware LZ preference: send EastLaatPad drops when combat shifts to East Wing/Hangar!
+		var centroid := _compute_combat_centroid()
+		if centroid.x > 36.0 and (_laat_lz_cursor % 2 == 0):
+			lz_idx = 1
+		_laat_lz_cursor = (_laat_lz_cursor + 1) % LAAT_DROP_ZONES.size()
 	var ship := _instantiate_laat_sortie(lz_idx, wave_manifest.size(), false)
 	if ship == null:
 		for entry in wave_manifest:
@@ -4858,23 +5053,36 @@ func _rpc_spawn_laat_drop(lz_idx: int, _drop_count: int) -> void:
 func _pick_safe_trooper_spawn() -> Dictionary:
 	if _trooper_spawns.is_empty():
 		return {"pos": Vector3(0.0, 0.1, 32.0), "yaw": 0.0}
+	var pool: Array[Dictionary] = _trooper_spawns
+	if GameConfig.is_compact_temple_arena():
+		var core_pool: Array[Dictionary] = []
+		for sp in _trooper_spawns:
+			var p: Vector3 = sp["pos"]
+			if absf(p.x) <= 28.0 and p.z >= 18.0 and p.z <= 58.0:
+				core_pool.append(sp)
+		if not core_pool.is_empty():
+			pool = core_pool
 	var jedi_list := get_jedi_nodes()
 	if jedi_list.is_empty():
-		return _trooper_spawns[_rng.randi_range(0, _trooper_spawns.size() - 1)]
+		return pool[_rng.randi_range(0, pool.size() - 1)]
 
+	var centroid := _compute_combat_centroid()
 	var best_idx := 0
-	var best_score := -1.0
-	for i in _trooper_spawns.size():
-		var candidate_pos: Vector3 = _trooper_spawns[i]["pos"]
+	var best_score := -1e9
+	for i in pool.size():
+		var candidate_pos: Vector3 = pool[i]["pos"]
 		var min_jedi_dist := INF
 		for j in jedi_list:
 			min_jedi_dist = minf(min_jedi_dist, candidate_pos.distance_to(j.global_position))
-		# Prefer spawns at safe distance from Jedi with slight randomness to prevent stacking
-		var score := minf(min_jedi_dist, 42.0) + _rng.randf_range(0.0, 6.0)
+		# M5 proximity-weighted scoring: safe distance from Jedi while keeping action within 22..48m!
+		var safety := minf(min_jedi_dist, 30.0)
+		var d_action := candidate_pos.distance_to(centroid)
+		var prox_bonus := clampf(24.0 - absf(d_action - 34.0) * 0.5, -24.0, 24.0)
+		var score := safety + prox_bonus + _rng.randf_range(0.0, 6.0)
 		if score > best_score:
 			best_score = score
 			best_idx = i
-	return _trooper_spawns[best_idx]
+	return pool[best_idx]
 
 
 func _on_match_ended(_winner: String, _reason: String) -> void:
@@ -5171,3 +5379,658 @@ func _is_character_alive(node: Node) -> bool:
 	if "current_health" in node and float(node.get("current_health")) <= 0.0:
 		return false
 	return true
+
+
+# ==============================================================================
+# v1.28.0 AAA CORUSCANT JEDI TEMPLE MAP OVERHAUL (PACKAGES M1 - M5)
+# M1: Knightfall Battlefield Cover, Scorch Decals & Interior Vault Smoke
+# M2: Room of a Thousand Fountains Flora, Caustics, Wall Tapestries & Shrines
+# M3: Explosive Power Cells, Force-Pull Chandeliers & Interactive Blast Doors
+# M4: Venator Sweeping Searchlights, Distant AA Flak & Hangar Gantry Cranes
+# M5: Zone Atmosphere Fingerprints & Compact Arena Telemetry
+# ==============================================================================
+
+func _spawn_v1280_temple_overhaul() -> void:
+	if _v1280_root != null and is_instance_valid(_v1280_root):
+		_v1280_root.queue_free()
+	_v1280_root = Node3D.new()
+	_v1280_root.name = "TempleOverhaulV1280"
+	add_child(_v1280_root)
+
+	_v1280_chandeliers.clear()
+	_v1280_blast_doors.clear()
+	_v1280_power_cells.clear()
+	_v1280_caustic_lights.clear()
+	_v1280_venator_beams.clear()
+	_v1280_barricade_count = 0
+	_v1280_scorch_decal_count = 0
+	_v1280_tree_count = 0
+	_v1280_tapestry_count = 0
+	_v1280_weapon_rack_count = 0
+	_v1280_gantry_count = 0
+
+	var is_battle := not GameConfig.is_sandbox_mode()
+	var headless := DisplayServer.get_name() == "headless"
+
+	# --- M1: Knightfall Tactical Cover, Scorch Decals & Ceiling Smoke (Battle/Siege only) ---
+	if is_battle:
+		_spawn_v1280_knightfall_barricades()
+		_spawn_v1280_battle_scorch_decals()
+		if not headless:
+			_spawn_v1280_interior_vault_smoke()
+
+	# --- M2: Living Sanctuary Flora, Mist, Caustics, Tapestries, Shrines & Hangar Gantries ---
+	_spawn_v1280_sanctuary_trees_and_caustics(headless)
+	_spawn_v1280_wall_tapestries_and_shrines()
+	_spawn_v1280_hangar_gantries_and_runway(headless, is_battle)
+
+	# --- M3: Explosive Power Cells, Hanging Chandeliers & Interactive Blast Doors ---
+	_spawn_v1280_explosive_power_cells()
+	_spawn_v1280_chandeliers()
+	_spawn_v1280_blast_doors(is_battle)
+
+	# --- M4: Sweeping Venator Searchlight Cones & Distant Coruscant Siege Flak ---
+	if is_battle and not headless:
+		_spawn_v1280_venator_searchlights()
+
+
+func _spawn_v1280_knightfall_barricades() -> void:
+	# Staggered 501st durasteel field barricades breaking up the long Grand Hall sightlines
+	# Cleared >= 3m from all layout prop anchors; alternating South/North faces show 501st cobalt armor cleanly!
+	var specs := [
+		{"pos": Vector3(-1.8, 0.40,  18.8), "yaw":  PI - 0.20},
+		{"pos": Vector3( 2.2, 0.40,  14.2), "yaw":  PI + 0.24},
+		{"pos": Vector3(-2.1, 0.40,   1.6), "yaw":  PI - 0.18},
+		{"pos": Vector3( 2.2, 0.40,  -4.2), "yaw": -0.22},
+		{"pos": Vector3(-2.2, 0.40, -16.8), "yaw":  PI + 0.20},
+		{"pos": Vector3( 2.2, 0.40, -24.5), "yaw": -0.18},
+		{"pos": Vector3(-7.2, 0.00,  45.2), "yaw":  PI + 0.28},
+		{"pos": Vector3( 7.2, 0.00,  45.2), "yaw":  PI - 0.28},
+		{"pos": Vector3(24.5, 0.00,  -3.6), "yaw":  PI * 0.5 + 0.16},
+	]
+	for i in specs.size():
+		var sp: Dictionary = specs[i]
+		var anchor := {
+			"type": "clone_field_barricade",
+			"pos": sp["pos"],
+			"yaw": float(sp["yaw"]),
+			"scale": Vector3.ONE,
+			"mass": PROP_MASS_TABLE["clone_field_barricade"],
+		}
+		var body := _spawn_single_physics_prop(anchor, i, "Barricade")
+		if body != null:
+			_v1280_barricade_count += 1
+
+
+func _spawn_v1280_battle_scorch_decals() -> void:
+	var decal_root := Node3D.new()
+	decal_root.name = "KnightfallBattleScars"
+	_v1280_root.add_child(decal_root)
+	var blaster_sh: Shader = load(BLASTER_SCORCH_SHADER_PATH) as Shader if ResourceLoader.exists(BLASTER_SCORCH_SHADER_PATH) else null
+	var saber_sh: Shader = load(SABER_SCORCH_SHADER_PATH) as Shader if ResourceLoader.exists(SABER_SCORCH_SHADER_PATH) else null
+
+	# Curated permanent blaster carbon craters along Grand Hall hero column faces & breach steps
+	var blaster_specs := [
+		{"pos": Vector3(-5.18, 1.55,  21.4), "nrm": Vector3( 1.0, 0.0, 0.0), "sz": 0.48},
+		{"pos": Vector3(-5.18, 2.25,  21.1), "nrm": Vector3( 1.0, 0.0, 0.0), "sz": 0.36},
+		{"pos": Vector3( 5.18, 1.80,  21.4), "nrm": Vector3(-1.0, 0.0, 0.0), "sz": 0.46},
+		{"pos": Vector3(-5.18, 1.65,  12.8), "nrm": Vector3( 1.0, 0.0, 0.0), "sz": 0.44},
+		{"pos": Vector3( 5.18, 1.35,  12.8), "nrm": Vector3(-1.0, 0.0, 0.0), "sz": 0.50},
+		{"pos": Vector3( 5.18, 2.45,   4.2), "nrm": Vector3(-1.0, 0.0, 0.0), "sz": 0.42},
+		{"pos": Vector3(-5.18, 1.72,   4.2), "nrm": Vector3( 1.0, 0.0, 0.0), "sz": 0.45},
+		{"pos": Vector3(-5.18, 1.48,  -4.2), "nrm": Vector3( 1.0, 0.0, 0.0), "sz": 0.40},
+		{"pos": Vector3( 5.18, 2.05,  -4.2), "nrm": Vector3(-1.0, 0.0, 0.0), "sz": 0.46},
+		{"pos": Vector3( 5.18, 1.62, -12.8), "nrm": Vector3(-1.0, 0.0, 0.0), "sz": 0.42},
+		{"pos": Vector3(-5.18, 1.92, -12.8), "nrm": Vector3( 1.0, 0.0, 0.0), "sz": 0.44},
+		{"pos": Vector3( 0.85, 0.41,  26.5), "nrm": Vector3( 0.0, 1.0, 0.0), "sz": 0.55},
+		{"pos": Vector3(-1.60, 0.41,  19.2), "nrm": Vector3( 0.0, 1.0, 0.0), "sz": 0.52},
+		{"pos": Vector3( 1.40, 0.41,   6.4), "nrm": Vector3( 0.0, 1.0, 0.0), "sz": 0.48},
+		{"pos": Vector3(-0.90, 0.41,  -8.8), "nrm": Vector3( 0.0, 1.0, 0.0), "sz": 0.50},
+		{"pos": Vector3( 2.20, 1.21, -49.5), "nrm": Vector3( 0.0, 1.0, 0.0), "sz": 0.46},
+	]
+	for i in blaster_specs.size():
+		var sp: Dictionary = blaster_specs[i]
+		var mi := MeshInstance3D.new()
+		mi.name = "BattleScorch_Blaster_%d" % i
+		var qm := QuadMesh.new()
+		var sz := float(sp["sz"])
+		qm.size = Vector2(sz, sz)
+		mi.mesh = qm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if blaster_sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = blaster_sh
+			sm.set_shader_parameter("burn_age", 3.6)
+			sm.set_shader_parameter("glow_duration", 2.2)
+			sm.set_shader_parameter("total_lifetime", 99999.0)
+			sm.set_shader_parameter("seed", float(i) * 3.7 + 1.1)
+			sm.set_shader_parameter("surface_bias", 0.012)
+			mi.material_override = sm
+		decal_root.add_child(mi)
+		_orient_decal_quad(mi, sp["pos"] as Vector3, sp["nrm"] as Vector3, float(i) * 0.73)
+		_v1280_scorch_decal_count += 1
+
+	# Curated cooling lightsaber plasma gouges across pillars, doorway jambs & Council floor
+	var saber_specs := [
+		{"pos": Vector3(-5.17, 1.45,  12.4), "nrm": Vector3( 1.0, 0.0, 0.0), "len": 1.25, "roll":  0.58},
+		{"pos": Vector3( 5.17, 1.60,   4.6), "nrm": Vector3(-1.0, 0.0, 0.0), "len": 1.35, "roll": -0.45},
+		{"pos": Vector3(-5.17, 1.50,  -4.5), "nrm": Vector3( 1.0, 0.0, 0.0), "len": 1.15, "roll":  0.34},
+		{"pos": Vector3( 5.17, 1.55, -21.0), "nrm": Vector3(-1.0, 0.0, 0.0), "len": 1.20, "roll": -0.62},
+		{"pos": Vector3(-1.40, 0.41,  14.2), "nrm": Vector3( 0.0, 1.0, 0.0), "len": 1.45, "roll":  0.42},
+		{"pos": Vector3( 1.85, 0.41,  -5.4), "nrm": Vector3( 0.0, 1.0, 0.0), "len": 1.38, "roll": -0.78},
+		{"pos": Vector3( 0.65, 0.41, -18.5), "nrm": Vector3( 0.0, 1.0, 0.0), "len": 1.30, "roll":  0.22},
+		{"pos": Vector3(-1.80, 1.21, -50.8), "nrm": Vector3( 0.0, 1.0, 0.0), "len": 1.28, "roll":  0.95},
+	]
+	for i in saber_specs.size():
+		var sp: Dictionary = saber_specs[i]
+		var mi := MeshInstance3D.new()
+		mi.name = "BattleScorch_Saber_%d" % i
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.18, float(sp["len"]))
+		mi.mesh = qm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if saber_sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = saber_sh
+			sm.set_shader_parameter("blade_color", Color(0.24, 0.62, 1.0, 1.0))
+			sm.set_shader_parameter("burn_age", 2.35)
+			sm.set_shader_parameter("glow_duration", 3.6)
+			sm.set_shader_parameter("total_lifetime", 99999.0)
+			sm.set_shader_parameter("seed", float(i) * 5.3 + 2.4)
+			sm.set_shader_parameter("surface_bias", 0.014)
+			mi.material_override = sm
+		decal_root.add_child(mi)
+		_orient_decal_quad(mi, sp["pos"] as Vector3, sp["nrm"] as Vector3, float(sp["roll"]))
+		_v1280_scorch_decal_count += 1
+
+
+func _orient_decal_quad(mi: MeshInstance3D, pos: Vector3, normal: Vector3, roll: float) -> void:
+	var n := normal.normalized()
+	var up := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.92 else Vector3.FORWARD
+	var x_axis := up.cross(n).normalized()
+	var y_axis := n.cross(x_axis).normalized()
+	var b := Basis(x_axis, y_axis, n).rotated(n, roll)
+	mi.global_transform = Transform3D(b, pos + n * 0.012)
+
+
+func _spawn_v1280_interior_vault_smoke() -> void:
+	# Subtle cathedral ceiling smoke wisps drifting high beneath Grand Hall vault
+	var smoke_sh: Shader = load(SMOKE_SHADER_PATH) as Shader if ResourceLoader.exists(SMOKE_SHADER_PATH) else null
+	for i in 2:
+		var smoke := GPUParticles3D.new()
+		smoke.name = "GrandHallCeilingSmoke_%d" % i
+		smoke.amount = 10 if _is_quest_mobile else 22
+		smoke.lifetime = 9.0
+		smoke.preprocess = 4.0
+		smoke.position = Vector3(0.0, 13.8, 16.0 if i == 0 else -10.0)
+		smoke.visibility_aabb = AABB(Vector3(-18.0, -4.0, -18.0), Vector3(36.0, 14.0, 36.0))
+		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		pm.emission_box_extents = Vector3(9.0, 1.4, 9.0)
+		pm.direction = Vector3(0.18, 0.45, -0.30).normalized()
+		pm.spread = 38.0
+		pm.initial_velocity_min = 0.45
+		pm.initial_velocity_max = 1.15
+		pm.gravity = Vector3(0.0, 0.06, -0.05)
+		pm.scale_min = 3.8
+		pm.scale_max = 8.2
+		var grad := Gradient.new()
+		grad.set_color(0, Color(0.28, 0.20, 0.16, 0.0))
+		grad.add_point(0.28, Color(0.18, 0.14, 0.13, 0.22))
+		grad.add_point(0.72, Color(0.10, 0.10, 0.12, 0.16))
+		grad.set_color(grad.get_point_count() - 1, Color(0.06, 0.07, 0.09, 0.0))
+		var gt := GradientTexture1D.new()
+		gt.gradient = grad
+		pm.color_ramp = gt
+		smoke.process_material = pm
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		if smoke_sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = smoke_sh
+			qm.material = sm
+		smoke.draw_pass_1 = qm
+		_v1280_root.add_child(smoke)
+
+
+func _spawn_v1280_sanctuary_trees_and_caustics(headless: bool) -> void:
+	var flora_root := Node3D.new()
+	flora_root.name = "SanctuaryFlora"
+	_v1280_root.add_child(flora_root)
+
+	var tree_path := "res://assets/environment/props/temple_fountain_tree.glb"
+	var tree_packed: PackedScene = load(tree_path) as PackedScene if ResourceLoader.exists(tree_path) else null
+	var tree_specs := [
+		# NW Reflection Rotunda surrounding (-40.0, 0.0, -31.5)
+		{"pos": Vector3(-49.2, 0.0, -26.0), "yaw":  0.40, "scale": 1.05},
+		{"pos": Vector3(-49.2, 0.0, -37.2), "yaw":  1.75, "scale": 0.96},
+		{"pos": Vector3(-30.5, 0.0, -37.2), "yaw": -1.10, "scale": 1.08},
+		{"pos": Vector3(-30.5, 0.0, -25.2), "yaw":  2.40, "scale": 0.94},
+		# West Healing Halls framing fountains (-69, -10) & (-62, -10)
+		{"pos": Vector3(-74.2, 0.0, -14.2), "yaw":  0.85, "scale": 0.92},
+		{"pos": Vector3(-55.6, 0.0, -14.2), "yaw": -0.65, "scale": 0.95},
+		# East Room of a Thousand Fountains Annex framing (31.5, -26.0) & (48.5, -26.0)
+		{"pos": Vector3( 24.8, 0.0, -24.5), "yaw":  0.35, "scale": 1.04},
+		{"pos": Vector3( 38.2, 0.0, -24.5), "yaw": -1.45, "scale": 0.98},
+		{"pos": Vector3( 41.8, 0.0, -24.5), "yaw":  1.90, "scale": 1.02},
+		{"pos": Vector3( 55.2, 0.0, -25.2), "yaw": -0.50, "scale": 1.06},
+	]
+	for i in tree_specs.size():
+		var sp: Dictionary = tree_specs[i]
+		var body := StaticBody3D.new()
+		body.name = "SanctuaryTree_%d" % i
+		body.position = sp["pos"] as Vector3
+		body.rotation.y = float(sp["yaw"])
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.add_to_group("sanctuary_tree")
+		body.add_to_group("cover_surface")
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 0.85 * float(sp["scale"])
+		cyl.height = 1.45
+		cs.shape = cyl
+		cs.position = Vector3(0.0, 0.725, 0.0)
+		body.add_child(cs)
+		if tree_packed != null:
+			var inst := tree_packed.instantiate() as Node3D
+			if inst != null:
+				inst.scale = Vector3.ONE * float(sp["scale"])
+				body.add_child(inst)
+		flora_root.add_child(body)
+		_v1280_tree_count += 1
+
+	# Shimmering aqua fountain caustic lights & gentle rising mist plumes (off in headless)
+	if headless:
+		return
+	var fountain_centers := [
+		Vector3(-40.0, 1.55, -31.5),
+		Vector3( 31.5, 1.55, -26.0),
+		Vector3( 48.5, 1.55, -26.0),
+	]
+	var smoke_sh: Shader = load(SMOKE_SHADER_PATH) as Shader if ResourceLoader.exists(SMOKE_SHADER_PATH) else null
+	for i in fountain_centers.size():
+		var fp: Vector3 = fountain_centers[i]
+		var caust := OmniLight3D.new()
+		caust.name = "FountainCaustic_%d" % i
+		caust.position = fp
+		caust.light_color = Color(0.32, 0.90, 1.0)
+		caust.light_energy = 3.8
+		caust.omni_range = 16.5
+		caust.omni_attenuation = 1.15
+		caust.shadow_enabled = false
+		flora_root.add_child(caust)
+		_v1280_caustic_lights.append({"light": caust, "base_pos": fp, "base_energy": 3.8, "phase": float(i) * 2.15})
+
+		var mist := GPUParticles3D.new()
+		mist.name = "FountainMist_%d" % i
+		mist.amount = 10 if _is_quest_mobile else 20
+		mist.lifetime = 3.8
+		mist.preprocess = 1.5
+		mist.position = Vector3(fp.x, 0.55, fp.z)
+		mist.visibility_aabb = AABB(Vector3(-5.0, -1.0, -5.0), Vector3(10.0, 6.0, 10.0))
+		mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
+		pm.emission_ring_radius = 2.4
+		pm.emission_ring_inner_radius = 0.6
+		pm.emission_ring_height = 0.4
+		pm.direction = Vector3.UP
+		pm.spread = 32.0
+		pm.initial_velocity_min = 0.25
+		pm.initial_velocity_max = 0.65
+		pm.gravity = Vector3(0.0, 0.04, 0.0)
+		pm.scale_min = 1.1
+		pm.scale_max = 2.4
+		var g := Gradient.new()
+		g.set_color(0, Color(0.62, 0.90, 1.0, 0.0))
+		g.add_point(0.32, Color(0.66, 0.92, 1.0, 0.14))
+		g.set_color(g.get_point_count() - 1, Color(0.62, 0.88, 1.0, 0.0))
+		var gt := GradientTexture1D.new()
+		gt.gradient = g
+		pm.color_ramp = gt
+		mist.process_material = pm
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		if smoke_sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = smoke_sh
+			qm.material = sm
+		mist.draw_pass_1 = qm
+		flora_root.add_child(mist)
+
+
+func _spawn_v1280_wall_tapestries_and_shrines() -> void:
+	var dress_root := Node3D.new()
+	dress_root.name = "TempleWallDressing"
+	_v1280_root.add_child(dress_root)
+
+	# Crimson Jedi Starbird tapestries (front normal = +Z at yaw 0)
+	var tap_path := "res://assets/environment/props/temple_wall_tapestry.glb"
+	var tap_packed: PackedScene = load(tap_path) as PackedScene if ResourceLoader.exists(tap_path) else null
+	var tap_specs := [
+		# West Sanctum NW Rotunda North & West walls (0.35m proud of inner masonry faces)
+		{"pos": Vector3(-46.0, 1.35, -41.62), "yaw":  0.0},
+		{"pos": Vector3(-40.0, 1.35, -41.62), "yaw":  0.0},
+		{"pos": Vector3(-34.0, 1.35, -41.62), "yaw":  0.0},
+		{"pos": Vector3(-59.62, 1.35, -27.5), "yaw":  PI * 0.5},
+		{"pos": Vector3(-59.62, 1.35, -35.5), "yaw":  PI * 0.5},
+		# East Training Dojo West wall & Fountains East wall
+		{"pos": Vector3( 51.02, 1.35,  -9.5), "yaw":  PI * 0.5},
+		{"pos": Vector3( 51.02, 1.35,   9.5), "yaw":  PI * 0.5},
+		{"pos": Vector3( 59.62, 1.35, -25.0), "yaw": -PI * 0.5},
+		# Grand Hall East & West side alcove walls
+		{"pos": Vector3(-19.05, 1.55,  -8.5), "yaw":  PI * 0.5},
+		{"pos": Vector3(-19.05, 1.55,   8.5), "yaw":  PI * 0.5},
+		{"pos": Vector3( 19.05, 1.55,  -8.5), "yaw": -PI * 0.5},
+		{"pos": Vector3( 19.05, 1.55,   8.5), "yaw": -PI * 0.5},
+	]
+	for i in tap_specs.size():
+		var sp: Dictionary = tap_specs[i]
+		var n := Node3D.new()
+		n.name = "WallTapestry_%d" % i
+		n.position = sp["pos"] as Vector3
+		n.rotation.y = float(sp["yaw"])
+		n.add_to_group("temple_tapestry")
+		if tap_packed != null:
+			var inst := tap_packed.instantiate() as Node3D
+			if inst != null:
+				n.add_child(inst)
+		dress_root.add_child(n)
+		_v1280_tapestry_count += 1
+
+	# Marble & bronze training lightsaber + glowing Holocron display shrines (front normal = -Z at yaw 0)
+	var rack_path := "res://assets/environment/props/temple_weapon_rack.glb"
+	var rack_packed: PackedScene = load(rack_path) as PackedScene if ResourceLoader.exists(rack_path) else null
+	var rack_specs := [
+		{"pos": Vector3( 51.45, 0.0,  -5.8), "yaw": -PI * 0.5},  # East Dojo West wall (facing +X)
+		{"pos": Vector3( 51.45, 0.0,   5.8), "yaw": -PI * 0.5},  # East Dojo West wall (facing +X)
+		{"pos": Vector3( 59.05, 0.0, -28.5), "yaw":  PI * 0.5},  # Fountains East wall (facing -X)
+		{"pos": Vector3(-58.85, 0.0, -31.5), "yaw": -PI * 0.5},  # West Rotunda West wall (facing +X)
+		{"pos": Vector3(-27.20, 0.0, -40.8), "yaw":  PI},        # West Rotunda North wall (facing +Z)
+		{"pos": Vector3( 18.55, 0.0, -14.5), "yaw":  PI * 0.5},  # Grand Hall East alcove (facing -X)
+	]
+	for i in rack_specs.size():
+		var sp: Dictionary = rack_specs[i]
+		var body := StaticBody3D.new()
+		body.name = "TempleWeaponRack_%d" % i
+		body.position = sp["pos"] as Vector3
+		body.rotation.y = float(sp["yaw"])
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.add_to_group("temple_weapon_rack")
+		body.add_to_group("cover_surface")
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(2.15, 2.35, 0.68)
+		cs.shape = box
+		cs.position = Vector3(0.0, 1.18, 0.0)
+		body.add_child(cs)
+		if rack_packed != null:
+			var inst := rack_packed.instantiate() as Node3D
+			if inst != null:
+				body.add_child(inst)
+		dress_root.add_child(body)
+		_v1280_weapon_rack_count += 1
+
+
+func _spawn_v1280_hangar_gantries_and_runway(headless: bool, is_battle: bool) -> void:
+	var hangar_root := Node3D.new()
+	hangar_root.name = "HangarIndustrialSetDressing"
+	_v1280_root.add_child(hangar_root)
+
+	var gantry_path := "res://assets/environment/props/hangar_gantry_crane.glb"
+	var gantry_packed: PackedScene = load(gantry_path) as PackedScene if ResourceLoader.exists(gantry_path) else null
+	var gantry_specs := [
+		{"pos": Vector3(97.2, 0.0, -15.0), "yaw": 0.0},
+		{"pos": Vector3(97.2, 0.0,  15.0), "yaw": PI},
+	]
+	for i in gantry_specs.size():
+		var sp: Dictionary = gantry_specs[i]
+		var body := StaticBody3D.new()
+		body.name = "HangarGantryCrane_%d" % i
+		body.position = sp["pos"] as Vector3
+		body.rotation.y = float(sp["yaw"])
+		body.collision_layer = 1
+		body.collision_mask = 0
+		body.add_to_group("hangar_gantry")
+		# Two sturdy leg colliders leaving the central bay open to walk right beneath the crane!
+		for sx in [-2.05, 2.05]:
+			var cs := CollisionShape3D.new()
+			var leg_box := BoxShape3D.new()
+			leg_box.size = Vector3(0.45, 4.4, 1.25)
+			cs.shape = leg_box
+			cs.position = Vector3(sx, 2.2, 0.0)
+			body.add_child(cs)
+		if gantry_packed != null:
+			var inst := gantry_packed.instantiate() as Node3D
+			if inst != null:
+				hangar_root.add_child(body)
+				body.add_child(inst)
+		else:
+			hangar_root.add_child(body)
+		_v1280_gantry_count += 1
+
+	if headless:
+		return
+	# Runway guide strip beacons lining the central Hangar launch deck (X = 95, 107, 119; Z = +/-5.4)
+	var beacon_mat := StandardMaterial3D.new()
+	beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beacon_mat.albedo_color = Color(1.0, 0.68, 0.22)
+	beacon_mat.emission_enabled = true
+	beacon_mat.emission = Color(1.0, 0.62, 0.16)
+	beacon_mat.emission_energy_multiplier = 3.4
+	var b_mesh := CylinderMesh.new()
+	b_mesh.top_radius = 0.14
+	b_mesh.bottom_radius = 0.18
+	b_mesh.height = 0.08
+	b_mesh.radial_segments = 24
+	for bx in [95.0, 107.0, 119.0]:
+		for bz in [-5.4, 5.4]:
+			var bmi := MeshInstance3D.new()
+			bmi.name = "HangarRunwayBeacon_%d_%d" % [int(bx), int(bz)]
+			bmi.mesh = b_mesh
+			bmi.material_override = beacon_mat
+			bmi.position = Vector3(bx, 0.04, bz)
+			bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			hangar_root.add_child(bmi)
+
+	# Sparking maintenance damage on North-East Hangar fighter bay during Battle/Siege
+	if is_battle:
+		var spark := GPUParticles3D.new()
+		spark.name = "DamagedFighterSparks"
+		spark.amount = 10 if _is_quest_mobile else 20
+		spark.lifetime = 0.85
+		spark.position = Vector3(115.5, 1.35, -14.2)
+		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0.0, 1.0, 0.4).normalized()
+		pm.spread = 58.0
+		pm.initial_velocity_min = 1.4
+		pm.initial_velocity_max = 4.2
+		pm.gravity = Vector3(0.0, -9.8, 0.0)
+		pm.scale_min = 0.04
+		pm.scale_max = 0.09
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.09, 0.09)
+		if ResourceLoader.exists(SPARK_SHADER_PATH):
+			var sm := ShaderMaterial.new()
+			sm.shader = load(SPARK_SHADER_PATH) as Shader
+			sm.set_shader_parameter("core_intensity", 6.5)
+			sm.set_shader_parameter("halo_softness", 2.2)
+			qm.material = sm
+		spark.process_material = pm
+		spark.draw_pass_1 = qm
+		hangar_root.add_child(spark)
+
+
+func _spawn_v1280_explosive_power_cells() -> void:
+	var cell_specs := [
+		# Grand Hall chain-reaction pair + mid/north flanks
+		{"pos": Vector3(-4.2, 0.40,  14.8), "yaw": 0.2},
+		{"pos": Vector3(-3.3, 0.40,  15.6), "yaw": 1.1},
+		{"pos": Vector3( 4.1, 0.40,  -7.8), "yaw": -0.5},
+		{"pos": Vector3(-3.8, 0.40, -21.2), "yaw": 0.8},
+		# Exterior Terrace flank
+		{"pos": Vector3( 9.8, 0.00,  44.5), "yaw": 0.3},
+		# East Training Dojo
+		{"pos": Vector3(55.5, 0.00,  -5.8), "yaw": -0.4},
+		# Starfighter Hangar chain-reaction pair (also testable in Hangar Debug Sandbox!)
+		{"pos": Vector3(100.8, 0.00, -7.6), "yaw": 0.1},
+		{"pos": Vector3(102.0, 0.00, -7.2), "yaw": 1.4},
+	]
+	for i in cell_specs.size():
+		var sp: Dictionary = cell_specs[i]
+		var anchor := {
+			"type": "explosive_power_cell",
+			"pos": sp["pos"],
+			"yaw": float(sp["yaw"]),
+			"scale": Vector3.ONE,
+			"mass": PROP_MASS_TABLE["explosive_power_cell"],
+		}
+		var cell := _spawn_single_physics_prop(anchor, i, "PowerCell")
+		if cell != null:
+			_v1280_power_cells.append(cell)
+
+
+func _spawn_v1280_chandeliers() -> void:
+	var ch_script: Script = load(TEMPLE_CHANDELIER_SCRIPT_PATH) as Script if ResourceLoader.exists(TEMPLE_CHANDELIER_SCRIPT_PATH) else null
+	if ch_script == null:
+		return
+	var specs := [
+		{"name": "Chandelier_GrandHall_Center", "pos": Vector3(  0.0, 8.80,   0.0), "floor_y": 0.40, "energy": 2.6},
+		{"name": "Chandelier_GrandHall_North",  "pos": Vector3(  0.0, 8.80, -22.5), "floor_y": 0.40, "energy": 2.4},
+		{"name": "Chandelier_EastDojo",         "pos": Vector3( 64.0, 7.45,   0.0), "floor_y": 0.00, "energy": 2.4},
+		{"name": "Chandelier_WestRotunda",      "pos": Vector3(-40.0, 7.60, -31.5), "floor_y": 0.00, "energy": 2.2},
+	]
+	for sp in specs:
+		var ch := ch_script.new() as Node3D
+		if ch == null:
+			continue
+		ch.name = str(sp["name"])
+		ch.set("floor_y", float(sp["floor_y"]))
+		ch.set("light_energy", float(sp["energy"]))
+		ch.position = sp["pos"] as Vector3
+		_v1280_root.add_child(ch)
+		ch.global_position = sp["pos"] as Vector3
+		_v1280_chandeliers.append(ch)
+
+
+func _spawn_v1280_blast_doors(is_battle: bool) -> void:
+	var bd_script: Script = load(TEMPLE_BLAST_DOOR_SCRIPT_PATH) as Script if ResourceLoader.exists(TEMPLE_BLAST_DOOR_SCRIPT_PATH) else null
+	if bd_script == null:
+		return
+	var specs := [
+		# Flush-fitted to exact 3.8..4.6 m Temple wing portals!
+		{"id": "blast_door_archives_dojo", "pos": Vector3( 50.0, 0.0,   0.0), "yaw": PI * 0.5, "scale": Vector3(1.00, 1.00, 1.0), "closed_in_battle": false},
+		{"id": "blast_door_dojo_hangar",   "pos": Vector3( 78.0, 0.0,   0.0), "yaw": PI * 0.5, "scale": Vector3(1.08, 1.05, 1.0), "closed_in_battle": true},
+		{"id": "blast_door_west_flank",    "pos": Vector3(-20.0, 0.0, -21.1), "yaw": PI * 0.5, "scale": Vector3(0.92, 0.96, 1.0), "closed_in_battle": false},
+	]
+	for sp in specs:
+		var door := bd_script.new() as Node3D
+		if door == null:
+			continue
+		door.name = str(sp["id"])
+		door.set("door_id", str(sp["id"]))
+		door.set("start_closed", is_battle and bool(sp["closed_in_battle"]))
+		_v1280_root.add_child(door)
+		door.global_position = sp["pos"] as Vector3
+		door.rotation.y = float(sp["yaw"])
+		door.scale = sp["scale"] as Vector3
+		_v1280_blast_doors.append(door)
+
+
+func _spawn_v1280_venator_searchlights() -> void:
+	if not is_instance_valid(_venator_node):
+		return
+	var ray_sh: Shader = load(GOD_RAY_SHADER_PATH) as Shader if ResourceLoader.exists(GOD_RAY_SHADER_PATH) else null
+	if ray_sh == null:
+		return
+	var mobile := _is_quest_mobile or GameConfig.is_mobile_renderer()
+	var beam_count := 1 if mobile else 2
+	for i in beam_count:
+		var pivot := Node3D.new()
+		pivot.name = "VenatorSearchlight_%d" % i
+		pivot.position = Vector3(-12.0 if i == 0 else 14.0, -6.0, -10.0 if i == 0 else 8.0)
+		var cone := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 1.4
+		cyl.bottom_radius = 14.5
+		cyl.height = 135.0
+		cyl.radial_segments = 24
+		cyl.rings = 1
+		cyl.cap_top = false
+		cyl.cap_bottom = false
+		cone.mesh = cyl
+		cone.position = Vector3(0.0, -67.5, 0.0)
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cone.visibility_range_end = 0.0
+		var sm := ShaderMaterial.new()
+		sm.shader = ray_sh
+		sm.set_shader_parameter("ray_color", Color(0.68, 0.84, 1.0))
+		sm.set_shader_parameter("opacity", 0.095)
+		sm.set_shader_parameter("dust_strength", 0.22)
+		cone.material_override = sm
+		pivot.add_child(cone)
+		_venator_node.add_child(pivot)
+		_v1280_venator_beams.append({"pivot": pivot, "phase": float(i) * 2.4, "speed": 0.24 + float(i) * 0.09})
+
+	# Subtle distant skyline AA siege flak light (shadowless, exterior atmosphere only)
+	_v1280_flak_light = OmniLight3D.new()
+	_v1280_flak_light.name = "DistantSiegeFlak"
+	_v1280_flak_light.position = Vector3(115.0, 58.0, 95.0)
+	_v1280_flak_light.light_color = Color(1.0, 0.62, 0.28)
+	_v1280_flak_light.light_energy = 0.0
+	_v1280_flak_light.omni_range = 140.0
+	_v1280_flak_light.shadow_enabled = false
+	_v1280_root.add_child(_v1280_flak_light)
+
+
+func _animate_v1280_atmosphere(delta: float) -> void:
+	var t := _holomap_time
+	# Shimmering aqua fountain caustics
+	for entry in _v1280_caustic_lights:
+		var cl := entry["light"] as OmniLight3D
+		if cl == null or not is_instance_valid(cl):
+			continue
+		var ph := float(entry["phase"])
+		var bp: Vector3 = entry["base_pos"]
+		cl.position = bp + Vector3(sin(t * 1.45 + ph) * 0.42, sin(t * 2.1 + ph) * 0.08, cos(t * 1.25 + ph) * 0.42)
+		cl.light_energy = float(entry["base_energy"]) * (0.88 + 0.14 * sin(t * 2.8 + ph))
+
+	# Sweeping Venator searchlights
+	for b in _v1280_venator_beams:
+		var piv := b["pivot"] as Node3D
+		if piv == null or not is_instance_valid(piv):
+			continue
+		var ph := float(b["phase"])
+		var spd := float(b["speed"])
+		piv.rotation = Vector3(sin(t * spd + ph) * 0.34, 0.0, cos(t * spd * 0.72 + ph) * 0.42)
+
+	# Distant skyline AA flak flash pulse
+	if _v1280_flak_light != null and is_instance_valid(_v1280_flak_light):
+		if _v1280_flak_light.light_energy > 0.02:
+			_v1280_flak_light.light_energy = maxf(0.0, _v1280_flak_light.light_energy - delta * 18.0)
+		_v1280_flak_timer -= delta
+		if _v1280_flak_timer <= 0.0:
+			_v1280_flak_timer = _rng.randf_range(3.2, 7.5)
+			var ang := _rng.randf_range(0.0, TAU)
+			_v1280_flak_light.position = Vector3(cos(ang) * 145.0, _rng.randf_range(44.0, 92.0), sin(ang) * 145.0)
+			_v1280_flak_light.light_energy = _rng.randf_range(2.8, 5.2)
+
+
+func get_v1280_map_metrics() -> Dictionary:
+	return {
+		"barricades": _v1280_barricade_count,
+		"scorch_decals": _v1280_scorch_decal_count,
+		"sanctuary_trees": _v1280_tree_count,
+		"wall_tapestries": _v1280_tapestry_count,
+		"weapon_racks": _v1280_weapon_rack_count,
+		"hangar_gantries": _v1280_gantry_count,
+		"explosive_power_cells": _v1280_power_cells.size(),
+		"chandeliers": _v1280_chandeliers.size(),
+		"blast_doors": _v1280_blast_doors.size(),
+		"compact_arena": GameConfig.is_compact_temple_arena(),
+		"active_zone_id": _active_zone_id,
+	}

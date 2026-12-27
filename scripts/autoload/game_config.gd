@@ -575,9 +575,11 @@ var saved_loadouts: Array = [{}, {}, {}]
 
 var trooper_kill_target: int = DEFAULT_TROOPER_KILL_TARGET
 const MATCH_MODES := ["skirmish", "knightfall"]
+const TEMPLE_ARENA_SIZES := ["full", "compact"]
 var preferred_team: String = "jedi" # "jedi" or "trooper"
 var game_mode: String = "battle"    # "battle", "explore", or "debug"
 var match_mode: String = "skirmish" # "skirmish" (TDM) or "knightfall" (3-Phase Siege)
+var temple_arena_size: String = "full" # "full" (All 9 Temple Zones) or "compact" (Grand Hall & Core Skirmish)
 var network_mode: String = "solo"   # "solo", "host", or "join"
 var server_ip: String = "127.0.0.1"
 var server_port: int = 7777
@@ -676,6 +678,10 @@ func is_knightfall_mode() -> bool:
 	return game_mode == "battle" and match_mode == "knightfall"
 
 
+func is_compact_temple_arena() -> bool:
+	return game_mode == "battle" and match_mode == "skirmish" and temple_arena_size == "compact"
+
+
 func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:
 	var cap := 14 if is_quest_mobile else MAX_TROOPER_COUNT
 	return clampi(trooper_count, MIN_TROOPER_COUNT, cap)
@@ -701,6 +707,8 @@ func _clamp_settings() -> void:
 		vr_two_hand_mode = "hold"
 	if not MATCH_MODES.has(match_mode):
 		match_mode = "skirmish"
+	if not TEMPLE_ARENA_SIZES.has(temple_arena_size):
+		temple_arena_size = "full"
 
 
 ## Pushes the current settings to the window, viewport and audio, then emits settings_changed.

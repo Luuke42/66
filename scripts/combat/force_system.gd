@@ -709,6 +709,24 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 			var fling_dir := aim.lerp(d_dir, 0.25).normalized()
 			det.call("apply_force_push_deflect", fling_dir * (19.0 + 9.0 * charge) + Vector3.UP * 2.6, jedi)
 			affected.append(det)
+		# v1.28.0 M3: Force Push snaps hanging Temple chandeliers & blasts closed security blast doors!
+		for ch in jedi.get_tree().get_nodes_in_group("temple_chandelier"):
+			var ch_node := ch as Node3D
+			if ch_node == null or not is_instance_valid(ch_node) or not ch_node.has_method("is_hanging") or not bool(ch_node.call("is_hanging")):
+				continue
+			var ch_eval := evaluate_push_funnel(origin, aim, ch_node.global_position, charge)
+			if bool(ch_eval["inside"]):
+				ch_node.call("trigger_drop", jedi)
+				affected.append(ch_node)
+		for bd in jedi.get_tree().get_nodes_in_group("temple_blast_door"):
+			var bd_node := bd as Node3D
+			if bd_node == null or not is_instance_valid(bd_node) or not bd_node.has_method("apply_saber_cut"):
+				continue
+			if bd_node.global_position.distance_to(origin) <= 7.8:
+				var bd_eval := evaluate_push_funnel(origin, aim, bd_node.global_position + Vector3.UP * 1.8, charge)
+				if bool(bd_eval["inside"]):
+					bd_node.call("apply_saber_cut", 55.0 + 45.0 * charge, bd_node.global_position + Vector3.UP * 1.8, jedi)
+					affected.append(bd_node)
 
 	VfxManager.spawn_force_push_funnel(origin, aim, eff_range, half_angle, charge)
 	AudioManager.play_3d("force_push_release", origin, -0.5)
@@ -780,6 +798,16 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 		return null
 	var target := find_target(aim_dir, PULL_RANGE, GRAB_MIN_DOT)
 	if target == null:
+		# v1.28.0 M3: If aiming up toward a hanging Temple Chandelier, Force-Pull snaps its chain!
+		var ch_target := _find_chandelier_target(aim_dir)
+		if ch_target != null:
+			_spend(PULL_COST)
+			var c_pos := ch_target.global_position
+			AudioManager.play_3d("force_pull", c_pos, -1.5)
+			VfxManager.spawn_force_ring(c_pos, Vector3.DOWN, 2.2)
+			ch_target.call("trigger_drop", jedi)
+			pull_executed.emit(ch_target, false)
+			return ch_target
 		return null
 	_spend(PULL_COST)
 	var chest := jedi.get_chest_position()
@@ -813,6 +841,28 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 
 func _start_hold_window() -> void:
 	is_hold_pulling = false
+
+
+func _find_chandelier_target(aim_dir: Vector3) -> Node3D:
+	if jedi == null or not jedi.is_inside_tree():
+		return null
+	var origin := jedi.get_chest_position()
+	var dir := _resolve_aim(aim_dir)
+	var best: Node3D = null
+	var best_score := 0.70
+	for n in jedi.get_tree().get_nodes_in_group("temple_chandelier"):
+		var ch := n as Node3D
+		if ch == null or not is_instance_valid(ch) or not ch.has_method("is_hanging") or not bool(ch.call("is_hanging")):
+			continue
+		var diff := ch.global_position - origin
+		var d := diff.length()
+		if d > 22.0 or d < 1.0:
+			continue
+		var dot := (diff / d).dot(dir)
+		if dot > best_score:
+			best_score = dot
+			best = ch
+	return best
 	hold_timer = HOLD_DURATION
 	hold_started.emit(held_trooper)
 

@@ -36,9 +36,13 @@ static var _active_debris_chunks: Array[PhysicsProp] = []
 @export var destructible: bool = true
 @export var prop_max_hp: float = 65.0
 @export var is_debris_chunk: bool = false
+@export var is_explosive: bool = false
+@export var explosion_radius: float = 6.2
+@export var explosion_damage: float = 135.0
 
 var prop_hp: float = 65.0
 var is_shattered: bool = false
+var is_exploded: bool = false
 var _debris_age: float = 0.0
 
 var is_force_grabbed: bool = false
@@ -130,7 +134,7 @@ func _on_body_entered(body: Node) -> void:
 	var v := linear_velocity
 	var impact_speed := maxf(_last_speed, v.length())
 	_try_impact(body, pos, impact_speed, _last_velocity if _last_speed >= v.length() else v)
-	if destructible and not is_debris_chunk and not is_shattered and _thrown_timer > 0.0 and impact_speed >= SHATTER_WALL_SPEED:
+	if destructible and not is_debris_chunk and not is_shattered and _thrown_timer > 0.0 and impact_speed >= (8.5 if is_explosive else SHATTER_WALL_SPEED):
 		call_deferred("take_prop_damage", prop_max_hp, global_position, _last_velocity * 0.45)
 
 
@@ -246,8 +250,65 @@ func take_prop_damage(amount: float, hit_pos: Vector3 = Vector3.ZERO, impulse: V
 		if impulse.length_squared() > 0.01:
 			apply_central_impulse(impulse * 0.35)
 		return false
+	if is_explosive and not is_exploded:
+		detonate_power_cell(hit_pos if hit_pos != Vector3.ZERO else global_position, thrower)
+		return true
 	shatter_prop(hit_pos if hit_pos != Vector3.ZERO else global_position, impulse)
 	return true
+
+
+## Violent plasma-cell detonation (M3 Interactive Hazard) with chain reactions & Jolt ragdoll launch.
+func detonate_power_cell(impact_pos: Vector3 = Vector3.ZERO, attacker: Node = null) -> void:
+	if is_exploded or is_shattered:
+		return
+	is_exploded = true
+	var origin := global_position if is_inside_tree() else position
+	var fx_pos := impact_pos if impact_pos != Vector3.ZERO else origin
+	AudioManager.play_3d("thermal_explode", fx_pos, 1.0, 0.06)
+	if AudioManager.has_method("report_noise"):
+		AudioManager.report_noise(fx_pos, 55.0, "neutral")
+	VfxManager.spawn_impact_flash(fx_pos + Vector3.UP * 0.45, Color(1.0, 0.56, 0.14), 10.5, 9.5, 0.32)
+	VfxManager.spawn_spark_burst(fx_pos + Vector3.UP * 0.35, Color(1.0, 0.58, 0.18), 34, Vector3.UP, 88.0)
+	VfxManager.spawn_force_ring(fx_pos + Vector3.UP * 0.20, Vector3.UP, explosion_radius * 0.92)
+	if is_inside_tree():
+		RobeClothModifier.broadcast_force_gust(get_tree(), fx_pos, Vector3.UP, 24.0, explosion_radius + 5.0)
+		var r2 := explosion_radius * explosion_radius
+		for n in get_tree().get_nodes_in_group("character"):
+			var c := n as CharacterBase
+			if c == null or c.is_dead:
+				continue
+			var diff := c.global_position - origin
+			var d2 := diff.length_squared()
+			if d2 > r2:
+				continue
+			var d := sqrt(d2)
+			var falloff := clampf(1.0 - (d / explosion_radius) * 0.65, 0.35, 1.0)
+			var flat := Vector3(diff.x, 0.0, diff.z)
+			var away := flat.normalized() if flat.length_squared() > 0.0001 else Vector3.FORWARD
+			var launch := away * (12.5 * falloff) + Vector3.UP * (6.0 * falloff)
+			c.set_pending_damage_kind("explosion")
+			c.set_pending_hit_context("heavy", away)
+			c.apply_damage(explosion_damage * falloff, attacker, c.get_chest_position(), launch)
+			if not c.is_dead and c.has_method("launch_as_thrown"):
+				c.launch_as_thrown(launch, attacker)
+		# Chain-react into nearby props & adjacent explosive power cells (staggered 0.14s cascade!)
+		for pn in get_tree().get_nodes_in_group("physics_prop"):
+			var other := pn as PhysicsProp
+			if other == null or other == self or not is_instance_valid(other) or other.is_shattered or other.is_debris_chunk:
+				continue
+			var odiff := other.global_position - origin
+			if odiff.length_squared() > r2:
+				continue
+			var odir := (odiff.normalized() + Vector3.UP * 0.45).normalized()
+			if other.is_explosive and not other.is_exploded:
+				var chain_timer := get_tree().create_timer(0.14)
+				chain_timer.timeout.connect(func() -> void:
+					if is_instance_valid(other) and not other.is_exploded:
+						other.detonate_power_cell(other.global_position, attacker)
+				)
+			else:
+				other.take_prop_damage(95.0, other.global_position, odir * 14.0)
+	shatter_prop(fx_pos, Vector3.UP * 10.0)
 
 
 func shatter_prop(impact_pos: Vector3 = Vector3.ZERO, impulse: Vector3 = Vector3.ZERO) -> Array:

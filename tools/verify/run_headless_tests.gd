@@ -64,6 +64,7 @@ func _run_all() -> void:
 	await _test_v1250_visceral_trooper_hit_reactions_and_echo_mix()
 	await _test_v1260_aaa_seven_packages_upgrade()
 	await _test_v1270_aaa_jedi_cloth_physics()
+	await _test_v1280_coruscant_temple_aaa_map_overhaul()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -5628,3 +5629,260 @@ func _test_v1270_aaa_jedi_cloth_physics() -> void:
 	jt.queue_free()
 	arena.queue_free()
 	await process_frame
+
+
+func _test_v1280_coruscant_temple_aaa_map_overhaul() -> void:
+	print("\n[42] v1.28.0 Coruscant Jedi Temple AAA Map Overhaul (Packages M1-M5)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_arena_size := str(game_cfg.get("temple_arena_size"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+
+	# 1. Verify all 8 newly sculpted AAA v1.28.0 GLB assets exist and load cleanly
+	var v1280_glbs := [
+		"res://assets/environment/props/temple_fountain_tree.glb",
+		"res://assets/environment/props/clone_field_barricade.glb",
+		"res://assets/environment/props/explosive_power_cell.glb",
+		"res://assets/environment/props/temple_chandelier.glb",
+		"res://assets/environment/props/temple_blast_door.glb",
+		"res://assets/environment/props/temple_wall_tapestry.glb",
+		"res://assets/environment/props/temple_weapon_rack.glb",
+		"res://assets/environment/props/hangar_gantry_crane.glb",
+	]
+	var missing_v1280: Array[String] = []
+	for p in v1280_glbs:
+		if not ResourceLoader.exists(p):
+			missing_v1280.append(p)
+	_assert(missing_v1280.is_empty(), "All 8 v1.28.0 sculpted Temple prop GLBs exist and are importable", str(missing_v1280))
+
+	# 2. Verify M4 upgraded Coruscant skyline shader exposes 2-layer smog/mist & holographic billboard uniforms
+	var sky_sh_txt := FileAccess.get_file_as_string("res://assets/shaders/coruscant_skyline_tower.gdshader")
+	_assert(
+		sky_sh_txt.contains("holo_cyan") and sky_sh_txt.contains("holo_magenta") and sky_sh_txt.contains("warm_horizon_color") and sky_sh_txt.contains("horizon_haze_color"),
+		"M4 Coruscant skyline shader provides 2-layer aerial perspective, holographic billboards & sky-pad beacons"
+	)
+
+	# 3. Verify M5 Compact Arena config + MainMenu ArenaSizeButton toggle
+	var saved_match_mode := str(game_cfg.get("match_mode"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("match_mode", "skirmish")
+	game_cfg.set("temple_arena_size", "compact")
+	var is_compact_ok := bool(game_cfg.call("is_compact_temple_arena")) and str(game_cfg.get("temple_arena_size")) == "compact"
+	game_cfg.set("temple_arena_size", "full")
+	var is_full_ok := (not bool(game_cfg.call("is_compact_temple_arena"))) and str(game_cfg.get("temple_arena_size")) == "full"
+	_assert(is_compact_ok and is_full_ok, "GameConfig toggles temple_arena_size cleanly between 'compact' and 'full'")
+
+	var menu_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var menu := menu_ps.instantiate() as Control
+	root.add_child(menu)
+	await process_frame
+	var arena_btn := menu.find_child("ArenaSizeButton", true, false) as Button
+	_assert(arena_btn != null and arena_btn.text.to_upper().contains("TEMPLE"),
+		"MainMenu Choose Side screen exposes ArenaSizeButton toggle (Full Temple vs Compact Grand Hall)",
+		arena_btn.text if arena_btn != null else "null")
+	menu.queue_free()
+	await process_frame
+
+	# 4. Boot TempleLevel in Battle mode -> verify M1-M5 live world metrics, Skybridge perches, Zones & Compact Spawns
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("match_mode", "skirmish")
+	game_cfg.set("preferred_team", "jedi")
+	game_cfg.set("temple_arena_size", "full")
+	var level_ps := load("res://scenes/temple_arena.tscn") as PackedScene
+	var level := level_ps.instantiate() as Node3D
+	root.add_child(level)
+	for _w in 4:
+		await physics_frame
+		await process_frame
+
+	var metrics: Dictionary = level.call("get_v1280_map_metrics")
+	_assert(
+		int(metrics.get("barricades", 0)) >= 8 and int(metrics.get("scorch_decals", 0)) >= 20,
+		"M1 Battle mode populates staggered 501st Knightfall barricades & permanent battle scorch decals",
+		str(metrics)
+	)
+	_assert(
+		int(metrics.get("sanctuary_trees", 0)) >= 8 and int(metrics.get("wall_tapestries", 0)) >= 10 and int(metrics.get("weapon_racks", 0)) >= 5 and int(metrics.get("hangar_gantries", 0)) >= 2,
+		"M2/M4 populates sculpted Sanctuary Trees, crimson Wall Tapestries, Weapon/Holocron Shrines & Hangar Gantry Cranes",
+		str(metrics)
+	)
+	_assert(
+		int(metrics.get("explosive_power_cells", 0)) >= 6 and int(metrics.get("chandeliers", 0)) >= 4 and int(metrics.get("blast_doors", 0)) >= 3,
+		"M3 populates Explosive Republic Power Cells, Hanging Chandeliers & Interactive Temple Blast Doors",
+		str(metrics)
+	)
+
+	var perches: Array = level.call("get_high_ground_perches")
+	var has_skybridge_perch := false
+	for p in perches:
+		if str((p as Dictionary).get("id", "")).contains("grand_hall_skybridge"):
+			has_skybridge_perch = true
+			break
+	_assert(has_skybridge_perch, "M3 Grand Hall Ceremonial Skybridges are registered in high-ground tactical perches")
+
+	# M5 zone classification + distinct color grading fingerprints
+	var z_gh := str(level.call("get_zone_id_at", Vector3(0.0, 1.0, 0.0)))
+	var z_ar := str(level.call("get_zone_id_at", Vector3(34.0, 1.0, 0.0)))
+	var z_cc := str(level.call("get_zone_id_at", Vector3(0.0, 1.5, -52.0)))
+	var z_fn := str(level.call("get_zone_id_at", Vector3(40.0, 1.0, -26.0)))
+	var z_ws := str(level.call("get_zone_id_at", Vector3(-40.0, 1.0, -31.5)))
+	var z_hg := str(level.call("get_zone_id_at", Vector3(100.0, 1.0, 0.0)))
+	var z_bv := str(level.call("get_zone_id_at", Vector3(-52.0, -5.0, 7.0)))
+	var pal_gh: Dictionary = level.call("_get_zone_atmosphere_palette", "grand_hall")
+	var pal_ar: Dictionary = level.call("_get_zone_atmosphere_palette", "archives")
+	var pal_distinct := ((pal_ar["ambient"] as Color).b > (pal_gh["ambient"] as Color).b) and ((pal_gh["ambient"] as Color).r > (pal_ar["ambient"] as Color).r)
+	_assert(
+		z_gh == "grand_hall" and z_ar == "archives" and z_cc == "council_chamber" and z_fn == "fountains" and z_ws == "west_sanctum" and z_hg == "hangar" and z_bv == "black_vault" and pal_distinct,
+		"M5 zone atmosphere classifier & distinct color-grading fingerprints cover all Temple wings incl. Black Vault",
+		"%s/%s/%s/%s/%s/%s/%s" % [z_gh, z_ar, z_cc, z_fn, z_ws, z_hg, z_bv]
+	)
+
+	# M5 Compact Arena constrains respawns cleanly to the Grand Hall / Core Temple ring
+	game_cfg.set("temple_arena_size", "compact")
+	var compact_ok := true
+	for _cs in 12:
+		var js: Dictionary = level.call("_pick_safe_jedi_spawn")
+		var ts: Dictionary = level.call("_pick_safe_trooper_spawn")
+		var jp: Vector3 = js["pos"]
+		var tp: Vector3 = ts["pos"]
+		if absf(jp.x) > 46.5 or jp.y < -1.1 or absf(tp.x) > 29.0:
+			compact_ok = false
+			break
+	_assert(compact_ok, "M5 Compact Arena Mode keeps Jedi & Trooper respawns tightly inside Grand Hall skirmish core")
+
+	level.queue_free()
+	match_mgr.call("stop_match")
+	await process_frame
+	await process_frame
+
+	# 5. Verify peaceful Explore Mode stays free of Knightfall barricades & battle scars while keeping Temple flora/dressing
+	game_cfg.set("game_mode", "explore")
+	game_cfg.set("temple_arena_size", "full")
+	var exp_level := level_ps.instantiate() as Node3D
+	root.add_child(exp_level)
+	for _ew in 3:
+		await physics_frame
+		await process_frame
+	var exp_m: Dictionary = exp_level.call("get_v1280_map_metrics")
+	_assert(
+		int(exp_m.get("barricades", -1)) == 0 and int(exp_m.get("scorch_decals", -1)) == 0 and int(exp_m.get("sanctuary_trees", 0)) >= 8 and int(exp_m.get("wall_tapestries", 0)) >= 10,
+		"M1/M2 peaceful Explore Mode stays clean of Knightfall barricades/scars while keeping sanctuary flora & tapestries",
+		str(exp_m)
+	)
+	exp_level.queue_free()
+	await process_frame
+	await process_frame
+
+	# 6. M3 Interactive Physics Sandbox: Explosive Power Cell chain reaction, Hanging Chandelier crush & Blast Door breach
+	var sbox := Node3D.new()
+	root.add_child(sbox)
+	var fl := StaticBody3D.new()
+	fl.collision_layer = 1
+	var fc := CollisionShape3D.new()
+	var fb := BoxShape3D.new()
+	fb.size = Vector3(80.0, 1.0, 80.0)
+	fc.shape = fb
+	fc.position = Vector3(0.0, -0.5, 0.0)
+	fl.add_child(fc)
+	sbox.add_child(fl)
+
+	var prop_sc := load("res://scenes/combat/physics_prop.tscn") as PackedScene
+	var tr_sc := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var ch_scr := load("res://scripts/world/temple_chandelier.gd") as Script
+	var bd_scr := load("res://scripts/world/temple_blast_door.gd") as Script
+
+	# 6a. Explosive Republic Power Cell blast + staggered chain reaction
+	var c1 := prop_sc.instantiate() as RigidBody3D
+	c1.set("is_explosive", true)
+	c1.set("prop_max_hp", 36.0)
+	c1.set("prop_hp", 36.0)
+	c1.add_to_group("physics_prop")
+	sbox.add_child(c1)
+	c1.global_position = Vector3(0.0, 0.65, 0.0)
+
+	var c2 := prop_sc.instantiate() as RigidBody3D
+	c2.set("is_explosive", true)
+	c2.set("prop_max_hp", 36.0)
+	c2.set("prop_hp", 36.0)
+	c2.add_to_group("physics_prop")
+	sbox.add_child(c2)
+	c2.global_position = Vector3(2.4, 0.65, 0.0)
+
+	var tr_exp := tr_sc.instantiate() as CharacterBody3D
+	tr_exp.set("is_player_controlled", false)
+	tr_exp.set("team", "trooper")
+	sbox.add_child(tr_exp)
+	tr_exp.add_to_group("character")
+	tr_exp.add_to_group("trooper")
+	tr_exp.global_position = Vector3(-2.6, 0.05, 0.0)
+	await physics_frame
+	var hp_before_blast := float(tr_exp.get("health"))
+	c1.call("take_prop_damage", 45.0, Vector3.ZERO, Vector3.ZERO)
+	# Wait > 0.22 s for the 0.14 s staggered chain-reaction timer to detonate c2!
+	for _cf in 20:
+		await physics_frame
+		await process_frame
+	var c1_det := (not is_instance_valid(c1)) or bool(c1.get("_detonated"))
+	var c2_det := (not is_instance_valid(c2)) or bool(c2.get("_detonated"))
+	var blast_hit := float(tr_exp.get("health")) < hp_before_blast or bool(tr_exp.get("is_dead"))
+	_assert(c1_det and c2_det and blast_hit,
+		"M3 Explosive Power Cells detonate, damage nearby Troopers & trigger staggered chain reactions",
+		"c1=%s c2=%s hit=%s" % [str(c1_det), str(c2_det), str(blast_hit)])
+
+	# 6b. Force-Pullable Hanging Temple Chandelier drop, floor crash & trooper crush
+	var ch := ch_scr.new() as Node3D
+	ch.set("floor_y", 0.0)
+	ch.position = Vector3(14.0, 6.2, 0.0)
+	sbox.add_child(ch)
+	var tr_ch := tr_sc.instantiate() as CharacterBody3D
+	tr_ch.set("is_player_controlled", false)
+	tr_ch.set("team", "trooper")
+	sbox.add_child(tr_ch)
+	tr_ch.add_to_group("character")
+	tr_ch.add_to_group("trooper")
+	tr_ch.global_position = Vector3(14.8, 0.05, 0.0)
+	await physics_frame
+	var ch_hp0 := float(tr_ch.get("health"))
+	var dropped_ok := bool(ch.call("trigger_drop", null))
+	for _chf in 70:
+		await physics_frame
+		if bool(ch.call("is_crashed")):
+			break
+	var ch_crashed := bool(ch.call("is_crashed"))
+	var ch_cover := ch.get_node_or_null("FallenChandelierCollider") != null
+	var ch_crushed := float(tr_ch.get("health")) < ch_hp0 or bool(tr_ch.get("is_dead"))
+	_assert(dropped_ok and ch_crashed and ch_cover and ch_crushed,
+		"M3 Hanging Temple Chandelier snaps on Force Pull, crashes into cover wreckage & crushes Troopers below",
+		"drop=%s crash=%s cover=%s crush=%s" % [str(dropped_ok), str(ch_crashed), str(ch_cover), str(ch_crushed)])
+
+	# 6c. Interactive Temple Security Blast Door: closed block -> Trooper hack -> re-lock -> Jedi lightsaber melt breach
+	var door := bd_scr.new() as Node3D
+	door.set("door_id", "test_blast_door")
+	door.set("start_closed", true)
+	door.position = Vector3(-16.0, 0.0, 0.0)
+	sbox.add_child(door)
+	await physics_frame
+	var closed_block := (str(door.call("get_door_state")) == "closed") and (not bool(door.call("is_passable")))
+	var hack_started := bool(door.call("interact_toggle", null)) and (str(door.call("get_door_state")) == "hacking")
+	for _hf in 105:
+		await physics_frame
+		if str(door.call("get_door_state")) == "open":
+			break
+	var hack_opened := (str(door.call("get_door_state")) == "open") and bool(door.call("is_passable"))
+	var relocked := bool(door.call("interact_toggle", null)) and (str(door.call("get_door_state")) == "closed")
+	var breached := bool(door.call("apply_saber_cut", 110.0, door.global_position + Vector3.UP * 1.5, null))
+	var breach_passable := (str(door.call("get_door_state")) == "breached") and bool(door.call("is_passable"))
+	_assert(closed_block and hack_started and hack_opened and relocked and breached and breach_passable,
+		"M3 Temple Security Blast Door supports Trooper keypad hack, tactical re-lock & Jedi lightsaber melt-breach",
+		"cls=%s hck=%s opn=%s rlk=%s br=%s pass=%s" % [str(closed_block), str(hack_started), str(hack_opened), str(relocked), str(breached), str(breach_passable)])
+
+	for tn in [tr_exp, tr_ch]:
+		if is_instance_valid(tn) and tn.get("ragdoll_system") != null:
+			tn.get("ragdoll_system").call("cleanup")
+	sbox.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("match_mode", saved_match_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("temple_arena_size", saved_arena_size)

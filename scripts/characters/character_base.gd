@@ -2118,3 +2118,22 @@ func _process_remote_interpolation(delta: float) -> void:
 		global_position = global_position.lerp(predicted, 1.0 - exp(-15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, _net_yaw, 1.0 - exp(-15.0 * delta))
 	velocity = _net_vel
+
+
+## Interacts with the closest Temple Security Blast Door within 3.6 m (hack open or tactical lock).
+func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
+	if is_dead or not is_inside_tree():
+		return false
+	var best: Node3D = null
+	var best_d2 := max_range * max_range
+	for n in get_tree().get_nodes_in_group("temple_blast_door"):
+		var d := n as Node3D
+		if d == null or not is_instance_valid(d) or not d.has_method("interact_toggle"):
+			continue
+		var d2 := d.global_position.distance_squared_to(global_position)
+		if d2 <= best_d2:
+			best_d2 = d2
+			best = d
+	if best != null:
+		return bool(best.call("interact_toggle", self))
+	return false
