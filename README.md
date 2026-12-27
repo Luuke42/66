@@ -2,7 +2,21 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.20.0`
+**Current Version:** `1.21.0`
+
+## Highlights in `v1.21.0`
+
+- **Cautious Tactical Default NPC Movement (`battle_director.gd`, `trooper_ai.gd`, `jedi_ai.gd`, `jedi_controller.gd`):**
+  - Tuned both 501st Clone Troopers and Jedi NPCs to move at a slow, deliberate, cautious tactical walking pace by default (`QUIET_HUNT 0.56×`, `SKIRMISH 0.72×`, `HECTIC_ASSAULT 0.86×`, zero unprompted sprint-bounding), reserving bursts of speed strictly for urgent incoming fire, retreats, or ally rescues.
+- **Anti-Snowball Jedi Reinforcement Pool (`match_manager.gd`, `temple_level.gd`, `hud.gd`):**
+  - Added a 4-life shared Jedi reinforcement reserve (`jedi_reinforcements = 4`, replicated over ENet): fallen Jedi respawn as Jedi after `5.0 s` at the safest interior Temple sanctuary (Council, Archives, Map Room, West Sanctum, Black Vault, or Hangar Mezzanine) until the reserve is exhausted — eliminating early 1v31 snowball collapses while preserving Order 66's iconic endgame Trooper conversion once the reserve hits 0.
+  - Added 4 minimal, text-free `6×6 px` golden reserve pips beside the Jedi status pips on the top HUD.
+- **Heroic Last-Stand Buff (`match_manager.gd`, `force_system.gd`, `jedi_controller.gd`, `hud.gd`):**
+  - Once Jedi reinforcements are exhausted and only 2 Jedi (`Tier 1`) or 1 Final Jedi (`Tier 2`) remain, surviving Jedi receive accelerated Force regeneration (`+25% / +45%`), shortened Force regen delay (`-30% / -45%`), widened lightsaber deflect cone (`158° / 175°`), extended Perfect-Deflect timing (`+40 ms / +70 ms`), and subtle amber-gold Last-Stand HUD pip glow.
+- **Dynamic LAAT/i Wave Pacing & Multi-Flank Pressure (`temple_level.gd`):**
+  - LAAT/i reinforcement waves now escalate organically across the battle (`7.5 s` calm opening → `5.5 s` skirmish → `4.2 s` intense siege / Last Stand), with `EastLaatPad` drops flanking into the East Training Wing & Starfighter Hangar SE corridor for wider map engagement.
+- **Battlefront II (2017) Jedi Chip-Damage HP Regen & Health-on-Kill (`jedi_controller.gd`, `hud.gd`):**
+  - Light skirmish hits up to `80 HP` below the current ceiling regenerate back 100% cleanly after `5.0 s` (`30 HP/s`), while heavy sustained burst damage chips the fast-regen ceiling down by `35%` of overflow (floored at `120 HP` / `150 HP` Last Stand, slowly meditating back up after `11.5 s` out of combat). Eliminating a 501st Trooper grants a Battlefront II-style `+18 HP` & `+18` cap Health-on-Kill bonus, paired with a translucent recoverable-HP preview bar inside the minimal green health bar.
 
 ## Highlights in `v1.20.0`
 

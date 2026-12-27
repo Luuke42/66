@@ -1176,8 +1176,14 @@ func _act_hunt(_delta: float) -> void:
 		var zig := goal + Vector3.UP.cross(to_t).normalized() * sin(_time * 2.4) * 3.0
 		if not _is_in_laat_zone(zig):
 			goal = zig
-	var prof := get_personality_profile()
-	_move_to(goal, d > float(prof["sprint_dist"]))
+	# Composed, cautious Jedi stalking by default; only sprint when charging across open fire in HECTIC_ASSAULT.
+	var phase := BattleDirectorScript.get_phase()
+	if d > 9.5 and _recent_threats < 0.8:
+		_move_to_scaled(goal, false, 0.48)
+	elif d > 14.0 and _recent_threats >= 1.8 and phase == BattleDirectorScript.Phase.HECTIC_ASSAULT:
+		_move_to_scaled(goal, true, 0.92)
+	else:
+		_move_to_scaled(goal, false, 0.72)
 
 
 func _act_melee(_delta: float) -> void:
@@ -1426,7 +1432,7 @@ func _act_hide_ambush(_delta: float) -> void:
 	var dy := absf(jedi.global_position.y - spos.y)
 	if flat_d > 1.8 or dy > 1.5:
 		_hide_arrived = false
-		_move_to_scaled(spos, false, 0.52)
+		_move_to_scaled(spos, false, 0.42)
 	else:
 		_hide_arrived = true
 		var ambush_dir: Vector3 = _hide_spot.get("ambush_dir", Vector3.FORWARD)
@@ -1521,7 +1527,7 @@ func _act_pull_followup(_delta: float) -> void:
 		_combo_t = 0.6
 		return
 	if _state_t > 0.35:
-		_move_to(target.global_position, true)
+		_move_to_scaled(target.global_position, false, 0.78)
 
 
 func _act_flank(_delta: float) -> void:
@@ -1540,9 +1546,9 @@ func _act_flank(_delta: float) -> void:
 	elif _in_dark(jedi.global_position) and (personality == Personality.SHADOW_LURKER or personality == Personality.ARCHIVIST_STALKER or _archives_stealth_affinity):
 		_set_saber(false)
 	if jedi.global_position.distance_to(goal) < 2.0 or _dist(target) < 6.0:
-		_move_to(target.global_position, true)
+		_move_to_scaled(target.global_position, false, 0.62)
 	else:
-		_move_to(goal, true)
+		_move_to_scaled(goal, false, 0.50)
 
 
 func _try_force_jump_to(t: Node3D) -> void:

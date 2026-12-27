@@ -57,6 +57,7 @@ func _run_all() -> void:
 	await _test_v1161_debug_hangar_sandbox()
 	await _test_v1170_kyber_crystals_blade_visuals_and_scorches()
 	await _test_v1200_combat_customizer_and_polish()
+	await _test_v1210_cautious_npcs_and_balancing()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -140,11 +141,17 @@ func _test_match_rules_and_respawns() -> void:
 		respawns.append(team_to_spawn)
 	match_mgr.connect("respawn_requested", cb)
 
-	# Test Jedi death -> respawns as Trooper; all 4 Jedi dead -> Troopers win
+	# Test Anti-Snowball Jedi Reinforcement Pool (4 shared lives) -> then endgame conversion to Trooper -> 0 Jedi = Troopers win
 	match_mgr.call("start_match", 4, 28, 50)
+	_assert(int(match_mgr.get("jedi_reinforcements")) == 4, "Match starts with 4 shared Anti-Snowball Jedi reinforcements")
+	for _r in 4:
+		match_mgr.call("register_jedi_death", true, 1, true)
+	_assert(int(match_mgr.get("jedi_alive")) == 4 and int(match_mgr.get("jedi_reinforcements")) == 0 and respawns.size() == 4 and respawns[0] == "jedi",
+		"First 4 Jedi deaths consume reinforcement pool and respawn as Jedi (Anti-Snowball)")
+	respawns.clear()
 	match_mgr.call("register_jedi_death", true, 1, true)
-	_assert(int(match_mgr.get("jedi_alive")) == 3, "Jedi alive decrements to 3")
-	_assert(respawns.size() == 1 and respawns[0] == "trooper", "Dead Jedi respawns as trooper")
+	_assert(int(match_mgr.get("jedi_alive")) == 3, "Jedi alive decrements to 3 once reinforcements are depleted")
+	_assert(respawns.size() == 1 and respawns[0] == "trooper", "Dead Jedi respawns as trooper once reinforcements are depleted")
 	match_mgr.call("register_jedi_death", false, 1, true)
 	match_mgr.call("register_jedi_death", false, 1, true)
 	match_mgr.call("register_jedi_death", false, 1, true)
@@ -4397,3 +4404,146 @@ func _test_v1200_combat_customizer_and_polish() -> void:
 	_assert(nrm_err == OK and nrm_img.get_width() >= 1024 and nrm_img.get_height() >= 1024,
 		"Hero Lightsaber shared brushed-metal PBR normal map upgraded to 1024x1024",
 		"err=%d size=%dx%d" % [nrm_err, nrm_img.get_width(), nrm_img.get_height()])
+
+
+func _test_v1210_cautious_npcs_and_balancing() -> void:
+	print("\n[35] v1.21.0 Cautious Slow NPCs, Anti-Snowball Pool, Heroic Last-Stand, Wave Pacing & Jedi Chip HP Regen")
+	var bd_script := load("res://scripts/ai/battle_director.gd") as Script
+	var match_mgr: Node = root.get_node("/root/MatchManager")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+
+	# 1. BattleDirector cautious movement scales (no manic default sprinting)
+	bd_script.call("reset")
+	var p_q: Dictionary = bd_script.call("get_phase_params")
+	bd_script.call("force_phase", 1, 0.0)
+	var p_s: Dictionary = bd_script.call("get_phase_params")
+	bd_script.call("force_phase", 2, 0.0)
+	var p_a: Dictionary = bd_script.call("get_phase_params")
+	bd_script.call("reset")
+	_assert(
+		float(p_q["speed_scale"]) <= 0.60
+		and float(p_s["speed_scale"]) <= 0.78
+		and float(p_a["speed_scale"]) <= 0.90
+		and not bool(p_q["bound_sprint"]) and not bool(p_s["bound_sprint"]) and not bool(p_a["bound_sprint"]),
+		"BattleDirector enforces slow, cautious default NPC pacing across all 3 phases without sprint bounding",
+		"Q=%.2f S=%.2f A=%.2f" % [float(p_q["speed_scale"]), float(p_s["speed_scale"]), float(p_a["speed_scale"])]
+	)
+
+	# 2. Heroic Last-Stand Tier 1 (2 Jedi, 0 reserve) & Tier 2 (1 Jedi, 0 reserve) + ForceSystem & JediController buffs
+	match_mgr.call("start_match", 4, 12, 50, 0)
+	_assert(int(match_mgr.call("get_jedi_last_stand_tier")) == 0, "Heroic Last-Stand tier == 0 at 4 Jedi")
+	match_mgr.call("register_jedi_death", false, 1, true) # -> 3 Jedi
+	match_mgr.call("register_jedi_death", false, 1, true) # -> 2 Jedi (Tier 1)
+	var tier1 := int(match_mgr.call("get_jedi_last_stand_tier"))
+	match_mgr.call("register_jedi_death", false, 1, true) # -> 1 Jedi (Tier 2)
+	var tier2 := int(match_mgr.call("get_jedi_last_stand_tier"))
+	_assert(tier1 == 1 and tier2 == 2, "Heroic Last-Stand escalates cleanly (Tier 1 at 2 Jedi, Tier 2 at Final Jedi)", "t1=%d t2=%d" % [tier1, tier2])
+
+	var test_jedi := jedi_ps.instantiate() as CharacterBody3D
+	test_jedi.set("is_player_controlled", false)
+	root.add_child(test_jedi)
+	await physics_frame
+	var fsys: Node = test_jedi.get_node_or_null("ForceSystem")
+	var ls_regen := float(fsys.call("_get_last_stand_regen_mult")) if fsys != null else 0.0
+	var ls_delay := float(fsys.call("_get_last_stand_delay_mult")) if fsys != null else 1.0
+	var ls_cone := float(test_jedi.call("_get_effective_deflect_cone_deg"))
+	var ls_win := float(test_jedi.call("_get_effective_perfect_deflect_window"))
+	_assert(ls_regen >= 1.40 and ls_delay <= 0.60 and ls_cone >= 170.0 and ls_win >= 0.28,
+		"Heroic Last-Stand Tier 2 boosts Force regen (+45%), shortens delay (-45%), and widens deflect cone & parry window",
+		"regen=%.2f delay=%.2f cone=%.1f win=%.2f" % [ls_regen, ls_delay, ls_cone, ls_win])
+
+	# 3. Battlefront II (2017) Jedi Chip-Damage HP Regen + Health-on-Kill micro-bonus
+	match_mgr.call("start_match", 4, 12, 50, 4)
+	test_jedi.set("health", 320.0)
+	test_jedi.set("hp_regen_cap", 320.0)
+	# Light skirmish hit (48 HP < 80 HP burst allowance): cap stays 100% intact at 320
+	test_jedi.call("apply_damage", 48.0, null)
+	var cap_after_light := float(test_jedi.call("get_hp_regen_cap"))
+	# Sustained heavy burst hit (140 HP more -> total 188 HP lost, well past 80 HP allowance): cap chips below 320
+	test_jedi.call("apply_damage", 140.0, null)
+	var cap_after_heavy := float(test_jedi.call("get_hp_regen_cap"))
+	# Fast regen stops at chipped cap, NOT full 320
+	test_jedi.set("_hp_regen_delay_timer", 0.0)
+	test_jedi.set("_hp_cap_recovery_timer", 99.0)
+	for _t in 120:
+		test_jedi.call("_always_tick", 0.1)
+	var hp_after_regen := float(test_jedi.get("health"))
+	# Health-on-Kill (+18 HP & lifts regen cap)
+	test_jedi.call("notify_enemy_killed", "saber")
+	var hp_after_kill := float(test_jedi.get("health"))
+	var cap_after_kill := float(test_jedi.call("get_hp_regen_cap"))
+	_assert(
+		is_equal_approx(cap_after_light, 320.0)
+		and cap_after_heavy < 310.0 and cap_after_heavy >= 120.0
+		and absf(hp_after_regen - cap_after_heavy) <= 0.5
+		and hp_after_kill > hp_after_regen + 10.0 and cap_after_kill > cap_after_heavy + 10.0,
+		"Jedi Battlefront II HP Regen keeps light damage 100% recoverable, chips cap on heavy bursts, and restores +18 HP/cap on kill",
+		"light_cap=%.1f heavy_cap=%.1f regen_hp=%.1f kill_hp=%.1f kill_cap=%.1f" % [cap_after_light, cap_after_heavy, hp_after_regen, hp_after_kill, cap_after_kill]
+	)
+
+	# 4. Cautious JediAI & TrooperAI walk without manic sprinting
+	var jai_script := load("res://scripts/ai/jedi_ai.gd") as Script
+	var jai: Node = jai_script.new()
+	test_jedi.add_child(jai)
+	var test_tr := trooper_ps.instantiate() as CharacterBody3D
+	test_tr.set("is_player_controlled", false)
+	root.add_child(test_tr)
+	test_jedi.global_position = Vector3(0.0, 0.1, 0.0)
+	test_tr.global_position = Vector3(0.0, 0.1, -14.0)
+	await process_frame
+	jai.set("target", test_tr)
+	jai.set("_recent_threats", 0.0)
+	jai.call("_act_hunt", 0.05)
+	var jedi_calm := (not bool(test_jedi.get("is_sprinting"))) and float(test_jedi.get("_ai_move_scale")) <= 0.55
+	var tai_script := load("res://scripts/ai/trooper_ai.gd") as Script
+	var tai: Node = tai_script.new()
+	test_tr.add_child(tai)
+	await process_frame
+	bd_script.call("reset")
+	tai.set("state", 0)
+	tai.set("_opening_hold_t", 0.0)
+	tai.set("_patrol_pause_t", 0.0)
+	tai.set("_patrol_goal", Vector3(0.0, 0.1, 18.0))
+	tai.set("_has_patrol_goal", true)
+	tai.set("_patrol_t", 5.0)
+	tai.call("_act_patrol", 0.05)
+	var tr_calm := (not bool(test_tr.get("_ai_sprint"))) and (test_tr.get("_ai_move") as Vector3).length() <= 0.65
+	_assert(jedi_calm and tr_calm,
+		"Both JediAI and TrooperAI move slowly and cautiously by default (no unprompted sprinting)",
+		"jedi_calm=%s (scale=%.2f) tr_calm=%s (mag=%.2f)" % [str(jedi_calm), float(test_jedi.get("_ai_move_scale")), str(tr_calm), (test_tr.get("_ai_move") as Vector3).length()])
+	test_jedi.queue_free()
+	test_tr.queue_free()
+	await process_frame
+
+	# 5. Dynamic LAAT Wave Pacing & HUD Regen Cap / Reserve Pips
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("game_mode", "battle")
+	game_cfg.set("trooper_count", 4)
+	var arena: Node = load("res://scenes/temple_arena.tscn").instantiate()
+	root.add_child(arena)
+	for _i in 3:
+		await process_frame
+	bd_script.call("reset")
+	match_mgr.set("elapsed_time", 10.0)
+	var iv_quiet := float(arena.call("get_dynamic_laat_wave_interval"))
+	bd_script.call("force_phase", 1, 0.0)
+	var iv_skirmish := float(arena.call("get_dynamic_laat_wave_interval"))
+	bd_script.call("force_phase", 2, 0.0)
+	var iv_assault := float(arena.call("get_dynamic_laat_wave_interval"))
+	bd_script.call("reset")
+	var safe_jsp: Dictionary = arena.call("_pick_safe_jedi_spawn")
+	var hud: Node = arena.get_node_or_null("HUD")
+	var has_cap_bar := hud != null and hud.find_child("HealthRegenCapBar", true, false) != null
+	var has_res_pips := hud != null and hud.find_child("JediReservePips", true, false) != null
+	_assert(
+		iv_quiet > iv_skirmish and iv_skirmish > iv_assault and safe_jsp.has("pos") and has_cap_bar and has_res_pips,
+		"Dynamic LAAT wave cadence escalates (7.5s -> 5.5s -> 4.2s), Jedi sanctuary respawn picks valid spawn, and HUD mounts minimal RegenCap & ReservePips",
+		"Q=%.1f S=%.1f A=%.1f cap_bar=%s res_pips=%s" % [iv_quiet, iv_skirmish, iv_assault, str(has_cap_bar), str(has_res_pips)]
+	)
+	arena.queue_free()
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("trooper_count", saved_tc)

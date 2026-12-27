@@ -138,6 +138,28 @@ func _physics_process(delta: float) -> void:
 # ENERGY
 # ==============================================================================
 
+func _get_last_stand_regen_mult() -> float:
+	if MatchManager == null or not MatchManager.has_method("get_jedi_last_stand_tier"):
+		return 1.0
+	var tier := int(MatchManager.call("get_jedi_last_stand_tier"))
+	if tier >= 2:
+		return 1.45
+	if tier == 1:
+		return 1.25
+	return 1.0
+
+
+func _get_last_stand_delay_mult() -> float:
+	if MatchManager == null or not MatchManager.has_method("get_jedi_last_stand_tier"):
+		return 1.0
+	var tier := int(MatchManager.call("get_jedi_last_stand_tier"))
+	if tier >= 2:
+		return 0.55
+	if tier == 1:
+		return 0.70
+	return 1.0
+
+
 func _update_regen(delta: float) -> void:
 	if _regen_block > 0.0:
 		_regen_block -= delta
@@ -145,20 +167,20 @@ func _update_regen(delta: float) -> void:
 	if jedi.is_defending or grabbed_target != null or held_trooper != null or is_push_charging:
 		return
 	if force_energy < MAX_ENERGY:
-		force_energy = minf(MAX_ENERGY, force_energy + REGEN_PER_SEC * delta)
+		force_energy = minf(MAX_ENERGY, force_energy + REGEN_PER_SEC * _get_last_stand_regen_mult() * delta)
 		energy_changed.emit(force_energy, MAX_ENERGY)
 
 
 func _spend(amount: float) -> void:
 	force_energy = maxf(0.0, force_energy - amount)
-	_regen_block = REGEN_DELAY
+	_regen_block = REGEN_DELAY * _get_last_stand_delay_mult()
 	energy_changed.emit(force_energy, MAX_ENERGY)
 
 
 func consume_block_bolt() -> bool:
 	if force_energy < BLOCK_BOLT_COST:
 		force_energy = 0.0
-		_regen_block = REGEN_DELAY
+		_regen_block = REGEN_DELAY * _get_last_stand_delay_mult()
 		energy_changed.emit(force_energy, MAX_ENERGY)
 		guard_broken.emit()
 		return false

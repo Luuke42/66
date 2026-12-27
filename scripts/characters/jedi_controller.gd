@@ -23,8 +23,15 @@ enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, 
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 const JEDI_MAX_HEALTH := 320.0 # ~20 DC-15S blaster hits (16 dmg each)
-const JEDI_HP_REGEN_DELAY := 5.5
-const JEDI_HP_REGEN_RATE := 28.0
+const JEDI_HP_REGEN_DELAY := 5.0
+const JEDI_HP_REGEN_RATE := 30.0
+const JEDI_HP_REGEN_BURST_ALLOWANCE := 80.0 # Light skirmish hits up to 80 HP heal back 100% cleanly (BF2 2017 Hero style)
+const JEDI_HP_CHIP_RATIO := 0.35 # Heavy burst damage past 80 HP chips the fast-regen ceiling by 35% of overflow
+const JEDI_HP_REGEN_MIN_CAP := 120.0
+const JEDI_HP_REGEN_LAST_STAND_MIN_CAP := 150.0
+const JEDI_HP_CAP_RECOVERY_DELAY := 11.5 # Sustained out-of-combat meditation restores chipped cap toward max_health
+const JEDI_HP_CAP_RECOVERY_RATE := 16.0
+const JEDI_KILL_HEAL_BONUS := 18.0 # BF2-style Health-on-Kill micro-reward (+18 HP & +18 regen cap)
 
 const WALK_SPEED := 2.3
 const RUN_SPEED := 5.1
@@ -167,7 +174,9 @@ var _was_on_floor: bool = true
 var _anim_lock_timer: float = 0.0
 var _land_recover_timer: float = 0.0
 var _hp_regen_delay_timer: float = 0.0
+var _hp_cap_recovery_timer: float = 0.0
 var _hp_regen_net_accum: float = 0.0
+var hp_regen_cap: float = JEDI_MAX_HEALTH
 
 
 # ==============================================================================
@@ -178,6 +187,7 @@ func _ready() -> void:
 	team = "jedi"
 	if is_equal_approx(max_health, 100.0):
 		max_health = JEDI_MAX_HEALTH
+	hp_regen_cap = max_health
 	super._ready()
 	_resolve_profile()
 	_setup_force_system()
@@ -480,17 +490,23 @@ func _always_tick(delta: float) -> void:
 	_ai_grab_timer = maxf(0.0, _ai_grab_timer - delta)
 	_anim_lock_timer = maxf(0.0, _anim_lock_timer - delta)
 	_land_recover_timer = maxf(0.0, _land_recover_timer - delta)
+	if _hp_cap_recovery_timer > 0.0:
+		_hp_cap_recovery_timer = maxf(0.0, _hp_cap_recovery_timer - delta)
+	elif hp_regen_cap < max_health and not is_dead and NetworkManager.is_authority():
+		hp_regen_cap = minf(max_health, hp_regen_cap + JEDI_HP_CAP_RECOVERY_RATE * delta)
 	if _hp_regen_delay_timer > 0.0:
 		_hp_regen_delay_timer = maxf(0.0, _hp_regen_delay_timer - delta)
-	elif health < max_health and not is_dead and NetworkManager.is_authority():
-		var prev_hp := health
-		health = minf(max_health, health + JEDI_HP_REGEN_RATE * delta)
-		if health > prev_hp:
-			health_changed.emit(health, max_health)
-			_hp_regen_net_accum += delta
-			if _hp_regen_net_accum >= 0.25 or health >= max_health:
-				_hp_regen_net_accum = 0.0
-				_net_push_health()
+	elif not is_dead and NetworkManager.is_authority():
+		var eff_cap := get_hp_regen_cap()
+		if health < eff_cap:
+			var prev_hp := health
+			health = minf(eff_cap, health + JEDI_HP_REGEN_RATE * delta)
+			if health > prev_hp:
+				health_changed.emit(health, max_health)
+				_hp_regen_net_accum += delta
+				if _hp_regen_net_accum >= 0.25 or health >= eff_cap:
+					_hp_regen_net_accum = 0.0
+					_net_push_health()
 	if not is_on_floor():
 		_air_time += delta
 		_pre_land_vy = minf(_pre_land_vy, velocity.y)
@@ -639,7 +655,7 @@ func _tick_locomotion(delta: float) -> void:
 		elif mag >= RUN_STICK_THRESHOLD:
 			target_speed = RUN_SPEED
 		else:
-			target_speed = WALK_SPEED
+			target_speed = WALK_SPEED * clampf(mag / RUN_STICK_THRESHOLD, 0.55, 1.0)
 	else:
 		_sprint_idle_time += delta
 		if _sprint_idle_time > 0.3:
@@ -983,6 +999,30 @@ func _rpc_remote_defend_tap() -> void:
 	_defend_whiff_lockout = DEFEND_WHIFF_LOCKOUT
 
 
+func get_hp_regen_cap() -> float:
+	var tier := MatchManager.get_jedi_last_stand_tier() if (MatchManager != null and MatchManager.has_method("get_jedi_last_stand_tier")) else 0
+	var min_cap := JEDI_HP_REGEN_LAST_STAND_MIN_CAP if tier >= 2 else JEDI_HP_REGEN_MIN_CAP
+	return clampf(maxf(hp_regen_cap, maxf(health, min_cap)), 0.0, max_health)
+
+
+func _get_effective_deflect_cone_deg() -> float:
+	var tier := MatchManager.get_jedi_last_stand_tier() if (MatchManager != null and MatchManager.has_method("get_jedi_last_stand_tier")) else 0
+	if tier >= 2:
+		return 175.0
+	if tier == 1:
+		return 158.0
+	return DEFLECT_CONE_DEG
+
+
+func _get_effective_perfect_deflect_window() -> float:
+	var tier := MatchManager.get_jedi_last_stand_tier() if (MatchManager != null and MatchManager.has_method("get_jedi_last_stand_tier")) else 0
+	if tier >= 2:
+		return PERFECT_DEFLECT_WINDOW + 0.07
+	if tier == 1:
+		return PERFECT_DEFLECT_WINDOW + 0.04
+	return PERFECT_DEFLECT_WINDOW
+
+
 ## Called by TrooperController._do_melee_hit() when a rifle-butt bash reaches this Jedi.
 func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> String:
 	if is_dead or stun_timer > 0.0 or is_force_grabbed or is_force_held or _thrown_timer > 0.0:
@@ -994,9 +1034,9 @@ func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> S
 		return "none"
 	if attacker != null:
 		var incoming := _flat(attacker.global_position - global_position)
-		if incoming.length_squared() > 0.0001 and incoming.dot(get_facing_direction()) < cos(deg_to_rad(DEFLECT_CONE_DEG * 0.5)):
+		if incoming.length_squared() > 0.0001 and incoming.dot(get_facing_direction()) < cos(deg_to_rad(_get_effective_deflect_cone_deg() * 0.5)):
 			return "none"
-	if _now() - _defend_press_time <= PERFECT_DEFLECT_WINDOW:
+	if _now() - _defend_press_time <= _get_effective_perfect_deflect_window():
 		_defend_whiff_lockout = 0.0
 		_ensure_saber_ignited()
 		trigger_hitstop(JEDI_HITSTOP_SEC)
@@ -1050,11 +1090,11 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 	if incoming.length_squared() < 0.0001:
 		incoming = get_facing_direction()
 	incoming = incoming.normalized()
-	var cos_half := cos(deg_to_rad(DEFLECT_CONE_DEG * 0.5))
+	var cos_half := cos(deg_to_rad(_get_effective_deflect_cone_deg() * 0.5))
 	if incoming.dot(get_facing_direction()) < cos_half:
 		return "none"
 	var now := _now()
-	if now - _defend_press_time <= PERFECT_DEFLECT_WINDOW:
+	if now - _defend_press_time <= _get_effective_perfect_deflect_window():
 		_defend_whiff_lockout = 0.0
 		_ensure_saber_ignited()
 		trigger_hitstop(PERFECT_DEFLECT_HITSTOP)
@@ -1081,9 +1121,18 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 
 
 func notify_enemy_killed(kind: String = "saber") -> void:
-	if is_dead or force == null:
+	if is_dead:
 		return
-	force.grant_kill_refill(kind)
+	if force != null:
+		force.grant_kill_refill(kind)
+	# Battlefront II (2017) Hero Health-on-Kill micro-reward (+18 HP & lifts chipped regen cap)
+	if NetworkManager.is_authority() and health < max_health:
+		hp_regen_cap = minf(max_health, hp_regen_cap + JEDI_KILL_HEAL_BONUS)
+		var prev_hp := health
+		health = minf(max_health, health + JEDI_KILL_HEAL_BONUS)
+		if health > prev_hp:
+			health_changed.emit(health, max_health)
+			_net_push_health()
 
 
 ## Optional smart Perfect-Deflect redirect hook for AI Jedi (bends bolts into uncovered / flanking Troopers).
@@ -1351,7 +1400,16 @@ func _apply_knockback(knockback: Vector3, source: Node) -> void:
 
 func _on_damaged(_amount: float, attacker: Node, _hit_pos: Vector3, knockback: Vector3) -> void:
 	_hp_regen_delay_timer = JEDI_HP_REGEN_DELAY
+	_hp_cap_recovery_timer = JEDI_HP_CAP_RECOVERY_DELAY
 	_hp_regen_net_accum = 0.0
+	# Battlefront II (2017) chip-damage ceiling: light skirmish damage <= 80 HP below cap regenerates 100%;
+	# sustained heavy burst damage past the 80 HP allowance chips the fast-regen ceiling down cleanly.
+	var tier := MatchManager.get_jedi_last_stand_tier() if (MatchManager != null and MatchManager.has_method("get_jedi_last_stand_tier")) else 0
+	var min_cap := JEDI_HP_REGEN_LAST_STAND_MIN_CAP if tier >= 2 else JEDI_HP_REGEN_MIN_CAP
+	var burst_floor := hp_regen_cap - JEDI_HP_REGEN_BURST_ALLOWANCE
+	if health < burst_floor:
+		var overflow := burst_floor - health
+		hp_regen_cap = maxf(min_cap, hp_regen_cap - overflow * JEDI_HP_CHIP_RATIO)
 	if NetworkManager.is_authority():
 		BattleDirectorScript.report_event("damage", global_position)
 		if not is_player_controlled or jedi_ai_override:

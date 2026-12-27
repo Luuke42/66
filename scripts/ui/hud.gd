@@ -226,10 +226,14 @@ var _root: Control
 var _top_status_box: HBoxContainer
 var _jedi_pips: Array[Panel] = []
 var _jedi_pip_styles: Array[StyleBoxFlat] = []
+var _jedi_reserve_row: HBoxContainer
+var _jedi_reserve_pips: Array[Panel] = []
+var _jedi_reserve_styles: Array[StyleBoxFlat] = []
 var _trooper_progress_bar: ProgressBar
 
 var _vital_box: VBoxContainer
 var _hp_bar: ProgressBar
+var _hp_regen_cap_bar: ProgressBar
 var _hp_fill_style: StyleBoxFlat
 
 var _jedi_bars_box: VBoxContainer
@@ -511,6 +515,31 @@ func _build_top_status_indicators() -> void:
 		_jedi_pips.append(pip)
 		_jedi_pip_styles.append(ps)
 
+	# Subtle 6x6 Anti-Snowball Jedi Reinforcement reserve dots (pure graphic, zero text/box)
+	_jedi_reserve_row = HBoxContainer.new()
+	_jedi_reserve_row.name = "JediReservePips"
+	_jedi_reserve_row.add_theme_constant_override("separation", 4)
+	_jedi_reserve_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_jedi_reserve_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_status_box.add_child(_jedi_reserve_row)
+	_jedi_reserve_pips.clear()
+	_jedi_reserve_styles.clear()
+	for r_i in MatchManager.DEFAULT_JEDI_REINFORCEMENTS:
+		var rpip := Panel.new()
+		rpip.name = "JediReservePip_%d" % r_i
+		rpip.custom_minimum_size = Vector2(6, 6)
+		rpip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		rpip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var rps := _make_pip_style(Color(0.95, 0.85, 0.52, 0.72))
+		rps.corner_radius_top_left = 3
+		rps.corner_radius_top_right = 3
+		rps.corner_radius_bottom_left = 3
+		rps.corner_radius_bottom_right = 3
+		rpip.add_theme_stylebox_override("panel", rps)
+		_jedi_reserve_row.add_child(rpip)
+		_jedi_reserve_pips.append(rpip)
+		_jedi_reserve_styles.append(rps)
+
 	_trooper_progress_bar = ProgressBar.new()
 	_trooper_progress_bar.name = "TrooperGoalBar"
 	_trooper_progress_bar.custom_minimum_size = Vector2(132, 6)
@@ -539,20 +568,38 @@ func _build_bottom_left_vitals() -> void:
 	_vital_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_vital_box)
 
-	# Sleek GREEN Health bar (both Jedi & Clone Trooper)
+	# Sleek GREEN Health bar with Battlefront II recoverable-regen-cap preview underneath (zero text, zero box)
+	var hp_overlay := Control.new()
+	hp_overlay.name = "HealthBarOverlay"
+	hp_overlay.custom_minimum_size = Vector2(236, 10)
+	hp_overlay.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	hp_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vital_box.add_child(hp_overlay)
+
+	_hp_regen_cap_bar = ProgressBar.new()
+	_hp_regen_cap_bar.name = "HealthRegenCapBar"
+	_hp_regen_cap_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hp_regen_cap_bar.show_percentage = false
+	_hp_regen_cap_bar.min_value = 0.0
+	_hp_regen_cap_bar.max_value = 100.0
+	_hp_regen_cap_bar.value = 100.0
+	_hp_regen_cap_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hp_regen_cap_bar.add_theme_stylebox_override("background", _make_bar_bg(4))
+	_hp_regen_cap_bar.add_theme_stylebox_override("fill", _make_bar_fill(Color(0.56, 0.96, 0.68, 0.32), 4))
+	hp_overlay.add_child(_hp_regen_cap_bar)
+
 	_hp_bar = ProgressBar.new()
 	_hp_bar.name = "HealthBar"
-	_hp_bar.custom_minimum_size = Vector2(236, 10)
-	_hp_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_hp_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hp_bar.show_percentage = false
 	_hp_bar.min_value = 0.0
 	_hp_bar.max_value = 100.0
 	_hp_bar.value = 100.0
 	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hp_fill_style = _make_bar_fill(COL_HP_GREEN, 4)
-	_hp_bar.add_theme_stylebox_override("background", _make_bar_bg(4))
+	_hp_bar.add_theme_stylebox_override("background", StyleBoxEmpty.new())
 	_hp_bar.add_theme_stylebox_override("fill", _hp_fill_style)
-	_vital_box.add_child(_hp_bar)
+	hp_overlay.add_child(_hp_bar)
 
 	# Sleek BLUE Force bar + active-only Push Charge sliver (Jedi only)
 	_jedi_bars_box = VBoxContainer.new()
@@ -714,12 +761,18 @@ func _update_player_vitals(delta: float) -> void:
 	if not is_instance_valid(_player):
 		return
 
-	# Health bar (GREEN, turning crimson only when critical <= 30%)
+	# Health bar (GREEN, turning crimson only when critical <= 30%) + Battlefront II recoverable regen ceiling preview
 	var hp := _read_float(_player, ["health", "current_health", "hp"], 100.0)
 	var max_hp := maxf(1.0, _read_float(_player, ["max_health", "max_hp"], 100.0))
+	var regen_cap := hp
+	if _player_team == "jedi" and _player.has_method("get_hp_regen_cap"):
+		regen_cap = clampf(float(_player.call("get_hp_regen_cap")), hp, max_hp)
 	var hp_ratio := clampf(hp / max_hp, 0.0, 1.0)
 	_hp_bar.max_value = max_hp
 	_hp_bar.value = lerpf(_hp_bar.value, hp, clampf(delta * 14.0, 0.0, 1.0))
+	if is_instance_valid(_hp_regen_cap_bar):
+		_hp_regen_cap_bar.max_value = max_hp
+		_hp_regen_cap_bar.value = lerpf(_hp_regen_cap_bar.value, regen_cap, clampf(delta * 10.0, 0.0, 1.0))
 	var hp_state := 0 if hp_ratio <= 0.30 else 1
 	if hp_state != _last_hp_state:
 		_last_hp_state = hp_state
@@ -932,10 +985,20 @@ func _on_match_state_updated(jedi_alive: int, _trooper_alive: int, trooper_kills
 		_top_status_box.visible = not sandbox
 	if sandbox:
 		return
+	var last_stand_tier := MatchManager.get_jedi_last_stand_tier() if MatchManager.has_method("get_jedi_last_stand_tier") else 0
 	for i in _jedi_pip_styles.size():
 		var alive := i < jedi_alive
-		_jedi_pip_styles[i].bg_color = COL_GOLD if alive else COL_GOLD_DEAD
-		_jedi_pip_styles[i].border_color = Color(1.0, 0.92, 0.65, 0.85) if alive else Color(0.45, 0.48, 0.56, 0.35)
+		if alive and last_stand_tier > 0:
+			_jedi_pip_styles[i].bg_color = Color(1.0, 0.86, 0.36, 1.0) if last_stand_tier >= 2 else Color(0.98, 0.82, 0.42, 1.0)
+			_jedi_pip_styles[i].border_color = Color(1.0, 0.42, 0.24, 0.95) if last_stand_tier >= 2 else Color(1.0, 0.94, 0.72, 0.95)
+		else:
+			_jedi_pip_styles[i].bg_color = COL_GOLD if alive else COL_GOLD_DEAD
+			_jedi_pip_styles[i].border_color = Color(1.0, 0.92, 0.65, 0.85) if alive else Color(0.45, 0.48, 0.56, 0.35)
+	var jr := int(MatchManager.jedi_reinforcements) if "jedi_reinforcements" in MatchManager else 0
+	if is_instance_valid(_jedi_reserve_row):
+		_jedi_reserve_row.visible = jr > 0
+		for r_i in _jedi_reserve_pips.size():
+			_jedi_reserve_pips[r_i].visible = r_i < jr
 	if is_instance_valid(_trooper_progress_bar):
 		_trooper_progress_bar.max_value = float(maxi(1, kill_target))
 		_trooper_progress_bar.value = float(clampi(trooper_kills, 0, maxi(1, kill_target)))

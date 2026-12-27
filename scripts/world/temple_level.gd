@@ -3661,6 +3661,7 @@ func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
 
 	var match_state := {
 		"jedi_alive": MatchManager.jedi_alive,
+		"jedi_reinforcements": MatchManager.jedi_reinforcements,
 		"trooper_alive": MatchManager.trooper_alive,
 		"trooper_kills": MatchManager.trooper_kills,
 		"kill_target": MatchManager.kill_target,
@@ -3803,7 +3804,8 @@ func _rpc_receive_match_snapshot(match_state: Dictionary, actors_arr: Array) -> 
 		int(match_state.get("trooper_kills", 0)),
 		int(match_state.get("kill_target", GameConfig.trooper_kill_target)),
 		bool(match_state.get("match_active", true)),
-		float(match_state.get("elapsed_time", 0.0))
+		float(match_state.get("elapsed_time", 0.0)),
+		int(match_state.get("jedi_reinforcements", MatchManager.DEFAULT_JEDI_REINFORCEMENTS))
 	)
 	for entry in actors_arr:
 		if entry is Dictionary:
@@ -3911,7 +3913,8 @@ func _detach_ai(unit: Node3D) -> void:
 func _sync_trooper_count_live() -> void:
 	if GameConfig.is_sandbox_mode() or not MatchManager.match_active or not NetworkManager.is_authority():
 		return
-	var desired := GameConfig.get_effective_trooper_count(_is_quest_mobile) + maxi(0, GameConfig.TOTAL_JEDI_SLOTS - MatchManager.jedi_alive)
+	var perm_fallen_jedi := maxi(0, GameConfig.TOTAL_JEDI_SLOTS - MatchManager.jedi_alive - MatchManager._count_pending_jedi_respawns())
+	var desired := GameConfig.get_effective_trooper_count(_is_quest_mobile) + perm_fallen_jedi
 	var alive_troopers := get_trooper_nodes()
 	var current := alive_troopers.size() + MatchManager.get_pending_respawn_count() + _count_inflight_laat_slots()
 	if desired > current:
@@ -4188,6 +4191,12 @@ func _monitor_player_vitality() -> void:
 		return
 	if not is_instance_valid(_player_node) or not _is_character_alive(_player_node):
 		_player_was_dead = true
+		var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+		var will_reinforce_jedi := _player_team == "jedi" and (MatchManager.jedi_reinforcements > 0 or MatchManager.has_pending_jedi_respawn_for_peer(local_peer_id))
+		if will_reinforce_jedi:
+			if is_instance_valid(_hud) and _hud.has_method("show_respawn_countdown"):
+				_hud.call("show_respawn_countdown", MatchManager.JEDI_REINFORCE_RESPAWN_DELAY, "")
+			return
 		var delay := MatchManager.JEDI_RESPAWN_DELAY if _player_team == "jedi" else MatchManager.TROOPER_RESPAWN_DELAY
 		var wave_active := (DisplayServer.get_name() != "headless" or force_laat_wave_in_headless) and _laat_script != null
 		var est_wait := (delay + _laat_wave_timer) if wave_active else delay
@@ -4196,10 +4205,13 @@ func _monitor_player_vitality() -> void:
 			_hud.call("show_respawn_countdown", est_wait, prefix)
 
 
-func _on_respawn_requested(_team_to_spawn: String, is_player_respawn: bool, peer_id: int) -> void:
+func _on_respawn_requested(team_to_spawn: String, is_player_respawn: bool, peer_id: int) -> void:
 	if not MatchManager.match_active or not NetworkManager.is_authority():
 		return
-	# Collect ALL fallen AI troopers and respawning human players into the 5-second LAAT/i wave.
+	if team_to_spawn == "jedi":
+		_spawn_jedi_reinforcement_respawn(is_player_respawn, peer_id)
+		return
+	# Collect ALL fallen AI troopers and respawning human players into the dynamic LAAT/i wave.
 	if (DisplayServer.get_name() != "headless" or force_laat_wave_in_headless) and _laat_script != null:
 		_pending_laat_manifest.append({
 			"is_player": is_player_respawn,
@@ -4211,6 +4223,63 @@ func _on_respawn_requested(_team_to_spawn: String, is_player_respawn: bool, peer
 			_hud.call("show_respawn_countdown", maxf(0.5, _laat_wave_timer), "Next LAAT/i Wave in %d...")
 		return
 	_spawn_trooper_ground_respawn(is_player_respawn, peer_id)
+
+
+func _pick_safe_jedi_spawn() -> Dictionary:
+	var candidates: Array[Dictionary] = []
+	for sp in _jedi_spawns:
+		candidates.append(sp)
+	# Also include safe interior Temple sanctuaries across all wings so Jedi respawns never bottleneck!
+	for extra in [
+		{"pos": Vector3(0.0, 1.2, -52.0), "yaw": 0.0},        # High Council Chamber
+		{"pos": Vector3(36.0, 4.6, -7.5), "yaw": -PI * 0.5},  # Archives Mezzanine
+		{"pos": Vector3(-34.0, 0.1, -9.0), "yaw": PI * 0.5},  # Map Room
+		{"pos": Vector3(-56.0, 0.1, -14.0), "yaw": 0.0},      # West Sanctum
+		{"pos": Vector3(-52.0, -6.7, 6.0), "yaw": 0.0},       # Black Vault
+		{"pos": Vector3(82.0, 4.6, -10.0), "yaw": -PI * 0.5}, # Starfighter Hangar Mezzanine
+	]:
+		candidates.append(extra)
+	var troopers := get_trooper_nodes()
+	if troopers.is_empty():
+		return candidates[_rng.randi_range(0, candidates.size() - 1)]
+	var best_idx := 0
+	var best_score := -1.0
+	for i in candidates.size():
+		var cpos: Vector3 = candidates[i]["pos"]
+		var min_t_dist := INF
+		for t in troopers:
+			min_t_dist = minf(min_t_dist, cpos.distance_to(t.global_position))
+		var score := minf(min_t_dist, 55.0) + _rng.randf_range(0.0, 6.0)
+		if score > best_score:
+			best_score = score
+			best_idx = i
+	return candidates[best_idx]
+
+
+func _spawn_jedi_reinforcement_respawn(is_player_respawn: bool, peer_id: int) -> void:
+	var local_peer_id: int = multiplayer.get_unique_id() if NetworkManager.is_online else 1
+	var is_local := is_player_respawn and (not NetworkManager.is_online or peer_id == local_peer_id)
+	var spawn_data := _pick_safe_jedi_spawn()
+	_next_respawn_uid += 1
+	var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local else GameConfig.generate_random_jedi_profile(_rng, GameConfig.npc_jedi_no_robes)
+	var new_jedi := _spawn_jedi(
+		spawn_data["pos"],
+		float(spawn_data["yaw"]),
+		profile,
+		is_player_respawn,
+		peer_id if is_player_respawn else 0,
+		_next_respawn_uid,
+		"Jedi_R_%d" % _next_respawn_uid
+	)
+	if is_player_respawn and new_jedi != null and peer_id > 0:
+		_peer_assigned_actor[peer_id] = new_jedi
+	if NetworkManager.is_online and multiplayer.is_server() and new_jedi != null:
+		rpc("_rpc_spawn_actor", _serialize_actor(new_jedi))
+	if is_local and new_jedi != null:
+		_set_active_player(new_jedi, "jedi")
+		if is_instance_valid(_hud) and _hud.has_method("hide_respawn_countdown"):
+			_hud.call("hide_respawn_countdown")
+		AudioManager.play_2d("saber_ignite", -8.0)
 
 
 func _spawn_trooper_ground_respawn(is_player_respawn: bool, peer_id: int) -> void:
@@ -4394,6 +4463,19 @@ func _count_inflight_laat_slots() -> int:
 	return total
 
 
+## Dynamic LAAT/i reinforcement wave cadence:
+## Calm measured opening (7.5s) -> mid-match tactical tempo (5.5s) -> intense siege / Last Stand (4.2s).
+func get_dynamic_laat_wave_interval() -> float:
+	if not MatchManager.match_active:
+		return LAAT_WAVE_INTERVAL_SEC
+	var phase := BattleDirectorScript.get_phase()
+	if phase == BattleDirectorScript.Phase.HECTIC_ASSAULT or MatchManager.get_jedi_last_stand_tier() > 0 or MatchManager.elapsed_time >= 180.0:
+		return 4.2
+	if phase == BattleDirectorScript.Phase.QUIET_HUNT and MatchManager.elapsed_time < 75.0:
+		return 7.5
+	return 5.5
+
+
 func _tick_laat_system(delta: float) -> void:
 	if _opening_laat_delay > 0.0:
 		_opening_laat_delay -= delta
@@ -4403,7 +4485,7 @@ func _tick_laat_system(delta: float) -> void:
 	if MatchManager.match_active and NetworkManager.is_authority() and not GameConfig.is_sandbox_mode():
 		_laat_wave_timer -= delta
 		if _laat_wave_timer <= 0.0:
-			_laat_wave_timer = LAAT_WAVE_INTERVAL_SEC
+			_laat_wave_timer = get_dynamic_laat_wave_interval()
 			if not _pending_laat_manifest.is_empty():
 				_flush_laat_respawn_batch()
 	if is_instance_valid(_laat_ride_ship) and not XRManager.is_vr_active() and DisplayServer.get_name() != "headless":
@@ -4534,6 +4616,9 @@ func _on_laat_trooper_deploy(ship_id: int, is_boarded_sortie: bool, world_pos: V
 	var charge_flat := Vector3(launch_vel.x, 0.0, launch_vel.z)
 	var charge_dir: Vector3 = charge_flat.normalized() if charge_flat.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
 	var charge_goal := Vector3(safe_pos.x, 0.05, safe_pos.z) + charge_dir * 10.5
+	# East LAAT Pad squads push toward the East Training / Starfighter Hangar SE flank for map-wide pressure!
+	if safe_pos.x > 42.0:
+		charge_goal = Vector3(62.0, 0.05, 36.0)
 	if is_boarded_sortie:
 		if not _laat_boarded_troopers.has(ship_id):
 			return

@@ -1221,7 +1221,7 @@ func start_laat_drop_charge(goal_pos: Vector3, duration: float = 2.0) -> void:
 func _act(delta: float) -> void:
 	if _drop_charge_t > 0.0:
 		_aim_at_point(_drop_charge_goal + Vector3.UP * 1.25, false)
-		if _move_to(_drop_charge_goal, true, 1.3, 1.0):
+		if _move_to(_drop_charge_goal, false, 1.3, 0.92):
 			_drop_charge_t = 0.0
 		return
 	match state:
@@ -1245,17 +1245,16 @@ func _act(delta: float) -> void:
 
 func _act_advance(delta: float) -> void:
 	var phase_params := BattleDirectorScript.get_phase_params()
-	var spd_scale := clampf(float(phase_params.get("speed_scale", 1.0)), 0.65, 1.0)
-	var sprint_bound := bool(phase_params.get("bound_sprint", false))
+	var spd_scale := clampf(float(phase_params.get("speed_scale", 0.72)), 0.52, 0.84)
 	var dist_to_goal := trooper.global_position.distance_to(_advance_goal)
 	# Tactical cover-to-cover bounding during ADVANCE toward known threat sectors.
 	if _bound_t <= 0.0 and _cover_retry_t <= 0.0 and dist_to_goal > 10.5 and dist_to_goal < 32.0:
-		_bound_t = float(phase_params.get("cover_bound_interval", 3.0)) + _rng.randf_range(0.0, 1.2)
+		_bound_t = float(phase_params.get("cover_bound_interval", 3.4)) + _rng.randf_range(0.0, 1.2)
 		if _pick_cover(_advance_goal):
 			_set_state(State.SEEK_COVER)
 			return
 	_aim_at_point(_advance_goal + Vector3.UP * 1.2, false)
-	if _move_to(_advance_goal, sprint_bound and dist_to_goal > 8.5, 1.8, spd_scale):
+	if _move_to(_advance_goal, false, 1.8, spd_scale):
 		if not target_visible:
 			target = null
 			_set_state(State.PATROL)
@@ -1267,7 +1266,7 @@ func _act_patrol(delta: float) -> void:
 		return
 	var phase := BattleDirectorScript.get_phase()
 	var phase_params := BattleDirectorScript.get_phase_params()
-	var sweep_scale := clampf(float(phase_params.get("speed_scale", 0.72)), 0.65, 1.0)
+	var sweep_scale := clampf(float(phase_params.get("speed_scale", 0.56)), 0.48, 0.74)
 	if _patrol_pause_t > 0.0:
 		# During QUIET_HUNT pauses at doorways/corners, take brief cover overwatch if available.
 		if phase == BattleDirectorScript.Phase.QUIET_HUNT and not trooper.is_in_cover():
@@ -1316,14 +1315,14 @@ func _act_patrol(delta: float) -> void:
 			_last_sweep_dir = sweep_dir
 			_aim_at_point(trooper.global_position + Vector3.UP * 1.25 + sweep_dir * 10.0, true)
 		if in_dark_sweep:
-			sweep_scale = minf(sweep_scale, 0.72)
+			sweep_scale = minf(sweep_scale, 0.56)
 	else:
 		_sweep_angle_deg = 0.0
 		trooper.ai_clear_aim()
-	var sprint_patrol := (phase == BattleDirectorScript.Phase.HECTIC_ASSAULT and not in_dark_sweep and trooper.global_position.distance_to(move_goal) > 14.0)
-	if _move_to(move_goal, sprint_patrol, 2.1, sweep_scale):
+	# Deliberate, cautious tactical walking patrol by default (never frantic sprinting).
+	if _move_to(move_goal, false, 2.1, sweep_scale):
 		_has_patrol_goal = false
-		_patrol_pause_t = _rng.randf_range(1.6, 3.0) if phase == BattleDirectorScript.Phase.QUIET_HUNT else _rng.randf_range(0.7, 1.5)
+		_patrol_pause_t = _rng.randf_range(2.0, 3.6) if phase == BattleDirectorScript.Phase.QUIET_HUNT else _rng.randf_range(1.1, 2.0)
 
 
 func _find_sweep_partner() -> Node3D:
@@ -1396,7 +1395,8 @@ func _act_seek_cover(delta: float) -> void:
 
 	var arrived := (dist_h <= 1.25 and dy < 1.35)
 	if not arrived:
-		arrived = _move_to(_cover_goal, dist_h > 6.0 or _under_fire_t > 0.0, 1.25)
+		var urgent_cover := _under_fire_t > 0.0 and dist_h > 7.0
+		arrived = _move_to(_cover_goal, urgent_cover, 1.25, 0.88 if urgent_cover else 0.70)
 		# Opportunistic early snap when right next to the destination wall.
 		if not arrived and dist_h <= 2.0 and dy < 1.2:
 			var early := trooper.cover_system.probe_cover(trooper, wall_dir)
@@ -1535,8 +1535,8 @@ func _act_engage(delta: float) -> void:
 			_strafe_sign = -_strafe_sign
 			move = -side * 0.45
 	if move.length_squared() > 0.001:
-		var windup_slow := 0.22 if _aim_windup_t > 0.0 else 1.0
-		_steer(move.normalized(), (squad_role == SquadRole.FLANKER and d > 12.0 and _is_inside_jedi_front_cone(target) and _aim_windup_t <= 0.0), windup_slow)
+		var combat_scale := 0.22 if _aim_windup_t > 0.0 else (0.76 if squad_role == SquadRole.FLANKER else 0.62)
+		_steer(move.normalized(), false, combat_scale)
 	_aim_at_point(_aim_point(target), true)
 	_fire_bursts(delta)
 
@@ -1557,7 +1557,7 @@ func _act_evade(delta: float) -> void:
 		if trooper.ai_roll(roll_dir):
 			_roll_cd = ROLL_COOLDOWN + _rng.randf_range(0.0, 0.8)
 	_aim_at_point(_aim_point(target), true)
-	_steer((-dir + Vector3.UP.cross(dir) * _strafe_sign * 0.4).normalized(), false)
+	_steer((-dir + Vector3.UP.cross(dir) * _strafe_sign * 0.4).normalized(), false, 0.74)
 	_fire_bursts(delta)
 	if d > EVADE_EXIT_RANGE:
 		_set_state(State.ENGAGE)
@@ -1578,7 +1578,7 @@ func _act_melee(_delta: float) -> void:
 func _act_regroup(_delta: float) -> void:
 	if trooper.is_in_cover():
 		trooper.ai_exit_cover()
-	var arrived := _move_to(_regroup_goal, false, 3.8, 0.92)
+	var arrived := _move_to(_regroup_goal, false, 3.8, 0.74)
 	if target != null and is_instance_valid(target) and not _is_dead(target):
 		_aim_at_point(_aim_point(target), true)
 		_fire_bursts(_delta)
@@ -1727,7 +1727,7 @@ func _steer(dir: Vector3, sprint: bool, speed_scale: float = 1.0) -> void:
 		_obs_cached_out = _avoid_obstacles(norm_dir)
 		_obs_cd = 0.12 + _rng.randf_range(0.0, 0.04)
 	dir = _obs_cached_out
-	var clamped_scale := clampf(speed_scale, 0.45, 1.0)
+	var clamped_scale := clampf(speed_scale, 0.20, 1.0)
 	if _nav_ready() and agent.avoidance_enabled:
 		var spd := (TrooperController.SPRINT_SPEED if sprint else TrooperController.WALK_SPEED) * clamped_scale
 		agent.set_velocity(dir * spd)
