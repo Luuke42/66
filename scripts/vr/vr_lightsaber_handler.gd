@@ -394,14 +394,14 @@ func _update_two_hand_grip(delta: float) -> void:
 ## Returns {"active": bool, "damage": float, "kind": String, "knockback": float}.
 static func evaluate_vr_swing_damage(tip_speed: float, was_swinging: bool = false, is_two_handed_grip: bool = false, axial_speed: float = 0.0) -> Dictionary:
 	if axial_speed >= AXIAL_STAB_SPEED and axial_speed >= tip_speed * 0.65:
-		return {"active": true, "damage": Lightsaber.STAB_DAMAGE, "kind": "stab", "knockback": 4.2}
+		return {"active": true, "damage": Lightsaber.STAB_DAMAGE, "kind": "stab", "knockback": 2.2}
 	var heavy_thresh := HEAVY_SWING_SPEED_2H if is_two_handed_grip else HEAVY_SWING_SPEED
 	if tip_speed >= heavy_thresh:
-		return {"active": true, "damage": Lightsaber.HEAVY_DAMAGE, "kind": "heavy", "knockback": 6.5}
+		return {"active": true, "damage": Lightsaber.HEAVY_DAMAGE, "kind": "heavy", "knockback": 8.6}
 	if tip_speed >= LIGHT_SWING_SPEED:
-		return {"active": true, "damage": Lightsaber.LIGHT_DAMAGE, "kind": "light", "knockback": 3.2}
+		return {"active": true, "damage": Lightsaber.LIGHT_DAMAGE, "kind": "light", "knockback": 4.4}
 	if was_swinging and tip_speed >= SWING_STOP_SPEED:
-		return {"active": true, "damage": Lightsaber.LIGHT_DAMAGE, "kind": "light", "knockback": 2.4}
+		return {"active": true, "damage": Lightsaber.LIGHT_DAMAGE, "kind": "light", "knockback": 3.4}
 	return {"active": false, "damage": 0.0, "kind": "none", "knockback": 0.0}
 
 

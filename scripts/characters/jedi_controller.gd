@@ -62,9 +62,10 @@ const JUMP_BUFFER := 0.12
 const LIGHT_DAMAGE := 34.0
 const HEAVY_DAMAGE := 120.0
 const STAB_DAMAGE := 120.0
-const LIGHT_KNOCKBACK := 2.5
-const HEAVY_KNOCKBACK := 6.0
-const STAB_KNOCKBACK := 1.0
+const LIGHT_KNOCKBACK := 4.2
+const LIGHT_FINISHER_KNOCKBACK := 5.8
+const HEAVY_KNOCKBACK := 8.6
+const STAB_KNOCKBACK := 1.4
 const LUNGE_SPEED := 4.5
 const LUNGE_TIME := 0.12
 const HEAVY_LUNGE_SPEED := 3.2
@@ -82,6 +83,9 @@ const DODGE_SPEED := 9.4
 const DODGE_TIME := 0.34
 const DODGE_IFRAMES := 0.25
 const DODGE_COOLDOWN := 0.52
+const AIR_DASH_SPEED := 12.2
+const AIR_DASH_TIME := 0.25
+const AIR_DASH_IFRAMES := 0.22
 
 const PERFECT_DEFLECT_WINDOW := 0.22
 const DEFEND_WHIFF_LOCKOUT := 0.35
@@ -140,6 +144,8 @@ var _lunge_dir: Vector3 = Vector3.FORWARD
 var _soft_lock_target: CharacterBase = null
 var _dodge_dir: Vector3 = Vector3.BACK
 var _dodge_cooldown: float = 0.0
+var _is_air_dash: bool = false
+var _air_dash_used: bool = false
 var _jump_input_held: bool = false
 var _jump_buffer_timer: float = 0.0
 var _coyote_timer: float = 0.0
@@ -544,6 +550,7 @@ func _post_move(delta: float) -> void:
 	var on_floor := is_on_floor()
 	if on_floor:
 		_coyote_timer = COYOTE_TIME
+		_air_dash_used = false
 		if not _was_on_floor:
 			_jump_boosting = false
 			var heavy_land := _air_time > 0.25 or _pre_land_vy < -4.0
@@ -604,6 +611,10 @@ func _accelerate_horizontal(desired: Vector3, delta: float) -> void:
 
 
 func _update_vertical(delta: float) -> void:
+	if state == JediState.DODGE and _is_air_dash:
+		# Momentary Force levitation glide during mid-air Force Dash (no mid-air drop or roll).
+		velocity.y = maxf(velocity.y - get_gravity_strength() * 0.14 * delta, -0.6)
+		return
 	if _jump_boosting:
 		if _jump_input_held and _jump_hold_time < JUMP_HOLD_MAX and velocity.y > 0.0:
 			var boost_dt := minf(delta, JUMP_HOLD_MAX - _jump_hold_time)
@@ -839,9 +850,11 @@ func _tick_attack(delta: float) -> void:
 
 	if not _attack_window_open and not _attack_window_done and t >= active_start:
 		_attack_window_open = true
-		var kb := LIGHT_KNOCKBACK if _attack_kind == "light" else HEAVY_KNOCKBACK
+		var is_finisher := _attack_kind == "light" and anim_name == "jedi_attack_light_3"
+		var swing_kind := "combo_finisher" if is_finisher else _attack_kind
+		var kb := LIGHT_FINISHER_KNOCKBACK if is_finisher else (LIGHT_KNOCKBACK if _attack_kind == "light" else HEAVY_KNOCKBACK)
 		if lightsaber != null:
-			lightsaber.begin_swing(_attack_damage, _attack_kind, kb)
+			lightsaber.begin_swing(_attack_damage, swing_kind, kb)
 		if _attack_kind == "heavy":
 			var heavy_pitch := lightsaber.get_swing_pitch() if (lightsaber != null and lightsaber.has_method("get_swing_pitch")) else 1.0
 			AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.2, -2.0, 0.05, heavy_pitch)
@@ -934,6 +947,9 @@ func _ensure_saber_ignited() -> void:
 func _start_dodge() -> bool:
 	if _dodge_cooldown > 0.0:
 		return false
+	var airborne := not is_on_floor()
+	if airborne and _air_dash_used:
+		return false
 	var dir := Vector3.ZERO
 	if _ai_dodge_dir.length_squared() > 0.01:
 		dir = _flat(_ai_dodge_dir)
@@ -941,16 +957,34 @@ func _start_dodge() -> bool:
 	elif _move_world.length() > 0.2:
 		dir = _flat(_move_world)
 	if dir.length_squared() < 0.0001:
-		dir = -get_facing_direction()
+		dir = get_facing_direction() if airborne else -get_facing_direction()
 	if lightsaber != null:
 		lightsaber.end_swing()
 	if force != null:
 		force.cancel_push()
 	_set_state(JediState.DODGE)
 	_dodge_dir = dir
+	is_defending = false
+	if airborne:
+		_is_air_dash = true
+		_air_dash_used = true
+		_jump_boosting = false
+		velocity.y = maxf(velocity.y * 0.25, 0.35)
+		invulnerable_timer = AIR_DASH_IFRAMES
+		_dodge_cooldown = AIR_DASH_TIME + 0.38
+		set_root_motion_enabled(false)
+		face_direction(dir, 0.0, 0.0)
+		if anim_player != null:
+			anim_player.speed_scale = 1.0
+		play_first_available(PackedStringArray(["jedi_jump_air", "jedi_jump_launch", "jedi_fall"]), 0.05, true)
+		VfxManager.spawn_force_ring(global_position + Vector3.UP * 1.0 - dir * 0.45, -dir, 2.2)
+		AudioManager.play_3d("force_pull", global_position + Vector3.UP * 1.0, -6.5, 0.08, 1.32)
+		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_fov_punch"):
+			camera_rig.call("add_fov_punch", 3.0)
+		return true
+	_is_air_dash = false
 	invulnerable_timer = DODGE_IFRAMES
 	_dodge_cooldown = DODGE_TIME + DODGE_COOLDOWN
-	is_defending = false
 	set_root_motion_enabled(true)
 	if anim_player != null:
 		anim_player.speed_scale = 1.0
@@ -972,7 +1006,27 @@ func _start_dodge() -> bool:
 	return true
 
 
+func _end_air_dash_visuals() -> void:
+	_is_air_dash = false
+	if visual_root != null and is_instance_valid(visual_root) and not is_force_grabbed and not is_force_held:
+		visual_root.basis = Basis(Vector3.UP, PI)
+
+
 func _tick_dodge(_delta: float) -> void:
+	if _is_air_dash:
+		var k_air := clampf(_state_time / AIR_DASH_TIME, 0.0, 1.0)
+		var spd_air := AIR_DASH_SPEED * (1.15 - 0.65 * k_air * k_air)
+		_set_horizontal(_dodge_dir * spd_air)
+		if visual_root != null and is_instance_valid(visual_root):
+			var lean := sin(k_air * PI) * deg_to_rad(20.0)
+			# VisualRoot is rotated PI around Y so local +Z faces world -Z forward; +X pitch tilts forward!
+			visual_root.basis = Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, lean)
+		if _state_time >= AIR_DASH_TIME or is_on_floor():
+			_end_air_dash_visuals()
+			velocity.x *= 0.62
+			velocity.z *= 0.62
+			_set_state(JediState.LOCOMOTION)
+		return
 	var k := clampf(_state_time / DODGE_TIME, 0.0, 1.0)
 	var spd := DODGE_SPEED * pow(sin(k * PI), 0.75) * 1.25
 	_set_horizontal(_dodge_dir * spd)

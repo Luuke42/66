@@ -2,7 +2,21 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.24.0`
+**Current Version:** `1.25.0`
+
+## Highlights in `v1.25.0`
+
+- **Visceral Physics-Driven Trooper Hit Reactions & Impact Polish (`hit_reaction_modifier.gd`, `trooper_controller.gd`, `character_base.gd`, `lightsaber.gd`, `jedi_controller.gd`, `vr_lightsaber_handler.gd`, `vfx_manager.gd`, `generate_impact_reaction_sfx.py`):**
+  - **Directional Coupled Spring-Damper `HitReactionModifier` (`SkeletonModifier3D`):** Every lightsaber slash, combo finisher, heavy cleave, stab, rifle-butt bash, and blaster shot drives a 4-chain anatomical recoil (`Spine → Spine1 → Spine2` S-curve whip & twist along the exact 3D slash vector, lagged `Neck`/`Head` helmet whiplash, struck-arm guard-break flail with live blaster tracking, and weighted `Hips` drop + knee buckle), escalating across consecutive combo hits.
+  - **Weighty Knockback, Boot-Skid Stagger, Target Hitstop Micro-Shudder & Heavy Ragdoll Launch:** Upgraded saber knockback (`LIGHT_KNOCKBACK = 4.2`, 3rd-hit finisher `5.8`, `HEAVY_KNOCKBACK = 8.6` across Desktop & VR) with two-stage boot-skid friction, marble scuff dust, high-frequency target micro-shudder during the `40–55 ms` blade freeze (also active on struck targets in VR without ever freezing the VR player rig), full Jolt Physics ragdoll launches on heavy cleaves (with smooth recovery in Debug Hangar), and directional slash-aligned spin on lethal saber kills.
+  - **Multi-Layered Impact Audio & Directional Plasma Spark Arcs:** Synthesized 8 new mono 44.1 kHz impact WAVs (`armor_impact_1..3` plastoid crack/body thud, `clone_pain_1..3` & `clone_death_1..2` Episode III Phase II helmet-vocoder grunts) paired with directional white-gold plasma spark arcs along the blade cut, blazing armor light bounce, charred plastoid shards, and rising cauterize smoke.
+- **Clean Temple Terrace Opening via Republic LAAT/i Assault Waves (`temple_level.gd`, `trooper_ai.gd`):**
+  - Removed the idle standing crowd of 501st Clone Troopers lined up on the Exterior Terrace at match start — in live matches, all opening AI 501st troopers now swoop in dynamically via staggered **Republic LAAT/i Gunship** insertion waves (`4`-man vanguard immediately at `0.35 s`, follow-up squads across alternate landing zones, capped at `<= 6` troopers per gunship) and charge directly into the Temple with zero terrace freeze.
+- **Jedi Force Air-Dash Replacing Mid-Air Ground Roll (`jedi_controller.gd`):**
+  - Pressing Dodge in mid-air as a Jedi now executes a sleek *Jedi: Survivor*-style **Force Air-Dash** (1× per jump, `jedi_jump_air` aerodynamic forward lean, momentary gravity glide, subtle Force shockwave ring & FOV kick) instead of playing a ground roll in mid-air; Clone Troopers remain strictly grounded for combat rolls.
+- **Refined Distant Blaster & Cathedral Echo Mix (`audio_manager.gd`, `temple_level.gd`):**
+  - Eliminated overly loud double-hit / slap-back echoes on distant DC-15S & DC-17 blaster fire by aligning `Echo3D` distance rolloff (`unit_size: 24.0 → 10.5`), zeroing `SFX_Distant_Echo` dry transient bleed (`dry: 0.18 → 0.0`), lowering its low-pass cutoff (`1150 → 760 Hz`) and secondary delay tap (`-18 → -42 dB`), raising the echo spawn threshold & cooldown (`140 → 450 ms`), and applying an extra `-8 dB` distant-echo cut for rapid-fire blasters.
+  - Reduced `AcousticZones` `reverb_bus_uniformity` (`0.15–0.25 → 0.02–0.05`) and room reverb send levels (`0.10–0.22 → 0.06–0.13`) plus hall/exterior delay tap levels (`-26 → -38/-40 dB`) so distant gunfire stays crisp and spatially grounded without reverb wash.
 
 ## Highlights in `v1.24.0`
 

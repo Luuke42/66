@@ -239,8 +239,10 @@ var _fpv_hand_l: VRHandVisual = null
 var _sidearm: Node3D = null
 var _holster_root: Node3D = null
 var _back_sling_root: Node3D = null
+var _hit_react_mod: HitReactionModifier = null
 var _pistol_pose_mod: SkeletonModifier3D = null
 var _bolt_scene: PackedScene = null
+var _pain_sfx_cd: float = 0.0
 
 var _model_node: Node3D = null
 var _current_skin_id: String = ""
@@ -586,7 +588,7 @@ func _rebuild_clone_model(entry: Dictionary, glb_path: String) -> void:
 
 
 func _teardown_weapons() -> void:
-	for n in [_weapon_pivot, _hand_attach, _holster_root, _back_sling_root, _pistol_pose_mod]:
+	for n in [_weapon_pivot, _hand_attach, _holster_root, _back_sling_root, _hit_react_mod, _pistol_pose_mod]:
 		if n == null or not is_instance_valid(n):
 			continue
 		var node := n as Node
@@ -598,6 +600,7 @@ func _teardown_weapons() -> void:
 	_hand_attach = null
 	_holster_root = null
 	_back_sling_root = null
+	_hit_react_mod = null
 	_pistol_pose_mod = null
 	_rifle_align = null
 	_weapon_model = null
@@ -1009,6 +1012,7 @@ func _setup_weapons() -> void:
 
 	_setup_sidearm(pistol_cfg)
 	_setup_back_sling(rifle_cfg)
+	_setup_hit_reaction_modifier()
 	_setup_pistol_stance_modifier()
 	_apply_active_weapon_visuals()
 	if is_first_person and _has_local_input() and vr_rig == null:
@@ -1292,6 +1296,15 @@ func _setup_back_sling(cfg: Dictionary) -> void:
 	_refresh_back_sling_clearance()
 
 
+func _setup_hit_reaction_modifier() -> void:
+	if skeleton == null or not is_instance_valid(skeleton):
+		return
+	var hmod := HitReactionModifier.new()
+	hmod.name = "HitReactionModifier"
+	skeleton.add_child(hmod)
+	_hit_react_mod = hmod
+
+
 func _setup_pistol_stance_modifier() -> void:
 	if skeleton == null or not is_instance_valid(skeleton):
 		return
@@ -1408,6 +1421,9 @@ func _always_tick(delta: float) -> void:
 	_grenade_cd = maxf(_grenade_cd - delta, 0.0)
 	_scan_cd = maxf(_scan_cd - delta, 0.0)
 	_comm_cd = maxf(_comm_cd - delta, 0.0)
+	_pain_sfx_cd = maxf(_pain_sfx_cd - delta, 0.0)
+	if is_ragdoll_active() and _hit_react_mod != null and is_instance_valid(_hit_react_mod) and _hit_react_mod.is_reacting():
+		_hit_react_mod.reset_reaction()
 	_crosshair_bloom = maxf(_crosshair_bloom - BLOOM_DECAY_PER_SEC * delta, 0.0)
 	_blind_fire_t = maxf(_blind_fire_t - delta, 0.0)
 	_land_recover_t = maxf(_land_recover_t - delta, 0.0)
@@ -1475,12 +1491,42 @@ func _post_move(delta: float) -> void:
 func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	super(amount, attacker, hit_pos, knockback)
 	_hp_regen_delay = TROOPER_HP_REGEN_DELAY
+	var kb_mag := knockback.length()
+	var ctx_kind := _last_hit_ctx_kind if not _last_hit_ctx_kind.is_empty() else ("heavy" if kb_mag >= 5.5 else ("light" if kb_mag >= 2.6 else "blaster"))
+	if _hit_react_mod != null and is_instance_valid(_hit_react_mod) and not is_ragdoll_active():
+		_hit_react_mod.apply_hit_impulse(self, hit_pos, knockback, _last_hit_slash_dir, ctx_kind, amount)
+	var strong_hit := ctx_kind in ["light", "combo_finisher", "heavy", "stab", "melee"] or kb_mag >= 3.0
+	if strong_hit:
+		_ai_windup_active = false
+		_want_fire = false
+		if cover_system != null and cover_system.in_cover:
+			cover_system.exit_cover("hit")
+		if is_on_floor() and kb_mag >= 3.2 and VfxManager.has_method("spawn_stagger_dust"):
+			VfxManager.spawn_stagger_dust(global_position, knockback)
+	# Layered visceral audio: plastoid armor crack + Episode III helmet-vocoder pain grunt!
+	var sfx_pos := hit_pos if hit_pos.length_squared() > 0.001 else get_chest_position()
+	if strong_hit or ctx_kind in ["headshot", "deflect"]:
+		var armor_db := -1.2 if ctx_kind in ["heavy", "combo_finisher", "melee"] else -3.0
+		AudioManager.play_3d("armor_impact", sfx_pos, armor_db, 0.07)
+	elif amount >= 10.0:
+		AudioManager.play_3d("armor_impact", sfx_pos, -7.5, 0.08)
+	if _pain_sfx_cd <= 0.0 and (strong_hit or amount >= 22.0 or ctx_kind == "headshot"):
+		_pain_sfx_cd = 0.36
+		var pain_db := -2.5 if ctx_kind in ["heavy", "combo_finisher", "stab"] else -4.2
+		AudioManager.play_3d("clone_pain", global_position + Vector3.UP * EYE_HEIGHT, pain_db, 0.06)
+	# First-person / local player hit camera jolt so taking a heavy melee/saber blow feels weighty!
+	if _has_local_input() and camera_rig != null and strong_hit:
+		camera_rig.add_shake(0.36 if ctx_kind in ["heavy", "combo_finisher"] else 0.22)
 	if NetworkManager.is_authority():
 		BattleDirectorScript.report_event("damage", global_position)
 		if not is_player_controlled:
 			var ai := get_node_or_null("TrooperAI")
 			if ai != null and ai.has_method("on_damaged"):
 				ai.call("on_damaged", attacker)
+
+
+func get_hit_reaction_modifier() -> HitReactionModifier:
+	return _hit_react_mod
 
 
 func _tick_trooper_hp_regen(delta: float) -> void:
@@ -1500,6 +1546,11 @@ func _tick_trooper_hp_regen(delta: float) -> void:
 
 func _on_death(killer: Node) -> void:
 	super(killer)
+	if _hit_react_mod != null and is_instance_valid(_hit_react_mod):
+		_hit_react_mod.reset_reaction()
+	var sfx_pos := _last_hit_pos if _last_hit_pos.length_squared() > 0.001 else get_chest_position()
+	AudioManager.play_3d("armor_impact", sfx_pos, -1.5, 0.07)
+	AudioManager.play_3d("clone_death", global_position + Vector3.UP * EYE_HEIGHT, -2.8, 0.06)
 	_interrupt_actions()
 	set_flashlight(false, false)
 	_set_aiming(false)
@@ -2221,6 +2272,8 @@ func _do_melee_hit() -> void:
 					VfxManager.spawn_spark_burst(hit_pos, Color(1.0, 0.85, 0.5), 10)
 					landed = true
 					continue
+			if body.has_method("set_pending_hit_context"):
+				body.call("set_pending_hit_context", "melee", fwd)
 			body.apply_damage(MELEE_DAMAGE, self, hit_pos, kb)
 			landed = true
 		elif body is RigidBody3D:
@@ -2904,9 +2957,11 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		var slap_pulse := sin(clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0) * PI) if _vent_slap_t > 0.0 else 0.0
 		if _pistol_pose_mod != null and is_instance_valid(_pistol_pose_mod):
 			var remote_vr_now := has_active_remote_vr_pose() and vr_rig == null
-			_pistol_pose_mod.set("pistol_weight", 0.0 if remote_vr_now else _pistol_stance_blend)
-			_pistol_pose_mod.set("aim_weight", 0.0 if remote_vr_now else (_pistol_stance_blend if combat_ready else 0.0))
-			_pistol_pose_mod.set("vent_weight", 0.0 if remote_vr_now else clampf(slap_pulse + _overheat_anim_blend * 0.45, 0.0, 1.0))
+			var react_k := _hit_react_mod.get_reaction_intensity() if (_hit_react_mod != null and is_instance_valid(_hit_react_mod)) else 0.0
+			var stance_relax := clampf(1.0 - react_k * 0.85, 0.0, 1.0)
+			_pistol_pose_mod.set("pistol_weight", 0.0 if remote_vr_now else _pistol_stance_blend * stance_relax)
+			_pistol_pose_mod.set("aim_weight", 0.0 if remote_vr_now else ((_pistol_stance_blend if combat_ready else 0.0) * stance_relax))
+			_pistol_pose_mod.set("vent_weight", 0.0 if remote_vr_now else clampf(slap_pulse + _overheat_anim_blend * 0.45, 0.0, 1.0) * stance_relax)
 			var want_clear := (not remote_vr_now) and not is_dead and not is_ragdoll_active() and not is_rolling and not climbing and _melee_t <= 0.0 and not is_force_grabbed and not is_force_held
 			_pistol_pose_mod.set("arm_clearance_enabled", want_clear)
 		_update_thermal_glow(heat_st, pistol)
@@ -2959,6 +3014,7 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 										var dom_h := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
 										XRManager.trigger_haptic(dom_h, 0.72, 0.09, 170.0)
 										break
+								(body as CharacterBase).set_pending_hit_context("melee", fwd_m)
 								(body as CharacterBase).apply_damage(MELEE_DAMAGE, self, get_dc15s_forend_world_pos(), kb_m)
 								AudioManager.play_3d("melee_bash", get_dc15s_forend_world_pos(), -2.0)
 								VfxManager.spawn_spark_burst(get_dc15s_forend_world_pos(), Color(1.0, 0.85, 0.5), 8)
@@ -3089,8 +3145,9 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		# Always read live Skeleton3D hand bones whenever the skeleton is in-tree (even during MANUAL LOD,
 		# paused poses, LAAT boarding, or one-shot transitions — never snap the blaster into mid-air!).
 		var has_skel_pose := skeleton != null and is_instance_valid(skeleton) and skeleton.is_inside_tree() and skeleton.find_bone("RightHand") >= 0
+		var react_intensity := _hit_react_mod.get_reaction_intensity() if (_hit_react_mod != null and is_instance_valid(_hit_react_mod)) else 0.0
 		var used_two_hand := false
-		if (not pistol) and has_skel_pose and not combat_ready and not is_rolling and not climbing:
+		if (not pistol) and has_skel_pose and not combat_ready and not is_rolling and not climbing and react_intensity < 0.20:
 			var two_h := compute_two_hand_rifle_transform(skeleton, global_basis.y, get_facing_direction())
 			if bool(two_h.get("valid", false)):
 				var rp: Vector3 = two_h["r_palm"]
@@ -3101,35 +3158,45 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 					used_two_hand = true
 		if not used_two_hand:
 			var grip_local := DC17_GRIP_LOCAL if pistol else DC15S_GRIP_LOCAL
-			var palm_pos := pos
-			var has_palm := false
-			if has_skel_pose:
-				var r_info := compute_hand_palm_world(skeleton, true)
-				if bool(r_info.get("valid", false)):
-					var rp2: Vector3 = r_info["pos"]
-					if rp2.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
-						palm_pos = rp2
-						has_palm = true
-			elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
-				var hp := _hand_attach.global_position
-				if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
-					palm_pos = hp
-					has_palm = true
-			var look := aim
-			if is_rolling or climbing:
-				look = get_facing_direction()
-			elif not combat_ready:
-				var dip := 0.28 if pistol else 0.45
-				look = (get_facing_direction() + Vector3.DOWN * dip).normalized()
+			if has_skel_pose and react_intensity >= 0.16:
+				# Follow the flailing RightHand bone directly during hit stagger so the blaster whips organically off-guard!
+				var h_idx_r := skeleton.find_bone("RightHand")
+				var h_xf_r := (skeleton.global_transform * skeleton.get_bone_global_pose(h_idx_r)).orthonormalized()
+				var r_info_r := compute_hand_palm_world(skeleton, true)
+				var hand_basis := h_xf_r.basis.rotated(h_xf_r.basis.x.normalized(), -PI * 0.5)
+				var palm_r: Vector3 = (r_info_r["pos"] as Vector3) if bool(r_info_r.get("valid", false)) else h_xf_r.origin
+				pos = palm_r - hand_basis * grip_local
+				basis = hand_basis
 			else:
-				# Aim the 3D TPV blaster barrel straight at _aim_point so the laser emerges right down the bore!
-				var to_aim_tpv := _aim_point - palm_pos
-				if to_aim_tpv.length() >= 1.8 and to_aim_tpv.normalized().dot(aim) > 0.78:
-					look = to_aim_tpv.normalized()
-			var up := Vector3.UP if absf(look.y) < 0.98 else Vector3.BACK
-			basis = Basis.looking_at(look, up)
-			if has_palm:
-				pos = palm_pos - basis * grip_local
+				var palm_pos := pos
+				var has_palm := false
+				if has_skel_pose:
+					var r_info := compute_hand_palm_world(skeleton, true)
+					if bool(r_info.get("valid", false)):
+						var rp2: Vector3 = r_info["pos"]
+						if rp2.distance_to(global_position + Vector3.UP * 1.15) < 1.15:
+							palm_pos = rp2
+							has_palm = true
+				elif _hand_attach != null and is_instance_valid(_hand_attach) and _hand_attach.is_inside_tree():
+					var hp := _hand_attach.global_position
+					if hp.distance_to(global_position + Vector3.UP * 1.25) < 0.9:
+						palm_pos = hp
+						has_palm = true
+				var look := aim
+				if is_rolling or climbing:
+					look = get_facing_direction()
+				elif not combat_ready:
+					var dip := 0.28 if pistol else 0.45
+					look = (get_facing_direction() + Vector3.DOWN * dip).normalized()
+				else:
+					# Aim the 3D TPV blaster barrel straight at _aim_point so the laser emerges right down the bore!
+					var to_aim_tpv := _aim_point - palm_pos
+					if to_aim_tpv.length() >= 1.8 and to_aim_tpv.normalized().dot(aim) > 0.78:
+						look = to_aim_tpv.normalized()
+				var up := Vector3.UP if absf(look.y) < 0.98 else Vector3.BACK
+				basis = Basis.looking_at(look, up)
+				if has_palm:
+					pos = palm_pos - basis * grip_local
 
 	# Subtle Battlefront II (2017) Overheat, Vent Slap & Cooling-Fail Jam Weapon Animation (FPV + TPV)
 	if _overheat_anim_blend > 0.001:

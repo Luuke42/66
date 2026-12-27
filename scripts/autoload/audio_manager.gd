@@ -32,13 +32,15 @@ const SFX_NAMES := [
 	"footstep_jedi", "footstep_jedi_2", "footstep_jedi_3",
 	"footstep_trooper", "footstep_trooper_2", "footstep_trooper_3",
 	"dodge_roll", "vault_climb",
-	"melee_bash", "melee_bash_2", "fire_crackle", "night_wind", "flashlight_click", "cable_spark",
+	"melee_bash", "melee_bash_2", "armor_impact_1", "armor_impact_2", "armor_impact_3",
+	"fire_crackle", "night_wind", "flashlight_click", "cable_spark",
 	"droid_r2_chirp", "droid_r5_chirp",
 	"laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon",
 	"hitmarker_body", "hitmarker_headshot", "kill_confirm",
 	"thermal_detonator_throw", "thermal_detonator_bounce", "thermal_detonator_beep", "thermal_detonator_explode",
 	"scan_dart_ping",
 	"clone_comm_spotted", "clone_comm_grenade", "clone_comm_overheat", "clone_comm_kill",
+	"clone_pain_1", "clone_pain_2", "clone_pain_3", "clone_death_1", "clone_death_2",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
 ]
 
@@ -58,6 +60,9 @@ const SFX_VARIANTS := {
 	"footstep_jedi": ["footstep_jedi", "footstep_jedi_2", "footstep_jedi_3"],
 	"force_push_release": ["force_push_release", "force_push_release_2"],
 	"melee_bash": ["melee_bash", "melee_bash_2"],
+	"armor_impact": ["armor_impact_1", "armor_impact_2", "armor_impact_3"],
+	"clone_pain": ["clone_pain_1", "clone_pain_2", "clone_pain_3"],
+	"clone_death": ["clone_death_1", "clone_death_2"],
 	"saber_ignite": ["saber_ignite", "saber_ignite_2"],
 	"saber_retract": ["saber_retract", "saber_retract_2"],
 	"saber_swing_light": ["saber_swing_light", "saber_swing_light_2"],
@@ -111,7 +116,11 @@ const REVERB_AREA_LAYER := 1 << 9
 const DIRECT_POOL_SIZE := 48
 const ECHO_POOL_SIZE := 16
 const SPEED_OF_SOUND := 343.0
-const ECHO_COOLDOWN_MSEC := 140
+const ECHO_COOLDOWN_MSEC := 450
+const ECHO_UNIT_SIZE := 10.5
+const ECHO_MIN_DIST_OPEN := 46.0
+const ECHO_MIN_DIST_OCCLUDED := 32.0
+const BLASTER_ECHO_EXTRA_ATTEN_DB := 8.0
 const ECHO_MAX_DISTANCE := 170.0
 const DIRECT_MAX_DISTANCE := 140.0
 const LOCAL_MAX_DISTANCE := 52.0
@@ -136,6 +145,9 @@ const SOUND_CAPS := {
 	"clone_comm_grenade": 2,
 	"clone_comm_overheat": 2,
 	"clone_comm_kill": 2,
+	"armor_impact": 6,
+	"clone_pain": 3,
+	"clone_death": 3,
 	"thermal_detonator_beep": 3,
 	"thermal_detonator_bounce": 4,
 }
@@ -202,9 +214,9 @@ func _ready() -> void:
 		var ep := AudioStreamPlayer3D.new()
 		ep.name = "Echo3D_%d" % i
 		ep.max_distance = ECHO_MAX_DISTANCE
-		ep.unit_size = 24.0
-		ep.attenuation_filter_cutoff_hz = 1800.0
-		ep.attenuation_filter_db = -10.0
+		ep.unit_size = ECHO_UNIT_SIZE
+		ep.attenuation_filter_cutoff_hz = 1050.0
+		ep.attenuation_filter_db = -18.0
 		ep.area_mask = 0
 		ep.bus = "SFX_Distant_Echo"
 		add_child(ep)
@@ -242,9 +254,9 @@ func _compute_priority(sfx_name: String) -> int:
 		return PRIORITY_AMBIENT
 	if sfx_name == "thermal_detonator_explode" or sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
 		return PRIORITY_FORCE
-	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
+	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name.begins_with("clone_pain") or sfx_name.begins_with("clone_death") or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
 		return PRIORITY_WEAPON
-	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_"):
+	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_") or sfx_name.begins_with("armor_impact"):
 		return PRIORITY_SABER
 	return PRIORITY_WEAPON
 
@@ -301,18 +313,18 @@ func _setup_acoustic_buses() -> void:
 	var hall_idx := _ensure_bus("SFX_Cathedral_Hall", "Master")
 	if AudioServer.get_bus_effect_count(hall_idx) == 0:
 		var rev := AudioEffectReverb.new()
-		rev.room_size = 0.56
-		rev.damping = 0.62
-		rev.spread = 0.75
-		rev.predelay_msec = 24.0
-		rev.predelay_feedback = 0.08
-		rev.hipass = 0.14
+		rev.room_size = 0.44
+		rev.damping = 0.72
+		rev.spread = 0.72
+		rev.predelay_msec = 20.0
+		rev.predelay_feedback = 0.04
+		rev.hipass = 0.16
 		AudioServer.add_bus_effect(hall_idx, rev)
 		var del := AudioEffectDelay.new()
 		del.tap1_active = true
-		del.tap1_delay_ms = 120.0
-		del.tap1_level_db = -26.0
-		del.tap1_pan = -0.30
+		del.tap1_delay_ms = 95.0
+		del.tap1_level_db = -38.0
+		del.tap1_pan = -0.25
 		del.tap2_active = false
 		del.feedback_active = false
 		AudioServer.add_bus_effect(hall_idx, del)
@@ -321,27 +333,27 @@ func _setup_acoustic_buses() -> void:
 	var cloister_idx := _ensure_bus("SFX_Cloister", "Master")
 	if AudioServer.get_bus_effect_count(cloister_idx) == 0:
 		var crev := AudioEffectReverb.new()
-		crev.room_size = 0.45
-		crev.damping = 0.65
-		crev.spread = 0.70
-		crev.predelay_msec = 16.0
-		crev.predelay_feedback = 0.06
+		crev.room_size = 0.36
+		crev.damping = 0.74
+		crev.spread = 0.68
+		crev.predelay_msec = 14.0
+		crev.predelay_feedback = 0.03
 		AudioServer.add_bus_effect(cloister_idx, crev)
 
-	# Exterior Terrace & Coruscant skyline canyon subtle slap-back.
+	# Exterior Terrace & Coruscant skyline canyon subtle air decay.
 	var ext_idx := _ensure_bus("SFX_Exterior", "Master")
 	if AudioServer.get_bus_effect_count(ext_idx) == 0:
 		var erev := AudioEffectReverb.new()
-		erev.room_size = 0.48
-		erev.damping = 0.55
-		erev.spread = 0.80
-		erev.predelay_msec = 55.0
-		erev.predelay_feedback = 0.06
+		erev.room_size = 0.36
+		erev.damping = 0.70
+		erev.spread = 0.76
+		erev.predelay_msec = 38.0
+		erev.predelay_feedback = 0.03
 		AudioServer.add_bus_effect(ext_idx, erev)
 		var edel := AudioEffectDelay.new()
 		edel.tap1_active = true
-		edel.tap1_delay_ms = 220.0
-		edel.tap1_level_db = -26.0
+		edel.tap1_delay_ms = 160.0
+		edel.tap1_level_db = -40.0
 		edel.tap1_pan = 0.20
 		edel.tap2_active = false
 		edel.feedback_active = false
@@ -358,27 +370,27 @@ func _setup_acoustic_buses() -> void:
 				rv.dry = 0.0
 				rv.wet = 1.0
 
-	# Controlled distant cross-hall echo tail (feedback disabled to prevent echo tunnels).
+	# Soft distant atmospheric wash (zero dry slap-back, heavy air absorption, no feedback loop).
 	var dist_idx := _ensure_bus("SFX_Distant_Echo", "Master")
 	if AudioServer.get_bus_effect_count(dist_idx) == 0:
 		var lpf := AudioEffectLowPassFilter.new()
-		lpf.cutoff_hz = 1150.0
-		lpf.resonance = 0.25
+		lpf.cutoff_hz = 760.0
+		lpf.resonance = 0.15
 		AudioServer.add_bus_effect(dist_idx, lpf)
 		var drev := AudioEffectReverb.new()
-		drev.room_size = 0.70
-		drev.damping = 0.62
-		drev.spread = 0.90
-		drev.wet = 0.46
-		drev.dry = 0.18
-		drev.predelay_msec = 48.0
-		drev.predelay_feedback = 0.10
+		drev.room_size = 0.46
+		drev.damping = 0.82
+		drev.spread = 0.85
+		drev.wet = 0.28
+		drev.dry = 0.0
+		drev.predelay_msec = 24.0
+		drev.predelay_feedback = 0.02
 		AudioServer.add_bus_effect(dist_idx, drev)
 		var ddel := AudioEffectDelay.new()
 		ddel.tap1_active = true
-		ddel.tap1_delay_ms = 180.0
-		ddel.tap1_level_db = -18.0
-		ddel.tap1_pan = -0.35
+		ddel.tap1_delay_ms = 120.0
+		ddel.tap1_level_db = -42.0
+		ddel.tap1_pan = -0.30
 		ddel.tap2_active = false
 		ddel.feedback_active = false
 		AudioServer.add_bus_effect(dist_idx, ddel)
@@ -617,12 +629,13 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	_voice_prio[idx] = prio
 	p.play()
 
-	if is_echoing and ((occluded and dist > 18.0) or dist > 28.0):
+	if is_echoing and ((occluded and dist > ECHO_MIN_DIST_OCCLUDED) or dist > ECHO_MIN_DIST_OPEN):
 		var now_ms := Time.get_ticks_msec()
 		if now_ms - _last_echo_msec >= ECHO_COOLDOWN_MSEC:
 			_last_echo_msec = now_ms
 			var delay_sec := compute_echo_delay_sec(dist)
-			var echo_vol := volume_db - (10.5 if occluded else 12.5) - clampf(dist * 0.05, 0.0, 6.0)
+			var blaster_cut := BLASTER_ECHO_EXTRA_ATTEN_DB if BLASTER_VARIANTS.has(sfx_name) else 0.0
+			var echo_vol := volume_db - (19.0 if occluded else 21.0) - blaster_cut - clampf(dist * 0.08, 0.0, 10.0)
 			var tree := get_tree()
 			if tree != null:
 				# process_always = false: echoes pause with the game instead of firing over the menu.
@@ -678,7 +691,7 @@ func _acquire_voice(sfx_name: String, prio: int, new_dist: float, listener_pos: 
 	return best
 
 
-func play_distant_siege_echo(sfx_name: String, world_pos: Vector3, volume_db: float = -13.0) -> void:
+func play_distant_siege_echo(sfx_name: String, world_pos: Vector3, volume_db: float = -21.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var stream: AudioStream = _resolve_playback_stream(sfx_name)

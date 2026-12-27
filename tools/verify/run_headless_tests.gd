@@ -61,6 +61,7 @@ func _run_all() -> void:
 	await _test_v1220_battlefront2_trooper_overhaul()
 	await _test_v1230_vraf_mechanics_closeup_and_crossplay()
 	await _test_v1240_dismemberment_vr_physics_and_rebindings()
+	await _test_v1250_visceral_trooper_hit_reactions_and_echo_mix()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -671,6 +672,18 @@ func _test_cathedral_acoustics() -> void:
 	_assert(direct_sz >= 48 and echo_sz >= 16, "Expanded 3D audio pools ready (48 direct, 16 echo)", "direct=%d echo=%d" % [direct_sz, echo_sz])
 	var first_p := audio_mgr.get_node_or_null("Pool3D_0") as AudioStreamPlayer3D
 	_assert(first_p != null and first_p.max_distance >= 130.0, "Direct 3D pool max_distance spans multi-room hall (>=130m)")
+	var first_e := audio_mgr.get_node_or_null("Echo3D_0") as AudioStreamPlayer3D
+	_assert(first_e != null and first_e.unit_size <= 12.0, "Distant echo pool unit_size never out-louds direct shots (<=12m)", "got=%.2f" % (first_e.unit_size if first_e != null else -1.0))
+	var dist_rev_dry := 1.0
+	var dist_del_db := 0.0
+	for ei in AudioServer.get_bus_effect_count(dist_idx):
+		var fx := AudioServer.get_bus_effect(dist_idx, ei)
+		if fx is AudioEffectReverb:
+			dist_rev_dry = (fx as AudioEffectReverb).dry
+		elif fx is AudioEffectDelay:
+			dist_del_db = (fx as AudioEffectDelay).tap1_level_db
+	_assert(dist_rev_dry <= 0.01 and dist_del_db <= -36.0, "SFX_Distant_Echo eliminates discrete dry slap-back (dry<=0.01, tap1<=-36dB)", "dry=%.2f tap1=%.1f" % [dist_rev_dry, dist_del_db])
+	_assert(int(audio_mgr.get("ECHO_COOLDOWN_MSEC")) >= 350, "Distant echo cooldown throttles automatic blaster bursts (>=350ms)")
 	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(0.0, 1.0, 38.0))) == "SFX_Exterior", "Terrace routes to SFX_Exterior")
 	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(-34.0, 1.0, 0.0))) == "SFX_Cloister", "Map Room routes to SFX_Cloister")
 	_assert(str(audio_mgr.call("get_acoustic_bus_for_position", Vector3(0.0, 1.0, 0.0))) == "SFX_Cathedral_Hall", "Grand Hall routes to SFX_Cathedral_Hall")
@@ -682,6 +695,13 @@ func _test_cathedral_acoustics() -> void:
 	await process_frame
 	var az_root: Node = lvl.get_node_or_null("AcousticZones")
 	_assert(az_root != null and az_root.get_child_count() >= 9, "Temple spawns all 9 Area3D acoustic reverb zones", "got=%d" % (az_root.get_child_count() if az_root != null else 0))
+	var max_unif := 0.0
+	if az_root != null:
+		for c in az_root.get_children():
+			var ar := c as Area3D
+			if ar != null:
+				max_unif = maxf(max_unif, ar.reverb_bus_uniformity)
+	_assert(max_unif <= 0.08, "AcousticZones cap reverb_bus_uniformity (<=0.08) to prevent distant reverb wash", "max_unif=%.2f" % max_unif)
 	lvl.queue_free()
 	await process_frame
 
@@ -5012,3 +5032,145 @@ func _test_v1240_dismemberment_vr_physics_and_rebindings() -> void:
 		"Full Desktop KB/M, Gamepad & OpenXR VR keybinding remapping preserves per-device slots, updates live, resets cleanly & renders interactive ControlsRebindPanel",
 		"rebind=%s kb=%s pad_keep=%s rest=%s vr_new=%s vr_no_old=%s vr_rest=%s rows=%s" % [str(did_rebind), kb_now, str(pad_preserved), str(kb_restored), str(vr_match_new), str(vr_no_old), str(vr_restored), str(vr_rows_ok)]
 	)
+
+
+func _test_v1250_visceral_trooper_hit_reactions_and_echo_mix() -> void:
+	print("\n[39] v1.25.0 Visceral Trooper Hit Reactions, Directional Stagger, Heavy Ragdoll Launch & Impact Audio")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+
+	# 1. All 8 new plastoid armor crack & Clone Phase II helmet-vocoder pain/death WAVs load cleanly
+	var new_sfx := [
+		"armor_impact_1", "armor_impact_2", "armor_impact_3",
+		"clone_pain_1", "clone_pain_2", "clone_pain_3",
+		"clone_death_1", "clone_death_2",
+	]
+	var missing_sfx: Array[String] = []
+	for sname in new_sfx:
+		var st := audio_mgr.call("get_stream", sname) as AudioStreamWAV
+		if st == null or st.data.is_empty() or st.stereo:
+			missing_sfx.append(sname)
+	_assert(missing_sfx.is_empty() and vfx_mgr.has_method("spawn_saber_impact_burst") and vfx_mgr.has_method("spawn_stagger_dust"),
+		"All 8 mono impact/pain/death WAVs load non-empty and VfxManager exposes saber impact burst & stagger dust",
+		"missing=%s" % str(missing_sfx))
+
+	# 2. Spawn arena with infinite-health 501st Trooper (Debug Hangar behavior) and test directional strikes
+	var arena := Node3D.new()
+	root.add_child(arena)
+	var fl := StaticBody3D.new()
+	fl.collision_layer = 1
+	var fc := CollisionShape3D.new()
+	var fb := BoxShape3D.new()
+	fb.size = Vector3(60, 1, 60)
+	fc.shape = fb
+	fc.position = Vector3(0, -0.5, 0)
+	fl.add_child(fc)
+	arena.add_child(fl)
+
+	var trooper_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var tr := trooper_ps.instantiate() as CharacterBody3D
+	tr.set("infinite_health", true)
+	arena.add_child(tr)
+	tr.global_position = Vector3(0.0, 0.05, 0.0)
+	var jd := jedi_ps.instantiate() as CharacterBody3D
+	jd.set("ignite_on_spawn", true)
+	arena.add_child(jd)
+	jd.global_position = Vector3(0.0, 0.05, -2.0)
+	for _i in 6:
+		await physics_frame
+
+	var hmod: Node = tr.call("get_hit_reaction_modifier") as Node
+	var skel: Skeleton3D = tr.get("skeleton") as Skeleton3D
+	var pmod: Node = skel.get_node_or_null("PistolStanceModifier") if skel != null else null
+	var order_ok := hmod != null and pmod != null and hmod.get_index() < pmod.get_index()
+	_assert(order_ok, "Trooper mounts HitReactionModifier cleanly before PistolStanceModifier on Skeleton3D")
+
+	# 3. Directional Left->Right vs Right->Left light saber slashes twist torso opposite ways + knee buckle + combo stack
+	tr.call("set_pending_hit_context", "light", Vector3(1.0, -0.1, 0.2).normalized())
+	tr.call("apply_damage", 34.0, jd, tr.global_position + Vector3(0.10, 1.28, -0.16), Vector3(0.25, 0.35, 1.0).normalized() * 4.2)
+	for _i in 4:
+		await physics_frame
+	var t_lr: Dictionary = hmod.call("get_debug_telemetry") if hmod != null else {}
+	var yaw_lr := float((t_lr.get("torso_deg", Vector3.ZERO) as Vector3).y)
+	var drop_lr := float(t_lr.get("hips_drop_m", 0.0))
+	var stun_lr := float(tr.get("stun_timer"))
+
+	# Follow-up opposite-direction slash within combo window escalates combo_count >= 2 and flips twist!
+	tr.call("set_pending_hit_context", "light", Vector3(-1.0, -0.1, 0.2).normalized())
+	tr.call("apply_damage", 34.0, jd, tr.global_position + Vector3(-0.10, 1.28, -0.16), Vector3(-0.25, 0.35, 1.0).normalized() * 4.2)
+	for _i in 6:
+		await physics_frame
+	var t_rl: Dictionary = hmod.call("get_debug_telemetry") if hmod != null else {}
+	var yaw_rl := float((t_rl.get("torso_deg", Vector3.ZERO) as Vector3).y)
+	var combo_n := int(t_rl.get("combo_count", 0))
+	var moved_z := tr.global_position.z
+
+	_assert(absf(yaw_lr) >= 8.0 and (yaw_lr * yaw_rl < 0.0 or absf(yaw_rl - yaw_lr) >= 14.0) and drop_lr <= -0.02 and combo_n >= 2 and stun_lr >= 0.30 and moved_z >= 0.25,
+		"Directional saber slashes whip torso opposite directions, buckle knees, stack combos & stagger Trooper backward",
+		"yaw_lr=%.1f yaw_rl=%.1f drop=%.3f combo=%d stun=%.2f moved_z=%.2f" % [yaw_lr, yaw_rl, drop_lr, combo_n, stun_lr, moved_z])
+
+	# 4. Hitstop micro-shudder offsets visual_root during freeze and restores Vector3.ZERO cleanly on release
+	tr.call("trigger_hitstop", 0.055, Vector3(1.0, 0.0, 0.0))
+	await physics_frame
+	await physics_frame
+	var vr_node: Node3D = tr.get("visual_root") as Node3D
+	var shudder_ok := vr_node != null and vr_node.position.length() > 0.0002
+	for _i in 6:
+		await physics_frame
+	var reset_ok := vr_node != null and vr_node.position.length() < 0.0005 and not bool(tr.call("is_in_hitstop"))
+	_assert(shudder_ok and reset_ok, "Target hitstop applies decaying micro-shudder during freeze and restores visual_root cleanly",
+		"shudder=%s reset=%s" % [str(shudder_ok), str(reset_ok)])
+
+	# 5. Heavy overhead saber strike (HEAVY_KNOCKBACK >= 8.0) launches surviving Trooper into Jolt ragdoll!
+	tr.set("stun_timer", 0.0)
+	tr.call("set_pending_hit_context", "heavy", Vector3(0.3, -0.9, 0.2).normalized())
+	tr.call("apply_damage", 120.0, jd, tr.global_position + Vector3(0.0, 1.35, -0.15), Vector3(0.0, 2.2, 8.6))
+	for _i in 6:
+		await physics_frame
+	var heavy_ragdoll := bool(tr.call("is_ragdoll_active"))
+	_assert(heavy_ragdoll and float(jd.get("HEAVY_KNOCKBACK")) >= 8.0 and float(jd.get("LIGHT_KNOCKBACK")) >= 4.0,
+		"Heavy lightsaber strike launches surviving Trooper into full Jolt Physics ragdoll (LIGHT_KB>=4.0, HEAVY_KB>=8.0)",
+		"ragdoll=%s" % str(heavy_ragdoll))
+
+	# 6. Mid-air dodge: Jedi performs Force Air-Dash (jedi_jump_air, NOT ground roll, 1x per jump) & Trooper blocks mid-air roll
+	jd.global_position = Vector3(0.0, 4.0, -2.0)
+	jd.velocity = Vector3(0.0, 2.0, 0.0)
+	await physics_frame
+	var did_air_dash := bool(jd.call("_start_dodge"))
+	var air_dash_flag := bool(jd.get("_is_air_dash"))
+	var air_anim := str(jd.get("_current_anim"))
+	var blocked_second := not bool(jd.call("_start_dodge"))
+	_assert(did_air_dash and air_dash_flag and not air_anim.contains("dodge") and blocked_second,
+		"Jedi mid-air dodge executes Force Air-Dash (zero mid-air roll animation, 1x per jump)",
+		"did=%s flag=%s anim=%s blk2=%s" % [str(did_air_dash), str(air_dash_flag), air_anim, str(blocked_second)])
+
+	if tr.get("ragdoll_system") != null:
+		tr.get("ragdoll_system").call("cleanup")
+	tr.queue_free()
+	jd.queue_free()
+	arena.queue_free()
+	await process_frame
+
+	# 7. Clean Exterior Terrace opening: zero idle AI crowd standing in front of Temple; opening troopers fly in via LAAT/i!
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_tc := int(game_cfg.get("trooper_count"))
+	game_cfg.set("preferred_team", "jedi")
+	game_cfg.set("trooper_count", 8)
+	var clean_lvl = load("res://scenes/temple_arena.tscn").instantiate()
+	clean_lvl.set("force_opening_laat_in_headless", true)
+	root.add_child(clean_lvl)
+	await process_frame
+	var start_ground_troopers: int = (clean_lvl.call("get_trooper_nodes") as Array).size()
+	var queued_opening: int = int(clean_lvl.call("get_pending_laat_manifest_count"))
+	clean_lvl.call("_tick_laat_system", 0.40)
+	var active_laats_after: int = int(clean_lvl.call("get_active_laat_count"))
+	var remaining_queued: int = int(clean_lvl.call("get_pending_laat_manifest_count"))
+	_assert(start_ground_troopers == 0 and queued_opening == 8 and active_laats_after == 1 and remaining_queued == 4,
+		"Opening Battle Mode leaves 0 idle troopers standing on Terrace and inserts 501st via staggered LAAT/i waves (4 + 4)",
+		"ground=%d queued=%d laats=%d rem=%d" % [start_ground_troopers, queued_opening, active_laats_after, remaining_queued])
+	clean_lvl.queue_free()
+	await process_frame
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("trooper_count", saved_tc)

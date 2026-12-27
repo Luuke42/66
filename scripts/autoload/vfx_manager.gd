@@ -156,6 +156,166 @@ func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count
 	p.emitting = true
 
 
+## Multi-layer visceral lightsaber strike impact burst:
+## 1) High-velocity white-gold plasma spark arc sprayed along the real 3D slash vector,
+## 2) Blade-tinted deflection shower away from the struck armor surface,
+## 3) Hot incandescent impact flash illuminating the plastoid breastplate & helmet visor,
+## 4) Charred plastoid armor shards + brief rising cauterize smoke wisp (Vulkan/Quest-3 safe).
+func spawn_saber_impact_burst(
+	pos: Vector3,
+	blade_color: Color,
+	slash_dir: Vector3 = Vector3.ZERO,
+	kb_dir: Vector3 = Vector3.ZERO,
+	kind: String = "light",
+	lethal: bool = false
+) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = get_tree().root
+	if parent == null or not parent.is_inside_tree():
+		return
+	var is_mobile := OS.has_feature("android") or OS.has_feature("mobile")
+	var is_heavy := lethal or kind in ["heavy", "combo_finisher", "stab"]
+
+	# 1. Directional plasma spark spray following the exact blade slash direction!
+	var arc_dir := slash_dir.normalized() if slash_dir.length_squared() > 0.001 else (kb_dir.normalized() if kb_dir.length_squared() > 0.001 else Vector3.UP)
+	var arc_bias := (arc_dir * 0.82 + Vector3.UP * 0.28).normalized()
+	spawn_spark_burst(pos, Color(1.0, 0.90, 0.56).lerp(blade_color, 0.22), 14 if is_heavy else 12, arc_bias, 26.0)
+
+	# 2. Blade-tinted ricochet burst outward from armor impact normal
+	var back_dir := (-kb_dir.normalized() + Vector3.UP * 0.42).normalized() if kb_dir.length_squared() > 0.001 else Vector3.UP
+	spawn_spark_burst(pos, blade_color.lerp(Color(1.0, 0.72, 0.26), 0.48), 14 if lethal else 10, back_dir, 46.0)
+
+	# 3. Blazing contact light bounce across the white plastoid armor & helmet visor
+	var flash_col := Color(1.0, 0.68, 0.24).lerp(blade_color, 0.34)
+	spawn_impact_flash(pos, flash_col, 7.2 if lethal else (5.8 if is_heavy else 4.2), 6.2 if is_heavy else 5.0, 0.17 if is_heavy else 0.13)
+
+	# 4. Charred plastoid armor shards & cauterized scorch smoke puff (lightweight CPU burst, zero SSBO resize!)
+	var burst_root := Node3D.new()
+	burst_root.name = "SaberArmorImpactBurst"
+	parent.add_child(burst_root)
+	burst_root.global_position = pos
+
+	var shards := CPUParticles3D.new()
+	shards.one_shot = true
+	shards.explosiveness = 0.96
+	shards.amount = (4 if is_mobile else 7) if is_heavy else (3 if is_mobile else 5)
+	shards.lifetime = 0.44 if is_heavy else 0.34
+	shards.local_coords = false
+	shards.direction = (arc_dir * 0.65 + back_dir * 0.35 + Vector3.UP * 0.35).normalized()
+	shards.spread = 38.0
+	shards.initial_velocity_min = 3.2 if is_heavy else 2.2
+	shards.initial_velocity_max = 7.2 if is_heavy else 4.8
+	shards.gravity = Vector3(0.0, -14.5, 0.0)
+	shards.angular_velocity_min = -420.0
+	shards.angular_velocity_max = 420.0
+	shards.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var shard_mesh := BoxMesh.new()
+	shard_mesh.size = Vector3(0.022, 0.009, 0.032)
+	var shard_mat := StandardMaterial3D.new()
+	shard_mat.albedo_color = Color(0.18, 0.16, 0.15)
+	shard_mat.roughness = 0.48
+	shard_mat.emission_enabled = true
+	shard_mat.emission = Color(1.0, 0.42, 0.08)
+	shard_mat.emission_energy_multiplier = 2.6
+	shard_mesh.material = shard_mat
+	shards.mesh = shard_mesh
+	shards.emitting = true
+	burst_root.add_child(shards)
+
+	if not is_mobile:
+		var smoke := CPUParticles3D.new()
+		smoke.one_shot = true
+		smoke.explosiveness = 0.82
+		smoke.amount = 6 if is_heavy else 4
+		smoke.lifetime = 0.65
+		smoke.local_coords = false
+		smoke.direction = (Vector3.UP * 0.8 + arc_dir * 0.3).normalized()
+		smoke.spread = 34.0
+		smoke.initial_velocity_min = 0.45
+		smoke.initial_velocity_max = 1.25
+		smoke.gravity = Vector3(0.0, 0.85, 0.0)
+		smoke.damping_min = 1.6
+		smoke.damping_max = 2.6
+		smoke.scale_amount_min = 0.12
+		smoke.scale_amount_max = 0.28
+		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var sm_quad := QuadMesh.new()
+		sm_quad.size = Vector2(0.28, 0.28)
+		var sm_mat := StandardMaterial3D.new()
+		sm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		sm_mat.vertex_color_use_as_albedo = true
+		sm_mat.albedo_color = Color(0.22, 0.19, 0.18, 0.48)
+		sm_quad.material = sm_mat
+		smoke.mesh = sm_quad
+		var sgrad := Gradient.new()
+		sgrad.set_color(0, Color(0.85, 0.52, 0.28, 0.48))
+		sgrad.add_point(0.28, Color(0.22, 0.20, 0.21, 0.36))
+		sgrad.set_color(sgrad.get_point_count() - 1, Color(0.12, 0.12, 0.14, 0.0))
+		smoke.color_ramp = sgrad
+		smoke.emitting = true
+		burst_root.add_child(smoke)
+
+	var tree := get_tree()
+	if tree != null:
+		tree.create_timer(0.85, false).timeout.connect(func():
+			if is_instance_valid(burst_root):
+				burst_root.queue_free()
+		)
+
+
+## Lightweight marble floor scuff dust kicked up when a trooper skids backward from a heavy blow.
+func spawn_stagger_dust(pos: Vector3, slide_dir: Vector3 = Vector3.ZERO) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		return
+	var dust := CPUParticles3D.new()
+	dust.name = "StaggerBootDust"
+	dust.one_shot = true
+	dust.explosiveness = 0.85
+	dust.amount = 4 if (OS.has_feature("android") or OS.has_feature("mobile")) else 6
+	dust.lifetime = 0.45
+	dust.local_coords = false
+	var sd := slide_dir.normalized() if slide_dir.length_squared() > 0.001 else Vector3.UP
+	dust.direction = (sd * 0.45 + Vector3.UP * 0.85).normalized()
+	dust.spread = 48.0
+	dust.initial_velocity_min = 0.5
+	dust.initial_velocity_max = 1.6
+	dust.gravity = Vector3(0.0, -1.2, 0.0)
+	dust.scale_amount_min = 0.14
+	dust.scale_amount_max = 0.32
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.26, 0.26)
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dmat.vertex_color_use_as_albedo = true
+	dmat.albedo_color = Color(0.68, 0.64, 0.58, 0.38)
+	qm.material = dmat
+	dust.mesh = qm
+	var dg := Gradient.new()
+	dg.set_color(0, Color(0.76, 0.72, 0.66, 0.42))
+	dg.set_color(1, Color(0.55, 0.52, 0.48, 0.0))
+	dust.color_ramp = dg
+	parent.add_child(dust)
+	dust.global_position = pos + Vector3.UP * 0.06
+	dust.emitting = true
+	var tree := get_tree()
+	if tree != null:
+		tree.create_timer(0.65, false).timeout.connect(func():
+			if is_instance_valid(dust):
+				dust.queue_free()
+		)
+
+
 func _process(delta: float) -> void:
 	for entry in _flash_pool:
 		var timer := float(entry.get("timer", 0.0))

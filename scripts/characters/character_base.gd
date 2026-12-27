@@ -144,6 +144,11 @@ var _last_hit_pos: Vector3 = Vector3.ZERO
 var _last_knockback: Vector3 = Vector3.ZERO
 var _pending_damage_kind: String = ""
 var _last_damage_kind: String = ""
+var _pending_hit_ctx_kind: String = ""
+var _pending_hit_slash_dir: Vector3 = Vector3.ZERO
+var _last_hit_ctx_kind: String = ""
+var _last_hit_slash_dir: Vector3 = Vector3.ZERO
+var _stun_elapsed: float = 0.0
 var _root_motion_enabled: bool = false
 var _ragdoll_prev_vel: Vector3 = Vector3.ZERO
 var _ragdoll_vel_prev2: Vector3 = Vector3.ZERO
@@ -159,6 +164,8 @@ var _fall_impact_taken: bool = false
 var _throw_damage_taken: float = 0.0
 var _dead_floor_thud_done: bool = false
 var _hitstop_timer: float = 0.0
+var _hitstop_elapsed: float = 0.0
+var _hitstop_shudder_dir: Vector3 = Vector3.ZERO
 var _anim_speed_before_hitstop: float = 1.0
 var _current_anim: String = ""
 var _skeleton_track_prefix: String = ""
@@ -213,6 +220,13 @@ func _physics_process(delta: float) -> void:
 		_gather_input(delta)
 	if _hitstop_timer > 0.0:
 		_hitstop_timer -= delta
+		_hitstop_elapsed += delta
+		# High-frequency micro-shudder on struck non-player targets so the 40-55ms blade contact feels visceral!
+		if _hitstop_shudder_dir.length_squared() > 0.0001 and not is_player_controlled and visual_root != null and is_instance_valid(visual_root):
+			var decay := clampf(_hitstop_timer / 0.055, 0.0, 1.0)
+			var wave := cos(_hitstop_elapsed * 420.0) * 0.015 * decay
+			var local_dir := global_basis.transposed() * _hitstop_shudder_dir
+			visual_root.position = Vector3(local_dir.x, local_dir.y * 0.35, local_dir.z) * wave
 		if _hitstop_timer <= 0.0:
 			_end_hitstop()
 		return
@@ -748,9 +762,20 @@ func set_pending_damage_kind(kind: String) -> void:
 	_pending_damage_kind = kind
 
 
+## Attaches exact strike context ("light", "combo_finisher", "heavy", "stab", "melee", "blaster")
+## and 3D slash direction before apply_damage() so directional stagger & lethal ragdolls follow the cut.
+func set_pending_hit_context(ctx_kind: String, slash_dir: Vector3 = Vector3.ZERO) -> void:
+	_pending_hit_ctx_kind = ctx_kind
+	_pending_hit_slash_dir = slash_dir
+
+
 func apply_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
 	var kind := _pending_damage_kind
 	_pending_damage_kind = ""
+	var hit_ctx := _pending_hit_ctx_kind
+	var hit_slash := _pending_hit_slash_dir
+	_pending_hit_ctx_kind = ""
+	_pending_hit_slash_dir = Vector3.ZERO
 	if is_peaceful_npc or is_dead or amount <= 0.0 or invulnerable_timer > 0.0:
 		return
 	match _damage_routing(attacker):
@@ -760,6 +785,8 @@ func apply_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vecto
 		2:
 			return
 	_pending_damage_kind = kind
+	_pending_hit_ctx_kind = hit_ctx
+	_pending_hit_slash_dir = hit_slash
 	_apply_damage_local(amount, attacker, hit_pos, knockback)
 
 
@@ -767,6 +794,14 @@ func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockb
 	var damage_kind := _pending_damage_kind
 	_pending_damage_kind = ""
 	_last_damage_kind = damage_kind
+	var hit_ctx := _pending_hit_ctx_kind
+	var hit_slash := _pending_hit_slash_dir
+	_pending_hit_ctx_kind = ""
+	_pending_hit_slash_dir = Vector3.ZERO
+	if hit_ctx.is_empty():
+		hit_ctx = damage_kind if not damage_kind.is_empty() else ("heavy" if knockback.length() >= 5.5 else "light")
+	_last_hit_ctx_kind = hit_ctx
+	_last_hit_slash_dir = hit_slash
 	if is_dead:
 		return
 	if infinite_health:
@@ -814,12 +849,15 @@ func _apply_knockback(knockback: Vector3, source: Node) -> void:
 		apply_force_impulse(knockback, source)
 	else:
 		velocity += knockback
-		if _last_damage_kind == "heavy" or mag >= 5.0:
-			stun_timer = maxf(stun_timer, 0.80)
-		elif mag >= 2.8:
-			stun_timer = maxf(stun_timer, 0.45)
-		else:
+		_stun_elapsed = 0.0
+		if _last_damage_kind == "heavy" or _last_hit_ctx_kind in ["heavy", "combo_finisher", "melee"] or mag >= 5.0:
+			stun_timer = maxf(stun_timer, 0.68)
+		elif _last_hit_ctx_kind in ["light", "stab", "saber"] or mag >= 3.0:
+			stun_timer = maxf(stun_timer, 0.44)
+		elif mag >= 2.2:
 			stun_timer = maxf(stun_timer, 0.22)
+		else:
+			stun_timer = maxf(stun_timer, 0.12)
 
 
 func heal(amount: float) -> void:
@@ -834,17 +872,30 @@ func is_alive() -> bool:
 	return not is_dead
 
 
-func trigger_hitstop(duration: float = 0.040) -> void:
+func trigger_hitstop(duration: float = 0.040, shudder_dir: Vector3 = Vector3.ZERO) -> void:
 	if duration <= 0.0:
 		return
 	if _hitstop_timer <= 0.0 and anim_player != null:
 		_anim_speed_before_hitstop = anim_player.speed_scale
 		anim_player.speed_scale = 0.0
 	_hitstop_timer = maxf(_hitstop_timer, duration)
+	_hitstop_elapsed = 0.0
+	if shudder_dir.length_squared() > 0.0001:
+		_hitstop_shudder_dir = shudder_dir.normalized()
+	elif _last_hit_slash_dir.length_squared() > 0.0001:
+		_hitstop_shudder_dir = _last_hit_slash_dir.normalized()
+	elif _last_knockback.length_squared() > 0.0001:
+		_hitstop_shudder_dir = _last_knockback.normalized()
+	else:
+		_hitstop_shudder_dir = Vector3.ZERO
 
 
 func _end_hitstop() -> void:
 	_hitstop_timer = 0.0
+	_hitstop_elapsed = 0.0
+	_hitstop_shudder_dir = Vector3.ZERO
+	if not is_force_grabbed and not is_force_held and visual_root != null and is_instance_valid(visual_root):
+		visual_root.position = Vector3.ZERO
 	if anim_player != null:
 		anim_player.speed_scale = _anim_speed_before_hitstop if _anim_speed_before_hitstop > 0.05 else 1.0
 
@@ -886,11 +937,30 @@ func _die(killer: Node, damage_kind: String = "") -> void:
 	var ragdoll_started := false
 	if ragdoll_system != null and is_instance_valid(ragdoll_system):
 		var launch_vel := velocity.limit_length(28.0)
-		var impulse := _last_knockback * 26.0
+		var impulse := _last_knockback * 28.0
+		var launch_ang := _force_ang_vel
+		if kill_kind == "saber":
+			var slash_n := _last_hit_slash_dir.normalized() if _last_hit_slash_dir.length_squared() > 0.001 else Vector3.ZERO
+			var kb_flat := Vector3(_last_knockback.x, 0.0, _last_knockback.z)
+			var kb_n := kb_flat.normalized() if kb_flat.length_squared() > 0.001 else -get_facing_direction()
+			var dir_mix := (kb_n * 0.65 + slash_n * 0.35).normalized() if slash_n.length_squared() > 0.01 else kb_n
+			var is_heavy_kill := _last_hit_ctx_kind in ["heavy", "combo_finisher"]
+			var min_speed := 7.6 if is_heavy_kill else (2.4 if _last_hit_ctx_kind == "stab" else 4.8)
+			if launch_vel.length() < min_speed:
+				launch_vel = dir_mix * min_speed + Vector3.UP * (2.2 if is_heavy_kill else 0.95)
+			var imp_mag := 290.0 if is_heavy_kill else (95.0 if _last_hit_ctx_kind == "stab" else 175.0)
+			if impulse.length() < imp_mag:
+				impulse = dir_mix * imp_mag + Vector3.UP * (55.0 if is_heavy_kill else 28.0)
+			# Add directional slash twist torque so sliced troopers whirl dramatically along the blade cut!
+			var slash_twist := clampf(get_facing_direction().cross(slash_n).y, -1.0, 1.0) if slash_n.length_squared() > 0.01 else 0.6
+			var pitch_tumble := Vector3.UP.cross(dir_mix)
+			if pitch_tumble.length_squared() > 0.001:
+				launch_ang += pitch_tumble.normalized() * (4.4 if is_heavy_kill else 2.8)
+			launch_ang += Vector3.UP * (slash_twist * (5.6 if is_heavy_kill else 3.8))
 		if impulse.length_squared() < 1.0 and launch_vel.length_squared() > 4.0:
 			impulse = launch_vel * 16.0
 		var hit_world := _last_hit_pos if _last_hit_pos.length_squared() > 0.0001 else get_chest_position()
-		ragdoll_started = ragdoll_system.start_ragdoll(launch_vel, hit_world, impulse, true, _force_ang_vel)
+		ragdoll_started = ragdoll_system.start_ragdoll(launch_vel, hit_world, impulse, true, launch_ang)
 		_ragdoll_prev_vel = launch_vel
 		_ragdoll_vel_prev2 = launch_vel
 		_dead_floor_thud_done = false
@@ -1568,8 +1638,11 @@ func _process_dead(delta: float) -> void:
 
 
 func _process_stunned(delta: float) -> void:
+	_stun_elapsed += delta
 	apply_gravity(delta)
-	var h := Vector3(velocity.x, 0.0, velocity.z).move_toward(Vector3.ZERO, 18.0 * delta)
+	# Two-stage stagger friction: boots skid back briskly on impact, then bite into the floor to catch balance.
+	var fric := lerpf(8.5, 17.5, clampf(_stun_elapsed / 0.24, 0.0, 1.0))
+	var h := Vector3(velocity.x, 0.0, velocity.z).move_toward(Vector3.ZERO, fric * delta)
 	velocity.x = h.x
 	velocity.z = h.z
 	move_and_slide()

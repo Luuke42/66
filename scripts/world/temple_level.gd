@@ -104,6 +104,8 @@ const QUEST3_TROOPER_SLOTS := 18
 const ALPHA_CENTER_ORDER := [2, 4, 1, 5, 3, 0, 6]
 const LAAT_WAVE_INTERVAL_SEC := 5.0
 const LAAT_BATCH_MAX_SIZE := 28
+const LAAT_PER_SHIP_MAX_DROPS := 6
+const LAAT_OPENING_WAVE_SIZE := 4
 const LAAT_COOLDOWN_SEC := 0.0
 const LAAT_DROP_ZONES := [
 	{
@@ -225,6 +227,7 @@ var _laat_inflight_manifest: Dictionary = {}
 var _laat_ride_ship: Node3D = null
 var _laat_ride_cam: Camera3D = null
 var force_laat_wave_in_headless: bool = false
+var force_opening_laat_in_headless: bool = false
 var _debug_jedi_actor: Node3D = null
 var _debug_trooper_actor: Node3D = null
 
@@ -2770,15 +2773,15 @@ func _setup_acoustic_zones() -> void:
 	if zone_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.24},
-		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.16, "uniformity": 0.20},
-		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.20, "uniformity": 0.25},
-		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.15, "uniformity": 0.18},
-		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.10, "uniformity": 0.15},
-		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.17, "uniformity": 0.22},
-		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.16, "uniformity": 0.20},
-		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.22, "uniformity": 0.24},
-		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.21, "uniformity": 0.25},
+		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.12, "uniformity": 0.05},
+		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.10, "uniformity": 0.04},
+		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.12, "uniformity": 0.05},
+		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.09, "uniformity": 0.04},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.06, "uniformity": 0.02},
+		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.10, "uniformity": 0.04},
+		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.10, "uniformity": 0.04},
+		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.13, "uniformity": 0.05},
+		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.12, "uniformity": 0.05},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -2821,17 +2824,17 @@ func _tick_distant_siege_audio(delta: float) -> void:
 	var anchor: Vector3 = wing_anchors[_rng.randi() % wing_anchors.size()]
 	var roll := _rng.randf()
 	if roll < 0.55:
-		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-20.0, -16.0))
+		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-21.5, -18.0))
 		var tree := get_tree()
 		if tree != null:
-			tree.create_timer(0.18).timeout.connect(func():
+			tree.create_timer(0.22).timeout.connect(func():
 				if is_instance_valid(self):
-					AudioManager.play_distant_siege_echo("blaster_dc15s", anchor + Vector3(1.5, 0.0, -1.0), -18.5)
+					AudioManager.play_distant_siege_echo("blaster_dc15s", anchor + Vector3(1.5, 0.0, -1.0), -20.5)
 			)
 	elif roll < 0.80:
-		AudioManager.play_distant_siege_echo("force_push_release", anchor, -17.5)
+		AudioManager.play_distant_siege_echo("force_push_release", anchor, -19.5)
 	else:
-		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -18.5)
+		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -20.5)
 
 
 func _tick_astromech_audio(delta: float) -> void:
@@ -3547,24 +3550,44 @@ func _start_new_match() -> void:
 			_peer_assigned_actor[local_peer_id] = jedi
 			_set_active_player(jedi, "jedi")
 
-	# Spawn configurable 501st Phase II Clone Troopers (Trooper_0..Trooper_N-1).
-	for i in trooper_slots:
-		var is_local_player := (not player_is_jedi) and i == 0
-		var spawn_slot: int = ALPHA_CENTER_ORDER[i] if i < ALPHA_CENTER_ORDER.size() else i
-		var spawn_data := _get_spawn_entry(_trooper_spawns, spawn_slot, Vector3(float((i % 7) - 3) * 3.0, 0.1, 30.5 + float(i / 7) * 4.0))
-		var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i, "Trooper_%d" % i)
-		if is_local_player and trooper != null:
-			_peer_assigned_actor[local_peer_id] = trooper
-			_set_active_player(trooper, "trooper")
+	# Spawn configurable 501st Phase II Clone Troopers.
+	# In live gameplay, keep the Exterior Terrace clean of idle trooper crowds at match start:
+	# spawn only a human Trooper player on the ground (0 ground AI when playing Jedi) and
+	# deliver all AI 501st troopers dynamically via Republic LAAT/i Gunship insertion waves!
+	var use_opening_laat_waves := (DisplayServer.get_name() != "headless" or force_opening_laat_in_headless) and _laat_script != null
+	if use_opening_laat_waves:
+		_pending_laat_manifest.clear()
+		var ai_to_fly := trooper_slots
+		if not player_is_jedi:
+			var p_slot: int = ALPHA_CENTER_ORDER[0] if not ALPHA_CENTER_ORDER.is_empty() else 0
+			var p_spawn := _get_spawn_entry(_trooper_spawns, p_slot, Vector3(0.0, 0.1, 40.5))
+			var p_trooper := _spawn_trooper(p_spawn["pos"], float(p_spawn["yaw"]), true, local_peer_id, 0, "Trooper_0")
+			if p_trooper != null:
+				_peer_assigned_actor[local_peer_id] = p_trooper
+				_set_active_player(p_trooper, "trooper")
+				ai_to_fly = maxi(0, trooper_slots - 1)
+		for _k in ai_to_fly:
+			_pending_laat_manifest.append({
+				"is_player": false,
+				"peer_id": 0,
+			})
+		_opening_laat_delay = -1.0
+		_laat_wave_timer = 0.35 if ai_to_fly > 0 else LAAT_WAVE_INTERVAL_SEC
+	else:
+		for i in trooper_slots:
+			var is_local_player := (not player_is_jedi) and i == 0
+			var spawn_slot: int = ALPHA_CENTER_ORDER[i] if i < ALPHA_CENTER_ORDER.size() else i
+			var spawn_data := _get_spawn_entry(_trooper_spawns, spawn_slot, Vector3(float((i % 7) - 3) * 3.0, 0.1, 30.5 + float(i / 7) * 4.0))
+			var trooper := _spawn_trooper(spawn_data["pos"], float(spawn_data["yaw"]), is_local_player, local_peer_id if is_local_player else 0, i, "Trooper_%d" % i)
+			if is_local_player and trooper != null:
+				_peer_assigned_actor[local_peer_id] = trooper
+				_set_active_player(trooper, "trooper")
 
 	# Drain any clients that finished loading before Host finished spawning.
 	if NetworkManager.is_online and multiplayer.is_server():
 		var waiting: Dictionary = NetworkManager.consume_all_pending_arena_peers()
 		for cid_key in waiting.keys():
 			_on_peer_arena_ready(int(cid_key), waiting[cid_key] as Dictionary)
-
-	if DisplayServer.get_name() != "headless" and NetworkManager.is_authority() and not GameConfig.is_sandbox_mode() and _laat_script != null:
-		_opening_laat_delay = 0.55
 
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -3622,7 +3645,14 @@ func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
 				pref_skin
 			)
 			if assigned != null:
-				MatchManager.adjust_trooper_alive(1)
+				var consumed_queued_ai := false
+				for qi in _pending_laat_manifest.size():
+					if not bool(_pending_laat_manifest[qi].get("is_player", false)):
+						_pending_laat_manifest.remove_at(qi)
+						consumed_queued_ai = true
+						break
+				if not consumed_queued_ai:
+					MatchManager.adjust_trooper_alive(1)
 				for other_id in NetworkManager.connected_peers:
 					if other_id != 1 and other_id != cid:
 						rpc_id(other_id, "_rpc_spawn_actor", _serialize_actor(assigned))
@@ -4585,10 +4615,14 @@ func _launch_opening_laat_sortie() -> void:
 func _flush_laat_respawn_batch() -> void:
 	if _pending_laat_manifest.is_empty() or not MatchManager.match_active or not NetworkManager.is_authority():
 		return
-	var count := mini(_pending_laat_manifest.size(), LAAT_BATCH_MAX_SIZE)
+	var per_ship_cap := LAAT_OPENING_WAVE_SIZE if (MatchManager.elapsed_time < 3.0 and not force_laat_wave_in_headless) else LAAT_PER_SHIP_MAX_DROPS
+	var count := mini(_pending_laat_manifest.size(), mini(LAAT_BATCH_MAX_SIZE, per_ship_cap))
 	var wave_manifest: Array[Dictionary] = []
 	for _i in count:
 		wave_manifest.append(_pending_laat_manifest.pop_front())
+	if not _pending_laat_manifest.is_empty():
+		# Dispatch follow-up opening/reinforcement LAAT wave briskly on an alternate landing zone.
+		_laat_wave_timer = minf(_laat_wave_timer, 4.2)
 	var max_laats := 1 if _is_quest_mobile else 3
 	_prune_active_laats()
 	if _active_laats.size() >= max_laats or _laat_script == null or _laat_root == null:

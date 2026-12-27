@@ -1690,16 +1690,6 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	var pos := hit_pos
 	if pos == Vector3.ZERO:
 		pos = target.global_position + Vector3.UP * 1.15
-	var from := wielder.global_position if wielder != null and is_instance_valid(wielder) else _safe_global_position()
-	var kb_dir := target.global_position - from
-	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.25:
-		kb_dir = _vr_swing_vel
-	kb_dir.y = 0.0
-	kb_dir = kb_dir.normalized() if kb_dir.length_squared() > 0.0001 else Vector3.ZERO
-	var was_alive := not target.is_dead
-	target.set_pending_damage_kind("saber")
-	target.apply_damage(damage, wielder, pos, kb_dir * knockback)
-	var lethal := was_alive and target.is_dead
 	var slash_vec := Vector3.ZERO
 	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
 		slash_vec = _vr_swing_vel
@@ -1707,6 +1697,25 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 		var cur_tip_s := get_blade_tip()
 		if cur_tip_s.distance_squared_to(_prev_tip) > 0.0025:
 			slash_vec = cur_tip_s - _prev_tip
+	var from := wielder.global_position if wielder != null and is_instance_valid(wielder) else _safe_global_position()
+	var away_dir := target.global_position - from
+	away_dir.y = 0.0
+	away_dir = away_dir.normalized() if away_dir.length_squared() > 0.0001 else Vector3.ZERO
+	var flat_slash := Vector3(slash_vec.x, 0.0, slash_vec.z)
+	if flat_slash.length_squared() > 0.0001:
+		flat_slash = flat_slash.normalized()
+	var kb_dir := away_dir
+	if vr_physical_mode and flat_slash.length_squared() > 0.01:
+		kb_dir = (away_dir * 0.45 + flat_slash * 0.55).normalized()
+	elif flat_slash.length_squared() > 0.01:
+		kb_dir = (away_dir * 0.74 + flat_slash * 0.26).normalized()
+	var kb_lift := 2.2 if kind == "heavy" else (0.9 if kind == "combo_finisher" else (0.35 if kind == "light" else 0.0))
+	var full_kb := kb_dir * knockback + Vector3.UP * kb_lift
+	var was_alive := not target.is_dead
+	target.set_pending_damage_kind("saber")
+	target.set_pending_hit_context(kind, slash_vec)
+	target.apply_damage(damage, wielder, pos, full_kb)
+	var lethal := was_alive and target.is_dead
 	# v1.24.0 Exact-Plane Lightsaber Dismemberment along real VR or Non-VR slash plane (toggleable in Settings)
 	if lethal and kind != "stab" and GameConfig.dismemberment_enabled:
 		var d_scr := load("res://scripts/combat/dismemberment_system.gd") as Script
@@ -1716,34 +1725,41 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	# Stamp a glowing molten lightsaber slash scar directly onto the Clone's live armor bone!
 	if VfxManager.has_method("spawn_armor_scorch_mark"):
 		VfxManager.spawn_armor_scorch_mark(target, pos, blade_color, slash_vec, kind)
-	VfxManager.spawn_impact_flash(pos, Color(1.0, 0.62, 0.20).lerp(blade_color, 0.35), 4.6 if lethal else 3.2, 4.8, 0.14)
-	VfxManager.spawn_spark_burst(pos, blade_color.lerp(Color(1.0, 0.92, 0.7), 0.45), 18 if lethal else 12, -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP, 42.0)
-	AudioManager.play_3d("saber_hit", pos, -1.0 if lethal else -3.0, 0.06, get_swing_pitch())
-	AudioManager.play_3d("saber_burn_sizzle", pos, -5.5, 0.08)
+	if VfxManager.has_method("spawn_saber_impact_burst"):
+		VfxManager.spawn_saber_impact_burst(pos, blade_color, slash_vec, kb_dir, kind, lethal)
+	else:
+		VfxManager.spawn_impact_flash(pos, Color(1.0, 0.62, 0.20).lerp(blade_color, 0.35), 4.6 if lethal else 3.2, 4.8, 0.14)
+		VfxManager.spawn_spark_burst(pos, blade_color.lerp(Color(1.0, 0.92, 0.7), 0.45), 18 if lethal else 12, -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP, 42.0)
+	AudioManager.play_3d("saber_hit", pos, -0.5 if lethal else -2.2, 0.06, get_swing_pitch())
+	AudioManager.play_3d("saber_burn_sizzle", pos, -4.8, 0.08)
 	if AudioManager.has_method("report_noise"):
 		var wteam := (wielder as CharacterBase).team if wielder is CharacterBase else "jedi"
 		AudioManager.report_noise(pos, 28.0 if lethal else 22.0, wteam)
 	var wc := wielder as CharacterBase
 	var is_vr := vr_physical_mode or (wc != null and wc.get("vr_rig") != null and XRManager.is_vr_active())
+	var target_stop := 0.055 if (kind == "heavy" or kind == "combo_finisher" or kind == "stab") else 0.042
+	var shudder_axis := slash_vec if slash_vec.length_squared() > 0.001 else kb_dir
 	if is_vr and XRManager.is_vr_active():
-		# Never freeze VR rig with hit-stop: use crisp haptics + 1-frame blade emissive pulse instead.
-		var amp := 0.9 if lethal else 0.6
-		var dur := 0.07 if lethal else 0.045
-		XRManager.trigger_haptic(_get_vr_dom_hand(), amp, dur, 180.0)
+		# Never freeze VR player rig: give crisp dual-stage haptics + blade pulse, AND freeze/shudder the struck target!
+		var amp := 1.0 if lethal else (0.85 if kind != "light" else 0.68)
+		var dur := 0.08 if lethal else (0.06 if kind != "light" else 0.048)
+		XRManager.trigger_haptic(_get_vr_dom_hand(), amp, dur, 190.0)
 		if _is_vr_two_handing():
-			XRManager.trigger_haptic(_get_vr_off_hand(), amp * 0.7, dur, 180.0)
+			XRManager.trigger_haptic(_get_vr_off_hand(), amp * 0.75, dur, 175.0)
 		_trigger_vr_emissive_boost()
+		if not lethal and is_instance_valid(target):
+			target.trigger_hitstop(target_stop, shudder_axis)
 	else:
-		var stop_sec := LETHAL_HITSTOP if lethal else (HEAVY_HITSTOP if kind == "heavy" or kind == "stab" else LIGHT_HITSTOP)
+		var stop_sec := LETHAL_HITSTOP if lethal else (HEAVY_HITSTOP if kind == "heavy" or kind == "stab" or kind == "combo_finisher" else LIGHT_HITSTOP)
 		if wc != null:
 			wc.trigger_hitstop(stop_sec)
 			if wc.camera_rig != null:
-				var shake := (0.48 if kind != "light" else 0.30) if lethal else (0.28 if kind != "light" else 0.12)
+				var shake := (0.55 if kind != "light" else 0.36) if lethal else (0.34 if kind != "light" else 0.18)
 				wc.camera_rig.add_shake(shake)
-				if (lethal or kind != "light") and wc.camera_rig.has_method("add_fov_punch"):
-					wc.camera_rig.call("add_fov_punch", -2.2 if lethal else -1.6)
+				if wc.camera_rig.has_method("add_fov_punch"):
+					wc.camera_rig.call("add_fov_punch", -2.8 if lethal else (-2.2 if kind != "light" else -1.2))
 		if not lethal and is_instance_valid(target):
-			target.trigger_hitstop(stop_sec)
+			target.trigger_hitstop(target_stop, shudder_axis)
 	hit_landed.emit(target, damage, lethal)
 	return lethal
 

@@ -1457,7 +1457,7 @@ func _check_ambush_trigger() -> Node3D:
 				closest_intruder = t
 			continue
 		# Also trigger if a trooper (including human player) sweeps a flashlight beam across us!
-		if d < STEALTH_FLASHLIGHT_RANGE and bool(t.get("flashlight_on")):
+		if d < STEALTH_FLASHLIGHT_RANGE and t.get("flashlight_on") == true:
 			var fpos: Vector3 = t.call("get_flashlight_position") if t.has_method("get_flashlight_position") else (t.global_position + Vector3.UP * 1.4)
 			var fdir: Vector3 = t.call("get_flashlight_direction") if t.has_method("get_flashlight_direction") else (-t.global_transform.basis.z)
 			var to_me := (my_pos + Vector3.UP * 1.1) - fpos

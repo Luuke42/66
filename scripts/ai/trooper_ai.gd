@@ -256,13 +256,11 @@ func _ready() -> void:
 func _init_opening_wave_hold() -> void:
 	if trooper == null or not is_instance_valid(trooper):
 		return
-	var z := trooper.global_position.z
-	if z >= 40.0:
-		_opening_hold_t = _rng.randf_range(3.5, 6.2)
-	elif z >= 35.0:
-		_opening_hold_t = _rng.randf_range(1.6, 3.4)
-	else:
-		_opening_hold_t = _rng.randf_range(0.0, 0.8)
+	# Never freeze troopers charging out of a Republic LAAT/i Gunship on the Terrace!
+	if _drop_charge_t > 0.0:
+		_opening_hold_t = 0.0
+		return
+	_opening_hold_t = _rng.randf_range(0.0, 0.5)
 
 
 func _exit_tree() -> void:
