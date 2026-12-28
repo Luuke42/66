@@ -1,5 +1,5 @@
 {
-  "version": "1.35.0",
+  "version": "1.36.0",
   "map_name": "Coruscant Jedi Temple (Night - Order 66)",
   "map_metrics": {
     "original_area_m2": 5350,
@@ -582,19 +582,30 @@
         0.4,
         -29.5
       ],
-      "yaw_deg": 0.0,
+      "yaw_deg": 180.0,
       "note": "Grand Hall North central walkway overlooking the South 501st breach"
     },
     {
-      "id": "jedi_archives_mezzanine",
-      "zone": "archives",
+      "id": "jedi_grand_hall_skybridge",
+      "zone": "grand_hall",
       "pos": [
-        32.8,
+        0.0,
         4.6,
-        -8.2
+        -13.0
       ],
-      "yaw_deg": -90.0,
-      "note": "Jedi Archives North mezzanine overlooking glowing holoshelf stacks"
+      "yaw_deg": 180.0,
+      "note": "Grand Hall North upper skybridge overlooking the 501st breach"
+    },
+    {
+      "id": "jedi_grand_hall_west_aisle",
+      "zone": "grand_hall",
+      "pos": [
+        -8.5,
+        0.0,
+        -8.0
+      ],
+      "yaw_deg": -155.0,
+      "note": "Grand Hall West marble colonnade overlooking the central nave"
     },
     {
       "id": "jedi_council_chamber",
@@ -604,19 +615,96 @@
         1.2,
         -49.0
       ],
-      "yaw_deg": 0.0,
+      "yaw_deg": 180.0,
       "note": "High Council Chamber floor center facing the ceremonial approach bridge"
     },
     {
-      "id": "jedi_cloister_shadow",
-      "zone": "map_room",
+      "id": "jedi_archives_mezzanine",
+      "zone": "archives",
       "pos": [
-        -30.5,
-        0.0,
-        -8.5
+        32.8,
+        4.6,
+        -8.2
       ],
       "yaw_deg": 90.0,
-      "note": "Dark Meditation Cloisters north archway ambush position"
+      "note": "Jedi Archives North mezzanine overlooking glowing holoshelf stacks"
+    },
+    {
+      "id": "jedi_archives_hall",
+      "zone": "archives",
+      "pos": [
+        36.2,
+        0.0,
+        -3.2
+      ],
+      "yaw_deg": 90.0,
+      "note": "Jedi Archives illuminated main aisle facing the Grand Hall archway"
+    },
+    {
+      "id": "jedi_holomap_north",
+      "zone": "map_room",
+      "pos": [
+        -34.0,
+        0.0,
+        -13.5
+      ],
+      "yaw_deg": -140.0,
+      "note": "Galactic Holomap Amphitheater North illuminated by the holographic galaxy"
+    },
+    {
+      "id": "jedi_fountains_garden",
+      "zone": "east_training",
+      "pos": [
+        40.0,
+        0.0,
+        -26.0
+      ],
+      "yaw_deg": 180.0,
+      "note": "Room of a Thousand Fountains sunlit terrace facing the Archives entry"
+    },
+    {
+      "id": "jedi_reflection_rotunda",
+      "zone": "west_sanctum",
+      "pos": [
+        -40.0,
+        0.4,
+        -31.5
+      ],
+      "yaw_deg": 180.0,
+      "note": "Northwest Reflection Rotunda facing South toward the Holomap archway"
+    },
+    {
+      "id": "jedi_east_training_dojo",
+      "zone": "east_training",
+      "pos": [
+        64.0,
+        0.0,
+        -3.5
+      ],
+      "yaw_deg": 90.0,
+      "note": "East Training Dojo floor facing West toward the Archives"
+    },
+    {
+      "id": "jedi_west_sanctum_healing",
+      "zone": "west_sanctum",
+      "pos": [
+        -64.0,
+        0.0,
+        -10.5
+      ],
+      "yaw_deg": -90.0,
+      "note": "West Sanctum upper Healing Halls (bright upper deck) facing East"
+    },
+    {
+      "id": "jedi_hangar_deck",
+      "zone": "hangar",
+      "pos": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "yaw_deg": 90.0,
+      "note": "Jedi Temple Starfighter Hangar deck facing West toward the Dojo doorway"
     }
   ],
   "trooper_spawns": [
@@ -628,7 +716,7 @@
         0.0,
         42.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "alpha_02",
@@ -638,7 +726,7 @@
         0.0,
         41.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "alpha_03",
@@ -648,7 +736,7 @@
         0.0,
         40.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "alpha_04",
@@ -658,7 +746,7 @@
         0.0,
         40.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "alpha_05",
@@ -668,7 +756,7 @@
         0.0,
         40.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "alpha_06",
@@ -678,7 +766,7 @@
         0.0,
         41.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "alpha_07",
@@ -688,7 +776,7 @@
         0.0,
         42.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_01",
@@ -698,7 +786,7 @@
         0.0,
         47.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_02",
@@ -708,7 +796,7 @@
         0.0,
         46.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_03",
@@ -718,7 +806,7 @@
         0.0,
         46.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_04",
@@ -728,7 +816,7 @@
         0.0,
         46.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_05",
@@ -738,7 +826,7 @@
         0.0,
         46.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_06",
@@ -748,7 +836,7 @@
         0.0,
         46.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "bravo_07",
@@ -758,7 +846,7 @@
         0.0,
         47.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_01",
@@ -768,7 +856,7 @@
         0.0,
         51.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_02",
@@ -778,7 +866,7 @@
         0.0,
         51.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_03",
@@ -788,7 +876,7 @@
         0.0,
         52.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_04",
@@ -798,7 +886,7 @@
         0.0,
         52.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_05",
@@ -808,7 +896,7 @@
         0.0,
         53.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_06",
@@ -818,7 +906,7 @@
         0.0,
         53.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "charlie_07",
@@ -828,7 +916,7 @@
         0.0,
         55.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_01",
@@ -838,7 +926,7 @@
         0.0,
         53.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_02",
@@ -848,7 +936,7 @@
         0.0,
         53.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_03",
@@ -858,7 +946,7 @@
         0.0,
         52.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_04",
@@ -868,7 +956,7 @@
         0.0,
         52.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_05",
@@ -878,7 +966,7 @@
         0.0,
         51.5
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_06",
@@ -888,7 +976,7 @@
         0.0,
         51.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     },
     {
       "id": "delta_07",
@@ -898,7 +986,7 @@
         0.0,
         55.0
       ],
-      "yaw_deg": 180.0
+      "yaw_deg": 0.0
     }
   ],
   "hangar_ships": [

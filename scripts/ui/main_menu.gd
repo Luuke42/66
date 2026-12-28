@@ -124,7 +124,6 @@ var _btn_quit: Button
 var _btn_mode_single: Button
 var _btn_mode_multi: Button
 var _btn_explore: Button
-var _btn_debug_hangar: Button
 var _btn_mode_back: Button
 
 var _btn_side_jedi: Button
@@ -655,11 +654,6 @@ func _build_left_minimal_menu() -> void:
 	)
 	_page_play_mode.add_child(_btn_explore)
 
-	_btn_debug_hangar = _make_minimal_button("DEBUG HANGAR", Color(0.95, 0.80, 0.44, 0.98))
-	_btn_debug_hangar.name = "DebugHangarButton"
-	_btn_debug_hangar.pressed.connect(_on_debug_hangar_pressed)
-	_page_play_mode.add_child(_btn_debug_hangar)
-
 	var pm_spacer := Control.new()
 	pm_spacer.custom_minimum_size = Vector2(0, 10)
 	pm_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -677,8 +671,14 @@ func _build_left_minimal_menu() -> void:
 	_page_choose_side.add_theme_constant_override("separation", 6)
 	nav.add_child(_page_choose_side)
 
-	_lbl_choose_side_header = _make_page_breadcrumb("SINGLEPLAYER  ·  CHOOSE SIDE")
+	_lbl_choose_side_header = _make_page_breadcrumb("SINGLEPLAYER  ·  MAP & SIDE")
 	_page_choose_side.add_child(_lbl_choose_side_header)
+
+	_btn_map_select = _make_minimal_button("", COL_ROTS_TITLE)
+	_btn_map_select.name = "MapSelectButton"
+	_btn_map_select.pressed.connect(_cycle_active_map)
+	_btn_map_select.gui_input.connect(_on_map_select_gui_input)
+	_page_choose_side.add_child(_btn_map_select)
 
 	_btn_side_jedi = _make_minimal_button("JEDI KNIGHT", COL_ROTS_TITLE)
 	_btn_side_jedi.name = "ChooseJediButton"
@@ -689,12 +689,6 @@ func _build_left_minimal_menu() -> void:
 	_btn_side_trooper.name = "ChooseTrooperButton"
 	_btn_side_trooper.pressed.connect(func(): _on_side_chosen("trooper"))
 	_page_choose_side.add_child(_btn_side_trooper)
-
-	_btn_map_select = _make_minimal_button("", COL_ROTS_TITLE)
-	_btn_map_select.name = "MapSelectButton"
-	_btn_map_select.pressed.connect(_cycle_active_map)
-	_btn_map_select.gui_input.connect(_on_map_select_gui_input)
-	_page_choose_side.add_child(_btn_map_select)
 
 	_btn_match_mode = _make_minimal_button("", COL_ROTS_SUBTITLE)
 	_btn_match_mode.name = "MatchModeButton"
@@ -828,8 +822,8 @@ func _show_menu_page(page: String) -> void:
 		_page_options.visible = (page == "options")
 	if page == "choose_side":
 		if is_instance_valid(_lbl_choose_side_header):
-			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE MAP")
-			_lbl_choose_side_header.text = "%s  ·  CHOOSE SIDE" % mode_lbl
+			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE SANDBOX")
+			_lbl_choose_side_header.text = "%s  ·  MAP & SIDE" % mode_lbl
 		if is_instance_valid(_btn_map_select):
 			_btn_map_select.visible = true
 		if is_instance_valid(_btn_match_mode):
@@ -839,8 +833,8 @@ func _show_menu_page(page: String) -> void:
 		if is_instance_valid(_btn_trooper_count):
 			_btn_trooper_count.visible = (_selected_play_mode != "explore")
 		_refresh_trooper_count_ui()
-		if is_instance_valid(_btn_side_jedi):
-			_btn_side_jedi.grab_focus()
+		if is_instance_valid(_btn_map_select):
+			_btn_map_select.grab_focus()
 	elif page == "play_mode":
 		if is_instance_valid(_btn_mode_single):
 			_btn_mode_single.grab_focus()
@@ -850,14 +844,6 @@ func _show_menu_page(page: String) -> void:
 	else:
 		if is_instance_valid(_btn_play):
 			_btn_play.grab_focus()
-
-
-func _on_debug_hangar_pressed() -> void:
-	GameConfig.active_map_id = "coruscant_temple"
-	GameConfig.game_mode = "debug"
-	GameConfig.preferred_team = "jedi"
-	NetworkManager.start_solo()
-	_launch_arena()
 
 
 func _on_side_chosen(team: String) -> void:

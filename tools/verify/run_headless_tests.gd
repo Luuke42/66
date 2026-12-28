@@ -71,6 +71,7 @@ func _run_all() -> void:
 	await _test_v1310_appearance_animation_and_world_interaction()
 	await _test_v1340_venator_star_destroyer_map()
 	await _test_v1350_venator_packages_1_to_4()
+	await _test_v1360_explore_debug_menu_and_jedi_spawns()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -3940,14 +3941,14 @@ func _test_v1161_debug_hangar_sandbox() -> void:
 	# 1. Verify InputMap registers debug_swap_team (Tab / D-Pad Left / Select)
 	_assert(InputMap.has_action("debug_swap_team"), "InputMap registers debug_swap_team (Tab / D-Pad Left / Select)")
 
-	# 2. Verify Main Menu exposes dedicated DebugHangarButton inside PlayModePage
+	# 2. Verify Main Menu removed DebugHangarButton (v1.36.0 moved sandbox tools into Explore Pause Menu)
 	var menu_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
 	var menu := menu_ps.instantiate() as Control
 	root.add_child(menu)
 	await process_frame
 	var dbg_btn := menu.find_child("DebugHangarButton", true, false) as Button
-	_assert(dbg_btn != null and dbg_btn.text.to_upper().contains("DEBUG"),
-		"Main Menu exposes dedicated DEBUG HANGAR button in Play Mode selection",
+	_assert(dbg_btn == null,
+		"Main Menu PlayModePage cleanly omits DebugHangarButton (moved into Explore Pause Menu)",
 		"btn=%s" % (dbg_btn.text if dbg_btn != null else "null"))
 	menu.queue_free()
 	await process_frame
@@ -5248,6 +5249,7 @@ func _test_v1260_aaa_seven_packages_upgrade() -> void:
 	jd.set("is_player_controlled", false)
 	jd.set("jedi_ai_override", true)
 	jd.set("ignite_on_spawn", false)
+	jd.set("jedi_profile", {"body": "male", "head": "human_male_a", "hair": "short_knight", "wear_robe": true})
 	jd.position = Vector3(0.0, 0.1, 0.0)
 	arena.add_child(jd)
 
@@ -7240,6 +7242,259 @@ func _test_v1350_venator_packages_1_to_4() -> void:
 	gc.set("match_mode", prev_match)
 	gc.set("trooper_count", prev_troopers)
 	gc.set("preferred_team", prev_team)
+
+
+func _test_v1360_explore_debug_menu_and_jedi_spawns() -> void:
+	print("\n[49] v1.36.0 Menu Cleanup, Explore Pause Debug/Spawn Sandbox, Fixed Jedi Facing & Bright Random Spawns")
+	var gc: Node = root.get_node("/root/GameConfig")
+	var prev_map := str(gc.get("active_map_id"))
+	var prev_mode := str(gc.get("game_mode"))
+	var prev_match := str(gc.get("match_mode"))
+	var prev_team := str(gc.get("preferred_team"))
+	var prev_arena := str(gc.get("arena_size"))
+
+	# 1. Main Menu: DebugHangarButton removed; MapSelectButton is top control in ChooseSidePage for Single, Multi & Explore
+	var menu_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var menu := menu_ps.instantiate() as Control
+	root.add_child(menu)
+	await process_frame
+	var dbg_btn := menu.find_child("DebugHangarButton", true, false)
+	var map_btn := menu.find_child("MapSelectButton", true, false) as Button
+	var choose_page := menu.find_child("ChooseSidePage", true, false) as Control
+	var map_first_btn := (map_btn != null and choose_page != null and map_btn.get_parent() == choose_page and map_btn.get_index() == 1)
+	var map_vis_all_modes := true
+	for pm_mode in ["single", "multi", "explore"]:
+		menu.set("_selected_play_mode", pm_mode)
+		menu.call("show_menu_page", "choose_side")
+		await process_frame
+		if map_btn == null or not map_btn.visible:
+			map_vis_all_modes = false
+	_assert(dbg_btn == null and map_first_btn and map_vis_all_modes,
+		"Main Menu removes DebugHangarButton & places MapSelectButton first on ChooseSidePage across Single/Multi/Explore",
+		"dbg=%s first=%s vis_all=%s" % [str(dbg_btn != null), str(map_first_btn), str(map_vis_all_modes)])
+	menu.queue_free()
+	await _wait_frames(2)
+
+	# 2. Explore Mode Pause Menu exposes ExploreDebugButton & ExploreDebugCard (and works live on Temple & Venator)
+	gc.set("active_map_id", "coruscant_temple")
+	gc.set("game_mode", "explore")
+	gc.set("preferred_team", "jedi")
+	var temple_ps := load("res://scenes/temple_arena.tscn") as PackedScene
+	var exp_lvl := temple_ps.instantiate() as Node3D
+	root.add_child(exp_lvl)
+	await _wait_frames(5)
+
+	var pm := exp_lvl.get_node_or_null("PauseMenu")
+	_assert(pm != null, "Explore TempleLevel mounts PauseMenu")
+	var exp_dbg_btn: Button = null
+	var exp_dbg_card: Control = null
+	if pm != null:
+		pm.call("open_pause")
+		await process_frame
+		exp_dbg_btn = pm.find_child("ExploreDebugButton", true, false) as Button
+		exp_dbg_card = pm.find_child("ExploreDebugCard", true, false) as Control
+		var btn_vis := exp_dbg_btn != null and exp_dbg_btn.visible
+		pm.call("show_explore_debug_card")
+		await process_frame
+		var card_vis := exp_dbg_card != null and exp_dbg_card.visible
+		_assert(btn_vis and card_vis,
+			"Explore Mode PauseMenu displays ExploreDebugButton and opens ExploreDebugCard cleanly",
+			"btn_vis=%s card_vis=%s" % [str(btn_vis), str(card_vis)])
+		pm.call("close_pause")
+		await process_frame
+
+	# 3. Explore Sandbox Spawn, Infinite HP, Refill, Live Team Switch & Clear API
+	var dummy_tr := exp_lvl.call("explore_spawn_trooper", false, true) as Node3D
+	var combat_tr := exp_lvl.call("explore_spawn_trooper", true, true) as Node3D
+	var spar_jedi := exp_lvl.call("explore_spawn_jedi", true) as Node3D
+	await _wait_frames(2)
+	var spawn_ok := (
+		dummy_tr != null and bool(dummy_tr.get("infinite_health")) and dummy_tr.get_node_or_null("TrooperAI") == null
+		and combat_tr != null and combat_tr.get_node_or_null("TrooperAI") != null
+		and spar_jedi != null and bool(spar_jedi.get("infinite_health"))
+		and int(exp_lvl.call("get_explore_spawned_count")) == 3
+	)
+	_assert(spawn_ok,
+		"Explore Sandbox spawns Dummy Trooper (no AI), Combat Trooper (TrooperAI), and Infinite-HP Sparring Jedi ahead",
+		"cnt=%d" % int(exp_lvl.call("get_explore_spawned_count")))
+
+	exp_lvl.call("explore_set_spawned_infinite_hp", false)
+	var hp_toggle_ok := (not bool(dummy_tr.get("infinite_health"))) and (not bool(spar_jedi.get("infinite_health")))
+	var p_before := exp_lvl.call("get_player_node") as Node3D
+	var p_pos_before := p_before.global_position if p_before != null else Vector3.ZERO
+	if p_before != null:
+		p_before.set("health", 22.0)
+		var fs: Variant = p_before.get("force") if "force" in p_before else p_before.get_node_or_null("ForceSystem")
+		if fs != null and "force_energy" in fs:
+			fs.set("force_energy", 10.0)
+	exp_lvl.call("explore_refill_player")
+	var refill_ok := false
+	if p_before != null:
+		var fs2: Variant = p_before.get("force") if "force" in p_before else p_before.get_node_or_null("ForceSystem")
+		var fe := float(fs2.get("force_energy")) if (fs2 != null and "force_energy" in fs2) else 100.0
+		refill_ok = is_equal_approx(float(p_before.get("health")), float(p_before.get("max_health"))) and fe >= 99.0
+	var sw1 := str(exp_lvl.call("explore_switch_player_team"))
+	await _wait_frames(2)
+	var p_tr := exp_lvl.call("get_player_node") as Node3D
+	var p_tr_was_trooper := (p_tr != null and is_instance_valid(p_tr) and p_tr.is_in_group("trooper"))
+	var sw2 := str(exp_lvl.call("explore_switch_player_team"))
+	await _wait_frames(2)
+	var p_back := exp_lvl.call("get_player_node") as Node3D
+	var p_back_dist := p_back.global_position.distance_to(p_pos_before) if (p_back != null and is_instance_valid(p_back)) else 999.0
+	var p_back_was_jedi := (p_back != null and is_instance_valid(p_back) and p_back.is_in_group("jedi"))
+	var cleared := int(exp_lvl.call("explore_clear_spawned_units"))
+	await _wait_frames(2)
+	var switch_and_clear_ok := (
+		hp_toggle_ok and refill_ok
+		and sw1 == "trooper" and p_tr_was_trooper
+		and sw2 == "jedi" and p_back_was_jedi
+		and p_back_dist < 1.5
+		and cleared == 3 and int(exp_lvl.call("get_explore_spawned_count")) == 0
+	)
+	_assert(switch_and_clear_ok,
+		"Explore Sandbox toggles target HP, refills HP/Force, live-switches Jedi <-> Trooper in-place, and clears units",
+		"hp_tog=%s refill=%s sw1=%s p_tr=%s sw2=%s p_back=%s dist=%.2f cleared=%d rem=%d" % [
+			str(hp_toggle_ok), str(refill_ok), sw1, str(p_tr_was_trooper), sw2, str(p_back_was_jedi),
+			p_back_dist, cleared, int(exp_lvl.call("get_explore_spawned_count"))
+		])
+
+	exp_lvl.queue_free()
+	await _wait_frames(4)
+
+	# 4. Battle Mode: PauseMenu hides ExploreDebugButton; Jedi facing direction & CameraRig align (+Z down Grand Hall)
+	gc.set("active_map_id", "coruscant_temple")
+	gc.set("game_mode", "battle")
+	gc.set("match_mode", "skirmish")
+	gc.set("arena_size", "full")
+	gc.set("preferred_team", "jedi")
+
+	var player_spawn_ids: Array[String] = []
+	var zero_dark_all_runs := true
+	var unique_4_all_runs := true
+	var no_back_to_back_repeat := true
+	var camera_aligned_all_runs := true
+	var battle_hides_dbg_btn := true
+	var manifest_facing_ok := true
+
+	for run_idx in 6:
+		var blvl := temple_ps.instantiate() as Node3D
+		root.add_child(blvl)
+		await _wait_frames(3)
+		if run_idx == 0:
+			# Verify Battle PauseMenu keeps ExploreDebugButton hidden
+			var bpm := blvl.get_node_or_null("PauseMenu")
+			if bpm != null:
+				bpm.call("open_pause")
+				await process_frame
+				var b_dbg := bpm.find_child("ExploreDebugButton", true, false) as Button
+				battle_hides_dbg_btn = (b_dbg == null or not b_dbg.visible)
+				bpm.call("close_pause")
+				await process_frame
+			# Verify layout manifest yaw directions (Grand Hall Dais & Council face +Z South; Archives face -X West; Troopers face -Z North)
+			var j_pool: Array = blvl.call("get_bright_jedi_spawn_pool")
+			for sp in j_pool:
+				var sid := str(sp.get("id", ""))
+				var syaw := float(sp.get("yaw", 0.0))
+				var sfwd := Vector3(-sin(syaw), 0.0, -cos(syaw))
+				if sid in ["jedi_grand_hall_dais", "jedi_grand_hall_skybridge", "jedi_council_chamber", "jedi_fountains_garden", "jedi_reflection_rotunda"]:
+					if sfwd.z < 0.85:
+						manifest_facing_ok = false
+				elif sid in ["jedi_archives_mezzanine", "jedi_archives_hall", "jedi_east_training_dojo", "jedi_hangar_deck"]:
+					if sfwd.x > -0.85:
+						manifest_facing_ok = false
+			var t_spawns: Array = blvl.get("_trooper_spawns")
+			for tsp in t_spawns:
+				var tyaw := float(tsp.get("yaw", 0.0))
+				var tfwd := Vector3(-sin(tyaw), 0.0, -cos(tyaw))
+				if tfwd.z > -0.85:
+					manifest_facing_ok = false
+			# Verify _pick_safe_jedi_spawn never selects Black Vault or dark zones across 20 calls
+			for _rs in 20:
+				var rsp: Dictionary = blvl.call("_pick_safe_jedi_spawn")
+				var rpos: Vector3 = rsp["pos"] as Vector3
+				if rpos.y < -0.5 or bool(blvl.call("is_position_in_dark_zone", rpos)) or bool(blvl.call("is_position_in_black_vault", rpos)):
+					zero_dark_all_runs = false
+
+		var ids: Array = blvl.call("get_last_match_jedi_spawn_ids")
+		var seen_run := {}
+		for sid in ids:
+			seen_run[str(sid)] = true
+		if seen_run.size() < 4:
+			unique_4_all_runs = false
+		var cur_pid := str(ids[0]) if not ids.is_empty() else ""
+		if not player_spawn_ids.is_empty() and cur_pid == player_spawn_ids[player_spawn_ids.size() - 1]:
+			no_back_to_back_repeat = false
+		player_spawn_ids.append(cur_pid)
+
+		var jedis: Array = blvl.call("get_jedi_nodes")
+		for jn in jedis:
+			var j3 := jn as Node3D
+			if j3 == null:
+				continue
+			var jp := j3.global_position
+			if jp.y < -0.5 or bool(blvl.call("is_position_in_dark_zone", jp)) or bool(blvl.call("is_position_in_black_vault", jp)):
+				zero_dark_all_runs = false
+
+		var p_jedi := blvl.call("get_player_node") as Node3D
+		if p_jedi != null:
+			var rig := p_jedi.get_node_or_null("CameraRig")
+			if rig != null and rig.has_method("get_flat_forward"):
+				var cfwd := (rig.call("get_flat_forward") as Vector3).normalized()
+				var jfwd := (-p_jedi.global_basis.z)
+				jfwd.y = 0.0
+				jfwd = jfwd.normalized()
+				if cfwd.dot(jfwd) < 0.95:
+					camera_aligned_all_runs = false
+
+		blvl.queue_free()
+		await _wait_frames(3)
+
+	var distinct_player_spawns := {}
+	for pid in player_spawn_ids:
+		distinct_player_spawns[pid] = true
+
+	_assert(battle_hides_dbg_btn, "Battle Mode PauseMenu keeps ExploreDebugButton hidden")
+	_assert(manifest_facing_ok and camera_aligned_all_runs,
+		"Jedi spawns face into Temple (+Z South / -X West) with CameraRig aligned & Troopers face North (-Z)",
+		"manifest=%s cam=%s" % [str(manifest_facing_ok), str(camera_aligned_all_runs)])
+	_assert(zero_dark_all_runs and unique_4_all_runs and no_back_to_back_repeat and distinct_player_spawns.size() >= 3,
+		"Across 6 Temple matches: 0 dark/Black-Vault Jedi spawns, 4 distinct spots/match, never repeats player spawn back-to-back",
+		"zero_dark=%s unique4=%s no_repeat=%s distinct=%d ids=%s" % [
+			str(zero_dark_all_runs), str(unique_4_all_runs), str(no_back_to_back_repeat),
+			distinct_player_spawns.size(), str(player_spawn_ids)
+		])
+
+	# 5. Venator Jedi spawns: bright non-dark & facing corrected into Bridge/Hangar/Reactor/Medbay
+	gc.set("active_map_id", "venator_hangar")
+	gc.set("game_mode", "battle")
+	var ven_ps := load("res://scenes/venator_arena.tscn") as PackedScene
+	var vlvl := ven_ps.instantiate() as Node3D
+	root.add_child(vlvl)
+	await _wait_frames(4)
+	var v_pool: Array = vlvl.call("get_bright_jedi_spawn_pool")
+	var v_facing_ok := v_pool.size() == 8
+	for vsp in v_pool:
+		var vsid := str(vsp.get("id", ""))
+		var vyaw := float(vsp.get("yaw", 0.0))
+		var vfwd := Vector3(-sin(vyaw), 0.0, -cos(vyaw))
+		var vpos: Vector3 = vsp["pos"] as Vector3
+		if bool(vlvl.call("is_position_in_dark_zone", vpos)):
+			v_facing_ok = false
+		if vsid in ["jedi_bridge_dais", "jedi_hangar_north_cat", "jedi_reactor_gallery_n"] and vfwd.z < 0.85:
+			v_facing_ok = false
+		if vsid in ["jedi_medbay_center", "jedi_detention_hall", "jedi_hangar_west_cat"] and vfwd.x < 0.85:
+			v_facing_ok = false
+	_assert(v_facing_ok,
+		"Venator Jedi spawn pool has 8 bright non-dark spawns all facing cleanly into Bridge/Hangar/Reactor/Medbay",
+		"pool=%d" % v_pool.size())
+	vlvl.queue_free()
+	await _wait_frames(3)
+
+	gc.set("active_map_id", prev_map)
+	gc.set("game_mode", prev_mode)
+	gc.set("match_mode", prev_match)
+	gc.set("preferred_team", prev_team)
+	gc.set("arena_size", prev_arena)
 
 
 func _wait_frames(n: int) -> void:

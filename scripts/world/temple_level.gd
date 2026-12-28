@@ -250,6 +250,11 @@ var force_laat_wave_in_headless: bool = false
 var force_opening_laat_in_headless: bool = false
 var _debug_jedi_actor: Node3D = null
 var _debug_trooper_actor: Node3D = null
+var _explore_spawned_units: Array[Node3D] = []
+var _explore_spawn_uid: int = 0
+var _explore_infinite_hp: bool = true
+var _last_match_jedi_spawn_ids: Array[String] = []
+static var _last_player_jedi_spawn_id: String = ""
 var _god_rays_root: Node3D = null
 var _god_ray_count: int = 0
 var _knightfall_ring_root: Node3D = null
@@ -342,6 +347,10 @@ func _get_laat_drop_zones() -> Array:
 
 func _get_explore_start_pos() -> Vector3:
 	return Vector3(0.0, 0.4, 8.0)
+
+
+func _get_explore_start_yaw() -> float:
+	return 0.0
 
 
 func _get_nav_fallback_bounds() -> PackedVector3Array:
@@ -495,7 +504,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if get_viewport() != null:
 				get_viewport().set_input_as_handled()
 			return
-	if GameConfig.is_debug_mode() and not GameConfig.gameplay_input_blocked and event.is_action_pressed("debug_swap_team"):
+	if GameConfig.is_sandbox_mode() and not GameConfig.gameplay_input_blocked and event.is_action_pressed("debug_swap_team"):
 		debug_toggle_player_team()
 		if get_viewport() != null:
 			get_viewport().set_input_as_handled()
@@ -1382,12 +1391,17 @@ func _parse_spawns(raw_list: Array, out_list: Array[Dictionary]) -> void:
 	for entry in raw_list:
 		if entry is Dictionary:
 			var yaw_val := deg_to_rad(float(entry["yaw_deg"])) if entry.has("yaw_deg") else float(entry.get("yaw", entry.get("rotation_y", 0.0)))
+			var idx_id := str(entry.get("id", "spawn_%d" % out_list.size()))
 			out_list.append({
+				"id": idx_id,
+				"zone": str(entry.get("zone", "")),
 				"pos": _parse_vec3(entry.get("pos", entry.get("position", [0.0, 0.1, 0.0]))),
 				"yaw": yaw_val,
 			})
 		else:
 			out_list.append({
+				"id": "spawn_%d" % out_list.size(),
+				"zone": "",
 				"pos": _parse_vec3(entry),
 				"yaw": 0.0,
 			})
@@ -1455,14 +1469,16 @@ func _build_fallback_layout_dict() -> Dictionary:
 		Vector3(13.0, 0.1, 42.0), Vector3(16.5, 0.1, 41.5), Vector3(20.0, 0.1, 41.0), Vector3(17.5, 0.1, 45.0),
 	]
 	for p in rows:
-		trooper_spawns.append({"pos": [p.x, p.y, p.z], "yaw": 180.0})
+		trooper_spawns.append({"pos": [p.x, p.y, p.z], "yaw": 0.0})
 
 	return {
 		"jedi_spawns": [
-			{"pos": [0.0, 0.4, -29.5], "yaw": 0.0},
-			{"pos": [32.8, 4.6, -8.2], "yaw": -PI * 0.5},
-			{"pos": [0.0, 1.2, -49.0], "yaw": 0.0},
-			{"pos": [-30.5, 0.1, -8.5], "yaw": PI * 0.5},
+			{"id": "jedi_grand_hall_dais", "zone": "grand_hall", "pos": [0.0, 0.4, -29.5], "yaw": PI},
+			{"id": "jedi_grand_hall_skybridge", "zone": "grand_hall", "pos": [0.0, 4.6, -13.0], "yaw": PI},
+			{"id": "jedi_archives_mezzanine", "zone": "archives", "pos": [32.8, 4.6, -8.2], "yaw": PI * 0.5},
+			{"id": "jedi_archives_hall", "zone": "archives", "pos": [36.2, 0.0, -3.2], "yaw": PI * 0.5},
+			{"id": "jedi_council_chamber", "zone": "council_chamber", "pos": [0.0, 1.2, -49.0], "yaw": PI},
+			{"id": "jedi_holomap_north", "zone": "map_room", "pos": [-34.0, 0.0, -13.5], "yaw": deg_to_rad(-140.0)},
 		],
 		"trooper_spawns": trooper_spawns,
 		"holomap_center": [-34.0, 1.35, -9.2],
@@ -3518,15 +3534,18 @@ func _update_mobile_arch_light_culling() -> void:
 func _start_explore_mode() -> void:
 	_clear_active_laats()
 	MatchManager.stop_match()
+	_explore_spawned_units.clear()
+	_explore_spawn_uid = 0
 	_player_team = GameConfig.preferred_team
 	var player_is_jedi := (_player_team == "jedi")
 	var start_pos := _get_explore_start_pos()
+	var start_yaw := _get_explore_start_yaw()
 	if player_is_jedi:
-		var p_jedi := _spawn_jedi(start_pos, 0.0, GameConfig.player_jedi_profile.duplicate(true), true, 1, 0, "Jedi_0")
+		var p_jedi := _spawn_jedi(start_pos, start_yaw, GameConfig.player_jedi_profile.duplicate(true), true, 1, 0, "Jedi_0")
 		if p_jedi != null:
 			_set_active_player(p_jedi, "jedi")
 	else:
-		var p_tr := _spawn_trooper(start_pos, 0.0, true, 1, 0, "Trooper_0", GameConfig.player_trooper_skin)
+		var p_tr := _spawn_trooper(start_pos, start_yaw, true, 1, 0, "Trooper_0", GameConfig.player_trooper_skin)
 		if p_tr != null:
 			_set_active_player(p_tr, "trooper")
 
@@ -3702,9 +3721,12 @@ func _align_character_camera_yaw(unit: Node3D, yaw_rad: float) -> void:
 			rig.call("_update_transforms", 0.0, true)
 
 
-## Instantly toggles player possession between the Hangar Debug Jedi and Clone Trooper (`Tab` / `D-Pad Left`).
+## Instantly toggles player possession between Jedi and Clone Trooper (`Tab` / `D-Pad Left` or Pause Menu).
+## Works in both Explore Sandbox Mode and legacy Hangar Debug Mode.
 ## Returns the newly controlled team ("jedi" or "trooper"), or "" if unavailable.
 func debug_toggle_player_team() -> String:
+	if GameConfig.is_explore_mode():
+		return explore_switch_player_team()
 	if not GameConfig.is_debug_mode():
 		return ""
 	var target: Node3D = _debug_trooper_actor if _player_team == "jedi" else _debug_jedi_actor
@@ -3769,6 +3791,286 @@ func debug_toggle_player_team() -> String:
 	_align_character_camera_yaw(target, target.rotation.y)
 	AudioManager.play_2d("saber_ignite" if target_team == "jedi" else "weapon_swap", -8.0)
 	return target_team
+
+
+# ------------------------------------------------------------------------------
+# Explore Mode Pause Debug & Spawn Sandbox API (v1.36.0)
+# ------------------------------------------------------------------------------
+
+func _prune_explore_spawned_units() -> void:
+	var live: Array[Node3D] = []
+	for u in _explore_spawned_units:
+		if is_instance_valid(u) and u.is_inside_tree():
+			live.append(u)
+	_explore_spawned_units = live
+
+
+func get_explore_spawned_count() -> int:
+	_prune_explore_spawned_units()
+	return _explore_spawned_units.size()
+
+
+func _compute_explore_spawn_ahead(dist: float = 5.5) -> Dictionary:
+	var origin := _get_explore_start_pos()
+	var fwd := Vector3(0.0, 0.0, -1.0)
+	if is_instance_valid(_player_node):
+		origin = _player_node.global_position
+		var rig := _player_node.get_node_or_null("CameraRig")
+		if rig != null and rig.has_method("get_flat_forward"):
+			fwd = rig.call("get_flat_forward") as Vector3
+		else:
+			fwd = -_player_node.global_basis.z
+		fwd.y = 0.0
+		if fwd.length_squared() < 0.001:
+			fwd = Vector3(0.0, 0.0, -1.0)
+		else:
+			fwd = fwd.normalized()
+
+	var right := Vector3(-fwd.z, 0.0, fwd.x).normalized()
+	var lane_idx := (_explore_spawn_uid % 3) - 1
+	var lateral := right * (float(lane_idx) * 1.45)
+	var desired := origin + fwd * dist + lateral
+
+	# Avoid spawning inside walls by raycasting from player chest to desired point
+	if is_inside_tree() and get_world_3d() != null and get_world_3d().direct_space_state != null:
+		var space := get_world_3d().direct_space_state
+		var wall_q := PhysicsRayQueryParameters3D.create(origin + Vector3(0.0, 1.15, 0.0), desired + Vector3(0.0, 1.15, 0.0), 1)
+		var wall_hit := space.intersect_ray(wall_q)
+		if not wall_hit.is_empty():
+			var hp := wall_hit["position"] as Vector3
+			var back := (hp - origin)
+			back.y = 0.0
+			var safe_d := maxf(2.0, back.length() - 1.05)
+			desired = origin + (back.normalized() if back.length_squared() > 0.001 else fwd) * safe_d
+			desired.y = origin.y
+		# Snap onto exact floor/catwalk height underneath the spawn point
+		var floor_q := PhysicsRayQueryParameters3D.create(desired + Vector3(0.0, 1.8, 0.0), desired + Vector3(0.0, -3.5, 0.0), 1)
+		var floor_hit := space.intersect_ray(floor_q)
+		if not floor_hit.is_empty():
+			desired.y = (floor_hit["position"] as Vector3).y + 0.05
+
+	var to_player := origin - desired
+	to_player.y = 0.0
+	var face_yaw := atan2(-to_player.x, -to_player.z) if to_player.length_squared() > 0.001 else atan2(fwd.x, fwd.z)
+	return {"pos": desired, "yaw": face_yaw}
+
+
+func explore_switch_player_team() -> String:
+	if not GameConfig.is_sandbox_mode():
+		return ""
+	if GameConfig.is_debug_mode():
+		return debug_toggle_player_team()
+	var target_team := "trooper" if _player_team == "jedi" else "jedi"
+	var spawn_pos := _get_explore_start_pos()
+	var spawn_yaw := _get_explore_start_yaw()
+	var saved_pitch := -0.14
+	var outgoing := _player_node
+	if is_instance_valid(outgoing):
+		spawn_pos = outgoing.global_position
+		spawn_yaw = outgoing.rotation.y
+		var out_rig := outgoing.get_node_or_null("CameraRig")
+		if out_rig != null:
+			if "yaw" in out_rig:
+				spawn_yaw = float(out_rig.get("yaw"))
+			if "pitch" in out_rig:
+				saved_pitch = float(out_rig.get("pitch"))
+		var fs: Variant = outgoing.get("force") if "force" in outgoing else outgoing.get_node_or_null("ForceSystem")
+		if fs != null and is_instance_valid(fs) and fs.has_method("cancel_all"):
+			fs.call("cancel_all")
+		if outgoing.has_method("set_first_person"):
+			outgoing.call("set_first_person", false)
+		_set_character_camera_active(outgoing, false)
+		_jedi_nodes.erase(outgoing)
+		_trooper_nodes.erase(outgoing)
+		if outgoing is CollisionObject3D:
+			(outgoing as CollisionObject3D).collision_layer = 0
+			(outgoing as CollisionObject3D).collision_mask = 0
+		outgoing.global_position = Vector3(0.0, -250.0, 0.0)
+		outgoing.queue_free()
+		_player_node = null
+
+	_explore_spawn_uid += 1
+	var new_unit: Node3D = null
+	if target_team == "jedi":
+		new_unit = _spawn_jedi(spawn_pos, spawn_yaw, GameConfig.player_jedi_profile.duplicate(true), true, 1, 0, "ExploreJedi_Player_%d" % _explore_spawn_uid)
+	else:
+		new_unit = _spawn_trooper(spawn_pos, spawn_yaw, true, 1, 0, "ExploreTrooper_Player_%d" % _explore_spawn_uid, GameConfig.player_trooper_skin)
+	if new_unit == null:
+		return ""
+	_set_active_player(new_unit, target_team)
+	var new_rig := new_unit.get_node_or_null("CameraRig")
+	if new_rig != null and new_rig.has_method("set_yaw_pitch"):
+		new_rig.call("set_yaw_pitch", spawn_yaw, saved_pitch)
+		if new_rig.has_method("_update_transforms"):
+			new_rig.call("_update_transforms", 0.0, true)
+	AudioManager.play_2d("saber_ignite" if target_team == "jedi" else "weapon_swap", -8.0)
+	return target_team
+
+
+func explore_spawn_trooper(with_ai: bool = false, infinite_hp: bool = true) -> Node3D:
+	if not GameConfig.is_sandbox_mode() or _trooper_scene == null:
+		return null
+	_prune_explore_spawned_units()
+	var spot := _compute_explore_spawn_ahead(7.0 if with_ai else 5.2)
+	_explore_spawn_uid += 1
+	var tr := _trooper_scene.instantiate() as Node3D
+	if tr == null:
+		return null
+	tr.name = "SandboxTrooper_%s_%d" % ["AI" if with_ai else "Dummy", _explore_spawn_uid]
+	var clone_prof := GameConfig.get_map_npc_clone_profile(_get_map_id())
+	_preconfigure_character(tr, "trooper", false, false, 0, "standard_501st", clone_prof)
+	if "is_peaceful_npc" in tr:
+		tr.set("is_peaceful_npc", false)
+	tr.set("infinite_health", infinite_hp)
+	_actors_root.add_child(tr)
+	tr.global_position = spot["pos"] as Vector3
+	tr.rotation.y = float(spot["yaw"])
+	tr.add_to_group("trooper")
+	tr.add_to_group("troopers")
+	tr.add_to_group("character")
+	tr.add_to_group("characters")
+	_postconfigure_character(tr, false, false)
+	if with_ai:
+		_attach_ai(tr, _trooper_ai_script, "TrooperAI")
+	_trooper_nodes.append(tr)
+	_explore_spawned_units.append(tr)
+	AudioManager.play_2d("weapon_swap", -10.0)
+	return tr
+
+
+func explore_spawn_jedi(infinite_hp: bool = true) -> Node3D:
+	if not GameConfig.is_sandbox_mode() or _jedi_scene == null:
+		return null
+	_prune_explore_spawned_units()
+	var spot := _compute_explore_spawn_ahead(5.5)
+	_explore_spawn_uid += 1
+	var prof := GameConfig.generate_random_jedi_profile(_rng, false)
+	var j := _jedi_scene.instantiate() as Node3D
+	if j == null:
+		return null
+	j.name = "SandboxJedi_%d" % _explore_spawn_uid
+	_preconfigure_character(j, "jedi", false, false, 0)
+	if "is_peaceful_npc" in j:
+		j.set("is_peaceful_npc", false)
+	if "ignite_on_spawn" in j:
+		j.set("ignite_on_spawn", true)
+	if "jedi_profile" in j:
+		j.set("jedi_profile", prof)
+	if "profile" in j:
+		j.set("profile", prof)
+	j.set("infinite_health", infinite_hp)
+	_actors_root.add_child(j)
+	j.global_position = spot["pos"] as Vector3
+	j.rotation.y = float(spot["yaw"])
+	j.add_to_group("jedi")
+	j.add_to_group("character")
+	j.add_to_group("characters")
+	_postconfigure_character(j, false, false)
+	_apply_jedi_profile(j, prof)
+	_jedi_nodes.append(j)
+	_explore_spawned_units.append(j)
+	AudioManager.play_2d("saber_ignite", -10.0)
+	return j
+
+
+func explore_set_spawned_infinite_hp(enabled: bool) -> void:
+	_explore_infinite_hp = enabled
+	_prune_explore_spawned_units()
+	for u in _explore_spawned_units:
+		if "infinite_health" in u:
+			u.set("infinite_health", enabled)
+		if enabled and "max_health" in u and "health" in u and not bool(u.get("is_dead")):
+			u.set("health", float(u.get("max_health")))
+	if GameConfig.is_debug_mode():
+		for u in _jedi_nodes + _trooper_nodes:
+			if is_instance_valid(u) and u != _player_node and "infinite_health" in u:
+				u.set("infinite_health", enabled)
+
+
+func explore_refill_player() -> void:
+	if not is_instance_valid(_player_node):
+		return
+	if _player_node.has_method("force_recover_upright"):
+		_player_node.call("force_recover_upright")
+	if "is_dead" in _player_node:
+		_player_node.set("is_dead", false)
+	if "max_health" in _player_node and "health" in _player_node:
+		var mh := float(_player_node.get("max_health"))
+		_player_node.set("health", mh)
+		if _player_node.has_signal("health_changed"):
+			_player_node.emit_signal("health_changed", mh, mh)
+	var fs: Variant = _player_node.get("force") if "force" in _player_node else _player_node.get_node_or_null("ForceSystem")
+	if fs != null and is_instance_valid(fs):
+		if fs.has_method("restore_energy"):
+			fs.call("restore_energy", 100.0)
+		elif "force_energy" in fs:
+			fs.set("force_energy", 100.0)
+	_player_was_dead = false
+	AudioManager.play_2d("saber_ignite", -12.0)
+
+
+func explore_clear_spawned_units() -> int:
+	_prune_explore_spawned_units()
+	var count := _explore_spawned_units.size()
+	for u in _explore_spawned_units:
+		_jedi_nodes.erase(u)
+		_trooper_nodes.erase(u)
+		if is_instance_valid(u):
+			u.queue_free()
+	_explore_spawned_units.clear()
+	return count
+
+
+static func reset_last_player_jedi_spawn_id() -> void:
+	_last_player_jedi_spawn_id = ""
+
+
+func get_last_match_jedi_spawn_ids() -> Array[String]:
+	return _last_match_jedi_spawn_ids.duplicate()
+
+
+## Returns all bright, well-lit, non-dark Jedi spawn points for the active map.
+## Guarantees zero spawns inside dark_stealth_zones, black_vault_zones, or subterranean rooms (Y < -0.5).
+func get_bright_jedi_spawn_pool() -> Array[Dictionary]:
+	var pool: Array[Dictionary] = []
+	var compact_temple := (_get_map_id() == "coruscant_temple" and GameConfig.is_compact_temple_arena())
+	for sp in _jedi_spawns:
+		var pos: Vector3 = sp["pos"] as Vector3
+		if pos.y < -0.5:
+			continue
+		if is_position_in_dark_zone(pos) or is_position_in_black_vault(pos):
+			continue
+		if compact_temple and not _is_compact_core_pos(pos):
+			continue
+		pool.append(sp)
+	if pool.is_empty():
+		if _get_map_id() == "venator_hangar":
+			pool.append({"id": "jedi_bridge_dais", "zone": "bridge_command", "pos": Vector3(0.0, 5.4, -52.5), "yaw": PI})
+		else:
+			pool.append({"id": "jedi_grand_hall_dais", "zone": "grand_hall", "pos": Vector3(0.0, 0.4, -29.5), "yaw": PI})
+	return pool
+
+
+func _select_randomized_jedi_match_spawns(count: int) -> Array[Dictionary]:
+	var pool := get_bright_jedi_spawn_pool()
+	# Fisher-Yates shuffle for genuine per-match variety across all bright wings
+	for idx in range(pool.size() - 1, 0, -1):
+		var j_idx := _rng.randi_range(0, idx)
+		var tmp: Dictionary = pool[idx]
+		pool[idx] = pool[j_idx]
+		pool[j_idx] = tmp
+	# Guarantee the local player's spawn (slot 0) never repeats back-to-back across matches
+	if pool.size() > 1 and not _last_player_jedi_spawn_id.is_empty():
+		if str(pool[0].get("id", "")) == _last_player_jedi_spawn_id:
+			var alt := _rng.randi_range(1, pool.size() - 1)
+			var swap_tmp: Dictionary = pool[0]
+			pool[0] = pool[alt]
+			pool[alt] = swap_tmp
+	_last_player_jedi_spawn_id = str(pool[0].get("id", ""))
+	var selected: Array[Dictionary] = []
+	for i in count:
+		selected.append(_get_spawn_entry(pool, i, Vector3(float(i - 1) * 3.0, 0.4, -12.0)))
+	return selected
 
 
 func _spawn_parked_explore_laat() -> void:
@@ -3856,6 +4158,9 @@ func _start_new_match() -> void:
 	BattleDirectorScript.reset()
 	_jedi_nodes.clear()
 	_trooper_nodes.clear()
+	_explore_spawned_units.clear()
+	_explore_spawn_uid = 0
+	_last_match_jedi_spawn_ids.clear()
 	_char_mesh_cache.clear()
 	_peer_assigned_actor.clear()
 	_next_respawn_uid = 0
@@ -3894,9 +4199,11 @@ func _start_new_match() -> void:
 		"yellow",
 		"white",
 	]
+	var jedi_match_spawns := _select_randomized_jedi_match_spawns(GameConfig.TOTAL_JEDI_SLOTS)
 	for i in GameConfig.TOTAL_JEDI_SLOTS:
 		var is_local_player := player_is_jedi and i == 0
-		var spawn_data := _get_spawn_entry(_jedi_spawns, i, Vector3(float(i - 1) * 3.0, 0.1, -6.0))
+		var spawn_data: Dictionary = jedi_match_spawns[i]
+		_last_match_jedi_spawn_ids.append(str(spawn_data.get("id", "jedi_spawn_%d" % i)))
 		var profile: Dictionary = GameConfig.player_jedi_profile.duplicate(true) if is_local_player else GameConfig.generate_random_jedi_profile(_rng, GameConfig.npc_jedi_no_robes)
 		if not is_local_player:
 			profile["blade_color"] = slot_blade_colors[i % slot_blade_colors.size()]
@@ -4194,6 +4501,9 @@ func _rpc_receive_match_snapshot(match_state: Dictionary, actors_arr: Array) -> 
 		child.queue_free()
 	_jedi_nodes.clear()
 	_trooper_nodes.clear()
+	_explore_spawned_units.clear()
+	_explore_spawn_uid = 0
+	_last_match_jedi_spawn_ids.clear()
 	_char_mesh_cache.clear()
 	_player_node = null
 	_player_was_dead = false
@@ -4415,7 +4725,7 @@ func _get_spawn_entry(spawns: Array[Dictionary], index: int, fallback_pos: Vecto
 	if lap > 0:
 		var angle := float(index) * 1.15
 		pos += Vector3(cos(angle) * 1.6 * float(lap), 0.0, sin(angle) * 1.6 * float(lap))
-	return {"pos": pos, "yaw": float(base.get("yaw", 0.0))}
+	return {"id": str(base.get("id", "spawn_%d" % index)), "zone": str(base.get("zone", "")), "pos": pos, "yaw": float(base.get("yaw", 0.0))}
 
 
 func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_unit: bool, peer_id: int, slot_idx: int, forced_name: String = "") -> Node3D:
@@ -4445,6 +4755,8 @@ func _spawn_jedi(spawn_pos: Vector3, yaw: float, profile: Dictionary, is_human_u
 	jedi.add_to_group("characters")
 
 	_postconfigure_character(jedi, is_human_unit, is_local_unit)
+	if is_local_unit:
+		_align_character_camera_yaw(jedi, yaw)
 	_apply_jedi_profile(jedi, profile)
 	if jedi.has_signal("died") and not jedi.is_connected("died", _on_actor_died):
 		jedi.connect("died", _on_actor_died)
@@ -4482,6 +4794,8 @@ func _spawn_trooper(spawn_pos: Vector3, yaw: float, is_human_unit: bool, peer_id
 	trooper.add_to_group("characters")
 
 	_postconfigure_character(trooper, is_human_unit, is_local_unit)
+	if is_local_unit:
+		_align_character_camera_yaw(trooper, yaw)
 	if trooper.has_signal("died") and not trooper.is_connected("died", _on_actor_died):
 		trooper.connect("died", _on_actor_died)
 
@@ -4614,6 +4928,7 @@ func _set_active_player(unit: Node3D, team_name: String) -> void:
 	_player_team = team_name
 	_player_was_dead = false
 	_set_character_camera_active(unit, true)
+	_align_character_camera_yaw(unit, unit.rotation.y)
 	if team_name == "trooper" and not XRManager.is_vr_active() and unit.has_method("set_first_person"):
 		unit.call("set_first_person", bool(GameConfig.trooper_first_person))
 
@@ -4633,6 +4948,10 @@ func _set_active_player(unit: Node3D, team_name: String) -> void:
 
 
 func _monitor_player_vitality() -> void:
+	if GameConfig.is_explore_mode():
+		if is_instance_valid(_player_node) and not _is_character_alive(_player_node):
+			explore_refill_player()
+		return
 	if GameConfig.is_sandbox_mode() or not MatchManager.match_active:
 		return
 	if _player_was_dead:
@@ -4692,29 +5011,7 @@ func _is_compact_core_pos(pos: Vector3) -> bool:
 
 
 func _pick_safe_jedi_spawn() -> Dictionary:
-	var candidates: Array[Dictionary] = []
-	for sp in _jedi_spawns:
-		candidates.append(sp)
-	# Include Grand Hall Skybridges & interior sanctuaries across Temple wings
-	var extras: Array[Dictionary] = [
-		{"pos": Vector3(0.0, 1.2, -52.0), "yaw": 0.0},        # High Council Chamber
-		{"pos": Vector3(0.0, 4.6, -13.0), "yaw": 0.0},        # Grand Hall North Skybridge
-		{"pos": Vector3(36.0, 4.6, -7.5), "yaw": -PI * 0.5},  # Archives Mezzanine
-		{"pos": Vector3(-34.0, 0.1, -9.0), "yaw": PI * 0.5},  # Map Room
-	]
-	if not GameConfig.is_compact_temple_arena():
-		extras.append({"pos": Vector3(-56.0, 0.1, -14.0), "yaw": 0.0})      # West Sanctum
-		extras.append({"pos": Vector3(-52.0, -6.7, 6.0), "yaw": 0.0})       # Black Vault
-		extras.append({"pos": Vector3(82.0, 4.6, -10.0), "yaw": -PI * 0.5}) # Starfighter Hangar Mezzanine
-	for extra in extras:
-		candidates.append(extra)
-	if GameConfig.is_compact_temple_arena():
-		var core_only: Array[Dictionary] = []
-		for c in candidates:
-			if _is_compact_core_pos(c["pos"] as Vector3):
-				core_only.append(c)
-		if not core_only.is_empty():
-			candidates = core_only
+	var candidates: Array[Dictionary] = get_bright_jedi_spawn_pool()
 	var troopers := get_trooper_nodes()
 	if troopers.is_empty():
 		return candidates[_rng.randi_range(0, candidates.size() - 1)]
@@ -5507,8 +5804,11 @@ func _tick_cinematic_intro(delta: float) -> void:
 	var p2 := Vector3(0.0, 3.8, 12.0)
 	var look_target := Vector3(0.0, 4.5, 0.0)
 	if is_instance_valid(_player_node):
-		p2 = _player_node.global_position + Vector3(0.0, 2.2, 4.2)
-		look_target = _player_node.global_position + Vector3(0.0, 1.4, 0.0)
+		var pfwd := -_player_node.global_basis.z
+		pfwd.y = 0.0
+		pfwd = pfwd.normalized() if pfwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+		p2 = _player_node.global_position - pfwd * 4.2 + Vector3(0.0, 2.2, 0.0)
+		look_target = _player_node.global_position + Vector3(0.0, 1.4, 0.0) + pfwd * 2.0
 	var q0 := p0.lerp(p1, ease_u)
 	var q1 := p1.lerp(p2, ease_u)
 	var cam_pos := q0.lerp(q1, ease_u)
@@ -5530,6 +5830,7 @@ func _stop_cinematic_intro() -> void:
 	_intro_cam = null
 	if is_instance_valid(_player_node) and not XRManager.is_vr_active():
 		_set_character_camera_active(_player_node, true)
+		_align_character_camera_yaw(_player_node, _player_node.rotation.y)
 
 
 func _trigger_final_killcam_slowmo() -> void:

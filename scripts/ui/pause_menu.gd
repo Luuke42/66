@@ -23,9 +23,11 @@ var _backdrop: ColorRect
 var _menu_card: PanelContainer
 var _controls_card: PanelContainer
 var _settings_card: PanelContainer
+var _explore_debug_card: PanelContainer
 var _customizer_overlay: Control = null
 
 var _btn_resume: Button
+var _btn_explore_debug: Button
 var _btn_customize: Button
 var _btn_settings: Button
 var _btn_controls: Button
@@ -33,6 +35,16 @@ var _btn_main_menu: Button
 var _btn_quit: Button
 var _btn_controls_back: Button
 var _btn_settings_back: Button
+var _btn_debug_back: Button
+var _btn_dbg_switch_team: Button
+var _btn_dbg_spawn_dummy: Button
+var _btn_dbg_spawn_combat: Button
+var _btn_dbg_spawn_jedi: Button
+var _btn_dbg_toggle_immortal: Button
+var _btn_dbg_refill: Button
+var _btn_dbg_clear: Button
+var _lbl_dbg_status: Label
+var _explore_infinite_hp: bool = true
 var _lbl_controls_match_note: Label
 var _set_opt_diff: OptionButton
 var _set_opt_qual: OptionButton
@@ -154,7 +166,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Let customizer handle Escape/Options save-and-close
 		return
 
-	if _is_open and (_controls_card.visible or (is_instance_valid(_settings_card) and _settings_card.visible)):
+	if _is_open and (_controls_card.visible or (is_instance_valid(_settings_card) and _settings_card.visible) or (is_instance_valid(_explore_debug_card) and _explore_debug_card.visible)):
 		if _controls_card.visible and _controls_rebind_panel != null and _controls_rebind_panel.is_capturing():
 			_controls_rebind_panel.cancel_capture()
 			get_viewport().set_input_as_handled()
@@ -188,7 +200,7 @@ func open_pause() -> void:
 		if GameConfig.is_debug_mode():
 			_lbl_controls_match_note.text = "\nDebug Hangar Sandbox:\n• Starfighter Hangar test bay with 3 infinite-health 501st Clones + 1 sparring Jedi for Force powers & animations.\n• Press Tab (or D-Pad Left / Select on controller) anytime to switch instantaneously between Jedi and Clone Trooper."
 		elif GameConfig.is_explore_mode():
-			_lbl_controls_match_note.text = "\nExplore Mode:\n• Peaceful walkthrough of the expanded Coruscant Jedi Temple (no hostile enemies).\n• Press T (or D-Pad Up for Jedi / Triangle for Trooper) to toggle Lightsaber or Flashlight.\n• Descend into the West Sanctum or SW Shadow Gallery to discover the pitch-black Black Vault."
+			_lbl_controls_match_note.text = "\nExplore Sandbox Mode:\n• Open 'Spawn & Debug Sandbox' in the Pause Menu anytime to switch between Jedi and Clone Trooper, spawn dummy/combat Troopers or sparring Jedi, toggle infinite HP, or clear spawns.\n• Press Tab (or D-Pad Left) anytime to swap teams live."
 		else:
 			_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_show_main_pause_card()
@@ -252,6 +264,7 @@ func _build_ui() -> void:
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 
 	_build_pause_card()
+	_build_explore_debug_card()
 	_build_settings_card()
 	_build_controls_reference_card()
 
@@ -298,6 +311,12 @@ func _build_pause_card() -> void:
 	_btn_resume = _make_menu_btn("Resume", COL_GOLD)
 	_btn_resume.pressed.connect(close_pause)
 	vbox.add_child(_btn_resume)
+
+	_btn_explore_debug = _make_menu_btn("Spawn & Debug Sandbox", COL_GOLD)
+	_btn_explore_debug.name = "ExploreDebugButton"
+	_btn_explore_debug.visible = false
+	_btn_explore_debug.pressed.connect(_show_explore_debug_card)
+	vbox.add_child(_btn_explore_debug)
 
 	_btn_customize = _make_menu_btn("Customize Appearance", COL_CYAN)
 	_btn_customize.pressed.connect(_on_customize_pressed)
@@ -521,6 +540,10 @@ func _show_main_pause_card() -> void:
 	_controls_card.visible = false
 	if is_instance_valid(_settings_card):
 		_settings_card.visible = false
+	if is_instance_valid(_explore_debug_card):
+		_explore_debug_card.visible = false
+	if is_instance_valid(_btn_explore_debug):
+		_btn_explore_debug.visible = GameConfig.is_explore_mode() or GameConfig.is_debug_mode()
 	if _vr_box != null:
 		_vr_box.visible = XRManager.is_vr_active()
 		_refresh_vr_settings_ui()
@@ -528,9 +551,168 @@ func _show_main_pause_card() -> void:
 		_btn_resume.grab_focus()
 
 
+func show_explore_debug_card() -> void:
+	_show_explore_debug_card()
+
+
+func _show_explore_debug_card() -> void:
+	_menu_card.visible = false
+	_controls_card.visible = false
+	if is_instance_valid(_settings_card):
+		_settings_card.visible = false
+	if is_instance_valid(_explore_debug_card):
+		_refresh_explore_debug_ui()
+		_explore_debug_card.visible = true
+	if is_instance_valid(_btn_dbg_switch_team):
+		_btn_dbg_switch_team.grab_focus()
+
+
+func _get_active_level() -> Node:
+	var tree := get_tree()
+	return tree.get_first_node_in_group("temple_level") if tree != null else null
+
+
+func _refresh_explore_debug_ui(status_msg: String = "") -> void:
+	var lvl := _get_active_level()
+	var team := str(lvl.get("_player_team")) if (lvl != null and "_player_team" in lvl) else GameConfig.preferred_team
+	var spawn_cnt := int(lvl.call("get_explore_spawned_count")) if (lvl != null and lvl.has_method("get_explore_spawned_count")) else 0
+	if is_instance_valid(_btn_dbg_switch_team):
+		_btn_dbg_switch_team.text = "Switch Team  →  Clone Trooper" if team == "jedi" else "Switch Team  →  Jedi Knight"
+	if is_instance_valid(_btn_dbg_toggle_immortal):
+		_btn_dbg_toggle_immortal.text = "Target Health:  %s" % ("INFINITE HP" if _explore_infinite_hp else "NORMAL HP")
+	if is_instance_valid(_btn_dbg_clear):
+		_btn_dbg_clear.text = "Clear Spawned Units (%d)" % spawn_cnt
+	if is_instance_valid(_lbl_dbg_status):
+		if not status_msg.is_empty():
+			_lbl_dbg_status.text = status_msg
+		else:
+			_lbl_dbg_status.text = "Playing as %s   ·   %d sandbox unit(s) spawned" % [
+				"Jedi Knight" if team == "jedi" else "Clone Trooper",
+				spawn_cnt,
+			]
+
+
+func _build_explore_debug_card() -> void:
+	_explore_debug_card = PanelContainer.new()
+	_explore_debug_card.name = "ExploreDebugCard"
+	_explore_debug_card.visible = false
+	_explore_debug_card.set_anchors_preset(Control.PRESET_CENTER)
+	_explore_debug_card.offset_left = -265.0
+	_explore_debug_card.offset_right = 265.0
+	_explore_debug_card.offset_top = -280.0
+	_explore_debug_card.offset_bottom = 280.0
+	_explore_debug_card.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL, COL_GOLD, 3))
+	_backdrop.add_child(_explore_debug_card)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 9)
+	_explore_debug_card.add_child(outer)
+
+	var head := HBoxContainer.new()
+	outer.add_child(head)
+	var title := Label.new()
+	title.text = "EXPLORE SANDBOX  ·  SPAWN & DEBUG"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", COL_GOLD)
+	head.add_child(title)
+	_btn_debug_back = _make_menu_btn("Back", COL_CYAN)
+	_btn_debug_back.custom_minimum_size = Vector2(96, 32)
+	_btn_debug_back.pressed.connect(_show_main_pause_card)
+	head.add_child(_btn_debug_back)
+
+	_lbl_dbg_status = Label.new()
+	_lbl_dbg_status.name = "ExploreDebugStatusLabel"
+	_lbl_dbg_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_dbg_status.add_theme_font_size_override("font_size", 12)
+	_lbl_dbg_status.add_theme_color_override("font_color", COL_CYAN)
+	outer.add_child(_lbl_dbg_status)
+
+	outer.add_child(_make_divider())
+
+	_btn_dbg_switch_team = _make_menu_btn("Switch Team  →  Clone Trooper", COL_GOLD)
+	_btn_dbg_switch_team.name = "DebugSwitchTeamButton"
+	_btn_dbg_switch_team.pressed.connect(func():
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_switch_player_team"):
+			var nt := str(lvl.call("explore_switch_player_team"))
+			_refresh_explore_debug_ui("Switched to %s" % ("Clone Trooper" if nt == "trooper" else "Jedi Knight"))
+	)
+	outer.add_child(_btn_dbg_switch_team)
+
+	_btn_dbg_spawn_dummy = _make_menu_btn("+ Spawn Dummy Trooper (Force / Combo Target)", COL_CYAN)
+	_btn_dbg_spawn_dummy.name = "DebugSpawnDummyTrooperButton"
+	_btn_dbg_spawn_dummy.pressed.connect(func():
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_spawn_trooper"):
+			var u: Node3D = lvl.call("explore_spawn_trooper", false, _explore_infinite_hp) as Node3D
+			_refresh_explore_debug_ui("Spawned Dummy Clone Trooper ahead" if u != null else "Spawn failed")
+	)
+	outer.add_child(_btn_dbg_spawn_dummy)
+
+	_btn_dbg_spawn_combat = _make_menu_btn("+ Spawn Combat Trooper (Fires Blasters)", COL_BLUE_501)
+	_btn_dbg_spawn_combat.name = "DebugSpawnCombatTrooperButton"
+	_btn_dbg_spawn_combat.pressed.connect(func():
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_spawn_trooper"):
+			var u: Node3D = lvl.call("explore_spawn_trooper", true, _explore_infinite_hp) as Node3D
+			_refresh_explore_debug_ui("Spawned Active Combat Trooper ahead" if u != null else "Spawn failed")
+	)
+	outer.add_child(_btn_dbg_spawn_combat)
+
+	_btn_dbg_spawn_jedi = _make_menu_btn("+ Spawn Sparring Jedi", COL_CYAN)
+	_btn_dbg_spawn_jedi.name = "DebugSpawnJediButton"
+	_btn_dbg_spawn_jedi.pressed.connect(func():
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_spawn_jedi"):
+			var u: Node3D = lvl.call("explore_spawn_jedi", _explore_infinite_hp) as Node3D
+			_refresh_explore_debug_ui("Spawned Sparring Jedi ahead" if u != null else "Spawn failed")
+	)
+	outer.add_child(_btn_dbg_spawn_jedi)
+
+	outer.add_child(_make_divider())
+
+	_btn_dbg_toggle_immortal = _make_menu_btn("Target Health:  INFINITE HP", COL_GOLD_DIM)
+	_btn_dbg_toggle_immortal.name = "DebugToggleImmortalButton"
+	_btn_dbg_toggle_immortal.pressed.connect(func():
+		_explore_infinite_hp = not _explore_infinite_hp
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_set_spawned_infinite_hp"):
+			lvl.call("explore_set_spawned_infinite_hp", _explore_infinite_hp)
+		_refresh_explore_debug_ui("Spawned targets set to %s" % ("Infinite HP" if _explore_infinite_hp else "Normal HP"))
+	)
+	outer.add_child(_btn_dbg_toggle_immortal)
+
+	_btn_dbg_refill = _make_menu_btn("Refill Player HP & Force", COL_CYAN)
+	_btn_dbg_refill.name = "DebugRefillButton"
+	_btn_dbg_refill.pressed.connect(func():
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_refill_player"):
+			lvl.call("explore_refill_player")
+		_refresh_explore_debug_ui("Restored full HP & Force energy")
+	)
+	outer.add_child(_btn_dbg_refill)
+
+	_btn_dbg_clear = _make_menu_btn("Clear Spawned Units (0)", Color(0.86, 0.34, 0.24, 0.92))
+	_btn_dbg_clear.name = "DebugClearSpawnedButton"
+	_btn_dbg_clear.pressed.connect(func():
+		var lvl := _get_active_level()
+		if lvl != null and lvl.has_method("explore_clear_spawned_units"):
+			var removed := int(lvl.call("explore_clear_spawned_units"))
+			_refresh_explore_debug_ui("Cleared %d sandbox unit(s)" % removed)
+	)
+	outer.add_child(_btn_dbg_clear)
+
+	var resume_btn := _make_menu_btn("Resume Game", COL_GOLD)
+	resume_btn.pressed.connect(close_pause)
+	outer.add_child(resume_btn)
+
+
 func _show_settings_card() -> void:
 	_menu_card.visible = false
 	_controls_card.visible = false
+	if is_instance_valid(_explore_debug_card):
+		_explore_debug_card.visible = false
 	if is_instance_valid(_settings_card):
 		_refresh_settings_ui()
 		_settings_card.visible = true
@@ -877,6 +1059,8 @@ func _show_controls_card() -> void:
 	_menu_card.visible = false
 	if is_instance_valid(_settings_card):
 		_settings_card.visible = false
+	if is_instance_valid(_explore_debug_card):
+		_explore_debug_card.visible = false
 	if is_instance_valid(_lbl_controls_match_note):
 		_lbl_controls_match_note.text = "Match Rules: 4 Jedi vs %d 501st Clone Troopers · First to %d kills" % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
 	_controls_card.visible = true
@@ -895,6 +1079,10 @@ func _on_customize_pressed() -> void:
 	_close_customizer_overlay()
 	_menu_card.visible = false
 	_controls_card.visible = false
+	if is_instance_valid(_settings_card):
+		_settings_card.visible = false
+	if is_instance_valid(_explore_debug_card):
+		_explore_debug_card.visible = false
 
 	_customizer_overlay = packed.instantiate() as Control
 	_customizer_overlay.process_mode = Node.PROCESS_MODE_ALWAYS

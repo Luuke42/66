@@ -2,7 +2,17 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.35.0`
+**Current Version:** `1.36.0`
+
+## Highlights in `v1.36.0`
+
+- **Streamlined Main Menu, Prominent Level Selection & Explore Pause Debug/Spawn Sandbox (`main_menu.gd`, `pause_menu.gd`, `temple_level.gd`):**
+  - Removed the standalone `DEBUG HANGAR` entry from the Main Menu (`PLAY · SELECT MODE` now presents only `SINGLEPLAYER`, `MULTIPLAYER`, and `EXPLORE`).
+  - Promoted `MapSelectButton` (`MAP: CORUSCANT — JEDI TEMPLE ◀ ▶` / `VENATOR-CLASS STAR DESTROYER`) to the very top of `ChooseSidePage` (focused by default across Singleplayer, Multiplayer, and Explore).
+  - Built a full **Explore Sandbox · Spawn & Debug** panel inside the Explore Mode Pause Menu (`PauseMenu` → `Spawn & Debug Sandbox`, works on both Coruscant Jedi Temple and Venator Star Destroyer): instant in-place team switching (`Jedi Knight ↔ Clone Trooper`, also via `Tab` / `D-Pad Left`), `+ Spawn Dummy Trooper (Force / Combo Target)`, `+ Spawn Combat Trooper (Fires Blasters)`, `+ Spawn Sparring Jedi`, `Target Health: INFINITE HP / NORMAL HP` toggle, `Refill Player HP & Force`, and `Clear Spawned Units`, plus Explore auto-revive so sandbox play never soft-locks.
+- **Fixed 180°-Inverted Jedi & Trooper Spawn Facing + Randomized Bright Jedi Temple Spawns (`temple_level.gd`, `temple_layout.json`, `venator_layout.json`, `build_temple_map.py`, `build_venator_map.py`):**
+  - Corrected all authored Jedi & Trooper spawn `yaw_deg` values across both Coruscant Jedi Temple and Venator-Class Star Destroyer to match Godot's canonical `-global_basis.z` forward direction (Jedi now spawn facing straight down the Grand Hall / inward toward the approaching 501st instead of facing the back wall; Troopers face straight into the Temple / Hangar), immediately aligned `CameraRig` yaw on spawn, team-swap, and cinematic intro handoff, and aligned the intro camera swoop behind the player's true forward vector.
+  - Replaced Coruscant Temple's static 4-spot Jedi spawn list (which repeated the Grand Hall Dais for the player every match and included dark stealth / Black Vault coordinates) with **12 distinct well-lit Temple locations** (9 compact core + 3 full-arena wings, strictly filtered against `dark_stealth_zones`, `black_vault_zones`, and `Y < -0.5` for both match start and Jedi reinforcement respawns) shuffled per match with a strict anti-repeat guard so every match spawns the player Jedi at a different bright location.
 
 ## Highlights in `v1.35.0`
 
