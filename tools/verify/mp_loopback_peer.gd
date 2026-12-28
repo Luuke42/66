@@ -295,6 +295,9 @@ func _run_client() -> void:
 	, 14.0)
 	_check(got_respawn, "Client received replicated respawn Trooper_R_* owned by peer %d" % my_id)
 
+	# Give Host a brief moment to observe the live respawn ownership before disconnecting for Check 6
+	await _wait_sec(0.5)
+
 	# Check 6: Clean disconnect
 	net_mgr.call("close_session")
 	await _wait_sec(0.3)

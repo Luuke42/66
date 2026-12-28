@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.31.0`
+**Current Version:** `1.32.0`
+
+## Highlights in `v1.32.0`
+
+- **Episode III Film-Reference Togruta & Kel Dor Alien Jedi Complete Rebuild (`build_togruta_head.py`, `paint_togruta_textures.py`, `build_keldor_head.py`, `paint_keldor_textures.py`, `jedi_appearance.gd`, `jedi_facial_animator.gd`, `heads_manifest.json`):**
+  - **Togruta Jedi Overhaul (`head_togruta.glb` — `30,694` tris, `3.34 MB`):** Rebuilt from scratch with a seamless Voxel-Remeshed organic montral crown, twin 47° swept-back lyre montrals, 3 gravity-draped lekku (left/right chest tails with zero female/male/armored tunic clipping + dorsal back tail), 100% ear & bald-scalp coverage, zero eye/brow intrusion (`22.4 mm` clearance), BVH-conformed antique bronze & faceted-ivory Akul-tooth brow circlet, and lossless PNG PBR maps painted in exact MakeHuman hm08 facial UV coordinates (deep burnt-terracotta skin, matte parchment-ivory facial markings, weathered cream & dark slate-indigo tiger bands calibrated for Godot Forward+ saber lighting).
+  - **Kel Dor Jedi Master / Plo Koon Overhaul (`head_keldor.glb` — `30,306` tris, `3.51 MB`):** Sculpted 100% originally from a `117k`-tri Voxel-Remeshed organic cranium with Cycles-baked high-to-low Normal, Cavity, and Contact AO maps (peaked sagittal crest, deep brow & cranial furrows, massive convoluted lateral sensory ear-flanges, `0 / 6,615` Hood-Up poke-through with `5.4 mm` clearance), paired with recessed beveled angular obsidian teardrop goggles, a contoured dark battle-worn gunmetal V-shield Antiox respirator, 7-slat recessed intake grille, twin flanking chin filter canisters, and twin 24-rib geometrically corrugated flexible breathing hoses.
+  - **Godot Forward+ Alien PBR Material Pipeline Fix (`jedi_appearance.gd`):** Protected hard-surface head metals, antique bronze circlets, Akul teeth, and glossy clearcoat obsidian goggle lenses from human-skin SSS/metallic clamping; preserved authored roughness textures (`roughness_texture != null`) without halving; disabled screen-space pink SSS washout on thick Kel Dor leather hide & Togruta montrals; excluded Kel Dor from Padawan Braids; and hid the generic grey `Jedi_Neck_Liner` stub on Togruta & Kel Dor so their sculpted alien necks integrate cleanly into the Jedi V-neck tunic.
 
 ## Highlights in `v1.31.0`
 

@@ -6681,6 +6681,40 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 		"I4: Telekinetic Force-Grab Prop Shield deflects enemy bolts & Living Temple R2 Astromechs panic-roll and accept Clone radar hack",
 		"shield=%s r2=%d panic=%s hack=%s" % [str(shield_deflected), int(wm.get("living_astromechs", 0)), str(r2_panicked_ok), str(r2_hacked_ok)])
 
+	# v1.32.0 Togruta & Kel Dor Film-Ref Head Material & Geometry Integrity Checks
+	if jedi != null:
+		jedi.call("apply_jedi_profile", {"body": "female", "head": "togruta", "wear_robe": true, "hood": "down", "blade_color": "green"})
+		await _wait_frames(2)
+		var t_app: Node = jedi.get("appearance")
+		var tog_crown := t_app != null and t_app.find_child("Togruta_HeadCrown", true, false) != null
+		var tog_no_brows := t_app != null and t_app.find_child("Eyebrows_*", true, false) == null
+		var tog_circlet_metal := false
+		var tog_neck_hidden := true
+		if t_app != null:
+			var circ := t_app.find_child("Togruta_Circlet", true, false) as MeshInstance3D
+			if circ != null and circ.mesh != null and circ.mesh.get_surface_count() > 0:
+				var cm := circ.get_active_material(0) as BaseMaterial3D
+				tog_circlet_metal = cm != null and not cm.subsurf_scatter_enabled and cm.metallic >= 0.70
+			var nl := t_app.find_child("Jedi_Neck_Liner", true, false) as Node3D
+			if nl != null and nl.visible:
+				tog_neck_hidden = false
+		jedi.call("apply_jedi_profile", {"body": "male", "head": "keldor", "wear_robe": true, "hood": "up", "blade_color": "blue"})
+		await _wait_frames(2)
+		var kd_mask_ok := false
+		var kd_lens_ok := false
+		if t_app != null:
+			var mask_mi := t_app.find_child("KelDor_AntioxMask", true, false) as MeshInstance3D
+			if mask_mi != null and mask_mi.mesh != null and mask_mi.mesh.get_surface_count() > 0:
+				var mm := mask_mi.get_active_material(0) as BaseMaterial3D
+				kd_mask_ok = mm != null and not mm.subsurf_scatter_enabled
+			var lens_mi := t_app.find_child("KelDor_GoggleLenses", true, false) as MeshInstance3D
+			if lens_mi != null and lens_mi.mesh != null and lens_mi.mesh.get_surface_count() > 0:
+				var lm := lens_mi.get_active_material(0) as BaseMaterial3D
+				kd_lens_ok = lm != null and lm.clearcoat_enabled and not lm.subsurf_scatter_enabled and lm.roughness <= 0.08
+		_assert(tog_crown and tog_no_brows and tog_circlet_metal and tog_neck_hidden and kd_mask_ok and kd_lens_ok,
+			"v1.32.0 Alien Heads: Togruta seamless crown/no-brows/bronze-metal/hidden-liner & Kel Dor gunmetal-mask/clearcoat-obsidian-goggles verified",
+			"crown=%s nobrow=%s circ=%s nkhid=%s mask=%s lens=%s" % [str(tog_crown), str(tog_no_brows), str(tog_circlet_metal), str(tog_neck_hidden), str(kd_mask_ok), str(kd_lens_ok)])
+
 	lvl.queue_free()
 	await _wait_frames(4)
 	gc.set("game_mode", prev_mode)

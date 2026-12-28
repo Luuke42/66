@@ -236,7 +236,7 @@ func _build_eyelid_shutters(eye_mi: MeshInstance3D, skin_col: Color) -> void:
 
 func _estimate_head_skin_color(head_root: Node3D, low_id: String) -> Color:
 	if low_id.contains("togruta"):
-		return Color(0.82, 0.40, 0.19)
+		return Color(0.45, 0.16, 0.07)
 	if low_id.contains("zabrak"):
 		return Color(0.72, 0.50, 0.33)
 	if low_id.contains("african"):

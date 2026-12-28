@@ -500,6 +500,9 @@ func _tag_subtree_meta(node: Node, slot: String) -> void:
 func _fix_head_alpha_materials(inst: Node3D) -> void:
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(inst, meshes)
+	var low_head := _head_id.to_lower()
+	var is_alien_keldor := low_head.contains("keldor")
+	var is_alien_togruta := low_head.contains("togruta")
 	for mi in meshes:
 		if mi.mesh == null:
 			continue
@@ -514,6 +517,16 @@ func _fix_head_alpha_materials(inst: Node3D) -> void:
 				bm.alpha_scissor_threshold = 0.35
 				bm.cull_mode = BaseMaterial3D.CULL_DISABLED
 				mi.set_surface_override_material(s, bm)
+			elif label.contains("goggle") or label.contains("lens") or label.contains("optical"):
+				# Glossy dark polarized optical glass (Kel Dor antiox goggles) — crisp Fresnel clearcoat, ZERO skin SSS!
+				var gm := orig.duplicate() as BaseMaterial3D
+				gm.subsurf_scatter_enabled = false
+				gm.roughness = minf(gm.roughness, 0.06)
+				gm.metallic_specular = 0.94
+				gm.clearcoat_enabled = true
+				gm.clearcoat = 1.0
+				gm.clearcoat_roughness = 0.02
+				mi.set_surface_override_material(s, gm)
 			elif label.contains("eye") or label.contains("cornea") or label.contains("iris") or label.contains("sclera"):
 				# Wet cornea gloss + crisp corneal reflection for film-grade portraits.
 				var em := orig.duplicate() as BaseMaterial3D
@@ -524,17 +537,52 @@ func _fix_head_alpha_materials(inst: Node3D) -> void:
 				em.clearcoat = 1.0
 				em.clearcoat_roughness = 0.03
 				mi.set_surface_override_material(s, em)
-			elif not label.contains("hair") and not label.contains("beard") and not label.contains("teeth") and not label.contains("mouth_in") and not label.contains("cloth"):
-				# Hardware Godot 4.8 Subsurface Scattering Skin Mode + warm soft edge rim.
+			elif (orig.metallic_texture == null and orig.metallic > 0.25) or _matches_keywords(label, [
+				"metal", "gunmetal", "titanium", "bronze", "steel", "gold", "mask", "antiox",
+				"respirator", "hardware", "conduit", "vent", "grille", "helmet", "visor",
+				"horn", "circlet", "neckcap", "neck_cap", "hair", "beard", "teeth", "mouth_in", "cloth"
+			]):
+				# Preserve authored PBR hard-surface metals, antique bronze circlets, Akul teeth & dark neck caps!
+				continue
+			elif label.contains("lekku") or label.contains("montral") or label.contains("headcrown") or label.contains("crown"):
+				# Matte organic Togruta montral/lekku hide: zero SSS/rim blowout under close lightsaber point lights!
+				var lm := orig.duplicate() as BaseMaterial3D
+				lm.subsurf_scatter_enabled = false
+				lm.metallic = 0.0
+				lm.metallic_specular = 0.22
+				lm.rim_enabled = false
+				if lm.roughness_texture == null:
+					lm.roughness = clampf(lm.roughness, 0.66, 0.84)
+				mi.set_surface_override_material(s, lm)
+			else:
+				# Hardware Godot 4.8 Subsurface Scattering Skin Mode + calibrated rim (never halve roughness_texture!).
 				var sm := orig.duplicate() as BaseMaterial3D
-				sm.subsurf_scatter_enabled = true
-				sm.subsurf_scatter_skin_mode = true
-				sm.subsurf_scatter_strength = 0.42
-				sm.roughness = clampf(sm.roughness, 0.42, 0.62)
 				sm.metallic = minf(sm.metallic, 0.04)
-				sm.rim_enabled = true
-				sm.rim = 0.16
-				sm.rim_tint = 0.45
+				if is_alien_keldor:
+					# Thick weathered leathery Kel Dor hide: zero screen-space pink SSS washout under close saber lights!
+					sm.subsurf_scatter_enabled = false
+					sm.metallic_specular = 0.24
+					sm.rim_enabled = false
+					if sm.roughness_texture == null:
+						sm.roughness = clampf(sm.roughness, 0.64, 0.82)
+				elif is_alien_togruta:
+					# Rich burnt-terracotta Togruta skin: ultra-subtle warm SSS, zero rim washout under close saber lights!
+					sm.subsurf_scatter_enabled = true
+					sm.subsurf_scatter_skin_mode = true
+					sm.subsurf_scatter_strength = 0.08
+					sm.metallic_specular = 0.26
+					sm.rim_enabled = false
+					if sm.roughness_texture == null:
+						sm.roughness = clampf(sm.roughness, 0.56, 0.72)
+				else:
+					sm.subsurf_scatter_enabled = true
+					sm.subsurf_scatter_skin_mode = true
+					sm.subsurf_scatter_strength = 0.42
+					sm.rim_enabled = true
+					sm.rim = 0.16
+					sm.rim_tint = 0.45
+					if sm.roughness_texture == null:
+						sm.roughness = clampf(sm.roughness, 0.42, 0.62)
 				mi.set_surface_override_material(s, sm)
 
 
@@ -748,10 +796,25 @@ func _apply_robe_and_tunic_tints(robe_idx: int, tunic_idx: int) -> void:
 	_collect_meshes(body_root, meshes)
 	var body_meshes: Array[MeshInstance3D] = []
 	var any_keyword := false
+	var low_h_neck := _head_id.to_lower()
 	for mi in meshes:
 		var slot := str(mi.get_meta(PART_META, "body"))
 		if slot == "head" or slot == "hair" or slot == "beard" or slot == "scar" or slot == "braid":
 			continue
+		var mi_low := String(mi.name).to_lower()
+		var is_neck_liner := mi_low.contains("neck_liner") or mi_low.contains("collar_liner")
+		if not is_neck_liner and mi.mesh != null:
+			for ns in mi.mesh.get_surface_count():
+				var nlbl := _surface_label(mi, ns)
+				if nlbl.contains("collar_liner") or nlbl.contains("neck_liner"):
+					is_neck_liner = true
+					break
+		if is_neck_liner:
+			# Togruta & Kel Dor carry full sculpted alien necks extending down to Z=-0.122m into the V-neck tunic;
+			# hide the generic grey neck-liner stub so it never pokes through their terracotta/ochre neck!
+			mi.visible = not (low_h_neck.contains("togruta") or low_h_neck.contains("keldor"))
+			if not mi.visible:
+				continue
 		if slot == "hood":
 			_tint_surface_uniform(mi, robe_tint)
 			continue
@@ -995,7 +1058,7 @@ func _build_padawan_braid(braid_id: String, color_idx: int) -> void:
 	if braid_id == "none" or braid_id.is_empty():
 		return
 	var low_h := _head_id.to_lower()
-	if low_h.contains("helmet") or low_h.contains("togruta"):
+	if low_h.contains("helmet") or low_h.contains("togruta") or low_h.contains("keldor"):
 		return
 	var entry := GameConfig.find_entry(GameConfig.JEDI_BRAID_CATALOG, braid_id)
 	var ppath := str(entry.get("path", ""))
