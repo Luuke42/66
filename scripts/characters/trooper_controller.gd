@@ -1542,6 +1542,8 @@ func _update_character_ik(delta: float) -> void:
 		aim_pitch = clampf(asin(clampf(-_aim_dir.y, -0.58, 0.58)), -0.52, 0.52)
 	var has_look := not suppressed and (is_aiming or _ai_aiming or _aim_point.distance_squared_to(global_position) > 2.0)
 	_ik_mod.update_ik_inputs(_aim_point, has_look, aim_pitch, lean_roll, lean_pitch, is_on_floor(), suppressed, perf_lod_tier)
+	var combat_int := 0.85 if (_fire_cd > 0.0 or is_aiming or _ai_aiming) else (0.45 if is_sprinting else 0.0)
+	_ik_mod.update_locomotion_dynamics(velocity, fwd, is_on_floor(), delta, combat_int)
 
 
 func get_ik_modifier() -> CharacterIKModifier:
@@ -3520,11 +3522,41 @@ func _update_animation() -> void:
 		return
 	if climb_vault.is_active() or is_rolling or _melee_t > 0.0:
 		return
-	if _current_anim != "" and anim_player.is_playing() and _is_one_shot(_current_anim):
+	if _current_anim != "" and is_anim_playing() and _is_one_shot(_current_anim):
 		return
 	if is_on_floor() and _current_anim == "trooper_force_thrown":
 		_current_anim = ""
 	var hs := Vector2(velocity.x, velocity.z).length()
+	var can_use_bs2d := has_animation_tree() and is_on_floor() and not is_sliding and not is_crouching and not cover_system.in_cover
+	if can_use_bs2d:
+		var fwd_t := get_facing_direction()
+		var right_t := fwd_t.cross(Vector3.UP).normalized()
+		var h_vel_t := Vector3(velocity.x, 0.0, velocity.z)
+		var fwd_n := clampf(h_vel_t.dot(fwd_t) / SPRINT_SPEED, -1.0, 1.0)
+		var strafe_n := clampf(h_vel_t.dot(right_t) / maxf(WALK_SPEED, 3.6), -1.0, 1.0)
+		var label_clip := "trooper_idle_rifle"
+		if is_sprinting and hs > 4.0:
+			label_clip = "trooper_sprint"
+		elif hs > 0.3:
+			if is_aiming:
+				var local_v := global_transform.basis.inverse() * h_vel_t
+				if absf(local_v.x) > absf(local_v.z):
+					label_clip = "trooper_strafe_r" if local_v.x > 0.0 else "trooper_strafe_l"
+				else:
+					label_clip = "trooper_walk"
+			elif hs > 4.2:
+				label_clip = "trooper_run"
+			else:
+				label_clip = "trooper_walk"
+		elif is_aiming or _ai_windup_active:
+			label_clip = "trooper_aim_idle"
+		var ref_s := get_anim_ground_speed(label_clip, 0.0)
+		var spd_s := clampf(hs / ref_s, 0.75, 1.35) if (ref_s > 0.1 and hs > 0.3) else 1.0
+		var upper_active := (is_aiming or _ai_aiming or _ai_windup_active or _fire_cd > 0.0) and hs > 0.25
+		var upper_clip := "trooper_aim_idle" if upper_active else ""
+		var upper_w := 0.88 if upper_active else 0.0
+		update_locomotion_blend_space(Vector2(strafe_n, fwd_n), spd_s, label_clip, upper_clip, upper_w)
+		return
 	var names: PackedStringArray
 	if not is_on_floor() and velocity.y < -5.5:
 		names = ["trooper_fall", "trooper_run", "trooper_idle_rifle"]
@@ -3576,9 +3608,9 @@ func _update_animation() -> void:
 	var chosen := play_first_available(names, 0.18)
 	var ref_spd := get_anim_ground_speed(chosen, 0.0)
 	if ref_spd > 0.1 and hs > 0.3:
-		anim_player.speed_scale = clampf(hs / ref_spd, 0.75, 1.35)
+		set_anim_speed_scale(clampf(hs / ref_spd, 0.75, 1.35))
 	else:
-		anim_player.speed_scale = 1.0
+		set_anim_speed_scale(1.0)
 
 
 ## Plays the first available one-shot clip, time-scaled to exactly `duration` seconds.
@@ -3596,10 +3628,8 @@ func _play_synced(names: Array, duration: float, blend: float = 0.08) -> void:
 		var speed := 1.0
 		if anim != null and duration > 0.0 and anim.length > 0.0:
 			speed = anim.length / duration
-		anim_player.play(anim_name, blend, speed)
-		anim_player.seek(0.0, true)
-		_current_anim = anim_name
-		_net_anim = anim_name
+		set_anim_speed_scale(speed)
+		play_anim(anim_name, blend, true)
 		return
 
 

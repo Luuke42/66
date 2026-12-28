@@ -119,6 +119,7 @@ var is_defending: bool = false
 var visual_root: Node3D
 var skeleton: Skeleton3D
 var anim_player: AnimationPlayer
+var anim_tree: AnimationTree
 var camera_rig: CameraRig
 var collision_shape: CollisionShape3D
 var ragdoll_system: RagdollSystem
@@ -169,6 +170,21 @@ var _hitstop_shudder_dir: Vector3 = Vector3.ZERO
 var _anim_speed_before_hitstop: float = 1.0
 var _current_anim: String = ""
 var _skeleton_track_prefix: String = ""
+var _anim_tree_ready: bool = false
+var _anim_tree_upper_node: AnimationNodeAnimation = null
+var _anim_tree_action_sm: AnimationNodeStateMachine = null
+var _anim_tree_upper_filter_count: int = 0
+var _anim_tree_loco_pos: Vector2 = Vector2.ZERO
+var _anim_tree_loco_target: Vector2 = Vector2.ZERO
+var _anim_tree_upper_weight: float = 0.0
+var _anim_tree_upper_target: float = 0.0
+var _anim_tree_action_weight: float = 0.0
+var _anim_tree_action_target: float = 0.0
+var _anim_tree_action_elapsed: float = 0.0
+var _anim_tree_action_duration: float = 0.0
+var _anim_tree_action_looping: bool = false
+var _anim_tree_speed_scale: float = 1.0
+var _anim_tree_blend_rate: float = 12.0
 var _net_send_timer: float = 0.0
 var _net_has_state: bool = false
 var _net_pos: Vector3 = Vector3.ZERO
@@ -230,6 +246,7 @@ func _physics_process(delta: float) -> void:
 		if _hitstop_timer <= 0.0:
 			_end_hitstop()
 		return
+	_tick_animation_tree(delta)
 	if not local:
 		if is_dead:
 			_process_dead(delta)
@@ -386,6 +403,8 @@ func refresh_visual_nodes() -> void:
 	_absorb_embedded_animation_players()
 	_retarget_library_to_skeleton()
 	_ensure_ragdoll_system()
+	if _anim_tree_ready or (anim_player != null and anim_player.get_animation_list().size() > 0):
+		_setup_animation_tree()
 
 
 func _ensure_ragdoll_system() -> void:
@@ -462,6 +481,8 @@ func load_animation_library(glb_path: String) -> bool:
 					target_lib.remove_animation(cname)
 				target_lib.add_animation(cname, canim)
 				copied += 1
+			if copied > 0:
+				_setup_animation_tree()
 			return copied > 0
 	var res: Resource = load(glb_path)
 	if res == null:
@@ -494,6 +515,7 @@ func load_animation_library(glb_path: String) -> bool:
 			if target_lib.has_animation(cname):
 				target_lib.remove_animation(cname)
 			target_lib.add_animation(cname, canim)
+		_setup_animation_tree()
 	return merged > 0
 
 
@@ -521,6 +543,8 @@ func load_animation_directory(dir_path: String, name_prefixes: PackedStringArray
 				continue
 		if load_animation_library(dir_path.path_join(fname)):
 			count += 1
+	if count > 0:
+		_setup_animation_tree()
 	return count
 
 
@@ -718,6 +742,26 @@ func play_anim(anim_name: String, blend: float = 0.14, force_restart: bool = fal
 	_net_anim = anim_name
 	if not has_anim(anim_name):
 		return
+	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree) and anim_tree.active:
+		if not force_restart and _current_anim == anim_name and _anim_tree_action_target > 0.5 and is_anim_playing():
+			return
+		var anim_res := anim_player.get_animation(anim_name)
+		_anim_tree_action_duration = anim_res.length if anim_res != null else 0.5
+		_anim_tree_action_looping = anim_res != null and anim_res.loop_mode != Animation.LOOP_NONE
+		_anim_tree_action_elapsed = 0.0
+		_anim_tree_action_target = 1.0
+		_anim_tree_blend_rate = 1.0 / maxf(blend, 0.03)
+		if blend <= 0.01:
+			_anim_tree_action_weight = 1.0
+			anim_tree.set("parameters/ActionBlend/blend_amount", 1.0)
+		if _anim_tree_action_sm != null and _anim_tree_action_sm.has_node(anim_name):
+			var pb := anim_tree.get("parameters/ActionSM/playback") as AnimationNodeStateMachinePlayback
+			if pb != null:
+				pb.start(anim_name, true)
+		if force_restart:
+			_net_anim_seq += 1
+		_current_anim = anim_name
+		return
 	if not force_restart and _current_anim == anim_name and anim_player.is_playing():
 		return
 	anim_player.play(anim_name, blend)
@@ -725,6 +769,219 @@ func play_anim(anim_name: String, blend: float = 0.14, force_restart: bool = fal
 		anim_player.seek(0.0, true)
 		_net_anim_seq += 1
 	_current_anim = anim_name
+
+
+func is_anim_playing() -> bool:
+	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree) and anim_tree.active:
+		if _anim_tree_action_target <= 0.5:
+			return true
+		return _anim_tree_action_looping or (_anim_tree_action_elapsed < _anim_tree_action_duration)
+	return anim_player != null and anim_player.is_playing()
+
+
+func set_anim_speed_scale(spd: float) -> void:
+	_anim_tree_speed_scale = clampf(spd, 0.0, 3.0)
+	if anim_player != null:
+		anim_player.speed_scale = _anim_tree_speed_scale
+	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree):
+		anim_tree.set("parameters/ActionScale/scale", _anim_tree_speed_scale)
+
+
+## v1.30.0 A1: Builds real AnimationTree (8-way BlendSpace2D Locomotion + bone-masked Upper-Body Split + ActionSM).
+func _setup_animation_tree() -> void:
+	if visual_root == null or anim_player == null or not is_instance_valid(anim_player):
+		return
+	var lib := anim_player.get_animation_library("")
+	if lib == null:
+		return
+	var all_clips := lib.get_animation_list()
+	if all_clips.is_empty():
+		return
+
+	var prefix := team + "_"
+	var idle_clip := _pick_first_existing_clip([prefix + "idle_ready", prefix + "idle_rifle", prefix + "idle"])
+	if idle_clip.is_empty():
+		return
+
+	if anim_tree == null or not is_instance_valid(anim_tree):
+		anim_tree = visual_root.get_node_or_null("AnimationTree") as AnimationTree
+	if anim_tree == null:
+		anim_tree = AnimationTree.new()
+		anim_tree.name = "AnimationTree"
+		visual_root.add_child(anim_tree)
+
+	var bt := AnimationNodeBlendTree.new()
+
+	# 1. 8-Way Locomotion BlendSpace2D (X = strafe [-1..1], Y = forward [-1..1])
+	var bs2d := AnimationNodeBlendSpace2D.new()
+	bs2d.blend_mode = AnimationNodeBlendSpace2D.BLEND_MODE_INTERPOLATED
+	bs2d.min_space = Vector2(-1.0, -1.0)
+	bs2d.max_space = Vector2(1.0, 1.0)
+	var walk_clip := _pick_first_existing_clip([prefix + "walk", prefix + "walk_guard", idle_clip])
+	var run_clip := _pick_first_existing_clip([prefix + "run", walk_clip, idle_clip])
+	var sprint_clip := _pick_first_existing_clip([prefix + "sprint", run_clip, walk_clip])
+	var strafe_l := _pick_first_existing_clip([prefix + "strafe_l", walk_clip, idle_clip])
+	var strafe_r := _pick_first_existing_clip([prefix + "strafe_r", walk_clip, idle_clip])
+	var back_clip := _pick_first_existing_clip([prefix + "walk_guard", walk_clip, idle_clip])
+	var bs_points := [
+		[idle_clip, Vector2(0.0, 0.0)],
+		[walk_clip, Vector2(0.0, 0.44)],
+		[run_clip, Vector2(0.0, 0.78)],
+		[sprint_clip, Vector2(0.0, 1.0)],
+		[strafe_l, Vector2(-0.78, 0.0)],
+		[strafe_r, Vector2(0.78, 0.0)],
+		[back_clip, Vector2(0.0, -0.58)],
+		[strafe_l, Vector2(-0.55, 0.55)],
+		[strafe_r, Vector2(0.55, 0.55)],
+		[strafe_l, Vector2(-0.55, -0.50)],
+		[strafe_r, Vector2(0.55, -0.50)],
+	]
+	for idx in bs_points.size():
+		var entry: Array = bs_points[idx]
+		var an := AnimationNodeAnimation.new()
+		an.animation = str(entry[0])
+		bs2d.add_blend_point(an, entry[1] as Vector2, -1, "loco_%d" % idx)
+
+	var loco_scale := AnimationNodeTimeScale.new()
+
+	# 2. Independent Upper-Body Split (Blend2 with bone filter strictly on Spine -> Head & Arms/Hands!)
+	var upper_node := AnimationNodeAnimation.new()
+	var default_upper := _pick_first_existing_clip([prefix + "guard_idle", prefix + "walk_guard", prefix + "deflect_mid", prefix + "aim_idle", idle_clip])
+	upper_node.animation = default_upper
+	_anim_tree_upper_node = upper_node
+
+	var upper_blend := AnimationNodeBlend2.new()
+	upper_blend.filter_enabled = true
+	var skel_prefix := _get_skeleton_track_prefix()
+	var upper_bones := [
+		"Spine", "Spine1", "Spine2", "Neck", "Head",
+		"LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
+		"RightShoulder", "RightArm", "RightForeArm", "RightHand",
+	]
+	var filter_cnt := 0
+	for bname in upper_bones:
+		if skeleton == null or skeleton.find_bone(bname) >= 0:
+			upper_blend.set_filter_path(NodePath("%s:%s" % [skel_prefix, bname]), true)
+			filter_cnt += 1
+	if skeleton != null:
+		for bi in skeleton.get_bone_count():
+			var bn := skeleton.get_bone_name(bi)
+			if bn.contains("HandThumb") or bn.contains("HandIndex") or bn.contains("HandMiddle") or bn.contains("HandRing") or bn.contains("HandPinky"):
+				upper_blend.set_filter_path(NodePath("%s:%s" % [skel_prefix, bn]), true)
+				filter_cnt += 1
+	_anim_tree_upper_filter_count = filter_cnt
+
+	# 3. Full-Body Action StateMachine (every clip registered for deterministic frame-0 combat restarts!)
+	var action_sm := AnimationNodeStateMachine.new()
+	for cname in all_clips:
+		var an_clip := AnimationNodeAnimation.new()
+		an_clip.animation = cname
+		action_sm.add_node(cname, an_clip)
+	_anim_tree_action_sm = action_sm
+
+	var action_scale := AnimationNodeTimeScale.new()
+	var action_blend := AnimationNodeBlend2.new()
+
+	bt.add_node("LocomotionBS2D", bs2d, Vector2(0, 0))
+	bt.add_node("LocoScale", loco_scale, Vector2(220, 0))
+	bt.add_node("UpperClip", upper_node, Vector2(220, 180))
+	bt.add_node("UpperBlend", upper_blend, Vector2(440, 60))
+	bt.add_node("ActionSM", action_sm, Vector2(220, 340))
+	bt.add_node("ActionScale", action_scale, Vector2(440, 340))
+	bt.add_node("ActionBlend", action_blend, Vector2(680, 160))
+
+	bt.connect_node("LocoScale", 0, "LocomotionBS2D")
+	bt.connect_node("UpperBlend", 0, "LocoScale")
+	bt.connect_node("UpperBlend", 1, "UpperClip")
+	bt.connect_node("ActionScale", 0, "ActionSM")
+	bt.connect_node("ActionBlend", 0, "UpperBlend")
+	bt.connect_node("ActionBlend", 1, "ActionScale")
+	bt.connect_node("output", 0, "ActionBlend")
+
+	anim_tree.tree_root = bt
+	anim_tree.anim_player = anim_tree.get_path_to(anim_player)
+	anim_tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS
+	anim_tree.active = not is_dead
+	anim_tree.set("parameters/LocomotionBS2D/blend_position", Vector2.ZERO)
+	anim_tree.set("parameters/LocoScale/scale", 1.0)
+	anim_tree.set("parameters/UpperBlend/blend_amount", 0.0)
+	anim_tree.set("parameters/ActionScale/scale", 1.0)
+	anim_tree.set("parameters/ActionBlend/blend_amount", 0.0)
+	_anim_tree_ready = true
+	_anim_tree_action_weight = 0.0
+	_anim_tree_action_target = 0.0
+
+
+func _pick_first_existing_clip(candidates: Array) -> String:
+	for c in candidates:
+		var s := str(c)
+		if has_anim(s):
+			return s
+	return ""
+
+
+## Drives the 8-way BlendSpace2D locomotion & optional bone-filtered upper-body split (v1.30.0 A1).
+func update_locomotion_blend_space(
+	local_vel_norm: Vector2,
+	speed_scale: float = 1.0,
+	label_anim: String = "",
+	upper_clip: String = "",
+	upper_weight: float = 0.0
+) -> void:
+	if not _anim_tree_ready or anim_tree == null or not is_instance_valid(anim_tree):
+		return
+	_anim_tree_loco_target = Vector2(clampf(local_vel_norm.x, -1.0, 1.0), clampf(local_vel_norm.y, -1.0, 1.0))
+	_anim_tree_action_target = 0.0
+	_anim_tree_blend_rate = 9.5
+	anim_tree.set("parameters/LocoScale/scale", clampf(speed_scale, 0.65, 1.5))
+	if not upper_clip.is_empty() and has_anim(upper_clip) and _anim_tree_upper_node != null:
+		if _anim_tree_upper_node.animation != upper_clip:
+			_anim_tree_upper_node.animation = upper_clip
+		_anim_tree_upper_target = clampf(upper_weight, 0.0, 1.0)
+	else:
+		_anim_tree_upper_target = 0.0
+	if not label_anim.is_empty():
+		_current_anim = label_anim
+		_net_anim = label_anim
+
+
+func _tick_animation_tree(delta: float) -> void:
+	if not _anim_tree_ready or anim_tree == null or not is_instance_valid(anim_tree):
+		return
+	var want_active := not is_ragdoll_active()
+	if anim_tree.active != want_active:
+		anim_tree.active = want_active
+	if not want_active:
+		return
+	var dt := minf(delta, 0.05)
+	_anim_tree_loco_pos = _anim_tree_loco_pos.lerp(_anim_tree_loco_target, minf(1.0, dt * 11.0))
+	_anim_tree_upper_weight = lerpf(_anim_tree_upper_weight, _anim_tree_upper_target, minf(1.0, dt * 12.0))
+	_anim_tree_action_weight = move_toward(_anim_tree_action_weight, _anim_tree_action_target, dt * _anim_tree_blend_rate)
+	anim_tree.set("parameters/LocomotionBS2D/blend_position", _anim_tree_loco_pos)
+	anim_tree.set("parameters/UpperBlend/blend_amount", _anim_tree_upper_weight)
+	anim_tree.set("parameters/ActionBlend/blend_amount", _anim_tree_action_weight)
+	if _anim_tree_action_target > 0.5:
+		_anim_tree_action_elapsed += dt * maxf(_anim_tree_speed_scale, 0.01)
+
+
+func has_animation_tree() -> bool:
+	return _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree)
+
+
+func get_anim_tree() -> AnimationTree:
+	return anim_tree
+
+
+func get_locomotion_blend_pos() -> Vector2:
+	return _anim_tree_loco_pos
+
+
+func get_upper_body_blend_weight() -> float:
+	return _anim_tree_upper_weight
+
+
+func get_upper_body_filter_count() -> int:
+	return _anim_tree_upper_filter_count
 
 
 ## Plays the first clip in `names` that exists. Returns the chosen name (or "").
@@ -876,8 +1133,11 @@ func trigger_hitstop(duration: float = 0.040, shudder_dir: Vector3 = Vector3.ZER
 	if duration <= 0.0:
 		return
 	if _hitstop_timer <= 0.0 and anim_player != null:
-		_anim_speed_before_hitstop = anim_player.speed_scale
+		_anim_speed_before_hitstop = _anim_tree_speed_scale if _anim_tree_ready else anim_player.speed_scale
 		anim_player.speed_scale = 0.0
+		if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree):
+			anim_tree.set("parameters/ActionScale/scale", 0.0)
+			anim_tree.set("parameters/LocoScale/scale", 0.0)
 	_hitstop_timer = maxf(_hitstop_timer, duration)
 	_hitstop_elapsed = 0.0
 	if shudder_dir.length_squared() > 0.0001:
@@ -897,7 +1157,11 @@ func _end_hitstop() -> void:
 	if not is_force_grabbed and not is_force_held and visual_root != null and is_instance_valid(visual_root):
 		visual_root.position = Vector3.ZERO
 	if anim_player != null:
-		anim_player.speed_scale = _anim_speed_before_hitstop if _anim_speed_before_hitstop > 0.05 else 1.0
+		var rest_spd := _anim_speed_before_hitstop if _anim_speed_before_hitstop > 0.05 else 1.0
+		anim_player.speed_scale = rest_spd
+		if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree):
+			anim_tree.set("parameters/ActionScale/scale", rest_spd)
+			anim_tree.set("parameters/LocoScale/scale", 1.0)
 
 
 func is_in_hitstop() -> bool:
@@ -2120,7 +2384,7 @@ func _process_remote_interpolation(delta: float) -> void:
 	velocity = _net_vel
 
 
-## Interacts with the closest Temple Security Blast Door within 3.6 m (hack open or tactical lock).
+## Interacts with the closest Temple Security Blast Door or Episode III Recall Beacon within 3.6 m.
 func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 	if is_dead or not is_inside_tree():
 		return false
@@ -2136,4 +2400,17 @@ func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 			best = d
 	if best != null:
 		return bool(best.call("interact_toggle", self))
+	# v1.30.0 W2: Interactive Episode III High Council Recall Beacon recalibration (Red Trap <-> Blue Warning)
+	var best_beacon: Node3D = null
+	var best_b2 := (max_range + 0.8) * (max_range + 0.8)
+	for bn in get_tree().get_nodes_in_group("temple_recall_beacon"):
+		var b := bn as Node3D
+		if b == null or not is_instance_valid(b) or not b.has_method("toggle_beacon_signal"):
+			continue
+		var d2 := b.global_position.distance_squared_to(global_position)
+		if d2 <= best_b2:
+			best_b2 = d2
+			best_beacon = b
+	if best_beacon != null:
+		return bool(best_beacon.call("toggle_beacon_signal", self))
 	return false

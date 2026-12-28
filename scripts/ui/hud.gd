@@ -11,6 +11,7 @@ extends CanvasLayer
 
 const TEMPLE_ARENA_SCENE := "res://scenes/temple_arena.tscn"
 const MAIN_MENU_SCENE := "res://scenes/ui/main_menu.tscn"
+const CINEMA_FX_SHADER_PATH := "res://assets/shaders/cinema_combat_fx.gdshader"
 
 const COL_BG_DARK := Color(0.020, 0.028, 0.050, 0.92)
 const COL_GOLD := Color(0.92, 0.78, 0.42, 1.0)
@@ -401,6 +402,14 @@ var _knightfall_row: HBoxContainer = null
 var _knightfall_pips: Array[Panel] = []
 var _knightfall_pip_styles: Array[StyleBoxFlat] = []
 var _knightfall_prog_bar: ProgressBar = null
+var _cinema_fx_rect: ColorRect = null
+var _cinema_fx_mat: ShaderMaterial = null
+var _cinema_fx_strength: float = 0.0
+var _cinema_fx_peak: float = 0.0
+var _cinema_fx_elapsed: float = 0.0
+var _cinema_fx_duration: float = 0.34
+var _cinema_fx_tint: Color = Color(0.30, 0.74, 1.0, 1.0)
+var _cinema_fx_pulse_count: int = 0
 
 
 func _ready() -> void:
@@ -544,6 +553,8 @@ func _on_player_damage_taken(source_pos: Vector3, amount: float) -> void:
 		var d := flat.normalized()
 		rel_rad = atan2(right_xz.dot(d), fwd_xz.dot(d))
 	_damage_arc.trigger(rel_rad, clampf(0.55 + amount / 45.0, 0.55, 1.0))
+	if amount >= 26.0:
+		trigger_combat_fx_pulse(clampf(0.38 + amount / 110.0, 0.38, 0.85), Color(1.0, 0.24, 0.16, 1.0), 0.34)
 
 
 func _on_player_health_changed(current: float, maximum: float) -> void:
@@ -559,6 +570,7 @@ func _process(delta: float) -> void:
 	_update_player_vitals(delta)
 	_update_trooper_jedi_radar(delta)
 	_update_respawn_countdown(delta)
+	_update_cinema_combat_fx(delta)
 
 
 # ------------------------------------------------------------------------------
@@ -639,6 +651,83 @@ func get_tactical_hud_state() -> Dictionary:
 	}
 
 
+## Triggers a pure-graphic subtle cinema combat post-FX pulse (zero text, zero boxes — v1.30.0 G4).
+func trigger_combat_fx_pulse(strength: float = 0.60, tint: Color = Color(0.32, 0.74, 1.0, 1.0), duration: float = 0.34) -> void:
+	var s := clampf(strength, 0.0, 1.0)
+	if s <= 0.01:
+		return
+	_cinema_fx_pulse_count += 1
+	_cinema_fx_peak = maxf(_cinema_fx_strength, s)
+	_cinema_fx_strength = _cinema_fx_peak
+	_cinema_fx_tint = tint
+	_cinema_fx_duration = clampf(duration, 0.14, 0.85)
+	_cinema_fx_elapsed = 0.0
+	if _cinema_fx_mat != null:
+		_cinema_fx_mat.set_shader_parameter("pulse_tint", _cinema_fx_tint)
+		_cinema_fx_mat.set_shader_parameter("pulse_strength", _cinema_fx_strength)
+		_cinema_fx_mat.set_shader_parameter("shock_radius", 0.18)
+	if is_instance_valid(_cinema_fx_rect) and not XRManager.is_vr_active():
+		_cinema_fx_rect.visible = true
+
+
+static func trigger_global_combat_fx(tree: SceneTree, strength: float = 0.55, tint: Color = Color(0.32, 0.74, 1.0, 1.0), duration: float = 0.34) -> void:
+	if tree == null:
+		return
+	var lvl := tree.get_first_node_in_group("temple_level")
+	if lvl == null:
+		return
+	var hud := lvl.get_node_or_null("HUD")
+	if hud != null and hud.has_method("trigger_combat_fx_pulse"):
+		hud.call("trigger_combat_fx_pulse", strength, tint, duration)
+
+
+func _build_cinema_combat_fx() -> void:
+	_cinema_fx_rect = ColorRect.new()
+	_cinema_fx_rect.name = "CinemaCombatFxOverlay"
+	_cinema_fx_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_cinema_fx_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cinema_fx_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	_cinema_fx_rect.visible = false
+	if DisplayServer.get_name() != "headless" and ResourceLoader.exists(CINEMA_FX_SHADER_PATH):
+		var sh := load(CINEMA_FX_SHADER_PATH) as Shader
+		if sh != null:
+			_cinema_fx_mat = ShaderMaterial.new()
+			_cinema_fx_mat.shader = sh
+			_cinema_fx_mat.set_shader_parameter("pulse_strength", 0.0)
+			_cinema_fx_mat.set_shader_parameter("shock_radius", 0.25)
+			_cinema_fx_mat.set_shader_parameter("pulse_tint", _cinema_fx_tint)
+			_cinema_fx_rect.material = _cinema_fx_mat
+	_root.add_child(_cinema_fx_rect)
+
+
+func _update_cinema_combat_fx(delta: float) -> void:
+	if _cinema_fx_strength <= 0.001:
+		if is_instance_valid(_cinema_fx_rect) and _cinema_fx_rect.visible:
+			_cinema_fx_rect.visible = false
+		return
+	_cinema_fx_elapsed += delta
+	var u := clampf(_cinema_fx_elapsed / maxf(_cinema_fx_duration, 0.10), 0.0, 1.0)
+	_cinema_fx_strength = _cinema_fx_peak * (1.0 - u) * (1.0 - u)
+	if _cinema_fx_mat != null:
+		_cinema_fx_mat.set_shader_parameter("pulse_strength", _cinema_fx_strength)
+		_cinema_fx_mat.set_shader_parameter("shock_radius", lerpf(0.18, 1.05, u))
+	if u >= 1.0 or XRManager.is_vr_active():
+		_cinema_fx_strength = 0.0
+		if _cinema_fx_mat != null:
+			_cinema_fx_mat.set_shader_parameter("pulse_strength", 0.0)
+		if is_instance_valid(_cinema_fx_rect):
+			_cinema_fx_rect.visible = false
+
+
+func get_cinema_fx_state() -> Dictionary:
+	return {
+		"mounted": is_instance_valid(_cinema_fx_rect),
+		"active": _cinema_fx_strength > 0.001,
+		"strength": _cinema_fx_strength,
+		"pulse_count": _cinema_fx_pulse_count,
+	}
+
+
 func get_damage_arc_state() -> Dictionary:
 	if not is_instance_valid(_damage_arc):
 		return {"alpha": 0.0, "angle_rad": 0.0}
@@ -683,6 +772,7 @@ func _build_hud() -> void:
 		_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(_root)
 
+	_build_cinema_combat_fx()
 	_build_top_status_indicators()
 	_build_bottom_left_vitals()
 	_build_trooper_reticle()

@@ -728,6 +728,15 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 				if bool(bd_eval["inside"]):
 					bd_node.call("apply_saber_cut", 55.0 + 45.0 * charge, bd_node.global_position + Vector3.UP * 1.8, jedi)
 					affected.append(bd_node)
+		# v1.30.0 W2: Force Push spins Map Room Star-Map galaxy & recalibrates High Council Recall Beacon!
+		for lm in jedi.get_tree().get_nodes_in_group("temple_holo_landmark"):
+			var lm_node := lm as Node3D
+			if lm_node == null or not is_instance_valid(lm_node) or not lm_node.has_method("trigger_force_spin"):
+				continue
+			var lm_eval := evaluate_push_funnel(origin, aim, lm_node.global_position + Vector3.UP * 1.6, charge)
+			if bool(lm_eval["inside"]):
+				lm_node.call("trigger_force_spin", 0.75 + 0.9 * charge, jedi)
+				affected.append(lm_node)
 
 	VfxManager.spawn_force_push_funnel(origin, aim, eff_range, half_angle, charge)
 	AudioManager.play_3d("force_push_release", origin, -0.5)
@@ -738,6 +747,12 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 		jedi.call("broadcast_force_push_vfx", origin, aim, eff_range, half_angle, charge)
 	if jedi.camera_rig != null:
 		jedi.camera_rig.add_shake(0.2 + 0.35 * charge)
+	if jedi.is_player_controlled and jedi.is_inside_tree():
+		var lvl_fx := jedi.get_tree().get_first_node_in_group("temple_level")
+		if lvl_fx != null:
+			var hud_fx := lvl_fx.get_node_or_null("HUD")
+			if hud_fx != null and hud_fx.has_method("trigger_combat_fx_pulse"):
+				hud_fx.call("trigger_combat_fx_pulse", clampf(0.32 + 0.42 * charge, 0.32, 0.78), Color(0.34, 0.78, 1.0, 1.0), 0.36)
 	push_released.emit(charge, affected)
 	return charge
 

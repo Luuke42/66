@@ -2,7 +2,21 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.29.0`
+**Current Version:** `1.30.0`
+
+## Highlights in `v1.30.0`
+
+- **Graphics & Cinematic Atmosphere Overhaul (`G1–G4` — `temple_level.gd`, `hud.gd`, `cinema_combat_fx.gdshader`, `project.godot`):**
+  - **Wing-Localized Reflections & Hero Shadow Lighting:** Mounted 8 interior/exterior `ReflectionProbe`s across all Temple wings (preserving the pitch-black Black Vault) and added a 4th budgeted hero shadow-casting `SpotLight3D` over the Starfighter Hangar (shadowless on Meta Quest 3).
+  - **Procedural PBR Surface Storytelling & Siege Weather:** Added 28 procedural PBR `Decal`s (14 rain-slicked marble puddles + 14 Battle-only scorch/ash wear decals), rising siege fire embers drifting through Grand Hall shafts, exterior Coruscant night drizzle (`Z >= 38`), desktop Temporal Anti-Aliasing (`use_taa=true`, disabled on Quest 3 mobile), and a zero-text subtle optical combat impact shader (`CinemaCombatFxOverlay`) reacting to heavy lightsaber blows, blade clashes, and Force blasts.
+- **Triple-A Character Animation & Lightsaber Form Choreography (`A1–A4` — `character_base.gd`, `character_ik_modifier.gd`, `jedi_facial_animator.gd`, `jedi_appearance.gd`, `jedi_controller.gd`, `trooper_controller.gd`, `ragdoll_system.gd`):**
+  - **Real `AnimationTree` Locomotion & Upper-Body Split:** Replaced single-track clip playback with an active `AnimationNodeBlendTree` featuring an 8-way `AnimationNodeBlendSpace2D`, bone-filtered upper-body split (`Spine` through `Head`, arms & fingers for independent guarding/aiming while sprinting or strafing), and an `ActionSM` combat state machine synced cleanly with Jolt ragdolls and hitstop.
+  - **Athletic Locomotion Dynamics & Living Faces:** Added start launch-lean, braking stop-plant, 180° cut-pivot banking, stationary Turn-in-Place foot-shuffle step arcs, and organic chest/shoulder breathing (`0.22–0.55 Hz`) in `CharacterIKModifier`, paired with procedural Jedi eyelid blinking, eye micro-saccades, and combat brow focus in `JediFacialAnimator` (active live and in the Customizer).
+  - **4 Canon Lightsaber Forms & Clash-Lockup Struggle:** Mapped canon stances to blade colors (**Form III Soresu** blue/cyan/white, **Form V Djem So** red/orange/yellow, **Form IV Ataru** green, **Form VI Niman** purple/magenta) and added a two-handed blade clash-lockup struggle pose with `18 Hz` high-frequency plasma tremor.
+- **Living Episode III Jedi Temple Landmarks & Interactive Sanctuary Water (`W1–W3` — `build_temple_v1300_assets.py`, `temple_holo_landmark.gd`, `temple_hologram.gdshader`, `temple_water_ripple.gdshader`, `vfx_manager.gd`, `audio_manager.gd`):**
+  - **Dynamic Siege Escalation (`0.0` Explore → `1.0` Last Stand / Knightfall):** Continuously ramps ember density, vault smoke, flak cadence, and flickering/sparking Archive holo-shelves while keeping peaceful Explore pristine.
+  - **4 Film-Reference Episode III Landmarks:** Sculpted 12 cast-bronze Jedi Master busts flanking the Archives nave (`temple_archive_bust.glb`), an interactive rotating Map Room Holographic Galaxy Star-Map (`temple_holo_starmap.glb`, reacts to Force Push/Pull spin and lightsaber glitch), an interactive High Council Episode III Recall Beacon (`temple_recall_beacon.glb`, toggles Red Trap ↔ Blue Order 66 Warning via interact/Force), and a smoking crashed 501st BARC Recon Speeder on the Coruscant Terrace in Battle mode (`temple_crashed_speeder.glb`).
+  - **Interactive Sanctuary Fountain Water:** Added animated specular water ripple surfaces (`temple_water_ripple.gdshader`) across the Room of a Thousand Fountains & NW Reflection Rotunda with live 4-slot footstep impact waves, expanding splash droplets, and wet `"water"` footstep acoustics.
 
 ## Highlights in `v1.29.0`
 

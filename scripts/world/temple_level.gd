@@ -270,6 +270,33 @@ var _zone_vol_emission: Color = Color(0.035, 0.024, 0.018)
 var _active_zone_id: String = "grand_hall"
 const GOD_RAY_SHADER_PATH := "res://assets/shaders/volumetric_god_ray.gdshader"
 const CAPTURE_HOLO_SHADER_PATH := "res://assets/shaders/capture_zone_holo.gdshader"
+const WATER_RIPPLE_SHADER_PATH := "res://assets/shaders/temple_water_ripple.gdshader"
+const TEMPLE_HOLO_LANDMARK_SCRIPT_PATH := "res://scripts/world/temple_holo_landmark.gd"
+
+var _v1300_root: Node3D = null
+var _v1300_decal_count: int = 0
+var _v1300_wet_decal_count: int = 0
+var _v1300_ash_decal_count: int = 0
+var _v1300_archive_bust_count: int = 0
+var _v1300_starmap_node: Node3D = null
+var _v1300_recall_beacon_node: Node3D = null
+var _v1300_crashed_speeder_node: Node3D = null
+var _v1300_ember_particles: GPUParticles3D = null
+var _v1300_rain_particles: GPUParticles3D = null
+var _v1300_vault_smoke_nodes: Array[GPUParticles3D] = []
+var _v1300_archive_flicker_lights: Array[Dictionary] = []
+var _v1300_water_mats: Array[ShaderMaterial] = []
+var _v1300_water_ripples: Array[Dictionary] = []
+var _v1300_water_ripple_idx: int = 0
+var _v1300_siege_escalation: float = 0.0
+var _v1300_siege_escalation_override: float = -1.0
+var _v1300_reflection_probe_count: int = 0
+var _v1300_speeder_spark_timer: float = 1.4
+var _v1300_speeder_light: OmniLight3D = null
+static var _v1300_wet_albedo_tex: ImageTexture = null
+static var _v1300_wet_orm_tex: ImageTexture = null
+static var _v1300_ash_albedo_tex: ImageTexture = null
+static var _v1300_ash_orm_tex: ImageTexture = null
 
 
 func _ready() -> void:
@@ -290,6 +317,7 @@ func _ready() -> void:
 	_spawn_fallen_battlefield_casualties()
 	_spawn_sparking_cables()
 	_spawn_v1280_temple_overhaul()
+	_spawn_v1300_graphics_and_living_temple()
 	GameConfig.active_map_id = "coruscant_temple"
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
@@ -400,6 +428,7 @@ func _process(delta: float) -> void:
 	_animate_fires()
 	_animate_sparking_cables(delta)
 	_animate_v1280_atmosphere(delta)
+	_animate_v1300_living_temple(delta)
 	_animate_traffic(delta)
 	_tick_distant_siege_audio(delta)
 	_tick_astromech_audio(delta)
@@ -837,7 +866,7 @@ func _setup_coruscant_night_atmosphere() -> void:
 			accent_root.add_child(omni)
 			_arch_lights.append(omni)
 
-		# 3 budgeted hero shadow-casting SpotLight3Ds for cinematic key shafts & grounded shadows.
+		# 4 budgeted hero shadow-casting SpotLight3Ds for cinematic key shafts & grounded shadows (G2).
 		var hero_spots := [
 			{
 				"name": "HeroSpot_GrandHall",
@@ -869,6 +898,17 @@ func _setup_coruscant_night_atmosphere() -> void:
 				"angle": 58.0,
 				"fog": 1.5,
 				"spec": 0.22,
+			},
+			{
+				"name": "HeroSpot_HangarFlood",
+				"pos": Vector3(104.0, 14.8, -11.0),
+				"target": Vector3(106.0, 0.5, 2.0),
+				"color": Color(1.0, 0.82, 0.56),
+				"energy": 14.5,
+				"range": 42.0,
+				"angle": 54.0,
+				"fog": 1.6,
+				"spec": 0.82,
 			},
 		]
 		for hs in hero_spots:
@@ -2750,20 +2790,20 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 
 
 func _setup_reflection_probes() -> void:
-	if DisplayServer.get_name() == "headless":
-		return
 	var probe_root := _get_or_create_node("ReflectionProbes", Node3D) as Node3D
 	if probe_root.get_child_count() > 0:
+		_v1300_reflection_probe_count = probe_root.get_child_count()
 		return
+	# 8 calibrated Temple wing ReflectionProbes (v1.30.0 G1: interior wings use interior=true; Black Vault excluded!)
 	var specs := [
-		{"name": "Probe_GrandHall", "pos": Vector3(0.0, 7.5, 0.0), "size": Vector3(42.0, 26.0, 78.0)},
-		{"name": "Probe_Archives", "pos": Vector3(36.0, 5.5, 0.0), "size": Vector3(32.0, 14.0, 42.0)},
-		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -55.0), "size": Vector3(26.0, 12.0, 26.0)},
-		{"name": "Probe_MapRoom", "pos": Vector3(-34.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0)},
-		{"name": "Probe_Terrace", "pos": Vector3(0.0, 6.0, 66.0), "size": Vector3(152.0, 20.0, 68.0)},
-		{"name": "Probe_EastTraining", "pos": Vector3(60.0, 5.5, -8.0), "size": Vector3(42.0, 14.0, 78.0)},
-		{"name": "Probe_WestSanctum", "pos": Vector3(-54.0, 6.2, -10.0), "size": Vector3(46.0, 11.4, 78.0)},
-		{"name": "Probe_Hangar", "pos": Vector3(102.0, 9.0, 0.0), "size": Vector3(52.0, 19.0, 54.0)},
+		{"name": "Probe_GrandHall",      "pos": Vector3(0.0, 7.5, 0.0),    "size": Vector3(42.0, 26.0, 78.0),  "interior": true,  "intensity": 0.94},
+		{"name": "Probe_Archives",       "pos": Vector3(36.0, 5.5, 0.0),   "size": Vector3(32.0, 14.0, 42.0),  "interior": true,  "intensity": 0.92},
+		{"name": "Probe_CouncilChamber", "pos": Vector3(0.0, 4.5, -55.0),  "size": Vector3(26.0, 12.0, 26.0),  "interior": true,  "intensity": 0.90},
+		{"name": "Probe_MapRoom",        "pos": Vector3(-34.0, 4.5, -4.0), "size": Vector3(28.0, 12.0, 34.0),  "interior": true,  "intensity": 0.88},
+		{"name": "Probe_Terrace",        "pos": Vector3(0.0, 6.0, 66.0),   "size": Vector3(152.0, 20.0, 68.0), "interior": false, "intensity": 0.96},
+		{"name": "Probe_EastTraining",   "pos": Vector3(60.0, 5.5, -8.0),  "size": Vector3(42.0, 14.0, 78.0),  "interior": true,  "intensity": 0.92},
+		{"name": "Probe_WestSanctum",    "pos": Vector3(-54.0, 6.2, -10.0),"size": Vector3(46.0, 11.4, 78.0),  "interior": true,  "intensity": 0.90},
+		{"name": "Probe_Hangar",         "pos": Vector3(102.0, 9.0, 0.0),  "size": Vector3(52.0, 19.0, 54.0),  "interior": true,  "intensity": 0.95},
 	]
 	if not (_is_quest_mobile or GameConfig.is_mobile_renderer()):
 		for spec in specs:
@@ -2771,9 +2811,10 @@ func _setup_reflection_probes() -> void:
 			rp.name = str(spec["name"])
 			rp.position = spec["pos"]
 			rp.size = spec["size"]
+			rp.interior = bool(spec["interior"])
 			rp.box_projection = true
 			rp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
-			rp.intensity = 0.92
+			rp.intensity = float(spec["intensity"])
 			rp.blend_distance = 3.0
 			rp.enable_shadows = false
 			rp.update_mode = ReflectionProbe.UPDATE_ONCE
@@ -2792,6 +2833,7 @@ func _setup_reflection_probes() -> void:
 	bv.enable_shadows = false
 	bv.update_mode = ReflectionProbe.UPDATE_ONCE
 	probe_root.add_child(bv)
+	_v1300_reflection_probe_count = probe_root.get_child_count()
 
 
 func _spawn_ambient_ash() -> void:
@@ -5592,6 +5634,7 @@ func _spawn_v1280_interior_vault_smoke() -> void:
 			qm.material = sm
 		smoke.draw_pass_1 = qm
 		_v1280_root.add_child(smoke)
+		_v1300_vault_smoke_nodes.append(smoke)
 
 
 func _spawn_v1280_sanctuary_trees_and_caustics(headless: bool) -> void:
@@ -6014,10 +6057,11 @@ func _animate_v1280_atmosphere(delta: float) -> void:
 			_v1280_flak_light.light_energy = maxf(0.0, _v1280_flak_light.light_energy - delta * 18.0)
 		_v1280_flak_timer -= delta
 		if _v1280_flak_timer <= 0.0:
-			_v1280_flak_timer = _rng.randf_range(3.2, 7.5)
+			var esc := _v1300_siege_escalation
+			_v1280_flak_timer = _rng.randf_range(lerpf(3.2, 1.2, esc), lerpf(7.5, 3.0, esc))
 			var ang := _rng.randf_range(0.0, TAU)
 			_v1280_flak_light.position = Vector3(cos(ang) * 145.0, _rng.randf_range(44.0, 92.0), sin(ang) * 145.0)
-			_v1280_flak_light.light_energy = _rng.randf_range(2.8, 5.2)
+			_v1280_flak_light.light_energy = _rng.randf_range(2.8, 5.2) * lerpf(1.0, 1.45, esc)
 
 
 func get_v1280_map_metrics() -> Dictionary:
@@ -6033,4 +6077,539 @@ func get_v1280_map_metrics() -> Dictionary:
 		"blast_doors": _v1280_blast_doors.size(),
 		"compact_arena": GameConfig.is_compact_temple_arena(),
 		"active_zone_id": _active_zone_id,
+	}
+
+
+# ==============================================================================
+# v1.30.0 GRAFIK (G1-G4) & LIVING EPISODE III TEMPLE (W1-W3)
+# G1: 8 Interior/Exterior Wing ReflectionProbes
+# G2: 4 Budgeted Hero Shadow-Casting SpotLight3Ds
+# G3: 24+ Procedural PBR Weathering, Wet-Marble Puddle & Battle Ash Decals
+# G4: Rising Siege Fire Embers + Exterior Coruscant Night Drizzle
+# W1: Dynamic Siege Escalation (Explore=0.0 -> Wave/Last-Stand/Knightfall=1.0)
+# W2: 4 Episode III Temple Landmarks (12 Archive Busts, Interactive Star-Map,
+#     Interactive Recall Beacon, Smoking Crashed 501st BARC Speeder)
+# W3: Interactive Animated Fountain Water Surfaces & Live Footstep Ripples
+# ==============================================================================
+
+func _spawn_v1300_graphics_and_living_temple() -> void:
+	if _v1300_root != null and is_instance_valid(_v1300_root):
+		_v1300_root.queue_free()
+	_v1300_root = Node3D.new()
+	_v1300_root.name = "TempleLivingV1300"
+	add_child(_v1300_root)
+
+	_v1300_decal_count = 0
+	_v1300_wet_decal_count = 0
+	_v1300_ash_decal_count = 0
+	_v1300_archive_bust_count = 0
+	_v1300_starmap_node = null
+	_v1300_recall_beacon_node = null
+	_v1300_crashed_speeder_node = null
+	_v1300_ember_particles = null
+	_v1300_rain_particles = null
+	_v1300_archive_flicker_lights.clear()
+	_v1300_water_mats.clear()
+	_v1300_water_ripples.clear()
+	for i in 4:
+		_v1300_water_ripples.append({"pos": Vector2.ZERO, "age": -10.0, "amp": 0.0})
+	_v1300_water_ripple_idx = 0
+	_v1300_siege_escalation = 0.0
+	_v1300_speeder_light = null
+
+	var is_battle := not GameConfig.is_sandbox_mode()
+	var headless := DisplayServer.get_name() == "headless"
+
+	_spawn_v1300_weathering_decals(is_battle)
+	_spawn_v1300_weather_and_embers(is_battle, headless)
+	_spawn_v1300_landmarks(is_battle, headless)
+	_spawn_v1300_interactive_water(headless)
+	_spawn_v1300_archive_flicker_shelves(is_battle, headless)
+
+
+static func _ensure_v1300_decal_textures() -> void:
+	if _v1300_wet_albedo_tex != null:
+		return
+	var sz := 64
+	var wet_alb := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var wet_orm := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var ash_alb := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var ash_orm := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in sz:
+		for x in sz:
+			var u := (float(x) / float(sz - 1)) * 2.0 - 1.0
+			var v := (float(y) / float(sz - 1)) * 2.0 - 1.0
+			var r := sqrt(u * u + v * v)
+			var wobble := sin(u * 5.2 + v * 3.8) * 0.12 + cos(u * 8.4 - v * 6.5) * 0.08
+			var edge := clampf(1.0 - smoothstep(0.45, 0.96, r + wobble), 0.0, 1.0)
+			var grit := 0.5 + 0.5 * sin(float(x) * 1.7 + float(y) * 2.3) * cos(float(x) * 3.1 - float(y) * 1.9)
+			# Wet marble puddle: subtle cool-dark mirror sheen (low roughness 0.05 in ORM green channel)
+			wet_alb.set_pixel(x, y, Color(0.06, 0.11, 0.15, edge * 0.42))
+			wet_orm.set_pixel(x, y, Color(1.0, 0.05, 0.12, edge * 0.92))
+			# Battle ash & soot drift: dark matte carbon dust (high roughness 0.92 in ORM green channel)
+			var ash_a := edge * clampf(0.46 + 0.44 * grit, 0.0, 0.88)
+			ash_alb.set_pixel(x, y, Color(0.055 + 0.03 * grit, 0.050 + 0.025 * grit, 0.052 + 0.025 * grit, ash_a))
+			ash_orm.set_pixel(x, y, Color(0.65, 0.92, 0.04, ash_a))
+	_v1300_wet_albedo_tex = ImageTexture.create_from_image(wet_alb)
+	_v1300_wet_orm_tex = ImageTexture.create_from_image(wet_orm)
+	_v1300_ash_albedo_tex = ImageTexture.create_from_image(ash_alb)
+	_v1300_ash_orm_tex = ImageTexture.create_from_image(ash_orm)
+
+
+func _spawn_v1300_weathering_decals(is_battle: bool) -> void:
+	_ensure_v1300_decal_textures()
+	var decal_root := Node3D.new()
+	decal_root.name = "TempleWeatheringDecals"
+	_v1300_root.add_child(decal_root)
+
+	# 14 Wet-Marble Puddle Decals (Fountains, NW Reflection Rotunda & Exterior Coruscant Rain Terrace — Explore + Battle)
+	var wet_specs := [
+		{"pos": Vector3(-35.2, 0.02, -29.5), "sz": Vector3(3.4, 0.6, 2.8), "yaw": 0.4},
+		{"pos": Vector3(-44.6, 0.02, -33.2), "sz": Vector3(3.2, 0.6, 2.6), "yaw": 1.2},
+		{"pos": Vector3(-40.4, 0.02, -25.8), "sz": Vector3(2.9, 0.6, 2.4), "yaw": -0.7},
+		{"pos": Vector3( 27.2, 0.02, -24.0), "sz": Vector3(3.1, 0.6, 2.7), "yaw": 0.8},
+		{"pos": Vector3( 35.8, 0.02, -28.6), "sz": Vector3(3.4, 0.6, 2.5), "yaw": -0.3},
+		{"pos": Vector3( 44.2, 0.02, -24.2), "sz": Vector3(3.2, 0.6, 2.9), "yaw": 1.5},
+		{"pos": Vector3( 52.8, 0.02, -27.4), "sz": Vector3(3.0, 0.6, 2.6), "yaw": 0.2},
+		{"pos": Vector3( -5.4, 0.02,  43.5), "sz": Vector3(4.6, 0.6, 3.8), "yaw": 0.5},
+		{"pos": Vector3(  6.2, 0.02,  44.8), "sz": Vector3(4.2, 0.6, 3.6), "yaw": -0.6},
+		{"pos": Vector3( -1.8, 0.02,  52.6), "sz": Vector3(5.2, 0.6, 4.1), "yaw": 1.1},
+		{"pos": Vector3( 11.4, 0.02,  54.0), "sz": Vector3(4.4, 0.6, 3.5), "yaw": 0.3},
+		{"pos": Vector3(-14.6, 0.02,  53.2), "sz": Vector3(4.6, 0.6, 3.8), "yaw": -0.9},
+		{"pos": Vector3(  0.4, -2.38, 72.5), "sz": Vector3(5.6, 0.6, 4.4), "yaw": 0.2},
+		{"pos": Vector3(  3.2, -2.38, 82.0), "sz": Vector3(4.8, 0.6, 4.0), "yaw": 1.4},
+	]
+	for i in wet_specs.size():
+		var sp: Dictionary = wet_specs[i]
+		var d := Decal.new()
+		d.name = "WetMarblePuddle_%d" % i
+		d.position = sp["pos"] as Vector3
+		d.size = sp["sz"] as Vector3
+		d.rotation.y = float(sp["yaw"])
+		d.texture_albedo = _v1300_wet_albedo_tex
+		d.texture_orm = _v1300_wet_orm_tex
+		d.albedo_mix = 0.58
+		d.upper_fade = 0.25
+		d.lower_fade = 0.25
+		d.cull_mask = 1
+		d.add_to_group("v1300_wet_decal")
+		decal_root.add_child(d)
+		_v1300_wet_decal_count += 1
+		_v1300_decal_count += 1
+
+	# 14 Battle Ash & Scorch Weathering Decals (Battle / Knightfall ONLY — strictly clean in Explore!)
+	if not is_battle:
+		return
+	var ash_specs := [
+		{"pos": Vector3( -3.6, 0.42,  29.2), "sz": Vector3(4.8, 0.6, 4.2), "yaw": 0.2},
+		{"pos": Vector3(  3.8, 0.42,  26.4), "sz": Vector3(4.5, 0.6, 3.8), "yaw": -0.8},
+		{"pos": Vector3( -1.2, 0.42,  18.0), "sz": Vector3(5.0, 0.6, 4.4), "yaw": 1.1},
+		{"pos": Vector3(  2.6, 0.42,  10.8), "sz": Vector3(4.4, 0.6, 3.9), "yaw": 0.4},
+		{"pos": Vector3( -4.2, 0.42,   2.4), "sz": Vector3(4.6, 0.6, 4.0), "yaw": -0.5},
+		{"pos": Vector3(  3.4, 0.42,  -6.8), "sz": Vector3(4.8, 0.6, 4.1), "yaw": 0.9},
+		{"pos": Vector3( -2.8, 0.42, -16.4), "sz": Vector3(4.4, 0.6, 3.6), "yaw": 1.6},
+		{"pos": Vector3(  1.6, 0.42, -26.0), "sz": Vector3(4.2, 0.6, 3.8), "yaw": -0.3},
+		{"pos": Vector3( 22.8, 0.02,   0.4), "sz": Vector3(4.0, 0.6, 3.4), "yaw": 0.7},
+		{"pos": Vector3( 31.2, 0.02,  -2.2), "sz": Vector3(3.8, 0.6, 3.2), "yaw": -1.1},
+		{"pos": Vector3(-22.5, 0.02,   0.6), "sz": Vector3(4.0, 0.6, 3.5), "yaw": 0.5},
+		{"pos": Vector3(  0.0, 1.22, -48.6), "sz": Vector3(4.2, 0.6, 3.6), "yaw": 0.1},
+		{"pos": Vector3(-11.4, 0.02,  48.0), "sz": Vector3(6.2, 0.6, 5.4), "yaw": -0.6},
+		{"pos": Vector3(  8.8, 0.02,  41.8), "sz": Vector3(4.6, 0.6, 4.0), "yaw": 0.9},
+	]
+	for i in ash_specs.size():
+		var sp: Dictionary = ash_specs[i]
+		var d := Decal.new()
+		d.name = "BattleAshWear_%d" % i
+		d.position = sp["pos"] as Vector3
+		d.size = sp["sz"] as Vector3
+		d.rotation.y = float(sp["yaw"])
+		d.texture_albedo = _v1300_ash_albedo_tex
+		d.texture_orm = _v1300_ash_orm_tex
+		d.albedo_mix = 0.72
+		d.upper_fade = 0.25
+		d.lower_fade = 0.25
+		d.cull_mask = 1
+		d.add_to_group("v1300_ash_decal")
+		decal_root.add_child(d)
+		_v1300_ash_decal_count += 1
+		_v1300_decal_count += 1
+
+
+func _spawn_v1300_weather_and_embers(is_battle: bool, headless: bool) -> void:
+	if headless:
+		return
+	var spark_sh: Shader = load(SPARK_SHADER_PATH) as Shader if ResourceLoader.exists(SPARK_SHADER_PATH) else null
+
+	# 1. Rising Fire Embers (Grand Hall Breach & Exterior Steps — Battle/Knightfall only, scales with Siege Escalation!)
+	if is_battle:
+		var embers := GPUParticles3D.new()
+		embers.name = "SiegeRisingEmbers"
+		embers.amount = 48 if _is_quest_mobile else 140
+		embers.amount_ratio = 0.40
+		embers.lifetime = 5.4
+		embers.preprocess = 2.4
+		embers.position = Vector3(0.0, 1.4, 20.0)
+		embers.visibility_aabb = AABB(Vector3(-28.0, -2.0, -48.0), Vector3(56.0, 26.0, 96.0))
+		embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		pm.emission_box_extents = Vector3(16.0, 1.8, 28.0)
+		pm.direction = Vector3(0.14, 1.0, -0.18).normalized()
+		pm.spread = 32.0
+		pm.initial_velocity_min = 0.95
+		pm.initial_velocity_max = 2.65
+		pm.gravity = Vector3(0.12, 0.28, -0.10)
+		pm.turbulence_enabled = true
+		pm.turbulence_noise_strength = 1.15
+		pm.turbulence_noise_scale = 2.4
+		pm.scale_min = 0.035
+		pm.scale_max = 0.095
+		var g := Gradient.new()
+		g.set_color(0, Color(1.0, 0.74, 0.30, 0.0))
+		g.add_point(0.18, Color(1.0, 0.56, 0.16, 0.96))
+		g.add_point(0.72, Color(1.0, 0.34, 0.08, 0.72))
+		g.set_color(g.get_point_count() - 1, Color(0.75, 0.20, 0.05, 0.0))
+		var gt := GradientTexture1D.new()
+		gt.gradient = g
+		pm.color_ramp = gt
+		embers.process_material = pm
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.08, 0.08)
+		if spark_sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = spark_sh
+			sm.set_shader_parameter("core_intensity", 5.2)
+			sm.set_shader_parameter("halo_softness", 2.4)
+			qm.material = sm
+		embers.draw_pass_1 = qm
+		_v1300_root.add_child(embers)
+		_v1300_ember_particles = embers
+
+	# 2. Exterior Coruscant Night Drizzle (strictly outside Z >= 38 on Terrace & Causeway!)
+	var rain := GPUParticles3D.new()
+	rain.name = "CoruscantNightDrizzle"
+	rain.amount = 85 if _is_quest_mobile else 240
+	rain.lifetime = 1.65
+	rain.preprocess = 1.2
+	rain.position = Vector3(0.0, 15.5, 58.0)
+	rain.visibility_aabb = AABB(Vector3(-56.0, -20.0, -20.0), Vector3(112.0, 26.0, 56.0))
+	rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var rpm := ParticleProcessMaterial.new()
+	rpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	rpm.emission_box_extents = Vector3(44.0, 3.0, 18.0)
+	rpm.direction = Vector3(0.10, -1.0, -0.06).normalized()
+	rpm.spread = 4.5
+	rpm.initial_velocity_min = 12.5
+	rpm.initial_velocity_max = 16.5
+	rpm.gravity = Vector3(0.0, -4.0, 0.0)
+	rpm.scale_min = 0.85
+	rpm.scale_max = 1.25
+	rain.process_material = rpm
+	var streak := QuadMesh.new()
+	streak.size = Vector2(0.018, 0.58)
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rmat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	rmat.albedo_color = Color(0.56, 0.74, 0.96, 0.24)
+	streak.material = rmat
+	rain.draw_pass_1 = streak
+	_v1300_root.add_child(rain)
+	_v1300_rain_particles = rain
+
+
+func _spawn_v1300_landmarks(is_battle: bool, headless: bool) -> void:
+	var lm_root := Node3D.new()
+	lm_root.name = "EpisodeIIILandmarks"
+	_v1300_root.add_child(lm_root)
+
+	# 1. 12 Sculpted Bronze Jedi Master Archive Busts framing every luminous cyan Archives alcove along the Grand Nave!
+	var bust_path := "res://assets/environment/props/temple_archive_bust.glb"
+	var bust_packed: PackedScene = load(bust_path) as PackedScene if ResourceLoader.exists(bust_path) else null
+	var bust_xs := [25.5, 29.5, 33.5, 37.5, 41.5, 45.25]
+	var bust_idx := 0
+	for bx in bust_xs:
+		for side in [-1.0, 1.0]:
+			var body := StaticBody3D.new()
+			body.name = "ArchiveBronzeBust_%d" % bust_idx
+			body.position = Vector3(bx, 0.0, side * 6.15)
+			body.rotation.y = 0.0 if side < 0.0 else PI
+			body.collision_layer = 1
+			body.collision_mask = 0
+			body.add_to_group("temple_archive_bust")
+			body.add_to_group("cover_surface")
+			var cs := CollisionShape3D.new()
+			var box := BoxShape3D.new()
+			box.size = Vector3(0.72, 2.05, 0.72)
+			cs.shape = box
+			cs.position = Vector3(0.0, 1.025, 0.0)
+			body.add_child(cs)
+			if bust_packed != null:
+				var inst := bust_packed.instantiate() as Node3D
+				if inst != null:
+					body.add_child(inst)
+			lm_root.add_child(body)
+			_v1300_archive_bust_count += 1
+			bust_idx += 1
+
+	# 2 & 3. Interactive Map Room Galaxy Star-Map & High Council Recall Beacon Terminal!
+	var holo_script: Script = load(TEMPLE_HOLO_LANDMARK_SCRIPT_PATH) as Script if ResourceLoader.exists(TEMPLE_HOLO_LANDMARK_SCRIPT_PATH) else null
+	if holo_script != null:
+		var starmap := holo_script.new() as Node3D
+		if starmap != null:
+			starmap.name = "MapRoomHoloStarMap"
+			starmap.set("landmark_kind", "starmap")
+			starmap.position = Vector3(-34.0, 0.0, -2.6)
+			lm_root.add_child(starmap)
+			_v1300_starmap_node = starmap
+
+		var beacon := holo_script.new() as Node3D
+		if beacon != null:
+			beacon.name = "CouncilRecallBeacon"
+			beacon.set("landmark_kind", "recall_beacon")
+			beacon.set("start_warning_blue", not is_battle)
+			beacon.position = Vector3(0.0, 1.20, -54.8)
+			lm_root.add_child(beacon)
+			_v1300_recall_beacon_node = beacon
+
+	# 4. Smoking Shattered 501st BARC Recon Speeder Wreckage on Exterior Steps (Battle/Knightfall ONLY!)
+	if is_battle:
+		var speeder_path := "res://assets/environment/props/temple_crashed_speeder.glb"
+		var speeder_packed: PackedScene = load(speeder_path) as PackedScene if ResourceLoader.exists(speeder_path) else null
+		var sbody := StaticBody3D.new()
+		sbody.name = "Crashed501stBARCSpeeder"
+		sbody.position = Vector3(-1.5, 0.0, 56.5)
+		sbody.rotation.y = 0.52
+		sbody.collision_layer = 1
+		sbody.collision_mask = 0
+		sbody.add_to_group("temple_crashed_speeder")
+		sbody.add_to_group("cover_surface")
+		var scs := CollisionShape3D.new()
+		var sbox := BoxShape3D.new()
+		sbox.size = Vector3(1.55, 1.05, 3.65)
+		scs.shape = sbox
+		scs.position = Vector3(0.0, 0.525, 0.0)
+		sbody.add_child(scs)
+		if speeder_packed != null:
+			var sinst := speeder_packed.instantiate() as Node3D
+			if sinst != null:
+				sbody.add_child(sinst)
+		if not headless:
+			_v1300_speeder_light = OmniLight3D.new()
+			_v1300_speeder_light.name = "SpeederTurbineGlow"
+			_v1300_speeder_light.position = Vector3(0.0, 0.72, 0.25)
+			_v1300_speeder_light.light_color = Color(1.0, 0.44, 0.14)
+			_v1300_speeder_light.light_energy = 3.2
+			_v1300_speeder_light.omni_range = 9.5
+			_v1300_speeder_light.shadow_enabled = false
+			sbody.add_child(_v1300_speeder_light)
+
+			var smoke := GPUParticles3D.new()
+			smoke.name = "SpeederWreckSmoke"
+			smoke.amount = 10 if _is_quest_mobile else 22
+			smoke.lifetime = 4.6
+			smoke.preprocess = 2.0
+			smoke.position = Vector3(0.0, 0.75, 0.2)
+			smoke.visibility_aabb = AABB(Vector3(-4.0, -1.0, -4.0), Vector3(8.0, 12.0, 8.0))
+			smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var spm := ParticleProcessMaterial.new()
+			spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+			spm.emission_sphere_radius = 0.45
+			spm.direction = Vector3(0.15, 1.0, -0.10).normalized()
+			spm.spread = 22.0
+			spm.initial_velocity_min = 0.75
+			spm.initial_velocity_max = 1.65
+			spm.gravity = Vector3(0.0, 0.15, 0.0)
+			spm.scale_min = 1.2
+			spm.scale_max = 3.4
+			var sg := Gradient.new()
+			sg.set_color(0, Color(0.24, 0.18, 0.14, 0.0))
+			sg.add_point(0.22, Color(0.16, 0.14, 0.14, 0.42))
+			sg.add_point(0.75, Color(0.08, 0.08, 0.10, 0.22))
+			sg.set_color(sg.get_point_count() - 1, Color(0.05, 0.06, 0.08, 0.0))
+			var sgt := GradientTexture1D.new()
+			sgt.gradient = sg
+			spm.color_ramp = sgt
+			smoke.process_material = spm
+			var sqm := QuadMesh.new()
+			sqm.size = Vector2(1.0, 1.0)
+			if ResourceLoader.exists(SMOKE_SHADER_PATH):
+				var ssm := ShaderMaterial.new()
+				ssm.shader = load(SMOKE_SHADER_PATH) as Shader
+				sqm.material = ssm
+			smoke.draw_pass_1 = sqm
+			sbody.add_child(smoke)
+		lm_root.add_child(sbody)
+		_v1300_crashed_speeder_node = sbody
+
+
+func _spawn_v1300_interactive_water(headless: bool) -> void:
+	var water_root := Node3D.new()
+	water_root.name = "SanctuaryInteractiveWater"
+	_v1300_root.add_child(water_root)
+	var water_sh: Shader = load(WATER_RIPPLE_SHADER_PATH) as Shader if ResourceLoader.exists(WATER_RIPPLE_SHADER_PATH) else null
+	var pools := [
+		{"name": "WaterSurface_NWRotunda",    "pos": Vector3(-40.0, 0.24, -31.5), "radius": 4.35},
+		{"name": "WaterSurface_FountainsWest","pos": Vector3( 31.5, 0.24, -26.0), "radius": 3.15},
+		{"name": "WaterSurface_FountainsEast","pos": Vector3( 48.5, 0.24, -26.0), "radius": 3.15},
+	]
+	for p in pools:
+		var mi := MeshInstance3D.new()
+		mi.name = str(p["name"])
+		mi.position = p["pos"] as Vector3
+		var disc := CylinderMesh.new()
+		var r := float(p["radius"])
+		disc.top_radius = r
+		disc.bottom_radius = r
+		disc.height = 0.04
+		disc.radial_segments = 48
+		disc.rings = 16
+		mi.mesh = disc
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.add_to_group("sanctuary_water_surface")
+		if not headless and water_sh != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = water_sh
+			mi.material_override = sm
+			_v1300_water_mats.append(sm)
+		water_root.add_child(mi)
+
+
+func _spawn_v1300_archive_flicker_shelves(is_battle: bool, headless: bool) -> void:
+	if headless:
+		return
+	var shelf_positions := [
+		Vector3(29.5, 2.8, 7.2),
+		Vector3(35.5, 2.8, 7.2),
+		Vector3(41.5, 2.8, -7.2),
+	]
+	for i in shelf_positions.size():
+		var fl := OmniLight3D.new()
+		fl.name = "ArchiveShelfHoloFlicker_%d" % i
+		fl.position = shelf_positions[i]
+		fl.light_color = Color(0.28, 0.78, 1.0)
+		fl.light_energy = 2.2 if is_battle else 1.4
+		fl.omni_range = 9.5
+		fl.shadow_enabled = false
+		_v1300_root.add_child(fl)
+		_v1300_archive_flicker_lights.append({
+			"light": fl,
+			"base_energy": fl.light_energy,
+			"phase": float(i) * 3.17,
+			"spark_cd": 2.0 + float(i) * 1.4,
+		})
+
+
+## Registers a live footstep/landing water ripple onto the sanctuary pool GPU shaders (v1.30.0 W3).
+func register_water_ripple_impact(world_pos: Vector3, strength: float = 1.0) -> void:
+	if _v1300_water_ripples.is_empty():
+		return
+	_v1300_water_ripples[_v1300_water_ripple_idx] = {
+		"pos": Vector2(world_pos.x, world_pos.z),
+		"age": 0.0,
+		"amp": clampf(strength, 0.35, 1.4),
+	}
+	_v1300_water_ripple_idx = (_v1300_water_ripple_idx + 1) % _v1300_water_ripples.size()
+
+
+func set_siege_escalation_override(val: float) -> void:
+	_v1300_siege_escalation_override = val
+
+
+func get_siege_escalation() -> float:
+	if _v1300_siege_escalation_override >= 0.0:
+		return clampf(_v1300_siege_escalation_override, 0.0, 1.0)
+	if GameConfig.is_sandbox_mode():
+		return 0.0
+	var esc := 0.14
+	if MatchManager.is_knightfall and not MatchManager.knightfall_sectors.is_empty():
+		var kf_ratio := (float(MatchManager.knightfall_phase) + MatchManager.knightfall_progress) / float(maxi(1, MatchManager.knightfall_sectors.size()))
+		esc = maxf(esc, clampf(0.18 + kf_ratio * 0.82, 0.0, 1.0))
+	if MatchManager.kill_target > 0:
+		esc = maxf(esc, clampf(0.14 + (float(MatchManager.trooper_kills) / float(MatchManager.kill_target)) * 0.72, 0.0, 1.0))
+	esc = maxf(esc, clampf(0.14 + (MatchManager.elapsed_time / 240.0) * 0.58, 0.0, 1.0))
+	var ls_tier := MatchManager.get_jedi_last_stand_tier() if MatchManager.has_method("get_jedi_last_stand_tier") else 0
+	if ls_tier == 1:
+		esc = maxf(esc, 0.72)
+	elif ls_tier >= 2:
+		esc = 1.0
+	return clampf(esc, 0.0, 1.0)
+
+
+func _animate_v1300_living_temple(delta: float) -> void:
+	_v1300_siege_escalation = get_siege_escalation()
+	var esc := _v1300_siege_escalation
+	var t := _holomap_time
+
+	# 1. Dynamic Siege Escalation scales embers & ceiling smoke density (never resizes SSBO .amount!)
+	if _v1300_ember_particles != null and is_instance_valid(_v1300_ember_particles):
+		_v1300_ember_particles.amount_ratio = lerpf(0.35, 1.0, esc)
+	for smk in _v1300_vault_smoke_nodes:
+		if is_instance_valid(smk):
+			smk.amount_ratio = lerpf(0.45, 1.0, esc)
+
+	# 2. Flickering & short-circuiting Archive holo-shelves as Siege intensifies (steady in Explore!)
+	for entry in _v1300_archive_flicker_lights:
+		var fl := entry["light"] as OmniLight3D
+		if fl == null or not is_instance_valid(fl):
+			continue
+		var ph := float(entry["phase"])
+		var base := float(entry["base_energy"])
+		if esc <= 0.01:
+			fl.light_energy = base * (0.96 + 0.04 * sin(t * 2.0 + ph))
+			fl.light_color = Color(0.28, 0.78, 1.0)
+		else:
+			var glitch := sin(t * (9.0 + esc * 16.0) + ph) * sin(t * 23.0 + ph * 1.7)
+			var drop := 0.22 if glitch > (0.78 - esc * 0.36) else 1.0
+			fl.light_energy = base * drop * (0.85 + 0.35 * esc)
+			fl.light_color = Color(0.28, 0.78, 1.0).lerp(Color(1.0, 0.56, 0.22), 0.75 if drop < 0.5 else 0.0)
+			var cd := float(entry["spark_cd"]) - delta * (0.6 + esc * 1.6)
+			if cd <= 0.0:
+				cd = _rng.randf_range(2.6, 5.8)
+				if esc >= 0.35:
+					VfxManager.spawn_spark_burst(fl.global_position, Color(0.48, 0.88, 1.0), 8, Vector3.DOWN, 55.0)
+			entry["spark_cd"] = cd
+
+	# 3. Smoking 501st BARC Speeder turbine ember pulse & periodic electrical sparks
+	if _v1300_speeder_light != null and is_instance_valid(_v1300_speeder_light):
+		_v1300_speeder_light.light_energy = 2.6 + 1.15 * sin(t * 7.8) + 0.45 * cos(t * 15.2)
+		_v1300_speeder_spark_timer -= delta
+		if _v1300_speeder_spark_timer <= 0.0:
+			_v1300_speeder_spark_timer = _rng.randf_range(1.6, 3.8)
+			VfxManager.spawn_spark_burst(_v1300_speeder_light.global_position, Color(1.0, 0.72, 0.28), 9, Vector3.UP, 62.0)
+
+	# 4. Advance GPU sanctuary water ripple uniforms
+	if not _v1300_water_ripples.is_empty() and not _v1300_water_mats.is_empty():
+		for i in _v1300_water_ripples.size():
+			var rec: Dictionary = _v1300_water_ripples[i]
+			var age := float(rec["age"])
+			if age >= 0.0 and age < 2.5:
+				rec["age"] = age + delta
+		for wm in _v1300_water_mats:
+			for i in _v1300_water_ripples.size():
+				var r: Dictionary = _v1300_water_ripples[i]
+				var p: Vector2 = r["pos"]
+				wm.set_shader_parameter("impact_ripple_%d" % i, Vector4(p.x, p.y, float(r["age"]), float(r["amp"])))
+
+
+func get_v1300_temple_metrics() -> Dictionary:
+	var hero_spot_count := 0
+	for sp in _hero_spots:
+		if is_instance_valid(sp):
+			hero_spot_count += 1
+	return {
+		"reflection_probes": _v1300_reflection_probe_count,
+		"hero_spotlights": hero_spot_count,
+		"decals_total": _v1300_decal_count,
+		"wet_puddle_decals": _v1300_wet_decal_count,
+		"battle_ash_decals": _v1300_ash_decal_count,
+		"archive_busts": _v1300_archive_bust_count,
+		"has_starmap": is_instance_valid(_v1300_starmap_node),
+		"has_recall_beacon": is_instance_valid(_v1300_recall_beacon_node),
+		"has_crashed_speeder": is_instance_valid(_v1300_crashed_speeder_node),
+		"water_surfaces": _v1300_water_mats.size(),
+		"siege_escalation": _v1300_siege_escalation,
+		"starmap_node": _v1300_starmap_node,
+		"recall_beacon_node": _v1300_recall_beacon_node,
 	}

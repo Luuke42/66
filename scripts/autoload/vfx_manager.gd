@@ -37,6 +37,8 @@ var _armor_scorches: Array[Dictionary] = []
 var _actor_armor_scorches: Dictionary = {}
 var _total_world_scorches_spawned: int = 0
 var _total_armor_scorches_spawned: int = 0
+var _total_water_ripples_spawned: int = 0
+var _total_water_splashes_spawned: int = 0
 var _spark_pool: Array[GPUParticles3D] = []
 var _spark_idx: int = 0
 var _spark_parent: Node = null
@@ -1775,3 +1777,100 @@ func _tick_scan_reveals(delta: float) -> void:
 				var fade := clampf(rem / 0.65, 0.0, 1.0)
 				sm.set_shader_parameter("reveal_strength", fade)
 		i -= 1
+
+
+## Spawns an expanding 3D concentric sanctuary fountain water ripple ring (v1.30.0 W3).
+func spawn_water_ripple(pos: Vector3, max_radius: float = 1.85, strength: float = 1.0) -> void:
+	_total_water_ripples_spawned += 1
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		return
+	var root := Node3D.new()
+	root.name = "WaterRippleRing"
+	parent.add_child(root)
+	root.global_position = Vector3(pos.x, pos.y + 0.025, pos.z)
+
+	var ring_mi := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.86
+	torus.outer_radius = 1.0
+	torus.rings = 28
+	torus.ring_segments = 8
+	ring_mi.mesh = torus
+	ring_mi.scale = Vector3(0.22, 0.06, 0.22)
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_color = Color(0.54, 0.92, 1.0, clampf(0.56 * strength, 0.15, 0.72))
+	ring_mi.material_override = mat
+	root.add_child(ring_mi)
+
+	var r_end := clampf(max_radius, 0.65, 3.6)
+	var tw := root.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring_mi, "scale", Vector3(r_end, 0.02, r_end), 0.95).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.95).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(root.queue_free)
+
+
+## Spawns a crisp aqua water splash droplet burst + expanding concentric ripple (v1.30.0 W3).
+func spawn_water_splash(pos: Vector3, intensity: float = 1.0) -> void:
+	_total_water_splashes_spawned += 1
+	spawn_water_ripple(pos, lerpf(1.25, 2.35, clampf(intensity, 0.2, 1.5) / 1.5), clampf(intensity, 0.4, 1.2))
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := get_tree().current_scene
+	if parent == null or not parent.is_inside_tree():
+		return
+	var is_mobile := OS.has_feature("android") or OS.has_feature("mobile")
+	var drops := CPUParticles3D.new()
+	drops.name = "WaterFootstepSplash"
+	drops.one_shot = true
+	drops.explosiveness = 0.92
+	drops.amount = (5 if is_mobile else 10)
+	drops.lifetime = 0.42
+	drops.local_coords = false
+	drops.direction = Vector3.UP
+	drops.spread = 54.0
+	drops.initial_velocity_min = 1.1 * clampf(intensity, 0.5, 1.6)
+	drops.initial_velocity_max = 2.6 * clampf(intensity, 0.5, 1.6)
+	drops.gravity = Vector3(0.0, -11.5, 0.0)
+	drops.scale_amount_min = 0.06
+	drops.scale_amount_max = 0.14
+	drops.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.12, 0.12)
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dmat.vertex_color_use_as_albedo = true
+	dmat.albedo_color = Color(0.62, 0.94, 1.0, 0.72)
+	qm.material = dmat
+	drops.mesh = qm
+	var dg := Gradient.new()
+	dg.set_color(0, Color(0.76, 0.96, 1.0, 0.78))
+	dg.set_color(1, Color(0.42, 0.84, 1.0, 0.0))
+	drops.color_ramp = dg
+	parent.add_child(drops)
+	drops.global_position = Vector3(pos.x, pos.y + 0.08, pos.z)
+	drops.emitting = true
+	var tree := get_tree()
+	if tree != null:
+		tree.create_timer(0.62, false).timeout.connect(func():
+			if is_instance_valid(drops):
+				drops.queue_free()
+		)
+
+
+func get_water_vfx_counts() -> Dictionary:
+	return {
+		"ripples": _total_water_ripples_spawned,
+		"splashes": _total_water_splashes_spawned,
+	}

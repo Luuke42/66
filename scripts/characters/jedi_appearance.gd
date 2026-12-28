@@ -85,6 +85,7 @@ var head_attachment: BoneAttachment3D
 var right_hand_attachment: BoneAttachment3D
 var left_hand_attachment: BoneAttachment3D
 var robe_cloth: RobeClothModifier
+var facial_animator: JediFacialAnimator
 var preview_lightsaber: Lightsaber
 var using_fallback_body: bool = false
 var using_fallback_head: bool = false
@@ -411,6 +412,19 @@ func _build_head(head_id: String) -> void:
 	_tag_subtree_meta(inst, "head")
 	_fix_head_alpha_materials(inst)
 	_attach_part("head", inst, _manifest_string(man, ["mount_bone", "bone"], HEAD_BONE), man)
+	_setup_facial_animator(inst, head_id)
+
+
+func _setup_facial_animator(head_inst: Node3D, head_id: String) -> void:
+	if facial_animator == null or not is_instance_valid(facial_animator):
+		facial_animator = JediFacialAnimator.new()
+		facial_animator.name = "JediFacialAnimator"
+		add_child(facial_animator)
+	facial_animator.bind_head(head_inst, head_id)
+
+
+func get_facial_animator() -> JediFacialAnimator:
+	return facial_animator
 
 
 func _build_hair(hair_id: String, color_idx: int, in_hood_up: bool = false) -> void:

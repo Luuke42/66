@@ -417,8 +417,11 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 	_active = true
 	_set_bones_collision(true)
 
-	# Pause CharacterBase animation player so it stops writing over the physics pose.
+	# Pause CharacterBase animation player & AnimationTree so they stop writing over the physics pose.
 	if _owner_char != null:
+		var at = _owner_char.get("anim_tree")
+		if at is AnimationTree and is_instance_valid(at):
+			(at as AnimationTree).active = false
 		var ap = _owner_char.get("anim_player")
 		if ap is AnimationPlayer and is_instance_valid(ap):
 			(ap as AnimationPlayer).pause()
@@ -506,9 +509,16 @@ func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
 	_active_ragdolls.erase(self)
 
 	if _owner_char != null:
+		var resumed_tree := false
+		var at = _owner_char.get("anim_tree")
+		if at is AnimationTree and is_instance_valid(at):
+			(at as AnimationTree).active = true
+			resumed_tree = true
 		var ap = _owner_char.get("anim_player")
-		if ap is AnimationPlayer and is_instance_valid(ap):
-			(ap as AnimationPlayer).play()
+		if not resumed_tree and ap is AnimationPlayer and is_instance_valid(ap):
+			var player := ap as AnimationPlayer
+			if player.assigned_animation != "":
+				player.play()
 
 	if _recover_mod != null:
 		_recover_mod.begin_blend(start_rots, _hips_idx, start_hips, blend_sec)

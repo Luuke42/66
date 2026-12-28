@@ -147,6 +147,11 @@ EXPECTED_GLBS = {
     "assets/environment/props/temple_wall_tapestry.glb": 2.0,
     "assets/environment/props/temple_weapon_rack.glb": 2.5,
     "assets/environment/props/hangar_gantry_crane.glb": 2.5,
+    # v1.30.0 Episode III Temple Landmarks
+    "assets/environment/props/temple_archive_bust.glb": 4.0,
+    "assets/environment/props/temple_holo_starmap.glb": 4.0,
+    "assets/environment/props/temple_recall_beacon.glb": 4.0,
+    "assets/environment/props/temple_crashed_speeder.glb": 4.0,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,

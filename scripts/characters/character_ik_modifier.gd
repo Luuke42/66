@@ -1,14 +1,18 @@
 class_name CharacterIKModifier
 extends SkeletonModifier3D
-## Triple-A Procedural Character IK SkeletonModifier3D (v1.26.0).
+## Triple-A Procedural Character IK, Locomotion Dynamics & Lightsaber Form Modifier (v1.30.0).
 ##
 ## Runs cleanly between RagdollRecoverBlend and HitReactionModifier/PistolStanceModifier/RobeClothModifier:
 ##   1. Analytical 2-Bone Foot-IK on stairs, slopes and rubble (pelvis drop + Law-of-Cosines thigh/knee
 ##      bend + floor-normal ankle tilt, active when grounded and LOD tier == 0).
 ##   2. Procedural Look-At across Spine2 / Neck / Head tracking combat targets or camera look point
 ##      (clamped +/-52 deg yaw, +/-28 deg pitch, zero owl-neck twist behind back).
-##   3. Upper-Body Aim Pitch (+/-32 deg for Troopers tracking vertical threats) & Athletic Turn/Strafe Lean
-##      (+/-10 deg banking on rapid direction changes and sprints).
+##   3. Upper-Body Aim Pitch (+/-32 deg for Troopers tracking vertical threats) & Athletic Turn/Strafe Lean.
+##   4. (v1.30.0 A2) Start Launch-Lean, Braking Stop-Plant, 180 deg Banked Cut-Pivot, and Stationary
+##      Turn-in-Place Foot-Shuffle Step Arc + Hips Counter-Twist.
+##   5. (v1.30.0 A3) Organic Chest & Shoulder Breathing Motion (0.22 Hz calm -> 0.55 Hz combat).
+##   6. (v1.30.0 A4) 4 Canon Lightsaber Form Stances (Soresu, Djem So, Ataru, Niman) & Active Blade
+##      Clash-Lockup Two-Handed Struggle Pose with 18 Hz Plasma Tremor.
 
 const FOOT_RAY_UP := 0.46
 const FOOT_RAY_DOWN := 0.42
@@ -22,6 +26,9 @@ const MAX_LOOK_PITCH_RAD := 0.488 # 28 deg
 const MAX_AIM_PITCH_RAD := 0.558  # 32 deg
 const MAX_LEAN_ROLL_RAD := 0.175  # 10 deg
 const MAX_LEAN_PITCH_RAD := 0.122 # 7 deg
+
+const TIP_STEP_THRESHOLD_RAD := 0.663 # ~38 deg before launching foot-shuffle step arc
+const TIP_STEP_DURATION := 0.26
 
 @export var foot_ik_enabled: bool = true
 @export var look_at_enabled: bool = true
@@ -51,6 +58,34 @@ var _cur_foot_l_normal: Vector3 = Vector3.UP
 var _cur_foot_r_normal: Vector3 = Vector3.UP
 var _foot_ray_accum: float = 0.0
 
+# v1.30.0 A2 — Start / Stop / 180 deg Pivot / Turn-in-Place Locomotion Dynamics
+var _prev_horiz_vel: Vector3 = Vector3.ZERO
+var _dyn_start_lean: float = 0.0
+var _dyn_stop_brace: float = 0.0
+var _dyn_pivot_weight: float = 0.0
+var _dyn_pivot_sign: float = 1.0
+var _dyn_mode: String = "idle"
+var _tip_initialized: bool = false
+var _tip_anchor_yaw: float = 0.0
+var _tip_hips_counter_yaw: float = 0.0
+var _tip_step_t: float = 0.0
+var _tip_step_active: bool = false
+var _tip_step_right: bool = true
+var _tip_step_count: int = 0
+
+# v1.30.0 A3 — Organic Chest/Shoulder Breathing
+var _breath_phase: float = 0.0
+var _breath_rate_hz: float = 0.22
+var _breath_intensity: float = 0.0
+
+# v1.30.0 A4 — Canon Lightsaber Form Stances & Active Blade Clash-Lockup Struggle
+var _saber_form: String = ""
+var _saber_form_weight: float = 0.0
+var _cur_saber_form_weight: float = 0.0
+var _clash_lockup_ratio: float = 0.0
+var _cur_clash_weight: float = 0.0
+var _clash_tremor_time: float = 0.0
+
 var _cached_skel_id: int = 0
 var _hips_idx: int = -1
 var _spine_idx: int = -1
@@ -58,6 +93,12 @@ var _spine1_idx: int = -1
 var _spine2_idx: int = -1
 var _neck_idx: int = -1
 var _head_idx: int = -1
+var _l_shoulder_idx: int = -1
+var _l_arm_idx: int = -1
+var _l_forearm_idx: int = -1
+var _r_shoulder_idx: int = -1
+var _r_arm_idx: int = -1
+var _r_forearm_idx: int = -1
 var _l_upleg_idx: int = -1
 var _l_leg_idx: int = -1
 var _l_foot_idx: int = -1
@@ -72,6 +113,7 @@ var _r_shin_len: float = 0.42
 
 func setup(body: CharacterBody3D) -> void:
 	owner_body = body
+	_tip_initialized = false
 
 
 func update_ik_inputs(
@@ -94,6 +136,121 @@ func update_ik_inputs(
 	lod_tier = p_lod_tier
 
 
+## v1.30.0 A2/A3: Feeds ground locomotion velocity, facing & combat intensity for Start/Stop/Pivot/Turn-in-Place & breathing.
+func update_locomotion_dynamics(
+	velocity_world: Vector3,
+	facing_world: Vector3,
+	grounded: bool,
+	delta: float,
+	combat_intensity: float = 0.0
+) -> void:
+	var dt := clampf(delta, 0.004, 0.05)
+	_breath_intensity = clampf(combat_intensity, 0.0, 1.0)
+	_breath_rate_hz = lerpf(0.22, 0.55, _breath_intensity)
+
+	var h_vel := Vector3(velocity_world.x, 0.0, velocity_world.z)
+	var hs := h_vel.length()
+	var prev_hs := _prev_horiz_vel.length()
+	var fwd := Vector3(facing_world.x, 0.0, facing_world.z)
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3.FORWARD
+	else:
+		fwd = fwd.normalized()
+	var right := fwd.cross(Vector3.UP).normalized()
+
+	var accel_vec := (h_vel - _prev_horiz_vel) / dt
+	var accel_fwd := accel_vec.dot(fwd)
+	_prev_horiz_vel = h_vel
+
+	var target_start := 0.0
+	var target_stop := 0.0
+	var target_pivot := 0.0
+	var body_yaw := atan2(-fwd.x, -fwd.z)
+
+	if not _tip_initialized:
+		_tip_initialized = true
+		_tip_anchor_yaw = body_yaw
+
+	if not grounded or _suppressed:
+		_dyn_mode = "air" if not grounded else "suppressed"
+		_tip_anchor_yaw = body_yaw
+		_tip_step_active = false
+		_tip_step_t = 0.0
+		_tip_hips_counter_yaw = lerpf(_tip_hips_counter_yaw, 0.0, minf(1.0, dt * 12.0))
+	elif hs > 0.35:
+		_tip_anchor_yaw = body_yaw
+		_tip_step_active = false
+		_tip_step_t = 0.0
+		_tip_hips_counter_yaw = lerpf(_tip_hips_counter_yaw, 0.0, minf(1.0, dt * 14.0))
+		var vel_dir := h_vel / hs
+		var oppose := vel_dir.dot(fwd)
+		if hs > 2.0 and oppose < -0.22:
+			# 180 deg athletic cut-pivot banking!
+			target_pivot = clampf((-oppose - 0.22) / 0.78, 0.0, 1.0)
+			_dyn_pivot_sign = 1.0 if vel_dir.dot(right) >= 0.0 else -1.0
+			_dyn_mode = "pivot"
+		elif accel_fwd > 2.6 and prev_hs < 2.2:
+			# Acceleration launch lean!
+			target_start = clampf((accel_fwd - 2.6) / 10.0, 0.0, 1.0)
+			_dyn_mode = "start"
+		elif accel_fwd < -3.0 and prev_hs > 1.8:
+			# Braking stop-plant settle!
+			target_stop = clampf((-accel_fwd - 3.0) / 11.0, 0.0, 1.0)
+			_dyn_mode = "stop"
+		else:
+			_dyn_mode = "cruise"
+	else:
+		# Stationary: detect braking settle tail OR Turn-in-Place foot shuffle choreography
+		if prev_hs > 1.2:
+			target_stop = clampf(prev_hs / 5.5, 0.25, 1.0)
+			_dyn_mode = "stop"
+		else:
+			var yaw_diff := wrapf(body_yaw - _tip_anchor_yaw, -PI, PI)
+			if _tip_step_active:
+				_tip_step_t += dt / TIP_STEP_DURATION
+				var smooth_u := clampf(_tip_step_t, 0.0, 1.0)
+				_tip_anchor_yaw = lerp_angle(_tip_anchor_yaw, body_yaw, minf(1.0, dt * 11.5))
+				_tip_hips_counter_yaw = wrapf(_tip_anchor_yaw - body_yaw, -0.65, 0.65)
+				_dyn_mode = "turn_in_place"
+				if smooth_u >= 1.0:
+					_tip_step_active = false
+					_tip_step_t = 0.0
+					_tip_anchor_yaw = body_yaw
+			else:
+				if absf(yaw_diff) >= TIP_STEP_THRESHOLD_RAD:
+					_tip_step_active = true
+					_tip_step_t = 0.0
+					_tip_step_right = yaw_diff < 0.0
+					_tip_step_count += 1
+					_dyn_mode = "turn_in_place"
+				else:
+					_tip_hips_counter_yaw = lerpf(_tip_hips_counter_yaw, clampf(-yaw_diff, -0.58, 0.58), minf(1.0, dt * 10.0))
+					_dyn_mode = "turn_in_place" if absf(yaw_diff) > 0.12 else "idle"
+
+	_dyn_start_lean = lerpf(_dyn_start_lean, target_start, minf(1.0, dt * (12.0 if target_start > _dyn_start_lean else 6.5)))
+	_dyn_stop_brace = lerpf(_dyn_stop_brace, target_stop, minf(1.0, dt * (13.0 if target_stop > _dyn_stop_brace else 5.5)))
+	_dyn_pivot_weight = lerpf(_dyn_pivot_weight, target_pivot, minf(1.0, dt * (14.0 if target_pivot > _dyn_pivot_weight else 6.0)))
+
+
+## v1.30.0 A4: Maps canon Jedi blade color to Lightsaber Form ("soresu", "djem_so", "ataru", "niman").
+static func resolve_lightsaber_form(blade_color_id: String) -> String:
+	var c := blade_color_id.to_lower()
+	if c in ["red", "orange", "yellow"]:
+		return "djem_so"
+	if c == "green":
+		return "ataru"
+	if c in ["purple", "magenta"]:
+		return "niman"
+	return "soresu"
+
+
+## v1.30.0 A4: Sets active Jedi Lightsaber Form stance & blade Clash-Lockup struggle intensity.
+func update_jedi_combat_pose(form_id: String, form_weight: float, clash_lockup_ratio: float) -> void:
+	_saber_form = form_id
+	_saber_form_weight = clampf(form_weight, 0.0, 1.0)
+	_clash_lockup_ratio = clampf(clash_lockup_ratio, 0.0, 1.0)
+
+
 func get_hips_ik_offset() -> float:
 	return _cur_hips_drop
 
@@ -114,6 +271,27 @@ func get_aim_pitch_deg() -> float:
 	return rad_to_deg(_cur_aim_pitch)
 
 
+func get_locomotion_dynamics_state() -> Dictionary:
+	return {
+		"mode": _dyn_mode,
+		"start_lean": _dyn_start_lean,
+		"stop_brace": _dyn_stop_brace,
+		"pivot_weight": _dyn_pivot_weight,
+		"turn_in_place_step": _tip_step_active,
+		"turn_in_place_count": _tip_step_count,
+		"hips_counter_yaw_deg": rad_to_deg(_tip_hips_counter_yaw),
+		"breath_rate_hz": _breath_rate_hz,
+	}
+
+
+func get_jedi_combat_pose_state() -> Dictionary:
+	return {
+		"form": _saber_form,
+		"form_weight": _cur_saber_form_weight,
+		"clash_weight": _cur_clash_weight,
+	}
+
+
 func _cache_bones(skel: Skeleton3D) -> void:
 	var sid := skel.get_instance_id()
 	if sid == _cached_skel_id:
@@ -125,6 +303,12 @@ func _cache_bones(skel: Skeleton3D) -> void:
 	_spine2_idx = skel.find_bone("Spine2")
 	_neck_idx = skel.find_bone("Neck")
 	_head_idx = skel.find_bone("Head")
+	_l_shoulder_idx = skel.find_bone("LeftShoulder")
+	_l_arm_idx = skel.find_bone("LeftArm")
+	_l_forearm_idx = skel.find_bone("LeftForeArm")
+	_r_shoulder_idx = skel.find_bone("RightShoulder")
+	_r_arm_idx = skel.find_bone("RightArm")
+	_r_forearm_idx = skel.find_bone("RightForeArm")
 	_l_upleg_idx = skel.find_bone("LeftUpLeg")
 	_l_leg_idx = skel.find_bone("LeftLeg")
 	_l_foot_idx = skel.find_bone("LeftFoot")
@@ -149,10 +333,16 @@ func _process_modification_with_delta(delta: float) -> void:
 	var skel := get_skeleton()
 	if skel == null:
 		return
+	if owner_body != null and is_instance_valid(owner_body):
+		if bool(owner_body.get("is_dead")) or (owner_body.has_method("is_ragdoll_active") and bool(owner_body.call("is_ragdoll_active"))):
+			return
 	_cache_bones(skel)
 	var dt := clampf(delta, 0.0, 0.05)
 	var k_fast := 1.0 - exp(-13.0 * dt) if dt > 0.0 else 1.0
 	var k_med := 1.0 - exp(-9.5 * dt) if dt > 0.0 else 1.0
+
+	_breath_phase = fmod(_breath_phase + dt * _breath_rate_hz * TAU, TAU)
+	_clash_tremor_time += dt
 
 	var desired_yaw := 0.0
 	var desired_pitch := 0.0
@@ -162,24 +352,27 @@ func _process_modification_with_delta(delta: float) -> void:
 		if to_t_world.length_squared() > 0.04:
 			var skel_inv_basis := skel.global_basis.orthonormalized().transposed()
 			var local_dir := (skel_inv_basis * to_t_world).normalized()
-			# Canonical skeleton space: +X = Left, +Y = Up, +Z = Forward.
 			if local_dir.z > -0.15:
 				var front_fade := clampf((local_dir.z + 0.15) / 0.45, 0.0, 1.0)
 				desired_yaw = clampf(atan2(local_dir.x, maxf(local_dir.z, 0.12)), -MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD) * front_fade
-				# +X pitch tilts head DOWN in canonical space (+Z -> -Y), so negate local_dir.y.
 				desired_pitch = clampf(asin(clampf(-local_dir.y, -0.75, 0.75)), -MAX_LOOK_PITCH_RAD, MAX_LOOK_PITCH_RAD) * front_fade
 
+	# Fold A2 Start/Stop/Pivot dynamics smoothly into torso lean
+	var dyn_pitch := _dyn_start_lean * 0.11 - _dyn_stop_brace * 0.095
+	var dyn_roll := _dyn_pivot_weight * _dyn_pivot_sign * 0.14
 	var desired_aim := 0.0 if _suppressed else _target_aim_pitch
-	var desired_roll := 0.0 if (_suppressed or not lean_enabled) else _target_lean_roll
-	var desired_lpitch := 0.0 if (_suppressed or not lean_enabled) else _target_lean_pitch
+	var desired_roll := 0.0 if (_suppressed or not lean_enabled) else clampf(_target_lean_roll + dyn_roll, -0.24, 0.24)
+	var desired_lpitch := 0.0 if (_suppressed or not lean_enabled) else clampf(_target_lean_pitch + dyn_pitch, -0.18, 0.20)
 
 	_cur_look_yaw = lerpf(_cur_look_yaw, desired_yaw, k_med)
 	_cur_look_pitch = lerpf(_cur_look_pitch, desired_pitch, k_med)
 	_cur_aim_pitch = lerpf(_cur_aim_pitch, desired_aim, k_fast)
 	_cur_lean_roll = lerpf(_cur_lean_roll, desired_roll, k_med)
 	_cur_lean_pitch = lerpf(_cur_lean_pitch, desired_lpitch, k_med)
+	_cur_saber_form_weight = lerpf(_cur_saber_form_weight, 0.0 if _suppressed else _saber_form_weight, k_med)
+	_cur_clash_weight = lerpf(_cur_clash_weight, _clash_lockup_ratio, minf(1.0, dt * 18.0) if dt > 0.0 else 1.0)
 
-	# 1. Analytical 2-Bone Foot-IK (stairs, slopes, rubble)
+	# 1. Analytical 2-Bone Foot-IK (stairs, slopes, rubble) + A2 Start/Stop/Pivot crouch settle
 	var foot_active := foot_ik_enabled and not _suppressed and _is_grounded and lod_tier == 0 and owner_body != null and is_instance_valid(owner_body)
 	var target_l_y := 0.0
 	var target_r_y := 0.0
@@ -200,23 +393,30 @@ func _process_modification_with_delta(delta: float) -> void:
 	_cur_foot_l_normal = _cur_foot_l_normal.lerp(target_l_n, k_med).normalized()
 	_cur_foot_r_normal = _cur_foot_r_normal.lerp(target_r_n, k_med).normalized()
 
-	var target_hips_drop := clampf(minf(minf(_cur_foot_l_y, _cur_foot_r_y), 0.0), -MAX_HIPS_DROP, 0.0)
+	var dyn_hips_dip := -(0.025 * _dyn_start_lean + 0.032 * _dyn_stop_brace + 0.042 * _dyn_pivot_weight)
+	if _saber_form == "ataru" and _cur_saber_form_weight > 0.02:
+		dyn_hips_dip -= 0.032 * _cur_saber_form_weight
+	var target_hips_drop := clampf(minf(minf(_cur_foot_l_y, _cur_foot_r_y), 0.0) + (0.0 if _suppressed else dyn_hips_dip), -MAX_HIPS_DROP, 0.0)
 	_cur_hips_drop = lerpf(_cur_hips_drop, target_hips_drop, k_fast)
 
-	# Apply Hips vertical settle for Foot-IK
-	if absf(_cur_hips_drop) > 0.002 and _hips_idx >= 0:
-		var h_pos := skel.get_bone_pose_position(_hips_idx)
-		var skel_off := Vector3(0.0, _cur_hips_drop, 0.0)
-		var hips_parent := skel.get_bone_parent(_hips_idx)
-		var local_off := skel_off
-		if hips_parent >= 0:
-			local_off = skel.get_bone_global_pose(hips_parent).basis.orthonormalized().transposed() * skel_off
-		skel.set_bone_pose_position(_hips_idx, h_pos + local_off)
-		skel.force_update_bone_child_transform(_hips_idx)
+	# Apply Hips vertical settle + A2 Turn-in-Place hips counter-twist
+	if _hips_idx >= 0:
+		if absf(_cur_hips_drop) > 0.002:
+			var h_pos := skel.get_bone_pose_position(_hips_idx)
+			var skel_off := Vector3(0.0, _cur_hips_drop, 0.0)
+			var hips_parent := skel.get_bone_parent(_hips_idx)
+			var local_off := skel_off
+			if hips_parent >= 0:
+				local_off = skel.get_bone_global_pose(hips_parent).basis.orthonormalized().transposed() * skel_off
+			skel.set_bone_pose_position(_hips_idx, h_pos + local_off)
+			skel.force_update_bone_child_transform(_hips_idx)
+		if not _suppressed and absf(_tip_hips_counter_yaw) > 0.015:
+			_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(0.0, _tip_hips_counter_yaw * 0.65, 0.0)))
 
-	# Apply 2-bone analytical knee bend for any foot elevated above hips drop
-	var lift_l := clampf(_cur_foot_l_y - _cur_hips_drop, 0.0, MAX_FOOT_LIFT)
-	var lift_r := clampf(_cur_foot_r_y - _cur_hips_drop, 0.0, MAX_FOOT_LIFT)
+	# Apply 2-bone analytical knee bend for Foot-IK + A2 Turn-in-Place foot-shuffle lift arc!
+	var step_arc := sin(clampf(_tip_step_t, 0.0, 1.0) * PI) * 0.115 if (_tip_step_active and not _suppressed) else 0.0
+	var lift_l := clampf(_cur_foot_l_y - _cur_hips_drop + (step_arc if not _tip_step_right else 0.0), 0.0, MAX_FOOT_LIFT)
+	var lift_r := clampf(_cur_foot_r_y - _cur_hips_drop + (step_arc if _tip_step_right else 0.0), 0.0, MAX_FOOT_LIFT)
 	if lift_l > 0.008 and _l_upleg_idx >= 0 and _l_leg_idx >= 0:
 		_apply_two_bone_leg_lift(skel, _l_upleg_idx, _l_leg_idx, _l_foot_idx, _l_thigh_len, _l_shin_len, lift_l, _cur_foot_l_normal)
 	elif foot_active and _l_foot_idx >= 0 and _cur_foot_l_normal.dot(Vector3.UP) < 0.996:
@@ -227,12 +427,13 @@ func _process_modification_with_delta(delta: float) -> void:
 	elif foot_active and _r_foot_idx >= 0 and _cur_foot_r_normal.dot(Vector3.UP) < 0.996:
 		_apply_ankle_slope_tilt(skel, _r_foot_idx, _cur_foot_r_normal)
 
-	# 2. Athletic turn/strafe lean (Spine + Spine1) & vertical upper-body aim pitch (Spine1 + Spine2)
-	if absf(_cur_lean_roll) > 0.002 or absf(_cur_lean_pitch) > 0.002:
+	# 2. Athletic lean (Spine + Spine1), pivot twist & upper-body aim pitch (Spine1 + Spine2)
+	var pivot_yaw := _dyn_pivot_weight * _dyn_pivot_sign * 0.24
+	if absf(_cur_lean_roll) > 0.002 or absf(_cur_lean_pitch) > 0.002 or absf(pivot_yaw) > 0.003:
 		if _spine_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.45, 0.0, _cur_lean_roll * 0.45)))
+			_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.45, pivot_yaw * 0.45, _cur_lean_roll * 0.45)))
 		if _spine1_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.55, 0.0, _cur_lean_roll * 0.55)))
+			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.55, pivot_yaw * 0.55, _cur_lean_roll * 0.55)))
 
 	if absf(_cur_aim_pitch) > 0.003:
 		if _spine1_idx >= 0:
@@ -240,20 +441,95 @@ func _process_modification_with_delta(delta: float) -> void:
 		if _spine2_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.65, 0.0, 0.0)))
 
-	# 3. Procedural Look-At (Spine2 20% + Neck 32% + Head 48%)
-	if absf(_cur_look_yaw) > 0.003 or absf(_cur_look_pitch) > 0.003:
+	# 3. v1.30.0 A3 — Subtle Natural Chest & Shoulder Breathing (0.22-0.55 Hz, zero jitter)
+	if not _suppressed and lod_tier == 0:
+		var breath_s := sin(_breath_phase) * lerpf(0.014, 0.026, _breath_intensity)
+		if _spine1_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-breath_s * 0.65, 0.0, 0.0)))
+		if _l_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, breath_s * 0.85)))
+		if _r_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -breath_s * 0.85)))
+
+	# 4. v1.30.0 A4 — 4 Canon Lightsaber Form Stances & Active Blade Clash-Lockup Struggle!
+	if _cur_clash_weight > 0.02:
+		_apply_clash_lockup_pose(skel, _cur_clash_weight)
+	elif _cur_saber_form_weight > 0.02 and not _saber_form.is_empty():
+		_apply_lightsaber_form_stance(skel, _saber_form, _cur_saber_form_weight)
+
+	# 5. Procedural Look-At (Spine2 20% + Neck 32% + Head 48%) + Turn-in-Place upper look lead
+	var tip_counter_lead := -_tip_hips_counter_yaw * 0.45 if not _suppressed else 0.0
+	var tot_yaw := clampf(_cur_look_yaw + tip_counter_lead, -MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD)
+	if absf(tot_yaw) > 0.003 or absf(_cur_look_pitch) > 0.003:
 		if _spine2_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.18, _cur_look_yaw * 0.20, 0.0)))
+			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.18, tot_yaw * 0.20, 0.0)))
 		if _neck_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.32, _cur_look_yaw * 0.32, 0.0)))
+			_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.32, tot_yaw * 0.32, 0.0)))
 		if _head_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.50, _cur_look_yaw * 0.48, 0.0)))
+			_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.50, tot_yaw * 0.48, 0.0)))
+
+
+func _apply_lightsaber_form_stance(skel: Skeleton3D, form: String, w: float) -> void:
+	match form:
+		"soresu":
+			# Form III Soresu (Obi-Wan): poised side-angled defensive stance, off-hand raised forward!
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.03 * w, -0.14 * w, 0.0)))
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.18 * w, 0.10 * w, -0.14 * w)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.24 * w, -0.16 * w, 0.18 * w)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.20 * w, 0.0, 0.0)))
+		"djem_so":
+			# Form V Djem So (Anakin/Vader): squared heavy power stance, high dominant saber carriage!
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.08 * w, 0.10 * w, 0.0)))
+			if _r_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -0.10 * w)))
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.26 * w, -0.12 * w, -0.16 * w)))
+			if _r_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.16 * w, 0.0, 0.0)))
+		"ataru":
+			# Form IV Ataru (Qui-Gon/Yoda): coiled agile low stance ready to spring & flip!
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.11 * w, -0.06 * w, 0.0)))
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.16 * w, 0.18 * w, -0.22 * w)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.12 * w, 0.12 * w, 0.20 * w)))
+		"niman":
+			# Form VI Niman / Vaapad (Mace Windu): regal balanced upright mid-guard!
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-0.04 * w, 0.08 * w, 0.0)))
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.14 * w, -0.08 * w, -0.08 * w)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.16 * w, 0.14 * w, 0.10 * w)))
+
+
+func _apply_clash_lockup_pose(skel: Skeleton3D, w: float) -> void:
+	# Dramatic two-handed blade-lock struggle with 18 Hz high-frequency plasma tremor!
+	var tremor_a := sin(_clash_tremor_time * 18.0 * TAU) * 0.032 * w
+	var tremor_b := cos(_clash_tremor_time * 23.0 * TAU) * 0.026 * w
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.14 * w + tremor_b * 0.35, -0.18 * w, tremor_a * 0.45)))
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.10 * w, 0.12 * w, tremor_b * 0.4)))
+	if _r_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.42 * w + tremor_a, -0.26 * w, -0.22 * w + tremor_b)))
+	if _r_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.34 * w + tremor_b, 0.14 * w, tremor_a)))
+	if _l_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.40 * w - tremor_a, 0.28 * w, 0.24 * w - tremor_b)))
+	if _l_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.32 * w - tremor_b, -0.14 * w, -tremor_a)))
 
 
 func _probe_foot_ground(skel: Skeleton3D, space: PhysicsDirectSpaceState3D, foot_idx: int) -> Dictionary:
 	var foot_world := skel.global_transform * skel.get_bone_global_pose(foot_idx).origin
 	var body_y := owner_body.global_position.y
-	# Only adjust feet that are near planted ground height (don't yank mid-stride swing foot down).
 	var foot_height_above_body := foot_world.y - body_y
 	if foot_height_above_body > 0.34:
 		return {"offset_y": 0.0, "normal": Vector3.UP}
@@ -282,18 +558,15 @@ func _apply_two_bone_leg_lift(
 	lift_y: float,
 	floor_normal: Vector3
 ) -> void:
-	# Law-of-Cosines exact 2-bone knee shortening for raising the foot by `lift_y` meters.
 	var max_reach := (l1 + l2) * 0.992
 	var target_dist := clampf(max_reach - lift_y, absf(l1 - l2) + 0.06, max_reach)
 	var cos_hip := clampf((l1 * l1 + target_dist * target_dist - l2 * l2) / maxf(2.0 * l1 * target_dist, 0.001), -1.0, 1.0)
 	var cos_knee := clampf((l1 * l1 + l2 * l2 - target_dist * target_dist) / maxf(2.0 * l1 * l2, 0.001), -1.0, 1.0)
 	var hip_bend := clampf(acos(cos_hip), 0.0, 0.95)
 	var knee_bend := clampf(PI - acos(cos_knee), 0.0, 1.55)
-	# Canonical Skeleton3D space: -X rotates downward thigh forward (+Z); +X bends shin backward (-Z).
 	_apply_skel_space_delta_rot(skel, upleg_idx, _euler_to_quat(Vector3(-hip_bend, 0.0, 0.0)))
 	_apply_skel_space_delta_rot(skel, leg_idx, _euler_to_quat(Vector3(knee_bend, 0.0, 0.0)))
 	if foot_idx >= 0:
-		# Counter-pitch foot level + match surface slope normal.
 		_apply_skel_space_delta_rot(skel, foot_idx, _euler_to_quat(Vector3(-(knee_bend - hip_bend) * 0.72, 0.0, 0.0)))
 		_apply_ankle_slope_tilt(skel, foot_idx, floor_normal)
 

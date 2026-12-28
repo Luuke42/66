@@ -1749,6 +1749,17 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 		if vr_physical_mode and XRManager.is_vr_active():
 			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.55, 0.06, 180.0)
 			_trigger_vr_emissive_boost()
+		return
+	# v1.30.0 W2: Lightsaber slashes trigger electromagnetic scanline glitch & sparks on Holo Landmarks!
+	if collider != null and collider.has_meta("temple_holo_landmark"):
+		_hit_this_swing[id] = true
+		var hlm := collider.get_meta("temple_holo_landmark") as Node
+		if hlm != null and is_instance_valid(hlm) and hlm.has_method("trigger_saber_glitch"):
+			hlm.call("trigger_saber_glitch", point, wielder)
+		if vr_physical_mode and XRManager.is_vr_active():
+			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.48, 0.05, 195.0)
+			_trigger_vr_emissive_boost()
+		return
 
 
 ## Applies saber damage directly (used by swings and by the Force-hold stab). Returns true on a lethal strike.
@@ -1846,10 +1857,26 @@ func _begin_clash_lockup(mid_pos: Vector3, other_saber: Lightsaber) -> void:
 		_scrape_player.global_position = mid_pos
 		if not _scrape_player.playing:
 			_scrape_player.play()
+	# v1.30.0 G4/A4: Golden-white Cinema Combat FX pulse on dramatic lightsaber clash lockup!
+	if is_inside_tree() and wielder is CharacterBase and (wielder as CharacterBase).is_player_controlled:
+		var lvl_cl := get_tree().get_first_node_in_group("temple_level")
+		if lvl_cl != null:
+			var hud_cl := lvl_cl.get_node_or_null("HUD")
+			if hud_cl != null and hud_cl.has_method("trigger_combat_fx_pulse"):
+				hud_cl.call("trigger_combat_fx_pulse", 0.72, Color(1.0, 0.86, 0.42, 1.0), CLASH_LOCKUP_SEC)
 
 
 func is_in_clash_lockup() -> bool:
 	return _clash_lockup_t > 0.0
+
+
+func get_clash_lockup_ratio() -> float:
+	return clampf(_clash_lockup_t / maxf(CLASH_LOCKUP_SEC, 0.01), 0.0, 1.0)
+
+
+func trigger_clash_lockup_for_test(duration: float = CLASH_LOCKUP_SEC) -> void:
+	_clash_lockup_t = clampf(duration, 0.05, 2.0)
+	_clash_lockup_pos = get_blade_base().lerp(get_blade_tip(), 0.55)
 
 
 func _tick_clash_lockup(delta: float) -> void:
@@ -2039,6 +2066,14 @@ func _check_thrown_hits(wc: CharacterBase) -> void:
 		if not _thrown_hit_ids.has(bid) and (bd_node.global_position + Vector3.UP * 1.8).distance_squared_to(center) <= 6.25:
 			_thrown_hit_ids[bid] = true
 			bd_node.call("apply_saber_cut", THROW_DAMAGE, center, wielder)
+	for lm in get_tree().get_nodes_in_group("temple_holo_landmark"):
+		var lm_node := lm as Node3D
+		if lm_node == null or not is_instance_valid(lm_node) or not lm_node.has_method("trigger_saber_glitch"):
+			continue
+		var lid := lm_node.get_instance_id()
+		if not _thrown_hit_ids.has(lid) and (lm_node.global_position + Vector3.UP * 1.6).distance_squared_to(center) <= 5.25:
+			_thrown_hit_ids[lid] = true
+			lm_node.call("trigger_saber_glitch", center, wielder)
 
 
 func _get_throw_return_target() -> Vector3:

@@ -645,6 +645,25 @@ func _update_character_ik(delta: float) -> void:
 	var has_look := not suppressed and (state == JediState.LOCOMOTION or state == JediState.FORCE_HOLD or state == JediState.FORCE_PUSH)
 	_ik_mod.update_ik_inputs(look_pt, has_look, 0.0, lean_roll, lean_pitch, is_on_floor(), suppressed, 0)
 
+	# v1.30.0 A2/A3/A4: Locomotion dynamics, breathing, facial combat intensity, Lightsaber Form & Clash-Lockup!
+	var clash_ratio := lightsaber.get_clash_lockup_ratio() if (lightsaber != null and lightsaber.has_method("get_clash_lockup_ratio")) else 0.0
+	var in_combat := is_defending or state != JediState.LOCOMOTION or clash_ratio > 0.01 or hs > 3.5
+	var combat_intensity := 1.0 if clash_ratio > 0.01 else (0.75 if (state == JediState.ATTACK or is_defending) else (0.45 if in_combat else 0.0))
+	_ik_mod.update_locomotion_dynamics(velocity, fwd, is_on_floor(), delta, combat_intensity)
+	var form_id := get_lightsaber_form()
+	var saber_lit := lightsaber != null and lightsaber.is_ignited and not lightsaber.is_thrown()
+	var form_weight := 0.0
+	if not suppressed and saber_lit and state == JediState.LOCOMOTION and is_on_floor():
+		form_weight = 0.85 if is_defending else clampf(1.0 - hs / 5.5, 0.25, 1.0)
+	_ik_mod.update_jedi_combat_pose(form_id, form_weight, clash_ratio)
+	if appearance != null and appearance.facial_animator != null and is_instance_valid(appearance.facial_animator):
+		appearance.facial_animator.set_combat_intensity(combat_intensity)
+
+
+func get_lightsaber_form() -> String:
+	var col_id := appearance.get_blade_color_id() if appearance != null else str(jedi_profile.get("blade_color", "blue"))
+	return CharacterIKModifier.resolve_lightsaber_form(col_id)
+
 
 func _set_state(new_state: int) -> void:
 	if state == new_state:
@@ -798,30 +817,39 @@ func _update_locomotion_anim(defending: bool, move_dir: Vector3) -> void:
 		return
 	var speed := Vector2(velocity.x, velocity.z).length()
 	var chosen := ""
+	var f := get_facing_direction()
+	var r := f.cross(Vector3.UP).normalized()
+	var h_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var fwd_n := clampf(h_vel.dot(f) / SPRINT_SPEED, -1.0, 1.0)
+	var strafe_n := clampf(h_vel.dot(r) / RUN_SPEED, -1.0, 1.0)
 	if defending:
 		if speed > 0.4:
-			var f := get_facing_direction()
 			var side := move_dir.dot(f.cross(Vector3.UP))
 			if absf(side) > absf(move_dir.dot(f)):
-				chosen = play_first_available(PackedStringArray(["jedi_strafe_r" if side > 0.0 else "jedi_strafe_l", "jedi_walk_guard"]), 0.12)
+				chosen = "jedi_strafe_r" if side > 0.0 else "jedi_strafe_l"
 			else:
-				chosen = play_first_available(PackedStringArray(["jedi_walk_guard", "jedi_defend_walk", "jedi_walk"]), 0.12)
+				chosen = "jedi_walk_guard"
 		else:
-			chosen = play_first_available(PackedStringArray(["jedi_guard_idle", "jedi_idle_ready", "jedi_idle"]), 0.12)
+			chosen = "jedi_guard_idle"
 	elif speed > 6.2:
-		chosen = play_first_available(PackedStringArray(["jedi_sprint", "jedi_run"]), 0.16)
+		chosen = "jedi_sprint"
 	elif speed > 3.1:
-		chosen = play_first_available(PackedStringArray(["jedi_run"]), 0.16)
+		chosen = "jedi_run"
 	elif speed > 0.35:
-		chosen = play_first_available(PackedStringArray(["jedi_walk", "jedi_walk_guard", "jedi_run"]), 0.16)
+		chosen = "jedi_walk"
 	else:
-		chosen = play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.2)
-	if anim_player != null:
-		var ref_spd := get_anim_ground_speed(chosen, 0.0)
-		if ref_spd > 0.1 and speed > 0.35:
-			anim_player.speed_scale = clampf(speed / ref_spd, 0.8, 1.3)
-		else:
-			anim_player.speed_scale = 1.0
+		chosen = "jedi_idle_ready"
+	if not has_anim(chosen):
+		chosen = "jedi_idle_ready" if has_anim("jedi_idle_ready") else "jedi_idle"
+	var ref_spd := get_anim_ground_speed(chosen, 0.0)
+	var spd_scale := clampf(speed / ref_spd, 0.8, 1.3) if (ref_spd > 0.1 and speed > 0.35) else 1.0
+	if has_animation_tree():
+		var upper_clip := _pick_first_existing_clip(["jedi_guard_idle", "jedi_walk_guard", "jedi_deflect_mid", "jedi_idle_ready"]) if defending else ""
+		var upper_w := 0.92 if defending else 0.0
+		update_locomotion_blend_space(Vector2(strafe_n, fwd_n), spd_scale, chosen, upper_clip, upper_w)
+	else:
+		play_first_available(PackedStringArray([chosen, "jedi_idle_ready", "jedi_idle"]), 0.16)
+		set_anim_speed_scale(spd_scale)
 
 
 func _try_queued_actions() -> void:
@@ -985,6 +1013,12 @@ func _detonate_force_slam() -> void:
 		camera_rig.add_shake(0.55)
 		if camera_rig.has_method("add_landing_dip"):
 			camera_rig.call("add_landing_dip", 0.30)
+	if _has_local_input() and is_inside_tree():
+		var lvl_slam := get_tree().get_first_node_in_group("temple_level")
+		if lvl_slam != null:
+			var hud_slam := lvl_slam.get_node_or_null("HUD")
+			if hud_slam != null and hud_slam.has_method("trigger_combat_fx_pulse"):
+				hud_slam.call("trigger_combat_fx_pulse", 0.78, blade_col, 0.42)
 	if not is_inside_tree():
 		return
 	var r2 := FORCE_SLAM_RADIUS * FORCE_SLAM_RADIUS
@@ -1036,8 +1070,7 @@ func _begin_attack(data: Dictionary, damage: float, kind: String) -> void:
 	face_direction(_lunge_dir, 0.0, 0.0)
 	set_root_motion_enabled(true)
 	var tempo := LIGHT_TEMPO if kind == "light" else HEAVY_TEMPO
-	if anim_player != null:
-		anim_player.speed_scale = tempo
+	set_anim_speed_scale(tempo)
 	play_anim(str(data["anim"]), 0.06, true)
 	attack_started.emit(kind)
 
@@ -1112,8 +1145,7 @@ func _end_attack() -> void:
 	if lightsaber != null:
 		lightsaber.end_swing()
 	set_root_motion_enabled(false)
-	if anim_player != null:
-		anim_player.speed_scale = 1.0
+	set_anim_speed_scale(1.0)
 	_soft_lock_target = null
 	_attack_window_open = false
 	_set_state(JediState.LOCOMOTION)
@@ -1157,6 +1189,13 @@ func _on_saber_hit(_target: Node, _damage: float, _lethal: bool) -> void:
 	if state == JediState.ATTACK and _attack_kind == "heavy":
 		if camera_rig != null:
 			camera_rig.add_shake(0.4)
+		if _has_local_input() and is_inside_tree():
+			var lvl_h := get_tree().get_first_node_in_group("temple_level")
+			if lvl_h != null:
+				var hud_h := lvl_h.get_node_or_null("HUD")
+				if hud_h != null and hud_h.has_method("trigger_combat_fx_pulse"):
+					var bcol := lightsaber.blade_color if lightsaber != null else Color(0.32, 0.74, 1.0)
+					hud_h.call("trigger_combat_fx_pulse", 0.56, bcol, 0.28)
 
 
 func _ensure_saber_ignited() -> void:

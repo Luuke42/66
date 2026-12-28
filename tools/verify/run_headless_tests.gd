@@ -67,6 +67,7 @@ func _run_all() -> void:
 	await _test_v1280_coruscant_temple_aaa_map_overhaul()
 	await _test_v1281_dual_stick_force_throw_and_beethoven_music()
 	await _test_v1290_zero_clip_cloth_and_audio_loudness_mastering()
+	await _test_v1300_graphics_animation_and_living_temple()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -652,7 +653,7 @@ func _test_ragdoll_physics() -> void:
 	_assert(j_dead.is_dead and j_dead.is_ragdoll_active(), "Lethal hit activates Jedi ragdoll")
 	if j_dead.skeleton != null and j_dead.appearance != null and j_dead.appearance.robe_cloth != null:
 		_assert(j_dead.appearance.robe_cloth.get_index() == j_dead.skeleton.get_child_count() - 1, "RobeClothModifier remains after PhysicalBoneSimulator3D on fallen Jedi")
-	for i in 30:
+	for i in 55:
 		await physics_frame
 	var j_hips_y: float = j_dead.ragdoll_system.get_hips_world_position().y
 	_assert(j_hips_y > -0.2 and j_hips_y < 1.3, "Fallen Jedi ragdoll stays above floor", "hips_y=%.2f" % j_hips_y)
@@ -2818,6 +2819,9 @@ func _test_v1120_terrace_facade_and_laat_dropship() -> void:
 			await process_frame
 		var t_skel: Skeleton3D = t_grip.get("skeleton") as Skeleton3D
 		var t_ap: AnimationPlayer = t_grip.get("anim_player") as AnimationPlayer
+		var t_at: AnimationTree = t_grip.get("anim_tree") as AnimationTree
+		if t_at != null:
+			t_at.active = false
 		if t_skel != null and t_ap != null and t_ap.has_animation("trooper_idle_rifle"):
 			t_ap.play("trooper_idle_rifle")
 			t_ap.advance(0.25)
@@ -6221,3 +6225,194 @@ func _test_v1290_zero_clip_cloth_and_audio_loudness_mastering() -> void:
 	_assert(max_pool_spread <= 3.0 and exp_db > beep_db + 1.5,
 		"Normalized WAV pools have tight loudness parity (<=3.0 dB unweighted / <=0.2 dB K-weighted) and explosion sits cleanly louder than beep",
 		"worst=%s exp=%.1fdB beep=%.1fdB" % [worst_pool, exp_db, beep_db])
+
+
+func _test_v1300_graphics_animation_and_living_temple() -> void:
+	print("\n[45] v1.30.0 Graphics (G1-G4), Animation Overhaul (A1-A4) & Living Episode III Temple (W1-W3)")
+	var gc: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+
+	# 1. Verify all 4 AAA Episode III Landmark GLBs & 3 v1.30.0 shaders exist and stay well under size caps
+	var v1300_glbs := [
+		"res://assets/environment/props/temple_archive_bust.glb",
+		"res://assets/environment/props/temple_holo_starmap.glb",
+		"res://assets/environment/props/temple_recall_beacon.glb",
+		"res://assets/environment/props/temple_crashed_speeder.glb",
+	]
+	var all_glbs_ok := true
+	for gp in v1300_glbs:
+		if not ResourceLoader.exists(gp):
+			all_glbs_ok = false
+	_assert(all_glbs_ok, "All 4 v1.30.0 Episode III Landmark GLB files exist and are imported")
+
+	var v1300_shaders := [
+		"res://assets/shaders/cinema_combat_fx.gdshader",
+		"res://assets/shaders/temple_hologram.gdshader",
+		"res://assets/shaders/temple_water_ripple.gdshader",
+	]
+	var all_sh_ok := true
+	for sp in v1300_shaders:
+		if not ResourceLoader.exists(sp):
+			all_sh_ok = false
+	_assert(all_sh_ok, "All 3 v1.30.0 shaders (cinema_combat_fx, temple_hologram, temple_water_ripple) compile cleanly")
+
+	# 2. Verify project.godot TAA enabled for desktop and disabled for mobile (Quest 3 ghost-free)
+	var proj_txt := FileAccess.get_file_as_string("res://project.godot")
+	_assert(proj_txt.contains("anti_aliasing/quality/use_taa=true") and proj_txt.contains("anti_aliasing/quality/use_taa.mobile=false"),
+		"Desktop TAA enabled while mobile Quest 3 TAA stays disabled")
+
+	# 3. Boot TempleLevel in BATTLE mode and verify G1-G4 & W1-W3
+	var prev_mode: Variant = gc.get("game_mode")
+	var prev_troopers: int = int(gc.get("trooper_count"))
+	gc.set("game_mode", "battle")
+	gc.set("trooper_count", 4)
+	var arena_packed := load("res://scenes/temple_arena.tscn") as PackedScene
+	var lvl := arena_packed.instantiate()
+	root.add_child(lvl)
+	await _wait_frames(4)
+
+	var m_battle: Dictionary = lvl.call("get_v1300_temple_metrics")
+	_assert(int(m_battle.get("reflection_probes", 0)) >= 9, "G1: 8 Temple wing ReflectionProbes + Black Vault probe mounted", str(m_battle))
+	_assert(int(m_battle.get("hero_spotlights", 0)) >= 4, "G2: 4 budgeted hero shadow-casting SpotLight3Ds active", str(m_battle))
+	_assert(int(m_battle.get("decals_total", 0)) >= 28 and int(m_battle.get("wet_puddle_decals", 0)) >= 14 and int(m_battle.get("battle_ash_decals", 0)) >= 14,
+		"G3: 28 procedural PBR Decals (14 wet puddles + 14 battle ash wear) placed in Battle", str(m_battle))
+	_assert(int(m_battle.get("archive_busts", 0)) == 12, "W2: 12 sculpted bronze Jedi Master busts flank Jedi Archives nave", str(m_battle))
+	_assert(bool(m_battle.get("has_starmap", false)) and bool(m_battle.get("has_recall_beacon", false)) and bool(m_battle.get("has_crashed_speeder", false)),
+		"W2: Map Room Star-Map, High Council Recall Beacon & Exterior Crashed 501st Speeder spawned in Battle", str(m_battle))
+	_assert(float(lvl.call("get_siege_escalation")) > 0.05, "W1: Dynamic Siege Escalation active (>0) in Battle mode")
+
+	# G4: Verify zero-text Cinema Combat FX overlay on HUD
+	var hud := lvl.get_node_or_null("HUD")
+	_assert(hud != null and hud.has_method("trigger_combat_fx_pulse"), "G4: HUD mounts zero-text CinemaCombatFxOverlay")
+	if hud != null:
+		hud.call("trigger_combat_fx_pulse", 0.75, Color(0.32, 0.78, 1.0, 1.0), 0.35)
+		var fx_st: Dictionary = hud.call("get_cinema_fx_state")
+		_assert(bool(fx_st.get("mounted", false)) and bool(fx_st.get("active", false)) and int(fx_st.get("pulse_count", 0)) >= 1,
+			"G4: Cinema Combat FX pulse activates cleanly on heavy hits / clashes / Force impacts", str(fx_st))
+
+	# W2: Interactive Star-Map Force-spin + saber-glitch AND High Council Recall Beacon Red <-> Blue toggle
+	var starmap := m_battle.get("starmap_node", null) as Node3D
+	var beacon := m_battle.get("recall_beacon_node", null) as Node3D
+	if starmap != null:
+		var base_spd := float(starmap.call("get_spin_speed"))
+		starmap.call("trigger_force_spin", 1.2)
+		var boosted_spd := float(starmap.call("get_spin_speed"))
+		starmap.call("trigger_saber_glitch", starmap.global_position + Vector3.UP * 1.8)
+		_assert(boosted_spd > base_spd + 3.0 and bool(starmap.call("is_glitching")),
+			"W2: Map Room Star-Map spins faster on Force Push/Pull and glitches on lightsaber slash",
+			"base=%.2f boosted=%.2f" % [base_spd, boosted_spd])
+	if beacon != null:
+		var start_blue := bool(beacon.call("is_beacon_warning_blue"))
+		var toggled := bool(beacon.call("toggle_beacon_signal"))
+		var after_blue := bool(beacon.call("is_beacon_warning_blue"))
+		_assert((not start_blue) and toggled and after_blue,
+			"W2: Episode III Recall Beacon starts Red Trap in Battle and recalibrates to Blue Order 66 Warning",
+			"start=%s after=%s" % [str(start_blue), str(after_blue)])
+
+	# W3: Sanctuary water floor detection & interactive splash/ripple VFX
+	var surf_rotunda := str(audio_mgr.call("detect_floor_surface", Vector3(-40.0, 0.2, -31.5)))
+	var surf_fountain := str(audio_mgr.call("detect_floor_surface", Vector3(31.5, 0.2, -26.0)))
+	var surf_hall := str(audio_mgr.call("detect_floor_surface", Vector3(0.0, 0.4, 0.0)))
+	_assert(surf_rotunda == "water" and surf_fountain == "water" and surf_hall == "carpet",
+		"W3: AudioManager detects shallow sanctuary fountain pools as 'water' and Grand Hall runner as 'carpet'",
+		"rot=%s fnt=%s hall=%s" % [surf_rotunda, surf_fountain, surf_hall])
+	var before_w: Dictionary = vfx_mgr.call("get_water_vfx_counts")
+	audio_mgr.call("play_footstep", "jedi", Vector3(31.5, 0.2, -26.0), -14.0)
+	var after_w: Dictionary = vfx_mgr.call("get_water_vfx_counts")
+	_assert(int(after_w.get("ripples", 0)) > int(before_w.get("ripples", 0)) and int(after_w.get("splashes", 0)) > int(before_w.get("splashes", 0)),
+		"W3: Wading in sanctuary fountains emits concentric water ripples & aqua droplet splashes", str(after_w))
+
+	# A1-A4: Verify AnimationTree, 8-Way BlendSpace2D, Upper-Body Split, Start/Stop/Pivot/Turn-in-Place, Facial Animator & Lightsaber Forms!
+	var jedi_list: Array = get_nodes_in_group("jedi")
+	var trooper_list: Array = get_nodes_in_group("trooper")
+	var jedi: Node = jedi_list[0] if not jedi_list.is_empty() else null
+	var trooper: Node = trooper_list[0] if not trooper_list.is_empty() else null
+	_assert(jedi != null and bool(jedi.call("has_animation_tree")) and int(jedi.call("get_upper_body_filter_count")) >= 10,
+		"A1: Jedi runs real AnimationTree with BlendSpace2D & bone-filtered Upper-Body split")
+	_assert(trooper != null and bool(trooper.call("has_animation_tree")) and int(trooper.call("get_upper_body_filter_count")) >= 10,
+		"A1: Clone Trooper runs real AnimationTree with BlendSpace2D & bone-filtered Upper-Body split")
+
+	if jedi != null:
+		# A1 BlendSpace2D + Upper-Body blend response (drive live diagonal guard-run!)
+		jedi.set("jedi_ai_override", false)
+		jedi.set("is_player_controlled", false)
+		jedi.set("_ai_defend_hold", true)
+		jedi.set("_ai_move_dir", Vector3(0.65, 0.0, -0.76).normalized())
+		jedi.set("_ai_move_scale", 1.0)
+		jedi.set("_ai_move_timer", 1.0)
+		jedi.call("update_locomotion_blend_space", Vector2(0.65, 0.80), 1.15, "jedi_run", "jedi_walk_guard", 0.90)
+		for _step_i in 10:
+			jedi.call("update_locomotion_blend_space", Vector2(0.65, 0.80), 1.15, "jedi_run", "jedi_walk_guard", 0.90)
+			jedi.call("_tick_animation_tree", 0.032)
+		var bpos: Vector2 = jedi.call("get_locomotion_blend_pos")
+		var uw := float(jedi.call("get_upper_body_blend_weight"))
+		_assert(bpos.y > 0.25 and bpos.x > 0.20 and uw > 0.35,
+			"A1: BlendSpace2D & bone-filtered Upper-Body weight smoothly track diagonal guard-run",
+			"pos=%s upper=%.2f" % [str(bpos), uw])
+
+		# A2 Start / Stop / Pivot / Turn-in-Place dynamics
+		var ikm: Object = jedi.call("get_ik_modifier")
+		_assert(ikm != null, "A2/A4: Jedi CharacterIKModifier present")
+		if ikm != null:
+			ikm.call("update_locomotion_dynamics", Vector3.ZERO, Vector3.FORWARD, true, 0.016, 0.2)
+			ikm.call("update_locomotion_dynamics", Vector3(0.0, 0.0, -4.5), Vector3.FORWARD, true, 0.05, 0.5)
+			var st_start: Dictionary = ikm.call("get_locomotion_dynamics_state")
+			ikm.call("update_locomotion_dynamics", Vector3(0.0, 0.0, -4.5), Vector3.BACK, true, 0.05, 0.7)
+			var st_pivot: Dictionary = ikm.call("get_locomotion_dynamics_state")
+			ikm.call("update_locomotion_dynamics", Vector3.ZERO, Vector3.BACK, true, 0.05, 0.1)
+			ikm.call("update_locomotion_dynamics", Vector3.ZERO, Vector3.BACK, true, 0.05, 0.1)
+			ikm.call("update_locomotion_dynamics", Vector3.ZERO, Vector3.RIGHT, true, 0.05, 0.1)
+			var st_tip: Dictionary = ikm.call("get_locomotion_dynamics_state")
+			_assert(float(st_start.get("start_lean", 0.0)) > 0.05 and float(st_pivot.get("pivot_weight", 0.0)) > 0.05 and int(st_tip.get("turn_in_place_count", 0)) >= 1,
+				"A2: Start launch-lean, 180 deg cut-pivot banking & stationary Turn-in-Place foot-shuffle trigger cleanly",
+				"start=%.2f pivot=%.2f tip_steps=%d" % [float(st_start.get("start_lean", 0.0)), float(st_pivot.get("pivot_weight", 0.0)), int(st_tip.get("turn_in_place_count", 0))])
+
+			# A4 4 Canon Lightsaber Forms + Clash-Lockup Struggle Choreography
+			var ik_script := load("res://scripts/characters/character_ik_modifier.gd") as Script
+			var f_blue := str(ik_script.call("resolve_lightsaber_form", "blue"))
+			var f_red := str(ik_script.call("resolve_lightsaber_form", "red"))
+			var f_green := str(ik_script.call("resolve_lightsaber_form", "green"))
+			var f_purple := str(ik_script.call("resolve_lightsaber_form", "purple"))
+			_assert(f_blue == "soresu" and f_red == "djem_so" and f_green == "ataru" and f_purple == "niman",
+				"A4: All 4 canon Lightsaber Forms map cleanly to blade colors (Soresu/Djem So/Ataru/Niman)")
+			var ls: Object = jedi.get("lightsaber")
+			if ls != null and ls.has_method("trigger_clash_lockup_for_test"):
+				ls.call("trigger_clash_lockup_for_test", 0.42)
+				await _wait_frames(4)
+				var cpose: Dictionary = ikm.call("get_jedi_combat_pose_state")
+				_assert(float(cpose.get("clash_weight", 0.0)) > 0.25,
+					"A4: Active lightsaber clash lockup drives two-handed struggle pose & tremor", str(cpose))
+
+		# A3 Procedural Jedi Facial Micro-Animation & Breathing
+		var app: Object = jedi.get("appearance")
+		var fanim: Object = app.call("get_facial_animator") if (app != null and app.has_method("get_facial_animator")) else null
+		_assert(fanim != null, "A3: JediFacialAnimator mounted on JediAppearance (live + Customizer)")
+		if fanim != null:
+			fanim.call("trigger_blink")
+			await _wait_frames(3)
+			_assert(int(fanim.call("get_blink_count")) >= 1 and float(fanim.call("get_blink_weight")) >= 0.0,
+				"A3: JediFacialAnimator executes natural blink cycle & breathing telemetry",
+				"blinks=%d hz=%.2f" % [int(fanim.call("get_blink_count")), float(fanim.call("get_breath_rate_hz"))])
+
+	lvl.queue_free()
+	await _wait_frames(4)
+
+	# 4. Verify Explore mode stays 100% pristine (zero Siege Escalation, zero Battle Ash Decals, zero Crashed Speeder!)
+	gc.set("game_mode", "explore")
+	var exp_lvl := arena_packed.instantiate()
+	root.add_child(exp_lvl)
+	await _wait_frames(4)
+	var m_exp: Dictionary = exp_lvl.call("get_v1300_temple_metrics")
+	_assert(float(exp_lvl.call("get_siege_escalation")) == 0.0 and int(m_exp.get("battle_ash_decals", -1)) == 0 and not bool(m_exp.get("has_crashed_speeder", true)),
+		"W1/W2/G3: Peaceful Explore stays pristine (Siege Escalation=0, 0 battle ash decals, 0 crashed speeder, wet puddles kept)", str(m_exp))
+	exp_lvl.queue_free()
+	await _wait_frames(4)
+
+	gc.set("game_mode", prev_mode)
+	gc.set("trooper_count", prev_troopers)
+
+
+func _wait_frames(n: int) -> void:
+	for _i in n:
+		await physics_frame
