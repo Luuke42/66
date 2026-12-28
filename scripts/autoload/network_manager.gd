@@ -8,6 +8,7 @@ signal connection_failed_signal()
 signal server_disconnected_signal()
 signal peer_arena_ready(peer_id: int, prefs: Dictionary)
 signal lan_servers_updated(servers: Array)
+signal host_map_synced(map_id: String)
 
 const LAN_DISCOVERY_PORT := 7778
 const LAN_MAGIC := "O66_LAN_V1"
@@ -21,6 +22,7 @@ var peer_is_vr: Dictionary = {}
 var is_online: bool = false
 var is_connecting: bool = false
 var host_port: int = 7777
+var host_map_id: String = "coruscant_temple"
 var last_disconnect_reason: String = ""
 var lan_discovery_enabled_in_headless: bool = false
 
@@ -77,6 +79,7 @@ func host_match(port: int = 7777, max_clients: int = 31) -> Error:
 	multiplayer.multiplayer_peer = peer
 	is_online = true
 	GameConfig.network_mode = "host"
+	host_map_id = GameConfig.active_map_id
 	connected_peers = [1]
 	_pending_arena_peers.clear()
 	_start_lan_broadcast()
@@ -163,6 +166,7 @@ func _send_lan_beacon() -> void:
 		"port": host_port,
 		"players": maxi(1, connected_peers.size()),
 		"troopers": GameConfig.trooper_count,
+		"map_id": GameConfig.active_map_id,
 		"host_name": host_name,
 	}
 	var bytes := JSON.stringify(payload).to_utf8_buffer()
@@ -224,6 +228,7 @@ func _poll_lan_packets() -> void:
 			"version": str(d.get("version", "")),
 			"players": int(d.get("players", 1)),
 			"troopers": int(d.get("troopers", GameConfig.DEFAULT_TROOPER_COUNT)),
+			"map_id": str(d.get("map_id", "coruscant_temple")),
 			"host_name": str(d.get("host_name", sender_ip)),
 			"last_seen": now_sec,
 		}
@@ -279,35 +284,69 @@ func consume_all_pending_arena_peers() -> Dictionary:
 	return copy
 
 
+func _resolve_active_arena_scene(map_id: String = "") -> String:
+	var target_id := map_id if not map_id.is_empty() else GameConfig.active_map_id
+	return MapRegistry.get_scene_path(target_id)
+
+
 ## Autoload reliable rematch reload so HUD destruction never drops the RPC.
 func broadcast_rematch() -> void:
+	var scene_path := _resolve_active_arena_scene(GameConfig.active_map_id)
 	if not is_online:
 		GameConfig.clear_gameplay_input_blocks()
 		get_tree().paused = false
-		get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
+		get_tree().change_scene_to_file(scene_path)
 		return
 	if not multiplayer.is_server():
 		return
 	_pending_arena_peers.clear()
-	rpc("_rpc_reload_temple_arena")
+	rpc("_rpc_reload_arena", GameConfig.active_map_id)
 	await get_tree().process_frame
 	GameConfig.clear_gameplay_input_blocks()
 	get_tree().paused = false
-	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
+	get_tree().change_scene_to_file(scene_path)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_reload_arena(map_id: String) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	if MapRegistry.has_map(map_id):
+		GameConfig.active_map_id = map_id
+		host_map_id = map_id
+	GameConfig.clear_gameplay_input_blocks()
+	get_tree().paused = false
+	get_tree().change_scene_to_file(_resolve_active_arena_scene(GameConfig.active_map_id))
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_reload_temple_arena() -> void:
+	_rpc_reload_arena(GameConfig.active_map_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_sync_host_map(map_id: String) -> void:
 	if multiplayer.get_remote_sender_id() != 1:
 		return
-	GameConfig.clear_gameplay_input_blocks()
-	get_tree().paused = false
-	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
+	if not MapRegistry.has_map(map_id):
+		return
+	var changed := GameConfig.active_map_id != map_id
+	GameConfig.active_map_id = map_id
+	host_map_id = map_id
+	host_map_synced.emit(map_id)
+	# If the client already loaded a mismatched arena scene while joining, seamlessly switch to the host's map.
+	var cur := get_tree().current_scene
+	if changed and cur != null and cur.is_in_group("temple_level"):
+		var want_path := _resolve_active_arena_scene(map_id)
+		if cur.scene_file_path != want_path:
+			get_tree().change_scene_to_file(want_path)
 
 
 func _on_peer_connected(id: int) -> void:
 	if not connected_peers.has(id):
 		connected_peers.append(id)
+	if multiplayer.is_server():
+		rpc_id(id, "_rpc_sync_host_map", GameConfig.active_map_id)
 	peer_joined.emit(id)
 
 

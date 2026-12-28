@@ -2,7 +2,19 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.33.0`
+**Current Version:** `1.34.0`
+
+## Highlights in `v1.34.0`
+
+- **Republic Venator-Class Star Destroyer — Full Playable Multi-Deck Theater (`venator_arena.tscn`, `venator_level.gd`, `build_venator_map.py`, `build_venator_props.py`, `venator_layout.json`, `venator_navmesh.tres`):**
+  - **5 Seamlessly Connected Film-Reference Star Destroyer Zones (`~7,680 m²`, 11/11 open doorways, 13/13 walkable `26.57°` multi-deck stairs, `2.24–5.12 MB` per GLB):**
+    - **Main Starfighter Hangar Bay (`venator_main_hangar.glb`):** Vaulted crimson-striped steel ribs, overhead crane rails, cantilevered amber Traffic Control Pods, yellow-striped launch runway with two parked 501st LAAT/i Gunships & four Eta-2 Jedi Interceptors, four walkable staircases to cantilevered `Y = 5.4 m` upper catwalks, and a translucent glowing hexagonal cyan **Mag-Con Atmospheric Shield** (`venator_magcon_shield.gdshader`) framing an orbital planet limb & Sister Venator cruiser while dynamic LAAT/i reinforcement gunships fly seamlessly through from orbit.
+    - **Twin-Pit Command Bridge (`venator_bridge_command.glb`):** Iconic raised Republic crimson central command walkway, sculpted **Fleet Command Holo-Table** (`venator_holo_bridge_table.glb`) with rotating animated tactical rings, twin recessed officer trenches (`Y = 4.2 m`) lined with six **Bridge Crew Console Banks & Chairs** (`venator_control_console.glb`), and a 5-bay inward-sloping panoramic viewport overlooking the crimson-striped forward Venator Bow Hull & eight dual-barrel DBY-827 heavy turbolasers (`venator_space_vista.glb`, `venator_space_sky.gdshader`).
+    - **Multi-Tier Hyperdrive Reactor Hall (`venator_hyperdrive_reactor.glb`):** Monumental 18.5 m glowing cyan Cherenkov **Hyperdrive Reactor Core** (`venator_hyperdrive_core.glb`) anchored in an octagonal buttressed industrial shaft with pulsing plasma lighting, four radial grated catwalk bridges meeting the walkable `Y = 5.4 m` mid-deck collar platform, and upper/lower combat lanes.
+    - **Angled Gunmetal Corridors, Clone Medbay, Detention Block & Dark Aux Power (`venator_corridors_medbay.glb`):** Trapezoidal Clone Wars S7 ribs with triple vertical light slats, clinical **Clone Medbay** housing three translucent **Bacta & Surgical Pods** (`venator_medical_pod.glb`), glowing crimson vertical laser-barred **Detention Block**, pitch-dark **Auxiliary Power Junction** stealth bay for Trooper flashlights, and a NW flank loop straight into the Command Bridge vestibule.
+  - **Interactive Ship Systems & Star Destroyer Acoustics (`venator_level.gd`, `audio_manager.gd`, `temple_level.gd`):** Four interactive sliding `TempleBlastDoor`s, explosive Republic power cells, crates, barricades & interactive R2 Astromechs (live Force-grabbable/throwable while bolted ship fixtures stay anchored), 6 box-projected interior `ReflectionProbe`s, Battle-only rotating crimson Order 66 alert strobes, orbital Mag-Con fly-in cinematic intro, 4 interior `Area3D` reverb zones, low hull/reactor ambient hum, and automatic steel-deck (`"metal"`) / Bridge crimson runner (`"carpet"`) footstep acoustics.
+- **Multi-Map Selection, 3-Phase `"Deck Lockdown"` Siege & Multiplayer Map Sync (`map_registry.gd`, `main_menu.gd`, `network_manager.gd`, `match_manager.gd`, `game_config.gd`):**
+  - Added minimalist `MapSelectButton` in the Main Menu (`Coruscant Jedi Temple` ↔ `Venator Star Destroyer`) with dynamic Siege mode branding (**Operation Knightfall** vs **Deck Lockdown**: *Main Starfighter Hangar* → *Hyperdrive Reactor Hall* → *Command Bridge*), Coruscant Guard (Crimson Shock Troopers) NPC legion assignment aboard the Venator (while Coruscant Jedi Temple stays 100% canonical 501st Blue), LAN server list map tags (`[TEMPLE]` / `[VENATOR]`), and automatic Host→Client ENet map synchronization on join & rematch.
 
 ## Highlights in `v1.33.0`
 

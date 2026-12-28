@@ -76,14 +76,36 @@ const MAPS := [
 	},
 	{
 		"id": "venator_hangar",
-		"name": "Venator-Class Star Destroyer — Main Hangar",
+		"name": "Venator-Class Star Destroyer",
 		"era_label": "Order 66 Fleet Purge (19 BBY)",
-		"scene_path": "res://scenes/temple_arena.tscn",
+		"scene_path": "res://scenes/venator_arena.tscn",
 		"npc_legion": "coruscant_guard",
-		"implemented": false,
+		"implemented": true,
 		"supports_siege": true,
 		"siege_name": "Deck Lockdown",
-		"siege_sectors": [],
+		"siege_sectors": [
+			{
+				"id": "main_hangar",
+				"name": "Main Starfighter Hangar",
+				"center": Vector3(0.0, 0.25, 6.0),
+				"radius": 8.0,
+				"capture_sec": 16.0,
+			},
+			{
+				"id": "hyperdrive_reactor",
+				"name": "Hyperdrive Reactor Hall",
+				"center": Vector3(46.0, 0.25, 0.0),
+				"radius": 8.0,
+				"capture_sec": 18.0,
+			},
+			{
+				"id": "command_bridge",
+				"name": "Command Bridge",
+				"center": Vector3(0.0, 5.45, -48.0),
+				"radius": 7.5,
+				"capture_sec": 20.0,
+			},
+		],
 	},
 ]
 
@@ -112,6 +134,11 @@ static func get_siege_sectors(map_id: String = "coruscant_temple") -> Array:
 	var m := get_map(map_id)
 	var secs: Variant = m.get("siege_sectors", [])
 	return (secs as Array).duplicate(true) if secs is Array else []
+
+
+static func get_scene_path(map_id: String = "coruscant_temple") -> String:
+	var m := get_map(map_id)
+	return str(m.get("scene_path", "res://scenes/temple_arena.tscn"))
 
 
 static func has_map(map_id: String) -> bool:

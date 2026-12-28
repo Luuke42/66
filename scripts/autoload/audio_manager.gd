@@ -830,8 +830,13 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 				)
 
 
-## Detects floor surface acoustic material at a Temple world position ("water" / "metal" / "carpet" / "stone").
+## Detects floor surface acoustic material at a Temple or Venator world position ("water" / "metal" / "carpet" / "stone").
 func detect_floor_surface(world_pos: Vector3) -> String:
+	if GameConfig != null and str(GameConfig.active_map_id) == "venator_hangar":
+		# Venator Command Bridge central ceremonial crimson deck runner vs gunmetal hull plating everywhere else
+		if absf(world_pos.x) <= 2.35 and world_pos.z <= -34.0 and world_pos.y >= 4.8:
+			return "carpet"
+		return "metal"
 	# Room of a Thousand Fountains shallow sanctuary basins & NW Reflection Rotunda reflecting pool (v1.30.0 W3).
 	if world_pos.y >= -0.45 and world_pos.y <= 1.15:
 		var d_rotunda := Vector2(world_pos.x - (-40.0), world_pos.z - (-31.5)).length()

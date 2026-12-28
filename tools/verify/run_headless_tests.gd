@@ -69,6 +69,7 @@ func _run_all() -> void:
 	await _test_v1290_zero_clip_cloth_and_audio_loudness_mastering()
 	await _test_v1300_graphics_animation_and_living_temple()
 	await _test_v1310_appearance_animation_and_world_interaction()
+	await _test_v1340_venator_star_destroyer_map()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -6905,6 +6906,196 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 	await _wait_frames(4)
 	gc.set("game_mode", prev_mode)
 	gc.set("trooper_count", prev_troopers)
+
+
+func _test_v1340_venator_star_destroyer_map() -> void:
+	print("\n[47] v1.34.0 Republic Venator-Class Star Destroyer Map, Multi-Map Menu & Deck Lockdown Siege")
+	var gc: Node = root.get_node("/root/GameConfig")
+	var mm: Node = root.get_node("/root/MatchManager")
+	var am: Node = root.get_node("/root/AudioManager")
+	var nm: Node = root.get_node("/root/NetworkManager")
+	var prev_map := str(gc.get("active_map_id"))
+	var prev_mode := str(gc.get("game_mode"))
+	var prev_match := str(gc.get("match_mode"))
+	var prev_troopers := int(gc.get("trooper_count"))
+	var prev_team := str(gc.get("preferred_team"))
+
+	# 1. MapRegistry metadata, playable maps, scene path, NPC legion & 3 Deck Lockdown Siege sectors
+	var map_reg := load("res://scripts/world/map_registry.gd") as Script
+	var v_meta: Dictionary = map_reg.call("get_map", "venator_hangar") as Dictionary
+	var playable: Array = map_reg.call("get_playable_maps") as Array
+	var v_scene := str(map_reg.call("get_scene_path", "venator_hangar"))
+	var v_sectors: Array = map_reg.call("get_siege_sectors", "venator_hangar") as Array
+	_assert(bool(v_meta.get("implemented", false)) and v_scene == "res://scenes/venator_arena.tscn" and playable.size() >= 2,
+		"MapRegistry exposes playable Venator Star Destroyer theater alongside Coruscant Jedi Temple",
+		"impl=%s scene=%s playable=%d" % [str(v_meta.get("implemented", false)), v_scene, playable.size()])
+	var ven_npc_prof: Dictionary = gc.call("get_map_npc_clone_profile", "venator_hangar") as Dictionary
+	var tmp_npc_prof: Dictionary = gc.call("get_map_npc_clone_profile", "coruscant_temple") as Dictionary
+	_assert(str(v_meta.get("npc_legion", "")) == "coruscant_guard" and str(ven_npc_prof.get("helmet_color", "")) == "coruscant_guard" and str(tmp_npc_prof.get("helmet_color", "")) == "501st",
+		"Venator uses Coruscant Guard NPC legion while Coruscant Jedi Temple remains canonical 501st Blue",
+		"ven=%s tmp=%s" % [str(ven_npc_prof.get("helmet_color", "")), str(tmp_npc_prof.get("helmet_color", ""))])
+	_assert(v_sectors.size() == 3 and str(v_sectors[0].get("name", "")).contains("Hangar") and str(v_sectors[2].get("name", "")).contains("Bridge"),
+		"Venator defines 3 Deck Lockdown Siege sectors (Hangar -> Hyperdrive Reactor -> Command Bridge)",
+		"count=%d" % v_sectors.size())
+
+	# 2. All 9 Venator GLBs, 2 shaders, layout JSON & prebaked multi-deck NavMesh exist
+	var req_files := [
+		"res://assets/environment/venator_main_hangar.glb",
+		"res://assets/environment/venator_bridge_command.glb",
+		"res://assets/environment/venator_hyperdrive_reactor.glb",
+		"res://assets/environment/venator_corridors_medbay.glb",
+		"res://assets/environment/venator_space_vista.glb",
+		"res://assets/environment/props/venator_hyperdrive_core.glb",
+		"res://assets/environment/props/venator_medical_pod.glb",
+		"res://assets/environment/props/venator_holo_bridge_table.glb",
+		"res://assets/environment/props/venator_control_console.glb",
+		"res://assets/environment/venator_layout.json",
+		"res://assets/environment/venator_navmesh.tres",
+		"res://assets/shaders/venator_magcon_shield.gdshader",
+		"res://assets/shaders/venator_space_sky.gdshader",
+		"res://scenes/venator_arena.tscn",
+	]
+	var missing_v: Array[String] = []
+	for rf in req_files:
+		if not ResourceLoader.exists(rf) and not FileAccess.file_exists(rf):
+			missing_v.append(rf)
+	_assert(missing_v.is_empty(), "All 9 Venator GLBs, 2 shaders, layout JSON, NavMesh & arena scene exist", str(missing_v))
+
+	# 3. Prebaked Venator NavMesh spans both lower deck (Y~0) and upper catwalks/Command Bridge (Y~5.4)
+	var nav_res := load("res://assets/environment/venator_navmesh.tres") as NavigationMesh
+	var nav_verts := nav_res.get_vertices() if nav_res != null else PackedVector3Array()
+	var nav_polys := nav_res.get_polygon_count() if nav_res != null else 0
+	var has_lower := false
+	var has_upper := false
+	for v in nav_verts:
+		if v.y <= 0.6:
+			has_lower = true
+		if v.y >= 4.8:
+			has_upper = true
+	_assert(nav_res != null and nav_polys >= 800 and has_lower and has_upper,
+		"Prebaked venator_navmesh.tres spans multi-deck lower hangar/corridors and upper Y=5.4 m catwalks/Bridge",
+		"polys=%d verts=%d lower=%s upper=%s" % [nav_polys, nav_verts.size(), str(has_lower), str(has_upper)])
+
+	# 4. MainMenu minimalist MapSelectButton cycles maps, updates Siege label & toggles Coruscant-only ArenaSizeButton
+	gc.set("active_map_id", "coruscant_temple")
+	gc.set("match_mode", "skirmish")
+	gc.set("game_mode", "battle")
+	var menu_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var menu := menu_ps.instantiate() as Control
+	root.add_child(menu)
+	await _wait_frames(3)
+	menu.call("_show_menu_page", "choose_side")
+	await _wait_frames(2)
+	var map_btn := menu.find_child("MapSelectButton", true, false) as Button
+	var size_btn := menu.find_child("ArenaSizeButton", true, false) as Button
+	var mode_btn := menu.find_child("MatchModeButton", true, false) as Button
+	var map_btn_ok := map_btn != null and size_btn != null and mode_btn != null
+	var temple_skirmish_size_vis := map_btn_ok and size_btn.visible
+	if map_btn_ok:
+		menu.call("_toggle_match_mode")
+		await _wait_frames(1)
+	var temple_siege_ok := map_btn_ok and mode_btn.text.to_upper().contains("KNIGHTFALL") and not size_btn.visible
+	if map_btn_ok:
+		menu.call("_cycle_active_map", 1)
+		await _wait_frames(2)
+	var venator_siege_ok := map_btn_ok and str(gc.get("active_map_id")) == "venator_hangar" and mode_btn.text.to_upper().contains("LOCKDOWN") and not size_btn.visible
+	if map_btn_ok:
+		menu.call("_toggle_match_mode")
+		await _wait_frames(1)
+	var venator_skirmish_size_hidden := map_btn_ok and not size_btn.visible
+	_assert(temple_skirmish_size_vis and temple_siege_ok and venator_siege_ok and venator_skirmish_size_hidden,
+		"MainMenu MapSelectButton toggles Coruscant Temple <-> Venator Star Destroyer, hides ArenaSize on Venator & updates Siege title",
+		"t_sz=%s t_kf=%s v_ld=%s v_sz_hid=%s map=%s" % [str(temple_skirmish_size_vis), str(temple_siege_ok), str(venator_siege_ok), str(venator_skirmish_size_hidden), str(gc.get("active_map_id"))])
+	menu.queue_free()
+	await _wait_frames(2)
+
+	# 5. Star Destroyer acoustic surface detection & NetworkManager map sync state
+	gc.set("active_map_id", "venator_hangar")
+	var surf_hangar := str(am.call("detect_floor_surface", Vector3(0.0, 0.0, 4.0)))
+	var surf_bridge_runner := str(am.call("detect_floor_surface", Vector3(0.0, 5.4, -46.0)))
+	_assert(surf_hangar == "metal" and surf_bridge_runner == "carpet",
+		"AudioManager detects steel deck ('metal') across Venator Hangar and ceremonial crimson walkway ('carpet') on Command Bridge",
+		"hangar=%s bridge=%s" % [surf_hangar, surf_bridge_runner])
+	_assert("host_map_id" in nm and nm.has_method("_rpc_sync_host_map"),
+		"NetworkManager exposes host_map_id and Host->Client map synchronization RPC")
+
+	# 6. Instantiate live Venator Arena in Battle (Deck Lockdown Siege) mode
+	gc.set("active_map_id", "venator_hangar")
+	gc.set("game_mode", "battle")
+	gc.set("match_mode", "knightfall")
+	gc.set("trooper_count", 6)
+	gc.set("preferred_team", "jedi")
+	var ven_ps := load("res://scenes/venator_arena.tscn") as PackedScene
+	var ven_lvl := ven_ps.instantiate() as Node3D
+	root.add_child(ven_lvl)
+	await _wait_frames(8)
+
+	var metrics: Dictionary = ven_lvl.call("get_venator_feature_metrics") as Dictionary
+	var zones_ok := int(metrics.get("zones_loaded", 0)) == 5
+	var doors_ok := int(metrics.get("blast_doors", 0)) == 4
+	var barrier := ven_lvl.find_child("MagConSafetyBarrier", true, false) as StaticBody3D
+	var core_fixture := ven_lvl.find_child("Fixture_venator_hyperdrive_core_0", true, false) as StaticBody3D
+	var core_has_multideck := core_fixture != null and core_fixture.get_node_or_null("CoreShaftCollider") != null and core_fixture.get_node_or_null("CollarDeckCollider") != null
+	var ships_root := ven_lvl.find_child("HangarShipsRoot", true, false) as Node3D
+	var ship_count := ships_root.get_child_count() if ships_root != null else 0
+	var acoustic_root := ven_lvl.get_node_or_null("AcousticZones") as Node3D
+	var acoustic_count := acoustic_root.get_child_count() if acoustic_root != null else 0
+	_assert(zones_ok and doors_ok and barrier != null and core_has_multideck and ship_count == 6 and acoustic_count == 4,
+		"VenatorLevel mounts all 5 zone GLBs, Mag-Con barrier, 4 blast doors, multi-deck Hyperdrive Core collider, 6 parked ships & 4 reverb zones",
+		"zones=%d doors=%d barrier=%s core_md=%s ships=%d ac=%d" % [
+			int(metrics.get("zones_loaded", 0)), int(metrics.get("blast_doors", 0)), str(barrier != null), str(core_has_multideck), ship_count, acoustic_count
+		])
+
+	# Verify Jedi & Coruscant Guard Trooper spawns & 3-phase Deck Lockdown Siege completion
+	var jedi_nodes: Array = ven_lvl.get("_jedi_nodes")
+	var trooper_nodes: Array = ven_lvl.get("_trooper_nodes")
+	var actors_grounded := jedi_nodes.size() >= 1 and trooper_nodes.size() >= 4
+	for u in jedi_nodes:
+		if is_instance_valid(u) and (u as Node3D).global_position.y < -1.0:
+			actors_grounded = false
+	for t in trooper_nodes:
+		if is_instance_valid(t) and (t as Node3D).global_position.y < -1.0:
+			actors_grounded = false
+	_assert(actors_grounded, "Venator Battle spawns Jedi & Coruscant Guard Troopers cleanly grounded above ship decks",
+		"jedi=%d troopers=%d" % [jedi_nodes.size(), trooper_nodes.size()])
+
+	var ended_box: Array[String] = [""]
+	var on_end := func(_w: String, r: String):
+		ended_box[0] = r
+	mm.connect("match_ended", on_end)
+	for _sec_i in 3:
+		mm.call("step_knightfall_capture", 4, 0, 45.0)
+	if mm.is_connected("match_ended", on_end):
+		mm.disconnect("match_ended", on_end)
+	var ended_reason := ended_box[0]
+	_assert(not bool(mm.get("match_active")) and str(mm.get("winner")) == "troopers" and ended_reason.contains("Command Bridge") and ended_reason.contains("Deck Lockdown"),
+		"Venator 3-phase Deck Lockdown Siege captures all 3 decks and finishes with Venator-specific victory message",
+		"active=%s win=%s reason=%s" % [str(mm.get("match_active")), str(mm.get("winner")), ended_reason])
+
+	ven_lvl.queue_free()
+	await _wait_frames(4)
+
+	# 7. Instantiate Venator Arena in peaceful Explore mode
+	gc.set("active_map_id", "venator_hangar")
+	gc.set("game_mode", "explore")
+	gc.set("match_mode", "skirmish")
+	var ven_exp := ven_ps.instantiate() as Node3D
+	root.add_child(ven_exp)
+	await _wait_frames(6)
+	var exp_jedi: Array = ven_exp.get("_jedi_nodes")
+	var exp_troopers: Array = ven_exp.get("_trooper_nodes")
+	var dup_laat := ven_exp.find_child("LAAT_ParkedShowcase", true, false)
+	_assert(exp_jedi.size() >= 4 and exp_troopers.size() >= 3 and dup_laat == null,
+		"Venator Explore mode spawns player + 6 peaceful Star Destroyer NPCs across wings with zero duplicate overlapping LAAT",
+		"jedi=%d troopers=%d dup_laat=%s" % [exp_jedi.size(), exp_troopers.size(), str(dup_laat != null)])
+
+	ven_exp.queue_free()
+	await _wait_frames(4)
+	gc.set("active_map_id", prev_map)
+	gc.set("game_mode", prev_mode)
+	gc.set("match_mode", prev_match)
+	gc.set("trooper_count", prev_troopers)
+	gc.set("preferred_team", prev_team)
 
 
 func _wait_frames(n: int) -> void:

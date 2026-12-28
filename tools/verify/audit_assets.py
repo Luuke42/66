@@ -166,6 +166,11 @@ EXPECTED_GLBS = {
     "assets/environment/props/temple_holobook_cassette.glb": 1.5,
     "assets/environment/props/temple_security_console.glb": 2.5,
     "assets/environment/props/temple_holocron_shrine.glb": 2.5,
+    # v1.34.0 Republic Venator-Class Star Destroyer Hero Props
+    "assets/environment/props/venator_hyperdrive_core.glb": 8.0,
+    "assets/environment/props/venator_medical_pod.glb": 4.0,
+    "assets/environment/props/venator_holo_bridge_table.glb": 4.0,
+    "assets/environment/props/venator_control_console.glb": 4.0,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,
@@ -184,6 +189,12 @@ EXPECTED_GLBS = {
     "assets/environment/temple_black_vault.glb": 18.0,
     "assets/environment/temple_hangar.glb": 18.0,
     "assets/environment/venator_skybox.glb": 12.0,
+    # v1.34.0 Republic Venator-Class Star Destroyer Playable Theater (5 Zones)
+    "assets/environment/venator_main_hangar.glb": 18.0,
+    "assets/environment/venator_bridge_command.glb": 18.0,
+    "assets/environment/venator_hyperdrive_reactor.glb": 18.0,
+    "assets/environment/venator_corridors_medbay.glb": 18.0,
+    "assets/environment/venator_space_vista.glb": 12.0,
     # Animations (Delegate D)
     "assets/animations/jedi_anim_lib.glb": 10.0,
     "assets/animations/trooper_anim_lib.glb": 10.0,
@@ -195,6 +206,7 @@ EXPECTED_JSONS = [
     "assets/characters/clone_skins/clone_skins_manifest.json",
     "assets/weapons/weapons_manifest.json",
     "assets/environment/temple_layout.json",
+    "assets/environment/venator_layout.json",
     "assets/animations/anim_metadata.json",
 ]
 
@@ -225,6 +237,12 @@ EXPECTED_RENDERS = [
     "_renders/env_black_vault.png",
     "_renders/env_hangar.png",
     "_renders/env_coruscant_skybox_360.png",
+    "_renders/venator_props_sheet.png",
+    "_renders/env_venator_hangar.png",
+    "_renders/env_venator_bridge.png",
+    "_renders/env_venator_reactor.png",
+    "_renders/env_venator_corridors.png",
+    "_renders/env_venator_vista.png",
     "_renders/anim_jedi_poses.png",
     "_renders/anim_trooper_poses.png",
 ]

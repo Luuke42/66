@@ -66,6 +66,10 @@ const PROP_MASS_TABLE := {
 	"scorched_gunship_panel": 58.0,
 	"clone_field_barricade": 62.0,
 	"explosive_power_cell": 26.0,
+	"venator_hyperdrive_core": 800.0,
+	"venator_medical_pod": 180.0,
+	"venator_holo_bridge_table": 160.0,
+	"venator_control_console": 140.0,
 }
 
 const PROP_FALLBACK_SIZES := {
@@ -90,6 +94,10 @@ const PROP_FALLBACK_SIZES := {
 	"scorched_gunship_panel": Vector3(2.73, 1.32, 1.66),
 	"clone_field_barricade": Vector3(2.36, 1.18, 0.72),
 	"explosive_power_cell": Vector3(0.76, 1.38, 0.76),
+	"venator_hyperdrive_core": Vector3(9.0, 18.5, 9.0),
+	"venator_medical_pod": Vector3(1.5, 3.2, 1.5),
+	"venator_holo_bridge_table": Vector3(2.8, 1.08, 2.2),
+	"venator_control_console": Vector3(3.2, 1.45, 1.35),
 }
 
 const COVER_PROP_TYPES := [
@@ -104,6 +112,9 @@ const COVER_PROP_TYPES := [
 	"burning_holo_wreck",
 	"scorched_gunship_panel",
 	"clone_field_barricade",
+	"venator_holo_bridge_table",
+	"venator_control_console",
+	"venator_medical_pod",
 ]
 
 const MAX_FIRE_LIGHTS := 6
@@ -309,16 +320,48 @@ static var _v1300_ash_albedo_tex: ImageTexture = null
 static var _v1300_ash_orm_tex: ImageTexture = null
 
 
-func _ready() -> void:
-	add_to_group("temple_level")
-	_rng.randomize()
-	_is_quest_mobile = XRManager.is_quest_standalone()
+func _get_map_id() -> String:
+	return "coruscant_temple"
 
-	_ensure_scene_containers()
-	_preload_runtime_resources()
+
+func _get_layout_json_path() -> String:
+	return LAYOUT_JSON_PATH
+
+
+func _get_prebaked_navmesh_path() -> String:
+	return PREBAKED_NAVMESH_PATH
+
+
+func _get_zone_glbs() -> Array:
+	return TEMPLE_ZONE_GLBS
+
+
+func _get_laat_drop_zones() -> Array:
+	return LAAT_DROP_ZONES
+
+
+func _get_explore_start_pos() -> Vector3:
+	return Vector3(0.0, 0.4, 8.0)
+
+
+func _get_nav_fallback_bounds() -> PackedVector3Array:
+	return PackedVector3Array([
+		Vector3(-82.0, 0.05, -66.0),
+		Vector3(82.0, 0.05, -66.0),
+		Vector3(82.0, 0.05, 98.0),
+		Vector3(-82.0, 0.05, 98.0),
+	])
+
+
+func _get_static_architectural_prop_types() -> Array[String]:
+	return []
+
+
+func _setup_level_atmosphere() -> void:
 	_setup_coruscant_night_atmosphere()
-	_load_layout_data()
-	_build_temple_environment()
+
+
+func _spawn_level_specific_features() -> void:
 	_spawn_venator_skybox()
 	_spawn_holomap()
 	_spawn_physics_props()
@@ -329,7 +372,6 @@ func _ready() -> void:
 	_spawn_v1280_temple_overhaul()
 	_spawn_v1300_graphics_and_living_temple()
 	_spawn_v1310_world_interactions()
-	GameConfig.active_map_id = "coruscant_temple"
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
 	_spawn_coruscant_traffic_lanes()
@@ -337,6 +379,33 @@ func _ready() -> void:
 	_spawn_ziggurat_roof_smoke()
 	_spawn_ambient_ash()
 	_spawn_volumetric_god_rays()
+
+
+func _animate_level_specific(delta: float) -> void:
+	_holomap_time += delta
+	_animate_holomap(delta)
+	_animate_venator()
+	_animate_fires()
+	_animate_sparking_cables(delta)
+	_animate_v1280_atmosphere(delta)
+	_animate_v1300_living_temple(delta)
+	_animate_traffic(delta)
+	_tick_distant_siege_audio(delta)
+	_tick_astromech_audio(delta)
+
+
+func _ready() -> void:
+	add_to_group("temple_level")
+	_rng.randomize()
+	_is_quest_mobile = XRManager.is_quest_standalone()
+	GameConfig.active_map_id = _get_map_id()
+
+	_ensure_scene_containers()
+	_preload_runtime_resources()
+	_setup_level_atmosphere()
+	_load_layout_data()
+	_build_temple_environment()
+	_spawn_level_specific_features()
 	_setup_knightfall_capture_ring()
 	_setup_vignette_overlay()
 	_setup_navigation()
@@ -433,16 +502,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	_holomap_time += delta
-	_animate_holomap(delta)
-	_animate_venator()
-	_animate_fires()
-	_animate_sparking_cables(delta)
-	_animate_v1280_atmosphere(delta)
-	_animate_v1300_living_temple(delta)
-	_animate_traffic(delta)
-	_tick_distant_siege_audio(delta)
-	_tick_astromech_audio(delta)
+	_animate_level_specific(delta)
 	_tick_laat_system(delta)
 	_tick_adaptive_music(delta)
 	_tick_knightfall_siege(delta)
@@ -1147,8 +1207,9 @@ func _load_layout_data() -> void:
 	_cover_anchors.clear()
 
 	var loaded := false
-	if FileAccess.file_exists(LAYOUT_JSON_PATH):
-		var f := FileAccess.open(LAYOUT_JSON_PATH, FileAccess.READ)
+	var layout_path := _get_layout_json_path()
+	if FileAccess.file_exists(layout_path):
+		var f := FileAccess.open(layout_path, FileAccess.READ)
 		if f != null:
 			var parsed: Variant = JSON.parse_string(f.get_as_text())
 			f.close()
@@ -1727,7 +1788,7 @@ func _populate_patrol_waypoints() -> void:
 
 func _build_temple_environment() -> void:
 	var loaded_zones := 0
-	for zone in TEMPLE_ZONE_GLBS:
+	for zone in _get_zone_glbs():
 		var path: String = zone["path"]
 		if ResourceLoader.exists(path):
 			var packed := load(path) as PackedScene
@@ -2056,8 +2117,69 @@ func _animate_holomap(delta: float) -> void:
 
 func _spawn_physics_props() -> void:
 	_astromech_nodes.clear()
+	var static_types := _get_static_architectural_prop_types()
 	for idx in _prop_anchors.size():
-		_spawn_single_physics_prop(_prop_anchors[idx], idx)
+		var anc: Dictionary = _prop_anchors[idx]
+		var ptype := str(anc.get("type", ""))
+		if static_types.has(ptype):
+			_spawn_static_architectural_prop(anc, idx)
+		else:
+			_spawn_single_physics_prop(anc, idx)
+
+
+func _spawn_static_architectural_prop(anchor: Dictionary, idx: int) -> StaticBody3D:
+	var prop_type := str(anchor.get("type", "prop"))
+	var body := StaticBody3D.new()
+	body.name = "Fixture_%s_%d" % [prop_type, idx]
+	body.collision_layer = 1
+	body.collision_mask = 0
+	if COVER_PROP_TYPES.has(prop_type):
+		body.add_to_group("cover_surface")
+	_props_root.add_child(body)
+
+	var visual_anchor := Node3D.new()
+	visual_anchor.name = "VisualAnchor"
+	body.add_child(visual_anchor)
+
+	var glb_path := "res://assets/environment/props/%s.glb" % prop_type
+	var prop_scale: Vector3 = anchor.get("scale", Vector3.ONE)
+	var bounds := AABB()
+	if ResourceLoader.exists(glb_path):
+		var packed := load(glb_path) as PackedScene
+		if packed != null:
+			var inst := packed.instantiate() as Node3D
+			if inst != null:
+				inst.scale = prop_scale
+				visual_anchor.add_child(inst)
+				bounds = _compute_hierarchy_aabb(visual_anchor)
+	if bounds.size.length_squared() < 0.0001:
+		var fallback_size: Vector3 = PROP_FALLBACK_SIZES.get(prop_type, Vector3(1.5, 1.5, 1.5)) * prop_scale
+		_attach_fallback_prop_mesh(visual_anchor, prop_type, fallback_size)
+		bounds = AABB(Vector3(-fallback_size.x * 0.5, 0.0, -fallback_size.z * 0.5), fallback_size)
+
+	var y_off := -bounds.position.y
+	if absf(y_off) > 0.001:
+		visual_anchor.position.y += y_off
+		bounds.position.y = 0.0
+
+	var cs := CollisionShape3D.new()
+	cs.name = "CollisionShape3D"
+	var box := BoxShape3D.new()
+	box.size = Vector3(maxf(0.4, bounds.size.x), maxf(0.4, bounds.size.y), maxf(0.4, bounds.size.z))
+	cs.shape = box
+	cs.position = bounds.get_center()
+	body.add_child(cs)
+
+	var spawn_pos: Vector3 = anchor["pos"]
+	body.global_position = spawn_pos
+	body.rotation.y = float(anchor.get("yaw", 0.0))
+	if COVER_PROP_TYPES.has(prop_type):
+		var basis_y := Basis(Vector3.UP, body.rotation.y)
+		var sx := maxf(1.2, box.size.x * 0.5 + 0.6)
+		var sz := maxf(1.2, box.size.z * 0.5 + 0.6)
+		for local_off in [Vector3(sx, 0.0, 0.0), Vector3(-sx, 0.0, 0.0), Vector3(0.0, 0.0, sz), Vector3(0.0, 0.0, -sz)]:
+			_cover_anchors.append(spawn_pos + basis_y * local_off)
+	return body
 
 
 func _spawn_single_physics_prop(anchor: Dictionary, idx: int, name_prefix: String = "Prop") -> RigidBody3D:
@@ -3398,7 +3520,7 @@ func _start_explore_mode() -> void:
 	MatchManager.stop_match()
 	_player_team = GameConfig.preferred_team
 	var player_is_jedi := (_player_team == "jedi")
-	var start_pos := Vector3(0.0, 0.4, 8.0)
+	var start_pos := _get_explore_start_pos()
 	if player_is_jedi:
 		var p_jedi := _spawn_jedi(start_pos, 0.0, GameConfig.player_jedi_profile.duplicate(true), true, 1, 0, "Jedi_0")
 		if p_jedi != null:
@@ -3663,8 +3785,9 @@ func _spawn_parked_explore_laat() -> void:
 
 
 func _setup_navigation() -> void:
-	if ResourceLoader.exists(PREBAKED_NAVMESH_PATH):
-		var prebaked := load(PREBAKED_NAVMESH_PATH) as NavigationMesh
+	var nav_path := _get_prebaked_navmesh_path()
+	if ResourceLoader.exists(nav_path):
+		var prebaked := load(nav_path) as NavigationMesh
 		if prebaked != null:
 			_nav_region.navigation_mesh = prebaked
 			TrooperAI.set_nav_baked(true)
@@ -3683,12 +3806,7 @@ func _setup_navigation() -> void:
 
 	if DisplayServer.get_name() == "headless":
 		# Lightweight flat walkable fallback polygon so headless tests never hang on baking
-		nav_mesh.vertices = PackedVector3Array([
-			Vector3(-82.0, 0.05, -66.0),
-			Vector3(82.0, 0.05, -66.0),
-			Vector3(82.0, 0.05, 98.0),
-			Vector3(-82.0, 0.05, 98.0),
-		])
+		nav_mesh.vertices = _get_nav_fallback_bounds()
 		nav_mesh.add_polygon(PackedInt32Array([0, 1, 2, 3]))
 		TrooperAI.set_nav_baked(true)
 		return
@@ -4692,7 +4810,8 @@ func spawn_laat_showcase_for_capture() -> Node3D:
 	ship.name = "LAAT_CaptureShowcase"
 	_laat_root.add_child(ship)
 	if ship.has_method("set_showcase_hover_pose"):
-		var central_lz: Dictionary = LAAT_DROP_ZONES[0]
+		var drop_zones := _get_laat_drop_zones()
+		var central_lz: Dictionary = drop_zones[0]
 		ship.call("set_showcase_hover_pose", central_lz["hover"], deg_to_rad(float(central_lz["yaw_deg"])), false)
 
 	# Pose three temporary 501st troopers charging straight out of the North-facing open bay.
@@ -4922,8 +5041,9 @@ func _flush_laat_respawn_batch() -> void:
 					wave_manifest.remove_at(i)
 					wave_manifest.insert(1, player_entry)
 				break
-	var lz_idx := _laat_lz_cursor % LAAT_DROP_ZONES.size()
-	if GameConfig.is_compact_temple_arena():
+	var drop_zones := _get_laat_drop_zones()
+	var lz_idx := _laat_lz_cursor % drop_zones.size()
+	if GameConfig.is_compact_temple_arena() and drop_zones.size() >= 3:
 		# Compact Arena: focus LAAT waves on Central & East Terrace right outside the Grand Hall!
 		var compact_lzs := [0, 2]
 		lz_idx = compact_lzs[_laat_lz_cursor % compact_lzs.size()]
@@ -4931,9 +5051,9 @@ func _flush_laat_respawn_batch() -> void:
 	else:
 		# Proximity-aware LZ preference: send EastLaatPad drops when combat shifts to East Wing/Hangar!
 		var centroid := _compute_combat_centroid()
-		if centroid.x > 36.0 and (_laat_lz_cursor % 2 == 0):
+		if _get_map_id() == "coruscant_temple" and centroid.x > 36.0 and (_laat_lz_cursor % 2 == 0) and drop_zones.size() > 1:
 			lz_idx = 1
-		_laat_lz_cursor = (_laat_lz_cursor + 1) % LAAT_DROP_ZONES.size()
+		_laat_lz_cursor = (_laat_lz_cursor + 1) % drop_zones.size()
 	var ship := _instantiate_laat_sortie(lz_idx, wave_manifest.size(), false)
 	if ship == null:
 		for entry in wave_manifest:
@@ -4957,7 +5077,8 @@ func _flush_laat_respawn_batch() -> void:
 func _instantiate_laat_sortie(lz_idx: int, drop_count: int, is_boarded_sortie: bool) -> Node3D:
 	if _laat_script == null or _laat_root == null:
 		return null
-	var lz: Dictionary = LAAT_DROP_ZONES[clampi(lz_idx, 0, LAAT_DROP_ZONES.size() - 1)]
+	var drop_zones := _get_laat_drop_zones()
+	var lz: Dictionary = drop_zones[clampi(lz_idx, 0, drop_zones.size() - 1)]
 	var ship: Node3D = _laat_script.new() as Node3D
 	if ship == null:
 		return null

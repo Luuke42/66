@@ -129,6 +129,7 @@ var _btn_mode_back: Button
 
 var _btn_side_jedi: Button
 var _btn_side_trooper: Button
+var _btn_map_select: Button
 var _btn_match_mode: Button
 var _btn_arena_size: Button
 var _btn_trooper_count: Button
@@ -689,6 +690,12 @@ func _build_left_minimal_menu() -> void:
 	_btn_side_trooper.pressed.connect(func(): _on_side_chosen("trooper"))
 	_page_choose_side.add_child(_btn_side_trooper)
 
+	_btn_map_select = _make_minimal_button("", COL_ROTS_TITLE)
+	_btn_map_select.name = "MapSelectButton"
+	_btn_map_select.pressed.connect(_cycle_active_map)
+	_btn_map_select.gui_input.connect(_on_map_select_gui_input)
+	_page_choose_side.add_child(_btn_map_select)
+
 	_btn_match_mode = _make_minimal_button("", COL_ROTS_SUBTITLE)
 	_btn_match_mode.name = "MatchModeButton"
 	_btn_match_mode.pressed.connect(_toggle_match_mode)
@@ -821,14 +828,17 @@ func _show_menu_page(page: String) -> void:
 		_page_options.visible = (page == "options")
 	if page == "choose_side":
 		if is_instance_valid(_lbl_choose_side_header):
-			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE TEMPLE")
+			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE MAP")
 			_lbl_choose_side_header.text = "%s  ·  CHOOSE SIDE" % mode_lbl
+		if is_instance_valid(_btn_map_select):
+			_btn_map_select.visible = true
 		if is_instance_valid(_btn_match_mode):
 			_btn_match_mode.visible = (_selected_play_mode != "explore")
 		if is_instance_valid(_btn_arena_size):
-			_btn_arena_size.visible = (_selected_play_mode != "explore" and GameConfig.match_mode == "skirmish")
+			_btn_arena_size.visible = (_selected_play_mode != "explore" and GameConfig.match_mode == "skirmish" and GameConfig.active_map_id == "coruscant_temple")
 		if is_instance_valid(_btn_trooper_count):
 			_btn_trooper_count.visible = (_selected_play_mode != "explore")
+		_refresh_trooper_count_ui()
 		if is_instance_valid(_btn_side_jedi):
 			_btn_side_jedi.grab_focus()
 	elif page == "play_mode":
@@ -843,6 +853,7 @@ func _show_menu_page(page: String) -> void:
 
 
 func _on_debug_hangar_pressed() -> void:
+	GameConfig.active_map_id = "coruscant_temple"
 	GameConfig.game_mode = "debug"
 	GameConfig.preferred_team = "jedi"
 	NetworkManager.start_solo()
@@ -1401,8 +1412,12 @@ func _refresh_lan_servers_list(servers: Array) -> void:
 		var hname := str(s.get("host_name", sip))
 		var players := int(s.get("players", 1))
 		var troopers := int(s.get("troopers", GameConfig.DEFAULT_TROOPER_COUNT))
-		var btn := _make_modal_button("JOIN  %s  (%s:%d  ·  %dp  ·  %dT)" % [hname, sip, sport, players, troopers], COL_BLUE_501, 30)
+		var srv_map := str(s.get("map_id", "coruscant_temple"))
+		var map_short := "VENATOR" if srv_map == "venator_hangar" else "TEMPLE"
+		var btn := _make_modal_button("JOIN  %s  [%s]  (%s:%d  ·  %dp  ·  %dT)" % [hname, map_short, sip, sport, players, troopers], COL_BLUE_501, 30)
 		btn.pressed.connect(func():
+			if MapRegistry.has_map(srv_map):
+				GameConfig.active_map_id = srv_map
 			if is_instance_valid(_ip_input):
 				_ip_input.text = sip
 			if is_instance_valid(_port_input):
@@ -1753,6 +1768,30 @@ func _on_trooper_count_gui_input(event: InputEvent) -> void:
 		_btn_trooper_count.accept_event()
 
 
+func _cycle_active_map(step: int = 1) -> void:
+	var playable := MapRegistry.get_playable_maps()
+	if playable.is_empty():
+		return
+	var cur_idx := 0
+	for i in playable.size():
+		if str((playable[i] as Dictionary).get("id", "")) == GameConfig.active_map_id:
+			cur_idx = i
+			break
+	var next_idx := posmod(cur_idx + step, playable.size())
+	GameConfig.active_map_id = str((playable[next_idx] as Dictionary).get("id", "coruscant_temple"))
+	AudioManager.play_2d("flashlight_click", -12.0)
+	_refresh_trooper_count_ui()
+
+
+func _on_map_select_gui_input(event: InputEvent) -> void:
+	if event.is_action_pressed("ui_left"):
+		_cycle_active_map(-1)
+		_btn_map_select.accept_event()
+	elif event.is_action_pressed("ui_right"):
+		_cycle_active_map(1)
+		_btn_map_select.accept_event()
+
+
 func _toggle_match_mode() -> void:
 	GameConfig.match_mode = "knightfall" if GameConfig.match_mode == "skirmish" else "skirmish"
 	_refresh_trooper_count_ui()
@@ -1764,11 +1803,19 @@ func _toggle_arena_size() -> void:
 
 
 func _refresh_trooper_count_ui() -> void:
+	var active_map := MapRegistry.get_map(GameConfig.active_map_id)
+	var is_venator := GameConfig.active_map_id == "venator_hangar"
+	if is_instance_valid(_btn_map_select):
+		var map_lbl := str(active_map.get("name", "Coruscant — Jedi Temple")).to_upper()
+		_btn_map_select.text = "MAP:  %s   ◀ ▶" % map_lbl
+	if is_instance_valid(_btn_side_trooper):
+		_btn_side_trooper.text = "CLONE TROOPER (VENATOR GARRISON)" if is_venator else "501ST CLONE TROOPER"
 	if is_instance_valid(_btn_match_mode):
-		var mode_txt := "OPERATION KNIGHTFALL (3-PHASE SIEGE)" if GameConfig.match_mode == "knightfall" else "SKIRMISH (DEATHMATCH)"
+		var siege_title := str(active_map.get("siege_name", "OPERATION KNIGHTFALL")).to_upper()
+		var mode_txt := "%s (3-PHASE SIEGE)" % siege_title if GameConfig.match_mode == "knightfall" else "SKIRMISH (DEATHMATCH)"
 		_btn_match_mode.text = "MODE:  %s   ◀ ▶" % mode_txt
 	if is_instance_valid(_btn_arena_size):
-		_btn_arena_size.visible = (_selected_play_mode != "explore" and GameConfig.match_mode == "skirmish")
+		_btn_arena_size.visible = (_selected_play_mode != "explore" and GameConfig.match_mode == "skirmish" and not is_venator)
 		var size_txt := "GRAND HALL SKIRMISH (COMPACT)" if GameConfig.temple_arena_size == "compact" else "FULL JEDI TEMPLE (9 ZONES)"
 		_btn_arena_size.text = "ARENA:  %s   ◀ ▶" % size_txt
 	if is_instance_valid(_btn_trooper_count):
@@ -1959,7 +2006,10 @@ func _refresh_team_toggles() -> void:
 
 func _launch_arena() -> void:
 	AudioManager.play_2d("saber_ignite", -8.0)
-	get_tree().change_scene_to_file(TEMPLE_ARENA_SCENE)
+	var target_scene := MapRegistry.get_scene_path(GameConfig.active_map_id)
+	if not ResourceLoader.exists(target_scene):
+		target_scene = TEMPLE_ARENA_SCENE
+	get_tree().change_scene_to_file(target_scene)
 
 
 func _parse_port() -> int:

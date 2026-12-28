@@ -1,0 +1,1723 @@
+{
+  "version": "1.34.0",
+  "map_name": "Venator-Class Star Destroyer \u2014 Main Hangar (Order 66)",
+  "map_metrics": {
+    "playable_area_m2": 7680,
+    "main_hangar_m": [
+      56.0,
+      52.0,
+      22.0
+    ],
+    "upper_deck_y_m": 5.4,
+    "zones_count": 5
+  },
+  "coordinate_system": {
+    "space": "Godot 4.8 Y-up right-handed",
+    "conversion_from_blender": "godot(x, y, z) = blender(x, z, -y)",
+    "shared_origin": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "note": "Instantiate all 5 venator_*.glb scenes at (0,0,0); every doorway, catwalk, and stair aligns to 0.000m."
+  },
+  "zones": {
+    "main_hangar": {
+      "glb": "res://assets/environment/venator_main_hangar.glb",
+      "aabb": {
+        "min": [
+          -28.0,
+          0.0,
+          -26.0
+        ],
+        "max": [
+          28.0,
+          22.0,
+          26.8
+        ]
+      }
+    },
+    "bridge_command": {
+      "glb": "res://assets/environment/venator_bridge_command.glb",
+      "aabb": {
+        "min": [
+          -18.5,
+          0.0,
+          -63.0
+        ],
+        "max": [
+          18.5,
+          14.9,
+          -26.0
+        ]
+      }
+    },
+    "hyperdrive_reactor": {
+      "glb": "res://assets/environment/venator_hyperdrive_reactor.glb",
+      "aabb": {
+        "min": [
+          28.0,
+          0.0,
+          -22.0
+        ],
+        "max": [
+          64.0,
+          20.4,
+          22.0
+        ]
+      }
+    },
+    "corridors_medbay": {
+      "glb": "res://assets/environment/venator_corridors_medbay.glb",
+      "aabb": {
+        "min": [
+          -62.5,
+          0.0,
+          -33.0
+        ],
+        "max": [
+          -18.0,
+          10.4,
+          22.5
+        ]
+      }
+    },
+    "space_vista": {
+      "glb": "res://assets/environment/venator_space_vista.glb",
+      "aabb": {
+        "min": [
+          -520.0,
+          -600.0,
+          -280.0
+        ],
+        "max": [
+          260.0,
+          120.0,
+          740.0
+        ]
+      },
+      "non_collidable": true
+    }
+  },
+  "doorway_thresholds": [
+    {
+      "connects": [
+        "main_hangar",
+        "hyperdrive_reactor"
+      ],
+      "center": [
+        28.0,
+        0.0,
+        0.0
+      ],
+      "width": 4.6,
+      "height": 4.4
+    },
+    {
+      "connects": [
+        "main_hangar",
+        "hyperdrive_reactor"
+      ],
+      "center": [
+        28.0,
+        5.4,
+        0.0
+      ],
+      "width": 4.4,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "main_hangar",
+        "corridors_medbay"
+      ],
+      "center": [
+        -28.0,
+        0.0,
+        0.0
+      ],
+      "width": 4.6,
+      "height": 4.4
+    },
+    {
+      "connects": [
+        "main_hangar",
+        "corridors_medbay"
+      ],
+      "center": [
+        -28.0,
+        5.4,
+        -12.0
+      ],
+      "width": 4.2,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "main_hangar",
+        "bridge_command"
+      ],
+      "center": [
+        0.0,
+        5.4,
+        -26.0
+      ],
+      "width": 6.4,
+      "height": 4.6
+    },
+    {
+      "connects": [
+        "main_hangar",
+        "bridge_command"
+      ],
+      "center": [
+        0.0,
+        0.0,
+        -26.0
+      ],
+      "width": 4.6,
+      "height": 4.2
+    },
+    {
+      "connects": [
+        "corridors_medbay",
+        "bridge_command"
+      ],
+      "center": [
+        -18.0,
+        0.0,
+        -30.0
+      ],
+      "width": 4.2,
+      "height": 4.4
+    },
+    {
+      "connects": [
+        "corridors_spine",
+        "medbay"
+      ],
+      "center": [
+        -49.0,
+        0.0,
+        -10.0
+      ],
+      "width": 4.4,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "corridors_spine",
+        "detention"
+      ],
+      "center": [
+        -49.0,
+        0.0,
+        12.0
+      ],
+      "width": 4.4,
+      "height": 4.0
+    },
+    {
+      "connects": [
+        "corridors_entry",
+        "aux_power"
+      ],
+      "center": [
+        -34.5,
+        0.0,
+        8.0
+      ],
+      "width": 4.0,
+      "height": 4.2
+    },
+    {
+      "connects": [
+        "corridors_spine",
+        "aux_power"
+      ],
+      "center": [
+        -42.0,
+        0.0,
+        14.0
+      ],
+      "width": 4.0,
+      "height": 4.2
+    }
+  ],
+  "jedi_spawns": [
+    {
+      "id": "jedi_bridge_dais",
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.4,
+        -52.5
+      ],
+      "yaw_deg": 0.0,
+      "note": "Command Bridge central walkway overlooking Twin Crew Pits"
+    },
+    {
+      "id": "jedi_bridge_west_walk",
+      "zone": "bridge_command",
+      "pos": [
+        -15.8,
+        5.4,
+        -46.0
+      ],
+      "yaw_deg": 45.0,
+      "note": "Bridge West perimeter walkway"
+    },
+    {
+      "id": "jedi_reactor_midring_e",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        55.5,
+        5.4,
+        0.0
+      ],
+      "yaw_deg": -90.0,
+      "note": "Reactor East radial catwalk bridge"
+    },
+    {
+      "id": "jedi_reactor_gallery_n",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        -19.6
+      ],
+      "yaw_deg": 0.0,
+      "note": "Reactor North upper maintenance gallery"
+    },
+    {
+      "id": "jedi_medbay_center",
+      "zone": "corridors_medbay",
+      "pos": [
+        -54.0,
+        0.0,
+        -10.0
+      ],
+      "yaw_deg": 90.0,
+      "note": "Clone Medbay central bay facing spine door"
+    },
+    {
+      "id": "jedi_detention_hall",
+      "zone": "corridors_medbay",
+      "pos": [
+        -52.0,
+        0.0,
+        7.2
+      ],
+      "yaw_deg": 90.0,
+      "note": "Detention Block near laser cells"
+    },
+    {
+      "id": "jedi_hangar_north_cat",
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        5.4,
+        -22.5
+      ],
+      "yaw_deg": 0.0,
+      "note": "Main Hangar North Cross-Bridge Gallery overlooking deck"
+    },
+    {
+      "id": "jedi_hangar_west_cat",
+      "zone": "main_hangar",
+      "pos": [
+        -24.8,
+        5.4,
+        -4.0
+      ],
+      "yaw_deg": 90.0,
+      "note": "Main Hangar West upper catwalk"
+    }
+  ],
+  "trooper_spawns": [
+    {
+      "id": "alpha_01",
+      "zone": "main_hangar",
+      "pos": [
+        -4.5,
+        0.0,
+        20.5
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "alpha_02",
+      "zone": "main_hangar",
+      "pos": [
+        4.5,
+        0.0,
+        20.5
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "alpha_03",
+      "zone": "main_hangar",
+      "pos": [
+        -2.5,
+        0.0,
+        15.0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "alpha_04",
+      "zone": "main_hangar",
+      "pos": [
+        2.5,
+        0.0,
+        15.0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "bravo_01",
+      "zone": "main_hangar",
+      "pos": [
+        -5.2,
+        0.0,
+        6.0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "bravo_02",
+      "zone": "main_hangar",
+      "pos": [
+        5.2,
+        0.0,
+        6.0
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "bravo_03",
+      "zone": "main_hangar",
+      "pos": [
+        -5.5,
+        0.0,
+        -4.0
+      ],
+      "yaw_deg": 165.0
+    },
+    {
+      "id": "bravo_04",
+      "zone": "main_hangar",
+      "pos": [
+        5.5,
+        0.0,
+        -4.0
+      ],
+      "yaw_deg": -165.0
+    },
+    {
+      "id": "cat_e_01",
+      "zone": "main_hangar",
+      "pos": [
+        24.6,
+        5.4,
+        8.0
+      ],
+      "yaw_deg": -125.0
+    },
+    {
+      "id": "cat_e_02",
+      "zone": "main_hangar",
+      "pos": [
+        24.6,
+        5.4,
+        -8.0
+      ],
+      "yaw_deg": -90.0
+    },
+    {
+      "id": "cat_w_01",
+      "zone": "main_hangar",
+      "pos": [
+        -24.6,
+        5.4,
+        8.0
+      ],
+      "yaw_deg": 125.0
+    },
+    {
+      "id": "reac_01",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        34.0,
+        0.0,
+        0.0
+      ],
+      "yaw_deg": 90.0
+    },
+    {
+      "id": "reac_02",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        38.0,
+        0.0,
+        9.5
+      ],
+      "yaw_deg": 45.0
+    },
+    {
+      "id": "corr_01",
+      "zone": "corridors_medbay",
+      "pos": [
+        -36.0,
+        0.0,
+        0.0
+      ],
+      "yaw_deg": -90.0
+    },
+    {
+      "id": "corr_02",
+      "zone": "corridors_medbay",
+      "pos": [
+        -46.5,
+        0.0,
+        -18.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "id": "bridge_01",
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        0.0,
+        -30.0
+      ],
+      "yaw_deg": 180.0
+    }
+  ],
+  "hangar_ships": [
+    {
+      "id": "venator_laat_port",
+      "model": "laat_gunship",
+      "name": "501st LAAT/i Gunship (Port)",
+      "zone": "main_hangar",
+      "pos": [
+        -14.2,
+        0.0,
+        4.5
+      ],
+      "yaw_deg": 24.0
+    },
+    {
+      "id": "venator_laat_stbd",
+      "model": "laat_gunship",
+      "name": "501st LAAT/i Gunship (Starboard)",
+      "zone": "main_hangar",
+      "pos": [
+        14.2,
+        0.0,
+        6.5
+      ],
+      "yaw_deg": -32.0
+    },
+    {
+      "id": "venator_eta2_anakin",
+      "model": "eta2_anakin",
+      "name": "Anakin's Eta-2 (Yellow)",
+      "zone": "main_hangar",
+      "pos": [
+        -13.5,
+        0.0,
+        16.8
+      ],
+      "yaw_deg": 162.0
+    },
+    {
+      "id": "venator_eta2_obiwan",
+      "model": "eta2_obiwan",
+      "name": "Obi-Wan's Eta-2 (Crimson)",
+      "zone": "main_hangar",
+      "pos": [
+        12.5,
+        0.0,
+        -7.8
+      ],
+      "yaw_deg": -155.0
+    },
+    {
+      "id": "venator_eta2_ahsoka",
+      "model": "eta2_ahsoka",
+      "name": "Ahsoka's Eta-2 (Crimson-White)",
+      "zone": "main_hangar",
+      "pos": [
+        -12.5,
+        0.0,
+        -7.8
+      ],
+      "yaw_deg": 155.0
+    },
+    {
+      "id": "venator_eta2_mace",
+      "model": "eta2_mace",
+      "name": "Mace Windu's Eta-2 (Amethyst)",
+      "zone": "main_hangar",
+      "pos": [
+        14.0,
+        0.0,
+        17.5
+      ],
+      "yaw_deg": -165.0
+    }
+  ],
+  "prop_anchors": [
+    {
+      "type": "venator_hyperdrive_core",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        0.0,
+        0.0
+      ],
+      "yaw_deg": 0.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_medical_pod",
+      "zone": "corridors_medbay",
+      "pos": [
+        -59.0,
+        0.16,
+        -14.0
+      ],
+      "yaw_deg": 90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_medical_pod",
+      "zone": "corridors_medbay",
+      "pos": [
+        -59.0,
+        0.16,
+        -10.0
+      ],
+      "yaw_deg": 90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_medical_pod",
+      "zone": "corridors_medbay",
+      "pos": [
+        -59.0,
+        0.16,
+        -6.0
+      ],
+      "yaw_deg": 90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_holo_bridge_table",
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.48,
+        -56.5
+      ],
+      "yaw_deg": 0.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_control_console",
+      "zone": "bridge_command",
+      "pos": [
+        -8.8,
+        4.2,
+        -49.5
+      ],
+      "yaw_deg": 90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_control_console",
+      "zone": "bridge_command",
+      "pos": [
+        -8.8,
+        4.2,
+        -45.75
+      ],
+      "yaw_deg": 90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_control_console",
+      "zone": "bridge_command",
+      "pos": [
+        -8.8,
+        4.2,
+        -42.0
+      ],
+      "yaw_deg": 90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_control_console",
+      "zone": "bridge_command",
+      "pos": [
+        8.8,
+        4.2,
+        -49.5
+      ],
+      "yaw_deg": -90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_control_console",
+      "zone": "bridge_command",
+      "pos": [
+        8.8,
+        4.2,
+        -45.75
+      ],
+      "yaw_deg": -90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "venator_control_console",
+      "zone": "bridge_command",
+      "pos": [
+        8.8,
+        4.2,
+        -42.0
+      ],
+      "yaw_deg": -90.0,
+      "scale": 1.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        -4.2,
+        0.0,
+        -14.2
+      ],
+      "yaw_deg": 12.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        4.2,
+        0.0,
+        -14.2
+      ],
+      "yaw_deg": -12.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        -5.4,
+        0.0,
+        11.8
+      ],
+      "yaw_deg": 170.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        5.4,
+        0.0,
+        11.8
+      ],
+      "yaw_deg": -170.0
+    },
+    {
+      "type": "republic_crate_tall",
+      "zone": "main_hangar",
+      "pos": [
+        -23.8,
+        0.0,
+        -14.5
+      ],
+      "yaw_deg": 15.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        -22.4,
+        0.0,
+        -12.8
+      ],
+      "yaw_deg": -8.0
+    },
+    {
+      "type": "republic_crate_tall",
+      "zone": "main_hangar",
+      "pos": [
+        23.8,
+        0.0,
+        -14.5
+      ],
+      "yaw_deg": -15.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        22.4,
+        0.0,
+        -12.8
+      ],
+      "yaw_deg": 10.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        -8.8,
+        0.0,
+        1.5
+      ],
+      "yaw_deg": 4.0
+    },
+    {
+      "type": "republic_crate_tall",
+      "zone": "main_hangar",
+      "pos": [
+        8.8,
+        0.0,
+        1.5
+      ],
+      "yaw_deg": -6.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        -24.5,
+        5.4,
+        4.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        24.5,
+        5.4,
+        4.0
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "main_hangar",
+      "pos": [
+        -8.6,
+        0.0,
+        -1.8
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "main_hangar",
+      "pos": [
+        8.6,
+        0.0,
+        9.8
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        5.4,
+        -20.6
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "astromech_r2",
+      "zone": "main_hangar",
+      "pos": [
+        -9.6,
+        0.0,
+        -8.5
+      ],
+      "yaw_deg": 35.0
+    },
+    {
+      "type": "astromech_r2_red",
+      "zone": "main_hangar",
+      "pos": [
+        9.6,
+        0.0,
+        14.8
+      ],
+      "yaw_deg": -145.0
+    },
+    {
+      "type": "astromech_r2_gold",
+      "zone": "bridge_command",
+      "pos": [
+        -15.5,
+        5.4,
+        -36.2
+      ],
+      "yaw_deg": 20.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        36.5,
+        0.0,
+        -7.2
+      ],
+      "yaw_deg": 30.0
+    },
+    {
+      "type": "republic_crate_tall",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        36.5,
+        0.0,
+        7.2
+      ],
+      "yaw_deg": -30.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        55.5,
+        0.0,
+        -7.2
+      ],
+      "yaw_deg": -25.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        55.5,
+        0.0,
+        7.2
+      ],
+      "yaw_deg": 150.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        0.0,
+        -11.5
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        11.2
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "astromech_r2_gold",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        30.2,
+        5.4,
+        -8.0
+      ],
+      "yaw_deg": 90.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "corridors_medbay",
+      "pos": [
+        -46.5,
+        0.0,
+        -4.5
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "corridors_medbay",
+      "pos": [
+        -35.2,
+        0.0,
+        14.8
+      ],
+      "yaw_deg": 22.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "corridors_medbay",
+      "pos": [
+        -37.2,
+        0.0,
+        16.4
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "republic_crate_tall",
+      "zone": "bridge_command",
+      "pos": [
+        -9.2,
+        0.0,
+        -27.6
+      ],
+      "yaw_deg": 8.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "bridge_command",
+      "pos": [
+        9.2,
+        0.0,
+        -27.6
+      ],
+      "yaw_deg": -10.0
+    }
+  ],
+  "dark_stealth_zones": [
+    {
+      "id": "aux_power_junction",
+      "zone": "corridors_medbay",
+      "min": [
+        -42.0,
+        0.0,
+        8.0
+      ],
+      "max": [
+        -29.0,
+        5.0,
+        22.0
+      ],
+      "light_level": 0.05,
+      "flashlight_required": true
+    },
+    {
+      "id": "aux_power_north_passage",
+      "zone": "corridors_medbay",
+      "min": [
+        -36.5,
+        0.0,
+        2.5
+      ],
+      "max": [
+        -32.5,
+        4.8,
+        8.0
+      ],
+      "light_level": 0.09,
+      "flashlight_required": true
+    },
+    {
+      "id": "bridge_lower_vestibule_shadows",
+      "zone": "bridge_command",
+      "min": [
+        -18.0,
+        0.0,
+        -34.0
+      ],
+      "max": [
+        18.0,
+        5.0,
+        -26.0
+      ],
+      "light_level": 0.14,
+      "flashlight_required": false
+    }
+  ],
+  "cover_anchors": [
+    [
+      -4.2,
+      0.0,
+      -12.8
+    ],
+    [
+      4.2,
+      0.0,
+      -12.8
+    ],
+    [
+      -5.4,
+      0.0,
+      10.4
+    ],
+    [
+      5.4,
+      0.0,
+      10.4
+    ],
+    [
+      -8.8,
+      0.0,
+      3.0
+    ],
+    [
+      8.8,
+      0.0,
+      3.0
+    ],
+    [
+      -14.0,
+      0.0,
+      -2.0
+    ],
+    [
+      14.0,
+      0.0,
+      -2.0
+    ],
+    [
+      -23.0,
+      0.0,
+      -11.0
+    ],
+    [
+      23.0,
+      0.0,
+      -11.0
+    ],
+    [
+      -24.2,
+      5.4,
+      -6.0
+    ],
+    [
+      -24.2,
+      5.4,
+      6.0
+    ],
+    [
+      24.2,
+      5.4,
+      -6.0
+    ],
+    [
+      24.2,
+      5.4,
+      6.0
+    ],
+    [
+      -8.0,
+      5.4,
+      -21.5
+    ],
+    [
+      8.0,
+      5.4,
+      -21.5
+    ],
+    [
+      -2.2,
+      5.4,
+      -44.0
+    ],
+    [
+      2.2,
+      5.4,
+      -44.0
+    ],
+    [
+      -2.2,
+      5.4,
+      -52.0
+    ],
+    [
+      2.2,
+      5.4,
+      -52.0
+    ],
+    [
+      -6.5,
+      4.2,
+      -45.75
+    ],
+    [
+      6.5,
+      4.2,
+      -45.75
+    ],
+    [
+      -15.8,
+      5.4,
+      -46.0
+    ],
+    [
+      15.8,
+      5.4,
+      -46.0
+    ],
+    [
+      35.0,
+      0.0,
+      -6.0
+    ],
+    [
+      35.0,
+      0.0,
+      6.0
+    ],
+    [
+      56.5,
+      0.0,
+      -6.0
+    ],
+    [
+      56.5,
+      0.0,
+      6.0
+    ],
+    [
+      46.0,
+      0.0,
+      -13.0
+    ],
+    [
+      46.0,
+      0.0,
+      13.0
+    ],
+    [
+      30.2,
+      5.4,
+      -8.5
+    ],
+    [
+      61.8,
+      5.4,
+      8.5
+    ],
+    [
+      -46.5,
+      0.0,
+      -6.0
+    ],
+    [
+      -46.5,
+      0.0,
+      6.0
+    ],
+    [
+      -54.5,
+      0.0,
+      -10.0
+    ],
+    [
+      -51.5,
+      0.0,
+      11.5
+    ],
+    [
+      -38.5,
+      0.0,
+      13.0
+    ],
+    [
+      -32.0,
+      0.0,
+      13.0
+    ],
+    [
+      -38.5,
+      0.0,
+      16.5
+    ],
+    [
+      -32.0,
+      0.0,
+      16.5
+    ]
+  ],
+  "patrol_waypoints": [
+    {
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        0.0,
+        16.0
+      ]
+    },
+    {
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        0.0,
+        -14.0
+      ]
+    },
+    {
+      "zone": "main_hangar",
+      "pos": [
+        24.6,
+        5.4,
+        0.0
+      ]
+    },
+    {
+      "zone": "main_hangar",
+      "pos": [
+        -24.6,
+        5.4,
+        0.0
+      ]
+    },
+    {
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        5.4,
+        -22.5
+      ]
+    },
+    {
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.4,
+        -36.0
+      ]
+    },
+    {
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.4,
+        -50.0
+      ]
+    },
+    {
+      "zone": "bridge_command",
+      "pos": [
+        -8.8,
+        4.2,
+        -45.5
+      ]
+    },
+    {
+      "zone": "bridge_command",
+      "pos": [
+        8.8,
+        4.2,
+        -45.5
+      ]
+    },
+    {
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        0.0,
+        -29.0
+      ]
+    },
+    {
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        35.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        0.0,
+        -12.0
+      ]
+    },
+    {
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        56.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        -19.5
+      ]
+    },
+    {
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        19.5
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -36.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -46.5,
+        0.0,
+        -10.0
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -55.0,
+        0.0,
+        -10.0
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -46.5,
+        0.0,
+        12.0
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -53.5,
+        0.0,
+        11.5
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -35.5,
+        0.0,
+        15.0
+      ]
+    },
+    {
+      "zone": "corridors_medbay",
+      "pos": [
+        -30.0,
+        0.0,
+        -30.0
+      ]
+    }
+  ],
+  "jedi_hiding_spots": [
+    {
+      "id": "aux_power_nw_pillar",
+      "zone": "corridors_medbay",
+      "pos": [
+        -39.8,
+        0.0,
+        10.2
+      ],
+      "ambush_dir": [
+        0.7,
+        0.0,
+        0.7
+      ]
+    },
+    {
+      "id": "aux_power_se_corner",
+      "zone": "corridors_medbay",
+      "pos": [
+        -30.6,
+        0.0,
+        20.0
+      ],
+      "ambush_dir": [
+        -0.7,
+        0.0,
+        -0.7
+      ]
+    },
+    {
+      "id": "detention_guard_shadow",
+      "zone": "corridors_medbay",
+      "pos": [
+        -55.8,
+        0.0,
+        6.2
+      ],
+      "ambush_dir": [
+        0.8,
+        0.0,
+        0.6
+      ]
+    },
+    {
+      "id": "medbay_bacta_alcove",
+      "zone": "corridors_medbay",
+      "pos": [
+        -57.2,
+        0.0,
+        -16.0
+      ],
+      "ambush_dir": [
+        0.9,
+        0.0,
+        0.4
+      ]
+    },
+    {
+      "id": "bridge_vestibule_alcove",
+      "zone": "bridge_command",
+      "pos": [
+        -16.6,
+        0.0,
+        -27.4
+      ],
+      "ambush_dir": [
+        0.9,
+        0.0,
+        -0.4
+      ]
+    },
+    {
+      "id": "reactor_east_pipe_niche",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        60.2,
+        0.0,
+        -12.0
+      ],
+      "ambush_dir": [
+        -0.8,
+        0.0,
+        0.6
+      ]
+    },
+    {
+      "id": "hangar_sw_hull_alcove",
+      "zone": "main_hangar",
+      "pos": [
+        -25.2,
+        0.0,
+        -16.5
+      ],
+      "ambush_dir": [
+        0.8,
+        0.0,
+        0.6
+      ]
+    }
+  ],
+  "high_ground_perches": [
+    {
+      "id": "hangar_north_gallery_c",
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        5.4,
+        -21.2
+      ],
+      "drop_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "id": "hangar_east_catwalk_mid",
+      "zone": "main_hangar",
+      "pos": [
+        23.5,
+        5.4,
+        0.0
+      ],
+      "drop_dir": [
+        -1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "hangar_west_catwalk_mid",
+      "zone": "main_hangar",
+      "pos": [
+        -23.5,
+        5.4,
+        0.0
+      ],
+      "drop_dir": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "bridge_central_walkway",
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.4,
+        -46.0
+      ],
+      "drop_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "id": "bridge_vestibule_deck",
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.4,
+        -30.0
+      ],
+      "drop_dir": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "reactor_midring_west",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        40.8,
+        5.4,
+        0.0
+      ],
+      "drop_dir": [
+        -1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "reactor_midring_east",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        51.2,
+        5.4,
+        0.0
+      ],
+      "drop_dir": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "reactor_north_gallery",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        -19.2
+      ],
+      "drop_dir": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    }
+  ],
+  "holomap_center": {
+    "zone": "bridge_command",
+    "pos": [
+      0.0,
+      6.4,
+      -56.5
+    ]
+  },
+  "camera_views": {
+    "hangar": {
+      "pos": [
+        -7.5,
+        4.6,
+        -17.5
+      ],
+      "target": [
+        0.5,
+        6.2,
+        26.0
+      ],
+      "fov": 72.0
+    },
+    "bridge": {
+      "pos": [
+        0.0,
+        9.0,
+        -36.8
+      ],
+      "target": [
+        0.0,
+        7.2,
+        -110.0
+      ],
+      "fov": 68.0
+    },
+    "reactor": {
+      "pos": [
+        30.8,
+        7.4,
+        14.5
+      ],
+      "target": [
+        46.0,
+        6.2,
+        -2.0
+      ],
+      "fov": 68.0
+    },
+    "corridors": {
+      "pos": [
+        -46.2,
+        2.25,
+        -18.5
+      ],
+      "target": [
+        -47.4,
+        2.05,
+        12.5
+      ],
+      "fov": 64.0
+    },
+    "vista": {
+      "pos": [
+        58.0,
+        38.0,
+        -96.0
+      ],
+      "target": [
+        -22.0,
+        12.0,
+        -206.0
+      ],
+      "fov": 58.0
+    }
+  }
+}

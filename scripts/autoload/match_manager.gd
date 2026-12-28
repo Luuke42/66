@@ -120,7 +120,8 @@ func step_knightfall_capture(troopers_in_zone: int, jedi_in_zone: int, delta: fl
 		knightfall_contested = false
 		if knightfall_phase >= knightfall_sectors.size():
 			_emit_knightfall_update()
-			_finish_match("troopers", "The 501st Legion has seized the High Council Chamber — Operation Knightfall complete.")
+			var siege_msg := "The Coruscant Guard has seized the Command Bridge — Venator Deck Lockdown complete." if GameConfig.active_map_id == "venator_hangar" else "The 501st Legion has seized the High Council Chamber — Operation Knightfall complete."
+			_finish_match("troopers", siege_msg)
 			return
 		if DisplayServer.get_name() != "headless":
 			AudioManager.play_2d("force_push_charge", -7.0)
@@ -261,7 +262,8 @@ func register_jedi_death(is_player: bool, peer_id: int = 1, instant_respawn_for_
 		return
 
 	if jedi_alive <= 0 and _count_pending_jedi_respawns() <= 0:
-		_finish_match("troopers", "All Jedi in the Temple have been eliminated.")
+		var elim_msg := "All Jedi aboard the Venator have been eliminated." if GameConfig.active_map_id == "venator_hangar" else "All Jedi in the Temple have been eliminated."
+		_finish_match("troopers", elim_msg)
 		return
 	# Once Jedi reinforcements are exhausted, fallen Jedi convert into 501st Clone Troopers.
 	if instant_respawn_for_test:

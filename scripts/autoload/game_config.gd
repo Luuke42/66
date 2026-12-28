@@ -436,6 +436,7 @@ const CLONE_WEAR_CATALOG := [
 ## Coruscant Jedi Temple NPCs ALWAYS deploy as canonical 501st Legion troopers.
 const MAP_NPC_CLONE_LEGIONS := {
 	"coruscant_temple": "501st",
+	"venator_hangar": "coruscant_guard",
 	"utapau": "212th",
 	"kashyyyk": "41st",
 	"felucia": "327th",
@@ -734,7 +735,7 @@ func is_knightfall_mode() -> bool:
 
 
 func is_compact_temple_arena() -> bool:
-	return game_mode == "battle" and match_mode == "skirmish" and temple_arena_size == "compact"
+	return active_map_id == "coruscant_temple" and game_mode == "battle" and match_mode == "skirmish" and temple_arena_size == "compact"
 
 
 func get_effective_trooper_count(is_quest_mobile: bool = false) -> int:
