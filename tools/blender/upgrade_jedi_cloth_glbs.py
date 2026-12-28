@@ -1,16 +1,27 @@
-"""Order 66: Fall of the Temple (v1.27.0) — Triple-A Jedi Cloth Skinning & Multi-Channel Mask Upgrader.
+"""Order 66: Fall of the Temple (v1.29.0) — Zero-Clip Welded Jedi Cloth Skinning & Multi-Channel Mask Upgrader.
 
 Upgrades `jedi_body_male.glb`, `jedi_body_female.glb`, and `jedi_body_sentinel.glb` in place
 without touching a single texture, material, UV, or normal:
-  1. Frees lower cloak / coat / tunic-skirt / tabard vertices from thigh-gluing (`LeftUpLeg` /
-     `RightUpLeg` / `Hips`) and smoothly blends them onto the 4 canonical cloth bones
-     (`RobeFrontL`, `RobeFrontR`, `RobeBackL`, `RobeBackR`) with seamless cross-panel falloff.
-  2. Bakes a 4-channel `COLOR_0` (VEC4 FLOAT) cloth physics mask onto every Jedi cloth mesh
-     (including `jedi_body_sentinel.glb`, which previously had no `COLOR_0` attribute!):
-       - R: Quadratic skirt/cloak hem drape weight (0.0 above waist -> 1.0 at hem)
-       - G: 0.0 sentinel (enables spatial cloth shader; unbaked meshes default to 1.0)
-       - B: Front/back panel factor (0.0 = back cape, 0.5 = side, 1.0 = front lapel/tabard)
-       - A: Hanging bell-sleeve drape weight on wide outer-robe sleeves (0.0 elsewhere)
+  1. Welded-position vertex grouping (1 mm spatial weld) so UV/normal-split seam vertices
+     ALWAYS receive BIT-IDENTICAL skin weights (`JOINTS_0`/`WEIGHTS_0`) and `COLOR_0` masks.
+  2. Male & Female Outer Robe (`Jedi_Outer_Robe_Wool`):
+     - Remaps stray `LeftHand`/`RightHand` weights onto `LeftForeArm`/`RightForeArm`.
+     - Runs 6 iterations of edge-graph Laplacian weight smoothing across the armpit/shoulder/waist
+       transition (`Y=0.82..1.52`, `|X|=0.14..0.46`) to eliminate the harsh 95% weight cliff that
+       caused bell sleeves to crumple inside-out into the side waist during sprints & heavy slashes!
+     - Gently inflates upper-shoulder outer robe vertices (`Y=1.28..1.54`, `|X|=0.08..0.28`) by +10 mm
+       along smooth welded normals so `Jedi_Tabard` NEVER pokes through the outer robe shoulders!
+     - Strips stale `Robe*` weights above `Y=0.88` and applies C1-smooth continuous `skirt_gate`.
+  3. Male & Female Tunic & Tabards (`Jedi_Outer_tunic`, `Jedi_Tabard`):
+     - Unified smooth waist-to-hem cloth curve (`Y=0.95..0.72`, `68%` cloth transfer) with full
+       upper-thigh `COLOR_0.r` mask for seamless pure-radial GPU thigh-capsule push-out.
+  4. Sentinel (`jedi_body_sentinel.glb`):
+     - Welded connected-component classification locks ALL calf/boot wrap components (`y_max < 0.50`)
+       100.0% onto `LeftLeg`/`RightLeg` (`hem_r = 0.0`, zero floating shin rings!).
+     - Coat skirt (`Coat_Wool`) and its stitched hem embroidery (`Antique_Gold` on `Playerjeditempleout.005`)
+       share ONE identical welded spatial cloth field (`Y=0.91..0.30`).
+     - Front waist tabard (`Playerjeditempleout.006`: `Tunic_Wool` + `Antique_Gold`) uses its true
+       short hem (`Y=0.95..0.72`) so GPU thigh collision clears bent thighs completely!
 """
 
 from __future__ import annotations
@@ -95,11 +106,9 @@ def append_accessor(gltf: dict, bin_buf: bytearray, arr: np.ndarray, acc_type: s
 
 def compute_quadrant_weights(x: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Smooth non-creasing weights across RobeFrontL(+X,+Z), RobeFrontR(-X,+Z), RobeBackL(+X,-Z), RobeBackR(-X,-Z)."""
-    # Continuous smooth front/back split around z = 0 (soft +-0.10m side seam transition)
-    front_f = smoothstep(-0.10, 0.10, z)
+    front_f = smoothstep(-0.11, 0.11, z)
     back_f = 1.0 - front_f
-    # Continuous smooth left/right split around x = 0 (wider +-0.16m overlap on back cape so it moves as one sheet!)
-    half_x = np.where(z <= 0.0, 0.16, 0.06)
+    half_x = np.where(z <= 0.0, 0.18, 0.07)
     left_f = smoothstep(-1.0, 1.0, x / half_x)
     right_f = 1.0 - left_f
     w_fl = front_f * left_f
@@ -108,6 +117,61 @@ def compute_quadrant_weights(x: np.ndarray, z: np.ndarray) -> tuple[np.ndarray, 
     w_br = back_f * right_f
     tot = np.maximum(w_fl + w_fr + w_bl + w_br, 1e-6)
     return w_fl / tot, w_fr / tot, w_bl / tot, w_br / tot
+
+
+def weld_positions_graph(
+    pos: np.ndarray, tri_idx: np.ndarray | None
+) -> tuple[np.ndarray, np.ndarray, list[list[int]], list[np.ndarray]]:
+    """Weld vertices within 1 mm and return (uniq_pos, vert_to_uniq, adj_list, connected_components)."""
+    qpos = np.round(pos * 1000.0).astype(np.int64)
+    uniq_q, inv = np.unique(qpos, axis=0, return_inverse=True)
+    uniq_pos = uniq_q.astype(np.float32) / 1000.0
+    n_u = len(uniq_q)
+    adj_sets: list[set[int]] = [set() for _ in range(n_u)]
+    if tri_idx is not None and len(tri_idx) > 0:
+        widx = inv[tri_idx.reshape(-1, 3)]
+        for a, b, c in widx:
+            ia, ib, ic = int(a), int(b), int(c)
+            if ia != ib:
+                adj_sets[ia].add(ib); adj_sets[ib].add(ia)
+            if ib != ic:
+                adj_sets[ib].add(ic); adj_sets[ic].add(ib)
+            if ic != ia:
+                adj_sets[ic].add(ia); adj_sets[ia].add(ic)
+    adj = [list(s) for s in adj_sets]
+    vis = np.zeros(n_u, dtype=bool)
+    comps: list[np.ndarray] = []
+    for i in range(n_u):
+        if vis[i]:
+            continue
+        stack = [i]
+        vis[i] = True
+        comp = []
+        while stack:
+            u = stack.pop()
+            comp.append(u)
+            for nb in adj[u]:
+                if not vis[nb]:
+                    vis[nb] = True
+                    stack.append(nb)
+        comps.append(np.array(comp, dtype=np.int32))
+    return uniq_pos, inv, adj, comps
+
+
+def compute_welded_smooth_normals(uniq_pos: np.ndarray, inv: np.ndarray, tri_idx: np.ndarray) -> np.ndarray:
+    """Compute area-weighted smooth normals per welded vertex."""
+    n_u = len(uniq_pos)
+    acc = np.zeros((n_u, 3), dtype=np.float64)
+    wti = inv[tri_idx.reshape(-1, 3)]
+    v0 = uniq_pos[wti[:, 0]].astype(np.float64)
+    v1 = uniq_pos[wti[:, 1]].astype(np.float64)
+    v2 = uniq_pos[wti[:, 2]].astype(np.float64)
+    fn = np.cross(v1 - v0, v2 - v0)
+    np.add.at(acc, wti[:, 0], fn)
+    np.add.at(acc, wti[:, 1], fn)
+    np.add.at(acc, wti[:, 2], fn)
+    lens = np.linalg.norm(acc, axis=1, keepdims=True)
+    return (acc / np.maximum(lens, 1e-8)).astype(np.float32)
 
 
 def compact_glb_buffer(gltf: dict, bin_buf: bytearray) -> bytearray:
@@ -199,6 +263,20 @@ def compact_glb_buffer(gltf: dict, bin_buf: bytearray) -> bytearray:
     return new_bin
 
 
+def _pack_top4(acc_w: dict[int, float], fallback_joint: int) -> tuple[list[int], list[float]]:
+    top4 = sorted(((ji, wv) for ji, wv in acc_w.items() if wv > 1e-5), key=lambda kv: kv[1], reverse=True)[:4]
+    wsum = sum(v for _, v in top4)
+    if wsum <= 1e-6:
+        top4 = [(fallback_joint, 1.0)]
+        wsum = 1.0
+    js = [0, 0, 0, 0]
+    ws = [0.0, 0.0, 0.0, 0.0]
+    for k, (ji, wv) in enumerate(top4):
+        js[k] = ji
+        ws[k] = wv / wsum
+    return js, ws
+
+
 def upgrade_glb(glb_path: Path) -> None:
     with open(glb_path, "rb") as f:
         magic, ver, length = struct.unpack("<III", f.read(12))
@@ -209,15 +287,30 @@ def upgrade_glb(glb_path: Path) -> None:
         bin_buf = bytearray(f.read(bin_len))
 
     jnames = [gltf["nodes"][j].get("name", "") for j in gltf["skins"][0]["joints"]]
+    n_joints = len(jnames)
     idx_fl = jnames.index("RobeFrontL")
     idx_fr = jnames.index("RobeFrontR")
     idx_bl = jnames.index("RobeBackL")
     idx_br = jnames.index("RobeBackR")
     idx_hips = jnames.index("Hips")
-    arm_js = [jnames.index(rn) for rn in ["LeftArm", "LeftForeArm", "RightArm", "RightForeArm"] if rn in jnames]
+    idx_spine = jnames.index("Spine") if "Spine" in jnames else idx_hips
+    idx_lleg = jnames.index("LeftLeg") if "LeftLeg" in jnames else idx_hips
+    idx_rleg = jnames.index("RightLeg") if "RightLeg" in jnames else idx_hips
+    idx_lfore = jnames.index("LeftForeArm") if "LeftForeArm" in jnames else -1
+    idx_rfore = jnames.index("RightForeArm") if "RightForeArm" in jnames else -1
+    idx_lhand = jnames.index("LeftHand") if "LeftHand" in jnames else -1
+    idx_rhand = jnames.index("RightHand") if "RightHand" in jnames else -1
+
+    arm_js = [jnames.index(rn) for rn in ["LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"] if rn in jnames]
+    shin_js = [jnames.index(rn) for rn in ["LeftLeg", "RightLeg", "LeftFoot", "RightFoot"] if rn in jnames]
+    robe_set = {idx_fl, idx_fr, idx_bl, idx_br}
+    arm_set = set(arm_js)
+    shin_set = set(shin_js)
+    is_sentinel = "sentinel" in glb_path.name.lower()
 
     upgraded_prims = 0
     for mesh in gltf["meshes"]:
+        mesh_name = mesh.get("name", "")
         for prim in mesh["primitives"]:
             if "material" not in prim:
                 continue
@@ -233,151 +326,266 @@ def upgrade_glb(glb_path: Path) -> None:
             pos = read_accessor(gltf, bytes(bin_buf), prim["attributes"]["POSITION"])
             j_arr = read_accessor(gltf, bytes(bin_buf), prim["attributes"]["JOINTS_0"]).astype(np.int32)
             w_arr = read_accessor(gltf, bytes(bin_buf), prim["attributes"]["WEIGHTS_0"]).astype(np.float32)
-
-            x = pos[:, 0]
-            y = pos[:, 1]
-            z = pos[:, 2]
+            tri_idx = read_accessor(gltf, bytes(bin_buf), prim["indices"]).astype(np.int32) if "indices" in prim else None
             n_verts = len(pos)
 
-            # Identify arm/sleeve vertices so we NEVER steal sleeve skinning onto skirt bones!
-            w_arm = (w_arr * np.isin(j_arr, arm_js)).sum(axis=1)
-            is_sleeve = w_arm > 0.25
-            existing_robe_w = (w_arr * np.isin(j_arr, [idx_fl, idx_fr, idx_bl, idx_br])).sum(axis=1)
-
-            # Skip rigid non-cloth Sentinel gold primitives (belt/pouch/buckle hardware with zero cloth weight).
-            if is_sentinel_trim and not np.any(existing_robe_w > 0.05):
+            if is_sentinel_trim and float(pos[:, 1].min()) > 0.94:
                 continue
 
-            # Determine vertical bounds for cloth freeing & hem mask
-            if "sentinel" in glb_path.name.lower():
-                # Unified curve across Sentinel Coat_Wool, Tunic_Wool, and stitched Antique_Gold hem embroidery
-                # so gold trim tracks coat & sash wool pixel-for-pixel with zero seam detachment!
-                waist_y = 0.92
-                hem_y = 0.30
-                on_cloth_panel = (~is_sleeve) & (existing_robe_w > 0.05 if is_sentinel_trim else (y < waist_y))
-                cloth_transfer = np.where(on_cloth_panel, smoothstep(waist_y, 0.56, y) * 0.96, 0.0)
-                hem_r = np.where(on_cloth_panel, smoothstep(waist_y, hem_y, y), 0.0)
-            elif is_outer_cloak:
-                # Start freeing strictly below the waist/belt line (y < 0.91) so upper-back cloak
-                # stays cleanly outside the inner tunic/belt with zero poke-through during sprint leans!
-                waist_y = 0.91
-                hem_y = float(np.percentile(y[~is_sleeve], 1)) if np.any(~is_sleeve) else 0.14
-                hem_y = min(hem_y, 0.32)
-                # Blend 96% onto free cloth bones by y=0.60 so cloak billows freely off the legs!
-                cloth_transfer = smoothstep(waist_y, 0.60, y) * 0.96
-                cloth_transfer = np.where(is_sleeve, 0.0, cloth_transfer)
-                # Hem mask R: 0 above waist -> 1 at bottom hem
-                hem_r = smoothstep(waist_y, hem_y, y)
-                hem_r = np.where(is_sleeve, 0.0, hem_r)
-            else:
-                # Unified curve across Tunic skirt & hanging front/back Tabards (below belt y=0.94 down to y=0.72)
-                # so tabards ride cleanly over the tunic skirt with zero interpenetration!
-                waist_y = 0.94
-                hem_y = 0.72
-                # Keep ~20% leg/hips follow so shorter tunic skirt never clips knees while swinging fluidly!
-                cloth_transfer = smoothstep(waist_y, hem_y, y) * 0.80
-                cloth_transfer = np.where(is_sleeve, 0.0, cloth_transfer)
-                hem_r = smoothstep(waist_y, hem_y, y)
-                hem_r = np.where(is_sleeve, 0.0, hem_r)
+            # Weld vertices within 1 mm so split UV/normal seam twins get BIT-IDENTICAL cloth weights & masks!
+            uniq_pos, inv, adj, wcomps = weld_positions_graph(pos, tri_idx)
+            n_u = len(uniq_pos)
+            ux, uy, uz = uniq_pos[:, 0], uniq_pos[:, 1], uniq_pos[:, 2]
 
-            # Wide Jedi outer robe bell-sleeves: follow the exact A-pose sloped forearm centerline
-            # so the upper sleeve stays anchored to the arm while the hanging lower drape swings freely!
-            sleeve_a = np.zeros(n_verts, dtype=np.float32)
-            if "outer_robe" in low_name:
-                abs_x = np.abs(x)
-                arm_axis_y = 1.40 - 0.52 * np.maximum(abs_x - 0.20, 0.0)
-                drop_below_arm = arm_axis_y - y
-                in_bell = is_sleeve & (abs_x > 0.24) & (drop_below_arm > 0.02)
-                sleeve_a = np.where(
-                    in_bell,
-                    smoothstep(0.02, 0.28, drop_below_arm) * smoothstep(0.24, 0.38, abs_x) * 0.95,
-                    0.0,
-                ).astype(np.float32)
-
-            # Front/back panel side channel B (0.0 = back cape, 1.0 = front lapel/tabard)
-            panel_b = smoothstep(-0.14, 0.14, z).astype(np.float32)
-
-            # Compute new 4-bone skin weights per vertex cleanly
-            w_fl, w_fr, w_bl, w_br = compute_quadrant_weights(x, z)
-            new_j = j_arr.copy()
-            new_w = w_arr.copy()
-
-            robe_set = {idx_fl, idx_fr, idx_bl, idx_br}
-            affected_count = 0
+            # Build dense welded bone-weight matrix (n_u x n_joints) so seam twins agree 100%!
+            W_u = np.zeros((n_u, n_joints), dtype=np.float32)
+            u_cnt = np.zeros(n_u, dtype=np.int32)
             for vi in range(n_verts):
-                ct = float(cloth_transfer[vi])
-                if ct <= 0.005:
-                    continue
-                affected_count += 1
-                # Gather existing non-robe bone weights scaled by (1 - ct)
-                acc_w: dict[int, float] = {}
-                keep_scale = 1.0 - ct
-                non_robe_sum = 0.0
+                ui = int(inv[vi])
+                u_cnt[ui] += 1
                 for k in range(4):
-                    ji = int(j_arr[vi, k])
                     wv = float(w_arr[vi, k])
-                    if wv <= 1e-5:
+                    if wv > 1e-5:
+                        W_u[ui, int(j_arr[vi, k])] += wv
+            W_u /= np.maximum(u_cnt[:, None].astype(np.float32), 1.0)
+
+            # On Male/Female Outer Robe:
+            # 1) Remap LeftHand/RightHand onto LeftForeArm/RightForeArm (sleeves end at forearm, never twist with wrist!).
+            # 2) Gently inflate upper-shoulder Outer Robe cap (+10 mm along smooth normal) so Tabard NEVER pokes through!
+            # 3) Run 6 iterations of Laplacian weight smoothing across the armpit/shoulder/waist cliff zone (Y=0.82..1.52, |X|=0.14..0.46)
+            #    so wide bell sleeves fold gracefully instead of crumpling inside-out into the side waist!
+            pos_modified = False
+            if ("outer_robe" in low_name) and tri_idx is not None:
+                if idx_lhand >= 0 and idx_lfore >= 0:
+                    W_u[:, idx_lfore] += W_u[:, idx_lhand]
+                    W_u[:, idx_lhand] = 0.0
+                if idx_rhand >= 0 and idx_rfore >= 0:
+                    W_u[:, idx_rfore] += W_u[:, idx_rhand]
+                    W_u[:, idx_rhand] = 0.0
+
+                # Smooth shoulder/armpit weight cliffs (preserves torso core & outer cuff while removing 95% cliff edges!)
+                abs_ux = np.abs(ux)
+                smooth_zone = (uy >= 0.80) & (uy <= 1.54) & (abs_ux >= 0.14) & (abs_ux <= 0.46)
+                smooth_ids = np.where(smooth_zone)[0]
+                for _it in range(6):
+                    W_next = W_u.copy()
+                    for ui in smooth_ids:
+                        nbs = adj[ui]
+                        if not nbs:
+                            continue
+                        nb_mean = W_u[nbs].mean(axis=0)
+                        W_next[ui] = W_u[ui] * 0.52 + nb_mean * 0.48
+                    W_u = W_next
+
+                # Gentle +10 mm radial/normal shoulder inflation over Tabard zone (Y=1.28..1.55, |X|=0.07..0.30, Z > -0.14)
+                # so Jedi_Tabard NEVER pokes through the Outer Robe shoulder during cross-chest lightsaber swings!
+                u_nrm = compute_welded_smooth_normals(uniq_pos, inv, tri_idx)
+                sh_mask = (
+                    smoothstep(1.24, 1.36, uy)
+                    * smoothstep(1.58, 1.48, uy)
+                    * smoothstep(0.05, 0.12, abs_ux)
+                    * smoothstep(0.34, 0.24, abs_ux)
+                    * smoothstep(-0.18, -0.02, uz)
+                )
+                if np.any(sh_mask > 0.01):
+                    # Ensure normal points outward from torso center (0, 1.35, -0.04)
+                    out_dir = uniq_pos - np.array([0.0, 1.35, -0.04], dtype=np.float32)
+                    out_dir /= np.maximum(np.linalg.norm(out_dir, axis=1, keepdims=True), 1e-6)
+                    flip = (u_nrm * out_dir).sum(axis=1, keepdims=True) < 0.0
+                    push_n = np.where(flip, out_dir, u_nrm)
+                    u_offset = push_n * (sh_mask[:, None] * 0.011)
+                    pos = (pos + u_offset[inv]).astype(np.float32)
+                    pos_modified = True
+
+            u_w_arm = W_u[:, arm_js].sum(axis=1) if arm_js else np.zeros(n_u, dtype=np.float32)
+            u_w_shin = W_u[:, shin_js].sum(axis=1) if shin_js else np.zeros(n_u, dtype=np.float32)
+            u_w_robe_orig = W_u[:, [idx_fl, idx_fr, idx_bl, idx_br]].sum(axis=1)
+
+            u_cloth_transfer = np.zeros(n_u, dtype=np.float32)
+            u_hem_r = np.zeros(n_u, dtype=np.float32)
+            u_sleeve_a = np.zeros(n_u, dtype=np.float32)
+            u_strip_above_waist = np.zeros(n_u, dtype=bool)
+            u_strip_arm_bleed = np.zeros(n_u, dtype=bool)
+            u_strip_shin_on_coat = np.zeros(n_u, dtype=bool)
+            u_rebind_boot_to_shin = np.zeros(n_u, dtype=bool)
+            u_lock_component = np.zeros(n_u, dtype=bool)
+
+            if is_sentinel:
+                # Sentinel front waist tabard (`Playerjeditempleout.006`, Y=0.72..1.02) vs full coat (`Playerjeditempleout.005`, Y=0.30..1.56)
+                is_front_sash = ("006" in mesh_name) or (float(uy.min()) >= 0.68 and float(uy.max()) <= 1.06)
+                waist_y = 0.95 if is_front_sash else 0.91
+                hem_y = 0.72 if is_front_sash else 0.30
+                max_ct = 0.65 if is_front_sash else 0.92
+                ct_lo_y = 0.72 if is_front_sash else 0.56
+
+                for wc in wcomps:
+                    c_ymax = float(uy[wc].max())
+                    c_ymin = float(uy[wc].min())
+                    c_shin = float(u_w_shin[wc].mean())
+                    is_boot_wrap = (not is_front_sash) and ((c_ymax < 0.50) or (c_shin > 0.45 and c_ymax < 0.60))
+                    is_upper_rigid = (c_ymin >= waist_y)
+                    if is_boot_wrap:
+                        # CRITICAL FIX: Original 1579daf Sentinel Coat_Wool boot-wraps (WComp 1,2) were mistakenly
+                        # weighted to LeftUpLeg/RightUpLeg (thighs!) instead of LeftLeg/RightLeg (shins!), causing
+                        # 3 black rings to float behind bent calves! Rebind 100% cleanly onto LeftLeg/RightLeg!
+                        u_rebind_boot_to_shin[wc] = True
                         continue
-                    if ji not in robe_set:
-                        acc_w[ji] = acc_w.get(ji, 0.0) + wv
-                        non_robe_sum += wv
+                    if is_upper_rigid:
+                        u_lock_component[wc] = True
+                        continue
+                    below = uy[wc] < waist_y
+                    idx_b = wc[below]
+                    idx_a = wc[~below]
+                    if len(idx_b) > 0:
+                        u_cloth_transfer[idx_b] = smoothstep(waist_y, ct_lo_y, uy[idx_b]) * max_ct
+                        u_hem_r[idx_b] = smoothstep(waist_y, hem_y, uy[idx_b])
+                        u_strip_shin_on_coat[idx_b] = True
+                    if len(idx_a) > 0:
+                        u_strip_above_waist[idx_a] = True
+                if not np.any(u_hem_r > 0.005) and not np.any(u_rebind_boot_to_shin):
+                    continue
+            elif is_outer_cloak:
+                waist_y = 0.88
+                hem_y = float(np.percentile(uy[u_w_arm < 0.15], 1)) if np.any(u_w_arm < 0.15) else 0.14
+                hem_y = min(hem_y, 0.28)
+                abs_ux = np.abs(ux)
+
+                # Strip stray arm bleed on true skirt well away from sleeves
+                u_strip_arm_bleed = (uy < 0.84) & (abs_ux < 0.34) & (u_w_arm < 0.35)
+                eff_arm_w = np.where(u_strip_arm_bleed, 0.0, u_w_arm)
+
+                # C1-smooth continuous sleeve exclusion — ZERO jagged seams!
+                skirt_gate = smoothstep(0.24, 0.02, eff_arm_w) * smoothstep(0.35, 0.24, np.where(uy > 0.78, abs_ux, 0.0))
+                u_cloth_transfer = smoothstep(waist_y, 0.54, uy) * 0.94 * skirt_gate
+                u_hem_r = smoothstep(waist_y, hem_y, uy) * skirt_gate
+                u_strip_above_waist = (uy >= waist_y) | (skirt_gate < 0.05)
+
+                # Bell-sleeve drape + torso-collision mask across hanging bell-sleeve underside (|X| > 0.28)
+                arm_axis_y = 1.40 - 0.52 * np.maximum(abs_ux - 0.20, 0.0)
+                drop_below_arm = arm_axis_y - uy
+                u_sleeve_a = (
+                    smoothstep(0.28, 0.42, abs_ux)
+                    * smoothstep(0.02, 0.24, drop_below_arm)
+                    * smoothstep(0.32, 0.72, eff_arm_w)
+                    * (1.0 - skirt_gate)
+                    * 0.78
+                ).astype(np.float32)
+            else:
+                # Male / Female Inner/Outer Tunic skirt & hanging Tabards (`Y=0.95..0.72`)
+                waist_y = 0.95
+                hem_y = 0.72
+                skirt_gate = smoothstep(0.28, 0.02, u_w_arm)
+                u_cloth_transfer = smoothstep(waist_y, hem_y, uy) * 0.68 * skirt_gate
+                u_hem_r = smoothstep(waist_y + 0.015, hem_y, uy) * skirt_gate
+                u_strip_above_waist = (uy >= waist_y) & (u_w_robe_orig > 0.01)
+
+            u_panel_b = smoothstep(-0.14, 0.14, uz).astype(np.float32)
+            uw_fl, uw_fr, uw_bl, uw_br = compute_quadrant_weights(ux, uz)
+
+            u_new_j = np.zeros((n_u, 4), dtype=np.int32)
+            u_new_w = np.zeros((n_u, 4), dtype=np.float32)
+            modified_u = 0
+            for ui in range(n_u):
+                if bool(u_rebind_boot_to_shin[ui]):
+                    modified_u += 1
+                    shin_j = idx_lleg if float(ux[ui]) >= 0.0 else idx_rleg
+                    u_new_j[ui] = [shin_j, 0, 0, 0]
+                    u_new_w[ui] = [1.0, 0.0, 0.0, 0.0]
+                    continue
+
+                row = W_u[ui]
+                nz = np.where(row > 1e-5)[0]
+                orig_d = {int(ji): float(row[ji]) for ji in nz}
+                ct = float(u_cloth_transfer[ui])
+                need_strip_robe = bool(u_strip_above_waist[ui]) and any(ji in robe_set for ji in orig_d)
+                need_strip_arm = bool(u_strip_arm_bleed[ui]) and any(ji in arm_set for ji in orig_d)
+                need_strip_shin = bool(u_strip_shin_on_coat[ui]) and any(ji in shin_set for ji in orig_d)
+
+                if bool(u_lock_component[ui]):
+                    js, ws = _pack_top4(orig_d, idx_hips)
+                    u_new_j[ui] = js
+                    u_new_w[ui] = ws
+                    continue
+
+                if ct <= 0.005 and not need_strip_robe and not need_strip_arm and not need_strip_shin:
+                    js, ws = _pack_top4(orig_d, idx_spine if float(uy[ui]) >= 1.02 else idx_hips)
+                    u_new_j[ui] = js
+                    u_new_w[ui] = ws
+                    continue
+
+                modified_u += 1
+                acc_w: dict[int, float] = {}
+                non_robe_sum = 0.0
+                for ji, wv in orig_d.items():
+                    if ji in robe_set:
+                        continue
+                    if need_strip_arm and ji in arm_set:
+                        continue
+                    if need_strip_shin and ji in shin_set:
+                        continue
+                    acc_w[ji] = acc_w.get(ji, 0.0) + wv
+                    non_robe_sum += wv
+
+                keep_scale = 1.0 - ct
+                fallback_j = idx_spine if float(uy[ui]) >= 1.02 else idx_hips
                 if non_robe_sum > 1e-5:
                     for ji in list(acc_w.keys()):
                         acc_w[ji] = (acc_w[ji] / non_robe_sum) * keep_scale
                 else:
-                    acc_w[idx_hips] = keep_scale
+                    acc_w[fallback_j] = keep_scale
 
-                # Add smooth quadrant robe weights scaled by ct
-                for rj, rw in (
-                    (idx_fl, float(w_fl[vi]) * ct),
-                    (idx_fr, float(w_fr[vi]) * ct),
-                    (idx_bl, float(w_bl[vi]) * ct),
-                    (idx_br, float(w_br[vi]) * ct),
-                ):
-                    if rw > 1e-4:
-                        acc_w[rj] = acc_w.get(rj, 0.0) + rw
+                if ct > 0.005:
+                    for rj, rw in (
+                        (idx_fl, float(uw_fl[ui]) * ct),
+                        (idx_fr, float(uw_fr[ui]) * ct),
+                        (idx_bl, float(uw_bl[ui]) * ct),
+                        (idx_br, float(uw_br[ui]) * ct),
+                    ):
+                        if rw > 1e-4:
+                            acc_w[rj] = acc_w.get(rj, 0.0) + rw
 
-                # Keep top 4 weights and re-normalize to exact 1.0
-                top4 = sorted(acc_w.items(), key=lambda kv: kv[1], reverse=True)[:4]
-                wsum = sum(v for _, v in top4)
-                if wsum <= 1e-6:
-                    top4 = [(idx_hips, 1.0)]
-                    wsum = 1.0
-                for k in range(4):
-                    if k < len(top4):
-                        new_j[vi, k] = top4[k][0]
-                        new_w[vi, k] = top4[k][1] / wsum
-                    else:
-                        new_j[vi, k] = 0
-                        new_w[vi, k] = 0.0
+                js, ws = _pack_top4(acc_w, fallback_j)
+                u_new_j[ui] = js
+                u_new_w[ui] = ws
 
-            # Write updated JOINTS_0 (UNSIGNED_SHORT), WEIGHTS_0 (FLOAT), and 4-channel COLOR_0 (FLOAT)
+            raw_locked = u_lock_component[inv]
+            new_j = np.where(raw_locked[:, None], j_arr, u_new_j[inv])
+            new_w = np.where(raw_locked[:, None], w_arr, u_new_w[inv])
+
+            if pos_modified:
+                prim["attributes"]["POSITION"] = append_accessor(gltf, bin_buf, pos, "VEC3", 5126)
             j_comp = 5123 if int(new_j.max()) > 255 else 5121
             prim["attributes"]["JOINTS_0"] = append_accessor(gltf, bin_buf, new_j, "VEC4", j_comp)
             prim["attributes"]["WEIGHTS_0"] = append_accessor(gltf, bin_buf, new_w, "VEC4", 5126)
 
             col4 = np.stack([
-                hem_r.astype(np.float32),
-                np.zeros(n_verts, dtype=np.float32),  # G = 0.0 baked-mask sentinel!
-                panel_b,
-                sleeve_a,
+                u_hem_r[inv].astype(np.float32),
+                np.zeros(n_verts, dtype=np.float32),  # G = 0.0 baked-mask sentinel
+                u_panel_b[inv].astype(np.float32),
+                u_sleeve_a[inv].astype(np.float32),
             ], axis=1)
             prim["attributes"]["COLOR_0"] = append_accessor(gltf, bin_buf, col4, "VEC4", 5126)
             upgraded_prims += 1
 
-            lo_mask = (y < 0.80) & (~is_sleeve)
             new_robe_w = (new_w * np.isin(new_j, [idx_fl, idx_fr, idx_bl, idx_br])).sum(axis=1)
-            mean_lo = float(new_robe_w[lo_mask].mean()) if np.any(lo_mask) else 0.0
+            new_arm_w = (new_w * np.isin(new_j, arm_js)).sum(axis=1)
+            new_shin_w = (new_w * np.isin(new_j, shin_js)).sum(axis=1)
+            tear_arm = 0
+            tear_shin = 0
+            if tri_idx is not None:
+                ti3 = tri_idx.reshape(-1, 3)
+                tear_arm = int(((new_arm_w > 0.30)[ti3].any(axis=1) & (new_robe_w > 0.30)[ti3].any(axis=1)).sum())
+                tear_shin = int(((new_shin_w > 0.30)[ti3].any(axis=1) & (new_robe_w > 0.30)[ti3].any(axis=1)).sum())
             print(
-                f"  [{glb_path.name}] {mat_name}: freed {affected_count}/{n_verts}v | "
-                f"lower robe_w mean={mean_lo:.3f} | hem_R max={hem_r.max():.2f} | sleeve_A>0.1={(sleeve_a>0.1).sum()}v"
+                f"  [{glb_path.name}] {mesh_name}/{mat_name}: mod={modified_u}/{n_u}u "
+                f"boot_shin={int(u_rebind_boot_to_shin.sum())}u | hem_max={u_hem_r.max():.2f} "
+                f"sleeve_A>0.1={(u_sleeve_a>0.1).sum()}u | tear_arm={tear_arm} tear_shin={tear_shin}"
             )
 
     if upgraded_prims == 0:
         print(f"  [{glb_path.name}] No cloth primitives found.")
         return
 
-    # Compact orphaned accessors/bufferViews and repack GLB cleanly with 4-byte alignment
     bin_buf = compact_glb_buffer(gltf, bin_buf)
     while len(bin_buf) % 4 != 0:
         bin_buf.append(0)
@@ -400,7 +608,7 @@ def upgrade_glb(glb_path: Path) -> None:
 
 
 def main() -> None:
-    print("=== UPGRADING JEDI CLOTH SKINNING & MULTI-CHANNEL MASKS ===")
+    print("=== UPGRADING JEDI CLOTH SKINNING & WELDED ANTI-CLIPPING MASKS (v1.29.0) ===")
     for fn in TARGET_GLBS:
         p = CHAR_DIR / fn
         if p.exists():

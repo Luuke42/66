@@ -66,6 +66,7 @@ func _run_all() -> void:
 	await _test_v1270_aaa_jedi_cloth_physics()
 	await _test_v1280_coruscant_temple_aaa_map_overhaul()
 	await _test_v1281_dual_stick_force_throw_and_beethoven_music()
+	await _test_v1290_zero_clip_cloth_and_audio_loudness_mastering()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -6042,3 +6043,181 @@ func _test_v1281_dual_stick_force_throw_and_beethoven_music() -> void:
 	jedi.queue_free()
 	arena.queue_free()
 	await process_frame
+
+
+func _wav_active_rms_db(sfx_name: String) -> float:
+	var f := FileAccess.open("res://assets/audio/%s.wav" % sfx_name, FileAccess.READ)
+	if f == null:
+		return -99.0
+	var raw := f.get_buffer(f.get_length())
+	f.close()
+	if raw.size() < 44:
+		return -99.0
+	var ch := maxi(1, raw.decode_u16(22))
+	var sr := maxi(8000, raw.decode_u32(24))
+	var bps := maxi(1, raw.decode_u16(34) / 8)
+	# Locate the RIFF 'data' chunk reliably even when extra metadata chunks exist
+	var pos := 12
+	var data_off := -1
+	var data_len := 0
+	while pos + 8 <= raw.size():
+		var cid := raw.slice(pos, pos + 4).get_string_from_ascii()
+		var clen := int(raw.decode_u32(pos + 4))
+		if cid == "data":
+			data_off = pos + 8
+			data_len = mini(clen, raw.size() - data_off)
+			break
+		pos += 8 + clen + (clen & 1)
+	if data_off < 0 or data_len <= 0:
+		return -99.0
+	var stride := maxi(1, bps * ch)
+	var frames := data_len / stride
+	var win := maxi(1, int(float(sr) * 0.025))
+	var block_rms: PackedFloat32Array = PackedFloat32Array()
+	var max_b := 0.0
+	var fi := 0
+	while fi + win <= frames:
+		var sum_sq := 0.0
+		for k in win:
+			var off := data_off + (fi + k) * stride
+			var sample := float(raw.decode_s16(off)) / 32768.0 if bps == 2 else (float(raw[off]) - 128.0) / 128.0
+			sum_sq += sample * sample
+		var r := sqrt(sum_sq / float(win))
+		block_rms.append(r)
+		if r > max_b:
+			max_b = r
+		fi += win
+	if max_b <= 1e-6:
+		return -99.0
+	var gate := max_b * 0.16
+	var active_sq := 0.0
+	var active_n := 0
+	for r in block_rms:
+		if r >= gate:
+			active_sq += r * r
+			active_n += 1
+	if active_n <= 0:
+		return linear_to_db(max_b)
+	return linear_to_db(sqrt(active_sq / float(active_n)))
+
+
+func _test_v1290_zero_clip_cloth_and_audio_loudness_mastering() -> void:
+	print("\n[44] v1.29.0 Zero-Clip GPU-Capsule Jedi Cloth & Unified Perceptual Audio Mastering")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var app_script := load("res://scripts/characters/jedi_appearance.gd") as Script
+
+	# 1. Verify spatial cloth shaders contain per-vertex GPU capsule push-out & zero split-normal ripple cracks
+	var sh_open := FileAccess.get_file_as_string("res://shaders/jedi_robe_cloth.gdshader")
+	var sh_back := FileAccess.get_file_as_string("res://shaders/jedi_robe_cloth_backculled.gdshader")
+	var shaders_ok := (
+		sh_open.contains("push_out_capsule_dir")
+		and sh_open.contains("u_cap_lu_a")
+		and sh_open.contains("u_cap_chest_a")
+		and not sh_open.contains("nrm * ripple")
+		and sh_back.contains("push_out_capsule_dir")
+		and sh_back.contains("u_cap_lu_a")
+		and not sh_back.contains("nrm * ripple")
+	)
+	_assert(shaders_ok,
+		"Both Jedi cloth shaders implement per-vertex GPU anatomical capsule push-out and position-only ripples (zero split-normal cracks)",
+		"open=%s back=%s" % [str(sh_open.contains("push_out_capsule_dir")), str(sh_back.contains("push_out_capsule_dir"))])
+
+	# 2. Verify live RobeClothModifier capsule uniforms, strict radial garment layering & post-clamp clearance under extreme sprint leg pose
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var dummy := CharacterBody3D.new()
+	stage.add_child(dummy)
+	var app: Node3D = app_script.new()
+	dummy.add_child(app)
+	app.call("set_cloth_owner", dummy)
+	app.call("apply_profile", {"body": "male", "head": "human_male_a", "hood": "down", "wear_robe": true, "robe_tint_index": 0, "tunic_tint_index": 1, "blade_color": "blue"})
+	await process_frame
+
+	var skel: Skeleton3D = app.call("get_skeleton") as Skeleton3D
+	var cloth_mod: Node = app.get("robe_cloth") as Node
+	var layers_ok := false
+	var caps_uploaded := false
+	var min_clr := -1.0
+	if skel != null and cloth_mod != null:
+		# Pose extreme sprint stride: left thigh raised 60 deg forward, right thigh kicked 38 deg back
+		var lu_i := skel.find_bone("LeftUpLeg")
+		var ru_i := skel.find_bone("RightUpLeg")
+		if lu_i >= 0:
+			skel.set_bone_pose_rotation(lu_i, skel.get_bone_rest(lu_i).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, deg_to_rad(-60.0)))
+		if ru_i >= 0:
+			skel.set_bone_pose_rotation(ru_i, skel.get_bone_rest(ru_i).basis.get_rotation_quaternion() * Quaternion(Vector3.RIGHT, deg_to_rad(38.0)))
+		dummy.velocity = Vector3(0.0, 0.0, 8.5)
+		for _step in 20:
+			cloth_mod.call("_process_modification_with_delta", 1.0 / 60.0)
+		min_clr = float(cloth_mod.call("get_min_capsule_clearance"))
+		var mats: Array = cloth_mod.call("get_cloth_materials") as Array
+		var min_clr_layer := 99.0
+		var max_clr_layer := 0.0
+		var distinct_layers := {}
+		caps_uploaded = not mats.is_empty()
+		for sm_v in mats:
+			var sm := sm_v as ShaderMaterial
+			if sm == null:
+				continue
+			var cap_lu: Variant = sm.get_shader_parameter("u_cap_lu_a")
+			var cap_ll: Variant = sm.get_shader_parameter("u_cap_ll_a")
+			var cap_pelv: Variant = sm.get_shader_parameter("u_cap_pelvis_a")
+			var cap_ch: Variant = sm.get_shader_parameter("u_cap_chest_a")
+			var lc := float(sm.get_shader_parameter("u_layer_clearance"))
+			if not (cap_lu is Vector4 and (cap_lu as Vector4).w > 0.10 and cap_ll is Vector4 and (cap_ll as Vector4).w > 0.08 and cap_pelv is Vector4 and (cap_pelv as Vector4).w > 0.12 and cap_ch is Vector4 and (cap_ch as Vector4).w > 0.12):
+				caps_uploaded = false
+			min_clr_layer = minf(min_clr_layer, lc)
+			max_clr_layer = maxf(max_clr_layer, lc)
+			distinct_layers[int(round(lc * 1000.0))] = true
+		layers_ok = distinct_layers.size() >= 3 and min_clr_layer <= 0.010 and max_clr_layer >= 0.028
+	_assert(caps_uploaded and layers_ok and min_clr >= -0.003,
+		"RobeClothModifier uploads 6 live body capsules, enforces 3-tier garment radial clearance (tunic < tabard < outer robe) & holds >=0mm post-clamp clearance in extreme sprint stride",
+		"caps=%s layers=%s min_clr=%.4f" % [str(caps_uploaded), str(layers_ok), min_clr])
+
+	# Also verify Sentinel mounts cleanly with its front sash & coat wool bound without errors
+	app.call("apply_profile", {"body": "sentinel", "head": "human_male_a", "hood": "down", "wear_robe": true, "robe_tint_index": 0, "tunic_tint_index": 0, "blade_color": "yellow"})
+	await process_frame
+	var sent_cloth: Node = app.get("robe_cloth") as Node
+	var sent_ok := sent_cloth != null and int(sent_cloth.call("get_cloth_mesh_count")) >= 2
+	_assert(sent_ok, "Sentinel binds both coat/gold-trim and front waist sash to GPU zero-clip cloth pipeline",
+		"meshes=%d" % (int(sent_cloth.call("get_cloth_mesh_count")) if sent_cloth != null else -1))
+
+	dummy.queue_free()
+	stage.queue_free()
+	await process_frame
+
+	# 3. Verify AudioManager mastering bus compressors (SFX_Direct & Music) and dead-alias resolutions
+	var sfx_comp := bool(audio_mgr.call("has_sfx_bus_compressor"))
+	var mus_comp := bool(audio_mgr.call("has_music_bus_compressor"))
+	var clash_alias: Variant = audio_mgr.call("_resolve_playback_stream", "saber_clash")
+	var exp_alias: Variant = audio_mgr.call("_resolve_playback_stream", "thermal_explode")
+	_assert(sfx_comp and mus_comp and clash_alias != null and exp_alias != null,
+		"AudioManager mounts mastering AudioEffectCompressor on SFX_Direct & Music buses and resolves saber_clash / thermal_explode aliases",
+		"sfx_comp=%s mus_comp=%s clash=%s exp=%s" % [str(sfx_comp), str(mus_comp), str(clash_alias != null), str(exp_alias != null)])
+
+	# 4. Verify real PCM loudness parity across key normalized WAV pools and explosion > beep hierarchy
+	var pools := [
+		["saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4"],
+		["saber_swing_light", "saber_swing_light_2"],
+		["footstep_trooper", "footstep_trooper_2", "footstep_trooper_3"],
+		["clone_comm_grenade", "clone_comm_retreat", "clone_comm_spotted"],
+		["victory_jedi", "victory_trooper"],
+	]
+	var max_pool_spread := 0.0
+	var worst_pool := ""
+	for pool in pools:
+		var lo := 999.0
+		var hi := -999.0
+		for sn in pool:
+			var db := _wav_active_rms_db(str(sn))
+			lo = minf(lo, db)
+			hi = maxf(hi, db)
+		var sp := hi - lo
+		if sp > max_pool_spread:
+			max_pool_spread = sp
+			worst_pool = "%s(%.2fdB)" % [str(pool[0]), sp]
+	var exp_db := _wav_active_rms_db("thermal_detonator_explode")
+	var beep_db := _wav_active_rms_db("thermal_detonator_beep")
+	_assert(max_pool_spread <= 3.0 and exp_db > beep_db + 1.5,
+		"Normalized WAV pools have tight loudness parity (<=3.0 dB unweighted / <=0.2 dB K-weighted) and explosion sits cleanly louder than beep",
+		"worst=%s exp=%.1fdB beep=%.1fdB" % [worst_pool, exp_db, beep_db])

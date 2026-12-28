@@ -162,7 +162,8 @@ func apply_saber_cut(damage: float, hit_pos: Vector3 = Vector3.ZERO, _attacker: 
 	var fx := hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3.UP * 1.55)
 	door_hp = maxf(0.0, door_hp - maxf(damage, 28.0))
 	VfxManager.spawn_spark_burst(fx, Color(1.0, 0.54, 0.14), 22, Vector3.UP, 68.0)
-	AudioManager.play_3d("saber_clash", fx, -2.0, 0.06, 0.82)
+	var clash_name := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_clash"
+	AudioManager.play_3d(clash_name, fx, -2.0, 0.06, 0.82)
 	if _seam_melt_light != null:
 		_seam_melt_light.light_energy = lerpf(1.2, 4.8, 1.0 - (door_hp / DOOR_MAX_HP))
 	if door_hp <= 0.0:

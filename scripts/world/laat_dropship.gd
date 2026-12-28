@@ -1137,7 +1137,7 @@ func _step_approach(dt: float) -> void:
 
 	if not _flyby_played and t >= APPROACH_FLYBY_SFX_T:
 		_flyby_played = true
-		_play_3d_sfx("laat_flyby", _cur_pos, 1.0)
+		_play_3d_sfx("laat_flyby", _cur_pos, -1.0)
 
 	if _phase_time >= APPROACH_DURATION:
 		_flare_entry_pitch = _cur_pitch
@@ -1171,7 +1171,7 @@ func _step_flare_hover(dt: float) -> void:
 		_hover_time = 0.0
 		_set_phase(Phase.DOORS_OPEN_AND_DROP)
 		if not _player_ride_open_bay:
-			_play_3d_sfx("laat_door_open", _cur_pos, 0.5)
+			_play_3d_sfx("laat_door_open", _cur_pos, -1.5)
 
 
 func _step_doors_and_drop(dt: float) -> void:
@@ -1258,7 +1258,7 @@ func _begin_extract_ascent() -> void:
 	_extract_flyby_played = false
 	_setup_extract_spline()
 	_set_phase(Phase.EXTRACT_ASCENT)
-	_play_3d_sfx("laat_door_close", _cur_pos, 0.5)
+	_play_3d_sfx("laat_door_close", _cur_pos, -1.5)
 
 
 func _step_extract_ascent(dt: float, from_test_tick: bool) -> void:
@@ -1269,7 +1269,7 @@ func _step_extract_ascent(dt: float, from_test_tick: bool) -> void:
 
 	if not _extract_flyby_played and t >= EXTRACT_FLYBY_SFX_T:
 		_extract_flyby_played = true
-		_play_3d_sfx("laat_flyby", _cur_pos, 1.5)
+		_play_3d_sfx("laat_flyby", _cur_pos, -1.0)
 
 	# C1-smooth accelerating power curve for immediate diagonal forward-upward blast-off
 	# with monotonic acceleration and ZERO yaw spin.
@@ -1455,7 +1455,7 @@ func _fire_twin_cover_burst(burst_index: int) -> void:
 	_spawn_green_laser_bolt(muzzle_r, dir_r)
 
 	_muzzle_flash_timer = MUZZLE_FLASH_DURATION
-	_play_3d_sfx("laat_laser_cannon", mid_pos, 1.5)
+	_play_3d_sfx("laat_laser_cannon", mid_pos, -1.0)
 
 
 func _spawn_green_laser_bolt(origin: Vector3, dir: Vector3) -> void:

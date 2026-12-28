@@ -1498,7 +1498,7 @@ func _stamp_world_scorch_trail(pos: Vector3, nrm: Vector3, hit_body: Node3D) -> 
 		VfxManager.spawn_impact_flash(pos + nrm * 0.08, Color(1.0, 0.56, 0.18), 2.8, 3.6, 0.12)
 		if _burn_sizzle_cd <= 0.0:
 			_burn_sizzle_cd = 0.22
-			AudioManager.play_3d("saber_burn_sizzle", pos, -6.5, 0.08)
+			AudioManager.play_3d("saber_burn_sizzle", pos, -4.5, 0.08)
 		_last_scorch_pos = pos
 		_last_scorch_normal = nrm
 		_has_last_scorch = true
@@ -1512,7 +1512,7 @@ func _stamp_world_scorch_trail(pos: Vector3, nrm: Vector3, hit_body: Node3D) -> 
 	VfxManager.spawn_saber_scorch_mark(mid, nrm, seg_vec, stamp_len, 0.128, blade_color, 3.8, 12.5, attach_prop)
 	if _burn_sizzle_cd <= 0.0:
 		_burn_sizzle_cd = 0.18
-		AudioManager.play_3d("saber_burn_sizzle", pos, -8.0, 0.10)
+		AudioManager.play_3d("saber_burn_sizzle", pos, -5.5, 0.10)
 	_last_scorch_pos = pos
 	_last_scorch_normal = nrm
 
@@ -1565,7 +1565,7 @@ func _check_saber_clash(base: Vector3, tip: Vector3) -> void:
 		VfxManager.spawn_spark_burst(mid, Color(1.0, 0.92, 0.55), 22, Vector3.UP, 68.0)
 		VfxManager.spawn_impact_flash(mid, Color(1.0, 0.94, 0.72), 5.2, 5.5, 0.18)
 		var clash_sfx := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_hit"
-		AudioManager.play_3d(clash_sfx, mid, 1.5, 0.08)
+		AudioManager.play_3d(clash_sfx, mid, -1.0, 0.08)
 		if AudioManager.has_method("report_noise"):
 			AudioManager.report_noise(mid, 32.0, wc.team)
 		_begin_clash_lockup(mid, other)

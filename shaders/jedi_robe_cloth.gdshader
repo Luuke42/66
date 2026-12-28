@@ -1,10 +1,11 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Triple-A Jedi Outer Robe / Sentinel Coat cloth shader (v1.27.0):
-// Combines PBR ORM woven-wool shading + grazing velvet sheen with live multi-node Verlet
-// secondary S-curve bend vectors, 3-octave downward aerodynamic ripples, freefall updraft
-// parachuting, centrifugal spin flare, and wide Episode III bell-sleeve hanging drape.
+// Triple-A Jedi Outer Robe / Sentinel Coat cloth shader (v1.29.0):
+// - Position-only aerodynamic displacement (zero split-normal seam cracks!)
+// - Real-time per-vertex 6-capsule GPU body collision (pelvis, chest, L/R thighs, L/R shins/boots)
+//   with directional parting so cloth NEVER clips legs, knees, boots, tunic, or chest.
+// - PBR ORM woven-wool shading + grazing velvet sheen + dark inner lining.
 uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform float use_albedo_tex = 0.0;
@@ -47,11 +48,59 @@ uniform float u_updraft = 0.0;
 uniform float u_spin_flare = 0.0;
 uniform vec3 u_hips_origin_local = vec3(0.0, 1.02, 0.0);
 uniform vec3 u_hips_left_local = vec3(1.0, 0.0, 0.0);
+uniform vec3 u_hips_fwd_local = vec3(0.0, 0.0, 1.0);
+uniform float u_floor_local_y = 0.05;
+
+// Real-time skeleton-local anatomical capsules (xyz = endpoint A, w = radius; b = endpoint B).
+uniform float u_capsule_collision = 1.0;
+uniform float u_layer_clearance = 0.028;
+uniform float u_open_front = 1.0;
+uniform vec4 u_cap_pelvis_a = vec4(0.0, 0.94, 0.0, 0.0);
+uniform vec3 u_cap_pelvis_b = vec3(0.0, 1.12, 0.0);
+uniform vec4 u_cap_chest_a = vec4(0.0, 1.14, 0.0, 0.0);
+uniform vec3 u_cap_chest_b = vec3(0.0, 1.42, 0.0);
+uniform vec4 u_cap_lu_a = vec4(0.08, 0.96, 0.0, 0.0);
+uniform vec3 u_cap_lu_b = vec3(0.12, 0.54, 0.0);
+uniform vec4 u_cap_ru_a = vec4(-0.08, 0.96, 0.0, 0.0);
+uniform vec3 u_cap_ru_b = vec3(-0.12, 0.54, 0.0);
+uniform vec4 u_cap_ll_a = vec4(0.12, 0.54, 0.0, 0.0);
+uniform vec3 u_cap_ll_b = vec3(0.18, 0.11, 0.0);
+uniform vec4 u_cap_rl_a = vec4(-0.12, 0.54, 0.0, 0.0);
+uniform vec3 u_cap_rl_b = vec3(-0.18, 0.11, 0.0);
 
 // 1.0 when mesh carries baked 4-channel COLOR_0 mask (R=hem, G=0.0 sentinel, B=front/back, A=sleeve drape).
 uniform float u_use_vertex_hem_mask = 1.0;
 uniform float u_waist_y = 0.98;
 uniform float u_hem_y = 0.14;
+
+vec3 push_out_capsule_dir(vec3 p, vec4 cap_a, vec3 cap_b, float extra_r, float w, vec3 pref_dir, float pref_strength) {
+	if (cap_a.w <= 0.001 || w <= 0.001) {
+		return p;
+	}
+	float r = cap_a.w + extra_r;
+	vec3 a = cap_a.xyz;
+	vec3 ab = cap_b - a;
+	float ab2 = max(dot(ab, ab), 0.00001);
+	float t = clamp(dot(p - a, ab) / ab2, 0.0, 1.0);
+	vec3 closest = a + ab * t;
+	vec3 diff = p - closest;
+	float d = length(diff);
+	if (d < r) {
+		vec3 raw_dir = d > 0.0002 ? (diff / d) : pref_dir;
+		vec3 push_dir = raw_dir;
+		if (pref_strength > 0.01) {
+			float align = dot(raw_dir, pref_dir);
+			if (align < 0.20) {
+				float steer = clamp((0.20 - align) * pref_strength, 0.0, 0.90);
+				vec3 blended = raw_dir + pref_dir * (steer * 1.65);
+				push_dir = length(blended) > 0.0002 ? normalize(blended) : pref_dir;
+			}
+		}
+		vec3 pushed = closest + push_dir * r;
+		return mix(p, pushed, w);
+	}
+	return p;
+}
 
 void vertex() {
 	UV = UV * uv1_scale.xy + uv1_offset.xy;
@@ -61,52 +110,95 @@ void vertex() {
 	float has_baked_mask = step(0.5, u_use_vertex_hem_mask) * step(COLOR.g, 0.5);
 	float hem_lin = has_baked_mask * clamp(COLOR.r, 0.0, 1.0);
 	float sleeve_w = has_baked_mask * clamp(COLOR.a, 0.0, 1.0);
+	float panel_front = clamp(COLOR.b, 0.0, 1.0);
 
 	vec3 rel_hips = VERTEX - u_hips_origin_local;
-	float side_l = smoothstep(-0.15, 0.15, dot(rel_hips, u_hips_left_local));
+	float lat_dot = dot(rel_hips, u_hips_left_local);
+	float side_l = smoothstep(-0.15, 0.15, lat_dot);
+	float side_sign = lat_dot >= 0.0 ? 1.0 : -1.0;
 
 	if (hem_lin > 0.002) {
-		float hem_curve = pow(hem_lin, 1.90);
-		float hem_ripple = pow(hem_lin, 1.50);
+		float hem_curve = pow(hem_lin, 1.85);
+		float hem_ripple = pow(hem_lin, 1.45);
 
 		// Smoothly interpolate the 4 live Verlet secondary bend vectors across back cape & front lapels.
 		vec3 bend_back = mix(u_bend_back_r, u_bend_back_l, side_l);
 		vec3 bend_front = mix(u_bend_front_r, u_bend_front_l, side_l);
-		vec3 panel_bend = mix(bend_back, bend_front, clamp(COLOR.b, 0.0, 1.0));
+		vec3 panel_bend = mix(bend_back, bend_front, panel_front);
 
 		// 3-octave downward-traveling aerodynamic cloth waves along the cloak skirt.
-		float phase_y = VERTEX.y * 9.0 + u_cloth_time * 4.8;
-		float wave_a = sin(VERTEX.x * 10.0 + VERTEX.z * 8.0 + phase_y);
-		float wave_b = cos(VERTEX.z * 15.0 - VERTEX.x * 11.0 + u_cloth_time * 7.0 + VERTEX.y * 5.5);
-		float wave_c = sin((VERTEX.x - VERTEX.z) * 19.0 + u_cloth_time * 9.6);
-		float ripple = (wave_a * 0.58 + wave_b * 0.28 + wave_c * 0.14) * u_cloth_flutter_amp * hem_ripple;
+		// Displaced strictly along position-only radial vector (NEVER split NORMAL!) for 0.0 mm seam cracks.
+		float phase_y = VERTEX.y * 8.5 + u_cloth_time * 4.5;
+		float wave_a = sin(VERTEX.x * 9.5 + VERTEX.z * 7.5 + phase_y);
+		float wave_b = cos(VERTEX.z * 14.0 - VERTEX.x * 10.5 + u_cloth_time * 6.6 + VERTEX.y * 5.0);
+		float wave_c = sin((VERTEX.x - VERTEX.z) * 18.0 + u_cloth_time * 9.0);
+		float raw_ripple = (wave_a * 0.58 + wave_b * 0.28 + wave_c * 0.14) * u_cloth_flutter_amp * hem_ripple;
+		// Bias ripples gently outward on front panels so waves never dig inward into thighs.
+		float ripple = mix(raw_ripple, max(raw_ripple, raw_ripple * 0.20), panel_front);
 
-		vec3 nrm = length(NORMAL) > 0.001 ? normalize(NORMAL) : vec3(0.0, 0.0, -1.0);
 		vec3 radial = vec3(rel_hips.x, 0.0, rel_hips.z);
 		float rlen = length(radial);
-		radial = rlen > 0.01 ? (radial / rlen) : nrm;
+		radial = rlen > 0.01 ? (radial / rlen) : mix(-u_hips_fwd_local, u_hips_fwd_local, panel_front);
 
 		// Freefall updraft ballooning & centrifugal spin flare expand the open hem radially outward.
-		vec3 flare_disp = (radial * (u_updraft * 0.10 + u_spin_flare * 0.12) + vec3(0.0, u_updraft * 0.045, 0.0)) * hem_curve;
-		vec3 aero_disp = (-u_cloth_local_vel * 0.0085 + u_cloth_gust * 0.008) * hem_curve;
-		vec3 disp = panel_bend * hem_curve + nrm * ripple + flare_disp + aero_disp;
+		vec3 flare_disp = (radial * (u_updraft * 0.095 + u_spin_flare * 0.11) + vec3(0.0, u_updraft * 0.04, 0.0)) * hem_curve;
+
+		// Aerodynamic slipstream: on open-front lapels, deflect backward wind laterally outward around thighs
+		// instead of slamming the front panel backward through the forward-striding leg!
+		vec3 aero_raw = -u_cloth_local_vel * 0.0072 + u_cloth_gust * 0.007;
+		if (u_open_front > 0.5 && panel_front > 0.35) {
+			float back_push = max(0.0, -dot(aero_raw, u_hips_fwd_local));
+			float open_k = smoothstep(0.35, 0.85, panel_front);
+			aero_raw += u_hips_fwd_local * (back_push * 0.45 * open_k) + u_hips_left_local * (side_sign * back_push * 0.72 * open_k);
+		}
+		vec3 aero_disp = aero_raw * hem_curve;
+		vec3 disp = panel_bend * hem_curve + radial * ripple + flare_disp + aero_disp;
 
 		float dlen = length(disp);
-		if (dlen > 0.22) {
-			disp *= (0.22 / dlen);
+		if (dlen > 0.19) {
+			disp *= (0.19 / dlen);
 		}
 		VERTEX += disp;
+
+		// Real-time 2-pass GPU anatomical capsule push-out (guarantees 0.0 mm thigh/knee/shin/boot poke-through!).
+		if (u_capsule_collision > 0.5) {
+			float col_w = smoothstep(0.015, 0.13, hem_lin);
+			vec3 side_out = u_hips_left_local * side_sign;
+			vec3 pref_back = normalize(-u_hips_fwd_local * 0.88 + side_out * 0.42);
+			vec3 pref_front = normalize(side_out * 0.90 + u_hips_fwd_local * 0.35);
+			vec3 pref_dir = normalize(mix(pref_back, pref_front, panel_front));
+			// Strong rear bias for back cape (never jumps ahead of heels), gentle lateral parting for open front lapels,
+			// pure radial push (0.0 steering) for closed fronts so skirt drapes skin-tight without pointy cones!
+			float pref_str = u_open_front > 0.5 ? mix(0.85, 0.34, panel_front) : mix(0.65, 0.0, panel_front);
+
+			for (int pass = 0; pass < 2; pass++) {
+				VERTEX = push_out_capsule_dir(VERTEX, u_cap_pelvis_a, u_cap_pelvis_b, u_layer_clearance, col_w * 0.88, radial, 0.35);
+				VERTEX = push_out_capsule_dir(VERTEX, u_cap_lu_a, u_cap_lu_b, u_layer_clearance, col_w, pref_dir, pref_str);
+				VERTEX = push_out_capsule_dir(VERTEX, u_cap_ru_a, u_cap_ru_b, u_layer_clearance, col_w, pref_dir, pref_str);
+				VERTEX = push_out_capsule_dir(VERTEX, u_cap_ll_a, u_cap_ll_b, u_layer_clearance + 0.006, col_w, pref_dir, pref_str);
+				VERTEX = push_out_capsule_dir(VERTEX, u_cap_rl_a, u_cap_rl_b, u_layer_clearance + 0.006, col_w, pref_dir, pref_str);
+			}
+			// Keep robe hem cleanly above the ground plane during crouches/lunges.
+			VERTEX.y = max(VERTEX.y, mix(VERTEX.y, u_floor_local_y, col_w));
+		}
 	} else if (sleeve_w > 0.005) {
-		// Wide Episode III hanging bell-sleeve cloth sway driven by forearm Verlet pendulums.
+		// Subtle Episode III hanging bell-sleeve cloth sway + strong torso/pelvis push-out so wide sleeves
+		// NEVER crumple or clip through the side waist or chest during sprints & heavy swings!
 		vec3 slag = mix(u_sleeve_lag_r, u_sleeve_lag_l, side_l);
-		float sw = sin(VERTEX.x * 15.0 + VERTEX.z * 13.0 + u_cloth_time * 6.0) * (u_cloth_flutter_amp * 0.32);
-		vec3 nrm = length(NORMAL) > 0.001 ? normalize(NORMAL) : vec3(0.0, -1.0, 0.0);
-		vec3 sdisp = (slag + nrm * sw) * sleeve_w;
+		float sw = sin(VERTEX.x * 14.0 + VERTEX.z * 12.0 + u_cloth_time * 5.5) * (u_cloth_flutter_amp * 0.20);
+		vec3 sdisp = (slag + vec3(0.0, -abs(sw) * 0.5, 0.0) + u_hips_left_local * (side_sign * sw * 0.5)) * (sleeve_w * sleeve_w);
 		float slen = length(sdisp);
-		if (slen > 0.09) {
-			sdisp *= (0.09 / slen);
+		if (slen > 0.042) {
+			sdisp *= (0.042 / slen);
 		}
 		VERTEX += sdisp;
+
+		if (u_capsule_collision > 0.5) {
+			float scol_w = smoothstep(0.02, 0.14, sleeve_w);
+			vec3 out_arm = normalize(u_hips_left_local * side_sign * 0.88 + u_hips_fwd_local * 0.25);
+			VERTEX = push_out_capsule_dir(VERTEX, u_cap_chest_a, u_cap_chest_b, 0.042, scol_w, out_arm, 0.75);
+			VERTEX = push_out_capsule_dir(VERTEX, u_cap_pelvis_a, u_cap_pelvis_b, 0.046, scol_w, out_arm, 0.75);
+		}
 	}
 }
 

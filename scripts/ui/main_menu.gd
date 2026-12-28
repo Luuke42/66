@@ -207,7 +207,7 @@ func _ready() -> void:
 	_build_3d_backdrop()
 	_build_ui()
 	if AudioManager.has_method("play_music"):
-		AudioManager.play_music("beethoven_7_allegretto", -11.0)
+		AudioManager.play_music("beethoven_7_allegretto", -8.0)
 	_setup_ambient_audio()
 
 	if not NetworkManager.connection_status_changed.is_connected(_on_connection_status_changed):

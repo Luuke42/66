@@ -76,6 +76,8 @@ const SFX_VARIANTS := {
 	"saber_retract": ["saber_retract", "saber_retract_2"],
 	"saber_swing_light": ["saber_swing_light", "saber_swing_light_2"],
 	"saber_swing_heavy": ["saber_swing_heavy", "saber_swing_heavy_2"],
+	"saber_clash": ["saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4"],
+	"thermal_explode": ["thermal_detonator_explode"],
 	"droid_astromech": ["droid_r2_chirp", "droid_r5_chirp"],
 }
 
@@ -352,10 +354,31 @@ func _setup_acoustic_buses() -> void:
 	# Transparent master brickwall so 28 echoing blasters + Force pushes never clip.
 	_setup_master_limiter()
 
-	# Clean un-reverbed music bus for Beethoven 7 Allegretto.
-	_ensure_bus("Music", "Master")
-	# Dry bus for ALL direct 3D voices + UI. Room reverb arrives via Area3D sends (layer 512).
-	_ensure_bus("SFX_Direct", "Master")
+	# Clean un-reverbed music bus for Beethoven 7 Allegretto with gentle orchestral leveling
+	# so quiet string openings stay audible while fortissimo crescendos never drown out combat SFX.
+	var music_idx := _ensure_bus("Music", "Master")
+	if not _bus_has_compressor(music_idx):
+		var mcomp := AudioEffectCompressor.new()
+		mcomp.threshold = -24.0
+		mcomp.ratio = 2.4
+		mcomp.attack_us = 25000.0
+		mcomp.release_ms = 260.0
+		mcomp.gain = 3.5
+		mcomp.mix = 1.0
+		AudioServer.add_bus_effect(music_idx, mcomp)
+
+	# Dry bus for ALL direct 3D voices + UI, glued by a transparent mastering compressor so
+	# rapid 28-trooper blaster volleys, saber clashes, and explosions stay evenly balanced.
+	var sfx_direct_idx := _ensure_bus("SFX_Direct", "Master")
+	if not _bus_has_compressor(sfx_direct_idx):
+		var scomp := AudioEffectCompressor.new()
+		scomp.threshold = -11.0
+		scomp.ratio = 2.6
+		scomp.attack_us = 8000.0
+		scomp.release_ms = 95.0
+		scomp.gain = 0.0
+		scomp.mix = 1.0
+		AudioServer.add_bus_effect(sfx_direct_idx, scomp)
 
 	# Grand Hall / Archives / High Council subtle marble room acoustics (pure wet send bus).
 	var hall_idx := _ensure_bus("SFX_Cathedral_Hall", "Master")
@@ -475,6 +498,23 @@ func get_echo_pool_size() -> int:
 	return _pool_echo.size()
 
 
+func _bus_has_compressor(bus_idx: int) -> bool:
+	if bus_idx < 0:
+		return false
+	for i in AudioServer.get_bus_effect_count(bus_idx):
+		if AudioServer.get_bus_effect(bus_idx, i) is AudioEffectCompressor:
+			return true
+	return false
+
+
+func has_sfx_bus_compressor() -> bool:
+	return _bus_has_compressor(AudioServer.get_bus_index("SFX_Direct"))
+
+
+func has_music_bus_compressor() -> bool:
+	return _bus_has_compressor(AudioServer.get_bus_index("Music"))
+
+
 # ==============================================================================
 # VOLUME SETTINGS
 # ==============================================================================
@@ -529,7 +569,7 @@ func _set_duck_db(v: float) -> void:
 # MUSIC (1.5 s two-player crossfade)
 # ==============================================================================
 
-func play_music(track_name: String = "beethoven_7_allegretto", volume_db: float = -12.0) -> void:
+func play_music(track_name: String = "beethoven_7_allegretto", volume_db: float = -9.5) -> void:
 	if _adaptive_active:
 		stop_adaptive_score(0.4)
 	if DisplayServer.get_name() == "headless" or _music_players.is_empty():

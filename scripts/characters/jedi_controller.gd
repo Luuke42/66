@@ -972,7 +972,7 @@ func _detonate_force_slam() -> void:
 	velocity = Vector3.ZERO
 	var origin := global_position + Vector3.UP * 0.25
 	var blade_col := lightsaber.blade_color if lightsaber != null else Color(0.24, 0.68, 1.0)
-	AudioManager.play_3d("force_slam_boom", origin, 0.5, 0.05)
+	AudioManager.play_3d("force_slam_boom", origin, -1.0, 0.05)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 42.0, team)
 	VfxManager.spawn_force_ring(origin, Vector3.UP, FORCE_SLAM_RADIUS * 1.15)

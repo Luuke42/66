@@ -264,7 +264,7 @@ func detonate_power_cell(impact_pos: Vector3 = Vector3.ZERO, attacker: Node = nu
 	is_exploded = true
 	var origin := global_position if is_inside_tree() else position
 	var fx_pos := impact_pos if impact_pos != Vector3.ZERO else origin
-	AudioManager.play_3d("thermal_explode", fx_pos, 1.0, 0.06)
+	AudioManager.play_3d("thermal_detonator_explode", fx_pos, -0.5, 0.06)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(fx_pos, 55.0, "neutral")
 	VfxManager.spawn_impact_flash(fx_pos + Vector3.UP * 0.45, Color(1.0, 0.56, 0.14), 10.5, 9.5, 0.32)

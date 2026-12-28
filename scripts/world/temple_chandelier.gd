@@ -114,7 +114,7 @@ func _detonate_crash() -> void:
 		_lamp.light_energy = light_energy * 0.22
 		_lamp.light_color = Color(1.0, 0.48, 0.16)
 	var impact_pos := Vector3(global_position.x, floor_y + 0.25, global_position.z)
-	AudioManager.play_3d("force_slam_boom", impact_pos, 1.0, 0.05)
+	AudioManager.play_3d("force_slam_boom", impact_pos, -0.5, 0.05)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(impact_pos, 48.0, "neutral")
 	VfxManager.spawn_force_ring(impact_pos, Vector3.UP, CRASH_RADIUS * 1.05)

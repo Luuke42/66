@@ -1700,7 +1700,7 @@ func _fire_force_grab_panic_shot() -> bool:
 	_kick = 1.0
 	_muzzle_flash_t = 0.08
 	_grab_panic_shots_fired += 1
-	AudioManager.play_3d("blaster_dc17" if is_using_pistol() else "blaster_dc15s", origin, -2.0)
+	AudioManager.play_3d("blaster_dc17" if is_using_pistol() else "blaster_dc15s", origin, -3.0)
 	VfxManager.spawn_spark_burst(origin, MUZZLE_FLASH_COLOR, 4)
 	weapon_fired.emit(origin, dir)
 	return true
@@ -2569,7 +2569,7 @@ func _try_fire() -> bool:
 			camera_rig.call("add_recoil", dp, dy)
 		else:
 			camera_rig.set_yaw_pitch(camera_rig.yaw + dy, camera_rig.pitch + dp)
-	AudioManager.play_3d("blaster_dc17" if pistol else "blaster_dc15s", origin, -2.0)
+	AudioManager.play_3d("blaster_dc17" if pistol else "blaster_dc15s", origin, -3.0)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.call("report_noise", origin, 30.0 if pistol else 35.0, team)
 	if NetworkManager.is_authority():
@@ -2666,7 +2666,7 @@ func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float, use_pist
 	_spawn_bolt(origin, dir, true)
 	_kick = 0.72 if use_pistol else 1.0
 	_muzzle_flash_t = 0.045 if use_pistol else 0.05
-	AudioManager.play_3d("blaster_dc17" if use_pistol else "blaster_dc15s", origin, -2.0)
+	AudioManager.play_3d("blaster_dc17" if use_pistol else "blaster_dc15s", origin, -3.0)
 
 
 func _current_spread_deg() -> float:

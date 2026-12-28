@@ -202,7 +202,7 @@ func _step_beep(delta: float) -> void:
 		_beep_timer = lerpf(0.36, 0.095, urgency * urgency)
 		_led_flash = 1.0
 		var pitch_var := 0.02
-		AudioManager.play_3d("thermal_detonator_beep", global_position, -2.5, pitch_var)
+		AudioManager.play_3d("thermal_detonator_beep", global_position, -6.5, pitch_var)
 	if _led_mat != null:
 		_led_mat.emission_energy_multiplier = 2.2 + 8.5 * _led_flash
 	if _led_light != null and is_instance_valid(_led_light):
@@ -341,7 +341,7 @@ func detonate() -> Array:
 		VfxManager.spawn_impact_flash(blast_pos + Vector3.UP * 0.4, Color(1.0, 0.56, 0.18), 12.0, 16.0, 0.35)
 	if VfxManager.has_method("spawn_blaster_scorch_mark"):
 		VfxManager.call("spawn_blaster_scorch_mark", blast_pos, Vector3.UP, 1.45, null)
-	AudioManager.play_3d("thermal_detonator_explode", blast_pos, 1.5, 0.04)
+	AudioManager.play_3d("thermal_detonator_explode", blast_pos, 0.0, 0.04)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(blast_pos, 60.0, team)
 	detonated.emit(blast_pos, affected)

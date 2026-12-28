@@ -2,7 +2,17 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.28.1`
+**Current Version:** `1.29.0`
+
+## Highlights in `v1.29.0`
+
+- **Zero-Clip Jedi Cloth Overhaul (`upgrade_jedi_cloth_glbs.py`, `robe_cloth_modifier.gd`, `jedi_robe_cloth.gdshader`, `jedi_robe_cloth_backculled.gdshader`, `jedi_body_*.glb`):**
+  - **Real-Time Per-Vertex 6-Capsule GPU Collision:** Both spatial cloth shaders now receive live skeleton-local anatomical capsules (`pelvis`, `chest`, `Left/Right Thigh`, `Left/Right Shin/Boot`) every frame with strict radial garment layering (`Trousers/Boots` < `Tunic +8 mm` < `Tabards +15 mm` < `Outer Robe / Sentinel Coat +30 mm`), pure radial thigh drape on closed tunics/tabards, directional rear/lateral parting on open cloaks, and torso clearance on wide bell sleeves.
+  - **Welded Seam Skinning & Laplacian Shoulder/Armpit Smoothing:** Rebuilt cloth skinning strictly on 1 mm welded vertex positions with position-only radial ripples (eliminating split-normal seam tears), 6-pass Laplacian smoothing across the armpit/shoulder weight cliff, +11 mm outer-robe shoulder clearance over tabards, and full post-clamp/post-cohesion CPU capsule clearance enforcement.
+  - **Sentinel Boot-Wrap & Gold Trim Fix:** Classified Sentinel connected components so calf boot-wraps and gold shin rings lock `100%` to `LeftLeg`/`RightLeg` (zero floating shin rings or hem spiderwebs), while the coat skirt, gold hem border, and short front waist tabard track their true anatomical hems cleanly.
+- **Unified Perceptual Audio Mastering & Loudness Normalization (`normalize_audio_loudness.py`, `audio_manager.gd`, combat/world audio call sites):**
+  - Normalized all **105** WAV assets to category-calibrated ITU-R BS.1770 K-weighted active loudness targets (`<= 0.15 dB` target deviation, `<= -1.1 dBFS` soft-limited true peak ceiling), eliminating random 4–8 dB jumps across saber clash, swing, footstep, radio comm, and Kyber chime variants as well as inverted beep-vs-explosion levels.
+  - Added transparent mastering `AudioEffectCompressor` stages on both `SFX_Direct` (smooth firefight glue) and `Music` (velvety Beethoven Symphony No. 7 Allegretto leveling), rebalanced outlier playback `volume_db` sites, and fixed two silent SFX alias bugs (`thermal_explode` in `physics_prop.gd`, `saber_clash` in `temple_blast_door.gd`).
 
 ## Highlights in `v1.28.1`
 
