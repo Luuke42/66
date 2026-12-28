@@ -92,30 +92,30 @@ def _solve_idle_frame(
     fig8_x = math.sin(2.0 * ph - 1.15)
     fig8_z = math.cos(2.0 * ph - 0.65)
 
-    # --- 1. Hips / Pelvis (composed upright Jedi Master stance, zero squat/slouch) ---
-    hips_x = 0.004 + 0.016 * w_hip + 0.003 * fig8_x
-    hips_y = -0.002 - 0.012 * w_hip + 0.004 * b_hip
-    hips_z = 0.992 + 0.008 * b_hip - 0.003 * w_hip - 0.002 * fig8_z
+    # --- 1. Hips / Pelvis (poised Episode III 3/4 Jedi combat stance, athletic knee softness) ---
+    hips_x = 0.006 + 0.014 * w_hip + 0.003 * fig8_x
+    hips_y = -0.006 - 0.010 * w_hip + 0.004 * b_hip
+    hips_z = 0.968 + 0.007 * b_hip - 0.003 * w_hip - 0.002 * fig8_z
     hips_pos = v3(hips_x, hips_y, hips_z)
 
-    hips_pitch = 1.2 - 0.5 * b_hip + 0.4 * w_hip
-    hips_yaw = -16.0 + 2.2 * w_hip - 0.6 * b_hip
-    hips_roll = -0.5 - 1.2 * w_hip
+    hips_pitch = 2.4 - 0.5 * b_hip + 0.4 * w_hip
+    hips_yaw = -24.0 + 2.0 * w_hip - 0.5 * b_hip
+    hips_roll = -0.6 - 1.0 * w_hip
     R_hips = char_rot_matrix(hips_pitch, hips_yaw, hips_roll)
     world_R["Hips"] = R_hips @ rig.rest_R["Hips"]
 
-    # --- 2. Progressive Spine Chain (proud upright posture, lifted chest) ---
-    sp0_pitch = 0.8 - 0.4 * b_sp0 + 0.20 * w_sp0
-    sp0_yaw = 2.5 - 0.5 * w_sp0 + 0.20 * b_sp0
-    sp0_roll = 0.15 + 0.35 * w_sp0
+    # --- 2. Progressive Spine Chain (proud counter-rotated upper torso facing threat) ---
+    sp0_pitch = 1.2 - 0.4 * b_sp0 + 0.18 * w_sp0
+    sp0_yaw = 3.8 - 0.45 * w_sp0 + 0.18 * b_sp0
+    sp0_roll = 0.20 + 0.30 * w_sp0
 
-    sp1_pitch = 0.4 - 0.7 * b_sp1 + 0.15 * w_sp1
-    sp1_yaw = 2.8 - 0.6 * w_sp1 + 0.25 * b_sp1
-    sp1_roll = 0.15 + 0.35 * w_sp1
+    sp1_pitch = 0.8 - 0.65 * b_sp1 + 0.14 * w_sp1
+    sp1_yaw = 4.2 - 0.55 * w_sp1 + 0.22 * b_sp1
+    sp1_roll = 0.20 + 0.30 * w_sp1
 
-    sp2_pitch = -0.5 - 0.8 * b_sp2 - 0.10 * w_sp2
-    sp2_yaw = 2.7 - 0.6 * w_sp2 + 0.25 * b_sp2
-    sp2_roll = 0.15 + 0.30 * w_sp2
+    sp2_pitch = -0.4 - 0.75 * b_sp2 - 0.10 * w_sp2
+    sp2_yaw = 4.4 - 0.55 * w_sp2 + 0.22 * b_sp2
+    sp2_roll = 0.15 + 0.25 * w_sp2
 
     R_cum = R_hips
     for sname, (sp, sy, sr) in (
@@ -145,20 +145,20 @@ def _solve_idle_frame(
     p_spine1 = p_spine + world_R["Spine"] @ rig.local_head_offset["Spine1"]
     p_spine2 = p_spine1 + world_R["Spine1"] @ rig.local_head_offset["Spine2"]
 
-    # --- 4. Natural Shoulder-Width Athletic Foot Stance (no bow-legged cowboy spread) ---
-    l_foot_pos = v3(0.130, -0.115, FOOT_SOLE_Z)
-    r_foot_pos = v3(-0.145, 0.110, FOOT_SOLE_Z)
+    # --- 4. Iconic Episode III Athletic 3/4 Foot Stance (lead left foot, planted angled back foot) ---
+    l_foot_pos = v3(0.145, -0.175, FOOT_SOLE_Z)
+    r_foot_pos = v3(-0.165, 0.160, FOOT_SOLE_Z)
 
     l_foot_yaw = 10.0
-    r_foot_yaw = -22.0
-    r_foot_pitch = max(0.0, 0.8 + 0.8 * w_hip)
+    r_foot_yaw = -32.0
+    r_foot_pitch = max(0.0, 0.7 + 0.7 * w_hip)
     l_foot_pitch = 0.0
-    l_foot_roll = 0.55 * w_hip
-    r_foot_roll = 0.65 * w_hip
+    l_foot_roll = 0.50 * w_hip
+    r_foot_roll = 0.60 * w_hip
 
     # Knees track cleanly straight over toes
     l_knee_pole = safe_norm(v3(0.16 + 0.02 * w_hip, -0.98, 0.05))
-    r_knee_pole = safe_norm(v3(-0.28 - 0.02 * (-w_hip), -0.96, 0.05))
+    r_knee_pole = safe_norm(v3(-0.36 - 0.02 * (-w_hip), -0.93, 0.05))
 
     solve_leg_ik(
         rig, world_R, hips_pos, "L",
@@ -175,24 +175,24 @@ def _solve_idle_frame(
         foot_roll_deg=r_foot_roll,
     )
 
-    # --- 5. Relaxed Shoulders & Dignified Two-Handed Jedi Saber Guard (blade clear of face) ---
+    # --- 5. Episode III Film-Authentic Two-Handed Jedi Combat Guard (poised forward, never belly-clutched!) ---
     hilt_pos = v3(
-        -0.055 + 0.015 * w_hand + 0.004 * fig8_x,
-        -0.275 - 0.010 * w_hand - 0.008 * b_hand,
-        1.065 + 0.016 * b_hand - 0.003 * w_hand + 0.003 * fig8_z,
+        -0.105 + 0.014 * w_hand + 0.004 * fig8_x,
+        -0.355 - 0.010 * w_hand - 0.008 * b_hand,
+        1.155 + 0.014 * b_hand - 0.003 * w_hand + 0.003 * fig8_z,
     )
 
-    # Angled forward-upward-right framing Obi-Wan heroically without cutting across his face/chest
+    # Heroic Episode III forward-upward diagonal across centerline (clear of face, strong classic Jedi silhouette!)
     blade_dir = safe_norm(v3(
-        -0.34 + 0.025 * w_wrist + 0.012 * fig8_x,
-        -0.68 - 0.014 * b_wrist,
-        0.65 + 0.036 * b_wrist + 0.008 * fig8_z,
+        0.24 + 0.022 * w_wrist + 0.010 * fig8_x,
+        -0.66 - 0.014 * b_wrist,
+        0.71 + 0.032 * b_wrist + 0.008 * fig8_z,
     ))
 
     hilt_palm_hint = safe_norm(v3(
-        0.68,
-        0.24 + 0.02 * b_wrist,
-        0.20 - 0.02 * w_hand,
+        0.74,
+        0.28 + 0.02 * b_wrist,
+        -0.30 - 0.02 * w_hand,
     ))
 
     prev_r_palm = prev_wr["RightHand"].col[2] if prev_wr else None
@@ -203,10 +203,10 @@ def _solve_idle_frame(
 
     lh_pos = hilt_pos - blade_dir * HILT_GRIP_SEP + R_rh.col[2] * PALM_AXIS_OFFSET - R_rh.col[1] * 0.006
 
-    # Relaxed downward elbows close to ribs (eliminates extreme LeftArm rotation & hunched arms)
-    r_elbow_pole = safe_norm(v3(-0.32, 0.45, -0.83 + 0.03 * b_hand))
-    l_elbow_pole = safe_norm(v3(0.55, 0.30, -0.78 + 0.03 * b_hand))
-    shrug = 0.02 + 0.025 * b_shrug
+    # Natural open martial elbows (away from ribs, zero pinched belly posture)
+    r_elbow_pole = safe_norm(v3(-0.66, 0.40, -0.63 + 0.03 * b_hand))
+    l_elbow_pole = safe_norm(v3(0.62, 0.34, -0.71 + 0.03 * b_hand))
+    shrug = 0.08 + 0.025 * b_shrug
 
     solve_arm_ik(rig, world_R, p_spine2, "R", hilt_pos, r_elbow_pole, R_rh, shrug)
     solve_arm_ik(rig, world_R, p_spine2, "L", lh_pos, l_elbow_pole, R_lh, shrug)

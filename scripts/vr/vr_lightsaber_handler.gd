@@ -20,9 +20,19 @@ const SWING_STOP_SPEED := 1.3
 const AXIAL_STAB_SPEED := 1.35
 const SWING_ARC_GATE := 0.18
 const STAB_THRUST_GATE := 0.14
-const FLICK_DEFLECT_SPEED := 2.0
-const FLICK_TOWARD_DOT := -0.15
-const BLADE_INTERCEPT_RADIUS := 0.12
+const FLICK_DEFLECT_SPEED := 1.25
+const FLICK_ANGULAR_SPEED := 3.4
+const FLICK_TOWARD_DOT := -0.30
+const BLADE_INTERCEPT_RADIUS := 0.22
+const BLADE_INTERCEPT_RADIUS_2H := 0.26
+const BLADE_INTERCEPT_RADIUS_SWING := 0.30
+const HILT_GUARD_EXTEND := 0.08
+const BODY_GUARD_FORGIVENESS_RADIUS := 0.42
+const REFLEX_TRAIL_MAX_AGE := 0.09
+const AIM_ASSIST_CONE_PERFECT_DEG := 32.0
+const AIM_ASSIST_CONE_BLOCK_DEG := 22.0
+const VR_AIMED_BLOCK_SPEED := 46.0
+const VR_AIMED_BLOCK_DAMAGE := 65.0
 const TWO_HAND_GRAB_RADIUS := 0.22
 const TWO_HAND_EXIT_RADIUS := 0.34
 const GRIP_HOLD_THRESHOLD := 0.65
@@ -53,8 +63,11 @@ var _dom_ctrl_all_left: XRController3D = null
 var _dom_ctrl_all_right: XRController3D = null
 var current_tip_speed: float = 0.0
 var _current_axial_speed: float = 0.0
+var _current_angular_speed: float = 0.0
 var _smoothed_tip_vel: Vector3 = Vector3.ZERO
 var _smoothed_base_vel: Vector3 = Vector3.ZERO
+var _recent_sweeps: Array[Dictionary] = []
+var _prev_blade_axis: Vector3 = Vector3.UP
 var _dom_grip_prev: bool = false
 var _holster_cd: float = 0.0
 var _prev_dom_hand_local: Vector3 = Vector3.ZERO
@@ -94,6 +107,9 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 	_dom_ctrl_all_right = right_c if hand_side == "right" else left_c
 	_smoothed_tip_vel = Vector3.ZERO
 	_smoothed_base_vel = Vector3.ZERO
+	_current_angular_speed = 0.0
+	_recent_sweeps.clear()
+	_prev_blade_axis = Vector3.UP
 	_swing_arc_dist = 0.0
 	_axial_thrust_dist = 0.0
 	_default_mount_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0)), Vector3.ZERO)
@@ -210,16 +226,28 @@ func try_vr_saber_throw(hand_vel_world: Vector3) -> bool:
 func get_vr_blade_sweep() -> Dictionary:
 	if saber == null or not is_instance_valid(saber) or jedi == null or not is_instance_valid(jedi) or jedi.is_dead:
 		return {"ignited": false}
-	var cur_b := saber.get_blade_base()
+	var raw_b := saber.get_blade_base()
 	var cur_t := saber.get_blade_tip()
+	var axis := (cur_t - raw_b).normalized() if cur_t.distance_squared_to(raw_b) > 0.0001 else Vector3.UP
+	# Extend virtual intercept base slightly into emitter guard so bolts grazing knuckles/hilt are cleanly deflected.
+	var cur_b := raw_b - axis * HILT_GUARD_EXTEND
+	var p_b := (_prev_base - axis * HILT_GUARD_EXTEND) if _has_prev else cur_b
+	var p_t := _prev_tip if _has_prev else cur_t
+	var dyn_radius := BLADE_INTERCEPT_RADIUS
+	if current_tip_speed >= FLICK_DEFLECT_SPEED * 0.75 or _current_angular_speed >= FLICK_ANGULAR_SPEED * 0.75:
+		dyn_radius = BLADE_INTERCEPT_RADIUS_SWING
+	elif is_two_handed:
+		dyn_radius = BLADE_INTERCEPT_RADIUS_2H
 	return {
 		"ignited": saber.is_ignited,
 		"jedi": jedi,
 		"base": cur_b,
 		"tip": cur_t,
-		"prev_base": _prev_base if _has_prev else cur_b,
-		"prev_tip": _prev_tip if _has_prev else cur_t,
-		"radius": BLADE_INTERCEPT_RADIUS,
+		"prev_base": p_b,
+		"prev_tip": p_t,
+		"radius": dyn_radius,
+		"body_guard_radius": BODY_GUARD_FORGIVENESS_RADIUS,
+		"recent_sweeps": _recent_sweeps,
 	}
 
 
@@ -287,6 +315,12 @@ func _physics_process(delta: float) -> void:
 	current_tip_speed = _smoothed_tip_vel.length()
 	var blade_axis := (tip - base).normalized() if tip.distance_squared_to(base) > 0.0001 else Vector3.UP
 	_current_axial_speed = _smoothed_tip_vel.dot(blade_axis)
+	if _has_prev and delta > 0.0001:
+		var ang_rate := _prev_blade_axis.angle_to(blade_axis) / delta
+		_current_angular_speed = lerpf(_current_angular_speed, ang_rate, k)
+	else:
+		_current_angular_speed = 0.0
+	_prev_blade_axis = blade_axis
 
 	if _has_prev:
 		var step_dist := (tip - _prev_tip).length()
@@ -311,6 +345,12 @@ func _physics_process(delta: float) -> void:
 	_prev_base = base
 	_prev_tip = tip
 	_has_prev = true
+	# Maintain a brief 90 ms swept reflex trail so crisp wrist flicks never miss incoming bolts by 1 frame.
+	var now_s := Time.get_ticks_msec() * 0.001
+	var ext_b := base - blade_axis * HILT_GUARD_EXTEND
+	_recent_sweeps.append({"base": ext_b, "tip": tip, "t": now_s})
+	while _recent_sweeps.size() > 4 or (_recent_sweeps.size() > 1 and (now_s - float(_recent_sweeps[0]["t"])) > REFLEX_TRAIL_MAX_AGE):
+		_recent_sweeps.pop_front()
 
 
 ## Pure testable helper: persistent hold mode keeps saber in hand with ZERO buttons pressed!
@@ -512,6 +552,75 @@ func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> S
 	return "block"
 
 
+## Pure, unit-testable VR directional aiming math:
+## Lets the VR player intuitively SEND deflected bolts where they angle, tilt, or flick their blade!
+## Combines:
+##   1. Blade facing normal (`saber_forward` projected perpendicular to blade axis, oriented away from player)
+##   2. Physical mirror reflection across the blade plane
+##   3. Active wrist-flick / swing velocity steering (bat bolts left, right, or upward!)
+##   4. Gentle HMD gaze stabilizer (16%) ONLY when blade already faces within 35 deg of look direction
+static func compute_vr_aimed_deflect_dir(
+	incoming_bolt_dir: Vector3,
+	blade_base: Vector3,
+	blade_tip: Vector3,
+	saber_forward: Vector3,
+	contact_vel: Vector3 = Vector3.ZERO,
+	head_forward: Vector3 = Vector3.ZERO
+) -> Vector3:
+	var d := incoming_bolt_dir.normalized() if incoming_bolt_dir.length_squared() > 0.0001 else Vector3.BACK
+	var a := (blade_tip - blade_base)
+	a = a.normalized() if a.length_squared() > 0.0001 else Vector3.UP
+
+	var fwd_ref := -d
+	if head_forward.length_squared() > 0.0001:
+		var hf := head_forward.normalized()
+		if hf.dot(-d) > -0.15:
+			fwd_ref = (hf * 0.65 + (-d) * 0.35).normalized()
+
+	# Physical reflection across the blade plane normal
+	var perp := -d - a * (-d).dot(a)
+	var n_plane := perp.normalized() if perp.length_squared() > 0.0001 else -d
+	var reflected := (d - 2.0 * d.dot(n_plane) * n_plane).normalized()
+
+	# True hilt/blade facing vector: angling or rotating your wrist directly steers where the shot goes!
+	var face_dir := reflected
+	if saber_forward.length_squared() > 0.0001:
+		var sf := saber_forward.normalized()
+		var f_perp := sf - a * sf.dot(a)
+		if f_perp.length_squared() > 0.001:
+			face_dir = f_perp.normalized()
+			if face_dir.dot(fwd_ref) < 0.0:
+				face_dir = -face_dir
+
+	var aim_dir := (face_dir * 0.68 + reflected * 0.32).normalized()
+	if aim_dir.length_squared() < 0.0001:
+		aim_dir = -d
+
+	# Active wrist-flick / swing velocity steering: batting a bolt left/right/up steers it cleanly that way!
+	var v_spd := contact_vel.length()
+	if v_spd >= 0.75:
+		var v_dir := contact_vel / v_spd
+		var v_steer := v_dir
+		if v_steer.dot(fwd_ref) < 0.15:
+			# Cross-body flick: keep lateral/vertical intent while driving strongly forward toward enemies!
+			var lateral := v_steer - fwd_ref * v_steer.dot(fwd_ref)
+			v_steer = (fwd_ref * 0.68 + lateral * 0.78).normalized()
+		var w_vel := clampf((v_spd - 0.75) / 2.2, 0.0, 0.44)
+		aim_dir = aim_dir.lerp(v_steer, w_vel).normalized()
+
+	# Gentle gaze micro-tremor stabilizer ONLY when blade already faces within 35 deg of player's look direction
+	if head_forward.length_squared() > 0.0001:
+		var hf_n := head_forward.normalized()
+		if aim_dir.dot(hf_n) >= cos(deg_to_rad(35.0)):
+			aim_dir = aim_dir.lerp(hf_n, 0.16).normalized()
+
+	# Guarantee bolt never bounces backward into the VR player's chest
+	if aim_dir.dot(-d) < 0.05:
+		var lat := aim_dir - (-d) * aim_dir.dot(-d)
+		aim_dir = ((-d) * 0.45 + lat).normalized()
+	return aim_dir
+
+
 ## Resolves a physical blade-to-bolt deflection (testable headless).
 ## `tip_speed_or_vel` accepts either a Vector3 contact velocity or a scalar float speed.
 ## Returns "perfect", "block", "guard_break", or "none".
@@ -532,26 +641,29 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 		spd = float(tip_speed_or_vel)
 		v_c = -d * spd
 		toward_ok = true
-	var is_flick := spd >= FLICK_DEFLECT_SPEED and toward_ok
+	var angular_snap := _current_angular_speed >= FLICK_ANGULAR_SPEED
+	var is_flick := (spd >= FLICK_DEFLECT_SPEED and toward_ok) or (angular_snap and spd >= 0.45)
 
-	var a := (saber.get_blade_tip() - saber.get_blade_base())
+	var b_base := saber.get_blade_base()
+	var b_tip := saber.get_blade_tip()
+	var a := (b_tip - b_base)
 	a = a.normalized() if a.length_squared() > 0.0001 else Vector3.UP
 	var perp := -d - a * (-d).dot(a)
 	var n := perp.normalized() if perp.length_squared() > 0.0001 else -d
-	var reflected := d - 2.0 * d.dot(n) * n
-	var phys_dir := (reflected * 46.0 + v_c * 0.6).normalized()
-	if phys_dir.length_squared() < 0.0001:
-		phys_dir = -d
+	var saber_fwd := -saber.global_basis.z if saber.is_inside_tree() else -d
+	var head_fwd := -xr_cam.global_basis.z if (xr_cam != null and is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else Vector3.ZERO
+	var aimed_dir := compute_vr_aimed_deflect_dir(d, b_base, b_tip, saber_fwd, v_c if is_flick else Vector3.ZERO, head_fwd)
 
 	if is_flick:
-		var out_dir := _apply_aim_assist(hit_pt, phys_dir, 28.0, 1.0, bolt)
+		var out_dir := _apply_aim_assist(hit_pt, aimed_dir, AIM_ASSIST_CONE_PERFECT_DEG, 0.96, bolt)
 		if bolt.is_inside_tree():
 			bolt.global_position = hit_pt
 		bolt.deflect(out_dir, jedi, true)
+		_spawn_vr_deflect_vfx(hit_pt, out_dir, true)
 		_notify_network_vr_deflect(hit_pt, out_dir, true)
-		XRManager.trigger_haptic(hand_side, 0.85, 0.11, 220.0)
+		XRManager.trigger_haptic(hand_side, 0.90, 0.11, 230.0)
 		if is_two_handed:
-			XRManager.trigger_haptic(off_hand_side, 0.58, 0.09, 200.0)
+			XRManager.trigger_haptic(off_hand_side, 0.62, 0.09, 205.0)
 		jedi.bolt_deflected.emit("perfect")
 		return "perfect"
 	# Guard break fires at most once per bolt.
@@ -565,19 +677,29 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 		XRManager.trigger_haptic(hand_side, 0.92, 0.24, 90.0)
 		jedi.bolt_deflected.emit("guard_break")
 		return "guard_break"
-	# Steady blade block: clean off-angle reflection with ZERO lethal return aim-assist.
-	var tilt := a.cross(d)
-	tilt = tilt.normalized() if tilt.length_squared() > 0.0001 else Vector3.RIGHT
-	var blk_dir := (reflected + tilt * 0.34 + Vector3.UP * 0.12).normalized()
+	# Forgiving directional steady block: aims where you angle your blade with smooth 22 deg magnetism!
+	var blk_dir := _apply_aim_assist(hit_pt, aimed_dir, AIM_ASSIST_CONE_BLOCK_DEG, 0.80, bolt)
 	if bolt.is_inside_tree():
 		bolt.global_position = hit_pt
 	bolt.deflect(blk_dir, jedi, false)
+	bolt.speed = maxf(bolt.speed, VR_AIMED_BLOCK_SPEED)
+	bolt.damage = maxf(bolt.damage, VR_AIMED_BLOCK_DAMAGE)
+	_spawn_vr_deflect_vfx(hit_pt, blk_dir, false)
 	_notify_network_vr_deflect(hit_pt, blk_dir, false)
-	XRManager.trigger_haptic(hand_side, 0.45, 0.08, 160.0)
+	XRManager.trigger_haptic(hand_side, 0.50, 0.08, 165.0)
 	if is_two_handed:
-		XRManager.trigger_haptic(off_hand_side, 0.30, 0.07, 150.0)
+		XRManager.trigger_haptic(off_hand_side, 0.34, 0.07, 155.0)
 	jedi.bolt_deflected.emit("block")
 	return "block"
+
+
+func _spawn_vr_deflect_vfx(hit_pt: Vector3, out_dir: Vector3, is_perfect: bool) -> void:
+	if not is_inside_tree():
+		return
+	var spark_col := Color(0.50, 0.94, 1.0) if is_perfect else Color(1.0, 0.86, 0.48)
+	VfxManager.spawn_spark_burst(hit_pt, spark_col, 16 if is_perfect else 10, out_dir, 26.0 if is_perfect else 34.0)
+	if VfxManager.has_method("spawn_force_ring"):
+		VfxManager.call("spawn_force_ring", hit_pt + out_dir * 0.04, out_dir, 0.68 if is_perfect else 0.42)
 
 
 func _notify_network_vr_deflect(origin: Vector3, new_dir: Vector3, perfect: bool) -> void:
@@ -593,7 +715,7 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 		return phys_dir
 	var cos_cone := cos(deg_to_rad(cone_deg))
 	var best_dir := Vector3.ZERO
-	var best_dot := cos_cone
+	var best_score := cos_cone
 	var tree := get_tree()
 	if tree != null:
 		for n in tree.get_nodes_in_group("trooper"):
@@ -602,16 +724,36 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 				continue
 			var to := c.get_chest_position() - hit_pt
 			var lsq := to.length_squared()
-			if lsq < 0.25 or lsq > 4900.0:
+			if lsq < 0.25 or lsq > 5625.0:
 				continue
-			var nd := to / sqrt(lsq)
+			var dist := sqrt(lsq)
+			var nd := to / dist
 			var dt := nd.dot(phys_dir)
-			if dt > best_dot:
-				best_dot = dt
-				best_dir = nd
+			if dt >= cos_cone:
+				# Strong alignment priority with gentle proximity tie-breaker so chosen targets feel effortless!
+				var score := dt + clampf(1.0 - dist / 45.0, 0.0, 1.0) * 0.018
+				if score > best_score:
+					best_score = score
+					best_dir = nd
+		# Also magnetize cleanly onto explosive Power Cells when the VR player angles their blade at one!
+		for p in tree.get_nodes_in_group("physics_props"):
+			if p == null or not is_instance_valid(p) or not bool(p.get("is_explosive")):
+				continue
+			if bool(p.get("has_exploded")):
+				continue
+			var p_pos := (p as Node3D).global_position + Vector3(0.0, 0.45, 0.0)
+			var to_p := p_pos - hit_pt
+			var lsq_p := to_p.length_squared()
+			if lsq_p < 0.36 or lsq_p > 3600.0:
+				continue
+			var nd_p := to_p / sqrt(lsq_p)
+			var dt_p := nd_p.dot(phys_dir)
+			if dt_p >= cos_cone and dt_p > best_score:
+				best_score = dt_p
+				best_dir = nd_p
 	if best_dir != Vector3.ZERO:
 		return phys_dir.lerp(best_dir, weight).normalized()
-	if weight >= 0.99 and bolt != null:
+	if weight >= 0.95 and bolt != null:
 		var cand := bolt.compute_perfect_return_dir(hit_pt)
 		if cand.dot(phys_dir) > cos_cone:
 			return cand

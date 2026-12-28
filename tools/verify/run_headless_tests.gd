@@ -4701,13 +4701,13 @@ func _test_v1220_battlefront2_trooper_overhaul() -> void:
 	tr.call("_end_roll")
 	tr.set("_roll_cd", 0.0)
 	var r3_blocked := not bool(tr.call("start_roll", Vector3.LEFT))
-	tr.call("_always_tick", 1.70)
+	tr.call("_always_tick", float(tr.get("ROLL_RECHARGE_SEC")) + 0.08)
 	var recharged_1 := int((tr.call("get_tactical_state") as Dictionary).get("roll_charges", 0)) == 1
 	var tac_strip: Node = hud.find_child("TrooperTacticalStrip", true, false)
 	var strip_labels := tac_strip.find_children("*", "Label", true, false).size() if tac_strip != null else -1
 	_assert(
 		r1 and r2 and r3_blocked and recharged_1 and tac_strip != null and strip_labels == 0,
-		"Trooper has 2-charge Battlefront II Combat Roll with 1.65s recharge and zero-text TrooperTacticalStrip",
+		"Trooper has 2-charge Battlefront II Combat Roll with grounded recharge and zero-text TrooperTacticalStrip",
 		"r1=%s r2=%s r3blk=%s rech=%s labels=%d" % [str(r1), str(r2), str(r3_blocked), str(recharged_1), strip_labels]
 	)
 
@@ -6714,6 +6714,192 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 		_assert(tog_crown and tog_no_brows and tog_circlet_metal and tog_neck_hidden and kd_mask_ok and kd_lens_ok,
 			"v1.32.0 Alien Heads: Togruta seamless crown/no-brows/bronze-metal/hidden-liner & Kel Dor gunmetal-mask/clearcoat-obsidian-goggles verified",
 			"crown=%s nobrow=%s circ=%s nkhid=%s mask=%s lens=%s" % [str(tog_crown), str(tog_no_brows), str(tog_circlet_metal), str(tog_neck_hidden), str(kd_mask_ok), str(kd_lens_ok)])
+
+	# v1.33.0 Film-Canon Jedi Stances, Grip-Locked Form IK & Forgiving Directional VR Blaster Deflection
+	var vr_sh_script: Script = load("res://scripts/vr/vr_lightsaber_handler.gd")
+	var vr_rad_ok := float(vr_sh_script.get("BLADE_INTERCEPT_RADIUS")) >= 0.20 and float(vr_sh_script.get("FLICK_DEFLECT_SPEED")) <= 1.35
+	var dir_left: Vector3 = vr_sh_script.call(
+		"compute_vr_aimed_deflect_dir",
+		Vector3(0.0, 0.0, 1.0), Vector3(0.0, 1.0, 0.0), Vector3(0.0, 2.0, 0.0),
+		Vector3(-0.707, 0.0, -0.707), Vector3.ZERO, Vector3.ZERO
+	)
+	var dir_right: Vector3 = vr_sh_script.call(
+		"compute_vr_aimed_deflect_dir",
+		Vector3(0.0, 0.0, 1.0), Vector3(0.0, 1.0, 0.0), Vector3(0.0, 2.0, 0.0),
+		Vector3(0.707, 0.0, -0.707), Vector3.ZERO, Vector3.ZERO
+	)
+	var dir_flick_up: Vector3 = vr_sh_script.call(
+		"compute_vr_aimed_deflect_dir",
+		Vector3(0.0, 0.0, 1.0), Vector3(0.0, 1.0, 0.0), Vector3(0.0, 2.0, 0.0),
+		Vector3(0.0, 0.0, -1.0), Vector3(0.0, 2.5, -1.2), Vector3.ZERO
+	)
+	_assert(vr_rad_ok and dir_left.x < -0.35 and dir_right.x > 0.35 and dir_flick_up.y > 0.22 and dir_left.z < -0.25 and dir_right.z < -0.25,
+		"v1.33.0 VR Blaster Deflect: forgiving intercept radius/flick speed & intuitive directional blade/wrist aiming (left/right/up)",
+		"rad=%.2f flick=%.2f L=%s R=%s U=%s" % [float(vr_sh_script.get("BLADE_INTERCEPT_RADIUS")), float(vr_sh_script.get("FLICK_DEFLECT_SPEED")), str(dir_left), str(dir_right), str(dir_flick_up)])
+
+	if jedi != null:
+		# Move Jedi into open Grand Hall floor clear of N1 wall-touch columns so two-hand Form III Soresu IK grip is measured cleanly
+		jedi.global_position = Vector3(0.0, 0.1, -8.0)
+		jedi.rotation = Vector3.ZERO
+		jedi.set("is_player_controlled", true)
+		jedi.set("jedi_ai_override", false)
+		jedi.velocity = Vector3.ZERO
+		jedi.set("state", 0)
+		jedi.set("_move_world", Vector3.ZERO)
+		var j_ik: Node = jedi.get("_ik_mod")
+		var j_skel: Skeleton3D = jedi.get("skeleton") as Skeleton3D
+		var j_ap: AnimationPlayer = jedi.get("anim_player") as AnimationPlayer
+		var j_at: AnimationTree = jedi.get("anim_tree") as AnimationTree
+		if j_at != null:
+			j_at.active = false
+		if j_ap != null and j_ap.has_animation("jedi_idle_ready"):
+			j_ap.play("jedi_idle_ready", 0.0)
+			j_ap.seek(0.2, true)
+		if j_ik != null and j_ik.has_method("update_jedi_combat_pose"):
+			j_ik.call("update_jedi_combat_pose", "soresu", 1.0, 0.0)
+			if j_ik.has_method("trigger_directional_deflect"):
+				j_ik.call("trigger_directional_deflect", Vector3(0.5, 0.25, -0.8).normalized(), true)
+		await _wait_frames(8)
+		if j_ap != null and j_ap.has_animation("jedi_idle_ready"):
+			j_ap.play("jedi_idle_ready", 0.0)
+			j_ap.seek(0.2, true)
+		await _wait_frames(2)
+		var hand_sep_m := 99.0
+		if j_skel != null:
+			var rhi := j_skel.find_bone("RightHand")
+			var lhi := j_skel.find_bone("LeftHand")
+			if rhi >= 0 and lhi >= 0:
+				hand_sep_m = j_skel.get_bone_global_pose(rhi).origin.distance_to(j_skel.get_bone_global_pose(lhi).origin)
+		if j_at != null:
+			j_at.active = true
+		var has_deflects := bool(jedi.call("has_anim", "jedi_deflect_mid")) and bool(jedi.call("has_anim", "jedi_deflect_high_l")) and bool(jedi.call("has_anim", "jedi_deflect_high_r"))
+		_assert(has_deflects and hand_sep_m < 0.22,
+			"v1.33.0 Jedi Stances & Deflect IK: coherent Form/Deflect IK preserves tight two-handed hilt grip (< 0.22 m) & all 3 Episode III deflect clips load",
+			"sep=%.3fm deflects=%s" % [hand_sep_m, str(has_deflects)])
+
+	# v1.33.0 Accessibility Suite (VR Parabolic Teleport, Seated Mode, Vignette Strength, Reduced Camera Shake, Auto-Sprint)
+	var vr_rig_script: Script = load("res://scripts/vr/vr_player_rig.gd")
+	var saved_loco := str(gc.get("vr_locomotion_mode"))
+	var saved_vig := str(gc.get("vr_vignette_strength"))
+	var saved_seated := bool(gc.get("vr_seated_mode"))
+	var saved_shake := bool(gc.get("reduced_camera_shake"))
+	var saved_auto_spr := bool(gc.get("auto_sprint_enabled"))
+	gc.call("set_vr_vignette_strength", "strong")
+	var vig_strong := float(gc.call("get_vr_vignette_multiplier"))
+	gc.call("set_vr_vignette_strength", "off")
+	var vig_off := float(gc.call("get_vr_vignette_multiplier"))
+	var space_tp: PhysicsDirectSpaceState3D = lvl.get_world_3d().direct_space_state if (lvl is Node3D and (lvl as Node3D).get_world_3d() != null) else null
+	var empty_rids: Array[RID] = []
+	var tp_origin := Vector3(0.0, 1.35, -8.0)
+	var tp_valid_arc: Dictionary = vr_rig_script.call("compute_teleport_arc", tp_origin, Vector3(0.0, -0.35, -0.94).normalized(), space_tp, empty_rids, 8.5)
+	var tp_wall_arc: Dictionary = vr_rig_script.call("compute_teleport_arc", Vector3(0.0, 4.5, -8.0), Vector3(0.0, 0.92, -0.39).normalized(), space_tp, empty_rids, 8.5)
+	var tp_exec_ok := false
+	if jedi != null and bool(tp_valid_arc.get("valid", false)):
+		var vr_test_rig: Node3D = vr_rig_script.new() as Node3D
+		lvl.add_child(vr_test_rig)
+		gc.set("vr_locomotion_mode", "teleport")
+		gc.set("vr_seated_mode", true)
+		vr_test_rig.call("bind_to_character", jedi)
+		var zero_smooth: Vector3 = vr_test_rig.call("get_move_input_world") as Vector3
+		var dest_tp: Vector3 = tp_valid_arc["target_pos"] as Vector3
+		var did_tp := bool(vr_test_rig.call("execute_vr_teleport", dest_tp))
+		tp_exec_ok = did_tp and zero_smooth == Vector3.ZERO and jedi.global_position.distance_to(dest_tp) < 0.25
+		vr_test_rig.call("unbind")
+		vr_test_rig.queue_free()
+	var shake_reduced_ok := false
+	if jedi != null and jedi.get("camera_rig") != null:
+		var crig: Node = jedi.get("camera_rig")
+		gc.set("reduced_camera_shake", true)
+		crig.set("_shake", 0.0)
+		crig.call("add_shake", 0.5)
+		shake_reduced_ok = float(crig.get("_shake")) <= 0.12
+	_assert(vig_strong > 1.3 and vig_off == 0.0 and bool(tp_valid_arc.get("valid", false)) and not bool(tp_wall_arc.get("valid", true)) and tp_exec_ok and shake_reduced_ok,
+		"v1.33.0 Accessibility: VR parabolic teleport arc/execution, zero smooth drift in teleport mode, vignette levels & reduced camera shake verified",
+		"vig=%.2f/%.2f valid=%s wall=%s exec=%s shake=%s" % [vig_strong, vig_off, str(tp_valid_arc.get("valid", false)), str(tp_wall_arc.get("valid", true)), str(tp_exec_ok), str(shake_reduced_ok)])
+	gc.set("vr_locomotion_mode", saved_loco)
+	gc.call("set_vr_vignette_strength", saved_vig)
+	gc.set("vr_seated_mode", saved_seated)
+	gc.set("reduced_camera_shake", saved_shake)
+	gc.set("auto_sprint_enabled", saved_auto_spr)
+
+	# v1.33.0 Grounded Clone Troopers (less slipping/retreat/hopping)
+	var cv_s: Script = load("res://scripts/characters/climb_vault_system.gd")
+	var tc_s: Script = load("res://scripts/characters/trooper_controller.gd")
+	var tai_s: Script = load("res://scripts/ai/trooper_ai.gd")
+	var hop_grounded := float(cv_s.get("HOP_VELOCITY")) <= 3.1 and float(tc_s.get("HOP_COOLDOWN")) >= 0.70
+	var retreat_grounded := float(tc_s.get("ROLL_SPEED")) <= 5.8 and float(tc_s.get("ROLL_RECHARGE_SEC")) >= 2.5 and float(tai_s.get("ROLL_COOLDOWN")) >= 5.5 and float(tai_s.get("EVADE_RANGE")) <= 3.8
+	_assert(hop_grounded and retreat_grounded,
+		"v1.33.0 Grounded Clone Troopers: modest armored hop + cooldown, slower combat roll & reduced AI kiting/retreat spam",
+		"hop=%.2f cd=%.2f roll=%.2f rch=%.2f aicd=%.2f ev=%.2f" % [float(cv_s.get("HOP_VELOCITY")), float(tc_s.get("HOP_COOLDOWN")), float(tc_s.get("ROLL_SPEED")), float(tc_s.get("ROLL_RECHARGE_SEC")), float(tai_s.get("ROLL_COOLDOWN")), float(tai_s.get("EVADE_RANGE"))])
+
+	# v1.33.0 Vertical Force Grip Release (Right Stick UP skyward launch + Right Stick DOWN immediate floor-slam damage)
+	if jedi != null and trooper != null:
+		var fs_s: Script = load("res://scripts/combat/force_system.gd")
+		var f_sys: Node = jedi.get("force")
+		var slam_dmg_ok := false
+		var sky_launch_ok := false
+		var dbg_slam := ""
+		if f_sys != null and float(fs_s.get("GRAB_HEIGHT_MIN")) >= 1.0:
+			# Test Right Stick DOWN held for 0.6s (trooper stays suspended >= 1.05 m), then L1 release -> immediate floor slam damage!
+			jedi.global_position = Vector3(0.0, 0.1, -6.0)
+			jedi.rotation = Vector3.ZERO
+			trooper.global_position = Vector3(0.0, 1.3, -10.0)
+			trooper.velocity = Vector3.ZERO
+			trooper.set("is_dead", false)
+			trooper.set("health", 100.0)
+			if trooper.has_method("deactivate_ragdoll"):
+				trooper.call("deactivate_ragdoll")
+			f_sys.call("restore_energy", 100.0)
+			jedi.set("is_player_controlled", true)
+			jedi.set("jedi_ai_override", false)
+			jedi.set("_ai_grab_target", trooper)
+			jedi.call("_start_force_grab")
+			for _f in 24:
+				jedi.set("_move_input", Vector2.ZERO)
+				jedi.set("_look_input", Vector2(0.0, 1.0))
+				jedi.set("_grab_input", true)
+				jedi.call("_tick_force_grab", 1.0 / 60.0)
+			var goal_y_min := float((f_sys.call("get_grab_target_position") as Vector3).y)
+			# Now release L1 while Right Stick DOWN is held
+			jedi.set("_move_input", Vector2.ZERO)
+			jedi.set("_look_input", Vector2(0.0, 0.95))
+			jedi.set("_grab_input", false)
+			jedi.call("_tick_force_grab", 1.0 / 60.0)
+			var slam_vy := float(trooper.velocity.y)
+			for _f2 in 24:
+				await physics_frame
+			var hp_after_slam := float(trooper.get("health"))
+			slam_dmg_ok = goal_y_min >= 1.0 and slam_vy <= -26.0 and hp_after_slam < 90.0
+			dbg_slam = "gy=%.2f vy=%.1f hp=%.1f" % [goal_y_min, slam_vy, hp_after_slam]
+
+			# Test Right Stick UP held then thumb relaxes 0.12s before L1 release -> still launches skyward!
+			if trooper.has_method("deactivate_ragdoll"):
+				trooper.call("deactivate_ragdoll")
+			trooper.set("is_dead", false)
+			trooper.set("health", 100.0)
+			trooper.set("_thrown_timer", 0.0)
+			trooper.set("is_force_grabbed", false)
+			trooper.global_position = Vector3(0.0, 1.3, -10.0)
+			trooper.velocity = Vector3.ZERO
+			jedi.set("state", 0)
+			f_sys.call("restore_energy", 100.0)
+			jedi.set("_ai_grab_target", trooper)
+			jedi.call("_start_force_grab")
+			jedi.set("_move_input", Vector2.ZERO)
+			jedi.set("_look_input", Vector2(0.0, -1.0))
+			jedi.set("_grab_input", true)
+			jedi.call("_tick_force_grab", 1.0 / 60.0)
+			# Thumb relaxes slightly off-center (0.20, -0.05) for 6 frames before L1 releases -> latch must preserve skyward launch!
+			jedi.set("_look_input", Vector2(0.20, -0.05))
+			for _f3 in 6:
+				jedi.call("_tick_force_grab", 1.0 / 60.0)
+			jedi.set("_grab_input", false)
+			jedi.call("_tick_force_grab", 1.0 / 60.0)
+			var sky_vy := float(trooper.velocity.y)
+			sky_launch_ok = sky_vy >= 24.0
+		_assert(slam_dmg_ok and sky_launch_ok,
+			"v1.33.0 Vertical Force Grip Fling: Right Stick DOWN slams from suspended height with immediate floor impact damage & Right Stick UP launches skyward with anti-jitter latch",
+			"slam=%s (%s) sky=%s" % [str(slam_dmg_ok), dbg_slam, str(sky_launch_ok)])
 
 	lvl.queue_free()
 	await _wait_frames(4)

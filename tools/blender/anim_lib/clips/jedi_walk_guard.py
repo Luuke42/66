@@ -41,26 +41,28 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
         ph_a = phase - 0.45
+        # Episode III two-handed blaster-deflect advance guard: hilt extended forward at chest height,
+        # diagonal blade protecting centerline ready to snap-deflect any incoming fire.
         return {
-            "target_spine2_rot": (9.5, -5.0, 0.0),
-            "spine_blend": 0.48,
-            "head_rot": (2.0, 0.0, 0.0),
+            "target_spine2_rot": (7.5, -8.0, 0.0),
+            "spine_blend": 0.52,
+            "head_rot": (1.5, 0.0, 0.0),
             "arm_mode": "saber_2h",
             "hilt_pos": v3(
-                -0.060 + 0.015 * math.sin(ph_a),
-                -0.380 - 0.010 * math.sin(2.0 * ph_a),
-                1.125 - 0.008 * math.cos(2.0 * ph_a),
+                -0.085 + 0.014 * math.sin(ph_a),
+                -0.405 - 0.010 * math.sin(2.0 * ph_a),
+                1.185 - 0.008 * math.cos(2.0 * ph_a),
             ),
             "blade_dir": safe_norm(v3(
-                0.28 - 0.028 * math.sin(ph_a),
-                -0.845,
-                0.455 + 0.018 * math.cos(2.0 * ph_a),
+                0.42 - 0.026 * math.sin(ph_a),
+                -0.62,
+                0.66 + 0.018 * math.cos(2.0 * ph_a),
             )),
-            "hilt_palm_hint": safe_norm(v3(0.66, 0.34, -0.44)),
-            "hilt_grip_sep": 0.135,
-            "r_elbow_pole": safe_norm(v3(-0.72, 0.48, -0.50)),
-            "l_elbow_pole": safe_norm(v3(0.58, 0.34, -0.74)),
-            "shrug": 0.20,
+            "hilt_palm_hint": safe_norm(v3(0.72, 0.30, -0.38)),
+            "hilt_grip_sep": 0.124,
+            "r_elbow_pole": safe_norm(v3(-0.70, 0.44, -0.56)),
+            "l_elbow_pole": safe_norm(v3(0.62, 0.34, -0.71)),
+            "shrug": 0.14,
             "r_fingers": "grip_saber",
             "l_fingers": "grip_saber",
         }

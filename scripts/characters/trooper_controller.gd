@@ -60,13 +60,15 @@ const SKIN_TEXTURE_SLOT_ALIASES := {
 const SKIN_FLAT_PARTS := ["armor", "helmet"]
 
 const WALK_SPEED := 2.25
-const SPRINT_SPEED := 4.55
+const SPRINT_SPEED := 4.05
 const CROUCH_SPEED := 1.40
 const SLIDE_DURATION := 0.52
-const SLIDE_START_SPEED := 7.6
-const SLIDE_END_SPEED := 2.0
-const SLIDE_COOLDOWN := 0.90
-const SLIDE_MIN_SPRINT_SPEED := 3.6
+const SLIDE_START_SPEED := 5.8
+const SLIDE_END_SPEED := 1.9
+const SLIDE_COOLDOWN := 1.25
+const SLIDE_MIN_SPRINT_SPEED := 3.3
+const HOP_COOLDOWN := 0.85
+const BACKPEDAL_SPEED_MULT := 0.78
 const AIM_SPEED := 1.45
 const GROUND_ACCEL := 9.5
 const GROUND_DECEL := 10.5
@@ -117,12 +119,12 @@ const COOL_GOLD_MAX := 0.30
 const SUPER_COOL_DURATION_SEC := 4.5
 const COOL_FAIL_PENALTY_SEC := 0.45
 
-const ROLL_SPEED := 7.6
+const ROLL_SPEED := 5.4
 const ROLL_DURATION := 0.56
-const ROLL_RECOVERY := 0.26
-const ROLL_CHAIN_RECOVERY := 0.16
+const ROLL_RECOVERY := 0.34
+const ROLL_CHAIN_RECOVERY := 0.26
 const ROLL_MAX_CHARGES := 2
-const ROLL_RECHARGE_SEC := 1.65
+const ROLL_RECHARGE_SEC := 3.0
 const ROLL_TAP_MAX := 0.25
 
 # Star Wars Battlefront II (2017) Trooper Camera, Passive HP Regen, Abilities & Crosshair Bloom
@@ -286,6 +288,7 @@ var _want_fire: bool = false
 var _roll_t: float = 0.0
 var _roll_dir: Vector3 = Vector3.ZERO
 var _roll_cd: float = 0.0
+var _hop_cd: float = 0.0
 var _roll_charges: int = ROLL_MAX_CHARGES
 var _roll_recharge_t: float = 0.0
 var _roll_midpoint_done: bool = false
@@ -1464,6 +1467,7 @@ func _always_tick(delta: float) -> void:
 	_fire_cd = maxf(_fire_cd - delta, 0.0)
 	_weapon_swap_t = maxf(_weapon_swap_t - delta, 0.0)
 	_roll_cd = maxf(_roll_cd - delta, 0.0)
+	_hop_cd = maxf(_hop_cd - delta, 0.0)
 	_slide_cd = maxf(_slide_cd - delta, 0.0)
 	_grenade_cd = maxf(_grenade_cd - delta, 0.0)
 	_scan_cd = maxf(_scan_cd - delta, 0.0)
@@ -2093,6 +2097,8 @@ func _view_flat_forward() -> Vector3:
 # -----------------------------------------------------------------------------
 
 func _tick_locomotion(delta: float) -> void:
+	if _has_local_input() and GameConfig.auto_sprint_enabled and _move_world.length() >= 0.78 and not is_aiming and not _want_fire and not is_crouching and _melee_t <= 0.0:
+		is_sprinting = true
 	if is_sprinting and (_move_world.length() < 0.2 or is_aiming or _want_fire or _melee_t > 0.0):
 		is_sprinting = false
 	var speed := WALK_SPEED
@@ -2106,6 +2112,11 @@ func _tick_locomotion(delta: float) -> void:
 		speed *= 0.25
 	if _land_recover_t > 0.0:
 		speed *= 0.5
+	# Armored infantry backpedal noticeably slower when retreating opposite their facing/aim direction.
+	if _move_world.length_squared() > 0.04:
+		var ref_fwd := Vector3(_aim_dir.x, 0.0, _aim_dir.z) if (is_aiming or _ai_aiming) else get_facing_direction()
+		if ref_fwd.length_squared() > 0.001 and _move_world.normalized().dot(ref_fwd.normalized()) < -0.35:
+			speed *= BACKPEDAL_SPEED_MULT
 	var target_v := _move_world * speed
 	var hv := Vector3(velocity.x, 0.0, velocity.z)
 	var accel := AIR_ACCEL
@@ -2240,8 +2251,10 @@ func vault_or_climb(dir: Vector3 = Vector3.ZERO) -> String:
 		cover_system.exit_cover("vault")
 	if fwd.length_squared() < 0.0001:
 		fwd = _move_world if _move_world.length() > 0.3 else get_facing_direction()
-	var res := climb_vault.try_start(self, fwd.normalized())
-	if res == "none" and velocity.y > 0.5:
+	var can_hop := _hop_cd <= 0.0
+	var res := climb_vault.try_start(self, fwd.normalized(), can_hop)
+	if res == "none" and can_hop and velocity.y > 0.5:
+		_hop_cd = HOP_COOLDOWN
 		_play_synced(["trooper_jump", "trooper_hop"], 0.5)
 	return res
 
@@ -2614,8 +2627,9 @@ func is_vr_two_handed() -> bool:
 func vr_trigger_hop() -> void:
 	if is_on_floor() and not is_rolling and not climb_vault.is_active():
 		var res := vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
-		if res == "none":
-			velocity.y = 5.4
+		if res == "none" and _hop_cd <= 0.0 and velocity.y <= 0.5:
+			velocity.y = ClimbVaultSystem.HOP_VELOCITY
+			_hop_cd = HOP_COOLDOWN
 
 
 func trigger_vr_mantle_vault(anchor_pos: Vector3, cover_normal: Vector3) -> bool:

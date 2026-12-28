@@ -566,6 +566,8 @@ const LOADOUT_SLOTS := 3
 const DIFFICULTY_NAMES := ["Easy", "Normal", "Hard"]
 const QUALITY_PRESETS := ["Ultra", "Balanced", "Performance"]
 const WINDOW_MODES := ["windowed", "borderless", "fullscreen"]
+const VR_LOCOMOTION_MODES := ["smooth", "teleport", "hybrid"]
+const VR_VIGNETTE_LEVELS := ["off", "low", "medium", "strong"]
 const MOUSE_SENS_RANGE := Vector2(0.0006, 0.008)
 const STICK_SENS_RANGE := Vector2(0.8, 6.0)
 const FOV_RANGE := Vector2(60.0, 100.0)
@@ -588,6 +590,11 @@ var adaptive_music_enabled: bool = false
 var vr_hand_collision_enabled: bool = true
 var vr_saber_grip_mode: String = "persistent" # "persistent" (no button needed!) or "hold_grip"
 var vr_two_hand_mode: String = "hold"         # "hold" or "toggle"
+var vr_locomotion_mode: String = "smooth"     # "smooth", "teleport", or "hybrid"
+var vr_vignette_strength: String = "medium"   # "off", "low", "medium", "strong"
+var vr_seated_mode: bool = false              # +0.38 m standing eye-height boost & seated crouch threshold
+var reduced_camera_shake: bool = false        # Accessibility: dampens camera shake, bob & FOV punch
+var auto_sprint_enabled: bool = false         # Accessibility: auto-sprint at full stick/WASD deflection
 
 const VR_BINDABLE_ACTIONS := [
 	{"id": "vr_saber_ignite",  "label": "Ignite / Retract Lightsaber", "category": "jedi",    "hand": "dominant", "input": "ax_button"},
@@ -753,10 +760,38 @@ func _clamp_settings() -> void:
 		vr_saber_grip_mode = "persistent"
 	if not (vr_two_hand_mode in ["hold", "toggle"]):
 		vr_two_hand_mode = "hold"
+	if not VR_LOCOMOTION_MODES.has(vr_locomotion_mode):
+		vr_locomotion_mode = "smooth"
+	if not VR_VIGNETTE_LEVELS.has(vr_vignette_strength):
+		vr_vignette_strength = "medium" if vr_comfort_vignette else "off"
+	vr_comfort_vignette = vr_vignette_strength != "off"
+	vr_height_offset = clampf(vr_height_offset, -0.5, 0.6)
 	if not MATCH_MODES.has(match_mode):
 		match_mode = "skirmish"
 	if not TEMPLE_ARENA_SIZES.has(temple_arena_size):
 		temple_arena_size = "full"
+
+
+func get_vr_vignette_multiplier() -> float:
+	if not vr_comfort_vignette:
+		return 0.0
+	match vr_vignette_strength:
+		"off":
+			return 0.0
+		"low":
+			return 0.55
+		"strong":
+			return 1.45
+		_:
+			return 1.0
+
+
+func set_vr_vignette_strength(level: String) -> void:
+	var lv := level.strip_edges().to_lower()
+	if not VR_VIGNETTE_LEVELS.has(lv):
+		lv = "medium"
+	vr_vignette_strength = lv
+	vr_comfort_vignette = lv != "off"
 
 
 ## Pushes the current settings to the window, viewport and audio, then emits settings_changed.
@@ -835,6 +870,11 @@ func get_settings_dict() -> Dictionary:
 		"vr_hand_collision_enabled": vr_hand_collision_enabled,
 		"vr_saber_grip_mode": vr_saber_grip_mode,
 		"vr_two_hand_mode": vr_two_hand_mode,
+		"vr_locomotion_mode": vr_locomotion_mode,
+		"vr_vignette_strength": vr_vignette_strength,
+		"vr_seated_mode": vr_seated_mode,
+		"reduced_camera_shake": reduced_camera_shake,
+		"auto_sprint_enabled": auto_sprint_enabled,
 		"custom_input_bindings": custom_input_bindings.duplicate(true),
 		"vr_bindings": vr_bindings.duplicate(true),
 	}
@@ -870,6 +910,13 @@ func load_settings() -> void:
 	vr_hand_collision_enabled = bool(d.get("vr_hand_collision_enabled", vr_hand_collision_enabled))
 	vr_saber_grip_mode = str(d.get("vr_saber_grip_mode", vr_saber_grip_mode))
 	vr_two_hand_mode = str(d.get("vr_two_hand_mode", vr_two_hand_mode))
+	vr_locomotion_mode = str(d.get("vr_locomotion_mode", vr_locomotion_mode))
+	if d.has("vr_vignette_strength"):
+		vr_vignette_strength = str(d.get("vr_vignette_strength", vr_vignette_strength))
+		vr_comfort_vignette = vr_vignette_strength != "off"
+	vr_seated_mode = bool(d.get("vr_seated_mode", vr_seated_mode))
+	reduced_camera_shake = bool(d.get("reduced_camera_shake", reduced_camera_shake))
+	auto_sprint_enabled = bool(d.get("auto_sprint_enabled", auto_sprint_enabled))
 	if d.has("custom_input_bindings") and typeof(d["custom_input_bindings"]) == TYPE_DICTIONARY:
 		custom_input_bindings = (d["custom_input_bindings"] as Dictionary).duplicate(true)
 	if d.has("vr_bindings") and typeof(d["vr_bindings"]) == TYPE_DICTIONARY:
@@ -928,6 +975,12 @@ func reset_settings_to_defaults() -> void:
 	vr_hand_collision_enabled = true
 	vr_saber_grip_mode = "persistent"
 	vr_two_hand_mode = "hold"
+	vr_locomotion_mode = "smooth"
+	vr_vignette_strength = "medium"
+	vr_comfort_vignette = true
+	vr_seated_mode = false
+	reduced_camera_shake = false
+	auto_sprint_enabled = false
 
 
 func _init_default_vr_bindings() -> void:
@@ -1466,6 +1519,9 @@ func save_profile() -> void:
 	data["vr_turn_mode"] = vr_turn_mode
 	data["vr_snap_angle_deg"] = vr_snap_angle_deg
 	data["vr_comfort_vignette"] = vr_comfort_vignette
+	data["vr_vignette_strength"] = vr_vignette_strength
+	data["vr_locomotion_mode"] = vr_locomotion_mode
+	data["vr_seated_mode"] = vr_seated_mode
 	data["vr_height_offset"] = vr_height_offset
 	data["vr_dominant_hand"] = vr_dominant_hand
 	data["vr_saber_pitch_deg"] = clampf(vr_saber_pitch_deg, -45.0, 45.0)
@@ -1513,8 +1569,19 @@ func load_profile() -> void:
 		vr_snap_angle_deg = clampf(float(_num(parsed, "vr_snap_angle_deg", 35.0)), 15.0, 90.0)
 	if parsed.has("vr_comfort_vignette"):
 		vr_comfort_vignette = bool(parsed["vr_comfort_vignette"])
+	if parsed.has("vr_vignette_strength"):
+		var vs := str(parsed["vr_vignette_strength"])
+		vr_vignette_strength = vs if VR_VIGNETTE_LEVELS.has(vs) else ("medium" if vr_comfort_vignette else "off")
+		vr_comfort_vignette = vr_vignette_strength != "off"
+	else:
+		vr_vignette_strength = "medium" if vr_comfort_vignette else "off"
+	if parsed.has("vr_locomotion_mode"):
+		var lm := str(parsed["vr_locomotion_mode"])
+		vr_locomotion_mode = lm if VR_LOCOMOTION_MODES.has(lm) else "smooth"
+	if parsed.has("vr_seated_mode"):
+		vr_seated_mode = bool(parsed["vr_seated_mode"])
 	if parsed.has("vr_height_offset"):
-		vr_height_offset = clampf(float(_num(parsed, "vr_height_offset", 0.0)), -0.5, 0.5)
+		vr_height_offset = clampf(float(_num(parsed, "vr_height_offset", 0.0)), -0.5, 0.6)
 	if parsed.has("vr_dominant_hand"):
 		var dh := str(parsed["vr_dominant_hand"])
 		vr_dominant_hand = dh if (dh == "right" or dh == "left") else "right"

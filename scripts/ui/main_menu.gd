@@ -169,6 +169,11 @@ var _set_chk_trooper_fpv: CheckButton
 var _set_chk_dismember: CheckButton
 var _set_chk_adaptive_music: CheckButton
 var _set_chk_vr_hand_col: CheckButton
+var _set_opt_vr_loco: OptionButton
+var _set_opt_vr_vig: OptionButton
+var _set_chk_vr_seated: CheckButton
+var _set_chk_reduced_shake: CheckButton
+var _set_chk_auto_sprint: CheckButton
 var _controls_rebind_panel: ControlsRebindPanel = null
 var _style_cache: Dictionary = {}
 
@@ -1625,6 +1630,35 @@ func _build_settings_modal() -> void:
 	_set_chk_vr_hand_col.toggled.connect(func(on: bool): GameConfig.vr_hand_collision_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_vr_hand_col)
 
+	list.add_child(_make_divider())
+	var acc_hdr := Label.new()
+	acc_hdr.text = "ACCESSIBILITY & VR COMFORT"
+	acc_hdr.add_theme_font_size_override("font_size", 12)
+	acc_hdr.add_theme_color_override("font_color", COL_ROTS_TITLE)
+	list.add_child(acc_hdr)
+
+	_set_opt_vr_loco = _add_opt_row(list, "VR Movement Mode", ["Smooth Stick", "Teleport Arc", "Hybrid (Stick + Teleport)"], func(idx: int):
+		GameConfig.vr_locomotion_mode = GameConfig.VR_LOCOMOTION_MODES[clampi(idx, 0, GameConfig.VR_LOCOMOTION_MODES.size() - 1)]
+		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile())
+	_set_opt_vr_vig = _add_opt_row(list, "VR Comfort Vignette", ["Off", "Low", "Medium", "Strong"], func(idx: int):
+		GameConfig.set_vr_vignette_strength(GameConfig.VR_VIGNETTE_LEVELS[clampi(idx, 0, GameConfig.VR_VIGNETTE_LEVELS.size() - 1)])
+		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile())
+
+	_set_chk_vr_seated = CheckButton.new()
+	_set_chk_vr_seated.text = "VR Seated Mode (+0.38m Eye Height)"
+	_set_chk_vr_seated.toggled.connect(func(on: bool): GameConfig.vr_seated_mode = on; GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile())
+	list.add_child(_set_chk_vr_seated)
+
+	_set_chk_reduced_shake = CheckButton.new()
+	_set_chk_reduced_shake.text = "Reduced Camera Shake & Head-Bob"
+	_set_chk_reduced_shake.toggled.connect(func(on: bool): GameConfig.reduced_camera_shake = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_reduced_shake)
+
+	_set_chk_auto_sprint = CheckButton.new()
+	_set_chk_auto_sprint.text = "Auto-Sprint (No L3 / Shift Press)"
+	_set_chk_auto_sprint.toggled.connect(func(on: bool): GameConfig.auto_sprint_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_auto_sprint)
+
 	var btn_reset := _make_modal_button("RESET DEFAULTS", COL_ROTS_RULE, 36)
 	btn_reset.pressed.connect(func():
 		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
@@ -1790,6 +1824,18 @@ func _refresh_settings_ui() -> void:
 		_set_chk_adaptive_music.set_pressed_no_signal(GameConfig.adaptive_music_enabled)
 	if is_instance_valid(_set_chk_vr_hand_col):
 		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
+	if is_instance_valid(_set_opt_vr_loco):
+		var li := GameConfig.VR_LOCOMOTION_MODES.find(GameConfig.vr_locomotion_mode)
+		_set_opt_vr_loco.selected = li if li >= 0 else 0
+	if is_instance_valid(_set_opt_vr_vig):
+		var vi := GameConfig.VR_VIGNETTE_LEVELS.find(GameConfig.vr_vignette_strength)
+		_set_opt_vr_vig.selected = vi if vi >= 0 else 2
+	if is_instance_valid(_set_chk_vr_seated):
+		_set_chk_vr_seated.set_pressed_no_signal(GameConfig.vr_seated_mode)
+	if is_instance_valid(_set_chk_reduced_shake):
+		_set_chk_reduced_shake.set_pressed_no_signal(GameConfig.reduced_camera_shake)
+	if is_instance_valid(_set_chk_auto_sprint):
+		_set_chk_auto_sprint.set_pressed_no_signal(GameConfig.auto_sprint_enabled)
 
 
 func _on_update_install_pressed() -> void:

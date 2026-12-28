@@ -225,13 +225,13 @@ func add_recoil(pitch_deg: float, yaw_deg: float = 0.0) -> void:
 
 
 func add_landing_dip(amount: float) -> void:
-	if is_active and XRManager.is_vr_active():
+	if (is_active and XRManager.is_vr_active()) or GameConfig.reduced_camera_shake:
 		return
 	_dip_vel -= clampf(amount, 0.0, 0.35) * 14.5
 
 
 func add_fov_punch(delta_deg: float) -> void:
-	if is_active and XRManager.is_vr_active():
+	if (is_active and XRManager.is_vr_active()) or GameConfig.reduced_camera_shake:
 		return
 	_fov_punch = clampf(_fov_punch + delta_deg, -6.0, 6.0)
 
@@ -324,7 +324,7 @@ func _update_transforms(delta: float, snap: bool) -> void:
 			horiz_speed = Vector2((v as Vector3).x, (v as Vector3).z).length()
 		if target_body.has_method("is_on_floor"):
 			grounded = bool(target_body.call("is_on_floor"))
-	if grounded and horiz_speed > 0.6 and not is_aiming and not (is_active and XRManager.is_vr_active()):
+	if grounded and horiz_speed > 0.6 and not is_aiming and not GameConfig.reduced_camera_shake and not (is_active and XRManager.is_vr_active()):
 		_bob_phase += delta * lerpf(5.6, 10.2, clampf(horiz_speed / 7.2, 0.0, 1.0))
 		var target_amp := (0.018 if is_first_person else 0.012) * clampf(horiz_speed / 4.2, 0.3, 1.0)
 		if is_sprinting:
@@ -594,7 +594,8 @@ func set_force_grab_framing(active: bool, target: Node3D = null) -> void:
 
 
 func add_shake(amount: float) -> void:
-	_shake = clampf(_shake + amount, 0.0, 1.0)
+	var scale := 0.20 if GameConfig.reduced_camera_shake else 1.0
+	_shake = clampf(_shake + amount * scale, 0.0, 1.0)
 
 
 func get_camera_basis() -> Basis:

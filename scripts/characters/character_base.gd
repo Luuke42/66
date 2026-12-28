@@ -160,6 +160,7 @@ var _force_prev_vel: Vector3 = Vector3.ZERO
 var _force_float_time: float = 0.0
 var _force_aura: ForceGripAura = null
 var _thrown_peak_y: float = 0.0
+var _thrown_initial_down_speed: float = 0.0
 var _wall_impact_taken: bool = false
 var _fall_impact_taken: bool = false
 var _throw_damage_taken: float = 0.0
@@ -1495,6 +1496,7 @@ func _release_from_force(throw_vel: Vector3) -> void:
 	_thrown_elapsed = 0.0
 	_impact_cooldown = 0.0
 	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
+	_thrown_initial_down_speed = maxf(0.0, -throw_vel.y)
 	_wall_impact_taken = false
 	_fall_impact_taken = false
 	_throw_damage_taken = 0.0
@@ -1696,11 +1698,16 @@ func _process_thrown_ragdoll(delta: float) -> void:
 			_ragdoll_prev_vel = cur_vel
 			return
 
-	# Fall damage on floor landing (independent of wall slam cooldown).
-	if not _fall_impact_taken and _thrown_elapsed > 0.10 and not floor_hit.is_empty():
+	# Fall / downward Force Slam damage on floor landing (independent of wall slam cooldown).
+	# Active downward Force Slams (right-stick DOWN release) trigger immediately on ground impact without waiting 0.10 s!
+	var active_down_slam := _thrown_initial_down_speed >= THROWN_LETHAL_SPEED
+	var min_fall_t := 0.015 if active_down_slam else 0.10
+	if not _fall_impact_taken and _thrown_elapsed > min_fall_t and not floor_hit.is_empty():
 		var down_spd := maxf(-_ragdoll_prev_vel.y, -_ragdoll_vel_prev2.y)
+		if active_down_slam and _thrown_elapsed < 0.38:
+			down_spd = maxf(down_spd, _thrown_initial_down_speed * 0.90)
 		var drop_h := maxf(0.0, _thrown_peak_y - float((floor_hit["position"] as Vector3).y))
-		var vel_arrested := cur_vel.y > -down_spd + 3.0 or absf(cur_vel.y) < 1.8
+		var vel_arrested := cur_vel.y > -down_spd + 3.0 or absf(cur_vel.y) < 2.2 or (active_down_slam and (hips_pos.y - float((floor_hit["position"] as Vector3).y)) <= 0.72)
 		if vel_arrested and (drop_h >= FALL_DAMAGE_MIN_HEIGHT or down_spd >= THROWN_LETHAL_SPEED):
 			var h_dmg := ((drop_h - 1.4) / (FALL_DAMAGE_LETHAL_HEIGHT - 1.4)) * max_health if drop_h >= FALL_DAMAGE_MIN_HEIGHT else 0.0
 			var v_dmg := (down_spd - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS if down_spd >= THROWN_LETHAL_SPEED else 0.0
@@ -1708,10 +1715,15 @@ func _process_thrown_ragdoll(delta: float) -> void:
 			var fpos: Vector3 = floor_hit["position"]
 			_fall_impact_taken = true
 			if fall_dmg > 0.0:
-				VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 10)
-				AudioManager.play_3d("melee_bash", fpos, -3.0)
+				VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 14 if active_down_slam else 10)
+				if active_down_slam:
+					VfxManager.spawn_force_ring(fpos + Vector3.UP * 0.08, Vector3.UP, 2.2)
+				AudioManager.play_3d("melee_bash", fpos, -1.5 if active_down_slam else -3.0)
 				if camera_rig != null:
-					camera_rig.add_shake(0.38)
+					camera_rig.add_shake(0.45 if active_down_slam else 0.38)
+				var thrower_char := thrower as CharacterBase
+				if active_down_slam and thrower_char != null and is_instance_valid(thrower_char) and thrower_char.camera_rig != null:
+					thrower_char.camera_rig.add_shake(0.32)
 				thrown_impact.emit(maxf(down_spd, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
 				if not is_dead:
 					set_pending_damage_kind("force")

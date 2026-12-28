@@ -30,8 +30,8 @@ const HEARING_RANGE := 6.0
 const FOV_DOT := 0.34
 const ENGAGE_MIN := 10.0
 const ENGAGE_MAX := 24.0
-const EVADE_RANGE := 4.5
-const EVADE_EXIT_RANGE := 7.0
+const EVADE_RANGE := 3.4
+const EVADE_EXIT_RANGE := 5.0
 const MELEE_RANGE := 1.7
 const COVER_MAX_TRAVEL := 18.0
 const COVER_MIN_TARGET_DIST := 6.5
@@ -44,7 +44,7 @@ const CALLOUT_RANGE := 45.0
 const CALLOUT_TTL := 10.0
 const THINK_INTERVAL := 0.14
 const REPATH_INTERVAL := 0.25
-const ROLL_COOLDOWN := 2.4
+const ROLL_COOLDOWN := 6.5
 const BOLT_SPEED_GUESS := 46.0 # BlasterBolt.DEFAULT_SPEED
 const LOS_MASK := 1 | 4
 const GRAND_HALL_FALLBACK := Vector3(0.0, 0.0, -8.0)
@@ -1567,7 +1567,8 @@ func _act_engage(delta: float) -> void:
 			_strafe_sign = -_strafe_sign
 			move = -side * 0.45
 	if move.length_squared() > 0.001:
-		var combat_scale := 0.22 if _aim_windup_t > 0.0 else (0.76 if squad_role == SquadRole.FLANKER else 0.62)
+		var backpedaling := d < ENGAGE_MIN
+		var combat_scale := 0.22 if _aim_windup_t > 0.0 else (0.42 if backpedaling else (0.58 if squad_role == SquadRole.FLANKER else 0.52))
 		_steer(move.normalized(), false, combat_scale)
 	_aim_at_point(_aim_point(target), true)
 	_fire_bursts(delta)
@@ -1583,13 +1584,17 @@ func _act_evade(delta: float) -> void:
 	var dir := to_t / d if d > 0.01 else Vector3.FORWARD
 	if trooper.is_in_cover():
 		trooper.ai_exit_cover()
-	if _roll_cd <= 0.0 and d <= EVADE_RANGE:
-		var side := Vector3.UP.cross(dir).normalized() * (1.0 if _rng.randf() < 0.5 else -1.0)
-		var roll_dir := (side * 0.85 - dir * 0.55).normalized()
-		if trooper.ai_roll(roll_dir):
-			_roll_cd = ROLL_COOLDOWN + _rng.randf_range(0.0, 0.8)
+	# Rare, heavy armored combat dive only when a Jedi closes to blade reach (never constant tumbling away).
+	if _roll_cd <= 0.0 and d <= 2.8:
+		if _rng.randf() < 0.38:
+			var side := Vector3.UP.cross(dir).normalized() * (1.0 if _rng.randf() < 0.5 else -1.0)
+			var roll_dir := (side * 0.85 - dir * 0.55).normalized()
+			if trooper.ai_roll(roll_dir):
+				_roll_cd = ROLL_COOLDOWN + _rng.randf_range(0.0, 1.5)
+		else:
+			_roll_cd = 1.6
 	_aim_at_point(_aim_point(target), true)
-	_steer((-dir + Vector3.UP.cross(dir) * _strafe_sign * 0.4).normalized(), false, 0.74)
+	_steer((-dir + Vector3.UP.cross(dir) * _strafe_sign * 0.4).normalized(), false, 0.42)
 	_fire_bursts(delta)
 	if d > EVADE_EXIT_RANGE:
 		_set_state(State.ENGAGE)
@@ -1610,7 +1615,7 @@ func _act_melee(_delta: float) -> void:
 func _act_regroup(_delta: float) -> void:
 	if trooper.is_in_cover():
 		trooper.ai_exit_cover()
-	var arrived := _move_to(_regroup_goal, false, 3.8, 0.74)
+	var arrived := _move_to(_regroup_goal, false, 3.8, 0.46)
 	if target != null and is_instance_valid(target) and not _is_dead(target):
 		_aim_at_point(_aim_point(target), true)
 		_fire_bursts(_delta)

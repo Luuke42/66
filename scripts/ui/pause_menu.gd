@@ -52,12 +52,19 @@ var _set_chk_trooper_fpv: CheckButton
 var _set_chk_dismember: CheckButton
 var _set_chk_adaptive_music: CheckButton
 var _set_chk_vr_hand_col: CheckButton
+var _set_opt_vr_loco: OptionButton
+var _set_opt_vr_vig: OptionButton
+var _set_chk_vr_seated: CheckButton
+var _set_chk_reduced_shake: CheckButton
+var _set_chk_auto_sprint: CheckButton
 var _controls_rebind_panel: ControlsRebindPanel = null
 var _btn_vr_saber_hold: Button
 var _btn_vr_two_hand: Button
 var _style_cache: Dictionary = {}
 var _vr_box: VBoxContainer
 var _mp_info_lbl: Label
+var _btn_vr_loco: Button
+var _btn_vr_seated: Button
 var _btn_vr_turn: Button
 var _btn_vr_snap: Button
 var _btn_vr_hand: Button
@@ -318,6 +325,10 @@ func _build_pause_card() -> void:
 	vr_hdr.add_theme_color_override("font_color", COL_CYAN)
 	_vr_box.add_child(vr_hdr)
 
+	_btn_vr_loco = _make_menu_btn("Locomotion: %s" % GameConfig.vr_locomotion_mode.to_upper(), COL_GOLD)
+	_btn_vr_loco.pressed.connect(_on_cycle_vr_locomotion)
+	_vr_box.add_child(_btn_vr_loco)
+
 	_btn_vr_turn = _make_menu_btn("Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper(), COL_CYAN)
 	_btn_vr_turn.pressed.connect(_on_toggle_vr_turn)
 	_vr_box.add_child(_btn_vr_turn)
@@ -326,11 +337,15 @@ func _build_pause_card() -> void:
 	_btn_vr_snap.pressed.connect(_on_cycle_vr_snap_angle)
 	_vr_box.add_child(_btn_vr_snap)
 
+	_btn_vr_seated = _make_menu_btn("Seated Mode: %s" % ("ON (+0.38m)" if GameConfig.vr_seated_mode else "OFF"), COL_CYAN)
+	_btn_vr_seated.pressed.connect(_on_toggle_vr_seated)
+	_vr_box.add_child(_btn_vr_seated)
+
 	_btn_vr_hand = _make_menu_btn("Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper(), COL_CYAN)
 	_btn_vr_hand.pressed.connect(_on_toggle_vr_hand)
 	_vr_box.add_child(_btn_vr_hand)
 
-	var h_row := _add_slider_value_row(_vr_box, "Height Offset", -0.25, 0.25, 0.02, func(v: float):
+	var h_row := _add_slider_value_row(_vr_box, "Height Offset", -0.40, 0.60, 0.02, func(v: float):
 		GameConfig.vr_height_offset = v
 		if is_instance_valid(_lbl_vr_height):
 			_lbl_vr_height.text = "%+.2f" % v
@@ -346,7 +361,7 @@ func _build_pause_card() -> void:
 	_sld_vr_pitch = p_row["slider"] as HSlider
 	_lbl_vr_pitch = p_row["label"] as Label
 
-	_btn_vr_vig = _make_menu_btn("Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF"), COL_CYAN)
+	_btn_vr_vig = _make_menu_btn("Comfort Vignette: %s" % GameConfig.vr_vignette_strength.to_upper(), COL_CYAN)
 	_btn_vr_vig.pressed.connect(_on_toggle_vr_vignette)
 	_vr_box.add_child(_btn_vr_vig)
 
@@ -623,6 +638,35 @@ func _build_settings_card() -> void:
 	_set_chk_vr_hand_col.toggled.connect(func(on: bool): GameConfig.vr_hand_collision_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_vr_hand_col)
 
+	list.add_child(_make_divider())
+	var acc_hdr := Label.new()
+	acc_hdr.text = "ACCESSIBILITY & VR COMFORT"
+	acc_hdr.add_theme_font_size_override("font_size", 12)
+	acc_hdr.add_theme_color_override("font_color", COL_GOLD)
+	list.add_child(acc_hdr)
+
+	_set_opt_vr_loco = _add_option_row(list, "VR Movement Mode", ["Smooth Stick", "Teleport Arc", "Hybrid (Stick + Teleport)"], func(idx: int):
+		GameConfig.vr_locomotion_mode = GameConfig.VR_LOCOMOTION_MODES[clampi(idx, 0, GameConfig.VR_LOCOMOTION_MODES.size() - 1)]
+		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile(); _refresh_vr_settings_ui())
+	_set_opt_vr_vig = _add_option_row(list, "VR Comfort Vignette", ["Off", "Low", "Medium", "Strong"], func(idx: int):
+		GameConfig.set_vr_vignette_strength(GameConfig.VR_VIGNETTE_LEVELS[clampi(idx, 0, GameConfig.VR_VIGNETTE_LEVELS.size() - 1)])
+		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile(); _refresh_vr_settings_ui())
+
+	_set_chk_vr_seated = CheckButton.new()
+	_set_chk_vr_seated.text = "VR Seated Mode (+0.38m Eye Height)"
+	_set_chk_vr_seated.toggled.connect(func(on: bool): GameConfig.vr_seated_mode = on; GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile(); _refresh_vr_settings_ui())
+	list.add_child(_set_chk_vr_seated)
+
+	_set_chk_reduced_shake = CheckButton.new()
+	_set_chk_reduced_shake.text = "Reduced Camera Shake & Head-Bob"
+	_set_chk_reduced_shake.toggled.connect(func(on: bool): GameConfig.reduced_camera_shake = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_reduced_shake)
+
+	_set_chk_auto_sprint = CheckButton.new()
+	_set_chk_auto_sprint.text = "Auto-Sprint (No L3 / Shift Press)"
+	_set_chk_auto_sprint.toggled.connect(func(on: bool): GameConfig.auto_sprint_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_auto_sprint)
+
 	var btn_reset := _make_menu_btn("Reset Defaults", COL_GOLD_DIM)
 	btn_reset.pressed.connect(func():
 		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
@@ -730,9 +774,25 @@ func _refresh_settings_ui() -> void:
 		_set_chk_adaptive_music.set_pressed_no_signal(GameConfig.adaptive_music_enabled)
 	if is_instance_valid(_set_chk_vr_hand_col):
 		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
+	if is_instance_valid(_set_opt_vr_loco):
+		var li := GameConfig.VR_LOCOMOTION_MODES.find(GameConfig.vr_locomotion_mode)
+		_set_opt_vr_loco.selected = li if li >= 0 else 0
+	if is_instance_valid(_set_opt_vr_vig):
+		var vi := GameConfig.VR_VIGNETTE_LEVELS.find(GameConfig.vr_vignette_strength)
+		_set_opt_vr_vig.selected = vi if vi >= 0 else 2
+	if is_instance_valid(_set_chk_vr_seated):
+		_set_chk_vr_seated.set_pressed_no_signal(GameConfig.vr_seated_mode)
+	if is_instance_valid(_set_chk_reduced_shake):
+		_set_chk_reduced_shake.set_pressed_no_signal(GameConfig.reduced_camera_shake)
+	if is_instance_valid(_set_chk_auto_sprint):
+		_set_chk_auto_sprint.set_pressed_no_signal(GameConfig.auto_sprint_enabled)
 
 
 func _refresh_vr_settings_ui() -> void:
+	if is_instance_valid(_btn_vr_loco):
+		_btn_vr_loco.text = "Locomotion: %s" % GameConfig.vr_locomotion_mode.to_upper()
+	if is_instance_valid(_btn_vr_seated):
+		_btn_vr_seated.text = "Seated Mode: %s" % ("ON (+0.38m)" if GameConfig.vr_seated_mode else "OFF")
 	if is_instance_valid(_btn_vr_turn):
 		_btn_vr_turn.text = "Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper()
 	if is_instance_valid(_btn_vr_snap):
@@ -740,7 +800,7 @@ func _refresh_vr_settings_ui() -> void:
 	if is_instance_valid(_btn_vr_hand):
 		_btn_vr_hand.text = "Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper()
 	if is_instance_valid(_btn_vr_vig):
-		_btn_vr_vig.text = "Comfort Vignette: %s" % ("ON" if GameConfig.vr_comfort_vignette else "OFF")
+		_btn_vr_vig.text = "Comfort Vignette: %s" % GameConfig.vr_vignette_strength.to_upper()
 	if is_instance_valid(_btn_vr_saber_hold):
 		_btn_vr_saber_hold.text = "Saber Hold: %s" % ("PERSISTENT" if GameConfig.vr_saber_grip_mode == "persistent" else "HOLD GRIP")
 	if is_instance_valid(_btn_vr_two_hand):
@@ -753,6 +813,23 @@ func _refresh_vr_settings_ui() -> void:
 		_sld_vr_pitch.set_value_no_signal(GameConfig.vr_saber_pitch_deg)
 	if is_instance_valid(_lbl_vr_pitch):
 		_lbl_vr_pitch.text = "%+.0f°" % GameConfig.vr_saber_pitch_deg
+
+
+func _on_cycle_vr_locomotion() -> void:
+	var idx := GameConfig.VR_LOCOMOTION_MODES.find(GameConfig.vr_locomotion_mode)
+	GameConfig.vr_locomotion_mode = GameConfig.VR_LOCOMOTION_MODES[(idx + 1) % GameConfig.VR_LOCOMOTION_MODES.size()]
+	GameConfig.save_settings()
+	GameConfig.save_profile()
+	_refresh_vr_settings_ui()
+	_refresh_settings_ui()
+
+
+func _on_toggle_vr_seated() -> void:
+	GameConfig.vr_seated_mode = not GameConfig.vr_seated_mode
+	GameConfig.save_settings()
+	GameConfig.save_profile()
+	_refresh_vr_settings_ui()
+	_refresh_settings_ui()
 
 
 func _on_toggle_vr_turn() -> void:
@@ -775,9 +852,13 @@ func _on_toggle_vr_hand() -> void:
 
 
 func _on_toggle_vr_vignette() -> void:
-	GameConfig.vr_comfort_vignette = not GameConfig.vr_comfort_vignette
+	var idx := GameConfig.VR_VIGNETTE_LEVELS.find(GameConfig.vr_vignette_strength)
+	var next_lv: String = GameConfig.VR_VIGNETTE_LEVELS[(idx + 1) % GameConfig.VR_VIGNETTE_LEVELS.size()]
+	GameConfig.set_vr_vignette_strength(next_lv)
+	GameConfig.save_settings()
 	GameConfig.save_profile()
 	_refresh_vr_settings_ui()
+	_refresh_settings_ui()
 
 
 func _on_toggle_vr_saber_hold() -> void:

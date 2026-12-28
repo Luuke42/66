@@ -879,17 +879,18 @@ def interp_pose_spec(a: dict, b: dict, t: float, whip_lag: float = 0.0) -> dict:
     ra_p, ra_R, la_p, la_R = compute_spec_hand_Rs(a)
     rb_p, rb_R, lb_p, lb_R = compute_spec_hand_Rs(b)
     if a["arm_mode"] == "saber_2h" and b["arm_mode"] == "saber_2h":
-        # Keep LeftHand locked cleanly onto blade_dir lower hilt while SLERP-ing wrist roll smoothly!
+        # Keep LeftHand locked cleanly & coaxially onto blade_dir lower hilt while SLERP-ing wrist roll smoothly!
         bd_mid = slerp_dir(a["blade_dir"], b["blade_dir"], t_arms)
         hp_mid = vlerp(a["hilt_pos"], b["hilt_pos"], t_arms)
         sep_mid = lerp(a["hilt_grip_sep"], b["hilt_grip_sep"], t_arms)
-        out["_override_r_pos"] = hp_mid
-        out["_override_l_pos"] = hp_mid - bd_mid * sep_mid
-        # Align SLERP'd hand Z (palm) cleanly perpendicular to bd_mid so blade follows exact arc with zero flip!
         R_rh_sl = slerp_mat3(ra_R, rb_R, t_arms)
         R_lh_sl = slerp_mat3(la_R, lb_R, t_arms)
-        out["_override_r_R"] = build_hand_world_R("R", bd_mid, R_rh_sl.col[2])
-        out["_override_l_R"] = build_hand_world_R("L", bd_mid, R_lh_sl.col[2])
+        R_r_out = build_hand_world_R("R", bd_mid, R_rh_sl.col[2])
+        R_l_out = build_hand_world_R("L", bd_mid, R_lh_sl.col[2])
+        out["_override_r_pos"] = hp_mid
+        out["_override_l_pos"] = hp_mid - bd_mid * sep_mid + R_r_out.col[2] * 0.040 - R_r_out.col[1] * 0.006
+        out["_override_r_R"] = R_r_out
+        out["_override_l_R"] = R_l_out
     elif a["arm_mode"] == "rifle_2h" and b["arm_mode"] == "rifle_2h":
         rd_mid = slerp_dir(a["rifle_dir"], b["rifle_dir"], t_arms)
         ru_mid = slerp_dir(a["rifle_up"], b["rifle_up"], t_arms)

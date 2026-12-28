@@ -6,7 +6,7 @@
     "jedi": {
       "path": "res://assets/animations/jedi_anim_lib.glb",
       "clip_count": 28,
-      "size_bytes": 1993916
+      "size_bytes": 1919044
     },
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
@@ -175,30 +175,30 @@
       ]
     },
     "jedi_deflect_high_l": {
-      "duration_sec": 0.6,
-      "frame_count": 36,
+      "duration_sec": 0.5333,
+      "frame_count": 32,
       "fps": 60,
       "loop": false,
       "hit_window": null,
-      "apex_sec": 0.22,
+      "apex_sec": 0.13,
       "footsteps_sec": []
     },
     "jedi_deflect_high_r": {
-      "duration_sec": 0.6333,
-      "frame_count": 38,
+      "duration_sec": 0.5333,
+      "frame_count": 32,
       "fps": 60,
       "loop": false,
       "hit_window": null,
-      "apex_sec": 0.23,
+      "apex_sec": 0.13,
       "footsteps_sec": []
     },
     "jedi_deflect_mid": {
-      "duration_sec": 0.6,
-      "frame_count": 36,
+      "duration_sec": 0.5,
+      "frame_count": 30,
       "fps": 60,
       "loop": false,
       "hit_window": null,
-      "apex_sec": 0.22,
+      "apex_sec": 0.13,
       "footsteps_sec": []
     },
     "jedi_dodge_f": {

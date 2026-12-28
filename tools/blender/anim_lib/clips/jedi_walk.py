@@ -41,22 +41,25 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
         ph_a = phase - 0.38
+        # Film-authentic Episode III Jedi Master walk (Obi-Wan / Anakin / Qui-Gon):
+        # dignified poised carriage, right hand held comfortably at lower-chest/waist right,
+        # blade angled cleanly UPWARD-OUTWARD-FORWARD (zero floor-poking, silky blend with idle & guard!).
         return {
             "head_rot": (0.5, 0.0, 0.0),
             "arm_mode": "saber_1h_mocap_l",
             "hilt_pos": v3(
-                -0.240 + 0.014 * math.sin(ph_a),
-                -0.085 - 0.075 * math.cos(ph_a),
-                0.910 - 0.012 * math.cos(2.0 * ph_a),
+                -0.245 + 0.016 * math.sin(ph_a),
+                -0.235 - 0.052 * math.cos(ph_a),
+                1.035 - 0.014 * math.cos(2.0 * ph_a),
             ),
             "blade_dir": safe_norm(v3(
-                -0.36 - 0.04 * math.sin(ph_a),
-                -0.76 - 0.05 * math.cos(ph_a),
-                -0.54 + 0.06 * math.cos(ph_a),
+                -0.38 - 0.04 * math.sin(ph_a),
+                -0.52 - 0.04 * math.cos(ph_a),
+                0.76 + 0.04 * math.cos(ph_a),
             )),
-            "hilt_palm_hint": safe_norm(v3(0.84, 0.20, 0.48)),
-            "r_elbow_pole": safe_norm(v3(-0.26, 0.62, -0.74)),
-            "shrug": 0.05,
+            "hilt_palm_hint": safe_norm(v3(0.76, 0.36, -0.54)),
+            "r_elbow_pole": safe_norm(v3(-0.48, 0.50, -0.72)),
+            "shrug": 0.06,
             "r_fingers": "grip_saber",
             "l_fingers": "relaxed",
         }

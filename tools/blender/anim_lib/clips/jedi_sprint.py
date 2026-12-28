@@ -41,22 +41,23 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
         ph_a = phase - 0.30
+        # Episode III / Battlefront II high-speed Jedi sprint: saber trails sleekly back-and-outward clear of cloak.
         return {
             "head_rot": (3.0, 0.0, 0.0),
             "arm_mode": "saber_1h_mocap_l",
             "hilt_pos": v3(
-                -0.365 + 0.028 * math.sin(ph_a),
-                0.065 - 0.080 * math.cos(ph_a),
-                0.960 - 0.020 * math.cos(2.0 * ph_a),
+                -0.365 + 0.024 * math.sin(ph_a),
+                0.045 - 0.075 * math.cos(ph_a),
+                0.985 - 0.018 * math.cos(2.0 * ph_a),
             ),
             "blade_dir": safe_norm(v3(
-                -0.56 - 0.05 * math.sin(ph_a),
-                0.76 - 0.06 * math.cos(ph_a),
-                -0.33 + 0.06 * math.cos(ph_a),
+                -0.48 - 0.05 * math.sin(ph_a),
+                0.87 - 0.05 * math.cos(ph_a),
+                0.08 + 0.06 * math.cos(ph_a),
             )),
-            "hilt_palm_hint": safe_norm(v3(0.44, 0.38, -0.81)),
-            "r_elbow_pole": safe_norm(v3(-0.52, 0.56, -0.64)),
-            "shrug": 0.18,
+            "hilt_palm_hint": safe_norm(v3(0.46, 0.42, -0.78)),
+            "r_elbow_pole": safe_norm(v3(-0.54, 0.54, -0.65)),
+            "shrug": 0.16,
             "r_fingers": "grip_saber",
             "l_fingers": "relaxed",
         }

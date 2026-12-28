@@ -635,43 +635,33 @@ func _process_modification_with_delta(delta: float) -> void:
 
 
 func _apply_lightsaber_form_stance(skel: Skeleton3D, form: String, w: float) -> void:
+	# Apply canon Lightsaber Form personality coherently via Spine1/Spine2 torso posture so BOTH hands
+	# stay 100% locked onto the lightsaber hilt (zero divergent LeftArm/RightArm Euler drift!).
 	match form:
 		"soresu":
-			# Form III Soresu (Obi-Wan): poised side-angled defensive stance, off-hand raised forward!
+			# Form III Soresu (Obi-Wan / Plo Koon): poised 3/4 side-angled defensive profile & calm chest lift
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-0.02 * w, -0.08 * w, 0.0)))
 			if _spine2_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.03 * w, -0.14 * w, 0.0)))
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.18 * w, 0.10 * w, -0.14 * w)))
-			if _l_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.24 * w, -0.16 * w, 0.18 * w)))
-			if _l_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.20 * w, 0.0, 0.0)))
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-0.02 * w, -0.10 * w, 0.0)))
 		"djem_so":
-			# Form V Djem So (Anakin/Vader): squared heavy power stance, high dominant saber carriage!
+			# Form V Djem So (Anakin / Vader): squared assertive forward power posture
 			if _spine1_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.08 * w, 0.10 * w, 0.0)))
-			if _r_shoulder_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -0.10 * w)))
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.26 * w, -0.12 * w, -0.16 * w)))
-			if _r_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.16 * w, 0.0, 0.0)))
-		"ataru":
-			# Form IV Ataru (Qui-Gon/Yoda): coiled agile low stance ready to spring & flip!
-			if _spine1_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.11 * w, -0.06 * w, 0.0)))
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.16 * w, 0.18 * w, -0.22 * w)))
-			if _l_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.12 * w, 0.12 * w, 0.20 * w)))
-		"niman":
-			# Form VI Niman / Vaapad (Mace Windu): regal balanced upright mid-guard!
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.07 * w, 0.09 * w, 0.0)))
 			if _spine2_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-0.04 * w, 0.08 * w, 0.0)))
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.14 * w, -0.08 * w, -0.08 * w)))
-			if _l_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.16 * w, 0.14 * w, 0.10 * w)))
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.04 * w, 0.05 * w, 0.0)))
+		"ataru":
+			# Form IV Ataru (Qui-Gon / Shaak Ti / Yoda): coiled agile forward-leaning stance ready to spring
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.10 * w, -0.05 * w, 0.0)))
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.04 * w, -0.03 * w, 0.0)))
+		"niman":
+			# Form VI Niman / Vaapad (Mace Windu): regal balanced upright centered mid-guard
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-0.02 * w, 0.04 * w, 0.0)))
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-0.03 * w, 0.05 * w, 0.0)))
 
 
 func _apply_clash_lockup_pose(skel: Skeleton3D, w: float) -> void:
@@ -843,19 +833,21 @@ func _apply_squad_hand_signal(skel: Skeleton3D) -> void:
 
 
 func _apply_directional_deflect_ik(skel: Skeleton3D) -> void:
+	# Rotate the entire upper torso + shoulders coherently toward incoming bolt elevation & side
+	# so both hands & blade track the shot cleanly WITHOUT separating LeftHand from the lightsaber hilt!
 	var p := 1.0 - clampf(_dir_deflect_t / maxf(_dir_deflect_dur, 0.01), 0.0, 1.0)
-	var env := sin(p * PI) * (1.18 if _dir_deflect_perfect else 0.92)
-	var recoil := sin(minf(p * 3.2, 1.0) * PI) * (0.24 if _dir_deflect_perfect else 0.15)
+	var env := sin(p * PI) * (1.16 if _dir_deflect_perfect else 0.90)
+	var recoil := sin(minf(p * 3.4, 1.0) * PI) * (0.14 if _dir_deflect_perfect else 0.08)
 	var sx := _dir_deflect_side
 	var ey := _dir_deflect_elev
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3((-ey * 0.12 + recoil * 0.35) * env, sx * 0.16 * env, -sx * 0.05 * env)))
 	if _spine2_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-ey * 0.16 * env, sx * 0.24 * env, -sx * 0.08 * env)))
-	if _r_arm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3((-0.34 - ey * 0.42) * env, sx * 0.36 * env, (-0.18 - sx * 0.22) * env)))
-	if _r_forearm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.32 * env - recoil, sx * 0.28 * env, recoil * 0.55)))
-	if _l_arm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3((-0.24 - ey * 0.26) * env, sx * 0.22 * env, 0.14 * env)))
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3((-ey * 0.22 + recoil * 0.55) * env, sx * 0.24 * env, -sx * 0.08 * env)))
+	if _r_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(-ey * 0.08 * env, sx * 0.06 * env, -0.05 * env)))
+	if _l_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-ey * 0.08 * env, sx * 0.06 * env, 0.05 * env)))
 
 
 func _apply_wounded_stance(skel: Skeleton3D, w: float) -> void:

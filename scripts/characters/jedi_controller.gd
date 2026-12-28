@@ -91,7 +91,7 @@ const PERFECT_DEFLECT_WINDOW := 0.22
 const DEFEND_WHIFF_LOCKOUT := 0.35
 const DEFLECT_CONE_DEG := 140.0
 const PERFECT_DEFLECT_HITSTOP := JEDI_HITSTOP_SEC
-const DEFLECT_HIGH_HEIGHT := 1.45
+const DEFLECT_HIGH_HEIGHT := 1.24
 
 const SOFT_LOCK_RANGE := 3.6
 const SOFT_LOCK_DOT := 0.35
@@ -182,6 +182,7 @@ var _sprint_idle_time: float = 0.0
 var _grab_input: bool = false
 var _grab_fling_dir: Vector3 = Vector3.ZERO
 var _grab_fling_timer: float = 0.0
+var _grab_fling_mag: float = 0.0
 var _push_input: bool = false
 var _ai_move_dir: Vector3 = Vector3.ZERO
 var _ai_move_scale: float = 0.0
@@ -466,6 +467,14 @@ func _gather_input(_delta: float) -> void:
 		return
 	_move_input = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	_look_input = Input.get_vector("look_left", "look_right", "look_up", "look_down")
+	# Direct hardware right-stick fallback so Force Grip UP/DOWN flings ALWAYS register even with custom bindings.
+	if _look_input.length_squared() < 0.025:
+		for joy_id in Input.get_connected_joypads():
+			var rx := Input.get_joy_axis(joy_id, JOY_AXIS_RIGHT_X)
+			var ry := Input.get_joy_axis(joy_id, JOY_AXIS_RIGHT_Y)
+			var raw_r := Vector2(rx if absf(rx) >= 0.16 else 0.0, ry if absf(ry) >= 0.16 else 0.0)
+			if raw_r.length_squared() > _look_input.length_squared():
+				_look_input = raw_r.limit_length(1.0)
 	var cam_basis := _get_control_basis()
 	_move_world = _flat(cam_basis.x) * _move_input.x + _flat(-cam_basis.z) * (-_move_input.y)
 	if Input.is_action_just_pressed("sprint_toggle"):
@@ -845,6 +854,8 @@ func _tick_locomotion(delta: float) -> void:
 	var target_speed := 0.0
 	if mag > 0.08:
 		_sprint_idle_time = 0.0
+		if is_player_controlled and not jedi_ai_override and GameConfig.auto_sprint_enabled and mag >= 0.78 and not defending:
+			is_sprinting = true
 		if defending:
 			target_speed = DEFEND_WALK_SPEED
 		elif is_sprinting:
@@ -1671,14 +1682,25 @@ func _rpc_notify_enemy_killed(kill_kind: String) -> void:
 	notify_enemy_killed(kill_kind)
 
 
+var _deflect_anim_counter: int = 0
+
+
 func _play_deflect_anim(bolt: Node3D) -> void:
 	if state != JediState.LOCOMOTION:
 		return
 	var rel := bolt.global_position - global_position
 	var right := get_facing_direction().cross(Vector3.UP)
+	var side_dot := rel.dot(right)
+	_deflect_anim_counter += 1
 	var anim := "jedi_deflect_mid"
-	if rel.y > DEFLECT_HIGH_HEIGHT:
-		anim = "jedi_deflect_high_r" if rel.dot(right) >= 0.0 else "jedi_deflect_high_l"
+	if side_dot > 0.20 or (rel.y > DEFLECT_HIGH_HEIGHT and side_dot >= 0.0):
+		anim = "jedi_deflect_high_r"
+	elif side_dot < -0.20 or (rel.y > DEFLECT_HIGH_HEIGHT and side_dot < 0.0):
+		anim = "jedi_deflect_high_l"
+	elif _deflect_anim_counter % 3 == 1:
+		anim = "jedi_deflect_high_r"
+	elif _deflect_anim_counter % 3 == 2:
+		anim = "jedi_deflect_high_l"
 	play_first_available(PackedStringArray([anim, "jedi_deflect_mid"]), 0.04, true)
 
 
@@ -1732,11 +1754,17 @@ func _tick_force_grab(delta: float) -> void:
 		var ctrl_basis := _get_control_basis()
 		force.grab_update(_move_input, _look_input, ctrl_basis, delta)
 		var stick_fling := _compute_grab_fling_dir(ctrl_basis)
+		var stick_mag := maxf(_move_input.length(), _look_input.length())
 		if stick_fling.length_squared() > 0.001:
-			_grab_fling_dir = stick_fling
-			_grab_fling_timer = 0.14
+			# Preserve strong directional (especially vertical UP/DOWN) fling intent against slight thumb relaxation jitter!
+			if stick_mag >= 0.42 or _grab_fling_timer <= 0.10 or stick_mag >= _grab_fling_mag * 0.72:
+				_grab_fling_dir = stick_fling
+				_grab_fling_mag = stick_mag
+				_grab_fling_timer = 0.30
 		else:
 			_grab_fling_timer = maxf(_grab_fling_timer - delta, 0.0)
+			if _grab_fling_timer <= 0.0:
+				_grab_fling_mag = 0.0
 	if _queued_action == "push" or (ai_driven and not _grab_input and _ai_grab_throw):
 		_queued_action = ""
 		var throw_dir := get_aim_direction()
@@ -1755,24 +1783,30 @@ func _tick_force_grab(delta: float) -> void:
 	if not _grab_input:
 		if not ai_driven:
 			var fling_dir := _compute_grab_fling_dir(_get_control_basis())
-			if fling_dir.length_squared() <= 0.001 and _grab_fling_timer > 0.0 and _grab_fling_dir.length_squared() > 0.001:
+			var live_mag := maxf(_move_input.length(), _look_input.length())
+			if _grab_fling_timer > 0.0 and _grab_fling_dir.length_squared() > 0.001 and (fling_dir.length_squared() <= 0.001 or (live_mag < 0.35 and _grab_fling_mag >= 0.48)):
 				fling_dir = _grab_fling_dir
 			if fling_dir.length_squared() > 0.001:
-				force.grab_release_with_velocity(fling_dir * ForceSystem.GRAB_THROW_SPEED)
+				var speed_mult := 1.0
+				if fling_dir.y <= -0.65:
+					speed_mult = 1.15
+				elif fling_dir.y >= 0.65:
+					speed_mult = 1.08
+				force.grab_release_with_velocity(fling_dir * (ForceSystem.GRAB_THROW_SPEED * speed_mult))
 				_end_force_grab()
 				_start_force_cast("jedi_force_push_release")
 				if camera_rig != null:
-					camera_rig.add_shake(0.28)
+					camera_rig.add_shake(0.34 if absf(fling_dir.y) >= 0.65 else 0.28)
 				return
 		force.grab_release(Vector3.ZERO, true)
 		_end_force_grab()
 
 
 ## Computes a 3D Force-Throw direction from BOTH sticks (Left Stick: lateral + forward/back;
-## Right Stick: lateral + vertical launch/floor-slam) in camera-relative space.
+## Right Stick: lateral + vertical skyward launch / floor-slam) in camera-relative space.
 func _compute_grab_fling_dir(ctrl_basis: Basis) -> Vector3:
-	var has_left := _move_input.length() >= 0.20
-	var has_right := _look_input.length() >= 0.20
+	var has_left := _move_input.length() >= 0.16
+	var has_right := _look_input.length() >= 0.16
 	if not has_left and not has_right:
 		return Vector3.ZERO
 	var ctrl_right := _flat(ctrl_basis.x)
@@ -1780,11 +1814,14 @@ func _compute_grab_fling_dir(ctrl_basis: Basis) -> Vector3:
 	var lat := clampf((_move_input.x if has_left else 0.0) + (_look_input.x if has_right else 0.0), -1.0, 1.0)
 	var fwd := (-_move_input.y) if has_left else 0.0
 	var horiz := ctrl_right * lat + ctrl_fwd * fwd
-	var has_right_vert := has_right and absf(_look_input.y) >= 0.20
+	var has_right_vert := has_right and absf(_look_input.y) >= 0.18
 	if has_right_vert:
-		var vert := -_look_input.y  # Stick Up (-Y) -> +UP skyward launch; Stick Down (+Y) -> -UP floor slam
-		var fwd_assist := (0.30 if vert > 0.0 else 0.28) if horiz.length_squared() < 0.04 else 0.0
-		var v3 := horiz + ctrl_fwd * fwd_assist + Vector3.UP * vert
+		var raw_vert := -_look_input.y  # Physical Stick Up (-Y) -> +UP skyward launch; Stick Down (+Y) -> -UP floor slam
+		# Give strong vertical deflections (UP / DOWN) unmistakable skyward launch / floor-slam dominance!
+		var vert := raw_vert * (1.45 if absf(_look_input.y) >= 0.35 else 1.10)
+		var horiz_weight := 0.55 if absf(_look_input.y) >= 0.50 else 1.0
+		var fwd_assist := (0.28 if raw_vert > 0.0 else 0.24) if horiz.length_squared() < 0.06 else 0.0
+		var v3 := horiz * horiz_weight + ctrl_fwd * fwd_assist + Vector3.UP * vert
 		return v3.normalized() if v3.length_squared() > 0.0001 else Vector3.ZERO
 	if horiz.length_squared() <= 0.0001:
 		return Vector3.ZERO
@@ -1795,6 +1832,7 @@ func _end_force_grab() -> void:
 	_ai_grab_target = null
 	_grab_fling_dir = Vector3.ZERO
 	_grab_fling_timer = 0.0
+	_grab_fling_mag = 0.0
 	if camera_rig != null:
 		camera_rig.set_force_grab_framing(false)
 		camera_rig.stick_look_enabled = true

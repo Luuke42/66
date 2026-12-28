@@ -210,29 +210,59 @@ func _try_vr_blade_intercept(from: Vector3, to: Vector3) -> bool:
 		var owner_jedi = sweep.get("jedi", null)
 		if owner_jedi != null and is_instance_valid(owner_jedi) and owner_jedi == shooter:
 			continue
-		var radius := float(sweep.get("radius", 0.12))
+		var radius := float(sweep.get("radius", 0.22))
 		var cur_base: Vector3 = sweep.get("base", Vector3.ZERO)
 		var cur_tip: Vector3 = sweep.get("tip", Vector3.ZERO)
 		var prev_base: Vector3 = sweep.get("prev_base", cur_base)
 		var prev_tip: Vector3 = sweep.get("prev_tip", cur_tip)
-		var pts_cur := Lightsaber.closest_points_segments(from, to, cur_base, cur_tip)
-		var d_cur := pts_cur[0].distance_to(pts_cur[1])
-		var best_d := d_cur
-		var best_pt := pts_cur[1]
-		var pts_prev := Lightsaber.closest_points_segments(from, to, prev_base, prev_tip)
-		var d_prev := pts_prev[0].distance_to(pts_prev[1])
-		if d_prev < best_d:
-			best_d = d_prev
-			best_pt = pts_prev[1]
-		var mid_base := prev_base.lerp(cur_base, 0.5)
-		var mid_tip := prev_tip.lerp(cur_tip, 0.5)
-		var pts_mid := Lightsaber.closest_points_segments(from, to, mid_base, mid_tip)
-		var d_mid := pts_mid[0].distance_to(pts_mid[1])
-		if d_mid < best_d:
-			best_d = d_mid
-			best_pt = pts_mid[1]
+		var best_d := 1e9
+		var best_pt := cur_base
+		# 5-sample swept blade ribbon across the physics tick (zero fast-swing tunneling!)
+		for step_i in 5:
+			var frac := float(step_i) * 0.25
+			var sb := prev_base.lerp(cur_base, frac)
+			var st := prev_tip.lerp(cur_tip, frac)
+			var pts := Lightsaber.closest_points_segments(from, to, sb, st)
+			var d := pts[0].distance_to(pts[1])
+			if d < best_d:
+				best_d = d
+				best_pt = pts[1]
+		# Forgiving 90 ms reflex blade-trail grace check so quick wrist flicks catch bolts reliably
+		var trail: Variant = sweep.get("recent_sweeps", null)
+		if best_d > radius and trail is Array:
+			var trail_r := radius * 0.90
+			for entry in (trail as Array):
+				if typeof(entry) != TYPE_DICTIONARY:
+					continue
+				var tb: Vector3 = entry.get("base", cur_base)
+				var tt: Vector3 = entry.get("tip", cur_tip)
+				var pts_t := Lightsaber.closest_points_segments(from, to, tb, tt)
+				var d_t := pts_t[0].distance_to(pts_t[1])
+				if d_t < best_d and d_t <= trail_r:
+					best_d = d_t
+					best_pt = pts_t[1]
 		if best_d <= radius:
 			var res: String = str(blade_node.call("on_swept_bolt_hit", self, best_pt))
+			if res == "perfect" or res == "block":
+				return true
+	return false
+
+
+func _try_vr_body_proximity_guard(target_jedi: CharacterBase, hit_pos: Vector3) -> bool:
+	if not is_inside_tree() or target_jedi == null or not is_instance_valid(target_jedi) or was_deflected or team == "jedi":
+		return false
+	for blade_node in get_tree().get_nodes_in_group("vr_blades"):
+		if blade_node == null or not is_instance_valid(blade_node) or not blade_node.has_method("get_vr_blade_sweep"):
+			continue
+		var sweep: Dictionary = blade_node.call("get_vr_blade_sweep")
+		if not bool(sweep.get("ignited", false)) or sweep.get("jedi", null) != target_jedi:
+			continue
+		var guard_r := float(sweep.get("body_guard_radius", 0.42))
+		var cur_b: Vector3 = sweep.get("base", Vector3.ZERO)
+		var cur_t: Vector3 = sweep.get("tip", Vector3.ZERO)
+		var pts := Lightsaber.closest_points_segments(hit_pos - direction * 0.18, hit_pos + direction * 0.18, cur_b, cur_t)
+		if pts[0].distance_to(pts[1]) <= guard_r:
+			var res: String = str(blade_node.call("on_swept_bolt_hit", self, pts[1]))
 			if res == "perfect" or res == "block":
 				return true
 	return false
@@ -289,6 +319,8 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 						_handle_hit(wall_hit.get("collider", null), wpos, wall_hit["normal"])
 						return
 		if c.is_in_group("jedi") and team != "jedi":
+			if _try_vr_body_proximity_guard(c, pos):
+				return
 			global_position = pos - direction * 0.05
 			var res := c.try_deflect_bolt(self)
 			if res == "perfect":
@@ -304,10 +336,11 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		var was_alive := not c.is_dead
 		var kb := direction * (6.0 if final_dmg >= 50.0 else (2.4 if is_headshot else 1.6))
 		c.set_pending_damage_kind("deflect" if was_deflected else ("headshot" if is_headshot else "blaster"))
-		c.apply_damage(final_dmg, shooter, pos, kb)
+		var valid_shooter: Node = shooter if (shooter != null and is_instance_valid(shooter)) else null
+		c.apply_damage(final_dmg, valid_shooter, pos, kb)
 		var is_kill := was_alive and c.is_dead
-		if shooter != null and is_instance_valid(shooter) and shooter.has_method("notify_hit_confirmed"):
-			shooter.call("notify_hit_confirmed", is_headshot, is_kill, pos)
+		if valid_shooter != null and valid_shooter.has_method("notify_hit_confirmed"):
+			valid_shooter.call("notify_hit_confirmed", is_headshot, is_kill, pos)
 		var spark_col := Color(1.0, 0.84, 0.34) if is_headshot else bolt_color.lerp(Color(1, 1, 1), 0.35)
 		VfxManager.spawn_spark_burst(pos, spark_col, 13 if is_headshot else 8)
 		VfxManager.spawn_impact_flash(pos + normal * 0.18, spark_col, 7.6 if is_headshot else 6.2, 7.5, 0.15)
@@ -343,7 +376,8 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		var tsys := col.get_meta("temple_holocron_shrine") as Node
 		var sid := str(col.get_meta("shrine_id", ""))
 		if tsys != null and is_instance_valid(tsys) and tsys.has_method("apply_shrine_damage"):
-			tsys.call("apply_shrine_damage", sid, damage, pos, shooter)
+			var vs: Node = shooter if (shooter != null and is_instance_valid(shooter)) else null
+			tsys.call("apply_shrine_damage", sid, damage, pos, vs)
 	if col != null and col.has_meta("temple_blast_door"):
 		var bdoor := col.get_meta("temple_blast_door") as Node
 		if bdoor != null and is_instance_valid(bdoor) and bdoor.has_method("apply_blaster_hit"):

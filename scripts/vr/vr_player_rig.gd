@@ -29,8 +29,24 @@ const SNAP_REARM_THRESH := 0.25
 const SNAP_BLINK_SEC := 0.08
 const CROUCH_EYE_DROP := -0.48
 const REAL_CROUCH_HEIGHT_M := 1.25
+const SEATED_EYE_BOOST_M := 0.38
+const SEATED_REAL_CROUCH_HEIGHT_M := 0.92
 const STAIR_STEP_HEIGHT := 0.28
 const HEAD_WALL_RADIUS := 0.14
+
+const TELEPORT_MAX_RANGE := 8.5
+const TELEPORT_ARC_STEPS := 24
+const TELEPORT_STEP_DT := 0.055
+const TELEPORT_LAUNCH_SPEED := 10.5
+const TELEPORT_GRAVITY := 11.5
+const TELEPORT_MIN_NORMAL_Y := 0.72
+const TELEPORT_MAX_CLIMB_M := 3.2
+const TELEPORT_HEADROOM_M := 1.75
+const TELEPORT_WALL_CLEAR_M := 0.32
+const TELEPORT_COOLDOWN := 0.22
+const TELEPORT_BLINK_SEC := 0.11
+const TELEPORT_AIM_THRESH := 0.55
+const TELEPORT_RELEASE_THRESH := 0.28
 
 var xr_origin: XROrigin3D = null
 var xr_camera: XRCamera3D = null
@@ -74,6 +90,18 @@ var _last_dom_hand: String = "right"
 var _head_query: PhysicsShapeQueryParameters3D = null
 var _head_sphere: SphereShape3D = null
 var _dom_trigger_prev: bool = false
+var _teleport_aiming: bool = false
+var _teleport_valid: bool = false
+var _teleport_prev_valid: bool = false
+var _teleport_target: Vector3 = Vector3.ZERO
+var _teleport_normal: Vector3 = Vector3.UP
+var _teleport_cd: float = 0.0
+var _teleport_arc_mesh: MeshInstance3D = null
+var _teleport_arc_imm: ImmediateMesh = null
+var _teleport_arc_mat: StandardMaterial3D = null
+var _teleport_ring: MeshInstance3D = null
+var _teleport_ring_mat: StandardMaterial3D = null
+var _teleport_pulse_t: float = 0.0
 
 
 func _ready() -> void:
@@ -203,7 +231,227 @@ func _build_rig() -> void:
 	left_ctrl.button_pressed.connect(_on_left_ctrl_btn)
 	right_ctrl.button_pressed.connect(_on_right_ctrl_btn)
 
+	_build_teleport_visuals()
+
 	XRManager.register_rig_nodes(xr_origin, xr_camera, left_ctrl, right_ctrl)
+
+
+func _build_teleport_visuals() -> void:
+	_teleport_arc_imm = ImmediateMesh.new()
+	_teleport_arc_mesh = MeshInstance3D.new()
+	_teleport_arc_mesh.name = "VRTeleportArc"
+	_teleport_arc_mesh.mesh = _teleport_arc_imm
+	_teleport_arc_mesh.top_level = true
+	_teleport_arc_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_teleport_arc_mat = StandardMaterial3D.new()
+	_teleport_arc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_teleport_arc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_teleport_arc_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_teleport_arc_mat.albedo_color = Color(0.28, 0.86, 1.0, 0.88)
+	_teleport_arc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_teleport_arc_mesh.material_override = _teleport_arc_mat
+	_teleport_arc_mesh.visible = false
+	add_child(_teleport_arc_mesh)
+
+	_teleport_ring = MeshInstance3D.new()
+	_teleport_ring.name = "VRTeleportRing"
+	_teleport_ring.top_level = true
+	_teleport_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.24
+	torus.outer_radius = 0.34
+	torus.rings = 24
+	torus.ring_segments = 12
+	_teleport_ring.mesh = torus
+	_teleport_ring_mat = StandardMaterial3D.new()
+	_teleport_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_teleport_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_teleport_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_teleport_ring_mat.albedo_color = Color(0.32, 0.90, 1.0, 0.90)
+	_teleport_ring.material_override = _teleport_ring_mat
+	_teleport_ring.visible = false
+	add_child(_teleport_ring)
+
+
+## Pure testable VR parabolic teleport arc solver: traces a curved arc against World|Prop geometry,
+## validates walkable floor normal, climb cap, vertical headroom, and lateral wall clearance.
+static func compute_teleport_arc(
+	origin: Vector3,
+	forward: Vector3,
+	space: PhysicsDirectSpaceState3D,
+	exclude_rids: Array[RID] = [],
+	max_range: float = TELEPORT_MAX_RANGE
+) -> Dictionary:
+	var dir := forward.normalized() if forward.length_squared() > 0.0001 else Vector3.FORWARD
+	var points := PackedVector3Array()
+	points.append(origin)
+	if space == null:
+		return {"valid": false, "target_pos": origin, "normal": Vector3.UP, "points": points}
+	var pos := origin
+	var vel := dir * TELEPORT_LAUNCH_SPEED
+	var hit_pos := origin
+	var hit_normal := Vector3.UP
+	var found_hit := false
+	for _i in TELEPORT_ARC_STEPS:
+		var next_pos := pos + vel * TELEPORT_STEP_DT + Vector3.DOWN * (0.5 * TELEPORT_GRAVITY * TELEPORT_STEP_DT * TELEPORT_STEP_DT)
+		var q := PhysicsRayQueryParameters3D.create(pos, next_pos, 1 | 4, exclude_rids)
+		q.collide_with_areas = false
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			hit_pos = hit["position"] as Vector3
+			hit_normal = hit["normal"] as Vector3
+			points.append(hit_pos)
+			found_hit = true
+			break
+		points.append(next_pos)
+		pos = next_pos
+		vel.y -= TELEPORT_GRAVITY * TELEPORT_STEP_DT
+		var flat_d := Vector2(pos.x - origin.x, pos.z - origin.z).length()
+		if flat_d > max_range + 2.5 or pos.y < origin.y - 12.0:
+			break
+	if not found_hit:
+		return {"valid": false, "target_pos": points[points.size() - 1], "normal": Vector3.UP, "points": points}
+	var flat_dist := Vector2(hit_pos.x - origin.x, hit_pos.z - origin.z).length()
+	var climb_h := hit_pos.y - (origin.y - 1.15)
+	var valid := hit_normal.y >= TELEPORT_MIN_NORMAL_Y and flat_dist <= max_range and climb_h <= TELEPORT_MAX_CLIMB_M
+	if valid:
+		# Verify standing headroom above landing spot.
+		var hq := PhysicsRayQueryParameters3D.create(hit_pos + Vector3.UP * 0.12, hit_pos + Vector3.UP * TELEPORT_HEADROOM_M, 1 | 4, exclude_rids)
+		hq.collide_with_areas = false
+		if not space.intersect_ray(hq).is_empty():
+			valid = false
+	if valid:
+		# Nudge away from tight adjacent walls if a landing point sits right on an edge.
+		var adj_pos := hit_pos
+		for card in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+			var wq := PhysicsRayQueryParameters3D.create(adj_pos + Vector3.UP * 0.85, adj_pos + Vector3.UP * 0.85 + card * TELEPORT_WALL_CLEAR_M, 1, exclude_rids)
+			wq.collide_with_areas = false
+			var whit := space.intersect_ray(wq)
+			if not whit.is_empty():
+				var wn := whit["normal"] as Vector3
+				wn.y = 0.0
+				if wn.length_squared() > 0.01:
+					var wp := whit["position"] as Vector3
+					var d_wall := Vector2(wp.x - adj_pos.x, wp.z - adj_pos.z).length()
+					var push := TELEPORT_WALL_CLEAR_M - d_wall
+					if push > 0.0:
+						adj_pos += wn.normalized() * push
+		hit_pos = adj_pos
+	return {"valid": valid, "target_pos": hit_pos, "normal": hit_normal, "points": points}
+
+
+## Executes an instant comfort-blink VR teleport to `target_world_pos` without smooth-motion drift.
+func execute_vr_teleport(target_world_pos: Vector3) -> bool:
+	if bound_character == null or not is_instance_valid(bound_character) or bound_character.is_dead:
+		return false
+	if bound_character.is_force_grabbed or bound_character.is_force_held or bound_character.is_thrown():
+		return false
+	# Account for room-scale HMD local XZ offset so the player's actual viewpoint lands on the ring.
+	var dest := target_world_pos
+	if xr_camera != null and xr_origin != null:
+		var cam_loc := xr_camera.position
+		var cam_world_off := xr_origin.global_basis * Vector3(cam_loc.x, 0.0, cam_loc.z)
+		cam_world_off.y = 0.0
+		dest -= cam_world_off
+	bound_character.global_position = dest
+	bound_character.velocity = Vector3.ZERO
+	_prev_char_pos = dest
+	_cur_char_pos = dest
+	_has_char_pos = true
+	_blink_timer = TELEPORT_BLINK_SEC
+	_teleport_cd = TELEPORT_COOLDOWN
+	_sync_origin_transform(0.0, true)
+	var hand_name := "left" if GameConfig.vr_locomotion_mode == "teleport" else "right"
+	XRManager.trigger_haptic(hand_name, 0.42, 0.05, 185.0)
+	AudioManager.play_3d("dodge_roll", target_world_pos + Vector3.UP * 0.4, -12.0, 0.08)
+	return true
+
+
+func _hide_teleport_visuals() -> void:
+	_teleport_aiming = false
+	_teleport_valid = false
+	_teleport_prev_valid = false
+	if _teleport_arc_mesh != null:
+		_teleport_arc_mesh.visible = false
+	if _teleport_ring != null:
+		_teleport_ring.visible = false
+
+
+func _update_teleport_visuals(points: PackedVector3Array, valid: bool, target_pos: Vector3, normal: Vector3, delta: float) -> void:
+	_teleport_pulse_t += delta
+	var col := Color(0.28, 0.88, 1.0, 0.88) if valid else Color(0.95, 0.24, 0.18, 0.65)
+	if _teleport_arc_mat != null:
+		_teleport_arc_mat.albedo_color = col
+	if _teleport_ring_mat != null:
+		_teleport_ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.72 + 0.22 * sin(_teleport_pulse_t * 6.5))
+	if _teleport_arc_imm != null and _teleport_arc_mesh != null and points.size() >= 2:
+		_teleport_arc_imm.clear_surfaces()
+		_teleport_arc_imm.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		var width := 0.018 if valid else 0.012
+		var cam_pos := xr_camera.global_position if (xr_camera != null and xr_camera.is_inside_tree()) else points[0]
+		for i in points.size():
+			var p := points[i]
+			var tangent := (points[mini(i + 1, points.size() - 1)] - points[maxi(i - 1, 0)])
+			if tangent.length_squared() < 0.0001:
+				tangent = Vector3.FORWARD
+			var to_cam := (cam_pos - p).normalized()
+			var side := tangent.normalized().cross(to_cam)
+			if side.length_squared() < 0.0001:
+				side = Vector3.RIGHT
+			else:
+				side = side.normalized()
+			_teleport_arc_imm.surface_add_vertex(p - side * width)
+			_teleport_arc_imm.surface_add_vertex(p + side * width)
+		_teleport_arc_imm.surface_end()
+		_teleport_arc_mesh.visible = true
+	if _teleport_ring != null:
+		_teleport_ring.visible = points.size() >= 2
+		var up_n := normal.normalized() if normal.length_squared() > 0.01 else Vector3.UP
+		var ref_fwd := Vector3.FORWARD if absf(up_n.dot(Vector3.FORWARD)) < 0.95 else Vector3.RIGHT
+		var rx := up_n.cross(ref_fwd).normalized()
+		var rz := rx.cross(up_n).normalized()
+		_teleport_ring.global_transform = Transform3D(Basis(rx, up_n, rz), target_pos + up_n * 0.03)
+		var s := (1.0 + 0.06 * sin(_teleport_pulse_t * 6.5)) if valid else 0.72
+		_teleport_ring.scale = Vector3(s, 1.0, s)
+
+
+func _tick_vr_teleport(delta: float, space_phys: PhysicsDirectSpaceState3D, excl_rids: Array[RID]) -> void:
+	_teleport_cd = maxf(0.0, _teleport_cd - delta)
+	var mode := GameConfig.vr_locomotion_mode
+	if (mode != "teleport" and mode != "hybrid") or bound_character == null or bound_character.is_dead:
+		if _teleport_aiming:
+			_hide_teleport_visuals()
+		return
+	var use_left := (mode == "teleport")
+	var aim_ctrl := left_ctrl if use_left else right_ctrl
+	if aim_ctrl == null or not aim_ctrl.is_inside_tree():
+		if _teleport_aiming:
+			_hide_teleport_visuals()
+		return
+	var stick := aim_ctrl.get_vector2("primary")
+	# In hybrid mode (right stick), require clear forward push without strong left/right turn intent.
+	var want_aim := stick.y >= TELEPORT_AIM_THRESH and (use_left or absf(stick.x) < 0.45)
+	var released := _teleport_aiming and stick.y < TELEPORT_RELEASE_THRESH
+	if want_aim and _teleport_cd <= 0.0:
+		_teleport_aiming = true
+		var origin := aim_ctrl.global_position
+		var fwd := (-aim_ctrl.global_basis.z).normalized()
+		var arc := compute_teleport_arc(origin, fwd, space_phys, excl_rids, TELEPORT_MAX_RANGE)
+		_teleport_valid = bool(arc["valid"])
+		_teleport_target = arc["target_pos"] as Vector3
+		_teleport_normal = arc["normal"] as Vector3
+		if _teleport_valid != _teleport_prev_valid:
+			_teleport_prev_valid = _teleport_valid
+			XRManager.trigger_haptic("left" if use_left else "right", 0.18 if _teleport_valid else 0.08, 0.025, 160.0)
+		_update_teleport_visuals(arc["points"] as PackedVector3Array, _teleport_valid, _teleport_target, _teleport_normal, delta)
+	elif released:
+		var did_valid := _teleport_valid
+		var dest := _teleport_target
+		_hide_teleport_visuals()
+		if did_valid:
+			execute_vr_teleport(dest)
+	elif not want_aim and _teleport_aiming:
+		_hide_teleport_visuals()
 
 
 func _on_recenter_requested() -> void:
@@ -414,9 +662,12 @@ func unbind() -> void:
 			bound_character.call("set_vr_rig", null)
 	bound_character = null
 	_has_char_pos = false
+	_hide_teleport_visuals()
 
 
 func get_move_input_world() -> Vector3:
+	if GameConfig.vr_locomotion_mode == "teleport":
+		return Vector3.ZERO
 	if left_ctrl == null:
 		return Vector3.ZERO
 	var stick := left_ctrl.get_vector2("primary")
@@ -526,6 +777,7 @@ func _physics_process(delta: float) -> void:
 
 	if get_tree().paused or _input_blocked():
 		_dom_trigger_prev = false
+		_hide_teleport_visuals()
 		return
 
 	# Dominant trigger (or rebound VR Dodge input) on Jedi -> Force Dash / Dodge
@@ -554,6 +806,8 @@ func _physics_process(delta: float) -> void:
 			var off_res := _resolved_right_hand_xf.origin if get_dominant_hand_name() == "left" else _resolved_left_hand_xf.origin
 			physical_grab_handler.set_resolved_hand_pos(off_res)
 		physical_grab_handler.step_grab(delta, left_ctrl, right_ctrl)
+
+	_tick_vr_teleport(delta, space_phys, excl_rids)
 
 	_snap_cd = maxf(0.0, _snap_cd - delta)
 	var turn_vec := right_ctrl.get_vector2("primary") if right_ctrl != null else Vector2.ZERO
@@ -617,7 +871,9 @@ func _physics_process(delta: float) -> void:
 	_wall_fade = lerpf(_wall_fade, want_wall, 1.0 - exp(-18.0 * delta))
 
 	var moving := get_move_input_world().length() > 0.25
-	var want_vig := (0.42 if turning else 0.22) if (GameConfig.vr_comfort_vignette and (moving or turning)) else 0.0
+	var vig_mul := GameConfig.get_vr_vignette_multiplier()
+	var base_vig := (0.42 if turning else 0.22) if (moving or turning) else 0.0
+	var want_vig := clampf(base_vig * vig_mul, 0.0, 0.92)
 	var cur_vig := lerpf(XRManager.get_vignette_amount(), want_vig, 1.0 - exp(-10.0 * delta))
 	XRManager.set_vignette_amount(cur_vig)
 
@@ -655,7 +911,8 @@ func _sync_origin_transform(delta: float, snap: bool) -> void:
 	if bound_character == null or not is_instance_valid(bound_character) or not bound_character.is_inside_tree():
 		return
 	var target_drop := 0.0
-	var physically_crouched := xr_camera != null and xr_camera.position.y < REAL_CROUCH_HEIGHT_M
+	var crouch_thresh := SEATED_REAL_CROUCH_HEIGHT_M if GameConfig.vr_seated_mode else REAL_CROUCH_HEIGHT_M
+	var physically_crouched := xr_camera != null and xr_camera.position.y < crouch_thresh
 	if not physically_crouched:
 		if bound_character is TrooperController and (bound_character as TrooperController).is_vr_wall_crouched():
 			target_drop = CROUCH_EYE_DROP
@@ -664,7 +921,8 @@ func _sync_origin_transform(delta: float, snap: bool) -> void:
 	_cur_eye_drop = target_drop if snap else lerpf(_cur_eye_drop, target_drop, 1.0 - exp(-14.0 * delta))
 	var frac := Engine.get_physics_interpolation_fraction()
 	var char_pos := _prev_char_pos.lerp(_cur_char_pos, frac) if _has_char_pos else bound_character.global_position
-	global_position = char_pos + Vector3(0.0, GameConfig.vr_height_offset + _cur_eye_drop, 0.0)
+	var seated_boost := SEATED_EYE_BOOST_M if GameConfig.vr_seated_mode else 0.0
+	global_position = char_pos + Vector3(0.0, GameConfig.vr_height_offset + seated_boost + _cur_eye_drop, 0.0)
 	global_rotation = Vector3(0.0, _yaw_offset, 0.0)
 
 
