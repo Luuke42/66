@@ -4424,7 +4424,7 @@ func _on_server_disconnected() -> void:
 	get_tree().paused = false
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().change_scene_to_file("res://scenes/ui/main_menu.tscn")
+	SceneTransition.transition_to_scene("res://scenes/ui/main_menu.tscn", "MAIN MENU", "Returning to Coruscant...")
 
 
 func _serialize_actor(node: Node3D) -> Dictionary:

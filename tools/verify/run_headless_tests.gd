@@ -72,6 +72,7 @@ func _run_all() -> void:
 	await _test_v1340_venator_star_destroyer_map()
 	await _test_v1350_venator_packages_1_to_4()
 	await _test_v1360_explore_debug_menu_and_jedi_spawns()
+	await _test_v1370_smooth_menu_transitions_and_loading()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -7495,6 +7496,113 @@ func _test_v1360_explore_debug_menu_and_jedi_spawns() -> void:
 	gc.set("match_mode", prev_match)
 	gc.set("preferred_team", prev_team)
 	gc.set("arena_size", prev_arena)
+
+
+func _test_v1370_smooth_menu_transitions_and_loading() -> void:
+	print("\n[50] v1.37.0 Smooth Async Menu Transitions, Loading Overlay & Background Prewarming")
+	var st: Node = root.get_node_or_null("/root/SceneTransition")
+	var gc: Node = root.get_node("/root/GameConfig")
+	_assert(st != null and st is CanvasLayer and (st as CanvasLayer).layer == 128 and st.process_mode == Node.PROCESS_MODE_ALWAYS,
+		"SceneTransition autoload mounted on CanvasLayer 128 with PROCESS_MODE_ALWAYS")
+	if st == null:
+		return
+
+	var card := st.find_child("LoadingCard", true, false) as Control
+	var spinner := st.find_child("LoadingSpinner", true, false) as Control
+	var prog_bar := st.find_child("LoadingProgressBar", true, false) as ProgressBar
+	var title_lbl := st.find_child("LoadingTitleLabel", true, false) as Label
+	var sub_lbl := st.find_child("LoadingSubtitleLabel", true, false) as Label
+	_assert(card != null and spinner != null and prog_bar != null and title_lbl != null and sub_lbl != null,
+		"SceneTransition builds Episode III LoadingCard, animated RepublicSpinner, ProgressBar & labels")
+
+	# Verify preload path & theater metadata helpers
+	var cust_paths: PackedStringArray = st.call("get_customizer_preload_paths", true)
+	var temple_meta: Dictionary = st.call("get_map_transition_meta", "coruscant_temple")
+	var ven_meta: Dictionary = st.call("get_map_transition_meta", "venator_hangar")
+	_assert(cust_paths.size() >= 6 and str(temple_meta.get("title", "")).contains("TEMPLE") and str(ven_meta.get("title", "")).contains("VENATOR"),
+		"SceneTransition resolves Customizer preload bundle & map-specific transition titles",
+		"cust_cnt=%d temple=%s ven=%s" % [cust_paths.size(), str(temple_meta.get("title", "")), str(ven_meta.get("title", ""))])
+
+	# Enable async state machine inside headless to verify real threaded loading + fade + spinner + pause safety
+	st.call("clear_prewarm_cache")
+	st.set("allow_async_in_headless", true)
+
+	# 1. Test async run_with_overlay while SceneTree is PAUSED (matches PauseMenu -> Customizer flow!)
+	var cb_ran := [false]
+	var states_seen := {}
+	var max_prog := 0.0
+	var spinner_moved := false
+	var init_phase := float(spinner.get("phase")) if spinner != null else 0.0
+	paused = true
+	st.call(
+		"run_with_overlay",
+		"CHARACTER CUSTOMIZER",
+		"Loading 3D Armory Studio...",
+		func(): cb_ran[0] = true,
+		PackedStringArray(["res://assets/environment/props/customizer_dais.glb"])
+	)
+	var started_active := bool(st.call("is_transitioning"))
+	var guard_ticks := 0
+	while bool(st.call("is_transitioning")) and guard_ticks < 240:
+		states_seen[str(st.call("get_state_name"))] = true
+		max_prog = maxf(max_prog, float(st.call("get_progress")))
+		if spinner != null and float(spinner.get("phase")) > init_phase + 0.05:
+			spinner_moved = true
+		await process_frame
+		guard_ticks += 1
+	paused = false
+
+	var finished_clean: bool = (
+		started_active
+		and not bool(st.call("is_transitioning"))
+		and bool(cb_ran[0])
+		and states_seen.has("FADING_IN")
+		and states_seen.has("LOADING")
+		and states_seen.has("FADING_OUT")
+		and max_prog >= 0.99
+		and spinner_moved
+		and not bool(gc.get("gameplay_input_blocked"))
+	)
+	_assert(finished_clean,
+		"SceneTransition async overlay animates spinner & progress 0->100%, runs callback while paused, and releases input block",
+		"started=%s cb=%s states=%s prog=%.2f spin=%s ticks=%d" % [
+			str(started_active), str(cb_ran[0]), str(states_seen.keys()), max_prog, str(spinner_moved), guard_ticks
+		])
+
+	# 2. Test silent background prewarmer queue (decodes assets on worker threads while IDLE)
+	var prewarm_targets := PackedStringArray([
+		"res://assets/environment/props/customizer_dais.glb",
+		str(gc.get("KYBER_CRYSTAL_GLB_PATH")),
+	])
+	st.call("queue_background_prewarm", prewarm_targets)
+	var pw_ticks := 0
+	while int(st.call("get_prewarm_pending_count")) > 0 and pw_ticks < 240:
+		await process_frame
+		pw_ticks += 1
+	var cached_cnt := int(st.call("get_prewarm_cached_count"))
+	var both_hot := bool(st.call("is_asset_prewarmed", prewarm_targets[0])) and bool(st.call("is_asset_prewarmed", prewarm_targets[1]))
+	_assert(cached_cnt >= 2 and both_hot,
+		"SceneTransition background prewarmer decodes heavy Customizer GLBs cleanly on worker threads while IDLE",
+		"cached=%d hot=%s ticks=%d" % [cached_cnt, str(both_hot), pw_ticks])
+
+	# Restore headless fast-path before checking PauseMenu -> Embedded Customizer & inline pill
+	st.set("allow_async_in_headless", false)
+	st.call("clear_prewarm_cache")
+
+	var cust_ps := load("res://scenes/ui/jedi_customizer.tscn") as PackedScene
+	var cust := cust_ps.instantiate() as Control
+	cust.set("embedded_mode", true)
+	root.add_child(cust)
+	await _wait_frames(2)
+	cust.call("_show_preview_loading_pill", "Loading 501st Armory...")
+	var pill := cust.find_child("PreviewLoadingPill", true, false) as Control
+	var pill_shown := pill != null and pill.visible
+	cust.call("_hide_preview_loading_pill")
+	var pill_hidden := pill != null and not pill.visible
+	_assert(pill_shown and pill_hidden,
+		"JediCustomizer displays and clears inline PreviewLoadingPill cleanly during cold tab switches")
+	cust.queue_free()
+	await _wait_frames(2)
 
 
 func _wait_frames(n: int) -> void:

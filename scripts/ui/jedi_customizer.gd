@@ -114,6 +114,10 @@ var _jedi_fields: VBoxContainer = null
 var _saber_fields: VBoxContainer = null
 var _trooper_fields: VBoxContainer = null
 var _lbl_missing_asset: Label = null
+var _preview_loading_pill: PanelContainer = null
+var _preview_loading_lbl: Label = null
+var _pending_tab_rebuild: bool = false
+var _pending_tab_frames: int = 0
 var _btn_auto_spin: Button = null
 var _btn_toggle_saber_blade: Button = null
 var _btn_rand: Button = null
@@ -229,6 +233,12 @@ func _ready() -> void:
 		init_row = "clone_color"
 	_rebuild_nav_rows(init_row)
 	call_deferred("_ensure_vr_stage")
+	# Silently background-prewarm the secondary tab's 3D assets so switching Jedi <-> Trooper is instant
+	if DisplayServer.get_name() != "headless":
+		if _mode != "trooper":
+			SceneTransition.queue_background_prewarm(SceneTransition.get_trooper_customizer_preload_paths())
+		else:
+			SceneTransition.queue_background_prewarm(SceneTransition.get_customizer_preload_paths(false))
 
 
 func _exit_tree() -> void:
@@ -367,7 +377,16 @@ func set_mode(mode: String) -> void:
 		return
 	_apply_mode_state(true)
 	_refresh_ui_values()
-	_rebuild_active_preview()
+	var needs_cold_trooper := (_mode == "trooper" and (_trooper_model_node == null or not is_instance_valid(_trooper_model_node)))
+	var needs_cold_jedi := (_mode == "jedi" and (not is_instance_valid(_jedi_appearance_node) or not _has_any_mesh(_jedi_appearance_node)))
+	if DisplayServer.get_name() != "headless" and (needs_cold_trooper or needs_cold_jedi):
+		_show_preview_loading_pill("Loading 501st Armory..." if _mode == "trooper" else "Loading Jedi Archives...")
+		_pending_tab_rebuild = true
+		_pending_tab_frames = 1
+	else:
+		_pending_tab_rebuild = false
+		_hide_preview_loading_pill()
+		_rebuild_active_preview()
 
 
 ## Public helper (for tests and capture scripts) to set a full Jedi / Lightsaber profile live.
@@ -443,6 +462,13 @@ func set_camera_yaw(yaw_rad: float, instant: bool = true) -> void:
 
 func _process(delta: float) -> void:
 	_flicker_time += delta
+	if _pending_tab_rebuild:
+		if _pending_tab_frames > 0:
+			_pending_tab_frames -= 1
+		else:
+			_pending_tab_rebuild = false
+			_rebuild_active_preview()
+			_hide_preview_loading_pill()
 	if is_instance_valid(_warm_fire_rim):
 		_warm_fire_rim.light_energy = 3.15 + sin(_flicker_time * 5.8) * 0.28 + cos(_flicker_time * 11.3) * 0.14
 
@@ -1286,6 +1312,9 @@ func _apply_preview_idle_pose(root_node: Node3D, anim_glb_path: String, clip_nam
 	var skel := _find_first_skeleton_in(root_node)
 	if skel == null:
 		return false
+	var ap := root_node.get_node_or_null("PreviewAnimPlayer") as AnimationPlayer
+	if ap != null and ap.is_playing() and ap.current_animation == clip_name and int(ap.get_meta("target_skel_id", -1)) == skel.get_instance_id():
+		return true
 	var src_anim := _load_cached_preview_anim(anim_glb_path, clip_name)
 	if src_anim == null:
 		return false
@@ -1305,12 +1334,12 @@ func _apply_preview_idle_pose(root_node: Node3D, anim_glb_path: String, clip_nam
 			continue
 		retargeted.track_set_path(t, NodePath("%s:%s" % [skel_rel, bone_name]))
 
-	var ap := root_node.get_node_or_null("PreviewAnimPlayer") as AnimationPlayer
 	if ap == null:
 		ap = AnimationPlayer.new()
 		ap.name = "PreviewAnimPlayer"
 		root_node.add_child(ap)
 		ap.root_node = NodePath("..")
+	ap.set_meta("target_skel_id", skel.get_instance_id())
 	var lib: AnimationLibrary = ap.get_animation_library("") if ap.has_animation_library("") else AnimationLibrary.new()
 	if not ap.has_animation_library(""):
 		ap.add_animation_library("", lib)
@@ -2792,7 +2821,7 @@ func _on_cancel_pressed() -> void:
 	if embedded_mode:
 		closed.emit(false)
 	else:
-		get_tree().change_scene_to_file(MAIN_MENU_SCENE)
+		SceneTransition.transition_to_scene(MAIN_MENU_SCENE, "MAIN MENU", "Returning to Coruscant...")
 
 
 func _on_save_and_back() -> void:
@@ -2806,7 +2835,50 @@ func _on_save_and_back() -> void:
 	if embedded_mode:
 		closed.emit(true)
 	else:
-		get_tree().change_scene_to_file(MAIN_MENU_SCENE)
+		SceneTransition.transition_to_scene(MAIN_MENU_SCENE, "MAIN MENU", "Returning to Coruscant...")
+
+
+func _show_preview_loading_pill(msg: String) -> void:
+	if not is_instance_valid(_preview_loading_pill):
+		_preview_loading_pill = PanelContainer.new()
+		_preview_loading_pill.name = "PreviewLoadingPill"
+		_preview_loading_pill.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		_preview_loading_pill.offset_left = 44.0
+		_preview_loading_pill.offset_top = -98.0
+		_preview_loading_pill.offset_right = 330.0
+		_preview_loading_pill.offset_bottom = -56.0
+		_preview_loading_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.028, 0.036, 0.058, 0.90)
+		sb.border_color = COL_GOLD
+		sb.border_width_left = 3
+		sb.border_width_top = 1
+		sb.border_width_right = 1
+		sb.border_width_bottom = 1
+		sb.corner_radius_top_left = 3
+		sb.corner_radius_top_right = 3
+		sb.corner_radius_bottom_left = 3
+		sb.corner_radius_bottom_right = 3
+		sb.content_margin_left = 14
+		sb.content_margin_right = 14
+		sb.content_margin_top = 8
+		sb.content_margin_bottom = 8
+		_preview_loading_pill.add_theme_stylebox_override("panel", sb)
+		add_child(_preview_loading_pill)
+
+		_preview_loading_lbl = Label.new()
+		_preview_loading_lbl.name = "PreviewLoadingLabel"
+		_preview_loading_lbl.add_theme_font_size_override("font_size", 13)
+		_preview_loading_lbl.add_theme_color_override("font_color", COL_GOLD)
+		_preview_loading_pill.add_child(_preview_loading_lbl)
+	if is_instance_valid(_preview_loading_lbl):
+		_preview_loading_lbl.text = msg
+	_preview_loading_pill.visible = true
+
+
+func _hide_preview_loading_pill() -> void:
+	if is_instance_valid(_preview_loading_pill):
+		_preview_loading_pill.visible = false
 
 
 func _rotate_manual(radians: float) -> void:

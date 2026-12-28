@@ -155,7 +155,7 @@ try {
     if (-not (Test-Path $TokenFile)) {
         throw "GitHub token file missing: $TokenFile"
     }
-    $tok = (Get-Content -Raw $TokenFile).Trim()
+    $tok = (Get-Content -Path $TokenFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1).Trim()
     if ([string]::IsNullOrWhiteSpace($tok)) {
         throw "GitHub token file is empty."
     }

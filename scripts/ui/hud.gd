@@ -1465,10 +1465,12 @@ func _on_rematch_pressed() -> void:
 
 
 func _on_main_menu_pressed() -> void:
+	if SceneTransition.is_transitioning():
+		return
 	GameConfig.clear_gameplay_input_blocks()
 	get_tree().paused = false
 	NetworkManager.close_session()
-	get_tree().change_scene_to_file(MAIN_MENU_SCENE)
+	SceneTransition.transition_to_scene(MAIN_MENU_SCENE, "MAIN MENU", "Returning to Coruscant...")
 
 
 # ------------------------------------------------------------------------------

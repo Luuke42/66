@@ -1071,28 +1071,38 @@ func _show_controls_card() -> void:
 
 
 func _on_customize_pressed() -> void:
-	if not ResourceLoader.exists(CUSTOMIZER_SCENE):
+	if not ResourceLoader.exists(CUSTOMIZER_SCENE) or SceneTransition.is_transitioning():
 		return
-	var packed := load(CUSTOMIZER_SCENE) as PackedScene
-	if packed == null:
-		return
-	_close_customizer_overlay()
-	_menu_card.visible = false
-	_controls_card.visible = false
-	if is_instance_valid(_settings_card):
-		_settings_card.visible = false
-	if is_instance_valid(_explore_debug_card):
-		_explore_debug_card.visible = false
+	var want_trooper := _is_live_player_trooper()
+	var preload_paths := SceneTransition.get_customizer_preload_paths(want_trooper)
+	SceneTransition.run_with_overlay(
+		"CHARACTER CUSTOMIZER",
+		"Loading 3D Armory Studio...",
+		func():
+			if not is_inside_tree():
+				return
+			var packed := load(CUSTOMIZER_SCENE) as PackedScene
+			if packed == null:
+				return
+			_close_customizer_overlay()
+			_menu_card.visible = false
+			_controls_card.visible = false
+			if is_instance_valid(_settings_card):
+				_settings_card.visible = false
+			if is_instance_valid(_explore_debug_card):
+				_explore_debug_card.visible = false
 
-	_customizer_overlay = packed.instantiate() as Control
-	_customizer_overlay.process_mode = Node.PROCESS_MODE_ALWAYS
-	if "embedded_mode" in _customizer_overlay:
-		_customizer_overlay.set("embedded_mode", true)
-	if _customizer_overlay.has_method("set_mode") and _is_live_player_trooper():
-		_customizer_overlay.call("set_mode", "trooper")
-	if _customizer_overlay.has_signal("closed"):
-		_customizer_overlay.connect("closed", _on_customizer_closed)
-	_backdrop.add_child(_customizer_overlay)
+			_customizer_overlay = packed.instantiate() as Control
+			_customizer_overlay.process_mode = Node.PROCESS_MODE_ALWAYS
+			if "embedded_mode" in _customizer_overlay:
+				_customizer_overlay.set("embedded_mode", true)
+			if _customizer_overlay.has_method("set_mode") and want_trooper:
+				_customizer_overlay.call("set_mode", "trooper")
+			if _customizer_overlay.has_signal("closed"):
+				_customizer_overlay.connect("closed", _on_customizer_closed)
+			_backdrop.add_child(_customizer_overlay),
+		preload_paths
+	)
 
 
 func _is_live_player_trooper() -> bool:
@@ -1122,9 +1132,11 @@ func _close_customizer_overlay() -> void:
 
 
 func _on_main_menu_pressed() -> void:
+	if SceneTransition.is_transitioning():
+		return
 	get_tree().paused = false
 	NetworkManager.close_session()
-	get_tree().change_scene_to_file(MAIN_MENU_SCENE)
+	SceneTransition.transition_to_scene(MAIN_MENU_SCENE, "MAIN MENU", "Returning to Coruscant...")
 
 
 func _on_quit_pressed() -> void:

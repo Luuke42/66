@@ -245,6 +245,20 @@ func _ready() -> void:
 		_status_label.text = NetworkManager.last_disconnect_reason
 
 	_show_menu_page("root")
+	_schedule_customizer_prewarm()
+
+
+func _schedule_customizer_prewarm() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	tree.create_timer(0.35).timeout.connect(func():
+		if not is_inside_tree() or SceneTransition.is_transitioning():
+			return
+		SceneTransition.queue_background_prewarm(SceneTransition.get_customizer_preload_paths(true))
+	)
 
 
 func _exit_tree() -> void:
@@ -820,6 +834,18 @@ func _show_menu_page(page: String) -> void:
 		_page_choose_side.visible = (page == "choose_side")
 	if is_instance_valid(_page_options):
 		_page_options.visible = (page == "options")
+	if DisplayServer.get_name() != "headless" and is_inside_tree():
+		var active_page: Control = _page_root
+		if page == "play_mode":
+			active_page = _page_play_mode
+		elif page == "choose_side":
+			active_page = _page_choose_side
+		elif page == "options":
+			active_page = _page_options
+		if is_instance_valid(active_page):
+			active_page.modulate.a = 0.0
+			var tw := create_tween()
+			tw.tween_property(active_page, "modulate:a", 1.0, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	if page == "choose_side":
 		if is_instance_valid(_lbl_choose_side_header):
 			var mode_lbl := "SINGLEPLAYER" if _selected_play_mode == "single" else ("MULTIPLAYER" if _selected_play_mode == "multi" else "EXPLORE SANDBOX")
@@ -1297,8 +1323,15 @@ func _on_play_trooper_pressed() -> void:
 
 
 func _on_customize_pressed() -> void:
+	if SceneTransition.is_transitioning():
+		return
 	AudioManager.play_2d("flashlight_click", -8.0)
-	get_tree().change_scene_to_file(CUSTOMIZER_SCENE)
+	SceneTransition.transition_to_scene(
+		CUSTOMIZER_SCENE,
+		"CHARACTER ARCHIVES",
+		"Loading 3D Jedi & 501st Armory...",
+		SceneTransition.get_customizer_preload_paths(false)
+	)
 
 
 func _on_host_pressed() -> void:
@@ -1991,11 +2024,19 @@ func _refresh_team_toggles() -> void:
 
 
 func _launch_arena() -> void:
+	if SceneTransition.is_transitioning():
+		return
 	AudioManager.play_2d("saber_ignite", -8.0)
 	var target_scene := MapRegistry.get_scene_path(GameConfig.active_map_id)
 	if not ResourceLoader.exists(target_scene):
 		target_scene = TEMPLE_ARENA_SCENE
-	get_tree().change_scene_to_file(target_scene)
+	var meta: Dictionary = SceneTransition.get_map_transition_meta(GameConfig.active_map_id)
+	SceneTransition.transition_to_scene(
+		target_scene,
+		str(meta.get("title", "DEPLOYING")),
+		str(meta.get("subtitle", "Loading arena...")),
+		meta.get("preloads", PackedStringArray()) as PackedStringArray
+	)
 
 
 func _parse_port() -> int:

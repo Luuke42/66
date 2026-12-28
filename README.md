@@ -2,7 +2,14 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.36.0`
+**Current Version:** `1.37.0`
+
+## Highlights in `v1.37.0`
+
+- **Smooth Async Menu & Level Loading System + Silent Background Prewarming (`scene_transition.gd`, `main_menu.gd`, `pause_menu.gd`, `jedi_customizer.gd`, `hud.gd`, `network_manager.gd`, `temple_level.gd`):**
+  - Added the global **`SceneTransition`** autoload (`CanvasLayer` 128, `PROCESS_MODE_ALWAYS`) featuring an Episode III glass loading overlay with an animated dual-arc Coruscant Gold/Cyan spinner, real threaded progress bar (`ResourceLoader.load_threaded_request`), and context-aware theater/menu headers (`CHARACTER ARCHIVES`, `CHARACTER CUSTOMIZER`, `CORUSCANT — JEDI TEMPLE`, `VENATOR-CLASS STAR DESTROYER`, `MAIN MENU`).
+  - Wired every scene & heavy UI transition across Main Menu (`CUSTOMIZE`, Singleplayer/Multiplayer/Explore deployment), Pause Menu (`Customize Appearance` embedded overlay & `Return to Main Menu` — animating cleanly even while paused), Customizer (`Save`/`Back`), Match-End HUD, and ENet Multiplayer rematches/map syncs so no transition ever freezes silently.
+  - Added silent **worker-thread background prewarming** (`SceneTransition.queue_background_prewarm`) on the Main Menu and inside the Character Customizer (pre-decoding the player's active Jedi body/head/hair/hood GLBs, Clone Trooper GLB, DC-15S, Dais, Kyber Crystal, and animation libraries one-by-one at zero frame-rate cost), skipped redundant `PreviewAnimPlayer` animation retargeting on repeat clicks, added subtle `0.11 s` Main Menu page fade transitions, and added an inline `PreviewLoadingPill` for cold Customizer tab switches.
 
 ## Highlights in `v1.36.0`
 

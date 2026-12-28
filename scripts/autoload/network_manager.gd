@@ -292,10 +292,11 @@ func _resolve_active_arena_scene(map_id: String = "") -> String:
 ## Autoload reliable rematch reload so HUD destruction never drops the RPC.
 func broadcast_rematch() -> void:
 	var scene_path := _resolve_active_arena_scene(GameConfig.active_map_id)
+	var meta: Dictionary = SceneTransition.get_map_transition_meta(GameConfig.active_map_id)
 	if not is_online:
 		GameConfig.clear_gameplay_input_blocks()
 		get_tree().paused = false
-		get_tree().change_scene_to_file(scene_path)
+		SceneTransition.transition_to_scene(scene_path, str(meta.get("title", "REDEPLOYING")), "Restarting match...", meta.get("preloads", PackedStringArray()) as PackedStringArray)
 		return
 	if not multiplayer.is_server():
 		return
@@ -304,7 +305,7 @@ func broadcast_rematch() -> void:
 	await get_tree().process_frame
 	GameConfig.clear_gameplay_input_blocks()
 	get_tree().paused = false
-	get_tree().change_scene_to_file(scene_path)
+	SceneTransition.transition_to_scene(scene_path, str(meta.get("title", "REDEPLOYING")), "Restarting match...", meta.get("preloads", PackedStringArray()) as PackedStringArray)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -316,7 +317,9 @@ func _rpc_reload_arena(map_id: String) -> void:
 		host_map_id = map_id
 	GameConfig.clear_gameplay_input_blocks()
 	get_tree().paused = false
-	get_tree().change_scene_to_file(_resolve_active_arena_scene(GameConfig.active_map_id))
+	var target_path := _resolve_active_arena_scene(GameConfig.active_map_id)
+	var meta: Dictionary = SceneTransition.get_map_transition_meta(GameConfig.active_map_id)
+	SceneTransition.transition_to_scene(target_path, str(meta.get("title", "REDEPLOYING")), "Syncing with Host...", meta.get("preloads", PackedStringArray()) as PackedStringArray)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -339,7 +342,8 @@ func _rpc_sync_host_map(map_id: String) -> void:
 	if changed and cur != null and cur.is_in_group("temple_level"):
 		var want_path := _resolve_active_arena_scene(map_id)
 		if cur.scene_file_path != want_path:
-			get_tree().change_scene_to_file(want_path)
+			var meta: Dictionary = SceneTransition.get_map_transition_meta(map_id)
+			SceneTransition.transition_to_scene(want_path, str(meta.get("title", "SYNCING MAP")), "Matching Host theater...", meta.get("preloads", PackedStringArray()) as PackedStringArray)
 
 
 func _on_peer_connected(id: int) -> void:
