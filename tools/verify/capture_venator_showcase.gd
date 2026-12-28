@@ -27,8 +27,18 @@ func _run() -> void:
 	if lvl.has_method("_stop_cinematic_intro"):
 		lvl.call("_stop_cinematic_intro")
 
-	for _i in 24:
+	for _i in 36:
 		await process_frame
+	# Trigger live bow turbolaser salvo & distant flak right in front of the Bridge Viewport so the
+	# live Vulkan showcase captures the orbital battle in action!
+	if lvl.has_method("_fire_space_turbolaser"):
+		lvl.call("_fire_space_turbolaser", Vector3(-18.0, 7.6, -98.0), Vector3(0.22, 0.16, -1.0).normalized(), 85.0, true, 3.0)
+		lvl.call("_fire_space_turbolaser", Vector3( 18.0, 7.6, -112.0), Vector3(-0.24, 0.18, -1.0).normalized(), 85.0, true, 3.0)
+		lvl.call("_fire_space_turbolaser", Vector3(-76.0, 26.0, -225.0), Vector3(1.0, 0.08, 0.12).normalized(), 75.0, false, 3.0)
+		lvl.call("_fire_space_turbolaser", Vector3( 35.0, 26.0, 195.0), Vector3(-0.9, -0.06, -0.15).normalized(), 70.0, false, 3.0)
+	if lvl.has_method("_spawn_space_flak"):
+		lvl.call("_spawn_space_flak", Vector3(-28.0, 24.0, -175.0), 10.5)
+		lvl.call("_spawn_space_flak", Vector3( 42.0, 22.0, -190.0), 9.5)
 
 	# Hide HUD overlay for pure clean architectural/action verification shots
 	var hud := lvl.get_node_or_null("HUD") as CanvasLayer
@@ -44,11 +54,11 @@ func _run() -> void:
 
 	var shots := [
 		{"name": "01_main_hangar_magcon.png",  "pos": Vector3(-16.5, 4.2, -14.5), "look": Vector3(2.0, 5.2, 24.0)},
-		{"name": "02_command_bridge_pits.png", "pos": Vector3(-10.5, 8.2, -37.5), "look": Vector3(0.0, 6.2, -64.0)},
+		{"name": "02_command_bridge_pits.png", "pos": Vector3(-4.2, 7.8, -50.8),  "look": Vector3(0.0, 6.9, -68.0)},
 		{"name": "03_hyperdrive_reactor.png",  "pos": Vector3(31.5, 6.8, -14.5),  "look": Vector3(46.0, 6.2, 0.0)},
-		{"name": "04_corridors_medbay.png",    "pos": Vector3(-50.8, 2.1, -13.8), "look": Vector3(-59.0, 1.7, -9.5)},
-		{"name": "05_detention_brig.png",      "pos": Vector3(-46.5, 2.2, 1.5),   "look": Vector3(-55.0, 1.8, 12.5)},
-		{"name": "06_hangar_upper_catwalk.png","pos": Vector3(23.5, 7.6, 12.0),   "look": Vector3(-4.0, 2.2, -10.0)},
+		{"name": "04_corridors_medbay.png",    "pos": Vector3(-50.6, 2.2, -11.4), "look": Vector3(-58.2, 1.6, -12.6)},
+		{"name": "05_detention_brig.png",      "pos": Vector3(-50.5, 2.2, 6.5),   "look": Vector3(-58.0, 1.9, 13.0)},
+		{"name": "06_hangar_upper_catwalk.png","pos": Vector3(-16.2, 4.4, -10.8), "look": Vector3(-9.5, 3.8, -21.0)},
 	]
 
 	for sh in shots:

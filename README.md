@@ -2,7 +2,19 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.34.0`
+**Current Version:** `1.35.0`
+
+## Highlights in `v1.35.0`
+
+- **Venator Star Destroyer Living Space Battle, Tactical Ship Systems, Visual Storytelling & Multi-Deck Escalation (Packages 1–4 — `venator_level.gd`, `venator_tactical_system.gd`, `build_venator_map.py`, `venator_magcon_shield.gdshader`):**
+  - **Package 1 — Live Orbital Space Battle Outside Bridge & Mag-Con Shield:** In Battle & *Deck Lockdown* Siege, the Venator's 8 bow DBY-827 heavy turbolasers fire synchronized blue-green twin plasma salvos across the red forward hull, flanking Sister Venators exchange distant red/blue broadsides with fiery radial ILM flak starbursts outside both the 5-bay Command Bridge viewport and Aft Mag-Con Shield, ARC-170/Vulture Droid tracers streak past in orbit, and periodic distant capital-ship hull impacts deliver subtle low-frequency rumble & camera tremor (respecting Reduced Camera Shake; Explore mode stays serene).
+  - **Package 2 — Interactive `VenatorTacticalSystem` (+ Physical VR Hand-Tap Support):**
+    - **Mag-Con Decompression Vent Console (Main Hangar):** Drops the Mag-Con containment field for `4.5 s` with shimmering amber-cyan shader flicker, klaxon warning, rushing decompression airflow streaks, and vacuum suction pulling fighters and loose crates toward the open space portal (safely arrested at the barrier).
+    - **Hyperdrive Reactor Overload & Blackout Console (Reactor Hall):** Alternates an `18 s` Ship Wing Power Blackout (dimming Hangar & Corridors to crimson emergency lighting and auto-switching AI Clone flashlights ON) and an expanding luminous cyan **Cherenkov Core Surge** shockwave around the 18.5 m reactor pylon.
+    - **3 Functional Clone Medbay Bacta Healing Pods:** Usable by both Jedi and Clone Troopers (`E`/`R1` or direct VR hand-tap) for `+40 HP` healing mist bursts (`20 s` per-pod cooldown with glowing aqua-green ready / amber recharge floor rings).
+    - **Detention Block Laser-Cell Override Console:** Live toggles all 4 crimson laser holding cell barriers (laser bars, shimmering scanline energy curtains & colliders) OPEN ↔ LOCKED.
+  - **Package 3 — 3D Bridge Fleet Hologram, Medbay/Brig Polish, Moving Crane & Battle Wear:** Upgraded the Command Bridge centerpiece to a translucent **3D holographic Venator-Class Star Destroyer** with escort cruisers that reacts to Jedi Force Push spin & lightsaber glitch; rebuilt Clone Medbay alcoves with framed frosted clinical aqua-glass mullions + sculpted Republic Surgical Exam Bed & Overhead Bio-Scanner Arm; added chrome top/bottom Detention laser emitter sockets & scanline red forcefields; mounted diegetic color-coded Republic sector signage plaques above all 11 doorways; and added a gliding Overhead Hangar Gantry Crane Trolley, soft radial vapor coolant steam wisps, hangar hydraulic oil sheen, and Battle-only scorch decals.
+  - **Package 4 — 3-Phase Order 66 Escalation, Express Repulsorlift, Walk-Through LAAT/i & Living Astromechs:** Added continuous `0.0 → 1.0` *Order 66* alert escalation ramping crimson alert strobes, Cherenkov reactor overdrive & orbital battle tempo across *Deck Lockdown* phases; added a glowing cyan **Express Repulsorlift Column** in front of the North Hangar Gallery lifting fighters swiftly onto the `Y = 5.4 m` Command Bridge entrance; split parked 501st LAAT/i Gunship colliders so fighters can walk straight through their open side-door troop cabins; added pulsing standby cockpit avionics to parked Eta-2 Interceptors; and wired full living interactive `TempleAstromech` behavior across the Venator's R2 units.
 
 ## Highlights in `v1.34.0`
 

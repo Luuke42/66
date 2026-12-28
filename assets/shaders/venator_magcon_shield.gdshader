@@ -9,6 +9,7 @@ uniform float hex_scale = 28.0;
 uniform float shimmer_speed = 1.65;
 uniform float base_alpha = 0.055;
 uniform float rim_boost = 1.25;
+uniform float vent_flicker : hint_range(0.0, 1.0) = 0.0;
 
 float hex_dist(vec2 p) {
 	p = abs(p);
@@ -38,8 +39,13 @@ void fragment() {
 	float frame_glow = smoothstep(0.76, 1.0, oct_dist);
 	float fresnel = pow(1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), 2.8);
 
-	float pattern = base_alpha * (0.72 + 0.28 * wave) + hex_grid * (0.065 + 0.055 * ripple) + frame_glow * 0.52 + fresnel * 0.14;
-	vec3 col = mix(shield_color.rgb, rim_color.rgb, clamp(frame_glow * 0.78 + hex_grid * 0.40, 0.0, 1.0));
-	ALBEDO = col * (0.95 + frame_glow * rim_boost + hex_grid * 0.45);
-	ALPHA = clamp(pattern, 0.0, 0.85);
+	// Decompression vent mode: sputters open across the center while emitters arc amber-cyan at the perimeter!
+	float vent_stutter = 0.25 + 0.75 * step(0.45, fract(sin(floor(TIME * 22.0) * 12.9898 + uv.y * 4.0) * 43758.5453));
+	float center_mask = mix(1.0, smoothstep(0.55, 0.92, oct_dist) * vent_stutter, vent_flicker);
+	vec3 vent_col = mix(rim_color.rgb, vec3(1.0, 0.55, 0.22), vent_flicker * frame_glow * 0.55);
+
+	float pattern = (base_alpha * (0.72 + 0.28 * wave) + hex_grid * (0.065 + 0.055 * ripple) + fresnel * 0.14) * center_mask + frame_glow * (0.52 + 0.25 * vent_flicker * vent_stutter);
+	vec3 col = mix(shield_color.rgb, vent_col, clamp(frame_glow * 0.78 + hex_grid * 0.40, 0.0, 1.0));
+	ALBEDO = col * (0.95 + frame_glow * (rim_boost + vent_flicker * 0.9) + hex_grid * 0.45);
+	ALPHA = clamp(pattern, 0.0, 0.88);
 }

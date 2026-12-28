@@ -819,6 +819,25 @@ def build_venator_materials(tex: VenatorTextureLibrary) -> dict[str, bpy.types.M
             roughness=0.06,
             metallic=0.88,
         ),
+        "medbay_frosted_glass": make_pbr_material(
+            "Mat_VenMedbayFrostedGlass",
+            base_color=(0.62, 0.84, 0.90, 1.0),
+            roughness=0.22,
+            metallic=0.04,
+            emission_color=(0.36, 0.72, 0.82, 1.0),
+            emission_strength=1.45,
+        ),
+        "detention_laser_field": make_pbr_material(
+            "Mat_VenDetentionLaserField",
+            base_color=(1.0, 0.14, 0.10, 1.0),
+            roughness=0.10,
+            metallic=0.0,
+            emission_color=(1.0, 0.12, 0.08, 1.0),
+            emission_strength=2.4,
+            alpha_blend=True,
+            alpha_value=0.16,
+            double_sided=True,
+        ),
         "collider": make_pbr_material("Mat_InvisibleCollider", invisible_collider=True),
     }
 
@@ -845,6 +864,8 @@ PALETTE_KEYS = [
     "crane_yellow",        # 18
     "dark_pit_pool",       # 19
     "light_engine_blue",   # 20
+    "medbay_frosted_glass", # 21
+    "detention_laser_field", # 22
 ]
 
 M_GUNMETAL = 0
@@ -868,6 +889,8 @@ M_CHROME = 17
 M_CRANE = 18
 M_PITPOOL = 19
 M_LENGINE = 20
+M_MEDGLASS = 21
+M_DETFIELD = 22
 
 
 def palette_list(mats: dict[str, bpy.types.Material]) -> list[bpy.types.Material]:
@@ -1253,7 +1276,13 @@ def add_portal_frame(
         if crimson_header:
             add_gbox(bm_vis, d0 - 0.11, d1 + 0.11, yb + hdr_h - 0.18, yb + hdr_h + 0.06, ua, ub, mat_idx=M_CRIMSON, bevel=0.03)
         mid_u = (ua + ub) * 0.5
-        add_gbox(bm_vis, d0 - 0.14, d1 + 0.14, yb + 0.10, yb + 0.24, mid_u - 0.70, mid_u + 0.70, mat_idx=light_mat)
+        # Diegetic Republic Sector Signage Lintel Plaque (chrome brackets + segmented sector light pips)
+        add_gbox(bm_vis, d0 - 0.13, d1 + 0.13, yb + 0.06, yb + 0.31, mid_u - 1.24, mid_u + 1.24, mat_idx=M_CONDUIT, bevel=0.025)
+        add_gbox(bm_vis, d0 - 0.15, d1 + 0.15, yb + 0.04, yb + 0.33, mid_u - 1.32, mid_u - 1.20, mat_idx=M_CHROME, bevel=0.015)
+        add_gbox(bm_vis, d0 - 0.15, d1 + 0.15, yb + 0.04, yb + 0.33, mid_u + 1.20, mid_u + 1.32, mat_idx=M_CHROME, bevel=0.015)
+        add_gbox(bm_vis, d0 - 0.16, d1 + 0.16, yb + 0.12, yb + 0.25, mid_u - 0.72, mid_u + 0.72, mat_idx=light_mat)
+        for pip_off in (-1.04, -0.88, +0.88, +1.04):
+            add_gbox(bm_vis, d0 - 0.16, d1 + 0.16, yb + 0.13, yb + 0.24, mid_u + pip_off - 0.055, mid_u + pip_off + 0.055, mat_idx=light_mat)
         add_gbox(bm_vis, d0, d1, ya - 0.02, ya + 0.012, ua, ub, mat_idx=M_CHROME)
     else:
         add_gbox(bm_vis, ua - jamb_w, ua, ya, yb + hdr_h, d0, d1, mat_idx=M_DARK_RIB, bevel=0.06)
@@ -1262,7 +1291,13 @@ def add_portal_frame(
         if crimson_header:
             add_gbox(bm_vis, ua, ub, yb + hdr_h - 0.18, yb + hdr_h + 0.06, d0 - 0.11, d1 + 0.11, mat_idx=M_CRIMSON, bevel=0.03)
         mid_u = (ua + ub) * 0.5
-        add_gbox(bm_vis, mid_u - 0.70, mid_u + 0.70, yb + 0.10, yb + 0.24, d0 - 0.14, d1 + 0.14, mat_idx=light_mat)
+        # Diegetic Republic Sector Signage Lintel Plaque (chrome brackets + segmented sector light pips)
+        add_gbox(bm_vis, mid_u - 1.24, mid_u + 1.24, yb + 0.06, yb + 0.31, d0 - 0.13, d1 + 0.13, mat_idx=M_CONDUIT, bevel=0.025)
+        add_gbox(bm_vis, mid_u - 1.32, mid_u - 1.20, yb + 0.04, yb + 0.33, d0 - 0.15, d1 + 0.15, mat_idx=M_CHROME, bevel=0.015)
+        add_gbox(bm_vis, mid_u + 1.20, mid_u + 1.32, yb + 0.04, yb + 0.33, d0 - 0.15, d1 + 0.15, mat_idx=M_CHROME, bevel=0.015)
+        add_gbox(bm_vis, mid_u - 0.72, mid_u + 0.72, yb + 0.12, yb + 0.25, d0 - 0.16, d1 + 0.16, mat_idx=light_mat)
+        for pip_off in (-1.04, -0.88, +0.88, +1.04):
+            add_gbox(bm_vis, mid_u + pip_off - 0.055, mid_u + pip_off + 0.055, yb + 0.13, yb + 0.24, d0 - 0.16, d1 + 0.16, mat_idx=light_mat)
         add_gbox(bm_vis, ua, ub, ya - 0.02, ya + 0.012, d0, d1, mat_idx=M_CHROME)
 
 
@@ -2660,7 +2695,7 @@ def build_corridors_medbay(tex: VenatorTextureLibrary) -> tuple[float, int]:
     add_gbox(bm_walls, -47.3, -45.7, 3.68, 3.84, +19.52, +19.66, mat_idx=M_LRED)
 
     # Portal Frames along Spine junctions! (Red indicator bar above Medbay lintel matching Ref Bottom-Right!)
-    add_portal_frame(bm_walls, "X", -49.2, -12.2, -7.8, 0.0, 4.0, light_mat=M_LRED)
+    add_portal_frame(bm_walls, "X", -49.2, -12.2, -7.8, 0.0, 4.0, light_mat=M_LCYAN)
     add_portal_frame(bm_walls, "X", -49.2, +9.8, +14.2, 0.0, 4.0, light_mat=M_LRED)
     add_portal_frame(bm_walls, "X", -43.8, +12.0, +16.0, 0.0, 4.2, light_mat=M_LAMBER)
 
@@ -2734,11 +2769,37 @@ def build_corridors_medbay(tex: VenatorTextureLibrary) -> tuple[float, int]:
             add_gbox(bm_walls, sx - 1.15, sx + 1.15, 1.55, 2.75, mz - 0.14, mz + 0.14, mat_idx=M_DARK_RIB, bevel=0.03)
             sf_m = add_gbox(bm_walls, sx - 1.02, sx + 1.02, 1.66, 2.64, mz + fdir * 0.12, mz + fdir * 0.18, mat_idx=M_SCREEN)
             screen_faces.extend(sf_m)
+    # Segmented Frosted Clinical Aqua-Glass Medbay Backlit Alcoves behind the 3 Bacta Pods (zero white blowout!)
     for bz in (-14.0, -10.0, -6.0):
-        add_gbox(bm_walls, -62.05, -61.82, 0.3, 4.2, bz - 1.4, bz + 1.4, mat_idx=M_DARK_RIB, bevel=0.03)
-        add_gbox(bm_walls, -61.86, -61.76, 0.5, 4.0, bz - 1.0, bz + 1.0, mat_idx=M_LCYAN)
+        add_gbox(bm_walls, -62.05, -61.82, 0.28, 4.22, bz - 1.44, bz + 1.44, mat_idx=M_DARK_RIB, bevel=0.035)
+        add_gbox(bm_walls, -61.88, -61.78, 0.44, 4.06, bz - 1.16, bz + 1.16, mat_idx=M_MEDGLASS)
+        # Brushed steel clinical grid mullions across frosted glass
+        for mh in (1.42, 2.38, 3.30):
+            add_gbox(bm_walls, -61.86, -61.73, mh - 0.035, mh + 0.035, bz - 1.18, bz + 1.18, mat_idx=M_CHROME, bevel=0.008)
+        for mv in (-0.42, +0.42):
+            add_gbox(bm_walls, -61.86, -61.74, 0.44, 4.06, bz + mv - 0.03, bz + mv + 0.03, mat_idx=M_DARK_RIB, bevel=0.008)
+        # Subtle vertical aqua-cyan edge accent strips along left/right frame jambs
+        for edge_z in (-1.26, +1.26):
+            add_gbox(bm_walls, -61.84, -61.75, 0.52, 3.98, bz + edge_z - 0.04, bz + edge_z + 0.04, mat_idx=M_LCYAN)
+
+    # Republic Medbay Surgical Exam Table & Overhead Bio-Scanner Arch (North-Center bay, clear of spawn & doorway!)
+    tx_m, tz_m = -54.2, -15.35
+    add_gcyl(bm_walls, (tx_m, 0.0, tz_m), (tx_m, 0.14, tz_m), 0.72, 0.66, segments=24, mat_idx=M_DARK_RIB)
+    add_gcyl(bm_walls, (tx_m, 0.14, tz_m), (tx_m, 0.76, tz_m), 0.34, 0.28, segments=24, mat_idx=M_CHROME)
+    add_gbox(bm_walls, tx_m - 1.15, tx_m + 1.15, 0.76, 0.94, tz_m - 0.48, tz_m + 0.48, mat_idx=M_DARK_RIB, bevel=0.04)
+    add_gbox(bm_walls, tx_m - 1.06, tx_m + 1.06, 0.93, 1.04, tz_m - 0.42, tz_m + 0.42, mat_idx=M_MEDWHITE, bevel=0.03)
+    add_gbox(bm_walls, tx_m - 1.08, tx_m + 1.08, 0.84, 0.89, tz_m + 0.47, tz_m + 0.51, mat_idx=M_LCYAN)
+    add_gbox(bm_walls_col, tx_m - 1.18, tx_m + 1.18, 0.0, 1.08, tz_m - 0.52, tz_m + 0.52, mat_idx=0)
+    # Articulated overhead medical scanner ring arm
+    add_gcyl(bm_walls, (tx_m - 0.92, 0.94, tz_m - 0.44), (tx_m - 0.92, 2.08, tz_m - 0.44), 0.08, 0.06, segments=16, mat_idx=M_CHROME)
+    add_gbox(bm_walls, tx_m - 0.96, tx_m + 0.36, 2.02, 2.16, tz_m - 0.48, tz_m + 0.06, mat_idx=M_DARK_RIB, bevel=0.025)
+    add_gcyl(bm_walls, (tx_m + 0.10, 1.94, tz_m), (tx_m + 0.10, 2.08, tz_m), 0.46, 0.40, segments=24, mat_idx=M_CHROME)
+    add_gcyl(bm_walls, (tx_m + 0.10, 1.90, tz_m), (tx_m + 0.10, 1.96, tz_m), 0.34, 0.34, segments=24, mat_idx=M_MEDGLASS)
 
     # --- F. Detention Block / Brig (X in [-62.0, -49.0], Z in [+4.0, +20.0], ceiling Y = 5.2 m) ---
+    bm_det_bars = bmesh.new()
+    bm_det_field = bmesh.new()
+    bm_det_col = bmesh.new()
     add_gwall_with_openings(bm_walls, bm_walls_col, "X", -62.55, -62.0, +4.0, +20.0, 0.0, 5.2, mat_idx=M_DARK_RIB)
     add_gwall_with_openings(bm_walls, bm_walls_col, "Z", +3.45, +4.0, -62.55, -49.0, 0.0, 5.2, mat_idx=M_DARK_RIB)
     add_gwall_with_openings(bm_walls, bm_walls_col, "Z", +20.0, +20.55, -62.55, -49.0, 0.0, 5.2, mat_idx=M_DARK_RIB)
@@ -2748,23 +2809,38 @@ def build_corridors_medbay(tex: VenatorTextureLibrary) -> tuple[float, int]:
         add_gbox(bm_walls, -62.0, -58.0, 0.0, 5.2, z_div - 0.35, z_div + 0.35, mat_idx=M_DARK_RIB, bevel=0.04)
         add_gbox(bm_walls_col, -62.0, -58.0, 0.0, 5.2, z_div - 0.35, z_div + 0.35, mat_idx=0)
     for c_z0, c_z1 in ((4.3, 8.85), (9.55, 14.05), (14.75, 19.3)):
-        add_gbox(bm_walls, -61.8, -60.8, 0.0, 0.58, c_z0 + 0.5, c_z1 - 0.5, mat_idx=M_GUNMETAL, bevel=0.03)
-        add_gbox(bm_walls, -58.45, -57.95, 0.0, 0.22, c_z0, c_z1, mat_idx=M_DARK_RIB, bevel=0.02)
-        add_gbox(bm_walls, -58.45, -57.95, 3.85, 5.20, c_z0, c_z1, mat_idx=M_DARK_RIB, bevel=0.04)
-        add_gbox(bm_walls, -58.02, -57.90, 4.05, 4.35, c_z0 + 0.4, c_z1 - 0.4, mat_idx=M_CRIMSON)
+        # Sculpted interior detention cell bench + recessed back-wall status strip
+        add_gbox(bm_walls, -61.85, -60.75, 0.0, 0.56, c_z0 + 0.45, c_z1 - 0.45, mat_idx=M_GUNMETAL, bevel=0.04)
+        add_gbox(bm_walls, -61.82, -60.82, 0.55, 0.62, c_z0 + 0.52, c_z1 - 0.52, mat_idx=M_DARK_RIB, bevel=0.02)
+        add_gbox(bm_walls_col, -61.85, -60.75, 0.0, 0.62, c_z0 + 0.45, c_z1 - 0.45, mat_idx=0)
+        add_gbox(bm_walls, -61.98, -61.90, 2.35, 2.48, c_z0 + 0.9, c_z1 - 0.9, mat_idx=M_CRIMSON)
+        # Floor sill & upper lintel housing
+        add_gbox(bm_walls, -58.48, -57.92, 0.0, 0.22, c_z0, c_z1, mat_idx=M_DARK_RIB, bevel=0.025)
+        add_gbox(bm_walls, -58.48, -57.92, 3.85, 5.20, c_z0, c_z1, mat_idx=M_DARK_RIB, bevel=0.04)
+        add_gbox(bm_walls, -58.02, -57.88, 4.05, 4.35, c_z0 + 0.4, c_z1 - 0.4, mat_idx=M_CRIMSON)
         for k in range(6):
             bz = c_z0 + 0.45 + (c_z1 - c_z0 - 0.90) * (k / 5.0)
-            add_gcyl(bm_walls, (-58.2, 0.22, bz), (-58.2, 3.85, bz), 0.045, 0.045, segments=16, mat_idx=M_LRED)
-        add_gbox(bm_walls_col, -58.35, -58.05, 0.0, 5.2, c_z0, c_z1, mat_idx=0)
+            # Beveled top & bottom emitter sockets (permanent housing)
+            add_gcyl(bm_walls, (-58.2, 0.20, bz), (-58.2, 0.34, bz), 0.11, 0.08, segments=16, mat_idx=M_CHROME)
+            add_gcyl(bm_walls, (-58.2, 3.73, bz), (-58.2, 3.87, bz), 0.08, 0.11, segments=16, mat_idx=M_CHROME)
+            # Toggleable glowing crimson laser bar
+            add_gcyl(bm_det_bars, (-58.2, 0.30, bz), (-58.2, 3.77, bz), 0.045, 0.045, segments=16, mat_idx=0)
+        # Toggleable translucent shimmering red energy curtain & cell barrier collider
+        add_gbox(bm_det_field, -58.22, -58.18, 0.28, 3.80, c_z0 + 0.10, c_z1 - 0.10, mat_idx=0)
+        add_gbox(bm_det_col, -58.35, -58.05, 0.0, 5.2, c_z0, c_z1, mat_idx=0)
     add_gbox(bm_walls, -57.0, -56.4, 0.0, 5.2, +16.4, +20.0, mat_idx=M_DARK_RIB, bevel=0.04)
     add_gbox(bm_walls, -51.6, -51.0, 0.0, 5.2, +16.4, +20.0, mat_idx=M_DARK_RIB, bevel=0.04)
     add_gbox(bm_walls, -56.5, -51.5, 3.85, 5.2, +16.4, +16.9, mat_idx=M_DARK_RIB, bevel=0.04)
-    add_gbox(bm_walls, -56.5, -51.5, 0.0, 0.22, +16.4, +16.9, mat_idx=M_DARK_RIB, bevel=0.02)
-    add_gbox(bm_walls, -55.8, -52.2, 0.0, 0.58, +18.9, +19.8, mat_idx=M_GUNMETAL, bevel=0.03)
+    add_gbox(bm_walls, -56.5, -51.5, 0.0, 0.22, +16.4, +16.9, mat_idx=M_DARK_RIB, bevel=0.025)
+    add_gbox(bm_walls, -55.8, -52.2, 0.0, 0.56, +18.9, +19.85, mat_idx=M_GUNMETAL, bevel=0.04)
+    add_gbox(bm_walls_col, -55.8, -52.2, 0.0, 0.58, +18.9, +19.85, mat_idx=0)
     for k in range(6):
         bx = -56.0 + 4.0 * (k / 5.0)
-        add_gcyl(bm_walls, (bx, 0.22, +16.65), (bx, 3.85, +16.65), 0.045, 0.045, segments=16, mat_idx=M_LRED)
-    add_gbox(bm_walls_col, -56.6, -51.4, 0.0, 5.2, +16.5, +16.8, mat_idx=0)
+        add_gcyl(bm_walls, (bx, 0.20, +16.65), (bx, 0.34, +16.65), 0.11, 0.08, segments=16, mat_idx=M_CHROME)
+        add_gcyl(bm_walls, (bx, 3.73, +16.65), (bx, 3.87, +16.65), 0.08, 0.11, segments=16, mat_idx=M_CHROME)
+        add_gcyl(bm_det_bars, (bx, 0.30, +16.65), (bx, 3.77, +16.65), 0.045, 0.045, segments=16, mat_idx=0)
+    add_gbox(bm_det_field, -56.35, -51.65, 0.28, 3.80, +16.63, +16.67, mat_idx=0)
+    add_gbox(bm_det_col, -56.6, -51.4, 0.0, 5.2, +16.5, +16.8, mat_idx=0)
 
     add_gbox(bm_walls, -54.4, -52.6, 0.0, 1.12, +9.6, +13.4, mat_idx=M_DARK_RIB, bevel=0.06)
     add_gbox(bm_walls_col, -54.4, -52.6, 0.0, 1.12, +9.6, +13.4, mat_idx=0)
@@ -2817,6 +2893,9 @@ def build_corridors_medbay(tex: VenatorTextureLibrary) -> tuple[float, int]:
     apply_face_fit_uv(bm_walls, screen_faces)
     finalize_bmesh_object("Corridors_Walls_Rooms", bm_walls, materials=plist, smooth_angle_deg=34.0, uv_scale=None)
     finalize_bmesh_object("Corridors_Walls-colonly", bm_walls_col, material=mats["collider"], uv_scale=None, hide_render=True)
+    finalize_bmesh_object("Detention_Laser_Bars", bm_det_bars, material=mats["light_detention_red"], smooth_angle_deg=35.0, uv_scale=0.5)
+    finalize_bmesh_object("Detention_Laser_Field", bm_det_field, material=mats["detention_laser_field"], smooth_angle_deg=35.0, uv_scale=0.5)
+    finalize_bmesh_object("Detention_Laser-colonly", bm_det_col, material=mats["collider"], uv_scale=None, hide_render=True)
 
     return export_glb(ENV_DIR / "venator_corridors_medbay.glb")
 
@@ -3095,7 +3174,7 @@ def build_space_vista(tex: VenatorTextureLibrary) -> tuple[float, int]:
 
 def build_venator_layout_manifest() -> dict:
     return {
-        "version": "1.34.0",
+        "version": "1.35.0",
         "map_name": "Venator-Class Star Destroyer — Main Hangar (Order 66)",
         "map_metrics": {
             "playable_area_m2": 7680,

@@ -1,6 +1,6 @@
 class_name VenatorLevel
 extends TempleLevel
-## Republic Venator-Class Star Destroyer ("Order 66 Fleet Purge") playable theater (v1.34.0).
+## Republic Venator-Class Star Destroyer ("Order 66 Fleet Purge") playable theater (v1.35.0).
 ##
 ## Subclasses TempleLevel cleanly so 100% of combat, AI, VR, ENet Multiplayer, Dismemberment,
 ## Force Powers, 3-Phase Siege ("Deck Lockdown"), Explore Mode, and Audio work seamlessly across:
@@ -8,12 +8,15 @@ extends TempleLevel
 ##   2. Twin-Pit Command Bridge (raised crimson walkway, recessed officer trenches, panoramic bow hull viewport)
 ##   3. Hyperdrive Reactor Hall (multi-tier glowing cyan Cherenkov reactor pylon & 4 radial catwalk bridges)
 ##   4. Angled Gunmetal Corridors, Clone Medbay (Bacta pods), Detention Block (crimson laser cells) & Dark Aux Power
-##   5. Exterior Forward Bow Hull & Orbital Republic Fleet Vista
+##   5. Exterior Forward Bow Hull & Live Orbital Space Battle (firing DBY-827 turbolasers, Sister Venator broadsides)
 
 const VENATOR_LAYOUT_JSON_PATH := "res://assets/environment/venator_layout.json"
 const VENATOR_NAVMESH_PATH := "res://assets/environment/venator_navmesh.tres"
 const VENATOR_SKY_SHADER_PATH := "res://assets/shaders/venator_space_sky.gdshader"
 const VENATOR_MAGCON_SHADER_PATH := "res://assets/shaders/venator_magcon_shield.gdshader"
+const HOLO_SHADER_PATH := "res://assets/shaders/temple_hologram.gdshader"
+const VENATOR_SKYBOX_GLB := "res://assets/environment/venator_skybox.glb"
+const VenatorTacticalSystemScript := preload("res://scripts/world/venator_tactical_system.gd")
 
 const VENATOR_ZONE_GLBS := [
 	{"id": "main_hangar", "path": "res://assets/environment/venator_main_hangar.glb"},
@@ -45,14 +48,56 @@ const VENATOR_LAAT_DROP_ZONES := [
 	},
 ]
 
+const REPULSORLIFT_BASE_POS := Vector3(-10.5, 0.0, -18.3)
+const REPULSORLIFT_TOP_Y := 6.35
+const REPULSORLIFT_RADIUS := 1.65
+
+
+class VenatorHoloProjection extends Node3D:
+	var owner_level: Node = null
+
+	func trigger_force_spin(impulse: float = 1.0, _actor: Node = null) -> void:
+		if owner_level != null and is_instance_valid(owner_level) and owner_level.has_method("trigger_bridge_holo_spin"):
+			owner_level.call("trigger_bridge_holo_spin", impulse)
+
+	func trigger_saber_glitch(_hit_pos: Vector3 = Vector3.ZERO, _actor: Node = null) -> void:
+		if owner_level != null and is_instance_valid(owner_level) and owner_level.has_method("trigger_bridge_holo_glitch"):
+			owner_level.call("trigger_bridge_holo_glitch")
+
 var grand_hall_position: Vector3 = Vector3(0.0, 0.1, 0.0)
 var _venator_root: Node3D = null
+var _venator_tactical_sys: Node3D = null
 var _magcon_shield_mesh: MeshInstance3D = null
 var _reactor_core_lights: Array[OmniLight3D] = []
 var _alert_strobes: Array[SpotLight3D] = []
 var _bridge_holo_root: Node3D = null
+var _bridge_holo_mats: Array[ShaderMaterial] = []
+var _bridge_holo_spin_boost: float = 0.0
+var _bridge_holo_glitch_timer: float = 0.0
 var _venator_time: float = 0.0
 var _venator_reflection_probes: int = 0
+var _venator_escalation: float = 0.0
+
+# Package 1: Live Space Battle pools (zero-GC recycled meshes)
+var _space_bolts: Array[Dictionary] = []
+var _space_flaks: Array[Dictionary] = []
+var _space_fighters: Array[Dictionary] = []
+var _space_salvo_timer: float = 0.8
+var _space_flak_timer: float = 1.6
+var _space_hull_rumble_timer: float = 14.0
+var _space_salvos_fired: int = 0
+
+# Package 3: Overhead Hangar Crane Trolley, Steam & Battle Wear Decals
+var _crane_trolley: Node3D = null
+var _venator_decal_count: int = 0
+var _venator_battle_decal_count: int = 0
+var _venator_steam_count: int = 0
+
+# Package 4: Repulsorlift Column & Eta-2 Standby Avionics
+var _repulsorlift_rings: Array[MeshInstance3D] = []
+var _repulsorlift_active_count: int = 0
+var _eta2_cockpit_lights: Array[OmniLight3D] = []
+var _walkthrough_laat_count: int = 0
 
 
 func _get_map_id() -> String:
@@ -248,6 +293,17 @@ func _spawn_level_specific_features() -> void:
 	_v1280_power_cells.clear()
 	_reactor_core_lights.clear()
 	_alert_strobes.clear()
+	_bridge_holo_mats.clear()
+	_repulsorlift_rings.clear()
+	_eta2_cockpit_lights.clear()
+	_space_bolts.clear()
+	_space_flaks.clear()
+	_space_fighters.clear()
+	_venator_decal_count = 0
+	_venator_battle_decal_count = 0
+	_venator_steam_count = 0
+	_walkthrough_laat_count = 0
+	_space_salvos_fired = 0
 
 	var is_battle := not GameConfig.is_explore_mode()
 	var headless := DisplayServer.get_name() == "headless"
@@ -259,8 +315,145 @@ func _spawn_level_specific_features() -> void:
 	_spawn_venator_gantries_and_runway(headless, is_battle)
 	_spawn_venator_bridge_hologram(headless)
 	_spawn_venator_lighting(headless, is_battle)
+	_spawn_venator_space_battle(headless, is_battle)
+	_spawn_venator_steam_and_decals(headless, is_battle)
+	_spawn_venator_repulsorlift(headless)
+	_spawn_venator_tactical_system()
 	_setup_venator_reflection_probes(headless)
 	_setup_venator_acoustic_zones()
+
+
+## Package 4: Override parked hangar ships so the two 501st LAAT/i Gunships have walk-through
+## open troop-bay cabins (nose + tail + roof + wing colliders) and parked Eta-2s pulse standby avionics!
+func _spawn_hangar_ships() -> void:
+	if _hangar_ships.is_empty():
+		return
+	var headless := DisplayServer.get_name() == "headless"
+	var ships_root := _get_or_create_node("HangarShipsRoot", Node3D, _props_root) as Node3D
+	for idx in _hangar_ships.size():
+		var entry: Dictionary = _hangar_ships[idx]
+		var ship_id := str(entry.get("id", "hangar_ship_%d" % idx))
+		var model_id := str(entry.get("model", "eta2_obiwan"))
+		var ship_body := StaticBody3D.new()
+		ship_body.name = ship_id
+		ship_body.collision_layer = 1
+		ship_body.collision_mask = 0
+		ship_body.set_meta("ship_model", model_id)
+		ship_body.set_meta("ship_name", str(entry.get("name", model_id)))
+		ship_body.add_to_group("hangar_ship")
+		ship_body.add_to_group("cover_surface")
+		ships_root.add_child(ship_body)
+
+		var visual_anchor := Node3D.new()
+		visual_anchor.name = "VisualAnchor"
+		ship_body.add_child(visual_anchor)
+
+		var glb_path := "res://assets/environment/props/%s.glb" % model_id
+		var bounds := AABB()
+		if ResourceLoader.exists(glb_path):
+			var packed := load(glb_path) as PackedScene
+			if packed != null:
+				var mesh_inst := packed.instantiate() as Node3D
+				if mesh_inst != null:
+					visual_anchor.add_child(mesh_inst)
+					bounds = _compute_hierarchy_aabb(visual_anchor)
+		if bounds.size.length_squared() < 0.001:
+			var fallback_sz := Vector3(13.0, 5.2, 13.5) if model_id == "laat_gunship" else Vector3(4.67, 2.09, 5.47)
+			bounds = AABB(Vector3(-fallback_sz.x * 0.5, 0.0, -fallback_sz.z * 0.5), fallback_sz)
+		if absf(bounds.position.y) > 0.001:
+			visual_anchor.position.y -= bounds.position.y
+			bounds.position.y = 0.0
+
+		var b_center := bounds.get_center()
+		if model_id == "laat_gunship":
+			# Split LAAT/i hull colliders leaving central troop bay (|local_z| < 1.9 m, Y < 2.4 m) open & walkable!
+			var nose_cs := CollisionShape3D.new()
+			nose_cs.name = "LaatNoseCollider"
+			var nose_box := BoxShape3D.new()
+			nose_box.size = Vector3(bounds.size.x * 0.24, bounds.size.y * 0.65, bounds.size.z * 0.34)
+			nose_cs.shape = nose_box
+			nose_cs.position = Vector3(b_center.x, bounds.size.y * 0.33, b_center.z - bounds.size.z * 0.32)
+			ship_body.add_child(nose_cs)
+
+			var tail_cs := CollisionShape3D.new()
+			tail_cs.name = "LaatTailCollider"
+			var tail_box := BoxShape3D.new()
+			tail_box.size = Vector3(bounds.size.x * 0.24, bounds.size.y * 0.68, bounds.size.z * 0.30)
+			tail_cs.shape = tail_box
+			tail_cs.position = Vector3(b_center.x, bounds.size.y * 0.34, b_center.z + bounds.size.z * 0.34)
+			ship_body.add_child(tail_cs)
+
+			var roof_cs := CollisionShape3D.new()
+			roof_cs.name = "LaatRoofCollider"
+			var roof_box := BoxShape3D.new()
+			roof_box.size = Vector3(bounds.size.x * 0.28, bounds.size.y * 0.38, bounds.size.z * 0.84)
+			roof_cs.shape = roof_box
+			roof_cs.position = Vector3(b_center.x, bounds.size.y * 0.78, b_center.z)
+			ship_body.add_child(roof_cs)
+
+			var wing_cs := CollisionShape3D.new()
+			wing_cs.name = "LaatWingCollider"
+			var wing_box := BoxShape3D.new()
+			wing_box.size = Vector3(bounds.size.x * 0.90, 0.65, bounds.size.z * 0.26)
+			wing_cs.shape = wing_box
+			wing_cs.position = Vector3(b_center.x, bounds.size.y * 0.62, b_center.z + bounds.size.z * 0.04)
+			ship_body.add_child(wing_cs)
+			ship_body.add_to_group("walkthrough_laat")
+			_walkthrough_laat_count += 1
+		else:
+			var fuse_col := CollisionShape3D.new()
+			fuse_col.name = "FuselageCollision"
+			var fuse_box := BoxShape3D.new()
+			fuse_box.size = Vector3(bounds.size.x * 0.42, maxf(0.85, bounds.size.y * 0.92), bounds.size.z * 0.92)
+			fuse_col.shape = fuse_box
+			fuse_col.position = Vector3(b_center.x, bounds.size.y * 0.48, b_center.z)
+			ship_body.add_child(fuse_col)
+
+			var wing_col := CollisionShape3D.new()
+			wing_col.name = "WingDeckCollision"
+			var wing_box := BoxShape3D.new()
+			wing_box.size = Vector3(bounds.size.x * 0.94, maxf(0.65, bounds.size.y * 0.46), bounds.size.z * 0.56)
+			wing_col.shape = wing_box
+			wing_col.position = Vector3(b_center.x, bounds.size.y * 0.52, b_center.z)
+			ship_body.add_child(wing_col)
+
+			if not headless and not _is_quest_mobile:
+				# Gentle standby avionics glow inside parked Eta-2 Jedi Interceptor cockpits
+				var av_lt := OmniLight3D.new()
+				av_lt.name = "Eta2CockpitAvionics"
+				av_lt.light_color = Color(0.26, 0.86, 1.0) if (idx % 2 == 0) else Color(1.0, 0.72, 0.26)
+				av_lt.light_energy = 1.15
+				av_lt.omni_range = 2.6
+				av_lt.shadow_enabled = false
+				av_lt.position = Vector3(b_center.x, bounds.size.y * 0.72, b_center.z)
+				ship_body.add_child(av_lt)
+				_eta2_cockpit_lights.append(av_lt)
+
+		var spawn_pos: Vector3 = entry.get("pos", Vector3.ZERO)
+		var yaw_rad := float(entry.get("yaw", 0.0))
+		ship_body.global_position = spawn_pos
+		ship_body.rotation.y = yaw_rad
+
+		var basis_y := Basis(Vector3.UP, yaw_rad)
+		var standoff_x := maxf(2.4, bounds.size.x * 0.5 + 0.72)
+		var standoff_z := maxf(2.8, bounds.size.z * 0.5 + 0.72)
+		for local_off in [
+			Vector3(standoff_x, 0.0, 0.0),
+			Vector3(-standoff_x, 0.0, 0.0),
+			Vector3(0.0, 0.0, standoff_z),
+			Vector3(0.0, 0.0, -standoff_z),
+		]:
+			_cover_anchors.append(spawn_pos + basis_y * local_off)
+
+
+func _spawn_venator_tactical_system() -> void:
+	if _venator_tactical_sys != null and is_instance_valid(_venator_tactical_sys):
+		_venator_tactical_sys.queue_free()
+	_venator_tactical_sys = VenatorTacticalSystemScript.new() as Node3D
+	_venator_tactical_sys.name = "VenatorTacticalSystem"
+	add_child(_venator_tactical_sys)
+	_venator_tactical_sys.call("setup", self)
+	_v1310_tactical_system = _venator_tactical_sys
 
 
 func _spawn_magcon_shield_and_safety_barrier(headless: bool) -> void:
@@ -356,6 +549,73 @@ func _spawn_venator_gantries_and_runway(headless: bool, is_battle: bool) -> void
 
 	if headless:
 		return
+
+	# Package 3: Animated Overhead Hangar Ceiling Crane Trolley + Suspended Republic Cargo Pod
+	_crane_trolley = Node3D.new()
+	_crane_trolley.name = "VenatorOverheadCraneTrolley"
+	_crane_trolley.position = Vector3(0.0, 17.6, -4.0)
+	var yellow_mat := StandardMaterial3D.new()
+	yellow_mat.albedo_color = Color(0.76, 0.54, 0.12)
+	yellow_mat.metallic = 0.35
+	yellow_mat.roughness = 0.42
+	var steel_mat := StandardMaterial3D.new()
+	steel_mat.albedo_color = Color(0.22, 0.25, 0.29)
+	steel_mat.metallic = 0.82
+	steel_mat.roughness = 0.36
+	var beacon_warn_mat := StandardMaterial3D.new()
+	beacon_warn_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beacon_warn_mat.albedo_color = Color(1.0, 0.64, 0.14)
+	beacon_warn_mat.emission_enabled = true
+	beacon_warn_mat.emission = Color(1.0, 0.58, 0.12)
+	beacon_warn_mat.emission_energy_multiplier = 3.5
+
+	var girder := MeshInstance3D.new()
+	var gm := BoxMesh.new()
+	gm.size = Vector3(17.2, 0.65, 1.15)
+	girder.mesh = gm
+	girder.material_override = yellow_mat
+	_crane_trolley.add_child(girder)
+
+	var carriage := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(2.8, 0.95, 1.6)
+	carriage.mesh = cm
+	carriage.material_override = steel_mat
+	carriage.position = Vector3(0.0, -0.55, 0.0)
+	_crane_trolley.add_child(carriage)
+
+	for sx in [-0.95, 0.95]:
+		var cable := MeshInstance3D.new()
+		var cab_m := CylinderMesh.new()
+		cab_m.top_radius = 0.045
+		cab_m.bottom_radius = 0.045
+		cab_m.height = 3.4
+		cab_m.radial_segments = 12
+		cable.mesh = cab_m
+		cable.material_override = steel_mat
+		cable.position = Vector3(sx, -2.55, 0.0)
+		_crane_trolley.add_child(cable)
+
+		var warn_lamp := MeshInstance3D.new()
+		var wl_m := SphereMesh.new()
+		wl_m.radius = 0.14
+		wl_m.height = 0.28
+		warn_lamp.mesh = wl_m
+		warn_lamp.material_override = beacon_warn_mat
+		warn_lamp.position = Vector3(sx * 7.8, -0.38, 0.0)
+		_crane_trolley.add_child(warn_lamp)
+
+	var cargo_path := "res://assets/environment/props/republic_crate_tall.glb"
+	if ResourceLoader.exists(cargo_path):
+		var cpack := load(cargo_path) as PackedScene
+		if cpack != null:
+			var cinst := cpack.instantiate() as Node3D
+			if cinst != null:
+				cinst.position = Vector3(0.0, -5.2, 0.0)
+				cinst.scale = Vector3(1.5, 1.3, 1.5)
+				_crane_trolley.add_child(cinst)
+	_venator_root.add_child(_crane_trolley)
+
 	# Glowing amber Republic starfighter taxi-lane runway markers leading straight toward the Mag-Con Shield
 	var beacon_mat := StandardMaterial3D.new()
 	beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -407,47 +667,599 @@ func _spawn_venator_gantries_and_runway(headless: bool, is_battle: bool) -> void
 			_venator_root.add_child(spark)
 
 
+## Package 3: True 3D Sculpted Holographic Republic Venator Fleet Projection on the Command Bridge!
+## Responds to Jedi Force Push/Pull (spin boost) and Lightsaber strikes (scanline glitch + sparks).
 func _spawn_venator_bridge_hologram(headless: bool) -> void:
+	var holo_anchor := VenatorHoloProjection.new()
+	holo_anchor.name = "VenatorBridgeFleetHolo"
+	holo_anchor.owner_level = self
+	holo_anchor.position = Vector3(0.0, 5.48, -56.5)
+	holo_anchor.add_to_group("temple_holo_landmark")
+	holo_anchor.add_to_group("venator_bridge_hologram")
+	_venator_root.add_child(holo_anchor)
+
+	# Bind hologram metadata onto the bolted holo-table StaticBody3D so direct melee saber slashes glitch it!
+	for p in _props_root.get_children():
+		if p is StaticBody3D and String(p.name).contains("venator_holo_bridge_table"):
+			p.set_meta("temple_holo_landmark", holo_anchor)
+
+	_bridge_holo_root = Node3D.new()
+	_bridge_holo_root.name = "HoloSpinRotor"
+	_bridge_holo_root.position = Vector3(0.0, 1.24, 0.0)
+	holo_anchor.add_child(_bridge_holo_root)
+
 	if headless:
 		return
-	_bridge_holo_root = Node3D.new()
-	_bridge_holo_root.name = "VenatorBridgeFleetHolo"
-	_bridge_holo_root.position = Vector3(0.0, 6.72, -56.5)
-	_venator_root.add_child(_bridge_holo_root)
 
-	var holo_mat := StandardMaterial3D.new()
-	holo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	holo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	holo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	holo_mat.albedo_color = Color(0.24, 0.82, 1.0, 0.68)
-	holo_mat.emission_enabled = true
-	holo_mat.emission = Color(0.22, 0.78, 1.0)
-	holo_mat.emission_energy_multiplier = 2.6
+	var holo_mat: Material = null
+	if ResourceLoader.exists(HOLO_SHADER_PATH):
+		var sm := ShaderMaterial.new()
+		sm.shader = load(HOLO_SHADER_PATH) as Shader
+		sm.set_shader_parameter("holo_color", Color(0.18, 0.82, 1.0, 1.0))
+		sm.set_shader_parameter("core_color", Color(0.84, 0.98, 1.0, 1.0))
+		sm.set_shader_parameter("emission_boost", 3.4)
+		sm.set_shader_parameter("scanline_density", 95.0)
+		sm.set_shader_parameter("scanline_speed", 2.2)
+		sm.set_shader_parameter("opacity", 0.78)
+		holo_mat = sm
+		_bridge_holo_mats.append(sm)
+	else:
+		var std := StandardMaterial3D.new()
+		std.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		std.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		std.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		std.albedo_color = Color(0.24, 0.84, 1.0, 0.72)
+		holo_mat = std
 
-	# Concentric Republic tactical orbit rings + holographic miniature starship display
-	for ring_spec in [[0.82, 0.015, 0.0], [0.56, 0.014, 0.24], [0.30, 0.012, -0.18]]:
+	# 1. Centerpiece 3D Holographic Miniature Venator-Class Star Destroyer!
+	var flagship_loaded := false
+	if ResourceLoader.exists(VENATOR_SKYBOX_GLB):
+		var vpack := load(VENATOR_SKYBOX_GLB) as PackedScene
+		if vpack != null:
+			var vinst := vpack.instantiate() as Node3D
+			if vinst != null:
+				vinst.name = "HoloVenatorFlagship"
+				_bridge_holo_root.add_child(vinst)
+				var vb := _compute_hierarchy_aabb(vinst)
+				var max_dim := maxf(0.1, maxf(vb.size.x, maxf(vb.size.y, vb.size.z)))
+				var target_scale := 1.42 / max_dim
+				vinst.scale = Vector3.ONE * target_scale
+				vinst.position = Vector3(0.0, 0.14, 0.0)
+				vinst.rotation_degrees = Vector3(8.0, 24.0, -5.0)
+				for mi in vinst.find_children("*", "MeshInstance3D", true, false):
+					var mesh_i := mi as MeshInstance3D
+					mesh_i.material_override = holo_mat
+					mesh_i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				flagship_loaded = true
+
+	if not flagship_loaded:
+		var hull := MeshInstance3D.new()
+		var pm := PrismMesh.new()
+		pm.size = Vector3(0.55, 1.25, 0.16)
+		hull.mesh = pm
+		hull.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+		hull.material_override = holo_mat
+		hull.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_bridge_holo_root.add_child(hull)
+
+	# 2. Two Flanking Escort Cruiser Holograms + Tactical Azimuth Rings
+	var escort_mat: Material = holo_mat
+	if ResourceLoader.exists(HOLO_SHADER_PATH):
+		var esm := ShaderMaterial.new()
+		esm.shader = load(HOLO_SHADER_PATH) as Shader
+		esm.set_shader_parameter("holo_color", Color(0.26, 0.92, 0.88, 1.0))
+		esm.set_shader_parameter("core_color", Color(0.90, 1.0, 1.0, 1.0))
+		esm.set_shader_parameter("emission_boost", 2.8)
+		esm.set_shader_parameter("scanline_density", 110.0)
+		esm.set_shader_parameter("opacity", 0.65)
+		escort_mat = esm
+		_bridge_holo_mats.append(esm)
+
+	for esc_spec in [
+		{"pos": Vector3(-0.62, 0.24, 0.22), "rot": Vector3(6.0, 32.0, -8.0)},
+		{"pos": Vector3( 0.64, 0.08, -0.26), "rot": Vector3(-4.0, 18.0, 6.0)},
+	]:
+		var esc := MeshInstance3D.new()
+		var epm := PrismMesh.new()
+		epm.size = Vector3(0.18, 0.42, 0.06)
+		esc.mesh = epm
+		esc.position = esc_spec["pos"] as Vector3
+		esc.rotation_degrees = (esc_spec["rot"] as Vector3) + Vector3(90.0, 0.0, 0.0)
+		esc.material_override = escort_mat
+		esc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_bridge_holo_root.add_child(esc)
+
+	for ring_spec in [[0.88, 0.012, 0.0], [0.58, 0.010, 0.20]]:
 		var ring_mi := MeshInstance3D.new()
 		var torus := TorusMesh.new()
 		torus.inner_radius = float(ring_spec[0]) - float(ring_spec[1])
 		torus.outer_radius = float(ring_spec[0])
-		torus.rings = 32
-		torus.ring_segments = 12
+		torus.rings = 36
+		torus.ring_segments = 10
 		ring_mi.mesh = torus
 		ring_mi.material_override = holo_mat
 		ring_mi.rotation.x = float(ring_spec[2])
 		ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_bridge_holo_root.add_child(ring_mi)
 
-	var core_orb := MeshInstance3D.new()
-	var sp := SphereMesh.new()
-	sp.radius = 0.16
-	sp.height = 0.32
-	sp.radial_segments = 24
-	sp.rings = 16
-	core_orb.mesh = sp
-	core_orb.material_override = holo_mat
-	core_orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bridge_holo_root.add_child(core_orb)
+
+func trigger_bridge_holo_spin(impulse: float = 1.0) -> void:
+	_bridge_holo_spin_boost = minf(8.5, _bridge_holo_spin_boost + clampf(absf(impulse), 0.4, 2.0) * 4.2)
+	if DisplayServer.get_name() != "headless":
+		VfxManager.spawn_spark_burst(Vector3(0.0, 6.85, -56.5), Color(0.24, 0.88, 1.0), 10, Vector3.UP, 68.0)
+
+
+func trigger_bridge_holo_glitch() -> void:
+	_bridge_holo_glitch_timer = 0.95
+	_bridge_holo_spin_boost = minf(8.5, _bridge_holo_spin_boost + 2.2)
+	if DisplayServer.get_name() != "headless":
+		VfxManager.spawn_spark_burst(Vector3(0.0, 6.85, -56.5), Color(0.84, 0.96, 1.0), 14, Vector3.UP, 74.0)
+
+
+## Package 1: Live Space Battle Outside Bridge Viewport & Aft Mag-Con Shield!
+func _spawn_venator_space_battle(headless: bool, is_battle: bool) -> void:
+	if headless:
+		return
+	var vista_root := Node3D.new()
+	vista_root.name = "VenatorSpaceBattleFX"
+	_venator_root.add_child(vista_root)
+
+	# 1. Turbolaser Bolt Pool (Republic Blue-Green Bow Salvos + Separatist Red Broadsides)
+	var blue_mat := StandardMaterial3D.new()
+	blue_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	blue_mat.albedo_color = Color(0.32, 0.94, 1.0)
+	blue_mat.emission_enabled = true
+	blue_mat.emission = Color(0.24, 0.90, 1.0)
+	blue_mat.emission_energy_multiplier = 6.5
+
+	var red_mat := StandardMaterial3D.new()
+	red_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red_mat.albedo_color = Color(1.0, 0.24, 0.16)
+	red_mat.emission_enabled = true
+	red_mat.emission = Color(1.0, 0.18, 0.12)
+	red_mat.emission_energy_multiplier = 6.5
+
+	var bolt_mesh := BoxMesh.new()
+	bolt_mesh.size = Vector3(0.55, 0.55, 16.0)
+	var bolt_pool_n := 8 if _is_quest_mobile else 18
+	for i in bolt_pool_n:
+		var mi := MeshInstance3D.new()
+		mi.name = "SpaceTurbolaser_%d" % i
+		mi.mesh = bolt_mesh
+		mi.material_override = blue_mat if (i % 2 == 0) else red_mat
+		mi.visible = false
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vista_root.add_child(mi)
+		_space_bolts.append({"node": mi, "vel": Vector3.ZERO, "life": 0.0, "blue_mat": blue_mat, "red_mat": red_mat})
+
+	# 2. Distant Capital-Ship Flak Detonation Blooms (soft radial fiery ILM burst shader — zero flat circles!)
+	var flak_sh := Shader.new()
+	flak_sh.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+uniform float alpha_fade : hint_range(0.0, 1.0) = 1.0;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(vec4(length(MODEL_MATRIX[0].xyz),0,0,0), vec4(0,length(MODEL_MATRIX[1].xyz),0,0), vec4(0,0,length(MODEL_MATRIX[2].xyz),0), vec4(0,0,0,1));
+}
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float rays = 0.72 + 0.28 * sin(ang * 7.0 + TIME * 4.0) * cos(ang * 5.0 - TIME * 3.0);
+	float core = exp(-r * r * 14.0);
+	float halo = exp(-r * r * 3.8) * rays;
+	float mask = clamp(core * 1.4 + halo * 0.75, 0.0, 1.0) * smoothstep(1.0, 0.35, r);
+	vec3 col = mix(vec3(1.0, 0.36, 0.08), vec3(1.0, 0.94, 0.72), clamp(core * 1.35, 0.0, 1.0));
+	ALBEDO = col * (4.6 * mask);
+	ALPHA = mask * alpha_fade;
+}
+"""
+	var flak_mesh := QuadMesh.new()
+	flak_mesh.size = Vector2(2.4, 2.4)
+	var flak_pool_n := 3 if _is_quest_mobile else 6
+	for i in flak_pool_n:
+		var fmi := MeshInstance3D.new()
+		fmi.name = "SpaceFlakBloom_%d" % i
+		fmi.mesh = flak_mesh
+		var fmat := ShaderMaterial.new()
+		fmat.shader = flak_sh
+		fmat.set_shader_parameter("alpha_fade", 1.0)
+		fmi.material_override = fmat
+		fmi.visible = false
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vista_root.add_child(fmi)
+		_space_flaks.append({"node": fmi, "mat": fmat, "t": -1.0, "dur": 0.85, "max_r": 9.0})
+
+	# 3. Orbiting / Streaking ARC-170 & Vulture Droid Starfighter Flybys (both Battle & serene Explore!)
+	var sf_mesh := BoxMesh.new()
+	sf_mesh.size = Vector3(1.1, 0.35, 3.8)
+	var sf_mat := StandardMaterial3D.new()
+	sf_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sf_mat.albedo_color = Color(0.68, 0.92, 1.0)
+	sf_mat.emission_enabled = true
+	sf_mat.emission = Color(0.45, 0.86, 1.0)
+	sf_mat.emission_energy_multiplier = 4.2
+	var sf_n := 4 if _is_quest_mobile else 6
+	for i in sf_n:
+		var smi := MeshInstance3D.new()
+		smi.name = "SpaceStarfighter_%d" % i
+		smi.mesh = sf_mesh
+		smi.material_override = sf_mat
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		vista_root.add_child(smi)
+		var is_aft := (i >= sf_n / 2)
+		_space_fighters.append({
+			"node": smi,
+			"is_aft": is_aft,
+			"phase": float(i) * 1.15,
+			"speed": (0.34 if is_battle else 0.16) + float(i % 3) * 0.06,
+			"alt": 14.0 + float(i % 3) * 10.5,
+			"dist_z": (92.0 + float(i % 3) * 26.0) if is_aft else (-115.0 - float(i % 3) * 28.0),
+		})
+
+
+func _fire_space_turbolaser(start_pos: Vector3, dir: Vector3, speed: float, is_republic_blue: bool, ttl: float = 1.65) -> void:
+	for b in _space_bolts:
+		if float(b["life"]) <= 0.0:
+			var mi := b["node"] as MeshInstance3D
+			mi.global_position = start_pos
+			mi.look_at(start_pos + dir, Vector3.UP)
+			mi.material_override = b["blue_mat"] if is_republic_blue else b["red_mat"]
+			mi.visible = true
+			b["vel"] = dir.normalized() * speed
+			b["life"] = ttl
+			_space_salvos_fired += 1
+			return
+
+
+func _spawn_space_flak(world_pos: Vector3, max_radius: float = 8.5) -> void:
+	for fl in _space_flaks:
+		if float(fl["t"]) < 0.0:
+			var mi := fl["node"] as MeshInstance3D
+			mi.global_position = world_pos
+			mi.scale = Vector3.ONE * 0.8
+			mi.visible = true
+			fl["t"] = 0.0
+			fl["dur"] = _rng.randf_range(0.65, 1.05)
+			fl["max_r"] = max_radius
+			return
+
+
+func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
+	# 1. Always glide distant Republic starfighters across Bridge & Mag-Con orbital sightlines
+	for sf in _space_fighters:
+		var mi := sf["node"] as MeshInstance3D
+		if not is_instance_valid(mi):
+			continue
+		sf["phase"] = float(sf["phase"]) + delta * float(sf["speed"])
+		var ph := float(sf["phase"])
+		var x := sin(ph) * (115.0 if bool(sf["is_aft"]) else 135.0)
+		var y := float(sf["alt"]) + cos(ph * 1.7) * 6.5
+		var z := float(sf["dist_z"]) + cos(ph * 0.8) * 18.0
+		var next_pos := Vector3(x, y, z)
+		var delta_move := next_pos - mi.global_position
+		mi.global_position = next_pos
+		if delta_move.length_squared() > 0.001:
+			mi.look_at(next_pos + delta_move.normalized(), Vector3.UP)
+
+	# 2. Update active turbolaser bolts & flak explosions
+	for b in _space_bolts:
+		var life := float(b["life"])
+		if life <= 0.0:
+			continue
+		life -= delta
+		b["life"] = life
+		var mi := b["node"] as MeshInstance3D
+		if life <= 0.0:
+			mi.visible = false
+		else:
+			mi.global_position += (b["vel"] as Vector3) * delta
+
+	for fl in _space_flaks:
+		var ft := float(fl["t"])
+		if ft < 0.0:
+			continue
+		ft += delta
+		var dur := float(fl["dur"])
+		var mi := fl["node"] as MeshInstance3D
+		if ft >= dur:
+			fl["t"] = -1.0
+			mi.visible = false
+		else:
+			fl["t"] = ft
+			var u := ft / dur
+			var r := lerpf(0.8, float(fl["max_r"]), sin(u * PI * 0.65))
+			mi.scale = Vector3.ONE * r
+			var fmat := fl["mat"] as ShaderMaterial
+			if fmat != null:
+				fmat.set_shader_parameter("alpha_fade", clampf(1.0 - u, 0.0, 1.0))
+
+	if not is_battle:
+		return
+
+	# 3. Fire synchronized Bow DBY-827 heavy turbolaser salvos & Sister Venator broadsides
+	var cadence_scale := lerpf(1.0, 0.48, _venator_escalation)
+	_space_salvo_timer -= delta
+	if _space_salvo_timer <= 0.0:
+		_space_salvo_timer = _rng.randf_range(0.55, 1.25) * cadence_scale
+		var roll := _rng.randf()
+		if roll < 0.52:
+			# Own Venator Bow DBY-827 Dual-Barrel Turret Salvo (visible right outside Command Bridge!)
+			var tz_list := [-92.0, -122.0, -152.0, -182.0]
+			var tz: float = tz_list[_rng.randi() % tz_list.size()]
+			var side := -1.0 if _rng.randf() < 0.5 else 1.0
+			var t_frac := (-63.5 - tz) / (238.0 - 63.5)
+			var ty := 4.95 * (1.0 - t_frac) + 2.35 * t_frac + 2.95
+			var hw := 34.0 * (1.0 - t_frac) + 5.6 * t_frac
+			var tx := side * hw * 0.72
+			var aim_dir := Vector3(-side * _rng.randf_range(0.18, 0.42), _rng.randf_range(0.10, 0.34), -1.0).normalized()
+			_fire_space_turbolaser(Vector3(tx - 0.7, ty, tz - 5.5), aim_dir, 260.0, true, 1.35)
+			_fire_space_turbolaser(Vector3(tx + 0.7, ty, tz - 5.5), aim_dir, 260.0, true, 1.35)
+		elif roll < 0.80:
+			# Flanking Sister Venator Forward Broadsides (Port & Starboard of Bridge Viewport)
+			var from_port := _rng.randf() < 0.5
+			var origin := Vector3(-94.0, 27.0, -242.0) if from_port else Vector3(98.0, 29.0, -236.0)
+			var aim := Vector3(1.0 if from_port else -1.0, _rng.randf_range(-0.18, 0.22), _rng.randf_range(-0.35, 0.35)).normalized()
+			_fire_space_turbolaser(origin + Vector3(0.0, _rng.randf_range(-3.0, 4.0), 0.0), aim, 230.0, _rng.randf() < 0.55, 1.6)
+		else:
+			# Aft Mag-Con Shield Orbital Exchange (Sister Venator 3 at +44, +32, +225)
+			var aft_origin := Vector3(44.0, 32.0, 225.0)
+			var aft_dir := Vector3(_rng.randf_range(-1.0, -0.35), _rng.randf_range(-0.22, 0.18), _rng.randf_range(-0.35, 0.25)).normalized()
+			_fire_space_turbolaser(aft_origin, aft_dir, 220.0, _rng.randf() < 0.5, 1.65)
+
+	# 4. Distant Flak Explosions
+	_space_flak_timer -= delta
+	if _space_flak_timer <= 0.0:
+		_space_flak_timer = _rng.randf_range(1.1, 2.4) * cadence_scale
+		if _rng.randf() < 0.65:
+			_spawn_space_flak(Vector3(_rng.randf_range(-120.0, 120.0), _rng.randf_range(12.0, 56.0), _rng.randf_range(-260.0, -125.0)), _rng.randf_range(5.5, 12.5))
+		else:
+			_spawn_space_flak(Vector3(_rng.randf_range(-85.0, 95.0), _rng.randf_range(10.0, 52.0), _rng.randf_range(115.0, 235.0)), _rng.randf_range(6.0, 13.0))
+
+	# 5. Subtle Capital-Ship Hull Impact Rumble (Battle mode only; respects reduced_camera_shake!)
+	_space_hull_rumble_timer -= delta
+	if _space_hull_rumble_timer <= 0.0:
+		_space_hull_rumble_timer = _rng.randf_range(15.0, 24.0) * lerpf(1.0, 0.68, _venator_escalation)
+		if DisplayServer.get_name() != "headless":
+			AudioManager.play_2d("force_push_release", -20.5, 0.34)
+			if is_instance_valid(_player_node) and _player_node.get("camera_rig") != null:
+				var crig: Node = _player_node.get("camera_rig")
+				if crig.has_method("add_shake"):
+					crig.call("add_shake", 0.13 + _venator_escalation * 0.06)
+
+
+## Package 3: Subtle Deck Grate / Reactor Coolant Steam Plumes & Battle-Only Surface Wear Decals!
+func _spawn_venator_steam_and_decals(headless: bool, is_battle: bool) -> void:
+	if headless:
+		return
+	# 1. Rising Coolant & Grate Steam Wisps (soft radial vapor shader — zero square quad edges!)
+	var steam_positions := [
+		Vector3(-9.0, 0.08, 12.0),
+		Vector3( 9.0, 0.08, -10.0),
+		Vector3(41.5, 0.08, -7.5),
+		Vector3(50.5, 0.08,  7.5),
+	]
+	var max_steam := 2 if _is_quest_mobile else steam_positions.size()
+	var steam_sh := Shader.new()
+	steam_sh.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0], INV_VIEW_MATRIX[1], INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+	MODELVIEW_MATRIX = MODELVIEW_MATRIX * mat4(vec4(length(MODEL_MATRIX[0].xyz),0,0,0), vec4(0,length(MODEL_MATRIX[1].xyz),0,0), vec4(0,0,length(MODEL_MATRIX[2].xyz),0), vec4(0,0,0,1));
+}
+void fragment() {
+	float d = length(UV - vec2(0.5)) * 2.0;
+	float soft = exp(-d * d * 4.5) * smoothstep(1.0, 0.25, d);
+	ALBEDO = vec3(0.72, 0.86, 0.96);
+	ALPHA = soft * 0.14;
+}
+"""
+	var smat := ShaderMaterial.new()
+	smat.shader = steam_sh
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.55, 1.55)
+	qm.material = smat
+	for i in max_steam:
+		var st := GPUParticles3D.new()
+		st.name = "VenatorCoolantSteam_%d" % i
+		st.amount = 6 if _is_quest_mobile else 12
+		st.lifetime = 3.2
+		st.preprocess = 1.5
+		st.position = steam_positions[i]
+		st.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0.0, 1.0, 0.0)
+		pm.spread = 20.0
+		pm.initial_velocity_min = 0.55
+		pm.initial_velocity_max = 1.15
+		pm.gravity = Vector3(0.0, 0.18, 0.0)
+		pm.scale_min = 0.75
+		pm.scale_max = 1.65
+		st.process_material = pm
+		st.draw_pass_1 = qm
+		_venator_root.add_child(st)
+		_venator_steam_count += 1
+
+	# 2. Procedural PBR Surface Wear Decals (Hangar Hydraulic Oil Sheen + Battle-Only Blaster Scorches!)
+	_ensure_v1300_decal_textures()
+	var decal_root := Node3D.new()
+	decal_root.name = "VenatorSurfaceDecals"
+	_venator_root.add_child(decal_root)
+
+	# 6 Subtle Hangar Hydraulic Oil-Sheen Patches near parked LAATs & Eta-2s (Explore + Battle)
+	var oil_specs := [
+		{"pos": Vector3(-13.8, 0.02,  4.8), "sz": Vector3(3.4, 0.5, 2.8), "yaw": 0.4},
+		{"pos": Vector3( 13.8, 0.02,  6.2), "sz": Vector3(3.6, 0.5, 2.9), "yaw": -0.6},
+		{"pos": Vector3(-12.2, 0.02, -7.4), "sz": Vector3(2.4, 0.5, 2.1), "yaw": 0.9},
+		{"pos": Vector3( 12.2, 0.02, -7.4), "sz": Vector3(2.4, 0.5, 2.1), "yaw": -0.8},
+		{"pos": Vector3(-13.2, 0.02, 16.5), "sz": Vector3(2.6, 0.5, 2.2), "yaw": 1.2},
+		{"pos": Vector3( 13.6, 0.02, 17.2), "sz": Vector3(2.6, 0.5, 2.2), "yaw": -1.1},
+	]
+	for i in oil_specs.size():
+		var sp: Dictionary = oil_specs[i]
+		var d := Decal.new()
+		d.name = "HangarOilSheen_%d" % i
+		d.position = sp["pos"] as Vector3
+		d.size = sp["sz"] as Vector3
+		d.rotation.y = float(sp["yaw"])
+		d.texture_albedo = _v1300_wet_albedo_tex
+		d.texture_orm = _v1300_wet_orm_tex
+		d.albedo_mix = 0.46
+		d.upper_fade = 0.22
+		d.lower_fade = 0.22
+		d.cull_mask = 1
+		decal_root.add_child(d)
+		_venator_decal_count += 1
+
+	# 10 Battle-Only Scorch / Charred Combat Marks (omitted in pristine Explore mode!)
+	if not is_battle:
+		return
+	var scorch_specs := [
+		{"pos": Vector3( -3.5, 0.02, 11.5), "sz": Vector3(3.6, 0.5, 3.2), "yaw": 0.3},
+		{"pos": Vector3(  4.2, 0.02,  8.5), "sz": Vector3(3.4, 0.5, 3.0), "yaw": -0.7},
+		{"pos": Vector3(  0.0, 0.02, -6.5), "sz": Vector3(4.0, 0.5, 3.5), "yaw": 1.0},
+		{"pos": Vector3( -5.2, 0.02,-14.0), "sz": Vector3(3.2, 0.5, 2.8), "yaw": -0.4},
+		{"pos": Vector3( 36.5, 0.02,  1.2), "sz": Vector3(3.5, 0.5, 3.1), "yaw": 0.6},
+		{"pos": Vector3( 53.5, 0.02, -3.4), "sz": Vector3(3.2, 0.5, 2.9), "yaw": -1.2},
+		{"pos": Vector3(-37.0, 0.02,  0.2), "sz": Vector3(3.0, 0.5, 2.6), "yaw": 0.2},
+		{"pos": Vector3(-46.5, 0.02, -4.0), "sz": Vector3(2.8, 0.5, 2.8), "yaw": 0.8},
+		{"pos": Vector3(  0.0, 5.42,-44.0), "sz": Vector3(3.1, 0.5, 2.7), "yaw": -0.2},
+		{"pos": Vector3(  0.0, 5.42,-51.5), "sz": Vector3(2.9, 0.5, 2.5), "yaw": 0.5},
+	]
+	for i in scorch_specs.size():
+		var sp: Dictionary = scorch_specs[i]
+		var d := Decal.new()
+		d.name = "VenatorBattleScorch_%d" % i
+		d.position = sp["pos"] as Vector3
+		d.size = sp["sz"] as Vector3
+		d.rotation.y = float(sp["yaw"])
+		d.texture_albedo = _v1300_ash_albedo_tex
+		d.texture_orm = _v1300_ash_orm_tex
+		d.albedo_mix = 0.68
+		d.upper_fade = 0.22
+		d.lower_fade = 0.22
+		d.cull_mask = 1
+		decal_root.add_child(d)
+		_venator_battle_decal_count += 1
+		_venator_decal_count += 1
+
+
+## Package 4: Express Repulsorlift Pad lifting fighters seamlessly from Main Hangar (Y = 0)
+## straight up to the North Cross-Bridge Gallery & Command Bridge entrance (Y = 5.48 m)!
+func _spawn_venator_repulsorlift(headless: bool) -> void:
+	var lift_root := Node3D.new()
+	lift_root.name = "VenatorBridgeRepulsorlift"
+	lift_root.position = REPULSORLIFT_BASE_POS
+	lift_root.add_to_group("venator_repulsorlift")
+	_venator_root.add_child(lift_root)
+
+	if headless:
+		return
+
+	var base_mat := StandardMaterial3D.new()
+	base_mat.albedo_color = Color(0.18, 0.22, 0.26)
+	base_mat.metallic = 0.85
+	base_mat.roughness = 0.32
+	var pad := MeshInstance3D.new()
+	var pcyl := CylinderMesh.new()
+	pcyl.top_radius = 1.48
+	pcyl.bottom_radius = 1.68
+	pcyl.height = 0.14
+	pcyl.radial_segments = 28
+	pad.mesh = pcyl
+	pad.material_override = base_mat
+	pad.position = Vector3(0.0, 0.07, 0.0)
+	lift_root.add_child(pad)
+
+	var col_sh := Shader.new()
+	col_sh.code = """
+shader_type spatial;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+void fragment() {
+	float v_fade = smoothstep(0.0, 0.18, UV.y) * smoothstep(1.0, 0.68, UV.y);
+	float fres = pow(1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), 1.6);
+	float streak = 0.72 + 0.28 * sin(UV.y * 36.0 + TIME * 9.0);
+	ALBEDO = vec3(0.20, 0.86, 1.0) * (1.25 * streak);
+	ALPHA = clamp((0.06 + 0.16 * fres) * v_fade * streak, 0.0, 0.26);
+}
+"""
+	var col_mat := ShaderMaterial.new()
+	col_mat.shader = col_sh
+	var beam := MeshInstance3D.new()
+	var bcyl := CylinderMesh.new()
+	bcyl.top_radius = 1.28
+	bcyl.bottom_radius = 1.32
+	bcyl.height = 6.5
+	bcyl.radial_segments = 28
+	bcyl.cap_top = false
+	bcyl.cap_bottom = false
+	beam.mesh = bcyl
+	beam.material_override = col_mat
+	beam.position = Vector3(0.0, 3.35, 0.0)
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lift_root.add_child(beam)
+
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ring_mat.albedo_color = Color(0.32, 0.92, 1.0, 0.72)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(0.24, 0.88, 1.0)
+	ring_mat.emission_energy_multiplier = 3.2
+	var rmesh := TorusMesh.new()
+	rmesh.inner_radius = 1.24
+	rmesh.outer_radius = 1.34
+	rmesh.rings = 32
+	rmesh.ring_segments = 10
+	for i in 4:
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = rmesh
+		rmi.material_override = ring_mat
+		rmi.position = Vector3(0.0, 0.25 + float(i) * 1.35, 0.0)
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lift_root.add_child(rmi)
+		_repulsorlift_rings.append(rmi)
+
+	var lift_light := OmniLight3D.new()
+	lift_light.light_color = Color(0.22, 0.86, 1.0)
+	lift_light.light_energy = 2.2
+	lift_light.omni_range = 6.5
+	lift_light.shadow_enabled = false
+	lift_light.position = Vector3(0.0, 1.4, 0.0)
+	lift_root.add_child(lift_light)
+
+
+func _tick_venator_repulsorlift(delta: float) -> void:
+	for i in _repulsorlift_rings.size():
+		var rmi := _repulsorlift_rings[i]
+		if is_instance_valid(rmi):
+			var y := fmod(_venator_time * 2.6 + float(i) * 1.55, 6.2)
+			rmi.position.y = 0.16 + y
+
+	for group_key in ["_jedi_nodes", "_trooper_nodes"]:
+		var arr: Variant = get(group_key)
+		if not (arr is Array):
+			continue
+		for u in arr:
+			var ch := u as CharacterBody3D
+			if ch == null or not is_instance_valid(ch) or bool(ch.get("is_dead")):
+				continue
+			var pos := ch.global_position
+			if pos.y < -0.25 or pos.y > REPULSORLIFT_TOP_Y + 0.45:
+				continue
+			var dx := pos.x - REPULSORLIFT_BASE_POS.x
+			var dz := pos.z - REPULSORLIFT_BASE_POS.z
+			if dx * dx + dz * dz <= REPULSORLIFT_RADIUS * REPULSORLIFT_RADIUS:
+				if pos.y < REPULSORLIFT_TOP_Y:
+					ch.velocity.y = maxf(ch.velocity.y, 9.6)
+					ch.global_position.y = minf(REPULSORLIFT_TOP_Y + 0.12, pos.y + 9.6 * delta)
+					_repulsorlift_active_count += 1
+				if ch.global_position.y >= REPULSORLIFT_TOP_Y - 0.35:
+					# Clean arc straight over the North Gallery rail onto the Y = 5.4 m Command Bridge vestibule gallery!
+					ch.velocity.z = minf(ch.velocity.z, -5.2)
 
 
 func _spawn_venator_lighting(headless: bool, is_battle: bool) -> void:
@@ -567,7 +1379,6 @@ func _setup_venator_reflection_probes(headless: bool) -> void:
 func _setup_ambient_audio() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	# Subtle Star Destroyer hull/reactor hum instead of outdoor Coruscant wind/fire
 	var reactor_hum := AudioManager.create_looping_player_3d("force_grab_loop", _venator_root, -14.0, 12.0, 44.0)
 	if reactor_hum != null:
 		reactor_hum.position = Vector3(46.0, 4.5, 0.0)
@@ -636,19 +1447,69 @@ func _tick_cinematic_intro(delta: float) -> void:
 		_stop_cinematic_intro()
 
 
+## Package 4: Dynamic 3-Phase Venator Order 66 Escalation (0.0 Explore -> 1.0 Bridge Lockdown)
+func _compute_venator_escalation_target() -> float:
+	if GameConfig.is_explore_mode() or GameConfig.is_sandbox_mode():
+		return 0.0
+	if MatchManager.is_knightfall:
+		match MatchManager.knightfall_phase:
+			0:
+				return 0.25 + MatchManager.knightfall_progress * 0.22
+			1:
+				return 0.62 + MatchManager.knightfall_progress * 0.22
+			_:
+				return 1.0
+	var kill_frac := clampf(float(MatchManager.trooper_kills) / maxf(1.0, float(MatchManager.kill_target)), 0.0, 1.0)
+	var ls_bonus := float(MatchManager.get_jedi_last_stand_tier()) * 0.24
+	return clampf(0.22 + kill_frac * 0.58 + ls_bonus, 0.22, 1.0)
+
+
 func _animate_level_specific(delta: float) -> void:
 	_venator_time += delta
+	var is_battle := not GameConfig.is_explore_mode()
+	var target_esc := _compute_venator_escalation_target()
+	_venator_escalation = lerpf(_venator_escalation, target_esc, clampf(delta * 1.4, 0.0, 1.0))
+
+	# 1. Pulsing Cherenkov Hyperdrive Reactor core lighting (overdrives with Order 66 escalation!)
+	var pulse_speed := 3.1 + _venator_escalation * 2.4
+	var pulse_amp := 0.65 + _venator_escalation * 0.95
 	for i in _reactor_core_lights.size():
 		var rl := _reactor_core_lights[i]
 		if is_instance_valid(rl):
-			var base_e := 6.2 if i == 0 else 5.8
-			rl.light_energy = base_e + sin(_venator_time * 3.1 + float(i) * 1.4) * 0.65
+			var base_e := (6.2 if i == 0 else 5.8) + _venator_escalation * 1.1
+			rl.light_energy = base_e + sin(_venator_time * pulse_speed + float(i) * 1.4) * pulse_amp
+
+	# 2. Rotating 3D Venator Command Bridge Fleet Hologram + Force-spin & Saber-glitch decay
+	_bridge_holo_spin_boost = maxf(0.0, _bridge_holo_spin_boost - delta * 2.2)
+	_bridge_holo_glitch_timer = maxf(0.0, _bridge_holo_glitch_timer - delta)
 	if _bridge_holo_root != null and is_instance_valid(_bridge_holo_root):
-		_bridge_holo_root.rotate_y(delta * 0.42)
+		_bridge_holo_root.rotate_y(delta * (0.36 + _bridge_holo_spin_boost))
+	for sm in _bridge_holo_mats:
+		sm.set_shader_parameter("spin_boost", clampf(_bridge_holo_spin_boost / 4.5, 0.0, 1.0))
+		sm.set_shader_parameter("glitch_intensity", clampf(_bridge_holo_glitch_timer, 0.0, 1.0))
+
+	# 3. Rotating Crimson Order 66 Alert Strobes (accelerate & intensify with Phase 2/3 Bridge Lockdown!)
+	var strobe_speed := 2.2 + _venator_escalation * 3.0
+	var strobe_energy := 3.2 + _venator_escalation * 3.6
 	for i in _alert_strobes.size():
 		var st := _alert_strobes[i]
 		if is_instance_valid(st):
-			st.rotate_y(delta * 2.4 * (1.0 if (i % 2 == 0) else -1.0))
+			st.rotate_y(delta * strobe_speed * (1.0 if (i % 2 == 0) else -1.0))
+			st.light_energy = strobe_energy
+
+	# 4. Overhead Hangar Ceiling Crane Trolley smooth glide along Hangar rails
+	if _crane_trolley != null and is_instance_valid(_crane_trolley):
+		_crane_trolley.position.z = -1.0 + sin(_venator_time * 0.14) * 14.5
+
+	# 5. Subtle standby cockpit avionics pulse on parked Eta-2 Jedi Interceptors
+	for i in _eta2_cockpit_lights.size():
+		var el := _eta2_cockpit_lights[i]
+		if is_instance_valid(el):
+			el.light_energy = 1.05 + sin(_venator_time * 2.4 + float(i) * 1.3) * 0.25
+
+	# 6. Live Space Battle + Express Repulsorlift + R2 Astromech audio
+	_tick_venator_space_battle(delta, is_battle)
+	_tick_venator_repulsorlift(delta)
 	_tick_astromech_audio(delta)
 
 
@@ -684,26 +1545,20 @@ func _load_layout_data() -> void:
 
 
 func _add_architectural_cover_anchors() -> void:
-	# Multi-level Venator Star Destroyer cover anchors across Hangar, Catwalks, Bridge, Reactor & Corridors
 	for pt in [
-		# Main Hangar Deck
 		Vector3(-12.0, 0.0, -10.0), Vector3(12.0, 0.0, -10.0),
 		Vector3(-12.0, 0.0,   4.0), Vector3(12.0, 0.0,   4.0),
 		Vector3(-11.0, 0.0,  16.0), Vector3(11.0, 0.0,  16.0),
 		Vector3(  0.0, 0.0,  -8.0), Vector3( 0.0, 0.0,   4.0),
-		# Upper Hangar Catwalks & North Gallery (Y = 5.4)
 		Vector3(-24.5, 5.4,  -6.0), Vector3(24.5, 5.4,  -6.0),
 		Vector3(-24.5, 5.4,   6.0), Vector3(24.5, 5.4,   6.0),
 		Vector3(-10.0, 5.4, -22.0), Vector3(10.0, 5.4, -22.0),
-		# Command Bridge walkway & twin recessed crew pits
 		Vector3(  0.0, 5.4, -44.0), Vector3( 0.0, 5.4, -54.0),
 		Vector3( -8.5, 4.2, -45.0), Vector3( 8.5, 4.2, -45.0),
 		Vector3(-15.5, 5.4, -48.0), Vector3(15.5, 5.4, -48.0),
-		# Hyperdrive Reactor lower floor & upper catwalk ring
 		Vector3( 38.0, 0.0,  -8.0), Vector3(38.0, 0.0,   8.0),
 		Vector3( 54.0, 0.0,  -8.0), Vector3(54.0, 0.0,   8.0),
 		Vector3( 36.0, 5.4,   0.0), Vector3(56.0, 5.4,   0.0),
-		# Corridors, Medbay, Detention Block & Aux Power
 		Vector3(-36.0, 0.0,   0.0), Vector3(-46.0, 0.0, -10.0),
 		Vector3(-46.0, 0.0,  10.0), Vector3(-54.0, 0.0, -10.0),
 		Vector3(-54.0, 0.0,  12.0), Vector3(-35.0, 0.0,  14.0),
@@ -753,7 +1608,16 @@ func _populate_patrol_waypoints() -> void:
 	]
 
 
+func get_venator_escalation() -> float:
+	return _venator_escalation
+
+
 func get_venator_feature_metrics() -> Dictionary:
+	var tac: Dictionary = _venator_tactical_sys.call("get_metrics") if (_venator_tactical_sys != null and is_instance_valid(_venator_tactical_sys)) else {}
+	var alive_r2 := 0
+	for r2 in _v1310_living_astromechs:
+		if is_instance_valid(r2):
+			alive_r2 += 1
 	return {
 		"map_id": _get_map_id(),
 		"zones_loaded": _zone_roots.size(),
@@ -765,4 +1629,14 @@ func get_venator_feature_metrics() -> Dictionary:
 		"jedi_spawns": _jedi_spawns.size(),
 		"trooper_spawns": _trooper_spawns.size(),
 		"prop_anchors": _prop_anchors.size(),
+		"walkthrough_laats": _walkthrough_laat_count,
+		"living_astromechs": alive_r2,
+		"escalation": _venator_escalation,
+		"repulsorlift_lifts": _repulsorlift_active_count,
+		"space_salvos_fired": _space_salvos_fired,
+		"steam_emitters": _venator_steam_count,
+		"decals": _venator_decal_count,
+		"battle_decals": _venator_battle_decal_count,
+		"has_bridge_holo": _bridge_holo_root != null,
+		"tactical": tac,
 	}

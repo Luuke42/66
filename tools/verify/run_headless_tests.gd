@@ -70,6 +70,7 @@ func _run_all() -> void:
 	await _test_v1300_graphics_animation_and_living_temple()
 	await _test_v1310_appearance_animation_and_world_interaction()
 	await _test_v1340_venator_star_destroyer_map()
+	await _test_v1350_venator_packages_1_to_4()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -7090,6 +7091,149 @@ func _test_v1340_venator_star_destroyer_map() -> void:
 		"jedi=%d troopers=%d dup_laat=%s" % [exp_jedi.size(), exp_troopers.size(), str(dup_laat != null)])
 
 	ven_exp.queue_free()
+	await _wait_frames(4)
+	gc.set("active_map_id", prev_map)
+	gc.set("game_mode", prev_mode)
+	gc.set("match_mode", prev_match)
+	gc.set("trooper_count", prev_troopers)
+	gc.set("preferred_team", prev_team)
+
+
+func _test_v1350_venator_packages_1_to_4() -> void:
+	print("\n[48] v1.35.0 Venator Upgrades (Packages 1-4: Space Battle, Tactical Systems, 3D Holo, Escalation & Repulsorlift)")
+	var gc: Node = root.get_node("/root/GameConfig")
+	var mm: Node = root.get_node("/root/MatchManager")
+	var prev_map := str(gc.get("active_map_id"))
+	var prev_mode := str(gc.get("game_mode"))
+	var prev_match := str(gc.get("match_mode"))
+	var prev_troopers := int(gc.get("trooper_count"))
+	var prev_team := str(gc.get("preferred_team"))
+
+	gc.set("active_map_id", "venator_hangar")
+	gc.set("game_mode", "battle")
+	gc.set("match_mode", "knightfall")
+	gc.set("trooper_count", 6)
+	gc.set("preferred_team", "jedi")
+
+	var ven_ps := load("res://scenes/venator_arena.tscn") as PackedScene
+	var lvl := ven_ps.instantiate() as Node3D
+	root.add_child(lvl)
+	await _wait_frames(8)
+
+	# 1. Package 2: VenatorTacticalSystem mounted with 3 consoles, 3 Bacta pods & Detention barriers
+	var tac: Node = lvl.call("get_tactical_system")
+	var t_met: Dictionary = tac.call("get_metrics") as Dictionary if tac != null else {}
+	_assert(tac != null and int(t_met.get("console_count", 0)) == 3 and int(t_met.get("bacta_pod_count", 0)) == 3 and int(t_met.get("detention_visuals", 0)) >= 2 and int(t_met.get("detention_colliders", 0)) >= 1,
+		"P2: VenatorTacticalSystem mounts 3 tactical ship consoles, 3 Medbay Bacta pods & toggleable Detention laser cells",
+		str(t_met))
+
+	# 2. Package 2A: Mag-Con Decompression Vent pulls Hangar Trooper toward +Z portal
+	var troopers: Array = lvl.get("_trooper_nodes")
+	var jedi_arr: Array = lvl.get("_jedi_nodes")
+	var test_tr: CharacterBody3D = troopers[0] as CharacterBody3D if not troopers.is_empty() else null
+	var test_jedi: CharacterBody3D = jedi_arr[0] as CharacterBody3D if not jedi_arr.is_empty() else null
+	var vent_ok := false
+	if tac != null and test_tr != null:
+		test_tr.global_position = Vector3(0.0, 0.1, 8.0)
+		test_tr.velocity = Vector3.ZERO
+		var did_vent := bool(tac.call("interact_console_by_id", "venator_magcon_vent", test_jedi))
+		for _i in 6:
+			tac.call("_tick_magcon_vent", 0.05)
+		vent_ok = did_vent and bool(tac.call("is_magcon_venting")) and test_tr.velocity.z > 1.0
+	_assert(vent_ok, "P2: Hangar Mag-Con Decompression Vent console drops shield & pulls Hangar fighters toward +Z portal")
+
+	# 3. Package 2B: Reactor Control alternates Ship Wing Blackout (auto-enabling Clone flashlights) & Cherenkov Core Surge
+	var blackout_ok := false
+	var surge_ok := false
+	if tac != null and test_tr != null and test_jedi != null:
+		test_tr.global_position = Vector3(-4.0, 0.1, 0.0)
+		if test_tr.has_method("set_flashlight_enabled"):
+			test_tr.call("set_flashlight_enabled", false)
+		var did_bo := bool(tac.call("interact_console_by_id", "venator_reactor_control", test_jedi))
+		var fl_on := bool(test_tr.get("flashlight_enabled")) if "flashlight_enabled" in test_tr else true
+		blackout_ok = did_bo and bool(tac.call("is_blackout_active")) and fl_on
+
+		test_tr.global_position = Vector3(51.5, 0.1, 0.0)
+		test_tr.set("health", 100.0)
+		test_tr.set("is_dead", false)
+		test_tr.velocity = Vector3.ZERO
+		var did_surge := bool(tac.call("interact_console_by_id", "venator_reactor_control", test_jedi))
+		surge_ok = did_surge and float(test_tr.get("health")) < 95.0 and test_tr.velocity.x > 4.0
+	_assert(blackout_ok and surge_ok,
+		"P2: Reactor Console triggers Ship Wing Blackout (auto-enabling AI Clone flashlights) & Cherenkov Core Surge knockback/damage",
+		"blackout=%s surge=%s" % [str(blackout_ok), str(surge_ok)])
+
+	# 4. Package 2C & 2D: Detention Laser Override toggles bars/colliders & Medbay Bacta Pod heals +40 HP
+	var det_ok := false
+	var bacta_ok := false
+	if tac != null and test_jedi != null:
+		var was_open := bool(tac.call("are_detention_cells_open"))
+		var did_det := bool(tac.call("interact_console_by_id", "venator_detention_override", test_jedi))
+		det_ok = did_det and (not was_open) and bool(tac.call("are_detention_cells_open"))
+
+		var max_hp := float(test_jedi.get("max_health"))
+		test_jedi.set("health", maxf(20.0, max_hp - 60.0))
+		var hp_before := float(test_jedi.get("health"))
+		var did_heal := bool(tac.call("interact_console_by_id", "venator_bacta_pod_0", test_jedi))
+		var hp_after := float(test_jedi.get("health"))
+		var cd_blocks := not bool(tac.call("interact_console_by_id", "venator_bacta_pod_0", test_jedi))
+		bacta_ok = did_heal and (hp_after - hp_before) >= 35.0 and cd_blocks
+	_assert(det_ok and bacta_ok,
+		"P2: Detention Override toggles crimson laser cells OPEN & Clone Medbay Bacta Pod heals +40 HP with cooldown",
+		"det=%s bacta=%s" % [str(det_ok), str(bacta_ok)])
+
+	# 5. Package 3: 3D Command Bridge Fleet Hologram reacts to Jedi Force Push spin & Lightsaber glitch
+	var holo_node: Node3D = lvl.find_child("VenatorBridgeFleetHolo", true, false) as Node3D
+	var holo_ok := false
+	if holo_node != null and holo_node.is_in_group("temple_holo_landmark"):
+		holo_node.call("trigger_force_spin", 1.2, test_jedi)
+		holo_node.call("trigger_saber_glitch", Vector3(0.0, 6.8, -56.5), test_jedi)
+		holo_ok = float(lvl.get("_bridge_holo_spin_boost")) > 2.0 and float(lvl.get("_bridge_holo_glitch_timer")) > 0.5
+	_assert(holo_ok, "P3: Command Bridge 3D Venator Fleet Hologram reacts to Force Push spin & Lightsaber glitch")
+
+	# 6. Package 4: Dynamic 3-Phase Order 66 Escalation, Express Repulsorlift, Walk-Through LAAT/i & Living R2 Astromechs
+	mm.set("knightfall_phase", 0)
+	var esc_p0 := float(lvl.call("_compute_venator_escalation_target"))
+	mm.set("knightfall_phase", 1)
+	var esc_p1 := float(lvl.call("_compute_venator_escalation_target"))
+	mm.set("knightfall_phase", 2)
+	var esc_p2 := float(lvl.call("_compute_venator_escalation_target"))
+	_assert(esc_p0 < esc_p1 and esc_p1 < esc_p2 and esc_p2 >= 0.99,
+		"P4: Venator Order 66 Alert Escalation ramps cleanly across Deck Lockdown Phases 1 -> 2 -> 3",
+		"p0=%.2f p1=%.2f p2=%.2f" % [esc_p0, esc_p1, esc_p2])
+
+	var lift_ok := false
+	if test_jedi != null:
+		test_jedi.global_position = Vector3(-10.5, 0.1, -18.3)
+		test_jedi.velocity = Vector3.ZERO
+		for _lf in 40:
+			lvl.call("_tick_venator_repulsorlift", 0.025)
+		lift_ok = test_jedi.global_position.y >= 4.5 and test_jedi.velocity.z < -2.0
+	_assert(lift_ok, "P4: Hangar Express Repulsorlift elevates fighters smoothly from Y=0 to Y=5.4 m Bridge Gallery")
+
+	var v_met: Dictionary = lvl.call("get_venator_feature_metrics") as Dictionary
+	var walkthrough_ok := int(v_met.get("walkthrough_laats", 0)) == 2
+	var r2_ok := int(v_met.get("living_astromechs", 0)) >= 4
+	_assert(walkthrough_ok and r2_ok,
+		"P4: Venator mounts 2 walk-through LAAT/i troop-bay cabins & >=4 living interactive R2 Astromechs",
+		"laats=%d r2=%d" % [int(v_met.get("walkthrough_laats", 0)), int(v_met.get("living_astromechs", 0))])
+
+	lvl.queue_free()
+	await _wait_frames(4)
+
+	# 7. Package 1 & 4 Explore cleanliness: Escalation=0.0, 0 Battle Decals, 0 Space Battle salvos
+	gc.set("game_mode", "explore")
+	gc.set("match_mode", "skirmish")
+	var exp_lvl := ven_ps.instantiate() as Node3D
+	root.add_child(exp_lvl)
+	await _wait_frames(6)
+	exp_lvl.call("_animate_level_specific", 1.5)
+	var exp_met: Dictionary = exp_lvl.call("get_venator_feature_metrics") as Dictionary
+	_assert(float(exp_met.get("escalation", 1.0)) <= 0.01 and int(exp_met.get("battle_decals", 1)) == 0 and int(exp_met.get("space_salvos_fired", 1)) == 0,
+		"P1/P4: Peaceful Venator Explore mode stays pristine (escalation=0, 0 battle decals, 0 space salvos)",
+		str(exp_met))
+
+	exp_lvl.queue_free()
 	await _wait_frames(4)
 	gc.set("active_map_id", prev_map)
 	gc.set("game_mode", prev_mode)
