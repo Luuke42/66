@@ -139,6 +139,10 @@ var _lbl_hair_val: Label = null
 var _btn_hair_prev: Button = null
 var _btn_hair_next: Button = null
 var _hair_swatch_btns: Array[Button] = []
+var _lbl_beard_val: Label = null
+var _lbl_scar_val: Label = null
+var _lbl_skin_tone_val: Label = null
+var _lbl_braid_val: Label = null
 var _lbl_robe_val: Label = null
 var _lbl_hood_val: Label = null
 var _btn_hood_prev: Button = null
@@ -184,6 +188,8 @@ var _lbl_visor_val: Label = null
 var _lbl_backpack_val: Label = null
 var _lbl_kama_val: Label = null
 var _lbl_pauldron_val: Label = null
+var _lbl_chest_rig_val: Label = null
+var _lbl_armor_wear_val: Label = null
 var _btn_clone_rex_preset: Button = null
 
 
@@ -1672,6 +1678,18 @@ func _build_jedi_fields(parent: VBoxContainer) -> void:
 	_btn_hair_prev = hair_row["prev_btn"]
 	_btn_hair_next = hair_row["next_btn"]
 
+	var beard_row := _add_minimal_cycle(_jedi_fields, "beard", "BEARD", func(d: int): _cycle_catalog("beard", GameConfig.JEDI_BEARD_CATALOG, d))
+	_lbl_beard_val = beard_row["label"]
+
+	var scar_row := _add_minimal_cycle(_jedi_fields, "scar", "FACIAL SCAR", func(d: int): _cycle_catalog("scar", GameConfig.JEDI_SCAR_CATALOG, d))
+	_lbl_scar_val = scar_row["label"]
+
+	var skin_row := _add_minimal_cycle(_jedi_fields, "skin_tone", "SKIN TONE", func(d: int): _cycle_catalog("skin_tone", GameConfig.JEDI_SKIN_TONES, d))
+	_lbl_skin_tone_val = skin_row["label"]
+
+	var braid_row := _add_minimal_cycle(_jedi_fields, "padawan_braid", "PADAWAN BRAID", func(d: int): _cycle_catalog("padawan_braid", GameConfig.JEDI_BRAID_CATALOG, d))
+	_lbl_braid_val = braid_row["label"]
+
 	var hair_col_cap := _make_section_label("HAIR COLOR")
 	var hair_col_wrap := _wrap_nav_row("hair_color", _jedi_fields, hair_col_cap)
 	var hair_col_vbox := VBoxContainer.new()
@@ -2072,6 +2090,12 @@ func _build_trooper_modular_fields(parent: VBoxContainer) -> void:
 	var pld_row := _add_minimal_cycle(_trooper_fields, "clone_pauldron", "PAULDRON", func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"))
 	_lbl_pauldron_val = pld_row["label"]
 
+	var cr_row := _add_minimal_cycle(_trooper_fields, "clone_chest_rig", "CHEST RIG", func(d: int): _cycle_clone_gear("chest_rig", GameConfig.CLONE_CHEST_RIG_CATALOG, d, "torso"))
+	_lbl_chest_rig_val = cr_row["label"]
+
+	var aw_row := _add_minimal_cycle(_trooper_fields, "clone_armor_wear", "ARMOR WEAR", func(d: int): _cycle_clone_gear("armor_wear", GameConfig.CLONE_WEAR_CATALOG, d, "torso"))
+	_lbl_armor_wear_val = aw_row["label"]
+
 	# 9. Iconic Captain Rex Preset
 	var rex_wrap := _wrap_nav_row("clone_rex_preset", _trooper_fields, null)
 	_btn_clone_rex_preset = _make_ghost_btn("Equip Captain Rex (CT-7567)")
@@ -2222,6 +2246,10 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 		_nav_rows.append({"id": "body", "step": func(d: int): _cycle_catalog("body", GameConfig.BODY_CATALOG, d), "confirm": func(): _cycle_catalog("body", GameConfig.BODY_CATALOG, 1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "head", "step": func(d: int): _cycle_catalog("head", GameConfig.HEAD_CATALOG, d), "confirm": func(): _cycle_catalog("head", GameConfig.HEAD_CATALOG, 1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "hair", "step": func(d: int): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, d), "confirm": func(): _cycle_catalog("hair", GameConfig.HAIR_CATALOG, 1), "enabled": func() -> bool: return GameConfig.head_supports_modular_hair(str(_working_profile.get("head", "human_male_a")))})
+		_nav_rows.append({"id": "beard", "step": func(d: int): _cycle_catalog("beard", GameConfig.JEDI_BEARD_CATALOG, d), "confirm": func(): _cycle_catalog("beard", GameConfig.JEDI_BEARD_CATALOG, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "scar", "step": func(d: int): _cycle_catalog("scar", GameConfig.JEDI_SCAR_CATALOG, d), "confirm": func(): _cycle_catalog("scar", GameConfig.JEDI_SCAR_CATALOG, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "skin_tone", "step": func(d: int): _cycle_catalog("skin_tone", GameConfig.JEDI_SKIN_TONES, d), "confirm": func(): _cycle_catalog("skin_tone", GameConfig.JEDI_SKIN_TONES, 1), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "padawan_braid", "step": func(d: int): _cycle_catalog("padawan_braid", GameConfig.JEDI_BRAID_CATALOG, d), "confirm": func(): _cycle_catalog("padawan_braid", GameConfig.JEDI_BRAID_CATALOG, 1), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "hair_color", "step": func(d: int): _step_hair_color(d), "confirm": func(): _step_hair_color(1), "enabled": func() -> bool: return GameConfig.head_supports_modular_hair(str(_working_profile.get("head", "human_male_a")))})
 		_nav_rows.append({"id": "robe", "step": func(_d: int): _toggle_wear_robe(), "confirm": func(): _toggle_wear_robe(), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "hood", "step": func(d: int): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, d), "confirm": func(): _cycle_catalog("hood", GameConfig.HOOD_CATALOG, 1), "enabled": func() -> bool: return bool(_working_profile.get("wear_robe", true))})
@@ -2256,6 +2284,8 @@ func _rebuild_nav_rows(keep_id: String = "") -> void:
 		_nav_rows.append({"id": "clone_backpack", "step": func(d: int): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, d, "back"), "confirm": func(): _cycle_clone_gear("backpack", GameConfig.CLONE_BACKPACK_CATALOG, 1, "back"), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "clone_kama", "step": func(d: int): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, d, "legs"), "confirm": func(): _cycle_clone_gear("kama", GameConfig.CLONE_KAMA_CATALOG, 1, "legs"), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "clone_pauldron", "step": func(d: int): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("pauldron", GameConfig.CLONE_PAULDRON_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_chest_rig", "step": func(d: int): _cycle_clone_gear("chest_rig", GameConfig.CLONE_CHEST_RIG_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("chest_rig", GameConfig.CLONE_CHEST_RIG_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
+		_nav_rows.append({"id": "clone_armor_wear", "step": func(d: int): _cycle_clone_gear("armor_wear", GameConfig.CLONE_WEAR_CATALOG, d, "torso"), "confirm": func(): _cycle_clone_gear("armor_wear", GameConfig.CLONE_WEAR_CATALOG, 1, "torso"), "enabled": func() -> bool: return true})
 		_nav_rows.append({"id": "clone_rex_preset", "step": func(_d: int): apply_captain_rex_loadout(), "confirm": func(): apply_captain_rex_loadout(), "enabled": func() -> bool: return true})
 	_nav_rows.append({
 		"id": "footer_util",
@@ -2805,6 +2835,14 @@ func _refresh_ui_values() -> void:
 			_lbl_hair_val.text = "Built-in"
 		else:
 			_lbl_hair_val.text = str(GameConfig.find_entry(GameConfig.HAIR_CATALOG, str(_working_profile.get("hair", "default")))["name"])
+	if is_instance_valid(_lbl_beard_val):
+		_lbl_beard_val.text = str(GameConfig.find_entry(GameConfig.JEDI_BEARD_CATALOG, str(_working_profile.get("beard", "none")))["name"])
+	if is_instance_valid(_lbl_scar_val):
+		_lbl_scar_val.text = str(GameConfig.find_entry(GameConfig.JEDI_SCAR_CATALOG, str(_working_profile.get("scar", "none")))["name"])
+	if is_instance_valid(_lbl_skin_tone_val):
+		_lbl_skin_tone_val.text = str(GameConfig.find_entry(GameConfig.JEDI_SKIN_TONES, str(_working_profile.get("skin_tone", "default")))["name"])
+	if is_instance_valid(_lbl_braid_val):
+		_lbl_braid_val.text = str(GameConfig.find_entry(GameConfig.JEDI_BRAID_CATALOG, str(_working_profile.get("padawan_braid", "none")))["name"])
 	if is_instance_valid(_btn_hair_prev):
 		_btn_hair_prev.disabled = not hair_enabled
 	if is_instance_valid(_btn_hair_next):
@@ -2910,6 +2948,10 @@ func _refresh_ui_values() -> void:
 		_lbl_kama_val.text = str(GameConfig.find_entry(GameConfig.CLONE_KAMA_CATALOG, str(_working_clone_profile.get("kama", "none")))["name"])
 	if is_instance_valid(_lbl_pauldron_val):
 		_lbl_pauldron_val.text = str(GameConfig.find_entry(GameConfig.CLONE_PAULDRON_CATALOG, str(_working_clone_profile.get("pauldron", "none")))["name"])
+	if is_instance_valid(_lbl_chest_rig_val):
+		_lbl_chest_rig_val.text = str(GameConfig.find_entry(GameConfig.CLONE_CHEST_RIG_CATALOG, str(_working_clone_profile.get("chest_rig", "none")))["name"])
+	if is_instance_valid(_lbl_armor_wear_val):
+		_lbl_armor_wear_val.text = str(GameConfig.find_entry(GameConfig.CLONE_WEAR_CATALOG, str(_working_clone_profile.get("armor_wear", "field_worn")))["name"])
 
 
 # ------------------------------------------------------------------------------

@@ -261,6 +261,36 @@ const HEAD_CATALOG := [
 	{"id": "mh_male_young",       "name": "Jedi Padawan (Man A)",   "species": "human",  "gender": "male",   "supports_modular_hair": true,  "default_hair": "messy_padawan",     "default_hair_color_index": 1, "path": "res://assets/characters/jedi_heads/head_mh_male_young.glb"},
 	{"id": "mh_male_asian",       "name": "Jedi Guardian (Man B)",  "species": "human",  "gender": "male",   "supports_modular_hair": true,  "default_hair": "short_knight",      "default_hair_color_index": 0, "path": "res://assets/characters/jedi_heads/head_mh_male_asian.glb"},
 	{"id": "mh_male_elder",       "name": "Jedi Master (Elder)",    "species": "human",  "gender": "male",   "supports_modular_hair": true,  "default_hair": "long_master",       "default_hair_color_index": 5, "path": "res://assets/characters/jedi_heads/head_mh_male_elder.glb"},
+	{"id": "togruta",             "name": "Togruta Jedi",           "species": "togruta","gender": "female", "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_togruta.glb"},
+	{"id": "zabrak",              "name": "Iridonian Zabrak",       "species": "zabrak", "gender": "male",   "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_zabrak.glb"},
+	{"id": "keldor",              "name": "Kel Dor Master",         "species": "keldor", "gender": "male",   "supports_modular_hair": false, "path": "res://assets/characters/jedi_heads/head_keldor.glb"},
+]
+
+const JEDI_BEARD_CATALOG := [
+	{"id": "none",   "name": "Clean Shaven",       "path": ""},
+	{"id": "obiwan", "name": "Ep. III Full Beard", "path": "res://assets/characters/jedi_facial/beard_obiwan.glb"},
+	{"id": "quigon", "name": "Master Goatee",      "path": "res://assets/characters/jedi_facial/beard_quigon.glb"},
+	{"id": "short",  "name": "Knight Short Beard", "path": "res://assets/characters/jedi_facial/beard_short.glb"},
+]
+
+const JEDI_SCAR_CATALOG := [
+	{"id": "none",       "name": "No Scar"},
+	{"id": "eye_scar",   "name": "Skywalker Eye Scar"},
+	{"id": "cheek_scar", "name": "Veteran Cheek Scar"},
+]
+
+const JEDI_SKIN_TONES := [
+	{"id": "default", "name": "Natural Default", "tint": Color(1.00, 1.00, 1.00)},
+	{"id": "fair",    "name": "Fair Porcelain",  "tint": Color(1.06, 1.03, 1.01)},
+	{"id": "warm",    "name": "Tatooine Warm",   "tint": Color(0.96, 0.88, 0.80)},
+	{"id": "olive",   "name": "Coruscant Olive", "tint": Color(0.88, 0.80, 0.68)},
+	{"id": "bronze",  "name": "Sun-Kissed Tan",  "tint": Color(0.76, 0.62, 0.50)},
+	{"id": "deep",    "name": "Deep Umber",      "tint": Color(0.56, 0.44, 0.36)},
+]
+
+const JEDI_BRAID_CATALOG := [
+	{"id": "none",  "name": "None",          "path": ""},
+	{"id": "braid", "name": "Padawan Braid", "path": "res://assets/characters/jedi_facial/padawan_braid.glb"},
 ]
 
 const HAIR_CATALOG := [
@@ -388,6 +418,18 @@ const CLONE_PAULDRON_CATALOG := [
 	{"id": "officer", "name": "Officer Pauldron",     "path": "res://assets/characters/clone_gear/clone_gear_pauldron_officer.glb"},
 	{"id": "heavy",   "name": "Heavy Pauldron",       "path": "res://assets/characters/clone_gear/clone_gear_pauldron_heavy.glb"},
 	{"id": "rex",     "name": "Captain Rex Pauldron", "path": "res://assets/characters/clone_gear/clone_gear_pauldron_rex.glb"},
+	{"id": "arc",     "name": "ARC Dual Pauldron",    "path": "res://assets/characters/clone_gear/clone_gear_pauldron_arc.glb"},
+]
+
+const CLONE_CHEST_RIG_CATALOG := [
+	{"id": "none",      "name": "None",               "path": ""},
+	{"id": "chest_rig", "name": "Tactical Chest Rig", "path": "res://assets/characters/clone_gear/clone_gear_chest_rig.glb"},
+]
+
+const CLONE_WEAR_CATALOG := [
+	{"id": "shiny",      "name": "Factory Shiny",      "wear": 0.16, "soot": 0.00},
+	{"id": "field_worn", "name": "Field Worn",         "wear": 0.44, "soot": 0.14},
+	{"id": "veteran",    "name": "Knightfall Veteran", "wear": 0.78, "soot": 0.36},
 ]
 
 ## Map-aware canon NPC Clone Legion table (ready for future maps like Utapau/Kashyyyk/Felucia).
@@ -410,6 +452,8 @@ const DEFAULT_CLONE_PROFILE := {
 	"backpack": "none",
 	"kama": "none",
 	"pauldron": "none",
+	"chest_rig": "none",
+	"armor_wear": "field_worn",
 }
 
 const CLONE_SKIN_CATALOG := [
@@ -495,6 +539,10 @@ const DEFAULT_JEDI_PROFILE := {
 	"head": "human_male_a",
 	"hair": "default",
 	"hair_color_index": 1,
+	"beard": "none",
+	"scar": "none",
+	"skin_tone": "default",
+	"padawan_braid": "none",
 	"hood": "up",
 	"wear_robe": true,
 	"robe_tint_index": 0,
@@ -1207,6 +1255,14 @@ func sanitize_jedi_profile(p: Dictionary) -> Dictionary:
 	var hair_col_raw = p.get("hair_color_index", out["hair_color_index"])
 	var hair_col_idx := int(hair_col_raw) if (typeof(hair_col_raw) == TYPE_INT or typeof(hair_col_raw) == TYPE_FLOAT) else 1
 	out["hair_color_index"] = clampi(hair_col_idx, 0, HAIR_COLORS.size() - 1)
+	var beard := str(p.get("beard", out["beard"]))
+	out["beard"] = beard if _catalog_has(JEDI_BEARD_CATALOG, beard) else DEFAULT_JEDI_PROFILE["beard"]
+	var scar := str(p.get("scar", out["scar"]))
+	out["scar"] = scar if _catalog_has(JEDI_SCAR_CATALOG, scar) else DEFAULT_JEDI_PROFILE["scar"]
+	var skin_t := str(p.get("skin_tone", out["skin_tone"]))
+	out["skin_tone"] = skin_t if _catalog_has(JEDI_SKIN_TONES, skin_t) else DEFAULT_JEDI_PROFILE["skin_tone"]
+	var pbraid := str(p.get("padawan_braid", out["padawan_braid"]))
+	out["padawan_braid"] = pbraid if _catalog_has(JEDI_BRAID_CATALOG, pbraid) else DEFAULT_JEDI_PROFILE["padawan_braid"]
 	var hood := str(p.get("hood", out["hood"]))
 	out["hood"] = hood if _catalog_has(HOOD_CATALOG, hood) else DEFAULT_JEDI_PROFILE["hood"]
 	out["wear_robe"] = bool(p.get("wear_robe", true))
@@ -1273,6 +1329,10 @@ func sanitize_clone_profile(p: Variant) -> Dictionary:
 	out["kama"] = km if _catalog_has(CLONE_KAMA_CATALOG, km) else DEFAULT_CLONE_PROFILE["kama"]
 	var pl := str(d.get("pauldron", out["pauldron"]))
 	out["pauldron"] = pl if _catalog_has(CLONE_PAULDRON_CATALOG, pl) else DEFAULT_CLONE_PROFILE["pauldron"]
+	var cr := str(d.get("chest_rig", out["chest_rig"]))
+	out["chest_rig"] = cr if _catalog_has(CLONE_CHEST_RIG_CATALOG, cr) else DEFAULT_CLONE_PROFILE["chest_rig"]
+	var aw := str(d.get("armor_wear", out["armor_wear"]))
+	out["armor_wear"] = aw if _catalog_has(CLONE_WEAR_CATALOG, aw) else DEFAULT_CLONE_PROFILE["armor_wear"]
 	return out
 
 

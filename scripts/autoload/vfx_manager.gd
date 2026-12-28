@@ -39,6 +39,8 @@ var _total_world_scorches_spawned: int = 0
 var _total_armor_scorches_spawned: int = 0
 var _total_water_ripples_spawned: int = 0
 var _total_water_splashes_spawned: int = 0
+var _total_steam_clouds_spawned: int = 0
+var _total_fire_gusts_spawned: int = 0
 var _spark_pool: Array[GPUParticles3D] = []
 var _spark_idx: int = 0
 var _spark_parent: Node = null
@@ -1873,4 +1875,158 @@ func get_water_vfx_counts() -> Dictionary:
 	return {
 		"ripples": _total_water_ripples_spawned,
 		"splashes": _total_water_splashes_spawned,
+	}
+
+
+## v1.31.0 I3: Concealing 5 s billowing steam cloud when an ignited lightsaber dips into sanctuary fountain water!
+func spawn_steam_cloud(pos: Vector3, scale_mult: float = 1.0, duration: float = 5.0) -> Node3D:
+	_total_steam_clouds_spawned += 1
+	var parent: Node = null
+	if is_inside_tree():
+		parent = get_tree().current_scene
+		if parent == null:
+			parent = get_tree().get_first_node_in_group("temple_level")
+		if parent == null:
+			parent = get_tree().root
+	if parent == null or not parent.is_inside_tree():
+		return null
+	var root := Node3D.new()
+	root.name = "SaberWaterSteamCloud_%d" % _total_steam_clouds_spawned
+	root.add_to_group("steam_concealment")
+	root.set_meta("radius", 3.4 * maxf(scale_mult, 0.5))
+	parent.add_child(root)
+	root.global_position = pos
+
+	if DisplayServer.get_name() != "headless":
+		var is_mobile := _is_mobile_perf_tier()
+		var steam := CPUParticles3D.new()
+		steam.name = "SteamMistPlume"
+		steam.one_shot = false
+		steam.amount = 14 if is_mobile else 28
+		steam.lifetime = 1.65
+		steam.local_coords = false
+		steam.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		steam.emission_sphere_radius = 0.65 * scale_mult
+		steam.direction = Vector3.UP
+		steam.spread = 48.0
+		steam.initial_velocity_min = 0.85
+		steam.initial_velocity_max = 2.15
+		steam.gravity = Vector3(0.0, 0.45, 0.0)
+		steam.damping_min = 0.9
+		steam.damping_max = 1.8
+		steam.scale_amount_min = 0.95 * scale_mult
+		steam.scale_amount_max = 2.25 * scale_mult
+		steam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.15, 1.15)
+		if _smoke_shader != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = _smoke_shader
+			sm.set_shader_parameter("opacity", 0.48)
+			sm.set_shader_parameter("underglow_strength", 0.14)
+			sm.set_shader_parameter("smoke_dark_color", Color(0.86, 0.94, 1.0, 1.0))
+			qm.material = sm
+		else:
+			var mat := StandardMaterial3D.new()
+			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			mat.vertex_color_use_as_albedo = true
+			mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			mat.albedo_color = Color(0.86, 0.93, 0.98, 0.45)
+			qm.material = mat
+		steam.mesh = qm
+		var g := Gradient.new()
+		g.set_color(0, Color(0.92, 0.97, 1.0, 0.0))
+		g.add_point(0.22, Color(0.88, 0.95, 1.0, 0.52))
+		g.add_point(0.75, Color(0.82, 0.90, 0.96, 0.30))
+		g.set_color(g.get_point_count() - 1, Color(0.78, 0.86, 0.94, 0.0))
+		steam.color_ramp = g
+		steam.emitting = true
+		root.add_child(steam)
+		var tree_v := get_tree()
+		if tree_v != null:
+			tree_v.create_timer(maxf(duration - 1.2, 0.8), false).timeout.connect(func():
+				if is_instance_valid(steam):
+					steam.emitting = false
+			)
+
+	var tree := get_tree()
+	if tree != null:
+		tree.create_timer(duration + 0.5, false).timeout.connect(func():
+			if is_instance_valid(root):
+				root.queue_free()
+		)
+	return root
+
+
+## v1.31.0 I3: Scorching elemental ember & fire wave cone launched when Force Push sweeps across Temple flames!
+func spawn_fire_gust_wave(origin: Vector3, dir: Vector3, range_m: float = 12.0) -> void:
+	_total_fire_gusts_spawned += 1
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent: Node = null
+	if is_inside_tree():
+		parent = get_tree().current_scene
+		if parent == null:
+			parent = get_tree().get_first_node_in_group("temple_level")
+		if parent == null:
+			parent = get_tree().root
+	if parent == null or not parent.is_inside_tree():
+		return
+	var safe_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
+	spawn_impact_flash(origin + safe_dir * 1.2 + Vector3.UP * 0.5, Color(1.0, 0.52, 0.14), 8.2, 13.0, 0.34)
+	spawn_spark_burst(origin + Vector3.UP * 0.4, Color(1.0, 0.58, 0.16), 14, safe_dir, 34.0)
+	var container := Node3D.new()
+	container.name = "ForceFireGustWave_%d" % _total_fire_gusts_spawned
+	parent.add_child(container)
+	_align_node_to_dir(container, origin + Vector3.UP * 0.45, safe_dir)
+
+	var flames := CPUParticles3D.new()
+	flames.one_shot = true
+	flames.explosiveness = 0.88
+	flames.amount = 14 if _is_mobile_perf_tier() else 30
+	flames.lifetime = 0.68
+	flames.local_coords = false
+	flames.direction = Vector3(0.0, 0.12, -1.0).normalized()
+	flames.spread = 28.0
+	flames.initial_velocity_min = clampf(range_m * 0.9, 9.0, 16.0)
+	flames.initial_velocity_max = clampf(range_m * 1.65, 14.0, 26.0)
+	flames.damping_min = 6.5
+	flames.damping_max = 11.0
+	flames.gravity = Vector3(0.0, 1.4, 0.0)
+	flames.scale_amount_min = 0.35
+	flames.scale_amount_max = 0.95
+	flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.55, 0.55)
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	fmat.vertex_color_use_as_albedo = true
+	fmat.albedo_color = Color(1.0, 0.56, 0.14, 0.92)
+	qm.material = fmat
+	flames.mesh = qm
+	var fg := Gradient.new()
+	fg.set_color(0, Color(1.0, 0.88, 0.42, 0.95))
+	fg.add_point(0.35, Color(1.0, 0.44, 0.10, 0.82))
+	fg.set_color(fg.get_point_count() - 1, Color(0.65, 0.12, 0.04, 0.0))
+	flames.color_ramp = fg
+	flames.emitting = true
+	container.add_child(flames)
+
+	var tree := get_tree()
+	if tree != null:
+		tree.create_timer(0.95, false).timeout.connect(func():
+			if is_instance_valid(container):
+				container.queue_free()
+		)
+
+
+func get_v1310_vfx_counts() -> Dictionary:
+	return {
+		"steam_clouds": _total_steam_clouds_spawned,
+		"fire_gusts": _total_fire_gusts_spawned,
 	}

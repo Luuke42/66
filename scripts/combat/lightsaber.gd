@@ -82,6 +82,7 @@ var blade_glow: MeshInstance3D
 var emitter_flare: MeshInstance3D
 var blade_sparks: GPUParticles3D
 var blade_light: OmniLight3D
+var face_rim_light: OmniLight3D
 var trail_instance: MeshInstance3D
 
 var _trail_mesh: ImmediateMesh
@@ -168,6 +169,8 @@ var _wall_query: PhysicsRayQueryParameters3D = null
 var _base_core_intensity: float = 2.65
 var _base_edge_intensity: float = 1.55
 var _base_glow_edge: float = 1.28
+var _low_stamina_flicker: float = 0.0
+var _water_steam_cd: float = 0.0
 
 
 func _ready() -> void:
@@ -509,6 +512,16 @@ func _build_light() -> void:
 	blade_light.light_volumetric_fog_energy = 2.8
 	blade_light.position = Vector3(0.0, blade_length * 0.5, 0.0)
 	blade_pivot.add_child(blade_light)
+	# v1.31.0 P4: Near-field face/eye & Clone visor plasma rim-light (shadowless, soft falloff so faces glow cinematically without HDR blowout!)
+	face_rim_light = OmniLight3D.new()
+	face_rim_light.name = "BladeFaceRimLight"
+	face_rim_light.shadow_enabled = false
+	face_rim_light.omni_range = 1.75
+	face_rim_light.omni_attenuation = 0.85
+	face_rim_light.light_energy = 0.0
+	face_rim_light.light_specular = 0.90
+	face_rim_light.position = Vector3(0.0, 0.42, 0.0)
+	blade_pivot.add_child(face_rim_light)
 
 
 func _build_trail() -> void:
@@ -1192,6 +1205,11 @@ func ignite(instant: bool = false) -> void:
 		ign_pitch *= 0.84
 	if not instant:
 		AudioManager.play_3d("saber_ignite", _safe_global_position(), -4.0, 0.03, ign_pitch)
+		# v1.31.0 P4: Crisp emitter plasma ignition spark burst!
+		if is_inside_tree():
+			var em_pos := get_blade_base()
+			var em_dir := blade_pivot.global_basis.y.normalized() if (blade_pivot != null and blade_pivot.is_inside_tree()) else Vector3.UP
+			VfxManager.spawn_spark_burst(em_pos, blade_color.lerp(Color(1.0, 0.96, 0.88), 0.55), 10, em_dir, 48.0)
 	if _hum_player != null and _hum_player.is_inside_tree() and not _hum_player.playing:
 		_hum_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0))
 		_hum_player.play()
@@ -1272,6 +1290,22 @@ func _set_ignition(v: float) -> void:
 		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition)
 	if blade_light != null:
 		blade_light.light_energy = light_energy * _ignition
+	if face_rim_light != null:
+		face_rim_light.light_color = blade_color.lerp(Color(1.0, 1.0, 1.0), 0.05)
+		face_rim_light.light_energy = 0.28 * _ignition
+
+
+## v1.31.0 P4: Feeds low-stamina / critical-HP instability ratio (0..1) to drive subtle plasma flicker.
+func set_low_stamina_flicker(ratio: float) -> void:
+	_low_stamina_flicker = clampf(ratio, 0.0, 1.0)
+
+
+func get_low_stamina_flicker() -> float:
+	return _low_stamina_flicker
+
+
+func get_face_rim_light() -> OmniLight3D:
+	return face_rim_light
 
 
 ## External smoothed rig-space tip speed (provided by VRLightsaberHandler so running/turning doesn't bend hum pitch).
@@ -1399,6 +1433,8 @@ func _physics_process(delta: float) -> void:
 		_scrape_haptic_cd = maxf(0.0, _scrape_haptic_cd - delta)
 	if _burn_sizzle_cd > 0.0:
 		_burn_sizzle_cd = maxf(0.0, _burn_sizzle_cd - delta)
+	if _water_steam_cd > 0.0:
+		_water_steam_cd = maxf(0.0, _water_steam_cd - delta)
 	if not _vr_hit_cooldowns.is_empty():
 		var expired: Array = []
 		for k in _vr_hit_cooldowns.keys():
@@ -1416,6 +1452,7 @@ func _physics_process(delta: float) -> void:
 	if is_ignited:
 		tip = _check_wall_scrape(base, full_tip, delta)
 		_check_saber_clash(base, tip)
+		_check_water_steam_plunge(base, tip)
 	else:
 		_set_wall_scrape(false, Vector3.ZERO, Vector3.UP)
 		_blade_clip_scale = 1.0
@@ -1513,8 +1550,33 @@ func _stamp_world_scorch_trail(pos: Vector3, nrm: Vector3, hit_body: Node3D) -> 
 	if _burn_sizzle_cd <= 0.0:
 		_burn_sizzle_cd = 0.18
 		AudioManager.play_3d("saber_burn_sizzle", pos, -5.5, 0.10)
+	# v1.31.0 I1: Live molten plasma slag sparks streaming off walls, pillars & doors as the blade cuts!
+	if seg_len >= SCORCH_STEP_DIST * 0.85:
+		VfxManager.spawn_spark_burst(pos + nrm * 0.02, Color(1.0, 0.68, 0.24).lerp(blade_color, 0.25), 7, nrm, 54.0)
 	_last_scorch_pos = pos
 	_last_scorch_normal = nrm
+
+
+## v1.31.0 I3: Dipping an ignited lightsaber into animated sanctuary fountain water erupts concealing steam!
+func _check_water_steam_plunge(base: Vector3, tip: Vector3) -> void:
+	if _water_steam_cd > 0.0 or not is_inside_tree():
+		return
+	var sample_pt := tip if tip.y <= base.y else base
+	if sample_pt.y > 0.38 or sample_pt.y < -0.15:
+		return
+	var surf := str(AudioManager.call("detect_floor_surface", sample_pt)) if AudioManager.has_method("detect_floor_surface") else ""
+	if surf != "water":
+		return
+	_water_steam_cd = 0.34
+	var water_pt := Vector3(sample_pt.x, 0.25, sample_pt.z)
+	AudioManager.play_3d("saber_burn_sizzle", water_pt, -2.5, 0.08)
+	if VfxManager.has_method("spawn_steam_cloud"):
+		VfxManager.call("spawn_steam_cloud", water_pt, 1.35)
+	if VfxManager.has_method("spawn_water_ripple"):
+		VfxManager.call("spawn_water_ripple", water_pt, 1.25)
+	var lvl := get_tree().current_scene
+	if lvl != null and lvl.has_method("register_water_ripple_impact"):
+		lvl.call("register_water_ripple_impact", water_pt, 1.25)
 
 
 func _set_wall_scrape(active: bool, pos: Vector3, nrm: Vector3, delta: float = 0.016) -> void:
@@ -2199,9 +2261,14 @@ func _rebuild_trail_mesh() -> void:
 func _update_flicker(delta: float) -> void:
 	_flicker_time += delta
 	if blade_light != null and _ignition > 0.0:
-		var unstable_mul := 3.0 if _blade_style == "unstable" else 1.0
+		var unstable_mul := (3.0 if _blade_style == "unstable" else 1.0) + _low_stamina_flicker * 2.4
 		var f := 1.0 + (sin(_flicker_time * 31.0) * 0.035 + sin(_flicker_time * 57.3 + 1.3) * 0.025) * unstable_mul
+		if _low_stamina_flicker > 0.35 and sin(_flicker_time * 83.0) > 0.86:
+			f *= lerpf(1.0, 0.58, _low_stamina_flicker)
 		blade_light.light_energy = light_energy * _ignition * f
+		if face_rim_light != null:
+			face_rim_light.light_color = blade_color.lerp(Color(1.0, 1.0, 1.0), 0.05)
+			face_rim_light.light_energy = 0.28 * _ignition * f
 	if emitter_flare != null and is_instance_valid(emitter_flare) and emitter_flare.visible:
 		var ef := 1.0 + sin(_flicker_time * 43.0) * (0.18 if _blade_style == "unstable" else 0.06)
 		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition) * ef

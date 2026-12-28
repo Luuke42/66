@@ -19,7 +19,7 @@ signal attack_started(kind: String)
 signal bolt_deflected(result: String)
 signal state_changed(new_state: String)
 
-enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST, FORCE_SLAM }
+enum JediState { LOCOMOTION, ATTACK, DODGE, FORCE_GRAB, FORCE_PUSH, FORCE_HOLD, FORCE_STAB, FORCE_CAST, FORCE_SLAM, FINISHER }
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
 
 const JEDI_MAX_HEALTH := 320.0 # ~20 DC-15S blaster hits (16 dmg each)
@@ -97,6 +97,10 @@ const SOFT_LOCK_RANGE := 3.6
 const SOFT_LOCK_DOT := 0.35
 const STAB_STRIKE_TIME := 0.28
 const STAB_DURATION := 0.78
+const FINISHER_DURATION := 0.55
+const FINISHER_STRIKE_TIME := 0.26
+const FINISHER_RANGE := 2.75
+const FINISHER_DAMAGE := 160.0
 const FORCE_CAST_TIME := 0.38
 const SABER_THROW_FORCE_COST := 25.0
 const SABER_THROW_COOLDOWN := 3.2
@@ -203,6 +207,14 @@ var _hp_regen_net_accum: float = 0.0
 var hp_regen_cap: float = JEDI_MAX_HEALTH
 var _ik_mod: CharacterIKModifier = null
 var _ik_prev_yaw: float = 0.0
+var _jedi_hem_wetness: float = 0.0
+var _jedi_soot: float = 0.0
+var _jedi_weather_accum: float = 0.0
+var _holster_swap_t: float = 0.0
+var _idle_flourish_timer: float = 0.0
+var _finisher_target: CharacterBase = null
+var _finisher_struck: bool = false
+var _finisher_count: int = 0
 
 
 # ==============================================================================
@@ -481,7 +493,17 @@ func _gather_input(_delta: float) -> void:
 	if InputMap.has_action("jedi_saber_throw") and Input.is_action_just_pressed("jedi_saber_throw"):
 		_queue_action("saber_throw")
 	if Input.is_action_just_pressed("jedi_toggle_saber") and lightsaber != null and not lightsaber.is_thrown():
+		var will_ignite := not lightsaber.is_ignited
+		if will_ignite:
+			lightsaber.visible = true
+			if appearance != null:
+				appearance.set_hip_saber_holstered(false)
+			_holster_swap_t = 0.0
+		else:
+			_holster_swap_t = 0.16
 		lightsaber.toggle_ignition()
+		if _ik_mod != null and is_instance_valid(_ik_mod):
+			_ik_mod.trigger_saber_holster_reach(will_ignite)
 	if Input.is_action_just_pressed("trooper_cover"):
 		try_interact_nearest_blast_door(3.4)
 
@@ -569,6 +591,55 @@ func _always_tick(delta: float) -> void:
 	if not is_on_floor():
 		_air_time += delta
 		_pre_land_vy = minf(_pre_land_vy, velocity.y)
+	_tick_v1310_jedi_visuals(delta)
+
+
+func _tick_v1310_jedi_visuals(delta: float) -> void:
+	# v1.31.0 P2: Sync visible Belt D-Ring Lightsaber Holster when retracted!
+	if lightsaber != null and is_instance_valid(lightsaber) and appearance != null and vr_rig == null:
+		if _holster_swap_t > 0.0:
+			_holster_swap_t = maxf(0.0, _holster_swap_t - delta)
+		var retracted := (not lightsaber.is_ignited) and (not lightsaber.is_thrown())
+		if retracted:
+			if _holster_swap_t <= 0.0:
+				if not appearance.is_hip_saber_holstered():
+					appearance.set_hip_saber_holstered(true)
+				lightsaber.visible = false
+		else:
+			if appearance.is_hip_saber_holstered():
+				appearance.set_hip_saber_holstered(false)
+			if not lightsaber.visible and not is_remote_vr_saber_holstered():
+				lightsaber.visible = true
+	# v1.31.0 P4: Low-Force / Critical-HP lightsaber plasma flicker!
+	if lightsaber != null and is_instance_valid(lightsaber) and lightsaber.has_method("set_low_stamina_flicker"):
+		var force_low := clampf((22.0 - force.force_energy) / 22.0, 0.0, 1.0) if force != null else 0.0
+		var hp_low := clampf((0.25 - (health / maxf(max_health, 1.0))) / 0.25, 0.0, 1.0)
+		lightsaber.call("set_low_stamina_flicker", maxf(force_low, hp_low))
+	# v1.31.0 P1: Live lower-hem fountain/rain wetness & siege soot on Jedi robe cloth!
+	_jedi_weather_accum -= delta
+	if _jedi_weather_accum <= 0.0 and appearance != null and is_inside_tree():
+		_jedi_weather_accum = 0.20
+		var in_rain := global_position.z >= 38.0
+		var on_water := AudioManager.has_method("detect_floor_surface") and str(AudioManager.call("detect_floor_surface", global_position)) == "water"
+		var target_wet := 0.95 if (on_water or in_rain) else 0.0
+		var wet_rate := 0.55 if target_wet > _jedi_hem_wetness else 0.06
+		_jedi_hem_wetness = move_toward(_jedi_hem_wetness, target_wet, wet_rate * 0.20)
+		var target_soot := 0.0
+		if not GameConfig.is_sandbox_mode():
+			var lvl := get_tree().get_first_node_in_group("temple_level")
+			var esc := float(lvl.call("get_siege_escalation")) if (lvl != null and lvl.has_method("get_siege_escalation")) else 0.25
+			target_soot = clampf(esc * 0.65, 0.0, 0.72)
+		_jedi_soot = move_toward(_jedi_soot, target_soot, 0.03 * 0.20)
+		appearance.set_live_weathering(_jedi_hem_wetness, _jedi_soot)
+
+
+func get_live_weathering() -> Dictionary:
+	return {"wetness": _jedi_hem_wetness, "soot": _jedi_soot}
+
+
+func trigger_saber_flourish() -> void:
+	if _ik_mod != null and is_instance_valid(_ik_mod) and lightsaber != null and lightsaber.is_ignited and not lightsaber.is_thrown():
+		_ik_mod.trigger_saber_flourish(get_lightsaber_form())
 
 
 func _physics_tick(delta: float) -> void:
@@ -592,6 +663,8 @@ func _physics_tick(delta: float) -> void:
 			_tick_force_cast(delta)
 		JediState.FORCE_SLAM:
 			_tick_force_slam(delta)
+		JediState.FINISHER:
+			_tick_finisher(delta)
 	if state != JediState.LOCOMOTION:
 		is_defending = false
 	_update_vertical(delta)
@@ -617,6 +690,11 @@ func _post_move(delta: float) -> void:
 				if camera_rig != null:
 					camera_rig.add_shake(lerpf(0.06, 0.18, impact_t))
 				AudioManager.play_footstep("jedi", global_position, -7.0)
+				# v1.31.0 N1: 3-point Hard-Landing Hand-Plant IK on high Force-Jump drops!
+				if (_air_time > 0.56 or _pre_land_vy < -7.2) and _ik_mod != null and is_instance_valid(_ik_mod):
+					_ik_mod.trigger_hard_landing_plant(clampf((-_pre_land_vy - 5.5) / 8.0, 0.48, 1.0))
+					if VfxManager.has_method("spawn_stagger_dust"):
+						VfxManager.spawn_stagger_dust(global_position, get_facing_direction())
 			_air_time = 0.0
 			_pre_land_vy = 0.0
 	else:
@@ -656,6 +734,17 @@ func _update_character_ik(delta: float) -> void:
 	if not suppressed and saber_lit and state == JediState.LOCOMOTION and is_on_floor():
 		form_weight = 0.85 if is_defending else clampf(1.0 - hs / 5.5, 0.25, 1.0)
 	_ik_mod.update_jedi_combat_pose(form_id, form_weight, clash_ratio)
+	_ik_mod.update_wounded_state(health / maxf(max_health, 1.0))
+	# v1.31.0 N2: Subtle interruptible Form-specific saber flourish when standing calmly with lit saber
+	if not suppressed and saber_lit and state == JediState.LOCOMOTION and is_on_floor() and not is_defending and hs < 0.25 and clash_ratio <= 0.01:
+		_idle_flourish_timer += delta
+		if _idle_flourish_timer >= 6.5:
+			_idle_flourish_timer = 0.0
+			_ik_mod.trigger_saber_flourish(form_id)
+	else:
+		_idle_flourish_timer = 0.0
+		if state != JediState.LOCOMOTION or is_defending or hs > 1.2:
+			_ik_mod.cancel_flourish()
 	if appearance != null and appearance.facial_animator != null and is_instance_valid(appearance.facial_animator):
 		appearance.facial_animator.set_combat_intensity(combat_intensity)
 
@@ -916,6 +1005,8 @@ func _start_heavy_attack() -> void:
 	if not is_on_floor() and _air_time >= FORCE_SLAM_MIN_AIR_TIME:
 		_start_force_slam()
 		return
+	if try_start_takedown_finisher():
+		return
 	_last_attack_was_sprint_slash = false
 	_begin_attack(HEAVY_ATTACK, HEAVY_DAMAGE, "heavy")
 	_combo_index = 0
@@ -923,6 +1014,97 @@ func _start_heavy_attack() -> void:
 	_lunge_timer = 0.0
 	_lunge_speed_cur = LUNGE_SPEED
 	_pulse_robe_wind(-_lunge_dir * 7.8 + _lunge_dir.cross(Vector3.UP) * 6.8 + Vector3.UP * 2.8)
+
+
+## v1.31.0 N3: Brisk 0.55 s i-framed Close-Range Takedown Finisher against staggered / low-HP / Force-Held troopers!
+## Fully compatible with Exact-Plane Dismemberment (delivers a crisp diagonal slash vector).
+func try_start_takedown_finisher(explicit_target: CharacterBase = null) -> bool:
+	if is_dead or state != JediState.LOCOMOTION or not is_on_floor() or not is_inside_tree():
+		return false
+	if lightsaber == null or lightsaber.is_thrown():
+		return false
+	var candidate: CharacterBase = explicit_target
+	if candidate == null:
+		var best_d := FINISHER_RANGE
+		var aim_f := _get_aim_flat()
+		for n in get_tree().get_nodes_in_group("character"):
+			var c := n as CharacterBase
+			if c == null or c == self or c.is_dead or c.team == team:
+				continue
+			var diff := c.global_position - global_position
+			diff.y = 0.0
+			var d := diff.length()
+			if d > best_d or d < 0.05:
+				continue
+			if (diff / d).dot(aim_f) < 0.30:
+				continue
+			var is_vulnerable := c.stun_timer > 0.0 or c.is_force_held or c.is_force_grabbed \
+				or (c.health / maxf(c.max_health, 1.0)) <= 0.35
+			if not is_vulnerable and c.has_method("get_hit_reaction_modifier"):
+				var hrm: Variant = c.call("get_hit_reaction_modifier")
+				if hrm != null and is_instance_valid(hrm) and hrm.has_method("is_reacting") and bool(hrm.call("is_reacting")):
+					is_vulnerable = true
+			if is_vulnerable:
+				best_d = d
+				candidate = c
+	if candidate == null or not is_instance_valid(candidate) or candidate.is_dead or candidate.team == team:
+		return false
+	_ensure_saber_ignited()
+	lightsaber.end_swing()
+	_queued_action = ""
+	_finisher_target = candidate
+	_finisher_struck = false
+	_finisher_count += 1
+	invulnerable_timer = maxf(invulnerable_timer, FINISHER_DURATION + 0.04)
+	is_defending = false
+	is_sprinting = false
+	set_root_motion_enabled(false)
+	var to_t := _flat(candidate.global_position - global_position)
+	if to_t.length_squared() > 0.0001:
+		face_direction(to_t, 0.0, 0.0)
+	_set_state(JediState.FINISHER)
+	play_first_available(PackedStringArray(["jedi_attack_heavy", "jedi_attack_light_3", "jedi_attack_stab"]), 0.05, true)
+	set_anim_speed_scale(1.55)
+	var sw_p := lightsaber.get_swing_pitch() if lightsaber.has_method("get_swing_pitch") else 1.0
+	AudioManager.play_3d("saber_swing_heavy", global_position + Vector3.UP * 1.25, -1.5, 0.04, sw_p * 1.12)
+	_pulse_robe_wind(-get_facing_direction() * 9.5 + Vector3.UP * 3.0)
+	attack_started.emit("finisher")
+	return true
+
+
+func _tick_finisher(delta: float) -> void:
+	_accelerate_horizontal(Vector3.ZERO, delta)
+	if _finisher_target != null and is_instance_valid(_finisher_target) and not _finisher_target.is_dead:
+		var to_t := _finisher_target.global_position - global_position
+		var flat_t := Vector3(to_t.x, 0.0, to_t.z)
+		var d := flat_t.length()
+		if d > 0.05:
+			face_direction(flat_t / d, delta, 18.0)
+			if not _finisher_struck and d > 1.32:
+				_set_horizontal((flat_t / d) * minf((d - 1.22) * 8.5, 6.5))
+	if not _finisher_struck and _state_time >= FINISHER_STRIKE_TIME:
+		_finisher_struck = true
+		if _finisher_target != null and is_instance_valid(_finisher_target) and not _finisher_target.is_dead and lightsaber != null:
+			var f_fwd := get_facing_direction()
+			var f_right := f_fwd.cross(Vector3.UP).normalized()
+			var diag_slash := (f_right * 0.78 + Vector3.DOWN * 0.62).normalized()
+			_finisher_target.set_pending_hit_context("heavy", diag_slash)
+			lightsaber.strike_target(_finisher_target, FINISHER_DAMAGE, _finisher_target.get_chest_position(), "heavy", HEAVY_KNOCKBACK)
+			var is_vr := vr_rig != null and is_instance_valid(vr_rig) and XRManager.is_vr_active()
+			if not is_vr:
+				trigger_hitstop(JEDI_HITSTOP_SEC)
+			if _has_local_input() and camera_rig != null:
+				camera_rig.add_shake(0.38)
+				if camera_rig.has_method("add_fov_punch"):
+					camera_rig.call("add_fov_punch", 2.8)
+	if _state_time >= FINISHER_DURATION:
+		set_anim_speed_scale(1.0)
+		_finisher_target = null
+		_set_state(JediState.LOCOMOTION)
+
+
+func get_finisher_count() -> int:
+	return _finisher_count
 
 
 ## Throws the ignited lightsaber in a spinning boomerang arc (costs 25 Force, 18 m range).
@@ -1422,11 +1604,16 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 	if incoming.dot(get_facing_direction()) < cos_half:
 		return "none"
 	var now := _now()
+	var incoming_3d := (bolt.global_position - get_chest_position()).normalized()
+	if incoming_3d.length_squared() < 0.0001:
+		incoming_3d = get_facing_direction()
 	if now - _defend_press_time <= _get_effective_perfect_deflect_window():
 		_defend_whiff_lockout = 0.0
 		_ensure_saber_ignited()
 		trigger_hitstop(PERFECT_DEFLECT_HITSTOP)
 		_play_deflect_anim(bolt)
+		if _ik_mod != null and is_instance_valid(_ik_mod):
+			_ik_mod.trigger_directional_deflect(incoming_3d, true)
 		if _has_local_input() and camera_rig != null:
 			camera_rig.add_shake(0.18)
 		bolt_deflected.emit("perfect")
@@ -1443,6 +1630,8 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 			return "none"
 		_ensure_saber_ignited()
 		_play_deflect_anim(bolt)
+		if _ik_mod != null and is_instance_valid(_ik_mod):
+			_ik_mod.trigger_directional_deflect(incoming_3d, false)
 		bolt_deflected.emit("block")
 		return "block"
 	return "none"
@@ -1867,6 +2056,7 @@ func _interrupt_actions() -> void:
 	_attack_window_open = false
 	_soft_lock_target = null
 	_stab_target = null
+	_finisher_target = null
 	_ai_push_charging = false
 	if state != JediState.LOCOMOTION:
 		_set_state(JediState.LOCOMOTION)

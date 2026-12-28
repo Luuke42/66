@@ -32,6 +32,10 @@ const DEFAULT_PROFILE := {
 	"head": "human_male_a",
 	"hair": "default",
 	"hair_color_index": 1,
+	"beard": "none",
+	"scar": "none",
+	"skin_tone": "default",
+	"padawan_braid": "none",
 	"hood": "up",
 	"wear_robe": true,
 	"robe_tint_index": 0,
@@ -84,9 +88,11 @@ var skeleton: Skeleton3D
 var head_attachment: BoneAttachment3D
 var right_hand_attachment: BoneAttachment3D
 var left_hand_attachment: BoneAttachment3D
+var hips_attachment: BoneAttachment3D
 var robe_cloth: RobeClothModifier
 var facial_animator: JediFacialAnimator
 var preview_lightsaber: Lightsaber
+var hip_holster_saber: Lightsaber
 var using_fallback_body: bool = false
 var using_fallback_head: bool = false
 var cloth_owner_body: Node3D = null
@@ -96,7 +102,12 @@ var _head_id: String = ""
 var _hair_id: String = ""
 var _hair_color_index: int = -1
 var _hair_in_hood: bool = false
+var _beard_id: String = ""
+var _scar_id: String = ""
+var _skin_tone_id: String = ""
+var _braid_id: String = ""
 var _hood_id: String = ""
+var _hip_saber_holstered: bool = false
 var _tint_index: int = -1
 var _tunic_tint_index: int = -1
 var _wear_robe: bool = true
@@ -142,6 +153,10 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_head_id = ""
 		_hair_id = ""
 		_hair_color_index = -1
+		_beard_id = ""
+		_scar_id = ""
+		_skin_tone_id = ""
+		_braid_id = ""
 		_hood_id = ""
 		_tint_index = -1
 		_tunic_tint_index = -1
@@ -150,6 +165,10 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_build_head(head_id)
 		_hair_id = ""
 		_hair_color_index = -1
+		_beard_id = ""
+		_scar_id = ""
+		_skin_tone_id = ""
+		_braid_id = ""
 		_hood_id = ""
 	var head_entry := _get_manifest_entry(head_id)
 	if wear_robe and hood_id == "up" and not _manifest_bool(head_entry, ["hood_compatible", "hood_up_allowed", "allows_hood"], true):
@@ -171,6 +190,19 @@ func apply_profile(new_profile: Dictionary) -> void:
 			effective_hair = req_hair
 	if effective_hair != _hair_id or req_hair_color != _hair_color_index or in_hood_up != _hair_in_hood:
 		_build_hair(effective_hair, req_hair_color, in_hood_up)
+	# v1.31.0 P2: Modular Jedi Beards, Facial Scars, Skin Tone & Woven Padawan Braid
+	var req_beard := str(profile.get("beard", "none"))
+	var req_scar := str(profile.get("scar", "none"))
+	var req_skin := str(profile.get("skin_tone", "default"))
+	var req_braid := str(profile.get("padawan_braid", "none"))
+	if req_beard != _beard_id or req_hair_color != _hair_color_index:
+		_build_beard(req_beard, req_hair_color)
+	if req_scar != _scar_id:
+		_build_facial_scar(req_scar)
+	if req_skin != _skin_tone_id:
+		_apply_head_skin_tone(req_skin)
+	if req_braid != _braid_id or req_hair_color != _hair_color_index:
+		_build_padawan_braid(req_braid, req_hair_color)
 	if not _robe_vis_applied or wear_robe != _wear_robe or hood_changed:
 		_apply_outer_robe_visibility(wear_robe, hood_id)
 		_tint_index = -1
@@ -179,6 +211,7 @@ func apply_profile(new_profile: Dictionary) -> void:
 		_apply_robe_and_tunic_tints(tint_idx, tunic_idx)
 	_setup_robe_cloth(wear_robe)
 	_update_preview_lightsaber()
+	_sync_hip_holster_saber()
 	appearance_changed.emit(profile)
 
 
@@ -285,6 +318,7 @@ func _build_body(body_id: String) -> void:
 	head_attachment = _get_or_create_attachment(HEAD_BONE)
 	right_hand_attachment = _get_or_create_attachment(RIGHT_HAND_BONE)
 	left_hand_attachment = _get_or_create_attachment(LEFT_HAND_BONE)
+	hips_attachment = _get_or_create_attachment("Hips")
 	_restore_foreign_children(rescued)
 
 
@@ -716,7 +750,7 @@ func _apply_robe_and_tunic_tints(robe_idx: int, tunic_idx: int) -> void:
 	var any_keyword := false
 	for mi in meshes:
 		var slot := str(mi.get_meta(PART_META, "body"))
-		if slot == "head" or slot == "hair":
+		if slot == "head" or slot == "hair" or slot == "beard" or slot == "scar" or slot == "braid":
 			continue
 		if slot == "hood":
 			_tint_surface_uniform(mi, robe_tint)
@@ -889,6 +923,168 @@ func set_cloth_owner(owner_node: Node3D) -> void:
 	cloth_owner_body = owner_node
 	if robe_cloth != null and is_instance_valid(robe_cloth):
 		robe_cloth.owner_body = owner_node
+
+
+## v1.31.0 P1: Streams sanctuary fountain / Coruscant rain hem wetness & siege soot into Jedi cloth.
+func set_live_weathering(hem_wetness: float, soot_amount: float) -> void:
+	if robe_cloth != null and is_instance_valid(robe_cloth) and robe_cloth.has_method("set_weathering"):
+		robe_cloth.call("set_weathering", hem_wetness, soot_amount)
+
+
+## v1.31.0 P2: Shows the Jedi's actual custom-forged lightsaber hilt hanging on their left hip belt D-ring when retracted!
+func set_hip_saber_holstered(holstered: bool) -> void:
+	_hip_saber_holstered = holstered
+	_sync_hip_holster_saber()
+
+
+func is_hip_saber_holstered() -> bool:
+	return _hip_saber_holstered and hip_holster_saber != null and is_instance_valid(hip_holster_saber) and hip_holster_saber.visible
+
+
+func _sync_hip_holster_saber() -> void:
+	if not _hip_saber_holstered or show_lightsaber:
+		if hip_holster_saber != null and is_instance_valid(hip_holster_saber):
+			hip_holster_saber.visible = false
+		return
+	var parent: Node = hips_attachment if (hips_attachment != null and is_instance_valid(hips_attachment)) else body_root
+	if parent == null:
+		return
+	if hip_holster_saber == null or not is_instance_valid(hip_holster_saber):
+		hip_holster_saber = Lightsaber.new()
+		hip_holster_saber.name = "BeltHolsterLightsaber"
+		hip_holster_saber.start_ignited = false
+		hip_holster_saber.set_meta(PART_META, "holster_saber")
+	if hip_holster_saber.get_parent() != parent:
+		if hip_holster_saber.get_parent() != null:
+			hip_holster_saber.get_parent().remove_child(hip_holster_saber)
+		parent.add_child(hip_holster_saber)
+	# Hang cleanly at left hip belt D-ring (+X left in glTF model space, angled slightly back!)
+	hip_holster_saber.transform = Transform3D(
+		Basis.from_euler(Vector3(deg_to_rad(14.0), 0.0, deg_to_rad(172.0))),
+		Vector3(0.185, -0.025, 0.025)
+	)
+	hip_holster_saber.apply_profile(profile)
+	hip_holster_saber.retract(true)
+	hip_holster_saber.visible = true
+
+
+func _build_beard(beard_id: String, color_idx: int) -> void:
+	_clear_slot("beard")
+	_beard_id = beard_id
+	if beard_id == "none" or beard_id.is_empty():
+		return
+	# Skip beards on helmets, Kel Dor breath-masks, or female heads
+	var low_h := _head_id.to_lower()
+	if low_h.contains("helmet") or low_h.contains("keldor") or low_h.contains("togruta") or low_h.contains("female"):
+		return
+	var entry := GameConfig.find_entry(GameConfig.JEDI_BEARD_CATALOG, beard_id)
+	var bpath := str(entry.get("path", ""))
+	if bpath.is_empty():
+		return
+	var inst := _instantiate_glb(bpath)
+	if inst == null:
+		return
+	inst.name = "Beard_%s" % beard_id
+	_apply_hair_material(inst, color_idx, true, false)
+	_attach_part("beard", inst, HEAD_BONE, {"origin": "head_pivot"})
+
+
+func _build_padawan_braid(braid_id: String, color_idx: int) -> void:
+	_clear_slot("braid")
+	_braid_id = braid_id
+	if braid_id == "none" or braid_id.is_empty():
+		return
+	var low_h := _head_id.to_lower()
+	if low_h.contains("helmet") or low_h.contains("togruta"):
+		return
+	var entry := GameConfig.find_entry(GameConfig.JEDI_BRAID_CATALOG, braid_id)
+	var ppath := str(entry.get("path", ""))
+	if ppath.is_empty():
+		return
+	var inst := _instantiate_glb(ppath)
+	if inst == null:
+		return
+	inst.name = "PadawanBraid"
+	# Tint ONLY the braided hair mesh, leaving the brushed-bronze & crimson honor clasps gleaming!
+	var col: Color = GameConfig.HAIR_COLORS[clampi(color_idx, 0, GameConfig.HAIR_COLORS.size() - 1)]
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(inst, meshes)
+	for mi in meshes:
+		if String(mi.name).to_lower().contains("braid") and mi.mesh != null:
+			for s in mi.mesh.get_surface_count():
+				var base := mi.mesh.surface_get_material(s) as BaseMaterial3D
+				if base != null:
+					var dup := base.duplicate() as BaseMaterial3D
+					dup.albedo_color = col
+					mi.set_surface_override_material(s, dup)
+	_attach_part("braid", inst, HEAD_BONE, {"origin": "head_pivot"})
+
+
+func _build_facial_scar(scar_id: String) -> void:
+	_clear_slot("scar")
+	_scar_id = scar_id
+	if scar_id == "none" or scar_id.is_empty():
+		return
+	var low_h := _head_id.to_lower()
+	if low_h.contains("helmet") or low_h.contains("keldor"):
+		return
+	var root_n := Node3D.new()
+	root_n.name = "FacialScar_%s" % scar_id
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.46, 0.21, 0.19, 0.92)
+	mat.roughness = 0.42
+	mat.metallic = 0.0
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	# Contoured slim vertical Skywalker eye-scar or veteran angled cheek scar seated flush on right cheek/brow (+Z front!)
+	var scar_mi := MeshInstance3D.new()
+	scar_mi.name = "ScarMesh"
+	var cap := CapsuleMesh.new()
+	cap.radius = 0.0022
+	cap.height = 0.048 if scar_id == "eye_scar" else 0.040
+	cap.radial_segments = 12
+	cap.rings = 4
+	scar_mi.mesh = cap
+	scar_mi.material_override = mat
+	scar_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if scar_id == "eye_scar":
+		scar_mi.position = Vector3(-0.036, 0.106, 0.098)
+		scar_mi.rotation_degrees = Vector3(-14.0, -24.0, 12.0)
+	else:
+		scar_mi.position = Vector3(0.044, 0.068, 0.094)
+		scar_mi.rotation_degrees = Vector3(-12.0, 32.0, -52.0)
+	scar_mi.scale = Vector3(1.0, 1.0, 0.35)
+	root_n.add_child(scar_mi)
+	_attach_part("scar", root_n, HEAD_BONE, {"origin": "head_pivot"})
+
+
+func _apply_head_skin_tone(skin_id: String) -> void:
+	_skin_tone_id = skin_id
+	var head_nodes: Array = _parts.get("head", [])
+	if head_nodes.is_empty():
+		return
+	var low_h := _head_id.to_lower()
+	if low_h.contains("helmet") or low_h.contains("togruta") or low_h.contains("zabrak") or low_h.contains("keldor"):
+		return
+	var entry := GameConfig.find_entry(GameConfig.JEDI_SKIN_TONES, skin_id)
+	var tint: Color = entry.get("tint", Color.WHITE) as Color
+	for hn in head_nodes:
+		var n3 := hn as Node3D
+		if n3 == null or not is_instance_valid(n3):
+			continue
+		var meshes: Array[MeshInstance3D] = []
+		_collect_meshes(n3, meshes)
+		for mi in meshes:
+			if mi.mesh == null:
+				continue
+			for s in mi.mesh.get_surface_count():
+				var lbl := _surface_label(mi, s)
+				if lbl.contains("eye") or lbl.contains("lash") or lbl.contains("brow") or lbl.contains("hair") or lbl.contains("teeth") or lbl.contains("tongue"):
+					continue
+				var mat := mi.get_active_material(s) as BaseMaterial3D
+				if mat != null:
+					var dup := mat.duplicate() as BaseMaterial3D
+					dup.albedo_color = tint
+					mi.set_surface_override_material(s, dup)
 
 
 # ==============================================================================

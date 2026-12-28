@@ -86,6 +86,43 @@ var _clash_lockup_ratio: float = 0.0
 var _cur_clash_weight: float = 0.0
 var _clash_tremor_time: float = 0.0
 
+# v1.31.0 N1 — Contextual Environment & Hand-IK (Wall-Touch, Cover Shoulder-Brace, 3-Point Hard-Landing Plant)
+var _wall_probe_accum: float = 0.0
+var _wall_touch_side: int = 0 # -1 = right wall, +1 = left wall
+var _wall_touch_target: float = 0.0
+var _cur_wall_touch_weight: float = 0.0
+var _wall_touch_override_side: int = 0
+var _wall_touch_override_w: float = -1.0
+var _cover_brace_target: float = 0.0
+var _cover_brace_side: float = 1.0
+var _cover_brace_low: bool = false
+var _cur_cover_brace_weight: float = 0.0
+var _hard_land_t: float = 0.0
+var _hard_land_dur: float = 0.42
+var _hard_land_strength: float = 0.0
+
+# v1.31.0 N2 — Holster/Draw Reach Arc, Interruptible Form Flourishes & AI Squad Leader Tactical Hand-Signals
+var _holster_reach_t: float = 0.0
+var _holster_reach_dur: float = 0.36
+var _holster_is_drawing: bool = true
+var _flourish_form: String = ""
+var _flourish_t: float = 0.0
+var _flourish_dur: float = 0.72
+var _squad_signal: String = ""
+var _squad_signal_t: float = 0.0
+var _squad_signal_dur: float = 1.05
+var _weapon_swap_reach_t: float = 0.0
+var _weapon_swap_to_pistol: bool = false
+
+# v1.31.0 N3 — Directional IK Blade Deflect & Low-HP Wounded Stance (< 25% HP)
+var _dir_deflect_t: float = 0.0
+var _dir_deflect_dur: float = 0.26
+var _dir_deflect_side: float = 0.0
+var _dir_deflect_elev: float = 0.0
+var _dir_deflect_perfect: bool = false
+var _wounded_target: float = 0.0
+var _cur_wounded_weight: float = 0.0
+
 var _cached_skel_id: int = 0
 var _hips_idx: int = -1
 var _spine_idx: int = -1
@@ -251,6 +288,101 @@ func update_jedi_combat_pose(form_id: String, form_weight: float, clash_lockup_r
 	_clash_lockup_ratio = clampf(clash_lockup_ratio, 0.0, 1.0)
 
 
+## v1.31.0 N1: Clone cover shoulder-brace lean.
+func update_cover_brace(in_cover: bool, lateral_sign: float = 1.0, low_cover: bool = false) -> void:
+	_cover_brace_target = 1.0 if in_cover else 0.0
+	_cover_brace_side = 1.0 if lateral_sign >= 0.0 else -1.0
+	_cover_brace_low = low_cover
+
+
+## v1.31.0 N1: Jedi high-drop 3-point Hard-Landing Hand-Plant impulse.
+func trigger_hard_landing_plant(intensity: float = 1.0) -> void:
+	_hard_land_strength = clampf(intensity, 0.35, 1.0)
+	_hard_land_dur = lerpf(0.34, 0.48, _hard_land_strength)
+	_hard_land_t = _hard_land_dur
+
+
+## v1.31.0 N1: Deterministic wall-touch override for testing/cinematics (pass weight < 0 to return to live raycast).
+func set_wall_touch_override(side: int, weight: float) -> void:
+	_wall_touch_override_side = clampi(side, -1, 1)
+	_wall_touch_override_w = weight
+
+
+## v1.31.0 N2: Jedi reach-to-hip lightsaber draw / belt holster arc.
+func trigger_saber_holster_reach(drawing: bool) -> void:
+	_holster_is_drawing = drawing
+	_holster_reach_dur = 0.36
+	_holster_reach_t = _holster_reach_dur
+	_flourish_t = 0.0
+
+
+## v1.31.0 N2: Interruptible canon Form-specific lightsaber flourish (Soresu/Djem So/Ataru/Niman).
+func trigger_saber_flourish(form_id: String = "soresu") -> void:
+	_flourish_form = form_id if not form_id.is_empty() else "soresu"
+	_flourish_dur = 0.72
+	_flourish_t = _flourish_dur
+
+
+func cancel_flourish() -> void:
+	_flourish_t = 0.0
+
+
+## v1.31.0 N2: Clone DC-15S back-sling <-> DC-17 hip holster weapon swap reach IK.
+func trigger_weapon_swap_reach(to_pistol: bool) -> void:
+	_weapon_swap_to_pistol = to_pistol
+	_weapon_swap_reach_t = 0.28
+
+
+## v1.31.0 N2: AI Squad Leader upper-body tactical hand-signals ("advance", "take_cover", "jedi_spotted").
+func trigger_squad_signal(signal_kind: String) -> void:
+	var norm := signal_kind.strip_edges().to_lower()
+	if not (norm in ["advance", "take_cover", "jedi_spotted"]):
+		norm = "advance"
+	_squad_signal = norm
+	_squad_signal_dur = 1.05
+	_squad_signal_t = _squad_signal_dur
+
+
+## v1.31.0 N3: Directional IK Blade Deflect rotating saber arms toward incoming bolt elevation & side!
+func trigger_directional_deflect(incoming_world_dir: Vector3, is_perfect: bool = false) -> void:
+	var skel := get_skeleton()
+	var local_dir := incoming_world_dir.normalized() if incoming_world_dir.length_squared() > 0.0001 else Vector3.FORWARD
+	if skel != null and skel.is_inside_tree():
+		local_dir = (skel.global_basis.orthonormalized().transposed() * local_dir).normalized()
+	_dir_deflect_side = clampf(local_dir.x, -1.0, 1.0)
+	_dir_deflect_elev = clampf(local_dir.y, -0.75, 0.85)
+	_dir_deflect_perfect = is_perfect
+	_dir_deflect_dur = 0.28 if is_perfect else 0.22
+	_dir_deflect_t = _dir_deflect_dur
+	_flourish_t = 0.0
+
+
+## v1.31.0 N3: Low-HP Wounded Stance (< 25% HP protective crouch + rib guard + heavier breathing).
+func update_wounded_state(hp_ratio: float) -> void:
+	if hp_ratio >= 0.25 or hp_ratio <= 0.0:
+		_wounded_target = 0.0
+	else:
+		_wounded_target = clampf((0.25 - hp_ratio) / 0.14, 0.25, 1.0)
+
+
+func get_v1310_ik_state() -> Dictionary:
+	return {
+		"wall_touch_weight": _cur_wall_touch_weight,
+		"wall_touch_side": _wall_touch_side,
+		"cover_brace_weight": _cur_cover_brace_weight,
+		"hard_land_t": _hard_land_t,
+		"holster_reach_t": _holster_reach_t,
+		"flourish_form": _flourish_form,
+		"flourish_t": _flourish_t,
+		"squad_signal": _squad_signal,
+		"squad_signal_t": _squad_signal_t,
+		"weapon_swap_reach_t": _weapon_swap_reach_t,
+		"directional_deflect_t": _dir_deflect_t,
+		"directional_deflect_vec": Vector2(_dir_deflect_side, _dir_deflect_elev),
+		"wounded_weight": _cur_wounded_weight,
+	}
+
+
 func get_hips_ik_offset() -> float:
 	return _cur_hips_drop
 
@@ -341,8 +473,17 @@ func _process_modification_with_delta(delta: float) -> void:
 	var k_fast := 1.0 - exp(-13.0 * dt) if dt > 0.0 else 1.0
 	var k_med := 1.0 - exp(-9.5 * dt) if dt > 0.0 else 1.0
 
-	_breath_phase = fmod(_breath_phase + dt * _breath_rate_hz * TAU, TAU)
+	_breath_phase = fmod(_breath_phase + dt * (_breath_rate_hz + 0.18 * _cur_wounded_weight) * TAU, TAU)
 	_clash_tremor_time += dt
+	_hard_land_t = maxf(0.0, _hard_land_t - dt)
+	_holster_reach_t = maxf(0.0, _holster_reach_t - dt)
+	_flourish_t = maxf(0.0, _flourish_t - dt)
+	_squad_signal_t = maxf(0.0, _squad_signal_t - dt)
+	_weapon_swap_reach_t = maxf(0.0, _weapon_swap_reach_t - dt)
+	_dir_deflect_t = maxf(0.0, _dir_deflect_t - dt)
+	_cur_wounded_weight = lerpf(_cur_wounded_weight, 0.0 if _suppressed else _wounded_target, k_med)
+	_cur_cover_brace_weight = lerpf(_cur_cover_brace_weight, 0.0 if _suppressed else _cover_brace_target, k_med)
+	_update_wall_touch_probe(skel, dt)
 
 	var desired_yaw := 0.0
 	var desired_pitch := 0.0
@@ -396,6 +537,11 @@ func _process_modification_with_delta(delta: float) -> void:
 	var dyn_hips_dip := -(0.025 * _dyn_start_lean + 0.032 * _dyn_stop_brace + 0.042 * _dyn_pivot_weight)
 	if _saber_form == "ataru" and _cur_saber_form_weight > 0.02:
 		dyn_hips_dip -= 0.032 * _cur_saber_form_weight
+	if _hard_land_t > 0.0 and not _suppressed:
+		var hl_u := clampf(_hard_land_t / maxf(_hard_land_dur, 0.01), 0.0, 1.0)
+		dyn_hips_dip -= sin(hl_u * PI) * 0.16 * _hard_land_strength
+	if _cur_wounded_weight > 0.02 and not _suppressed:
+		dyn_hips_dip -= 0.055 * _cur_wounded_weight
 	var target_hips_drop := clampf(minf(minf(_cur_foot_l_y, _cur_foot_r_y), 0.0) + (0.0 if _suppressed else dyn_hips_dip), -MAX_HIPS_DROP, 0.0)
 	_cur_hips_drop = lerpf(_cur_hips_drop, target_hips_drop, k_fast)
 
@@ -441,9 +587,9 @@ func _process_modification_with_delta(delta: float) -> void:
 		if _spine2_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.65, 0.0, 0.0)))
 
-	# 3. v1.30.0 A3 — Subtle Natural Chest & Shoulder Breathing (0.22-0.55 Hz, zero jitter)
+	# 3. v1.30.0 A3 — Subtle Natural Chest & Shoulder Breathing (amplified when wounded < 25% HP!)
 	if not _suppressed and lod_tier == 0:
-		var breath_s := sin(_breath_phase) * lerpf(0.014, 0.026, _breath_intensity)
+		var breath_s := sin(_breath_phase) * lerpf(0.014, 0.026, _breath_intensity) * (1.0 + 0.42 * _cur_wounded_weight)
 		if _spine1_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-breath_s * 0.65, 0.0, 0.0)))
 		if _l_shoulder_idx >= 0:
@@ -451,11 +597,30 @@ func _process_modification_with_delta(delta: float) -> void:
 		if _r_shoulder_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -breath_s * 0.85)))
 
-	# 4. v1.30.0 A4 — 4 Canon Lightsaber Form Stances & Active Blade Clash-Lockup Struggle!
+	# 4. v1.30.0 A4 & v1.31.0 N1-N3 — Form Stances, Clash Lockup, Wounded Guard, Wall-Touch, Cover Brace,
+	#    Hard-Landing Plant, Holster/Draw Reach, Flourishes, Squad Hand-Signals & Directional Deflect IK!
+	if _cur_wounded_weight > 0.02 and not _suppressed:
+		_apply_wounded_stance(skel, _cur_wounded_weight)
+	if _cur_cover_brace_weight > 0.02 and not _suppressed:
+		_apply_cover_brace(skel, _cur_cover_brace_weight)
 	if _cur_clash_weight > 0.02:
 		_apply_clash_lockup_pose(skel, _cur_clash_weight)
 	elif _cur_saber_form_weight > 0.02 and not _saber_form.is_empty():
 		_apply_lightsaber_form_stance(skel, _saber_form, _cur_saber_form_weight)
+	if _hard_land_t > 0.0 and not _suppressed:
+		_apply_hard_landing_plant(skel)
+	if _cur_wall_touch_weight > 0.02 and not _suppressed and _cur_clash_weight <= 0.02 and _hard_land_t <= 0.0:
+		_apply_wall_touch_ik(skel, _cur_wall_touch_weight)
+	if _holster_reach_t > 0.0 and not _suppressed:
+		_apply_saber_holster_reach(skel)
+	elif _flourish_t > 0.0 and not _suppressed and _cur_clash_weight <= 0.02:
+		_apply_saber_flourish(skel)
+	if _weapon_swap_reach_t > 0.0 and not _suppressed:
+		_apply_weapon_swap_reach(skel)
+	if _squad_signal_t > 0.0 and not _suppressed:
+		_apply_squad_hand_signal(skel)
+	if _dir_deflect_t > 0.0 and not _suppressed:
+		_apply_directional_deflect_ik(skel)
 
 	# 5. Procedural Look-At (Spine2 20% + Neck 32% + Head 48%) + Turn-in-Place upper look lead
 	var tip_counter_lead := -_tip_hips_counter_yaw * 0.45 if not _suppressed else 0.0
@@ -525,6 +690,184 @@ func _apply_clash_lockup_pose(skel: Skeleton3D, w: float) -> void:
 		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.40 * w - tremor_a, 0.28 * w, 0.24 * w - tremor_b)))
 	if _l_forearm_idx >= 0:
 		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.32 * w - tremor_b, -0.14 * w, -tremor_a)))
+
+
+func _update_wall_touch_probe(skel: Skeleton3D, dt: float) -> void:
+	if _wall_touch_override_w >= 0.0:
+		_wall_touch_side = _wall_touch_override_side if _wall_touch_override_side != 0 else 1
+		_wall_touch_target = clampf(_wall_touch_override_w, 0.0, 1.0)
+	else:
+		_wall_probe_accum -= dt
+		if _wall_probe_accum <= 0.0:
+			_wall_probe_accum = 0.12
+			_wall_touch_target = 0.0
+			if not _suppressed and _is_grounded and lod_tier == 0 and owner_body != null and is_instance_valid(owner_body):
+				var hs := Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
+				if hs >= 0.35 and hs <= 6.2:
+					var world := skel.get_world_3d()
+					if world != null and world.direct_space_state != null:
+						var chest := owner_body.global_position + Vector3.UP * 1.24
+						var left_dir := -owner_body.global_basis.x.normalized()
+						var q := PhysicsRayQueryParameters3D.create(chest, chest + left_dir * 0.64, 1, [owner_body.get_rid()])
+						q.collide_with_areas = false
+						var hit := world.direct_space_state.intersect_ray(q)
+						if not hit.is_empty():
+							var d := chest.distance_to(hit["position"] as Vector3)
+							_wall_touch_side = 1
+							_wall_touch_target = clampf(1.0 - (d - 0.30) / 0.34, 0.25, 1.0)
+	var k_wt := 1.0 - exp(-9.0 * dt) if dt > 0.0 else 1.0
+	_cur_wall_touch_weight = lerpf(_cur_wall_touch_weight, 0.0 if _suppressed else _wall_touch_target, k_wt)
+
+
+func _apply_wall_touch_ik(skel: Skeleton3D, w: float) -> void:
+	# Gentle off-hand (LeftArm/LeftForeArm) extension brushing nearby Temple walls or marble columns!
+	if _l_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, 0.14 * w)))
+	if _l_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.26 * w, 0.22 * w, 0.48 * w)))
+	if _l_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.34 * w, -0.18 * w, 0.12 * w)))
+
+
+func _apply_cover_brace(skel: Skeleton3D, w: float) -> void:
+	var s := _cover_brace_side
+	var pitch := 0.16 * w if _cover_brace_low else 0.07 * w
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(pitch, -0.18 * s * w, 0.10 * s * w)))
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(pitch * 0.6, -0.14 * s * w, 0.08 * s * w)))
+	if _l_shoulder_idx >= 0 and s > 0.0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.10 * w, 0.0, 0.14 * w)))
+	elif _r_shoulder_idx >= 0 and s < 0.0:
+		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.10 * w, 0.0, -0.14 * w)))
+
+
+func _apply_hard_landing_plant(skel: Skeleton3D) -> void:
+	var u := clampf(_hard_land_t / maxf(_hard_land_dur, 0.01), 0.0, 1.0)
+	var env := sin(u * PI) * _hard_land_strength
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.32 * env, 0.0, 0.0)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.28 * env, 0.14 * env, 0.0)))
+	if _l_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.68 * env, 0.12 * env, 0.18 * env)))
+	if _l_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(0.16 * env, 0.0, 0.0)))
+	if _r_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(0.24 * env, -0.18 * env, -0.28 * env)))
+
+
+func _apply_saber_holster_reach(skel: Skeleton3D) -> void:
+	var prog := 1.0 - clampf(_holster_reach_t / maxf(_holster_reach_dur, 0.01), 0.0, 1.0)
+	var arc := sin(prog * PI)
+	var cross_dir := 1.0 if _holster_is_drawing else 0.92
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.08 * arc, 0.22 * arc * cross_dir, 0.0)))
+	if _r_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.44 * arc, 0.62 * arc * cross_dir, 0.24 * arc)))
+	if _r_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.56 * arc, 0.30 * arc, 0.0)))
+
+
+func _apply_saber_flourish(skel: Skeleton3D) -> void:
+	var p := 1.0 - clampf(_flourish_t / maxf(_flourish_dur, 0.01), 0.0, 1.0)
+	var env := sin(p * PI)
+	var spin := sin(p * TAU * 1.5) * env
+	var lift := sin(p * PI) * env
+	match _flourish_form:
+		"djem_so":
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.34 * lift, -0.26 * spin, -0.30 * env)))
+			if _r_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.28 * lift, 0.45 * spin, 0.55 * spin)))
+		"ataru":
+			var fast_twirl := sin(p * TAU * 2.5) * env
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.22 * lift, 0.34 * fast_twirl, -0.36 * lift)))
+			if _r_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.32 * lift, 0.62 * fast_twirl, 0.42 * fast_twirl)))
+		"niman":
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.0, 0.14 * spin, 0.0)))
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.28 * lift, 0.24 * spin, -0.20 * env)))
+			if _r_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.36 * lift, -0.44 * spin, 0.48 * spin)))
+		_:
+			# Soresu Form III: poised protective figure-8 flourish
+			if _r_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.30 * lift, 0.28 * spin, -0.24 * env)))
+			if _r_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.34 * lift, 0.52 * spin, -0.38 * spin)))
+
+
+func _apply_weapon_swap_reach(skel: Skeleton3D) -> void:
+	var u := clampf(_weapon_swap_reach_t / 0.28, 0.0, 1.0)
+	var arc := sin(u * PI)
+	if _weapon_swap_to_pistol:
+		# Right hand dips quickly to right thigh DC-17 holster while left hand guides DC-15S toward back-sling
+		if _r_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(0.28 * arc, -0.18 * arc, -0.16 * arc)))
+		if _l_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.36 * arc, -0.24 * arc, 0.20 * arc)))
+	else:
+		# Right hand sweeps over right shoulder to un-sling DC-15S
+		if _r_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.52 * arc, -0.20 * arc, -0.22 * arc)))
+		if _r_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.48 * arc, 0.0, 0.0)))
+
+
+func _apply_squad_hand_signal(skel: Skeleton3D) -> void:
+	var p := 1.0 - clampf(_squad_signal_t / maxf(_squad_signal_dur, 0.01), 0.0, 1.0)
+	var env := clampf(minf(p * 4.5, (1.0 - p) * 4.5), 0.0, 1.0)
+	match _squad_signal:
+		"advance":
+			var wave := sin(p * TAU * 2.0) * env
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.92 * env + 0.24 * wave, -0.12 * env, 0.34 * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.48 * env + 0.32 * wave, 0.0, 0.0)))
+		"take_cover":
+			var pat := sin(p * TAU * 2.4) * env
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.38 * env + 0.16 * pat, 0.18 * env, 0.42 * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.22 * env + 0.18 * pat, 0.0, 0.0)))
+		_:
+			# "jedi_spotted": sharp freeze/point alert gesture
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-1.05 * env, -0.06 * env, 0.18 * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.18 * env, 0.0, 0.0)))
+
+
+func _apply_directional_deflect_ik(skel: Skeleton3D) -> void:
+	var p := 1.0 - clampf(_dir_deflect_t / maxf(_dir_deflect_dur, 0.01), 0.0, 1.0)
+	var env := sin(p * PI) * (1.18 if _dir_deflect_perfect else 0.92)
+	var recoil := sin(minf(p * 3.2, 1.0) * PI) * (0.24 if _dir_deflect_perfect else 0.15)
+	var sx := _dir_deflect_side
+	var ey := _dir_deflect_elev
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-ey * 0.16 * env, sx * 0.24 * env, -sx * 0.08 * env)))
+	if _r_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3((-0.34 - ey * 0.42) * env, sx * 0.36 * env, (-0.18 - sx * 0.22) * env)))
+	if _r_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.32 * env - recoil, sx * 0.28 * env, recoil * 0.55)))
+	if _l_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3((-0.24 - ey * 0.26) * env, sx * 0.22 * env, 0.14 * env)))
+
+
+func _apply_wounded_stance(skel: Skeleton3D, w: float) -> void:
+	# Protective forward rib-guard crouch & shoulder drop under 25% HP!
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.16 * w, 0.0, -0.06 * w)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.14 * w, 0.08 * w, -0.05 * w)))
+	if _l_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.12 * w, 0.0, 0.12 * w)))
+	if _r_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.10 * w, 0.0, -0.08 * w)))
 
 
 func _probe_foot_ground(skel: Skeleton3D, space: PhysicsDirectSpaceState3D, foot_idx: int) -> Dictionary:

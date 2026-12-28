@@ -252,7 +252,9 @@ func find_target(aim_dir: Vector3, max_range: float = GRAB_RANGE, min_dot: float
 		if not _has_line_of_sight(origin, p, node):
 			continue
 		var score := d * (1.0 + (1.0 - dot) * 2.5)
-		if node is PhysicsProp:
+		if node is ThermalDetonator:
+			score *= 0.68 # Prioritize catching live incoming enemy grenades cleanly!
+		elif node is PhysicsProp:
 			score *= 1.15
 		if score < best_score:
 			best_score = score
@@ -277,6 +279,12 @@ func _candidates(include_troopers: bool, include_props: bool) -> Array:
 			if p == null or not p.is_force_throwable or p.is_force_grabbed:
 				continue
 			out.append(p)
+		# v1.31.0 I3: Airborne enemy Thermal Detonators can be Force-Grabbed / Caught in mid-air!
+		for dn in tree.get_nodes_in_group("thermal_detonators"):
+			var det := dn as ThermalDetonator
+			if det == null or not is_instance_valid(det) or det.is_force_grabbed or det.team == jedi.team:
+				continue
+			out.append(det)
 	return out
 
 
@@ -426,6 +434,13 @@ func _update_grab(delta: float) -> void:
 		_cleanup_grab_state(Vector3.ZERO)
 		grabbed_target = null
 		grab_ended.emit(lost_prop, false)
+		return
+	var td_g := grabbed_target as ThermalDetonator
+	if td_g != null and not td_g.is_force_grabbed:
+		var lost_td := grabbed_target
+		_cleanup_grab_state(Vector3.ZERO)
+		grabbed_target = null
+		grab_ended.emit(lost_td, false)
 		return
 	if grabbed_target.global_position.distance_to(jedi.global_position) > GRAB_BREAK_DISTANCE:
 		grab_release(Vector3.ZERO)
@@ -677,6 +692,10 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 			else:
 				var p_prop := node as PhysicsProp
 				if p_prop != null:
+					if p_prop.has_meta("temple_astromech"):
+						var dr: Variant = p_prop.get_meta("temple_astromech")
+						if dr != null and is_instance_valid(dr) and dr.has_method("on_force_pushed"):
+							dr.call("on_force_pushed", vel, jedi)
 					if charge >= 0.72 and p_prop.has_method("take_prop_damage") and p_prop.destructible:
 						p_prop.call("take_prop_damage", 48.0 * charge, p_prop.global_position, vel * 0.55)
 					if is_instance_valid(p_prop) and not p_prop.is_shattered:
@@ -737,6 +756,34 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 			if bool(lm_eval["inside"]):
 				lm_node.call("trigger_force_spin", 0.75 + 0.9 * charge, jedi)
 				affected.append(lm_node)
+		# v1.31.0 I3: Elemental Chain Reaction — Force Push sweeping across Temple flames launches a scorching fire wave cone!
+		var fire_ignited := false
+		for fn in jedi.get_tree().get_nodes_in_group("temple_fire"):
+			var fnode := fn as Node3D
+			if fnode == null or not is_instance_valid(fnode):
+				continue
+			var feval := evaluate_push_funnel(origin, aim, fnode.global_position + Vector3.UP * 0.6, charge)
+			if bool(feval["inside"]):
+				fire_ignited = true
+				var fire_origin := fnode.global_position
+				if VfxManager.has_method("spawn_fire_gust_wave"):
+					VfxManager.call("spawn_fire_gust_wave", fire_origin, aim, eff_range)
+				for cn in jedi.get_tree().get_nodes_in_group("character"):
+					var tc := cn as CharacterBase
+					if tc == null or tc == jedi or tc.is_dead or tc.team == jedi.team:
+						continue
+					var f_hit := evaluate_push_funnel(fire_origin, aim, tc.get_chest_position(), maxf(charge, 0.55))
+					if bool(f_hit["inside"]):
+						var scorch_dmg := (26.0 + 24.0 * charge) * float(f_hit["strength"])
+						tc.set_pending_damage_kind("force")
+						tc.apply_damage(scorch_dmg, jedi, tc.get_chest_position(), aim * (8.5 + 6.0 * charge) + Vector3.UP * 2.4)
+				break
+		if fire_ignited:
+			AudioManager.play_3d("force_slam_boom", origin + aim * 2.0, -3.5, 0.05, 1.15)
+		# v1.31.0 I1: Archive Holobook Cassette Swarms & Breakable Marble Rubble Chunks on Force Push!
+		var lvl_env := jedi.get_tree().get_first_node_in_group("temple_level")
+		if lvl_env != null and lvl_env.has_method("on_force_push_environment"):
+			lvl_env.call("on_force_push_environment", origin, aim, eff_range, charge, jedi)
 
 	VfxManager.spawn_force_push_funnel(origin, aim, eff_range, half_angle, charge)
 	AudioManager.play_3d("force_push_release", origin, -0.5)
@@ -846,6 +893,24 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 		c.set_force_target_position(_hold_point())
 		pull_executed.emit(c, true)
 		return c
+	var det_pull := target as ThermalDetonator
+	if det_pull != null:
+		# v1.31.0 I3: Force Pull catches airborne enemy Thermal Detonator smoothly into Telekinetic Grip!
+		grabbed_target = det_pull
+		_vr_world_target_active = false
+		det_pull.enter_force_grab(jedi)
+		var aim_p := _resolve_aim(aim_dir)
+		_grab_forward = _flat(aim_p)
+		_grab_right = _grab_forward.cross(Vector3.UP).normalized()
+		_grab_depth = 2.6
+		_grab_lateral = 0.0
+		_grab_height = 1.45
+		_grab_prev_pos = det_pull.global_position
+		_grab_carried_vel = Vector3.ZERO
+		det_pull.set_force_target_position(get_grab_target_position())
+		pull_executed.emit(det_pull, false)
+		grab_started.emit(det_pull)
+		return det_pull
 	var prop := target as PhysicsProp
 	if prop != null:
 		var to_j := chest - prop.global_position

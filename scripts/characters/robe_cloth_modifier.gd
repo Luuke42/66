@@ -188,6 +188,8 @@ var _updraft_smooth: float = 0.0
 var _gust_vel: Vector3 = Vector3.ZERO
 var _time: float = 0.0
 var _cloth_phase: float = 0.0
+var _hem_wetness: float = 0.0
+var _soot_amount: float = 0.0
 var _max_deflection_deg: float = 0.0
 var _max_bend_mag: float = 0.0
 var _sleeve_lag_mag: float = 0.0
@@ -321,7 +323,7 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(body_root, meshes)
 	for mi in meshes:
-		if mi.mesh == null:
+		if mi.mesh == null or not (mi.mesh is ArrayMesh):
 			continue
 		if not mi.visible:
 			continue
@@ -1198,6 +1200,8 @@ func _update_shader_uniforms(skel: Skeleton3D, skel_xf: Transform3D, inv_basis: 
 		smat.set_shader_parameter("u_bend_back_r", bend_br)
 		smat.set_shader_parameter("u_bend_front_l", bend_fl)
 		smat.set_shader_parameter("u_bend_front_r", bend_fr)
+		smat.set_shader_parameter("u_hem_wetness", _hem_wetness)
+		smat.set_shader_parameter("u_soot_amount", _soot_amount)
 		smat.set_shader_parameter("u_sleeve_lag_l", sleeve_l_lag)
 		smat.set_shader_parameter("u_sleeve_lag_r", sleeve_r_lag)
 		smat.set_shader_parameter("u_updraft", _updraft_smooth)
@@ -1218,6 +1222,15 @@ func _update_shader_uniforms(skel: Skeleton3D, skel_xf: Transform3D, inv_basis: 
 		smat.set_shader_parameter("u_cap_ll_b", cap_ll_b)
 		smat.set_shader_parameter("u_cap_rl_a", cap_rl_a)
 		smat.set_shader_parameter("u_cap_rl_b", cap_rl_b)
+
+
+func set_weathering(hem_wetness: float, soot_amount: float) -> void:
+	_hem_wetness = clampf(hem_wetness, 0.0, 1.0)
+	_soot_amount = clampf(soot_amount, 0.0, 1.0)
+
+
+func get_weathering() -> Dictionary:
+	return {"wetness": _hem_wetness, "soot": _soot_amount}
 
 
 func _is_open_outer_robe_surface(label: String) -> bool:

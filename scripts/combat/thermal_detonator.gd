@@ -31,6 +31,11 @@ var team: String = "trooper"
 var is_remote_visual: bool = false
 var fuse_remaining: float = FUSE_DURATION
 var was_force_pushed: bool = false
+var is_force_grabbed: bool = false
+var was_force_caught: bool = false
+var force_holder: Node3D = null
+var _force_target: Vector3 = Vector3.ZERO
+var _has_force_target: bool = false
 
 var _detonated: bool = false
 var _settled: bool = false
@@ -112,6 +117,58 @@ func apply_force_push_deflect(new_vel: Vector3, pusher: Node3D) -> void:
 	AudioManager.play_3d("blaster_deflect_perfect", global_position, -2.5)
 
 
+## v1.31.0 I3: Jedi mid-air Telekinetic Force-Grab/Catch on an enemy Thermal Detonator!
+## Pauses/extends the fuse and flips ownership to the Jedi so it can be hurled straight back at the Clones!
+func enter_force_grab(grabber: Node3D) -> void:
+	if _detonated:
+		return
+	is_force_grabbed = true
+	was_force_caught = true
+	force_holder = grabber
+	_settled = false
+	_bounces = 0
+	velocity = Vector3.ZERO
+	_has_force_target = false
+	fuse_remaining = maxf(fuse_remaining, 2.2)
+	if grabber != null and is_instance_valid(grabber):
+		thrower = grabber
+		var p_team: Variant = grabber.get("team")
+		team = str(p_team) if (p_team != null and str(p_team) != "") else "jedi"
+		_exclude.clear()
+		var p_col := grabber as CollisionObject3D
+		if p_col != null:
+			_exclude.append(p_col.get_rid())
+	if _led_mat != null:
+		_led_mat.emission = Color(0.26, 0.84, 1.0)
+	if _led_light != null and is_instance_valid(_led_light):
+		_led_light.light_color = Color(0.26, 0.84, 1.0)
+	VfxManager.spawn_force_ring(global_position, Vector3.UP, 1.15)
+	AudioManager.play_3d("force_pull", global_position, -3.5, 0.05, 1.25)
+
+
+func set_force_target_position(pos: Vector3) -> void:
+	_force_target = pos
+	_has_force_target = true
+
+
+func exit_force_grab(throw_vel: Vector3 = Vector3.ZERO) -> void:
+	if not is_force_grabbed:
+		return
+	is_force_grabbed = false
+	force_holder = null
+	_has_force_target = false
+	_settled = false
+	_bounces = 0
+	velocity = throw_vel
+	was_force_pushed = throw_vel.length() > 2.0
+	fuse_remaining = maxf(fuse_remaining, 1.05)
+	_spin_speed = 18.0 if was_force_pushed else 8.0
+	if _led_mat != null:
+		_led_mat.emission = Color(1.0, 0.14, 0.08)
+	if _led_light != null and is_instance_valid(_led_light):
+		_led_light.light_color = Color(1.0, 0.18, 0.10)
+
+
 func _build_visual() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "DetonatorVisual"
@@ -184,6 +241,16 @@ func _build_visual() -> void:
 
 func _physics_process(delta: float) -> void:
 	if _detonated:
+		return
+	if is_force_grabbed:
+		# Pause/stabilize fuse while telekinetically suspended in Force Grip!
+		fuse_remaining = maxf(fuse_remaining, 1.35)
+		if _has_force_target:
+			global_position = global_position.lerp(_force_target, 1.0 - exp(-14.0 * delta))
+		if _visual_root != null:
+			_visual_root.rotate(_spin_axis, 4.5 * delta)
+		if force_holder != null and not is_instance_valid(force_holder):
+			exit_force_grab(Vector3.ZERO)
 		return
 	fuse_remaining -= delta
 	_step_beep(delta)

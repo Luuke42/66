@@ -285,6 +285,48 @@
       "source": "MakeHuman Community hm08 (CC0 1.0)",
       "size_mb": 0.82,
       "tris": 9350
+    },
+    {
+      "id": "togruta",
+      "name": "Togruta Jedi (Montrals & Lekku)",
+      "species": "togruta",
+      "gender": "female",
+      "glb_path": "res://assets/characters/jedi_heads/head_togruta.glb",
+      "path": "res://assets/characters/jedi_heads/head_togruta.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [0.0, 0.0, 0.0],
+      "hood_up_compatible": false,
+      "hood_compatible": false,
+      "supports_modular_hair": false,
+      "size_mb": 0.77
+    },
+    {
+      "id": "zabrak",
+      "name": "Iridonian Zabrak Jedi",
+      "species": "zabrak",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_zabrak.glb",
+      "path": "res://assets/characters/jedi_heads/head_zabrak.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [0.0, 0.0, 0.0],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": false,
+      "size_mb": 0.73
+    },
+    {
+      "id": "keldor",
+      "name": "Kel Dor Jedi Master",
+      "species": "keldor",
+      "gender": "male",
+      "glb_path": "res://assets/characters/jedi_heads/head_keldor.glb",
+      "path": "res://assets/characters/jedi_heads/head_keldor.glb",
+      "origin": "head_pivot",
+      "mount_offset_godot": [0.0, 0.0, 0.0],
+      "hood_up_compatible": true,
+      "hood_compatible": true,
+      "supports_modular_hair": false,
+      "size_mb": 0.65
     }
   ],
   "hair_catalog": [

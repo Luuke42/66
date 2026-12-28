@@ -324,6 +324,20 @@ var _lod_frame_idx: int = 0
 var _lod_anim_accum: float = 0.0
 var _ai_flashlight_budget_ok: bool = true
 
+# v1.31.0 P1/P3/N4 — Live Armor Weathering, 3-Slot Scorches, GPU Kama Cloth, ADS Rangefinder & FPV Rain Visor
+var _armor_wetness: float = 0.0
+var _armor_soot: float = 0.0
+var _armor_scorches: Array[Dictionary] = []
+var _armor_scorch_total: int = 0
+var _weather_tick_accum: float = 0.0
+var _kama_cloth_time: float = 0.0
+var _ads_rf_blend: float = 0.0
+var _fpv_land_bob: float = 0.0
+var _fpv_land_vel: float = 0.0
+var _visor_rain_layer: CanvasLayer = null
+var _visor_rain_mat: ShaderMaterial = null
+var _visor_rain_amount: float = 0.0
+
 
 # =============================================================================
 # Setup
@@ -436,6 +450,8 @@ func apply_clone_profile(profile: Dictionary) -> void:
 		return
 	CloneAppearance.apply_to_model(_model_node, skeleton, clone_profile)
 	_refresh_back_sling_clearance()
+	if _rifle_align != null and is_instance_valid(_rifle_align):
+		CloneAppearance.tint_blaster_legion_finish(_rifle_align, clone_profile)
 	if _fpv_hand_r != null and is_instance_valid(_fpv_hand_r):
 		CloneAppearance.tint_fpv_gauntlets(_fpv_hand_r, clone_profile)
 	if _fpv_hand_l != null and is_instance_valid(_fpv_hand_l):
@@ -1028,6 +1044,8 @@ func _setup_weapons() -> void:
 	_setup_hit_reaction_modifier()
 	_setup_pistol_stance_modifier()
 	_apply_active_weapon_visuals()
+	if _rifle_align != null and is_instance_valid(_rifle_align):
+		CloneAppearance.tint_blaster_legion_finish(_rifle_align, clone_profile)
 	if is_first_person and _has_local_input() and vr_rig == null:
 		_ensure_fpv_hands()
 
@@ -1478,6 +1496,126 @@ func _always_tick(delta: float) -> void:
 	# Knockback / stagger / Force grip / ragdoll interrupts kinematic actions so the base state machine owns the body.
 	if is_force_grabbed or is_force_held or is_thrown() or stun_timer > 0.0 or is_ragdoll_active():
 		_interrupt_actions()
+	_tick_v1310_trooper_visuals(delta)
+
+
+func _tick_v1310_trooper_visuals(delta: float) -> void:
+	# v1.31.0 P3: Smooth functional ADS Rangefinder flip-down on L2/aim!
+	var want_rf := 1.0 if ((is_aiming or _ai_aiming) and not is_dead and not is_rolling and not is_force_grabbed) else 0.0
+	_ads_rf_blend = move_toward(_ads_rf_blend, want_rf, delta * 8.5)
+	if skeleton != null and is_instance_valid(skeleton):
+		CloneAppearance.set_rangefinder_ads_angle(skeleton, _ads_rf_blend)
+	# v1.31.0 P3: Real-time GPU Clone Kama Cloth physics (with live leg capsules & exterior wind)
+	if perf_lod_tier == 0 and skeleton != null and is_instance_valid(skeleton):
+		_kama_cloth_time += delta
+		var v_inv := visual_root.global_basis.orthonormalized().transposed() if (visual_root != null and is_instance_valid(visual_root)) else Basis.IDENTITY
+		var loc_vel := v_inv * velocity
+		var wind_world := Vector3(1.8, 0.15, -1.2) if global_position.z >= 38.0 else Vector3(0.25, 0.0, 0.15)
+		var loc_wind := v_inv * wind_world
+		var spin_f := clampf(1.0 if is_rolling else (0.55 if is_sliding else 0.0), 0.0, 1.0)
+		CloneAppearance.update_kama_cloth(skeleton, loc_vel, loc_wind, _kama_cloth_time, spin_f, _armor_wetness, _armor_soot)
+	# v1.31.0 P1: Live Coruscant rain wetness, siege soot & armor scorch crater cooling
+	for sd in _armor_scorches:
+		sd["age"] = float(sd.get("age", 0.0)) + delta
+	if not _armor_scorches.is_empty() and _model_node != null and is_instance_valid(_model_node) and is_inside_tree():
+		CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+	_weather_tick_accum -= delta
+	if _weather_tick_accum <= 0.0 and _model_node != null and is_instance_valid(_model_node) and is_inside_tree():
+		_weather_tick_accum = 0.18
+		var in_rain := global_position.z >= 38.0
+		var on_water := AudioManager.has_method("detect_floor_surface") and str(AudioManager.call("detect_floor_surface", global_position)) == "water"
+		var want_wet := 0.92 if (in_rain or on_water) else 0.0
+		_armor_wetness = move_toward(_armor_wetness, want_wet, (0.52 if want_wet > _armor_wetness else 0.05) * 0.18)
+		var want_soot := 0.0
+		if not GameConfig.is_sandbox_mode():
+			var lvl := get_tree().get_first_node_in_group("temple_level")
+			var esc := float(lvl.call("get_siege_escalation")) if (lvl != null and lvl.has_method("get_siege_escalation")) else 0.20
+			want_soot = clampf(esc * 0.55, 0.0, 0.65)
+		_armor_soot = move_toward(_armor_soot, want_soot, 0.03 * 0.18)
+		CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+	# v1.31.0 N4: Full-Body 1st-Person Armor Shader Clip + Exterior Rain Visor Condensation Overlay
+	var fpv_desktop := is_first_person and _has_local_input() and vr_rig == null and not is_dead
+	if _model_node != null and is_instance_valid(_model_node):
+		var cam_pos := camera_rig.get_camera_position() if (camera_rig != null and is_instance_valid(camera_rig)) else get_aim_origin()
+		var cam_fwd := camera_rig.get_flat_forward() if (camera_rig != null and is_instance_valid(camera_rig)) else get_facing_direction()
+		CloneAppearance.set_fpv_body_clip(_model_node, fpv_desktop, cam_pos, cam_fwd, skeleton)
+	_update_fpv_visor_rain(delta, fpv_desktop)
+	# N4 landing weapon inertia spring
+	var spring_f := -95.0 * _fpv_land_bob - 14.0 * _fpv_land_vel
+	_fpv_land_vel += spring_f * delta
+	_fpv_land_bob = clampf(_fpv_land_bob + _fpv_land_vel * delta, -0.055, 0.025)
+
+
+## v1.31.0 P1: Records a glowing-to-charred blaster or saber scorch crater directly on this Clone's plastoid armor!
+func record_armor_scorch(world_hit_pos: Vector3) -> void:
+	if _model_node == null or not is_instance_valid(_model_node) or world_hit_pos == Vector3.ZERO:
+		return
+	var local_p := _model_node.to_local(world_hit_pos) if _model_node.is_inside_tree() else (world_hit_pos - global_position)
+	_armor_scorches.push_front({"pos": local_p, "age": 0.0})
+	if _armor_scorches.size() > 3:
+		_armor_scorches.resize(3)
+	_armor_scorch_total += 1
+	CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+
+
+func get_live_weathering() -> Dictionary:
+	return {
+		"wetness": _armor_wetness,
+		"soot": _armor_soot,
+		"scorch_slots": _armor_scorches.size(),
+		"scorch_total": _armor_scorch_total,
+		"rangefinder_ads": _ads_rf_blend,
+		"visor_rain": _visor_rain_amount,
+	}
+
+
+func trigger_squad_signal(signal_kind: String) -> void:
+	if _ik_mod != null and is_instance_valid(_ik_mod) and not is_dead:
+		_ik_mod.trigger_squad_signal(signal_kind)
+
+
+func _update_fpv_visor_rain(delta: float, fpv_desktop: bool) -> void:
+	var want_rain := 0.58 if (fpv_desktop and global_position.z >= 38.0) else 0.0
+	_visor_rain_amount = move_toward(_visor_rain_amount, want_rain, delta * (0.45 if want_rain > _visor_rain_amount else 0.22))
+	if DisplayServer.get_name() == "headless":
+		return
+	if _visor_rain_amount > 0.01 and _visor_rain_layer == null and is_inside_tree():
+		_visor_rain_layer = CanvasLayer.new()
+		_visor_rain_layer.name = "FPVVisorRainCondensation"
+		_visor_rain_layer.layer = 2
+		var rect := ColorRect.new()
+		rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sh := Shader.new()
+		sh.code = """
+shader_type canvas_item;
+uniform float rain_amount : hint_range(0.0, 1.0) = 0.0;
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+void fragment() {
+	vec2 d = (UV - vec2(0.5)) * vec2(1.05, 1.0);
+	float edge = smoothstep(0.36, 0.68, length(d));
+	vec2 grid = UV * vec2(26.0, 14.0) + vec2(0.0, -TIME * 0.45);
+	vec2 id = floor(grid);
+	vec2 gv = fract(grid) - 0.5;
+	float h = hash21(id);
+	float drop = smoothstep(0.24, 0.04, length(gv * vec2(1.0, 0.55) + vec2(0.0, sin(TIME * 1.4 + h * 6.28) * 0.14))) * step(0.62, h);
+	float alpha = clamp((edge * 0.14 + drop * edge * 0.34) * rain_amount, 0.0, 0.42);
+	COLOR = vec4(0.66, 0.80, 0.94, alpha);
+}
+"""
+		_visor_rain_mat = ShaderMaterial.new()
+		_visor_rain_mat.shader = sh
+		rect.material = _visor_rain_mat
+		_visor_rain_layer.add_child(rect)
+		add_child(_visor_rain_layer)
+	if _visor_rain_layer != null and is_instance_valid(_visor_rain_layer):
+		_visor_rain_layer.visible = _visor_rain_amount > 0.01
+		if _visor_rain_mat != null:
+			_visor_rain_mat.set_shader_parameter("rain_amount", _visor_rain_amount)
 
 
 func _physics_tick(delta: float) -> void:
@@ -1508,6 +1646,8 @@ func _post_move(delta: float) -> void:
 		velocity.z *= 0.55
 		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_landing_dip"):
 			camera_rig.call("add_landing_dip", lerpf(0.10, 0.22, impact_t))
+		if is_first_person and _has_local_input():
+			_fpv_land_vel -= lerpf(0.08, 0.24, impact_t) * 6.5
 		var land_db := -14.5 if (is_first_person and _has_local_input()) else -7.0
 		AudioManager.play_footstep("trooper", global_position, land_db)
 	if on_floor:
@@ -1544,6 +1684,11 @@ func _update_character_ik(delta: float) -> void:
 	_ik_mod.update_ik_inputs(_aim_point, has_look, aim_pitch, lean_roll, lean_pitch, is_on_floor(), suppressed, perf_lod_tier)
 	var combat_int := 0.85 if (_fire_cd > 0.0 or is_aiming or _ai_aiming) else (0.45 if is_sprinting else 0.0)
 	_ik_mod.update_locomotion_dynamics(velocity, fwd, is_on_floor(), delta, combat_int)
+	var cover_hugging := in_cover and not (cover_system != null and cover_system.is_peeking())
+	var cover_side := cover_system.last_lateral_sign if cover_system != null else 1.0
+	var cover_low := str(_cover_res.get("type", "low")) == "low"
+	_ik_mod.update_cover_brace(cover_hugging, cover_side, cover_low)
+	_ik_mod.update_wounded_state(health / maxf(max_health, 1.0))
 
 
 func get_ik_modifier() -> CharacterIKModifier:
@@ -1552,6 +1697,8 @@ func get_ik_modifier() -> CharacterIKModifier:
 
 func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	super(amount, attacker, hit_pos, knockback)
+	if hit_pos.length_squared() > 0.001:
+		record_armor_scorch(hit_pos)
 	_hp_regen_delay = TROOPER_HP_REGEN_DELAY
 	var kb_mag := knockback.length()
 	var ctx_kind := _last_hit_ctx_kind if not _last_hit_ctx_kind.is_empty() else ("heavy" if kb_mag >= 5.5 else ("light" if kb_mag >= 2.6 else "blaster"))
@@ -2725,6 +2872,8 @@ func equip_weapon(weapon_id: String, play_sfx: bool = true) -> bool:
 		return false
 	active_weapon = resolved
 	_weapon_swap_t = WEAPON_SWAP_DURATION
+	if _ik_mod != null and is_instance_valid(_ik_mod):
+		_ik_mod.trigger_weapon_swap_reach(is_using_pistol())
 	if is_using_pistol():
 		_vr_two_hand_active = false
 	_apply_active_weapon_visuals()
@@ -3228,7 +3377,7 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		var hip_off := FPV_PISTOL_HIP_OFFSET if pistol else FPV_HIP_OFFSET
 		var ads_off := FPV_PISTOL_ADS_OFFSET if pistol else FPV_ADS_OFFSET
 		var local_off := hip_off.lerp(ads_off, _fpv_ads_blend)
-		local_off += Vector3(_fpv_sway.x, _fpv_sway.y, 0.0) + bob_off
+		local_off += Vector3(_fpv_sway.x, _fpv_sway.y + _fpv_land_bob, 0.0) + bob_off
 		# Sprint cant across chest + roll/vault tuck
 		if _fpv_sprint_blend > 0.001:
 			var sp_shift := Vector3(-0.045, -0.045, 0.02) if pistol else Vector3(-0.075, -0.055, 0.03)

@@ -20,6 +20,9 @@ var _eyelid_open_y: Array[float] = []
 var _eyelid_travel: float = 0.0125
 var _eye_base_xforms: Array[Transform3D] = []
 var _brow_base_y: Array[float] = []
+var _lekku_meshes: Array[MeshInstance3D] = []
+var _lekku_base_rots: Array[Vector3] = []
+var _lekku_sway_phase: float = 0.0
 
 var _rng := RandomNumberGenerator.new()
 var _blink_timer: float = 2.4
@@ -52,6 +55,8 @@ func bind_head(head_root: Node3D, head_id: String) -> void:
 	_brow_meshes.clear()
 	_eye_base_xforms.clear()
 	_brow_base_y.clear()
+	_lekku_meshes.clear()
+	_lekku_base_rots.clear()
 	_active = false
 
 	if head_root == null or not is_instance_valid(head_root):
@@ -62,20 +67,24 @@ func bind_head(head_root: Node3D, head_id: String) -> void:
 
 	_active = true
 	var skin_col := _estimate_head_skin_color(head_root, low_id)
+	var is_goggled := low_id.contains("keldor")
 	for child in head_root.find_children("*", "MeshInstance3D", true, false):
 		var mi := child as MeshInstance3D
 		if mi == null or mi.mesh == null:
 			continue
 		var cname := mi.name.to_lower()
-		if cname.contains("eye") and not cname.contains("eyebrow") and not cname.contains("eyelash"):
+		if cname.contains("lekku") or cname.contains("montral") or cname.contains("padawan_braid"):
+			_lekku_meshes.append(mi)
+			_lekku_base_rots.append(mi.rotation)
+		elif not is_goggled and cname.contains("eye") and not cname.contains("eyebrow") and not cname.contains("eyelash"):
 			_eye_meshes.append(mi)
 			_eye_base_xforms.append(mi.transform)
-		elif cname.contains("eyebrow") or cname.contains("brow"):
+		elif not is_goggled and (cname.contains("eyebrow") or cname.contains("brow")):
 			_brow_meshes.append(mi)
 			_brow_base_y.append(mi.position.y)
 
 	# Build anatomically fitted, skin-matched upper eyelid blink shutters over real Eyes_* orbits
-	if not _eye_meshes.is_empty():
+	if not is_goggled and not _eye_meshes.is_empty():
 		_build_eyelid_shutters(_eye_meshes[0], skin_col)
 
 
@@ -171,6 +180,17 @@ func _apply_facial_pose() -> void:
 			continue
 		bm.position.y = _brow_base_y[i] - 0.0014 * _combat_intensity - 0.0008 * _blink_weight
 
+	# v1.31.0 P2 — Organic Togruta Lekku / Padawan Braid gentle secondary sway synced with breathing
+	if not _lekku_meshes.is_empty():
+		_lekku_sway_phase = _breath_phase
+		var sway_amp := lerpf(0.018, 0.044, _combat_intensity)
+		for i in _lekku_meshes.size():
+			var lm := _lekku_meshes[i]
+			if not is_instance_valid(lm) or i >= _lekku_base_rots.size():
+				continue
+			var br: Vector3 = _lekku_base_rots[i]
+			lm.rotation = br + Vector3(sin(_lekku_sway_phase) * sway_amp * 0.65, 0.0, cos(_lekku_sway_phase * 0.85) * sway_amp)
+
 
 func _build_eyelid_shutters(eye_mi: MeshInstance3D, skin_col: Color) -> void:
 	if eye_mi == null or eye_mi.mesh == null:
@@ -215,6 +235,10 @@ func _build_eyelid_shutters(eye_mi: MeshInstance3D, skin_col: Color) -> void:
 
 
 func _estimate_head_skin_color(head_root: Node3D, low_id: String) -> Color:
+	if low_id.contains("togruta"):
+		return Color(0.82, 0.40, 0.19)
+	if low_id.contains("zabrak"):
+		return Color(0.72, 0.50, 0.33)
 	if low_id.contains("african"):
 		return Color(0.28, 0.18, 0.13)
 	if low_id.contains("asian"):

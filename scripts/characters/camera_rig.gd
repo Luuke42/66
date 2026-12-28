@@ -37,6 +37,7 @@ const FPV_FORWARD_OFFSET := 0.1
 @export var first_person_fov: float = 78.0
 @export var eye_height: float = 1.62
 @export var eye_height_crouch: float = 1.12
+@export var fpv_full_body_awareness: bool = true
 @export var pitch_min_deg: float = -70.0
 @export var pitch_max_deg: float = 62.0
 @export var aim_sensitivity_scale: float = 0.6
@@ -356,7 +357,8 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	var basis_cam := get_camera_basis()
 	var fpv_offset := Vector3.ZERO
 	if is_first_person:
-		fpv_offset = get_flat_forward() * FPV_FORWARD_OFFSET
+		var look_down_k := clampf(-pitch / deg_to_rad(55.0), 0.0, 1.0)
+		fpv_offset = get_flat_forward() * (FPV_FORWARD_OFFSET + 0.115 * look_down_k)
 	var arm_origin := Vector3(0.0, _cur_height + _dip_pos + bob_y, 0.0) + fpv_offset + basis_cam * Vector3(_cur_shoulder, 0.0, 0.0)
 	var target_arm_len := _cur_distance
 	if is_first_person or _cur_distance <= 0.01:
@@ -529,25 +531,40 @@ func set_first_person(enabled: bool) -> void:
 
 
 ## Re-applies FPV body hiding (call after the character's meshes change).
-## Body meshes become shadow-only in FPV. Nodes in group "fpv_visible" (and their children) stay visible.
+## v1.31.0 N4: Desktop Trooper FPV keeps torso chestplate, tactical chest rig, GPU Kama cloth & legs visible
+## when looking down, hiding only helmet/visor/pauldron/backpack/neck/TPV arms! VR keeps full body shadow-only.
 func refresh_first_person_visibility() -> void:
 	for gi in _hidden_geometry:
 		if is_instance_valid(gi):
 			gi.cast_shadow = int(gi.get_meta("o66_fpv_shadow", GeometryInstance3D.SHADOW_CASTING_SETTING_ON)) as GeometryInstance3D.ShadowCastingSetting
 			gi.remove_meta("o66_fpv_shadow")
 	_hidden_geometry.clear()
-	if not is_first_person and not (is_active and XRManager.is_vr_active()):
+	var vr_active := is_active and XRManager.is_vr_active()
+	if not is_first_person and not vr_active:
 		return
 	if target_body == null:
 		return
 	var vis := target_body.get("visual_root") as Node3D
 	if vis == null:
 		return
-	_collect_fpv_hidden(vis)
+	var use_full_body := fpv_full_body_awareness and is_first_person and not vr_active and str(target_body.get("team")) == "trooper"
+	_collect_fpv_hidden(vis, use_full_body)
 
 
-func _collect_fpv_hidden(node: Node) -> void:
+func _collect_fpv_hidden(node: Node, trooper_full_body: bool = false) -> void:
 	if node.is_in_group("fpv_visible") or node.has_meta("fpv_visible"):
+		return
+	if trooper_full_body:
+		var nm := String(node.name).to_lower()
+		# Keep torso armor, utility belt, GPU Kama cloth, hip holster & boots visible when looking down!
+		var hide_branch := nm.contains("modulargear_visor") or nm.contains("modulargear_pauldron") \
+			or nm.contains("modulargear_backpack") or nm.contains("modulargear_chestrig") \
+			or nm.contains("backslingattachment") or nm.contains("headattachment") or nm.contains("helmet")
+		if hide_branch:
+			_collect_fpv_hidden(node, false)
+			return
+		for child in node.get_children():
+			_collect_fpv_hidden(child, true)
 		return
 	var gi := node as GeometryInstance3D
 	if gi != null:
@@ -555,7 +572,7 @@ func _collect_fpv_hidden(node: Node) -> void:
 		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		_hidden_geometry.append(gi)
 	for child in node.get_children():
-		_collect_fpv_hidden(child)
+		_collect_fpv_hidden(child, false)
 
 
 ## Pulls the camera back/up to frame a Force-grabbed target; `target` is excluded from spring-arm collision.

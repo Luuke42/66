@@ -272,6 +272,8 @@ const GOD_RAY_SHADER_PATH := "res://assets/shaders/volumetric_god_ray.gdshader"
 const CAPTURE_HOLO_SHADER_PATH := "res://assets/shaders/capture_zone_holo.gdshader"
 const WATER_RIPPLE_SHADER_PATH := "res://assets/shaders/temple_water_ripple.gdshader"
 const TEMPLE_HOLO_LANDMARK_SCRIPT_PATH := "res://scripts/world/temple_holo_landmark.gd"
+const HOLOBOOK_GLB_PATH := "res://assets/environment/props/temple_holobook_cassette.glb"
+const MAX_ACTIVE_HOLOBOOKS := 24
 
 var _v1300_root: Node3D = null
 var _v1300_decal_count: int = 0
@@ -293,6 +295,14 @@ var _v1300_siege_escalation_override: float = -1.0
 var _v1300_reflection_probe_count: int = 0
 var _v1300_speeder_spark_timer: float = 1.4
 var _v1300_speeder_light: OmniLight3D = null
+const TempleTacticalSystemScript := preload("res://scripts/world/temple_tactical_system.gd")
+const TempleAstromechScript := preload("res://scripts/world/temple_astromech.gd")
+var _v1310_tactical_system: Node3D = null
+var _v1310_holobook_scene: PackedScene = null
+var _v1310_active_holobooks: Array[PhysicsProp] = []
+var _v1310_holobook_spawned_total: int = 0
+var _v1310_marble_chunks_total: int = 0
+var _v1310_living_astromechs: Array[Node] = []
 static var _v1300_wet_albedo_tex: ImageTexture = null
 static var _v1300_wet_orm_tex: ImageTexture = null
 static var _v1300_ash_albedo_tex: ImageTexture = null
@@ -318,6 +328,7 @@ func _ready() -> void:
 	_spawn_sparking_cables()
 	_spawn_v1280_temple_overhaul()
 	_spawn_v1300_graphics_and_living_temple()
+	_spawn_v1310_world_interactions()
 	GameConfig.active_map_id = "coruscant_temple"
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
@@ -2134,6 +2145,11 @@ func _spawn_single_physics_prop(anchor: Dictionary, idx: int, name_prefix: Strin
 	prop_node.rotation.y = float(anchor.get("yaw", 0.0))
 	if prop_type.begins_with("astromech_r2"):
 		_astromech_nodes.append(prop_node)
+		if prop_node is PhysicsProp:
+			var r2_ai := TempleAstromechScript.new() as Node
+			r2_ai.name = "TempleAstromechAI"
+			prop_node.add_child(r2_ai)
+			_v1310_living_astromechs.append(r2_ai)
 
 	if COVER_PROP_TYPES.has(prop_type):
 		var yaw_rad := float(anchor.get("yaw", 0.0))
@@ -2317,6 +2333,7 @@ func _spawn_fire_emitters() -> void:
 			is_exterior
 		)
 		fire_node.name = "TempleFire_%d" % i
+		fire_node.add_to_group("temple_fire")
 		_vfx_root.add_child(fire_node)
 		# Attach up to 4 well-spaced 3D spatial fire audio emitters so walking near roaring blazes feels alive!
 		if fire_audio_positions.size() < 4:
@@ -6612,4 +6629,155 @@ func get_v1300_temple_metrics() -> Dictionary:
 		"siege_escalation": _v1300_siege_escalation,
 		"starmap_node": _v1300_starmap_node,
 		"recall_beacon_node": _v1300_recall_beacon_node,
+	}
+
+
+# ==============================================================================
+# v1.31.0 WORLD INTERACTION SYSTEMS (I1-I4)
+# I1: Archive Holobook Cassette Swarms & Breakable Marble Column Rubble Chunks
+# I2: Tactical Wing Power/Blackout Consoles, Hangar Crane/Vent Console & Holocron Shrines
+# I3: Elemental Chain Reactions (Water Steam, Fire Wave Gusts, Force-Caught Detonators)
+# I4: Telekinetic Prop Shield & Living Interactive R2 Astromechs
+# ==============================================================================
+
+func _spawn_v1310_world_interactions() -> void:
+	if _v1310_tactical_system != null and is_instance_valid(_v1310_tactical_system):
+		_v1310_tactical_system.queue_free()
+	if ResourceLoader.exists(HOLOBOOK_GLB_PATH):
+		_v1310_holobook_scene = load(HOLOBOOK_GLB_PATH) as PackedScene
+	_v1310_tactical_system = TempleTacticalSystemScript.new() as Node3D
+	_v1310_tactical_system.name = "TempleTacticalSystem"
+	add_child(_v1310_tactical_system)
+	_v1310_tactical_system.call("setup", self)
+
+
+func get_tactical_system() -> Node3D:
+	return _v1310_tactical_system
+
+
+## v1.31.0 I1: Bursts 8-16 glowing throwable Jedi Archive Holobook Cassettes out of the stacks!
+func trigger_archive_holobook_swarm(origin: Vector3, dir: Vector3, count: int = 10, source: Node = null) -> Array:
+	var spawned: Array = []
+	var parent: Node = _props_root if _props_root != null else self
+	var n_count := clampi(count, 4, 16)
+	var base_dir := dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
+	var right_v := base_dir.cross(Vector3.UP)
+	right_v = right_v.normalized() if right_v.length_squared() > 0.001 else Vector3.RIGHT
+	for i in n_count:
+		while _v1310_active_holobooks.size() >= MAX_ACTIVE_HOLOBOOKS:
+			var old: PhysicsProp = _v1310_active_holobooks.pop_front()
+			if is_instance_valid(old):
+				old.queue_free()
+		var book := PhysicsProp.new()
+		book.name = "ArchiveHolobook_%d" % _v1310_holobook_spawned_total
+		book.prop_id = "archive_holobook"
+		book.mass = 2.4
+		book.destructible = false
+		book.is_debris_chunk = true
+		book.is_force_throwable = true
+		book.add_to_group("archive_holobook")
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = Vector3(0.32, 0.24, 0.08)
+		cs.shape = bsh
+		book.add_child(cs)
+		if _v1310_holobook_scene != null:
+			var vis := _v1310_holobook_scene.instantiate() as Node3D
+			if vis != null:
+				book.add_child(vis)
+		else:
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.30, 0.22, 0.06)
+			mi.mesh = bm
+			book.add_child(mi)
+		parent.add_child(book)
+		var jitter := right_v * _rng.randf_range(-1.4, 1.4) + Vector3(0.0, _rng.randf_range(0.6, 2.4), 0.0) + base_dir * _rng.randf_range(-0.4, 1.2)
+		book.global_position = origin + jitter
+		var burst_vel := (base_dir * _rng.randf_range(5.5, 11.5) + right_v * _rng.randf_range(-3.2, 3.2) + Vector3.UP * _rng.randf_range(2.0, 5.2))
+		book.apply_force_push(burst_vel, source)
+		_v1310_active_holobooks.append(book)
+		_v1310_holobook_spawned_total += 1
+		spawned.append(book)
+	VfxManager.spawn_spark_burst(origin + Vector3.UP * 1.4, Color(0.28, 0.86, 1.0), 12, base_dir, 65.0)
+	return spawned
+
+
+## v1.31.0 I1: Shears off breakable Temple marble rubble chunks on heavy Force impacts or explosions!
+func trigger_marble_fragment_burst(pos: Vector3, dir: Vector3, count: int = 5, source: Node = null) -> Array:
+	var spawned: Array = []
+	var parent: Node = _props_root if _props_root != null else self
+	var base_dir := dir.normalized() if dir.length_squared() > 0.001 else Vector3.UP
+	var marble_mat := StandardMaterial3D.new()
+	marble_mat.albedo_color = Color(0.76, 0.72, 0.65)
+	marble_mat.roughness = 0.42
+	marble_mat.metallic = 0.06
+	for i in clampi(count, 2, 8):
+		var chunk := PhysicsProp.new()
+		chunk.name = "MarbleRubbleChunk_%d" % _v1310_marble_chunks_total
+		chunk.prop_id = "marble_rubble"
+		chunk.mass = 8.5
+		chunk.destructible = false
+		chunk.is_debris_chunk = true
+		chunk.is_force_throwable = true
+		chunk.add_to_group("marble_rubble")
+		var sz := Vector3(_rng.randf_range(0.24, 0.44), _rng.randf_range(0.18, 0.34), _rng.randf_range(0.22, 0.40))
+		var cs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = sz
+		cs.shape = bsh
+		chunk.add_child(cs)
+		var mi := MeshInstance3D.new()
+		var pm: PrimitiveMesh = PrismMesh.new() if (i % 2 == 0) else BoxMesh.new()
+		if pm is PrismMesh:
+			(pm as PrismMesh).size = sz
+		else:
+			(pm as BoxMesh).size = sz
+		mi.mesh = pm
+		mi.material_override = marble_mat
+		chunk.add_child(mi)
+		parent.add_child(chunk)
+		chunk.global_position = pos + Vector3(_rng.randf_range(-0.45, 0.45), _rng.randf_range(0.2, 1.3), _rng.randf_range(-0.45, 0.45))
+		var vel := (base_dir * _rng.randf_range(4.5, 9.5) + Vector3(_rng.randf_range(-2.6, 2.6), _rng.randf_range(2.2, 5.0), _rng.randf_range(-2.6, 2.6)))
+		chunk.apply_force_push(vel, source)
+		_v1310_marble_chunks_total += 1
+		spawned.append(chunk)
+	VfxManager.spawn_spark_burst(pos + Vector3.UP * 0.6, Color(0.84, 0.78, 0.68), 10, base_dir, 58.0)
+	return spawned
+
+
+## Called by ForceSystem.push_release() to drive I1 Archive Holobook Swarms & Marble Column Rubble!
+func on_force_push_environment(origin: Vector3, aim: Vector3, eff_range: float, charge: float, source: Node = null) -> void:
+	var probe_pt := origin + aim * minf(eff_range * 0.45, 6.5)
+	# Jedi Archives wing holoshelf bounds (X in [20..50], Z in [-15..15])
+	if (origin.x >= 18.0 and origin.x <= 52.0 and absf(origin.z) <= 16.0) or (probe_pt.x >= 20.0 and probe_pt.x <= 50.0 and absf(probe_pt.z) <= 15.0):
+		var book_n := clampi(int(round(lerpf(8.0, 14.0, charge))), 8, 16)
+		trigger_archive_holobook_swarm(probe_pt, aim, book_n, source)
+	# Heavy Force Push impacting Grand Hall marble columns/balustrades shears off throwable marble rubble!
+	if charge >= 0.45 and is_inside_tree():
+		var w := get_world_3d()
+		if w != null and w.direct_space_state != null:
+			var q := PhysicsRayQueryParameters3D.create(origin, origin + aim * minf(eff_range * 0.65, 9.0), 1)
+			q.collide_with_areas = false
+			var hit := w.direct_space_state.intersect_ray(q)
+			if not hit.is_empty():
+				var hpos: Vector3 = hit["position"]
+				var hnrm: Vector3 = hit["normal"]
+				trigger_marble_fragment_burst(hpos + hnrm * 0.25, (hnrm + aim * 0.35).normalized(), 4, source)
+
+
+func get_v1310_world_metrics() -> Dictionary:
+	var t_metrics: Dictionary = _v1310_tactical_system.call("get_metrics") if (_v1310_tactical_system != null and is_instance_valid(_v1310_tactical_system)) else {}
+	var vfx_metrics: Dictionary = VfxManager.get_v1310_vfx_counts() if VfxManager.has_method("get_v1310_vfx_counts") else {}
+	var alive_r2 := 0
+	for r2 in _v1310_living_astromechs:
+		if is_instance_valid(r2):
+			alive_r2 += 1
+	return {
+		"tactical": t_metrics,
+		"vfx": vfx_metrics,
+		"holobooks_spawned": _v1310_holobook_spawned_total,
+		"marble_chunks_spawned": _v1310_marble_chunks_total,
+		"living_astromechs": alive_r2,
+		"prop_shield_blocks": BlasterBolt.prop_shield_blocks_total,
 	}

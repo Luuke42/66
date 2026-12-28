@@ -38,6 +38,7 @@ const MAX_ACTIVE_LIGHTS_PC := 18
 const MAX_ACTIVE_LIGHTS_MOBILE := 4
 
 static var _active_lit_bolts: Array[BlasterBolt] = []
+static var prop_shield_blocks_total: int = 0
 
 @export var speed: float = DEFAULT_SPEED
 @export var damage: float = DEFAULT_DAMAGE
@@ -315,6 +316,19 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		return
 	var prop := col as PhysicsProp
 	if prop != null:
+		# v1.31.0 I4: Telekinetic Force-Grab Prop Shield! A Jedi holding a PhysicsProp in front of them
+		# cleanly blocks & ricochets incoming enemy blaster fire off the suspended shield object!
+		if prop.is_force_grabbed and prop.force_holder != null and is_instance_valid(prop.force_holder):
+			var holder_team := str(prop.force_holder.get("team"))
+			if holder_team != team and not was_deflected:
+				prop_shield_blocks_total += 1
+				prop.apply_impulse(direction * 0.45, pos - prop.global_position)
+				var n_ref := normal.normalized() if normal.length_squared() > 0.001 else -direction
+				var ricochet_dir := (direction.bounce(n_ref) + Vector3(0.0, 0.16, 0.0)).normalized()
+				VfxManager.spawn_force_ring(pos + n_ref * 0.06, n_ref, 1.35)
+				VfxManager.spawn_spark_burst(pos + n_ref * 0.03, Color(0.45, 0.88, 1.0), 14, n_ref, 58.0)
+				deflect(ricochet_dir, prop.force_holder, false)
+				return
 		prop.apply_impulse(direction * 1.6, pos - prop.global_position)
 		if prop.has_method("take_prop_damage"):
 			prop.call("take_prop_damage", damage, pos, direction * 4.5 + Vector3.UP * 1.4)
@@ -325,6 +339,11 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		bolt_hit.emit(prop, pos)
 		_expire()
 		return
+	if col != null and col.has_meta("temple_holocron_shrine"):
+		var tsys := col.get_meta("temple_holocron_shrine") as Node
+		var sid := str(col.get_meta("shrine_id", ""))
+		if tsys != null and is_instance_valid(tsys) and tsys.has_method("apply_shrine_damage"):
+			tsys.call("apply_shrine_damage", sid, damage, pos, shooter)
 	if col != null and col.has_meta("temple_blast_door"):
 		var bdoor := col.get_meta("temple_blast_door") as Node
 		if bdoor != null and is_instance_valid(bdoor) and bdoor.has_method("apply_blaster_hit"):

@@ -214,6 +214,7 @@ var _engagement_target_id: int = 0
 var _engagement_shots_fired: int = 0
 var _engagement_lost_t: float = 99.0
 var _warning_miss_side: float = 1.0
+var _squad_signal_cd: float = 0.0
 
 
 func _ready() -> void:
@@ -987,10 +988,26 @@ func _set_state(s: State) -> void:
 			_cover_wait_t = 0.0
 		State.SEEK_COVER:
 			_cover_travel_t = 0.0
+			_maybe_trigger_squad_signal("take_cover")
+		State.ADVANCE:
+			_maybe_trigger_squad_signal("advance")
 		State.ENGAGE:
 			_strafe_t = 0.0
+			_maybe_trigger_squad_signal("jedi_spotted")
 		State.PATROL:
 			_has_patrol_goal = false
+
+
+func _maybe_trigger_squad_signal(sig_kind: String) -> void:
+	if trooper == null or trooper.is_dead or trooper.is_player_controlled:
+		return
+	if (_squad_slot_idx % 3) != 0 and squad_role != SquadRole.SUPPRESSOR:
+		return
+	if _clock - _squad_signal_cd < 5.5:
+		return
+	_squad_signal_cd = _clock
+	if trooper.has_method("trigger_squad_signal"):
+		trooper.call("trigger_squad_signal", sig_kind)
 
 
 func _is_flanked() -> bool:

@@ -30,6 +30,14 @@ EXPECTED_GLBS = {
     "assets/characters/jedi_heads/head_mh_male_young.glb": 4.0,
     "assets/characters/jedi_heads/head_mh_male_asian.glb": 4.0,
     "assets/characters/jedi_heads/head_mh_male_elder.glb": 4.0,
+    # v1.31.0 Film-Reference Alien Jedi Heads & Modular Facial Hair / Padawan Braid
+    "assets/characters/jedi_heads/head_togruta.glb": 4.0,
+    "assets/characters/jedi_heads/head_zabrak.glb": 4.0,
+    "assets/characters/jedi_heads/head_keldor.glb": 4.0,
+    "assets/characters/jedi_facial/beard_obiwan.glb": 1.5,
+    "assets/characters/jedi_facial/beard_quigon.glb": 1.5,
+    "assets/characters/jedi_facial/beard_short.glb": 1.5,
+    "assets/characters/jedi_facial/padawan_braid.glb": 1.5,
     # Modular Jedi Hair (MakeHuman Community CC0 1.0)
     "assets/characters/jedi_hair/hair_short_knight.glb": 2.5,
     "assets/characters/jedi_hair/hair_messy_padawan.glb": 2.5,
@@ -60,6 +68,8 @@ EXPECTED_GLBS = {
     "assets/characters/clone_gear/clone_gear_pauldron_officer.glb": 3.0,
     "assets/characters/clone_gear/clone_gear_pauldron_heavy.glb": 3.0,
     "assets/characters/clone_gear/clone_gear_pauldron_rex.glb": 3.0,
+    "assets/characters/clone_gear/clone_gear_pauldron_arc.glb": 3.0,
+    "assets/characters/clone_gear/clone_gear_chest_rig.glb": 3.0,
     # Fallen Order Modular Lightsaber Forge Parts (46 combinable parts + 3D Kyber Crystal)
     "assets/weapons/saber_parts/emitter_anakin_graflex.glb": 1.5,
     "assets/weapons/saber_parts/emitter_graflex_hero.glb": 1.5,
@@ -152,6 +162,10 @@ EXPECTED_GLBS = {
     "assets/environment/props/temple_holo_starmap.glb": 4.0,
     "assets/environment/props/temple_recall_beacon.glb": 4.0,
     "assets/environment/props/temple_crashed_speeder.glb": 4.0,
+    # v1.31.0 Interactive Temple World Props
+    "assets/environment/props/temple_holobook_cassette.glb": 1.5,
+    "assets/environment/props/temple_security_console.glb": 2.5,
+    "assets/environment/props/temple_holocron_shrine.glb": 2.5,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,

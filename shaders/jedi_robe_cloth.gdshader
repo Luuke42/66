@@ -72,6 +72,11 @@ uniform vec3 u_cap_rl_b = vec3(-0.18, 0.11, 0.0);
 uniform float u_use_vertex_hem_mask = 1.0;
 uniform float u_waist_y = 0.98;
 uniform float u_hem_y = 0.14;
+// v1.31.0 P1 — Live Fountain/Rain Hem Wetness & Siege Soot
+uniform float u_hem_wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float u_soot_amount : hint_range(0.0, 1.0) = 0.0;
+
+varying float v_hem_factor;
 
 vec3 push_out_capsule_dir(vec3 p, vec4 cap_a, vec3 cap_b, float extra_r, float w, vec3 pref_dir, float pref_strength) {
 	if (cap_a.w <= 0.001 || w <= 0.001) {
@@ -109,6 +114,7 @@ void vertex() {
 	// AND COLOR.g <= 0.5 (baked sentinel = 0.0) so shoulders/chest/belt NEVER deform.
 	float has_baked_mask = step(0.5, u_use_vertex_hem_mask) * step(COLOR.g, 0.5);
 	float hem_lin = has_baked_mask * clamp(COLOR.r, 0.0, 1.0);
+	v_hem_factor = hem_lin;
 	float sleeve_w = has_baked_mask * clamp(COLOR.a, 0.0, 1.0);
 	float panel_front = clamp(COLOR.b, 0.0, 1.0);
 
@@ -238,20 +244,27 @@ void fragment() {
 		NORMAL_MAP_DEPTH = FRONT_FACING ? normal_scale : (normal_scale * 0.45);
 	}
 
+	// v1.31.0 P1 — Live Sanctuary Fountain Hem Wetness & Battle Soot on woven Jedi wool
+	float wet_k = clamp(u_hem_wetness * (0.28 + 0.72 * smoothstep(0.18, 0.85, v_hem_factor)), 0.0, 1.0);
+	float soot_k = clamp(u_soot_amount * (0.18 + 0.82 * v_hem_factor), 0.0, 0.55);
+	base = mix(base, base * vec3(0.46, 0.48, 0.50), wet_k);
+	base = mix(base, vec3(0.055, 0.050, 0.048), soot_k * 0.55);
+	r = mix(r, 0.34, wet_k * 0.75);
+
 	// Grazing-angle heavy wool velvet sheen catches Temple firelight & lightsaber plasma glow.
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float wool_sheen = pow(1.0 - ndotv, 3.4) * (1.0 - step(0.3, m)) * 0.14;
+	float wool_sheen = pow(1.0 - ndotv, 3.4) * (1.0 - step(0.3, m)) * (0.14 + wet_k * 0.12);
 
 	if (!FRONT_FACING) {
 		// Real inner/backface dark-wool robe lining: removes bright orange backface rim shards (P0-16).
 		ALBEDO = base * vec3(0.46, 0.44, 0.42);
-		ROUGHNESS = clamp(max(r, 0.94), 0.04, 1.0);
+		ROUGHNESS = clamp(max(r, 0.94 - wet_k * 0.35), 0.04, 1.0);
 		METALLIC = 0.0;
-		SPECULAR = 0.06;
+		SPECULAR = 0.06 + wet_k * 0.16;
 	} else {
 		ALBEDO = mix(base, base * 1.42 + vec3(0.045, 0.040, 0.036), wool_sheen);
 		ROUGHNESS = clamp(r, 0.04, 1.0);
 		METALLIC = clamp(m, 0.0, 1.0);
-		SPECULAR = 0.18;
+		SPECULAR = 0.18 + wet_k * 0.34;
 	}
 }

@@ -68,6 +68,10 @@ uniform vec3 u_cap_rl_b = vec3(-0.18, 0.11, 0.0);
 uniform float u_use_vertex_hem_mask = 1.0;
 uniform float u_waist_y = 0.94;
 uniform float u_hem_y = 0.72;
+uniform float u_hem_wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float u_soot_amount : hint_range(0.0, 1.0) = 0.0;
+
+varying float v_hem_factor;
 
 vec3 push_out_capsule_dir(vec3 p, vec4 cap_a, vec3 cap_b, float extra_r, float w, vec3 pref_dir, float pref_strength) {
 	if (cap_a.w <= 0.001 || w <= 0.001) {
@@ -104,6 +108,7 @@ void vertex() {
 	// Drive tunic/tabard/embroidery cloth strictly from baked COLOR_0 mask (R=hem, G=0.0 sentinel, B=front/back).
 	float has_baked_mask = step(0.5, u_use_vertex_hem_mask) * step(COLOR.g, 0.5);
 	float hem_lin = has_baked_mask * clamp(COLOR.r, 0.0, 1.0);
+	v_hem_factor = hem_lin;
 	float panel_front = clamp(COLOR.b, 0.0, 1.0);
 
 	if (hem_lin > 0.002) {
@@ -189,10 +194,16 @@ void fragment() {
 		base = albedo_color.rgb * tex_rgb;
 	}
 
+	float wet_k = clamp(u_hem_wetness * (0.28 + 0.72 * smoothstep(0.18, 0.85, v_hem_factor)), 0.0, 1.0);
+	float soot_k = clamp(u_soot_amount * (0.18 + 0.82 * v_hem_factor), 0.0, 0.55);
+	base = mix(base, base * vec3(0.46, 0.48, 0.50), wet_k);
+	base = mix(base, vec3(0.055, 0.050, 0.048), soot_k * 0.55);
+
 	float r = roughness_val;
 	if (use_roughness_tex > 0.5) {
 		r *= texture(roughness_texture, UV).g;
 	}
+	r = mix(r, 0.34, wet_k * 0.75);
 	ROUGHNESS = clamp(r, 0.04, 1.0);
 
 	float m = metallic_val;

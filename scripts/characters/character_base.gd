@@ -2413,4 +2413,51 @@ func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 			best_beacon = b
 	if best_beacon != null:
 		return bool(best_beacon.call("toggle_beacon_signal", self))
+	# v1.31.0 I2: Interactive Temple Wing Blackout & Hangar Control Security Consoles
+	var best_console: Node3D = null
+	var best_c2 := (max_range + 0.6) * (max_range + 0.6)
+	for cn in get_tree().get_nodes_in_group("temple_security_console"):
+		var cnode := cn as Node3D
+		if cnode == null or not is_instance_valid(cnode) or not cnode.has_meta("tactical_system"):
+			continue
+		var d2 := cnode.global_position.distance_squared_to(global_position)
+		if d2 <= best_c2:
+			best_c2 = d2
+			best_console = cnode
+	if best_console != null:
+		var tsys := best_console.get_meta("tactical_system") as Node
+		var cid := str(best_console.get_meta("console_id", ""))
+		if tsys != null and is_instance_valid(tsys) and tsys.has_method("interact_console_by_id"):
+			return bool(tsys.call("interact_console_by_id", cid, self))
+	# v1.31.0 I2: Interactive Holocron Shrines (Jedi Force surge / Clone sabotage)
+	var best_shrine: Node3D = null
+	var best_s2 := (max_range + 0.5) * (max_range + 0.5)
+	for sn in get_tree().get_nodes_in_group("temple_holocron_shrine"):
+		var snode := sn as Node3D
+		if snode == null or not is_instance_valid(snode) or not snode.has_meta("temple_holocron_shrine"):
+			continue
+		var d2 := snode.global_position.distance_squared_to(global_position)
+		if d2 <= best_s2:
+			best_s2 = d2
+			best_shrine = snode
+	if best_shrine != null:
+		var ssys := best_shrine.get_meta("temple_holocron_shrine") as Node
+		var sid := str(best_shrine.get_meta("shrine_id", ""))
+		if ssys != null and is_instance_valid(ssys) and ssys.has_method("interact_shrine_by_id"):
+			return bool(ssys.call("interact_shrine_by_id", sid, self))
+	# v1.31.0 I4: Interactive Living Temple R2 Astromechs (Clone radar hack / Jedi calm-roll)
+	var best_r2: Node3D = null
+	var best_r2_d2 := (max_range + 0.4) * (max_range + 0.4)
+	for rn in get_tree().get_nodes_in_group("temple_astromech"):
+		var rnode := rn as Node3D
+		if rnode == null or not is_instance_valid(rnode) or not rnode.has_meta("temple_astromech"):
+			continue
+		var d2 := rnode.global_position.distance_squared_to(global_position)
+		if d2 <= best_r2_d2:
+			best_r2_d2 = d2
+			best_r2 = rnode
+	if best_r2 != null:
+		var rcomp := best_r2.get_meta("temple_astromech") as Node
+		if rcomp != null and is_instance_valid(rcomp) and rcomp.has_method("interact_droid"):
+			return bool(rcomp.call("interact_droid", self))
 	return false

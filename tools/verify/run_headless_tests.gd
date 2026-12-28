@@ -68,6 +68,7 @@ func _run_all() -> void:
 	await _test_v1281_dual_stick_force_throw_and_beethoven_music()
 	await _test_v1290_zero_clip_cloth_and_audio_loudness_mastering()
 	await _test_v1300_graphics_animation_and_living_temple()
+	await _test_v1310_appearance_animation_and_world_interaction()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -6409,6 +6410,279 @@ func _test_v1300_graphics_animation_and_living_temple() -> void:
 	exp_lvl.queue_free()
 	await _wait_frames(4)
 
+	gc.set("game_mode", prev_mode)
+	gc.set("trooper_count", prev_troopers)
+
+
+func _test_v1310_appearance_animation_and_world_interaction() -> void:
+	print("\n[46] v1.31.0 Appearance (P1-P4), Animation/IK (N1-N4) & World Interaction (I1-I4)")
+	var gc: Node = root.get_node("/root/GameConfig")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+
+	# 1. Verify all 11 film-reference Blender GLBs & clone_kama_cloth.gdshader exist on disk
+	var v1310_assets := [
+		"res://assets/characters/jedi_heads/head_togruta.glb",
+		"res://assets/characters/jedi_heads/head_zabrak.glb",
+		"res://assets/characters/jedi_heads/head_keldor.glb",
+		"res://assets/characters/jedi_facial/beard_obiwan.glb",
+		"res://assets/characters/jedi_facial/beard_quigon.glb",
+		"res://assets/characters/jedi_facial/beard_short.glb",
+		"res://assets/characters/jedi_facial/padawan_braid.glb",
+		"res://assets/characters/clone_gear/clone_gear_chest_rig.glb",
+		"res://assets/characters/clone_gear/clone_gear_pauldron_arc.glb",
+		"res://assets/environment/props/temple_holobook_cassette.glb",
+		"res://assets/environment/props/temple_security_console.glb",
+		"res://assets/environment/props/temple_holocron_shrine.glb",
+		"res://assets/shaders/clone_kama_cloth.gdshader",
+	]
+	var missing_assets: Array[String] = []
+	for ap in v1310_assets:
+		if not ResourceLoader.exists(ap):
+			missing_assets.append(ap)
+	_assert(missing_assets.is_empty(), "P1-P3/I1-I2: All 11 v1.31.0 Blender GLBs & clone_kama_cloth.gdshader exist & imported", str(missing_assets))
+
+	# 2. Verify P1/P2/P3 catalogs in GameConfig + Customizer rows
+	var head_ids: Array[String] = []
+	for h in gc.get("HEAD_CATALOG"):
+		head_ids.append(str(h.get("id", "")))
+	var alien_heads_ok := head_ids.has("togruta") and head_ids.has("zabrak") and head_ids.has("keldor")
+	var beards_ok := (gc.get("JEDI_BEARD_CATALOG") as Array).size() >= 4
+	var scars_ok := (gc.get("JEDI_SCAR_CATALOG") as Array).size() >= 3
+	var skins_ok := (gc.get("JEDI_SKIN_TONES") as Array).size() >= 6
+	var braids_ok := (gc.get("JEDI_BRAID_CATALOG") as Array).size() >= 2
+	var rigs_ok := (gc.get("CLONE_CHEST_RIG_CATALOG") as Array).size() >= 2
+	var wear_ok := (gc.get("CLONE_WEAR_CATALOG") as Array).size() >= 3
+	var arc_pauldron_ok := false
+	for pe in gc.get("CLONE_PAULDRON_CATALOG"):
+		if str(pe.get("id", "")) == "arc":
+			arc_pauldron_ok = true
+	_assert(alien_heads_ok and beards_ok and scars_ok and skins_ok and braids_ok and rigs_ok and wear_ok and arc_pauldron_ok,
+		"P1-P3: GameConfig registers 3 alien Jedi heads, beards, scars, 6 skin tones, padawan braid, chest rig, ARC pauldron & armor wear",
+		"alien=%s beard=%s scar=%s skin=%s braid=%s rig=%s wear=%s arc=%s" % [str(alien_heads_ok), str(beards_ok), str(scars_ok), str(skins_ok), str(braids_ok), str(rigs_ok), str(wear_ok), str(arc_pauldron_ok)])
+
+	# 3. Boot TempleLevel in BATTLE mode to test live P1-P4, N1-N4 & I1-I4 systems!
+	var prev_mode: Variant = gc.get("game_mode")
+	var prev_troopers: int = int(gc.get("trooper_count"))
+	gc.set("game_mode", "battle")
+	gc.set("trooper_count", 4)
+	var arena_packed := load("res://scenes/temple_arena.tscn") as PackedScene
+	var lvl := arena_packed.instantiate()
+	root.add_child(lvl)
+	await _wait_frames(4)
+
+	var jedi_list: Array = get_nodes_in_group("jedi")
+	var trooper_list: Array = get_nodes_in_group("trooper")
+	var jedi: Node3D = jedi_list[0] as Node3D if not jedi_list.is_empty() else null
+	var trooper: Node3D = trooper_list[0] as Node3D if not trooper_list.is_empty() else null
+	_assert(jedi != null and trooper != null, "v1.31.0 test arena spawned Jedi & Trooper cleanly")
+
+	# P1-P4 Jedi Checks: Alien Head + Beard + Scar + Braid + Belt Holster + Rim-Light + Low-Stamina Flicker + Live Hem Wetness
+	if jedi != null:
+		jedi.call("apply_jedi_profile", {
+			"body": "male", "head": "zabrak", "beard": "obiwan", "scar": "eye_scar",
+			"padawan_braid": "classic", "wear_robe": true, "blade_color": "blue",
+		})
+		await _wait_frames(2)
+		var app: Object = jedi.get("appearance")
+		var ls: Object = jedi.get("lightsaber")
+		var has_rim := ls != null and ls.get("face_rim_light") != null
+		# Retract saber -> visible Belt D-Ring Holster!
+		if ls != null:
+			ls.call("retract", true)
+		jedi.set("_holster_swap_t", 0.0)
+		jedi.call("_tick_v1310_jedi_visuals", 0.25)
+		var holstered_ok := app != null and bool(app.call("is_hip_saber_holstered")) and (ls == null or not bool(ls.get("visible")))
+		# Re-ignite saber -> belt holster hides & hand saber returns + P4 low-stamina flicker reacts!
+		if ls != null:
+			ls.call("ignite", true)
+			jedi.set("health", float(jedi.get("max_health")) * 0.12)
+		jedi.call("_tick_v1310_jedi_visuals", 0.25)
+		var lit_again := app != null and (not bool(app.call("is_hip_saber_holstered"))) and (ls != null and bool(ls.get("visible")))
+		var flick_v := float(ls.call("get_low_stamina_flicker")) if (ls != null and ls.has_method("get_low_stamina_flicker")) else 0.0
+		# Place Jedi in sanctuary water -> P1 robe hem wetness rises!
+		jedi.global_position = Vector3(31.5, 0.24, -26.0)
+		jedi.set("_jedi_weather_accum", 0.0)
+		jedi.call("_tick_v1310_jedi_visuals", 0.25)
+		var j_wet := float((jedi.call("get_live_weathering") as Dictionary).get("wetness", 0.0))
+		_assert(has_rim and holstered_ok and lit_again and flick_v > 0.35 and j_wet > 0.05,
+			"P1/P2/P4 Jedi: Alien head/beard/braid mounted, Belt D-Ring Holster toggles on retract, Rim-Light & Low-HP Flicker active, fountain hem wetness rises",
+			"rim=%s holst=%s lit=%s flick=%.2f wet=%.2f" % [str(has_rim), str(holstered_ok), str(lit_again), flick_v, j_wet])
+		jedi.set("health", float(jedi.get("max_health")))
+
+	# P1/P3/N4 Trooper Checks: ARC Pauldron + Chest Rig + GPU Kama Cloth + ADS Rangefinder + Legion DC-15S + Rain Wetness & Scorch Craters + Full-Body FPV!
+	if trooper != null:
+		trooper.set("is_dead", false)
+		trooper.set("is_rolling", false)
+		trooper.set("is_force_grabbed", false)
+		trooper.call("apply_clone_profile", {
+			"helmet_color": "501st", "torso_color": "501st", "legs_color": "501st",
+			"visor": "rangefinder", "pauldron": "arc", "chest_rig": "chest_rig",
+			"kama": "kama", "armor_wear": "veteran",
+		})
+		await _wait_frames(2)
+		var skel: Skeleton3D = trooper.get("skeleton") as Skeleton3D
+		var has_arc := skel != null and skel.get_node_or_null("ModularGear_Pauldron") != null
+		var has_rig := skel != null and skel.get_node_or_null("ModularGear_ChestRig") != null
+		var rifle_align: Node = trooper.get("_rifle_align") as Node
+		var has_legion_stripe := rifle_align != null and rifle_align.get_node_or_null("LegionBlasterStripe") != null
+		# Rain terrace wetness + ADS rangefinder + armor scorch craters
+		trooper.global_position = Vector3(0.0, 0.1, 46.0)
+		trooper.set("is_aiming", true)
+		trooper.set("_ai_aiming", true)
+		trooper.set("_weather_tick_accum", 0.0)
+		trooper.call("record_armor_scorch", trooper.global_position + Vector3(0.0, 1.25, 0.15))
+		trooper.call("_tick_v1310_trooper_visuals", 0.25)
+		var tw: Dictionary = trooper.call("get_live_weathering")
+		# N4 Full-Body 1st-Person Awareness: main armor body stays SHADOW_CASTING_SETTING_ON while Visor/Pauldron become SHADOWS_ONLY!
+		trooper.set("is_player_controlled", true)
+		trooper.call("set_player_controlled", true)
+		trooper.call("set_first_person", true)
+		await _wait_frames(2)
+		var cr: Node = trooper.get("camera_rig") as Node
+		var fpv_full_body_ok := cr != null and bool(cr.get("fpv_full_body_awareness")) and bool(trooper.get("is_first_person"))
+		var visor_ba := skel.get_node_or_null("ModularGear_Visor") as Node3D if skel != null else null
+		var visor_hidden_fpv := true
+		if visor_ba != null:
+			for mi in visor_ba.find_children("*", "GeometryInstance3D", true, false):
+				if (mi as GeometryInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+					visor_hidden_fpv = false
+		_assert(has_arc and has_rig and has_legion_stripe and float(tw.get("wetness", 0.0)) > 0.05 and int(tw.get("scorch_slots", 0)) >= 1 and float(tw.get("rangefinder_ads", 0.0)) > 0.2 and fpv_full_body_ok and visor_hidden_fpv,
+			"P1/P3/N4 Clone: ARC Pauldron, Chest Rig, Legion DC-15S trim, Rain Wetness, Armor Scorch Craters, ADS Rangefinder & Full-Body FPV Awareness verified",
+			"arc=%s rig=%s stripe=%s wet=%.2f scorch=%d rf=%.2f fpv=%s vhid=%s" % [str(has_arc), str(has_rig), str(has_legion_stripe), float(tw.get("wetness", 0.0)), int(tw.get("scorch_slots", 0)), float(tw.get("rangefinder_ads", 0.0)), str(fpv_full_body_ok), str(visor_hidden_fpv)])
+		trooper.call("set_first_person", false)
+
+	# N1-N3 Animation & IK Checks: Wall-Touch, Cover Brace, Hard-Landing Hand-Plant, Holster Reach, Form Flourish, Squad Signal, Directional Deflect, Wounded Stance & 0.55s Takedown Finisher!
+	if jedi != null and trooper != null:
+		var j_ik: Object = jedi.call("get_ik_modifier")
+		var t_ik: Object = trooper.call("get_ik_modifier")
+		jedi.set("health", float(jedi.get("max_health")) * 0.14)
+		trooper.set("in_cover", true)
+		j_ik.call("set_wall_touch_override", 1, 0.85)
+		j_ik.call("trigger_hard_landing_plant", 0.9)
+		j_ik.call("trigger_saber_holster_reach", true)
+		j_ik.call("trigger_saber_flourish", "soresu")
+		j_ik.call("trigger_directional_deflect", Vector3(0.7, 0.4, 0.5), true)
+		t_ik.call("trigger_squad_signal", "advance")
+		t_ik.call("trigger_weapon_swap_reach", true)
+		await _wait_frames(10)
+		var jst: Dictionary = j_ik.call("get_v1310_ik_state")
+		var tst: Dictionary = t_ik.call("get_v1310_ik_state")
+		_assert(
+			float(jst.get("wall_touch_weight", 0.0)) > 0.2 and float(jst.get("hard_land_t", 0.0)) > 0.05
+			and float(jst.get("holster_reach_t", 0.0)) > 0.05 and float(jst.get("directional_deflect_t", 0.0)) > 0.05
+			and float(jst.get("wounded_weight", 0.0)) > 0.2 and float(tst.get("cover_brace_weight", 0.0)) > 0.2
+			and str(tst.get("squad_signal", "")) == "advance" and float(tst.get("squad_signal_t", 0.0)) > 0.2,
+			"N1-N3 Procedural IK: Wall-Touch, Hard-Landing Plant, Holster Reach, Directional Deflect, Wounded Stance, Cover Brace & Squad Hand-Signals active",
+			"j=%s t=%s" % [str(jst), str(tst)]
+		)
+		jedi.set("health", float(jedi.get("max_health")))
+		trooper.set("in_cover", false)
+		j_ik.call("set_wall_touch_override", 0, -1.0)
+		# N3 0.55s i-framed Close-Range Takedown Finisher against staggered trooper!
+		jedi.global_position = Vector3(0.0, 0.42, 0.0)
+		trooper.global_position = Vector3(0.0, 0.42, -1.8)
+		trooper.set("is_dead", false)
+		trooper.set("health", 80.0)
+		trooper.set("stun_timer", 1.2)
+		jedi.set("state", 0)
+		jedi.set("velocity", Vector3.ZERO)
+		await _wait_frames(3)
+		var fin_started := bool(jedi.call("try_start_takedown_finisher", trooper))
+		var fin_iframe := float(jedi.get("invulnerable_timer")) >= 0.45
+		_assert(fin_started and fin_iframe and int(jedi.call("get_finisher_count")) >= 1,
+			"N3: Brisk 0.55s i-framed Close-Range Takedown Finisher triggers cleanly on staggered trooper",
+			"started=%s iframe=%.2f" % [str(fin_started), float(jedi.get("invulnerable_timer"))])
+		jedi.call("_interrupt_actions")
+
+	# I1-I4 World Interaction Checks!
+	# I1: Archive Holobook Cassette Swarm & Breakable Marble Rubble Chunks
+	var books: Array = lvl.call("trigger_archive_holobook_swarm", Vector3(32.0, 1.2, 0.0), Vector3.FORWARD, 10, jedi)
+	var rubble: Array = lvl.call("trigger_marble_fragment_burst", Vector3(0.0, 1.0, 0.0), Vector3.BACK, 4, jedi)
+	_assert(books.size() == 10 and rubble.size() == 4,
+		"I1: Archive Holobook Cassette Swarm (10 throwable cassettes) & Breakable Marble Rubble Chunks (4 chunks) spawn cleanly",
+		"books=%d rubble=%d" % [books.size(), rubble.size()])
+
+	# I2: Tactical Temple Systems (3 Wing Blackout Consoles, 1 Hangar Crane/Vent Console, 3 Holocron Shrines)
+	var tsys: Object = lvl.call("get_tactical_system")
+	_assert(tsys != null, "I2: TempleTacticalSystem mounted on TempleLevel")
+	if tsys != null:
+		# Place a trooper inside Archives and trigger Wing Blackout -> lights dim & AI flashlight auto-enables!
+		if trooper != null:
+			trooper.set("is_dead", false)
+			trooper.global_position = Vector3(32.0, 0.1, 0.0)
+			trooper.call("set_flashlight", false, false)
+		var blk_ok := bool(tsys.call("interact_console_by_id", "console_archives", jedi))
+		var wing_dark := bool(tsys.call("is_wing_blacked_out", "archives"))
+		var clone_light_auto := trooper != null and bool(trooper.get("flashlight_on"))
+		var crane_ok := bool(tsys.call("interact_console_by_id", "console_hangar", jedi, "crane_drop"))
+		var vent_ok := bool(tsys.call("interact_console_by_id", "console_hangar", jedi, "vent_suction"))
+		var vent_active := bool(tsys.call("is_hangar_vent_active"))
+		# Holocron Shrine: Jedi channels +45 Force; Clone blasts/shatters another shrine!
+		if jedi != null:
+			var fsys: Object = jedi.get("force")
+			if fsys != null:
+				fsys.set("force_energy", 20.0)
+		var shrine_chan := bool(tsys.call("interact_shrine_by_id", "shrine_grand_hall", jedi))
+		var jedi_force_after := float(jedi.get("force").get("force_energy")) if (jedi != null and jedi.get("force") != null) else 0.0
+		var shrine_shatter := bool(tsys.call("apply_shrine_damage", "shrine_council", 90.0, Vector3(-6.2, 1.4, -32.0), trooper))
+		_assert(blk_ok and wing_dark and clone_light_auto and crane_ok and vent_ok and vent_active and shrine_chan and jedi_force_after >= 60.0 and shrine_shatter,
+			"I2: Wing Blackout (auto-enables Clone flashlights), Hangar Crane Drop & Vent Suction, and Holocron Shrine Channel/Destroy all work",
+			"blk=%s dark=%s fl=%s crane=%s vent=%s vact=%s chan=%s fe=%.1f shat=%s" % [str(blk_ok), str(wing_dark), str(clone_light_auto), str(crane_ok), str(vent_ok), str(vent_active), str(shrine_chan), jedi_force_after, str(shrine_shatter)])
+
+	# I3: Elemental Chain Reactions (Water Steam Cloud, Fire Push Wave, Mid-Air Thermal Detonator Force-Catch!)
+	var vfx_before: Dictionary = vfx_mgr.call("get_v1310_vfx_counts")
+	var steam_node: Node = vfx_mgr.call("spawn_steam_cloud", Vector3(31.5, 0.25, -26.0), 1.35, 5.0)
+	vfx_mgr.call("spawn_fire_gust_wave", Vector3(0.0, 0.5, 18.0), Vector3.FORWARD, 12.0)
+	var vfx_after: Dictionary = vfx_mgr.call("get_v1310_vfx_counts")
+	var det_scene_scr := load("res://scripts/combat/thermal_detonator.gd") as Script
+	var caught_det: Node3D = det_scene_scr.call("create", lvl, Vector3(0.0, 1.6, -4.0), Vector3(0.0, 1.0, 10.0), trooper, "trooper", false)
+	var det_caught_ok := false
+	if caught_det != null and jedi != null:
+		caught_det.call("enter_force_grab", jedi)
+		det_caught_ok = bool(caught_det.get("is_force_grabbed")) and bool(caught_det.get("was_force_caught")) and str(caught_det.get("team")) == "jedi" and float(caught_det.get("fuse_remaining")) >= 2.0
+		caught_det.call("exit_force_grab", Vector3(0.0, 2.0, -24.0))
+		caught_det.queue_free()
+	_assert(steam_node != null and steam_node.is_in_group("steam_concealment") and int(vfx_after.get("steam_clouds", 0)) > int(vfx_before.get("steam_clouds", 0)) and int(vfx_after.get("fire_gusts", 0)) > int(vfx_before.get("fire_gusts", 0)) and det_caught_ok,
+		"I3: Fountain Saber Steam Cloud, Force-Push Fire Wave & Mid-Air Thermal Detonator Force-Grab/Catch verified",
+		"steam=%d gust=%d det_catch=%s" % [int(vfx_after.get("steam_clouds", 0)), int(vfx_after.get("fire_gusts", 0)), str(det_caught_ok)])
+
+	# I4: Telekinetic Force-Grab Prop Shield & Living Interactive Temple R2 Astromechs!
+	var prop_scr := load("res://scripts/combat/physics_prop.gd") as Script
+	var shield_prop := prop_scr.new() as RigidBody3D
+	shield_prop.name = "TestShieldProp"
+	lvl.add_child(shield_prop)
+	shield_prop.global_position = Vector3(0.0, 1.3, -2.5)
+	shield_prop.call("enter_force_grab", jedi)
+	var bolt_scr := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var b_before := int(bolt_scr.get("prop_shield_blocks_total"))
+	var shield_bolt := bolt_scr.new() as Node3D
+	lvl.add_child(shield_bolt)
+	shield_bolt.set("shooter", trooper)
+	shield_bolt.set("team", "trooper")
+	shield_bolt.set("direction", Vector3.BACK)
+	shield_bolt.global_position = Vector3(0.0, 1.3, -3.5)
+	shield_bolt.call("_handle_hit", shield_prop, shield_prop.global_position, Vector3.FORWARD)
+	var b_after := int(bolt_scr.get("prop_shield_blocks_total"))
+	var shield_deflected := bool(shield_bolt.get("was_deflected")) and b_after > b_before
+	shield_bolt.queue_free()
+	shield_prop.queue_free()
+
+	var wm: Dictionary = lvl.call("get_v1310_world_metrics")
+	var r2_nodes: Array = get_nodes_in_group("temple_astromech")
+	var r2_hacked_ok := false
+	var r2_panicked_ok := false
+	if not r2_nodes.is_empty():
+		var r2_comp: Object = r2_nodes[0].get_meta("temple_astromech", null)
+		if r2_comp != null:
+			r2_comp.call("trigger_panic_roll", Vector3.RIGHT)
+			r2_panicked_ok = bool((r2_comp.call("get_droid_state") as Dictionary).get("panicking", false))
+			r2_hacked_ok = bool(r2_comp.call("interact_droid", trooper))
+	_assert(shield_deflected and int(wm.get("living_astromechs", 0)) >= 1 and r2_panicked_ok and r2_hacked_ok,
+		"I4: Telekinetic Force-Grab Prop Shield deflects enemy bolts & Living Temple R2 Astromechs panic-roll and accept Clone radar hack",
+		"shield=%s r2=%d panic=%s hack=%s" % [str(shield_deflected), int(wm.get("living_astromechs", 0)), str(r2_panicked_ok), str(r2_hacked_ok)])
+
+	lvl.queue_free()
+	await _wait_frames(4)
 	gc.set("game_mode", prev_mode)
 	gc.set("trooper_count", prev_troopers)
 

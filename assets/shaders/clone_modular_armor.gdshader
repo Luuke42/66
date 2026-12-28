@@ -36,6 +36,24 @@ uniform float legs_is_shiny = 0.0;
 uniform float wear_strength : hint_range(0.0, 1.0) = 0.44;
 uniform float normal_scale : hint_range(0.0, 2.0) = 1.0;
 
+// v1.31.0 P1 — Live Environmental Wetness (Coruscant rain), Siege Soot & Armor Blaster/Saber Scorch Craters!
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float soot_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 scorch_pos_age_0 = vec4(0.0, -99.0, 0.0, 99.0);
+uniform vec4 scorch_pos_age_1 = vec4(0.0, -99.0, 0.0, 99.0);
+uniform vec4 scorch_pos_age_2 = vec4(0.0, -99.0, 0.0, 99.0);
+
+// v1.31.0 N4 — Full-Body 1st-Person Awareness clip (hides helmet, neck & both TPV arm chains via live bone capsules!)
+uniform float fpv_body_clip = 0.0;
+uniform vec3 fpv_head_world = vec3(0.0);
+uniform vec3 fpv_fwd_world = vec3(0.0, 0.0, -1.0);
+uniform vec3 fpv_l_sh = vec3(0.0, -99.0, 0.0);
+uniform vec3 fpv_l_el = vec3(0.0, -99.0, 0.0);
+uniform vec3 fpv_l_ha = vec3(0.0, -99.0, 0.0);
+uniform vec3 fpv_r_sh = vec3(0.0, -99.0, 0.0);
+uniform vec3 fpv_r_el = vec3(0.0, -99.0, 0.0);
+uniform vec3 fpv_r_ha = vec3(0.0, -99.0, 0.0);
+
 // Optional v1.24.0 Exact-Plane Lightsaber Dismemberment + Molten Cauterization Rim (zero-cost when inactive)
 uniform float dismember_active = 0.0;
 uniform vec3 dismember_origin = vec3(0.0);
@@ -46,9 +64,11 @@ uniform float dismember_heat : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 dismember_blade_col : source_color = vec3(0.25, 0.68, 1.0);
 
 varying vec3 v_dismember_world;
+varying vec3 v_armor_local;
 
 void vertex() {
 	v_dismember_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_armor_local = VERTEX;
 }
 
 float sample_pattern(sampler2D ma, sampler2D mb, sampler2D mc, vec2 uv, int pat) {
@@ -76,7 +96,36 @@ float sample_pattern(sampler2D ma, sampler2D mb, sampler2D mc, vec2 uv, int pat)
 	return max(0.0, (c.a - 0.01) / 0.99);
 }
 
+float dist_to_seg(vec3 p, vec3 a, vec3 b) {
+	vec3 ab = b - a;
+	float ab2 = max(dot(ab, ab), 0.00001);
+	float t = clamp(dot(p - a, ab) / ab2, 0.0, 1.0);
+	return length(p - (a + ab * t));
+}
+
 void fragment() {
+	if (fpv_body_clip > 0.5) {
+		if (is_helmet) {
+			discard;
+		}
+		vec3 rel_eye = v_dismember_world - fpv_head_world;
+		// Hide neck/collar near camera AND both live TPV arm+hand bone capsules cleanly (zero floating gloves!)
+		if (rel_eye.y > -0.25 || length(rel_eye) < 0.30) {
+			discard;
+		}
+		vec3 l_tip = fpv_l_ha + normalize(fpv_l_ha - fpv_l_el + vec3(0.0001)) * 0.16;
+		vec3 r_tip = fpv_r_ha + normalize(fpv_r_ha - fpv_r_el + vec3(0.0001)) * 0.16;
+		if (
+			dist_to_seg(v_dismember_world, fpv_l_sh, fpv_l_el) < 0.145
+			|| dist_to_seg(v_dismember_world, fpv_l_el, fpv_l_ha) < 0.140
+			|| dist_to_seg(v_dismember_world, fpv_l_ha, l_tip) < 0.145
+			|| dist_to_seg(v_dismember_world, fpv_r_sh, fpv_r_el) < 0.145
+			|| dist_to_seg(v_dismember_world, fpv_r_el, fpv_r_ha) < 0.140
+			|| dist_to_seg(v_dismember_world, fpv_r_ha, r_tip) < 0.145
+		) {
+			discard;
+		}
+	}
 	vec3 base_col = texture(base_albedo_tex, UV).rgb;
 	vec4 pw = texture(part_wear_tex, UV);
 	vec4 orm = texture(orm_tex, UV);
@@ -147,12 +196,50 @@ void fragment() {
 		final_spec = 0.85;
 	}
 
+	// v1.31.0 P1 — Live Siege Soot & Coruscant Rain Wetness on plastoid & undersuit
+	if (soot_amount > 0.005) {
+		float soot_m = clamp((1.0 - ao_factor * 0.65) * soot_amount * (0.45 + 0.55 * chip_noise), 0.0, 0.68);
+		final_albedo = mix(final_albedo, vec3(0.06, 0.058, 0.055), soot_m);
+		grazing_rough = mix(grazing_rough, 0.90, soot_m * 0.7);
+		final_coat *= (1.0 - soot_m * 0.75);
+	}
+	if (wetness > 0.005) {
+		float wet_dark = mix(0.68, 0.88, paintable);
+		final_albedo *= mix(1.0, wet_dark, wetness);
+		grazing_rough = mix(grazing_rough, 0.11, wetness * 0.78);
+		final_coat = clamp(final_coat + wetness * 0.52, 0.0, 0.96);
+		final_coat_rough = mix(final_coat_rough, 0.05, wetness * 0.85);
+		final_spec = clamp(final_spec + wetness * 0.22, 0.0, 0.95);
+	}
+
+	// v1.31.0 P1 — Live Blaster/Saber Scorch Craters stamped onto armor (crisp carbonized pit + tight glowing molten rim)
+	vec3 scorch_emi = vec3(0.0);
+	for (int si = 0; si < 3; si++) {
+		vec4 sp = (si == 0) ? scorch_pos_age_0 : ((si == 1) ? scorch_pos_age_1 : scorch_pos_age_2);
+		if (sp.w < 45.0) {
+			float sd = length(v_dismember_world - sp.xyz);
+			if (sd < 0.095) {
+				float charred = 1.0 - smoothstep(0.018, 0.088, sd);
+				final_albedo = mix(final_albedo, vec3(0.016, 0.013, 0.011), charred * 0.96);
+				grazing_rough = mix(grazing_rough, 0.95, charred);
+				final_coat *= (1.0 - charred * 0.98);
+				float heat = clamp(1.0 - sp.w / 2.6, 0.0, 1.0);
+				float core_pit = (1.0 - smoothstep(0.0, 0.030, sd)) * heat;
+				float ember_rim = smoothstep(0.010, 0.028, sd) * (1.0 - smoothstep(0.028, 0.056, sd)) * heat;
+				scorch_emi += vec3(1.0, 0.72, 0.30) * (core_pit * 2.2) + vec3(1.0, 0.26, 0.03) * (ember_rim * 3.4);
+			}
+		}
+	}
+
 	ALBEDO = final_albedo;
 	METALLIC = final_metal;
 	ROUGHNESS = grazing_rough;
 	SPECULAR = final_spec;
 	CLEARCOAT = final_coat;
 	CLEARCOAT_ROUGHNESS = final_coat_rough;
+	if (length(scorch_emi) > 0.001) {
+		EMISSION = scorch_emi;
+	}
 	NORMAL_MAP = texture(normal_tex, UV).rgb;
 	NORMAL_MAP_DEPTH = normal_scale;
 
