@@ -1,13 +1,32 @@
 extends Node
-## Lightweight pooled spark, blaster impact, Force shockwave, and fire emitter VFX factory (v1.4.0).
+## Lightweight pooled spark, blaster impact, Force shockwave, telekinesis & combat VFX factory (v2.0.0).
 
-const SPARK_POOL_SIZE := 16
+const SPARK_POOL_SIZE := 32
+const SPARK_POOL_SIZE_MOBILE := 16
+const SPARK_BURST_CAPACITY := 28
 const FLASH_POOL_SIZE := 8
 const FLASH_POOL_SIZE_MOBILE := 3
 const SCORCH_POOL_SIZE := 84
 const SCORCH_POOL_SIZE_MOBILE := 36
 const BLASTER_SCORCH_POOL_SIZE := 72
 const BLASTER_SCORCH_POOL_SIZE_MOBILE := 30
+const SHOCKWAVE_POOL_SIZE := 12
+const SHOCKWAVE_POOL_SIZE_MOBILE := 6
+const REFRACT_RING_POOL_SIZE := 6
+const CRACK_DECAL_POOL_SIZE := 24
+const CRACK_DECAL_POOL_SIZE_MOBILE := 12
+const CRACK_DECAL_LIFETIME := 7.0
+const DUST_PUFF_POOL_SIZE := 16
+const DUST_PUFF_POOL_SIZE_MOBILE := 8
+const DUST_PUFF_CAPACITY := 16
+const SHARD_POOL_SIZE := 16
+const SHARD_POOL_SIZE_MOBILE := 8
+const SHARD_BURST_CAPACITY := 16
+const GLINT_POOL_SIZE := 8
+const GLINT_POOL_SIZE_MOBILE := 4
+const AFTERIMAGE_POOL_SIZE := 6
+const AFTERIMAGE_POOL_SIZE_MOBILE := 3
+const AFTERIMAGE_MESH_SLOTS := 6
 const MAX_ARMOR_SCORCHES_PER_ACTOR := 6
 
 var _force_shader: Shader
@@ -23,8 +42,16 @@ var _spark_shader: Shader
 var _scorch_shader: Shader
 var _blaster_scorch_shader: Shader
 var _scan_reveal_shader: Shader
+var _tk_rim_shader: Shader
+var _impact_crack_shader: Shader
+var _unblockable_telegraph_shader: Shader
+var _evade_ghost_shader: Shader
+var _force_refract_shader: Shader
 var _scorch_quad_mesh: QuadMesh
 var _armor_scorch_mesh: ArrayMesh
+var _unit_quad_mesh: QuadMesh
+var _beveled_shard_mesh: ArrayMesh
+var _star_glint_mesh: ArrayMesh
 var _scorch_pool: Array[Dictionary] = []
 var _scorch_idx: int = 0
 var _scorch_parent: Node = null
@@ -33,6 +60,9 @@ var _blaster_scorch_idx: int = 0
 var _blaster_scorch_parent: Node = null
 var _total_blaster_scorches_spawned: int = 0
 var _scan_reveals: Array[Dictionary] = []
+var _tk_highlights: Dictionary = {}
+var _unblockable_telegraphs: Dictionary = {}
+var _overlay_mesh_cache: Dictionary = {}
 var _armor_scorches: Array[Dictionary] = []
 var _actor_armor_scorches: Dictionary = {}
 var _total_world_scorches_spawned: int = 0
@@ -41,12 +71,36 @@ var _total_water_ripples_spawned: int = 0
 var _total_water_splashes_spawned: int = 0
 var _total_steam_clouds_spawned: int = 0
 var _total_fire_gusts_spawned: int = 0
+var _total_wall_splats_spawned: int = 0
+var _total_crack_decals_spawned: int = 0
+var _total_evade_afterimages_spawned: int = 0
 var _spark_pool: Array[GPUParticles3D] = []
 var _spark_idx: int = 0
 var _spark_parent: Node = null
 var _flash_pool: Array[Dictionary] = []
 var _flash_idx: int = 0
 var _flash_parent: Node = null
+var _shockwave_pool: Array[Dictionary] = []
+var _shockwave_idx: int = 0
+var _shockwave_parent: Node = null
+var _refract_ring_pool: Array[Dictionary] = []
+var _refract_ring_idx: int = 0
+var _refract_ring_parent: Node = null
+var _crack_decal_pool: Array[Dictionary] = []
+var _crack_decal_idx: int = 0
+var _crack_decal_parent: Node = null
+var _dust_puff_pool: Array[GPUParticles3D] = []
+var _dust_puff_idx: int = 0
+var _dust_puff_parent: Node = null
+var _shard_pool: Array[GPUParticles3D] = []
+var _shard_idx: int = 0
+var _shard_parent: Node = null
+var _glint_pool: Array[Dictionary] = []
+var _glint_idx: int = 0
+var _glint_parent: Node = null
+var _afterimage_pool: Array[Dictionary] = []
+var _afterimage_idx: int = 0
+var _afterimage_parent: Node = null
 
 
 func _ready() -> void:
@@ -72,6 +126,17 @@ func _ready() -> void:
 		_blaster_scorch_shader = load("res://assets/shaders/blaster_scorch_mark.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/scan_reveal_outline.gdshader"):
 		_scan_reveal_shader = load("res://assets/shaders/scan_reveal_outline.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/tk_rim_highlight.gdshader"):
+		_tk_rim_shader = load("res://assets/shaders/tk_rim_highlight.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/impact_crack_decal.gdshader"):
+		_impact_crack_shader = load("res://assets/shaders/impact_crack_decal.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/unblockable_telegraph.gdshader"):
+		_unblockable_telegraph_shader = load("res://assets/shaders/unblockable_telegraph.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/precision_evade_ghost.gdshader"):
+		_evade_ghost_shader = load("res://assets/shaders/precision_evade_ghost.gdshader")
+	# PC-only screen-texture optical Force refraction shader (NEVER loaded/bound on Mobile/Quest 3!).
+	if not _is_mobile_perf_tier() and ResourceLoader.exists("res://assets/shaders/force_refract_distortion.gdshader"):
+		_force_refract_shader = load("res://assets/shaders/force_refract_distortion.gdshader")
 
 
 func _ensure_spark_pool(parent: Node) -> void:
@@ -83,13 +148,16 @@ func _ensure_spark_pool(parent: Node) -> void:
 	_spark_pool.clear()
 	_spark_parent = parent
 	_spark_idx = 0
+	var pool_n: int = SPARK_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else SPARK_POOL_SIZE
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.14, 0.14)
 	if _spark_shader != null:
 		var sm := ShaderMaterial.new()
 		sm.shader = _spark_shader
-		sm.set_shader_parameter("core_intensity", 6.2)
+		sm.set_shader_parameter("core_intensity", 6.4)
 		sm.set_shader_parameter("halo_softness", 2.8)
+		sm.set_shader_parameter("streak_aspect", 2.6)
+		sm.set_shader_parameter("tint_color", Color(1.0, 1.0, 1.0, 1.0))
 		quad.material = sm
 	else:
 		var mat := StandardMaterial3D.new()
@@ -99,26 +167,27 @@ func _ensure_spark_pool(parent: Node) -> void:
 		mat.emission = Color(1.0, 0.85, 0.4)
 		mat.emission_energy_multiplier = 4.5
 		quad.material = mat
-	for i in SPARK_POOL_SIZE:
+	for i in pool_n:
 		var p := GPUParticles3D.new()
 		p.name = "PooledSparkBurst_%d" % i
 		p.one_shot = true
 		p.emitting = false
-		p.explosiveness = 0.92
+		p.explosiveness = 0.94
 		# Fixed GPU particle buffer size — NEVER mutate p.amount at runtime (reallocating Vulkan SSBO mid-frame can crash on drivers!).
-		p.amount = 14
-		p.lifetime = 0.32
+		p.amount = SPARK_BURST_CAPACITY
+		p.lifetime = 0.34
 		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var pm := ParticleProcessMaterial.new()
+		pm.particle_flag_align_y = true
 		pm.direction = Vector3(0, 1, 0)
 		pm.spread = 35.0
-		pm.initial_velocity_min = 3.2
-		pm.initial_velocity_max = 7.4
-		pm.gravity = Vector3(0, -13.0, 0)
+		pm.initial_velocity_min = 3.8
+		pm.initial_velocity_max = 8.6
+		pm.gravity = Vector3(0, -13.5, 0)
 		pm.damping_min = 2.0
-		pm.damping_max = 4.5
+		pm.damping_max = 4.8
 		pm.scale_min = 0.08
-		pm.scale_max = 0.19
+		pm.scale_max = 0.20
 		pm.color = Color(1.0, 0.85, 0.4, 1.0)
 		var grad := Gradient.new()
 		grad.set_color(0, Color(1.0, 1.0, 1.0, 1.0))
@@ -135,10 +204,8 @@ func _ensure_spark_pool(parent: Node) -> void:
 func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count: int = 12, direction: Vector3 = Vector3.UP, spread_deg: float = 35.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var parent := get_tree().current_scene
-	if parent == null or not parent.is_inside_tree():
-		parent = get_tree().root
-	if parent == null or not parent.is_inside_tree():
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
 		return
 	_ensure_spark_pool(parent)
 	if _spark_pool.is_empty():
@@ -154,10 +221,144 @@ func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count
 		pm.spread = clampf(spread_deg, 10.0, 120.0)
 		# Tint via scalar ParticleProcessMaterial.color (pure GPU uniform, zero GradientTexture1D re-upload or SSBO resize!).
 		pm.color = Color(color.r, color.g, color.b, 1.0)
-	p.amount_ratio = clampf(float(count) / 14.0, 0.25, 1.0)
+	p.amount_ratio = clampf(float(count) / float(SPARK_BURST_CAPACITY), 0.18, 1.0)
 	p.global_position = pos
 	p.restart()
 	p.emitting = true
+
+
+func _get_vfx_scene_parent() -> Node:
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var parent := tree.current_scene
+	if parent == null or not parent.is_inside_tree():
+		parent = tree.root
+	if parent == null or not parent.is_inside_tree():
+		return null
+	return parent
+
+
+func _get_or_build_unit_quad_mesh() -> QuadMesh:
+	if _unit_quad_mesh != null:
+		return _unit_quad_mesh
+	var q := QuadMesh.new()
+	q.size = Vector2(1.0, 1.0)
+	_unit_quad_mesh = q
+	return _unit_quad_mesh
+
+
+## Multi-faceted beveled fractured plastoid/armor shard mesh (AGENTS.md: zero bare BoxMesh primitives!).
+func _get_or_build_beveled_shard_mesh() -> ArrayMesh:
+	if _beveled_shard_mesh != null:
+		return _beveled_shard_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Asymmetric hexagonal chamfered plate with top/bottom beveled faces (14 vertices)
+	var top_ring: Array[Vector3] = [
+		Vector3(0.000, 0.0055, -0.022),
+		Vector3(0.014, 0.0050, -0.008),
+		Vector3(0.011, 0.0045,  0.016),
+		Vector3(-0.004, 0.0050, 0.022),
+		Vector3(-0.015, 0.0048, 0.006),
+		Vector3(-0.012, 0.0052, -0.012),
+	]
+	var bot_ring: Array[Vector3] = [
+		Vector3(0.000, -0.0055, -0.019),
+		Vector3(0.011, -0.0050, -0.006),
+		Vector3(0.009, -0.0045,  0.013),
+		Vector3(-0.003, -0.0050, 0.018),
+		Vector3(-0.012, -0.0048, 0.005),
+		Vector3(-0.010, -0.0052, -0.010),
+	]
+	var top_c := Vector3(0.0, 0.0075, 0.0)
+	var bot_c := Vector3(0.0, -0.0075, 0.0)
+	var n := top_ring.size()
+	for i in n:
+		var ni := (i + 1) % n
+		# Top beveled facet
+		st.add_vertex(top_c)
+		st.add_vertex(top_ring[i])
+		st.add_vertex(top_ring[ni])
+		# Bottom beveled facet
+		st.add_vertex(bot_c)
+		st.add_vertex(bot_ring[ni])
+		st.add_vertex(bot_ring[i])
+		# Chamfered side wall
+		st.add_vertex(top_ring[i])
+		st.add_vertex(bot_ring[i])
+		st.add_vertex(bot_ring[ni])
+		st.add_vertex(top_ring[i])
+		st.add_vertex(bot_ring[ni])
+		st.add_vertex(top_ring[ni])
+	st.generate_normals()
+	_beveled_shard_mesh = st.commit()
+	return _beveled_shard_mesh
+
+
+## Tapered 4-point cross-star flare glint mesh for parry starbursts & crimson unblockable emitter flashes.
+func _get_or_build_star_glint_mesh() -> ArrayMesh:
+	if _star_glint_mesh != null:
+		return _star_glint_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var center := Vector3.ZERO
+	var tips: Array[Vector3] = [
+		Vector3(0.0, 0.52, 0.0),
+		Vector3(0.52, 0.0, 0.0),
+		Vector3(0.0, -0.52, 0.0),
+		Vector3(-0.52, 0.0, 0.0),
+	]
+	var waists: Array[Vector3] = [
+		Vector3(0.075, 0.075, 0.0),
+		Vector3(0.075, -0.075, 0.0),
+		Vector3(-0.075, -0.075, 0.0),
+		Vector3(-0.075, 0.075, 0.0),
+	]
+	for i in 4:
+		var prev_w := waists[(i + 3) % 4]
+		var next_w := waists[i]
+		st.set_color(Color(1.0, 1.0, 1.0, 1.0))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(center)
+		st.set_color(Color(1.0, 0.92, 0.80, 0.55))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(prev_w)
+		st.set_color(Color(1.0, 0.85, 0.65, 0.0))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(tips[i])
+
+		st.set_color(Color(1.0, 1.0, 1.0, 1.0))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(center)
+		st.set_color(Color(1.0, 0.85, 0.65, 0.0))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(tips[i])
+		st.set_color(Color(1.0, 0.92, 0.80, 0.55))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(next_w)
+	# Subtle diagonal secondary spikes for crisp optical lens glint
+	var diag_tips: Array[Vector3] = [
+		Vector3(0.24, 0.24, 0.0),
+		Vector3(0.24, -0.24, 0.0),
+		Vector3(-0.24, -0.24, 0.0),
+		Vector3(-0.24, 0.24, 0.0),
+	]
+	for i in 4:
+		var perp := Vector3(-diag_tips[i].y, diag_tips[i].x, 0.0).normalized() * 0.042
+		st.set_color(Color(1.0, 1.0, 1.0, 0.85))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(center + perp)
+		st.set_color(Color(1.0, 1.0, 1.0, 0.85))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(center - perp)
+		st.set_color(Color(1.0, 0.85, 0.70, 0.0))
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(diag_tips[i])
+	_star_glint_mesh = st.commit()
+	return _star_glint_mesh
 
 
 ## Multi-layer visceral lightsaber strike impact burst:
@@ -196,79 +397,25 @@ func spawn_saber_impact_burst(
 	var flash_col := Color(1.0, 0.68, 0.24).lerp(blade_color, 0.34)
 	spawn_impact_flash(pos, flash_col, 7.2 if lethal else (5.8 if is_heavy else 4.2), 6.2 if is_heavy else 5.0, 0.17 if is_heavy else 0.13)
 
-	# 4. Charred plastoid armor shards & cauterized scorch smoke puff (lightweight CPU burst, zero SSBO resize!)
-	var burst_root := Node3D.new()
-	burst_root.name = "SaberArmorImpactBurst"
-	parent.add_child(burst_root)
-	burst_root.global_position = pos
-
-	var shards := CPUParticles3D.new()
-	shards.one_shot = true
-	shards.explosiveness = 0.96
-	shards.amount = (4 if is_mobile else 7) if is_heavy else (3 if is_mobile else 5)
-	shards.lifetime = 0.44 if is_heavy else 0.34
-	shards.local_coords = false
-	shards.direction = (arc_dir * 0.65 + back_dir * 0.35 + Vector3.UP * 0.35).normalized()
-	shards.spread = 38.0
-	shards.initial_velocity_min = 3.2 if is_heavy else 2.2
-	shards.initial_velocity_max = 7.2 if is_heavy else 4.8
-	shards.gravity = Vector3(0.0, -14.5, 0.0)
-	shards.angular_velocity_min = -420.0
-	shards.angular_velocity_max = 420.0
-	shards.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var shard_mesh := BoxMesh.new()
-	shard_mesh.size = Vector3(0.022, 0.009, 0.032)
-	var shard_mat := StandardMaterial3D.new()
-	shard_mat.albedo_color = Color(0.18, 0.16, 0.15)
-	shard_mat.roughness = 0.48
-	shard_mat.emission_enabled = true
-	shard_mat.emission = Color(1.0, 0.42, 0.08)
-	shard_mat.emission_energy_multiplier = 2.6
-	shard_mesh.material = shard_mat
-	shards.mesh = shard_mesh
-	shards.emitting = true
-	burst_root.add_child(shards)
-
+	# 4. Pooled beveled charred plastoid armor shards & cauterize smoke wisp (zero mid-combat node/BoxMesh allocs!)
+	var shard_dir := (arc_dir * 0.65 + back_dir * 0.35 + Vector3.UP * 0.35).normalized()
+	_spawn_shard_burst(
+		pos,
+		shard_dir,
+		Color(1.0, 0.44, 0.10, 1.0),
+		(8 if is_mobile else 12) if is_heavy else (5 if is_mobile else 8),
+		38.0,
+		7.2 if is_heavy else 4.8
+	)
 	if not is_mobile:
-		var smoke := CPUParticles3D.new()
-		smoke.one_shot = true
-		smoke.explosiveness = 0.82
-		smoke.amount = 6 if is_heavy else 4
-		smoke.lifetime = 0.65
-		smoke.local_coords = false
-		smoke.direction = (Vector3.UP * 0.8 + arc_dir * 0.3).normalized()
-		smoke.spread = 34.0
-		smoke.initial_velocity_min = 0.45
-		smoke.initial_velocity_max = 1.25
-		smoke.gravity = Vector3(0.0, 0.85, 0.0)
-		smoke.damping_min = 1.6
-		smoke.damping_max = 2.6
-		smoke.scale_amount_min = 0.12
-		smoke.scale_amount_max = 0.28
-		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var sm_quad := QuadMesh.new()
-		sm_quad.size = Vector2(0.28, 0.28)
-		var sm_mat := StandardMaterial3D.new()
-		sm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		sm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sm_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-		sm_mat.vertex_color_use_as_albedo = true
-		sm_mat.albedo_color = Color(0.22, 0.19, 0.18, 0.48)
-		sm_quad.material = sm_mat
-		smoke.mesh = sm_quad
-		var sgrad := Gradient.new()
-		sgrad.set_color(0, Color(0.85, 0.52, 0.28, 0.48))
-		sgrad.add_point(0.28, Color(0.22, 0.20, 0.21, 0.36))
-		sgrad.set_color(sgrad.get_point_count() - 1, Color(0.12, 0.12, 0.14, 0.0))
-		smoke.color_ramp = sgrad
-		smoke.emitting = true
-		burst_root.add_child(smoke)
-
-	var tree := get_tree()
-	if tree != null:
-		tree.create_timer(0.85, false).timeout.connect(func():
-			if is_instance_valid(burst_root):
-				burst_root.queue_free()
+		_spawn_dust_puff(
+			pos,
+			(Vector3.UP * 0.8 + arc_dir * 0.3).normalized(),
+			Color(0.32, 0.26, 0.24, 0.44),
+			7 if is_heavy else 5,
+			34.0,
+			1.25,
+			0.26
 		)
 
 
@@ -276,48 +423,17 @@ func spawn_saber_impact_burst(
 func spawn_stagger_dust(pos: Vector3, slide_dir: Vector3 = Vector3.ZERO) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var parent := get_tree().current_scene
-	if parent == null or not parent.is_inside_tree():
-		return
-	var dust := CPUParticles3D.new()
-	dust.name = "StaggerBootDust"
-	dust.one_shot = true
-	dust.explosiveness = 0.85
-	dust.amount = 4 if (OS.has_feature("android") or OS.has_feature("mobile")) else 6
-	dust.lifetime = 0.45
-	dust.local_coords = false
 	var sd := slide_dir.normalized() if slide_dir.length_squared() > 0.001 else Vector3.UP
-	dust.direction = (sd * 0.45 + Vector3.UP * 0.85).normalized()
-	dust.spread = 48.0
-	dust.initial_velocity_min = 0.5
-	dust.initial_velocity_max = 1.6
-	dust.gravity = Vector3(0.0, -1.2, 0.0)
-	dust.scale_amount_min = 0.14
-	dust.scale_amount_max = 0.32
-	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.26, 0.26)
-	var dmat := StandardMaterial3D.new()
-	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	dmat.vertex_color_use_as_albedo = true
-	dmat.albedo_color = Color(0.68, 0.64, 0.58, 0.38)
-	qm.material = dmat
-	dust.mesh = qm
-	var dg := Gradient.new()
-	dg.set_color(0, Color(0.76, 0.72, 0.66, 0.42))
-	dg.set_color(1, Color(0.55, 0.52, 0.48, 0.0))
-	dust.color_ramp = dg
-	parent.add_child(dust)
-	dust.global_position = pos + Vector3.UP * 0.06
-	dust.emitting = true
-	var tree := get_tree()
-	if tree != null:
-		tree.create_timer(0.65, false).timeout.connect(func():
-			if is_instance_valid(dust):
-				dust.queue_free()
-		)
+	var dir := (sd * 0.45 + Vector3.UP * 0.85).normalized()
+	_spawn_dust_puff(
+		pos + Vector3.UP * 0.06,
+		dir,
+		Color(0.72, 0.68, 0.62, 0.40),
+		5 if _is_mobile_perf_tier() else 8,
+		48.0,
+		1.6,
+		0.28
+	)
 
 
 func _process(delta: float) -> void:
@@ -344,7 +460,13 @@ func _process(delta: float) -> void:
 			light.light_energy = float(entry.get("peak_energy", 6.5)) * k * k
 	_tick_saber_scorch_marks(delta)
 	_tick_blaster_scorch_marks(delta)
+	_tick_surface_shockwaves(delta)
+	_tick_crack_decals(delta)
+	_tick_glints(delta)
+	_tick_evade_afterimages(delta)
 	_tick_scan_reveals(delta)
+	_tick_tk_highlights(delta)
+	_tick_unblockable_telegraphs(delta)
 
 
 func _ensure_flash_pool(parent: Node) -> void:
@@ -534,11 +656,17 @@ func spawn_force_push_funnel(origin: Vector3, dir: Vector3, push_range: float = 
 			rmi.mesh = rq
 			rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var rmat := ShaderMaterial.new()
-			rmat.shader = _force_shader
+			var use_refract := (i == 0) and (not _is_mobile_perf_tier()) and (_force_refract_shader != null)
+			rmat.shader = _force_refract_shader if use_refract else _force_shader
 			rmat.set_shader_parameter("tint_color", Color(0.42, 0.84, 1.0, 1.0) if i == 0 else Color(0.20, 0.64, 1.0, 1.0))
 			rmat.set_shader_parameter("strength", (0.72 - 0.12 * float(i)) * (0.85 + 0.30 * c))
 			rmat.set_shader_parameter("fade", 1.0 if i == 0 else 0.0)
 			rmat.set_shader_parameter("floor_y", floor_y)
+			if use_refract:
+				rmat.set_shader_parameter("refract_strength", 0.015 + 0.008 * c)
+				rmat.set_shader_parameter("chroma_offset", 0.0022)
+				rmat.set_shader_parameter("ring_radius", 0.78)
+				rmat.set_shader_parameter("ring_width", 0.16)
 			rmi.material_override = rmat
 			rmi.position = Vector3(0.0, 0.0, -0.25)
 			var start_scale := near_r * 1.9
@@ -665,30 +793,32 @@ func spawn_force_push_funnel(origin: Vector3, dir: Vector3, push_range: float = 
 	tw_life.tween_callback(container.queue_free)
 
 
-func spawn_force_ring(pos: Vector3, dir: Vector3, max_radius: float = 4.5) -> void:
+func spawn_force_ring(
+	pos: Vector3,
+	dir: Vector3,
+	max_radius: float = 4.5,
+	travel_dist: float = 7.5,
+	start_offset: float = 0.8,
+	tint: Color = Color(0.42, 0.84, 1.0)
+) -> void:
 	if DisplayServer.get_name() == "headless" or _force_shader == null:
 		return
-	var parent := get_tree().current_scene
+	var parent := _get_vfx_scene_parent()
 	if parent == null:
 		return
-	var mi := MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.0, 1.0)
-	mi.mesh = quad
-	var mat := ShaderMaterial.new()
-	mat.shader = _force_shader
-	mat.set_shader_parameter("strength", 1.3)
-	mat.set_shader_parameter("fade", 1.0)
-	mi.material_override = mat
-	parent.add_child(mi)
 	var safe_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
-	_align_node_to_dir(mi, pos + safe_dir * 0.8, safe_dir)
-	var tw := parent.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3(max_radius, max_radius, 1.0), 0.36)
-	tw.tween_property(mi, "global_position", pos + safe_dir * 7.5, 0.36)
-	tw.tween_method(func(v: float): mat.set_shader_parameter("fade", v), 1.0, 0.0, 0.36)
-	tw.chain().tween_callback(mi.queue_free)
+	_spawn_pooled_shockwave(
+		parent,
+		pos + safe_dir * start_offset,
+		pos + safe_dir * (start_offset + travel_dist),
+		safe_dir,
+		0.45,
+		maxf(max_radius, 0.5),
+		0.36,
+		1.3,
+		tint,
+		false
+	)
 
 
 func create_force_grip_aura() -> ForceGripAura:
@@ -1588,8 +1718,8 @@ func spawn_thermal_detonator_blast(pos: Vector3, radius: float = 6.2) -> void:
 	if parent == null or not parent.is_inside_tree():
 		return
 	spawn_impact_flash(pos + Vector3.UP * 0.45, Color(1.0, 0.54, 0.16), 14.0, maxf(radius * 2.8, 16.0), 0.36)
-	spawn_spark_burst(pos + Vector3.UP * 0.2, Color(1.0, 0.72, 0.28), 14, Vector3.UP, 115.0)
-	spawn_force_ring(pos + Vector3.UP * 0.35, Vector3.UP, radius * 1.15)
+	spawn_spark_burst(pos + Vector3.UP * 0.2, Color(1.0, 0.72, 0.28), 24, Vector3.UP, 115.0)
+	spawn_surface_shockwave(pos + Vector3.UP * 0.06, Vector3.UP, radius * 1.15, Color(1.0, 0.58, 0.22))
 
 	var root := Node3D.new()
 	root.name = "ThermalDetonatorBlastVFX"
@@ -1719,6 +1849,7 @@ func apply_scan_reveal(target: Node3D, duration: float = 3.5) -> void:
 		if int(rec.get("id", 0)) == tid:
 			rec["remaining"] = maxf(float(rec["remaining"]), duration)
 			rec["duration"] = maxf(float(rec["duration"]), duration)
+			_refresh_actor_overlay(tid, target)
 			return
 	var overlay_mat: Material = null
 	if _scan_reveal_shader != null:
@@ -1726,16 +1857,9 @@ func apply_scan_reveal(target: Node3D, duration: float = 3.5) -> void:
 		sm.shader = _scan_reveal_shader
 		sm.set_shader_parameter("reveal_color", Color(1.0, 0.16, 0.12, 1.0))
 		sm.set_shader_parameter("reveal_strength", 1.0)
+		sm.set_meta("o66_vfx_overlay", true)
 		overlay_mat = sm
-	var meshes: Array[MeshInstance3D] = []
-	if overlay_mat != null and DisplayServer.get_name() != "headless":
-		for child in target.find_children("*", "MeshInstance3D", true, false):
-			var mi := child as MeshInstance3D
-			if mi == null or mi.is_in_group("fpv_visible"):
-				continue
-			if mi.material_overlay == null:
-				mi.material_overlay = overlay_mat
-				meshes.append(mi)
+	var meshes: Array[MeshInstance3D] = _get_cached_actor_meshes(target)
 	_scan_reveals.append({
 		"id": tid,
 		"target": target,
@@ -1744,6 +1868,7 @@ func apply_scan_reveal(target: Node3D, duration: float = 3.5) -> void:
 		"remaining": duration,
 		"duration": duration,
 	})
+	_refresh_actor_overlay(tid, target)
 
 
 func is_actor_scan_revealed(target: Node) -> bool:
@@ -1762,17 +1887,13 @@ func _tick_scan_reveals(delta: float) -> void:
 		var rec: Dictionary = _scan_reveals[i]
 		var rem := float(rec["remaining"]) - delta
 		rec["remaining"] = rem
+		var tid: int = int(rec.get("id", 0))
 		var raw_t: Variant = rec.get("target", null)
-		var dead: bool = (not is_instance_valid(raw_t)) or (raw_t is Object and ("is_dead" in (raw_t as Object)) and bool((raw_t as Object).get("is_dead")))
+		var dead: bool = (not is_instance_valid(raw_t)) or (raw_t is Object and ("is_dead" in (raw_t as Object)) and (raw_t as Object).get("is_dead") == true)
 		if rem <= 0.0 or dead:
-			var ov_mat: Material = rec.get("mat", null) as Material
-			var meshes: Array = rec.get("meshes", [])
-			for raw_m in meshes:
-				if is_instance_valid(raw_m):
-					var mi := raw_m as MeshInstance3D
-					if mi != null and mi.material_overlay == ov_mat:
-						mi.material_overlay = null
 			_scan_reveals.remove_at(i)
+			var target_node: Node3D = (raw_t as Node3D) if is_instance_valid(raw_t) else null
+			_refresh_actor_overlay(tid, target_node)
 		else:
 			var sm := rec.get("mat", null) as ShaderMaterial
 			if sm != null:
@@ -2029,4 +2150,1142 @@ func get_v1310_vfx_counts() -> Dictionary:
 	return {
 		"steam_clouds": _total_steam_clouds_spawned,
 		"fire_gusts": _total_fire_gusts_spawned,
+	}
+
+
+# ==============================================================================
+# v2.0.0 AAA BENCHMARK POOLED VFX: TK HIGHLIGHT, WALL SPLAT, PARRY, ARMOR, EVADE
+# ==============================================================================
+
+func _is_vfx_excluded_mesh(mi: MeshInstance3D, root_target: Node3D) -> bool:
+	if mi == null or not is_instance_valid(mi):
+		return true
+	if mi.is_in_group("fpv_visible") or mi.is_in_group("vfx_no_overlay"):
+		return true
+	var nm: String = String(mi.name)
+	if nm == "BlastWarningRing" or nm == "BlastFuseFill" or nm.begins_with("ArmorSaberScorch_") or nm.begins_with("MuzzleFlash"):
+		return true
+	var cur: Node = mi.get_parent()
+	while cur != null and is_instance_valid(cur):
+		if cur == root_target:
+			break
+		if cur is ForceGripAura or cur is ForcePushChargeAura or cur is ForceTetherArc or cur is Lightsaber:
+			return true
+		if cur.is_in_group("vfx_no_overlay"):
+			return true
+		cur = cur.get_parent()
+	return false
+
+
+func _collect_actor_meshes(target: Node3D) -> Array[MeshInstance3D]:
+	var result: Array[MeshInstance3D] = []
+	if target == null or not is_instance_valid(target):
+		return result
+	if target is MeshInstance3D:
+		var self_mi := target as MeshInstance3D
+		if not _is_vfx_excluded_mesh(self_mi, target):
+			result.append(self_mi)
+	for child in target.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		if mi == null or _is_vfx_excluded_mesh(mi, target):
+			continue
+		result.append(mi)
+	return result
+
+
+func _get_cached_actor_meshes(target: Node3D) -> Array[MeshInstance3D]:
+	var result: Array[MeshInstance3D] = []
+	if target == null or not is_instance_valid(target):
+		return result
+	var tid: int = target.get_instance_id()
+	if _overlay_mesh_cache.has(tid):
+		var cached_raw: Variant = _overlay_mesh_cache[tid]
+		if cached_raw is Array:
+			var valid_all := true
+			for item in (cached_raw as Array):
+				if not is_instance_valid(item):
+					valid_all = false
+					break
+				var mi_c := item as MeshInstance3D
+				if mi_c != null and not _is_vfx_excluded_mesh(mi_c, target):
+					result.append(mi_c)
+			if valid_all and not result.is_empty():
+				return result
+			result.clear()
+	result = _collect_actor_meshes(target)
+	_overlay_mesh_cache[tid] = result
+	return result
+
+
+func _find_scan_reveal_mat(actor_id: int) -> Material:
+	for rec in _scan_reveals:
+		if int(rec.get("id", 0)) == actor_id and float(rec.get("remaining", 0.0)) > 0.0:
+			return rec.get("mat", null) as Material
+	return null
+
+
+## Arbitrates material_overlay per actor cleanly: unblockable_telegraph > tk_highlight > scan_reveal > none.
+func _refresh_actor_overlay(actor_id: int, target: Node3D = null) -> void:
+	var winning_mat: Material = null
+	if _unblockable_telegraphs.has(actor_id):
+		var trec: Dictionary = _unblockable_telegraphs[actor_id]
+		if float(trec.get("remaining", 0.0)) > 0.0:
+			winning_mat = trec.get("mat", null) as Material
+	if winning_mat == null and _tk_highlights.has(actor_id):
+		var krec: Dictionary = _tk_highlights[actor_id]
+		if str(krec.get("state", "none")) != "none":
+			winning_mat = krec.get("mat", null) as Material
+	if winning_mat == null:
+		winning_mat = _find_scan_reveal_mat(actor_id)
+
+	var meshes: Array = []
+	if target != null and is_instance_valid(target):
+		meshes = _get_cached_actor_meshes(target)
+	elif _overlay_mesh_cache.has(actor_id):
+		var cached_raw: Variant = _overlay_mesh_cache[actor_id]
+		if cached_raw is Array:
+			meshes = cached_raw as Array
+
+	if DisplayServer.get_name() != "headless":
+		for raw_m in meshes:
+			if not is_instance_valid(raw_m):
+				continue
+			var mi := raw_m as MeshInstance3D
+			if mi == null or mi.is_queued_for_deletion():
+				continue
+			var cur_ov: Material = mi.material_overlay
+			if cur_ov != null and not cur_ov.has_meta("o66_vfx_overlay"):
+				continue
+			mi.material_overlay = winning_mat
+
+	if winning_mat == null and not _tk_highlights.has(actor_id) and not _unblockable_telegraphs.has(actor_id) and _find_scan_reveal_mat(actor_id) == null:
+		_overlay_mesh_cache.erase(actor_id)
+
+
+## Synapse-grade Fresnel silhouette highlight for hovered, locked, explosive, or crushed TK targets.
+func set_tk_highlight(target: Node3D, state: String, crush_progress: float = 0.0) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	var tid: int = target.get_instance_id()
+	var norm_state := state.strip_edges().to_lower()
+	if norm_state.is_empty() or norm_state == "none" or norm_state == "off" or norm_state == "clear":
+		if _tk_highlights.has(tid):
+			_tk_highlights.erase(tid)
+			_refresh_actor_overlay(tid, target)
+		return
+
+	var eff_state := norm_state
+	var is_exp_target: bool = (
+		(("is_explosive" in target) and target.get("is_explosive") == true)
+		or (target is ThermalDetonator)
+		or target.is_in_group("thermal_detonator")
+		or target.is_in_group("thermal_detonators")
+	)
+	if eff_state == "hover" and is_exp_target:
+		eff_state = "explosive"
+	var crush_k := clampf(crush_progress, 0.0, 1.0)
+	var rec: Dictionary = _tk_highlights.get(tid, {}) as Dictionary
+	var sm: ShaderMaterial = rec.get("mat", null) as ShaderMaterial
+	if sm == null and _tk_rim_shader != null:
+		sm = ShaderMaterial.new()
+		sm.shader = _tk_rim_shader
+		sm.set_meta("o66_vfx_overlay", true)
+
+	var rim_col := Color(0.32, 0.84, 1.0, 1.0)
+	var rim_power := 2.6
+	var rim_strength := 0.62
+	var pulse_speed := 2.8
+	var eff_crush := crush_k
+	match eff_state:
+		"hover":
+			rim_col = Color(0.32, 0.84, 1.0, 1.0)
+			rim_power = 2.8
+			rim_strength = 0.58
+			pulse_speed = 2.6
+			eff_crush = 0.0
+		"explosive":
+			rim_col = Color(1.0, 0.58, 0.16, 1.0)
+			rim_power = 2.3
+			rim_strength = lerpf(0.95, 1.85, crush_k)
+			pulse_speed = 4.6
+		"low_energy":
+			rim_col = Color(0.45, 0.56, 0.68, 0.72)
+			rim_power = 3.2
+			rim_strength = 0.28
+			pulse_speed = 1.4
+			eff_crush = 0.0
+		"locked", "lock", "held", "hold", "grabbed", "grab":
+			rim_col = Color(0.48, 0.92, 1.0, 1.0)
+			rim_power = 2.3
+			rim_strength = lerpf(1.32, 2.05, crush_k)
+			pulse_speed = 4.2
+		"crush", "crushing":
+			eff_crush = clampf(maxf(crush_k, 0.12), 0.0, 1.0)
+			rim_col = Color(0.55, 0.88, 1.0, 1.0)
+			rim_power = 2.0
+			rim_strength = lerpf(1.40, 2.35, eff_crush)
+			pulse_speed = 5.5
+		_:
+			rim_col = Color(0.36, 0.86, 1.0, 1.0)
+			rim_power = 2.5
+			rim_strength = 0.85
+			pulse_speed = 3.2
+
+	if sm != null:
+		sm.set_shader_parameter("rim_color", rim_col)
+		sm.set_shader_parameter("rim_power", rim_power)
+		sm.set_shader_parameter("rim_strength", rim_strength)
+		sm.set_shader_parameter("pulse_speed", pulse_speed)
+		sm.set_shader_parameter("crush_amount", eff_crush)
+
+	_tk_highlights[tid] = {
+		"id": tid,
+		"target": target,
+		"state": eff_state,
+		"crush": eff_crush,
+		"mat": sm,
+	}
+	_refresh_actor_overlay(tid, target)
+
+
+func clear_tk_highlight(target: Node3D) -> void:
+	set_tk_highlight(target, "none", 0.0)
+
+
+func get_tk_highlight_state(target: Node) -> String:
+	if target == null or not is_instance_valid(target):
+		return "none"
+	var tid: int = target.get_instance_id()
+	if not _tk_highlights.has(tid):
+		return "none"
+	var rec: Dictionary = _tk_highlights[tid]
+	return str(rec.get("state", "none"))
+
+
+func _tick_tk_highlights(_delta: float) -> void:
+	if _tk_highlights.is_empty():
+		return
+	var stale: Array[int] = []
+	for tid_v in _tk_highlights.keys():
+		var tid: int = int(tid_v)
+		var rec: Dictionary = _tk_highlights[tid]
+		var raw_t: Variant = rec.get("target", null)
+		var dead: bool = (not is_instance_valid(raw_t)) or (raw_t is Object and ("is_dead" in (raw_t as Object)) and (raw_t as Object).get("is_dead") == true)
+		if dead:
+			stale.append(tid)
+	for tid in stale:
+		var rec: Dictionary = _tk_highlights[tid]
+		var raw_t: Variant = rec.get("target", null)
+		_tk_highlights.erase(tid)
+		var target_node: Node3D = (raw_t as Node3D) if is_instance_valid(raw_t) else null
+		_refresh_actor_overlay(tid, target_node)
+
+
+## Applies Fallen Order crimson unblockable warning Fresnel overlay + 4-point crimson emitter glint.
+func apply_unblockable_telegraph(actor: Node3D, duration: float, emitter_pos: Vector3 = Vector3.ZERO) -> void:
+	if actor == null or not is_instance_valid(actor):
+		return
+	var dur: float = clampf(duration, 0.12, 3.0)
+	var tid: int = actor.get_instance_id()
+	var rec: Dictionary = _unblockable_telegraphs.get(tid, {}) as Dictionary
+	var sm: ShaderMaterial = rec.get("mat", null) as ShaderMaterial
+	if sm == null and _unblockable_telegraph_shader != null:
+		sm = ShaderMaterial.new()
+		sm.shader = _unblockable_telegraph_shader
+		sm.set_meta("o66_vfx_overlay", true)
+	if sm != null:
+		sm.set_shader_parameter("telegraph_color", Color(1.0, 0.08, 0.04, 1.0))
+		sm.set_shader_parameter("intensity", 2.45)
+		sm.set_shader_parameter("sweep_progress", 0.0)
+	_unblockable_telegraphs[tid] = {
+		"id": tid,
+		"target": actor,
+		"mat": sm,
+		"remaining": dur,
+		"duration": dur,
+	}
+	_refresh_actor_overlay(tid, actor)
+
+	if DisplayServer.get_name() == "headless":
+		return
+	var glint_pos := emitter_pos if emitter_pos.length_squared() > 0.0001 else (actor.global_position + Vector3.UP * 1.35)
+	_spawn_star_glint(glint_pos, Color(1.0, 0.14, 0.06, 1.0), 1.05, minf(dur, 0.42))
+	spawn_impact_flash(glint_pos, Color(1.0, 0.12, 0.05), 5.2, 5.4, minf(dur * 0.55, 0.24))
+
+
+func has_unblockable_telegraph(actor: Node) -> bool:
+	if actor == null or not is_instance_valid(actor):
+		return false
+	var tid: int = actor.get_instance_id()
+	if not _unblockable_telegraphs.has(tid):
+		return false
+	var rec: Dictionary = _unblockable_telegraphs[tid]
+	return float(rec.get("remaining", 0.0)) > 0.0
+
+
+func _tick_unblockable_telegraphs(delta: float) -> void:
+	if _unblockable_telegraphs.is_empty():
+		return
+	var expired: Array[int] = []
+	for tid_v in _unblockable_telegraphs.keys():
+		var tid: int = int(tid_v)
+		var rec: Dictionary = _unblockable_telegraphs[tid]
+		var rem: float = float(rec.get("remaining", 0.0)) - delta
+		rec["remaining"] = rem
+		var raw_t: Variant = rec.get("target", null)
+		var dead: bool = (not is_instance_valid(raw_t)) or (raw_t is Object and ("is_dead" in (raw_t as Object)) and (raw_t as Object).get("is_dead") == true)
+		if rem <= 0.0 or dead:
+			expired.append(tid)
+		else:
+			var dur: float = maxf(float(rec.get("duration", 0.5)), 0.05)
+			var progress: float = clampf(1.0 - (rem / dur), 0.0, 1.0)
+			var sm: ShaderMaterial = rec.get("mat", null) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("sweep_progress", progress)
+				var tail_fade := clampf(rem / 0.14, 0.0, 1.0)
+				sm.set_shader_parameter("intensity", 2.45 * tail_fade)
+	for tid in expired:
+		var rec: Dictionary = _unblockable_telegraphs[tid]
+		var raw_t: Variant = rec.get("target", null)
+		_unblockable_telegraphs.erase(tid)
+		var target_node: Node3D = (raw_t as Node3D) if is_instance_valid(raw_t) else null
+		_refresh_actor_overlay(tid, target_node)
+
+
+func _ensure_shockwave_pool(parent: Node) -> void:
+	if _shockwave_parent == parent and not _shockwave_pool.is_empty():
+		var first_raw: Variant = _shockwave_pool[0].get("mesh", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _shockwave_pool:
+		var old_raw: Variant = entry.get("mesh", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_shockwave_pool.clear()
+	_shockwave_parent = parent
+	_shockwave_idx = 0
+	if _force_shader == null:
+		return
+	var pool_n: int = SHOCKWAVE_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else SHOCKWAVE_POOL_SIZE
+	var quad := _get_or_build_unit_quad_mesh()
+	for i in pool_n:
+		var mi := MeshInstance3D.new()
+		mi.name = "PooledSurfaceShockwave_%d" % i
+		mi.mesh = quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := ShaderMaterial.new()
+		mat.shader = _force_shader
+		mat.set_shader_parameter("strength", 1.15)
+		mat.set_shader_parameter("fade", 0.0)
+		mat.set_shader_parameter("tint_color", Color(0.55, 0.85, 1.0, 1.0))
+		mi.material_override = mat
+		mi.visible = false
+		parent.add_child(mi)
+		_shockwave_pool.append({
+			"mesh": mi,
+			"mat": mat,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.34,
+			"start_pos": Vector3.ZERO,
+			"end_pos": Vector3.ZERO,
+			"start_scale": 0.3,
+			"end_scale": 3.0,
+		})
+
+
+func _ensure_refract_ring_pool(parent: Node) -> void:
+	if _is_mobile_perf_tier() or _force_refract_shader == null:
+		return
+	if _refract_ring_parent == parent and not _refract_ring_pool.is_empty():
+		var first_raw: Variant = _refract_ring_pool[0].get("mesh", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _refract_ring_pool:
+		var old_raw: Variant = entry.get("mesh", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_refract_ring_pool.clear()
+	_refract_ring_parent = parent
+	_refract_ring_idx = 0
+	var quad := _get_or_build_unit_quad_mesh()
+	for i in REFRACT_RING_POOL_SIZE:
+		var mi := MeshInstance3D.new()
+		mi.name = "PooledRefractRing_%d" % i
+		mi.mesh = quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := ShaderMaterial.new()
+		mat.shader = _force_refract_shader
+		mat.set_shader_parameter("strength", 1.1)
+		mat.set_shader_parameter("fade", 0.0)
+		mat.set_shader_parameter("refract_strength", 0.016)
+		mat.set_shader_parameter("chroma_offset", 0.0022)
+		mat.set_shader_parameter("ring_radius", 0.78)
+		mat.set_shader_parameter("ring_width", 0.16)
+		mat.set_shader_parameter("tint_color", Color(0.55, 0.85, 1.0, 1.0))
+		mi.material_override = mat
+		mi.visible = false
+		parent.add_child(mi)
+		_refract_ring_pool.append({
+			"mesh": mi,
+			"mat": mat,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.34,
+			"start_pos": Vector3.ZERO,
+			"end_pos": Vector3.ZERO,
+			"start_scale": 0.3,
+			"end_scale": 3.0,
+		})
+
+
+func _spawn_pooled_shockwave(
+	parent: Node,
+	start_pos: Vector3,
+	end_pos: Vector3,
+	normal_dir: Vector3,
+	start_scale: float,
+	end_scale: float,
+	duration: float,
+	strength: float,
+	tint: Color,
+	use_pc_refract: bool
+) -> void:
+	_ensure_shockwave_pool(parent)
+	if not _shockwave_pool.is_empty():
+		var entry: Dictionary = _shockwave_pool[_shockwave_idx]
+		_shockwave_idx = (_shockwave_idx + 1) % _shockwave_pool.size()
+		var mi := entry.get("mesh", null) as MeshInstance3D
+		var mat := entry.get("mat", null) as ShaderMaterial
+		if mi != null and is_instance_valid(mi) and mat != null:
+			_align_node_to_dir(mi, start_pos, normal_dir)
+			mi.scale = Vector3(start_scale, start_scale, 1.0)
+			mat.set_shader_parameter("tint_color", Color(tint.r, tint.g, tint.b, 1.0))
+			mat.set_shader_parameter("strength", strength)
+			mat.set_shader_parameter("fade", 1.0)
+			mat.set_shader_parameter("floor_y", -100.0)
+			entry["active"] = true
+			entry["age"] = 0.0
+			entry["duration"] = maxf(duration, 0.08)
+			entry["start_pos"] = start_pos
+			entry["end_pos"] = end_pos
+			entry["start_scale"] = start_scale
+			entry["end_scale"] = end_scale
+			mi.visible = true
+
+	if use_pc_refract and not _is_mobile_perf_tier() and _force_refract_shader != null:
+		_ensure_refract_ring_pool(parent)
+		if not _refract_ring_pool.is_empty():
+			var rentry: Dictionary = _refract_ring_pool[_refract_ring_idx]
+			_refract_ring_idx = (_refract_ring_idx + 1) % _refract_ring_pool.size()
+			var rmi := rentry.get("mesh", null) as MeshInstance3D
+			var rmat := rentry.get("mat", null) as ShaderMaterial
+			if rmi != null and is_instance_valid(rmi) and rmat != null:
+				_align_node_to_dir(rmi, start_pos + normal_dir * 0.015, normal_dir)
+				rmi.scale = Vector3(start_scale, start_scale, 1.0)
+				rmat.set_shader_parameter("tint_color", Color(tint.r, tint.g, tint.b, 1.0))
+				rmat.set_shader_parameter("strength", strength * 0.95)
+				rmat.set_shader_parameter("fade", 1.0)
+				rmat.set_shader_parameter("refract_strength", 0.017)
+				rmat.set_shader_parameter("chroma_offset", 0.0022)
+				rmat.set_shader_parameter("floor_y", -100.0)
+				rentry["active"] = true
+				rentry["age"] = 0.0
+				rentry["duration"] = maxf(duration, 0.08)
+				rentry["start_pos"] = start_pos + normal_dir * 0.015
+				rentry["end_pos"] = end_pos + normal_dir * 0.025
+				rentry["start_scale"] = start_scale
+				rentry["end_scale"] = end_scale * 1.08
+				rmi.visible = true
+
+
+func _tick_shockwave_pool_list(pool: Array[Dictionary], delta: float) -> void:
+	for entry in pool:
+		if not bool(entry.get("active", false)):
+			continue
+		var mi := entry.get("mesh", null) as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+			entry["active"] = false
+			continue
+		var age: float = float(entry.get("age", 0.0)) + delta
+		var dur: float = maxf(float(entry.get("duration", 0.34)), 0.05)
+		entry["age"] = age
+		if age >= dur:
+			entry["active"] = false
+			mi.visible = false
+			continue
+		var t: float = clampf(age / dur, 0.0, 1.0)
+		var ease_out: float = 1.0 - (1.0 - t) * (1.0 - t)
+		var sc: float = lerpf(float(entry.get("start_scale", 0.3)), float(entry.get("end_scale", 3.0)), ease_out)
+		mi.scale = Vector3(sc, sc, 1.0)
+		var sp: Vector3 = entry.get("start_pos", Vector3.ZERO) as Vector3
+		var ep: Vector3 = entry.get("end_pos", Vector3.ZERO) as Vector3
+		mi.global_position = sp.lerp(ep, ease_out)
+		var sm := entry.get("mat", null) as ShaderMaterial
+		if sm != null:
+			sm.set_shader_parameter("fade", clampf(1.0 - t * t, 0.0, 1.0))
+
+
+func _tick_surface_shockwaves(delta: float) -> void:
+	_tick_shockwave_pool_list(_shockwave_pool, delta)
+	_tick_shockwave_pool_list(_refract_ring_pool, delta)
+
+
+## Spawns a surface-locked expanding shockwave ring 0.04 m off `normal` (never detaches 7.5 m into space!).
+func spawn_surface_shockwave(pos: Vector3, normal: Vector3, max_radius: float = 2.6, tint: Color = Color(0.55, 0.85, 1.0)) -> void:
+	if DisplayServer.get_name() == "headless" or _force_shader == null:
+		return
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
+		return
+	var safe_nrm := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
+	var rad := clampf(max_radius, 0.5, 12.0)
+	_spawn_pooled_shockwave(
+		parent,
+		pos + safe_nrm * 0.04,
+		pos + safe_nrm * 0.10,
+		safe_nrm,
+		0.32,
+		rad * 2.0,
+		0.34,
+		1.25,
+		tint,
+		rad >= 1.8
+	)
+
+
+func _ensure_crack_decal_pool(parent: Node) -> void:
+	if _crack_decal_parent == parent and not _crack_decal_pool.is_empty():
+		var first_raw: Variant = _crack_decal_pool[0].get("mesh", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _crack_decal_pool:
+		var old_raw: Variant = entry.get("mesh", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_crack_decal_pool.clear()
+	_crack_decal_parent = parent
+	_crack_decal_idx = 0
+	if _impact_crack_shader == null:
+		return
+	var pool_n: int = CRACK_DECAL_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else CRACK_DECAL_POOL_SIZE
+	var qm := _get_or_build_scorch_quad_mesh()
+	for i in pool_n:
+		var mi := MeshInstance3D.new()
+		mi.name = "PooledImpactCrackDecal_%d" % i
+		mi.mesh = qm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var sm := ShaderMaterial.new()
+		sm.shader = _impact_crack_shader
+		sm.set_shader_parameter("crack_color", Color(0.05, 0.045, 0.045, 0.92))
+		sm.set_shader_parameter("glow_color", Color(0.85, 0.36, 0.12, 1.0))
+		sm.set_shader_parameter("fade_alpha", 0.0)
+		sm.set_shader_parameter("seed", float(i) * 3.17 + 1.1)
+		sm.render_priority = 3
+		mi.material_override = sm
+		mi.visible = false
+		parent.add_child(mi)
+		_crack_decal_pool.append({
+			"mesh": mi,
+			"mat": sm,
+			"active": false,
+			"age": 0.0,
+			"lifetime": CRACK_DECAL_LIFETIME,
+		})
+
+
+func _spawn_crack_decal(world_pos: Vector3, surface_normal: Vector3, diameter_m: float, glow_tint: Color) -> void:
+	if DisplayServer.get_name() == "headless" or _impact_crack_shader == null:
+		return
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
+		return
+	_ensure_crack_decal_pool(parent)
+	if _crack_decal_pool.is_empty():
+		return
+	var entry: Dictionary = _crack_decal_pool[_crack_decal_idx]
+	_crack_decal_idx = (_crack_decal_idx + 1) % _crack_decal_pool.size()
+	var mi := entry.get("mesh", null) as MeshInstance3D
+	var sm := entry.get("mat", null) as ShaderMaterial
+	if mi == null or not is_instance_valid(mi) or sm == null:
+		return
+	var nrm := surface_normal.normalized() if surface_normal.length_squared() > 0.0001 else Vector3.UP
+	var ref := Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+	var axis_x := ref.cross(nrm).normalized()
+	var axis_y := nrm.cross(axis_x).normalized()
+	var spin := Basis(nrm, randf() * TAU)
+	var orient := (spin * Basis(axis_x, axis_y, nrm)).orthonormalized()
+	var safe_d := clampf(diameter_m, 0.55, 2.4)
+	mi.global_transform = Transform3D(orient.scaled_local(Vector3(safe_d, safe_d, 1.0)), world_pos + nrm * 0.008)
+	sm.set_shader_parameter("crack_color", Color(0.05, 0.045, 0.045, 0.92))
+	sm.set_shader_parameter("glow_color", Color(glow_tint.r, glow_tint.g, glow_tint.b, 1.0))
+	sm.set_shader_parameter("fade_alpha", 1.0)
+	sm.set_shader_parameter("seed", randf_range(0.5, 97.5))
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["lifetime"] = CRACK_DECAL_LIFETIME
+	mi.visible = true
+	_total_crack_decals_spawned += 1
+
+
+func _tick_crack_decals(delta: float) -> void:
+	for entry in _crack_decal_pool:
+		if not bool(entry.get("active", false)):
+			continue
+		var mi := entry.get("mesh", null) as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+			entry["active"] = false
+			continue
+		var age: float = float(entry.get("age", 0.0)) + delta
+		var life: float = maxf(float(entry.get("lifetime", CRACK_DECAL_LIFETIME)), 1.0)
+		entry["age"] = age
+		if age >= life:
+			entry["active"] = false
+			mi.visible = false
+			continue
+		var sm := entry.get("mat", null) as ShaderMaterial
+		if sm != null:
+			var fade_start := life * 0.62
+			var fade := 1.0 if age < fade_start else clampf(1.0 - (age - fade_start) / maxf(life - fade_start, 0.2), 0.0, 1.0)
+			sm.set_shader_parameter("fade_alpha", fade)
+
+
+func _ensure_dust_puff_pool(parent: Node) -> void:
+	if _dust_puff_parent == parent and not _dust_puff_pool.is_empty() and is_instance_valid(_dust_puff_pool[0]):
+		return
+	for old in _dust_puff_pool:
+		if is_instance_valid(old):
+			old.queue_free()
+	_dust_puff_pool.clear()
+	_dust_puff_parent = parent
+	_dust_puff_idx = 0
+	var pool_n: int = DUST_PUFF_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else DUST_PUFF_POOL_SIZE
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.75, 0.75)
+	if _smoke_shader != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = _smoke_shader
+		sm.set_shader_parameter("opacity", 0.42)
+		sm.set_shader_parameter("underglow_strength", 0.12)
+		sm.set_shader_parameter("smoke_dark_color", Color(0.78, 0.75, 0.70, 1.0))
+		quad.material = sm
+	else:
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		mat.vertex_color_use_as_albedo = true
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.albedo_color = Color(0.76, 0.73, 0.68, 0.42)
+		quad.material = mat
+	for i in pool_n:
+		var p := GPUParticles3D.new()
+		p.name = "PooledDustPuff_%d" % i
+		p.one_shot = true
+		p.emitting = false
+		p.explosiveness = 0.88
+		# Fixed GPU buffer size — NEVER mutate p.amount at runtime!
+		p.amount = DUST_PUFF_CAPACITY
+		p.lifetime = 0.72
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3.UP
+		pm.spread = 58.0
+		pm.initial_velocity_min = 0.8
+		pm.initial_velocity_max = 2.6
+		pm.gravity = Vector3(0.0, 0.45, 0.0)
+		pm.damping_min = 2.2
+		pm.damping_max = 4.2
+		pm.scale_min = 0.25
+		pm.scale_max = 0.65
+		pm.color = Color(0.76, 0.73, 0.68, 0.48)
+		var grad := Gradient.new()
+		grad.set_color(0, Color(1.0, 1.0, 1.0, 0.0))
+		grad.add_point(0.18, Color(1.0, 1.0, 1.0, 0.85))
+		grad.set_color(grad.get_point_count() - 1, Color(0.85, 0.84, 0.82, 0.0))
+		var gtex := GradientTexture1D.new()
+		gtex.gradient = grad
+		pm.color_ramp = gtex
+		p.process_material = pm
+		p.draw_pass_1 = quad
+		parent.add_child(p)
+		_dust_puff_pool.append(p)
+
+
+func _spawn_dust_puff(
+	pos: Vector3,
+	dir: Vector3,
+	tint: Color,
+	count: int,
+	spread_deg: float,
+	max_vel: float,
+	scale_mult: float
+) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
+		return
+	_ensure_dust_puff_pool(parent)
+	if _dust_puff_pool.is_empty():
+		return
+	var p: GPUParticles3D = _dust_puff_pool[_dust_puff_idx]
+	_dust_puff_idx = (_dust_puff_idx + 1) % _dust_puff_pool.size()
+	if not is_instance_valid(p) or not p.is_inside_tree():
+		return
+	var pm := p.process_material as ParticleProcessMaterial
+	if pm != null:
+		pm.direction = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.UP
+		pm.spread = clampf(spread_deg, 12.0, 120.0)
+		pm.initial_velocity_min = maxf(max_vel * 0.32, 0.25)
+		pm.initial_velocity_max = maxf(max_vel, 0.6)
+		pm.scale_min = maxf(scale_mult * 0.55, 0.08)
+		pm.scale_max = maxf(scale_mult * 1.45, 0.16)
+		pm.color = tint
+	p.amount_ratio = clampf(float(count) / float(DUST_PUFF_CAPACITY), 0.18, 1.0)
+	p.global_position = pos
+	p.restart()
+	p.emitting = true
+
+
+func _ensure_shard_pool(parent: Node) -> void:
+	if _shard_parent == parent and not _shard_pool.is_empty() and is_instance_valid(_shard_pool[0]):
+		return
+	for old in _shard_pool:
+		if is_instance_valid(old):
+			old.queue_free()
+	_shard_pool.clear()
+	_shard_parent = parent
+	_shard_idx = 0
+	var pool_n: int = SHARD_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else SHARD_POOL_SIZE
+	var shard_mesh := _get_or_build_beveled_shard_mesh()
+	var smat := StandardMaterial3D.new()
+	smat.vertex_color_use_as_albedo = true
+	smat.albedo_color = Color(0.95, 0.96, 1.0, 1.0)
+	smat.roughness = 0.34
+	smat.metallic = 0.22
+	smat.emission_enabled = true
+	smat.emission = Color(0.72, 0.86, 1.0)
+	smat.emission_energy_multiplier = 2.4
+	for i in pool_n:
+		var p := GPUParticles3D.new()
+		p.name = "PooledArmorShards_%d" % i
+		p.one_shot = true
+		p.emitting = false
+		p.explosiveness = 0.96
+		# Fixed GPU buffer size — NEVER mutate p.amount at runtime!
+		p.amount = SHARD_BURST_CAPACITY
+		p.lifetime = 0.46
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3.UP
+		pm.spread = 52.0
+		pm.initial_velocity_min = 2.8
+		pm.initial_velocity_max = 7.4
+		pm.gravity = Vector3(0.0, -14.8, 0.0)
+		pm.angular_velocity_min = -420.0
+		pm.angular_velocity_max = 420.0
+		pm.scale_min = 0.75
+		pm.scale_max = 1.45
+		pm.color = Color(0.85, 0.94, 1.0, 1.0)
+		p.process_material = pm
+		p.draw_pass_1 = shard_mesh
+		p.material_override = smat
+		parent.add_child(p)
+		_shard_pool.append(p)
+
+
+func _spawn_shard_burst(
+	pos: Vector3,
+	dir: Vector3,
+	tint: Color,
+	count: int,
+	spread_deg: float,
+	max_vel: float
+) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
+		return
+	_ensure_shard_pool(parent)
+	if _shard_pool.is_empty():
+		return
+	var p: GPUParticles3D = _shard_pool[_shard_idx]
+	_shard_idx = (_shard_idx + 1) % _shard_pool.size()
+	if not is_instance_valid(p) or not p.is_inside_tree():
+		return
+	var pm := p.process_material as ParticleProcessMaterial
+	if pm != null:
+		pm.direction = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.UP
+		pm.spread = clampf(spread_deg, 18.0, 120.0)
+		pm.initial_velocity_min = maxf(max_vel * 0.42, 1.4)
+		pm.initial_velocity_max = maxf(max_vel, 3.0)
+		pm.color = Color(tint.r, tint.g, tint.b, 1.0)
+	p.amount_ratio = clampf(float(count) / float(SHARD_BURST_CAPACITY), 0.25, 1.0)
+	p.global_position = pos
+	p.restart()
+	p.emitting = true
+
+
+func _ensure_glint_pool(parent: Node) -> void:
+	if _glint_parent == parent and not _glint_pool.is_empty():
+		var first_raw: Variant = _glint_pool[0].get("mesh", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _glint_pool:
+		var old_raw: Variant = entry.get("mesh", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_glint_pool.clear()
+	_glint_parent = parent
+	_glint_idx = 0
+	var pool_n: int = GLINT_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else GLINT_POOL_SIZE
+	var gmesh := _get_or_build_star_glint_mesh()
+	for i in pool_n:
+		var mi := MeshInstance3D.new()
+		mi.name = "PooledStarGlint_%d" % i
+		mi.mesh = gmesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.vertex_color_use_as_albedo = true
+		mat.albedo_color = Color(1.0, 0.85, 0.35, 1.0)
+		mat.emission_enabled = true
+		mat.emission = Color(1.0, 0.85, 0.35)
+		mat.emission_energy_multiplier = 5.5
+		mi.material_override = mat
+		mi.visible = false
+		parent.add_child(mi)
+		_glint_pool.append({
+			"mesh": mi,
+			"mat": mat,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.24,
+			"peak_size": 1.0,
+			"roll": 0.0,
+		})
+
+
+func _spawn_star_glint(pos: Vector3, tint: Color, peak_size: float = 1.0, duration: float = 0.24) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
+		return
+	_ensure_glint_pool(parent)
+	if _glint_pool.is_empty():
+		return
+	var entry: Dictionary = _glint_pool[_glint_idx]
+	_glint_idx = (_glint_idx + 1) % _glint_pool.size()
+	var mi := entry.get("mesh", null) as MeshInstance3D
+	var mat := entry.get("mat", null) as StandardMaterial3D
+	if mi == null or not is_instance_valid(mi) or mat == null:
+		return
+	mi.global_position = pos
+	mi.scale = Vector3.ONE * 0.15
+	mat.albedo_color = Color(tint.r, tint.g, tint.b, 1.0)
+	mat.emission = Color(tint.r, tint.g, tint.b)
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["duration"] = maxf(duration, 0.08)
+	entry["peak_size"] = maxf(peak_size, 0.25)
+	entry["roll"] = randf_range(-0.35, 0.35)
+	mi.visible = true
+
+
+func _tick_glints(delta: float) -> void:
+	var cam: Camera3D = null
+	var vp := get_viewport()
+	if vp != null:
+		cam = vp.get_camera_3d()
+	for entry in _glint_pool:
+		if not bool(entry.get("active", false)):
+			continue
+		var mi := entry.get("mesh", null) as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+			entry["active"] = false
+			continue
+		var age: float = float(entry.get("age", 0.0)) + delta
+		var dur: float = maxf(float(entry.get("duration", 0.24)), 0.06)
+		entry["age"] = age
+		if age >= dur:
+			entry["active"] = false
+			mi.visible = false
+			continue
+		var t: float = clampf(age / dur, 0.0, 1.0)
+		var peak: float = float(entry.get("peak_size", 1.0))
+		var sc: float = peak * (sin(t * PI) * 0.85 + (1.0 - t) * 0.30)
+		if cam != null and is_instance_valid(cam):
+			var to_cam := cam.global_position - mi.global_position
+			if to_cam.length_squared() > 0.0001:
+				var fwd := to_cam.normalized()
+				var up := Vector3.UP if absf(fwd.dot(Vector3.UP)) < 0.96 else Vector3.RIGHT
+				mi.look_at(mi.global_position - fwd, up)
+				var roll_ang: float = float(entry.get("roll", 0.0)) + t * 1.15
+				mi.rotate_object_local(Vector3.FORWARD, roll_ang)
+		mi.scale = Vector3.ONE * maxf(sc, 0.04)
+		var mat := entry.get("mat", null) as StandardMaterial3D
+		if mat != null:
+			var col := mat.albedo_color
+			col.a = clampf((1.0 - t) * 1.25, 0.0, 1.0)
+			mat.albedo_color = col
+
+
+## Synapse wall-splat impact burst: surface shockwave + stone dust plume + sparks + flash + pooled 7 s crack decal.
+func spawn_wall_splat_burst(pos: Vector3, normal: Vector3, impact_speed: float = 12.0, tint: Color = Color(0.65, 0.85, 1.0)) -> void:
+	_total_wall_splats_spawned += 1
+	if DisplayServer.get_name() == "headless":
+		return
+	var safe_nrm := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
+	var spd_t := clampf((impact_speed - 6.0) / 16.0, 0.15, 1.0)
+	var is_mobile := _is_mobile_perf_tier()
+
+	# 1. Surface-locked shockwave ring (+ PC-only optical air-refraction ring!)
+	spawn_surface_shockwave(pos, safe_nrm, lerpf(1.55, 3.35, spd_t), tint)
+	# 2. Directional marble/plaster dust plume billowing outward along surface normal
+	_spawn_dust_puff(
+		pos + safe_nrm * 0.08,
+		(safe_nrm * 0.85 + Vector3.UP * 0.35).normalized(),
+		Color(0.76, 0.72, 0.66, 0.56),
+		(8 if is_mobile else 16),
+		78.0,
+		lerpf(2.2, 5.2, spd_t),
+		lerpf(0.45, 0.95, spd_t)
+	)
+	# 3. Velocity-aligned stone & plastoid impact spark spray
+	var spark_cnt: int = int(lerpf(10.0, 18.0, spd_t)) if is_mobile else int(lerpf(14.0, 26.0, spd_t))
+	spawn_spark_burst(pos + safe_nrm * 0.05, Color(0.95, 0.88, 0.74).lerp(tint, 0.25), spark_cnt, safe_nrm, 64.0)
+	# 4. Kinetic impact bounce flash
+	spawn_impact_flash(pos + safe_nrm * 0.18, tint.lerp(Color(1.0, 0.88, 0.72), 0.45), lerpf(4.2, 8.2, spd_t), lerpf(5.0, 8.5, spd_t), 0.18)
+	# 5. Pooled radial stone fracture crack decal (fades cleanly after 7 s)
+	_spawn_crack_decal(pos, safe_nrm, lerpf(0.85, 1.75, spd_t), tint.lerp(Color(0.95, 0.52, 0.20), 0.55))
+
+
+## Division-grade white-cyan plastoid armor plate shatter burst + crisp rim flash.
+func spawn_armor_break_burst(pos: Vector3, normal: Vector3, hit_dir: Vector3 = Vector3.ZERO) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var is_mobile := _is_mobile_perf_tier()
+	var nrm := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
+	var out_dir := nrm
+	if hit_dir.length_squared() > 0.0001:
+		out_dir = (nrm * 0.72 - hit_dir.normalized() * 0.28 + Vector3.UP * 0.24).normalized()
+	spawn_spark_burst(pos, Color(0.76, 0.96, 1.0), 14 if is_mobile else 24, out_dir, 58.0)
+	_spawn_shard_burst(pos, out_dir, Color(0.88, 0.96, 1.0, 1.0), 8 if is_mobile else 14, 62.0, 7.2)
+	spawn_surface_shockwave(pos, nrm, 1.15, Color(0.72, 0.94, 1.0))
+	spawn_impact_flash(pos, Color(0.72, 0.94, 1.0), 6.2, 5.8, 0.15)
+
+
+## Fallen Order blazing golden directional parry spark starburst + cross-glint + warm flash light.
+func spawn_parry_golden_burst(pos: Vector3, normal: Vector3) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var is_mobile := _is_mobile_perf_tier()
+	var nrm := normal.normalized() if normal.length_squared() > 0.0001 else Vector3.UP
+	spawn_spark_burst(pos, Color(1.0, 0.82, 0.26), 16 if is_mobile else 28, nrm, 58.0)
+	spawn_spark_burst(pos, Color(1.0, 0.97, 0.76), 10 if is_mobile else 16, nrm, 24.0)
+	_spawn_star_glint(pos, Color(1.0, 0.86, 0.34, 1.0), 1.25, 0.24)
+	spawn_impact_flash(pos, Color(1.0, 0.82, 0.30), 9.2, 8.0, 0.20)
+
+
+## Fallen Order overloaded crimson-amber radial guard-break posture shatter burst.
+func spawn_guard_break_burst(pos: Vector3) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var is_mobile := _is_mobile_perf_tier()
+	spawn_spark_burst(pos, Color(1.0, 0.34, 0.14), 16 if is_mobile else 28, Vector3.UP, 115.0)
+	_spawn_shard_burst(pos, Vector3.UP, Color(1.0, 0.42, 0.16, 1.0), 8 if is_mobile else 14, 110.0, 6.8)
+	spawn_surface_shockwave(pos, Vector3.UP, 2.25, Color(1.0, 0.32, 0.14))
+	_spawn_star_glint(pos, Color(1.0, 0.34, 0.14, 1.0), 1.35, 0.28)
+	spawn_impact_flash(pos, Color(1.0, 0.28, 0.12), 8.6, 7.4, 0.22)
+
+
+func _ensure_afterimage_pool(parent: Node) -> void:
+	if _afterimage_parent == parent and not _afterimage_pool.is_empty():
+		var first_raw: Variant = _afterimage_pool[0].get("root", null)
+		if is_instance_valid(first_raw):
+			return
+	for entry in _afterimage_pool:
+		var old_raw: Variant = entry.get("root", null)
+		if is_instance_valid(old_raw):
+			(old_raw as Node).queue_free()
+	_afterimage_pool.clear()
+	_afterimage_parent = parent
+	_afterimage_idx = 0
+	var pool_n: int = AFTERIMAGE_POOL_SIZE_MOBILE if _is_mobile_perf_tier() else AFTERIMAGE_POOL_SIZE
+	for i in pool_n:
+		var root := Node3D.new()
+		root.name = "PooledEvadeAfterimage_%d" % i
+		root.visible = false
+		parent.add_child(root)
+		var ghost_mat: Material = null
+		if _evade_ghost_shader != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = _evade_ghost_shader
+			sm.set_shader_parameter("ghost_color", Color(0.28, 0.88, 1.0, 1.0))
+			sm.set_shader_parameter("alpha_fade", 0.0)
+			sm.set_shader_parameter("rim_power", 2.2)
+			ghost_mat = sm
+		else:
+			var fb := StandardMaterial3D.new()
+			fb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			fb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			fb.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			fb.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			fb.albedo_color = Color(0.28, 0.88, 1.0, 0.5)
+			ghost_mat = fb
+		var slots: Array[MeshInstance3D] = []
+		for s in AFTERIMAGE_MESH_SLOTS:
+			var mi := MeshInstance3D.new()
+			mi.name = "GhostPart_%d" % s
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.material_override = ghost_mat
+			mi.visible = false
+			root.add_child(mi)
+			slots.append(mi)
+		_afterimage_pool.append({
+			"root": root,
+			"slots": slots,
+			"mat": ghost_mat,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.34,
+		})
+
+
+## Spawns a lightweight pooled posed Force silhouette afterimage for Precision Evade!
+func spawn_evade_afterimage(actor: Node3D, tint: Color = Color(0.28, 0.88, 1.0), duration: float = 0.34) -> void:
+	_total_evade_afterimages_spawned += 1
+	if DisplayServer.get_name() == "headless" or actor == null or not is_instance_valid(actor):
+		return
+	var parent := _get_vfx_scene_parent()
+	if parent == null:
+		return
+	_ensure_afterimage_pool(parent)
+	if _afterimage_pool.is_empty():
+		return
+	var entry: Dictionary = _afterimage_pool[_afterimage_idx]
+	_afterimage_idx = (_afterimage_idx + 1) % _afterimage_pool.size()
+	var root := entry.get("root", null) as Node3D
+	var slots_raw: Variant = entry.get("slots", [])
+	var mat := entry.get("mat", null) as Material
+	if root == null or not is_instance_valid(root) or not (slots_raw is Array):
+		return
+	var slots: Array = slots_raw as Array
+	for raw_s in slots:
+		var smi := raw_s as MeshInstance3D
+		if smi != null and is_instance_valid(smi):
+			smi.visible = false
+			smi.mesh = null
+
+	var src_meshes: Array[MeshInstance3D] = []
+	var aid: int = actor.get_instance_id()
+	if _overlay_mesh_cache.has(aid):
+		var cached_raw: Variant = _overlay_mesh_cache[aid]
+		if cached_raw is Array:
+			var valid_cache := true
+			for item in (cached_raw as Array):
+				if not is_instance_valid(item):
+					valid_cache = false
+					break
+				var mi_c := item as MeshInstance3D
+				if mi_c != null and not _is_vfx_excluded_mesh(mi_c, actor):
+					src_meshes.append(mi_c)
+			if not valid_cache:
+				src_meshes.clear()
+	if src_meshes.is_empty():
+		src_meshes = _collect_actor_meshes(actor)
+	var used := 0
+	for src_mi in src_meshes:
+		if used >= slots.size():
+			break
+		if src_mi == null or not is_instance_valid(src_mi) or not src_mi.is_visible_in_tree():
+			continue
+		if src_mi.mesh == null:
+			continue
+		var dst_mi := slots[used] as MeshInstance3D
+		if dst_mi == null or not is_instance_valid(dst_mi):
+			continue
+		var baked: Mesh = null
+		if src_mi.skin != null and src_mi.has_method("bake_mesh_from_current_skeleton_pose"):
+			baked = src_mi.bake_mesh_from_current_skeleton_pose()
+		if baked == null:
+			baked = src_mi.mesh
+		dst_mi.mesh = baked
+		dst_mi.global_transform = src_mi.global_transform
+		dst_mi.visible = true
+		used += 1
+
+	if used == 0:
+		root.visible = false
+		entry["active"] = false
+		return
+
+	if mat is ShaderMaterial:
+		var sh := mat as ShaderMaterial
+		sh.set_shader_parameter("ghost_color", Color(tint.r, tint.g, tint.b, 1.0))
+		sh.set_shader_parameter("alpha_fade", 0.92)
+		sh.set_shader_parameter("rim_power", 2.2)
+	elif mat is StandardMaterial3D:
+		(mat as StandardMaterial3D).albedo_color = Color(tint.r, tint.g, tint.b, 0.72)
+
+	entry["active"] = true
+	entry["age"] = 0.0
+	entry["duration"] = maxf(duration, 0.12)
+	root.visible = true
+
+
+func _tick_evade_afterimages(delta: float) -> void:
+	for entry in _afterimage_pool:
+		if not bool(entry.get("active", false)):
+			continue
+		var root := entry.get("root", null) as Node3D
+		if root == null or not is_instance_valid(root) or root.is_queued_for_deletion():
+			entry["active"] = false
+			continue
+		var age: float = float(entry.get("age", 0.0)) + delta
+		var dur: float = maxf(float(entry.get("duration", 0.34)), 0.08)
+		entry["age"] = age
+		if age >= dur:
+			entry["active"] = false
+			root.visible = false
+			continue
+		var t: float = clampf(age / dur, 0.0, 1.0)
+		var fade: float = (1.0 - t) * (1.0 - t) * 0.92
+		var mat := entry.get("mat", null) as Material
+		if mat is ShaderMaterial:
+			(mat as ShaderMaterial).set_shader_parameter("alpha_fade", fade)
+		elif mat is StandardMaterial3D:
+			var col := (mat as StandardMaterial3D).albedo_color
+			col.a = fade * 0.75
+			(mat as StandardMaterial3D).albedo_color = col
+
+
+## Lightweight pooled post-shot plasma barrel vapor puff scaled by blaster heat_ratio (0..1).
+func spawn_muzzle_smoke(pos: Vector3, dir: Vector3, heat_ratio: float = 0.3) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var h := clampf(heat_ratio, 0.0, 1.0)
+	var cool_tint := Color(0.76, 0.84, 0.92, lerpf(0.24, 0.44, h))
+	var hot_tint := Color(0.95, 0.62, 0.38, lerpf(0.36, 0.56, h))
+	var tint := cool_tint.lerp(hot_tint, clampf((h - 0.55) / 0.45, 0.0, 1.0))
+	var safe_dir := dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
+	var puff_dir := (safe_dir * 0.55 + Vector3.UP * 0.75).normalized()
+	var cnt: int = (3 if _is_mobile_perf_tier() else 5) + int(roundf(h * 3.0))
+	_spawn_dust_puff(pos, puff_dir, tint, cnt, 34.0, lerpf(0.75, 1.45, h), lerpf(0.14, 0.30, h))
+
+
+func get_v200_vfx_counts() -> Dictionary:
+	return {
+		"wall_splats": _total_wall_splats_spawned,
+		"crack_decals": _total_crack_decals_spawned,
+		"evade_afterimages": _total_evade_afterimages_spawned,
+		"tk_highlights_active": _tk_highlights.size(),
+		"unblockable_telegraphs_active": _unblockable_telegraphs.size(),
 	}

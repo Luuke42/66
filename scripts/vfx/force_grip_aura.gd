@@ -21,18 +21,33 @@ const SCATTER_GRAVITY := -14.0
 
 const WISP_SHADER_PATH := "res://assets/shaders/soft_spark_particle.gdshader"
 const SMOKE_SHADER_PATH := "res://assets/shaders/volumetric_smoke_particle.gdshader"
+const CRUSH_SHELL_SHADER_PATH := "res://assets/shaders/force_crush_shell.gdshader"
 const DEBRIS_GLB_PATH := "res://assets/environment/props/temple_debris_chunks.glb"
+
+const COLOR_CYAN_BASE := Color(0.45, 0.78, 1.0, 1.0)
+const COLOR_CRUSH_TENSION := Color(0.96, 0.38, 0.56, 1.0)
+const COLOR_CRUSH_EXPLOSIVE := Color(1.0, 0.52, 0.14, 1.0)
+const COLOR_CRUSH_HOT := Color(1.0, 0.92, 0.78, 1.0)
 
 static var _debris_meshes_cache: Array[Mesh] = []
 static var _debris_loaded: bool = false
 
 var _shards: Array[Dictionary] = []
 var _wisps: GPUParticles3D = null
+var _wisps_mat: ParticleProcessMaterial = null
 var _dust: GPUParticles3D = null
 var _light: OmniLight3D = null
+var _crush_shell: MeshInstance3D = null
+var _crush_shell_shader_mat: ShaderMaterial = null
+var _crush_shell_fallback_mat: StandardMaterial3D = null
 var _orbit_mult: float = 1.0
 var _target_orbit_mult: float = 1.0
 var _target_light_energy: float = 1.45
+var _crush_progress: float = 0.0
+var _target_crush_progress: float = 0.0
+var _crush_is_explosive: bool = false
+var _radius_scale: float = 1.0
+var _crush_spark_timer: float = 0.0
 var _time: float = 0.0
 var _scattering: bool = false
 var _scatter_elapsed: float = 0.0
@@ -171,6 +186,7 @@ func _build_particles_and_light() -> void:
 	var wg_tex := GradientTexture1D.new()
 	wg_tex.gradient = wg
 	wpm.color_ramp = wg_tex
+	_wisps_mat = wpm
 	_wisps.process_material = wpm
 	var wquad := QuadMesh.new()
 	wquad.size = Vector2(0.16, 0.16)
@@ -249,15 +265,50 @@ func _build_particles_and_light() -> void:
 	_light.shadow_enabled = false
 	add_child(_light)
 
+	# Inward-compressing Force Crush energy shell (revealed during Telekinetic Crush).
+	_crush_shell = MeshInstance3D.new()
+	_crush_shell.name = "ForceCrushShell"
+	_crush_shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.92
+	sphere.height = 1.84
+	sphere.radial_segments = 24
+	sphere.rings = 16
+	_crush_shell.mesh = sphere
+	if ResourceLoader.exists(CRUSH_SHELL_SHADER_PATH):
+		var csh := load(CRUSH_SHELL_SHADER_PATH) as Shader
+		if csh != null:
+			_crush_shell_shader_mat = ShaderMaterial.new()
+			_crush_shell_shader_mat.shader = csh
+			_crush_shell_shader_mat.set_shader_parameter("crush_progress", 0.0)
+			_crush_shell_shader_mat.set_shader_parameter("core_color", COLOR_CYAN_BASE)
+			_crush_shell_shader_mat.set_shader_parameter("hot_color", COLOR_CRUSH_HOT)
+			_crush_shell.material_override = _crush_shell_shader_mat
+	if _crush_shell.material_override == null:
+		_crush_shell_fallback_mat = StandardMaterial3D.new()
+		_crush_shell_fallback_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_crush_shell_fallback_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_crush_shell_fallback_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_crush_shell_fallback_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_crush_shell_fallback_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_crush_shell_fallback_mat.albedo_color = Color(0.55, 0.85, 1.0, 0.0)
+		_crush_shell.material_override = _crush_shell_fallback_mat
+	_crush_shell.visible = false
+	add_child(_crush_shell)
+
 
 func _compute_orbit_pos(entry: Dictionary, t: float) -> Vector3:
-	var r := float(entry["radius"])
+	var comp := lerpf(1.0, 0.34, _crush_progress) * _radius_scale
+	var r := float(entry["radius"]) * comp
 	var ang := float(entry["angle"])
-	var y_off := float(entry["y_offset"])
-	var bob := sin(t * float(entry["bob_freq"]) + float(entry["bob_phase"])) * float(entry["bob_amp"])
+	var y_off := float(entry["y_offset"]) * lerpf(1.0, 0.48, _crush_progress) * _radius_scale
+	var bob := sin(t * float(entry["bob_freq"]) + float(entry["bob_phase"])) * float(entry["bob_amp"]) * lerpf(1.0, 0.45, _crush_progress)
 	var tilt := float(entry["tilt"])
-	var x := cos(ang) * r
-	var z := sin(ang) * r
+	var jitter := 0.0
+	if _crush_progress > 0.12:
+		jitter = sin(t * 48.0 + ang * 7.0) * (0.045 * _crush_progress)
+	var x := cos(ang) * (r + jitter)
+	var z := sin(ang) * (r - jitter)
 	var y := y_off + bob + sin(ang) * r * sin(tilt) * 0.45
 	return Vector3(x, y, z)
 
@@ -284,15 +335,62 @@ func _process(delta: float) -> void:
 		return
 
 	_orbit_mult = lerpf(_orbit_mult, _target_orbit_mult, minf(1.0, delta * 8.0))
+	_crush_progress = lerpf(_crush_progress, _target_crush_progress, minf(1.0, delta * 12.0))
+	var eff_orbit := clampf(_orbit_mult * lerpf(1.0, 3.6, _crush_progress), 1.0, 4.6)
+
+	var tension_col := COLOR_CRUSH_EXPLOSIVE if _crush_is_explosive else COLOR_CRUSH_TENSION
+	var cur_col := COLOR_CYAN_BASE
+	if _crush_progress > 0.01:
+		var mid_t := clampf(_crush_progress * 1.35, 0.0, 1.0)
+		var hot_t := clampf((_crush_progress - 0.52) / 0.48, 0.0, 1.0)
+		cur_col = COLOR_CYAN_BASE.lerp(tension_col, mid_t).lerp(COLOR_CRUSH_HOT, hot_t * 0.72)
+
 	if _light != null and is_instance_valid(_light):
-		_light.light_energy = lerpf(_light.light_energy, _target_light_energy, minf(1.0, delta * 8.0))
+		var pulse := 1.0 + sin(_time * lerpf(6.0, 28.0, _crush_progress)) * (0.04 + 0.16 * _crush_progress)
+		var goal_energy := (_target_light_energy + 2.4 * _crush_progress) * pulse
+		_light.light_energy = lerpf(_light.light_energy, goal_energy, minf(1.0, delta * 10.0))
+		_light.light_color = _light.light_color.lerp(cur_col, minf(1.0, delta * 10.0))
+		_light.omni_range = lerpf(4.2, 5.4, _crush_progress) * maxf(0.6, _radius_scale)
+
+	if _wisps_mat != null:
+		_wisps_mat.emission_sphere_radius = maxf(0.18, 0.85 * _radius_scale * lerpf(1.0, 0.40, _crush_progress))
+		_wisps_mat.orbit_velocity_min = lerpf(0.6, 2.4, _crush_progress)
+		_wisps_mat.orbit_velocity_max = lerpf(1.8, 5.2, _crush_progress)
+		_wisps_mat.radial_accel_min = lerpf(0.0, -5.8, _crush_progress)
+		_wisps_mat.radial_accel_max = lerpf(0.0, -2.4, _crush_progress)
+
+	if _crush_shell != null and is_instance_valid(_crush_shell):
+		var show_shell := _crush_progress > 0.02
+		_crush_shell.visible = show_shell
+		if show_shell:
+			var shudder := 1.0 + sin(_time * 44.0) * (0.045 * _crush_progress)
+			var shell_s := lerpf(1.22, 0.54, _crush_progress) * _radius_scale * shudder
+			_crush_shell.scale = Vector3.ONE * shell_s
+			_crush_shell.rotate_y(delta * lerpf(1.4, 6.2, _crush_progress))
+			if _crush_shell_shader_mat != null:
+				_crush_shell_shader_mat.set_shader_parameter("crush_progress", _crush_progress)
+				_crush_shell_shader_mat.set_shader_parameter("core_color", cur_col)
+				_crush_shell_shader_mat.set_shader_parameter("hot_color", COLOR_CRUSH_HOT)
+			elif _crush_shell_fallback_mat != null:
+				var fa := clampf(lerpf(0.06, 0.44, _crush_progress) * (0.85 + 0.15 * sin(_time * 30.0)), 0.0, 0.52)
+				_crush_shell_fallback_mat.albedo_color = Color(cur_col.r, cur_col.g, cur_col.b, fa)
+
+	if _crush_progress > 0.18 and DisplayServer.get_name() != "headless" and is_inside_tree():
+		_crush_spark_timer -= delta
+		if _crush_spark_timer <= 0.0:
+			_crush_spark_timer = lerpf(0.20, 0.065, _crush_progress)
+			var spark_col := COLOR_CRUSH_EXPLOSIVE.lerp(COLOR_CRUSH_HOT, _crush_progress * 0.5) if _crush_is_explosive else Color(0.84, 0.90, 1.0).lerp(COLOR_CRUSH_TENSION, _crush_progress * 0.65)
+			var vfx := get_node_or_null("/root/VfxManager")
+			if vfx != null and vfx.has_method("spawn_spark_burst"):
+				vfx.call("spawn_spark_burst", global_position, spark_col, 7, Vector3.UP, 80.0)
+
 	for entry in _shards:
 		var mi := entry["node"] as MeshInstance3D
 		if mi == null or not is_instance_valid(mi):
 			continue
-		entry["angle"] = float(entry["angle"]) + float(entry["angular_speed"]) * _orbit_mult * delta
+		entry["angle"] = float(entry["angle"]) + float(entry["angular_speed"]) * eff_orbit * delta
 		mi.position = _compute_orbit_pos(entry, _time)
-		mi.rotate(entry["tumble_axis"], float(entry["tumble_speed"]) * _orbit_mult * delta)
+		mi.rotate(entry["tumble_axis"], float(entry["tumble_speed"]) * eff_orbit * delta)
 
 
 ## Adjusts orbital debris velocity and cyan glow energy based on victim motion and spin.
@@ -300,6 +398,24 @@ func set_kinetic_intensity(linear_speed: float, spin_speed: float) -> void:
 	var combined := clampf((linear_speed * 0.14) + (spin_speed * 0.22), 0.0, 2.2)
 	_target_orbit_mult = clampf(1.0 + combined, 1.0, 3.2)
 	_target_light_energy = clampf(1.3 + combined * 0.5, 1.3, 2.4)
+
+
+## Compresses the aura inward and shifts tint from Force-cyan toward incandescent white-amber/crimson tension.
+func set_crush_progress(progress: float, is_explosive: bool = false) -> void:
+	_target_crush_progress = clampf(progress, 0.0, 1.0)
+	_crush_is_explosive = is_explosive
+	if _target_crush_progress <= 0.001:
+		_crush_spark_timer = 0.0
+
+
+## Compatibility alias for set_crush_progress().
+func set_crush_ratio(ratio: float, is_explosive: bool = false) -> void:
+	set_crush_progress(ratio, is_explosive)
+
+
+## Scales the orbital radius and compression shell to fit smaller props or caught detonators.
+func set_target_radius_scale(r_scale: float) -> void:
+	_radius_scale = clampf(r_scale, 0.25, 1.6)
 
 
 func get_shard_count() -> int:
@@ -327,7 +443,10 @@ func scatter_and_free(throw_vel: Vector3 = Vector3.ZERO) -> void:
 		_wisps.emitting = false
 	if _dust != null and is_instance_valid(_dust):
 		_dust.emitting = false
+	if _crush_shell != null and is_instance_valid(_crush_shell):
+		_crush_shell.visible = false
 
+	var burst_mult := 1.0 + _crush_progress * 0.9
 	for entry in _shards:
 		var mi := entry["node"] as MeshInstance3D
 		if mi == null or not is_instance_valid(mi):
@@ -336,4 +455,4 @@ func scatter_and_free(throw_vel: Vector3 = Vector3.ZERO) -> void:
 		if outward.length_squared() < 0.001:
 			outward = Vector3(_rng.randf_range(-1.0, 1.0), 0.2, _rng.randf_range(-1.0, 1.0))
 		outward = outward.normalized()
-		entry["vel"] = throw_vel * 0.42 + outward * _rng.randf_range(1.5, 4.2) + Vector3.UP * _rng.randf_range(0.6, 2.2)
+		entry["vel"] = throw_vel * 0.42 + outward * (_rng.randf_range(1.5, 4.2) * burst_mult) + Vector3.UP * _rng.randf_range(0.6, 2.2)

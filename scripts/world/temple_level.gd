@@ -169,9 +169,17 @@ var _base_env_vol_inject: float = 0.25
 var _base_env_vol_emission: float = 0.26
 var _base_moon_energy: float = 0.92
 
+const DYNAMIC_COVER_MAX_DISP_SQ := 1.44 # 1.2 m displacement invalidates dynamic prop cover
+const DYNAMIC_COVER_MIN_UP_DOT := 0.81915 # cos(35 deg) tilt invalidates dynamic prop cover
+
 var _jedi_nodes: Array[Node3D] = []
 var _trooper_nodes: Array[Node3D] = []
 var _cover_anchors: Array[Vector3] = []
+var _dynamic_cover_anchors: Array[Dictionary] = []
+var _tactical_barricade_count: int = 0
+var _layout_power_cell_count: int = 0
+var _wall_run_surface_count: int = 0
+var _wall_run_panels_root: Node3D = null
 var _jedi_spawns: Array[Dictionary] = []
 var _trooper_spawns: Array[Dictionary] = []
 var _prop_anchors: Array[Dictionary] = []
@@ -393,6 +401,7 @@ func _spawn_level_specific_features() -> void:
 	_spawn_v1300_graphics_and_living_temple()
 	_spawn_v1310_world_interactions()
 	_spawn_v1380_sketchfab_features()
+	_spawn_wall_run_panels(DisplayServer.get_name() == "headless")
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
 	_spawn_coruscant_traffic_lanes()
@@ -635,27 +644,77 @@ func get_zone_id_at(pos: Vector3) -> String:
 	return "grand_hall"
 
 
+func _is_dynamic_cover_anchor_valid(rec: Dictionary) -> bool:
+	var ref_v: Variant = rec.get("prop_ref", null)
+	if not (ref_v is WeakRef):
+		return false
+	var obj: Variant = (ref_v as WeakRef).get_ref()
+	if obj == null or not is_instance_valid(obj) or not (obj is Node3D):
+		return false
+	var node := obj as Node3D
+	if not node.is_inside_tree():
+		return false
+	if node is PhysicsProp:
+		var pp := node as PhysicsProp
+		if pp.is_shattered or pp.is_exploded or pp.is_force_grabbed:
+			return false
+	var orig: Vector3 = rec.get("origin_pos", Vector3.ZERO) as Vector3
+	if node.global_position.distance_squared_to(orig) > DYNAMIC_COVER_MAX_DISP_SQ:
+		return false
+	if node.global_basis.y.dot(Vector3.UP) < DYNAMIC_COVER_MIN_UP_DOT:
+		return false
+	return true
+
+
+func _prune_invalid_dynamic_cover_anchors() -> void:
+	var i := _dynamic_cover_anchors.size() - 1
+	while i >= 0:
+		if not _is_dynamic_cover_anchor_valid(_dynamic_cover_anchors[i]):
+			_dynamic_cover_anchors.remove_at(i)
+		i -= 1
+
+
+func get_active_dynamic_cover_anchor_count() -> int:
+	_prune_invalid_dynamic_cover_anchors()
+	return _dynamic_cover_anchors.size()
+
+
 func get_nearest_cover_anchor(pos: Vector3) -> Vector3:
-	if _cover_anchors.is_empty():
-		return pos
-	var best_anchor: Vector3 = _cover_anchors[0]
-	var best_dist_sq: float = pos.distance_squared_to(best_anchor)
-	for i in range(1, _cover_anchors.size()):
+	_prune_invalid_dynamic_cover_anchors()
+	var found := false
+	var best_anchor: Vector3 = pos
+	var best_dist_sq: float = INF
+	for i in _cover_anchors.size():
 		var candidate: Vector3 = _cover_anchors[i]
 		var d_sq: float = pos.distance_squared_to(candidate)
 		if d_sq < best_dist_sq:
 			best_dist_sq = d_sq
 			best_anchor = candidate
-	return best_anchor
+			found = true
+	for i in _dynamic_cover_anchors.size():
+		var rec: Dictionary = _dynamic_cover_anchors[i]
+		var candidate: Vector3 = rec["pos"] as Vector3
+		var d_sq: float = pos.distance_squared_to(candidate)
+		if d_sq < best_dist_sq:
+			best_dist_sq = d_sq
+			best_anchor = candidate
+			found = true
+	return best_anchor if found else pos
 
 
 func get_cover_anchors_in_radius(pos: Vector3, radius: float) -> Array[Vector3]:
 	var result: Array[Vector3] = []
-	if _cover_anchors.is_empty() or radius <= 0.0:
+	if radius <= 0.0:
 		return result
+	_prune_invalid_dynamic_cover_anchors()
 	var r2 := radius * radius
 	for i in _cover_anchors.size():
 		var candidate: Vector3 = _cover_anchors[i]
+		if pos.distance_squared_to(candidate) <= r2:
+			result.append(candidate)
+	for i in _dynamic_cover_anchors.size():
+		var rec: Dictionary = _dynamic_cover_anchors[i]
+		var candidate: Vector3 = rec["pos"] as Vector3
 		if pos.distance_squared_to(candidate) <= r2:
 			result.append(candidate)
 	return result
@@ -1187,7 +1246,7 @@ func _update_character_shadow_culling() -> void:
 				t.call("set_ai_flashlight_budget_allowed", true)
 			continue
 		trooper_entries.append({"node": t, "d2": d2})
-		if ("flashlight_on" in t) and bool(t.get("flashlight_on")):
+		if ("flashlight_on" in t) and (t.get("flashlight_on") == true):
 			flashlight_entries.append({"node": t, "d2": d2})
 		if t.has_method("set_perf_lod_tier"):
 			var in_frustum := cam.is_position_in_frustum(t.global_position + Vector3.UP * 1.0)
@@ -1204,11 +1263,24 @@ func _update_character_shadow_culling() -> void:
 		var cast := (i < max_shadow_troopers) and (float(e["d2"]) <= max_d2)
 		_set_char_shadow_mode(e["node"] as Node3D, GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
+	var ai_flashlight_cap: int = MAX_AI_FLASHLIGHTS
+	var tsys: Node = get_tactical_system()
+	if tsys != null and is_instance_valid(tsys):
+		var blackout_active: bool = false
+		if tsys.has_method("is_blackout_active") and (tsys.call("is_blackout_active") == true):
+			blackout_active = true
+		elif tsys.has_method("get_metrics"):
+			var tmet_v: Variant = tsys.call("get_metrics")
+			if tmet_v is Dictionary and int((tmet_v as Dictionary).get("active_blackouts", 0)) > 0:
+				blackout_active = true
+		if blackout_active:
+			ai_flashlight_cap = maxi(MAX_AI_FLASHLIGHTS, 6)
+
 	flashlight_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
 	for i in flashlight_entries.size():
 		var tn := flashlight_entries[i]["node"] as Node3D
 		if tn != null and tn.has_method("set_ai_flashlight_budget_allowed"):
-			tn.call("set_ai_flashlight_budget_allowed", i < MAX_AI_FLASHLIGHTS)
+			tn.call("set_ai_flashlight_budget_allowed", i < ai_flashlight_cap)
 
 
 # ------------------------------------------------------------------------------
@@ -1227,6 +1299,13 @@ func _load_layout_data() -> void:
 	_explore_npcs.clear()
 	_fallen_casualties.clear()
 	_cover_anchors.clear()
+	_dynamic_cover_anchors.clear()
+	_jedi_hiding_spots.clear()
+	_high_ground_perches.clear()
+	_patrol_waypoints.clear()
+	_tactical_barricade_count = 0
+	_layout_power_cell_count = 0
+	_wall_run_surface_count = 0
 
 	var loaded := false
 	var layout_path := _get_layout_json_path()
@@ -1378,6 +1457,43 @@ func _parse_layout_dict(data: Dictionary) -> void:
 		for raw in data["cover_anchors"]:
 			var pt := _parse_vec3(raw.get("pos", raw.get("position", raw)) if raw is Dictionary else raw)
 			_cover_anchors.append(pt)
+
+	if data.has("jedi_hiding_spots") and data["jedi_hiding_spots"] is Array:
+		for raw_hs in data["jedi_hiding_spots"]:
+			if raw_hs is Dictionary:
+				var hs_d: Dictionary = raw_hs
+				var amb := _parse_vec3(hs_d.get("ambush_dir", [0.0, 0.0, 1.0]), Vector3(0.0, 0.0, 1.0))
+				if amb.length_squared() > 0.0001:
+					amb = amb.normalized()
+				_jedi_hiding_spots.append({
+					"id": str(hs_d.get("id", "hiding_%d" % _jedi_hiding_spots.size())),
+					"zone": str(hs_d.get("zone", "")),
+					"pos": _parse_vec3(hs_d.get("pos", hs_d.get("position", [0.0, 0.0, 0.0]))),
+					"ambush_dir": amb,
+				})
+
+	if data.has("high_ground_perches") and data["high_ground_perches"] is Array:
+		for raw_hp in data["high_ground_perches"]:
+			if raw_hp is Dictionary:
+				var hp_d: Dictionary = raw_hp
+				var ddir := _parse_vec3(hp_d.get("drop_dir", [0.0, 0.0, 1.0]), Vector3(0.0, 0.0, 1.0))
+				if ddir.length_squared() > 0.0001:
+					ddir = ddir.normalized()
+				_high_ground_perches.append({
+					"id": str(hp_d.get("id", "perch_%d" % _high_ground_perches.size())),
+					"zone": str(hp_d.get("zone", "")),
+					"pos": _parse_vec3(hp_d.get("pos", hp_d.get("position", [0.0, 4.6, 0.0]))),
+					"drop_dir": ddir,
+				})
+
+	if data.has("patrol_waypoints") and data["patrol_waypoints"] is Array:
+		for raw_pw in data["patrol_waypoints"]:
+			if raw_pw is Dictionary:
+				var pw_d: Dictionary = raw_pw
+				_patrol_waypoints.append({
+					"zone": str(pw_d.get("zone", "")),
+					"pos": _parse_vec3(pw_d.get("pos", pw_d.get("position", [0.0, 0.0, 0.0]))),
+				})
 
 	if data.has("camera_views"):
 		var raw_views: Variant = data["camera_views"]
@@ -1666,6 +1782,8 @@ func _add_architectural_cover_anchors() -> void:
 
 
 func _populate_jedi_hiding_spots() -> void:
+	if not _jedi_hiding_spots.is_empty():
+		return
 	# Curated shadow sanctuary spots verified clear of shelves, baffles, columns, and training dummies.
 	_jedi_hiding_spots = [
 		{
@@ -1762,6 +1880,8 @@ func _validate_jedi_hiding_spots_on_navmesh() -> void:
 
 
 func _populate_high_ground_perches() -> void:
+	if not _high_ground_perches.is_empty():
+		return
 	# Elevated vantage ledges & galleries verified clear of walls and excluded from the East LAAT Pad.
 	_high_ground_perches = [
 		{"id": "grand_hall_skybridge_north", "zone": "grand_hall", "pos": Vector3(0.0, 4.6, -13.0), "drop_dir": Vector3(0.0, 0.0, 1.0)},
@@ -1783,6 +1903,8 @@ func _populate_high_ground_perches() -> void:
 
 
 func _populate_patrol_waypoints() -> void:
+	if not _patrol_waypoints.is_empty():
+		return
 	# Multi-wing sweep routes for 501st Clone Trooper teams, explicitly including Archives & Black Vault.
 	_patrol_waypoints = [
 		{"zone": "grand_hall", "pos": Vector3(0.0, 0.4, 8.0)},
@@ -1848,6 +1970,24 @@ func _build_temple_environment() -> void:
 		_build_fallback_temple_architecture()
 
 
+func _should_tag_body_wall_runnable(body: StaticBody3D) -> bool:
+	var bname := String(body.name).to_lower()
+	var pname := ""
+	var par := body.get_parent()
+	if par != null:
+		pname = String(par.name).to_lower()
+	var combined := bname + " " + pname
+	if combined.contains("floor") or combined.contains("stair") or combined.contains("ramp") or combined.contains("rubble") or combined.contains("chair") or combined.contains("bust") or combined.contains("shelf") or combined.contains("shelves") or combined.contains("magfield") or combined.contains("windowguard") or combined.contains("laser") or combined.contains("pit") or combined.contains("catwalk") or combined.contains("terrace"):
+		return false
+	if combined.contains("wall") or combined.contains("pillar") or combined.contains("column") or combined.contains("architecture") or combined.contains("corridor") or combined.contains("balcon") or combined.contains("colonnade"):
+		return true
+	# Godot GLTF -colonly static colliders whose base name collides with a visual mesh import as @StaticBody3D@N
+	# under Zone_* roots; JediController still enforces strict near-vertical normal & floor clearance checks.
+	if bname.begins_with("@staticbody3d@") and pname.begins_with("zone_"):
+		return true
+	return false
+
+
 func _ensure_zone_static_collisions(zone_root: Node) -> void:
 	var existing_bodies: Array[StaticBody3D] = []
 	_collect_nodes_of_type(zone_root, StaticBody3D, existing_bodies)
@@ -1855,6 +1995,10 @@ func _ensure_zone_static_collisions(zone_root: Node) -> void:
 		for body in existing_bodies:
 			body.collision_layer = 1
 			body.collision_mask = 0
+			if _should_tag_body_wall_runnable(body):
+				if not body.is_in_group("wall_run_surface"):
+					body.add_to_group("wall_run_surface")
+					_wall_run_surface_count += 1
 		return
 
 	var meshes: Array[MeshInstance3D] = []
@@ -1869,8 +2013,13 @@ func _ensure_zone_static_collisions(zone_root: Node) -> void:
 		mi.create_trimesh_collision()
 		for child in mi.get_children():
 			if child is StaticBody3D:
-				child.collision_layer = 1
-				child.collision_mask = 0
+				var sb := child as StaticBody3D
+				sb.collision_layer = 1
+				sb.collision_mask = 0
+				if _should_tag_body_wall_runnable(sb):
+					if not sb.is_in_group("wall_run_surface"):
+						sb.add_to_group("wall_run_surface")
+						_wall_run_surface_count += 1
 
 
 func _collect_nodes_of_type(node: Node, target_type, out_list: Array) -> void:
@@ -2236,6 +2385,13 @@ func _spawn_single_physics_prop(anchor: Dictionary, idx: int, name_prefix: Strin
 			prop_node.set("prop_hp", 36.0)
 		if not prop_node.is_in_group("explosive_power_cell"):
 			prop_node.add_to_group("explosive_power_cell")
+		if name_prefix == "Prop":
+			_layout_power_cell_count += 1
+	if prop_type == "clone_field_barricade":
+		if not prop_node.is_in_group("clone_field_barricade"):
+			prop_node.add_to_group("clone_field_barricade")
+		_tactical_barricade_count += 1
+	prop_node.can_sleep = true
 	if not prop_node.is_in_group("physics_prop"):
 		prop_node.add_to_group("physics_prop")
 	if not prop_node.is_in_group("physics_props"):
@@ -2307,13 +2463,20 @@ func _spawn_single_physics_prop(anchor: Dictionary, idx: int, name_prefix: Strin
 		var basis_y := Basis(Vector3.UP, yaw_rad)
 		var standoff_x := maxf(1.15, box.size.x * 0.5 + 0.58)
 		var standoff_z := maxf(1.15, box.size.z * 0.5 + 0.58)
+		var prop_ref: WeakRef = weakref(prop_node)
 		for local_off in [
 			Vector3(standoff_x, 0.0, 0.0),
 			Vector3(-standoff_x, 0.0, 0.0),
 			Vector3(0.0, 0.0, standoff_z),
 			Vector3(0.0, 0.0, -standoff_z),
 		]:
-			_cover_anchors.append(spawn_pos + basis_y * local_off)
+			var world_off: Vector3 = basis_y * (local_off as Vector3)
+			_dynamic_cover_anchors.append({
+				"pos": spawn_pos + world_off,
+				"prop_ref": prop_ref,
+				"origin_pos": prop_node.global_position,
+				"normal": world_off.normalized(),
+			})
 	return prop_node
 
 
@@ -4494,21 +4657,26 @@ func _serialize_actor(node: Node3D) -> Dictionary:
 	var saber: Node = (node.get("lightsaber") as Node) if "lightsaber" in node else node.find_child("Lightsaber", true, false)
 	if saber != null and "is_ignited" in saber:
 		saber_lit = bool(saber.get("is_ignited"))
-	return {
+	var snap: Dictionary = {
 		"name": String(node.name),
 		"team": ut,
 		"pos": node.global_position,
 		"yaw": node.rotation.y,
 		"hp": float(node.get("health")) if "health" in node else 100.0,
-		"is_dead": bool(node.get("is_dead")) if "is_dead" in node else false,
-		"is_player_controlled": bool(node.get("is_player_controlled")) if "is_player_controlled" in node else false,
+		"is_dead": (node.get("is_dead") == true) if "is_dead" in node else false,
+		"is_player_controlled": (node.get("is_player_controlled") == true) if "is_player_controlled" in node else false,
 		"peer_id": int(node.get("peer_id")) if "peer_id" in node else 0,
 		"jedi_profile": (node.get("jedi_profile") as Dictionary).duplicate(true) if (ut == "jedi" and node.get("jedi_profile") is Dictionary) else {},
 		"clone_profile": (node.get("clone_profile") as Dictionary).duplicate(true) if (ut == "trooper" and node.get("clone_profile") is Dictionary) else {},
 		"trooper_skin_id": str(node.get("trooper_skin_id")) if ut == "trooper" else "",
 		"saber_ignited": saber_lit,
-		"is_vr_peer": bool(node.get("is_remote_vr_player")) or (node.get("vr_rig") != null),
+		"is_vr_peer": (node.get("is_remote_vr_player") == true) or (node.get("vr_rig") != null),
 	}
+	if NetworkManager != null and NetworkManager.has_method("serialize_actor_combat_snapshot"):
+		var csnap: Dictionary = NetworkManager.serialize_actor_combat_snapshot(node)
+		for k in csnap.keys():
+			snap[k] = csnap[k]
+	return snap
 
 
 func _instantiate_snapshot_actor(data: Dictionary) -> Node3D:
@@ -4541,9 +4709,11 @@ func _instantiate_snapshot_actor(data: Dictionary) -> Node3D:
 		unit = _spawn_trooper(pos, yaw, human, pid, 0, aname, skin, cprof)
 	if unit == null:
 		return null
-	if bool(data.get("is_vr_peer", false)) and not is_local and "is_remote_vr_player" in unit:
+	if (data.get("is_vr_peer", false) == true) and not is_local and "is_remote_vr_player" in unit:
 		unit.set("is_remote_vr_player", true)
 	unit.set("health", hp)
+	if NetworkManager != null and NetworkManager.has_method("apply_actor_combat_snapshot"):
+		NetworkManager.apply_actor_combat_snapshot(unit, data, false)
 	if dead:
 		unit.set("is_dead", true)
 		unit.collision_layer = 0
@@ -5954,9 +6124,11 @@ func _spawn_v1280_temple_overhaul() -> void:
 	var is_battle := not GameConfig.is_sandbox_mode()
 	var headless := DisplayServer.get_name() == "headless"
 
-	# --- M1: Knightfall Tactical Cover, Scorch Decals & Ceiling Smoke (Battle/Siege only) ---
-	if is_battle:
+	# --- M1: Knightfall Siege Barricades (Battle + Debug Hangar Sandbox; Explore gets 24+ layout barricades!) ---
+	# Scorch decals & interior ceiling smoke stay Battle-only so peaceful Explore remains visually pristine.
+	if not GameConfig.is_explore_mode():
 		_spawn_v1280_knightfall_barricades()
+	if is_battle:
 		_spawn_v1280_battle_scorch_decals()
 		if not headless:
 			_spawn_v1280_interior_vault_smoke()
@@ -6263,11 +6435,11 @@ func _spawn_v1280_wall_tapestries_and_shrines() -> void:
 		{"pos": Vector3( 51.02, 1.35,  -9.5), "yaw":  PI * 0.5},
 		{"pos": Vector3( 51.02, 1.35,   9.5), "yaw":  PI * 0.5},
 		{"pos": Vector3( 59.62, 1.35, -25.0), "yaw": -PI * 0.5},
-		# Grand Hall East & West side alcove walls
-		{"pos": Vector3(-19.05, 1.55,  -8.5), "yaw":  PI * 0.5},
-		{"pos": Vector3(-19.05, 1.55,   8.5), "yaw":  PI * 0.5},
-		{"pos": Vector3( 19.05, 1.55,  -8.5), "yaw": -PI * 0.5},
-		{"pos": Vector3( 19.05, 1.55,   8.5), "yaw": -PI * 0.5},
+		# Grand Hall North & South outer alcove bays (clear of lower WallRun_GH_* tracks at Z in [-16.6..-5.4] & [+5.4..+16.6])
+		{"pos": Vector3(-19.55, 1.55, -31.2), "yaw":  PI * 0.5},
+		{"pos": Vector3(-19.55, 1.55,  31.2), "yaw":  PI * 0.5},
+		{"pos": Vector3( 19.55, 1.55, -31.2), "yaw": -PI * 0.5},
+		{"pos": Vector3( 19.55, 1.55,  31.2), "yaw": -PI * 0.5},
 	]
 	for i in tap_specs.size():
 		var sp: Dictionary = tap_specs[i]
@@ -6292,7 +6464,7 @@ func _spawn_v1280_wall_tapestries_and_shrines() -> void:
 		{"pos": Vector3( 59.05, 0.0, -28.5), "yaw":  PI * 0.5},  # Fountains East wall (facing -X)
 		{"pos": Vector3(-58.85, 0.0, -31.5), "yaw": -PI * 0.5},  # West Rotunda West wall (facing +X)
 		{"pos": Vector3(-27.20, 0.0, -40.8), "yaw":  PI},        # West Rotunda North wall (facing +Z)
-		{"pos": Vector3( 18.55, 0.0, -14.5), "yaw":  PI * 0.5},  # Grand Hall East alcove (facing -X)
+		{"pos": Vector3( 18.55, 0.0, -26.2), "yaw":  PI * 0.5},  # Grand Hall East North alcove (clear of WallRun_GH_EastNorth, facing -X)
 	]
 	for i in rack_specs.size():
 		var sp: Dictionary = rack_specs[i]
@@ -6409,19 +6581,28 @@ func _spawn_v1280_hangar_gantries_and_runway(headless: bool, is_battle: bool) ->
 
 
 func _spawn_v1280_explosive_power_cells() -> void:
+	# Every explosive power cell is paired within 3.7..4.3 m (< 6.2 m blast radius) for Synapse chain reactions!
 	var cell_specs := [
-		# Grand Hall chain-reaction pair + mid/north flanks
+		# Grand Hall South chain-reaction trio
 		{"pos": Vector3(-4.2, 0.40,  14.8), "yaw": 0.2},
 		{"pos": Vector3(-3.3, 0.40,  15.6), "yaw": 1.1},
+		{"pos": Vector3(-0.4, 0.40,  15.8), "yaw": -0.3},
+		# Grand Hall Mid-North paired cluster (4.0 m spacing)
 		{"pos": Vector3( 4.1, 0.40,  -7.8), "yaw": -0.5},
+		{"pos": Vector3( 4.2, 0.40, -11.8), "yaw": 0.7},
+		# Grand Hall North Dais paired cluster (4.0 m spacing)
 		{"pos": Vector3(-3.8, 0.40, -21.2), "yaw": 0.8},
-		# Exterior Terrace flank
+		{"pos": Vector3(-3.8, 0.40, -25.2), "yaw": -0.4},
+		# Exterior Terrace East paired cluster (3.81 m spacing)
 		{"pos": Vector3( 9.8, 0.00,  44.5), "yaw": 0.3},
-		# East Training Dojo
+		{"pos": Vector3(13.6, 0.00,  44.2), "yaw": -0.6},
+		# East Training Dojo paired cluster (3.97 m spacing)
 		{"pos": Vector3(55.5, 0.00,  -5.8), "yaw": -0.4},
-		# Starfighter Hangar chain-reaction pair (also testable in Hangar Debug Sandbox!)
+		{"pos": Vector3(58.5, 0.00,  -8.4), "yaw": 0.9},
+		# Starfighter Hangar North chain-reaction cluster (testable in Hangar Debug Sandbox!)
 		{"pos": Vector3(100.8, 0.00, -7.6), "yaw": 0.1},
 		{"pos": Vector3(102.0, 0.00, -7.2), "yaw": 1.4},
+		{"pos": Vector3(105.6, 0.00, -6.2), "yaw": -0.7},
 	]
 	for i in cell_specs.size():
 		var sp: Dictionary = cell_specs[i]
@@ -6567,16 +6748,221 @@ func _animate_v1280_atmosphere(delta: float) -> void:
 func get_v1280_map_metrics() -> Dictionary:
 	return {
 		"barricades": _v1280_barricade_count,
+		"tactical_barricades": _tactical_barricade_count,
 		"scorch_decals": _v1280_scorch_decal_count,
 		"sanctuary_trees": _v1280_tree_count,
 		"wall_tapestries": _v1280_tapestry_count,
 		"weapon_racks": _v1280_weapon_rack_count,
 		"hangar_gantries": _v1280_gantry_count,
 		"explosive_power_cells": _v1280_power_cells.size(),
+		"total_explosive_power_cells": _layout_power_cell_count + _v1280_power_cells.size(),
 		"chandeliers": _v1280_chandeliers.size(),
 		"blast_doors": _v1280_blast_doors.size(),
+		"wall_run_surfaces": _wall_run_surface_count,
+		"dynamic_cover_anchors": get_active_dynamic_cover_anchor_count(),
 		"compact_arena": GameConfig.is_compact_temple_arena(),
 		"active_zone_id": _active_zone_id,
+	}
+
+
+## v2.0.0: Builds a multi-layered chamfered PBR wall-run traction track panel (beveled frame + horizontal scored ribs).
+## Local axes: X = length along wall, Y = vertical height, +Z = inward playable face normal.
+static func _build_beveled_wall_run_panel_mesh(length_m: float, height_m: float, depth_m: float, rib_count: int = 5) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var add_chamfered_slab := func(cx: float, cy: float, cz: float, sx: float, sy: float, sz: float, bev: float) -> void:
+		var hx := sx * 0.5
+		var hy := sy * 0.5
+		var hz := sz * 0.5
+		var b := minf(bev, minf(hx * 0.35, minf(hy * 0.35, hz * 0.45)))
+		# Front recessed face (+Z), beveled front rim, and 4 side skirts (back face sits flush against masonry/bulkhead)
+		var f_z := cz + hz
+		var r_z := cz + hz - b
+		var b_z := cz - hz
+		var fi0 := Vector3(cx - hx + b, cy - hy + b, f_z)
+		var fi1 := Vector3(cx + hx - b, cy - hy + b, f_z)
+		var fi2 := Vector3(cx + hx - b, cy + hy - b, f_z)
+		var fi3 := Vector3(cx - hx + b, cy + hy - b, f_z)
+		var fo0 := Vector3(cx - hx, cy - hy, r_z)
+		var fo1 := Vector3(cx + hx, cy - hy, r_z)
+		var fo2 := Vector3(cx + hx, cy + hy, r_z)
+		var fo3 := Vector3(cx - hx, cy + hy, r_z)
+		var bk0 := Vector3(cx - hx, cy - hy, b_z)
+		var bk1 := Vector3(cx + hx, cy - hy, b_z)
+		var bk2 := Vector3(cx + hx, cy + hy, b_z)
+		var bk3 := Vector3(cx - hx, cy + hy, b_z)
+		var add_q := func(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u_scale: float, v_scale: float) -> void:
+			# Godot 4 clockwise front-face winding so SurfaceTool.generate_normals() faces outward.
+			st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+			st.set_uv(Vector2(0.0, v_scale)); st.add_vertex(p3)
+			st.set_uv(Vector2(u_scale, v_scale)); st.add_vertex(p2)
+			st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+			st.set_uv(Vector2(u_scale, v_scale)); st.add_vertex(p2)
+			st.set_uv(Vector2(u_scale, 0.0)); st.add_vertex(p1)
+		add_q.call(fi0, fi1, fi2, fi3, sx * 0.5, sy * 0.5)
+		add_q.call(fo0, fo1, fi1, fi0, sx * 0.5, 0.15)
+		add_q.call(fi3, fi2, fo2, fo3, sx * 0.5, 0.15)
+		add_q.call(fo0, fi0, fi3, fo3, 0.15, sy * 0.5)
+		add_q.call(fi1, fo1, fo2, fi2, 0.15, sy * 0.5)
+		add_q.call(bk0, bk1, fo1, fo0, sx * 0.5, 0.2)
+		add_q.call(fo3, fo2, bk2, bk3, sx * 0.5, 0.2)
+		add_q.call(bk0, fo0, fo3, bk3, 0.2, sy * 0.5)
+		add_q.call(fo1, bk1, bk2, fo2, 0.2, sy * 0.5)
+
+	# 1. Beveled recessed architectural backing plate
+	add_chamfered_slab.call(0.0, 0.0, 0.0, length_m, height_m, depth_m, 0.032)
+	# 2. Upper & lower sculpted guide rails
+	var rail_h := clampf(height_m * 0.08, 0.10, 0.20)
+	add_chamfered_slab.call(0.0, height_m * 0.5 - rail_h * 0.65, depth_m * 0.42, length_m - 0.12, rail_h, depth_m * 0.62, 0.022)
+	add_chamfered_slab.call(0.0, -height_m * 0.5 + rail_h * 0.65, depth_m * 0.42, length_m - 0.12, rail_h, depth_m * 0.62, 0.022)
+	# 3. Horizontal scored traction ribs guiding Jedi foot-strike direction cleanly along the run
+	var n_ribs := maxi(2, rib_count)
+	var usable_h := height_m - rail_h * 3.0
+	var rib_h := clampf(usable_h / float(n_ribs * 2 + 1), 0.05, 0.14)
+	for ri in n_ribs:
+		var frac := (float(ri) + 0.5) / float(n_ribs) - 0.5
+		var ry := frac * usable_h
+		add_chamfered_slab.call(0.0, ry, depth_m * 0.44, length_m - 0.36, rib_h, depth_m * 0.48, 0.016)
+	# 4. Vertical structural expansion stiles every ~3.8 m breaking long spans with crisp depth
+	var segs := maxi(2, int(round(length_m / 3.8)))
+	for si in range(1, segs):
+		var sx := -length_m * 0.5 + (length_m * float(si) / float(segs))
+		add_chamfered_slab.call(sx, 0.0, depth_m * 0.38, 0.11, height_m - 0.14, depth_m * 0.55, 0.018)
+
+	st.generate_normals()
+	return st.commit()
+
+
+func _mount_wall_run_track_panel(
+	parent: Node3D,
+	panel_name: String,
+	center: Vector3,
+	yaw_rad: float,
+	pitch_rad: float,
+	length_m: float,
+	height_m: float,
+	base_mat: Material,
+	accent_mat: Material,
+	headless: bool
+) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.name = panel_name
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.add_to_group("wall_run_surface")
+	body.position = center
+	body.rotation = Vector3(pitch_rad, yaw_rad, 0.0)
+
+	var cs := CollisionShape3D.new()
+	cs.name = "WallRunTrackCollider"
+	var box := BoxShape3D.new()
+	box.size = Vector3(length_m, height_m, 0.14)
+	cs.shape = box
+	body.add_child(cs)
+
+	if not headless:
+		var mi := MeshInstance3D.new()
+		mi.name = "BeveledTractionPlate"
+		mi.mesh = _build_beveled_wall_run_panel_mesh(length_m, height_m, 0.10, 5)
+		mi.material_override = base_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		body.add_child(mi)
+
+		# Low-intensity architectural bronze/amber inlaid edge strips (diegetic wall-run readability, zero text!)
+		if accent_mat != null:
+			var strip_st := SurfaceTool.new()
+			strip_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var half_l := length_m * 0.5 - 0.16
+			var half_h := height_m * 0.5 - 0.09
+			var sz_f := 0.076
+			for sy_sign: float in [-1.0, 1.0]:
+				var y0: float = sy_sign * half_h - 0.024
+				var y1: float = sy_sign * half_h + 0.024
+				strip_st.add_vertex(Vector3(-half_l, y0, sz_f))
+				strip_st.add_vertex(Vector3(-half_l, y1, sz_f))
+				strip_st.add_vertex(Vector3(half_l, y1, sz_f))
+				strip_st.add_vertex(Vector3(-half_l, y0, sz_f))
+				strip_st.add_vertex(Vector3(half_l, y1, sz_f))
+				strip_st.add_vertex(Vector3(half_l, y0, sz_f))
+			strip_st.generate_normals()
+			var accent_mi := MeshInstance3D.new()
+			accent_mi.name = "TractionEdgeInlay"
+			accent_mi.mesh = strip_st.commit()
+			accent_mi.material_override = accent_mat
+			accent_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			body.add_child(accent_mi)
+
+	parent.add_child(body)
+	_wall_run_surface_count += 1
+	return body
+
+
+## v2.0.0: Mounts beveled brushed-bronze Temple wall-run track panels across long gallery & corridor walls.
+func _spawn_wall_run_panels(headless: bool) -> void:
+	if _wall_run_panels_root != null and is_instance_valid(_wall_run_panels_root):
+		_wall_run_panels_root.queue_free()
+	_wall_run_panels_root = Node3D.new()
+	_wall_run_panels_root.name = "TempleWallRunTracks"
+	_vfx_root.add_child(_wall_run_panels_root)
+
+	var bronze_mat: StandardMaterial3D = null
+	var inlay_mat: StandardMaterial3D = null
+	if not headless:
+		bronze_mat = StandardMaterial3D.new()
+		bronze_mat.albedo_color = Color(0.28, 0.23, 0.17)
+		bronze_mat.metallic = 0.72
+		bronze_mat.roughness = 0.38
+		inlay_mat = StandardMaterial3D.new()
+		inlay_mat.albedo_color = Color(0.86, 0.64, 0.28)
+		inlay_mat.metallic = 0.45
+		inlay_mat.roughness = 0.28
+		inlay_mat.emission_enabled = true
+		inlay_mat.emission = Color(0.95, 0.68, 0.26)
+		inlay_mat.emission_energy_multiplier = 0.65
+
+	# Local +Z faces inward into playable space: yaw=+PI/2 -> +X, yaw=-PI/2 -> -X, yaw=0 -> +Z, yaw=PI -> -Z
+	var specs := [
+		# Grand Hall West & East outer aisle runs (|X| = 19.34 sits proud of |X| = 19.40 wall pilasters for zero snagging!)
+		{"name": "WallRun_GH_WestNorth",   "pos": Vector3(-19.34, 2.85, -11.0), "yaw":  PI * 0.5, "pitch": 0.0, "len": 11.2, "h": 2.5},
+		{"name": "WallRun_GH_WestSouth",   "pos": Vector3(-19.34, 2.85,  11.0), "yaw":  PI * 0.5, "pitch": 0.0, "len": 11.2, "h": 2.5},
+		{"name": "WallRun_GH_EastNorth",   "pos": Vector3( 19.34, 2.85, -11.0), "yaw": -PI * 0.5, "pitch": 0.0, "len": 11.2, "h": 2.5},
+		{"name": "WallRun_GH_EastSouth",   "pos": Vector3( 19.34, 2.85,  11.0), "yaw": -PI * 0.5, "pitch": 0.0, "len": 11.2, "h": 2.5},
+		# Grand Hall Upper Gallery runs (Y=4.60 deck -> wall-run tracks Y=5.4..8.0, proud of |X| = 19.40 pilasters)
+		{"name": "WallRun_GH_BalcWest",    "pos": Vector3(-19.34, 6.75,   0.0), "yaw":  PI * 0.5, "pitch": 0.0, "len": 24.0, "h": 2.4},
+		{"name": "WallRun_GH_BalcEast",    "pos": Vector3( 19.34, 6.75,   0.0), "yaw": -PI * 0.5, "pitch": 0.0, "len": 24.0, "h": 2.4},
+		# SE Hangar Access Corridor twin wall-kick gauntlet (X=58.2..76.8, Z=21.46 & 27.54)
+		{"name": "WallRun_SECorr_North",   "pos": Vector3( 67.50, 2.45,  21.46), "yaw": 0.0,      "pitch": 0.0, "len": 17.8, "h": 2.3},
+		{"name": "WallRun_SECorr_South",   "pos": Vector3( 67.50, 2.45,  27.54), "yaw": PI,       "pitch": 0.0, "len": 17.8, "h": 2.3},
+		# Temple Starfighter Hangar North & South side bays (bridging rib piers at Z=+/-24.72)
+		{"name": "WallRun_Hangar_North",   "pos": Vector3(104.00, 2.85, -24.72), "yaw": 0.0,     "pitch": 0.0, "len": 30.0, "h": 2.5},
+		{"name": "WallRun_Hangar_South",   "pos": Vector3(104.00, 2.85,  24.72), "yaw": PI,      "pitch": 0.0, "len": 30.0, "h": 2.5},
+	]
+	for sp in specs:
+		_mount_wall_run_track_panel(
+			_wall_run_panels_root,
+			str(sp["name"]),
+			sp["pos"] as Vector3,
+			float(sp["yaw"]),
+			float(sp["pitch"]),
+			float(sp["len"]),
+			float(sp["h"]),
+			bronze_mat,
+			inlay_mat,
+			headless
+		)
+
+
+func get_map_flow_metrics() -> Dictionary:
+	return {
+		"map_id": _get_map_id(),
+		"tactical_barricades": _tactical_barricade_count,
+		"explosive_power_cells_total": _layout_power_cell_count + _v1280_power_cells.size(),
+		"wall_run_surfaces": _wall_run_surface_count,
+		"static_cover_anchors": _cover_anchors.size(),
+		"dynamic_cover_anchors": get_active_dynamic_cover_anchor_count(),
+		"high_ground_perches": _high_ground_perches.size(),
+		"jedi_hiding_spots": _jedi_hiding_spots.size(),
+		"patrol_waypoints": _patrol_waypoints.size(),
 	}
 
 

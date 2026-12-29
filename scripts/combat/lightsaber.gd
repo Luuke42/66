@@ -31,12 +31,18 @@ const LETHAL_HITSTOP := 0.040
 const LIGHT_HITSTOP := 0.040
 const HEAVY_HITSTOP := 0.040
 const CLASH_HITSTOP := 0.040
+const PARRY_HITSTOP := 0.055
+const HEAVY_IMPACT_HITSTOP := 0.064
+const LETHAL_IMPACT_HITSTOP := 0.072
+const CLASH_IMPACT_HITSTOP := 0.055
 const HIT_MASK := 2 | 4
 const WORLD_MASK := 1
 const SCORCH_MASK := 1 | 4
-const TRAIL_MAX_SAMPLES := 22
+const TRAIL_MAX_SAMPLES := 32
 const TRAIL_FADE_TIME := 0.165
 const TRAIL_CATMULL_SUBDIV := 5
+const COMBO_TRAIL_CHAIN_WINDOW := 0.18
+const TRAIL_IMPACT_FLASH_SEC := 0.18
 const DEFAULT_EMITTER_HEIGHT := 0.14
 const IGNITE_TIME := 0.2
 const RETRACT_TIME := 0.24
@@ -51,6 +57,35 @@ const THROW_HIT_RADIUS := 1.15
 const THROW_DEFAULT_SPEED := 18.5
 const THROW_RETURN_SPEED := 22.0
 const THROW_DEFAULT_RANGE := 18.0
+const THROW_APEX_HOVER_SEC := 0.14
+const THROW_HOMING_TURN_RAD_S := 3.2
+const THROW_HOMING_CONE_DEG := 18.0
+
+const DARKSABER_TRAIL_FALLBACK_SHADER_CODE := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled, blend_mix, depth_draw_never;
+uniform vec4 blade_color : source_color = vec4(0.95, 0.98, 1.0, 1.0);
+uniform float intensity : hint_range(0.5, 10.0) = 4.2;
+uniform float unstable_amount : hint_range(0.0, 1.0) = 1.0;
+uniform float impact_flash : hint_range(0.0, 1.0) = 0.0;
+uniform float swing_energy : hint_range(0.5, 3.0) = 1.0;
+uniform float evade_tint_mix : hint_range(0.0, 1.0) = 0.0;
+uniform float is_darksaber : hint_range(0.0, 1.0) = 1.0;
+void fragment() {
+	float lead = clamp(UV.x, 0.0, 1.0);
+	float span = clamp(UV.y, 0.0, 1.0);
+	float crackle = 0.78 + 0.22 * sin(span * 88.0 - TIME * 58.0) * cos(lead * 40.0 + TIME * 36.0);
+	float white_edge = smoothstep(0.76, 0.985, lead) + smoothstep(0.86, 0.99, span) * 0.45 * lead;
+	float edge_fade = smoothstep(0.0, 0.10, span) * smoothstep(1.0, 0.94, span);
+	float tail_fade = pow(lead, 1.35);
+	vec3 void_core = vec3(0.004, 0.005, 0.009);
+	vec3 white_rim = mix(vec3(0.96, 0.98, 1.0), vec3(1.0, 0.94, 0.72), impact_flash * 0.65) * intensity * crackle * swing_energy;
+	vec3 col = mix(void_core, white_rim, clamp(white_edge + impact_flash * 0.45, 0.0, 1.0));
+	float alpha = clamp(tail_fade * edge_fade * COLOR.a * (0.94 + impact_flash * 0.06), 0.0, 0.96);
+	ALBEDO = col;
+	ALPHA = alpha;
+}
+"""
 
 @export var hilt_scene_path: String = ""
 @export var blade_color: Color = Color(0.18, 0.56, 1.0)
@@ -108,24 +143,40 @@ static var _saber_pbr_mat_cache: Dictionary = {}
 static var _tapered_blade_mesh_cache: Dictionary = {}
 static var _darksaber_blade_mesh_cache: Dictionary = {}
 static var _emitter_flare_tex: ImageTexture = null
+static var _darksaber_trail_fallback_shader: Shader = null
+static var _dismember_preloaded: bool = false
 var _swing_active: bool = false
 var _swing_damage: float = LIGHT_DAMAGE
 var _swing_kind: String = "light"
 var _swing_knockback: float = 3.0
+var _swing_is_unblockable: bool = false
+var _swing_posture_damage: float = 24.0
+var _unblockable_glow: float = 0.0
+var _unblockable_glint_timer: float = 0.0
+var _unblockable_glint_duration: float = 0.42
+var _evade_counter_boost: bool = false
 var _hit_this_swing: Dictionary = {}
 var _has_prev_sample: bool = false
 var _prev_base: Vector3 = Vector3.ZERO
 var _prev_tip: Vector3 = Vector3.ZERO
+var _prev_blade_dir: Vector3 = Vector3.UP
+var _rel_tip_vel: Vector3 = Vector3.ZERO
+var _cached_slash_vel: Vector3 = Vector3.ZERO
 var _vr_hit_cooldowns: Dictionary = {}
 var _trail_bases: Array[Vector3] = []
 var _trail_tips: Array[Vector3] = []
 var _trail_fade: float = 0.0
+var _trail_impact_flash: float = 0.0
+var _last_swing_end_clock: float = -10.0
 var _flicker_time: float = 0.0
 var _hum_player: AudioStreamPlayer3D
 var _hum_overtone_player: AudioStreamPlayer3D
 var _unstable_crackle_player: AudioStreamPlayer3D
+var _whoosh_player: AudioStreamPlayer3D = null
+var _whoosh_is_fallback: bool = false
 var _tip_speed: float = 0.0
 var _hum_speed_smooth: float = 0.0
+var _doppler_smooth: float = 0.0
 var _external_vr_speed: float = -1.0
 var _vr_swing_vel: Vector3 = Vector3.ZERO
 var _built: bool = false
@@ -145,6 +196,11 @@ var _clash_lockup_t: float = 0.0
 var _clash_lockup_pos: Vector3 = Vector3.ZERO
 var _clash_lockup_other: Lightsaber = null
 var _clash_spark_accum: float = 0.0
+var _clash_flare_root: Node3D = null
+var _clash_flare_core: MeshInstance3D = null
+var _clash_flare_star: MeshInstance3D = null
+var _clash_flare_light: OmniLight3D = null
+var _clash_flare_owner: bool = false
 var _thrown_active: bool = false
 var _thrown_returning: bool = false
 var _thrown_origin: Vector3 = Vector3.ZERO
@@ -156,8 +212,18 @@ var _thrown_spin_angle: float = 0.0
 var _thrown_elapsed: float = 0.0
 var _thrown_saved_local_xf: Transform3D = Transform3D.IDENTITY
 var _thrown_hit_ids: Dictionary = {}
+var _thrown_homing_target: Node3D = null
+var _thrown_apex_timer: float = 0.0
+var _thrown_apex_spark_cd: float = 0.0
+var _thrown_apex_reset_done: bool = false
+var _thrown_return_start: Vector3 = Vector3.ZERO
+var _thrown_return_side: Vector3 = Vector3.RIGHT
+var _thrown_return_t: float = 0.0
+var _thrown_return_arc_len: float = 1.0
 var _throw_loop_player: AudioStreamPlayer3D = null
 var _emissive_boost_timer: float = 0.0
+var _emissive_boost_duration: float = 0.065
+var _emissive_boost_peak: float = 1.0
 var _trail_times: Array[float] = []
 var _trail_clock: float = 0.0
 var _blade_clip_scale: float = 1.0
@@ -195,9 +261,76 @@ func _build() -> void:
 	_build_trail()
 	_build_hum()
 	_build_scrape_audio()
+	_build_clash_flare()
 	_build_cached_queries()
 	_load_hilt(hilt_scene_path)
 	_set_ignition(0.0)
+	if not _dismember_preloaded:
+		_dismember_preloaded = true
+		DismembermentSystem.preload_shaders()
+
+
+func _get_reverb_area_mask() -> int:
+	if AudioManager != null and "REVERB_AREA_LAYER" in AudioManager:
+		return int(AudioManager.get("REVERB_AREA_LAYER"))
+	return 1 << 9
+
+
+func _build_clash_flare() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_clash_flare_root = Node3D.new()
+	_clash_flare_root.name = "ClashPointFlare"
+	_clash_flare_root.top_level = true
+	_clash_flare_root.visible = false
+	add_child(_clash_flare_root)
+
+	# Incandescent 24-segment white-gold plasma core sphere at exact blade intersection
+	_clash_flare_core = MeshInstance3D.new()
+	_clash_flare_core.name = "ClashCoreOrb"
+	var sph := SphereMesh.new()
+	sph.radius = 0.068
+	sph.height = 0.136
+	sph.radial_segments = 24
+	sph.rings = 16
+	_clash_flare_core.mesh = sph
+	_clash_flare_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var core_m := StandardMaterial3D.new()
+	core_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	core_m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	core_m.albedo_color = Color(2.6, 2.35, 1.45, 0.96)
+	_clash_flare_core.material_override = core_m
+	_clash_flare_root.add_child(_clash_flare_core)
+
+	# Anamorphic cross-star flare billboard around contact plasma core
+	_clash_flare_star = MeshInstance3D.new()
+	_clash_flare_star.name = "ClashAnamorphicStar"
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.68, 0.36)
+	_clash_flare_star.mesh = qm
+	_clash_flare_star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var star_m := StandardMaterial3D.new()
+	star_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	star_m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	star_m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	star_m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	star_m.albedo_texture = _get_emitter_flare_texture()
+	star_m.albedo_color = Color(2.4, 1.92, 0.95, 0.95)
+	_clash_flare_star.material_override = star_m
+	_clash_flare_root.add_child(_clash_flare_star)
+
+	# Dynamic warm gold-white contact bounce light illuminating both duelists
+	_clash_flare_light = OmniLight3D.new()
+	_clash_flare_light.name = "ClashContactLight"
+	_clash_flare_light.shadow_enabled = false
+	_clash_flare_light.light_color = Color(1.0, 0.92, 0.64)
+	_clash_flare_light.omni_range = 6.2
+	_clash_flare_light.omni_attenuation = 1.2
+	_clash_flare_light.light_energy = 0.0
+	_clash_flare_root.add_child(_clash_flare_light)
 
 
 func _build_cached_queries() -> void:
@@ -225,6 +358,8 @@ func _build_scrape_audio() -> void:
 		return
 	if AudioManager.has_method("create_looping_player_3d"):
 		_scrape_player = AudioManager.call("create_looping_player_3d", "saber_scrape_loop", self, -10.0, 4.5, 32.0) as AudioStreamPlayer3D
+		if _scrape_player != null:
+			_scrape_player.area_mask = _get_reverb_area_mask()
 
 
 ## Builds a film-accurate Episode III tapered ogive lightsaber blade mesh (Y in [0.0..length]):
@@ -573,6 +708,7 @@ func _make_looped_wav(sfx_name: String) -> AudioStreamWAV:
 func _build_hum() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	var reverb_mask := _get_reverb_area_mask()
 	var looped := _make_looped_wav("saber_hum")
 	if looped == null:
 		return
@@ -583,7 +719,7 @@ func _build_hum() -> void:
 	_hum_player.unit_size = 4.2
 	_hum_player.max_distance = 28.0
 	_hum_player.bus = "SFX_Direct"
-	_hum_player.area_mask = 0
+	_hum_player.area_mask = reverb_mask
 	_hum_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_player)
 
@@ -594,9 +730,29 @@ func _build_hum() -> void:
 	_hum_overtone_player.unit_size = 3.8
 	_hum_overtone_player.max_distance = 22.0
 	_hum_overtone_player.bus = "SFX_Direct"
-	_hum_overtone_player.area_mask = 0
+	_hum_overtone_player.area_mask = reverb_mask
 	_hum_overtone_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_overtone_player)
+
+	# Continuous velocity-driven air-shear plasma whoosh loop with cathedral reverb & signed Doppler modulation!
+	var whoosh_wav := _make_looped_wav("saber_whoosh_loop")
+	_whoosh_is_fallback = false
+	if whoosh_wav == null:
+		whoosh_wav = _make_looped_wav("saber_hum_deep")
+		if whoosh_wav == null:
+			whoosh_wav = _make_looped_wav("saber_hum")
+		_whoosh_is_fallback = true
+	if whoosh_wav != null:
+		_whoosh_player = AudioStreamPlayer3D.new()
+		_whoosh_player.name = "SwingWhooshLoop"
+		_whoosh_player.stream = whoosh_wav
+		_whoosh_player.volume_db = -48.0
+		_whoosh_player.unit_size = 4.6
+		_whoosh_player.max_distance = 30.0
+		_whoosh_player.bus = "SFX_Direct"
+		_whoosh_player.area_mask = reverb_mask
+		_whoosh_player.position = Vector3(0.0, 0.55, 0.0)
+		add_child(_whoosh_player)
 
 	# Kylo Ren cracked-kyber unstable crackling loop (active when blade_style == "unstable")
 	var unst_wav := _make_looped_wav("saber_hum_unstable")
@@ -608,7 +764,7 @@ func _build_hum() -> void:
 		_unstable_crackle_player.unit_size = 4.2
 		_unstable_crackle_player.max_distance = 26.0
 		_unstable_crackle_player.bus = "SFX_Direct"
-		_unstable_crackle_player.area_mask = 0
+		_unstable_crackle_player.area_mask = reverb_mask
 		_unstable_crackle_player.position = Vector3(0.0, 0.5, 0.0)
 		add_child(_unstable_crackle_player)
 
@@ -785,11 +941,40 @@ func set_blade_style(style_id: String) -> void:
 		glow_sm.set_shader_parameter("flicker_amount", 0.21 if (_blade_style == "unstable" or is_ds) else 0.10)
 	var trail_sm := _trail_material as ShaderMaterial
 	if trail_sm != null:
+		var base_trail_sh: Shader = load(TRAIL_SHADER_PATH) as Shader if ResourceLoader.exists(TRAIL_SHADER_PATH) else null
+		if is_ds:
+			var has_ds_uniform := _shader_has_uniform(base_trail_sh, "is_darksaber")
+			if has_ds_uniform and base_trail_sh != null:
+				trail_sm.shader = base_trail_sh
+			else:
+				trail_sm.shader = _get_darksaber_trail_fallback_shader()
+			trail_sm.set_shader_parameter("is_darksaber", 1.0)
+		else:
+			if base_trail_sh != null and trail_sm.shader != base_trail_sh:
+				trail_sm.shader = base_trail_sh
+			trail_sm.set_shader_parameter("is_darksaber", 0.0)
 		trail_sm.set_shader_parameter("unstable_amount", unstable_amt)
 	if blade_sparks != null and is_instance_valid(blade_sparks):
 		blade_sparks.emitting = is_ignited and (_blade_style == "unstable" or is_ds)
 	_apply_blade_color()
+	_sync_trail_shader_uniforms()
 	_apply_crystal_acoustics()
+
+
+static func _shader_has_uniform(sh: Shader, uniform_name: String) -> bool:
+	if sh == null:
+		return false
+	for u in sh.get_shader_uniform_list():
+		if u is Dictionary and str((u as Dictionary).get("name", "")) == uniform_name:
+			return true
+	return false
+
+
+static func _get_darksaber_trail_fallback_shader() -> Shader:
+	if _darksaber_trail_fallback_shader == null:
+		_darksaber_trail_fallback_shader = Shader.new()
+		_darksaber_trail_fallback_shader.code = DARKSABER_TRAIL_FALLBACK_SHADER_CODE
+	return _darksaber_trail_fallback_shader
 
 
 func _has_modular_parts_on_disk(san: Dictionary) -> bool:
@@ -1215,6 +1400,9 @@ func ignite(instant: bool = false) -> void:
 		_hum_player.play()
 	if _hum_overtone_player != null and _hum_overtone_player.is_inside_tree() and _hum_overtone_player.stream != null and not _hum_overtone_player.playing:
 		_hum_overtone_player.play()
+	if _whoosh_player != null and _whoosh_player.is_inside_tree() and _whoosh_player.stream != null and not _whoosh_player.playing:
+		_whoosh_player.volume_db = -48.0
+		_whoosh_player.play()
 	var is_crackling := (_blade_style == "unstable" or _blade_style == "darksaber")
 	if _unstable_crackle_player != null and _unstable_crackle_player.is_inside_tree() and is_crackling and not _unstable_crackle_player.playing:
 		_unstable_crackle_player.pitch_scale = float(_acoustic_profile.get("hum_pitch", 1.0)) * (0.86 if _blade_style == "darksaber" else 1.0)
@@ -1229,6 +1417,10 @@ func retract(instant: bool = false) -> void:
 		return
 	is_ignited = false
 	end_swing()
+	_unblockable_glint_timer = 0.0
+	set_unblockable_glow(0.0)
+	_set_blade_clash_flare(0.0)
+	_hide_clash_flare()
 	_run_ignition_tween(0.0, RETRACT_TIME, instant)
 	var ret_pitch := float(_acoustic_profile.get("retract_pitch", 1.0))
 	if not instant:
@@ -1237,6 +1429,8 @@ func retract(instant: bool = false) -> void:
 		_hum_player.stop()
 	if _hum_overtone_player != null:
 		_hum_overtone_player.stop()
+	if _whoosh_player != null:
+		_whoosh_player.stop()
 	if _unstable_crackle_player != null:
 		_unstable_crackle_player.stop()
 	if blade_sparks != null and is_instance_valid(blade_sparks):
@@ -1324,18 +1518,106 @@ func get_unclipped_blade_tip() -> Vector3:
 	return blade_pivot.global_position + blade_pivot.global_basis.y.normalized() * blade_length
 
 
-func _trigger_vr_emissive_boost() -> void:
-	_emissive_boost_timer = 0.055
+func _set_blade_emissive_boost(boost: float) -> void:
+	var val := clampf(boost, 1.0, 3.2)
 	var core_sm := _core_material as ShaderMaterial
 	if core_sm != null:
-		core_sm.set_shader_parameter("core_intensity", _base_core_intensity * 1.5)
-		core_sm.set_shader_parameter("edge_intensity", _base_edge_intensity * 1.5)
+		core_sm.set_shader_parameter("emissive_boost", val)
 	var aura_sm := _aura_material as ShaderMaterial
 	if aura_sm != null:
-		aura_sm.set_shader_parameter("edge_intensity", _base_edge_intensity * 1.5)
+		aura_sm.set_shader_parameter("emissive_boost", val)
 	var glow_sm := _glow_material as ShaderMaterial
 	if glow_sm != null:
-		glow_sm.set_shader_parameter("edge_intensity", _base_glow_edge * 1.5)
+		glow_sm.set_shader_parameter("emissive_boost", val)
+
+
+func _set_blade_clash_flare(amount: float) -> void:
+	var val := clampf(amount, 0.0, 1.0)
+	for mat in [_core_material, _aura_material, _glow_material]:
+		var sm := mat as ShaderMaterial
+		if sm != null:
+			sm.set_shader_parameter("clash_flare", val)
+
+
+## Pulses blade emissive_boost smoothly without ever mutating core_intensity / edge_intensity
+## (preserves Mandalorian Darksaber obsidian shader calibration across clashes & impacts!).
+func _trigger_emissive_boost(boost_peak: float = 1.65, duration: float = 0.085) -> void:
+	_emissive_boost_peak = maxf(_emissive_boost_peak, clampf(boost_peak, 1.1, 2.8))
+	_emissive_boost_duration = maxf(duration, 0.03)
+	_emissive_boost_timer = maxf(_emissive_boost_timer, _emissive_boost_duration)
+	_set_blade_emissive_boost(_emissive_boost_peak)
+
+
+func _trigger_vr_emissive_boost() -> void:
+	_trigger_emissive_boost(1.65, 0.075)
+
+
+## Drives Fallen Order unblockable crimson surge on lightsaber_blade.gdshader + subtle crimson emitter glint.
+func set_unblockable_glow(amount: float) -> void:
+	_unblockable_glow = clampf(amount, 0.0, 1.0)
+	for mat in [_core_material, _aura_material, _glow_material]:
+		var sm := mat as ShaderMaterial
+		if sm != null:
+			sm.set_shader_parameter("unblockable_glow", _unblockable_glow)
+	if _flare_material != null:
+		if _unblockable_glow > 0.01:
+			var base_fc := blade_color.lerp(Color(1.0, 1.0, 1.0), 0.16)
+			var crimson := Color(1.0, 0.11, 0.06)
+			var fc := base_fc.lerp(crimson, clampf(_unblockable_glow * 0.92, 0.0, 0.96))
+			var boost := lerpf(1.65, 3.2, _unblockable_glow)
+			_flare_material.albedo_color = Color(fc.r * boost, fc.g * boost, fc.b * boost, lerpf(0.86, 0.98, _unblockable_glow))
+		else:
+			var fc0 := blade_color.lerp(Color(1.0, 1.0, 1.0), 0.16)
+			_flare_material.albedo_color = Color(fc0.r * 1.65, fc0.g * 1.65, fc0.b * 1.65, 0.86)
+	if emitter_flare != null and is_instance_valid(emitter_flare):
+		var is_ds := (_blade_style == "darksaber")
+		emitter_flare.visible = (_ignition > 0.05) and (not is_ds or _unblockable_glow > 0.05)
+
+
+## Triggers a timed Fallen Order crimson unblockable telegraph glint at the emitter mouth + sub-bass warning.
+func trigger_unblockable_glint(duration: float = 0.42) -> void:
+	_unblockable_glint_duration = maxf(duration, 0.08)
+	_unblockable_glint_timer = _unblockable_glint_duration
+	set_unblockable_glow(1.0)
+	if is_inside_tree():
+		var em_pos := get_blade_base()
+		VfxManager.spawn_impact_flash(em_pos, Color(1.0, 0.12, 0.06), 5.6, 5.2, minf(duration * 0.65, 0.28))
+		if _has_audio_stream("saber_unblockable_warn"):
+			AudioManager.play_3d("saber_unblockable_warn", em_pos, -2.5, 0.04)
+
+
+func is_unblockable_swing() -> bool:
+	return _swing_is_unblockable or _unblockable_glow > 0.05
+
+
+func get_swing_posture_damage() -> float:
+	return _swing_posture_damage
+
+
+## Empowers the slash ribbon with a blazing cyan-white Precision Evade counter sheen.
+func set_evade_counter_boost(enabled: bool) -> void:
+	_evade_counter_boost = enabled
+	_sync_trail_shader_uniforms()
+
+
+## Returns the best live or cached m/s blade-tip swing velocity (used by DismembermentSystem).
+func get_cached_slash_velocity() -> Vector3:
+	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
+		return _vr_swing_vel
+	if _cached_slash_vel.length_squared() > 0.04:
+		return _cached_slash_vel
+	return _rel_tip_vel
+
+
+func get_swing_direction() -> Vector3:
+	var v := get_cached_slash_velocity()
+	return v.normalized() if v.length_squared() > 0.0001 else Vector3.ZERO
+
+
+func _has_audio_stream(sfx_name: String) -> bool:
+	if AudioManager == null or not AudioManager.has_method("get_stream"):
+		return false
+	return AudioManager.call("get_stream", sfx_name) != null
 
 
 # ==============================================================================
@@ -1343,25 +1625,39 @@ func _trigger_vr_emissive_boost() -> void:
 # ==============================================================================
 
 ## Opens a damage window. Each target can be hit once per swing.
-func begin_swing(damage: float, kind: String = "light", knockback: float = 3.0) -> void:
+## Preserves combo ribbon trail smoothly when chaining within 0.18 s of the previous swing.
+func begin_swing(damage: float, kind: String = "light", knockback: float = 3.0, is_unblockable: bool = false, posture_damage: float = 24.0) -> void:
+	var chaining := (_trail_clock - _last_swing_end_clock) <= COMBO_TRAIL_CHAIN_WINDOW and not _trail_bases.is_empty()
 	_swing_active = true
 	_swing_damage = damage
 	_swing_kind = kind
 	_swing_knockback = knockback
+	_swing_is_unblockable = is_unblockable
+	_swing_posture_damage = maxf(posture_damage, 0.0)
 	_hit_this_swing.clear()
 	_has_prev_sample = false
-	_trail_bases.clear()
-	_trail_tips.clear()
-	_trail_times.clear()
+	_cached_slash_vel = Vector3.ZERO
+	if not chaining:
+		_trail_bases.clear()
+		_trail_tips.clear()
+		_trail_times.clear()
 	_trail_fade = 1.0
+	if is_unblockable and _unblockable_glow < 0.6:
+		set_unblockable_glow(0.90)
+	_sync_trail_shader_uniforms()
 
 
 func end_swing() -> void:
+	if _swing_active:
+		_last_swing_end_clock = _trail_clock
 	_swing_active = false
+	_swing_is_unblockable = false
+	if _unblockable_glint_timer <= 0.0 and _unblockable_glow > 0.0:
+		set_unblockable_glow(0.0)
 
 
 ## VR physical velocity-driven swing updater: keeps swing active continuously without clearing hit cooldowns every frame.
-func vr_update_swing(active: bool, damage: float, kind: String = "light", knockback: float = 3.2) -> void:
+func vr_update_swing(active: bool, damage: float, kind: String = "light", knockback: float = 3.2, is_unblockable: bool = false, posture_damage: float = 24.0) -> void:
 	if not active:
 		end_swing()
 		return
@@ -1372,6 +1668,9 @@ func vr_update_swing(active: bool, damage: float, kind: String = "light", knockb
 	_swing_damage = damage
 	_swing_kind = kind
 	_swing_knockback = knockback
+	_swing_is_unblockable = is_unblockable
+	_swing_posture_damage = maxf(posture_damage, 0.0)
+	_sync_trail_shader_uniforms()
 
 
 func get_prev_blade_base() -> Vector3:
@@ -1402,32 +1701,51 @@ func _process(delta: float) -> void:
 	if not _built or not is_inside_tree():
 		return
 	_trail_clock += delta
+	# Smooth emissive_boost decay (preserves Darksaber core_intensity/edge_intensity intact!)
+	var clash_ratio_p := get_clash_lockup_ratio() if _clash_lockup_t > 0.0 else 0.0
+	var clash_boost := lerpf(1.0, 1.9, clash_ratio_p) if clash_ratio_p > 0.0 else 1.0
 	if _emissive_boost_timer > 0.0:
 		_emissive_boost_timer = maxf(0.0, _emissive_boost_timer - delta)
+		var k := clampf(_emissive_boost_timer / maxf(_emissive_boost_duration, 0.01), 0.0, 1.0)
+		var cur_boost := maxf(lerpf(1.0, _emissive_boost_peak, k * k), clash_boost)
+		_set_blade_emissive_boost(cur_boost)
 		if _emissive_boost_timer <= 0.0:
-			var core_sm := _core_material as ShaderMaterial
-			if core_sm != null:
-				core_sm.set_shader_parameter("core_intensity", _base_core_intensity)
-				core_sm.set_shader_parameter("edge_intensity", _base_edge_intensity)
-			var aura_sm := _aura_material as ShaderMaterial
-			if aura_sm != null:
-				aura_sm.set_shader_parameter("edge_intensity", _base_edge_intensity)
-			var glow_sm := _glow_material as ShaderMaterial
-			if glow_sm != null:
-				glow_sm.set_shader_parameter("edge_intensity", _base_glow_edge)
+			_emissive_boost_peak = 1.0
+	elif clash_ratio_p > 0.0:
+		_set_blade_emissive_boost(clash_boost)
+	if clash_ratio_p > 0.0:
+		_set_blade_clash_flare(clash_ratio_p)
+	# Unblockable crimson emitter glint decay
+	if _unblockable_glint_timer > 0.0:
+		_unblockable_glint_timer = maxf(0.0, _unblockable_glint_timer - delta)
+		var gk := clampf(_unblockable_glint_timer / maxf(_unblockable_glint_duration, 0.01), 0.0, 1.0)
+		set_unblockable_glow(1.0 if _swing_is_unblockable else gk)
+	# Trail impact flash after-burn decay
+	if _trail_impact_flash > 0.0:
+		_trail_impact_flash = maxf(0.0, _trail_impact_flash - delta / TRAIL_IMPACT_FLASH_SEC)
+		_sync_trail_shader_uniforms()
+	# High-speed angular sub-sampling (> 6 deg per render frame) so rapid slashes & VR flicks stay silky smooth
+	if is_ignited and (_swing_active or _thrown_active or (vr_physical_mode and _tip_speed >= 1.8)) and not _trail_bases.is_empty():
+		var lb := get_blade_base()
+		var lt := get_blade_tip()
+		var last_dir := (_trail_tips[_trail_tips.size() - 1] - _trail_bases[_trail_bases.size() - 1])
+		var cur_dir := lt - lb
+		if last_dir.length_squared() > 0.001 and cur_dir.length_squared() > 0.001:
+			if last_dir.normalized().angle_to(cur_dir.normalized()) > deg_to_rad(6.0):
+				_append_trail_sample(lb, lt)
 	_rebuild_trail_mesh()
 
 
 func _physics_process(delta: float) -> void:
 	if not _built or not is_inside_tree():
 		return
-	_update_flicker(delta)
 	if _clash_cooldown > 0.0:
 		_clash_cooldown = maxf(0.0, _clash_cooldown - delta)
 	if _clash_lockup_t > 0.0:
 		_tick_clash_lockup(delta)
 	if _thrown_active:
 		_tick_thrown_flight(delta)
+		_update_flicker(delta)
 		return
 	if _scrape_haptic_cd > 0.0:
 		_scrape_haptic_cd = maxf(0.0, _scrape_haptic_cd - delta)
@@ -1456,8 +1774,27 @@ func _physics_process(delta: float) -> void:
 	else:
 		_set_wall_scrape(false, Vector3.ZERO, Vector3.UP)
 		_blade_clip_scale = 1.0
-	if _external_vr_speed < 0.0 and _has_prev_sample and delta > 0.0:
-		_tip_speed = tip.distance_to(_prev_tip) / delta
+	# Isolate Non-VR blade-tip velocity from body sprint/jump velocity so sprinting never falsely roars!
+	var wielder_vel := (wielder as CharacterBody3D).velocity if wielder is CharacterBody3D else Vector3.ZERO
+	var cur_bdir := (tip - base).normalized() if tip.distance_squared_to(base) > 0.0001 else Vector3.UP
+	if _external_vr_speed < 0.0:
+		if is_ignited and _has_prev_sample and delta > 0.0001:
+			var raw_tip_vel := (tip - _prev_tip) / delta
+			_rel_tip_vel = raw_tip_vel - wielder_vel
+			var ang_speed := _prev_blade_dir.angle_to(cur_bdir) / delta
+			var ang_tip_speed := ang_speed * maxf(blade_length, 0.5)
+			_tip_speed = maxf(_rel_tip_vel.length(), ang_tip_speed * 0.85)
+		else:
+			_rel_tip_vel = Vector3.ZERO
+			_tip_speed = 0.0
+	else:
+		_rel_tip_vel = _vr_swing_vel
+	_prev_blade_dir = cur_bdir
+	if (_swing_active or vr_physical_mode) and _rel_tip_vel.length_squared() > 1.0:
+		_cached_slash_vel = _rel_tip_vel
+	elif not _swing_active:
+		_cached_slash_vel = _cached_slash_vel.move_toward(Vector3.ZERO, 12.0 * delta)
+	_update_flicker(delta)
 	if _swing_active and is_ignited:
 		_sweep_hits(base, tip)
 		_sweep_assist(base, tip)
@@ -1613,45 +1950,122 @@ func _check_saber_clash(base: Vector3, tip: Vector3) -> void:
 		var oc := other.wielder as CharacterBase
 		if oc == null or oc == wc or oc.is_dead or oc.team == wc.team:
 			continue
-		var pts := Lightsaber.closest_points_segments(base, tip, other.get_blade_base(), other.get_blade_tip())
+		var o_base := other.get_blade_base()
+		var o_tip := other.get_blade_tip()
+		var pts := Lightsaber.closest_points_segments(base, tip, o_base, o_tip)
 		var pa: Vector3 = pts[0]
 		var pb: Vector3 = pts[1]
 		if pa.distance_to(pb) > CLASH_DISTANCE:
 			continue
-		# Only clash when at least one blade is swinging or defending actively
-		if not (_swing_active or other._swing_active or wc.is_defending or oc.is_defending or vr_physical_mode):
+		# Restrict clashes strictly to mutual active blade clashes (or VR physical blade meeting an active swing)
+		# so single-attacker swings vs guarding/parrying duelists flow through strike_target() -> try_parry_or_block_melee().
+		var mutual_swing: bool = _swing_active and other._swing_active
+		var vr_vs_swing: bool = (vr_physical_mode and other._swing_active) or (other.vr_physical_mode and _swing_active)
+		var vr_vs_vr_active: bool = vr_physical_mode and other.vr_physical_mode and (_tip_speed >= 1.4 or other._tip_speed >= 1.4)
+		if not (mutual_swing or vr_vs_swing or vr_vs_vr_active):
 			continue
+		# Unblockable strike against a non-swinging blade bypasses equal clash lockup so strike_target resolves guard-break!
+		if (_swing_active and is_unblockable_swing() and not other._swing_active) or (other._swing_active and other.is_unblockable_swing() and not _swing_active):
+			continue
+
+		var self_was_swinging := _swing_active
+		var other_was_swinging := other._swing_active
+		var self_posture_dmg := _swing_posture_damage if self_was_swinging else 12.0
+		var other_posture_dmg := other._swing_posture_damage if other_was_swinging else 12.0
+
+		# P0 FIX: Abort BOTH swings and block BOTH opponents in _hit_this_swing IMMEDIATELY so
+		# _sweep_hits / _sweep_assist on the exact same tick can NEVER slice through a clashing duelist!
+		var oc_id := oc.get_instance_id()
+		var wc_id := wc.get_instance_id()
+		_hit_this_swing[oc_id] = true
+		other._hit_this_swing[wc_id] = true
+		_vr_hit_cooldowns[oc_id] = CLASH_COOLDOWN + CLASH_LOCKUP_SEC
+		other._vr_hit_cooldowns[wc_id] = CLASH_COOLDOWN + CLASH_LOCKUP_SEC
+		end_swing()
+		other.end_swing()
+
 		_clash_cooldown = CLASH_COOLDOWN + CLASH_LOCKUP_SEC
 		other._clash_cooldown = CLASH_COOLDOWN + CLASH_LOCKUP_SEC
 		var mid := (pa + pb) * 0.5
-		VfxManager.spawn_spark_burst(mid, Color(1.0, 0.92, 0.55), 22, Vector3.UP, 68.0)
-		VfxManager.spawn_impact_flash(mid, Color(1.0, 0.94, 0.72), 5.2, 5.5, 0.18)
+		var dir_a := (tip - base).normalized() if tip.distance_squared_to(base) > 0.0001 else Vector3.UP
+		var dir_b := (o_tip - o_base).normalized() if o_tip.distance_squared_to(o_base) > 0.0001 else Vector3.RIGHT
+		var tangent := dir_a.cross(dir_b)
+		if tangent.length_squared() < 0.01:
+			var sep_t := wc.global_position - oc.global_position
+			sep_t.y = 0.0
+			tangent = sep_t.cross(Vector3.UP)
+		tangent = tangent.normalized() if tangent.length_squared() > 0.0001 else Vector3.RIGHT
+
+		# Blazing intersection flare + bidirectional tangent spark jets + golden parry/clash audio
+		VfxManager.spawn_spark_burst(mid, Color(1.0, 0.94, 0.56), 14, tangent, 34.0)
+		VfxManager.spawn_spark_burst(mid, Color(1.0, 0.88, 0.44), 14, -tangent, 34.0)
+		VfxManager.spawn_impact_flash(mid, Color(1.0, 0.96, 0.74), 7.6, 7.2, 0.22)
+		if VfxManager.has_method("spawn_parry_golden_burst"):
+			VfxManager.call("spawn_parry_golden_burst", mid, tangent)
 		var clash_sfx := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_hit"
-		AudioManager.play_3d(clash_sfx, mid, -1.0, 0.08)
+		AudioManager.play_3d(clash_sfx, mid, -1.0, 0.06)
+		if _has_audio_stream("saber_parry_golden"):
+			AudioManager.play_3d("saber_parry_golden", mid, -2.5, 0.04)
 		if AudioManager.has_method("report_noise"):
 			AudioManager.report_noise(mid, 32.0, wc.team)
-		_begin_clash_lockup(mid, other)
-		other._begin_clash_lockup(mid, self)
-		clash_lockup_started.emit(mid)
-		var push_dir := (wc.global_position - oc.global_position)
-		push_dir.y = 0.0
-		push_dir = push_dir.normalized() if push_dir.length_squared() > 0.0001 else Vector3.BACK
-		wc.velocity += push_dir * 2.8
-		oc.velocity -= push_dir * 2.8
+
+		# Defensive Fallen Order posture clash damage on both duelists
+		# (CharacterBase.apply_posture_damage already emits guard-break VFX/SFX/stagger on break.)
+		var oc_broke := false
+		var wc_broke := false
+		if oc.has_method("apply_posture_damage"):
+			oc_broke = oc.call("apply_posture_damage", self_posture_dmg, wc, mid) == true
+		if wc.has_method("apply_posture_damage"):
+			wc_broke = wc.call("apply_posture_damage", other_posture_dmg, oc, mid) == true
+
+		_trail_impact_flash = 1.0
+		other._trail_impact_flash = 1.0
+		_sync_trail_shader_uniforms()
+		other._sync_trail_shader_uniforms()
+
+		if oc_broke or wc_broke:
+			var sep := wc.global_position - oc.global_position
+			sep.y = 0.0
+			sep = sep.normalized() if sep.length_squared() > 0.0001 else Vector3.BACK
+			if oc_broke:
+				oc.velocity -= sep * 3.8
+			if wc_broke:
+				wc.velocity += sep * 3.8
+			_trigger_emissive_boost(1.9, 0.14)
+			other._trigger_emissive_boost(1.9, 0.14)
+		else:
+			# Smooth lockup kinematics: NEVER shove duelists apart on frame 0 — damp horizontal velocity
+			# so blades hold dramatic tension until recoil break at lockup end!
+			wc.velocity.x *= 0.18
+			wc.velocity.z *= 0.18
+			oc.velocity.x *= 0.18
+			oc.velocity.z *= 0.18
+			_begin_clash_lockup(mid, other)
+			other._begin_clash_lockup(mid, self)
+			clash_lockup_started.emit(mid)
+
 		if XRManager.is_vr_active():
 			if vr_physical_mode:
-				XRManager.trigger_haptic(_get_vr_dom_hand(), 0.9, 0.08, 190.0)
+				if XRManager.has_method("play_haptic_pattern"):
+					XRManager.call("play_haptic_pattern", _get_vr_dom_hand(), [[0.95, 0.07, 190.0], [0.55, 0.08, 155.0]])
+				else:
+					XRManager.trigger_haptic(_get_vr_dom_hand(), 0.9, 0.08, 190.0)
 				if _is_vr_two_handing():
 					XRManager.trigger_haptic(_get_vr_off_hand(), 0.65, 0.08, 185.0)
-				_trigger_vr_emissive_boost()
+				_trigger_emissive_boost(1.9, CLASH_LOCKUP_SEC)
 			if other.vr_physical_mode:
-				XRManager.trigger_haptic(other._get_vr_dom_hand(), 0.9, 0.08, 190.0)
+				if XRManager.has_method("play_haptic_pattern"):
+					XRManager.call("play_haptic_pattern", other._get_vr_dom_hand(), [[0.95, 0.07, 190.0], [0.55, 0.08, 155.0]])
+				else:
+					XRManager.trigger_haptic(other._get_vr_dom_hand(), 0.9, 0.08, 190.0)
 				if other._is_vr_two_handing():
 					XRManager.trigger_haptic(other._get_vr_off_hand(), 0.65, 0.08, 185.0)
-				other._trigger_vr_emissive_boost()
+				other._trigger_emissive_boost(1.9, CLASH_LOCKUP_SEC)
 		else:
-			wc.trigger_hitstop(CLASH_HITSTOP)
-			oc.trigger_hitstop(CLASH_HITSTOP)
+			if _is_local_combatant(wc):
+				wc.trigger_hitstop(CLASH_IMPACT_HITSTOP)
+			if _is_local_combatant(oc):
+				oc.trigger_hitstop(CLASH_IMPACT_HITSTOP)
 			if wc.camera_rig != null:
 				wc.camera_rig.add_shake(0.32)
 			if oc.camera_rig != null:
@@ -1694,8 +2108,14 @@ func _sweep_hits(base: Vector3, tip: Vector3) -> void:
 		var col3 := col as Node3D
 		var pos := (base + tip) * 0.5
 		if col3 != null:
-			var center_pt := col3.global_position + (Vector3.UP * 1.1 if col is CharacterBase else Vector3.ZERO)
-			pos = _closest_point_on_segment(center_pt, base, tip)
+			if col is CharacterBase:
+				# Sample actual blade height along character vertical axis (head/torso/legs) instead of fixed 1.1 m!
+				var c_bot := col3.global_position + Vector3.UP * 0.25
+				var c_top := col3.global_position + Vector3.UP * 1.72
+				var seg_pts := Lightsaber.closest_points_segments(c_bot, c_top, base, tip)
+				pos = seg_pts[1]
+			else:
+				pos = _closest_point_on_segment(col3.global_position, base, tip)
 		_process_hit(col, pos)
 
 
@@ -1754,7 +2174,15 @@ func _sweep_assist(base: Vector3, tip: Vector3) -> void:
 			if not los_hit.is_empty():
 				continue
 		_hit_this_swing[id] = true
-		strike_target(c, _swing_damage, _closest_point_on_segment(c.get_chest_position(), base, tip), _swing_kind, _swing_knockback)
+		# Preserve actual blade elevation along character height so high/low slashes hit head/limbs cleanly!
+		var c_bot := c.global_position + Vector3.UP * 0.25
+		var c_top := c.global_position + Vector3.UP * 1.72
+		var seg_pts := Lightsaber.closest_points_segments(c_bot, c_top, base, tip)
+		var blade_pt: Vector3 = seg_pts[1]
+		var hit_y := clampf(blade_pt.y, c.global_position.y + 0.35, c.global_position.y + 1.66)
+		var lat := Vector3(blade_pt.x - c.global_position.x, 0.0, blade_pt.z - c.global_position.z).limit_length(0.36)
+		var strike_pt := Vector3(c.global_position.x + lat.x, hit_y, c.global_position.z + lat.z)
+		strike_target(c, _swing_damage, strike_pt, _swing_kind, _swing_knockback)
 
 
 func _ray_hit(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3, exclude: Array[RID]) -> void:
@@ -1824,20 +2252,42 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 		return
 
 
-## Applies saber damage directly (used by swings and by the Force-hold stab). Returns true on a lethal strike.
+func _is_local_combatant(c: CharacterBase) -> bool:
+	if c == null or not is_instance_valid(c):
+		return false
+	if c.has_method("is_locally_simulated"):
+		return bool(c.call("is_locally_simulated"))
+	return true
+
+
+## Applies saber damage directly (used by swings, thrown blades, and Force-hold stabs).
+## Routes through Fallen Order Precision Evade and Parry/Block/Guard-Break before resolving damage.
+## Returns true on a lethal strike.
 func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vector3.ZERO, kind: String = "light", knockback: float = 3.0) -> bool:
 	if target == null or not is_instance_valid(target) or target.is_dead:
 		return false
 	var pos := hit_pos
 	if pos == Vector3.ZERO:
 		pos = target.global_position + Vector3.UP * 1.15
+
+	# Compute true m/s slash velocity (fixes Non-VR 1-frame ~0.10 m displacement bug & preserves Finisher slash!)
 	var slash_vec := Vector3.ZERO
 	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
 		slash_vec = _vr_swing_vel
 	elif _has_prev_sample:
+		var dt := maxf(get_physics_process_delta_time(), 0.004)
+		var w_vel := (wielder as CharacterBody3D).velocity if wielder is CharacterBody3D else Vector3.ZERO
 		var cur_tip_s := get_blade_tip()
-		if cur_tip_s.distance_squared_to(_prev_tip) > 0.0025:
-			slash_vec = cur_tip_s - _prev_tip
+		var inst_vel := ((cur_tip_s - _prev_tip) / dt) - w_vel
+		if inst_vel.length_squared() > 0.64:
+			slash_vec = inst_vel
+	if slash_vec.length_squared() < 0.04 and _cached_slash_vel.length_squared() > 0.25:
+		slash_vec = _cached_slash_vel
+	if slash_vec.length_squared() < 0.04 and "_pending_hit_slash_dir" in target:
+		var preset_v: Variant = target.get("_pending_hit_slash_dir")
+		if preset_v is Vector3 and (preset_v as Vector3).length_squared() > 0.01:
+			slash_vec = (preset_v as Vector3).normalized() * 6.0
+
 	var from := wielder.global_position if wielder != null and is_instance_valid(wielder) else _safe_global_position()
 	var away_dir := target.global_position - from
 	away_dir.y = 0.0
@@ -1850,71 +2300,220 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 		kb_dir = (away_dir * 0.45 + flat_slash * 0.55).normalized()
 	elif flat_slash.length_squared() > 0.01:
 		kb_dir = (away_dir * 0.74 + flat_slash * 0.26).normalized()
-	var kb_lift := 2.2 if kind == "heavy" else (0.9 if kind == "combo_finisher" else (0.35 if kind == "light" else 0.0))
+	var kb_lift := 2.2 if kind in ["heavy", "delay_cleave", "dash_strike"] else (0.9 if kind == "combo_finisher" else (0.35 if kind == "light" else 0.0))
 	var full_kb := kb_dir * knockback + Vector3.UP * kb_lift
+
+	var wc := wielder as CharacterBase
+	var is_vr := vr_physical_mode or (wc != null and wc.get("vr_rig") != null and XRManager.is_vr_active())
+	var is_unblock := is_unblockable_swing() or (kind == "unblockable")
+
+	# 1. Fallen Order Precision Evade check BEFORE landing unblockable or melee damage (also respects i-frames!)
+	if target.has_method("try_trigger_precision_evade"):
+		if bool(target.call("try_trigger_precision_evade", pos, wielder)):
+			return false
+	if target.invulnerable_timer > 0.0:
+		return false
+
+	# 2. Route melee/saber strikes through Fallen Order Parry / Block / Guard-Break
+	var eff_damage := damage
+	var eff_kind := kind
+	var melee_res := "none"
+	var used_new_parry_api := false
+	var defender_vr_v: Variant = target.get("vr_rig") if ("vr_rig" in target) else null
+	var defender_is_vr: bool = (defender_vr_v is Object and is_instance_valid(defender_vr_v))
+	if kind != "stab":
+		if target.has_method("try_parry_or_block_melee"):
+			used_new_parry_api = true
+			melee_res = str(target.call("try_parry_or_block_melee", wielder, eff_damage, full_kb, true, is_unblock))
+		elif not is_unblock and target.has_method("try_block_melee"):
+			melee_res = str(target.call("try_block_melee", wielder, eff_damage, full_kb))
+
+	if melee_res == "parry" or melee_res == "perfect":
+		var was_thrown: bool = _thrown_active
+		if was_thrown:
+			recall_throw()
+		else:
+			end_swing()
+		_trail_impact_flash = 1.0
+		_sync_trail_shader_uniforms()
+		_trigger_emissive_boost(1.9, 0.14)
+		# Single-owner parry resolution: JediController / VRLightsaberHandler already played VFX & SFX when used_new_parry_api is true.
+		if not used_new_parry_api:
+			var parry_n := -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP
+			if VfxManager.has_method("spawn_parry_golden_burst"):
+				VfxManager.call("spawn_parry_golden_burst", pos, parry_n)
+			else:
+				VfxManager.spawn_impact_flash(pos, Color(1.0, 0.84, 0.24), 8.6, 8.2, 0.20)
+				VfxManager.spawn_spark_burst(pos, Color(1.0, 0.88, 0.34), 22, parry_n, 58.0)
+			if _has_audio_stream("saber_parry_golden"):
+				AudioManager.play_3d("saber_parry_golden", pos, -0.8, 0.04)
+			else:
+				var csfx := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_hit"
+				AudioManager.play_3d(csfx, pos, -0.8, 0.05)
+		if wc != null and is_instance_valid(wc) and not was_thrown:
+			if is_vr and XRManager.is_vr_active():
+				if XRManager.has_method("play_haptic_pattern"):
+					XRManager.call("play_haptic_pattern", _get_vr_dom_hand(), [[0.95, 0.08, 195.0], [0.45, 0.06, 130.0]])
+				else:
+					XRManager.trigger_haptic(_get_vr_dom_hand(), 0.92, 0.09, 195.0)
+			# Only apply attacker recoil/posture/stagger here if the defender did NOT already resolve it (legacy API or VR defender).
+			if not used_new_parry_api or defender_is_vr:
+				if not is_vr and _is_local_combatant(wc):
+					wc.trigger_hitstop(PARRY_HITSTOP, -kb_dir)
+				if wc.has_method("apply_stagger"):
+					wc.call("apply_stagger", 3, 1.25, -kb_dir)
+				else:
+					wc.stun_timer = maxf(wc.stun_timer, 1.25)
+				if wc.has_method("apply_posture_damage"):
+					wc.call("apply_posture_damage", 65.0, target, pos)
+				if wc.has_method("get_hit_reaction_modifier"):
+					var att_hrm: Variant = wc.call("get_hit_reaction_modifier")
+					if att_hrm != null and is_instance_valid(att_hrm) and att_hrm.has_method("apply_hit_impulse"):
+						att_hrm.call("apply_hit_impulse", wc, pos, -kb_dir * 5.0, -kb_dir, "parry_recoil", 60.0)
+				if wc.has_method("_interrupt_actions"):
+					wc.call("_interrupt_actions")
+		return false
+
+	if melee_res == "block":
+		var was_thrown: bool = _thrown_active
+		if was_thrown:
+			recall_throw()
+		else:
+			end_swing()
+		_trail_impact_flash = 0.85
+		_sync_trail_shader_uniforms()
+		_trigger_emissive_boost(1.55, 0.10)
+		if not used_new_parry_api:
+			var blk_n := -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP
+			VfxManager.spawn_impact_flash(pos, Color(0.65, 0.90, 1.0), 5.6, 5.4, 0.16)
+			VfxManager.spawn_spark_burst(pos, Color(0.55, 0.92, 1.0), 10, blk_n, 48.0)
+			VfxManager.spawn_spark_burst(pos, Color(1.0, 0.84, 0.44), 10, blk_n, 56.0)
+			var bsfx := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_hit"
+			AudioManager.play_3d(bsfx, pos, -2.0, 0.06)
+			if target.has_method("apply_posture_damage"):
+				target.call("apply_posture_damage", _swing_posture_damage, wielder, pos)
+		if wc != null and is_instance_valid(wc) and not was_thrown:
+			if not is_vr and _is_local_combatant(wc):
+				wc.trigger_hitstop(0.036, -kb_dir)
+			elif is_vr and XRManager.is_vr_active():
+				XRManager.trigger_haptic(_get_vr_dom_hand(), 0.65, 0.06, 175.0)
+		return false
+
+	if melee_res == "guard_break":
+		if not used_new_parry_api:
+			if VfxManager.has_method("spawn_guard_break_burst"):
+				VfxManager.call("spawn_guard_break_burst", pos)
+			else:
+				VfxManager.spawn_impact_flash(pos, Color(1.0, 0.36, 0.12), 7.6, 7.0, 0.22)
+				VfxManager.spawn_spark_burst(pos, Color(1.0, 0.56, 0.18), 20, kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP, 62.0)
+			if _has_audio_stream("saber_guard_break"):
+				AudioManager.play_3d("saber_guard_break", pos, -1.0, 0.04)
+			elif _has_audio_stream("force_slam_boom"):
+				AudioManager.play_3d("force_slam_boom", pos, -5.5, 0.04, 0.80)
+			if target.has_method("apply_stagger"):
+				target.call("apply_stagger", 3, 1.35, kb_dir)
+			else:
+				target.stun_timer = maxf(target.stun_timer, 1.25)
+		# Reduced chip damage on guard break + follow-through stagger
+		eff_damage = eff_damage * 0.35
+		eff_kind = "heavy"
+
 	var was_alive := not target.is_dead
 	target.set_pending_damage_kind("saber")
-	target.set_pending_hit_context(kind, slash_vec)
-	target.apply_damage(damage, wielder, pos, full_kb)
+	target.set_pending_hit_context(eff_kind, slash_vec)
+	target.apply_damage(eff_damage, wielder, pos, full_kb)
 	var lethal := was_alive and target.is_dead
+
+	# Drive incandescent slash-ribbon impact flash & blade boost on enemy contact!
+	_trail_impact_flash = 1.0
+	_sync_trail_shader_uniforms()
+	_trigger_emissive_boost(1.75 if lethal else 1.45, 0.10)
+
 	# v1.24.0 Exact-Plane Lightsaber Dismemberment along real VR or Non-VR slash plane (toggleable in Settings)
-	if lethal and kind != "stab" and GameConfig.dismemberment_enabled:
-		var d_scr := load("res://scripts/combat/dismemberment_system.gd") as Script
-		if d_scr != null:
-			var cut_norm: Vector3 = d_scr.call("compute_slash_plane", get_blade_base(), get_blade_tip(), slash_vec, kind) as Vector3
-			d_scr.call("try_dismember", target, pos, cut_norm, slash_vec, blade_color, false)
+	if lethal and eff_kind != "stab" and GameConfig.dismemberment_enabled:
+		var cut_norm: Vector3 = DismembermentSystem.compute_slash_plane(get_blade_base(), get_blade_tip(), slash_vec, eff_kind)
+		DismembermentSystem.try_dismember(target, pos, cut_norm, slash_vec, blade_color, false)
+
 	# Stamp a glowing molten lightsaber slash scar directly onto the Clone's live armor bone!
 	if VfxManager.has_method("spawn_armor_scorch_mark"):
-		VfxManager.spawn_armor_scorch_mark(target, pos, blade_color, slash_vec, kind)
+		VfxManager.spawn_armor_scorch_mark(target, pos, blade_color, slash_vec, eff_kind)
 	if VfxManager.has_method("spawn_saber_impact_burst"):
-		VfxManager.spawn_saber_impact_burst(pos, blade_color, slash_vec, kb_dir, kind, lethal)
+		VfxManager.spawn_saber_impact_burst(pos, blade_color, slash_vec, kb_dir, eff_kind, lethal)
 	else:
 		VfxManager.spawn_impact_flash(pos, Color(1.0, 0.62, 0.20).lerp(blade_color, 0.35), 4.6 if lethal else 3.2, 4.8, 0.14)
 		VfxManager.spawn_spark_burst(pos, blade_color.lerp(Color(1.0, 0.92, 0.7), 0.45), 18 if lethal else 12, -kb_dir if kb_dir.length_squared() > 0.01 else Vector3.UP, 42.0)
 	AudioManager.play_3d("saber_hit", pos, -0.5 if lethal else -2.2, 0.06, get_swing_pitch())
 	AudioManager.play_3d("saber_burn_sizzle", pos, -4.8, 0.08)
 	if AudioManager.has_method("report_noise"):
-		var wteam := (wielder as CharacterBase).team if wielder is CharacterBase else "jedi"
+		var wteam := wc.team if wc != null else "jedi"
 		AudioManager.report_noise(pos, 28.0 if lethal else 22.0, wteam)
-	var wc := wielder as CharacterBase
-	var is_vr := vr_physical_mode or (wc != null and wc.get("vr_rig") != null and XRManager.is_vr_active())
-	var target_stop := 0.055 if (kind == "heavy" or kind == "combo_finisher" or kind == "stab") else 0.042
+
+	var is_heavy_tier := eff_kind in ["heavy", "combo_finisher", "stab", "delay_cleave", "dash_strike"]
+	var target_stop := 0.055 if is_heavy_tier else 0.042
 	var shudder_axis := slash_vec if slash_vec.length_squared() > 0.001 else kb_dir
 	if is_vr and XRManager.is_vr_active():
 		# Never freeze VR player rig: give crisp dual-stage haptics + blade pulse, AND freeze/shudder the struck target!
-		var amp := 1.0 if lethal else (0.85 if kind != "light" else 0.68)
-		var dur := 0.08 if lethal else (0.06 if kind != "light" else 0.048)
-		XRManager.trigger_haptic(_get_vr_dom_hand(), amp, dur, 190.0)
+		var amp := 1.0 if lethal else (0.85 if eff_kind != "light" else 0.68)
+		var dur := 0.08 if lethal else (0.06 if eff_kind != "light" else 0.048)
+		if XRManager.has_method("play_haptic_pattern") and (lethal or is_heavy_tier):
+			XRManager.call("play_haptic_pattern", _get_vr_dom_hand(), [[amp, dur * 0.6, 195.0], [amp * 0.45, dur * 0.5, 140.0]])
+		else:
+			XRManager.trigger_haptic(_get_vr_dom_hand(), amp, dur, 190.0)
 		if _is_vr_two_handing():
 			XRManager.trigger_haptic(_get_vr_off_hand(), amp * 0.75, dur, 175.0)
-		_trigger_vr_emissive_boost()
 		if not lethal and is_instance_valid(target):
 			target.trigger_hitstop(target_stop, shudder_axis)
 	else:
-		var stop_sec := LETHAL_HITSTOP if lethal else (HEAVY_HITSTOP if kind == "heavy" or kind == "stab" or kind == "combo_finisher" else LIGHT_HITSTOP)
+		# Remote / Thrown Hitstop Fix: NEVER freeze the thrower when a thrown boomerang saber connects afar,
+		# and NEVER freeze remote networked peer actors!
+		var stop_sec := LETHAL_IMPACT_HITSTOP if lethal else (HEAVY_IMPACT_HITSTOP if is_heavy_tier else LIGHT_HITSTOP)
 		if wc != null:
-			wc.trigger_hitstop(stop_sec)
+			if not _thrown_active and _is_local_combatant(wc):
+				wc.trigger_hitstop(stop_sec)
 			if wc.camera_rig != null:
-				var shake := (0.55 if kind != "light" else 0.36) if lethal else (0.34 if kind != "light" else 0.18)
-				wc.camera_rig.add_shake(shake)
-				if wc.camera_rig.has_method("add_fov_punch"):
-					wc.camera_rig.call("add_fov_punch", -2.8 if lethal else (-2.2 if kind != "light" else -1.2))
+				if _thrown_active:
+					wc.camera_rig.add_shake(0.16 if lethal else 0.10)
+				else:
+					var shake := (0.55 if eff_kind != "light" else 0.36) if lethal else (0.34 if eff_kind != "light" else 0.18)
+					wc.camera_rig.add_shake(shake)
+					if wc.camera_rig.has_method("add_fov_punch"):
+						wc.camera_rig.call("add_fov_punch", -2.8 if lethal else (-2.2 if eff_kind != "light" else -1.2))
 		if not lethal and is_instance_valid(target):
 			target.trigger_hitstop(target_stop, shudder_axis)
-	hit_landed.emit(target, damage, lethal)
+	var wc_had_hitstop := wc != null and is_instance_valid(wc) and wc.is_in_hitstop()
+	hit_landed.emit(target, eff_damage, lethal)
+	# Ensure thrown-blade or remote-peer hits NEVER leave the wielder frozen even if a signal listener calls trigger_hitstop().
+	if wc != null and is_instance_valid(wc) and (_thrown_active or not _is_local_combatant(wc)) and not wc_had_hitstop:
+		if wc.is_in_hitstop() and wc.has_method("_end_hitstop"):
+			wc.call("_end_hitstop")
 	return lethal
 
 
 # ==============================================================================
-# DYNAMIC SABER CLASH LOCKUP & BOOMERANG LIGHTSABER THROW (v1.26.0)
+# DYNAMIC SABER CLASH LOCKUP & BOOMERANG LIGHTSABER THROW (v2.0.0)
 # ==============================================================================
+
+func _hide_clash_flare() -> void:
+	_clash_flare_owner = false
+	if _clash_flare_root != null and is_instance_valid(_clash_flare_root):
+		_clash_flare_root.visible = false
+	if _clash_flare_light != null and is_instance_valid(_clash_flare_light):
+		_clash_flare_light.light_energy = 0.0
+
 
 func _begin_clash_lockup(mid_pos: Vector3, other_saber: Lightsaber) -> void:
 	_clash_lockup_t = CLASH_LOCKUP_SEC
 	_clash_lockup_pos = mid_pos
 	_clash_lockup_other = other_saber
 	_clash_spark_accum = 0.0
-	_trigger_vr_emissive_boost()
+	_trigger_emissive_boost(1.9, CLASH_LOCKUP_SEC)
+	_set_blade_clash_flare(1.0)
+	_clash_flare_owner = (other_saber == null) or (get_instance_id() < other_saber.get_instance_id())
+	if _clash_flare_owner and _clash_flare_root != null and is_instance_valid(_clash_flare_root) and _clash_flare_root.is_inside_tree():
+		_clash_flare_root.global_position = mid_pos
+		_clash_flare_root.visible = true
+		if _clash_flare_light != null:
+			_clash_flare_light.light_energy = 6.8
 	if _scrape_player != null and _scrape_player.is_inside_tree():
 		_scrape_player.global_position = mid_pos
 		if not _scrape_player.playing:
@@ -1944,25 +2543,70 @@ func trigger_clash_lockup_for_test(duration: float = CLASH_LOCKUP_SEC) -> void:
 func _tick_clash_lockup(delta: float) -> void:
 	_clash_lockup_t = maxf(0.0, _clash_lockup_t - delta)
 	_clash_spark_accum += delta
-	if _clash_lockup_other != null and is_instance_valid(_clash_lockup_other):
-		_clash_lockup_pos = (get_blade_base().lerp(get_blade_tip(), 0.55) + _clash_lockup_other.get_blade_base().lerp(_clash_lockup_other.get_blade_tip(), 0.55)) * 0.5
+	var tangent := Vector3.RIGHT
+	var other_char: CharacterBase = null
+	if _clash_lockup_other != null and is_instance_valid(_clash_lockup_other) and _clash_lockup_other.is_inside_tree():
+		var ba := get_blade_base()
+		var ta := get_blade_tip()
+		var bb := _clash_lockup_other.get_blade_base()
+		var tb := _clash_lockup_other.get_blade_tip()
+		var pts := Lightsaber.closest_points_segments(ba, ta, bb, tb)
+		_clash_lockup_pos = (pts[0] + pts[1]) * 0.5
+		var da := (ta - ba).normalized() if ta.distance_squared_to(ba) > 0.0001 else Vector3.UP
+		var db := (tb - bb).normalized() if tb.distance_squared_to(bb) > 0.0001 else Vector3.RIGHT
+		var cr := da.cross(db)
+		if cr.length_squared() > 0.005:
+			tangent = cr.normalized()
+		other_char = _clash_lockup_other.wielder as CharacterBase
+	# Update live incandescent plasma intersection flare & light
+	if _clash_flare_owner and _clash_flare_root != null and is_instance_valid(_clash_flare_root) and _clash_flare_root.is_inside_tree():
+		var ratio := get_clash_lockup_ratio()
+		var pulse := 0.88 + 0.24 * sin(_flicker_time * 68.0) + 0.14 * cos(_flicker_time * 112.0)
+		_clash_flare_root.global_position = _clash_lockup_pos
+		if _clash_flare_core != null:
+			_clash_flare_core.scale = Vector3.ONE * (0.75 + 0.50 * ratio) * pulse
+		if _clash_flare_star != null:
+			_clash_flare_star.scale = Vector3(1.0 + 0.45 * ratio, 0.85 + 0.35 * ratio, 1.0) * pulse
+		if _clash_flare_light != null:
+			_clash_flare_light.light_energy = (3.8 + 4.4 * ratio) * pulse
+	# Keep duelists steadily locked near ~1.35 m without sliding apart until lockup breaks
+	var wc := wielder as CharacterBase
+	if wc != null and is_instance_valid(wc) and not wc.is_dead and _clash_lockup_t > 0.0:
+		wc.velocity.x = lerpf(wc.velocity.x, 0.0, 1.0 - exp(-14.0 * delta))
+		wc.velocity.z = lerpf(wc.velocity.z, 0.0, 1.0 - exp(-14.0 * delta))
+		if other_char != null and is_instance_valid(other_char) and not other_char.is_dead:
+			var sep := wc.global_position - other_char.global_position
+			sep.y = 0.0
+			var d := sep.length()
+			if d > 0.05 and absf(d - 1.35) > 0.15:
+				var adjust := (sep / d) * clampf(1.35 - d, -0.8, 0.8) * 3.5
+				wc.velocity.x += adjust.x * delta * 8.0
+				wc.velocity.z += adjust.z * delta * 8.0
 	if _scrape_player != null and _scrape_player.is_inside_tree():
 		_scrape_player.global_position = _clash_lockup_pos
 	if _clash_spark_accum >= 0.065:
 		_clash_spark_accum = 0.0
-		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.90, 0.52), 8, Vector3.UP, 58.0)
+		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.92, 0.54), 6, tangent, 36.0)
+		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.86, 0.44), 6, -tangent, 36.0)
 		if vr_physical_mode and XRManager.is_vr_active():
 			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.58, 0.05, 165.0)
 	if _clash_lockup_t <= 0.0:
+		var break_away := Vector3.ZERO
+		if wc != null and is_instance_valid(wc) and other_char != null and is_instance_valid(other_char):
+			break_away = wc.global_position - other_char.global_position
+			break_away.y = 0.0
 		_clash_lockup_other = null
+		_set_blade_clash_flare(0.0)
+		_hide_clash_flare()
 		if not _scraping_wall and _scrape_player != null:
 			_scrape_player.stop()
-		# Crisp clash-break spark flare & pushback impulse
-		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.95, 0.65), 14, Vector3.UP, 64.0)
-		var wc := wielder as CharacterBase
+		# Crisp clash-break bidirectional tangent spark flare & smooth recoil separation impulse
+		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.96, 0.68), 10, tangent, 46.0)
+		VfxManager.spawn_spark_burst(_clash_lockup_pos, Color(1.0, 0.92, 0.58), 10, -tangent, 46.0)
+		VfxManager.spawn_impact_flash(_clash_lockup_pos, Color(1.0, 0.94, 0.68), 5.4, 5.8, 0.16)
 		if wc != null and is_instance_valid(wc) and not wc.is_dead:
-			var back := -wc.get_facing_direction()
-			wc.velocity += back * 2.4
+			var back := break_away.normalized() if break_away.length_squared() > 0.001 else -wc.get_facing_direction()
+			wc.velocity += back * 3.0
 
 
 func is_thrown() -> bool:
@@ -1973,9 +2617,9 @@ func is_throw_returning() -> bool:
 	return _thrown_active and _thrown_returning
 
 
-## Detaches the ignited blade into a spinning boomerang trajectory that slices enemies
-## outbound & on return, rebounds cleanly off walls, and snaps back to the wielder's palm.
-func launch_throw(origin_world: Vector3, aim_dir: Vector3, max_range: float = THROW_DEFAULT_RANGE, speed: float = THROW_DEFAULT_SPEED) -> bool:
+## Detaches the ignited blade into a homing spinning boomerang trajectory with apex buzzsaw hover
+## and smooth curved return arc back to the wielder's palm.
+func launch_throw(origin_world: Vector3, aim_dir: Vector3, max_range: float = THROW_DEFAULT_RANGE, speed: float = THROW_DEFAULT_SPEED, homing_target: Node3D = null) -> bool:
 	if _thrown_active or not is_inside_tree():
 		return false
 	if not is_ignited:
@@ -1991,6 +2635,11 @@ func launch_throw(origin_world: Vector3, aim_dir: Vector3, max_range: float = TH
 	_thrown_traveled = 0.0
 	_thrown_spin_angle = 0.0
 	_thrown_elapsed = 0.0
+	_thrown_apex_timer = 0.0
+	_thrown_apex_spark_cd = 0.0
+	_thrown_apex_reset_done = false
+	_thrown_return_t = 0.0
+	_thrown_homing_target = homing_target if (homing_target != null and is_instance_valid(homing_target)) else _find_throw_homing_target(origin_world, _thrown_dir, _thrown_max_range)
 	_thrown_hit_ids.clear()
 	_has_prev_sample = false
 	_trail_bases.clear()
@@ -2001,17 +2650,74 @@ func launch_throw(origin_world: Vector3, aim_dir: Vector3, max_range: float = TH
 	global_position = origin_world
 	if _throw_loop_player == null and AudioManager.has_method("create_looping_player_3d"):
 		_throw_loop_player = AudioManager.create_looping_player_3d("saber_throw_loop", self, -3.5, 8.0, 42.0)
+		if _throw_loop_player != null:
+			_throw_loop_player.area_mask = _get_reverb_area_mask()
 	if _throw_loop_player != null and _throw_loop_player.is_inside_tree():
 		_throw_loop_player.play()
 	AudioManager.play_3d("saber_swing_heavy", origin_world, -2.5, 0.06, get_swing_pitch() * 1.12)
 	return true
 
 
+func _find_throw_homing_target(origin_world: Vector3, aim_dir: Vector3, max_range: float) -> Node3D:
+	var wc := wielder as CharacterBase
+	if wc == null or not is_inside_tree():
+		return null
+	# Prioritize locked combat target if CameraRig holds one cleanly
+	if wc.camera_rig != null and is_instance_valid(wc.camera_rig):
+		var lt: Variant = null
+		if wc.camera_rig.has_method("get_lock_target"):
+			lt = wc.camera_rig.call("get_lock_target")
+		elif "lock_target" in wc.camera_rig:
+			lt = wc.camera_rig.get("lock_target")
+		if lt is CharacterBase and is_instance_valid(lt) and not (lt as CharacterBase).is_dead and (lt as CharacterBase).team != wc.team:
+			var ltc := lt as CharacterBase
+			if ltc.get_chest_position().distance_to(origin_world) <= max_range + 3.0:
+				return ltc
+	var best: Node3D = null
+	var best_score := -INF
+	var cos_cone := cos(deg_to_rad(THROW_HOMING_CONE_DEG))
+	var max_r2 := (max_range + 2.0) * (max_range + 2.0)
+	for n in get_tree().get_nodes_in_group("character"):
+		var c := n as CharacterBase
+		if c == null or c == wc or c.is_dead or c.team == wc.team:
+			continue
+		var to := c.get_chest_position() - origin_world
+		var d2 := to.length_squared()
+		if d2 < 2.25 or d2 > max_r2:
+			continue
+		var d := sqrt(d2)
+		var align := (to / d).dot(aim_dir)
+		if align < cos_cone:
+			continue
+		var score := align * 12.0 - d * 0.18
+		if score > best_score:
+			best_score = score
+			best = c
+	return best
+
+
+func _begin_throw_return(cur_pos: Vector3, hand_pos: Vector3) -> void:
+	_thrown_apex_timer = 0.0
+	_thrown_returning = true
+	_thrown_hit_ids.clear()
+	_thrown_return_start = cur_pos
+	_thrown_return_t = 0.0
+	var to_hand := hand_pos - cur_pos
+	var dist := to_hand.length()
+	var dir_h := to_hand / maxf(dist, 0.01)
+	var side := dir_h.cross(Vector3.UP)
+	if side.length_squared() < 0.01:
+		side = Vector3.RIGHT
+	else:
+		side = side.normalized()
+	_thrown_return_side = side * clampf(dist * 0.16, 0.55, 2.2) + Vector3.UP * 0.30
+	_thrown_return_arc_len = maxf(dist * 1.05, 0.8)
+
+
 ## Immediately forces an airborne thrown saber to reverse and return to the wielder's hand.
 func recall_throw() -> void:
 	if _thrown_active and not _thrown_returning:
-		_thrown_returning = true
-		_thrown_hit_ids.clear()
+		_begin_throw_return(global_position, _get_throw_return_target())
 
 
 func cancel_throw_immediate() -> void:
@@ -2023,49 +2729,91 @@ func cancel_throw_immediate() -> void:
 func _tick_thrown_flight(delta: float) -> void:
 	_thrown_elapsed += delta
 	var wc := wielder as CharacterBase
-	if wc == null or not is_instance_valid(wc) or wc.is_dead or _thrown_elapsed > 4.0:
+	if wc == null or not is_instance_valid(wc) or wc.is_dead or _thrown_elapsed > 4.2:
 		_finish_throw(true)
 		return
 	var hand_pos := _get_throw_return_target()
 	var prev_pos := global_position
 	if not _thrown_returning:
-		var step := _thrown_speed * delta
-		var next_pos := prev_pos + _thrown_dir * step
-		# Check solid world rebound along flight path
-		var world := get_world_3d()
-		if world != null and world.direct_space_state != null:
-			var wq := PhysicsRayQueryParameters3D.create(prev_pos, next_pos + _thrown_dir * 0.45, WORLD_MASK, [wc.get_rid()])
-			wq.collide_with_areas = false
-			var hit := world.direct_space_state.intersect_ray(wq)
-			if not hit.is_empty():
-				var hp: Vector3 = hit["position"]
-				var hn: Vector3 = hit["normal"]
-				global_position = hp + hn * 0.28
-				VfxManager.spawn_spark_burst(hp, Color(1.0, 0.85, 0.45), 14, hn, 55.0)
-				_stamp_world_scorch_trail(hp, hn, hit.get("collider", null) as Node3D)
-				AudioManager.play_3d("saber_hit", hp, -3.5, 0.08)
-				_thrown_returning = true
+		if _thrown_apex_timer > 0.0:
+			# Buzzsaw apex hover: brief spinning multi-hit peak before curving home!
+			_thrown_apex_timer = maxf(0.0, _thrown_apex_timer - delta)
+			_thrown_apex_spark_cd = maxf(0.0, _thrown_apex_spark_cd - delta)
+			global_position = prev_pos + _thrown_dir * (_thrown_speed * 0.14 * delta)
+			if not _thrown_apex_reset_done and _thrown_apex_timer <= THROW_APEX_HOVER_SEC * 0.55:
+				_thrown_apex_reset_done = true
 				_thrown_hit_ids.clear()
+			if _thrown_apex_spark_cd <= 0.0:
+				_thrown_apex_spark_cd = 0.065
+				VfxManager.spawn_spark_burst(global_position, blade_color.lerp(Color(1.0, 0.94, 0.65), 0.45), 8, Vector3.UP, 72.0)
+			if _thrown_apex_timer <= 0.0:
+				_begin_throw_return(global_position, hand_pos)
+		else:
+			# Gentle outbound target homing toward locked/cone enemy while broadly ahead
+			if _thrown_homing_target != null and is_instance_valid(_thrown_homing_target):
+				var tgt_dead := ("is_dead" in _thrown_homing_target) and bool(_thrown_homing_target.get("is_dead"))
+				if tgt_dead:
+					_thrown_homing_target = null
+				else:
+					var tgt_p := (_thrown_homing_target.call("get_chest_position") as Vector3) if _thrown_homing_target.has_method("get_chest_position") else (_thrown_homing_target.global_position + Vector3.UP * 1.15)
+					var to_t := tgt_p - prev_pos
+					var td := to_t.length()
+					if td > 0.25:
+						var des := to_t / td
+						var align := _thrown_dir.dot(des)
+						if align > 0.35:
+							var ang := _thrown_dir.angle_to(des)
+							var max_step := THROW_HOMING_TURN_RAD_S * delta
+							if ang > 0.001:
+								var rot_ax := _thrown_dir.cross(des)
+								if rot_ax.length_squared() > 0.0001:
+									_thrown_dir = _thrown_dir.rotated(rot_ax.normalized(), minf(ang, max_step)).normalized()
+			var step := _thrown_speed * delta
+			var next_pos := prev_pos + _thrown_dir * step
+			# Check solid world rebound along flight path
+			var world := get_world_3d()
+			if world != null and world.direct_space_state != null:
+				var wq := PhysicsRayQueryParameters3D.create(prev_pos, next_pos + _thrown_dir * 0.45, WORLD_MASK, [wc.get_rid()])
+				wq.collide_with_areas = false
+				var hit := world.direct_space_state.intersect_ray(wq)
+				if not hit.is_empty():
+					var hp: Vector3 = hit["position"]
+					var hn: Vector3 = hit["normal"]
+					global_position = hp + hn * 0.28
+					VfxManager.spawn_spark_burst(hp, Color(1.0, 0.85, 0.45), 14, hn, 55.0)
+					_stamp_world_scorch_trail(hp, hn, hit.get("collider", null) as Node3D)
+					AudioManager.play_3d("saber_hit", hp, -3.5, 0.08)
+					_begin_throw_return(global_position, hand_pos)
+				else:
+					global_position = next_pos
+					_thrown_traveled += step
+					if _thrown_traveled >= _thrown_max_range:
+						_thrown_apex_timer = THROW_APEX_HOVER_SEC
+						_thrown_apex_reset_done = false
+						VfxManager.spawn_impact_flash(global_position, blade_color.lerp(Color(1.0, 0.92, 0.72), 0.35), 4.6, 5.0, 0.14)
 			else:
 				global_position = next_pos
 				_thrown_traveled += step
 				if _thrown_traveled >= _thrown_max_range:
-					_thrown_returning = true
-					_thrown_hit_ids.clear()
-		else:
-			global_position = next_pos
-			_thrown_traveled += step
-			if _thrown_traveled >= _thrown_max_range:
-				_thrown_returning = true
-				_thrown_hit_ids.clear()
+					_thrown_apex_timer = THROW_APEX_HOVER_SEC
+					_thrown_apex_reset_done = false
 	else:
-		var to_hand := hand_pos - prev_pos
-		var dist := to_hand.length()
+		# Smooth quadratic Bezier curved return arc tracking the Jedi's live moving palm!
 		var step := THROW_RETURN_SPEED * delta
-		if dist <= maxf(step + 0.35, 0.65):
+		var direct_dist := prev_pos.distance_to(hand_pos)
+		if direct_dist <= maxf(step + 0.35, 0.65):
 			_finish_throw(false)
 			return
-		global_position = prev_pos + (to_hand / dist) * step
+		_thrown_return_t = clampf(_thrown_return_t + step / maxf(_thrown_return_arc_len, 0.8), 0.0, 1.0)
+		var p0 := _thrown_return_start
+		var p2 := hand_pos
+		var p1 := (p0 + p2) * 0.5 + _thrown_return_side
+		var omt := 1.0 - _thrown_return_t
+		var bez_pos := p0 * (omt * omt) + p1 * (2.0 * omt * _thrown_return_t) + p2 * (_thrown_return_t * _thrown_return_t)
+		global_position = bez_pos
+		if _thrown_return_t >= 0.995 or global_position.distance_to(hand_pos) <= 0.65:
+			_finish_throw(false)
+			return
 
 	# Spin rapidly in a horizontal plasma disc plane perpendicular to UP
 	_thrown_spin_angle += THROW_SPIN_RAD_S * delta
@@ -2077,6 +2825,9 @@ func _tick_thrown_flight(delta: float) -> void:
 
 	var base := get_blade_base()
 	var tip := get_blade_tip()
+	if _has_prev_sample and delta > 0.0001:
+		_rel_tip_vel = (tip - _prev_tip) / delta
+		_tip_speed = _rel_tip_vel.length()
 	_sample_trail(base, tip, delta)
 	_prev_base = base
 	_prev_tip = tip
@@ -2150,6 +2901,8 @@ func _get_throw_return_target() -> Vector3:
 func _finish_throw(silent: bool) -> void:
 	_thrown_active = false
 	_thrown_returning = false
+	_thrown_apex_timer = 0.0
+	_thrown_homing_target = null
 	_thrown_hit_ids.clear()
 	if _throw_loop_player != null and is_instance_valid(_throw_loop_player):
 		_throw_loop_player.stop()
@@ -2157,9 +2910,10 @@ func _finish_throw(silent: bool) -> void:
 	transform = _thrown_saved_local_xf
 	_has_prev_sample = false
 	if not silent:
-		AudioManager.play_3d("saber_swing_light", _safe_global_position(), -4.5, 0.05, get_swing_pitch() * 1.18)
+		AudioManager.play_3d("saber_swing_light", _safe_global_position(), -1.5, 0.04, get_swing_pitch() * 1.18)
+		_trigger_emissive_boost(1.45, 0.08)
 		if vr_physical_mode and XRManager.is_vr_active():
-			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.55, 0.06, 175.0)
+			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.58, 0.06, 175.0)
 	saber_returned.emit()
 
 
@@ -2167,18 +2921,40 @@ func _finish_throw(silent: bool) -> void:
 # TRAIL & FLICKER
 # ==============================================================================
 
+func _sync_trail_shader_uniforms() -> void:
+	var trail_sm := _trail_material as ShaderMaterial
+	if trail_sm == null:
+		return
+	var energy := 1.0
+	if _evade_counter_boost:
+		energy = 2.1
+	elif _swing_is_unblockable or _swing_kind in ["heavy", "combo_finisher", "delay_cleave", "dash_strike"]:
+		energy = 1.7
+	var dyn_intensity := lerpf(4.2, 6.4, _trail_impact_flash) * lerpf(1.0, 1.28, clampf((energy - 1.0) / 1.1, 0.0, 1.0))
+	trail_sm.set_shader_parameter("intensity", dyn_intensity)
+	trail_sm.set_shader_parameter("impact_flash", _trail_impact_flash)
+	trail_sm.set_shader_parameter("swing_energy", energy)
+	trail_sm.set_shader_parameter("evade_tint_mix", 1.0 if _evade_counter_boost else 0.0)
+	var is_ds_f := 1.0 if _blade_style == "darksaber" else 0.0
+	trail_sm.set_shader_parameter("is_darksaber", is_ds_f)
+
+
+func _append_trail_sample(base: Vector3, tip: Vector3) -> void:
+	_trail_bases.append(base)
+	_trail_tips.append(tip)
+	_trail_times.append(_trail_clock)
+	while _trail_bases.size() > TRAIL_MAX_SAMPLES:
+		_trail_bases.remove_at(0)
+		_trail_tips.remove_at(0)
+		_trail_times.remove_at(0)
+
+
 func _sample_trail(base: Vector3, tip: Vector3, _delta: float) -> void:
 	var fast_flourish := (not vr_physical_mode and _tip_speed >= 4.2)
-	var trail_active := (_swing_active or fast_flourish or (vr_physical_mode and _tip_speed >= 1.2)) and is_ignited
+	var trail_active := (_swing_active or _thrown_active or fast_flourish or (vr_physical_mode and _tip_speed >= 1.2)) and is_ignited
 	if trail_active:
-		_trail_fade = 1.0 if _swing_active else clampf(_tip_speed / 5.5, 0.22, 0.85)
-		_trail_bases.append(base)
-		_trail_tips.append(tip)
-		_trail_times.append(_trail_clock)
-		while _trail_bases.size() > TRAIL_MAX_SAMPLES:
-			_trail_bases.remove_at(0)
-			_trail_tips.remove_at(0)
-			_trail_times.remove_at(0)
+		_trail_fade = 1.0 if (_swing_active or _thrown_active) else clampf(_tip_speed / 5.5, 0.22, 0.85)
+		_append_trail_sample(base, tip)
 	while not _trail_times.is_empty() and (_trail_clock - _trail_times[0]) > TRAIL_FADE_TIME:
 		_trail_bases.remove_at(0)
 		_trail_tips.remove_at(0)
@@ -2187,15 +2963,26 @@ func _sample_trail(base: Vector3, tip: Vector3, _delta: float) -> void:
 		_trail_fade = 0.0
 
 
+## Tangent-clamped cubic Hermite spline: C1 smooth along sweeping arcs without kinking or looping
+## on rapid VR wrist flicks, combo chains, or deflect-cancels!
 func _catmull_rom(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, t: float) -> Vector3:
+	var chord := p2 - p1
+	var max_m := chord.length() * 1.15
+	var m1 := (p2 - p0) * 0.5
+	var m2 := (p3 - p1) * 0.5
+	if max_m > 0.0001:
+		m1 = m1.limit_length(max_m)
+		m2 = m2.limit_length(max_m)
+	else:
+		m1 = Vector3.ZERO
+		m2 = Vector3.ZERO
 	var t2 := t * t
 	var t3 := t2 * t
-	return 0.5 * (
-		(p1 * 2.0) +
-		(-p0 + p2) * t +
-		(p0 * 2.0 - p1 * 5.0 + p2 * 4.0 - p3) * t2 +
-		(-p0 + p1 * 3.0 - p2 * 3.0 + p3) * t3
-	)
+	var h00 := 2.0 * t3 - 3.0 * t2 + 1.0
+	var h10 := t3 - 2.0 * t2 + t
+	var h01 := -2.0 * t3 + 3.0 * t2
+	var h11 := t3 - t2
+	return p1 * h00 + m1 * h10 + p2 * h01 + m2 * h11
 
 
 func _rebuild_trail_mesh() -> void:
@@ -2208,11 +2995,11 @@ func _rebuild_trail_mesh() -> void:
 	var n := bases.size()
 	if n == 0 or not is_ignited:
 		return
-	var use_live := _swing_active or (not vr_physical_mode and _tip_speed >= 4.2) or (vr_physical_mode and _tip_speed >= 1.2)
+	var use_live := _swing_active or _thrown_active or (not vr_physical_mode and _tip_speed >= 4.2) or (vr_physical_mode and _tip_speed >= 1.2)
 	var total := n + (1 if use_live else 0)
 	if total < 2:
 		return
-	var alpha_scale := 1.0 if _swing_active else clampf(_tip_speed / 5.5, 0.24, 0.85)
+	var alpha_scale := 1.0 if (_swing_active or _thrown_active) else clampf(_tip_speed / 5.5, 0.24, 0.85)
 	var pts_b: Array[Vector3] = []
 	var pts_t: Array[Vector3] = []
 	var pts_age: Array[float] = []
@@ -2271,7 +3058,8 @@ func _update_flicker(delta: float) -> void:
 			face_rim_light.light_energy = 0.28 * _ignition * f
 	if emitter_flare != null and is_instance_valid(emitter_flare) and emitter_flare.visible:
 		var ef := 1.0 + sin(_flicker_time * 43.0) * (0.18 if _blade_style == "unstable" else 0.06)
-		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition) * ef
+		var unblock_scale := lerpf(1.0, 2.15, _unblockable_glow)
+		emitter_flare.scale = Vector3.ONE * lerpf(0.4, 1.0, _ignition) * ef * unblock_scale
 	var base_hum_pitch := float(_acoustic_profile.get("hum_pitch", 1.0))
 	if _blade_style == "darksaber":
 		base_hum_pitch *= 0.84
@@ -2279,17 +3067,41 @@ func _update_flicker(delta: float) -> void:
 		base_hum_pitch *= 0.94
 	elif _blade_style == "high_republic":
 		base_hum_pitch *= 1.03
+
+	# Smooth body-isolated tip speed & signed camera-relative Doppler pitch shift!
+	var target_spd := minf(_tip_speed, 16.0)
+	var spd_rate := 12.0 if target_spd > _hum_speed_smooth else 7.5
+	_hum_speed_smooth = lerpf(_hum_speed_smooth, target_spd, 1.0 - exp(-spd_rate * delta))
+
+	var radial_doppler := 0.0
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam != null and is_instance_valid(cam):
+		var tip_w := get_blade_tip()
+		var to_cam := cam.global_position - tip_w
+		if to_cam.length_squared() > 0.0001:
+			var dir_to_cam := to_cam.normalized()
+			radial_doppler = clampf(_rel_tip_vel.dot(dir_to_cam) / 36.0, -0.14, 0.18)
+	_doppler_smooth = lerpf(_doppler_smooth, radial_doppler, 1.0 - exp(-14.0 * delta))
+	var swing_k := clampf((_hum_speed_smooth - 1.35) / 8.5, 0.0, 1.0)
+
 	if _hum_player != null and _hum_player.playing:
-		# Smooth tip speed so 1-frame animation transitions never cause sudden pitch chirps/blips.
-		_hum_speed_smooth = lerpf(_hum_speed_smooth, minf(_tip_speed, 12.0), 1.0 - exp(-9.0 * delta))
-		var doppler := clampf(_hum_speed_smooth / 55.0, 0.0, 0.16)
-		_hum_player.pitch_scale = base_hum_pitch * (1.0 + doppler)
-		_hum_player.volume_db = -15.0 + clampf(_hum_speed_smooth / 8.0, 0.0, 4.5)
+		var hum_mod := swing_k * 0.22 + _doppler_smooth
+		_hum_player.pitch_scale = clampf(base_hum_pitch * (1.0 + hum_mod), 0.55, 1.65)
+		_hum_player.volume_db = -15.0 + clampf(swing_k * 4.8, 0.0, 4.8)
 		if _hum_overtone_player != null and _hum_overtone_player.playing:
 			var ov_pitch := float(_acoustic_profile.get("overtone_pitch", 1.0))
-			_hum_overtone_player.pitch_scale = ov_pitch * (1.0 + doppler * 0.85)
+			_hum_overtone_player.pitch_scale = clampf(ov_pitch * (1.0 + hum_mod * 0.85), 0.55, 1.65)
 		if _unstable_crackle_player != null and _unstable_crackle_player.playing:
-			_unstable_crackle_player.pitch_scale = base_hum_pitch * (1.0 + doppler * 1.15)
+			_unstable_crackle_player.pitch_scale = clampf(base_hum_pitch * (1.0 + hum_mod * 1.15), 0.55, 1.65)
+	if _whoosh_player != null and _whoosh_player.playing:
+		var whoosh_env := pow(swing_k, 1.25)
+		var peak_db := -12.5 if _whoosh_is_fallback else -4.5
+		_whoosh_player.volume_db = lerpf(-46.0, peak_db, whoosh_env)
+		var whoosh_pitch := get_swing_pitch() * (0.84 + swing_k * 0.34 + _doppler_smooth)
+		if _whoosh_is_fallback:
+			whoosh_pitch *= 0.86
+		_whoosh_player.pitch_scale = clampf(whoosh_pitch, 0.48, 1.55)
 
 
 # ==============================================================================

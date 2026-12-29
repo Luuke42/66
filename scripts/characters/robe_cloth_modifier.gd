@@ -17,6 +17,7 @@ extends SkeletonModifier3D
 ## both live AnimationPlayer combat poses and active PhysicalBoneSimulator3D ragdolls.
 
 const GROUP_NAME := "robe_cloth_modifiers"
+const CLOTH_SHADER_V2_PATH := "res://assets/shaders/jedi_robe_cloth.gdshader"
 const CLOTH_SHADER_PATH := "res://shaders/jedi_robe_cloth.gdshader"
 const CLOTH_SHADER_BACKCULLED_PATH := "res://shaders/jedi_robe_cloth_backculled.gdshader"
 const BASE_MAT_META_PREFIX := "o66_cloth_base_mat_"
@@ -141,6 +142,8 @@ const SHIN_RADIUS := 0.112
 const PELVIS_RADIUS := 0.160
 const CHEST_RADIUS := 0.168
 const FLOOR_CLEARANCE := 0.085
+const AIRBORNE_FLOOR_RAY_DEPTH := 12.0
+const WALL_PLANE_CLEARANCE := 0.08
 const TELEPORT_SNAP_DIST := 1.8
 const WORLD_FLOOR_MASK := 1
 const SLEEVE_PENDULUM_LEN := 0.18
@@ -182,6 +185,7 @@ var _shader_backculled: Shader = null
 var _initialized: bool = false
 var _last_hips_world: Vector3 = Vector3.ZERO
 var _last_hips_fwd: Vector3 = Vector3.FORWARD
+var _last_hips_quat: Quaternion = Quaternion.IDENTITY
 var _hips_vel_smooth: Vector3 = Vector3.ZERO
 var _hips_ang_smooth: float = 0.0
 var _updraft_smooth: float = 0.0
@@ -196,7 +200,18 @@ var _sleeve_lag_mag: float = 0.0
 var _min_capsule_clearance: float = 0.05
 var _floor_ray_cd: float = 0.0
 var _cached_floor_y: float = 0.0
+var _was_airborne_floor: bool = false
+var _floor_ray_q: PhysicsRayQueryParameters3D = null
 var _rng_seed: float = 0.0
+
+# v2.0.0 AAA — Wall-Plane Cloth Collision for Jedi Wall-Runs (Temple pillars & Venator corridors)
+var _wall_plane_active: bool = false
+var _wall_plane_pos: Vector3 = Vector3.ZERO
+var _wall_plane_normal: Vector3 = Vector3.UP
+var _eff_wall_active: bool = false
+var _eff_wall_pos: Vector3 = Vector3.ZERO
+var _eff_wall_normal: Vector3 = Vector3.UP
+var _min_wall_plane_dist: float = 99.0
 
 
 func _enter_tree() -> void:
@@ -315,8 +330,11 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 	var hem_y := float(_preset.get("hem_y", 0.14))
 
 	if enable_shader:
-		if _shader == null and ResourceLoader.exists(CLOTH_SHADER_PATH):
-			_shader = load(CLOTH_SHADER_PATH) as Shader
+		if _shader == null:
+			if ResourceLoader.exists(CLOTH_SHADER_V2_PATH):
+				_shader = load(CLOTH_SHADER_V2_PATH) as Shader
+			elif ResourceLoader.exists(CLOTH_SHADER_PATH):
+				_shader = load(CLOTH_SHADER_PATH) as Shader
 		if _shader_backculled == null and ResourceLoader.exists(CLOTH_SHADER_BACKCULLED_PATH):
 			_shader_backculled = load(CLOTH_SHADER_BACKCULLED_PATH) as Shader
 
@@ -489,6 +507,61 @@ func get_cloth_materials() -> Array[ShaderMaterial]:
 	return _cloth_materials
 
 
+## v2.0.0 AAA: Sets the world-space wall collision plane during Jedi Wall-Runs so robes billow cleanly away
+## from Temple pillars & Venator corridor walls (`dot(p - wall_pos, wall_normal) >= 0.08`).
+func set_wall_run_plane(p_active: bool, wall_pos: Vector3 = Vector3.ZERO, wall_normal: Vector3 = Vector3.UP) -> void:
+	if not p_active or not wall_pos.is_finite() or not wall_normal.is_finite() or wall_normal.length_squared() < 0.0001:
+		_wall_plane_active = false
+		_wall_plane_pos = Vector3.ZERO
+		_wall_plane_normal = Vector3.UP
+		return
+	_wall_plane_active = true
+	_wall_plane_pos = wall_pos
+	_wall_plane_normal = wall_normal.normalized()
+
+
+## Alias called by JediController._set_cloth_wall_plane().
+func set_wall_plane(p_active: bool, point_world: Vector3 = Vector3.ZERO, normal_world: Vector3 = Vector3.UP) -> void:
+	set_wall_run_plane(p_active, point_world, normal_world)
+
+
+func get_wall_plane_state() -> Dictionary:
+	return {
+		"active": _eff_wall_active,
+		"pos": _eff_wall_pos,
+		"normal": _eff_wall_normal,
+		"min_wall_dist": _min_wall_plane_dist,
+	}
+
+
+func get_last_sampled_floor_y() -> float:
+	return _cached_floor_y
+
+
+func _resolve_effective_wall_plane() -> void:
+	if _wall_plane_active:
+		_eff_wall_active = true
+		_eff_wall_pos = _wall_plane_pos
+		_eff_wall_normal = _wall_plane_normal
+		return
+	# Safe fallback: inspect owner_body wall-run state automatically if set_wall_run_plane() wasn't invoked
+	if owner_body != null and is_instance_valid(owner_body):
+		if owner_body.has_method("get_state_name") and String(owner_body.call("get_state_name")) == "wall_run":
+			var wp_v: Variant = owner_body.get("_wall_run_contact")
+			var wn_v: Variant = owner_body.get("_wall_run_normal")
+			if wp_v is Vector3 and wn_v is Vector3:
+				var wn := wn_v as Vector3
+				var wp := wp_v as Vector3
+				if wp.is_finite() and wn.is_finite() and wn.length_squared() > 0.0001:
+					_eff_wall_active = true
+					_eff_wall_pos = wp
+					_eff_wall_normal = wn.normalized()
+					return
+	_eff_wall_active = false
+	_eff_wall_pos = Vector3.ZERO
+	_eff_wall_normal = Vector3.UP
+
+
 func get_min_capsule_clearance() -> float:
 	return _min_capsule_clearance
 
@@ -498,11 +571,17 @@ func reset_simulation() -> void:
 	_gust_vel = Vector3.ZERO
 	_hips_vel_smooth = Vector3.ZERO
 	_hips_ang_smooth = 0.0
+	_last_hips_quat = Quaternion.IDENTITY
 	_updraft_smooth = 0.0
 	_max_deflection_deg = 0.0
 	_max_bend_mag = 0.0
 	_sleeve_lag_mag = 0.0
 	_min_capsule_clearance = 0.05
+	_was_airborne_floor = false
+	_floor_ray_cd = 0.0
+	_wall_plane_active = false
+	_eff_wall_active = false
+	_min_wall_plane_dist = 99.0
 
 
 # ==============================================================================
@@ -535,13 +614,16 @@ func _process_modification_with_delta(delta: float) -> void:
 	hips_left = hips_left.normalized() if hips_left.length_squared() > 0.0001 else Vector3.RIGHT
 
 	var floor_y := _sample_floor_y(hips_world, dt)
+	_resolve_effective_wall_plane()
 	var body_capsules := _gather_body_capsules(skel, skel_xf)
+	var hips_quat := hips_basis_world.get_rotation_quaternion().normalized()
 
 	if not _initialized or hips_world.distance_to(_last_hips_world) > TELEPORT_SNAP_DIST:
 		_snap_particles(skel, skel_xf)
 		_enforce_all_panels_clearance(body_capsules, floor_y)
 		_last_hips_world = hips_world
 		_last_hips_fwd = hips_fwd
+		_last_hips_quat = hips_quat
 		_hips_vel_smooth = Vector3.ZERO
 		_hips_ang_smooth = 0.0
 		_updraft_smooth = 0.0
@@ -556,9 +638,11 @@ func _process_modification_with_delta(delta: float) -> void:
 			inst_vel = inst_vel.lerp(cb_vel, 0.55)
 	_hips_vel_smooth = _hips_vel_smooth.lerp(inst_vel.limit_length(32.0), 1.0 - exp(-11.0 * dt))
 
+	# Full 3D angular flare (captures yaw spins, wall-run banks, Jedi flips & Precision Evade slips!)
+	var ang_delta_3d := _last_hips_quat.angle_to(hips_quat)
 	var yaw_delta := _last_hips_fwd.signed_angle_to(hips_fwd, Vector3.UP)
-	var hips_ang_speed := clampf(yaw_delta / dt, -20.0, 20.0)
-	_hips_ang_smooth = lerpf(_hips_ang_smooth, absf(hips_ang_speed), 1.0 - exp(-10.0 * dt))
+	var hips_ang_speed := clampf(maxf(ang_delta_3d, absf(yaw_delta)) / dt, 0.0, 20.0)
+	_hips_ang_smooth = lerpf(_hips_ang_smooth, hips_ang_speed, 1.0 - exp(-10.0 * dt))
 
 	# Freefall / Force-Jump descent updraft parachutes robes outward & upward dramatically.
 	var target_updraft := clampf(-_hips_vel_smooth.y / 10.5, 0.0, 1.0)
@@ -566,6 +650,7 @@ func _process_modification_with_delta(delta: float) -> void:
 
 	_last_hips_world = hips_world
 	_last_hips_fwd = hips_fwd
+	_last_hips_quat = hips_quat
 
 	# Live leg stride kinematics so open front lapels part around lifting knees and back cape clears trailing heels!
 	var l_knee_fwd := 0.0
@@ -702,9 +787,11 @@ func _process_modification_with_delta(delta: float) -> void:
 
 			var spring_mid := (rest_mid_world - cur_mid) * stiffness
 			var spring_hem := (rest_hem_world - cur_hem) * hem_stiffness
+			var wall_billow_mid := _eff_wall_normal * 4.2 if _eff_wall_active else Vector3.ZERO
+			var wall_billow_hem := _eff_wall_normal * 6.8 if _eff_wall_active else Vector3.ZERO
 
-			var accel_mid := GRAVITY + spring_mid + aero_mid + spin_mid + updraft_mid + leg_part_accel
-			var accel_hem := GRAVITY + spring_hem + aero_hem + spin_hem + updraft_hem + leg_part_accel * 1.15
+			var accel_mid := GRAVITY + spring_mid + aero_mid + spin_mid + updraft_mid + leg_part_accel + wall_billow_mid
+			var accel_hem := GRAVITY + spring_hem + aero_hem + spin_hem + updraft_hem + leg_part_accel * 1.15 + wall_billow_hem
 
 			var next_mid := cur_mid + (cur_mid - prev_mid) * damp_mid + accel_mid * sub_dt2
 			var next_hem := cur_hem + (cur_hem - prev_hem) * damp_hem + accel_hem * sub_dt2
@@ -766,11 +853,14 @@ func _process_modification_with_delta(delta: float) -> void:
 					if fh < min_fwd_h:
 						next_hem += hips_fwd * (min_fwd_h - fh) * 0.68
 
-				# 5. Floor clearance
+				# 5. Floor clearance & Jedi Wall-Run wall-plane push-out
 				if next_mid.y < floor_y + FLOOR_CLEARANCE + 0.08:
 					next_mid.y = floor_y + FLOOR_CLEARANCE + 0.08
 				if next_hem.y < floor_y + FLOOR_CLEARANCE:
 					next_hem.y = floor_y + FLOOR_CLEARANCE
+				if _eff_wall_active:
+					next_mid = _push_out_of_wall_plane(next_mid, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
+					next_hem = _push_out_of_wall_plane(next_hem, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
 
 			# Final cone clamp on upper segment (head -> mid)
 			var d_up := next_mid - head_world
@@ -809,6 +899,9 @@ func _process_modification_with_delta(delta: float) -> void:
 			)
 			next_mid = _push_point_out_of_body(next_mid, body_capsules, 1.00, final_pref)
 			next_hem = _push_point_out_of_body(next_hem, body_capsules, 1.04, final_pref)
+			if _eff_wall_active:
+				next_mid = _push_out_of_wall_plane(next_mid, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
+				next_hem = _push_out_of_wall_plane(next_hem, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
 			if next_mid.y < floor_y + FLOOR_CLEARANCE + 0.06:
 				next_mid.y = floor_y + FLOOR_CLEARANCE + 0.06
 			if next_hem.y < floor_y + FLOOR_CLEARANCE:
@@ -849,23 +942,34 @@ func _process_modification_with_delta(delta: float) -> void:
 					var corr_h := (d_h / dist_h) * ((dist_h - target_h) * 0.40)
 					bl["hem_pos"] = hem_l + corr_h
 					br["hem_pos"] = hem_r - corr_h
-			# Re-enforce capsule clearance after lateral back-cape cohesion!
+			# Re-enforce capsule & wall-plane clearance after lateral back-cape cohesion!
 			bl["mid_pos"] = _push_point_out_of_body(bl["mid_pos"], body_capsules, 1.00, (-hips_fwd * 0.88 + hips_left * 0.42).normalized())
 			br["mid_pos"] = _push_point_out_of_body(br["mid_pos"], body_capsules, 1.00, (-hips_fwd * 0.88 - hips_left * 0.42).normalized())
 			bl["hem_pos"] = _push_point_out_of_body(bl["hem_pos"], body_capsules, 1.04, (-hips_fwd * 0.88 + hips_left * 0.42).normalized())
 			br["hem_pos"] = _push_point_out_of_body(br["hem_pos"], body_capsules, 1.04, (-hips_fwd * 0.88 - hips_left * 0.42).normalized())
+			if _eff_wall_active:
+				bl["mid_pos"] = _push_out_of_wall_plane(bl["mid_pos"] as Vector3, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
+				br["mid_pos"] = _push_out_of_wall_plane(br["mid_pos"] as Vector3, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
+				bl["hem_pos"] = _push_out_of_wall_plane(bl["hem_pos"] as Vector3, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
+				br["hem_pos"] = _push_out_of_wall_plane(br["hem_pos"] as Vector3, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
 			_panels[_back_l_i] = bl
 			_panels[_back_r_i] = br
 
-	# Measure post-solve minimum capsule clearance across all cloth particles for verification/telemetry.
+	# Measure post-solve minimum capsule & wall-plane clearance across all cloth particles for telemetry.
 	var min_clr := 99.0
+	var min_wall_d := 99.0
 	for p in _panels:
 		for pt: Vector3 in [p["mid_pos"], p["hem_pos"]]:
 			for cap in body_capsules:
 				var sd := _signed_dist_to_capsule(pt, cap["a"], cap["b"], cap["r"])
 				if sd < min_clr:
 					min_clr = sd
+			if _eff_wall_active:
+				var wd := (pt - _eff_wall_pos).dot(_eff_wall_normal)
+				if wd < min_wall_d:
+					min_wall_d = wd
 	_min_capsule_clearance = min_clr if min_clr < 50.0 else 0.05
+	_min_wall_plane_dist = min_wall_d if _eff_wall_active else 99.0
 
 	# Apply final bone rotations & extract live skeleton-local secondary curvature vectors for Layer 2 shader.
 	for i in _panels.size():
@@ -887,6 +991,10 @@ func _process_modification_with_delta(delta: float) -> void:
 		# Secondary bend = actual curved hem position minus straight-plank bone extrapolation!
 		var linear_hem_world := head_world + up_dir * panel_len
 		var bend_world := hem_pos - linear_hem_world
+		if _eff_wall_active:
+			var projected_hem := linear_hem_world + bend_world
+			var pushed_hem := _push_out_of_wall_plane(projected_hem, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
+			bend_world = pushed_hem - linear_hem_world
 		var bend_local := (inv_skel_basis * bend_world).limit_length(max_bend_m)
 		if not bend_local.is_finite():
 			bend_local = Vector3.ZERO
@@ -945,6 +1053,8 @@ func _step_one_sleeve(skel: Skeleton3D, skel_xf: Transform3D, inv_skel_basis: Ba
 	if d.length_squared() < 0.00001 or not d.is_finite():
 		d = Vector3.DOWN * SLEEVE_PENDULUM_LEN
 	nxt = anchor + d.normalized() * SLEEVE_PENDULUM_LEN
+	if _eff_wall_active:
+		nxt = _push_out_of_wall_plane(nxt, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
 	st["prev_pos"] = cur
 	st["pos"] = nxt
 	st["last_anchor"] = anchor
@@ -988,6 +1098,9 @@ func _enforce_all_panels_clearance(body_capsules: Array[Dictionary], floor_y: fl
 		var p: Dictionary = _panels[i]
 		var mid: Vector3 = _push_point_out_of_body(p["mid_pos"], body_capsules, 1.00, Vector3.ZERO)
 		var hem: Vector3 = _push_point_out_of_body(p["hem_pos"], body_capsules, 1.04, Vector3.ZERO)
+		if _eff_wall_active:
+			mid = _push_out_of_wall_plane(mid, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
+			hem = _push_out_of_wall_plane(hem, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
 		if mid.y < floor_y + FLOOR_CLEARANCE + 0.06:
 			mid.y = floor_y + FLOOR_CLEARANCE + 0.06
 		if hem.y < floor_y + FLOOR_CLEARANCE:
@@ -1015,25 +1128,49 @@ func _snap_one_sleeve(skel: Skeleton3D, skel_xf: Transform3D, fore_idx: int, han
 
 
 func _sample_floor_y(hips_world: Vector3, dt: float) -> float:
+	var is_ragdolling := false
 	if owner_body != null and is_instance_valid(owner_body):
-		var is_ragdolling := owner_body.has_method("is_ragdoll_active") and bool(owner_body.call("is_ragdoll_active"))
-		if not is_ragdolling and owner_body is CharacterBody3D:
+		is_ragdolling = owner_body.has_method("is_ragdoll_active") and owner_body.call("is_ragdoll_active") == true
+		# Only shortcut to owner_body.global_position.y when truly grounded on a floor; when airborne
+		# (Force Jump, Double-Jump, Wall-Run, Air Dash, Plunge Slam), raycast down ~12 m so robes trail
+		# naturally below the Jedi's boots instead of bunching on an invisible mid-air shelf!
+		if not is_ragdolling and owner_body is CharacterBody3D and (owner_body as CharacterBody3D).is_on_floor():
 			_cached_floor_y = owner_body.global_position.y
+			_was_airborne_floor = false
+			_floor_ray_cd = 0.0
 			return _cached_floor_y
+	if not _was_airborne_floor:
+		_was_airborne_floor = true
+		_floor_ray_cd = 0.0
 	_floor_ray_cd -= dt
 	if _floor_ray_cd <= 0.0 and is_inside_tree():
-		_floor_ray_cd = 0.10
+		_floor_ray_cd = 0.06
 		var world := get_world_3d()
 		if world != null and world.direct_space_state != null:
-			var from := hips_world + Vector3.UP * 0.25
-			var to := hips_world + Vector3.DOWN * 2.4
-			var q := PhysicsRayQueryParameters3D.create(from, to, WORLD_FLOOR_MASK)
-			var hit := world.direct_space_state.intersect_ray(q)
+			if _floor_ray_q == null:
+				_floor_ray_q = PhysicsRayQueryParameters3D.new()
+				_floor_ray_q.collision_mask = WORLD_FLOOR_MASK
+				_floor_ray_q.collide_with_areas = false
+				_floor_ray_q.collide_with_bodies = true
+			_floor_ray_q.from = hips_world + Vector3.UP * 0.25
+			_floor_ray_q.to = hips_world + Vector3.DOWN * AIRBORNE_FLOOR_RAY_DEPTH
+			if owner_body is CollisionObject3D:
+				_floor_ray_q.exclude = [(owner_body as CollisionObject3D).get_rid()]
+			else:
+				_floor_ray_q.exclude = []
+			var hit := world.direct_space_state.intersect_ray(_floor_ray_q)
 			if not hit.is_empty():
-				_cached_floor_y = float(hit["position"].y)
+				_cached_floor_y = float((hit["position"] as Vector3).y)
 				return _cached_floor_y
-		_cached_floor_y = hips_world.y - 1.05
+		_cached_floor_y = hips_world.y - (1.05 if is_ragdolling else AIRBORNE_FLOOR_RAY_DEPTH)
 	return _cached_floor_y
+
+
+static func _push_out_of_wall_plane(point: Vector3, wall_pos: Vector3, wall_normal: Vector3, clearance: float = WALL_PLANE_CLEARANCE) -> Vector3:
+	var signed_d := (point - wall_pos).dot(wall_normal)
+	if signed_d < clearance:
+		return point + wall_normal * (clearance - signed_d)
+	return point
 
 
 func _gather_body_capsules(skel: Skeleton3D, skel_xf: Transform3D) -> Array[Dictionary]:
@@ -1119,7 +1256,8 @@ func _update_shader_uniforms(skel: Skeleton3D, skel_xf: Transform3D, inv_basis: 
 	if _cloth_materials.is_empty():
 		return
 	var local_vel := (inv_basis * _hips_vel_smooth).limit_length(16.0)
-	var local_gust := (inv_basis * _gust_vel).limit_length(18.0)
+	var wall_gust_bias := _eff_wall_normal * 6.5 if _eff_wall_active else Vector3.ZERO
+	var local_gust := (inv_basis * (_gust_vel + wall_gust_bias)).limit_length(18.0)
 	var speed := _hips_vel_smooth.length() + _gust_vel.length() * 0.65
 	var amp := clampf(0.007 + speed * 0.0042, 0.007, 0.048)
 	_cloth_phase += dt * (1.15 + clampf(speed * 0.22, 0.0, 3.2))
@@ -1187,13 +1325,24 @@ func _update_shader_uniforms(skel: Skeleton3D, skel_xf: Transform3D, inv_basis: 
 		cap_rl_a = Vector4(a.x, a.y, a.z, shin_r)
 		cap_rl_b = b
 
-	var floor_local_y := (skel_xf.affine_inverse() * Vector3(skel_xf.origin.x, floor_y_world + 0.04, skel_xf.origin.z)).y
+	var skel_inv := skel_xf.affine_inverse()
+	var floor_local_y := (skel_inv * Vector3(skel_xf.origin.x, floor_y_world + 0.04, skel_xf.origin.z)).y
+	var wall_plane_active_f := 1.0 if _eff_wall_active else 0.0
+	var wall_plane_local := Vector4(1.0, 0.0, 0.0, -99.0)
+	if _eff_wall_active:
+		var wn_loc := (inv_basis * _eff_wall_normal).normalized()
+		var wp_loc := skel_inv * _eff_wall_pos
+		if wn_loc.is_finite() and wp_loc.is_finite() and wn_loc.length_squared() > 0.0001:
+			wall_plane_local = Vector4(wn_loc.x, wn_loc.y, wn_loc.z, wp_loc.dot(wn_loc))
+	var wind_flow := -local_vel + local_gust
+	var wind_dir_local := wind_flow.normalized() if wind_flow.length_squared() > 0.01 else Vector3(0.0, 0.0, -1.0)
 
 	for smat in _cloth_materials:
 		if smat == null or not is_instance_valid(smat):
 			continue
 		smat.set_shader_parameter("u_cloth_local_vel", local_vel)
 		smat.set_shader_parameter("u_cloth_gust", local_gust)
+		smat.set_shader_parameter("u_wind_dir_local", wind_dir_local)
 		smat.set_shader_parameter("u_cloth_flutter_amp", amp)
 		smat.set_shader_parameter("u_cloth_time", _cloth_phase + _rng_seed * 0.1)
 		smat.set_shader_parameter("u_bend_back_l", bend_bl)
@@ -1210,6 +1359,8 @@ func _update_shader_uniforms(skel: Skeleton3D, skel_xf: Transform3D, inv_basis: 
 		smat.set_shader_parameter("u_hips_left_local", hips_left_local)
 		smat.set_shader_parameter("u_hips_fwd_local", hips_fwd_local)
 		smat.set_shader_parameter("u_floor_local_y", floor_local_y)
+		smat.set_shader_parameter("u_wall_plane_active", wall_plane_active_f)
+		smat.set_shader_parameter("u_wall_plane", wall_plane_local)
 		smat.set_shader_parameter("u_cap_pelvis_a", cap_pelvis_a)
 		smat.set_shader_parameter("u_cap_pelvis_b", cap_pelvis_b)
 		smat.set_shader_parameter("u_cap_chest_a", cap_chest_a)

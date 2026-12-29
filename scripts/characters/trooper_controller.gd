@@ -36,6 +36,7 @@ signal weapon_switched(weapon_id: String)
 signal weapon_overheated(weapon_id: String)
 signal weapon_cooled(weapon_id: String, result: String)
 signal hit_confirmed(is_headshot: bool, is_kill: bool)
+signal hit_feedback(hit_kind: String, is_headshot: bool, is_kill: bool)
 signal grenade_thrown(detonator: Node3D)
 signal scan_pulse_triggered(revealed_count: int)
 
@@ -48,6 +49,23 @@ const BOLT_SCENE_PATH := "res://scenes/combat/blaster_bolt.tscn"
 const CLONE_MODEL_NODE_NAME := "Clone501st"
 const DEFAULT_SKIN_ID := "standard_501st"
 const BattleDirectorScript := preload("res://scripts/ai/battle_director.gd")
+const BLAST_RING_SHADER_PATH := "res://assets/shaders/tactical_blast_ring.gdshader"
+const TROOPER_MAX_ARMOR := 60.0
+const TROOPER_ARMOR_REGEN_DELAY := 6.5
+const TROOPER_ARMOR_REGEN_RATE := 8.0
+const ROLL_IFRAMES_SEC := 0.28
+const COVER_HOLD_C2C_SEC := 0.22
+const TROOPER_NET_FLAG_IN_COVER := 16384
+const TROOPER_NET_FLAG_COVER_HIGH := 32768
+const TROOPER_NET_FLAG_COVER_PEEK_L := 65536
+const TROOPER_NET_FLAG_COVER_PEEK_R := 131072
+const TROOPER_NET_FLAG_COVER_PEEK_TOP := 262144
+const TROOPER_NET_FLAG_COVER_DASH := 524288
+const ARMOR_SCORCH_BONES := [
+	"Spine2", "Spine1", "Head",
+	"LeftArm", "RightArm", "LeftForeArm", "RightForeArm",
+	"LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg",
+]
 
 ## Accepted key aliases for per-material texture overrides in skin entries.
 const SKIN_TEXTURE_SLOT_ALIASES := {
@@ -192,6 +210,12 @@ static var _weapons_manifest_loaded: bool = false
 static var _vent_steam_tex: ImageTexture = null
 static var _fpv_undersuit_mat: StandardMaterial3D = null
 static var _fpv_elbow_armor_mat: StandardMaterial3D = null
+static var _muzzle_star_mesh: ArrayMesh = null
+static var _muzzle_star_shader: Shader = null
+static var _vent_slat_mesh: ArrayMesh = null
+static var _grenade_arc_shader: Shader = null
+static var _blast_ring_shader: Shader = null
+static var _blast_ring_quad: QuadMesh = null
 
 var cover_system: CoverSystem = null
 var climb_vault: ClimbVaultSystem = null
@@ -239,7 +263,7 @@ var _muzzle: Marker3D = null
 var _flashlight: SpotLight3D = null
 var _muzzle_flash: OmniLight3D = null
 var _muzzle_flash_mesh: MeshInstance3D = null
-var _muzzle_flash_mat: StandardMaterial3D = null
+var _muzzle_flash_mat: ShaderMaterial = null
 var _thermal_glow: OmniLight3D = null
 var _thermal_vent_mesh: MeshInstance3D = null
 var _thermal_vent_mat: StandardMaterial3D = null
@@ -282,6 +306,7 @@ var _fpv_prev_yaw: float = 0.0
 var _fpv_prev_pitch: float = 0.0
 var _fpv_has_prev_look: bool = false
 var _kick: float = 0.0
+var _kick_vel: float = 0.0
 var _muzzle_flash_t: float = 0.0
 var _blind_fire_t: float = 0.0
 var _want_fire: bool = false
@@ -341,6 +366,43 @@ var _visor_rain_layer: CanvasLayer = null
 var _visor_rain_mat: ShaderMaterial = null
 var _visor_rain_amount: float = 0.0
 
+# v2.0.0 Wave B3 — Division Armor Rim Flash, Cover-to-Cover 3D HUD, Shoulder Swap & Parabolic Grenade Arc
+var last_confirmed_hit_kind: String = ""
+var _armor_hit_rim_flash: float = 0.0
+var _armor_hit_rim_color: Color = Color(0.45, 0.84, 1.0)
+var _armor_regen_delay: float = 0.0
+var _cover_hud_3d: DivisionCoverHud3D = null
+var _near_cover_preview: Dictionary = {}
+var _near_cover_probe_accum: float = 0.0
+var _c2c_candidate: Dictionary = {}
+var _c2c_candidate_path: PackedVector3Array = PackedVector3Array()
+var _c2c_probe_accum: float = 0.0
+var _cover_hold_down: bool = false
+var _cover_hold_t: float = 0.0
+var _cover_hold_consumed: bool = false
+var _cover_hold_source: String = ""
+var _cover_saved_shoulder: float = 1.0
+var _cover_had_saved_shoulder: bool = false
+var _updating_cover_camera_framing: bool = false
+var _c2c_was_sliding: bool = false
+var _vault_preserved_sprint: bool = false
+var _tpv_left_shoulder_blend: float = 0.0
+var _remote_cover_high: bool = false
+var _remote_cover_peek: String = "none"
+var _remote_cover_dashing: bool = false
+var _grenade_aiming: bool = false
+var _grenade_aim_origin: Vector3 = Vector3.ZERO
+var _grenade_aim_vel: Vector3 = Vector3.ZERO
+var _grenade_arc_root: Node3D = null
+var _grenade_arc_mesh: ImmediateMesh = null
+var _grenade_arc_inst: MeshInstance3D = null
+var _grenade_arc_mat: ShaderMaterial = null
+var _grenade_ring_inst: MeshInstance3D = null
+var _grenade_ring_mat: ShaderMaterial = null
+var _grenade_ring_fallback_mat: StandardMaterial3D = null
+var _grenade_preview_enemy_count: int = 0
+var _panic_stumble_t: float = 0.0
+
 
 # =============================================================================
 # Setup
@@ -354,6 +416,7 @@ func _ready() -> void:
 		paths.append(ANIM_LIB_PATH)
 		animation_library_paths = paths
 	super()
+	_init_trooper_armor()
 	for g in ["trooper", "troopers", "character", "characters"]:
 		if not is_in_group(g):
 			add_to_group(g)
@@ -833,9 +896,75 @@ func _setup_systems() -> void:
 		add_child(climb_vault)
 	cover_system.cover_entered.connect(_on_cover_entered)
 	cover_system.cover_exited.connect(_on_cover_exited)
+	if cover_system.has_signal("cover_dash_started") and not cover_system.is_connected("cover_dash_started", _on_cover_dash_started):
+		cover_system.connect("cover_dash_started", _on_cover_dash_started)
+	if cover_system.has_signal("cover_dash_finished") and not cover_system.is_connected("cover_dash_finished", _on_cover_dash_finished):
+		cover_system.connect("cover_dash_finished", _on_cover_dash_finished)
 	climb_vault.action_started.connect(_on_climb_vault_started)
 	climb_vault.action_finished.connect(_on_climb_vault_finished)
 	_configure_trooper_camera()
+	_ensure_cover_hud_3d()
+
+
+func _init_trooper_armor() -> void:
+	if "max_armor" in self:
+		set("max_armor", TROOPER_MAX_ARMOR)
+	if "armor" in self:
+		set("armor", TROOPER_MAX_ARMOR)
+	if "armor_cracked" in self:
+		set("armor_cracked", false)
+	if has_signal("armor_changed"):
+		emit_signal("armor_changed", TROOPER_MAX_ARMOR, TROOPER_MAX_ARMOR)
+
+
+## Resets Trooper combat, armor, heat, cover & tactical ability state cleanly (used on respawn / arena reset).
+func reset_state() -> void:
+	super()
+	_init_trooper_armor()
+	stun_timer = 0.0
+	invulnerable_timer = 0.0
+	_interrupt_actions()
+	_cancel_grenade_aim()
+	_set_aiming(false)
+	_want_fire = false
+	_init_weapon_heat_states()
+	_roll_charges = ROLL_MAX_CHARGES
+	_roll_recharge_t = 0.0
+	_roll_cd = 0.0
+	_hop_cd = 0.0
+	_slide_cd = 0.0
+	_grenade_cd = 0.0
+	_scan_cd = 0.0
+	_crosshair_bloom = 0.0
+	_hp_regen_delay = 0.0
+	armor_regen_delay = 0.0
+	_armor_regen_delay = 0.0
+	_armor_hit_rim_flash = 0.0
+	_armor_scorches.clear()
+	_panic_stumble_t = 0.0
+	_kick = 0.0
+	_kick_vel = 0.0
+	_update_armor_hit_rim_shader(true)
+
+
+## Respawns Trooper at optional spawn position with full health & 3 plastoid armor plates (60 armor).
+func respawn(spawn_pos: Vector3 = Vector3.INF) -> void:
+	if spawn_pos.is_finite():
+		global_position = spawn_pos
+	velocity = Vector3.ZERO
+	reset_state()
+
+
+func _ensure_cover_hud_3d() -> void:
+	if not _has_local_input() or vr_rig != null or XRManager.is_vr_active():
+		if _cover_hud_3d != null and is_instance_valid(_cover_hud_3d):
+			_cover_hud_3d.hide_all()
+		return
+	if _cover_hud_3d != null and is_instance_valid(_cover_hud_3d):
+		return
+	_cover_hud_3d = DivisionCoverHud3D.new()
+	_cover_hud_3d.name = "DivisionCoverHud3D"
+	add_child(_cover_hud_3d)
 
 
 func _configure_trooper_camera() -> void:
@@ -847,11 +976,22 @@ func _configure_trooper_camera() -> void:
 	camera_rig.aim_distance = TROOPER_ADS_DISTANCE
 	camera_rig.aim_shoulder = TROOPER_ADS_SHOULDER
 	camera_rig.aim_fov = TROOPER_ADS_FOV
+	if camera_rig.has_signal("shoulder_swapped") and not camera_rig.is_connected("shoulder_swapped", _on_camera_shoulder_swapped):
+		camera_rig.connect("shoulder_swapped", _on_camera_shoulder_swapped)
+
+
+func _on_camera_shoulder_swapped(side: float) -> void:
+	if _updating_cover_camera_framing:
+		return
+	if cover_system != null and cover_system.in_cover:
+		cover_system.set_preferred_shoulder_side(side)
+		_cover_had_saved_shoulder = false
 
 
 func set_player_controlled(enabled: bool) -> void:
 	super(enabled)
 	_configure_trooper_camera()
+	_ensure_cover_hud_3d()
 
 
 # -----------------------------------------------------------------------------
@@ -953,26 +1093,16 @@ func _setup_weapons() -> void:
 	_muzzle.position = muzzle_pos
 	_weapon_pivot.add_child(_muzzle)
 
-	# Crisp HDR plasma muzzle flash flare directly anchored inside the barrel tip (FPV + TPV + VR).
-	_muzzle_flash_mat = StandardMaterial3D.new()
-	_muzzle_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_muzzle_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_muzzle_flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_muzzle_flash_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_muzzle_flash_mat.albedo_color = Color(0.75, 0.94, 1.0, 0.95)
-	_muzzle_flash_mat.emission_enabled = true
-	_muzzle_flash_mat.emission = Color(0.50, 0.85, 1.0)
-	_muzzle_flash_mat.emission_energy_multiplier = 7.5
+	# Crisp HDR 2-plane axial star-cross + front starburst plasma muzzle flare (FPV + TPV + VR).
+	_muzzle_flash_mat = ShaderMaterial.new()
+	_muzzle_flash_mat.shader = _get_muzzle_star_shader()
+	_muzzle_flash_mat.set_shader_parameter("core_color", Color(0.95, 0.99, 1.0))
+	_muzzle_flash_mat.set_shader_parameter("tint_color", Color(0.32, 0.78, 1.0))
+	_muzzle_flash_mat.set_shader_parameter("intensity", 0.0)
 	_muzzle_flash_mesh = MeshInstance3D.new()
 	_muzzle_flash_mesh.name = "MuzzleFlashCore"
-	var mf_cap := CapsuleMesh.new()
-	mf_cap.radius = 0.026
-	mf_cap.height = 0.16
-	mf_cap.radial_segments = 16
-	mf_cap.rings = 4
-	_muzzle_flash_mesh.mesh = mf_cap
-	_muzzle_flash_mesh.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-	_muzzle_flash_mesh.position = Vector3(0.0, 0.0, -0.055)
+	_muzzle_flash_mesh.mesh = _get_muzzle_star_mesh()
+	_muzzle_flash_mesh.position = Vector3(0.0, 0.0, -0.012)
 	_muzzle_flash_mesh.material_override = _muzzle_flash_mat
 	_muzzle_flash_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_muzzle_flash_mesh.visible = false
@@ -1029,9 +1159,7 @@ func _setup_weapons() -> void:
 	_thermal_vent_mat.metallic = 0.2
 	_thermal_vent_mesh = MeshInstance3D.new()
 	_thermal_vent_mesh.name = "ThermalVentStrip"
-	var vent_box := BoxMesh.new()
-	vent_box.size = Vector3(0.036, 0.012, 0.145)
-	_thermal_vent_mesh.mesh = vent_box
+	_thermal_vent_mesh.mesh = _get_thermal_vent_slat_mesh()
 	_thermal_vent_mesh.position = Vector3(0.0, 0.106, -0.31)
 	_thermal_vent_mesh.material_override = _thermal_vent_mat
 	_thermal_vent_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1473,6 +1601,7 @@ func _always_tick(delta: float) -> void:
 	_scan_cd = maxf(_scan_cd - delta, 0.0)
 	_comm_cd = maxf(_comm_cd - delta, 0.0)
 	_pain_sfx_cd = maxf(_pain_sfx_cd - delta, 0.0)
+	_panic_stumble_t = maxf(_panic_stumble_t - delta, 0.0)
 	if is_ragdoll_active() and _hit_react_mod != null and is_instance_valid(_hit_react_mod) and _hit_react_mod.is_reacting():
 		_hit_react_mod.reset_reaction()
 	_crosshair_bloom = maxf(_crosshair_bloom - BLOOM_DECAY_PER_SEC * delta, 0.0)
@@ -1495,11 +1624,13 @@ func _always_tick(delta: float) -> void:
 	_update_aim_target()
 	if not _has_local_input():
 		aim_direction_override = _aim_dir
-	if is_force_grabbed and not is_dead:
+	if is_force_grabbed and not is_dead and not _force_crush_active:
 		_tick_force_grab_panic_fire(delta)
 	# Knockback / stagger / Force grip / ragdoll interrupts kinematic actions so the base state machine owns the body.
 	if is_force_grabbed or is_force_held or is_thrown() or stun_timer > 0.0 or is_ragdoll_active():
 		_interrupt_actions()
+	_tick_division_cover_hud_and_c2c(delta)
+	_tick_grenade_aim_preview(delta)
 	_tick_v1310_trooper_visuals(delta)
 
 
@@ -1518,13 +1649,29 @@ func _tick_v1310_trooper_visuals(delta: float) -> void:
 		var loc_wind := v_inv * wind_world
 		var spin_f := clampf(1.0 if is_rolling else (0.55 if is_sliding else 0.0), 0.0, 1.0)
 		CloneAppearance.update_kama_cloth(skeleton, loc_vel, loc_wind, _kama_cloth_time, spin_f, _armor_wetness, _armor_soot)
-	# v1.31.0 P1: Live Coruscant rain wetness, siege soot & armor scorch crater cooling
-	for sd in _armor_scorches:
-		sd["age"] = float(sd.get("age", 0.0)) + delta
-	if not _armor_scorches.is_empty() and _model_node != null and is_instance_valid(_model_node) and is_inside_tree():
-		CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+	# v1.31.0 P1 + v2.0.0: Bone-locked armor scorch craters, armor hit rim flash & Coruscant rain/soot weathering.
+	var skel_ready: bool = skeleton != null and is_instance_valid(skeleton) and skeleton.is_inside_tree()
+	var model_ready: bool = _model_node != null and is_instance_valid(_model_node) and _model_node.is_inside_tree()
+	if not _armor_scorches.is_empty():
+		for si in range(_armor_scorches.size() - 1, -1, -1):
+			var sd: Dictionary = _armor_scorches[si]
+			var next_age: float = float(sd.get("age", 0.0)) + delta
+			if next_age >= 45.0:
+				_armor_scorches.remove_at(si)
+				continue
+			sd["age"] = next_age
+			var b_idx: int = int(sd.get("bone_idx", -1))
+			if b_idx >= 0 and skel_ready and model_ready and b_idx < skeleton.get_bone_count():
+				var b_loc: Vector3 = sd.get("bone_local", Vector3.ZERO) as Vector3
+				var world_p: Vector3 = (skeleton.global_transform * skeleton.get_bone_global_pose(b_idx)) * b_loc
+				sd["pos"] = _model_node.to_local(world_p)
+		if model_ready:
+			CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+	if _armor_hit_rim_flash > 0.001:
+		_armor_hit_rim_flash = move_toward(_armor_hit_rim_flash, 0.0, delta * 3.8)
+		_update_armor_hit_rim_shader(false)
 	_weather_tick_accum -= delta
-	if _weather_tick_accum <= 0.0 and _model_node != null and is_instance_valid(_model_node) and is_inside_tree():
+	if _weather_tick_accum <= 0.0 and model_ready:
 		_weather_tick_accum = 0.18
 		var in_rain := global_position.z >= 38.0
 		var on_water := AudioManager.has_method("detect_floor_surface") and str(AudioManager.call("detect_floor_surface", global_position)) == "water"
@@ -1537,6 +1684,7 @@ func _tick_v1310_trooper_visuals(delta: float) -> void:
 			want_soot = clampf(esc * 0.55, 0.0, 0.65)
 		_armor_soot = move_toward(_armor_soot, want_soot, 0.03 * 0.18)
 		CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+		_update_armor_hit_rim_shader(false)
 	# v1.31.0 N4: Full-Body 1st-Person Armor Shader Clip + Exterior Rain Visor Condensation Overlay
 	var fpv_desktop := is_first_person and _has_local_input() and vr_rig == null and not is_dead
 	if _model_node != null and is_instance_valid(_model_node):
@@ -1550,16 +1698,71 @@ func _tick_v1310_trooper_visuals(delta: float) -> void:
 	_fpv_land_bob = clampf(_fpv_land_bob + _fpv_land_vel * delta, -0.055, 0.025)
 
 
-## v1.31.0 P1: Records a glowing-to-charred blaster or saber scorch crater directly on this Clone's plastoid armor!
+## v2.0.0: Bone-locked blaster/saber scorch craters anchored onto live Skeleton3D armor bones
+## so craters track animated/ragdolled plastoid plates cleanly without sliding.
 func record_armor_scorch(world_hit_pos: Vector3) -> void:
 	if _model_node == null or not is_instance_valid(_model_node) or world_hit_pos == Vector3.ZERO:
 		return
-	var local_p := _model_node.to_local(world_hit_pos) if _model_node.is_inside_tree() else (world_hit_pos - global_position)
-	_armor_scorches.push_front({"pos": local_p, "age": 0.0})
+	var local_p: Vector3 = _model_node.to_local(world_hit_pos) if _model_node.is_inside_tree() else (world_hit_pos - global_position)
+	var best_bone_idx: int = -1
+	var best_bone_local: Vector3 = Vector3.ZERO
+	if skeleton != null and is_instance_valid(skeleton) and skeleton.is_inside_tree():
+		var best_d2: float = 999.0
+		var skel_xf: Transform3D = skeleton.global_transform
+		for bname in ARMOR_SCORCH_BONES:
+			var bi: int = skeleton.find_bone(str(bname))
+			if bi < 0:
+				continue
+			var b_world_xf: Transform3D = skel_xf * skeleton.get_bone_global_pose(bi)
+			var d2: float = b_world_xf.origin.distance_squared_to(world_hit_pos)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_bone_idx = bi
+				best_bone_local = b_world_xf.affine_inverse() * world_hit_pos
+	_armor_scorches.push_front({
+		"pos": local_p,
+		"bone_idx": best_bone_idx,
+		"bone_local": best_bone_local,
+		"age": 0.0,
+	})
 	if _armor_scorches.size() > 3:
 		_armor_scorches.resize(3)
 	_armor_scorch_total += 1
 	CloneAppearance.update_live_weathering(_model_node, _armor_wetness, _armor_soot, _armor_scorches)
+
+
+## Drives hit_rim_flash, hit_rim_color & armor_damage_ratio on this Trooper's modular armor shader surfaces.
+func _update_armor_hit_rim_shader(force_unique: bool) -> void:
+	if _model_node == null or not is_instance_valid(_model_node):
+		return
+	var max_a: float = float(get("max_armor")) if ("max_armor" in self) else TROOPER_MAX_ARMOR
+	var cur_a: float = float(get("armor")) if ("armor" in self) else max_a
+	var dmg_ratio: float = clampf(1.0 - (cur_a / maxf(max_a, 1.0)), 0.0, 1.0) if max_a > 0.01 else 0.0
+	var need_unique: bool = force_unique or _armor_hit_rim_flash > 0.01 or dmg_ratio > 0.02
+	var stack: Array[Node] = [_model_node]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is BoneAttachment3D:
+			continue
+		for c in n.get_children():
+			stack.append(c)
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var sm := mi.get_surface_override_material(s) as ShaderMaterial
+			if sm == null or sm.shader == null or not sm.shader.resource_path.ends_with("clone_modular_armor.gdshader"):
+				continue
+			var meta_k: String = "o66_unique_weather_mat_%d" % s
+			if need_unique and not mi.has_meta(meta_k):
+				sm = sm.duplicate() as ShaderMaterial
+				mi.set_surface_override_material(s, sm)
+				mi.set_meta(meta_k, true)
+			if not mi.has_meta(meta_k):
+				continue
+			sm.set_shader_parameter("hit_rim_flash", clampf(_armor_hit_rim_flash, 0.0, 1.0))
+			sm.set_shader_parameter("hit_rim_color", _armor_hit_rim_color)
+			sm.set_shader_parameter("armor_damage_ratio", dmg_ratio)
 
 
 func get_live_weathering() -> Dictionary:
@@ -1680,17 +1883,28 @@ func _update_character_ik(delta: float) -> void:
 	var strafe_v := h_vel.dot(right)
 	var fwd_v := h_vel.dot(fwd)
 	var lean_roll := clampf(yaw_rate * 0.045 + strafe_v * 0.018, -0.15, 0.15) * clampf(hs / 3.5, 0.0, 1.0)
-	var lean_pitch := clampf(fwd_v * 0.016, -0.07, 0.11) if is_sprinting else 0.0
+	var is_c2c_hunch: bool = (cover_system != null and cover_system.is_c2c_dashing) or _remote_cover_dashing
+	var lean_pitch: float = 0.24 if is_c2c_hunch else (clampf(fwd_v * 0.016, -0.07, 0.11) if is_sprinting else 0.0)
 	var aim_pitch := 0.0
-	if not suppressed and (is_aiming or _ai_aiming or _fire_cd > 0.0):
+	if not suppressed and (is_aiming or _ai_aiming or _fire_cd > 0.0 or _grenade_aiming):
 		aim_pitch = clampf(asin(clampf(-_aim_dir.y, -0.58, 0.58)), -0.52, 0.52)
-	var has_look := not suppressed and (is_aiming or _ai_aiming or _aim_point.distance_squared_to(global_position) > 2.0)
+	var has_look := not suppressed and (is_aiming or _ai_aiming or _grenade_aiming or _aim_point.distance_squared_to(global_position) > 2.0)
 	_ik_mod.update_ik_inputs(_aim_point, has_look, aim_pitch, lean_roll, lean_pitch, is_on_floor(), suppressed, perf_lod_tier)
-	var combat_int := 0.85 if (_fire_cd > 0.0 or is_aiming or _ai_aiming) else (0.45 if is_sprinting else 0.0)
+	var combat_int := 0.85 if (_fire_cd > 0.0 or is_aiming or _ai_aiming or _grenade_aiming) else (0.55 if (is_sprinting or is_c2c_hunch) else 0.0)
 	_ik_mod.update_locomotion_dynamics(velocity, fwd, is_on_floor(), delta, combat_int)
-	var cover_hugging := in_cover and not (cover_system != null and cover_system.is_peeking())
-	var cover_side := cover_system.last_lateral_sign if cover_system != null else 1.0
-	var cover_low := str(_cover_res.get("type", "low")) == "low"
+	var is_remote_cov: bool = not is_locally_simulated() and in_cover
+	var cover_hugging: bool = false
+	var cover_side: float = 1.0
+	var cover_low: bool = true
+	if is_remote_cov:
+		cover_hugging = not _remote_cover_dashing and _remote_cover_peek == "none"
+		cover_side = -1.0 if _remote_cover_peek == "left_peek" else 1.0
+		cover_low = not _remote_cover_high
+	else:
+		var approaching_now: bool = bool(_cover_res.get("approaching", false)) or bool(_cover_res.get("c2c_dashing", false))
+		cover_hugging = in_cover and not approaching_now and not (cover_system != null and cover_system.is_peeking())
+		cover_side = cover_system.last_lateral_sign if cover_system != null else 1.0
+		cover_low = str(_cover_res.get("type", "low")) == "low"
 	_ik_mod.update_cover_brace(cover_hugging, cover_side, cover_low)
 	_ik_mod.update_wounded_state(health / maxf(max_health, 1.0))
 
@@ -1704,6 +1918,19 @@ func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vec
 	if hit_pos.length_squared() > 0.001:
 		record_armor_scorch(hit_pos)
 	_hp_regen_delay = TROOPER_HP_REGEN_DELAY
+	armor_regen_delay = maxf(armor_regen_delay, _get_armor_regen_delay())
+	_armor_regen_delay = armor_regen_delay
+	var hit_kind_last: String = str(get("last_hit_kind")) if ("last_hit_kind" in self) else ""
+	if hit_kind_last == "armor_break":
+		_armor_hit_rim_flash = 1.0
+		_armor_hit_rim_color = Color(0.86, 0.97, 1.0)
+	elif hit_kind_last == "armor":
+		_armor_hit_rim_flash = maxf(_armor_hit_rim_flash, 0.80)
+		_armor_hit_rim_color = Color(0.38, 0.84, 1.0)
+	else:
+		_armor_hit_rim_flash = maxf(_armor_hit_rim_flash, 0.44)
+		_armor_hit_rim_color = Color(1.0, 0.44, 0.24)
+	_update_armor_hit_rim_shader(true)
 	var kb_mag := knockback.length()
 	var ctx_kind := _last_hit_ctx_kind if not _last_hit_ctx_kind.is_empty() else ("heavy" if kb_mag >= 5.5 else ("light" if kb_mag >= 2.6 else "blaster"))
 	if _hit_react_mod != null and is_instance_valid(_hit_react_mod) and not is_ragdoll_active():
@@ -1742,6 +1969,14 @@ func get_hit_reaction_modifier() -> HitReactionModifier:
 	return _hit_react_mod
 
 
+func _get_armor_regen_rate() -> float:
+	return TROOPER_ARMOR_REGEN_RATE * (1.45 if (cover_system != null and cover_system.in_cover) else 1.0)
+
+
+func _get_armor_regen_delay() -> float:
+	return TROOPER_ARMOR_REGEN_DELAY
+
+
 func _tick_trooper_hp_regen(delta: float) -> void:
 	if is_dead or infinite_health or not NetworkManager.is_authority():
 		return
@@ -1765,6 +2000,9 @@ func _on_death(killer: Node) -> void:
 	AudioManager.play_3d("armor_impact", sfx_pos, -1.5, 0.07)
 	AudioManager.play_3d("clone_death", global_position + Vector3.UP * EYE_HEIGHT, -2.8, 0.06)
 	_interrupt_actions()
+	_cancel_grenade_aim()
+	if _cover_hud_3d != null and is_instance_valid(_cover_hud_3d):
+		_cover_hud_3d.hide_all()
 	set_flashlight(false, false)
 	_set_aiming(false)
 	_want_fire = false
@@ -1797,6 +2035,9 @@ func _on_force_state_changed() -> void:
 
 
 func _tick_force_grab_panic_fire(delta: float) -> void:
+	if _force_crush_active:
+		_grab_panic_shots_left = 0
+		return
 	if _has_local_input():
 		if _want_fire and _fire_cd <= 0.0:
 			_fire_force_grab_panic_shot()
@@ -1851,10 +2092,15 @@ func _fire_force_grab_panic_shot() -> bool:
 	add_force_spin_impulse(spin_kick, recoil * 1.65)
 	_fire_cd = DC17_FIRE_INTERVAL if is_using_pistol() else FIRE_INTERVAL
 	_kick = 1.0
+	_kick_vel = 6.5
 	_muzzle_flash_t = 0.08
+	if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+		_muzzle_flash_mesh.rotation.z = randf() * TAU
 	_grab_panic_shots_fired += 1
 	AudioManager.play_3d("blaster_dc17" if is_using_pistol() else "blaster_dc15s", origin, -3.0)
 	VfxManager.spawn_spark_burst(origin, MUZZLE_FLASH_COLOR, 4)
+	if VfxManager.has_method("spawn_muzzle_smoke"):
+		VfxManager.call("spawn_muzzle_smoke", origin, dir, 0.35)
 	weapon_fired.emit(origin, dir)
 	return true
 
@@ -1865,7 +2111,9 @@ func get_hud_state() -> Dictionary:
 	s["in_cover"] = is_in_cover()
 	s["cover_type"] = cover_system.cover_type if cover_system != null else "none"
 	s["peek"] = cover_system.peek_state if cover_system != null else "none"
+	s["cover_dashing"] = cover_system != null and cover_system.is_c2c_dashing
 	s["aiming"] = is_aiming
+	s["grenade_aiming"] = _grenade_aiming
 	s["first_person"] = is_first_person
 	s["rolling"] = is_rolling
 	s["sliding"] = is_sliding
@@ -1875,6 +2123,10 @@ func get_hud_state() -> Dictionary:
 	s["crouching"] = is_crouching
 	s["active_weapon"] = active_weapon
 	s["using_pistol"] = is_using_pistol()
+	s["armor"] = float(get("armor")) if ("armor" in self) else TROOPER_MAX_ARMOR
+	s["max_armor"] = float(get("max_armor")) if ("max_armor" in self) else TROOPER_MAX_ARMOR
+	s["armor_cracked"] = bool(get("armor_cracked")) if ("armor_cracked" in self) else false
+	s["suppression"] = float(get("suppression")) if ("suppression" in self) else 0.0
 	var hs := get_weapon_heat_state()
 	s["weapon_heat"] = float(hs["heat"])
 	s["weapon_overheated"] = bool(hs["overheated"])
@@ -1931,7 +2183,15 @@ func _process(delta: float) -> void:
 			_lod_anim_accum = 0.0
 	# Always sync the top-level weapon pivot every frame (never leave rifles floating behind LOD Clones!).
 	_update_weapon_pose(delta)
-	_kick = move_toward(_kick, 0.0, delta * 9.0)
+	# Crisp 2nd-order bolt-cycle recoil spring (replaces flat linear decay).
+	var dt_k: float = minf(delta, 0.04)
+	if absf(_kick) > 0.0005 or absf(_kick_vel) > 0.005:
+		var k_acc: float = -190.0 * _kick - 21.0 * _kick_vel
+		_kick_vel += k_acc * dt_k
+		_kick = clampf(_kick + _kick_vel * dt_k, -0.10, 1.25)
+	else:
+		_kick = 0.0
+		_kick_vel = 0.0
 	if _muzzle_flash != null:
 		_muzzle_flash_t = maxf(_muzzle_flash_t - delta, 0.0)
 		var show_windup := _ai_windup_active and _muzzle_flash_t <= 0.0 and not is_dead and not is_player_controlled
@@ -1944,9 +2204,11 @@ func _process(delta: float) -> void:
 				_muzzle_flash_mesh.visible = fm_vis
 				if fm_vis:
 					var fk := clampf(_muzzle_flash_t / 0.05, 0.0, 1.0)
-					_muzzle_flash_mesh.scale = Vector3(0.75 + 0.55 * fk, 0.65 + 0.75 * fk, 0.75 + 0.55 * fk)
+					var w_sc: float = 0.72 if is_using_pistol() else 1.0
+					_muzzle_flash_mesh.scale = Vector3((0.72 + 0.58 * fk) * w_sc, (0.72 + 0.58 * fk) * w_sc, (0.65 + 0.70 * fk) * w_sc)
 					if _muzzle_flash_mat != null:
-						_muzzle_flash_mat.albedo_color.a = fk * 0.95
+						_muzzle_flash_mat.set_shader_parameter("intensity", fk * 1.15)
+						_muzzle_flash_mat.set_shader_parameter("tint_color", Color(0.32, 0.78, 1.0))
 		elif show_windup:
 			# Subtle cyan barrel-tip power-up telegraph while a Clone aims/winds up before firing.
 			var wk := clampf(_ai_windup_progress, 0.15, 1.0)
@@ -1954,15 +2216,18 @@ func _process(delta: float) -> void:
 			_muzzle_flash.light_energy = 0.72 * wk
 			if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
 				_muzzle_flash_mesh.visible = true
-				var sc_w := lerpf(0.24, 0.42, wk)
-				_muzzle_flash_mesh.scale = Vector3(sc_w, sc_w, sc_w)
+				var sc_w := lerpf(0.22, 0.40, wk)
+				_muzzle_flash_mesh.scale = Vector3(sc_w, sc_w, sc_w * 0.75)
 				if _muzzle_flash_mat != null:
-					_muzzle_flash_mat.albedo_color.a = lerpf(0.22, 0.52, wk)
+					_muzzle_flash_mat.set_shader_parameter("intensity", lerpf(0.22, 0.52, wk))
+					_muzzle_flash_mat.set_shader_parameter("tint_color", Color(0.28, 0.80, 1.0))
 		else:
 			_muzzle_flash.visible = false
 			_muzzle_flash.light_energy = 0.0
 			if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
 				_muzzle_flash_mesh.visible = false
+				if _muzzle_flash_mat != null:
+					_muzzle_flash_mat.set_shader_parameter("intensity", 0.0)
 
 
 # -----------------------------------------------------------------------------
@@ -1979,6 +2244,8 @@ func _read_player_input(delta: float) -> void:
 		_move_world = Vector3.ZERO
 		_want_fire = false
 		_roll_btn_down = false
+		_cover_hold_down = false
+		_cancel_grenade_aim()
 		_set_aiming(false)
 		return
 	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_move_input_world"):
@@ -1992,19 +2259,106 @@ func _read_player_input(delta: float) -> void:
 	var right := Vector3.UP.cross(-fwd).normalized()
 	_move_world = (right * _move_input.x + fwd * -_move_input.y).limit_length(1.0)
 
+	# Division L3-while-ADS / in-cover shoulder swap (instead of toggling sprint while aiming/in cover).
 	if Input.is_action_just_pressed("sprint_toggle"):
-		_crouch_toggle = false
-		is_sprinting = not is_sprinting
-	_set_aiming(Input.is_action_pressed("trooper_aim"))
-	_want_fire = Input.is_action_pressed("trooper_shoot")
-	if _want_fire and cover_system.in_cover:
+		if (is_aiming or (cover_system != null and cover_system.in_cover)) and camera_rig != null and is_instance_valid(camera_rig) and not is_first_person:
+			camera_rig.swap_shoulder()
+			AudioManager.play_3d("weapon_swap", get_chest_position(), -13.0, 0.05, 0.74)
+		else:
+			_crouch_toggle = false
+			is_sprinting = not is_sprinting
+	var aim_pressed: bool = Input.is_action_pressed("trooper_aim")
+	if _grenade_aiming and Input.is_action_just_pressed("trooper_aim"):
+		_cancel_grenade_aim()
+	if cover_system != null and cover_system.is_c2c_dashing and Input.is_action_just_pressed("trooper_aim"):
+		cover_system.cancel_cover_to_cover("aim")
+	_set_aiming(aim_pressed and not _grenade_aiming)
+	_want_fire = Input.is_action_pressed("trooper_shoot") and not _grenade_aiming
+	if _want_fire and cover_system.in_cover and not cover_system.is_c2c_dashing:
 		_blind_fire_t = 0.35
 
-	if Input.is_action_just_pressed("trooper_cover"):
-		if not try_interact_nearest_blast_door():
-			toggle_cover()
-	if Input.is_action_just_pressed("trooper_vault_climb"):
-		vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
+	# Division Cover-to-Cover input wiring: honors `trooper_cover_move` rebinding & `GameConfig.cover_move_mode`
+	# ("hold_vault" / "hold" vs "dedicated" / "tap").
+	var c2c_mode: String = str(GameConfig.get("cover_move_mode")).strip_edges().to_lower() if ("cover_move_mode" in GameConfig) else "hold_vault"
+	var dedicated_c2c_only: bool = (c2c_mode == "dedicated")
+	var tap_c2c_mode: bool = (c2c_mode == "tap")
+	var cover_just_pressed: bool = Input.is_action_just_pressed("trooper_cover")
+	var vault_just_pressed: bool = Input.is_action_just_pressed("trooper_vault_climb")
+	var cover_move_just_pressed: bool = InputMap.has_action("trooper_cover_move") and Input.is_action_just_pressed("trooper_cover_move")
+	var cover_move_is_distinct: bool = cover_move_just_pressed and not vault_just_pressed and not cover_just_pressed
+
+	if cover_move_is_distinct:
+		if cover_system != null and cover_system.is_c2c_dashing:
+			cover_system.cancel_cover_to_cover("toggle")
+			_cover_hold_down = false
+		elif cover_system != null and cover_system.in_cover:
+			if not bool(_c2c_candidate.get("valid", false)):
+				_refresh_c2c_candidate()
+			if bool(_c2c_candidate.get("valid", false)):
+				if dedicated_c2c_only or tap_c2c_mode:
+					_cancel_grenade_aim()
+					cover_system.start_cover_to_cover(self, _c2c_candidate)
+				else:
+					_cover_hold_down = true
+					_cover_hold_t = 0.0
+					_cover_hold_consumed = false
+					_cover_hold_source = "cover_move"
+	if cover_just_pressed:
+		if cover_system != null and cover_system.is_c2c_dashing:
+			cover_system.cancel_cover_to_cover("toggle")
+			_cover_hold_down = false
+		elif cover_system != null and cover_system.in_cover:
+			if not dedicated_c2c_only and bool(_c2c_candidate.get("valid", false)):
+				if tap_c2c_mode:
+					_cancel_grenade_aim()
+					cover_system.start_cover_to_cover(self, _c2c_candidate)
+				else:
+					_cover_hold_down = true
+					_cover_hold_t = 0.0
+					_cover_hold_consumed = false
+					_cover_hold_source = "cover"
+			elif not try_interact_nearest_blast_door():
+				toggle_cover()
+		else:
+			if not try_interact_nearest_blast_door():
+				toggle_cover()
+	if vault_just_pressed:
+		if cover_system != null and cover_system.is_c2c_dashing:
+			cover_system.cancel_cover_to_cover("vault")
+			_cover_hold_down = false
+		elif cover_system != null and cover_system.in_cover and bool(_c2c_candidate.get("valid", false)) and (not dedicated_c2c_only or cover_move_just_pressed):
+			if tap_c2c_mode:
+				_cancel_grenade_aim()
+				cover_system.start_cover_to_cover(self, _c2c_candidate)
+			else:
+				_cover_hold_down = true
+				_cover_hold_t = 0.0
+				_cover_hold_consumed = false
+				_cover_hold_source = "vault"
+		else:
+			vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
+	if _cover_hold_down:
+		var hold_action: String = "trooper_cover_move" if _cover_hold_source == "cover_move" else ("trooper_cover" if _cover_hold_source == "cover" else "trooper_vault_climb")
+		if cover_system == null or not cover_system.in_cover or cover_system.is_c2c_dashing:
+			_cover_hold_down = false
+		else:
+			_cover_hold_t += delta
+			if not _cover_hold_consumed and _cover_hold_t >= COVER_HOLD_C2C_SEC:
+				if not bool(_c2c_candidate.get("valid", false)):
+					_refresh_c2c_candidate()
+				if bool(_c2c_candidate.get("valid", false)):
+					_cover_hold_consumed = true
+					_cancel_grenade_aim()
+					if cover_system.start_cover_to_cover(self, _c2c_candidate):
+						_cover_hold_down = false
+			if _cover_hold_down and not Input.is_action_pressed(hold_action):
+				_cover_hold_down = false
+				if not _cover_hold_consumed:
+					if _cover_hold_source == "cover":
+						if not try_interact_nearest_blast_door():
+							toggle_cover()
+					elif _cover_hold_source == "vault":
+						vault_or_climb(_move_world if _move_world.length() > 0.3 else Vector3.ZERO)
 	if Input.is_action_just_pressed("trooper_crouch_kb"):
 		var hs_slide := Vector2(velocity.x, velocity.z).length()
 		if is_sprinting and is_on_floor() and hs_slide >= SLIDE_MIN_SPRINT_SPEED and not is_sliding and not is_rolling:
@@ -2014,6 +2368,7 @@ func _read_player_input(delta: float) -> void:
 	if Input.is_action_just_pressed("trooper_cool_flush"):
 		try_cooling_flush()
 	if Input.is_action_just_pressed("trooper_melee"):
+		_cancel_grenade_aim()
 		# Battlefront II (2017) PS4 muscle memory: Square triggers Active Cooling while overheated;
 		# Keyboard F remains melee bash while R handles cooling flush.
 		if is_weapon_overheated() and not Input.is_physical_key_pressed(KEY_F):
@@ -2025,13 +2380,21 @@ func _read_player_input(delta: float) -> void:
 	if Input.is_action_just_pressed("trooper_toggle_fpv"):
 		toggle_first_person()
 	if Input.is_action_just_pressed("trooper_swap_weapon"):
+		_cancel_grenade_aim()
 		toggle_weapon()
 	elif Input.is_action_just_pressed("trooper_select_rifle"):
+		_cancel_grenade_aim()
 		equip_weapon(WEAPON_RIFLE)
 	elif Input.is_action_just_pressed("trooper_select_pistol"):
+		_cancel_grenade_aim()
 		equip_weapon(WEAPON_PISTOL)
-	if InputMap.has_action("trooper_grenade") and Input.is_action_just_pressed("trooper_grenade"):
-		throw_thermal_detonator()
+	# Division Hold-to-Aim / Release-to-Throw 3D Parabolic Grenade Arc.
+	if InputMap.has_action("trooper_grenade"):
+		if Input.is_action_just_pressed("trooper_grenade"):
+			if not _grenade_aiming:
+				_start_grenade_aim()
+		elif _grenade_aiming and not Input.is_action_pressed("trooper_grenade"):
+			_release_grenade_aim()
 	if InputMap.has_action("trooper_scan_dart") and Input.is_action_just_pressed("trooper_scan_dart"):
 		trigger_scan_pulse()
 
@@ -2048,6 +2411,7 @@ func _read_player_input(delta: float) -> void:
 		if not Input.is_action_pressed("trooper_roll_crouch"):
 			_roll_btn_down = false
 			if not _roll_btn_consumed:
+				_cancel_grenade_aim()
 				start_roll(_move_world)
 
 
@@ -2056,7 +2420,10 @@ func _read_ai_intent() -> void:
 	if _ai_move_age > 0.3:
 		_ai_move = Vector3.ZERO
 	_move_world = _ai_move
-	is_sprinting = _ai_sprint and _ai_move.length() > 0.3 and not _ai_aiming and not _ai_windup_active and not is_crouching
+	# Fix AI evade/retreat speed penalty: evading/bounding troopers stand out of crouch so they move briskly!
+	if _ai_sprint and not _ai_aiming and _ai_move.length() > 0.3:
+		_crouch_toggle = false
+	is_sprinting = _ai_sprint and _ai_move.length() > 0.3 and not _ai_aiming and not _ai_windup_active and not _crouch_toggle
 	_set_aiming((_ai_aiming or _ai_windup_active) and _ai_has_aim)
 	# Map the world move onto cover-local input (AI view is assumed to face the cover).
 	if cover_system != null and cover_system.in_cover:
@@ -2112,8 +2479,8 @@ func _tick_locomotion(delta: float) -> void:
 		speed *= 0.25
 	if _land_recover_t > 0.0:
 		speed *= 0.5
-	# Armored infantry backpedal noticeably slower when retreating opposite their facing/aim direction.
-	if _move_world.length_squared() > 0.04:
+	# Armored infantry backpedal slower only while actively aiming/FPV-backpedaling (never hobble un-aimed AI evade/retreat!).
+	if _move_world.length_squared() > 0.04 and (is_aiming or _ai_aiming or (is_first_person and _has_local_input())):
 		var ref_fwd := Vector3(_aim_dir.x, 0.0, _aim_dir.z) if (is_aiming or _ai_aiming) else get_facing_direction()
 		if ref_fwd.length_squared() > 0.001 and _move_world.normalized().dot(ref_fwd.normalized()) < -0.35:
 			speed *= BACKPEDAL_SPEED_MULT
@@ -2157,8 +2524,9 @@ func _tick_cover(delta: float) -> void:
 	var view_fwd := -cover_system.cover_normal
 	if _has_local_input() and camera_rig != null:
 		view_fwd = -camera_rig.get_camera_basis().z
-	var aiming_now := is_aiming or _blind_fire_t > 0.0
-	var res := cover_system.update_cover(self, _move_input, aiming_now, delta, view_fwd)
+	var aiming_now := (is_aiming or _blind_fire_t > 0.0) and not _grenade_aiming
+	var move_world_arg: Vector3 = _move_world if _has_local_input() else Vector3.ZERO
+	var res := cover_system.update_cover(self, _move_input, aiming_now, delta, view_fwd, move_world_arg)
 	if not bool(res.get("active", false)):
 		_cover_res = {}
 		_tick_locomotion(delta)
@@ -2168,10 +2536,28 @@ func _tick_cover(delta: float) -> void:
 	velocity.x = v.x
 	velocity.z = v.z
 	apply_gravity(delta)
+	var is_dashing_now: bool = bool(res.get("c2c_dashing", false))
+	var is_approaching_now: bool = bool(res.get("approaching", false))
+	var sliding_in_now: bool = bool(res.get("c2c_sliding", false)) or bool(res.get("sliding_in", false))
+	if sliding_in_now and not _c2c_was_sliding:
+		VfxManager.spawn_spark_burst(global_position + Vector3.UP * 0.06, DUST_COLOR, 9, Vector3.UP, 40.0)
+		if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_landing_dip"):
+			camera_rig.call("add_landing_dip", 0.09)
+	_c2c_was_sliding = sliding_in_now
 	var face: Vector3 = res["face_dir"]
-	if str(res["peek"]) != "none":
+	if str(res["peek"]) != "none" or _grenade_aiming:
 		face = _aim_dir
-	face_direction(face, delta, TURN_RATE)
+	elif (is_dashing_now or is_approaching_now) and v.length_squared() > 0.04:
+		face = v.normalized()
+	face_direction(face, delta, AIM_TURN_RATE if is_dashing_now else TURN_RATE)
+	if _has_local_input() and vr_rig == null and not XRManager.is_vr_active() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("set_cover_framing"):
+		_updating_cover_camera_framing = true
+		if is_dashing_now:
+			camera_rig.call("set_cover_framing", false, "none", "none", 0.0, camera_rig.get_shoulder_side())
+		else:
+			var pref_side: float = float(res.get("preferred_shoulder_side", cover_system.preferred_shoulder_side))
+			camera_rig.call("set_cover_framing", true, str(res.get("type", "low")), str(res.get("peek", "none")), float(res.get("peek_blend", 0.0)), pref_side)
+		_updating_cover_camera_framing = false
 
 
 func _tick_roll(delta: float) -> void:
@@ -2201,10 +2587,14 @@ func _tick_melee(delta: float) -> void:
 
 
 func _interrupt_actions() -> void:
+	_cancel_grenade_aim()
+	_cover_hold_down = false
 	if cover_system != null and cover_system.in_cover:
+		if cover_system.is_c2c_dashing:
+			cover_system.cancel_cover_to_cover("interrupted")
 		cover_system.exit_cover("interrupted")
 	if climb_vault != null and climb_vault.is_active():
-		climb_vault.cancel()
+		climb_vault.cancel(self)
 	if is_rolling:
 		_end_roll()
 	if is_sliding:
@@ -2246,13 +2636,21 @@ func vault_or_climb(dir: Vector3 = Vector3.ZERO) -> String:
 	if not can_act() or is_rolling or _melee_t > 0.0 or climb_vault.is_active():
 		return "none"
 	var fwd := Vector3(dir.x, 0.0, dir.z)
-	if cover_system.in_cover:
+	var was_in_cover: bool = cover_system != null and cover_system.in_cover
+	if was_in_cover:
 		fwd = -cover_system.cover_normal # Vault over low cover straight from the cover lock.
-		cover_system.exit_cover("vault")
 	if fwd.length_squared() < 0.0001:
 		fwd = _move_world if _move_world.length() > 0.3 else get_facing_direction()
-	var can_hop := _hop_cd <= 0.0
-	var res := climb_vault.try_start(self, fwd.normalized(), can_hop)
+	var fwd_n: Vector3 = fwd.normalized()
+	if was_in_cover:
+		# Probe BEFORE exiting cover: if the cover face is unvaultable, stay safely locked in cover!
+		var probe_info: Dictionary = climb_vault.probe(self, fwd_n)
+		if str(probe_info.get("type", "none")) == "none":
+			return "none"
+		cover_system.exit_cover("vault")
+	_vault_preserved_sprint = is_sprinting
+	var can_hop := _hop_cd <= 0.0 and not was_in_cover
+	var res := climb_vault.try_start(self, fwd_n, can_hop)
 	if res == "none" and can_hop and velocity.y > 0.5:
 		_hop_cd = HOP_COOLDOWN
 		_play_synced(["trooper_jump", "trooper_hop"], 0.5)
@@ -2264,7 +2662,10 @@ func start_roll(dir: Vector3) -> bool:
 		return false
 	if not is_on_floor():
 		return false
+	_cancel_grenade_aim()
 	if cover_system.in_cover:
+		if cover_system.is_c2c_dashing:
+			cover_system.cancel_cover_to_cover("roll")
 		cover_system.exit_cover("roll")
 	var d := Vector3(dir.x, 0.0, dir.z)
 	if d.length_squared() < 0.01:
@@ -2275,6 +2676,8 @@ func start_roll(dir: Vector3) -> bool:
 	is_sprinting = false
 	_roll_t = 0.0
 	_roll_midpoint_done = false
+	# Authentic 0.28 s combat-roll i-frames (enables clean evasion of Fallen Order crimson unblockables!).
+	invulnerable_timer = maxf(invulnerable_timer, ROLL_IFRAMES_SEC)
 	var suffix := "f"
 	if is_aiming or _ai_aiming:
 		var local := global_transform.basis.inverse() * _roll_dir
@@ -2308,6 +2711,7 @@ func start_slide(dir: Vector3 = Vector3.ZERO) -> bool:
 		return false
 	if not is_on_floor():
 		return false
+	_cancel_grenade_aim()
 	if cover_system.in_cover:
 		cover_system.exit_cover("slide")
 	var d := Vector3(dir.x, 0.0, dir.z)
@@ -2356,32 +2760,296 @@ func _end_slide(keep_crouch: bool = true) -> void:
 
 
 ## Battlefront II (2017) Tactical Abilities: Thermal Detonator (G/4) & Recon Scan Pulse (X/3)
-func throw_thermal_detonator(custom_dir: Vector3 = Vector3.ZERO) -> ThermalDetonator:
-	if not can_act() or _grenade_cd > 0.0 or not is_inside_tree():
-		return null
-	var throw_dir := custom_dir.normalized() if custom_dir.length_squared() > 0.0001 else _aim_dir
+func _compute_grenade_launch(custom_dir: Vector3 = Vector3.ZERO) -> Dictionary:
+	var throw_dir: Vector3 = custom_dir.normalized() if custom_dir.length_squared() > 0.0001 else _aim_dir
 	if throw_dir.length_squared() < 0.0001:
 		throw_dir = get_facing_direction()
-	var right_v := throw_dir.cross(Vector3.UP)
+	var right_v: Vector3 = throw_dir.cross(Vector3.UP)
 	if right_v.length_squared() < 0.0001:
 		right_v = global_basis.x
 	else:
 		right_v = right_v.normalized()
-	var origin := get_aim_origin() + throw_dir * 0.52 + right_v * 0.22 + Vector3.UP * 0.08
-	var launch_vel := (throw_dir + Vector3.UP * 0.26).normalized() * GRENADE_THROW_SPEED + velocity * 0.25
+	var side_sign: float = camera_rig.get_shoulder_side() if (_has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("get_shoulder_side")) else 1.0
+	var origin: Vector3 = get_aim_origin() + throw_dir * 0.52 + right_v * (0.22 * side_sign) + Vector3.UP * 0.08
+	var launch_vel: Vector3 = (throw_dir + Vector3.UP * 0.26).normalized() * GRENADE_THROW_SPEED + velocity * 0.25
+	return {"origin": origin, "vel": launch_vel}
+
+
+func _spawn_detonator_with_velocity(origin: Vector3, launch_vel: Vector3) -> ThermalDetonator:
+	if not is_inside_tree():
+		return null
 	var parent: Node = get_tree().current_scene
 	if parent == null or not parent.is_inside_tree():
 		parent = get_parent()
-	var det := ThermalDetonator.create(parent, origin, launch_vel, self, team, false)
+	var safe_vel: Vector3 = launch_vel.limit_length(24.0)
+	var det: ThermalDetonator = ThermalDetonator.create(parent, origin, safe_vel, self, team, false)
 	_grenade_cd = GRENADE_COOLDOWN_SEC
 	AudioManager.play_3d("thermal_detonator_throw", origin, -3.5, 0.05)
 	if _comm_cd <= 0.0:
 		_comm_cd = 2.6
 		AudioManager.play_3d("clone_comm_grenade", origin, -6.5, 0.05)
 	if _net_online() and is_locally_simulated():
-		rpc("_rpc_spawn_remote_detonator", origin, launch_vel)
+		rpc("_rpc_spawn_remote_detonator", origin, safe_vel)
 	grenade_thrown.emit(det)
 	return det
+
+
+func throw_thermal_detonator(custom_dir: Vector3 = Vector3.ZERO) -> ThermalDetonator:
+	if not can_act() or _grenade_cd > 0.0 or not is_inside_tree():
+		return null
+	var launch: Dictionary = _compute_grenade_launch(custom_dir)
+	return _spawn_detonator_with_velocity(launch["origin"] as Vector3, launch["vel"] as Vector3)
+
+
+func _start_grenade_aim() -> bool:
+	var c2c_dashing: bool = cover_system != null and cover_system.is_c2c_dashing
+	if not can_act() or _grenade_cd > 0.0 or is_rolling or is_sliding or c2c_dashing or climb_vault.is_active() or _melee_t > 0.0 or not is_inside_tree():
+		return false
+	_grenade_aiming = true
+	is_sprinting = false
+	_want_fire = false
+	_set_aiming(false)
+	if _cover_hud_3d != null and is_instance_valid(_cover_hud_3d):
+		_cover_hud_3d.hide_all()
+	var launch: Dictionary = _compute_grenade_launch()
+	_grenade_aim_origin = launch["origin"] as Vector3
+	_grenade_aim_vel = launch["vel"] as Vector3
+	ThermalDetonator.play_pin_pull(_grenade_aim_origin)
+	_ensure_grenade_arc_visuals()
+	return true
+
+
+func _release_grenade_aim() -> ThermalDetonator:
+	if not _grenade_aiming:
+		return null
+	var origin: Vector3 = _grenade_aim_origin
+	var vel: Vector3 = _grenade_aim_vel
+	_cancel_grenade_aim()
+	if not can_act() or _grenade_cd > 0.0 or not is_inside_tree():
+		return null
+	if origin == Vector3.ZERO or vel.length_squared() < 0.1:
+		var launch: Dictionary = _compute_grenade_launch()
+		origin = launch["origin"] as Vector3
+		vel = launch["vel"] as Vector3
+	return _spawn_detonator_with_velocity(origin, vel)
+
+
+func _cancel_grenade_aim() -> void:
+	_grenade_aiming = false
+	_grenade_preview_enemy_count = 0
+	if _grenade_arc_root != null and is_instance_valid(_grenade_arc_root):
+		_grenade_arc_root.visible = false
+	if _grenade_arc_mesh != null:
+		_grenade_arc_mesh.clear_surfaces()
+
+
+func _ensure_grenade_arc_visuals() -> void:
+	if DisplayServer.get_name() == "headless" or vr_rig != null or XRManager.is_vr_active():
+		return
+	if _grenade_arc_root != null and is_instance_valid(_grenade_arc_root):
+		return
+	_grenade_arc_root = Node3D.new()
+	_grenade_arc_root.name = "GrenadeArcPreview3D"
+	_grenade_arc_root.top_level = true
+	_grenade_arc_root.visible = false
+	add_child(_grenade_arc_root)
+
+	_grenade_arc_mesh = ImmediateMesh.new()
+	_grenade_arc_mat = ShaderMaterial.new()
+	_grenade_arc_mat.shader = _get_grenade_arc_shader()
+	_grenade_arc_mat.set_shader_parameter("arc_color", Color(1.0, 0.56, 0.14, 0.90))
+	_grenade_arc_mat.set_shader_parameter("arc_length", 8.0)
+
+	_grenade_arc_inst = MeshInstance3D.new()
+	_grenade_arc_inst.name = "GrenadeArcRibbon"
+	_grenade_arc_inst.add_to_group("vfx_no_overlay")
+	_grenade_arc_inst.mesh = _grenade_arc_mesh
+	_grenade_arc_inst.material_override = _grenade_arc_mat
+	_grenade_arc_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grenade_arc_root.add_child(_grenade_arc_inst)
+
+	_grenade_ring_inst = MeshInstance3D.new()
+	_grenade_ring_inst.name = "GrenadeBlastPreviewRing"
+	_grenade_ring_inst.add_to_group("vfx_no_overlay")
+	_grenade_ring_inst.mesh = _get_blast_ring_quad()
+	_grenade_ring_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ring_sh: Shader = _get_blast_ring_shader()
+	if ring_sh != null:
+		_grenade_ring_mat = ShaderMaterial.new()
+		_grenade_ring_mat.shader = ring_sh
+		_grenade_ring_mat.set_shader_parameter("fuse_progress", 0.45)
+		_grenade_ring_mat.set_shader_parameter("ring_color", Color(1.0, 0.56, 0.14, 0.86))
+		_grenade_ring_mat.set_shader_parameter("inner_alpha", 0.11)
+		_grenade_ring_mat.set_shader_parameter("pulse_rate", 2.4)
+		_grenade_ring_inst.material_override = _grenade_ring_mat
+	else:
+		_grenade_ring_fallback_mat = StandardMaterial3D.new()
+		_grenade_ring_fallback_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_grenade_ring_fallback_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_grenade_ring_fallback_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_grenade_ring_fallback_mat.albedo_color = Color(1.0, 0.56, 0.14, 0.32)
+		_grenade_ring_inst.material_override = _grenade_ring_fallback_mat
+	_grenade_arc_root.add_child(_grenade_ring_inst)
+
+
+func _tick_grenade_aim_preview(_delta: float) -> void:
+	if not _grenade_aiming:
+		return
+	var c2c_dashing: bool = cover_system != null and cover_system.is_c2c_dashing
+	if not can_act() or _grenade_cd > 0.0 or is_rolling or is_sliding or c2c_dashing or climb_vault.is_active() or _melee_t > 0.0 or not _has_local_input():
+		_cancel_grenade_aim()
+		return
+	var launch: Dictionary = _compute_grenade_launch()
+	_grenade_aim_origin = launch["origin"] as Vector3
+	_grenade_aim_vel = launch["vel"] as Vector3
+	var w3d := get_world_3d()
+	if w3d == null or w3d.direct_space_state == null:
+		return
+	var sim: Dictionary = ThermalDetonator.simulate_trajectory(
+		w3d.direct_space_state,
+		_grenade_aim_origin,
+		_grenade_aim_vel,
+		[get_rid()],
+		ThermalDetonator.FUSE_DURATION,
+		0.04
+	)
+	var pts: PackedVector3Array = sim.get("points", PackedVector3Array()) as PackedVector3Array
+	var land_pos: Vector3 = sim.get("landing_pos", _grenade_aim_origin) as Vector3
+	var land_n: Vector3 = sim.get("landing_normal", Vector3.UP) as Vector3
+	if land_n.length_squared() < 0.0001:
+		land_n = Vector3.UP
+	else:
+		land_n = land_n.normalized()
+
+	# Count living enemy targets inside lethal ThermalDetonator.BLAST_RADIUS so the arc shifts amber -> crimson.
+	var enemy_count: int = 0
+	var r_sq: float = ThermalDetonator.BLAST_RADIUS * ThermalDetonator.BLAST_RADIUS
+	if is_inside_tree():
+		for n in get_tree().get_nodes_in_group("character"):
+			var ch := n as CharacterBase
+			if ch == null or not is_instance_valid(ch) or ch.is_dead or ch.team == team:
+				continue
+			if ch.get_chest_position().distance_squared_to(land_pos) <= r_sq:
+				enemy_count += 1
+	_grenade_preview_enemy_count = enemy_count
+
+	if _grenade_arc_root == null or not is_instance_valid(_grenade_arc_root):
+		return
+	if pts.size() < 2:
+		_grenade_arc_root.visible = false
+		return
+	_grenade_arc_root.visible = true
+	var hot_col: Color = Color(1.0, 0.22, 0.08, 0.94) if enemy_count > 0 else Color(1.0, 0.56, 0.14, 0.88)
+	# Rebuild dotted 3D parabolic ribbon facing camera / perpendicular to arc tangent.
+	_grenade_arc_mesh.clear_surfaces()
+	var total_len: float = 0.0
+	var cam_pos: Vector3 = camera_rig.get_camera_position() if (camera_rig != null and is_instance_valid(camera_rig)) else get_aim_origin()
+	var half_w: float = 0.036
+	_grenade_arc_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in range(pts.size()):
+		var p: Vector3 = pts[i]
+		if i > 0:
+			total_len += pts[i - 1].distance_to(p)
+		var tang: Vector3
+		if i == 0:
+			tang = (pts[1] - p).normalized()
+		elif i == pts.size() - 1:
+			tang = (p - pts[i - 1]).normalized()
+		else:
+			tang = (pts[i + 1] - pts[i - 1]).normalized()
+		var to_cam: Vector3 = (cam_pos - p).normalized()
+		var side: Vector3 = tang.cross(to_cam)
+		if side.length_squared() < 0.0001:
+			side = tang.cross(Vector3.UP)
+		if side.length_squared() < 0.0001:
+			side = Vector3.RIGHT
+		side = side.normalized() * half_w
+		var v_coord: float = float(i) / maxf(float(pts.size() - 1), 1.0)
+		_grenade_arc_mesh.surface_set_uv(Vector2(0.0, v_coord))
+		_grenade_arc_mesh.surface_add_vertex(p - side)
+		_grenade_arc_mesh.surface_set_uv(Vector2(1.0, v_coord))
+		_grenade_arc_mesh.surface_add_vertex(p + side)
+	_grenade_arc_mesh.surface_end()
+	if _grenade_arc_mat != null:
+		_grenade_arc_mat.set_shader_parameter("arc_color", hot_col)
+		_grenade_arc_mat.set_shader_parameter("arc_length", clampf(total_len, 1.0, 28.0))
+	if _grenade_ring_inst != null and is_instance_valid(_grenade_ring_inst):
+		var ref_fwd: Vector3 = Vector3.FORWARD if absf(land_n.dot(Vector3.FORWARD)) < 0.94 else Vector3.RIGHT
+		var rx: Vector3 = ref_fwd.cross(land_n).normalized()
+		var rz: Vector3 = land_n.cross(rx).normalized()
+		var ring_basis: Basis = Basis(rx, land_n, rz) * Basis(Vector3.RIGHT, -PI * 0.5)
+		_grenade_ring_inst.global_transform = Transform3D(ring_basis.orthonormalized(), land_pos + land_n * 0.04)
+		if _grenade_ring_mat != null:
+			_grenade_ring_mat.set_shader_parameter("ring_color", hot_col)
+			_grenade_ring_mat.set_shader_parameter("fuse_progress", 0.45)
+			_grenade_ring_mat.set_shader_parameter("inner_alpha", 0.16 if enemy_count > 0 else 0.10)
+			_grenade_ring_mat.set_shader_parameter("pulse_rate", 4.2 if enemy_count > 0 else 2.2)
+		elif _grenade_ring_fallback_mat != null:
+			_grenade_ring_fallback_mat.albedo_color = Color(hot_col.r, hot_col.g, hot_col.b, 0.34)
+
+
+func _refresh_c2c_candidate() -> void:
+	if cover_system == null or not cover_system.in_cover or camera_rig == null or not is_instance_valid(camera_rig):
+		_c2c_candidate = {}
+		_c2c_candidate_path = PackedVector3Array()
+		return
+	var cam_origin: Vector3 = camera_rig.get_camera_position()
+	var cam_dir: Vector3 = camera_rig.get_aim_ray_direction()
+	_c2c_candidate = cover_system.probe_cover_to_cover(self, cam_origin, cam_dir, 2.8, 15.5)
+	if bool(_c2c_candidate.get("valid", false)):
+		_c2c_candidate_path = cover_system.compute_c2c_path(self, _c2c_candidate)
+	else:
+		_c2c_candidate_path = PackedVector3Array()
+
+
+func _tick_division_cover_hud_and_c2c(delta: float) -> void:
+	if not _has_local_input() or vr_rig != null or XRManager.is_vr_active():
+		if _cover_hud_3d != null and is_instance_valid(_cover_hud_3d):
+			_cover_hud_3d.hide_all()
+		_c2c_candidate = {}
+		return
+	_ensure_cover_hud_3d()
+	if _cover_hud_3d == null or not is_instance_valid(_cover_hud_3d):
+		return
+	var hide_hud: bool = is_dead or is_rolling or is_sliding or _melee_t > 0.0 or _grenade_aiming \
+		or (climb_vault != null and climb_vault.is_active()) or is_aiming or GameConfig.gameplay_input_blocked
+	if hide_hud:
+		_cover_hud_3d.hide_all()
+		if not (cover_system != null and cover_system.in_cover):
+			_c2c_candidate = {}
+		return
+	if cover_system != null and cover_system.is_c2c_dashing:
+		_cover_hud_3d.update_near_cover(false, Vector3.ZERO, Vector3.FORWARD, "none", delta)
+		var dest_info: Dictionary = cover_system.c2c_dest_info
+		if not dest_info.is_empty():
+			var d_pt: Vector3 = dest_info.get("pos", dest_info.get("point", Vector3.ZERO)) as Vector3
+			var d_n: Vector3 = dest_info.get("normal", Vector3.FORWARD) as Vector3
+			var d_t: String = str(dest_info.get("cover_type", dest_info.get("type", "low")))
+			_cover_hud_3d.update_c2c_path(true, global_position, d_pt, d_n, 1.0, delta, d_t, cover_system.c2c_path)
+		return
+	if cover_system != null and cover_system.in_cover:
+		_cover_hud_3d.update_near_cover(false, Vector3.ZERO, Vector3.FORWARD, "none", delta)
+		_c2c_probe_accum -= delta
+		if _c2c_probe_accum <= 0.0 or _cover_hold_down:
+			_c2c_probe_accum = 0.06
+			_refresh_c2c_candidate()
+		if bool(_c2c_candidate.get("valid", false)):
+			var d_pt2: Vector3 = _c2c_candidate.get("pos", _c2c_candidate.get("point", Vector3.ZERO)) as Vector3
+			var d_n2: Vector3 = _c2c_candidate.get("normal", Vector3.FORWARD) as Vector3
+			var d_t2: String = str(_c2c_candidate.get("cover_type", _c2c_candidate.get("type", "low")))
+			var hold_ratio: float = clampf(_cover_hold_t / COVER_HOLD_C2C_SEC, 0.0, 1.0) if _cover_hold_down else 0.0
+			_cover_hud_3d.update_c2c_path(true, global_position, d_pt2, d_n2, hold_ratio, delta, d_t2, _c2c_candidate_path)
+		else:
+			_cover_hud_3d.update_c2c_path(false, global_position, Vector3.ZERO, Vector3.FORWARD, 0.0, delta)
+	else:
+		_c2c_candidate = {}
+		_c2c_candidate_path = PackedVector3Array()
+		_cover_hud_3d.update_c2c_path(false, global_position, Vector3.ZERO, Vector3.FORWARD, 0.0, delta)
+		_near_cover_probe_accum -= delta
+		if _near_cover_probe_accum <= 0.0 and cover_system != null:
+			_near_cover_probe_accum = 0.08
+			_near_cover_preview = cover_system.probe_cover(self, _view_flat_forward())
+		_cover_hud_3d.update_near_cover_from_info(_near_cover_preview, delta)
 
 
 ## VRAF physical VR palm throw: launches Thermal Detonator from exact hand pose with 1:1 arm velocity + ENet RPC!
@@ -2448,28 +3116,66 @@ func _rpc_trigger_remote_scan_pulse(origin: Vector3) -> void:
 	AudioManager.play_3d("scan_dart_ping", origin, -2.5, 0.04)
 
 
-## Called by BlasterBolt & ThermalDetonator on hitting an enemy (crisp BF2 hitmarker / headshot / kill SFX & HUD).
-func notify_hit_confirmed(is_headshot: bool, is_kill: bool, _hit_pos: Vector3 = Vector3.ZERO) -> void:
+## Called by BlasterBolt & ThermalDetonator on hitting an enemy (typed Division shatter / BF2 hitmarker & HUD).
+func notify_hit_feedback(hit_kind: String, is_headshot: bool = false, is_kill: bool = false, _hit_pos: Vector3 = Vector3.ZERO) -> void:
+	var resolved_kind: String = hit_kind if not hit_kind.is_empty() else ("headshot" if is_headshot else "flesh")
+	var hs: bool = is_headshot or resolved_kind == "headshot"
 	if _net_online() and multiplayer.is_server() and is_player_controlled and peer_id > 1 and is_inside_tree():
-		rpc_id(peer_id, "_rpc_hit_confirmed", is_headshot, is_kill)
+		rpc_id(peer_id, "_rpc_hit_feedback", resolved_kind, hs, is_kill)
 		return
-	_apply_local_hit_confirmed(is_headshot, is_kill)
+	_apply_local_hit_confirmed(hs, is_kill, resolved_kind)
+
+
+func notify_hit_confirmed(is_headshot: bool, is_kill: bool, _hit_pos: Vector3 = Vector3.ZERO, hit_kind: String = "") -> void:
+	var resolved_kind: String = hit_kind if not hit_kind.is_empty() else ("headshot" if is_headshot else "flesh")
+	if _net_online() and multiplayer.is_server() and is_player_controlled and peer_id > 1 and is_inside_tree():
+		rpc_id(peer_id, "_rpc_hit_feedback", resolved_kind, is_headshot, is_kill)
+		return
+	_apply_local_hit_confirmed(is_headshot, is_kill, resolved_kind)
 
 
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
-	_apply_local_hit_confirmed(is_headshot, is_kill)
+	_apply_local_hit_confirmed(is_headshot, is_kill, "headshot" if is_headshot else "flesh")
 
 
-func _apply_local_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
-	hit_confirmed.emit(is_headshot, is_kill)
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_hit_feedback(hit_kind: String, is_headshot: bool, is_kill: bool) -> void:
+	_apply_local_hit_confirmed(is_headshot, is_kill, hit_kind)
+
+
+func _apply_local_hit_confirmed(is_headshot: bool, is_kill: bool, hit_kind: String = "flesh") -> void:
+	var norm_kind: String = hit_kind.strip_edges().to_lower()
+	if norm_kind.is_empty():
+		norm_kind = "headshot" if is_headshot else "flesh"
+	last_confirmed_hit_kind = norm_kind
+	hit_feedback.emit(norm_kind, is_headshot, is_kill)
+	# Never emit hit_confirmed on blocked/parried shots, and avoid overwriting typed hit_feedback when connected.
+	if norm_kind != "guard_block" and norm_kind != "parry" and hit_feedback.get_connections().is_empty():
+		hit_confirmed.emit(is_headshot, is_kill)
 	if _has_local_input():
-		if is_headshot:
+		if norm_kind == "guard_block":
+			# Blocked by lightsaber: skip flesh hitmarker_body SFX (3D deflect clang already sounded).
+			pass
+		elif norm_kind == "parry":
+			if AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "saber_parry_golden") != null:
+				AudioManager.play_2d("saber_parry_golden", -8.0, 1.0)
+		elif norm_kind == "armor_break" and AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "armor_plate_break") != null:
+			AudioManager.play_2d("armor_plate_break", -5.5)
+		elif norm_kind == "guard_break" and AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "saber_guard_break") != null:
+			AudioManager.play_2d("saber_guard_break", -5.5)
+		elif is_headshot or norm_kind == "headshot":
 			AudioManager.play_2d("hitmarker_headshot", -4.5)
+		elif norm_kind == "armor":
+			# Distinct metallic plastoid armor tick vs softer flesh thud.
+			AudioManager.play_2d("hitmarker_body", -7.5, 1.32)
+			AudioManager.play_2d("armor_impact", -12.5, 1.18)
 		else:
-			AudioManager.play_2d("hitmarker_body", -7.0)
+			AudioManager.play_2d("hitmarker_body", -7.0, 0.94)
 		if is_kill:
 			AudioManager.play_2d("kill_confirm", -4.0)
+			if is_headshot and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_fov_punch"):
+				camera_rig.call("add_fov_punch", 0.8)
 	if is_kill and _comm_cd <= 0.0:
 		_comm_cd = 3.2
 		AudioManager.play_3d("clone_comm_kill", get_chest_position() + Vector3.UP * 0.35, -8.0, 0.05)
@@ -2541,20 +3247,30 @@ func _do_melee_hit() -> void:
 			if other_team != null and str(other_team) == team:
 				continue # No friendly fire.
 			var kb := fwd * MELEE_KNOCKBACK + Vector3.UP * 1.8
-			if body.has_method("try_block_melee"):
-				var block_res := str(body.call("try_block_melee", self, MELEE_DAMAGE, kb))
-				if block_res == "perfect":
-					stun_timer = maxf(stun_timer, 0.9)
-					_interrupt_actions()
-					VfxManager.spawn_spark_burst(hit_pos, Color(0.75, 0.92, 1.0), 14)
-					landed = true
-					continue
-				elif block_res == "block":
-					stun_timer = maxf(stun_timer, 0.5)
-					_interrupt_actions()
-					VfxManager.spawn_spark_burst(hit_pos, Color(1.0, 0.85, 0.5), 10)
-					landed = true
-					continue
+			var block_res: String = "none"
+			if body.has_method("try_parry_or_block_melee"):
+				block_res = str(body.call("try_parry_or_block_melee", self, MELEE_DAMAGE, kb, false, false))
+			elif body.has_method("try_block_melee"):
+				block_res = str(body.call("try_block_melee", self, MELEE_DAMAGE, kb))
+			if block_res == "parry" or block_res == "perfect":
+				stun_timer = maxf(stun_timer, 0.9)
+				_interrupt_actions()
+				if _hit_react_mod != null and is_instance_valid(_hit_react_mod):
+					_hit_react_mod.apply_hit_impulse(self, hit_pos, -fwd * 4.2, -fwd, "heavy", MELEE_DAMAGE)
+				if VfxManager.has_method("spawn_parry_golden_burst"):
+					VfxManager.call("spawn_parry_golden_burst", hit_pos, -fwd)
+				else:
+					VfxManager.spawn_spark_burst(hit_pos, Color(1.0, 0.84, 0.30), 14)
+				notify_hit_feedback("parry", false, false, hit_pos)
+				continue
+			elif block_res == "block":
+				stun_timer = maxf(stun_timer, 0.5)
+				_interrupt_actions()
+				VfxManager.spawn_spark_burst(hit_pos, Color(0.75, 0.90, 1.0), 10)
+				notify_hit_feedback("guard_block", false, false, hit_pos)
+				continue
+			elif block_res == "guard_break":
+				notify_hit_feedback("guard_break", false, false, hit_pos)
 			if body.has_method("set_pending_hit_context"):
 				body.call("set_pending_hit_context", "melee", fwd)
 			body.apply_damage(MELEE_DAMAGE, self, hit_pos, kb)
@@ -2572,6 +3288,12 @@ func _do_melee_hit() -> void:
 
 func set_vr_rig(rig: Node3D) -> void:
 	vr_rig = rig
+	if vr_rig != null:
+		_cancel_grenade_aim()
+		if _cover_hud_3d != null and is_instance_valid(_cover_hud_3d):
+			_cover_hud_3d.hide_all()
+	else:
+		_ensure_cover_hud_3d()
 	if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root):
 		_fpv_hands_root.visible = (vr_rig == null) and is_first_person and _has_local_input() and not is_dead
 	if _weapon_pivot != null and is_instance_valid(_weapon_pivot):
@@ -2682,11 +3404,17 @@ func _try_fire() -> bool:
 		camera_rig.call("_update_transforms", 0.0, true)
 	_update_weapon_pose(0.0, true)
 	var eye_origin := get_aim_origin()
+	var wall_guard_origin: Vector3 = eye_origin
+	if not is_first_person:
+		if _tpv_left_shoulder_blend > 0.25:
+			wall_guard_origin += -global_basis.x * (0.22 * _tpv_left_shoulder_blend)
+		elif cover_system != null and cover_system.in_cover and cover_system.peek_state == "right_peek":
+			wall_guard_origin += global_basis.x * 0.20
 	var origin := _muzzle.global_position if (_muzzle != null and is_instance_valid(_muzzle) and _muzzle.is_inside_tree()) else eye_origin + _aim_dir * 0.6
 	# Strict chest-to-muzzle wall guard: never allow a rifle barrel poking into/through a wall to shoot targets behind it!
 	var w_fire := get_world_3d()
-	if w_fire != null and w_fire.direct_space_state != null and eye_origin.distance_squared_to(origin) > 0.0025:
-		var wq := PhysicsRayQueryParameters3D.create(eye_origin, origin, LAYER_WORLD, [get_rid()])
+	if w_fire != null and w_fire.direct_space_state != null and wall_guard_origin.distance_squared_to(origin) > 0.0025:
+		var wq := PhysicsRayQueryParameters3D.create(wall_guard_origin, origin, LAYER_WORLD, [get_rid()])
 		wq.collide_with_areas = false
 		wq.collide_with_bodies = true
 		wq.hit_from_inside = true
@@ -2710,10 +3438,16 @@ func _try_fire() -> bool:
 	dir = _apply_spread(dir.normalized(), _current_spread_deg())
 	_spawn_bolt(origin, dir)
 	_add_weapon_shot_heat(active_weapon, origin)
+	var heat_after: float = float(_ensure_weapon_heat_entry(active_weapon)["heat"])
+	if (is_player_controlled or perf_lod_tier == 0) and VfxManager.has_method("spawn_muzzle_smoke"):
+		VfxManager.call("spawn_muzzle_smoke", origin, dir, heat_after)
 	var bloom_kick := (BLOOM_SHOT_PISTOL if pistol else BLOOM_SHOT_RIFLE) * (0.55 if is_aiming else 1.0)
 	_crosshair_bloom = minf(BLOOM_MAX_PX, _crosshair_bloom + bloom_kick)
 	_kick = 0.72 if pistol else 1.0
+	_kick_vel = 5.4 if pistol else 7.2
 	_muzzle_flash_t = 0.045 if pistol else 0.05
+	if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+		_muzzle_flash_mesh.rotation.z = randf() * TAU
 	if vr_rig != null and is_instance_valid(vr_rig):
 		var dom_hand := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
 		var off_hand := str(vr_rig.call("get_off_hand_name")) if vr_rig.has_method("get_off_hand_name") else "left"
@@ -2726,12 +3460,13 @@ func _try_fire() -> bool:
 		var pitch_k := 0.6 if is_aiming else 1.0
 		var rec_p := DC17_RECOIL_PITCH_DEG if pistol else RECOIL_PITCH_DEG
 		var rec_y := DC17_RECOIL_YAW_DEG if pistol else RECOIL_YAW_DEG
-		var dp := deg_to_rad(rec_p * randf_range(0.8, 1.2) * pitch_k)
-		var dy := deg_to_rad(randf_range(-rec_y, rec_y))
+		# Pass DEGREES directly to CameraRig.add_recoil(pitch_deg, yaw_deg); only convert in fallback!
+		var dp_deg: float = rec_p * randf_range(0.8, 1.2) * pitch_k
+		var dy_deg: float = randf_range(-rec_y, rec_y)
 		if camera_rig.has_method("add_recoil"):
-			camera_rig.call("add_recoil", dp, dy)
+			camera_rig.call("add_recoil", dp_deg, dy_deg)
 		else:
-			camera_rig.set_yaw_pitch(camera_rig.yaw + dy, camera_rig.pitch + dp)
+			camera_rig.set_yaw_pitch(camera_rig.yaw + deg_to_rad(dy_deg), camera_rig.pitch + deg_to_rad(dp_deg))
 	AudioManager.play_3d("blaster_dc17" if pistol else "blaster_dc15s", origin, -3.0)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.call("report_noise", origin, 30.0 if pistol else 35.0, team)
@@ -2749,6 +3484,18 @@ func _get_extra_net_flags() -> int:
 		f |= NET_FLAG_FLASHLIGHT
 	if is_using_pistol():
 		f |= NET_FLAG_SIDEARM
+	if cover_system != null and cover_system.in_cover:
+		f |= TROOPER_NET_FLAG_IN_COVER
+		if cover_system.cover_type == "high":
+			f |= TROOPER_NET_FLAG_COVER_HIGH
+		if cover_system.peek_state == "left_peek":
+			f |= TROOPER_NET_FLAG_COVER_PEEK_L
+		elif cover_system.peek_state == "right_peek":
+			f |= TROOPER_NET_FLAG_COVER_PEEK_R
+		elif cover_system.peek_state == "top_peek":
+			f |= TROOPER_NET_FLAG_COVER_PEEK_TOP
+		if cover_system.is_c2c_dashing:
+			f |= TROOPER_NET_FLAG_COVER_DASH
 	return f
 
 
@@ -2761,6 +3508,17 @@ func _apply_remote_net_state(flags: int, aim_dir: Vector3) -> void:
 	var want_pistol := (flags & NET_FLAG_SIDEARM) != 0
 	if want_pistol != is_using_pistol():
 		equip_weapon(WEAPON_PISTOL if want_pistol else WEAPON_RIFLE, false)
+	in_cover = (flags & TROOPER_NET_FLAG_IN_COVER) != 0
+	_remote_cover_high = (flags & TROOPER_NET_FLAG_COVER_HIGH) != 0
+	_remote_cover_dashing = (flags & TROOPER_NET_FLAG_COVER_DASH) != 0
+	if (flags & TROOPER_NET_FLAG_COVER_PEEK_L) != 0:
+		_remote_cover_peek = "left_peek"
+	elif (flags & TROOPER_NET_FLAG_COVER_PEEK_R) != 0:
+		_remote_cover_peek = "right_peek"
+	elif (flags & TROOPER_NET_FLAG_COVER_PEEK_TOP) != 0:
+		_remote_cover_peek = "top_peek"
+	else:
+		_remote_cover_peek = "none"
 	if aim_dir.length_squared() > 0.0001:
 		_aim_dir = aim_dir.normalized()
 		_aim_point = get_aim_origin() + _aim_dir * 20.0
@@ -2828,7 +3586,12 @@ func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float, use_pist
 		return
 	_spawn_bolt(origin, dir, true)
 	_kick = 0.72 if use_pistol else 1.0
+	_kick_vel = 5.4 if use_pistol else 7.2
 	_muzzle_flash_t = 0.045 if use_pistol else 0.05
+	if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
+		_muzzle_flash_mesh.rotation.z = randf() * TAU
+	if perf_lod_tier == 0 and VfxManager.has_method("spawn_muzzle_smoke"):
+		VfxManager.call("spawn_muzzle_smoke", origin, dir, 0.3)
 	AudioManager.play_3d("blaster_dc17" if use_pistol else "blaster_dc15s", origin, -3.0)
 
 
@@ -2840,9 +3603,19 @@ func _current_spread_deg() -> float:
 			s = DC17_FPV_ADS_SPREAD_DEG if is_first_person else DC17_ADS_SPREAD_DEG
 		else:
 			s = FPV_ADS_SPREAD_DEG if (is_first_person or _vr_two_hand_active) else ADS_SPREAD_DEG
+	# Division burst discipline: crosshair bloom & barrel heat genuinely widen spread!
+	var bloom_ratio: float = clampf(_crosshair_bloom / maxf(BLOOM_MAX_PX, 1.0), 0.0, 1.0)
+	s += bloom_ratio * (0.95 if is_aiming else 1.85)
+	var heat_ratio: float = clampf(float(_ensure_weapon_heat_entry(active_weapon)["heat"]), 0.0, 1.0)
+	s *= (1.0 + heat_ratio * 0.35)
 	if is_crouching:
 		s *= 0.75
 	s += Vector2(velocity.x, velocity.z).length() * (0.09 if pistol else 0.12)
+	if "suppression" in self:
+		var sup_norm: float = clampf(float(get("suppression")) / 100.0, 0.0, 1.0)
+		if sup_norm > 0.05:
+			var cover_cut: float = 0.35 if is_in_cover() else 1.0
+			s += sup_norm * (0.45 if _has_local_input() else 2.8) * cover_cut
 	if not _has_local_input():
 		s += ai_spread_deg
 	return s
@@ -2884,6 +3657,7 @@ func equip_weapon(weapon_id: String, play_sfx: bool = true) -> bool:
 		return false
 	if play_sfx and not can_act():
 		return false
+	_cancel_grenade_aim()
 	active_weapon = resolved
 	_weapon_swap_t = WEAPON_SWAP_DURATION
 	if _ik_mod != null and is_instance_valid(_ik_mod):
@@ -2953,6 +3727,10 @@ func apply_gonk_power_recharge() -> void:
 		st["cool_success_flash"] = 0.55
 		st["super_cool_t"] = maxf(float(st["super_cool_t"]), 2.5)
 	_grenade_cd = 0.0
+	_init_trooper_armor()
+	armor_regen_delay = 0.0
+	_armor_regen_delay = 0.0
+	_update_armor_hit_rim_shader(false)
 	weapon_cooled.emit(active_weapon, "super")
 
 
@@ -3157,6 +3935,10 @@ func _set_aiming(enabled: bool) -> void:
 		is_sprinting = false
 	if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
 		camera_rig.set_aim_zoom(enabled)
+		if not enabled and not in_cover and not is_first_person:
+			var keep_mem: bool = (GameConfig.get("shoulder_swap_memory") == true) if ("shoulder_swap_memory" in GameConfig) else true
+			if not keep_mem and camera_rig.has_method("set_shoulder_side"):
+				camera_rig.call("set_shoulder_side", 1.0)
 
 
 ## Computes the world-space palm grip center for the right or left hand on a Mixamo/501st skeleton.
@@ -3273,15 +4055,55 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		var off_c: XRController3D = vr_rig.call("get_off_grip_controller") if vr_rig.has_method("get_off_grip_controller") else (vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null)
 		if dom_c != null and off_c != null:
 			var off_grip := off_c.get_float("grip") if off_c.has_method("get_float") else 0.0
+			var off_hand_busy: bool = false
+			if vr_rig.has_method("is_off_hand_busy"):
+				off_hand_busy = vr_rig.call("is_off_hand_busy") == true
+			else:
+				if "physical_grab_handler" in vr_rig:
+					var pgh: Variant = vr_rig.get("physical_grab_handler")
+					if pgh != null and is_instance_valid(pgh) and pgh.has_method("is_holding") and pgh.call("is_holding") == true:
+						off_hand_busy = true
+				if not off_hand_busy and "blaster_vraf_handler" in vr_rig:
+					var bvh: Variant = vr_rig.get("blaster_vraf_handler")
+					if bvh != null and is_instance_valid(bvh) and bvh.has_method("is_holding_detonator") and bvh.call("is_holding_detonator") == true:
+						off_hand_busy = true
+			var dom_pos: Vector3 = dom_c.global_position
+			var off_pos: Vector3 = off_c.global_position
+			if vr_rig.has_method("get_resolved_dominant_hand_pos"):
+				var dp_v: Variant = vr_rig.call("get_resolved_dominant_hand_pos")
+				if dp_v is Vector3:
+					dom_pos = dp_v as Vector3
+			elif vr_rig.has_method("get_resolved_dominant_hand_transform"):
+				var dxf_v: Variant = vr_rig.call("get_resolved_dominant_hand_transform")
+				if dxf_v is Transform3D:
+					dom_pos = (dxf_v as Transform3D).origin
+			elif ("_has_resolved_hands" in vr_rig) and vr_rig.get("_has_resolved_hands") == true and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active():
+				var dom_side_r: String = str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
+				var dxf_raw: Variant = vr_rig.get("_resolved_left_hand_xf") if dom_side_r == "left" else vr_rig.get("_resolved_right_hand_xf")
+				if dxf_raw is Transform3D:
+					dom_pos = (dxf_raw as Transform3D).origin
+			if vr_rig.has_method("get_resolved_off_hand_pos"):
+				var op_v: Variant = vr_rig.call("get_resolved_off_hand_pos")
+				if op_v is Vector3:
+					off_pos = op_v as Vector3
+			elif vr_rig.has_method("get_resolved_off_hand_transform"):
+				var oxf_v: Variant = vr_rig.call("get_resolved_off_hand_transform")
+				if oxf_v is Transform3D:
+					off_pos = (oxf_v as Transform3D).origin
+			elif ("_has_resolved_hands" in vr_rig) and vr_rig.get("_has_resolved_hands") == true and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active():
+				var dom_side_o: String = str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
+				var oxf_raw: Variant = vr_rig.get("_resolved_right_hand_xf") if dom_side_o == "left" else vr_rig.get("_resolved_left_hand_xf")
+				if oxf_raw is Transform3D:
+					off_pos = (oxf_raw as Transform3D).origin
 			var forend := get_dc15s_forend_world_pos()
 			var max_d := 0.38 if _vr_two_hand_active else 0.26
 			var min_g := 0.35 if _vr_two_hand_active else 0.65
-			var near_forend := off_c.global_position.distance_to(forend) <= max_d
-			_vr_two_hand_active = (not pistol) and (not _vr_wall_crouched) and off_grip >= min_g and near_forend
+			var near_forend := off_pos.distance_to(forend) <= max_d
+			_vr_two_hand_active = (not pistol) and (not _vr_wall_crouched) and (not off_hand_busy) and off_grip >= min_g and near_forend
 			var sm_k := 1.0 - exp(-24.0 * dt)
 			var recoil_xf := Transform3D(Basis.from_euler(Vector3(_vr_muzzle_rise, 0.0, 0.0)), Vector3(0.0, 0.0, _kick * (0.018 if _vr_two_hand_active else 0.036)))
 			if _vr_two_hand_active:
-				var aim_v := off_c.global_position - dom_c.global_position
+				var aim_v := off_pos - dom_pos
 				if aim_v.length_squared() > 0.0025:
 					var up_ref := dom_c.global_basis.y
 					var target_b := Basis.looking_at(aim_v.normalized(), up_ref if absf(aim_v.normalized().dot(up_ref)) < 0.94 else Vector3.UP)
@@ -3311,12 +4133,15 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 								_vr_melee_cd = 0.55
 								var fwd_m := -_weapon_pivot.global_basis.z.normalized()
 								var kb_m := fwd_m * MELEE_KNOCKBACK + Vector3.UP * 1.4
-								if body.has_method("try_block_melee"):
-									var br := str(body.call("try_block_melee", self, MELEE_DAMAGE, kb_m))
-									if br == "perfect" or br == "block":
-										var dom_h := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
-										XRManager.trigger_haptic(dom_h, 0.72, 0.09, 170.0)
-										break
+								var br: String = "none"
+								if body.has_method("try_parry_or_block_melee"):
+									br = str(body.call("try_parry_or_block_melee", self, MELEE_DAMAGE, kb_m, false, false))
+								elif body.has_method("try_block_melee"):
+									br = str(body.call("try_block_melee", self, MELEE_DAMAGE, kb_m))
+								if br == "parry" or br == "perfect" or br == "block":
+									var dom_h := str(vr_rig.call("get_dominant_hand_name")) if vr_rig.has_method("get_dominant_hand_name") else "right"
+									XRManager.trigger_haptic(dom_h, 0.72, 0.09, 170.0)
+									break
 								(body as CharacterBase).set_pending_hit_context("melee", fwd_m)
 								(body as CharacterBase).apply_damage(MELEE_DAMAGE, self, get_dc15s_forend_world_pos(), kb_m)
 								AudioManager.play_3d("melee_bash", get_dc15s_forend_world_pos(), -2.0)
@@ -3500,6 +4325,17 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 				basis = Basis.looking_at(look, up)
 				if has_palm:
 					pos = palm_pos - basis * grip_local
+				# Division left-shoulder cheek weld & left-cover peek alignment so left-corner shots clear pillars!
+				var want_left_sh: float = 0.0
+				if combat_ready and not is_rolling and not climbing:
+					var cov_left: bool = cover_system != null and cover_system.in_cover and cover_system.peek_state == "left_peek"
+					var cam_left: bool = _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.get_shoulder_side() < 0.0
+					if cov_left or cam_left:
+						want_left_sh = 1.0
+				if not from_modifier:
+					_tpv_left_shoulder_blend = lerpf(_tpv_left_shoulder_blend, want_left_sh, 1.0 - exp(-14.0 * dt))
+				if _tpv_left_shoulder_blend > 0.005:
+					pos += -global_basis.x * (0.28 * _tpv_left_shoulder_blend)
 
 	# Subtle Battlefront II (2017) Overheat, Vent Slap & Cooling-Fail Jam Weapon Animation (FPV + TPV)
 	if _overheat_anim_blend > 0.001:
@@ -3746,7 +4582,23 @@ func _update_animation() -> void:
 		var low := str(_cover_res.get("type", "low")) == "low"
 		var peek := str(_cover_res.get("peek", "none"))
 		var lat := float(_cover_res.get("lateral", 0.0))
-		if peek == "top_peek":
+		var c2c_dashing: bool = bool(_cover_res.get("c2c_dashing", false))
+		var approaching: bool = bool(_cover_res.get("approaching", false))
+		var sliding_in: bool = bool(_cover_res.get("c2c_sliding", false)) or bool(_cover_res.get("sliding_in", false))
+		var rounding_corner: bool = bool(_cover_res.get("rounding_corner", false))
+		if sliding_in:
+			names = ["trooper_crouch_walk", "trooper_crouch_idle"]
+		elif c2c_dashing:
+			names = ["trooper_sprint", "trooper_run", "trooper_crouch_walk"]
+		elif approaching:
+			var app_dist: float = float(_cover_res.get("approach_dist", 0.0))
+			if app_dist > 1.0:
+				names = ["trooper_sprint", "trooper_run", "trooper_walk"]
+			else:
+				names = ["trooper_crouch_walk", "trooper_run"]
+		elif rounding_corner:
+			names = ["trooper_crouch_walk", "trooper_walk"] if low else ["trooper_walk", "trooper_strafe_r"]
+		elif peek == "top_peek":
 			names = ["trooper_cover_peek_top", "trooper_aim_idle", "trooper_idle_rifle"]
 		elif peek == "left_peek" or peek == "right_peek":
 			var side := "l" if peek == "left_peek" else "r"
@@ -3849,16 +4701,54 @@ func _update_footsteps(delta: float) -> void:
 func _on_cover_entered(info: Dictionary) -> void:
 	in_cover = true
 	_crouch_toggle = false
+	_c2c_was_sliding = false
+	if _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig):
+		if not _cover_had_saved_shoulder:
+			_cover_saved_shoulder = camera_rig.get_shoulder_side()
+			_cover_had_saved_shoulder = true
 	cover_changed.emit(true, str(info.get("type", "none")))
 
 
 func _on_cover_exited(_reason: String) -> void:
 	in_cover = false
 	_cover_res = {}
+	_cover_hold_down = false
+	_c2c_was_sliding = false
+	if _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig):
+		if camera_rig.has_method("set_cover_framing"):
+			_updating_cover_camera_framing = true
+			var keep_mem: bool = (GameConfig.get("shoulder_swap_memory") == true) if ("shoulder_swap_memory" in GameConfig) else true
+			var auto_sh: bool = (GameConfig.get("auto_shoulder_cover") == true) if ("auto_shoulder_cover" in GameConfig) else true
+			var exit_side: float = 1.0 if not keep_mem else _cover_saved_shoulder
+			camera_rig.call("set_cover_framing", false, "none", "none", 0.0, exit_side)
+			if not keep_mem:
+				if camera_rig.has_method("set_shoulder_side"):
+					camera_rig.call("set_shoulder_side", 1.0)
+			elif auto_sh and _cover_had_saved_shoulder and camera_rig.has_method("set_shoulder_side"):
+				camera_rig.call("set_shoulder_side", _cover_saved_shoulder)
+			_updating_cover_camera_framing = false
+		_cover_had_saved_shoulder = false
 	cover_changed.emit(false, "none")
 
 
+func _on_cover_dash_started(_dest_info: Dictionary, _path: PackedVector3Array) -> void:
+	_cancel_grenade_aim()
+	_c2c_was_sliding = false
+	VfxManager.spawn_spark_burst(global_position + Vector3.UP * 0.06, DUST_COLOR, 7, Vector3.UP, 36.0)
+	if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_fov_punch"):
+		camera_rig.call("add_fov_punch", 3.0)
+
+
+func _on_cover_dash_finished(completed: bool, _reason: String) -> void:
+	_c2c_was_sliding = false
+	if completed:
+		VfxManager.spawn_spark_burst(global_position + Vector3.UP * 0.06, DUST_COLOR, 10, Vector3.UP, 42.0)
+		if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_landing_dip"):
+			camera_rig.call("add_landing_dip", 0.10)
+
+
 func _on_climb_vault_started(action_type: String, info: Dictionary) -> void:
+	_cancel_grenade_aim()
 	if is_rolling:
 		_end_roll()
 	if cover_system.in_cover:
@@ -3871,17 +4761,30 @@ func _on_climb_vault_started(action_type: String, info: Dictionary) -> void:
 	collision_mask = 0
 	var f: Vector3 = info.get("forward", get_facing_direction())
 	rotation.y = atan2(-f.x, -f.z)
+	var arc_dur: float = climb_vault.get_duration() if climb_vault.has_method("get_duration") else (ClimbVaultSystem.VAULT_DURATION if action_type == "vault" else ClimbVaultSystem.CLIMB_DURATION)
 	if action_type == "vault":
-		_play_synced(["trooper_vault_low", "trooper_vault"], ClimbVaultSystem.VAULT_DURATION)
+		_play_synced(["trooper_vault_low", "trooper_vault"], arc_dur)
+		if _vault_preserved_sprint and _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_fov_punch"):
+			camera_rig.call("add_fov_punch", 2.0)
 	else:
-		_play_synced(["trooper_climb_high", "trooper_climb", "trooper_mantle"], ClimbVaultSystem.CLIMB_DURATION)
+		_play_synced(["trooper_climb_high", "trooper_climb", "trooper_mantle"], arc_dur)
 	_update_capsule()
 
 
-func _on_climb_vault_finished(_action_type: String) -> void:
+func _on_climb_vault_finished(action_type: String) -> void:
 	collision_mask = LAYER_WORLD if is_dead else (_climb_saved_mask if _climb_saved_mask != 0 else CHARACTER_COLLISION_MASK)
 	_current_anim = ""
 	if not is_dead:
+		if action_type == "vault" and _vault_preserved_sprint:
+			is_sprinting = true
+			var exit_spd: float = climb_vault.get_exit_speed() if climb_vault.has_method("get_exit_speed") else 4.2
+			var fwd_v: Vector3 = get_facing_direction()
+			velocity.x = fwd_v.x * exit_spd
+			velocity.z = fwd_v.z * exit_spd
+		_vault_preserved_sprint = false
+		if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_landing_dip"):
+			camera_rig.call("add_landing_dip", 0.11)
+		AudioManager.play_footstep("trooper", global_position, -10.5, 0.08)
 		_update_animation()
 
 
@@ -4010,6 +4913,204 @@ func ai_melee() -> bool:
 func ai_set_crouch(enabled: bool) -> void:
 	if _crouch_toggle != enabled:
 		toggle_crouch()
+
+
+## Wave A5 TrooperAI Grenadier hook: calculates exact ballistic arc and spawns ThermalDetonator at target_pos.
+func ai_throw_grenade_at(target_pos: Vector3) -> bool:
+	if not can_act() or _grenade_cd > 0.0 or not is_inside_tree():
+		return false
+	var to_tgt: Vector3 = target_pos - global_position
+	var flat_to: Vector3 = Vector3(to_tgt.x, 0.0, to_tgt.z)
+	var flat_dist: float = flat_to.length()
+	if flat_dist < 1.2:
+		return false
+	var flat_dir: Vector3 = flat_to / flat_dist
+	var right_v: Vector3 = flat_dir.cross(Vector3.UP)
+	right_v = right_v.normalized() if right_v.length_squared() > 0.0001 else global_basis.x
+	var origin: Vector3 = get_aim_origin() + flat_dir * 0.45 + right_v * 0.22 + Vector3.UP * 0.14
+	var disp: Vector3 = target_pos - origin
+	var horiz: float = Vector2(disp.x, disp.z).length()
+	var g: float = ThermalDetonator.GRAVITY
+	var flight_t: float = clampf(horiz / 13.5, 0.48, 1.45)
+	var launch_vel: Vector3 = Vector3(
+		disp.x / flight_t,
+		(disp.y + 0.5 * g * flight_t * flight_t) / flight_t,
+		disp.z / flight_t
+	)
+	var spd: float = launch_vel.length()
+	if spd > 22.0:
+		launch_vel = launch_vel * (22.0 / spd)
+	elif spd < 6.0 and spd > 0.01:
+		launch_vel = launch_vel * (6.0 / spd)
+	ThermalDetonator.play_pin_pull(origin, -7.5)
+	var det: ThermalDetonator = _spawn_detonator_with_velocity(origin, launch_vel)
+	return det != null
+
+
+## Wave A5 TrooperAI hook: triggers cover-ripped exposed stumble + hit reaction when cover is lost violently.
+func ai_panic_stumble(from_dir: Vector3) -> void:
+	if is_dead or is_ragdoll_active():
+		return
+	_ai_windup_active = false
+	_ai_aiming = false
+	_want_fire = false
+	_cancel_grenade_aim()
+	if cover_system != null and cover_system.in_cover:
+		cover_system.exit_cover("panic")
+	var away: Vector3 = Vector3(from_dir.x, 0.0, from_dir.z)
+	if away.length_squared() < 0.0001:
+		away = -get_facing_direction()
+	else:
+		away = away.normalized()
+	_panic_stumble_t = 0.55
+	stun_timer = maxf(stun_timer, 0.28)
+	velocity.x = away.x * 2.6
+	velocity.z = away.z * 2.6
+	if _hit_react_mod != null and is_instance_valid(_hit_react_mod):
+		_hit_react_mod.apply_hit_impulse(self, get_chest_position(), away * 3.8, away, "light", 10.0)
+	if _pain_sfx_cd <= 0.0:
+		_pain_sfx_cd = 0.55
+		AudioManager.play_3d("clone_pain", global_position + Vector3.UP * EYE_HEIGHT, -5.5, 0.08)
+	VfxManager.spawn_spark_burst(global_position + Vector3.UP * 0.08, DUST_COLOR, 7, Vector3.UP, 38.0)
+
+
+## Wave A5 TrooperAI hook: triggers tactical knee-slide into cover along dir.
+func ai_slide(dir: Vector3) -> bool:
+	return start_slide(dir)
+
+
+# -----------------------------------------------------------------------------
+# Procedural AAA VFX Meshes & Shaders (Muzzle Star-Cross, Beveled Louvered Vents, Grenade Arc)
+# -----------------------------------------------------------------------------
+
+static func _get_muzzle_star_shader() -> Shader:
+	if _muzzle_star_shader != null:
+		return _muzzle_star_shader
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+
+uniform vec3 core_color : source_color = vec3(0.95, 0.99, 1.0);
+uniform vec3 tint_color : source_color = vec3(0.32, 0.78, 1.0);
+uniform float intensity : hint_range(0.0, 2.0) = 1.0;
+
+void fragment() {
+	vec2 p = UV * 2.0 - vec2(1.0);
+	float d = length(p);
+	// Tapered plasma star-cross spikes + incandescent nozzle core (zero hard quad edges).
+	float core = exp(-d * d * 7.5);
+	float cross_h = exp(-abs(p.y) * 9.5) * exp(-abs(p.x) * 2.1);
+	float cross_v = exp(-abs(p.x) * 9.5) * exp(-abs(p.y) * 2.1);
+	float radial_mask = smoothstep(1.0, 0.25, d);
+	float shape = clamp(core * 1.15 + max(cross_h, cross_v) * 0.85, 0.0, 1.35) * radial_mask;
+	vec3 col = mix(tint_color, core_color, clamp(core * 1.1, 0.0, 1.0));
+	ALBEDO = col * (3.6 * intensity);
+	ALPHA = clamp(shape * intensity, 0.0, 1.0);
+}
+"""
+	_muzzle_star_shader = sh
+	return sh
+
+
+static func _get_muzzle_star_mesh() -> ArrayMesh:
+	if _muzzle_star_mesh != null:
+		return _muzzle_star_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Plane 1: Horizontal axial flare fin extending along -Z from nozzle.
+	_add_quad(st, Vector3(-0.044, 0.0, 0.012), Vector3(0.044, 0.0, 0.012), Vector3(0.044, 0.0, -0.175), Vector3(-0.044, 0.0, -0.175))
+	# Plane 2: Vertical axial flare fin (90 deg cross) extending along -Z.
+	_add_quad(st, Vector3(0.0, -0.044, 0.012), Vector3(0.0, 0.044, 0.012), Vector3(0.0, 0.044, -0.175), Vector3(0.0, -0.044, -0.175))
+	# Plane 3: Front orthogonal 4-point starburst disc right at nozzle aperture.
+	_add_quad(st, Vector3(-0.088, -0.088, -0.018), Vector3(0.088, -0.088, -0.018), Vector3(0.088, 0.088, -0.018), Vector3(-0.088, 0.088, -0.018))
+	# Plane 4: 45-degree diagonal accent star disc slightly forward for rich 3D volume from all angles.
+	var r45: float = 0.064
+	_add_quad(st, Vector3(0.0, -r45, -0.032), Vector3(r45, 0.0, -0.032), Vector3(0.0, r45, -0.032), Vector3(-r45, 0.0, -0.032))
+	st.generate_normals()
+	_muzzle_star_mesh = st.commit()
+	return _muzzle_star_mesh
+
+
+static func _get_thermal_vent_slat_mesh() -> ArrayMesh:
+	if _vent_slat_mesh != null:
+		return _vent_slat_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 5 beveled louvered thermal cooling vent slats replacing the primitive single BoxMesh.
+	var slat_count: int = 5
+	var total_z: float = 0.140
+	var half_x: float = 0.018
+	var top_x: float = 0.014
+	var slat_h: float = 0.009
+	var pitch_z: float = total_z / float(slat_count)
+	var slat_len: float = pitch_z * 0.62
+	for i in range(slat_count):
+		var zc: float = -total_z * 0.5 + pitch_z * (float(i) + 0.5)
+		var z0: float = zc - slat_len * 0.5
+		var z1: float = zc + slat_len * 0.5
+		var z0t: float = z0 + 0.002
+		var z1t: float = z1 - 0.002
+		# Beveled top louver ridge + front/back/side chamfers.
+		_add_quad(st, Vector3(-top_x, slat_h, z0t), Vector3(top_x, slat_h, z0t), Vector3(top_x, slat_h, z1t), Vector3(-top_x, slat_h, z1t))
+		_add_quad(st, Vector3(-half_x, 0.0, z0), Vector3(half_x, 0.0, z0), Vector3(top_x, slat_h, z0t), Vector3(-top_x, slat_h, z0t))
+		_add_quad(st, Vector3(half_x, 0.0, z1), Vector3(-half_x, 0.0, z1), Vector3(-top_x, slat_h, z1t), Vector3(top_x, slat_h, z1t))
+		_add_quad(st, Vector3(-half_x, 0.0, z1), Vector3(-half_x, 0.0, z0), Vector3(-top_x, slat_h, z0t), Vector3(-top_x, slat_h, z1t))
+		_add_quad(st, Vector3(half_x, 0.0, z0), Vector3(half_x, 0.0, z1), Vector3(top_x, slat_h, z1t), Vector3(top_x, slat_h, z0t))
+	st.generate_normals()
+	_vent_slat_mesh = st.commit()
+	return _vent_slat_mesh
+
+
+static func _add_quad(st: SurfaceTool, v0: Vector3, v1: Vector3, v2: Vector3, v3: Vector3) -> void:
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(v0)
+	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(v1)
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(v2)
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(v0)
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(v2)
+	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(v3)
+
+
+static func _get_grenade_arc_shader() -> Shader:
+	if _grenade_arc_shader != null:
+		return _grenade_arc_shader
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled;
+
+uniform vec4 arc_color : source_color = vec4(1.0, 0.56, 0.14, 0.90);
+uniform float arc_length : hint_range(1.0, 30.0) = 8.0;
+
+void fragment() {
+	float edge_x = 1.0 - smoothstep(0.35, 0.98, abs(UV.x * 2.0 - 1.0));
+	float flow = fract(UV.y * (arc_length * 2.2) - TIME * 3.8);
+	float dash = smoothstep(0.10, 0.22, flow) * (1.0 - smoothstep(0.58, 0.72, flow));
+	float ends = smoothstep(0.0, 0.05, UV.y) * smoothstep(1.0, 0.92, UV.y);
+	float alpha = edge_x * (0.24 + 0.76 * dash) * ends * arc_color.a;
+	ALBEDO = arc_color.rgb * (1.25 + 0.55 * dash);
+	ALPHA = clamp(alpha, 0.0, 0.96);
+}
+"""
+	_grenade_arc_shader = sh
+	return sh
+
+
+static func _get_blast_ring_shader() -> Shader:
+	if _blast_ring_shader != null:
+		return _blast_ring_shader
+	if ResourceLoader.exists(BLAST_RING_SHADER_PATH):
+		_blast_ring_shader = load(BLAST_RING_SHADER_PATH) as Shader
+	return _blast_ring_shader
+
+
+static func _get_blast_ring_quad() -> QuadMesh:
+	if _blast_ring_quad != null:
+		return _blast_ring_quad
+	_blast_ring_quad = QuadMesh.new()
+	var diam: float = ThermalDetonator.BLAST_RADIUS * 2.0
+	_blast_ring_quad.size = Vector2(diam, diam)
+	return _blast_ring_quad
 
 
 # =============================================================================

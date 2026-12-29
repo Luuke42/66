@@ -69,6 +69,14 @@ var _set_opt_vr_vig: OptionButton
 var _set_chk_vr_seated: CheckButton
 var _set_chk_reduced_shake: CheckButton
 var _set_chk_auto_sprint: CheckButton
+var _set_chk_auto_shoulder_cover: CheckButton
+var _set_chk_shoulder_memory: CheckButton
+var _set_chk_target_lock_auto: CheckButton
+var _set_opt_target_lock_mode: OptionButton
+var _set_opt_cover_move_mode: OptionButton
+var _set_chk_precision_evade_slowmo: CheckButton
+var _set_sld_vr_haptic: HSlider
+var _set_lbl_vr_haptic: Label
 var _controls_rebind_panel: ControlsRebindPanel = null
 var _btn_vr_saber_hold: Button
 var _btn_vr_two_hand: Button
@@ -85,6 +93,8 @@ var _sld_vr_height: HSlider
 var _lbl_vr_height: Label
 var _sld_vr_pitch: HSlider
 var _lbl_vr_pitch: Label
+var _sld_vr_haptic: HSlider
+var _lbl_vr_haptic: Label
 var _btn_vr_recenter: Button
 var _btn_vr_exit: Button
 var _spatial_ui: VRSpatialUI = null
@@ -193,16 +203,12 @@ func toggle_pause() -> void:
 
 func open_pause() -> void:
 	_is_open = true
+	Engine.time_scale = 1.0
 	_backdrop.visible = true
 	GameConfig.set_gameplay_input_blocked(true, "pause_menu")
 	_refresh_mp_info()
 	if is_instance_valid(_lbl_controls_match_note):
-		if GameConfig.is_debug_mode():
-			_lbl_controls_match_note.text = "\nDebug Hangar Sandbox:\n• Starfighter Hangar test bay with 3 infinite-health 501st Clones + 1 sparring Jedi for Force powers & animations.\n• Press Tab (or D-Pad Left / Select on controller) anytime to switch instantaneously between Jedi and Clone Trooper."
-		elif GameConfig.is_explore_mode():
-			_lbl_controls_match_note.text = "\nExplore Sandbox Mode:\n• Open 'Spawn & Debug Sandbox' in the Pause Menu anytime to switch between Jedi and Clone Trooper, spawn dummy/combat Troopers or sparring Jedi, toggle infinite HP, or clear spawns.\n• Press Tab (or D-Pad Left) anytime to swap teams live."
-		else:
-			_lbl_controls_match_note.text = "\nMatch Rules:\n• 4 Jedi vs %d 501st Phase II Clone Troopers (6 selectable legion skins).\n• Fallen Jedi respawn as 501st Troopers (3.0s). Fallen Troopers respawn as 501st Troopers (4.0s).\n• 501st wins when all 4 Jedi fall. Jedi win at %d Trooper eliminations." % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
+		_lbl_controls_match_note.text = _format_controls_match_note()
 	_show_main_pause_card()
 	if XRManager.is_vr_active():
 		_show_vr_pause_panel()
@@ -216,6 +222,8 @@ func open_pause() -> void:
 
 func close_pause() -> void:
 	_is_open = false
+	if is_instance_valid(_controls_rebind_panel) and _controls_rebind_panel.is_capturing():
+		_controls_rebind_panel.cancel_capture(false)
 	_close_customizer_overlay()
 	_hide_vr_pause_panel()
 	_backdrop.visible = false
@@ -344,27 +352,39 @@ func _build_pause_card() -> void:
 	vr_hdr.add_theme_color_override("font_color", COL_CYAN)
 	_vr_box.add_child(vr_hdr)
 
+	var vr_scroll := ScrollContainer.new()
+	vr_scroll.name = "VRSettingsScroll"
+	vr_scroll.custom_minimum_size = Vector2(0, 210)
+	vr_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vr_scroll.follow_focus = true
+	_vr_box.add_child(vr_scroll)
+
+	var vr_list := VBoxContainer.new()
+	vr_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vr_list.add_theme_constant_override("separation", 6)
+	vr_scroll.add_child(vr_list)
+
 	_btn_vr_loco = _make_menu_btn("Locomotion: %s" % GameConfig.vr_locomotion_mode.to_upper(), COL_GOLD)
 	_btn_vr_loco.pressed.connect(_on_cycle_vr_locomotion)
-	_vr_box.add_child(_btn_vr_loco)
+	vr_list.add_child(_btn_vr_loco)
 
 	_btn_vr_turn = _make_menu_btn("Turn Mode: %s" % GameConfig.vr_turn_mode.to_upper(), COL_CYAN)
 	_btn_vr_turn.pressed.connect(_on_toggle_vr_turn)
-	_vr_box.add_child(_btn_vr_turn)
+	vr_list.add_child(_btn_vr_turn)
 
 	_btn_vr_snap = _make_menu_btn("Snap Angle: %d°" % int(roundf(GameConfig.vr_snap_angle_deg)), COL_CYAN)
 	_btn_vr_snap.pressed.connect(_on_cycle_vr_snap_angle)
-	_vr_box.add_child(_btn_vr_snap)
+	vr_list.add_child(_btn_vr_snap)
 
 	_btn_vr_seated = _make_menu_btn("Seated Mode: %s" % ("ON (+0.38m)" if GameConfig.vr_seated_mode else "OFF"), COL_CYAN)
 	_btn_vr_seated.pressed.connect(_on_toggle_vr_seated)
-	_vr_box.add_child(_btn_vr_seated)
+	vr_list.add_child(_btn_vr_seated)
 
 	_btn_vr_hand = _make_menu_btn("Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper(), COL_CYAN)
 	_btn_vr_hand.pressed.connect(_on_toggle_vr_hand)
-	_vr_box.add_child(_btn_vr_hand)
+	vr_list.add_child(_btn_vr_hand)
 
-	var h_row := _add_slider_value_row(_vr_box, "Height Offset", -0.40, 0.60, 0.02, func(v: float):
+	var h_row := _add_slider_value_row(vr_list, "Height Offset", -0.40, 0.60, 0.02, func(v: float):
 		GameConfig.vr_height_offset = v
 		if is_instance_valid(_lbl_vr_height):
 			_lbl_vr_height.text = "%+.2f" % v
@@ -372,7 +392,7 @@ func _build_pause_card() -> void:
 	_sld_vr_height = h_row["slider"] as HSlider
 	_lbl_vr_height = h_row["label"] as Label
 
-	var p_row := _add_slider_value_row(_vr_box, "Saber Pitch", -45.0, 45.0, 1.0, func(v: float):
+	var p_row := _add_slider_value_row(vr_list, "Saber Pitch", -45.0, 45.0, 1.0, func(v: float):
 		GameConfig.vr_saber_pitch_deg = v
 		if is_instance_valid(_lbl_vr_pitch):
 			_lbl_vr_pitch.text = "%+.0f°" % v
@@ -380,25 +400,36 @@ func _build_pause_card() -> void:
 	_sld_vr_pitch = p_row["slider"] as HSlider
 	_lbl_vr_pitch = p_row["label"] as Label
 
+	var hap_row := _add_slider_value_row(vr_list, "Haptic Strength", GameConfig.VR_HAPTIC_STRENGTH_RANGE.x, GameConfig.VR_HAPTIC_STRENGTH_RANGE.y, 0.05, func(v: float):
+		GameConfig.vr_haptic_strength = v
+		if is_instance_valid(_lbl_vr_haptic):
+			_lbl_vr_haptic.text = "%d%%" % int(roundf(v * 100.0))
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		_refresh_settings_ui())
+	_sld_vr_haptic = hap_row["slider"] as HSlider
+	_sld_vr_haptic.name = "VRQuickHapticStrengthSlider"
+	_lbl_vr_haptic = hap_row["label"] as Label
+
 	_btn_vr_vig = _make_menu_btn("Comfort Vignette: %s" % GameConfig.vr_vignette_strength.to_upper(), COL_CYAN)
 	_btn_vr_vig.pressed.connect(_on_toggle_vr_vignette)
-	_vr_box.add_child(_btn_vr_vig)
+	vr_list.add_child(_btn_vr_vig)
 
 	_btn_vr_saber_hold = _make_menu_btn("Saber Hold: %s" % ("PERSISTENT" if GameConfig.vr_saber_grip_mode == "persistent" else "HOLD GRIP"), COL_GOLD)
 	_btn_vr_saber_hold.pressed.connect(_on_toggle_vr_saber_hold)
-	_vr_box.add_child(_btn_vr_saber_hold)
+	vr_list.add_child(_btn_vr_saber_hold)
 
 	_btn_vr_two_hand = _make_menu_btn("2H Saber: %s" % ("TOGGLE" if GameConfig.vr_two_hand_mode == "toggle" else "HOLD OFF-GRIP"), COL_CYAN)
 	_btn_vr_two_hand.pressed.connect(_on_toggle_vr_two_hand)
-	_vr_box.add_child(_btn_vr_two_hand)
+	vr_list.add_child(_btn_vr_two_hand)
 
 	_btn_vr_recenter = _make_menu_btn("Recenter View", COL_GOLD_DIM)
 	_btn_vr_recenter.pressed.connect(func(): XRManager.recenter_view())
-	_vr_box.add_child(_btn_vr_recenter)
+	vr_list.add_child(_btn_vr_recenter)
 
 	_btn_vr_exit = _make_menu_btn("Exit VR Mode", COL_GOLD_DIM)
 	_btn_vr_exit.pressed.connect(_on_exit_vr_pressed)
-	_vr_box.add_child(_btn_vr_exit)
+	vr_list.add_child(_btn_vr_exit)
 
 	vbox.add_child(_make_divider())
 
@@ -456,63 +487,114 @@ func _build_controls_reference_card() -> void:
 	_controls_rebind_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_controls_rebind_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	outer.add_child(_controls_rebind_panel)
+	_controls_rebind_panel.register_protected_control(_btn_controls_back)
 
 	_lbl_controls_match_note = Label.new()
-	_lbl_controls_match_note.text = "Match Rules: 4 Jedi vs %d 501st Clone Troopers · First to %d kills" % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
+	_lbl_controls_match_note.name = "ControlsMatchNoteLabel"
+	_lbl_controls_match_note.text = _format_controls_match_note()
 	_lbl_controls_match_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_controls_match_note.add_theme_font_size_override("font_size", 11)
 	_lbl_controls_match_note.add_theme_color_override("font_color", COL_MUTED)
 	outer.add_child(_lbl_controls_match_note)
 
 
-func _add_control_table(parent: VBoxContainer, title: String, accent: Color, rows: Array) -> void:
-	var header := Label.new()
-	header.text = title
-	header.add_theme_font_size_override("font_size", 14)
-	header.add_theme_color_override("font_color", accent)
-	parent.add_child(header)
+func _get_match_constant_float(const_name: String, fallback: float) -> float:
+	if MatchManager == null:
+		return fallback
+	var scr: Script = MatchManager.get_script() as Script
+	if scr != null:
+		var cmap: Dictionary = scr.get_script_constant_map()
+		if cmap.has(const_name):
+			var raw: Variant = cmap[const_name]
+			if typeof(raw) == TYPE_FLOAT or typeof(raw) == TYPE_INT:
+				return float(raw)
+	return fallback
 
-	var col_hdr := HBoxContainer.new()
-	parent.add_child(col_hdr)
-	for pair in [["ACTION", 0, HORIZONTAL_ALIGNMENT_LEFT], ["DUALSHOCK 4", 150, HORIZONTAL_ALIGNMENT_RIGHT], ["KB / MOUSE", 145, HORIZONTAL_ALIGNMENT_RIGHT]]:
-		var lbl := Label.new()
-		lbl.text = str(pair[0])
-		if int(pair[1]) == 0:
-			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		else:
-			lbl.custom_minimum_size = Vector2(int(pair[1]), 0)
-		lbl.horizontal_alignment = pair[2]
-		lbl.add_theme_font_size_override("font_size", 10)
-		lbl.add_theme_color_override("font_color", COL_MUTED)
-		col_hdr.add_child(lbl)
 
-	for r in rows:
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 8)
-		parent.add_child(line)
+func _get_match_constant_int(const_name: String, fallback: int) -> int:
+	if MatchManager == null:
+		return fallback
+	var scr: Script = MatchManager.get_script() as Script
+	if scr != null:
+		var cmap: Dictionary = scr.get_script_constant_map()
+		if cmap.has(const_name):
+			var raw: Variant = cmap[const_name]
+			if typeof(raw) == TYPE_INT or typeof(raw) == TYPE_FLOAT:
+				return int(raw)
+	return fallback
 
-		var l_act := Label.new()
-		l_act.text = str(r[0])
-		l_act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l_act.add_theme_font_size_override("font_size", 12)
-		l_act.add_theme_color_override("font_color", COL_TEXT)
-		line.add_child(l_act)
 
-		var l_ds4 := Label.new()
-		l_ds4.text = str(r[1])
-		l_ds4.custom_minimum_size = Vector2(150, 0)
-		l_ds4.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		l_ds4.add_theme_font_size_override("font_size", 12)
-		l_ds4.add_theme_color_override("font_color", COL_GOLD)
-		line.add_child(l_ds4)
+func _get_live_jedi_respawn_time() -> float:
+	if MatchManager != null and MatchManager.has_method("get_jedi_respawn_time"):
+		return float(MatchManager.call("get_jedi_respawn_time"))
+	return _get_match_constant_float("JEDI_RESPAWN_DELAY", 1.5)
 
-		var l_kb := Label.new()
-		l_kb.text = str(r[2])
-		l_kb.custom_minimum_size = Vector2(145, 0)
-		l_kb.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		l_kb.add_theme_font_size_override("font_size", 12)
-		l_kb.add_theme_color_override("font_color", COL_CYAN)
-		line.add_child(l_kb)
+
+func _get_live_jedi_reinforce_respawn_time() -> float:
+	if MatchManager != null and MatchManager.has_method("get_jedi_reinforce_respawn_time"):
+		return float(MatchManager.call("get_jedi_reinforce_respawn_time"))
+	return _get_match_constant_float("JEDI_REINFORCE_RESPAWN_DELAY", 5.0)
+
+
+func _get_live_trooper_respawn_time() -> float:
+	if MatchManager != null and MatchManager.has_method("get_trooper_respawn_time"):
+		return float(MatchManager.call("get_trooper_respawn_time"))
+	return _get_match_constant_float("TROOPER_RESPAWN_DELAY", 1.5)
+
+
+func _format_dual_binding(action_name: String, fallback: String) -> String:
+	var inp := get_node_or_null("/root/InputSetup")
+	if inp == null or not inp.has_method("get_action_binding_label"):
+		return fallback
+	var kb: String = str(inp.call("get_action_binding_label", action_name, false))
+	var pad: String = str(inp.call("get_action_binding_label", action_name, true))
+	var parts := PackedStringArray()
+	if not kb.is_empty() and kb != "Unbound":
+		parts.append(kb)
+	if not pad.is_empty() and pad != "Unbound":
+		parts.append(pad)
+	return " / ".join(parts) if not parts.is_empty() else "Unbound"
+
+
+func _format_controls_match_note() -> String:
+	if GameConfig.is_debug_mode():
+		var swap_bind := _format_dual_binding("debug_swap_team", "F6 / Share / Back")
+		return "Debug Hangar Sandbox: Starfighter Hangar test bay with 3 infinite-health 501st Clones + 1 sparring Jedi. Press %s anytime to switch between Jedi and Clone Trooper." % swap_bind
+	if GameConfig.is_explore_mode():
+		var swap_bind := _format_dual_binding("debug_swap_team", "F6 / Share / Back")
+		return "Explore Sandbox Mode: Open 'Spawn & Debug Sandbox' in the Pause Menu to switch teams, spawn dummy/combat Troopers or sparring Jedi, toggle infinite HP, or clear spawns. Press %s anytime to swap teams live." % swap_bind
+	var jedi_conv_sec: float = _get_live_jedi_respawn_time()
+	var jedi_reinf_sec: float = _get_live_jedi_reinforce_respawn_time()
+	var trooper_sec: float = _get_live_trooper_respawn_time()
+	var reinf_pool: int = MatchManager.jedi_max_reinforcements if (MatchManager != null and MatchManager.match_active) else _get_match_constant_int("DEFAULT_JEDI_REINFORCEMENTS", 4)
+	var kill_tgt: int = MatchManager.kill_target if (MatchManager != null and MatchManager.match_active and MatchManager.kill_target > 0) else GameConfig.trooper_kill_target
+	var is_knightfall: bool = (MatchManager != null and MatchManager.is_knightfall) or GameConfig.is_knightfall_mode()
+	if is_knightfall:
+		var sec_count: int = MatchManager.knightfall_sectors.size() if (MatchManager != null and not MatchManager.knightfall_sectors.is_empty()) else 3
+		var sec_detail: String = ""
+		if MatchManager != null and MatchManager.match_active and MatchManager.is_knightfall:
+			var active_sec: Dictionary = MatchManager.get_active_knightfall_sector()
+			var sec_name: String = str(active_sec.get("name", ""))
+			if not sec_name.is_empty():
+				sec_detail = " · Sector %d/%d: %s" % [mini(MatchManager.knightfall_phase + 1, sec_count), sec_count, sec_name]
+		return "Operation Knightfall (%d-Sector Siege%s): 4 Jedi (+%d shared reinforcements, %.1fs Jedi respawn) vs %d 501st Clones (%.1fs respawn). Once reinforcements are spent, fallen Jedi convert to Troopers (%.1fs). 501st wins by seizing all sectors or eliminating all Jedi; Jedi win at %d eliminations." % [
+			sec_count,
+			sec_detail,
+			reinf_pool,
+			jedi_reinf_sec,
+			GameConfig.trooper_count,
+			trooper_sec,
+			jedi_conv_sec,
+			kill_tgt,
+		]
+	return "Match Rules: 4 Jedi (+%d shared reinforcements, %.1fs Jedi respawn) vs %d 501st Phase II Clones (%.1fs respawn). Once reinforcements are spent, fallen Jedi convert to Troopers (%.1fs). 501st wins when all Jedi fall; Jedi win at %d Trooper eliminations." % [
+		reinf_pool,
+		jedi_reinf_sec,
+		GameConfig.trooper_count,
+		trooper_sec,
+		jedi_conv_sec,
+		kill_tgt,
+	]
 
 
 # ------------------------------------------------------------------------------
@@ -536,6 +618,8 @@ func _refresh_mp_info() -> void:
 
 
 func _show_main_pause_card() -> void:
+	if is_instance_valid(_controls_rebind_panel) and _controls_rebind_panel.is_capturing():
+		_controls_rebind_panel.cancel_capture(false)
 	_menu_card.visible = true
 	_controls_card.visible = false
 	if is_instance_valid(_settings_card):
@@ -727,10 +811,10 @@ func _build_settings_card() -> void:
 	_settings_card.name = "SettingsCard"
 	_settings_card.visible = false
 	_settings_card.set_anchors_preset(Control.PRESET_CENTER)
-	_settings_card.offset_left = -310.0
-	_settings_card.offset_right = 310.0
-	_settings_card.offset_top = -270.0
-	_settings_card.offset_bottom = 270.0
+	_settings_card.offset_left = -330.0
+	_settings_card.offset_right = 330.0
+	_settings_card.offset_top = -290.0
+	_settings_card.offset_bottom = 290.0
 	_settings_card.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL, COL_CYAN, 3))
 	_backdrop.add_child(_settings_card)
 
@@ -754,6 +838,7 @@ func _build_settings_card() -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.follow_focus = true
 	outer.add_child(scroll)
 	var list := VBoxContainer.new()
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -801,7 +886,7 @@ func _build_settings_card() -> void:
 	list.add_child(_set_chk_vsync)
 
 	_set_chk_trooper_fpv = CheckButton.new()
-	_set_chk_trooper_fpv.text = "Trooper First-Person Mode (V / D-Pad Down)"
+	_set_chk_trooper_fpv.text = "Trooper First-Person Mode (%s)" % _format_dual_binding("trooper_toggle_fpv", "V / D-Pad Down")
 	_set_chk_trooper_fpv.toggled.connect(func(on: bool): GameConfig.trooper_first_person = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_trooper_fpv)
 
@@ -821,6 +906,47 @@ func _build_settings_card() -> void:
 	list.add_child(_set_chk_vr_hand_col)
 
 	list.add_child(_make_divider())
+	var combat_hdr := Label.new()
+	combat_hdr.text = "COMBAT ERGONOMICS"
+	combat_hdr.add_theme_font_size_override("font_size", 12)
+	combat_hdr.add_theme_color_override("font_color", COL_GOLD)
+	list.add_child(combat_hdr)
+
+	_set_chk_auto_shoulder_cover = CheckButton.new()
+	_set_chk_auto_shoulder_cover.name = "AutoShoulderCoverToggle"
+	_set_chk_auto_shoulder_cover.text = "Auto-Shoulder in Cover"
+	_set_chk_auto_shoulder_cover.toggled.connect(func(on: bool): GameConfig.auto_shoulder_cover = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_auto_shoulder_cover)
+
+	_set_chk_shoulder_memory = CheckButton.new()
+	_set_chk_shoulder_memory.name = "ShoulderSwapMemoryToggle"
+	_set_chk_shoulder_memory.text = "Remember Camera Shoulder After Aiming"
+	_set_chk_shoulder_memory.toggled.connect(func(on: bool): GameConfig.shoulder_swap_memory = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_shoulder_memory)
+
+	_set_chk_target_lock_auto = CheckButton.new()
+	_set_chk_target_lock_auto.name = "TargetLockAutoSwitchToggle"
+	_set_chk_target_lock_auto.text = "Target Lock Auto-Switch"
+	_set_chk_target_lock_auto.toggled.connect(func(on: bool): GameConfig.target_lock_auto_switch = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_target_lock_auto)
+
+	_set_opt_target_lock_mode = _add_option_row(list, "Target Lock Mode", ["Toggle", "Hold"], func(idx: int):
+		GameConfig.target_lock_mode = GameConfig.TARGET_LOCK_MODES[clampi(idx, 0, GameConfig.TARGET_LOCK_MODES.size() - 1)]
+		GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_opt_target_lock_mode.name = "TargetLockModeOption"
+
+	_set_opt_cover_move_mode = _add_option_row(list, "Cover-to-Cover Input", ["Hold Jump/Vault", "Dedicated Key Only"], func(idx: int):
+		GameConfig.cover_move_mode = GameConfig.COVER_MOVE_MODES[clampi(idx, 0, GameConfig.COVER_MOVE_MODES.size() - 1)]
+		GameConfig.apply_settings(); GameConfig.save_settings())
+	_set_opt_cover_move_mode.name = "CoverMoveModeOption"
+
+	_set_chk_precision_evade_slowmo = CheckButton.new()
+	_set_chk_precision_evade_slowmo.name = "PrecisionEvadeSlowMoToggle"
+	_set_chk_precision_evade_slowmo.text = "Precision Evade Slow-Mo"
+	_set_chk_precision_evade_slowmo.toggled.connect(func(on: bool): GameConfig.precision_evade_slowmo = on; GameConfig.apply_settings(); GameConfig.save_settings())
+	list.add_child(_set_chk_precision_evade_slowmo)
+
+	list.add_child(_make_divider())
 	var acc_hdr := Label.new()
 	acc_hdr.text = "ACCESSIBILITY & VR COMFORT"
 	acc_hdr.add_theme_font_size_override("font_size", 12)
@@ -834,6 +960,17 @@ func _build_settings_card() -> void:
 		GameConfig.set_vr_vignette_strength(GameConfig.VR_VIGNETTE_LEVELS[clampi(idx, 0, GameConfig.VR_VIGNETTE_LEVELS.size() - 1)])
 		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile(); _refresh_vr_settings_ui())
 
+	var vr_hap_row := _add_slider_value_row(list, "VR Haptic Strength", GameConfig.VR_HAPTIC_STRENGTH_RANGE.x, GameConfig.VR_HAPTIC_STRENGTH_RANGE.y, 0.05, func(v: float):
+		GameConfig.vr_haptic_strength = v
+		if is_instance_valid(_set_lbl_vr_haptic):
+			_set_lbl_vr_haptic.text = "%d%%" % int(roundf(v * 100.0))
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		_refresh_vr_settings_ui())
+	_set_sld_vr_haptic = vr_hap_row["slider"] as HSlider
+	_set_sld_vr_haptic.name = "VRHapticStrengthSlider"
+	_set_lbl_vr_haptic = vr_hap_row["label"] as Label
+
 	_set_chk_vr_seated = CheckButton.new()
 	_set_chk_vr_seated.text = "VR Seated Mode (+0.38m Eye Height)"
 	_set_chk_vr_seated.toggled.connect(func(on: bool): GameConfig.vr_seated_mode = on; GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile(); _refresh_vr_settings_ui())
@@ -845,13 +982,13 @@ func _build_settings_card() -> void:
 	list.add_child(_set_chk_reduced_shake)
 
 	_set_chk_auto_sprint = CheckButton.new()
-	_set_chk_auto_sprint.text = "Auto-Sprint (No L3 / Shift Press)"
+	_set_chk_auto_sprint.text = "Auto-Sprint (No %s Press)" % _format_dual_binding("sprint_toggle", "Shift / L3")
 	_set_chk_auto_sprint.toggled.connect(func(on: bool): GameConfig.auto_sprint_enabled = on; GameConfig.apply_settings(); GameConfig.save_settings())
 	list.add_child(_set_chk_auto_sprint)
 
 	var btn_reset := _make_menu_btn("Reset Defaults", COL_GOLD_DIM)
 	btn_reset.pressed.connect(func():
-		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui())
+		GameConfig.reset_settings_to_defaults(); GameConfig.apply_settings(); GameConfig.save_settings(); _refresh_settings_ui(); _refresh_vr_settings_ui())
 	outer.add_child(btn_reset)
 
 
@@ -949,6 +1086,7 @@ func _refresh_settings_ui() -> void:
 	if is_instance_valid(_set_chk_vsync):
 		_set_chk_vsync.set_pressed_no_signal(GameConfig.vsync_enabled)
 	if is_instance_valid(_set_chk_trooper_fpv):
+		_set_chk_trooper_fpv.text = "Trooper First-Person Mode (%s)" % _format_dual_binding("trooper_toggle_fpv", "V / D-Pad Down")
 		_set_chk_trooper_fpv.set_pressed_no_signal(GameConfig.trooper_first_person)
 	if is_instance_valid(_set_chk_dismember):
 		_set_chk_dismember.set_pressed_no_signal(GameConfig.dismemberment_enabled)
@@ -956,17 +1094,36 @@ func _refresh_settings_ui() -> void:
 		_set_chk_adaptive_music.set_pressed_no_signal(GameConfig.adaptive_music_enabled)
 	if is_instance_valid(_set_chk_vr_hand_col):
 		_set_chk_vr_hand_col.set_pressed_no_signal(GameConfig.vr_hand_collision_enabled)
+	if is_instance_valid(_set_chk_auto_shoulder_cover):
+		_set_chk_auto_shoulder_cover.set_pressed_no_signal(GameConfig.auto_shoulder_cover)
+	if is_instance_valid(_set_chk_shoulder_memory):
+		_set_chk_shoulder_memory.set_pressed_no_signal(GameConfig.shoulder_swap_memory)
+	if is_instance_valid(_set_chk_target_lock_auto):
+		_set_chk_target_lock_auto.set_pressed_no_signal(GameConfig.target_lock_auto_switch)
+	if is_instance_valid(_set_opt_target_lock_mode):
+		var tli := GameConfig.TARGET_LOCK_MODES.find(GameConfig.target_lock_mode)
+		_set_opt_target_lock_mode.selected = tli if tli >= 0 else 0
+	if is_instance_valid(_set_opt_cover_move_mode):
+		var cmi := GameConfig.COVER_MOVE_MODES.find(GameConfig.cover_move_mode)
+		_set_opt_cover_move_mode.selected = cmi if cmi >= 0 else 0
+	if is_instance_valid(_set_chk_precision_evade_slowmo):
+		_set_chk_precision_evade_slowmo.set_pressed_no_signal(GameConfig.precision_evade_slowmo)
 	if is_instance_valid(_set_opt_vr_loco):
 		var li := GameConfig.VR_LOCOMOTION_MODES.find(GameConfig.vr_locomotion_mode)
 		_set_opt_vr_loco.selected = li if li >= 0 else 0
 	if is_instance_valid(_set_opt_vr_vig):
 		var vi := GameConfig.VR_VIGNETTE_LEVELS.find(GameConfig.vr_vignette_strength)
 		_set_opt_vr_vig.selected = vi if vi >= 0 else 2
+	if is_instance_valid(_set_sld_vr_haptic):
+		_set_sld_vr_haptic.set_value_no_signal(GameConfig.vr_haptic_strength)
+	if is_instance_valid(_set_lbl_vr_haptic):
+		_set_lbl_vr_haptic.text = "%d%%" % int(roundf(GameConfig.vr_haptic_strength * 100.0))
 	if is_instance_valid(_set_chk_vr_seated):
 		_set_chk_vr_seated.set_pressed_no_signal(GameConfig.vr_seated_mode)
 	if is_instance_valid(_set_chk_reduced_shake):
 		_set_chk_reduced_shake.set_pressed_no_signal(GameConfig.reduced_camera_shake)
 	if is_instance_valid(_set_chk_auto_sprint):
+		_set_chk_auto_sprint.text = "Auto-Sprint (No %s Press)" % _format_dual_binding("sprint_toggle", "Shift / L3")
 		_set_chk_auto_sprint.set_pressed_no_signal(GameConfig.auto_sprint_enabled)
 
 
@@ -995,6 +1152,10 @@ func _refresh_vr_settings_ui() -> void:
 		_sld_vr_pitch.set_value_no_signal(GameConfig.vr_saber_pitch_deg)
 	if is_instance_valid(_lbl_vr_pitch):
 		_lbl_vr_pitch.text = "%+.0f°" % GameConfig.vr_saber_pitch_deg
+	if is_instance_valid(_sld_vr_haptic):
+		_sld_vr_haptic.set_value_no_signal(GameConfig.vr_haptic_strength)
+	if is_instance_valid(_lbl_vr_haptic):
+		_lbl_vr_haptic.text = "%d%%" % int(roundf(GameConfig.vr_haptic_strength * 100.0))
 
 
 func _on_cycle_vr_locomotion() -> void:
@@ -1062,10 +1223,13 @@ func _show_controls_card() -> void:
 	if is_instance_valid(_explore_debug_card):
 		_explore_debug_card.visible = false
 	if is_instance_valid(_lbl_controls_match_note):
-		_lbl_controls_match_note.text = "Match Rules: 4 Jedi vs %d 501st Clone Troopers · First to %d kills" % [GameConfig.trooper_count, GameConfig.trooper_kill_target]
+		_lbl_controls_match_note.text = _format_controls_match_note()
 	_controls_card.visible = true
 	if is_instance_valid(_controls_rebind_panel):
-		_controls_rebind_panel.refresh()
+		if XRManager.is_vr_active():
+			_controls_rebind_panel.select_tab_for_class("vr")
+		else:
+			_controls_rebind_panel.select_tab_for_class("trooper" if _is_live_player_trooper() else "jedi")
 	if is_instance_valid(_btn_controls_back):
 		_btn_controls_back.grab_focus()
 

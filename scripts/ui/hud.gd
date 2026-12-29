@@ -32,11 +32,12 @@ class TrooperReticle extends Control:
 	var aiming_alpha: float = 0.78
 	var reticle_color: Color = Color(0.82, 0.94, 1.0, 0.85)
 
-	# Battlefront II (2017) pure-graphic X-Hitmarker / Headshot Double-X / Kill Confirmation pulse
+	# Battlefront II + Division + Fallen Order pure-graphic typed Hitmarker (zero text)
 	var hitmarker_t: float = 0.0
 	var hitmarker_dur: float = 0.18
 	var hitmarker_headshot: bool = false
 	var hitmarker_kill: bool = false
+	var hitmarker_kind: String = "flesh"
 
 	# Battlefront II (2017) curved blaster heat & active-cooling arc state (pure graphic, zero text)
 	var weapon_heat: float = 0.0
@@ -57,9 +58,28 @@ class TrooperReticle extends Control:
 	const ARC_END_RAD := deg_to_rad(38.0)    # Right end of lower arc (1.0 heat)
 
 	func trigger_hitmarker(is_headshot: bool, is_kill: bool) -> void:
+		hitmarker_kind = "headshot" if is_headshot else "flesh"
 		hitmarker_headshot = is_headshot
 		hitmarker_kill = is_kill
 		hitmarker_dur = 0.30 if is_kill else (0.24 if is_headshot else 0.17)
+		hitmarker_t = hitmarker_dur
+		queue_redraw()
+
+	func trigger_typed_hitmarker(hit_kind: String, is_kill: bool = false) -> void:
+		var norm: String = hit_kind.strip_edges().to_lower()
+		if norm.is_empty():
+			norm = "flesh"
+		hitmarker_kind = norm
+		hitmarker_headshot = (norm == "headshot")
+		hitmarker_kill = is_kill
+		if is_kill or norm == "armor_break" or norm == "guard_break" or norm == "parry":
+			hitmarker_dur = 0.30
+		elif norm == "headshot":
+			hitmarker_dur = 0.24
+		elif norm == "armor":
+			hitmarker_dur = 0.20
+		else:
+			hitmarker_dur = 0.17
 		hitmarker_t = hitmarker_dur
 		queue_redraw()
 
@@ -98,14 +118,26 @@ class TrooperReticle extends Control:
 			draw_line(p0, p1, shadow, 3.0, true)
 			draw_line(p0, p1, col, 1.5, true)
 
-		# Battlefront II (2017) crisp diagonal X-Hitmarker / Crimson Headshot Double-X / Kill pulse
+		# Typed pure-graphic Shatter / Armor / Parry / Headshot / Kill Hitmarker (ZERO text)
 		if hitmarker_t > 0.001:
 			var hk := clampf(hitmarker_t / maxf(hitmarker_dur, 0.05), 0.0, 1.0)
-			var punch := (1.0 - hk) * (5.5 if hitmarker_kill else 3.2)
+			var is_shatter: bool = (hitmarker_kind == "armor_break" or hitmarker_kind == "guard_break")
+			var is_armor: bool = (hitmarker_kind == "armor")
+			var is_parry: bool = (hitmarker_kind == "parry")
+			var is_gblock: bool = (hitmarker_kind == "guard_block")
+			var punch := (1.0 - hk) * (7.5 if (is_shatter or hitmarker_kill) else 3.4)
 			var inner_r := 4.5 + punch
-			var outer_r := (14.5 if hitmarker_kill else (12.5 if hitmarker_headshot else 10.5)) + punch
+			var outer_r := (14.5 if (hitmarker_kill or is_shatter) else (12.5 if (hitmarker_headshot or is_parry) else 10.5)) + punch
 			var hm_col: Color
-			if hitmarker_kill:
+			if is_parry or hitmarker_kind == "guard_break":
+				hm_col = Color(1.0, 0.84, 0.26, hk)
+			elif hitmarker_kind == "armor_break":
+				hm_col = Color(0.76, 0.96, 1.0, hk)
+			elif is_armor:
+				hm_col = Color(0.64, 0.92, 1.0, hk * 0.96)
+			elif is_gblock:
+				hm_col = Color(0.72, 0.84, 0.96, hk * 0.72)
+			elif hitmarker_kill:
 				hm_col = Color(1.0, 0.24, 0.16, hk)
 			elif hitmarker_headshot:
 				hm_col = Color(1.0, 0.42, 0.16, hk)
@@ -118,18 +150,50 @@ class TrooperReticle extends Control:
 				Vector2(-0.7071, 0.7071),
 				Vector2(0.7071, 0.7071),
 			]
-			var line_w := 2.4 if (hitmarker_headshot or hitmarker_kill) else 1.8
-			for diag in diags:
-				var hp0: Vector2 = c + diag * inner_r
-				var hp1: Vector2 = c + diag * outer_r
-				draw_line(hp0, hp1, hm_shadow, line_w + 1.8, true)
-				draw_line(hp0, hp1, hm_col, line_w, true)
-				if hitmarker_headshot or hitmarker_kill:
-					var sp0: Vector2 = c + diag * (outer_r + 3.0)
-					var sp1: Vector2 = c + diag * (outer_r + (7.5 if hitmarker_kill else 5.5))
-					var crit_col := Color(1.0, 0.86, 0.30, hk * 0.92) if hitmarker_kill else Color(1.0, 0.22, 0.14, hk * 0.90)
-					draw_line(sp0, sp1, hm_shadow, 3.0, true)
-					draw_line(sp0, sp1, crit_col, 1.6, true)
+			var line_w := 2.4 if (hitmarker_headshot or hitmarker_kill or is_shatter or is_parry) else 1.8
+			if is_gblock:
+				# Muted compact guard-block chevron ticks
+				for s_x in [-1.0, 1.0]:
+					var gp0 := c + Vector2(s_x * (6.0 + punch * 0.4), -3.5)
+					var gp1 := c + Vector2(s_x * (6.0 + punch * 0.4), 3.5)
+					draw_line(gp0, gp1, hm_shadow, 3.2, true)
+					draw_line(gp0, gp1, hm_col, 1.6, true)
+			else:
+				for diag in diags:
+					var hp0: Vector2 = c + diag * inner_r
+					var hp1: Vector2 = c + diag * outer_r
+					draw_line(hp0, hp1, hm_shadow, line_w + 1.8, true)
+					draw_line(hp0, hp1, hm_col, line_w, true)
+					if hitmarker_headshot or hitmarker_kill:
+						var sp0: Vector2 = c + diag * (outer_r + 3.0)
+						var sp1: Vector2 = c + diag * (outer_r + (7.5 if hitmarker_kill else 5.5))
+						var crit_col := Color(1.0, 0.86, 0.30, hk * 0.94) if hitmarker_kill else Color(1.0, 0.82, 0.24, hk * 0.92)
+						draw_line(sp0, sp1, hm_shadow, 3.0, true)
+						draw_line(sp0, sp1, crit_col, 1.6, true)
+			if is_armor or is_shatter or is_parry:
+				# White-cyan diamond on armor hit; expanding shatter diamond ticks on armor_break / guard_break / parry.
+				var d_r: float = (8.5 + (1.0 - hk) * 11.0) if (is_shatter or is_parry) else (6.5 + (1.0 - hk) * 2.5)
+				var d_pts := PackedVector2Array([
+					c + Vector2(0.0, -d_r),
+					c + Vector2(d_r, 0.0),
+					c + Vector2(0.0, d_r),
+					c + Vector2(-d_r, 0.0),
+					c + Vector2(0.0, -d_r),
+				])
+				var d_col := Color(1.0, 0.88, 0.34, hk * 0.95) if (is_parry or hitmarker_kind == "guard_break") else Color(0.86, 0.97, 1.0, hk * 0.92)
+				if is_shatter:
+					# Split shatter brackets flying outward along 4 cardinal/diagonal axes
+					for k_i in 4:
+						var p_a: Vector2 = d_pts[k_i]
+						var p_b: Vector2 = d_pts[k_i + 1]
+						var mid_ab: Vector2 = (p_a + p_b) * 0.5
+						var seg_a: Vector2 = p_a.lerp(mid_ab, 0.24)
+						var seg_b: Vector2 = p_b.lerp(mid_ab, 0.24)
+						draw_line(seg_a, seg_b, hm_shadow, 3.4, true)
+						draw_line(seg_a, seg_b, d_col, 1.8, true)
+				else:
+					draw_polyline(d_pts, hm_shadow, 3.0, true)
+					draw_polyline(d_pts, d_col, 1.5, true)
 
 		# Battlefront II (2017) curved blaster heat / overheat / active-cooling arc below reticle
 		var show_arc := (
@@ -344,6 +408,116 @@ class TrooperTacticalStrip extends Control:
 		draw_circle(Vector2(sx, cy), 2.8 if s_ready else 1.8, Color(0.36, 0.94, 1.0, 0.96) if s_ready else Color(0.22, 0.58, 0.72, 0.45))
 
 
+class TrooperArmorStrip extends Control:
+	## Division-style pure-graphic 3-plate segmented plastoid armor strip directly above HP bar (ZERO text).
+	const PLATE_COUNT := 3
+	var armor_value: float = 60.0
+	var max_armor_value: float = 60.0
+	var plate_flashes: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0])
+
+	func trigger_plate_flash(plate_idx: int) -> void:
+		if plate_idx >= 0 and plate_idx < plate_flashes.size():
+			plate_flashes[plate_idx] = 1.0
+			queue_redraw()
+
+	func _draw() -> void:
+		var max_a: float = maxf(max_armor_value, 1.0)
+		var per_plate: float = max_a / float(PLATE_COUNT)
+		var gap: float = 6.0
+		var total_w: float = maxf(size.x, 236.0)
+		var seg_w: float = (total_w - gap * float(PLATE_COUNT - 1)) / float(PLATE_COUNT)
+		var bar_h: float = 4.0
+		var y0: float = 1.0
+		for i in PLATE_COUNT:
+			var x0: float = float(i) * (seg_w + gap)
+			var bg_rect := Rect2(Vector2(x0 - 1.0, y0 - 1.0), Vector2(seg_w + 2.0, bar_h + 2.0))
+			draw_rect(bg_rect, Color(0.015, 0.03, 0.06, 0.62))
+			var fill_ratio: float = clampf((armor_value - float(i) * per_plate) / maxf(per_plate, 0.001), 0.0, 1.0)
+			if fill_ratio > 0.005:
+				var fill_col := Color(0.72, 0.94, 1.0, 0.96)
+				draw_rect(Rect2(Vector2(x0, y0), Vector2(seg_w * fill_ratio, bar_h)), fill_col)
+			var fl: float = plate_flashes[i] if i < plate_flashes.size() else 0.0
+			if fl > 0.01:
+				draw_rect(Rect2(Vector2(x0 - 1.0, y0 - 1.0), Vector2(seg_w + 2.0, bar_h + 2.0)), Color(1.0, 1.0, 1.0, fl * 0.95))
+
+
+class JediPostureBar extends Control:
+	## Fallen Order sleek 3 px pure-graphic white-silver Posture/Block-Stamina bar below Jedi Force bar (ZERO text).
+	var posture_ratio: float = 1.0
+	var is_guard_broken: bool = false
+	var flash_time: float = 0.0
+
+	func _draw() -> void:
+		var bar_w: float = maxf(size.x, 204.0)
+		var bar_h: float = 3.0
+		var y0: float = 1.0
+		draw_rect(Rect2(Vector2(-1.0, y0 - 1.0), Vector2(bar_w + 2.0, bar_h + 2.0)), Color(0.015, 0.03, 0.06, 0.62))
+		var r: float = clampf(posture_ratio, 0.0, 1.0)
+		if is_guard_broken:
+			var pulse: float = 0.45 + 0.55 * absf(sin(flash_time * 14.0))
+			draw_rect(Rect2(Vector2(0.0, y0), Vector2(bar_w, bar_h)), Color(1.0, 0.20, 0.14, 0.88 * pulse))
+		elif r > 0.004:
+			var col: Color
+			if r <= 0.22:
+				col = Color(1.0, 0.34, 0.18, 0.96)
+			elif r <= 0.42:
+				col = Color(1.0, 0.76, 0.28, 0.95)
+			else:
+				col = Color(0.92, 0.95, 0.99, 0.95)
+			draw_rect(Rect2(Vector2(0.0, y0), Vector2(bar_w * r, bar_h)), col)
+
+
+class TargetLockOverlay extends Control:
+	## Fallen Order pure-graphic 8 px target-lock diamond dot + 28x2 px micro posture sliver (ZERO text).
+	var active: bool = false
+	var screen_pos: Vector2 = Vector2.ZERO
+	var target_posture_ratio: float = 1.0
+	var target_guard_broken: bool = false
+	var show_posture_sliver: bool = false
+	var acquire_pop: float = 0.0
+	var pulse_time: float = 0.0
+
+	func _draw() -> void:
+		if not active:
+			return
+		var c: Vector2 = screen_pos
+		var pop_scale: float = 1.0 + acquire_pop * 0.55
+		var r: float = 4.0 * pop_scale # 8 px diameter crisp pure-graphic diamond
+		var outer := PackedVector2Array([
+			c + Vector2(0.0, -r),
+			c + Vector2(r, 0.0),
+			c + Vector2(0.0, r),
+			c + Vector2(-r, 0.0),
+		])
+		var ring := PackedVector2Array([
+			c + Vector2(0.0, -(r + 1.4)),
+			c + Vector2(r + 1.4, 0.0),
+			c + Vector2(0.0, r + 1.4),
+			c + Vector2(-(r + 1.4), 0.0),
+			c + Vector2(0.0, -(r + 1.4)),
+		])
+		draw_polyline(ring, Color(0.0, 0.0, 0.0, 0.78), 2.4, true)
+		var fill_col := Color(1.0, 0.32, 0.20, 0.96) if target_guard_broken else Color(0.96, 0.99, 1.0, 0.96)
+		draw_colored_polygon(outer, fill_col)
+		draw_circle(c, 1.35, Color(1.0, 1.0, 1.0, 1.0))
+
+		# Tiny 28 x 2 px pure-graphic micro posture/guard sliver directly underneath
+		if show_posture_sliver:
+			var sw: float = 28.0
+			var sh: float = 2.0
+			var sx: float = c.x - sw * 0.5
+			var sy: float = c.y + r + 5.5
+			draw_rect(Rect2(Vector2(sx - 1.0, sy - 1.0), Vector2(sw + 2.0, sh + 2.0)), Color(0.0, 0.0, 0.0, 0.65))
+			if target_guard_broken:
+				var p: float = 0.45 + 0.55 * absf(sin(pulse_time * 14.0))
+				draw_rect(Rect2(Vector2(sx, sy), Vector2(sw, sh)), Color(1.0, 0.24, 0.14, 0.95 * p))
+			else:
+				var pr: float = clampf(target_posture_ratio, 0.0, 1.0)
+				if pr > 0.01:
+					var scol := Color(0.92, 0.96, 1.0, 0.92) if pr > 0.35 else Color(1.0, 0.74, 0.24, 0.94)
+					draw_rect(Rect2(Vector2(sx, sy), Vector2(sw * pr, sh)), scol)
+
+
 var _player: Node3D = null
 var _player_team: String = "jedi"
 var _respawn_total: float = 0.0
@@ -365,6 +539,7 @@ var _jedi_reserve_styles: Array[StyleBoxFlat] = []
 var _trooper_progress_bar: ProgressBar
 
 var _vital_box: VBoxContainer
+var _trooper_armor_strip: TrooperArmorStrip
 var _hp_bar: ProgressBar
 var _hp_regen_cap_bar: ProgressBar
 var _hp_fill_style: StyleBoxFlat
@@ -372,14 +547,19 @@ var _hp_fill_style: StyleBoxFlat
 var _jedi_bars_box: VBoxContainer
 var _force_bar: ProgressBar
 var _force_fill_style: StyleBoxFlat
+var _jedi_posture_bar: JediPostureBar
 var _push_charge_bar: ProgressBar
 var _trooper_tactical_strip: TrooperTacticalStrip
 
 var _reticle: TrooperReticle
 var _damage_arc: DamageArcOverlay
+var _target_lock_overlay: TargetLockOverlay
 var _jedi_radar: TrooperJediRadar
 var _radar_poll_accum: float = 0.0
 var _radar_targets: Vector3 = Vector3.ZERO
+var _last_armor_val: float = -1.0
+var _last_lock_target_id: int = 0
+var _prev_guard_broken: bool = false
 
 const RADAR_MAX_RANGE := 48.0
 const RADAR_STEALTH_DETECT_RANGE := 12.0
@@ -410,6 +590,13 @@ var _cinema_fx_elapsed: float = 0.0
 var _cinema_fx_duration: float = 0.34
 var _cinema_fx_tint: Color = Color(0.30, 0.74, 1.0, 1.0)
 var _cinema_fx_pulse_count: int = 0
+var _cinema_danger_vig: float = 0.0
+var _cinema_danger_pulse: float = 0.0
+var _cinema_suppression_vig: float = 0.0
+var _cinema_guard_break_flash: float = 0.0
+var _cinema_focus_vig: float = 0.0
+var _cinema_fx_time: float = 0.0
+var _vr_hud_gated: bool = false
 
 
 func _ready() -> void:
@@ -450,6 +637,7 @@ func _exit_tree() -> void:
 
 
 func _on_vr_state_changed(active: bool) -> void:
+	_apply_vr_hud_gating(active)
 	if not active:
 		_sync_vr_overlay(null, false)
 		if _vr_overlay_ui != null and is_instance_valid(_vr_overlay_ui):
@@ -459,6 +647,49 @@ func _on_vr_state_changed(active: bool) -> void:
 		_sync_vr_overlay(_end_overlay, true)
 	elif is_instance_valid(_respawn_panel) and _respawn_panel.visible:
 		_sync_vr_overlay(_respawn_panel, true)
+
+
+## True zero-clutter VR HUD gating: hides all 2D flatscreen gameplay HUD elements in OpenXR
+## so Quest 3 / PCVR saves CPU/GPU redraw work and stays 100% diegetic.
+func _apply_vr_hud_gating(vr_active: bool) -> void:
+	_vr_hud_gated = vr_active
+	if vr_active:
+		if is_instance_valid(_top_status_box):
+			_top_status_box.visible = false
+		if is_instance_valid(_vital_box):
+			_vital_box.visible = false
+		if is_instance_valid(_reticle):
+			_reticle.visible = false
+		if is_instance_valid(_damage_arc):
+			_damage_arc.visible = false
+		if is_instance_valid(_jedi_radar):
+			_jedi_radar.visible = false
+		if is_instance_valid(_target_lock_overlay):
+			_target_lock_overlay.visible = false
+			_target_lock_overlay.active = false
+		if is_instance_valid(_cinema_fx_rect):
+			_cinema_fx_rect.visible = false
+		_last_reticle_vis = -1
+	else:
+		if is_instance_valid(_damage_arc):
+			_damage_arc.visible = true
+		if is_instance_valid(_target_lock_overlay):
+			_target_lock_overlay.visible = true
+		var sandbox := GameConfig.is_sandbox_mode()
+		var exploring := GameConfig.is_explore_mode()
+		var is_jedi := (_player_team == "jedi")
+		if is_instance_valid(_top_status_box):
+			_top_status_box.visible = not sandbox
+		if is_instance_valid(_vital_box):
+			_vital_box.visible = not exploring
+		if is_instance_valid(_jedi_bars_box):
+			_jedi_bars_box.visible = is_jedi and not exploring
+		if is_instance_valid(_trooper_tactical_strip):
+			_trooper_tactical_strip.visible = (not is_jedi) and (not exploring)
+		if is_instance_valid(_trooper_armor_strip):
+			var has_armor: bool = is_instance_valid(_player) and ("max_armor" in _player) and float(_player.get("max_armor")) > 0.0
+			_trooper_armor_strip.visible = (not is_jedi) and (not exploring) and has_armor
+		_last_reticle_vis = -1
 
 
 func _sync_vr_overlay(panel: Control, show_panel: bool) -> void:
@@ -526,13 +757,48 @@ func _disconnect_player_signals() -> void:
 			_player.disconnect("health_changed", _on_player_health_changed)
 		if _player.has_signal("hit_confirmed") and _player.is_connected("hit_confirmed", _on_player_hit_confirmed):
 			_player.disconnect("hit_confirmed", _on_player_hit_confirmed)
+		if _player.has_signal("hit_feedback") and _player.is_connected("hit_feedback", _on_player_hit_feedback):
+			_player.disconnect("hit_feedback", _on_player_hit_feedback)
 		if _player.has_signal("damage_taken_from") and _player.is_connected("damage_taken_from", _on_player_damage_taken):
 			_player.disconnect("damage_taken_from", _on_player_damage_taken)
+		if _player.has_signal("guard_broken_changed") and _player.is_connected("guard_broken_changed", _on_player_guard_broken_changed):
+			_player.disconnect("guard_broken_changed", _on_player_guard_broken_changed)
 
 
 func _on_player_hit_confirmed(is_headshot: bool, is_kill: bool) -> void:
 	if is_instance_valid(_reticle):
 		_reticle.trigger_hitmarker(is_headshot, is_kill)
+
+
+func _on_player_hit_feedback(hit_kind: String, is_headshot: bool, is_kill: bool) -> void:
+	var resolved_kind: String = hit_kind.strip_edges()
+	if resolved_kind.is_empty():
+		resolved_kind = "headshot" if is_headshot else "flesh"
+	notify_hit_feedback(resolved_kind, is_kill)
+
+
+func _on_player_guard_broken_changed(broken: bool) -> void:
+	if broken:
+		_cinema_guard_break_flash = 1.0
+
+
+## Public typed hitmarker & combat feedback entrypoint (pure-graphic, ZERO text).
+func notify_hit_feedback(hit_kind: String, is_kill: bool = false) -> void:
+	if is_instance_valid(_reticle):
+		_reticle.trigger_typed_hitmarker(hit_kind, is_kill)
+	var norm: String = hit_kind.strip_edges().to_lower()
+	if norm == "parry":
+		trigger_combat_fx_pulse(0.50, Color(1.0, 0.84, 0.26, 1.0), 0.26)
+	elif norm == "guard_break":
+		trigger_combat_fx_pulse(0.46, Color(1.0, 0.66, 0.18, 1.0), 0.28)
+
+
+## Backward-compatible hit confirmation helper.
+func notify_hit_confirmed(is_headshot: bool, is_kill: bool = false, _hit_pos: Vector3 = Vector3.ZERO, hit_kind: String = "") -> void:
+	if not hit_kind.is_empty():
+		notify_hit_feedback(hit_kind, is_kill)
+	else:
+		_on_player_hit_confirmed(is_headshot, is_kill)
 
 
 func _on_player_damage_taken(source_pos: Vector3, amount: float) -> void:
@@ -567,7 +833,15 @@ func _on_player_health_changed(current: float, maximum: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if XRManager.is_vr_active():
+		if not _vr_hud_gated:
+			_apply_vr_hud_gating(true)
+		_update_respawn_countdown(delta)
+		return
+	if _vr_hud_gated:
+		_apply_vr_hud_gating(false)
 	_update_player_vitals(delta)
+	_update_target_lock_overlay(delta)
 	_update_trooper_jedi_radar(delta)
 	_update_respawn_countdown(delta)
 	_update_cinema_combat_fx(delta)
@@ -585,36 +859,69 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 	_last_force_low = -1
 	_last_reticle_vis = -1
 	_last_reticle_aim = -1
+	_last_armor_val = -1.0
+	_last_lock_target_id = 0
+	_prev_guard_broken = false
+	_cinema_guard_break_flash = 0.0
 	if is_instance_valid(_player) and _player.has_signal("health_changed"):
 		_player.connect("health_changed", _on_player_health_changed)
-	if is_instance_valid(_player) and _player.has_signal("hit_confirmed"):
+	if is_instance_valid(_player) and _player.has_signal("hit_feedback"):
+		_player.connect("hit_feedback", _on_player_hit_feedback)
+	elif is_instance_valid(_player) and _player.has_signal("hit_confirmed"):
 		_player.connect("hit_confirmed", _on_player_hit_confirmed)
 	if is_instance_valid(_player) and _player.has_signal("damage_taken_from"):
 		_player.connect("damage_taken_from", _on_player_damage_taken)
+	if is_instance_valid(_player) and _player.has_signal("guard_broken_changed"):
+		_player.connect("guard_broken_changed", _on_player_guard_broken_changed)
 	var is_jedi := team_name == "jedi"
 	var exploring := GameConfig.is_explore_mode()
 	var sandbox := GameConfig.is_sandbox_mode()
 	var debug_mode := GameConfig.is_debug_mode()
+	var vr_active := XRManager.is_vr_active()
 
 	if is_instance_valid(_top_status_box):
-		_top_status_box.visible = not sandbox
-	_vital_box.visible = not exploring
-	_jedi_bars_box.visible = is_jedi and not exploring
+		_top_status_box.visible = (not sandbox) and (not vr_active)
+	_vital_box.visible = (not exploring) and (not vr_active)
+	_jedi_bars_box.visible = is_jedi and (not exploring) and (not vr_active)
+	if is_instance_valid(_trooper_armor_strip):
+		var max_a: float = _read_float(_player, ["max_armor"], 0.0) if is_instance_valid(_player) else 0.0
+		var cur_a: float = _read_float(_player, ["armor"], max_a) if is_instance_valid(_player) else 0.0
+		if max_a <= 0.0 and is_instance_valid(_player) and _player.has_method("get_hud_state"):
+			var hst_b: Dictionary = _player.call("get_hud_state") as Dictionary
+			max_a = float(hst_b.get("max_armor", 0.0))
+			cur_a = float(hst_b.get("armor", max_a))
+		_trooper_armor_strip.max_armor_value = maxf(max_a, 1.0)
+		_trooper_armor_strip.armor_value = cur_a
+		_trooper_armor_strip.plate_flashes = PackedFloat32Array([0.0, 0.0, 0.0])
+		_last_armor_val = cur_a
+		_trooper_armor_strip.visible = (not is_jedi) and (not exploring) and (not vr_active) and max_a > 0.0
+		_trooper_armor_strip.queue_redraw()
+	if is_instance_valid(_jedi_posture_bar):
+		_jedi_posture_bar.posture_ratio = 1.0
+		_jedi_posture_bar.is_guard_broken = false
+		_jedi_posture_bar.queue_redraw()
 	if is_instance_valid(_trooper_tactical_strip):
-		_trooper_tactical_strip.visible = (not is_jedi) and (not exploring)
+		_trooper_tactical_strip.visible = (not is_jedi) and (not exploring) and (not vr_active)
 	if is_instance_valid(_push_charge_bar):
 		_push_charge_bar.visible = false
-	_reticle.visible = (not is_jedi) and (MatchManager.match_active or sandbox) and not get_tree().paused
+	_reticle.visible = (not is_jedi) and (not vr_active) and (MatchManager.match_active or sandbox) and not get_tree().paused
+	if is_instance_valid(_target_lock_overlay):
+		_target_lock_overlay.active = false
+		_target_lock_overlay.visible = not vr_active
+		_target_lock_overlay.queue_redraw()
 	if is_instance_valid(_damage_arc):
 		_damage_arc.alpha = 0.0
+		_damage_arc.visible = not vr_active
 		_damage_arc.queue_redraw()
 	if is_instance_valid(_jedi_radar):
-		_jedi_radar.visible = (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
+		_jedi_radar.visible = (not vr_active) and (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
 		_jedi_radar.left_intensity = 0.0
 		_jedi_radar.center_intensity = 0.0
 		_jedi_radar.right_intensity = 0.0
 		_radar_targets = Vector3.ZERO
 		_jedi_radar.queue_redraw()
+	if vr_active:
+		_apply_vr_hud_gating(true)
 	hide_respawn_countdown()
 
 
@@ -631,12 +938,55 @@ func get_jedi_radar_state() -> Dictionary:
 
 func get_hitmarker_state() -> Dictionary:
 	if not is_instance_valid(_reticle):
-		return {"active": false, "headshot": false, "kill": false, "bloom_px": 0.0}
+		return {"active": false, "headshot": false, "kill": false, "bloom_px": 0.0, "kind": "flesh"}
 	return {
 		"active": _reticle.hitmarker_t > 0.001,
 		"headshot": _reticle.hitmarker_headshot,
 		"kill": _reticle.hitmarker_kill,
 		"bloom_px": _reticle.bloom_px,
+		"kind": _reticle.hitmarker_kind,
+	}
+
+
+func get_armor_hud_state() -> Dictionary:
+	if not is_instance_valid(_trooper_armor_strip):
+		return {"visible": false, "armor": 0.0, "max_armor": 0.0, "plates": 0}
+	return {
+		"visible": _trooper_armor_strip.visible,
+		"armor": _trooper_armor_strip.armor_value,
+		"max_armor": _trooper_armor_strip.max_armor_value,
+		"plates": TrooperArmorStrip.PLATE_COUNT,
+	}
+
+
+func _get_player_camera_rig() -> Node:
+	if not is_instance_valid(_player):
+		return null
+	if "camera_rig" in _player:
+		var r: Variant = _player.get("camera_rig")
+		if r is Node and is_instance_valid(r):
+			return r as Node
+	return _player.get_node_or_null("CameraRig")
+
+
+func get_posture_hud_state() -> Dictionary:
+	if not is_instance_valid(_jedi_posture_bar):
+		return {"visible": false, "ratio": 1.0, "guard_broken": false}
+	return {
+		"visible": _jedi_posture_bar.visible and is_instance_valid(_jedi_bars_box) and _jedi_bars_box.visible,
+		"ratio": _jedi_posture_bar.posture_ratio,
+		"guard_broken": _jedi_posture_bar.is_guard_broken,
+	}
+
+
+func get_target_lock_hud_state() -> Dictionary:
+	if not is_instance_valid(_target_lock_overlay):
+		return {"active": false, "screen_pos": Vector2.ZERO, "posture_ratio": 1.0}
+	return {
+		"active": _target_lock_overlay.active,
+		"screen_pos": _target_lock_overlay.screen_pos,
+		"posture_ratio": _target_lock_overlay.target_posture_ratio,
+		"guard_broken": _target_lock_overlay.target_guard_broken,
 	}
 
 
@@ -666,7 +1016,7 @@ func trigger_combat_fx_pulse(strength: float = 0.60, tint: Color = Color(0.32, 0
 		_cinema_fx_mat.set_shader_parameter("pulse_tint", _cinema_fx_tint)
 		_cinema_fx_mat.set_shader_parameter("pulse_strength", _cinema_fx_strength)
 		_cinema_fx_mat.set_shader_parameter("shock_radius", 0.18)
-	if is_instance_valid(_cinema_fx_rect) and not XRManager.is_vr_active():
+	if is_instance_valid(_cinema_fx_rect) and not XRManager.is_vr_active() and not GameConfig.is_mobile_renderer() and _cinema_fx_mat != null:
 		_cinema_fx_rect.visible = true
 
 
@@ -688,7 +1038,7 @@ func _build_cinema_combat_fx() -> void:
 	_cinema_fx_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cinema_fx_rect.color = Color(0.0, 0.0, 0.0, 0.0)
 	_cinema_fx_rect.visible = false
-	if DisplayServer.get_name() != "headless" and ResourceLoader.exists(CINEMA_FX_SHADER_PATH):
+	if DisplayServer.get_name() != "headless" and not GameConfig.is_mobile_renderer() and not XRManager.is_vr_active() and ResourceLoader.exists(CINEMA_FX_SHADER_PATH):
 		var sh := load(CINEMA_FX_SHADER_PATH) as Shader
 		if sh != null:
 			_cinema_fx_mat = ShaderMaterial.new()
@@ -701,30 +1051,92 @@ func _build_cinema_combat_fx() -> void:
 
 
 func _update_cinema_combat_fx(delta: float) -> void:
-	if _cinema_fx_strength <= 0.001:
+	_cinema_fx_time += delta
+	if _cinema_fx_strength > 0.001:
+		_cinema_fx_elapsed += delta
+		var u := clampf(_cinema_fx_elapsed / maxf(_cinema_fx_duration, 0.10), 0.0, 1.0)
+		_cinema_fx_strength = _cinema_fx_peak * (1.0 - u) * (1.0 - u)
+		if u >= 1.0:
+			_cinema_fx_strength = 0.0
+	else:
+		_cinema_fx_strength = 0.0
+
+	var want_danger: float = 0.0
+	var want_supp: float = 0.0
+	var want_focus: float = 0.0
+	var is_gb_now: bool = false
+	if is_instance_valid(_player) and not _read_bool(_player, ["is_dead"], false) and not GameConfig.is_explore_mode():
+		var hp: float = _read_float(_player, ["health", "current_health", "hp"], 100.0)
+		var max_hp: float = maxf(1.0, _read_float(_player, ["max_health", "max_hp"], 100.0))
+		var hp_ratio: float = clampf(hp / max_hp, 0.0, 1.0)
+		if hp_ratio < 0.28:
+			want_danger = clampf((0.28 - hp_ratio) / 0.22, 0.18, 1.0)
+		if _player_team != "jedi":
+			var supp_val: float = _read_float(_player, ["suppression"], 0.0)
+			if supp_val > 15.0:
+				want_supp = clampf((supp_val - 15.0) / 70.0, 0.0, 1.0)
+		is_gb_now = _read_bool(_player, ["is_guard_broken"], false)
+		if is_gb_now and not _prev_guard_broken:
+			_cinema_guard_break_flash = 1.0
+		_prev_guard_broken = is_gb_now
+		var rig := _get_player_camera_rig()
+		if rig != null and is_instance_valid(rig):
+			var lock_t: Variant = rig.get("lock_target") if ("lock_target" in rig) else null
+			var has_lock: bool = lock_t != null and is_instance_valid(lock_t)
+			var cover_ads: bool = bool(rig.get("is_in_cover")) and bool(rig.get("is_aiming")) if (("is_in_cover" in rig) and ("is_aiming" in rig)) else false
+			if has_lock or cover_ads:
+				want_focus = 0.24
+	else:
+		_prev_guard_broken = false
+
+	var k_smooth: float = 1.0 - exp(-8.5 * delta)
+	_cinema_danger_vig = lerpf(_cinema_danger_vig, want_danger, k_smooth)
+	_cinema_danger_pulse = (0.5 + 0.5 * sin(_cinema_fx_time * 6.2)) if _cinema_danger_vig > 0.01 else 0.0
+	_cinema_suppression_vig = lerpf(_cinema_suppression_vig, want_supp, 1.0 - exp(-7.0 * delta))
+	_cinema_focus_vig = lerpf(_cinema_focus_vig, want_focus, 1.0 - exp(-9.0 * delta))
+	var gb_floor: float = 0.28 if is_gb_now else 0.0
+	if _cinema_guard_break_flash > gb_floor:
+		_cinema_guard_break_flash = maxf(gb_floor, _cinema_guard_break_flash - delta * 2.2)
+	else:
+		_cinema_guard_break_flash = lerpf(_cinema_guard_break_flash, gb_floor, k_smooth)
+
+	var vr_or_mobile: bool = XRManager.is_vr_active() or GameConfig.is_mobile_renderer()
+	var total_fx: float = _cinema_fx_strength + _cinema_danger_vig + _cinema_suppression_vig + _cinema_guard_break_flash + _cinema_focus_vig
+	if vr_or_mobile or total_fx <= 0.002:
+		if _cinema_fx_mat != null:
+			_cinema_fx_mat.set_shader_parameter("pulse_strength", 0.0)
+			_cinema_fx_mat.set_shader_parameter("danger_vignette", 0.0)
+			_cinema_fx_mat.set_shader_parameter("danger_pulse", 0.0)
+			_cinema_fx_mat.set_shader_parameter("suppression_vignette", 0.0)
+			_cinema_fx_mat.set_shader_parameter("guard_break_flash", 0.0)
+			_cinema_fx_mat.set_shader_parameter("focus_vignette", 0.0)
 		if is_instance_valid(_cinema_fx_rect) and _cinema_fx_rect.visible:
 			_cinema_fx_rect.visible = false
 		return
-	_cinema_fx_elapsed += delta
-	var u := clampf(_cinema_fx_elapsed / maxf(_cinema_fx_duration, 0.10), 0.0, 1.0)
-	_cinema_fx_strength = _cinema_fx_peak * (1.0 - u) * (1.0 - u)
+
 	if _cinema_fx_mat != null:
+		var u_ring := clampf(_cinema_fx_elapsed / maxf(_cinema_fx_duration, 0.10), 0.0, 1.0)
 		_cinema_fx_mat.set_shader_parameter("pulse_strength", _cinema_fx_strength)
-		_cinema_fx_mat.set_shader_parameter("shock_radius", lerpf(0.18, 1.05, u))
-	if u >= 1.0 or XRManager.is_vr_active():
-		_cinema_fx_strength = 0.0
-		if _cinema_fx_mat != null:
-			_cinema_fx_mat.set_shader_parameter("pulse_strength", 0.0)
-		if is_instance_valid(_cinema_fx_rect):
-			_cinema_fx_rect.visible = false
+		_cinema_fx_mat.set_shader_parameter("shock_radius", lerpf(0.18, 1.05, u_ring))
+		_cinema_fx_mat.set_shader_parameter("danger_vignette", _cinema_danger_vig)
+		_cinema_fx_mat.set_shader_parameter("danger_pulse", _cinema_danger_pulse)
+		_cinema_fx_mat.set_shader_parameter("suppression_vignette", _cinema_suppression_vig)
+		_cinema_fx_mat.set_shader_parameter("guard_break_flash", _cinema_guard_break_flash)
+		_cinema_fx_mat.set_shader_parameter("focus_vignette", _cinema_focus_vig)
+	if is_instance_valid(_cinema_fx_rect) and _cinema_fx_mat != null and not _cinema_fx_rect.visible:
+		_cinema_fx_rect.visible = true
 
 
 func get_cinema_fx_state() -> Dictionary:
 	return {
 		"mounted": is_instance_valid(_cinema_fx_rect),
-		"active": _cinema_fx_strength > 0.001,
+		"active": (_cinema_fx_strength + _cinema_danger_vig + _cinema_suppression_vig + _cinema_guard_break_flash + _cinema_focus_vig) > 0.002,
 		"strength": _cinema_fx_strength,
 		"pulse_count": _cinema_fx_pulse_count,
+		"danger_vignette": _cinema_danger_vig,
+		"suppression_vignette": _cinema_suppression_vig,
+		"guard_break_flash": _cinema_guard_break_flash,
+		"focus_vignette": _cinema_focus_vig,
 	}
 
 
@@ -893,13 +1305,22 @@ func _build_bottom_left_vitals() -> void:
 	_vital_box.name = "VitalsBars"
 	_vital_box.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_vital_box.offset_left = 30.0
-	_vital_box.offset_top = -98.0
+	_vital_box.offset_top = -114.0
 	_vital_box.offset_right = 274.0
 	_vital_box.offset_bottom = -26.0
 	_vital_box.alignment = BoxContainer.ALIGNMENT_END
-	_vital_box.add_theme_constant_override("separation", 8)
+	_vital_box.add_theme_constant_override("separation", 6)
 	_vital_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_vital_box)
+
+	# Division pure-graphic 3-plate segmented plastoid armor strip directly above Trooper HP bar (ZERO text, ZERO box)
+	_trooper_armor_strip = TrooperArmorStrip.new()
+	_trooper_armor_strip.name = "TrooperArmorStrip"
+	_trooper_armor_strip.custom_minimum_size = Vector2(236, 6)
+	_trooper_armor_strip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_trooper_armor_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_trooper_armor_strip.visible = false
+	_vital_box.add_child(_trooper_armor_strip)
 
 	# Sleek GREEN Health bar with Battlefront II recoverable-regen-cap preview underneath (zero text, zero box)
 	var hp_overlay := Control.new()
@@ -955,6 +1376,14 @@ func _build_bottom_left_vitals() -> void:
 	_force_bar.add_theme_stylebox_override("fill", _force_fill_style)
 	_jedi_bars_box.add_child(_force_bar)
 
+	# Fallen Order sleek 3 px pure-graphic white-silver Posture/Block-Stamina bar directly below Jedi Force bar (ZERO text)
+	_jedi_posture_bar = JediPostureBar.new()
+	_jedi_posture_bar.name = "JediPostureBar"
+	_jedi_posture_bar.custom_minimum_size = Vector2(204, 5)
+	_jedi_posture_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_jedi_posture_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_jedi_bars_box.add_child(_jedi_posture_bar)
+
 	_push_charge_bar = ProgressBar.new()
 	_push_charge_bar.name = "PushChargeBar"
 	_push_charge_bar.custom_minimum_size = Vector2(168, 4)
@@ -1000,6 +1429,13 @@ func _build_trooper_reticle() -> void:
 	_damage_arc.offset_bottom = 90.0
 	_damage_arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_damage_arc)
+
+	# Fallen Order pure-graphic 8 px target-lock diamond + micro posture sliver (ZERO text)
+	_target_lock_overlay = TargetLockOverlay.new()
+	_target_lock_overlay.name = "TargetLockOverlay"
+	_target_lock_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_target_lock_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_target_lock_overlay)
 
 
 func _build_trooper_jedi_radar() -> void:
@@ -1165,7 +1601,56 @@ func _update_player_vitals(delta: float) -> void:
 		var show_push := push_pct > 0.02 or _push_charge_bar.value > 2.0
 		if _push_charge_bar.visible != show_push:
 			_push_charge_bar.visible = show_push
+		if is_instance_valid(_jedi_posture_bar):
+			var p_ratio: float = 1.0
+			if _player.has_method("get_posture_ratio"):
+				p_ratio = clampf(float(_player.call("get_posture_ratio")), 0.0, 1.0)
+			elif "posture" in _player and "max_posture" in _player:
+				p_ratio = clampf(float(_player.get("posture")) / maxf(float(_player.get("max_posture")), 1.0), 0.0, 1.0)
+			elif force_sys != null and force_sys.has_method("get_posture_ratio"):
+				p_ratio = clampf(float(force_sys.call("get_posture_ratio")), 0.0, 1.0)
+			var gb_now: bool = _read_bool(_player, ["is_guard_broken"], false)
+			var prev_r: float = _jedi_posture_bar.posture_ratio
+			var prev_gb: bool = _jedi_posture_bar.is_guard_broken
+			_jedi_posture_bar.posture_ratio = lerpf(prev_r, p_ratio, clampf(delta * 16.0, 0.0, 1.0))
+			_jedi_posture_bar.is_guard_broken = gb_now
+			if gb_now:
+				_jedi_posture_bar.flash_time += delta
+			else:
+				_jedi_posture_bar.flash_time = 0.0
+			if gb_now or prev_gb != gb_now or absf(_jedi_posture_bar.posture_ratio - prev_r) > 0.002:
+				_jedi_posture_bar.queue_redraw()
 	else:
+		if is_instance_valid(_trooper_armor_strip):
+			var max_a: float = _read_float(_player, ["max_armor"], 0.0)
+			var cur_a: float = _read_float(_player, ["armor"], 0.0)
+			if max_a <= 0.0 and _player.has_method("get_hud_state"):
+				var hst_a: Dictionary = _player.call("get_hud_state") as Dictionary
+				max_a = float(hst_a.get("max_armor", 0.0))
+				cur_a = float(hst_a.get("armor", 0.0))
+			var show_armor: bool = max_a > 0.0 and not GameConfig.is_explore_mode()
+			if _trooper_armor_strip.visible != show_armor:
+				_trooper_armor_strip.visible = show_armor
+			if show_armor:
+				var plate_unit: float = max_a / float(TrooperArmorStrip.PLATE_COUNT)
+				if _last_armor_val >= 0.0 and cur_a < _last_armor_val - 0.05:
+					for p_i in TrooperArmorStrip.PLATE_COUNT:
+						var thresh: float = float(p_i) * plate_unit
+						if _last_armor_val > thresh + 0.05 and cur_a <= thresh + 0.05:
+							_trooper_armor_strip.trigger_plate_flash(p_i)
+				_last_armor_val = cur_a
+				var armor_dirty: bool = absf(_trooper_armor_strip.max_armor_value - max_a) > 0.05
+				_trooper_armor_strip.max_armor_value = max_a
+				var next_a: float = lerpf(_trooper_armor_strip.armor_value, cur_a, clampf(delta * 16.0, 0.0, 1.0))
+				if absf(next_a - _trooper_armor_strip.armor_value) > 0.02:
+					_trooper_armor_strip.armor_value = next_a
+					armor_dirty = true
+				for f_i in _trooper_armor_strip.plate_flashes.size():
+					if _trooper_armor_strip.plate_flashes[f_i] > 0.001:
+						_trooper_armor_strip.plate_flashes[f_i] = maxf(0.0, _trooper_armor_strip.plate_flashes[f_i] - delta * 3.6)
+						armor_dirty = true
+				if armor_dirty:
+					_trooper_armor_strip.queue_redraw()
 		if is_instance_valid(_trooper_tactical_strip) and _trooper_tactical_strip.visible and _player.has_method("get_tactical_state"):
 			var ts_strip: Dictionary = _player.call("get_tactical_state")
 			var rc := int(ts_strip.get("roll_charges", 2))
@@ -1249,6 +1734,62 @@ func _update_player_vitals(delta: float) -> void:
 				_reticle.queue_redraw()
 
 
+func _update_target_lock_overlay(delta: float) -> void:
+	if not is_instance_valid(_target_lock_overlay):
+		return
+	var hide_now: bool = (
+		not is_instance_valid(_player)
+		or _read_bool(_player, ["is_dead"], false)
+		or get_tree().paused
+		or (is_instance_valid(_end_overlay) and _end_overlay.visible)
+		or (is_instance_valid(_respawn_panel) and _respawn_panel.visible)
+	)
+	var lock_t: CharacterBase = null
+	var cam: Camera3D = null
+	if not hide_now:
+		var rig := _get_player_camera_rig()
+		if rig != null and is_instance_valid(rig) and ("lock_target" in rig):
+			var lt_v: Variant = rig.get("lock_target")
+			if lt_v is CharacterBase and is_instance_valid(lt_v) and not (lt_v as CharacterBase).is_dead and (lt_v as CharacterBase).is_inside_tree():
+				lock_t = lt_v as CharacterBase
+				var rcam: Variant = rig.get("camera")
+				if rcam is Camera3D and is_instance_valid(rcam):
+					cam = rcam as Camera3D
+		if cam == null and get_viewport() != null:
+			cam = get_viewport().get_camera_3d()
+	if lock_t == null or cam == null or not cam.is_inside_tree():
+		if _target_lock_overlay.active:
+			_target_lock_overlay.active = false
+			_last_lock_target_id = 0
+			_target_lock_overlay.queue_redraw()
+		return
+	var chest: Vector3 = lock_t.get_chest_position()
+	if cam.is_position_behind(chest):
+		if _target_lock_overlay.active:
+			_target_lock_overlay.active = false
+			_target_lock_overlay.queue_redraw()
+		return
+	var tid: int = lock_t.get_instance_id()
+	if tid != _last_lock_target_id:
+		_last_lock_target_id = tid
+		_target_lock_overlay.acquire_pop = 1.0
+	else:
+		_target_lock_overlay.acquire_pop = maxf(0.0, _target_lock_overlay.acquire_pop - delta * 7.2)
+	_target_lock_overlay.active = true
+	_target_lock_overlay.screen_pos = cam.unproject_position(chest)
+	_target_lock_overlay.pulse_time += delta
+	var has_posture: bool = ("posture" in lock_t and "max_posture" in lock_t and float(lock_t.get("max_posture")) > 0.0) or lock_t.has_method("get_posture_ratio")
+	_target_lock_overlay.show_posture_sliver = has_posture
+	if lock_t.has_method("get_posture_ratio"):
+		_target_lock_overlay.target_posture_ratio = clampf(float(lock_t.call("get_posture_ratio")), 0.0, 1.0)
+	elif has_posture:
+		_target_lock_overlay.target_posture_ratio = clampf(float(lock_t.get("posture")) / maxf(float(lock_t.get("max_posture")), 1.0), 0.0, 1.0)
+	else:
+		_target_lock_overlay.target_posture_ratio = 1.0
+	_target_lock_overlay.target_guard_broken = _read_bool(lock_t, ["is_guard_broken"], false)
+	_target_lock_overlay.queue_redraw()
+
+
 func _update_trooper_jedi_radar(delta: float) -> void:
 	if not is_instance_valid(_jedi_radar):
 		return
@@ -1270,7 +1811,7 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 		_radar_poll_accum = 0.0
 		var ppos := _player.global_position
 		var fwd_xz := Vector3.ZERO
-		var rig := _player.get_node_or_null("CameraRig")
+		var rig := _get_player_camera_rig()
 		if not XRManager.is_vr_active() and rig != null and rig.has_method("get_flat_forward"):
 			fwd_xz = rig.call("get_flat_forward") as Vector3
 		if fwd_xz.length_squared() < 0.001:

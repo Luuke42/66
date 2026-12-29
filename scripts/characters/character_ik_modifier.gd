@@ -1,25 +1,28 @@
 class_name CharacterIKModifier
 extends SkeletonModifier3D
-## Triple-A Procedural Character IK, Locomotion Dynamics & Lightsaber Form Modifier (v1.30.0).
+## Triple-A Procedural Character IK, Locomotion Dynamics & Combat Stance Modifier (v2.0.0).
 ##
 ## Runs cleanly between RagdollRecoverBlend and HitReactionModifier/PistolStanceModifier/RobeClothModifier:
-##   1. Analytical 2-Bone Foot-IK on stairs, slopes and rubble (pelvis drop + Law-of-Cosines thigh/knee
-##      bend + floor-normal ankle tilt, active when grounded and LOD tier == 0).
+##   1. Analytical 2-Bone Foot-IK on World + PhysicsProp layers (1 | 4) with cached ray query & LOD throttling.
 ##   2. Procedural Look-At across Spine2 / Neck / Head tracking combat targets or camera look point
 ##      (clamped +/-52 deg yaw, +/-28 deg pitch, zero owl-neck twist behind back).
 ##   3. Upper-Body Aim Pitch (+/-32 deg for Troopers tracking vertical threats) & Athletic Turn/Strafe Lean.
-##   4. (v1.30.0 A2) Start Launch-Lean, Braking Stop-Plant, 180 deg Banked Cut-Pivot, and Stationary
-##      Turn-in-Place Foot-Shuffle Step Arc + Hips Counter-Twist.
-##   5. (v1.30.0 A3) Organic Chest & Shoulder Breathing Motion (0.22 Hz calm -> 0.55 Hz combat).
-##   6. (v1.30.0 A4) 4 Canon Lightsaber Form Stances (Soresu, Djem So, Ataru, Niman) & Active Blade
-##      Clash-Lockup Two-Handed Struggle Pose with 18 Hz Plasma Tremor.
+##   4. Start Launch-Lean, Braking Stop-Plant, 180 deg Banked Cut-Pivot, and Stationary Turn-in-Place Foot-Shuffle.
+##   5. Organic Chest & Shoulder Breathing Motion (0.22 Hz calm -> 0.55 Hz combat).
+##   6. Canon Lightsaber Form Stances (Soresu, Djem So, Ataru, Niman), Coherent Two-Handed Clash-Lockup
+##      Struggle (in-phase 18 Hz tremor + symmetric -0.08 m hips/knee brace, zero grip drift) & Parry Clash Stance.
+##   7. Fallen Order Combat & Traversal IK: Precision Evade Slip, Aerial Plunge Slam & Jedi Wall-Run Bank.
+##   8. The Division 2 Tactical IK: Left/Right/Top Cover-Peek Torso Lean, Suppression Hunch (> 20.0),
+##      Bilateral Wall-Touch (suppressed on 2H rifle Troopers) & 8 Squad Leader Hand Signals.
 
 const FOOT_RAY_UP := 0.46
 const FOOT_RAY_DOWN := 0.42
+const FOOT_GROUND_MASK := 1 | 4 # World (1) + PhysicsProp (4) so boots plant cleanly on crates & barricades
 const FOOT_SOLE_HEIGHT := 0.085
 const MAX_HIPS_DROP := 0.28
 const MAX_FOOT_LIFT := 0.30
 const MAX_ANKLE_TILT_RAD := 0.42 # ~24 deg
+const AI_FOOT_RAY_INTERVAL := 1.0 / 30.0 # 30 Hz throttled Foot-IK probes for LOD0 AI bots
 
 const MAX_LOOK_YAW_RAD := 0.907   # 52 deg
 const MAX_LOOK_PITCH_RAD := 0.488 # 28 deg
@@ -29,6 +32,9 @@ const MAX_LEAN_PITCH_RAD := 0.122 # 7 deg
 
 const TIP_STEP_THRESHOLD_RAD := 0.663 # ~38 deg before launching foot-shuffle step arc
 const TIP_STEP_DURATION := 0.26
+const WALL_RUN_BANK_RAD := 0.314159 # 18 deg lateral body bank away from wall normal
+const SUPPRESSION_HUNCH_THRESHOLD := 20.0
+const SIGNAL_RIFLE_CLEAR_MIN_DIST := 0.38 # Exceeds DC15S_TWO_HAND_MAX_DIST (0.34 m) to prevent rifle-twist glitches
 
 @export var foot_ik_enabled: bool = true
 @export var look_at_enabled: bool = true
@@ -57,6 +63,13 @@ var _cur_foot_r_y: float = 0.0
 var _cur_foot_l_normal: Vector3 = Vector3.UP
 var _cur_foot_r_normal: Vector3 = Vector3.UP
 var _foot_ray_accum: float = 0.0
+var _foot_probe_valid: bool = false
+var _cached_foot_l_y: float = 0.0
+var _cached_foot_r_y: float = 0.0
+var _cached_foot_l_n: Vector3 = Vector3.UP
+var _cached_foot_r_n: Vector3 = Vector3.UP
+var _foot_ray_q: PhysicsRayQueryParameters3D = null
+var _wall_ray_q: PhysicsRayQueryParameters3D = null
 
 # v1.30.0 A2 — Start / Stop / 180 deg Pivot / Turn-in-Place Locomotion Dynamics
 var _prev_horiz_vel: Vector3 = Vector3.ZERO
@@ -123,6 +136,35 @@ var _dir_deflect_perfect: bool = false
 var _wounded_target: float = 0.0
 var _cur_wounded_weight: float = 0.0
 
+# v2.0.0 AAA — Fallen Order Parry Clash, Precision Evade Slip, Aerial Plunge Slam & Wall-Run Bank IK
+var _parry_clash_t: float = 0.0
+var _parry_clash_dur: float = 0.30
+var _parry_clash_side: float = 0.0
+var _parry_clash_elev: float = 0.0
+var _parry_clash_perfect: bool = false
+var _evade_slip_t: float = 0.0
+var _evade_slip_dur: float = 0.22
+var _evade_slip_side: float = 1.0
+var _plunge_descending: bool = false
+var _plunge_impact_target: float = 0.0
+var _cur_plunge_descend: float = 0.0
+var _cur_plunge_impact: float = 0.0
+var _wall_run_active: bool = false
+var _wall_run_side: int = 1 # +1 = wall on left (+X), -1 = wall on right (-X)
+var _wall_run_progress: float = 0.0
+var _cur_wall_run_weight: float = 0.0
+
+# v2.0.0 AAA — Division 2 Cover-Peek Torso Lean & Suppression Hunch IK
+var _cover_peek_state: String = "none"
+var _last_active_peek_state: String = "none"
+var _cover_peek_blend_target: float = 0.0
+var _cur_cover_peek_blend: float = 0.0
+var _cover_shoulder_side: float = 1.0
+var _explicit_cover_stance_used: bool = false
+var _suppression_value: float = 0.0
+var _explicit_suppression_used: bool = false
+var _cur_suppression_weight: float = 0.0
+
 var _cached_skel_id: int = 0
 var _hips_idx: int = -1
 var _spine_idx: int = -1
@@ -133,9 +175,11 @@ var _head_idx: int = -1
 var _l_shoulder_idx: int = -1
 var _l_arm_idx: int = -1
 var _l_forearm_idx: int = -1
+var _l_hand_idx: int = -1
 var _r_shoulder_idx: int = -1
 var _r_arm_idx: int = -1
 var _r_forearm_idx: int = -1
+var _r_hand_idx: int = -1
 var _l_upleg_idx: int = -1
 var _l_leg_idx: int = -1
 var _l_foot_idx: int = -1
@@ -288,11 +332,79 @@ func update_jedi_combat_pose(form_id: String, form_weight: float, clash_lockup_r
 	_clash_lockup_ratio = clampf(clash_lockup_ratio, 0.0, 1.0)
 
 
-## v1.31.0 N1: Clone cover shoulder-brace lean.
+## v1.31.0 N1: Clone cover shoulder-brace lean (backward-compatible entrypoint).
 func update_cover_brace(in_cover: bool, lateral_sign: float = 1.0, low_cover: bool = false) -> void:
 	_cover_brace_target = 1.0 if in_cover else 0.0
 	_cover_brace_side = 1.0 if lateral_sign >= 0.0 else -1.0
 	_cover_brace_low = low_cover
+
+
+## v2.0.0 AAA: Full Division 2 cover stance (hug brace + Left/Right/Top Cover-Peek Torso Lean + Suppression Hunch).
+func update_cover_stance(
+	in_cover: bool,
+	peek_state: String = "none",
+	peek_blend: float = 0.0,
+	lateral_sign: float = 1.0,
+	low_cover: bool = false,
+	shoulder_side: float = 1.0,
+	suppression_val: float = -1.0
+) -> void:
+	_explicit_cover_stance_used = true
+	var norm_peek: String = peek_state.strip_edges().to_lower()
+	var is_peeking: bool = in_cover and norm_peek in ["left_peek", "right_peek", "top_peek"] and peek_blend > 0.005
+	_cover_brace_target = 1.0 if (in_cover and not is_peeking) else 0.0
+	_cover_brace_side = 1.0 if lateral_sign >= 0.0 else -1.0
+	_cover_brace_low = low_cover
+	_cover_peek_state = norm_peek if in_cover else "none"
+	_cover_peek_blend_target = clampf(peek_blend, 0.0, 1.0) if is_peeking else 0.0
+	if is_peeking:
+		_last_active_peek_state = norm_peek
+	_cover_shoulder_side = 1.0 if shoulder_side >= 0.0 else -1.0
+	if suppression_val >= 0.0:
+		_suppression_value = clampf(suppression_val, 0.0, 100.0)
+		_explicit_suppression_used = true
+
+
+## v2.0.0 AAA: Drives Division 2 Suppression Hunch IK directly (also auto-sampled from owner_body.suppression).
+func update_suppression(suppression_val: float) -> void:
+	_suppression_value = clampf(suppression_val, 0.0, 100.0)
+	_explicit_suppression_used = true
+
+
+## v2.0.0 AAA: Fallen Order Parry Clash Stance (coherent two-handed cross-guard recoil & riposte coil).
+func trigger_parry_clash(incoming_world_dir: Vector3, is_perfect: bool = false) -> void:
+	var skel := get_skeleton()
+	var local_dir := incoming_world_dir.normalized() if incoming_world_dir.length_squared() > 0.0001 else Vector3.FORWARD
+	if skel != null and skel.is_inside_tree():
+		local_dir = (skel.global_basis.orthonormalized().transposed() * local_dir).normalized()
+	_parry_clash_side = clampf(local_dir.x, -1.0, 1.0)
+	_parry_clash_elev = clampf(local_dir.y, -0.65, 0.75)
+	_parry_clash_perfect = is_perfect
+	_parry_clash_dur = 0.34 if is_perfect else 0.24
+	_parry_clash_t = _parry_clash_dur
+	_flourish_t = 0.0
+
+
+## v2.0.0 AAA: Fallen Order Precision Evade Slip IK (crisp low athletic shoulder dip & torso twist into evade dir).
+func trigger_precision_evade_slip(side_sign: float = 1.0, duration: float = 0.22) -> void:
+	_evade_slip_side = 1.0 if side_sign >= 0.0 else -1.0
+	_evade_slip_dur = clampf(duration, 0.14, 0.45)
+	_evade_slip_t = _evade_slip_dur
+	_flourish_t = 0.0
+
+
+## v2.0.0 AAA: Fallen Order Aerial Plunge Slam IK (forward diving torso tuck + raised two-hand plunge anticipation).
+func update_aerial_plunge(descending: bool, impact_ratio: float = 0.0) -> void:
+	_plunge_descending = descending
+	_plunge_impact_target = clampf(impact_ratio, 0.0, 1.0)
+
+
+## v2.0.0 AAA: Fallen Order Jedi Wall-Run Bank IK (+/-18 deg lateral body bank away from wall + trailing off-arm flare).
+func update_wall_run_pose(active: bool, wall_side: int = 0, progress: float = 0.0) -> void:
+	_wall_run_active = active
+	if wall_side != 0:
+		_wall_run_side = 1 if wall_side > 0 else -1
+	_wall_run_progress = clampf(progress, 0.0, 1.0)
 
 
 ## v1.31.0 N1: Jedi high-drop 3-point Hard-Landing Hand-Plant impulse.
@@ -333,14 +445,33 @@ func trigger_weapon_swap_reach(to_pistol: bool) -> void:
 	_weapon_swap_reach_t = 0.28
 
 
-## v1.31.0 N2: AI Squad Leader upper-body tactical hand-signals ("advance", "take_cover", "jedi_spotted").
+## v2.0.0 AAA: Division 2 AI Squad Leader tactical hand-signals:
+## "advance", "take_cover", "jedi_spotted", "flank_left", "flank_right", "suppress", "grenade_out", "cover_blown".
 func trigger_squad_signal(signal_kind: String) -> void:
 	var norm := signal_kind.strip_edges().to_lower()
-	if not (norm in ["advance", "take_cover", "jedi_spotted"]):
+	var valid_signals := [
+		"advance", "take_cover", "jedi_spotted",
+		"flank_left", "flank_right", "suppress", "grenade_out", "cover_blown",
+	]
+	if not (norm in valid_signals):
 		norm = "advance"
 	_squad_signal = norm
-	_squad_signal_dur = 1.05
+	match norm:
+		"grenade_out":
+			_squad_signal_dur = 0.92
+		"cover_blown":
+			_squad_signal_dur = 0.88
+		"flank_left", "flank_right":
+			_squad_signal_dur = 0.96
+		"suppress":
+			_squad_signal_dur = 1.02
+		_:
+			_squad_signal_dur = 1.05
 	_squad_signal_t = _squad_signal_dur
+
+
+func is_squad_signaling() -> bool:
+	return _squad_signal_t > 0.0
 
 
 ## v1.31.0 N3: Directional IK Blade Deflect rotating saber arms toward incoming bolt elevation & side!
@@ -380,6 +511,25 @@ func get_v1310_ik_state() -> Dictionary:
 		"directional_deflect_t": _dir_deflect_t,
 		"directional_deflect_vec": Vector2(_dir_deflect_side, _dir_deflect_elev),
 		"wounded_weight": _cur_wounded_weight,
+	}
+
+
+func get_v200_ik_state() -> Dictionary:
+	return {
+		"parry_clash_t": _parry_clash_t,
+		"parry_clash_perfect": _parry_clash_perfect,
+		"evade_slip_t": _evade_slip_t,
+		"evade_slip_side": _evade_slip_side,
+		"plunge_descend_weight": _cur_plunge_descend,
+		"plunge_impact_weight": _cur_plunge_impact,
+		"wall_run_weight": _cur_wall_run_weight,
+		"wall_run_side": _wall_run_side,
+		"cover_peek_state": _last_active_peek_state if _cur_cover_peek_blend > 0.01 else "none",
+		"cover_peek_blend": _cur_cover_peek_blend,
+		"suppression_weight": _cur_suppression_weight,
+		"squad_signaling": is_squad_signaling(),
+		"squad_signal": _squad_signal,
+		"foot_ground_mask": FOOT_GROUND_MASK,
 	}
 
 
@@ -438,9 +588,11 @@ func _cache_bones(skel: Skeleton3D) -> void:
 	_l_shoulder_idx = skel.find_bone("LeftShoulder")
 	_l_arm_idx = skel.find_bone("LeftArm")
 	_l_forearm_idx = skel.find_bone("LeftForeArm")
+	_l_hand_idx = skel.find_bone("LeftHand")
 	_r_shoulder_idx = skel.find_bone("RightShoulder")
 	_r_arm_idx = skel.find_bone("RightArm")
 	_r_forearm_idx = skel.find_bone("RightForeArm")
+	_r_hand_idx = skel.find_bone("RightHand")
 	_l_upleg_idx = skel.find_bone("LeftUpLeg")
 	_l_leg_idx = skel.find_bone("LeftLeg")
 	_l_foot_idx = skel.find_bone("LeftFoot")
@@ -461,14 +613,79 @@ func _cache_bones(skel: Skeleton3D) -> void:
 		_r_shin_len = maxf(rl.distance_to(rf), 0.25)
 
 
+func _sync_owner_tactical_state() -> void:
+	if owner_body == null or not is_instance_valid(owner_body):
+		return
+	# Auto-sync Division 2 cover peek state directly from TrooperController.cover_system (and remote cover flags)
+	# whenever update_cover_stance() wasn't invoked explicitly, so L/R/Top peek IK stays live on all clones!
+	if not _explicit_cover_stance_used:
+		var peek_st: String = "none"
+		var peek_b: float = 0.0
+		var cov_v: Variant = owner_body.get("cover_system")
+		var in_cov_body: bool = owner_body.get("in_cover") == true
+		var is_local_sim: bool = true
+		if owner_body.has_method("is_locally_simulated"):
+			is_local_sim = owner_body.call("is_locally_simulated") == true
+		if not is_local_sim and in_cov_body:
+			var rem_dash: bool = owner_body.get("_remote_cover_dashing") == true
+			if not rem_dash:
+				var rem_peek_v: Variant = owner_body.get("_remote_cover_peek")
+				if rem_peek_v is String:
+					peek_st = String(rem_peek_v)
+					if peek_st in ["left_peek", "right_peek", "top_peek"]:
+						peek_b = 1.0
+		elif cov_v is Object and is_instance_valid(cov_v):
+			var cov_obj: Object = cov_v as Object
+			if cov_obj.get("in_cover") == true:
+				var dashing: bool = cov_obj.get("is_c2c_dashing") == true or cov_obj.get("is_approaching_cover") == true
+				if not dashing:
+					var ps_v: Variant = cov_obj.get("peek_state")
+					var pb_v: Variant = cov_obj.get("peek_blend")
+					if ps_v is String:
+						peek_st = String(ps_v)
+					if pb_v is float or pb_v is int:
+						peek_b = clampf(float(pb_v), 0.0, 1.0)
+					var sh_v: Variant = cov_obj.get("preferred_shoulder_side")
+					if sh_v is float or sh_v is int:
+						_cover_shoulder_side = 1.0 if float(sh_v) >= 0.0 else -1.0
+		_cover_peek_state = peek_st
+		if peek_st in ["left_peek", "right_peek", "top_peek"] and peek_b > 0.005:
+			_cover_peek_blend_target = peek_b
+			_last_active_peek_state = peek_st
+		else:
+			_cover_peek_blend_target = 0.0
+	_explicit_cover_stance_used = false
+
+	# Auto-sync Trooper suppression level (0..100) for Division 2 Suppression Hunch IK (> 20.0)
+	if not _explicit_suppression_used:
+		var sup_v: Variant = owner_body.get("suppression")
+		if sup_v is float or sup_v is int:
+			_suppression_value = clampf(float(sup_v), 0.0, 100.0)
+		else:
+			_suppression_value = 0.0
+	_explicit_suppression_used = false
+
+
+func _is_trooper_holding_two_hand_rifle() -> bool:
+	if owner_body == null or not is_instance_valid(owner_body):
+		return false
+	var team_v: Variant = owner_body.get("team")
+	if not (team_v is String) or String(team_v) != "trooper":
+		return false
+	if owner_body.has_method("is_using_pistol") and owner_body.call("is_using_pistol") == true:
+		return false
+	return true
+
+
 func _process_modification_with_delta(delta: float) -> void:
 	var skel := get_skeleton()
 	if skel == null:
 		return
 	if owner_body != null and is_instance_valid(owner_body):
-		if bool(owner_body.get("is_dead")) or (owner_body.has_method("is_ragdoll_active") and bool(owner_body.call("is_ragdoll_active"))):
+		if owner_body.get("is_dead") == true or (owner_body.has_method("is_ragdoll_active") and owner_body.call("is_ragdoll_active") == true):
 			return
 	_cache_bones(skel)
+	_sync_owner_tactical_state()
 	var dt := clampf(delta, 0.0, 0.05)
 	var k_fast := 1.0 - exp(-13.0 * dt) if dt > 0.0 else 1.0
 	var k_med := 1.0 - exp(-9.5 * dt) if dt > 0.0 else 1.0
@@ -481,8 +698,21 @@ func _process_modification_with_delta(delta: float) -> void:
 	_squad_signal_t = maxf(0.0, _squad_signal_t - dt)
 	_weapon_swap_reach_t = maxf(0.0, _weapon_swap_reach_t - dt)
 	_dir_deflect_t = maxf(0.0, _dir_deflect_t - dt)
+	_parry_clash_t = maxf(0.0, _parry_clash_t - dt)
+	_evade_slip_t = maxf(0.0, _evade_slip_t - dt)
 	_cur_wounded_weight = lerpf(_cur_wounded_weight, 0.0 if _suppressed else _wounded_target, k_med)
 	_cur_cover_brace_weight = lerpf(_cur_cover_brace_weight, 0.0 if _suppressed else _cover_brace_target, k_med)
+	_cur_cover_peek_blend = lerpf(_cur_cover_peek_blend, 0.0 if _suppressed else _cover_peek_blend_target, k_fast)
+	if _cur_cover_peek_blend < 0.004 and _cover_peek_blend_target <= 0.004:
+		_cur_cover_peek_blend = 0.0
+		_last_active_peek_state = "none"
+	var sup_target: float = 0.0
+	if not _suppressed and _suppression_value > SUPPRESSION_HUNCH_THRESHOLD:
+		sup_target = clampf((_suppression_value - SUPPRESSION_HUNCH_THRESHOLD) / 65.0, 0.0, 1.0)
+	_cur_suppression_weight = lerpf(_cur_suppression_weight, sup_target, k_med)
+	_cur_plunge_descend = lerpf(_cur_plunge_descend, 1.0 if (_plunge_descending and not _suppressed) else 0.0, k_fast)
+	_cur_plunge_impact = lerpf(_cur_plunge_impact, 0.0 if _suppressed else _plunge_impact_target, k_fast)
+	_cur_wall_run_weight = lerpf(_cur_wall_run_weight, 1.0 if (_wall_run_active and not _suppressed) else 0.0, k_fast)
 	_update_wall_touch_probe(skel, dt)
 
 	var desired_yaw := 0.0
@@ -513,21 +743,37 @@ func _process_modification_with_delta(delta: float) -> void:
 	_cur_saber_form_weight = lerpf(_cur_saber_form_weight, 0.0 if _suppressed else _saber_form_weight, k_med)
 	_cur_clash_weight = lerpf(_cur_clash_weight, _clash_lockup_ratio, minf(1.0, dt * 18.0) if dt > 0.0 else 1.0)
 
-	# 1. Analytical 2-Bone Foot-IK (stairs, slopes, rubble) + A2 Start/Stop/Pivot crouch settle
+	# 1. Analytical 2-Bone Foot-IK (World Layer 1 + PhysicsProp Layer 4) with cached ray & LOD0 AI 30 Hz throttle
 	var foot_active := foot_ik_enabled and not _suppressed and _is_grounded and lod_tier == 0 and owner_body != null and is_instance_valid(owner_body)
 	var target_l_y := 0.0
 	var target_r_y := 0.0
 	var target_l_n := Vector3.UP
 	var target_r_n := Vector3.UP
 	if foot_active and _l_foot_idx >= 0 and _r_foot_idx >= 0:
-		var world := skel.get_world_3d()
-		if world != null and world.direct_space_state != null:
-			var l_res := _probe_foot_ground(skel, world.direct_space_state, _l_foot_idx)
-			var r_res := _probe_foot_ground(skel, world.direct_space_state, _r_foot_idx)
-			target_l_y = float(l_res["offset_y"])
-			target_r_y = float(r_res["offset_y"])
-			target_l_n = l_res["normal"] as Vector3
-			target_r_n = r_res["normal"] as Vector3
+		var is_player_owner: bool = owner_body.get("is_player_controlled") == true
+		_foot_ray_accum -= dt
+		if is_player_owner or not _foot_probe_valid or _foot_ray_accum <= 0.0:
+			_foot_ray_accum = 0.0 if is_player_owner else AI_FOOT_RAY_INTERVAL
+			var world := skel.get_world_3d()
+			if world != null and world.direct_space_state != null:
+				var l_res := _probe_foot_ground(skel, world.direct_space_state, _l_foot_idx)
+				var r_res := _probe_foot_ground(skel, world.direct_space_state, _r_foot_idx)
+				_cached_foot_l_y = float(l_res["offset_y"])
+				_cached_foot_r_y = float(r_res["offset_y"])
+				_cached_foot_l_n = l_res["normal"] as Vector3
+				_cached_foot_r_n = r_res["normal"] as Vector3
+				_foot_probe_valid = true
+		if _foot_probe_valid:
+			target_l_y = _cached_foot_l_y
+			target_r_y = _cached_foot_r_y
+			target_l_n = _cached_foot_l_n
+			target_r_n = _cached_foot_r_n
+	else:
+		_foot_probe_valid = false
+		_cached_foot_l_y = 0.0
+		_cached_foot_r_y = 0.0
+		_cached_foot_l_n = Vector3.UP
+		_cached_foot_r_n = Vector3.UP
 
 	_cur_foot_l_y = lerpf(_cur_foot_l_y, target_l_y, k_fast)
 	_cur_foot_r_y = lerpf(_cur_foot_r_y, target_r_y, k_fast)
@@ -537,12 +783,27 @@ func _process_modification_with_delta(delta: float) -> void:
 	var dyn_hips_dip := -(0.025 * _dyn_start_lean + 0.032 * _dyn_stop_brace + 0.042 * _dyn_pivot_weight)
 	if _saber_form == "ataru" and _cur_saber_form_weight > 0.02:
 		dyn_hips_dip -= 0.032 * _cur_saber_form_weight
+	if _cur_clash_weight > 0.02:
+		# Symmetric -0.08 m hips drop & knee brace during lightsaber Clash-Lockup struggle!
+		dyn_hips_dip -= 0.08 * _cur_clash_weight
+	if _parry_clash_t > 0.0 and not _suppressed:
+		var pc_u := clampf(_parry_clash_t / maxf(_parry_clash_dur, 0.01), 0.0, 1.0)
+		dyn_hips_dip -= sin(pc_u * PI) * (0.062 if _parry_clash_perfect else 0.042)
+	if _evade_slip_t > 0.0 and not _suppressed:
+		var es_u := 1.0 - clampf(_evade_slip_t / maxf(_evade_slip_dur, 0.01), 0.0, 1.0)
+		dyn_hips_dip -= sin(pow(es_u, 0.72) * PI) * 0.095
 	if _hard_land_t > 0.0 and not _suppressed:
 		var hl_u := clampf(_hard_land_t / maxf(_hard_land_dur, 0.01), 0.0, 1.0)
 		dyn_hips_dip -= sin(hl_u * PI) * 0.16 * _hard_land_strength
+	if _cur_plunge_impact > 0.02 and not _suppressed:
+		dyn_hips_dip -= 0.11 * _cur_plunge_impact
 	if _cur_wounded_weight > 0.02 and not _suppressed:
 		dyn_hips_dip -= 0.055 * _cur_wounded_weight
-	var target_hips_drop := clampf(minf(minf(_cur_foot_l_y, _cur_foot_r_y), 0.0) + (0.0 if _suppressed else dyn_hips_dip), -MAX_HIPS_DROP, 0.0)
+	if _cur_suppression_weight > 0.02 and not _suppressed:
+		var sup_hips_scale := 0.35 if _cur_cover_peek_blend > 0.25 else 1.0
+		dyn_hips_dip -= 0.045 * _cur_suppression_weight * sup_hips_scale
+	var allow_hips_drop := not _suppressed or _cur_clash_weight > 0.02
+	var target_hips_drop := clampf(minf(minf(_cur_foot_l_y, _cur_foot_r_y), 0.0) + (dyn_hips_dip if allow_hips_drop else 0.0), -MAX_HIPS_DROP, 0.0)
 	_cur_hips_drop = lerpf(_cur_hips_drop, target_hips_drop, k_fast)
 
 	# Apply Hips vertical settle + A2 Turn-in-Place hips counter-twist
@@ -559,7 +820,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		if not _suppressed and absf(_tip_hips_counter_yaw) > 0.015:
 			_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(0.0, _tip_hips_counter_yaw * 0.65, 0.0)))
 
-	# Apply 2-bone analytical knee bend for Foot-IK + A2 Turn-in-Place foot-shuffle lift arc!
+	# Apply 2-bone analytical knee bend for Foot-IK + A2 Turn-in-Place foot-shuffle lift arc + Clash knee brace!
 	var step_arc := sin(clampf(_tip_step_t, 0.0, 1.0) * PI) * 0.115 if (_tip_step_active and not _suppressed) else 0.0
 	var lift_l := clampf(_cur_foot_l_y - _cur_hips_drop + (step_arc if not _tip_step_right else 0.0), 0.0, MAX_FOOT_LIFT)
 	var lift_r := clampf(_cur_foot_r_y - _cur_hips_drop + (step_arc if _tip_step_right else 0.0), 0.0, MAX_FOOT_LIFT)
@@ -587,9 +848,9 @@ func _process_modification_with_delta(delta: float) -> void:
 		if _spine2_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.65, 0.0, 0.0)))
 
-	# 3. v1.30.0 A3 — Subtle Natural Chest & Shoulder Breathing (amplified when wounded < 25% HP!)
+	# 3. Subtle Natural Chest & Shoulder Breathing (amplified when wounded < 25% HP or under suppression!)
 	if not _suppressed and lod_tier == 0:
-		var breath_s := sin(_breath_phase) * lerpf(0.014, 0.026, _breath_intensity) * (1.0 + 0.42 * _cur_wounded_weight)
+		var breath_s := sin(_breath_phase) * lerpf(0.014, 0.026, _breath_intensity) * (1.0 + 0.42 * _cur_wounded_weight + 0.22 * _cur_suppression_weight)
 		if _spine1_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-breath_s * 0.65, 0.0, 0.0)))
 		if _l_shoulder_idx >= 0:
@@ -597,23 +858,39 @@ func _process_modification_with_delta(delta: float) -> void:
 		if _r_shoulder_idx >= 0:
 			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -breath_s * 0.85)))
 
-	# 4. v1.30.0 A4 & v1.31.0 N1-N3 — Form Stances, Clash Lockup, Wounded Guard, Wall-Touch, Cover Brace,
-	#    Hard-Landing Plant, Holster/Draw Reach, Flourishes, Squad Hand-Signals & Directional Deflect IK!
+	# 4. Combat, Traversal & Tactical IK Layers:
+	#    Wounded Guard, Division Cover Brace/Peek/Suppression Hunch, Lightsaber Form & Coherent Clash Lockup,
+	#    Parry Clash Stance, Precision Evade Slip, Aerial Plunge Slam, Jedi Wall-Run Bank, Hard-Landing Plant,
+	#    Bilateral Wall-Touch, Holster/Draw Reach, Flourishes, Weapon Swap Reach, 8 Squad Hand-Signals & Directional Deflect!
 	if _cur_wounded_weight > 0.02 and not _suppressed:
 		_apply_wounded_stance(skel, _cur_wounded_weight)
 	if _cur_cover_brace_weight > 0.02 and not _suppressed:
 		_apply_cover_brace(skel, _cur_cover_brace_weight)
+	if _cur_cover_peek_blend > 0.02 and not _suppressed and _last_active_peek_state != "none":
+		_apply_cover_peek_ik(skel, _last_active_peek_state, _cur_cover_peek_blend)
+	if _cur_suppression_weight > 0.02 and not _suppressed:
+		_apply_suppression_hunch(skel, _cur_suppression_weight)
 	if _cur_clash_weight > 0.02:
 		_apply_clash_lockup_pose(skel, _cur_clash_weight)
 	elif _cur_saber_form_weight > 0.02 and not _saber_form.is_empty():
 		_apply_lightsaber_form_stance(skel, _saber_form, _cur_saber_form_weight)
+	if _parry_clash_t > 0.0 and not _suppressed:
+		_apply_parry_clash_stance(skel)
+	if _evade_slip_t > 0.0 and not _suppressed:
+		_apply_precision_evade_slip(skel)
+	if (_cur_plunge_descend > 0.02 or _cur_plunge_impact > 0.02) and not _suppressed:
+		_apply_aerial_plunge_ik(skel)
+	if _cur_wall_run_weight > 0.02 and not _suppressed:
+		_apply_wall_run_bank_ik(skel, _cur_wall_run_weight)
 	if _hard_land_t > 0.0 and not _suppressed:
 		_apply_hard_landing_plant(skel)
-	if _cur_wall_touch_weight > 0.02 and not _suppressed and _cur_clash_weight <= 0.02 and _hard_land_t <= 0.0:
+	if _cur_wall_touch_weight > 0.02 and not _suppressed and _cur_clash_weight <= 0.02 and _hard_land_t <= 0.0 \
+			and _cur_wall_run_weight <= 0.05 and _cur_plunge_descend <= 0.05 and _evade_slip_t <= 0.0 \
+			and _squad_signal_t <= 0.0 and (not _is_trooper_holding_two_hand_rifle() or _wall_touch_override_w >= 0.0):
 		_apply_wall_touch_ik(skel, _cur_wall_touch_weight)
 	if _holster_reach_t > 0.0 and not _suppressed:
 		_apply_saber_holster_reach(skel)
-	elif _flourish_t > 0.0 and not _suppressed and _cur_clash_weight <= 0.02:
+	elif _flourish_t > 0.0 and not _suppressed and _cur_clash_weight <= 0.02 and _parry_clash_t <= 0.0 and _evade_slip_t <= 0.0:
 		_apply_saber_flourish(skel)
 	if _weapon_swap_reach_t > 0.0 and not _suppressed:
 		_apply_weapon_swap_reach(skel)
@@ -665,21 +942,159 @@ func _apply_lightsaber_form_stance(skel: Skeleton3D, form: String, w: float) -> 
 
 
 func _apply_clash_lockup_pose(skel: Skeleton3D, w: float) -> void:
-	# Dramatic two-handed blade-lock struggle with 18 Hz high-frequency plasma tremor!
-	var tremor_a := sin(_clash_tremor_time * 18.0 * TAU) * 0.032 * w
-	var tremor_b := cos(_clash_tremor_time * 23.0 * TAU) * 0.026 * w
+	# Coherent two-handed lightsaber blade-lock struggle driven strictly through Spine/Spine1/Spine2
+	# with IN-PHASE 18 Hz plasma tremor (zero opposing LeftArm/RightArm sign drift so both hands stay
+	# rock-solid on the hilt!), paired with the symmetric -0.08 m Hips drop & wide athletic knee brace!
+	var tremor_18 := sin(_clash_tremor_time * 18.0 * TAU) * 0.026 * w
+	var tremor_harm := cos(_clash_tremor_time * 36.0 * TAU) * 0.010 * w
+	var struggle_surge := sin(_clash_tremor_time * 3.8 * TAU) * 0.035 * w
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(
+			0.11 * w + struggle_surge * 0.45 + tremor_18 * 0.30,
+			-0.08 * w,
+			tremor_18 * 0.35 + tremor_harm * 0.20
+		)))
 	if _spine1_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.14 * w + tremor_b * 0.35, -0.18 * w, tremor_a * 0.45)))
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(
+			0.13 * w + struggle_surge * 0.55 + tremor_18 * 0.45,
+			-0.10 * w + tremor_harm * 0.30,
+			tremor_18 * 0.45 + tremor_harm * 0.25
+		)))
 	if _spine2_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.10 * w, 0.12 * w, tremor_b * 0.4)))
-	if _r_arm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.42 * w + tremor_a, -0.26 * w, -0.22 * w + tremor_b)))
-	if _r_forearm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.34 * w + tremor_b, 0.14 * w, tremor_a)))
-	if _l_arm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.40 * w - tremor_a, 0.28 * w, 0.24 * w - tremor_b)))
-	if _l_forearm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.32 * w - tremor_b, -0.14 * w, -tremor_a)))
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(
+			0.09 * w + tremor_18 * 0.65,
+			0.12 * w + tremor_18 * 0.35,
+			tremor_18 * 0.55 + tremor_harm * 0.35
+		)))
+	# Subtle grounded stance splay on hips/knees complementing the -0.08 m Hips drop & 2-bone knee flex
+	if _l_upleg_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_upleg_idx, _euler_to_quat(Vector3(-0.08 * w, 0.0, -0.06 * w)))
+	if _r_upleg_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_upleg_idx, _euler_to_quat(Vector3(-0.08 * w, 0.0, 0.06 * w)))
+
+
+func _apply_parry_clash_stance(skel: Skeleton3D) -> void:
+	# Crisp cross-guard saber parry impact recoil & riposte coil — coherent across Spine chain so hilt grip never drifts!
+	var p := 1.0 - clampf(_parry_clash_t / maxf(_parry_clash_dur, 0.01), 0.0, 1.0)
+	var snap := sin(pow(p, 0.55) * PI)
+	var recoil := sin(minf(p * 3.0, 1.0) * PI)
+	var gain := 1.25 if _parry_clash_perfect else 0.92
+	var sx := _parry_clash_side
+	var ey := _parry_clash_elev
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3((-0.07 * recoil + 0.05 * snap) * gain, sx * 0.10 * snap * gain, -sx * 0.06 * snap * gain)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3((-0.11 * recoil - ey * 0.08 * snap) * gain, sx * 0.16 * snap * gain, -sx * 0.08 * snap * gain)))
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3((-0.12 * recoil - ey * 0.14 * snap) * gain, sx * 0.22 * snap * gain, -sx * 0.10 * snap * gain)))
+
+
+func _apply_precision_evade_slip(skel: Skeleton3D) -> void:
+	# Fallen Order Precision Evade Slip: crisp low athletic shoulder dip & torso twist leaning into evade direction!
+	var u := 1.0 - clampf(_evade_slip_t / maxf(_evade_slip_dur, 0.01), 0.0, 1.0)
+	var env := sin(pow(u, 0.72) * PI)
+	var s := _evade_slip_side # +1.0 = slip right (-X -> +Z roll), -1.0 = slip left (+X -> -Z roll)
+	if _hips_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(0.06 * env, s * 0.14 * env, -s * 0.10 * env)))
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.11 * env, -s * 0.15 * env, s * 0.13 * env)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.10 * env, -s * 0.18 * env, s * 0.14 * env)))
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.06 * env, -s * 0.14 * env, s * 0.09 * env)))
+	# Lead shoulder dips smoothly under incoming swing while keeping saber hands coherently tucked
+	if _l_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.08 * env, 0.0, (0.14 if s < 0.0 else -0.06) * env)))
+	if _r_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.08 * env, 0.0, (-0.14 if s > 0.0 else 0.06) * env)))
+	if _neck_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(-0.08 * env, s * 0.16 * env, -s * 0.12 * env)))
+	if _head_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(-0.06 * env, s * 0.18 * env, -s * 0.12 * env)))
+
+
+func _apply_aerial_plunge_ik(skel: Skeleton3D) -> void:
+	# Fallen Order Aerial Plunge Slam: forward diving torso tuck + raised two-hand plunge anticipation!
+	var dw := _cur_plunge_descend
+	if dw > 0.02:
+		if _hips_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(0.12 * dw, 0.0, 0.0)))
+		if _spine_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.18 * dw, 0.0, 0.0)))
+		if _spine1_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.22 * dw, 0.0, 0.0)))
+		if _spine2_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.16 * dw, 0.0, 0.0)))
+		# Symmetric overhead two-hand saber spike anticipation
+		if _l_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.18 * dw, 0.0, -0.14 * dw)))
+		if _r_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(-0.18 * dw, 0.0, 0.14 * dw)))
+		if _l_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.72 * dw, 0.14 * dw, -0.16 * dw)))
+		if _r_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.72 * dw, -0.14 * dw, 0.16 * dw)))
+		if _l_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.30 * dw, 0.0, 0.0)))
+		if _r_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.30 * dw, 0.0, 0.0)))
+		# Dynamic tucked plunge knees (staggered athletic diving silhouette)
+		if _l_upleg_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_upleg_idx, _euler_to_quat(Vector3(-0.56 * dw, 0.0, -0.08 * dw)))
+		if _l_leg_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_leg_idx, _euler_to_quat(Vector3(0.94 * dw, 0.0, 0.0)))
+		if _r_upleg_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_upleg_idx, _euler_to_quat(Vector3(-0.42 * dw, 0.0, 0.08 * dw)))
+		if _r_leg_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_leg_idx, _euler_to_quat(Vector3(0.82 * dw, 0.0, 0.0)))
+		if _head_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(-0.26 * dw, 0.0, 0.0)))
+	var iw := _cur_plunge_impact
+	if iw > 0.02:
+		if _spine_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.24 * iw, 0.0, 0.0)))
+		if _spine1_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.20 * iw, 0.08 * iw, 0.0)))
+
+
+func _apply_wall_run_bank_ik(skel: Skeleton3D, w: float) -> void:
+	# Fallen Order Jedi Wall-Run Bank IK: readable +/-18 deg lateral body bank away from wall normal
+	# + trailing off-arm balance flare + level-horizon head counter-roll!
+	var s: float = 1.0 if _wall_run_side >= 0 else -1.0 # +1 = wall on left (+X) -> bank right (+Z roll)
+	var bank: float = s * WALL_RUN_BANK_RAD * w
+	var drive_pitch: float = lerpf(0.14, 0.08, _wall_run_progress) * w
+	if _hips_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(drive_pitch * 0.35, -s * 0.06 * w, bank * 0.52)))
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(drive_pitch * 0.45, -s * 0.05 * w, bank * 0.28)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(drive_pitch * 0.35, 0.0, bank * 0.20)))
+	# Counter-level neck/head so Jedi gaze stays locked straight down the corridor horizon
+	if _neck_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(-drive_pitch * 0.30, s * 0.04 * w, -bank * 0.38)))
+	if _head_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(-drive_pitch * 0.25, s * 0.05 * w, -bank * 0.42)))
+	# Trailing off-arm balance flare & wall-side clearance
+	if s < 0.0:
+		# Wall is on RIGHT (-X): Left off-arm is free on the open side -> dramatic trailing balance flare!
+		if _l_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.10 * w, 0.0, 0.18 * w)))
+		if _l_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(0.28 * w, -0.22 * w, 0.56 * w)))
+		if _l_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.34 * w, 0.0, 0.12 * w)))
+	else:
+		# Wall is on LEFT (+X): Left arm brushes lightly along wall while Right saber arm sweeps trailing-outward for balance!
+		if _l_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, 0.12 * w)))
+		if _l_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.28 * w, 0.18 * w, 0.44 * w)))
+		if _l_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.32 * w, -0.14 * w, 0.10 * w)))
+		if _r_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.08 * w, 0.0, -0.14 * w)))
+		if _r_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(0.22 * w, 0.18 * w, -0.38 * w)))
 
 
 func _update_wall_touch_probe(skel: Skeleton3D, dt: float) -> void:
@@ -691,32 +1106,79 @@ func _update_wall_touch_probe(skel: Skeleton3D, dt: float) -> void:
 		if _wall_probe_accum <= 0.0:
 			_wall_probe_accum = 0.12
 			_wall_touch_target = 0.0
-			if not _suppressed and _is_grounded and lod_tier == 0 and owner_body != null and is_instance_valid(owner_body):
+			var block_wall_touch: bool = _suppressed or not _is_grounded or lod_tier != 0 \
+				or owner_body == null or not is_instance_valid(owner_body) \
+				or _cur_wall_run_weight > 0.05 or _cur_plunge_descend > 0.05 or _evade_slip_t > 0.0 \
+				or _squad_signal_t > 0.0 or _cur_cover_brace_weight > 0.10 or _cur_cover_peek_blend > 0.10 \
+				or _is_trooper_holding_two_hand_rifle()
+			if not block_wall_touch:
+				if owner_body.get("is_defending") == true or owner_body.get("is_aiming") == true or owner_body.get("in_cover") == true:
+					block_wall_touch = true
+			if not block_wall_touch:
 				var hs := Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
 				if hs >= 0.35 and hs <= 6.2:
 					var world := skel.get_world_3d()
 					if world != null and world.direct_space_state != null:
+						if _wall_ray_q == null:
+							_wall_ray_q = PhysicsRayQueryParameters3D.new()
+							_wall_ray_q.collision_mask = 1
+							_wall_ray_q.collide_with_areas = false
+							_wall_ray_q.collide_with_bodies = true
+						_wall_ray_q.exclude = [owner_body.get_rid()]
 						var chest := owner_body.global_position + Vector3.UP * 1.24
 						var left_dir := -owner_body.global_basis.x.normalized()
-						var q := PhysicsRayQueryParameters3D.create(chest, chest + left_dir * 0.64, 1, [owner_body.get_rid()])
-						q.collide_with_areas = false
-						var hit := world.direct_space_state.intersect_ray(q)
-						if not hit.is_empty():
-							var d := chest.distance_to(hit["position"] as Vector3)
-							_wall_touch_side = 1
-							_wall_touch_target = clampf(1.0 - (d - 0.30) / 0.34, 0.25, 1.0)
+						var right_dir := -left_dir
+						var best_dist := 99.0
+						var best_side := 0
+						# Probe LEFT wall (+1)
+						_wall_ray_q.from = chest
+						_wall_ray_q.to = chest + left_dir * 0.64
+						var hit_l := world.direct_space_state.intersect_ray(_wall_ray_q)
+						if not hit_l.is_empty():
+							var dl := chest.distance_to(hit_l["position"] as Vector3)
+							if dl < best_dist:
+								best_dist = dl
+								best_side = 1
+						# Probe RIGHT wall (-1), skipping when Jedi carries an ignited lightsaber in RightHand
+						var saber_in_right := false
+						var ls_v: Variant = owner_body.get("lightsaber")
+						if ls_v is Object and is_instance_valid(ls_v):
+							var ls_obj: Object = ls_v as Object
+							if ls_obj.get("is_ignited") == true and not (ls_obj.has_method("is_thrown") and ls_obj.call("is_thrown") == true):
+								saber_in_right = true
+						if not saber_in_right:
+							_wall_ray_q.from = chest
+							_wall_ray_q.to = chest + right_dir * 0.64
+							var hit_r := world.direct_space_state.intersect_ray(_wall_ray_q)
+							if not hit_r.is_empty():
+								var dr := chest.distance_to(hit_r["position"] as Vector3)
+								if dr < best_dist:
+									best_dist = dr
+									best_side = -1
+						if best_side != 0:
+							_wall_touch_side = best_side
+							_wall_touch_target = clampf(1.0 - (best_dist - 0.30) / 0.34, 0.25, 1.0)
 	var k_wt := 1.0 - exp(-9.0 * dt) if dt > 0.0 else 1.0
-	_cur_wall_touch_weight = lerpf(_cur_wall_touch_weight, 0.0 if _suppressed else _wall_touch_target, k_wt)
+	var suppress_wt := _suppressed or (_is_trooper_holding_two_hand_rifle() and _wall_touch_override_w < 0.0)
+	_cur_wall_touch_weight = lerpf(_cur_wall_touch_weight, 0.0 if suppress_wt else _wall_touch_target, k_wt)
 
 
 func _apply_wall_touch_ik(skel: Skeleton3D, w: float) -> void:
-	# Gentle off-hand (LeftArm/LeftForeArm) extension brushing nearby Temple walls or marble columns!
-	if _l_shoulder_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, 0.14 * w)))
-	if _l_arm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.26 * w, 0.22 * w, 0.48 * w)))
-	if _l_forearm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.34 * w, -0.18 * w, 0.12 * w)))
+	# Bilateral wall-touch palm brush: Left arm for left walls (+1), mirrored Right arm for right walls (-1)!
+	if _wall_touch_side >= 0:
+		if _l_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, 0.14 * w)))
+		if _l_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.26 * w, 0.22 * w, 0.48 * w)))
+		if _l_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.34 * w, -0.18 * w, 0.12 * w)))
+	else:
+		if _r_shoulder_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -0.14 * w)))
+		if _r_arm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.26 * w, -0.22 * w, -0.48 * w)))
+		if _r_forearm_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.34 * w, 0.18 * w, -0.12 * w)))
 
 
 func _apply_cover_brace(skel: Skeleton3D, w: float) -> void:
@@ -730,6 +1192,65 @@ func _apply_cover_brace(skel: Skeleton3D, w: float) -> void:
 		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.10 * w, 0.0, 0.14 * w)))
 	elif _r_shoulder_idx >= 0 and s < 0.0:
 		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.10 * w, 0.0, -0.14 * w)))
+
+
+func _apply_cover_peek_ik(skel: Skeleton3D, peek_state: String, blend: float) -> void:
+	# The Division 2 tactical Left/Right/Top Cover-Peek Torso Lean synced with CoverSystem.peek_state & peek_blend!
+	var b := clampf(blend, 0.0, 1.0)
+	match peek_state:
+		"right_peek", "left_peek":
+			# +1.0 = right peek (-X in skel space -> +Z roll), -1.0 = left peek (+X -> -Z roll)
+			var dir_s: float = 1.0 if peek_state == "right_peek" else -1.0
+			# Anchor lower body tight behind the pillar while leaning upper torso ~19 deg around the corner!
+			if _hips_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(0.03 * b, dir_s * 0.06 * b, -dir_s * 0.055 * b)))
+			if _spine_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.06 * b, -dir_s * 0.05 * b, dir_s * 0.11 * b)))
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.05 * b, -dir_s * 0.06 * b, dir_s * 0.12 * b)))
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.03 * b, -dir_s * 0.06 * b, dir_s * 0.10 * b)))
+			# Present weapon shoulder cleanly around the corner edge
+			if dir_s > 0.0 and _r_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.08 * b, -0.05 * b, -0.07 * b)))
+			elif dir_s < 0.0 and _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.08 * b, 0.05 * b, 0.07 * b)))
+			# Counter-roll neck & helmet so visor sights stay dead-level on target!
+			if _neck_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(-0.04 * b, dir_s * 0.04 * b, -dir_s * 0.11 * b)))
+			if _head_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(-0.03 * b, dir_s * 0.05 * b, -dir_s * 0.12 * b)))
+		"top_peek":
+			# Smooth tactical rise & forward stock-brace over low cover lip
+			if _spine_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(-0.07 * b, 0.0, 0.0)))
+			if _spine1_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.06 * b, 0.0, 0.0)))
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.05 * b, 0.0, 0.0)))
+			if _r_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.06 * b, 0.0, -0.05 * b)))
+
+
+func _apply_suppression_hunch(skel: Skeleton3D, w: float) -> void:
+	# Subtle Division 2 Suppression Hunch when Trooper suppression > 20.0 (tucking chin & shoulders tight behind cover!).
+	var peek_damp := lerpf(1.0, 0.35, _cur_cover_peek_blend)
+	var cover_boost := 1.15 if _cur_cover_brace_weight > 0.25 else 0.78
+	var eff := clampf(w * peek_damp * cover_boost, 0.0, 1.0)
+	if eff <= 0.01:
+		return
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(0.11 * eff, 0.0, 0.0)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.12 * eff, 0.0, 0.0)))
+	if _l_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.10 * eff, 0.0, 0.14 * eff)))
+	if _r_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.10 * eff, 0.0, -0.14 * eff)))
+	if _neck_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(0.14 * eff, 0.0, 0.0)))
+	if _head_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(-0.07 * eff, 0.0, 0.0)))
 
 
 func _apply_hard_landing_plant(skel: Skeleton3D) -> void:
@@ -810,26 +1331,99 @@ func _apply_weapon_swap_reach(skel: Skeleton3D) -> void:
 
 func _apply_squad_hand_signal(skel: Skeleton3D) -> void:
 	var p := 1.0 - clampf(_squad_signal_t / maxf(_squad_signal_dur, 0.01), 0.0, 1.0)
-	var env := clampf(minf(p * 4.5, (1.0 - p) * 4.5), 0.0, 1.0)
+	# Crisp ramp-in/ramp-out so gesturing LeftHand cleanly exits the 2H rifle forend band without rifle-twist glitches!
+	var env := clampf(minf(p * 6.5, (1.0 - p) * 5.5), 0.0, 1.0)
 	match _squad_signal:
 		"advance":
 			var wave := sin(p * TAU * 2.0) * env
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.08 * env, 0.0, 0.16 * env)))
 			if _l_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.92 * env + 0.24 * wave, -0.12 * env, 0.34 * env)))
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.96 * env + 0.24 * wave, -0.12 * env, 0.42 * env)))
 			if _l_forearm_idx >= 0:
 				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.48 * env + 0.32 * wave, 0.0, 0.0)))
 		"take_cover":
 			var pat := sin(p * TAU * 2.4) * env
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, 0.18 * env)))
 			if _l_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.38 * env + 0.16 * pat, 0.18 * env, 0.42 * env)))
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.44 * env + 0.16 * pat, 0.26 * env, 0.54 * env)))
 			if _l_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.22 * env + 0.18 * pat, 0.0, 0.0)))
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.24 * env + 0.20 * pat, 0.0, 0.0)))
+		"flank_left":
+			# Sharp directional horizontal sweep outward LEFT (+X) ordering flankers around left cover!
+			var sweep_l := smoothstep(0.10, 0.65, p)
+			var accent_l := sin(clampf((p - 0.10) / 0.60, 0.0, 1.0) * PI)
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.0, 0.12 * env, -0.05 * env)))
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.10 * env, 0.12 * env, 0.22 * env)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.78 * env, lerpf(-0.18, 0.72, sweep_l) * env, (0.64 + 0.14 * accent_l) * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.16 * env, 0.22 * sweep_l * env, 0.10 * env)))
+		"flank_right":
+			# Sharp directional overhead-to-right horizontal sweep (-X), kept high above chest clear of the DC-15S grip!
+			var sweep_r := smoothstep(0.10, 0.68, p)
+			var arc_r := sin(clampf((p - 0.08) / 0.65, 0.0, 1.0) * PI)
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.0, -0.14 * env, 0.05 * env)))
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.18 * env, -0.10 * env, 0.18 * env)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3((-1.18 - 0.12 * arc_r) * env, lerpf(0.32, -0.52, sweep_r) * env, (0.34 - 0.12 * sweep_r) * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.24 * env, -0.26 * sweep_r * env, 0.0)))
+		"suppress":
+			# Division palm-down double lock pump signaling heavy pinning fire!
+			var pump := absf(sin(p * TAU * 1.85)) * env
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.08 * env, 0.0, 0.20 * env)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.62 * env + 0.28 * pump, 0.18 * env, 0.56 * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.28 * env + 0.34 * pump, -0.08 * env, 0.0)))
+		"grenade_out":
+			# Raised warning fist high overhead (0..0.44) -> decisive forward-arc launch cue (0.44..1.0)!
+			var cue_t := smoothstep(0.42, 0.72, p)
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(lerpf(-0.06, 0.10, cue_t) * env, -0.08 * env, 0.0)))
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.22 * env, 0.0, 0.20 * env)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(lerpf(-1.38, -0.78, cue_t) * env, lerpf(0.14, -0.16, cue_t) * env, lerpf(0.32, 0.44, cue_t) * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(lerpf(-0.64, -0.12, cue_t) * env, 0.0, 0.0)))
+		"cover_blown":
+			# Urgent pull-back wave signaling compromised/Force-ripped cover!
+			var urgent := sin(p * TAU * 3.0) * env
+			if _spine2_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.06 * env, 0.12 * env, -0.06 * env)))
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.10 * env, 0.10 * env, 0.24 * env)))
+			if _l_arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.82 * env - 0.24 * urgent, 0.34 * env + 0.22 * urgent, 0.58 * env)))
+			if _l_forearm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.52 * env - 0.28 * urgent, 0.16 * env, 0.0)))
 		_:
 			# "jedi_spotted": sharp freeze/point alert gesture
+			if _l_shoulder_idx >= 0:
+				_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(-0.10 * env, 0.0, 0.18 * env)))
 			if _l_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-1.05 * env, -0.06 * env, 0.18 * env)))
+				_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-1.08 * env, -0.06 * env, 0.28 * env)))
 			if _l_forearm_idx >= 0:
 				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.18 * env, 0.0, 0.0)))
+
+	# Rifle-twist prevention guard: while a rifle-carrying Trooper is actively signaling, ensure LeftHand stays
+	# cleanly outside DC15S_TWO_HAND_MAX_DIST (0.34 m) of RightHand so compute_two_hand_rifle_transform() never
+	# snaps or twists the DC-15S barrel toward the gesturing hand!
+	if env > 0.22 and _l_hand_idx >= 0 and _r_hand_idx >= 0 and _l_arm_idx >= 0 and _is_trooper_holding_two_hand_rifle():
+		var lh_pos := skel.get_bone_global_pose(_l_hand_idx).origin
+		var rh_pos := skel.get_bone_global_pose(_r_hand_idx).origin
+		var hand_sep := lh_pos.distance_to(rh_pos)
+		if hand_sep < SIGNAL_RIFLE_CLEAR_MIN_DIST:
+			var push_k := clampf((SIGNAL_RIFLE_CLEAR_MIN_DIST - hand_sep) / 0.20, 0.25, 1.0)
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.32 * push_k, 0.16 * push_k, 0.44 * push_k)))
 
 
 func _apply_directional_deflect_ik(skel: Skeleton3D) -> void:
@@ -868,14 +1462,18 @@ func _probe_foot_ground(skel: Skeleton3D, space: PhysicsDirectSpaceState3D, foot
 	var foot_height_above_body := foot_world.y - body_y
 	if foot_height_above_body > 0.34:
 		return {"offset_y": 0.0, "normal": Vector3.UP}
-	var from := Vector3(foot_world.x, body_y + FOOT_RAY_UP, foot_world.z)
-	var to := Vector3(foot_world.x, body_y - FOOT_RAY_DOWN, foot_world.z)
-	var q := PhysicsRayQueryParameters3D.create(from, to, 1, [owner_body.get_rid()])
-	q.collide_with_areas = false
-	var hit := space.intersect_ray(q)
+	if _foot_ray_q == null:
+		_foot_ray_q = PhysicsRayQueryParameters3D.new()
+		_foot_ray_q.collision_mask = FOOT_GROUND_MASK
+		_foot_ray_q.collide_with_areas = false
+		_foot_ray_q.collide_with_bodies = true
+	_foot_ray_q.from = Vector3(foot_world.x, body_y + FOOT_RAY_UP, foot_world.z)
+	_foot_ray_q.to = Vector3(foot_world.x, body_y - FOOT_RAY_DOWN, foot_world.z)
+	_foot_ray_q.exclude = [owner_body.get_rid()]
+	var hit := space.intersect_ray(_foot_ray_q)
 	if hit.is_empty():
 		return {"offset_y": 0.0, "normal": Vector3.UP}
-	var hit_pos: Vector3 = hit["position"]
+	var hit_pos: Vector3 = hit["position"] as Vector3
 	var hit_n: Vector3 = (hit["normal"] as Vector3).normalized()
 	if hit_n.y < 0.58:
 		return {"offset_y": 0.0, "normal": Vector3.UP}

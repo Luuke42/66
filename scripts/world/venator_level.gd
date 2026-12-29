@@ -54,6 +54,36 @@ const REPULSORLIFT_BASE_POS := Vector3(-10.5, 0.0, -18.3)
 const REPULSORLIFT_TOP_Y := 6.35
 const REPULSORLIFT_RADIUS := 1.65
 
+## v2.0.0: Balanced Multi-Wing Repulsorlift Columns giving fast vertical access to Y = 5.40 m decks
+## across Port North Hangar -> Command Bridge Gallery, Starboard East Hangar -> East Catwalk,
+## and Hyperdrive Reactor West -> Upper Reactor Gallery!
+const VENATOR_REPULSORLIFTS := [
+	{
+		"name": "VenatorBridgeRepulsorlift",
+		"pos": Vector3(-10.5, 0.0, -18.3),
+		"top_y": 6.35,
+		"radius": 1.65,
+		"eject_vel": Vector3(0.0, 0.0, -5.2),
+		"col": Color(0.20, 0.86, 1.0),
+	},
+	{
+		"name": "VenatorEastHangarRepulsorlift",
+		"pos": Vector3(20.4, 0.0, 10.2),
+		"top_y": 6.35,
+		"radius": 1.65,
+		"eject_vel": Vector3(5.2, 0.0, 0.0),
+		"col": Color(0.20, 0.86, 1.0),
+	},
+	{
+		"name": "VenatorReactorRepulsorlift",
+		"pos": Vector3(33.8, 0.0, -8.8),
+		"top_y": 6.35,
+		"radius": 1.65,
+		"eject_vel": Vector3(-5.2, 0.0, 0.0),
+		"col": Color(0.24, 0.92, 1.0),
+	},
+]
+
 
 class VenatorHoloProjection extends Node3D:
 	var owner_level: Node = null
@@ -97,8 +127,9 @@ var _venator_decal_count: int = 0
 var _venator_battle_decal_count: int = 0
 var _venator_steam_count: int = 0
 
-# Package 4: Repulsorlift Column & Eta-2 Standby Avionics
+# Package 4: Repulsorlift Columns & Eta-2 Standby Avionics
 var _repulsorlift_rings: Array[MeshInstance3D] = []
+var _repulsorlift_entries: Array[Dictionary] = []
 var _repulsorlift_active_count: int = 0
 var _eta2_cockpit_lights: Array[OmniLight3D] = []
 var _walkthrough_laat_count: int = 0
@@ -299,6 +330,7 @@ func _spawn_level_specific_features() -> void:
 	_alert_strobes.clear()
 	_bridge_holo_mats.clear()
 	_repulsorlift_rings.clear()
+	_repulsorlift_entries.clear()
 	_eta2_cockpit_lights.clear()
 	_space_bolts.clear()
 	_space_flaks.clear()
@@ -327,6 +359,7 @@ func _spawn_level_specific_features() -> void:
 	_spawn_venator_repulsorlift(headless)
 	_spawn_venator_tactical_system()
 	_spawn_venator_living_droids()
+	_spawn_wall_run_panels(headless)
 	_setup_venator_reflection_probes(headless)
 	_setup_venator_acoustic_zones()
 
@@ -557,13 +590,16 @@ func _spawn_venator_gantries_and_runway(headless: bool, is_battle: bool) -> void
 			if inst != null:
 				body.add_child(inst)
 
+	# Package 3 + v2.0.0: Animated Overhead Hangar Ceiling Crane Trolley (always created so interactive
+	# center VenatorCraneCargoSling tracks its carriage cleanly in both headless and rendered play!)
+	_crane_trolley = Node3D.new()
+	_crane_trolley.name = "VenatorOverheadCraneTrolley"
+	_crane_trolley.position = Vector3(0.0, 17.6, 1.0)
+	_venator_root.add_child(_crane_trolley)
+
 	if headless:
 		return
 
-	# Package 3: Animated Overhead Hangar Ceiling Crane Trolley + Suspended Republic Cargo Pod
-	_crane_trolley = Node3D.new()
-	_crane_trolley.name = "VenatorOverheadCraneTrolley"
-	_crane_trolley.position = Vector3(0.0, 17.6, -4.0)
 	var yellow_mat := StandardMaterial3D.new()
 	yellow_mat.albedo_color = Color(0.76, 0.54, 0.12)
 	yellow_mat.metallic = 0.35
@@ -580,51 +616,27 @@ func _spawn_venator_gantries_and_runway(headless: bool, is_battle: bool) -> void
 	beacon_warn_mat.emission_energy_multiplier = 3.5
 
 	var girder := MeshInstance3D.new()
-	var gm := BoxMesh.new()
-	gm.size = Vector3(17.2, 0.65, 1.15)
-	girder.mesh = gm
+	girder.mesh = VenatorTacticalSystem.VenatorCraneCargoSling._build_beveled_clamp_mesh(17.2, 0.65, 1.15, 0.08)
 	girder.material_override = yellow_mat
 	_crane_trolley.add_child(girder)
 
 	var carriage := MeshInstance3D.new()
-	var cm := BoxMesh.new()
-	cm.size = Vector3(2.8, 0.95, 1.6)
-	carriage.mesh = cm
+	carriage.mesh = VenatorTacticalSystem.VenatorCraneCargoSling._build_beveled_clamp_mesh(2.8, 0.95, 1.6, 0.09)
 	carriage.material_override = steel_mat
 	carriage.position = Vector3(0.0, -0.55, 0.0)
 	_crane_trolley.add_child(carriage)
 
 	for sx in [-0.95, 0.95]:
-		var cable := MeshInstance3D.new()
-		var cab_m := CylinderMesh.new()
-		cab_m.top_radius = 0.045
-		cab_m.bottom_radius = 0.045
-		cab_m.height = 3.4
-		cab_m.radial_segments = 12
-		cable.mesh = cab_m
-		cable.material_override = steel_mat
-		cable.position = Vector3(sx, -2.55, 0.0)
-		_crane_trolley.add_child(cable)
-
 		var warn_lamp := MeshInstance3D.new()
 		var wl_m := SphereMesh.new()
 		wl_m.radius = 0.14
 		wl_m.height = 0.28
+		wl_m.radial_segments = 24
+		wl_m.rings = 12
 		warn_lamp.mesh = wl_m
 		warn_lamp.material_override = beacon_warn_mat
 		warn_lamp.position = Vector3(sx * 7.8, -0.38, 0.0)
 		_crane_trolley.add_child(warn_lamp)
-
-	var cargo_path := "res://assets/environment/props/republic_crate_tall.glb"
-	if ResourceLoader.exists(cargo_path):
-		var cpack := load(cargo_path) as PackedScene
-		if cpack != null:
-			var cinst := cpack.instantiate() as Node3D
-			if cinst != null:
-				cinst.position = Vector3(0.0, -5.2, 0.0)
-				cinst.scale = Vector3(1.5, 1.3, 1.5)
-				_crane_trolley.add_child(cinst)
-	_venator_root.add_child(_crane_trolley)
 
 	# Glowing amber Republic starfighter taxi-lane runway markers leading straight toward the Mag-Con Shield
 	var beacon_mat := StandardMaterial3D.new()
@@ -1220,35 +1232,45 @@ void fragment() {
 		_venator_decal_count += 1
 
 
-## Package 4: Express Repulsorlift Pad lifting fighters seamlessly from Main Hangar (Y = 0)
-## straight up to the North Cross-Bridge Gallery & Command Bridge entrance (Y = 5.48 m)!
+## Package 4 + v2.0.0: Balanced Multi-Wing Express Repulsorlift Columns lifting fighters smoothly
+## from Y = 0 decks onto Y = 5.40 m Bridge Gallery, East Hangar Catwalk & Hyperdrive Reactor Gallery!
 func _spawn_venator_repulsorlift(headless: bool) -> void:
-	var lift_root := Node3D.new()
-	lift_root.name = "VenatorBridgeRepulsorlift"
-	lift_root.position = REPULSORLIFT_BASE_POS
-	lift_root.add_to_group("venator_repulsorlift")
-	_venator_root.add_child(lift_root)
+	_repulsorlift_entries.clear()
+	_repulsorlift_rings.clear()
 
-	if headless:
-		return
+	var base_mat: StandardMaterial3D = null
+	var rim_mat: StandardMaterial3D = null
+	var col_mat: ShaderMaterial = null
+	var ring_mat: StandardMaterial3D = null
+	var pcyl: CylinderMesh = null
+	var trim_tor: TorusMesh = null
+	var bcyl: CylinderMesh = null
+	var rmesh: TorusMesh = null
 
-	var base_mat := StandardMaterial3D.new()
-	base_mat.albedo_color = Color(0.18, 0.22, 0.26)
-	base_mat.metallic = 0.85
-	base_mat.roughness = 0.32
-	var pad := MeshInstance3D.new()
-	var pcyl := CylinderMesh.new()
-	pcyl.top_radius = 1.48
-	pcyl.bottom_radius = 1.68
-	pcyl.height = 0.14
-	pcyl.radial_segments = 28
-	pad.mesh = pcyl
-	pad.material_override = base_mat
-	pad.position = Vector3(0.0, 0.07, 0.0)
-	lift_root.add_child(pad)
+	if not headless:
+		base_mat = StandardMaterial3D.new()
+		base_mat.albedo_color = Color(0.18, 0.22, 0.26)
+		base_mat.metallic = 0.85
+		base_mat.roughness = 0.32
+		rim_mat = StandardMaterial3D.new()
+		rim_mat.albedo_color = Color(0.11, 0.14, 0.18)
+		rim_mat.metallic = 0.88
+		rim_mat.roughness = 0.28
 
-	var col_sh := Shader.new()
-	col_sh.code = """
+		pcyl = CylinderMesh.new()
+		pcyl.top_radius = 1.48
+		pcyl.bottom_radius = 1.68
+		pcyl.height = 0.14
+		pcyl.radial_segments = 28
+
+		trim_tor = TorusMesh.new()
+		trim_tor.inner_radius = 1.36
+		trim_tor.outer_radius = 1.56
+		trim_tor.rings = 32
+		trim_tor.ring_segments = 12
+
+		var col_sh := Shader.new()
+		col_sh.code = """
 shader_type spatial;
 render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 void fragment() {
@@ -1259,59 +1281,100 @@ void fragment() {
 	ALPHA = clamp((0.06 + 0.16 * fres) * v_fade * streak, 0.0, 0.26);
 }
 """
-	var col_mat := ShaderMaterial.new()
-	col_mat.shader = col_sh
-	var beam := MeshInstance3D.new()
-	var bcyl := CylinderMesh.new()
-	bcyl.top_radius = 1.28
-	bcyl.bottom_radius = 1.32
-	bcyl.height = 6.5
-	bcyl.radial_segments = 28
-	bcyl.cap_top = false
-	bcyl.cap_bottom = false
-	beam.mesh = bcyl
-	beam.material_override = col_mat
-	beam.position = Vector3(0.0, 3.35, 0.0)
-	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	lift_root.add_child(beam)
+		col_mat = ShaderMaterial.new()
+		col_mat.shader = col_sh
 
-	var ring_mat := StandardMaterial3D.new()
-	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	ring_mat.albedo_color = Color(0.32, 0.92, 1.0, 0.72)
-	ring_mat.emission_enabled = true
-	ring_mat.emission = Color(0.24, 0.88, 1.0)
-	ring_mat.emission_energy_multiplier = 3.2
-	var rmesh := TorusMesh.new()
-	rmesh.inner_radius = 1.24
-	rmesh.outer_radius = 1.34
-	rmesh.rings = 32
-	rmesh.ring_segments = 10
-	for i in 4:
-		var rmi := MeshInstance3D.new()
-		rmi.mesh = rmesh
-		rmi.material_override = ring_mat
-		rmi.position = Vector3(0.0, 0.25 + float(i) * 1.35, 0.0)
-		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lift_root.add_child(rmi)
-		_repulsorlift_rings.append(rmi)
+		bcyl = CylinderMesh.new()
+		bcyl.top_radius = 1.28
+		bcyl.bottom_radius = 1.32
+		bcyl.height = 6.5
+		bcyl.radial_segments = 28
+		bcyl.cap_top = false
+		bcyl.cap_bottom = false
 
-	var lift_light := OmniLight3D.new()
-	lift_light.light_color = Color(0.22, 0.86, 1.0)
-	lift_light.light_energy = 2.2
-	lift_light.omni_range = 6.5
-	lift_light.shadow_enabled = false
-	lift_light.position = Vector3(0.0, 1.4, 0.0)
-	lift_root.add_child(lift_light)
+		ring_mat = StandardMaterial3D.new()
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		ring_mat.albedo_color = Color(0.32, 0.92, 1.0, 0.72)
+		ring_mat.emission_enabled = true
+		ring_mat.emission = Color(0.24, 0.88, 1.0)
+		ring_mat.emission_energy_multiplier = 3.2
+
+		rmesh = TorusMesh.new()
+		rmesh.inner_radius = 1.24
+		rmesh.outer_radius = 1.34
+		rmesh.rings = 32
+		rmesh.ring_segments = 10
+
+	for l_idx in VENATOR_REPULSORLIFTS.size():
+		var spec: Dictionary = VENATOR_REPULSORLIFTS[l_idx]
+		var lift_pos: Vector3 = spec["pos"] as Vector3
+		var lift_root := Node3D.new()
+		lift_root.name = str(spec["name"])
+		lift_root.position = lift_pos
+		lift_root.add_to_group("venator_repulsorlift")
+		_venator_root.add_child(lift_root)
+
+		var local_rings: Array[MeshInstance3D] = []
+		if not headless:
+			var pad := MeshInstance3D.new()
+			pad.mesh = pcyl
+			pad.material_override = base_mat
+			pad.position = Vector3(0.0, 0.07, 0.0)
+			lift_root.add_child(pad)
+
+			var collar := MeshInstance3D.new()
+			collar.mesh = trim_tor
+			collar.material_override = rim_mat
+			collar.position = Vector3(0.0, 0.14, 0.0)
+			lift_root.add_child(collar)
+
+			var beam := MeshInstance3D.new()
+			beam.mesh = bcyl
+			beam.material_override = col_mat
+			beam.position = Vector3(0.0, 3.35, 0.0)
+			beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lift_root.add_child(beam)
+
+			for i in 4:
+				var rmi := MeshInstance3D.new()
+				rmi.mesh = rmesh
+				rmi.material_override = ring_mat
+				rmi.position = Vector3(0.0, 0.25 + float(i) * 1.35, 0.0)
+				rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				lift_root.add_child(rmi)
+				_repulsorlift_rings.append(rmi)
+				local_rings.append(rmi)
+
+			var lift_light := OmniLight3D.new()
+			lift_light.light_color = spec["col"] as Color
+			lift_light.light_energy = 2.2
+			lift_light.omni_range = 6.5
+			lift_light.shadow_enabled = false
+			lift_light.position = Vector3(0.0, 1.4, 0.0)
+			lift_root.add_child(lift_light)
+
+		_repulsorlift_entries.append({
+			"node": lift_root,
+			"pos": lift_pos,
+			"top_y": float(spec["top_y"]),
+			"radius": float(spec["radius"]),
+			"eject_vel": spec["eject_vel"] as Vector3,
+			"rings": local_rings,
+			"phase": float(l_idx) * 0.75,
+		})
 
 
 func _tick_venator_repulsorlift(delta: float) -> void:
-	for i in _repulsorlift_rings.size():
-		var rmi := _repulsorlift_rings[i]
-		if is_instance_valid(rmi):
-			var y := fmod(_venator_time * 2.6 + float(i) * 1.55, 6.2)
-			rmi.position.y = 0.16 + y
+	for entry in _repulsorlift_entries:
+		var rings_arr: Array = entry["rings"] as Array
+		var ph := float(entry["phase"])
+		for i in rings_arr.size():
+			var rmi := rings_arr[i] as MeshInstance3D
+			if rmi != null and is_instance_valid(rmi):
+				var y := fmod(_venator_time * 2.6 + ph + float(i) * 1.55, 6.2)
+				rmi.position.y = 0.16 + y
 
 	for group_key in ["_jedi_nodes", "_trooper_nodes"]:
 		var arr: Variant = get(group_key)
@@ -1319,21 +1382,35 @@ func _tick_venator_repulsorlift(delta: float) -> void:
 			continue
 		for u in arr:
 			var ch := u as CharacterBody3D
-			if ch == null or not is_instance_valid(ch) or bool(ch.get("is_dead")):
+			if ch == null or not is_instance_valid(ch) or (ch.get("is_dead") == true):
 				continue
 			var pos := ch.global_position
-			if pos.y < -0.25 or pos.y > REPULSORLIFT_TOP_Y + 0.45:
+			if pos.y < -0.25 or pos.y > 7.0:
 				continue
-			var dx := pos.x - REPULSORLIFT_BASE_POS.x
-			var dz := pos.z - REPULSORLIFT_BASE_POS.z
-			if dx * dx + dz * dz <= REPULSORLIFT_RADIUS * REPULSORLIFT_RADIUS:
-				if pos.y < REPULSORLIFT_TOP_Y:
-					ch.velocity.y = maxf(ch.velocity.y, 9.6)
-					ch.global_position.y = minf(REPULSORLIFT_TOP_Y + 0.12, pos.y + 9.6 * delta)
-					_repulsorlift_active_count += 1
-				if ch.global_position.y >= REPULSORLIFT_TOP_Y - 0.35:
-					# Clean arc straight over the North Gallery rail onto the Y = 5.4 m Command Bridge vestibule gallery!
-					ch.velocity.z = minf(ch.velocity.z, -5.2)
+			for entry in _repulsorlift_entries:
+				var base_p: Vector3 = entry["pos"] as Vector3
+				var top_y := float(entry["top_y"])
+				var rad := float(entry["radius"])
+				if pos.y > top_y + 0.45:
+					continue
+				var dx := pos.x - base_p.x
+				var dz := pos.z - base_p.z
+				if dx * dx + dz * dz <= rad * rad:
+					if pos.y < top_y:
+						ch.velocity.y = maxf(ch.velocity.y, 9.6)
+						ch.global_position.y = minf(top_y + 0.12, pos.y + 9.6 * delta)
+						_repulsorlift_active_count += 1
+					if ch.global_position.y >= top_y - 0.35:
+						var eject: Vector3 = entry["eject_vel"] as Vector3
+						if eject.x < -0.1:
+							ch.velocity.x = minf(ch.velocity.x, eject.x)
+						elif eject.x > 0.1:
+							ch.velocity.x = maxf(ch.velocity.x, eject.x)
+						if eject.z < -0.1:
+							ch.velocity.z = minf(ch.velocity.z, eject.z)
+						elif eject.z > 0.1:
+							ch.velocity.z = maxf(ch.velocity.z, eject.z)
+					break
 
 
 func _spawn_venator_lighting(headless: bool, is_battle: bool) -> void:
@@ -1571,9 +1648,9 @@ func _animate_level_specific(delta: float) -> void:
 			st.rotate_y(delta * strobe_speed * (1.0 if (i % 2 == 0) else -1.0))
 			st.light_energy = strobe_energy
 
-	# 4. Overhead Hangar Ceiling Crane Trolley smooth glide along Hangar rails
+	# 4. Overhead Hangar Ceiling Crane Trolley smooth glide along Hangar center bay rails
 	if _crane_trolley != null and is_instance_valid(_crane_trolley):
-		_crane_trolley.position.z = -1.0 + sin(_venator_time * 0.14) * 14.5
+		_crane_trolley.position.z = 1.0 + sin(_venator_time * 0.16) * 5.2
 
 	# 5. Subtle standby cockpit avionics pulse on parked Eta-2 Jedi Interceptors
 	for i in _eta2_cockpit_lights.size():
@@ -1618,12 +1695,85 @@ func _load_layout_data() -> void:
 		]
 
 
+func get_overhead_crane_trolley() -> Node3D:
+	if _crane_trolley != null and is_instance_valid(_crane_trolley):
+		return _crane_trolley
+	return null
+
+
+## v2.0.0: Mounts beveled ribbed gunmetal traction plates tagged "wall_run_surface" along Venator's
+## signature canted corridors, NW Loop expressway, West Stairwell shaft & Hangar flank walls.
+func _spawn_wall_run_panels(headless: bool) -> void:
+	if _wall_run_panels_root != null and is_instance_valid(_wall_run_panels_root):
+		_wall_run_panels_root.queue_free()
+	_wall_run_panels_root = Node3D.new()
+	_wall_run_panels_root.name = "VenatorWallRunTracks"
+	_venator_root.add_child(_wall_run_panels_root)
+
+	var gunmetal_mat: StandardMaterial3D = null
+	var amber_inlay_mat: StandardMaterial3D = null
+	if not headless:
+		gunmetal_mat = StandardMaterial3D.new()
+		gunmetal_mat.albedo_color = Color(0.19, 0.22, 0.26)
+		gunmetal_mat.metallic = 0.82
+		gunmetal_mat.roughness = 0.36
+		amber_inlay_mat = StandardMaterial3D.new()
+		amber_inlay_mat.albedo_color = Color(0.95, 0.62, 0.18)
+		amber_inlay_mat.metallic = 0.35
+		amber_inlay_mat.roughness = 0.28
+		amber_inlay_mat.emission_enabled = true
+		amber_inlay_mat.emission = Color(1.0, 0.58, 0.14)
+		amber_inlay_mat.emission_energy_multiplier = 0.72
+
+	# Gentle 8-deg inward upper cant (abs(normal.y)=0.139 <= 0.34 WALL_RUN_MAX_NORMAL_Y) matching Venator hulls!
+	var cant_rad := deg_to_rad(8.0)
+	var specs := [
+		# Angled West Corridor Spine (X=-48.86 West wall & X=-44.14 East wall — clear of doorways AND glowing crimson detention alcove bays Z in [-5.4..-1.8] & [+2.0..+6.2]!)
+		{"name": "WallRun_VenSpine_WNorth",    "pos": Vector3(-48.86, 2.35, -22.20), "yaw":  PI * 0.5, "pitch": cant_rad, "len": 16.4, "h": 2.1},
+		{"name": "WallRun_VenSpine_WCenter",   "pos": Vector3(-48.86, 2.35,   0.10), "yaw":  PI * 0.5, "pitch": cant_rad, "len":  3.2, "h": 2.1},
+		{"name": "WallRun_VenSpine_WSouth",    "pos": Vector3(-48.86, 2.35,  17.10), "yaw":  PI * 0.5, "pitch": cant_rad, "len":  4.6, "h": 2.1},
+		{"name": "WallRun_VenSpine_ENorth",    "pos": Vector3(-44.14, 2.35, -21.00), "yaw": -PI * 0.5, "pitch": cant_rad, "len": 10.6, "h": 2.1},
+		{"name": "WallRun_VenSpine_EMid",      "pos": Vector3(-44.14, 2.35,  -6.00), "yaw": -PI * 0.5, "pitch": cant_rad, "len":  5.6, "h": 2.1},
+		{"name": "WallRun_VenSpine_ESouth",    "pos": Vector3(-44.14, 2.35,   7.20), "yaw": -PI * 0.5, "pitch": cant_rad, "len":  7.4, "h": 2.1},
+		# North-West Loop Corridor twin-wall expressway (X in [-42.5, -19.5], Z=-32.36 & -27.64)
+		{"name": "WallRun_VenNWLoop_North",    "pos": Vector3(-31.00, 2.35, -32.36), "yaw": 0.0,      "pitch": cant_rad, "len": 22.0, "h": 2.1},
+		{"name": "WallRun_VenNWLoop_South",    "pos": Vector3(-31.00, 2.35, -27.64), "yaw": PI,       "pitch": cant_rad, "len": 22.0, "h": 2.1},
+		# Hangar West Lower Entry Corridor North wall (X in [-42.5, -29.5], Z=-2.36)
+		{"name": "WallRun_VenWestEntry_N",     "pos": Vector3(-36.00, 2.35,  -2.36), "yaw": 0.0,      "pitch": cant_rad, "len": 13.0, "h": 2.1},
+		# West Upper Stairwell Vertical Shaft twin walls (steps Jedi right up to Y=5.4 m overlook!)
+		{"name": "WallRun_VenStairShaft_N",    "pos": Vector3(-36.20, 4.30, -14.36), "yaw": 0.0,      "pitch": 0.0,      "len": 11.4, "h": 2.4},
+		{"name": "WallRun_VenStairShaft_S",    "pos": Vector3(-36.20, 4.30,  -9.64), "yaw": PI,       "pitch": 0.0,      "len": 11.4, "h": 2.4},
+		# Main Hangar West & East Flank Walls — split cleanly on solid wall bays clear of main doorways (Z in [-2.3, +2.3]),
+		# portal pilasters (Z = +/-3.1), and diagonal catwalk struts / arch pilasters (Z = -22, -15, -8, +6, +13)!
+		{"name": "WallRun_VenHangar_WestNorth", "pos": Vector3(-27.36, 2.85, -18.50), "yaw":  PI * 0.5, "pitch": 0.0,     "len":  5.6, "h": 2.4},
+		{"name": "WallRun_VenHangar_WestMid",   "pos": Vector3(-27.36, 2.85, -11.50), "yaw":  PI * 0.5, "pitch": 0.0,     "len":  5.6, "h": 2.4},
+		{"name": "WallRun_VenHangar_WestSouth", "pos": Vector3(-27.36, 2.85,   9.50), "yaw":  PI * 0.5, "pitch": 0.0,     "len":  5.6, "h": 2.4},
+		{"name": "WallRun_VenHangar_EastNorth", "pos": Vector3( 27.36, 2.85, -18.50), "yaw": -PI * 0.5, "pitch": 0.0,     "len":  5.6, "h": 2.4},
+		{"name": "WallRun_VenHangar_EastMid",   "pos": Vector3( 27.36, 2.85, -11.50), "yaw": -PI * 0.5, "pitch": 0.0,     "len":  5.6, "h": 2.4},
+		{"name": "WallRun_VenHangar_EastSouth", "pos": Vector3( 27.36, 2.85,   9.50), "yaw": -PI * 0.5, "pitch": 0.0,     "len":  5.6, "h": 2.4},
+	]
+	for sp in specs:
+		_mount_wall_run_track_panel(
+			_wall_run_panels_root,
+			str(sp["name"]),
+			sp["pos"] as Vector3,
+			float(sp["yaw"]),
+			float(sp["pitch"]),
+			float(sp["len"]),
+			float(sp["h"]),
+			gunmetal_mat,
+			amber_inlay_mat,
+			headless
+		)
+
+
 func _add_architectural_cover_anchors() -> void:
+	# Bogus mid-air taxiway anchors (0,0,-8) and (0,0,4) removed; real taxiway barricades & crates
+	# register live dynamic cover anchors that auto-invalidate when Force-ripped or shattered!
 	for pt in [
 		Vector3(-12.0, 0.0, -10.0), Vector3(12.0, 0.0, -10.0),
 		Vector3(-12.0, 0.0,   4.0), Vector3(12.0, 0.0,   4.0),
 		Vector3(-11.0, 0.0,  16.0), Vector3(11.0, 0.0,  16.0),
-		Vector3(  0.0, 0.0,  -8.0), Vector3( 0.0, 0.0,   4.0),
 		Vector3(-24.5, 5.4,  -6.0), Vector3(24.5, 5.4,  -6.0),
 		Vector3(-24.5, 5.4,   6.0), Vector3(24.5, 5.4,   6.0),
 		Vector3(-10.0, 5.4, -22.0), Vector3(10.0, 5.4, -22.0),
@@ -1642,6 +1792,8 @@ func _add_architectural_cover_anchors() -> void:
 
 
 func _populate_jedi_hiding_spots() -> void:
+	if not _jedi_hiding_spots.is_empty():
+		return
 	_jedi_hiding_spots = [
 		{"id": "venator_aux_power_dark", "zone": "corridors_medbay", "pos": Vector3(-36.0, 0.0, 15.5), "ambush_dir": Vector3(0.0, 0.0, -1.0)},
 		{"id": "venator_medbay_alcove",  "zone": "corridors_medbay", "pos": Vector3(-56.5, 0.0, -14.5), "ambush_dir": Vector3(1.0, 0.0, 0.0)},
@@ -1651,17 +1803,21 @@ func _populate_jedi_hiding_spots() -> void:
 
 
 func _populate_high_ground_perches() -> void:
+	if not _high_ground_perches.is_empty():
+		return
 	_high_ground_perches = [
-		{"zone": "main_hangar",        "pos": Vector3(-24.5, 5.4, 0.0)},
-		{"zone": "main_hangar",        "pos": Vector3( 24.5, 5.4, 0.0)},
-		{"zone": "main_hangar",        "pos": Vector3(  0.0, 5.4, -22.5)},
-		{"zone": "hyperdrive_reactor", "pos": Vector3( 46.0, 5.4, -9.5)},
-		{"zone": "hyperdrive_reactor", "pos": Vector3( 46.0, 5.4,  9.5)},
-		{"zone": "bridge_command",     "pos": Vector3(  0.0, 5.4, -48.0)},
+		{"id": "hangar_west_cat", "zone": "main_hangar",        "pos": Vector3(-24.5, 5.4, 0.0),   "drop_dir": Vector3(1.0, 0.0, 0.0)},
+		{"id": "hangar_east_cat", "zone": "main_hangar",        "pos": Vector3( 24.5, 5.4, 0.0),   "drop_dir": Vector3(-1.0, 0.0, 0.0)},
+		{"id": "hangar_north",    "zone": "main_hangar",        "pos": Vector3(  0.0, 5.4, -22.5), "drop_dir": Vector3(0.0, 0.0, 1.0)},
+		{"id": "reactor_north",   "zone": "hyperdrive_reactor", "pos": Vector3( 46.0, 5.4, -9.5),  "drop_dir": Vector3(0.0, 0.0, 1.0)},
+		{"id": "reactor_south",   "zone": "hyperdrive_reactor", "pos": Vector3( 46.0, 5.4,  9.5),  "drop_dir": Vector3(0.0, 0.0, -1.0)},
+		{"id": "bridge_center",   "zone": "bridge_command",     "pos": Vector3(  0.0, 5.4, -48.0), "drop_dir": Vector3(0.0, 0.0, 1.0)},
 	]
 
 
 func _populate_patrol_waypoints() -> void:
+	if not _patrol_waypoints.is_empty():
+		return
 	_patrol_waypoints = [
 		{"zone": "main_hangar",        "pos": Vector3(  0.0, 0.0,  10.0)},
 		{"zone": "main_hangar",        "pos": Vector3(  0.0, 0.0,  -8.0)},
@@ -1731,6 +1887,12 @@ func get_venator_feature_metrics() -> Dictionary:
 		"living_astromechs": alive_r2,
 		"escalation": _venator_escalation,
 		"repulsorlift_lifts": _repulsorlift_active_count,
+		"repulsorlift_count": _repulsorlift_entries.size(),
+		"wall_run_surfaces": _wall_run_surface_count,
+		"tactical_barricades": _tactical_barricade_count,
+		"explosive_power_cells_total": _layout_power_cell_count + _v1280_power_cells.size(),
+		"dynamic_cover_anchors": get_active_dynamic_cover_anchor_count(),
+		"crane_slings": int(tac.get("crane_slings_total", 0)),
 		"space_salvos_fired": _space_salvos_fired,
 		"steam_emitters": _venator_steam_count,
 		"decals": _venator_decal_count,

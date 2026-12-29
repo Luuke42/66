@@ -40,7 +40,7 @@ static var _PHASE_PARAMS: Array[Dictionary] = [
 		"shooter_cap_easy": 2,
 		"shooter_cap_normal": 2,
 		"shooter_cap_hard": 3,
-		"callout_radius": 24.0,
+		"callout_radius": 22.0,
 		"speed_scale": 0.56,
 		"echo_interval_min": 14.0,
 		"echo_interval_max": 24.0,
@@ -48,6 +48,14 @@ static var _PHASE_PARAMS: Array[Dictionary] = [
 		"stealth_bias": 1.0,
 		"cover_bound_interval": 4.6,
 		"bound_sprint": false,
+		"max_concurrent_bounds": 1,
+		"max_concurrent_grenades": 1,
+		"grenade_cooldown": 14.0,
+		"grenade_cd": 14.0,
+		"suppress_burst_mult": 1.0,
+		"suppressor_burst": [6, 8],
+		"flanker_cap": 1,
+		"regroup_threshold": 2,
 	},
 	{
 		"phase": Phase.SKIRMISH,
@@ -56,14 +64,22 @@ static var _PHASE_PARAMS: Array[Dictionary] = [
 		"shooter_cap_easy": 3,
 		"shooter_cap_normal": 4,
 		"shooter_cap_hard": 5,
-		"callout_radius": 40.0,
+		"callout_radius": 32.0,
 		"speed_scale": 0.72,
 		"echo_interval_min": 8.0,
 		"echo_interval_max": 14.0,
 		"force_cd_scale": 1.0,
 		"stealth_bias": 0.30,
 		"cover_bound_interval": 3.4,
-		"bound_sprint": false,
+		"bound_sprint": true,
+		"max_concurrent_bounds": 2,
+		"max_concurrent_grenades": 1,
+		"grenade_cooldown": 9.5,
+		"grenade_cd": 9.5,
+		"suppress_burst_mult": 1.45,
+		"suppressor_burst": [7, 9],
+		"flanker_cap": 2,
+		"regroup_threshold": 2,
 	},
 	{
 		"phase": Phase.HECTIC_ASSAULT,
@@ -72,16 +88,28 @@ static var _PHASE_PARAMS: Array[Dictionary] = [
 		"shooter_cap_easy": 5,
 		"shooter_cap_normal": 6,
 		"shooter_cap_hard": 7,
-		"callout_radius": 55.0,
+		"callout_radius": 45.0,
 		"speed_scale": 0.86,
 		"echo_interval_min": 4.0,
 		"echo_interval_max": 8.0,
 		"force_cd_scale": 0.72,
 		"stealth_bias": 0.0,
 		"cover_bound_interval": 2.4,
-		"bound_sprint": false,
+		"bound_sprint": true,
+		"max_concurrent_bounds": 3,
+		"max_concurrent_grenades": 1,
+		"grenade_cooldown": 7.0,
+		"grenade_cd": 7.0,
+		"suppress_burst_mult": 1.85,
+		"suppressor_burst": [8, 10],
+		"flanker_cap": 3,
+		"regroup_threshold": 3,
 	},
 ]
+
+const CONTACT_SECTOR_SIZE := 12.0
+const CONTACT_MAX_ENTRIES := 32
+const CONTACT_HARD_PRUNE_AGE := 24.0
 
 static var _instance: BattleDirector = null
 static var _phase: int = Phase.QUIET_HUNT
@@ -95,6 +123,8 @@ static var _last_event_pos: Vector3 = Vector3.ZERO
 static var _forced_timer: float = 0.0
 static var _cooldown_recovery_timer: float = 0.0
 static var _rng: RandomNumberGenerator = null
+## Multi-sector contact board keyed by target_id -> {pos, time, last_seen_by, zone_pos, target_id}.
+static var _sector_contacts: Dictionary = {}
 
 
 func _ready() -> void:
@@ -135,6 +165,133 @@ static func reset() -> void:
 	_last_event_pos = Vector3.ZERO
 	_forced_timer = 0.0
 	_cooldown_recovery_timer = 0.0
+	clear_contacts()
+
+
+# -----------------------------------------------------------------------------
+# Multi-Sector Contact Board (replaces single global callout bottleneck)
+# -----------------------------------------------------------------------------
+
+static func _quantize_zone_pos(pos: Vector3) -> Vector3:
+	return Vector3(
+		floorf(pos.x / CONTACT_SECTOR_SIZE) * CONTACT_SECTOR_SIZE + CONTACT_SECTOR_SIZE * 0.5,
+		roundf(pos.y / 4.0) * 4.0,
+		floorf(pos.z / CONTACT_SECTOR_SIZE) * CONTACT_SECTOR_SIZE + CONTACT_SECTOR_SIZE * 0.5
+	)
+
+
+## Reports a visual or combat contact on `target` by `reporter` into the multi-sector contact board.
+static func report_contact(target: Node3D, reporter: Node3D = null) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	var dead_v: Variant = target.get("is_dead")
+	if dead_v is bool and bool(dead_v):
+		_sector_contacts.erase(target.get_instance_id())
+		return
+	var target_id: int = target.get_instance_id()
+	var pos: Vector3 = target.global_position
+	var reporter_id: int = reporter.get_instance_id() if (reporter != null and is_instance_valid(reporter)) else 0
+	_sector_contacts[target_id] = {
+		"pos": pos,
+		"time": _clock,
+		"last_seen_by": reporter_id,
+		"zone_pos": _quantize_zone_pos(pos),
+		"target_id": target_id,
+	}
+	_prune_contact_board_overflow()
+
+
+## Reports an unattributed acoustic/noise contact at a world position (scoped to its sector).
+static func report_pos_contact(pos: Vector3, reporter: Node3D = null) -> void:
+	var zone_pos: Vector3 = _quantize_zone_pos(pos)
+	var sx: int = int(floorf(pos.x / CONTACT_SECTOR_SIZE))
+	var sy: int = int(roundf(pos.y / 4.0))
+	var sz: int = int(floorf(pos.z / CONTACT_SECTOR_SIZE))
+	# Negative synthetic key per sector so audio alerts never collide with real target instance IDs
+	# and never overwrite sightings in distant Temple wings.
+	var noise_key: int = -100000 - ((sx * 73856093) ^ (sy * 19349663) ^ (sz * 83492791))
+	if noise_key >= 0:
+		noise_key = -noise_key - 1
+	var reporter_id: int = reporter.get_instance_id() if (reporter != null and is_instance_valid(reporter)) else 0
+	_sector_contacts[noise_key] = {
+		"pos": pos,
+		"time": _clock,
+		"last_seen_by": reporter_id,
+		"zone_pos": zone_pos,
+		"target_id": noise_key,
+	}
+	_prune_contact_board_overflow()
+
+
+## Queries the nearest fresh contact within `max_radius` and `max_age` seconds from `from_pos`.
+## Returns {} when no valid contact matches.
+static func query_nearest_contact(from_pos: Vector3, max_radius: float = 35.0, max_age: float = 8.0) -> Dictionary:
+	if _sector_contacts.is_empty():
+		return {}
+	var max_r2: float = maxf(max_radius, 0.0) * maxf(max_radius, 0.0)
+	var hard_age: float = maxf(max_age, CONTACT_HARD_PRUNE_AGE)
+	var best_entry: Dictionary = {}
+	var best_d2: float = INF
+	var stale_keys: Array = []
+	for key in _sector_contacts.keys():
+		var entry: Dictionary = _sector_contacts[key]
+		var age: float = _clock - float(entry.get("time", -1000.0))
+		if age < -0.001 or age > hard_age:
+			stale_keys.append(key)
+			continue
+		var tid: int = int(entry.get("target_id", int(key)))
+		if tid > 0:
+			var obj: Object = instance_from_id(tid)
+			if obj == null or not is_instance_valid(obj):
+				stale_keys.append(key)
+				continue
+			var dead_v: Variant = obj.get("is_dead")
+			if dead_v is bool and bool(dead_v):
+				stale_keys.append(key)
+				continue
+		if age > max_age:
+			continue
+		var cpos_v: Variant = entry.get("pos", Vector3.ZERO)
+		if not (cpos_v is Vector3):
+			continue
+		var cpos: Vector3 = cpos_v
+		var d2: float = from_pos.distance_squared_to(cpos)
+		if d2 <= max_r2 and d2 < best_d2:
+			best_d2 = d2
+			best_entry = entry
+	for sk in stale_keys:
+		_sector_contacts.erase(sk)
+	if best_entry.is_empty():
+		return {}
+	var out: Dictionary = best_entry.duplicate()
+	out["distance"] = sqrt(best_d2)
+	return out
+
+
+## Phase-aware convenience alias using current phase callout_radius.
+static func get_nearest_callout(from_pos: Vector3, max_age: float = 8.0) -> Dictionary:
+	var radius: float = float(get_phase_params().get("callout_radius", 35.0))
+	return query_nearest_contact(from_pos, radius, max_age)
+
+
+## Clears all recorded multi-sector contacts (call on match reset / test teardown).
+static func clear_contacts() -> void:
+	_sector_contacts.clear()
+
+
+static func _prune_contact_board_overflow() -> void:
+	while _sector_contacts.size() > CONTACT_MAX_ENTRIES:
+		var oldest_key: Variant = null
+		var oldest_time: float = INF
+		for k in _sector_contacts.keys():
+			var e: Dictionary = _sector_contacts[k]
+			var t: float = float(e.get("time", -1000.0))
+			if t < oldest_time:
+				oldest_time = t
+				oldest_key = k
+		if oldest_key == null:
+			break
+		_sector_contacts.erase(oldest_key)
 
 
 static func get_phase() -> int:
@@ -236,6 +393,15 @@ static func report_event(kind: String, pos: Vector3 = Vector3.ZERO) -> void:
 			is_immediate_contact = true
 		"saber_clash":
 			delta_intensity = 9.0
+			is_immediate_contact = true
+		"guard_break":
+			delta_intensity = 14.0
+			is_immediate_contact = true
+		"cover_ripped":
+			delta_intensity = 10.0
+			is_immediate_contact = true
+		"grenade_flush":
+			delta_intensity = 12.0
 			is_immediate_contact = true
 		_:
 			delta_intensity = 4.0

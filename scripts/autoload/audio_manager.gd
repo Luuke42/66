@@ -21,6 +21,7 @@ const SFX_NAMES := [
 	"saber_swing_light", "saber_swing_light_2", "saber_swing_heavy", "saber_swing_heavy_2",
 	"saber_hit", "saber_burn_sizzle",
 	"saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4", "saber_scrape_loop",
+	"saber_parry_golden", "saber_guard_break", "saber_unblockable_warn", "saber_whoosh_loop", "saber_ground_stab",
 	"kyber_select_blue", "kyber_select_cyan", "kyber_select_green", "kyber_select_yellow",
 	"kyber_select_orange", "kyber_select_purple", "kyber_select_indigo", "kyber_select_magenta",
 	"kyber_select_white", "kyber_select_red",
@@ -28,12 +29,15 @@ const SFX_NAMES := [
 	"blaster_dc17", "blaster_dc17_2", "weapon_swap",
 	"blaster_overheat", "blaster_cool_success", "blaster_super_cool", "blaster_cool_fail",
 	"blaster_deflect", "blaster_deflect_perfect",
+	"blaster_whiz_near_1", "blaster_whiz_near_2", "bolt_impact_stone_1", "bolt_impact_stone_2",
 	"force_push_charge", "force_push_release", "force_push_release_2", "force_pull", "force_grab_loop",
+	"force_tk_lock", "force_crush_build_loop", "force_whip_throw", "force_wall_splat", "force_precision_evade",
 	"footstep_jedi", "footstep_jedi_2", "footstep_jedi_3",
 	"footstep_trooper", "footstep_trooper_2", "footstep_trooper_3",
 	"footstep_metal_1", "footstep_metal_2", "footstep_carpet_1", "footstep_carpet_2",
 	"dodge_roll", "vault_climb",
-	"melee_bash", "melee_bash_2", "armor_impact_1", "armor_impact_2", "armor_impact_3",
+	"melee_bash", "melee_bash_2", "armor_impact_1", "armor_impact_2", "armor_impact_3", "armor_plate_break",
+	"cover_snap_armor", "grenade_pin_pull",
 	"prop_shatter_1", "prop_shatter_2", "saber_throw_loop", "force_slam_boom",
 	"fire_crackle", "night_wind", "flashlight_click", "cable_spark",
 	"droid_r2_chirp", "droid_r5_chirp", "droid_gonk", "droid_mouse_chirp", "droid_jn66_scan",
@@ -82,7 +86,18 @@ const SFX_VARIANTS := {
 	"droid_gonk": ["droid_gonk"],
 	"droid_mouse": ["droid_mouse_chirp"],
 	"droid_jn66": ["droid_jn66_scan"],
+	"blaster_whiz_near": ["blaster_whiz_near_1", "blaster_whiz_near_2"],
+	"bolt_impact_stone": ["bolt_impact_stone_1", "bolt_impact_stone_2"],
 }
+
+## Seamless loop stems configured with AudioStreamWAV.LOOP_FORWARD immediately on load.
+const LOOPING_SFX_NAMES := [
+	"force_crush_build_loop",
+	"saber_whoosh_loop",
+	"force_grab_loop",
+	"saber_scrape_loop",
+	"saber_throw_loop",
+]
 
 const MUSIC_TRACKS := {
 	"beethoven_7_allegretto": "res://assets/audio/beethoven_7_allegretto.mp3",
@@ -92,6 +107,8 @@ const MUSIC_TRACKS := {
 const ACOUSTIC_BUS_NAMES := [
 	"Music",
 	"SFX_Direct",
+	"SFX_Force_Sub",
+	"SFX_Combat_Priority",
 	"SFX_Cathedral_Hall",
 	"SFX_Cloister",
 	"SFX_Exterior",
@@ -101,7 +118,15 @@ const ACOUSTIC_BUS_NAMES := [
 ## Buses fed exclusively by Area3D reverb sends (pure wet).
 const REVERB_BUS_NAMES := ["SFX_Cathedral_Hall", "SFX_Cloister", "SFX_Exterior"]
 ## Buses scaled by the user's SFX volume slider.
-const SFX_VOLUME_BUSES := ["SFX_Direct", "SFX_Cathedral_Hall", "SFX_Cloister", "SFX_Exterior", "SFX_Distant_Echo"]
+const SFX_VOLUME_BUSES := [
+	"SFX_Direct",
+	"SFX_Force_Sub",
+	"SFX_Combat_Priority",
+	"SFX_Cathedral_Hall",
+	"SFX_Cloister",
+	"SFX_Exterior",
+	"SFX_Distant_Echo",
+]
 
 const ECHOING_COMBAT_SFX := [
 	"blaster_dc15s",
@@ -120,6 +145,12 @@ const ECHOING_COMBAT_SFX := [
 	"laat_laser_cannon",
 	"thermal_detonator_explode",
 	"force_slam_boom",
+	"force_whip_throw",
+	"force_wall_splat",
+	"saber_parry_golden",
+	"saber_guard_break",
+	"saber_ground_stab",
+	"armor_plate_break",
 	"prop_shatter",
 	"scan_dart_ping",
 ]
@@ -173,9 +204,18 @@ const SOUND_CAPS := {
 	"clone_death": 3,
 	"thermal_detonator_beep": 3,
 	"thermal_detonator_bounce": 4,
+	"blaster_whiz_near_1": 3,
+	"blaster_whiz_near_2": 3,
+	"blaster_whiz_near": 3,
+	"bolt_impact_stone_1": 4,
+	"bolt_impact_stone_2": 4,
+	"bolt_impact_stone": 4,
+	"armor_plate_break": 4,
+	"cover_snap_armor": 4,
 }
 
 var _streams: Dictionary = {}
+var _oneshot_streams: Dictionary = {}
 var _priority_map: Dictionary = {}
 var _blaster_rr_idx: Dictionary = {}
 var _pool_3d: Array[AudioStreamPlayer3D] = []
@@ -186,6 +226,8 @@ var _pool_echo: Array[AudioStreamPlayer3D] = []
 var _echo_idx: int = 0
 var _last_echo_msec: int = 0
 var _player_2d: AudioStreamPlayer
+var _player_2d_priority: AudioStreamPlayer
+var _player_2d_force: AudioStreamPlayer
 var _stinger_player: AudioStreamPlayer
 var _music_players: Array[AudioStreamPlayer] = []
 var _music_active: int = 0
@@ -198,6 +240,13 @@ var _adaptive_intensity: float = 0.0
 var _adaptive_layer_dbs: PackedFloat32Array = PackedFloat32Array([MUSIC_SILENT_DB, MUSIC_SILENT_DB, MUSIC_SILENT_DB])
 var _duck_tween: Tween
 var _duck_db: float = 0.0
+var _focus_duck_timer: float = 0.0
+var _focus_duck_duration: float = 0.0
+var _focus_duck_target_db: float = 0.0
+var _focus_duck_cur_db: float = 0.0
+var _focus_duck_target_lpf: float = 20000.0
+var _focus_lpf_effect: AudioEffectLowPassFilter = null
+var _focus_lpf_idx: int = -1
 var _occlusion_query: PhysicsRayQueryParameters3D
 
 var master_volume_linear: float = 1.0
@@ -210,7 +259,13 @@ func _ready() -> void:
 	for sfx in SFX_NAMES:
 		var path := "res://assets/audio/%s.wav" % sfx
 		if ResourceLoader.exists(path):
-			_streams[sfx] = load(path)
+			var loaded_stream: AudioStream = load(path) as AudioStream
+			if LOOPING_SFX_NAMES.has(sfx) and loaded_stream is AudioStreamWAV:
+				var unlooped_copy: AudioStreamWAV = _make_unlooped_wav_copy(loaded_stream as AudioStreamWAV)
+				loaded_stream = _make_looped_wav_copy(loaded_stream as AudioStreamWAV)
+				if loaded_stream != null and unlooped_copy != null:
+					_oneshot_streams[loaded_stream.get_instance_id()] = unlooped_copy
+			_streams[sfx] = loaded_stream
 		_priority_map[sfx] = _compute_priority(str(sfx))
 	for track_name in MUSIC_TRACKS.keys():
 		var mpath: String = MUSIC_TRACKS[track_name]
@@ -255,6 +310,18 @@ func _ready() -> void:
 	_player_2d.max_polyphony = 8
 	_player_2d.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_player_2d)
+	_player_2d_priority = AudioStreamPlayer.new()
+	_player_2d_priority.name = "CombatPriorityPlayer2D"
+	_player_2d_priority.bus = "SFX_Combat_Priority"
+	_player_2d_priority.max_polyphony = 6
+	_player_2d_priority.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_player_2d_priority)
+	_player_2d_force = AudioStreamPlayer.new()
+	_player_2d_force.name = "ForceSubPlayer2D"
+	_player_2d_force.bus = "SFX_Force_Sub"
+	_player_2d_force.max_polyphony = 4
+	_player_2d_force.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_player_2d_force)
 	_stinger_player = AudioStreamPlayer.new()
 	_stinger_player.name = "StingerPlayer"
 	_stinger_player.bus = "SFX_Direct"
@@ -300,18 +367,75 @@ func _init_adaptive_score_players() -> void:
 		_adaptive_players.append(ap)
 
 
+func _make_looped_wav_copy(wav: AudioStreamWAV) -> AudioStreamWAV:
+	if wav == null:
+		return null
+	var looped := wav.duplicate() as AudioStreamWAV
+	if looped == null:
+		return wav
+	var bytes_per_sample := 2 if looped.format == AudioStreamWAV.FORMAT_16_BITS else 1
+	var channels := 2 if looped.stereo else 1
+	var frames := looped.data.size() / maxi(1, bytes_per_sample * channels)
+	if frames > 0:
+		looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		looped.loop_begin = 0
+		looped.loop_end = frames
+	return looped
+
+
+func _make_unlooped_wav_copy(wav: AudioStreamWAV) -> AudioStreamWAV:
+	if wav == null:
+		return null
+	var unlooped: AudioStreamWAV = wav.duplicate() as AudioStreamWAV
+	if unlooped == null:
+		return wav
+	unlooped.loop_mode = AudioStreamWAV.LOOP_DISABLED
+	unlooped.loop_begin = 0
+	unlooped.loop_end = 0
+	return unlooped
+
+
+func _resolve_oneshot_stream(stream: AudioStream) -> AudioStream:
+	if stream == null:
+		return null
+	if stream is AudioStreamWAV:
+		var wav: AudioStreamWAV = stream as AudioStreamWAV
+		if wav.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+			var sid: int = wav.get_instance_id()
+			var cached: Variant = _oneshot_streams.get(sid, null)
+			if cached is AudioStreamWAV and (cached as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_DISABLED:
+				return cached as AudioStreamWAV
+			var unlooped: AudioStreamWAV = _make_unlooped_wav_copy(wav)
+			_oneshot_streams[sid] = unlooped
+			return unlooped
+	return stream
+
+
 func _compute_priority(sfx_name: String) -> int:
 	if sfx_name.begins_with("footstep"):
 		return PRIORITY_FOOTSTEP
-	if sfx_name.begins_with("clone_comm_") or sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "dodge_roll", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech"]:
+	if sfx_name.begins_with("clone_comm_") or sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech", "cover_snap_armor"]:
 		return PRIORITY_AMBIENT
 	if sfx_name == "thermal_detonator_explode" or sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
 		return PRIORITY_FORCE
-	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name.begins_with("clone_pain") or sfx_name.begins_with("clone_death") or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
+	if sfx_name in ["saber_parry_golden", "saber_guard_break", "saber_unblockable_warn", "saber_ground_stab", "saber_whoosh_loop", "dodge_roll", "armor_plate_break"]:
+		return PRIORITY_SABER
+	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name.begins_with("clone_pain") or sfx_name.begins_with("clone_death") or sfx_name.begins_with("blaster_whiz") or sfx_name.begins_with("bolt_impact") or sfx_name == "grenade_pin_pull" or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
 		return PRIORITY_WEAPON
 	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_") or sfx_name.begins_with("armor_impact"):
 		return PRIORITY_SABER
 	return PRIORITY_WEAPON
+
+
+func _resolve_bus_for_sfx(sfx_name: String) -> String:
+	if sfx_name.begins_with("force_"):
+		return "SFX_Force_Sub"
+	if sfx_name in [
+		"saber_parry_golden", "saber_guard_break", "saber_unblockable_warn",
+		"armor_plate_break", "hitmarker_body", "hitmarker_headshot", "kill_confirm",
+	]:
+		return "SFX_Combat_Priority"
+	return "SFX_Direct"
 
 
 func get_sound_priority(sfx_name: String) -> int:
@@ -370,7 +494,7 @@ func _setup_acoustic_buses() -> void:
 		mcomp.mix = 1.0
 		AudioServer.add_bus_effect(music_idx, mcomp)
 
-	# Dry bus for ALL direct 3D voices + UI, glued by a transparent mastering compressor so
+	# Dry bus for direct 3D voices + UI, glued by a transparent mastering compressor so
 	# rapid 28-trooper blaster volleys, saber clashes, and explosions stay evenly balanced.
 	var sfx_direct_idx := _ensure_bus("SFX_Direct", "Master")
 	if not _bus_has_compressor(sfx_direct_idx):
@@ -382,6 +506,45 @@ func _setup_acoustic_buses() -> void:
 		scomp.gain = 0.0
 		scomp.mix = 1.0
 		AudioServer.add_bus_effect(sfx_direct_idx, scomp)
+	_focus_lpf_effect = null
+	_focus_lpf_idx = -1
+	for fi in AudioServer.get_bus_effect_count(sfx_direct_idx):
+		var fx_lpf := AudioServer.get_bus_effect(sfx_direct_idx, fi) as AudioEffectLowPassFilter
+		if fx_lpf != null:
+			_focus_lpf_effect = fx_lpf
+			_focus_lpf_idx = fi
+			break
+	if _focus_lpf_effect == null:
+		_focus_lpf_effect = AudioEffectLowPassFilter.new()
+		_focus_lpf_effect.cutoff_hz = 20000.0
+		_focus_lpf_effect.resonance = 0.5
+		AudioServer.add_bus_effect(sfx_direct_idx, _focus_lpf_effect)
+		_focus_lpf_idx = AudioServer.get_bus_effect_count(sfx_direct_idx) - 1
+	AudioServer.set_bus_effect_enabled(sfx_direct_idx, _focus_lpf_idx, false)
+
+	# Dedicated sub-bass headroom bus for deep 28-340 Hz Force powers so blaster volleys NEVER pump Force bass.
+	var force_sub_idx := _ensure_bus("SFX_Force_Sub", "Master")
+	if not _bus_has_compressor(force_sub_idx):
+		var fcomp := AudioEffectCompressor.new()
+		fcomp.threshold = -8.0
+		fcomp.ratio = 1.6
+		fcomp.attack_us = 20000.0
+		fcomp.release_ms = 180.0
+		fcomp.gain = 0.0
+		fcomp.mix = 1.0
+		AudioServer.add_bus_effect(force_sub_idx, fcomp)
+
+	# Unpumped priority bus for Golden Parry, Guard-Break, Unblockable Warning, Armor Break & Hitmarkers.
+	var prio_idx := _ensure_bus("SFX_Combat_Priority", "Master")
+	if not _bus_has_compressor(prio_idx):
+		var pcomp := AudioEffectCompressor.new()
+		pcomp.threshold = -4.0
+		pcomp.ratio = 1.4
+		pcomp.attack_us = 12000.0
+		pcomp.release_ms = 120.0
+		pcomp.gain = 0.0
+		pcomp.mix = 1.0
+		AudioServer.add_bus_effect(prio_idx, pcomp)
 
 	# Grand Hall / Archives / High Council subtle marble room acoustics (pure wet send bus).
 	var hall_idx := _ensure_bus("SFX_Cathedral_Hall", "Master")
@@ -549,7 +712,39 @@ func apply_volume_settings(master: float, music: float, sfx: float) -> void:
 
 
 func _apply_music_bus_volume() -> void:
-	_set_bus_linear("Music", music_volume_linear, _duck_db)
+	_set_bus_linear("Music", music_volume_linear, _duck_db + _focus_duck_cur_db * 0.65)
+
+
+func _process(delta: float) -> void:
+	if _focus_duck_timer <= 0.0 and absf(_focus_duck_cur_db) < 0.05:
+		return
+	var dt: float = clampf(delta, 0.0, 0.05)
+	if _focus_duck_timer > 0.0:
+		_focus_duck_timer = maxf(0.0, _focus_duck_timer - dt)
+		_focus_duck_cur_db = lerpf(_focus_duck_cur_db, _focus_duck_target_db, 1.0 - exp(-22.0 * dt))
+	else:
+		_focus_duck_cur_db = move_toward(_focus_duck_cur_db, 0.0, 18.0 * dt)
+	var direct_idx: int = AudioServer.get_bus_index("SFX_Direct")
+	if direct_idx >= 0:
+		_set_bus_linear("SFX_Direct", sfx_volume_linear, _focus_duck_cur_db)
+		if _focus_lpf_effect != null and _focus_lpf_idx >= 0:
+			var k: float = clampf(absf(_focus_duck_cur_db) / maxf(absf(_focus_duck_target_db), 0.5), 0.0, 1.0)
+			var active_lpf: bool = k > 0.02
+			AudioServer.set_bus_effect_enabled(direct_idx, _focus_lpf_idx, active_lpf)
+			if active_lpf:
+				_focus_lpf_effect.cutoff_hz = lerpf(20000.0, _focus_duck_target_lpf, k)
+	_apply_music_bus_volume()
+
+
+## Momentarily ducks SFX_Direct + Music with a warm low-pass filter while keeping SFX_Force_Sub and
+## SFX_Combat_Priority crystal clear (Precision Evade, Golden Parry, Guard Break, Force Crush).
+func trigger_combat_focus_duck(duration_sec: float = 0.28, duck_db: float = -5.5, lpf_hz: float = 1200.0) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_focus_duck_duration = maxf(duration_sec, 0.08)
+	_focus_duck_timer = maxf(_focus_duck_timer, _focus_duck_duration)
+	_focus_duck_target_db = clampf(duck_db, -14.0, 0.0)
+	_focus_duck_target_lpf = clampf(lpf_hz, 420.0, 18000.0)
 
 
 func _set_bus_linear(bus_name: String, linear: float, extra_db: float) -> void:
@@ -749,6 +944,11 @@ func get_stream(sfx_name: String) -> AudioStream:
 	return _streams.get(sfx_name, null)
 
 
+## Returns a guaranteed one-shot (LOOP_DISABLED) stream for pool playback without mutating `_streams`.
+func get_oneshot_stream(sfx_name: String) -> AudioStream:
+	return _resolve_oneshot_stream(_resolve_playback_stream(sfx_name))
+
+
 ## Random saber clash variant name ("saber_clash_1".."saber_clash_4").
 func pick_saber_clash_sfx() -> String:
 	return str(SABER_CLASH_SFX[randi() % SABER_CLASH_SFX.size()])
@@ -765,10 +965,14 @@ func _resolve_playback_stream(sfx_name: String) -> AudioStream:
 	return _streams.get(sfx_name, null)
 
 
+func play_sfx_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.06, pitch_scale: float = 1.0) -> void:
+	play_3d(sfx_name, world_pos, volume_db, pitch_var, pitch_scale)
+
+
 func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.06, pitch_scale: float = 1.0) -> void:
 	if DisplayServer.get_name() == "headless" or _pool_3d.is_empty():
 		return
-	var stream: AudioStream = _resolve_playback_stream(sfx_name)
+	var stream: AudioStream = _resolve_oneshot_stream(_resolve_playback_stream(sfx_name))
 	if stream == null:
 		return
 	var is_echoing: bool = ECHOING_COMBAT_SFX.has(sfx_name)
@@ -799,11 +1003,13 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	if idx < 0:
 		return
 	var p: AudioStreamPlayer3D = _pool_3d[idx]
+	var target_bus: String = _resolve_bus_for_sfx(sfx_name)
 	p.stop()
 	p.global_position = world_pos
 	p.stream = stream
-	p.bus = "SFX_Direct"
-	p.area_mask = REVERB_AREA_LAYER if is_echoing else 0
+	p.bus = target_bus
+	# Keep deep 28-340 Hz Force sub-bass punchy and un-muddied by cathedral room reverb sends.
+	p.area_mask = REVERB_AREA_LAYER if (is_echoing and target_bus != "SFX_Force_Sub") else 0
 	p.max_distance = max_d
 	p.unit_size = 11.5 if is_echoing else 6.0
 	if occluded:
@@ -935,7 +1141,7 @@ func _acquire_voice(sfx_name: String, prio: int, new_dist: float, listener_pos: 
 func play_distant_siege_echo(sfx_name: String, world_pos: Vector3, volume_db: float = -21.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var stream: AudioStream = _resolve_playback_stream(sfx_name)
+	var stream: AudioStream = _resolve_oneshot_stream(_resolve_playback_stream(sfx_name))
 	if stream == null:
 		return
 	_spawn_echo_tail(stream, world_pos, volume_db)
@@ -944,10 +1150,13 @@ func play_distant_siege_echo(sfx_name: String, world_pos: Vector3, volume_db: fl
 func _spawn_echo_tail(stream: AudioStream, world_pos: Vector3, volume_db: float) -> void:
 	if DisplayServer.get_name() == "headless" or _pool_echo.is_empty():
 		return
+	var safe_stream: AudioStream = _resolve_oneshot_stream(stream)
+	if safe_stream == null:
+		return
 	var ep: AudioStreamPlayer3D = _pool_echo[_echo_idx]
 	_echo_idx = (_echo_idx + 1) % _pool_echo.size()
 	ep.global_position = world_pos
-	ep.stream = stream
+	ep.stream = safe_stream
 	ep.bus = "SFX_Distant_Echo"
 	ep.volume_db = volume_db
 	ep.pitch_scale = randf_range(0.93, 0.98)
@@ -977,7 +1186,7 @@ func create_looping_player_3d(sfx_name: String, parent: Node, volume_db: float =
 	p.volume_db = volume_db
 	p.unit_size = unit_size
 	p.max_distance = max_distance
-	p.bus = "SFX_Direct"
+	p.bus = _resolve_bus_for_sfx(sfx_name)
 	p.area_mask = 0
 	parent.add_child(p)
 	return p
@@ -1003,7 +1212,7 @@ func create_looping_player_2d(sfx_name: String, parent: Node, volume_db: float =
 	p.name = "Ambient_%s" % sfx_name
 	p.stream = looped
 	p.volume_db = volume_db
-	p.bus = "SFX_Direct"
+	p.bus = _resolve_bus_for_sfx(sfx_name)
 	parent.add_child(p)
 	return p
 
@@ -1018,16 +1227,22 @@ func play_2d(sfx_name: String, volume_db: float = 0.0, pitch_scale: float = 1.0)
 	if STINGER_SFX.has(sfx_name):
 		play_stinger(sfx_name, volume_db)
 		return
-	var stream: AudioStream = _resolve_playback_stream(sfx_name)
+	var stream: AudioStream = _resolve_oneshot_stream(_resolve_playback_stream(sfx_name))
 	if stream == null:
 		return
-	_player_2d.stream = stream
-	_player_2d.volume_db = volume_db
+	var target_bus: String = _resolve_bus_for_sfx(sfx_name)
+	var pl: AudioStreamPlayer = _player_2d
+	if target_bus == "SFX_Combat_Priority" and _player_2d_priority != null:
+		pl = _player_2d_priority
+	elif target_bus == "SFX_Force_Sub" and _player_2d_force != null:
+		pl = _player_2d_force
+	pl.stream = stream
+	pl.volume_db = volume_db
 	var ui_pitch := pitch_scale
 	if sfx_name == "flashlight_click" and absf(pitch_scale - 1.0) < 0.001:
 		ui_pitch = randf_range(0.975, 1.025)
-	_player_2d.pitch_scale = maxf(0.25, ui_pitch)
-	_player_2d.play()
+	pl.pitch_scale = maxf(0.25, ui_pitch)
+	pl.play()
 
 
 ## Plays the crystal-specific Ilum resonance chime & snap-hiss preview in the Lightsaber Forge.
@@ -1045,7 +1260,7 @@ func play_kyber_select(color_id: String, volume_db: float = -7.0) -> void:
 func play_stinger(sfx_name: String, volume_db: float = 0.0) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var stream: AudioStream = _streams.get(sfx_name, null)
+	var stream: AudioStream = _resolve_oneshot_stream(_streams.get(sfx_name, null) as AudioStream)
 	if stream == null:
 		return
 	_stinger_player.stop()

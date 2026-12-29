@@ -1,9 +1,10 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Triple-A backface-culled Jedi Tunic / Tabard / Stitched Hem Embroidery cloth shader (v1.29.0):
-// Shares exact position-only Verlet aerodynamics AND real-time 5-capsule GPU body collision
-// with jedi_robe_cloth.gdshader, plus per-layer radial clearance so trousers < tunic < tabards < outer robe!
+// Triple-A backface-culled Jedi Tunic / Tabard / Stitched Hem Embroidery cloth shader (v2.0.0):
+// Shares exact position-only Verlet aerodynamics, wind micro-ripples, real-time 5-capsule GPU body collision,
+// AND skeleton-local wall-plane collision (Wall-Runs) with assets/shaders/jedi_robe_cloth.gdshader,
+// plus per-layer radial clearance so trousers < tunic < tabards < outer robe & Sentinel gold hem embroidery!
 uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap, repeat_enable;
 uniform float use_albedo_tex = 0.0;
@@ -47,6 +48,13 @@ uniform vec3 u_hips_origin_local = vec3(0.0, 1.02, 0.0);
 uniform vec3 u_hips_left_local = vec3(1.0, 0.0, 0.0);
 uniform vec3 u_hips_fwd_local = vec3(0.0, 0.0, 1.0);
 uniform float u_floor_local_y = 0.05;
+
+// v2.0.0 — Clean wind/motion micro-ripple controls & Wall-Run plane collision (zero clip artifacts).
+uniform float u_micro_ripple_strength : hint_range(0.0, 1.0) = 0.35;
+uniform float u_micro_ripple_freq : hint_range(1.0, 32.0) = 14.0;
+uniform vec3 u_wind_dir_local = vec3(0.0, 0.0, -1.0);
+uniform float u_wall_plane_active : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 u_wall_plane = vec4(1.0, 0.0, 0.0, 0.0);
 
 // Real-time skeleton-local anatomical capsules (xyz = endpoint A, w = radius; b = endpoint B).
 uniform float u_capsule_collision = 1.0;
@@ -102,6 +110,19 @@ vec3 push_out_capsule_dir(vec3 p, vec4 cap_a, vec3 cap_b, float extra_r, float w
 	return p;
 }
 
+vec3 push_out_wall_plane(vec3 p, vec4 plane, float clearance, float w) {
+	float nlen = length(plane.xyz);
+	if (nlen <= 0.001 || w <= 0.001) {
+		return p;
+	}
+	vec3 wn = plane.xyz / nlen;
+	float signed_d = dot(p, wn) - plane.w;
+	if (signed_d < clearance) {
+		return mix(p, p + wn * (clearance - signed_d), w);
+	}
+	return p;
+}
+
 void vertex() {
 	UV = UV * uv1_scale.xy + uv1_offset.xy;
 
@@ -130,6 +151,16 @@ void vertex() {
 		float wave_b = cos(VERTEX.z * 14.0 - VERTEX.x * 10.5 + u_cloth_time * 6.6 + VERTEX.y * 5.0);
 		float wave_c = sin((VERTEX.x - VERTEX.z) * 18.0 + u_cloth_time * 9.0);
 		float raw_ripple = (wave_a * 0.58 + wave_b * 0.28 + wave_c * 0.14) * u_cloth_flutter_amp * hem_ripple;
+
+		// v2.0.0 — Fine wind/motion micro-ripple traveling along live airflow (strictly hem-gated & outward-safe).
+		float motion_speed = length(u_cloth_local_vel) + length(u_cloth_gust) * 0.75;
+		float wind_len = length(u_wind_dir_local);
+		vec3 wind_axis = wind_len > 0.001 ? (u_wind_dir_local / wind_len) : vec3(0.0, 0.0, -1.0);
+		float wind_proj = dot(VERTEX, wind_axis);
+		float micro_w = sin(wind_proj * u_micro_ripple_freq - u_cloth_time * (6.2 + min(motion_speed, 10.0) * 0.75) + VERTEX.y * 9.0);
+		float micro_amp = u_micro_ripple_strength * (0.0035 + min(motion_speed, 12.0) * 0.00085) * hem_ripple;
+		raw_ripple += micro_w * micro_amp;
+
 		float ripple = mix(raw_ripple, max(raw_ripple, raw_ripple * 0.20), panel_front);
 
 		vec3 radial = vec3(rel_hips.x, 0.0, rel_hips.z);
@@ -158,8 +189,8 @@ void vertex() {
 
 		// Real-time 2-pass GPU anatomical capsule push-out (pure radial on closed tunics/tabards so cloth drapes
 		// smoothly over lifted thighs with ZERO pointy cones, while keeping trousers < tunic < tabards < outer robe!).
+		float col_w = smoothstep(0.015, 0.13, hem_lin);
 		if (u_capsule_collision > 0.5) {
-			float col_w = smoothstep(0.015, 0.13, hem_lin);
 			vec3 side_out = u_hips_left_local * side_sign;
 			vec3 pref_back = normalize(-u_hips_fwd_local * 0.88 + side_out * 0.42);
 			vec3 pref_front = normalize(side_out * 0.90 + u_hips_fwd_local * 0.35);
@@ -175,6 +206,11 @@ void vertex() {
 				VERTEX = push_out_capsule_dir(VERTEX, u_cap_rl_a, u_cap_rl_b, u_layer_clearance + 0.006, col_w, pref_dir, pref_str);
 			}
 			VERTEX.y = max(VERTEX.y, mix(VERTEX.y, u_floor_local_y, col_w));
+		}
+
+		// Wall-Run & wall-touch plane push-out keeps tunics, tabards & Sentinel gold hem embroidery flush with open robes.
+		if (u_wall_plane_active > 0.01) {
+			VERTEX = push_out_wall_plane(VERTEX, u_wall_plane, 0.08 + u_layer_clearance, col_w * u_wall_plane_active);
 		}
 	}
 }
@@ -218,7 +254,7 @@ void fragment() {
 	}
 
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float wool_sheen = pow(1.0 - ndotv, 3.4) * (1.0 - step(0.3, m)) * 0.12;
+	float wool_sheen = pow(max(1.0 - ndotv, 0.0001), 3.4) * (1.0 - step(0.3, m)) * 0.12;
 	ALBEDO = mix(base, base * 1.38 + vec3(0.04, 0.036, 0.032), wool_sheen);
 
 	if (use_ao_tex > 0.5) {

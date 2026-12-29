@@ -25,6 +25,8 @@ var _trigger_curl: float = 0.15
 var _weapon_grip_mode: bool = false
 var _force_pose_mode: String = "none"
 var _fpv_pose_mode: String = "none" # "none", "pistol_grip", "forend_cradle", "vent_open"
+var _crush_amount: float = 0.0
+var _crush_tremble_t: float = 0.0
 var _robe_tint: Color = Color(1.0, 1.0, 1.0, 1.0)
 var _clone_skin_id: String = "standard_501st"
 var _last_hud_key: String = ""
@@ -32,6 +34,10 @@ var _last_hud_key: String = ""
 var _wrist_hud_root: Node3D = null
 var _wrist_viewport: SubViewport = null
 var _wrist_canvas: Control = null
+var _wrist_screen_mesh: MeshInstance3D = null
+var _wrist_screen_mat: StandardMaterial3D = null
+var _wrist_hud_alpha: float = 1.0
+var _force_show_wrist_hud: bool = false
 var _hp_bar: ColorRect = null
 var _force_bar: ColorRect = null
 var _force_row: Control = null
@@ -46,6 +52,12 @@ static var _housing_mat: StandardMaterial3D = null
 func _ready() -> void:
 	add_to_group("fpv_visible")
 	_rebuild()
+
+
+func _process(delta: float) -> void:
+	if _force_pose_mode == "force_crush" and _crush_amount > 0.02 and _skeleton != null:
+		_crush_tremble_t += delta
+		_apply_finger_curls()
 
 
 func configure(side: String, style: String, robed: bool = false) -> void:
@@ -65,11 +77,81 @@ func set_grip_pose(grip: float, trigger: float, holding_weapon: bool = false) ->
 	_apply_finger_curls()
 
 
-func set_force_pose(mode: String) -> void:
-	if _force_pose_mode == mode:
-		return
+func set_force_pose(mode: String, crush_amount: float = -1.0) -> void:
+	var changed: bool = _force_pose_mode != mode
 	_force_pose_mode = mode
-	_apply_finger_curls()
+	if crush_amount >= 0.0:
+		var clamped_c: float = clampf(crush_amount, 0.0, 1.0)
+		if absf(clamped_c - _crush_amount) > 0.004:
+			_crush_amount = clamped_c
+			changed = true
+	elif mode != "force_crush" and _crush_amount > 0.0:
+		_crush_amount = 0.0
+		changed = true
+	if changed:
+		_apply_finger_curls()
+
+
+func set_crush_amount(amount: float) -> void:
+	var clamped_c: float = clampf(amount, 0.0, 1.0)
+	if absf(clamped_c - _crush_amount) > 0.004:
+		_crush_amount = clamped_c
+		if _force_pose_mode == "force_crush":
+			_apply_finger_curls()
+
+
+func get_palm_socket_world_pos() -> Vector3:
+	var side_sign: float = 1.0 if hand_side == "left" else -1.0
+	var local_palm: Vector3 = Vector3(0.024 * side_sign, -0.004, -0.048)
+	if is_inside_tree():
+		return to_global(local_palm)
+	return position + local_palm
+
+
+func get_palm_forward_world() -> Vector3:
+	if is_inside_tree():
+		return (-global_basis.z).normalized()
+	return Vector3.FORWARD
+
+
+func get_palm_normal_world() -> Vector3:
+	var side_sign: float = 1.0 if hand_side == "left" else -1.0
+	if is_inside_tree():
+		return (global_basis.x * side_sign).normalized()
+	return Vector3(side_sign, 0.0, 0.0)
+
+
+func get_wrist_hud_world_transform() -> Transform3D:
+	if _wrist_hud_root != null and is_instance_valid(_wrist_hud_root) and _wrist_hud_root.is_inside_tree():
+		return _wrist_hud_root.global_transform
+	return global_transform if is_inside_tree() else Transform3D.IDENTITY
+
+
+func set_wrist_hud_enabled(enabled: bool) -> void:
+	_force_show_wrist_hud = enabled
+	show_wrist_hud = enabled
+	if enabled:
+		if _wrist_hud_root == null and _visual_root != null:
+			_build_wrist_hud()
+		if _wrist_hud_root != null and is_instance_valid(_wrist_hud_root):
+			_wrist_hud_root.visible = true
+	else:
+		if _wrist_hud_root != null and is_instance_valid(_wrist_hud_root):
+			_wrist_hud_root.visible = false
+
+
+## Smooth wrist-gaze auto-fade (0.0 = hidden, 1.0 = full holographic clarity) with zero redraw cost.
+func set_wrist_hud_visibility(alpha: float) -> void:
+	var clamped_a: float = clampf(alpha, 0.0, 1.0)
+	_wrist_hud_alpha = clamped_a
+	if _wrist_screen_mat != null:
+		_wrist_screen_mat.albedo_color = Color(1.0, 1.0, 1.0, clamped_a)
+	if _wrist_screen_mesh != null and is_instance_valid(_wrist_screen_mesh):
+		_wrist_screen_mesh.visible = clamped_a > 0.015
+
+
+func get_wrist_hud_visibility() -> float:
+	return _wrist_hud_alpha
 
 
 func set_fpv_pose_mode(mode: String) -> void:
@@ -116,15 +198,21 @@ func update_wrist_hud(
 	cover_anchored: bool = false,
 	flashlight_on: bool = false,
 	grenade_ready: bool = true,
-	scan_ready: bool = true
+	scan_ready: bool = true,
+	push_charge: float = 0.0,
+	match_jedi_alive: int = -1,
+	match_trooper_progress: float = -1.0
 ) -> void:
 	if _wrist_hud_root == null:
 		return
-	var hp := clampf(hp_ratio, 0.0, 1.0)
-	var fr := clampf(force_ratio, 0.0, 1.0)
-	var hud_key := "%d|%d|%d|%d|%d|%d|%d" % [
+	var hp: float = clampf(hp_ratio, 0.0, 1.0)
+	var fr: float = clampf(force_ratio, 0.0, 1.0)
+	var pc: float = clampf(push_charge, 0.0, 1.0)
+	var mtp: float = clampf(match_trooper_progress, -1.0, 1.0)
+	var hud_key: String = "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
 		int(round(hp * 100.0)), int(round(fr * 100.0)), int(is_jedi),
-		int(cover_anchored), int(flashlight_on), int(grenade_ready), int(scan_ready)
+		int(cover_anchored), int(flashlight_on), int(grenade_ready), int(scan_ready),
+		int(round(pc * 50.0)), match_jedi_alive, int(round(mtp * 50.0))
 	]
 	if hud_key == _last_hud_key:
 		return
@@ -137,6 +225,9 @@ func update_wrist_hud(
 		_wrist_canvas.set("flashlight_on", flashlight_on)
 		_wrist_canvas.set("grenade_ready", grenade_ready)
 		_wrist_canvas.set("scan_ready", scan_ready)
+		_wrist_canvas.set("push_charge", pc)
+		_wrist_canvas.set("match_jedi_alive", match_jedi_alive)
+		_wrist_canvas.set("match_trooper_progress", mtp)
 		_wrist_canvas.queue_redraw()
 	if _wrist_viewport != null:
 		_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -160,6 +251,8 @@ func _rebuild() -> void:
 	_finger_bones.clear()
 	_wrist_hud_root = null
 	_wrist_viewport = null
+	_wrist_screen_mesh = null
+	_wrist_screen_mat = null
 
 	_visual_root = Node3D.new()
 	_visual_root.name = "GauntletRoot"
@@ -183,7 +276,7 @@ func _rebuild() -> void:
 	else:
 		push_error("VRHandVisual: missing rigged hand asset %s" % glb_path)
 
-	if hand_side == "left" and show_wrist_hud:
+	if (hand_side == "left" or _force_show_wrist_hud) and show_wrist_hud:
 		_build_wrist_hud()
 
 	apply_appearance_tint(_robe_tint, _clone_skin_id)
@@ -338,8 +431,40 @@ func _apply_finger_curls() -> void:
 			var splay := 0.06 if fn == "Thumb" else 0.08
 			ang = splay * (0.6 if ph == 1 else (0.8 if ph == 2 else 0.5))
 		elif _force_pose_mode == "force_grip":
-			var claw := 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
+			var claw: float = 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
 			ang = claw * lerpf(0.75, 1.0, _grip_curl)
+		elif _force_pose_mode == "force_crush":
+			# Articulated Synapse Telekinetic Crush: clenching fingers proportional to crush_amount (0..1)
+			# with high-frequency telekinetic tension tremble!
+			var c_amt: float = clampf(maxf(_crush_amount, _trigger_curl * 0.65), 0.0, 1.0)
+			var f_phase: float = 0.0
+			match fn:
+				"Thumb": f_phase = 0.4
+				"Index": f_phase = 1.1
+				"Middle": f_phase = 2.0
+				"Ring": f_phase = 2.9
+				_: f_phase = 3.7
+			var tremble: float = sin(_crush_tremble_t * (38.0 + f_phase * 3.5) + f_phase + float(ph) * 0.8) * 0.052 * c_amt
+			if fn == "Thumb":
+				var open_t: float = 0.42 if ph == 1 else (0.46 if ph == 2 else 0.30)
+				var fist_t: float = 0.96 if ph == 1 else (0.86 if ph == 2 else 0.66)
+				ang = lerpf(open_t, fist_t, c_amt) + tremble * 0.75
+			else:
+				var open_f: float = 0.56 if ph == 1 else (0.74 if ph == 2 else 0.54)
+				var fist_f: float = 1.32 if ph == 1 else (1.52 if ph == 2 else 1.12)
+				ang = lerpf(open_f, fist_f, c_amt) + tremble
+		elif _force_pose_mode == "cover_brace":
+			# Flat open palm firmly planted flush against Temple wall/crate cover surface.
+			if fn == "Thumb":
+				ang = 0.12 if ph == 1 else (0.08 if ph == 2 else 0.05)
+			else:
+				ang = 0.04 if ph == 1 else (0.06 if ph == 2 else 0.04)
+		elif _force_pose_mode == "physical_ready":
+			# Subtle poised semi-open ready hand when hovering a grabbable crate or enemy collar.
+			if fn == "Thumb":
+				ang = 0.30 if ph == 1 else (0.26 if ph == 2 else 0.18)
+			else:
+				ang = 0.42 if ph == 1 else (0.52 if ph == 2 else 0.36)
 		elif _force_pose_mode == "grenade_hold":
 			# Natural cupped palm wrapping an 8.5 cm spherical Thermal Detonator (thumb poised on top switch!)
 			if fn == "Thumb":
@@ -441,6 +566,9 @@ class _WristHudCanvas extends Control:
 	var flashlight_on: bool = false
 	var grenade_ready: bool = true
 	var scan_ready: bool = true
+	var push_charge: float = 0.0
+	var match_jedi_alive: int = -1
+	var match_trooper_progress: float = -1.0
 
 	func _draw() -> void:
 		var w := size.x
@@ -505,6 +633,9 @@ class _WristHudCanvas extends Control:
 					Vector2(f_rect.position.x + 3.0 + f_fill_w - 5.0, f_rect.position.y + 7.0),
 					Color(0.85, 0.97, 1.0, 0.38), 2.5
 				)
+			if push_charge > 0.01:
+				var pc_w: float = maxf(2.0, bar_w * clampf(push_charge, 0.0, 1.0))
+				draw_rect(Rect2(pad_x, 168.0, pc_w, 8.0), Color(0.58, 0.95, 1.0, 0.95))
 		else:
 			# Row 2B: Pure-graphic Trooper Diegetic Status Icons (Cover Shield, Flashlight Beam, Detonator Orb, Scan Wave)
 			var cy := 146.0
@@ -540,6 +671,21 @@ class _WristHudCanvas extends Control:
 			draw_arc(p4, 13.0, -PI * 0.72, PI * 0.72, 16, s_col, 3.5, true)
 			draw_arc(p4, 22.0, -PI * 0.62, PI * 0.62, 18, s_col, 3.5, true)
 
+		# Optional pure-graphic bottom battle progress strip (4 gold Jedi pips + thin 501st bar, ZERO text)
+		if match_jedi_alive >= 0:
+			var pip_y: float = h - 22.0
+			for ji in 4:
+				var px: float = pad_x + 12.0 + float(ji) * 24.0
+				var alive_col: Color = Color(0.98, 0.80, 0.24, 0.96) if ji < match_jedi_alive else Color(0.18, 0.22, 0.28, 0.65)
+				draw_circle(Vector2(px, pip_y), 6.0, alive_col)
+			if match_trooper_progress >= 0.0:
+				var prog_x: float = pad_x + 124.0
+				var prog_w: float = maxf(20.0, bar_w - 124.0)
+				draw_rect(Rect2(prog_x, pip_y - 4.0, prog_w, 8.0), Color(0.10, 0.14, 0.20, 0.85))
+				var fill_p: float = prog_w * clampf(match_trooper_progress, 0.0, 1.0)
+				if fill_p > 1.5:
+					draw_rect(Rect2(prog_x, pip_y - 4.0, fill_p, 8.0), Color(0.24, 0.56, 0.98, 0.95))
+
 
 func _build_wrist_hud() -> void:
 	if _housing_mat == null:
@@ -551,10 +697,11 @@ func _build_wrist_hud() -> void:
 	_wrist_hud_root = Node3D.new()
 	_wrist_hud_root.name = "WristHUD"
 	_wrist_hud_root.add_to_group("fpv_visible")
-	# Flush on inner left forearm facing +X toward the player's eyes.
-	var hud_x := 0.060 if team_style == "trooper" else 0.052
+	# Flush on inner forearm facing inward toward the player's eyes (supports both left & right off-hand parity).
+	var side_sign: float = 1.0 if hand_side == "left" else -1.0
+	var hud_x: float = (0.060 if team_style == "trooper" else 0.052) * side_sign
 	_wrist_hud_root.position = Vector3(hud_x, 0.012, 0.115)
-	_wrist_hud_root.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	_wrist_hud_root.rotation = Vector3(0.0, (PI * 0.5) * side_sign, 0.0)
 	_visual_root.add_child(_wrist_hud_root)
 
 	var housing := MeshInstance3D.new()
@@ -589,7 +736,11 @@ func _build_wrist_hud() -> void:
 	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	sm.albedo_texture = _wrist_viewport.get_texture()
+	sm.albedo_color = Color(1.0, 1.0, 1.0, _wrist_hud_alpha)
 	screen.material_override = sm
+	screen.visible = _wrist_hud_alpha > 0.015
+	_wrist_screen_mesh = screen
+	_wrist_screen_mat = sm
 	_wrist_hud_root.add_child(screen)
 
 	_last_hud_key = ""

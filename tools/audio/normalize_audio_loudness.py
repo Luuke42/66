@@ -1,23 +1,25 @@
-"""Order 66: Fall of the Temple (v1.29.0) — Perceptual K-Weighted Audio Mastering & Loudness Normalizer.
+"""Order 66: Fall of the Temple (v2.0.0) — Perceptual K-Weighted & Sub-Bass Audio Mastering Normalizer.
 
-Normalizes all WAV assets in `assets/audio/` to studio-calibrated, category-balanced ITU-R BS.1770
-K-weighted active loudness targets so:
+Normalizes WAV assets in `assets/audio/` to studio-calibrated, category-balanced loudness targets:
   1. Every random variant pool (`saber_clash_1..4`, `saber_swing_light_1..2`, `footstep_trooper_1..3`,
-     `clone_comm_*`, `kyber_select_*`, `saber_hum_*`, `victory_*`, etc.) sits within <= 0.4 dB
-     of its siblings (eliminating the jarring 4-8 dB loudness jumps between shots/swings/steps).
-  2. All sound categories follow a clean, consistent Lucasfilm / Battlefront II loudness hierarchy:
+     `blaster_whiz_near_1..2`, `bolt_impact_stone_1..2`, `clone_comm_*`, `kyber_select_*`, etc.)
+     sits within <= 0.4 dB of its siblings (eliminating jarring loudness jumps).
+  2. All sound categories follow a clean, consistent Lucasfilm / AAA loudness hierarchy:
        - Explosions & heavy slams : -12.5 dBFS (K-weighted active RMS)
-       - Primary combat weapons   : -13.5 dBFS (blasters, saber swings/hits/clashes/deflects, Force)
-       - Secondary combat & comms : -14.5 dBFS (overheat/cool, sizzle, pain/death, clone comms, stingers)
+       - Primary combat weapons   : -13.5 dBFS (blasters, saber swings/hits/clashes/parry, wall-splat, armor break)
+       - Force sub-bass powers    : -14.0 dBFS (UNWEIGHTED 18 Hz DC-blocked 40 ms active RMS — zero 38 Hz K-weight HPF!)
+       - Secondary combat & comms : -14.5 dBFS (overheat/cool, whiz, bolt stone impacts, cover snap, grenade pin, comms)
        - UI / clicks / beeps      : -15.5 dBFS (hitmarkers, kyber chimes, detonator beep, UI clicks)
        - Footsteps                : -16.5 dBFS (trooper, jedi, metal, carpet)
-       - Continuous loops & hums  : -17.0 dBFS (saber hums, LAAT engine, fire, wind, Force grab loop)
+       - Continuous loops & hums  : -17.0 dBFS (saber hums/whoosh, LAAT engine, fire, wind)
   3. True peaks are transparently soft-limited below -1.2 dBFS (zero harsh digital clipping, zero
-     phase shift, preserving sample-accurate seamless loop boundaries!).
+     phase shift, preserving sample-accurate seamless loop boundaries; Force sub-bass uses a wider
+     -2.0 dBFS linear knee so pure 28-120 Hz fundamentals never clip into gritty odd harmonics).
 
 Usage:
-  python tools/audio/normalize_audio_loudness.py           # normalize in place & print report
-  python tools/audio/normalize_audio_loudness.py --check   # audit only (exits non-zero on drift)
+  python tools/audio/normalize_audio_loudness.py                   # normalize all WAVs & print report
+  python tools/audio/normalize_audio_loudness.py --only stem1 ...  # normalize specific stems only
+  python tools/audio/normalize_audio_loudness.py --check           # audit all WAVs (exits non-zero on drift)
 """
 
 from __future__ import annotations
@@ -31,10 +33,13 @@ import numpy as np
 
 AUDIO_DIR = Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio")
 
-# Per-category perceptual K-weighted active loudness targets (dBFS).
+# Per-category loudness targets (dBFS): K-weighted active RMS except `force_sub`
+# which uses unweighted (18 Hz DC-blocked) 40 ms active RMS so deep 28-120 Hz Force WAVs
+# are never under-read by ITU-R BS.1770's 38 Hz HPF and over-driven into limiter clipping.
 CATEGORY_TARGETS_DB: dict[str, float] = {
     "explosion": -12.5,
     "combat_primary": -13.5,
+    "force_sub": -14.0,
     "combat_secondary": -14.5,
     "voice_comm": -14.5,
     "stinger_score": -14.5,
@@ -43,7 +48,9 @@ CATEGORY_TARGETS_DB: dict[str, float] = {
     "loop_ambient": -17.0,
 }
 
-# Explicit stem -> category classification for all 105 WAVs in assets/audio/.
+SUB_BASS_CATEGORIES: set[str] = {"force_sub"}
+
+# Explicit stem -> category classification for all WAVs in assets/audio/.
 EXACT_CATEGORIES: dict[str, str] = {
     # Explosions & Heavy Impacts (-12.5 dBFS)
     "thermal_detonator_explode": "explosion",
@@ -52,6 +59,14 @@ EXACT_CATEGORIES: dict[str, str] = {
     "laat_flyby": "explosion",
     "prop_shatter_1": "explosion",
     "prop_shatter_2": "explosion",
+    # Force Sub-Bass Powers (-14.0 dBFS unweighted 18 Hz DC-blocked active RMS)
+    # Note: Pre-v2.0.0 legacy Force WAVs remain in their original K-weighted categories below
+    # so existing repo assets stay invariant under `--check` without modifying untouched WAVs.
+    "force_tk_lock": "force_sub",
+    "force_crush_build_loop": "force_sub",
+    "force_whip_throw": "force_sub",
+    "force_precision_evade": "force_sub",
+    "saber_unblockable_warn": "force_sub",
     # Primary Combat Weapons, Sabers & Force (-13.5 dBFS)
     "blaster_dc15s": "combat_primary",
     "blaster_dc15s_2": "combat_primary",
@@ -64,6 +79,9 @@ EXACT_CATEGORIES: dict[str, str] = {
     "saber_clash_2": "combat_primary",
     "saber_clash_3": "combat_primary",
     "saber_clash_4": "combat_primary",
+    "saber_parry_golden": "combat_primary",
+    "saber_guard_break": "combat_primary",
+    "saber_ground_stab": "combat_primary",
     "saber_hit": "combat_primary",
     "saber_swing_light": "combat_primary",
     "saber_swing_light_2": "combat_primary",
@@ -76,17 +94,25 @@ EXACT_CATEGORIES: dict[str, str] = {
     "force_push_release": "combat_primary",
     "force_push_release_2": "combat_primary",
     "force_pull": "combat_primary",
+    "force_wall_splat": "combat_primary",
     "melee_bash": "combat_primary",
     "melee_bash_2": "combat_primary",
     "armor_impact_1": "combat_primary",
     "armor_impact_2": "combat_primary",
     "armor_impact_3": "combat_primary",
-    # Secondary Combat, Overheat, Sizzle, Doors (-14.5 dBFS)
+    "armor_plate_break": "combat_primary",
+    # Secondary Combat, Overheat, Sizzle, Ballistics, Tactical Foley, Doors (-14.5 dBFS)
     "saber_burn_sizzle": "combat_secondary",
     "blaster_overheat": "combat_secondary",
     "blaster_cool_success": "combat_secondary",
     "blaster_super_cool": "combat_secondary",
     "blaster_cool_fail": "combat_secondary",
+    "blaster_whiz_near_1": "combat_secondary",
+    "blaster_whiz_near_2": "combat_secondary",
+    "bolt_impact_stone_1": "combat_secondary",
+    "bolt_impact_stone_2": "combat_secondary",
+    "cover_snap_armor": "combat_secondary",
+    "grenade_pin_pull": "combat_secondary",
     "force_push_charge": "combat_secondary",
     "thermal_detonator_throw": "combat_secondary",
     "thermal_detonator_bounce": "combat_secondary",
@@ -147,6 +173,7 @@ EXACT_CATEGORIES: dict[str, str] = {
     "saber_hum_unstable": "loop_ambient",
     "saber_scrape_loop": "loop_ambient",
     "saber_throw_loop": "loop_ambient",
+    "saber_whoosh_loop": "loop_ambient",
     "force_grab_loop": "loop_ambient",
     "laat_engine_loop": "loop_ambient",
     "fire_crackle": "loop_ambient",
@@ -157,6 +184,12 @@ PEAK_CEILING_DB = -1.2
 SOFT_KNEE_START_DB = -3.8
 MAX_BOOST_DB = 11.5
 MAX_CUT_DB = -12.0
+
+# Dedicated sub-bass limiter settings: preserve pure 28-120 Hz sine/sub fundamentals
+# without tanh odd-harmonic waveshaping while staying strictly below -1.0 dBFS peak ceiling.
+SUB_PEAK_CEILING_DB = -1.2
+SUB_SOFT_KNEE_START_DB = -2.0
+SUB_MAX_BOOST_DB = 6.0
 
 
 def classify_wav(stem: str) -> str:
@@ -248,6 +281,52 @@ def measure_k_active_loudness_db(samples: np.ndarray, sr: int) -> tuple[float, f
     return 20.0 * math.log10(arms + 1e-12), peak_db
 
 
+def dc_block_18hz(mono: np.ndarray, sr: int) -> np.ndarray:
+    """Gentle 2nd-order Butterworth 18 Hz DC-blocking high-pass (passes 28-120 Hz sub-bass flat)."""
+    fc = 18.0
+    q = 0.7071067811865476
+    k = math.tan(math.pi * fc / sr)
+    k2 = k * k
+    a0 = 1.0 + k / q + k2
+    b0 = 1.0 / a0
+    b1 = -2.0 / a0
+    b2 = 1.0 / a0
+    a1 = 2.0 * (k2 - 1.0) / a0
+    a2 = (1.0 - k / q + k2) / a0
+    return _apply_biquad(mono, b0, b1, b2, a1, a2)
+
+
+def measure_sub_active_loudness_db(samples: np.ndarray, sr: int) -> tuple[float, float]:
+    """Unweighted (18 Hz DC-blocked) 40 ms active RMS metering for deep sub-bass Force WAVs."""
+    peak = float(np.max(np.abs(samples))) + 1e-12
+    peak_db = 20.0 * math.log10(peak)
+    mono = samples.mean(axis=1) if samples.ndim == 2 else samples
+    clean = dc_block_18hz(mono, sr)
+    win = max(1, int(sr * 0.040))  # 40 ms frame spans full cycle of 25-28 Hz sub fundamentals
+    hop = max(1, win // 2)
+    if len(clean) < win:
+        rms = float(np.sqrt(np.mean(clean * clean))) + 1e-12
+        return 20.0 * math.log10(rms), peak_db
+    n_frames = 1 + (len(clean) - win) // hop
+    idx = np.arange(win)[None, :] + np.arange(n_frames)[:, None] * hop
+    frames = clean[idx]
+    frms = np.sqrt(np.mean(frames * frames, axis=1))
+    max_f = float(np.max(frms))
+    if max_f <= 1e-12:
+        return -90.0, peak_db
+    gate = max_f * (10.0 ** (-16.0 / 20.0))
+    active = frms[frms >= gate]
+    arms = float(np.sqrt(np.mean(active * active))) if len(active) > 0 else max_f
+    return 20.0 * math.log10(arms + 1e-12), peak_db
+
+
+def measure_category_loudness_db(samples: np.ndarray, sr: int, cat: str) -> tuple[float, float]:
+    """Dispatch loudness measurement by category (unweighted sub RMS for `force_sub`, K-weighted otherwise)."""
+    if cat in SUB_BASS_CATEGORIES:
+        return measure_sub_active_loudness_db(samples, sr)
+    return measure_k_active_loudness_db(samples, sr)
+
+
 def soft_knee_limit(samples: np.ndarray, knee_start_lin: float, ceiling_lin: float) -> np.ndarray:
     """Transparent odd-symmetric tanh soft-knee peak limiter (zero phase shift, loop-boundary safe)."""
     a = np.abs(samples)
@@ -300,41 +379,53 @@ def write_wav_float(path: Path, samples: np.ndarray, sr: int, ch: int, sw: int) 
 def normalize_file(path: Path, check_only: bool = False) -> tuple[str, float, float, float, float]:
     cat = classify_wav(path.stem)
     target_db = CATEGORY_TARGETS_DB[cat]
+    is_sub = cat in SUB_BASS_CATEGORIES
     samples, sr, ch, sw = read_wav_float(path)
-    before_db, before_pk = measure_k_active_loudness_db(samples, sr)
+    before_db, before_pk = measure_category_loudness_db(samples, sr, cat)
 
     if check_only:
         return cat, target_db, before_db, before_db, before_pk
 
-    knee_lin = 10.0 ** (SOFT_KNEE_START_DB / 20.0)
-    ceil_lin = 10.0 ** (PEAK_CEILING_DB / 20.0)
+    knee_db = SUB_SOFT_KNEE_START_DB if is_sub else SOFT_KNEE_START_DB
+    ceil_db = SUB_PEAK_CEILING_DB if is_sub else PEAK_CEILING_DB
+    max_boost = SUB_MAX_BOOST_DB if is_sub else MAX_BOOST_DB
+    knee_lin = 10.0 ** (knee_db / 20.0)
+    ceil_lin = 10.0 ** (ceil_db / 20.0)
 
     # Always enforce soft-knee ceiling even when initial loudness already sits near target.
     cur = soft_knee_limit(samples, knee_lin, ceil_lin)
     total_gain_db = 0.0
-    for _ in range(3):
-        cur_db, _ = measure_k_active_loudness_db(cur, sr)
+    for _ in range(4):
+        cur_db, _ = measure_category_loudness_db(cur, sr, cat)
         delta_db = target_db - cur_db
-        if abs(delta_db) < 0.06:
+        if abs(delta_db) < 0.05:
             break
-        delta_db = max(MAX_CUT_DB - total_gain_db, min(MAX_BOOST_DB - total_gain_db, delta_db))
+        delta_db = max(MAX_CUT_DB - total_gain_db, min(max_boost - total_gain_db, delta_db))
         if abs(delta_db) < 0.02:
             break
         total_gain_db += delta_db
         cur = samples * (10.0 ** (total_gain_db / 20.0))
         cur = soft_knee_limit(cur, knee_lin, ceil_lin)
 
-    after_db, after_pk = measure_k_active_loudness_db(cur, sr)
+    after_db, after_pk = measure_category_loudness_db(cur, sr, cat)
     write_wav_float(path, cur, sr, ch, sw)
     return cat, target_db, before_db, after_db, after_pk
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Perceptual K-weighted WAV loudness master for Order 66.")
+    parser = argparse.ArgumentParser(description="Perceptual K-weighted & sub-bass WAV loudness master for Order 66.")
     parser.add_argument("--check", action="store_true", help="Audit loudness without modifying files.")
+    parser.add_argument("--only", nargs="*", help="Optional subset of WAV stems (or filenames) to process.")
     args = parser.parse_args()
 
     wavs = sorted(AUDIO_DIR.glob("*.wav"))
+    if args.only:
+        wanted = {Path(item).stem for item in args.only}
+        wavs = [p for p in wavs if p.stem in wanted]
+        missing = sorted(wanted - {p.stem for p in wavs})
+        if missing:
+            print(f"ERROR: Requested WAV(s) not found in {AUDIO_DIR}: {missing}")
+            return 1
     if not wavs:
         print(f"ERROR: No WAV files found in {AUDIO_DIR}")
         return 1
@@ -349,8 +440,9 @@ def main() -> int:
         max_err = max(max_err, err)
         max_pk = max(max_pk, a_pk)
         per_cat.setdefault(cat, []).append((p.name, a_db, a_pk))
-        if abs(a_db - b_db) >= 1.5 or err >= 0.45:
-            print(f"  [{cat:16s}] {p.name:34s} {b_db:+6.1f} -> {a_db:+6.1f} dB (tgt {tgt:+5.1f}, pk {a_pk:+5.1f} dB)")
+        if abs(a_db - b_db) >= 1.5 or err >= 0.45 or args.only:
+            meter = "SUB" if cat in SUB_BASS_CATEGORIES else "K  "
+            print(f"  [{cat:16s}|{meter}] {p.name:30s} {b_db:+6.1f} -> {a_db:+6.1f} dB (tgt {tgt:+5.1f}, pk {a_pk:+5.1f} dB)")
 
     print("\n--- Per-Category Summary ---")
     for cat, items in sorted(per_cat.items()):
@@ -358,7 +450,8 @@ def main() -> int:
         pks = [v[2] for v in items]
         tgt = CATEGORY_TARGETS_DB[cat]
         spread = max(vals) - min(vals)
-        print(f"  {cat:16s} ({len(items):2d} files): target={tgt:+5.1f} dB | actual=[{min(vals):+5.1f} .. {max(vals):+5.1f}] (spread {spread:.2f} dB) | max_pk={max(pks):+5.1f} dB")
+        meter = "SUB" if cat in SUB_BASS_CATEGORIES else "K  "
+        print(f"  {cat:16s} [{meter}] ({len(items):2d} files): target={tgt:+5.1f} dB | actual=[{min(vals):+5.1f} .. {max(vals):+5.1f}] (spread {spread:.2f} dB) | max_pk={max(pks):+5.1f} dB")
 
     print(f"\nMax target deviation: {max_err:.2f} dB | Max true peak: {max_pk:+.2f} dBFS")
     if args.check and (max_err > 0.65 or max_pk > -1.0):

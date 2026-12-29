@@ -1,20 +1,20 @@
 class_name HitReactionModifier
 extends SkeletonModifier3D
-## Physics-driven directional hit-reaction SkeletonModifier3D (v1.25.0).
+## Physics-driven directional hit-reaction SkeletonModifier3D (v2.0.0).
 ##
-## Drives 4 coupled second-order spring-damper chains directly over live animation:
+## Drives 4 coupled zero-GC in-place second-order spring-damper chains directly over live animation:
 ##   1. Progressive Spine S-curve (`Spine` -> `Spine1` -> `Spine2`) whipping & twisting along
 ##      the EXACT 3D slash / knockback vector.
 ##   2. Inertial Head/Neck whiplash (`Neck` + `Head`) lagging behind torso recoil and snapping
 ##      violently on helmet/upper-chest strikes.
 ##   3. Struck-side & off-side Arm guard-break flail (`LeftArm`/`LeftForeArm`, `RightArm`/`RightForeArm`)
-##      that knocks the trooper's blaster visibly off-line while PistolStanceModifier keeps the
-##      rifle firmly gripped without torso clipping.
+##      that knocks the character's weapon visibly off-line.
 ##   4. Weighty Hips vertical buckle + knee flex (`Hips`, `LeftUpLeg`/`LeftLeg`, `RightUpLeg`/`RightLeg`)
-##      so the trooper visibly fights to stay upright on every slash, heavy cleave, stab, or bash.
+##      so Troopers and Jedi visibly fight to stay upright on every slash, armor crack, parry, or guard-break.
+##   5. Continuous Synapse Telekinetic Force-Crush inward-crumpling chest/shoulder/head spasm scaled
+##      by live `crush_progress`, plus crisp hitstop peak-pose freeze while `owner_body.hitstop_timer > 0.0`.
 ##
-## Mount BEFORE PistolStanceModifier on Skeleton3D so arm-torso clearance and two-hand weapon sync
-## run cleanly on top of the staggered pose.
+## Mount BEFORE PistolStanceModifier (Trooper) and BEFORE RobeClothModifier (Jedi) on Skeleton3D.
 
 const SPINE_STIFFNESS := 128.0
 const SPINE_DAMPING := 14.2
@@ -27,6 +27,9 @@ const HIPS_DAMPING := 14.6
 
 const COMBO_WINDOW_SEC := 0.90
 const SLEEP_EPS := 0.0025
+
+var owner_body: Node3D = null
+var _owner_resolved: bool = false
 
 # Coupled spring states in canonical Skeleton3D space (+X = Left, +Y = Up, +Z = Forward).
 # Euler angles (radians): x = pitch (+ forward / - backward), y = yaw (+ turn left / - turn right), z = roll (+ lean right / - lean left).
@@ -45,6 +48,26 @@ var _hips_shift_vel: Vector2 = Vector2.ZERO
 var _knee_l: float = 0.0
 var _knee_r: float = 0.0
 
+# Per-kind dynamic spring profile & peak-stagger hold window (v2.0.0)
+var _cur_spine_k: float = SPINE_STIFFNESS
+var _cur_spine_c: float = SPINE_DAMPING
+var _cur_head_k: float = HEAD_STIFFNESS
+var _cur_head_c: float = HEAD_DAMPING
+var _cur_arm_k: float = ARM_STIFFNESS
+var _cur_arm_c: float = ARM_DAMPING
+var _cur_hips_k: float = HIPS_STIFFNESS
+var _cur_hips_c: float = HIPS_DAMPING
+var _hold_timer: float = 0.0
+var _hitstop_frozen: bool = false
+
+# Continuous Synapse Telekinetic Force-Crush spasm state (v2.0.0)
+var _force_crush_explicit_active: bool = false
+var _force_crush_explicit_progress: float = 0.0
+var _force_crush_impulse_timer: float = 0.0
+var _force_crush_impulse_progress: float = 0.0
+var _cur_crush_blend: float = 0.0
+var _crush_phase: float = 0.0
+
 var _active_react: bool = false
 var _combo_count: int = 0
 var _combo_timer: float = 0.0
@@ -60,14 +83,84 @@ var _spine1_idx: int = -1
 var _spine2_idx: int = -1
 var _neck_idx: int = -1
 var _head_idx: int = -1
+var _l_shoulder_idx: int = -1
 var _l_arm_idx: int = -1
 var _l_forearm_idx: int = -1
+var _r_shoulder_idx: int = -1
 var _r_arm_idx: int = -1
 var _r_forearm_idx: int = -1
 var _l_upleg_idx: int = -1
 var _l_leg_idx: int = -1
 var _r_upleg_idx: int = -1
 var _r_leg_idx: int = -1
+
+
+func setup(body: Node3D) -> void:
+	owner_body = body
+	_owner_resolved = body != null
+
+
+func _resolve_owner_body() -> Node3D:
+	if owner_body != null and is_instance_valid(owner_body):
+		return owner_body
+	if _owner_resolved:
+		owner_body = null
+		return null
+	_owner_resolved = true
+	var cur: Node = get_parent()
+	var hops := 0
+	while cur != null and hops < 10:
+		if cur is CharacterBody3D:
+			owner_body = cur as Node3D
+			return owner_body
+		cur = cur.get_parent()
+		hops += 1
+	return null
+
+
+func _is_owner_in_hitstop() -> bool:
+	var body := _resolve_owner_body()
+	if body == null:
+		return false
+	if body.has_method("is_in_hitstop") and body.call("is_in_hitstop") == true:
+		return true
+	var ht_pub: Variant = body.get("hitstop_timer")
+	if (ht_pub is float or ht_pub is int) and float(ht_pub) > 0.0:
+		return true
+	var ht_priv: Variant = body.get("_hitstop_timer")
+	if (ht_priv is float or ht_priv is int) and float(ht_priv) > 0.0:
+		return true
+	return false
+
+
+func _read_owner_force_crush_progress() -> float:
+	var body := _resolve_owner_body()
+	if body == null:
+		return 0.0
+	if body.get("_force_crush_active") == true:
+		var prog_v: Variant = body.get("_force_crush_progress")
+		if prog_v is float or prog_v is int:
+			return clampf(float(prog_v), 0.0, 1.0)
+	if body.get("force_crush_active") == true:
+		var prog_pub: Variant = body.get("crush_progress")
+		if prog_pub is float or prog_pub is int:
+			return clampf(float(prog_pub), 0.0, 1.0)
+	return 0.0
+
+
+## Continuously drives Synapse Telekinetic Force-Crush inward-crumpling spasm scaled by crush_progress [0..1].
+func set_force_crush(p_active: bool, crush_progress: float = 0.0) -> void:
+	_force_crush_explicit_active = p_active and crush_progress > 0.01
+	_force_crush_explicit_progress = clampf(crush_progress, 0.0, 1.0) if _force_crush_explicit_active else 0.0
+	if _force_crush_explicit_active:
+		_last_hit_kind = "force_crush"
+		active = true
+		influence = 1.0
+
+
+## Alias matching Audit #10 naming (`set_force_spasm`).
+func set_force_spasm(p_active: bool, crush_ratio: float = 0.0) -> void:
+	set_force_crush(p_active, crush_ratio)
 
 
 func _cache_bones(skel: Skeleton3D) -> void:
@@ -81,8 +174,10 @@ func _cache_bones(skel: Skeleton3D) -> void:
 	_spine2_idx = skel.find_bone("Spine2")
 	_neck_idx = skel.find_bone("Neck")
 	_head_idx = skel.find_bone("Head")
+	_l_shoulder_idx = skel.find_bone("LeftShoulder")
 	_l_arm_idx = skel.find_bone("LeftArm")
 	_l_forearm_idx = skel.find_bone("LeftForeArm")
+	_r_shoulder_idx = skel.find_bone("RightShoulder")
 	_r_arm_idx = skel.find_bone("RightArm")
 	_r_forearm_idx = skel.find_bone("RightForeArm")
 	_l_upleg_idx = skel.find_bone("LeftUpLeg")
@@ -91,8 +186,21 @@ func _cache_bones(skel: Skeleton3D) -> void:
 	_r_leg_idx = skel.find_bone("RightLeg")
 
 
+func _set_spring_profile(sk: float, sc: float, hk: float, hc: float, ak: float, ac: float, hpk: float, hpc: float, hold_sec: float = 0.0) -> void:
+	_cur_spine_k = sk
+	_cur_spine_c = sc
+	_cur_head_k = hk
+	_cur_head_c = hc
+	_cur_arm_k = ak
+	_cur_arm_c = ac
+	_cur_hips_k = hpk
+	_cur_hips_c = hpc
+	_hold_timer = maxf(_hold_timer, hold_sec)
+
+
 ## Injects an immediate directional impact impulse from world-space strike data.
-## `kind`: "light", "combo_finisher", "heavy", "stab", "melee", "headshot", "deflect", "blaster".
+## Supported `kind`: "light", "combo_finisher", "heavy", "stab", "melee", "headshot", "deflect",
+## "blaster", "armor_hit", "armor_break", "parry_recoil", "guard_break", "force_crush".
 func apply_hit_impulse(
 	owner_node: Node3D,
 	world_hit_pos: Vector3,
@@ -104,10 +212,27 @@ func apply_hit_impulse(
 	var skel := get_skeleton()
 	if skel == null or owner_node == null or not is_instance_valid(owner_node):
 		return
+	owner_body = owner_node
+	_owner_resolved = true
 	_cache_bones(skel)
 
+	# Smart kind refinement for live Wave B callers passing generic "blaster" / "heavy" alongside CharacterBase state
+	var eff_kind: String = kind
+	if eff_kind == "blaster":
+		var lhk_v: Variant = owner_node.get("last_hit_kind")
+		if lhk_v is String:
+			var lhk_s: String = String(lhk_v)
+			if lhk_s == "armor_break":
+				eff_kind = "armor_break"
+			elif lhk_s == "armor":
+				eff_kind = "armor_hit"
+	elif eff_kind == "heavy":
+		var lhk_v2: Variant = owner_node.get("last_hit_kind")
+		if lhk_v2 is String and String(lhk_v2) == "guard_break" and owner_node.get("is_guard_broken") == true:
+			eff_kind = "guard_break"
+
 	# Combo stacking: repeated hits within COMBO_WINDOW_SEC escalate stagger dramatism!
-	if _combo_timer > 0.0 and kind in ["light", "combo_finisher", "heavy", "melee"]:
+	if _combo_timer > 0.0 and eff_kind in ["light", "combo_finisher", "heavy", "melee", "armor_hit", "armor_break", "parry_recoil"]:
 		_combo_count = mini(_combo_count + 1, 4)
 	else:
 		_combo_count = 1
@@ -124,7 +249,7 @@ func apply_hit_impulse(
 	# Determine anatomical hit zone from local hit coordinates
 	var zone := _classify_hit_zone(hit_loc)
 	_last_hit_zone = zone
-	_last_hit_kind = kind
+	_last_hit_kind = eff_kind
 
 	# Compute push direction in Skeleton3D space (+Z forward, -Z backward, +X left, -X right)
 	var push_dir := kb_loc
@@ -143,28 +268,54 @@ func apply_hit_impulse(
 		else:
 			sweep_x = 0.75 if (_combo_count % 2 == 1) else -0.75
 
-	# Strength scaling by hit kind & damage
+	# Strength & spring-profile selection by hit kind & damage
 	var dmg_scale := clampf(damage / 34.0, 0.55, 1.65)
 	var strength := 1.0
-	match kind:
+	match eff_kind:
+		"guard_break":
+			strength = 1.55
+			_set_spring_profile(58.0, 10.8, 66.0, 10.2, 54.0, 10.0, 72.0, 11.4, 0.22)
+		"armor_break":
+			strength = 1.45
+			_set_spring_profile(72.0, 11.8, 76.0, 10.6, 68.0, 11.0, 80.0, 12.0, 0.14)
+		"parry_recoil":
+			strength = 1.32
+			_set_spring_profile(86.0, 12.6, 92.0, 11.2, 78.0, 11.8, 98.0, 13.0, 0.09)
+		"armor_hit":
+			strength = 0.68
+			_set_spring_profile(215.0, 20.5, 165.0, 16.0, 195.0, 19.0, 190.0, 18.5, 0.0)
+		"force_crush":
+			strength = 0.95
+			_set_spring_profile(145.0, 15.0, 130.0, 12.5, 120.0, 13.5, 135.0, 15.0, 0.0)
+			_force_crush_impulse_timer = 0.24
+			_force_crush_impulse_progress = maxf(_force_crush_impulse_progress, clampf(damage / 50.0, 0.28, 1.0))
 		"heavy":
 			strength = 1.55
+			_set_spring_profile(SPINE_STIFFNESS, SPINE_DAMPING, HEAD_STIFFNESS, HEAD_DAMPING, ARM_STIFFNESS, ARM_DAMPING, HIPS_STIFFNESS, HIPS_DAMPING, 0.0)
 		"combo_finisher":
 			strength = 1.42
+			_set_spring_profile(SPINE_STIFFNESS, SPINE_DAMPING, HEAD_STIFFNESS, HEAD_DAMPING, ARM_STIFFNESS, ARM_DAMPING, HIPS_STIFFNESS, HIPS_DAMPING, 0.0)
 		"stab":
 			strength = 1.38
+			_set_spring_profile(98.0, 13.0, 96.0, 11.0, 105.0, 13.0, 110.0, 13.8, 0.05)
 		"melee":
 			strength = 1.25
+			_set_spring_profile(SPINE_STIFFNESS, SPINE_DAMPING, HEAD_STIFFNESS, HEAD_DAMPING, ARM_STIFFNESS, ARM_DAMPING, HIPS_STIFFNESS, HIPS_DAMPING, 0.0)
 		"light":
 			strength = 1.12
+			_set_spring_profile(SPINE_STIFFNESS, SPINE_DAMPING, HEAD_STIFFNESS, HEAD_DAMPING, ARM_STIFFNESS, ARM_DAMPING, HIPS_STIFFNESS, HIPS_DAMPING, 0.0)
 		"deflect":
 			strength = 0.82
+			_set_spring_profile(168.0, 17.5, 140.0, 14.0, 155.0, 16.5, 160.0, 16.8, 0.0)
 		"headshot":
 			strength = 0.78
+			_set_spring_profile(160.0, 16.5, 115.0, 12.0, 145.0, 15.5, 150.0, 16.0, 0.0)
 		"blaster":
 			strength = 0.42
+			_set_spring_profile(185.0, 18.5, 150.0, 15.0, 170.0, 17.5, 170.0, 17.5, 0.0)
 		_:
 			strength = 0.85
+			_set_spring_profile(SPINE_STIFFNESS, SPINE_DAMPING, HEAD_STIFFNESS, HEAD_DAMPING, ARM_STIFFNESS, ARM_DAMPING, HIPS_STIFFNESS, HIPS_DAMPING, 0.0)
 	strength *= combo_mult * lerpf(0.85, 1.18, clampf((dmg_scale - 0.55) / 1.1, 0.0, 1.0))
 
 	# Front (+Z push means hit from behind -> pitch forward +X) vs Back (-Z push means hit from front -> snap backward -X)
@@ -180,7 +331,80 @@ func apply_hit_impulse(
 	var k_l := 0.0
 	var k_r := 0.0
 
-	match kind:
+	match eff_kind:
+		"armor_hit":
+			# Sharp tight plastoid chest/shoulder pop with crisp high-stiffness snap-back!
+			add_torso_vel = Vector3(
+				deg_to_rad(185.0) * pitch_dir * strength,
+				deg_to_rad(235.0) * clampf(sweep_x, -1.0, 1.0) * strength,
+				deg_to_rad(-115.0) * clampf(sweep_x, -1.0, 1.0) * strength
+			)
+			add_head_vel = Vector3(deg_to_rad(210.0) * pitch_dir * strength, deg_to_rad(195.0) * sweep_x * strength, deg_to_rad(-105.0) * sweep_x * strength)
+			if zone == "arm_l" or zone == "chest_l":
+				add_arm_l = Vector3(deg_to_rad(-190.0), deg_to_rad(150.0), deg_to_rad(-240.0)) * strength
+			elif zone == "arm_r" or zone == "chest_r":
+				add_arm_r = Vector3(deg_to_rad(-190.0), deg_to_rad(-150.0), deg_to_rad(240.0)) * strength
+			else:
+				add_arm_r = Vector3(deg_to_rad(-120.0), deg_to_rad(-95.0), deg_to_rad(145.0)) * strength
+			add_hips_drop = -0.46 * strength
+			add_hips_shift = Vector2(push_dir.x, push_dir.z) * (0.55 * strength)
+			k_l = 0.14 * strength
+			k_r = 0.14 * strength
+		"armor_break":
+			# Division plastoid plate shatter: heavy staggered torso buckle + wide shoulder flare!
+			add_torso_vel = Vector3(
+				deg_to_rad(295.0) * strength,
+				deg_to_rad(345.0) * clampf(sweep_x, -1.0, 1.0) * strength,
+				deg_to_rad(-235.0) * clampf(sweep_x, -1.0, 1.0) * strength
+			)
+			add_head_vel = Vector3(deg_to_rad(-360.0) * strength, deg_to_rad(320.0) * sweep_x * strength, deg_to_rad(-190.0) * sweep_x * strength)
+			add_arm_l = Vector3(deg_to_rad(-255.0), deg_to_rad(245.0), deg_to_rad(-395.0)) * strength
+			add_arm_r = Vector3(deg_to_rad(-255.0), deg_to_rad(-245.0), deg_to_rad(395.0)) * strength
+			add_hips_drop = -1.95 * strength
+			add_hips_shift = Vector2(push_dir.x, push_dir.z) * (1.18 * strength)
+			k_l = 0.52 * strength
+			k_r = 0.48 * strength
+		"parry_recoil":
+			# Fallen Order crisp high-impact saber deflection kickback wrenching the attacker off-line!
+			add_torso_vel = Vector3(
+				deg_to_rad(-315.0) * strength,
+				deg_to_rad(395.0) * clampf(sweep_x, -1.0, 1.0) * strength,
+				deg_to_rad(-220.0) * clampf(sweep_x, -1.0, 1.0) * strength
+			)
+			add_head_vel = Vector3(deg_to_rad(-340.0) * strength, deg_to_rad(360.0) * sweep_x * strength, deg_to_rad(-190.0) * sweep_x * strength)
+			add_arm_r = Vector3(deg_to_rad(-320.0), deg_to_rad(-270.0), deg_to_rad(385.0)) * strength
+			add_arm_l = Vector3(deg_to_rad(-225.0), deg_to_rad(195.0), deg_to_rad(-290.0)) * strength
+			add_hips_drop = -1.25 * strength
+			add_hips_shift = Vector2(push_dir.x, push_dir.z) * (1.15 * strength)
+			k_l = 0.36 * strength
+			k_r = 0.30 * strength
+		"guard_break":
+			# Fallen Order wide staggered open-chest recoil held briefly so the riposte opening reads unmistakably!
+			add_torso_vel = Vector3(
+				deg_to_rad(-365.0) * strength,
+				deg_to_rad(285.0) * clampf(sweep_x, -1.0, 1.0) * strength,
+				deg_to_rad(-195.0) * clampf(sweep_x, -1.0, 1.0) * strength
+			)
+			add_head_vel = Vector3(deg_to_rad(-415.0) * strength, deg_to_rad(260.0) * sweep_x * strength, deg_to_rad(-175.0) * sweep_x * strength)
+			add_arm_l = Vector3(deg_to_rad(-245.0), deg_to_rad(315.0), deg_to_rad(-440.0)) * strength
+			add_arm_r = Vector3(deg_to_rad(-265.0), deg_to_rad(-315.0), deg_to_rad(440.0)) * strength
+			add_hips_drop = -1.80 * strength
+			add_hips_shift = Vector2(push_dir.x, push_dir.z) * (1.35 * strength)
+			k_l = 0.50 * strength
+			k_r = 0.44 * strength
+		"force_crush":
+			# Synapse inward-crumpling chest/shoulder/head kinetic spasm impulse
+			add_torso_vel = Vector3(
+				deg_to_rad(250.0) * strength,
+				deg_to_rad(190.0) * clampf(sweep_x, -1.0, 1.0) * strength,
+				deg_to_rad(-140.0) * clampf(sweep_x, -1.0, 1.0) * strength
+			)
+			add_head_vel = Vector3(deg_to_rad(260.0) * strength, deg_to_rad(-210.0) * sweep_x * strength, deg_to_rad(145.0) * sweep_x * strength)
+			add_arm_l = Vector3(deg_to_rad(210.0), deg_to_rad(-190.0), deg_to_rad(235.0)) * strength
+			add_arm_r = Vector3(deg_to_rad(210.0), deg_to_rad(190.0), deg_to_rad(-235.0)) * strength
+			add_hips_drop = -0.75 * strength
+			k_l = 0.28 * strength
+			k_r = 0.28 * strength
 		"heavy":
 			# Crushing downward cleave: violent forward crunch + twist along cut + deep knee buckle!
 			add_torso_vel = Vector3(
@@ -292,17 +516,18 @@ func apply_hit_impulse(
 		"arm_r", "chest_r":
 			add_arm_r *= 1.25
 
-	# Inject angular velocities + instant 1-frame snap impulse so Frame 1 after hitstop already shows impact deformation!
+	# Inject angular velocities + instant 1-frame snap impulse so Frame 1 during/after hitstop already shows peak impact deformation!
+	var snap_t := 0.028 if (eff_kind == "guard_break" or eff_kind == "armor_break") else 0.022
 	_torso_vel += add_torso_vel
-	_torso_ang += add_torso_vel * 0.022
+	_torso_ang += add_torso_vel * snap_t
 	_head_vel += add_head_vel
-	_head_ang += add_head_vel * 0.016
+	_head_ang += add_head_vel * 0.018
 	_arm_l_vel += add_arm_l
-	_arm_l_ang += add_arm_l * 0.020
+	_arm_l_ang += add_arm_l * snap_t
 	_arm_r_vel += add_arm_r
-	_arm_r_ang += add_arm_r * 0.020
+	_arm_r_ang += add_arm_r * snap_t
 	_hips_drop_vel += add_hips_drop
-	_hips_drop += add_hips_drop * 0.018
+	_hips_drop += add_hips_drop * 0.020
 	_hips_shift_vel += add_hips_shift
 	_knee_l = clampf(_knee_l + k_l, 0.0, 0.78)
 	_knee_r = clampf(_knee_r + k_r, 0.0, 0.78)
@@ -328,26 +553,41 @@ func reset_reaction() -> void:
 	_hips_shift_vel = Vector2.ZERO
 	_knee_l = 0.0
 	_knee_r = 0.0
+	_cur_spine_k = SPINE_STIFFNESS
+	_cur_spine_c = SPINE_DAMPING
+	_cur_head_k = HEAD_STIFFNESS
+	_cur_head_c = HEAD_DAMPING
+	_cur_arm_k = ARM_STIFFNESS
+	_cur_arm_c = ARM_DAMPING
+	_cur_hips_k = HIPS_STIFFNESS
+	_cur_hips_c = HIPS_DAMPING
+	_hold_timer = 0.0
+	_hitstop_frozen = false
+	_force_crush_explicit_active = false
+	_force_crush_explicit_progress = 0.0
+	_force_crush_impulse_timer = 0.0
+	_force_crush_impulse_progress = 0.0
+	_cur_crush_blend = 0.0
 	_combo_count = 0
 	_combo_timer = 0.0
 	_active_react = false
 
 
 func is_reacting() -> bool:
-	return _active_react
+	return _active_react or _cur_crush_blend > 0.01
 
 
 ## Normalized [0..1] severity of the active hit reaction (used by TrooperController to relax aim stance).
 func get_reaction_intensity() -> float:
-	if not _active_react:
+	if not _active_react and _cur_crush_blend <= 0.01:
 		return 0.0
 	var ang_mag := _torso_ang.length() + _head_ang.length() * 0.45 + absf(_hips_drop) * 4.0
-	return clampf(ang_mag / 0.85, 0.0, 1.0)
+	return clampf(maxf(ang_mag / 0.85, _cur_crush_blend), 0.0, 1.0)
 
 
 func get_debug_telemetry() -> Dictionary:
 	return {
-		"active": _active_react,
+		"active": is_reacting(),
 		"torso_deg": Vector3(rad_to_deg(_torso_ang.x), rad_to_deg(_torso_ang.y), rad_to_deg(_torso_ang.z)),
 		"head_deg": Vector3(rad_to_deg(_head_ang.x), rad_to_deg(_head_ang.y), rad_to_deg(_head_ang.z)),
 		"hips_drop_m": _hips_drop,
@@ -356,6 +596,9 @@ func get_debug_telemetry() -> Dictionary:
 		"combo_count": _combo_count,
 		"last_zone": _last_hit_zone,
 		"last_kind": _last_hit_kind,
+		"hitstop_frozen": _hitstop_frozen,
+		"hold_timer": _hold_timer,
+		"force_crush_progress": _cur_crush_blend,
 	}
 
 
@@ -402,120 +645,258 @@ func _clamp_state() -> void:
 	_hips_shift = Vector2(clampf(_hips_shift.x, -0.12, 0.12), clampf(_hips_shift.y, -0.14, 0.12))
 
 
-func _step_spring_v3(pos: Vector3, vel: Vector3, k: float, c: float, dt: float) -> Array:
-	var acc := -k * pos - c * vel
-	var new_vel := vel + acc * dt
-	var new_pos := pos + new_vel * dt
-	return [new_pos, new_vel]
+func _integrate_springs_in_place(dt: float) -> void:
+	# Strictly zero-GC IN-PLACE semi-implicit Euler integration (zero Array allocations per frame!).
+	# Sub-step once on slower frames so stiff "armor_hit" pops remain 100% crisp and unconditionally stable.
+	var steps: int = 2 if dt > 0.017 else 1
+	var sub_dt: float = dt / float(steps)
+	for _s in steps:
+		if _hold_timer > 0.0:
+			# Peak-stagger hold window ("guard_break" / "armor_break"): let outward momentum settle into peak
+			# without pulling the chest shut until the vulnerability window releases!
+			_hold_timer = maxf(0.0, _hold_timer - sub_dt)
+			var hold_damp := exp(-11.5 * sub_dt)
+			_torso_ang += _torso_vel * (sub_dt * 0.40)
+			_torso_vel *= hold_damp
+			_head_ang += _head_vel * (sub_dt * 0.35)
+			_head_vel *= hold_damp
+			_arm_l_ang += _arm_l_vel * (sub_dt * 0.42)
+			_arm_l_vel *= hold_damp
+			_arm_r_ang += _arm_r_vel * (sub_dt * 0.42)
+			_arm_r_vel *= hold_damp
+			_hips_drop += _hips_drop_vel * (sub_dt * 0.35)
+			_hips_drop_vel *= hold_damp
+			_hips_shift += _hips_shift_vel * (sub_dt * 0.35)
+			_hips_shift_vel *= hold_damp
+		else:
+			var prev_t_vel := _torso_vel
+			var t_acc := -_cur_spine_k * _torso_ang - _cur_spine_c * _torso_vel
+			_torso_vel += t_acc * sub_dt
+			_torso_ang += _torso_vel * sub_dt
+
+			# Inertial coupling: abrupt torso whip induces lagged head whiplash
+			var torso_acc := (_torso_vel - prev_t_vel) / maxf(sub_dt, 0.001)
+			_head_vel += (-torso_acc * 0.12).limit_length(12.0) * sub_dt
+
+			var h_acc := -_cur_head_k * _head_ang - _cur_head_c * _head_vel
+			_head_vel += h_acc * sub_dt
+			_head_ang += _head_vel * sub_dt
+
+			var al_acc := -_cur_arm_k * _arm_l_ang - _cur_arm_c * _arm_l_vel
+			_arm_l_vel += al_acc * sub_dt
+			_arm_l_ang += _arm_l_vel * sub_dt
+
+			var ar_acc := -_cur_arm_k * _arm_r_ang - _cur_arm_c * _arm_r_vel
+			_arm_r_vel += ar_acc * sub_dt
+			_arm_r_ang += _arm_r_vel * sub_dt
+
+			var hd_acc := -_cur_hips_k * _hips_drop - _cur_hips_c * _hips_drop_vel
+			_hips_drop_vel += hd_acc * sub_dt
+			_hips_drop += _hips_drop_vel * sub_dt
+
+			var hs_acc := -_cur_hips_k * _hips_shift - _cur_hips_c * _hips_shift_vel
+			_hips_shift_vel += hs_acc * sub_dt
+			_hips_shift += _hips_shift_vel * sub_dt
+
+			var knee_decay := 1.0 - exp(-8.5 * sub_dt)
+			_knee_l = lerpf(_knee_l, 0.0, knee_decay)
+			_knee_r = lerpf(_knee_r, 0.0, knee_decay)
+	_clamp_state()
+
+
+func _apply_force_crush_spasm(skel: Skeleton3D, p: float) -> void:
+	# Continuous Synapse Telekinetic Force-Crush trembling inward-crumpling chest/shoulder/head spasm!
+	var trem_a := sin(_crush_phase * TAU) * p
+	var trem_b := cos(_crush_phase * 1.37 * TAU + 0.8) * p
+	var writhe := sin(_crush_phase * 0.29 * TAU) * p
+	var curl_x := deg_to_rad(18.0) * p
+	if _hips_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(
+			deg_to_rad(7.0) * p + deg_to_rad(2.5) * trem_b,
+			deg_to_rad(8.0) * writhe,
+			deg_to_rad(6.0) * writhe
+		)))
+	if _spine_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(
+			curl_x * 0.85 + deg_to_rad(4.2) * trem_a,
+			deg_to_rad(10.0) * writhe + deg_to_rad(3.8) * trem_b,
+			deg_to_rad(-8.5) * writhe + deg_to_rad(3.2) * trem_a
+		)))
+	if _spine1_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(
+			curl_x * 1.15 + deg_to_rad(5.0) * trem_b,
+			deg_to_rad(-9.0) * writhe + deg_to_rad(4.5) * trem_a,
+			deg_to_rad(7.5) * writhe + deg_to_rad(4.0) * trem_b
+		)))
+	if _spine2_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(
+			curl_x * 1.05 + deg_to_rad(5.4) * trem_a,
+			deg_to_rad(7.5) * writhe + deg_to_rad(4.8) * trem_b,
+			deg_to_rad(-6.5) * writhe
+		)))
+	# Shoulders & arms collapse inward trembling tightly around the crushed ribcage
+	if _l_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(deg_to_rad(17.0) * p + deg_to_rad(4.5) * trem_a, deg_to_rad(-12.0) * p, deg_to_rad(16.0) * p)))
+	if _r_shoulder_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(deg_to_rad(17.0) * p + deg_to_rad(4.5) * trem_b, deg_to_rad(12.0) * p, deg_to_rad(-16.0) * p)))
+	if _l_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(
+			deg_to_rad(24.0) * p + deg_to_rad(8.5) * trem_b,
+			deg_to_rad(-24.0) * p + deg_to_rad(6.0) * trem_a,
+			deg_to_rad(22.0) * p + deg_to_rad(7.0) * trem_a
+		)))
+	if _r_arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(
+			deg_to_rad(24.0) * p + deg_to_rad(8.5) * trem_a,
+			deg_to_rad(24.0) * p - deg_to_rad(6.0) * trem_b,
+			deg_to_rad(-22.0) * p - deg_to_rad(7.0) * trem_b
+		)))
+	if _l_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(deg_to_rad(-34.0) * p + deg_to_rad(7.0) * trem_a, deg_to_rad(-14.0) * p, 0.0)))
+	if _r_forearm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(deg_to_rad(-34.0) * p + deg_to_rad(7.0) * trem_b, deg_to_rad(14.0) * p, 0.0)))
+	# Agonized head & neck spasm tremor
+	if _neck_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(deg_to_rad(14.0) * p + deg_to_rad(7.5) * trem_b, deg_to_rad(12.0) * writhe, deg_to_rad(9.0) * trem_a)))
+	if _head_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(deg_to_rad(12.0) * p + deg_to_rad(9.5) * trem_a, deg_to_rad(-14.0) * writhe + deg_to_rad(8.0) * trem_b, deg_to_rad(-10.0) * trem_b)))
+	# Suspended fetal leg curl while held aloft in Force Crush
+	if _l_upleg_idx >= 0 and _l_leg_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _l_upleg_idx, _euler_to_quat(Vector3(deg_to_rad(-20.0) * p + deg_to_rad(4.0) * trem_a, 0.0, deg_to_rad(6.0) * p)))
+		_apply_skel_space_delta_rot(skel, _l_leg_idx, _euler_to_quat(Vector3(deg_to_rad(34.0) * p, 0.0, 0.0)))
+	if _r_upleg_idx >= 0 and _r_leg_idx >= 0:
+		_apply_skel_space_delta_rot(skel, _r_upleg_idx, _euler_to_quat(Vector3(deg_to_rad(-18.0) * p + deg_to_rad(4.0) * trem_b, 0.0, deg_to_rad(-6.0) * p)))
+		_apply_skel_space_delta_rot(skel, _r_leg_idx, _euler_to_quat(Vector3(deg_to_rad(32.0) * p, 0.0, 0.0)))
 
 
 func _process_modification_with_delta(delta: float) -> void:
-	if _combo_timer > 0.0:
+	var owner := _resolve_owner_body()
+	if owner != null and owner.has_method("is_ragdoll_active") and owner.call("is_ragdoll_active") == true:
+		if _active_react or _cur_crush_blend > 0.0:
+			reset_reaction()
+		return
+
+	var dt := clampf(delta, 0.0, 0.033)
+	var in_hitstop: bool = _is_owner_in_hitstop()
+	_hitstop_frozen = in_hitstop
+
+	# Sync continuous Force-Crush target (explicit API, impulse decay, or live CharacterBase._force_crush_progress)
+	if not in_hitstop and _force_crush_impulse_timer > 0.0:
+		_force_crush_impulse_timer = maxf(0.0, _force_crush_impulse_timer - dt)
+		if _force_crush_impulse_timer <= 0.0:
+			_force_crush_impulse_progress = 0.0
+	var owner_crush_p: float = _read_owner_force_crush_progress()
+	var target_crush_p: float = maxf(
+		owner_crush_p,
+		maxf(_force_crush_explicit_progress if _force_crush_explicit_active else 0.0, _force_crush_impulse_progress)
+	)
+	if not in_hitstop:
+		var k_crush := 1.0 - exp((-16.0 if target_crush_p > _cur_crush_blend else -9.0) * dt) if dt > 0.0 else 1.0
+		_cur_crush_blend = lerpf(_cur_crush_blend, target_crush_p, k_crush)
+		if _cur_crush_blend < 0.004 and target_crush_p <= 0.004:
+			_cur_crush_blend = 0.0
+		elif _cur_crush_blend > 0.004:
+			_crush_phase += dt * lerpf(15.0, 32.0, _cur_crush_blend)
+			if _crush_phase > 1000.0:
+				_crush_phase = fmod(_crush_phase, 100.0)
+
+	if not in_hitstop and _combo_timer > 0.0:
 		_combo_timer = maxf(0.0, _combo_timer - maxf(delta, 0.0))
 		if _combo_timer <= 0.0:
 			_combo_count = 0
-	if not _active_react:
+
+	if not _active_react and _cur_crush_blend <= 0.004:
 		return
 	var skel := get_skeleton()
 	if skel == null:
 		return
 	_cache_bones(skel)
 
-	# Integrate coupled spring-damper chains (clamped dt for rock-solid stability at any FPS / hitstop resume)
-	var dt := clampf(delta, 0.0, 0.033)
-	if dt > 0.0:
-		var t_res := _step_spring_v3(_torso_ang, _torso_vel, SPINE_STIFFNESS, SPINE_DAMPING, dt)
-		var prev_t_vel := _torso_vel
-		_torso_ang = t_res[0]
-		_torso_vel = t_res[1]
-		# Inertial coupling: abrupt torso whip induces lagged head whiplash
-		var torso_acc := (_torso_vel - prev_t_vel) / maxf(dt, 0.001)
-		_head_vel += (-torso_acc * 0.12).limit_length(12.0) * dt
+	# Freeze spring decay cleanly during 40-55 ms hitstop so impacts hold razor-sharp at peak pose!
+	if _active_react and not in_hitstop and dt > 0.0:
+		_integrate_springs_in_place(dt)
 
-		var h_res := _step_spring_v3(_head_ang, _head_vel, HEAD_STIFFNESS, HEAD_DAMPING, dt)
-		_head_ang = h_res[0]
-		_head_vel = h_res[1]
+	if _active_react:
+		_peak_torso_deg = maxf(_peak_torso_deg, rad_to_deg(_torso_ang.length()))
+		_peak_hips_drop = minf(_peak_hips_drop, _hips_drop)
 
-		var al_res := _step_spring_v3(_arm_l_ang, _arm_l_vel, ARM_STIFFNESS, ARM_DAMPING, dt)
-		_arm_l_ang = al_res[0]
-		_arm_l_vel = al_res[1]
+		# Check settle threshold (never sleep during hitstop freeze or peak-stagger hold!)
+		if not in_hitstop and _hold_timer <= 0.0:
+			var energy := _torso_ang.length() + _torso_vel.length() * 0.08 \
+				+ _head_ang.length() + _head_vel.length() * 0.08 \
+				+ _arm_l_ang.length() + _arm_r_ang.length() \
+				+ absf(_hips_drop) * 4.0 + absf(_hips_drop_vel) * 0.3 \
+				+ _knee_l + _knee_r
+			if energy < SLEEP_EPS:
+				_torso_ang = Vector3.ZERO
+				_torso_vel = Vector3.ZERO
+				_head_ang = Vector3.ZERO
+				_head_vel = Vector3.ZERO
+				_arm_l_ang = Vector3.ZERO
+				_arm_l_vel = Vector3.ZERO
+				_arm_r_ang = Vector3.ZERO
+				_arm_r_vel = Vector3.ZERO
+				_hips_drop = 0.0
+				_hips_drop_vel = 0.0
+				_hips_shift = Vector2.ZERO
+				_hips_shift_vel = Vector2.ZERO
+				_knee_l = 0.0
+				_knee_r = 0.0
+				_active_react = false
+				if _cur_crush_blend <= 0.004:
+					return
 
-		var ar_res := _step_spring_v3(_arm_r_ang, _arm_r_vel, ARM_STIFFNESS, ARM_DAMPING, dt)
-		_arm_r_ang = ar_res[0]
-		_arm_r_vel = ar_res[1]
+	if _active_react:
+		# 1. Hips vertical weight drop + horizontal impact shift + slight pelvic tilt
+		if _hips_idx >= 0:
+			var h_pos := skel.get_bone_pose_position(_hips_idx)
+			var skel_off := Vector3(_hips_shift.x, _hips_drop, _hips_shift.y)
+			var hips_parent := skel.get_bone_parent(_hips_idx)
+			var local_off := skel_off
+			if hips_parent >= 0:
+				local_off = skel.get_bone_global_pose(hips_parent).basis.orthonormalized().transposed() * skel_off
+			skel.set_bone_pose_position(_hips_idx, h_pos + local_off)
+			var hips_q := _euler_to_quat(Vector3(_torso_ang.x * 0.14, _torso_ang.y * 0.18, _torso_ang.z * 0.16))
+			_apply_skel_space_delta_rot(skel, _hips_idx, hips_q)
 
-		var hd_acc := -HIPS_STIFFNESS * _hips_drop - HIPS_DAMPING * _hips_drop_vel
-		_hips_drop_vel += hd_acc * dt
-		_hips_drop += _hips_drop_vel * dt
+		# 2. Progressive S-curve spine chain (Spine 24%, Spine1 36%, Spine2 42%)
+		if _spine_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(_torso_ang * 0.24))
+		if _spine1_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(_torso_ang * 0.36))
+		if _spine2_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(_torso_ang * 0.42))
 
-		var hs_acc := -HIPS_STIFFNESS * _hips_shift - HIPS_DAMPING * _hips_shift_vel
-		_hips_shift_vel += hs_acc * dt
-		_hips_shift += _hips_shift_vel * dt
+		# 3. Inertial helmet/head whiplash (Neck 38% + Head 62%)
+		if _neck_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(_head_ang * 0.38))
+		if _head_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(_head_ang * 0.62))
 
-		_knee_l = lerpf(_knee_l, 0.0, 1.0 - exp(-8.5 * dt))
-		_knee_r = lerpf(_knee_r, 0.0, 1.0 - exp(-8.5 * dt))
-		_clamp_state()
+		# 4. Arm guard-break flail (upper arm 72%, forearm follow-through 32%)
+		if _l_arm_idx >= 0 and _arm_l_ang.length_squared() > 0.00001:
+			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(_arm_l_ang * 0.72))
+		if _l_forearm_idx >= 0 and _arm_l_ang.length_squared() > 0.00001:
+			_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(_arm_l_ang * 0.32))
+		if _r_arm_idx >= 0 and _arm_r_ang.length_squared() > 0.00001:
+			_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(_arm_r_ang * 0.72))
+		if _r_forearm_idx >= 0 and _arm_r_ang.length_squared() > 0.00001:
+			_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(_arm_r_ang * 0.32))
 
-	_peak_torso_deg = maxf(_peak_torso_deg, rad_to_deg(_torso_ang.length()))
-	_peak_hips_drop = minf(_peak_hips_drop, _hips_drop)
+		# 5. Knee buckle & stagger brace (keeps boots visually grounded while Hips dip down!)
+		var base_knee := clampf(-_hips_drop * 3.1, 0.0, 0.55)
+		var kl := clampf(maxf(base_knee, _knee_l), 0.0, 0.75)
+		var kr := clampf(maxf(base_knee, _knee_r), 0.0, 0.75)
+		if kl > 0.01 and _l_upleg_idx >= 0 and _l_leg_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _l_upleg_idx, _euler_to_quat(Vector3(-kl * 0.68, 0.0, -kl * 0.14)))
+			_apply_skel_space_delta_rot(skel, _l_leg_idx, _euler_to_quat(Vector3(kl * 1.18, 0.0, 0.0)))
+		if kr > 0.01 and _r_upleg_idx >= 0 and _r_leg_idx >= 0:
+			_apply_skel_space_delta_rot(skel, _r_upleg_idx, _euler_to_quat(Vector3(-kr * 0.68, 0.0, kr * 0.14)))
+			_apply_skel_space_delta_rot(skel, _r_leg_idx, _euler_to_quat(Vector3(kr * 1.18, 0.0, 0.0)))
 
-	# Check settle threshold so idle troopers spend 0.00 ms in bone math
-	var energy := _torso_ang.length() + _torso_vel.length() * 0.08 \
-		+ _head_ang.length() + _head_vel.length() * 0.08 \
-		+ _arm_l_ang.length() + _arm_r_ang.length() \
-		+ absf(_hips_drop) * 4.0 + absf(_hips_drop_vel) * 0.3 \
-		+ _knee_l + _knee_r
-	if energy < SLEEP_EPS:
-		reset_reaction()
-		return
-
-	# 1. Hips vertical weight drop + horizontal impact shift + slight pelvic tilt
-	if _hips_idx >= 0:
-		var h_pos := skel.get_bone_pose_position(_hips_idx)
-		var skel_off := Vector3(_hips_shift.x, _hips_drop, _hips_shift.y)
-		var hips_parent := skel.get_bone_parent(_hips_idx)
-		var local_off := skel_off
-		if hips_parent >= 0:
-			local_off = skel.get_bone_global_pose(hips_parent).basis.orthonormalized().transposed() * skel_off
-		skel.set_bone_pose_position(_hips_idx, h_pos + local_off)
-		var hips_q := _euler_to_quat(Vector3(_torso_ang.x * 0.14, _torso_ang.y * 0.18, _torso_ang.z * 0.16))
-		_apply_skel_space_delta_rot(skel, _hips_idx, hips_q)
-
-	# 2. Progressive S-curve spine chain (Spine 22%, Spine1 36%, Spine2 42%)
-	if _spine_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(_torso_ang * 0.24))
-	if _spine1_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(_torso_ang * 0.36))
-	if _spine2_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(_torso_ang * 0.42))
-
-	# 3. Inertial helmet whiplash (Neck 38% + Head 62%)
-	if _neck_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(_head_ang * 0.38))
-	if _head_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(_head_ang * 0.62))
-
-	# 4. Arm guard-break flail (upper arm 70%, forearm follow-through 35%)
-	if _l_arm_idx >= 0 and _arm_l_ang.length_squared() > 0.00001:
-		_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(_arm_l_ang * 0.72))
-	if _l_forearm_idx >= 0 and _arm_l_ang.length_squared() > 0.00001:
-		_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(_arm_l_ang * 0.32))
-	if _r_arm_idx >= 0 and _arm_r_ang.length_squared() > 0.00001:
-		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(_arm_r_ang * 0.72))
-	if _r_forearm_idx >= 0 and _arm_r_ang.length_squared() > 0.00001:
-		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(_arm_r_ang * 0.32))
-
-	# 5. Knee buckle & stagger brace (keeps boots visually grounded while Hips dip down!)
-	var base_knee := clampf(-_hips_drop * 3.1, 0.0, 0.55)
-	var kl := clampf(maxf(base_knee, _knee_l), 0.0, 0.75)
-	var kr := clampf(maxf(base_knee, _knee_r), 0.0, 0.75)
-	if kl > 0.01 and _l_upleg_idx >= 0 and _l_leg_idx >= 0:
-		# Thigh pitches forward (-X rotates -Y leg forward toward +Z!), knee bends backward (+X rotates -Y shin toward -Z!)
-		_apply_skel_space_delta_rot(skel, _l_upleg_idx, _euler_to_quat(Vector3(-kl * 0.68, 0.0, -kl * 0.14)))
-		_apply_skel_space_delta_rot(skel, _l_leg_idx, _euler_to_quat(Vector3(kl * 1.18, 0.0, 0.0)))
-	if kr > 0.01 and _r_upleg_idx >= 0 and _r_leg_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_upleg_idx, _euler_to_quat(Vector3(-kr * 0.68, 0.0, kr * 0.14)))
-		_apply_skel_space_delta_rot(skel, _r_leg_idx, _euler_to_quat(Vector3(kr * 1.18, 0.0, 0.0)))
+	# 6. Continuous Synapse Force-Crush inward-crumpling spasm overlay
+	if _cur_crush_blend > 0.004:
+		_apply_force_crush_spasm(skel, _cur_crush_blend)
 
 
 static func _euler_to_quat(e: Vector3) -> Quaternion:

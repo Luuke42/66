@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Battlefront II (2017) Modular Phase II Clone Trooper Plastoid Armor & Helmet Shader.
 // Independently paints Helmet, Torso & Legs with 12 marking patterns + Shiny White / 8 Legion colors,
@@ -42,6 +42,11 @@ uniform float soot_amount : hint_range(0.0, 1.0) = 0.0;
 uniform vec4 scorch_pos_age_0 = vec4(0.0, -99.0, 0.0, 99.0);
 uniform vec4 scorch_pos_age_1 = vec4(0.0, -99.0, 0.0, 99.0);
 uniform vec4 scorch_pos_age_2 = vec4(0.0, -99.0, 0.0, 99.0);
+
+// v2.0.0 — The Division Plastoid Armor-Plate Hit Rim Flash & Procedural Stress-Crack Feedback.
+uniform float hit_rim_flash : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 hit_rim_color : source_color = vec3(0.45, 0.82, 1.0);
+uniform float armor_damage_ratio : hint_range(0.0, 1.0) = 0.0;
 
 // v1.31.0 N4 — Full-Body 1st-Person Awareness clip (hides helmet, neck & both TPV arm chains via live bone capsules!)
 uniform float fpv_body_clip = 0.0;
@@ -176,7 +181,7 @@ void fragment() {
 	float final_rough = mix(plastoid_rough, painted_rough, final_paint);
 
 	// Frostbite-grade ceramic plastoid Fresnel grazing highlight so Phase II armor pops crisply in moody Temple corridors
-	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.6);
+	float fresnel = pow(max(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 0.0001), 3.6);
 	float plastoid_fresnel = fresnel * paintable;
 	vec3 rim_edge_lift = vec3(0.048, 0.055, 0.068) * plastoid_fresnel * (1.0 - final_paint * 0.45) * ao_factor;
 	final_albedo = min(final_albedo + rim_edge_lift, vec3(0.95));
@@ -186,6 +191,17 @@ void fragment() {
 	float grazing_rough = clamp(final_rough - plastoid_fresnel * 0.06, 0.16, 0.92);
 	float final_coat = clamp((mix(0.38 + 0.14 * shiny_boost, 0.18, final_paint) + fresnel * 0.16) * paintable, 0.0, 0.90);
 	float final_coat_rough = clamp(mix(0.20, 0.34, final_paint) - plastoid_fresnel * 0.04, 0.10, 0.42);
+
+	// v2.0.0 — Procedural Division plastoid stress-cracks & exposed carbon-weave substrate as armor breaks.
+	if (armor_damage_ratio > 0.02 && paintable > 0.15) {
+		float c1 = sin(v_armor_local.x * 58.0 + v_armor_local.y * 41.0 + chip_noise * 8.0);
+		float c2 = cos(v_armor_local.z * 62.0 - v_armor_local.y * 47.0 - chip_noise * 6.5);
+		float web = 1.0 - smoothstep(0.0, 0.16, abs(c1 * c2));
+		float fracture = clamp(web * smoothstep(0.22, 0.85, chip_noise + armor_damage_ratio * 0.42) * armor_damage_ratio * paintable, 0.0, 0.92);
+		final_albedo = mix(final_albedo, vec3(0.038, 0.036, 0.038), fracture * 0.88);
+		grazing_rough = mix(grazing_rough, 0.88, fracture * 0.85);
+		final_coat *= (1.0 - fracture * 0.95);
+	}
 
 	// Helmet T-visor polarized black-glass optics so Temple fires and lightsaber blades reflect cinematically
 	if (is_helmet && paintable < 0.15 && base_luma < 0.14) {
@@ -231,17 +247,38 @@ void fragment() {
 		}
 	}
 
-	ALBEDO = final_albedo;
-	METALLIC = final_metal;
-	ROUGHNESS = grazing_rough;
-	SPECULAR = final_spec;
-	CLEARCOAT = final_coat;
-	CLEARCOAT_ROUGHNESS = final_coat_rough;
+	// v2.0.0 — The Division Armor-Plate Hit & Break Rim Flash (crisp grazing Fresnel surge readable at 25m).
+	if (hit_rim_flash > 0.005) {
+		float hit_fresnel = pow(max(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 0.0001), 2.35);
+		float plate_w = mix(0.45, 1.0, paintable);
+		scorch_emi += hit_rim_color * (0.16 + hit_fresnel * 2.55) * hit_rim_flash * plate_w;
+	}
+
+	// Dismemberment & cuff backface safety: interior of sliced plastoid renders as dark charred ceramic (never hollow!).
+	if (!FRONT_FACING) {
+		if (dismember_active > 0.5) {
+			ALBEDO = vec3(0.026, 0.021, 0.019);
+		} else {
+			ALBEDO = final_albedo * 0.28;
+		}
+		METALLIC = 0.05;
+		ROUGHNESS = 0.94;
+		SPECULAR = 0.08;
+		CLEARCOAT = 0.0;
+		CLEARCOAT_ROUGHNESS = 0.5;
+	} else {
+		ALBEDO = final_albedo;
+		METALLIC = final_metal;
+		ROUGHNESS = grazing_rough;
+		SPECULAR = final_spec;
+		CLEARCOAT = final_coat;
+		CLEARCOAT_ROUGHNESS = final_coat_rough;
+		NORMAL_MAP = texture(normal_tex, UV).rgb;
+		NORMAL_MAP_DEPTH = normal_scale;
+	}
 	if (length(scorch_emi) > 0.001) {
 		EMISSION = scorch_emi;
 	}
-	NORMAL_MAP = texture(normal_tex, UV).rgb;
-	NORMAL_MAP_DEPTH = normal_scale;
 
 	if (dismember_active > 0.5) {
 		vec3 dn = normalize(dismember_normal);
@@ -268,7 +305,7 @@ void fragment() {
 			float core_white = (1.0 - smoothstep(0.0, 0.0065, edge_d)) * dismember_heat;
 			vec3 ember = mix(vec3(1.0, 0.24, 0.03), vec3(1.0, 0.88, 0.54), core_white);
 			ember = mix(ember, dismember_blade_col * 1.35, core_white * 0.24);
-			EMISSION = ember * (hot_rim * 5.0 + core_white * 4.4);
+			EMISSION = scorch_emi + ember * (hot_rim * 5.0 + core_white * 4.4);
 		}
 	}
 }

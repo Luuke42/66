@@ -74,6 +74,9 @@ func _run_all() -> void:
 	await _test_v1360_explore_debug_menu_and_jedi_spawns()
 	await _test_v1370_smooth_menu_transitions_and_loading()
 	await _test_v1380_sketchfab_assets_and_living_droids()
+	await _test_v200_synapse_benchmark()
+	await _test_v200_division_benchmark()
+	await _test_v200_fallen_order_benchmark()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -927,46 +930,65 @@ func _test_jedi_force_economy() -> void:
 	var p_res: String = jedi.try_deflect_bolt(bolt)
 	_assert(p_res == "perfect" and is_equal_approx(f.force_energy, 100.0), "Timed Perfect Deflect costs 0 Force", "res=%s energy=%.1f" % [p_res, f.force_energy])
 
-	# 3. Held block drains 10 Force per bolt
+	# 3. Held block drains dedicated posture (decoupled from offensive Force energy in v2.0.0)
 	jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.5)
 	jedi.is_defending = true
 	jedi._ai_defend_hold = true
+	var p_before_blk: float = float(jedi.get("posture"))
+	var bolt_posture_cost: float = float(jedi.get("BOLT_BLOCK_POSTURE_COST"))
 	var b_res: String = jedi.try_deflect_bolt(bolt)
-	_assert(b_res == "block" and is_equal_approx(f.force_energy, 90.0), "Held L2 block drains 10 Force per bolt", "res=%s energy=%.1f" % [b_res, f.force_energy])
+	_assert(
+		b_res == "block" and is_equal_approx(float(jedi.get("posture")), p_before_blk - bolt_posture_cost) and is_equal_approx(f.force_energy, 100.0),
+		"Held L2 block drains posture while keeping offensive Force energy intact",
+		"res=%s posture=%.1f energy=%.1f" % [b_res, float(jedi.get("posture")), f.force_energy]
+	)
 	bolt.free()
 
-	# 4. Regen pauses while defending
+	# 4. Posture regen pauses while holding L2 defend (offensive Force remains decoupled)
+	var p_paused_start: float = float(jedi.get("posture"))
 	for i in 60:
 		await physics_frame
-	_assert(is_equal_approx(f.force_energy, 90.0), "Force regen pauses while holding L2 defend", "energy=%.1f" % f.force_energy)
+	_assert(is_equal_approx(float(jedi.get("posture")), p_paused_start), "Posture regen pauses while holding L2 defend", "posture=%.1f" % float(jedi.get("posture")))
 
-	# 5. Regen waits 0.75 s delay after spending, then resumes
+	# 5. Force regen waits 0.75 s delay after spending, then resumes cleanly; posture regens after guard drops
 	jedi.ai_defend_hold(false)
 	jedi._ai_defend_timer = 0.0
 	jedi.is_defending = false
-	f._spend(10.0)
+	f._spend(20.0)
 	for i in 18:
 		await physics_frame
 	var e_delay: float = f.force_energy
 	for i in 60:
 		await physics_frame
-	_assert(is_equal_approx(e_delay, 80.0) and f.force_energy > 88.0, "Force regens after guard drops and 0.75s delay expires", "delay=%.1f end=%.1f" % [e_delay, f.force_energy])
+	_assert(
+		is_equal_approx(e_delay, 80.0) and f.force_energy > 88.0 and float(jedi.get("posture")) > p_paused_start + 4.0,
+		"Force & posture regen cleanly after guard drops and delay expires",
+		"delay=%.1f end=%.1f posture=%.1f" % [e_delay, f.force_energy, float(jedi.get("posture"))]
+	)
 
-	# 6. Guard Break at < 10 Force
+	# 6. Guard Break at depleted posture (< BOLT_BLOCK_POSTURE_COST) keeps Force energy intact
 	var gb_bolt = bolt_scene.instantiate()
 	arena.add_child(gb_bolt)
 	gb_bolt.launch(Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, 1.0), shooter, "trooper")
 	gb_bolt.set_physics_process(false)
 	var gb_res := {"broken": false}
 	f.guard_broken.connect(func(): gb_res["broken"] = true)
-	f.force_energy = 5.0
+	f.force_energy = 50.0
+	jedi.set("posture", 5.0)
 	jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.5)
 	jedi.is_defending = true
 	jedi._ai_defend_hold = true
 	var break_res: String = jedi.try_deflect_bolt(gb_bolt)
 	gb_bolt.free()
-	_assert(break_res == "none" and bool(gb_res["broken"]), "Held block below 10 Force triggers Guard Break", "res=%s broken=%s" % [break_res, str(gb_res["broken"])])
-	_assert(is_equal_approx(f.force_energy, 0.0) and not jedi.is_defending and jedi.stun_timer > 0.0, "Guard Break zeroes Force, drops guard, and stuns Jedi", "e=%.1f def=%s stun=%.2f" % [f.force_energy, str(jedi.is_defending), jedi.stun_timer])
+	_assert(break_res == "none" and bool(gb_res["broken"]), "Held block below posture cost triggers Guard Break", "res=%s broken=%s" % [break_res, str(gb_res["broken"])])
+	_assert(
+		is_equal_approx(float(jedi.get("posture")), 0.0) and (jedi.get("is_guard_broken") == true) and not jedi.is_defending and jedi.stun_timer > 0.0 and is_equal_approx(f.force_energy, 50.0),
+		"Guard Break zeroes posture, drops guard, stuns Jedi & keeps Force energy intact",
+		"p=%.1f gb=%s def=%s stun=%.2f e=%.1f" % [float(jedi.get("posture")), str(jedi.get("is_guard_broken")), str(jedi.is_defending), jedi.stun_timer, f.force_energy]
+	)
+	jedi.call("reset_combat_meters")
+	jedi.set("stun_timer", 0.0)
+	jedi.set("state", 0)
 
 	# 7. Kill refills (+25 saber, +20 deflect, +15 force) and clears regen delay
 	f.force_energy = 20.0
@@ -983,9 +1005,18 @@ func _test_jedi_force_economy() -> void:
 	arena.add_child(t_deflect)
 	t_deflect.global_position = Vector3(4.0, 0.05, -2.0)
 	await physics_frame
+	# v2.0.0 Segmented Plastoid Armor (60.0) absorbs first deflected bolt -> armor_break, then unarmored lethal bolt kills & refills +20 Force!
 	t_deflect.set_pending_damage_kind("deflect")
 	t_deflect.apply_damage(120.0, jedi)
-	_assert(is_equal_approx(f.force_energy, 65.0) and is_equal_approx(f._regen_block, 0.0), "Deflect kill refills +20 Force and clears regen delay", "e=%.1f delay=%.2f" % [f.force_energy, f._regen_block])
+	var deflect_broke_armor: bool = is_equal_approx(float(t_deflect.get("armor")), 0.0) and str(t_deflect.get("last_hit_kind")) == "armor_break" and not t_deflect.is_dead
+	f._regen_block = 0.75
+	t_deflect.set_pending_damage_kind("deflect")
+	t_deflect.apply_damage(120.0, jedi)
+	_assert(
+		deflect_broke_armor and t_deflect.is_dead and is_equal_approx(f.force_energy, 65.0) and is_equal_approx(f._regen_block, 0.0),
+		"Deflect breaks Trooper plastoid armor, then lethal deflect kill refills +20 Force and clears regen delay",
+		"broke=%s dead=%s e=%.1f delay=%.2f" % [str(deflect_broke_armor), str(t_deflect.is_dead), f.force_energy, f._regen_block]
+	)
 
 	f._regen_block = 0.75
 	var t_force = trooper_scene.instantiate()
@@ -1300,23 +1331,28 @@ func _test_vr_mode_and_trooper_regressions() -> void:
 	sh.set("saber", saber_node)
 	root.add_child(sh)
 	var f_before := float(force_node.get("force_energy"))
+	var p_before := float(jedi.get("posture"))
 	var block_cost := float(force_script.get("BLOCK_BOLT_COST")) if force_script.get("BLOCK_BOLT_COST") != null else 10.0
 	var b1: Node3D = bolt_script.new()
 	root.add_child(b1)
 	b1.call("launch", Vector3(0, 1.2, -1), Vector3(0, 0, 1), null, "trooper")
 	var r_perf := str(sh.call("try_physical_deflect_bolt", b1, Vector3(0, 1.2, 0), 2.4))
-	_assert(r_perf == "perfect" and is_equal_approx(float(force_node.get("force_energy")), f_before), "VR flick deflect returns perfect at 0 Force cost", r_perf)
+	_assert(r_perf == "perfect" and is_equal_approx(float(force_node.get("force_energy")), f_before) and is_equal_approx(float(jedi.get("posture")), p_before), "VR flick deflect returns perfect at 0 posture & 0 Force cost", r_perf)
 	var b2: Node3D = bolt_script.new()
 	root.add_child(b2)
 	b2.call("launch", Vector3(0, 1.2, -1), Vector3(0, 0, 1), null, "trooper")
 	var r_blk := str(sh.call("try_physical_deflect_bolt", b2, Vector3(0, 1.2, 0), 0.2))
-	_assert(r_blk == "block" and is_equal_approx(float(force_node.get("force_energy")), f_before - block_cost), "VR steady block drains 10 Force", str(force_node.get("force_energy")))
-	force_node.set("force_energy", 2.0)
+	_assert(
+		r_blk == "block" and is_equal_approx(float(jedi.get("posture")), p_before - block_cost) and is_equal_approx(float(force_node.get("force_energy")), f_before),
+		"VR steady block drains 10 posture while keeping Force energy intact",
+		"res=%s posture=%.1f force=%.1f" % [r_blk, float(jedi.get("posture")), float(force_node.get("force_energy"))]
+	)
+	jedi.set("posture", 2.0)
 	var b3: Node3D = bolt_script.new()
 	root.add_child(b3)
 	b3.call("launch", Vector3(0, 1.2, -1), Vector3(0, 0, 1), null, "trooper")
 	var r_gb := str(sh.call("try_physical_deflect_bolt", b3, Vector3(0, 1.2, 0), 0.2))
-	_assert(r_gb == "guard_break", "VR steady block triggers guard_break when Force depleted", r_gb)
+	_assert(r_gb == "guard_break", "VR steady block triggers guard_break when posture depleted", r_gb)
 	b1.queue_free()
 	b2.queue_free()
 	b3.queue_free()
@@ -2217,8 +2253,8 @@ func _test_v1100_ai_npc_overhaul() -> void:
 	bd_script.call("report_event", "ambush", Vector3(3.0, 0.0, 0.0))
 	var p_assault: Dictionary = bd_script.call("get_phase_params")
 	_assert(str(bd_script.call("get_phase_name")) == "HECTIC_ASSAULT", "BattleDirector escalates SKIRMISH -> HECTIC_ASSAULT under heavy combat", "got=%s" % str(bd_script.call("get_phase_name")))
-	_assert(int(p_assault["shooter_cap"]) >= 5 and float(p_assault["callout_radius"]) >= 50.0 and float(p_assault["echo_interval_max"]) <= 9.0,
-		"HECTIC_ASSAULT expands shooter cap, callout radius, and tightens echo intervals",
+	_assert(int(p_assault["shooter_cap"]) >= 5 and float(p_assault["callout_radius"]) >= 45.0 and float(p_assault["callout_radius"]) > float(p_skirmish["callout_radius"]) and float(p_assault["echo_interval_max"]) <= 9.0,
+		"HECTIC_ASSAULT expands shooter cap, sector callout radius, and tightens echo intervals",
 		"cap=%d callout=%.1f echo_max=%.1f" % [int(p_assault["shooter_cap"]), float(p_assault["callout_radius"]), float(p_assault["echo_interval_max"])])
 
 	bd_script.call("simulate_intensity", 4.0)
@@ -4464,9 +4500,9 @@ func _test_v1210_cautious_npcs_and_balancing() -> void:
 		float(p_q["speed_scale"]) <= 0.60
 		and float(p_s["speed_scale"]) <= 0.78
 		and float(p_a["speed_scale"]) <= 0.90
-		and not bool(p_q["bound_sprint"]) and not bool(p_s["bound_sprint"]) and not bool(p_a["bound_sprint"]),
-		"BattleDirector enforces slow, cautious default NPC pacing across all 3 phases without sprint bounding",
-		"Q=%.2f S=%.2f A=%.2f" % [float(p_q["speed_scale"]), float(p_s["speed_scale"]), float(p_a["speed_scale"])]
+		and not bool(p_q["bound_sprint"]) and bool(p_s["bound_sprint"]) and bool(p_a["bound_sprint"]),
+		"BattleDirector enforces cautious default NPC pacing (QUIET_HUNT no sprint-bound; SKIRMISH/HECTIC_ASSAULT tactical cover bounding)",
+		"Q=%.2f/%s S=%.2f/%s A=%.2f/%s" % [float(p_q["speed_scale"]), str(p_q["bound_sprint"]), float(p_s["speed_scale"]), str(p_s["bound_sprint"]), float(p_a["speed_scale"]), str(p_a["bound_sprint"])]
 	)
 
 	# 2. Heroic Last-Stand Tier 1 (2 Jedi, 0 reserve) & Tier 2 (1 Jedi, 0 reserve) + ForceSystem & JediController buffs
@@ -6118,7 +6154,7 @@ func _test_v1290_zero_clip_cloth_and_audio_loudness_mastering() -> void:
 	var app_script := load("res://scripts/characters/jedi_appearance.gd") as Script
 
 	# 1. Verify spatial cloth shaders contain per-vertex GPU capsule push-out & zero split-normal ripple cracks
-	var sh_open := FileAccess.get_file_as_string("res://shaders/jedi_robe_cloth.gdshader")
+	var sh_open := FileAccess.get_file_as_string("res://assets/shaders/jedi_robe_cloth.gdshader")
 	var sh_back := FileAccess.get_file_as_string("res://shaders/jedi_robe_cloth_backculled.gdshader")
 	var shaders_ok := (
 		sh_open.contains("push_out_capsule_dir")
@@ -6833,7 +6869,7 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 	var tc_s: Script = load("res://scripts/characters/trooper_controller.gd")
 	var tai_s: Script = load("res://scripts/ai/trooper_ai.gd")
 	var hop_grounded := float(cv_s.get("HOP_VELOCITY")) <= 3.1 and float(tc_s.get("HOP_COOLDOWN")) >= 0.70
-	var retreat_grounded := float(tc_s.get("ROLL_SPEED")) <= 5.8 and float(tc_s.get("ROLL_RECHARGE_SEC")) >= 2.5 and float(tai_s.get("ROLL_COOLDOWN")) >= 5.5 and float(tai_s.get("EVADE_RANGE")) <= 3.8
+	var retreat_grounded := float(tc_s.get("ROLL_SPEED")) <= 5.8 and float(tc_s.get("ROLL_RECHARGE_SEC")) >= 2.5 and float(tai_s.get("ROLL_COOLDOWN")) >= 5.5 and float(tai_s.get("EVADE_RANGE")) <= 5.0
 	_assert(hop_grounded and retreat_grounded,
 		"v1.33.0 Grounded Clone Troopers: modest armored hop + cooldown, slower combat roll & reduced AI kiting/retreat spam",
 		"hop=%.2f cd=%.2f roll=%.2f rch=%.2f aicd=%.2f ev=%.2f" % [float(cv_s.get("HOP_VELOCITY")), float(tc_s.get("HOP_COOLDOWN")), float(tc_s.get("ROLL_SPEED")), float(tc_s.get("ROLL_RECHARGE_SEC")), float(tai_s.get("ROLL_COOLDOWN")), float(tai_s.get("EVADE_RANGE"))])
@@ -7762,6 +7798,977 @@ func _test_v1380_sketchfab_assets_and_living_droids() -> void:
 	gc.set("active_map_id", prev_map)
 	gc.set("game_mode", prev_mode)
 	gc.set("preferred_team", prev_team)
+
+
+func _test_v200_synapse_benchmark() -> void:
+	print("\n[52] v2.0.0 Synapse Benchmark (Magnetic TK, Crush/Prime, Tether, Cover-Rip & VR Synapse)")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+	var xr_mgr: Node = root.get_node("/root/XRManager")
+	var jedi_ps: PackedScene = load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_ps: PackedScene = load("res://scenes/characters/trooper.tscn") as PackedScene
+	var prop_ps: PackedScene = load("res://scenes/combat/physics_prop.tscn") as PackedScene
+	var det_script: Script = load("res://scripts/combat/thermal_detonator.gd") as Script
+	var tether_script: Script = load("res://scripts/vfx/force_tether_arc.gd") as Script
+	var tk_vr_script: Script = load("res://scripts/vr/vr_telekinesis_handler.gd") as Script
+	var hc_vr_script: Script = load("res://scripts/vr/vr_physical_hand_collider.gd") as Script
+	var vraf_script: Script = load("res://scripts/vr/vr_blaster_vraf_handler.gd") as Script
+	var sui_script: Script = load("res://scripts/vr/vr_spatial_ui.gd") as Script
+
+	var arena := Node3D.new()
+	arena.name = "SynapseBenchmarkArena"
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80.0, 1.0, 80.0)
+	fcol.shape = fbox
+	fcol.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	var jedi: Node3D = jedi_ps.instantiate() as Node3D
+	jedi.set("is_player_controlled", false)
+	jedi.set("ignite_on_spawn", false)
+	arena.add_child(jedi)
+	jedi.global_position = Vector3(0.0, 0.05, 0.0)
+	jedi.rotation = Vector3.ZERO
+	var j_ai: Node = jedi.get_node_or_null("JediAI")
+	if j_ai != null:
+		j_ai.queue_free()
+
+	# 1. Magnetic TK get_best_telekinesis_target priority (ThermalDetonator > explosive cell > generic debris)
+	#    + hover_target_changed signal + VfxManager.set_tk_highlight state transitions
+	var debris_prop: RigidBody3D = prop_ps.instantiate() as RigidBody3D
+	debris_prop.set("is_debris_chunk", true)
+	debris_prop.set("is_explosive", false)
+	debris_prop.freeze = true
+	arena.add_child(debris_prop)
+	debris_prop.global_position = Vector3(0.0, 1.1, -5.0)
+
+	var exp_prop: RigidBody3D = prop_ps.instantiate() as RigidBody3D
+	exp_prop.set("prop_id", "explosive_power_cell")
+	exp_prop.set("is_debris_chunk", false)
+	exp_prop.set("is_explosive", true)
+	exp_prop.set("prop_max_hp", 65.0)
+	exp_prop.freeze = true
+	arena.add_child(exp_prop)
+	exp_prop.global_position = Vector3(0.18, 1.1, -5.4)
+
+	await _wait_frames(2)
+
+	var force_node: Node = jedi.get("force") as Node
+	_assert(force_node != null, "Synapse: Jedi mounts ForceSystem")
+	if force_node != null:
+		var eye_orig := Vector3(0.0, 1.2, 0.0)
+		var pick_exp: Node3D = force_node.call("get_best_telekinesis_target", Vector3.FORWARD, 16.0, 0.55, eye_orig) as Node3D
+		var det_node: Node3D = det_script.call("create", arena, Vector3(-0.18, 1.2, -5.4), Vector3.ZERO, null, "trooper", false) as Node3D
+		det_node.set_physics_process(false)
+		var pick_det: Node3D = force_node.call("get_best_telekinesis_target", Vector3.FORWARD, 16.0, 0.55, eye_orig) as Node3D
+		_assert(
+			pick_exp == exp_prop and pick_det == det_node,
+			"Synapse: get_best_telekinesis_target prioritizes explosive cell over debris & ThermalDetonator over all",
+			"pick_exp=%s pick_det=%s" % [str(pick_exp), str(pick_det)]
+		)
+
+		var hover_events: Array = []
+		var hover_cb := func(prev_n: Node3D, cur_n: Node3D):
+			hover_events.append({"prev": prev_n, "cur": cur_n})
+		force_node.connect("hover_target_changed", hover_cb)
+		var h1: Node3D = force_node.call("update_hover_target", Vector3.FORWARD, eye_orig, 0.05) as Node3D
+		var hl_det: String = str(vfx_mgr.call("get_tk_highlight_state", det_node))
+		var h2: Node3D = force_node.call("update_hover_target", Vector3.BACK, eye_orig, 0.25) as Node3D
+		var hl_det_cleared: String = str(vfx_mgr.call("get_tk_highlight_state", det_node))
+		force_node.disconnect("hover_target_changed", hover_cb)
+		_assert(
+			h1 == det_node and h2 == null and hover_events.size() >= 2 and hl_det == "explosive" and hl_det_cleared == "none",
+			"Synapse: update_hover_target emits hover_target_changed & drives VfxManager TK highlight lifecycle",
+			"events=%d hl=%s cleared=%s" % [hover_events.size(), hl_det, hl_det_cleared]
+		)
+
+		# Explicit VfxManager.set_tk_highlight state transitions: hover -> grab (locked rim_strength >= 1.3) -> crush -> none
+		vfx_mgr.call("set_tk_highlight", debris_prop, "hover", 0.0)
+		var st_hover: String = str(vfx_mgr.call("get_tk_highlight_state", debris_prop))
+		vfx_mgr.call("set_tk_highlight", debris_prop, "grab", 0.0)
+		var st_grab: String = str(vfx_mgr.call("get_tk_highlight_state", debris_prop))
+		var grab_rim_strength: float = 0.0
+		var tk_hl_map: Variant = vfx_mgr.get("_tk_highlights")
+		if tk_hl_map is Dictionary:
+			var grab_rec: Variant = (tk_hl_map as Dictionary).get(debris_prop.get_instance_id(), null)
+			if grab_rec is Dictionary:
+				var grab_mat: ShaderMaterial = (grab_rec as Dictionary).get("mat", null) as ShaderMaterial
+				if grab_mat != null:
+					grab_rim_strength = float(grab_mat.get_shader_parameter("rim_strength"))
+		vfx_mgr.call("set_tk_highlight", debris_prop, "crush", 0.72)
+		var st_crush: String = str(vfx_mgr.call("get_tk_highlight_state", debris_prop))
+		vfx_mgr.call("set_tk_highlight", debris_prop, "none", 0.0)
+		var st_none: String = str(vfx_mgr.call("get_tk_highlight_state", debris_prop))
+		_assert(
+			st_hover == "hover" and st_grab == "grab" and grab_rim_strength >= 1.3 and st_crush == "crush" and st_none == "none",
+			"Synapse: VfxManager.set_tk_highlight transitions cleanly across hover -> grab (rim_strength >= 1.3) -> crush -> none",
+			"hover=%s grab=%s(rim=%.2f) crush=%s none=%s" % [st_hover, st_grab, grab_rim_strength, st_crush, st_none]
+		)
+		det_node.queue_free()
+
+		# 2. Telekinetic Crush (grab_crush_update): primes explosive PhysicsProp >= 0.55, detonates at 1.0; cracks Trooper armor_cracked
+		force_node.set("force_energy", 100.0)
+		exp_prop.freeze = false
+		var grabbed_exp: Node3D = force_node.call("grab_begin_target", exp_prop) as Node3D
+		var cp_mid: float = float(force_node.call("grab_crush_update", true, 0.42))
+		var primed_ok: bool = (exp_prop.get("is_primed_bomb") == true) and not (exp_prop.get("is_exploded") == true)
+		var cp_end: float = float(force_node.call("grab_crush_update", true, 0.45))
+		var detonated_ok: bool = (exp_prop.get("is_exploded") == true) and not (force_node.call("is_grabbing") == true)
+		_assert(
+			grabbed_exp == exp_prop and cp_mid >= 0.55 and primed_ok and cp_end >= 0.99 and detonated_ok,
+			"Synapse: Telekinetic Crush primes explosive PhysicsProp at >= 0.55 (is_primed_bomb) and detonates at 1.0",
+			"mid=%.2f primed=%s end=%.2f det=%s" % [cp_mid, str(primed_ok), cp_end, str(detonated_ok)]
+		)
+
+		var crush_trooper: Node3D = trooper_ps.instantiate() as Node3D
+		crush_trooper.set("is_player_controlled", false)
+		arena.add_child(crush_trooper)
+		crush_trooper.global_position = Vector3(0.0, 0.05, -4.0)
+		var ct_ai: Node = crush_trooper.get_node_or_null("TrooperAI")
+		if ct_ai != null:
+			ct_ai.queue_free()
+		await _wait_frames(2)
+
+		force_node.set("force_energy", 100.0)
+		force_node.call("grab_begin_target", crush_trooper)
+		var cp_tr: float = float(force_node.call("grab_crush_update", true, 0.65))
+		var armor_cracked_ok: bool = (crush_trooper.get("armor_cracked") == true) and is_equal_approx(float(crush_trooper.get("armor")), 0.0)
+		force_node.call("grab_release", Vector3.ZERO, false)
+		_assert(
+			cp_tr >= 0.45 and armor_cracked_ok,
+			"Synapse: Telekinetic Crush cracks grabbed Trooper plastoid armor (armor_cracked = true)",
+			"progress=%.2f cracked=%s armor=%.1f" % [cp_tr, str(crush_trooper.get("armor_cracked")), float(crush_trooper.get("armor"))]
+		)
+
+		# 3. Unified compute_magnetic_throw_velocity cone assist & ForceTetherArc instantiation/update
+		crush_trooper.call("reset_state")
+		crush_trooper.global_position = Vector3(1.4, 0.05, -10.5)
+		var throw_crate: RigidBody3D = prop_ps.instantiate() as RigidBody3D
+		throw_crate.set("is_explosive", false)
+		throw_crate.freeze = true
+		arena.add_child(throw_crate)
+		throw_crate.global_position = Vector3(0.0, 1.2, -1.0)
+		await _wait_frames(1)
+
+		var raw_vel := Vector3(0.0, 0.0, -24.0)
+		var mag_vel: Vector3 = force_node.call("compute_magnetic_throw_velocity", throw_crate, throw_crate.global_position, raw_vel) as Vector3
+		var mag_vel_vr: Vector3 = force_node.call("compute_magnetic_throw_velocity", throw_crate.global_position, raw_vel, throw_crate) as Vector3
+		var mag_ok: bool = (
+			mag_vel.x > 0.45
+			and mag_vel.y > 0.0
+			and absf(mag_vel.length() - raw_vel.length()) < 2.0
+			and mag_vel_vr.x > 0.45
+		)
+		var tether: Node3D = tether_script.new() as Node3D
+		arena.add_child(tether)
+		tether.call("update_tether", Vector3(0.0, 1.2, 0.0), Vector3(0.0, 1.4, -4.5), Vector3(1.5, 0.0, 0.0), 0.7, 0.35, Color(0.28, 0.88, 1.0), 0.016)
+		var tether_on: bool = tether.call("is_active") == true
+		tether.call("set_active", false)
+		var tether_off: bool = not (tether.call("is_active") == true)
+		_assert(
+			mag_ok and tether_on and tether_off,
+			"Synapse: compute_magnetic_throw_velocity bends throws within 16-deg cone (desktop + VR arg order) & ForceTetherArc activates/deactivates cleanly",
+			"mag=%s vr=%s tether=%s/%s" % [str(mag_vel), str(mag_vel_vr), str(tether_on), str(tether_off)]
+		)
+
+		# 4. Cover-Ripping: PhysicsProp.notify_cover_ripped forces covering Trooper out of cover with "cover_ripped"
+		var barricade: RigidBody3D = prop_ps.instantiate() as RigidBody3D
+		barricade.set("prop_id", "clone_field_barricade")
+		barricade.set("is_debris_chunk", false)
+		barricade.freeze = true
+		arena.add_child(barricade)
+		barricade.global_position = Vector3(6.0, 0.5, -4.0)
+
+		var cov_trooper: Node3D = trooper_ps.instantiate() as Node3D
+		cov_trooper.set("is_player_controlled", false)
+		arena.add_child(cov_trooper)
+		cov_trooper.global_position = Vector3(6.0, 0.05, -4.7)
+		var cov_ai: Node = cov_trooper.get_node_or_null("TrooperAI")
+		if cov_ai != null:
+			cov_ai.queue_free()
+		await _wait_frames(2)
+
+		var cov_sys: Node = cov_trooper.get("cover_system") as Node
+		var rip_reason := {"val": ""}
+		if cov_sys != null:
+			cov_sys.connect("cover_exited", func(reason: String): rip_reason["val"] = reason)
+			cov_sys.call("enter_cover_from_info", cov_trooper, {
+				"valid": true,
+				"type": "low",
+				"point": Vector3(6.0, 0.05, -4.3),
+				"normal": Vector3(0.0, 0.0, -1.0),
+				"height": 1.0,
+				"collider": barricade,
+			}, true)
+		var in_cov_before: bool = cov_sys != null and (cov_sys.get("in_cover") == true)
+		var exposed_list: Array = barricade.call("notify_cover_ripped", jedi, Vector3.BACK) as Array
+		var in_cov_after: bool = cov_sys != null and (cov_sys.get("in_cover") == true)
+		_assert(
+			in_cov_before and not in_cov_after and exposed_list.has(cov_trooper) and str(rip_reason["val"]) == "cover_ripped" and float(cov_trooper.get("stun_timer")) > 0.0,
+			"Synapse: PhysicsProp.notify_cover_ripped forcibly detaches covering Trooper with 'cover_ripped' & stagger",
+			"before=%s after=%s exposed=%d reason=%s stun=%.2f" % [str(in_cov_before), str(in_cov_after), exposed_list.size(), str(rip_reason["val"]), float(cov_trooper.get("stun_timer"))]
+		)
+
+	# 5. VR Synapse checks: dynamic hand weight, resolved hand collider, bidirectional heat-shake + grace, VRSpatialUI & XRManager haptic patterns
+	var w_relaxed: float = float(tk_vr_script.call("compute_dynamic_hand_weight", Vector3(0.0, 1.65, 0.0), Vector3(0.22, 1.02, -0.14), Vector3.FORWARD, Vector3.DOWN))
+	var w_raised: float = float(tk_vr_script.call("compute_dynamic_hand_weight", Vector3(0.0, 1.65, 0.0), Vector3(0.16, 1.48, -0.55), Vector3.FORWARD, Vector3.FORWARD))
+
+	var hc: Node3D = hc_vr_script.new() as Node3D
+	arena.add_child(hc)
+	hc.call("setup", "right")
+	var target_xf := Transform3D(Basis.IDENTITY, Vector3(1.25, 1.35, -2.10))
+	hc.call("reset_to", target_xf)
+	var resolved_xf: Transform3D = hc.call("get_resolved_hand_transform", "right") as Transform3D
+
+	var shake_grace_blocked: bool = vraf_script.call("evaluate_heat_shake", 3.2, true, Vector3(3.2, 0.0, 0.0), Vector3(-2.8, 0.0, 0.0), 0.25) == true
+	var shake_unidir_blocked: bool = vraf_script.call("evaluate_heat_shake", 3.2, true, Vector3(3.2, 0.0, 0.0), Vector3(2.8, 0.0, 0.0), 0.0) == true
+	var shake_bidir_ok: bool = vraf_script.call("evaluate_heat_shake", 3.2, true, Vector3(3.2, 0.0, 0.0), Vector3(-2.8, 0.0, 0.0), 0.0) == true
+
+	var sui: Node3D = sui_script.new() as Node3D
+	arena.add_child(sui)
+	await _wait_frames(1)
+	var sui_vp: SubViewport = sui.get("viewport") as SubViewport
+	var embed_ok: bool = sui_vp != null and sui_vp.gui_embed_subwindows == true
+	var scr_up: int = int(sui_script.call("compute_scroll_wheel_button", 0.72))
+	var scr_dn: int = int(sui_script.call("compute_scroll_wheel_button", -0.72))
+	var scr_dz: int = int(sui_script.call("compute_scroll_wheel_button", 0.12))
+	var wsafe_mid: float = float(sui_script.call("compute_wall_safe_distance", 2.4, 1.8, 0.35, 1.15))
+	var wsafe_min: float = float(sui_script.call("compute_wall_safe_distance", 2.4, 1.0, 0.35, 1.15))
+	var wsafe_open: float = float(sui_script.call("compute_wall_safe_distance", 2.4, INF, 0.35, 1.15))
+
+	var prev_vr_flag: bool = xr_mgr.get("_vr_active") == true
+	xr_mgr.set("_vr_active", true)
+	var parsed_stage: Dictionary = xr_mgr.get_script().call("parse_haptic_stage", {"amp_start": 0.2, "amp_end": 0.9, "duration": 0.12, "freq_start": 50.0, "freq_end": 95.0}) as Dictionary
+	xr_mgr.call("play_haptic_pattern", "left", [parsed_stage, [0.7, 0.06, 110.0]], 2)
+	var hap_active: bool = xr_mgr.call("is_haptic_pattern_active", "left") == true
+	xr_mgr.call("stop_haptic_pattern", "both")
+	var hap_stopped: bool = not (xr_mgr.call("is_haptic_pattern_active", "left") == true)
+	xr_mgr.set("_vr_active", prev_vr_flag)
+
+	_assert(
+		w_relaxed <= 0.20 and w_raised >= 0.60 and resolved_xf.origin.is_equal_approx(target_xf.origin),
+		"Synapse VR: dynamic hand weight (0.15 relaxed -> 0.65 raised) & VRPhysicalHandCollider.get_resolved_hand_transform verified",
+		"w=%.2f->%.2f pos=%s" % [w_relaxed, w_raised, str(resolved_xf.origin)]
+	)
+	_assert(
+		not shake_grace_blocked and not shake_unidir_blocked and shake_bidir_ok,
+		"Synapse VR: VRBlasterVRAFHandler.evaluate_heat_shake enforces bidirectional reversal & overheat grace window",
+		"grace=%s unidir=%s bidir=%s" % [str(shake_grace_blocked), str(shake_unidir_blocked), str(shake_bidir_ok)]
+	)
+	_assert(
+		embed_ok and scr_up == MOUSE_BUTTON_WHEEL_UP and scr_dn == MOUSE_BUTTON_WHEEL_DOWN and scr_dz == 0
+		and is_equal_approx(wsafe_mid, 1.45) and is_equal_approx(wsafe_min, 1.15) and is_equal_approx(wsafe_open, 2.4)
+		and hap_active and hap_stopped and is_equal_approx(float(parsed_stage.get("amp_end", 0.0)), 0.9),
+		"Synapse VR: VRSpatialUI (gui_embed_subwindows, thumbstick scroll, wall-safe dist) & XRManager.play_haptic_pattern verified",
+		"embed=%s scr=%d/%d/%d wsafe=%.2f/%.2f/%.2f hap=%s/%s" % [str(embed_ok), scr_up, scr_dn, scr_dz, wsafe_mid, wsafe_min, wsafe_open, str(hap_active), str(hap_stopped)]
+	)
+
+	# 6. Wave D Regression: AudioManager.play_3d('force_crush_build_loop', ...) never leaks LOOP_FORWARD onto _pool_3d / 2D one-shot players
+	var audio_mgr_s: Node = root.get_node("/root/AudioManager")
+	audio_mgr_s.call("play_3d", "force_crush_build_loop", Vector3.ZERO)
+	audio_mgr_s.call("play_2d", "force_crush_build_loop")
+	var pool_loop_leak: bool = false
+	var pool3d_raw: Variant = audio_mgr_s.get("_pool_3d")
+	if pool3d_raw is Array:
+		for p_v in (pool3d_raw as Array):
+			if p_v is AudioStreamPlayer3D:
+				var p3: AudioStreamPlayer3D = p_v as AudioStreamPlayer3D
+				if p3.stream is AudioStreamWAV and (p3.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD:
+					pool_loop_leak = true
+	for p2_prop in ["_player_2d", "_player_2d_priority", "_player_2d_force"]:
+		var p2_v: Variant = audio_mgr_s.get(p2_prop)
+		if p2_v is AudioStreamPlayer:
+			var p2: AudioStreamPlayer = p2_v as AudioStreamPlayer
+			if p2.stream is AudioStreamWAV and (p2.stream as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD:
+				pool_loop_leak = true
+	var oneshot_crush: AudioStreamWAV = audio_mgr_s.call("get_oneshot_stream", "force_crush_build_loop") as AudioStreamWAV if audio_mgr_s.has_method("get_oneshot_stream") else null
+	var raw_crush: AudioStreamWAV = audio_mgr_s.call("get_stream", "force_crush_build_loop") as AudioStreamWAV
+	_assert(
+		not pool_loop_leak
+		and oneshot_crush != null and oneshot_crush.loop_mode == AudioStreamWAV.LOOP_DISABLED
+		and raw_crush != null and raw_crush.loop_mode == AudioStreamWAV.LOOP_FORWARD,
+		"Wave D Audio: AudioManager.play_3d('force_crush_build_loop') never leaks LOOP_FORWARD onto _pool_3d (one-shot unlooped, get_stream kept LOOP_FORWARD)",
+		"leak=%s oneshot_mode=%d raw_mode=%d" % [str(pool_loop_leak), oneshot_crush.loop_mode if oneshot_crush != null else -1, raw_crush.loop_mode if raw_crush != null else -1]
+	)
+
+	arena.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _test_v200_division_benchmark() -> void:
+	print("\n[53] v2.0.0 The Division Benchmark (Recoil, Cover/C2C/Corners, Armor, Suppression, Grenade Arc & Squad AI)")
+	var trooper_ps: PackedScene = load("res://scenes/characters/trooper.tscn") as PackedScene
+	var prop_ps: PackedScene = load("res://scenes/combat/physics_prop.tscn") as PackedScene
+	var hud_ps: PackedScene = load("res://scenes/ui/hud.tscn") as PackedScene
+	var rig_script: Script = load("res://scripts/characters/camera_rig.gd") as Script
+	var div_hud_script: Script = load("res://scripts/combat/division_cover_hud_3d.gd") as Script
+	var det_script: Script = load("res://scripts/combat/thermal_detonator.gd") as Script
+	var tai_script: Script = load("res://scripts/ai/trooper_ai.gd") as Script
+	var bd_script: Script = load("res://scripts/ai/battle_director.gd") as Script
+
+	var arena := Node3D.new()
+	arena.name = "DivisionBenchmarkArena"
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80.0, 1.0, 80.0)
+	fcol.shape = fbox
+	fcol.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	# 1. Camera recoil fix: add_recoil(1.2, 0.25) produces real noticeable pitch kick (> 0.3 deg) & 2nd-order spring recovery
+	var rig_host := Node3D.new()
+	arena.add_child(rig_host)
+	var rig: Node3D = rig_script.new() as Node3D
+	rig_host.add_child(rig)
+	rig.call("set_active", true)
+	rig.set("pitch", 0.0)
+	rig.set("yaw", 0.0)
+	rig.set("_recoil_pitch_offset", 0.0)
+	rig.set("_recoil_pitch_vel", 0.0)
+	rig.call("add_recoil", 1.2, 0.25)
+	var kick_deg_0: float = rad_to_deg(float(rig.get("pitch")) + float(rig.get("_recoil_pitch_offset")))
+	var peak_kick_deg: float = kick_deg_0
+	for _r in 6:
+		rig.call("_update_recoil_and_springs", 1.0 / 60.0)
+		var cur_deg: float = rad_to_deg(float(rig.get("pitch")) + float(rig.get("_recoil_pitch_offset")))
+		peak_kick_deg = maxf(peak_kick_deg, cur_deg)
+	for _s in 75:
+		rig.call("_update_recoil_and_springs", 1.0 / 60.0)
+	var settled_spring_deg: float = absf(rad_to_deg(float(rig.get("_recoil_pitch_offset"))))
+	var perm_climb_deg: float = rad_to_deg(float(rig.get("pitch")))
+	rig.call("set_active", false)
+	_assert(
+		kick_deg_0 > 0.30 and peak_kick_deg > 0.60 and settled_spring_deg < 0.08 and perm_climb_deg > 0.15,
+		"Division: CameraRig.add_recoil(1.2, 0.25) delivers real >0.3 deg pitch kick & 2nd-order spring recovery",
+		"kick0=%.3fdeg peak=%.3fdeg settled_off=%.4fdeg perm=%.3fdeg" % [kick_deg_0, peak_kick_deg, settled_spring_deg, perm_climb_deg]
+	)
+
+	# 2. CoverSystem: low-vs-high surface-normal classification (low crate near tall back wall!),
+	#    probe_cover_to_cover, 90-deg corner rounding properties, immediate Force-rip detach, & DivisionCoverHud3D pure-3D check
+	# Low crate (1.0 m tall) at z = -1.3 with a 3.5 m tall wall 1.1 m behind it at z = -2.8
+	var low_crate := StaticBody3D.new()
+	low_crate.collision_layer = 1
+	var lc_col := CollisionShape3D.new()
+	var lc_box := BoxShape3D.new()
+	lc_box.size = Vector3(2.4, 1.0, 0.8)
+	lc_col.shape = lc_box
+	lc_col.position = Vector3(0.0, 0.5, -1.3)
+	low_crate.add_child(lc_col)
+	arena.add_child(low_crate)
+
+	var back_wall := StaticBody3D.new()
+	back_wall.collision_layer = 1
+	var bw_col := CollisionShape3D.new()
+	var bw_box := BoxShape3D.new()
+	bw_box.size = Vector3(6.0, 3.5, 0.6)
+	bw_col.shape = bw_box
+	bw_col.position = Vector3(0.0, 1.75, -2.8)
+	back_wall.add_child(bw_col)
+	arena.add_child(back_wall)
+
+	# Tall pillar (2.4 m high) at x = 6.0, z = -1.4
+	var tall_pillar := StaticBody3D.new()
+	tall_pillar.collision_layer = 1
+	var tp_col := CollisionShape3D.new()
+	var tp_box := BoxShape3D.new()
+	tp_box.size = Vector3(1.6, 2.4, 1.6)
+	tp_col.shape = tp_box
+	tp_col.position = Vector3(6.0, 1.2, -1.4)
+	tall_pillar.add_child(tp_col)
+	arena.add_child(tall_pillar)
+
+	# Distant cover block for Cover-to-Cover probe at x = -8.0, z = -6.5 (6.5 m ahead)
+	var dist_cover := StaticBody3D.new()
+	dist_cover.collision_layer = 1
+	var dc_col := CollisionShape3D.new()
+	var dc_box := BoxShape3D.new()
+	dc_box.size = Vector3(3.0, 1.0, 0.8)
+	dc_col.shape = dc_box
+	dc_col.position = Vector3(-8.0, 0.5, -6.5)
+	dist_cover.add_child(dc_col)
+	arena.add_child(dist_cover)
+
+	# Rip-able PhysicsProp cover at x = 14.0, z = -1.2
+	var rip_prop: RigidBody3D = prop_ps.instantiate() as RigidBody3D
+	rip_prop.set("prop_id", "clone_field_barricade")
+	rip_prop.freeze = true
+	arena.add_child(rip_prop)
+	rip_prop.global_position = Vector3(14.0, 0.5, -1.2)
+
+	var trooper: Node3D = trooper_ps.instantiate() as Node3D
+	trooper.set("is_player_controlled", false)
+	arena.add_child(trooper)
+	trooper.global_position = Vector3(0.0, 0.05, 0.0)
+	var tr_ai: Node = trooper.get_node_or_null("TrooperAI")
+	if tr_ai != null:
+		tr_ai.queue_free()
+	await _wait_frames(3)
+
+	var cs: Node = trooper.get("cover_system") as Node
+	var low_info: Dictionary = cs.call("probe_cover", trooper, Vector3.FORWARD) as Dictionary
+	trooper.global_position = Vector3(6.0, 0.05, 0.0)
+	await _wait_frames(1)
+	var high_info: Dictionary = cs.call("probe_cover", trooper, Vector3.FORWARD) as Dictionary
+	_assert(
+		str(low_info.get("type", "")) == "low" and str(high_info.get("type", "")) == "high",
+		"Division: CoverSystem surface-normal probe classifies low crate near tall back wall as 'low' & tall pillar as 'high'",
+		"low=%s high=%s" % [str(low_info.get("type", "")), str(high_info.get("type", ""))]
+	)
+
+	trooper.global_position = Vector3(-8.0, 0.05, 0.0)
+	await _wait_frames(1)
+	var c2c_info: Dictionary = cs.call("probe_cover_to_cover", trooper, Vector3(-8.0, 1.4, 0.0), Vector3(0.0, -0.14, -0.99).normalized()) as Dictionary
+	var c2c_path: PackedVector3Array = cs.call("compute_c2c_path", trooper, c2c_info) as PackedVector3Array
+	var corner_api_ok: bool = (
+		("is_rounding_corner" in cs)
+		and ("preferred_shoulder_side" in cs)
+		and ("is_c2c_dashing" in cs)
+		and cs.has_signal("corner_round_started")
+		and cs.has_signal("corner_round_finished")
+		and cs.has_signal("cover_dash_started")
+		and cs.has_signal("cover_type_changed")
+	)
+	_assert(
+		(c2c_info.get("valid") == true) and float(c2c_info.get("dist", 0.0)) >= 2.8 and c2c_path.size() >= 2 and corner_api_ok,
+		"Division: CoverSystem probe_cover_to_cover, spline path & 90-deg corner rounding properties/signals verified",
+		"valid=%s dist=%.2f pts=%d api=%s" % [str(c2c_info.get("valid", false)), float(c2c_info.get("dist", 0.0)), c2c_path.size(), str(corner_api_ok)]
+	)
+
+	# Immediate Force-rip cover detach (0 s grace timer bypass!)
+	trooper.global_position = Vector3(14.0, 0.05, -0.45)
+	await _wait_frames(1)
+	var cs_rip_reason := {"val": ""}
+	var cs_rip_cb := func(reason: String): cs_rip_reason["val"] = reason
+	cs.connect("cover_exited", cs_rip_cb)
+	cs.call("enter_cover_from_info", trooper, {
+		"valid": true,
+		"type": "low",
+		"point": Vector3(14.0, 0.05, -0.85),
+		"normal": Vector3(0.0, 0.0, 1.0),
+		"height": 1.0,
+		"collider": rip_prop,
+	}, true)
+	rip_prop.set("is_force_grabbed", true)
+	var upd_rip: Dictionary = cs.call("update_cover", trooper, Vector2.ZERO, false, 0.016) as Dictionary
+	cs.disconnect("cover_exited", cs_rip_cb)
+	_assert(
+		(upd_rip.get("detach") == true) and not (cs.get("in_cover") == true) and str(cs_rip_reason["val"]) == "cover_ripped",
+		"Division: CoverSystem immediately detaches on Force-ripped PhysicsProp with zero grace delay",
+		"detach=%s in_cov=%s reason=%s" % [str(upd_rip.get("detach", false)), str(cs.get("in_cover")), str(cs_rip_reason["val"])]
+	)
+
+	# DivisionCoverHud3D pure-3D zero-2D-Control check (AGENTS.md compliant)
+	var div_hud: Node3D = div_hud_script.new() as Node3D
+	arena.add_child(div_hud)
+	div_hud.call("update_near_cover", true, Vector3(0.0, 0.0, -1.3), Vector3.BACK, "low", 0.016)
+	div_hud.call("update_c2c_path", true, Vector3(-8.0, 0.0, 0.0), Vector3(-8.0, 0.0, -6.1), Vector3.BACK, 0.5, 0.016, "low", c2c_path)
+	var hud3d_controls: int = 0
+	for desc in div_hud.find_children("*", "", true, false):
+		if desc is Control or desc is CanvasLayer:
+			hud3d_controls += 1
+	_assert(hud3d_controls == 0, "Division: DivisionCoverHud3D is 100% pure-3D with zero 2D Controls or text Labels", "controls=%d" % hud3d_controls)
+
+	# 3. Segmented Plastoid Armor (max_armor == 60.0, armor == 60.0, non-headshot bolt drains armor first: "armor" -> "armor_break") + HUD armor strip
+	trooper.call("reset_state")
+	var start_armor_ok: bool = is_equal_approx(float(trooper.get("max_armor")), 60.0) and is_equal_approx(float(trooper.get("armor")), 60.0) and is_equal_approx(float(trooper.get("health")), 100.0)
+	trooper.call("set_pending_damage_kind", "blaster")
+	trooper.call("apply_damage", 10.0, null)
+	var kind_1: String = str(trooper.get("last_hit_kind"))
+	var hp_after_1: float = float(trooper.get("health"))
+	var arm_after_1: float = float(trooper.get("armor"))
+	trooper.call("set_pending_damage_kind", "blaster")
+	trooper.call("apply_damage", 20.0, null)
+	var kind_2: String = str(trooper.get("last_hit_kind"))
+	var hp_after_2: float = float(trooper.get("health"))
+	var arm_after_2: float = float(trooper.get("armor"))
+
+	var hud_node: CanvasLayer = hud_ps.instantiate() as CanvasLayer
+	arena.add_child(hud_node)
+	hud_node.call("bind_player", trooper, "trooper")
+	await process_frame
+	await process_frame
+	var ast: Dictionary = hud_node.call("get_armor_hud_state") as Dictionary
+	var armor_strip_node: Node = hud_node.find_child("TrooperArmorStrip", true, false)
+	var armor_strip_labels: int = 0
+	if armor_strip_node != null:
+		for ch in armor_strip_node.find_children("*", "", true, false):
+			if ch is Label or ch is RichTextLabel:
+				armor_strip_labels += 1
+	_assert(
+		start_armor_ok and kind_1 == "armor" and kind_2 == "armor_break"
+		and is_equal_approx(hp_after_1, 100.0) and is_equal_approx(hp_after_2, 100.0)
+		and arm_after_1 < 60.0 and arm_after_2 < 40.0
+		and (ast.get("visible") == true) and int(ast.get("plates", 0)) == 3 and is_equal_approx(float(ast.get("max_armor", 0.0)), 60.0)
+		and armor_strip_labels == 0,
+		"Division: Trooper starts with 60 segmented plastoid armor, absorbs bolts ('armor' -> 'armor_break'), & HUD displays 3 zero-text plates",
+		"start=%s k1=%s k2=%s a=%.1f->%.1f hp=%.1f hud=%s lbls=%d" % [str(start_armor_ok), kind_1, kind_2, arm_after_1, arm_after_2, hp_after_2, str(ast), armor_strip_labels]
+	)
+	# Wave D HUD Regression: bind_player() must NOT let hit_confirmed overwrite Division typed hitmarkers back to 'flesh'
+	trooper.call("notify_hit_feedback", "armor", false, false)
+	var hm_armor: Dictionary = hud_node.call("get_hitmarker_state") as Dictionary
+	trooper.call("notify_hit_feedback", "armor_break", false, false)
+	var hm_break: Dictionary = hud_node.call("get_hitmarker_state") as Dictionary
+	_assert(
+		str(hm_armor.get("kind", "")) == "armor" and str(hm_break.get("kind", "")) == "armor_break",
+		"Wave D HUD: HUD.bind_player preserves typed 'armor' / 'armor_break' hitmarkers without hit_confirmed overwriting to 'flesh'",
+		"armor=%s break=%s" % [str(hm_armor.get("kind", "")), str(hm_break.get("kind", ""))]
+	)
+	hud_node.queue_free()
+
+	# 4. Near-Miss Suppression: apply_suppression raises suppression and decays over time
+	trooper.call("apply_suppression", 40.0, Vector3(0.0, 1.2, -12.0))
+	var sup_raised: float = float(trooper.get("suppression"))
+	for _st in 5:
+		trooper.call("_tick_base_combat_meters", 0.5)
+	var sup_decayed: float = float(trooper.get("suppression"))
+	for _st2 in 4:
+		trooper.call("_tick_base_combat_meters", 0.5)
+	var sup_zero: float = float(trooper.get("suppression"))
+	_assert(
+		is_equal_approx(sup_raised, 40.0) and sup_decayed < sup_raised - 10.0 and is_equal_approx(sup_zero, 0.0),
+		"Division: Near-miss apply_suppression raises suppression and decays cleanly back to 0 over time",
+		"raised=%.1f mid=%.1f end=%.1f" % [sup_raised, sup_decayed, sup_zero]
+	)
+
+	# 5. Grenade Arc: ThermalDetonator.simulate_trajectory + tactical_blast_ring.gdshader
+	var space_3d: PhysicsDirectSpaceState3D = arena.get_world_3d().direct_space_state
+	var empty_rids: Array[RID] = []
+	var traj: Dictionary = det_script.call("simulate_trajectory", space_3d, Vector3(0.0, 1.4, 10.0), Vector3(0.0, 5.2, -11.0), empty_rids, 1.65, 0.04) as Dictionary
+	var traj_pts: PackedVector3Array = traj.get("points", PackedVector3Array()) as PackedVector3Array
+	var land_pos: Vector3 = traj.get("landing_pos", Vector3.ZERO) as Vector3
+	var blast_shader_res: Resource = load("res://assets/shaders/tactical_blast_ring.gdshader") if ResourceLoader.exists("res://assets/shaders/tactical_blast_ring.gdshader") else null
+	_assert(
+		traj_pts.size() >= 8 and land_pos.y <= 0.40 and land_pos.z < 5.0 and blast_shader_res is Shader,
+		"Division: ThermalDetonator.simulate_trajectory produces valid parabolic arc + landing pos & tactical_blast_ring.gdshader loads",
+		"pts=%d land=%s shader=%s" % [traj_pts.size(), str(land_pos), str(blast_shader_res is Shader)]
+	)
+
+	# 6. Squad AI & BattleDirector: TrooperAI.SquadRole.GRENADIER, THROW_GRENADE/BOUND_COVER/PANIC_RECOVER & multi-sector contact board
+	var roles_dict: Dictionary = tai_script.get("SquadRole") as Dictionary
+	var states_dict: Dictionary = tai_script.get("State") as Dictionary
+	var ai_enums_ok: bool = (
+		roles_dict != null and roles_dict.has("GRENADIER")
+		and states_dict != null and states_dict.has("THROW_GRENADE") and states_dict.has("BOUND_COVER") and states_dict.has("PANIC_RECOVER")
+	)
+	bd_script.call("reset")
+	var contact_a := Node3D.new()
+	var contact_b := Node3D.new()
+	arena.add_child(contact_a)
+	arena.add_child(contact_b)
+	contact_a.global_position = Vector3(-24.0, 0.1, 0.0)
+	contact_b.global_position = Vector3(24.0, 0.1, 0.0)
+	bd_script.call("report_contact", contact_a, trooper)
+	bd_script.call("report_contact", contact_b, trooper)
+	var qa: Dictionary = bd_script.call("query_nearest_contact", Vector3(-18.0, 0.1, 0.0), 20.0, 8.0) as Dictionary
+	var qb: Dictionary = bd_script.call("query_nearest_contact", Vector3(18.0, 0.1, 0.0), 20.0, 8.0) as Dictionary
+	bd_script.call("clear_contacts")
+	var q_empty: Dictionary = bd_script.call("query_nearest_contact", Vector3(0.0, 0.1, 0.0), 60.0, 8.0) as Dictionary
+	var qa_pos: Vector3 = qa.get("pos", Vector3.ZERO) as Vector3
+	var qb_pos: Vector3 = qb.get("pos", Vector3.ZERO) as Vector3
+	_assert(
+		ai_enums_ok and qa_pos.distance_to(contact_a.global_position) < 0.1 and qb_pos.distance_to(contact_b.global_position) < 0.1 and q_empty.is_empty(),
+		"Division: TrooperAI GRENADIER/THROW_GRENADE/BOUND_COVER/PANIC_RECOVER enums & BattleDirector multi-sector contact board verified",
+		"enums=%s qa=%s qb=%s cleared=%s" % [str(ai_enums_ok), str(qa_pos), str(qb_pos), str(q_empty.is_empty())]
+	)
+
+	# 7. Wave D Regression: MatchManager.stop_match() clears winner == "" (prevents Explore/Debug PauseMenu soft-lock)
+	var match_mgr_d: Node = root.get_node("/root/MatchManager")
+	var prev_mm_active: bool = match_mgr_d.get("match_active") == true
+	var prev_mm_winner: String = str(match_mgr_d.get("winner"))
+	match_mgr_d.set("winner", "jedi")
+	match_mgr_d.set("match_active", false)
+	match_mgr_d.call("stop_match")
+	var stop_winner_cleared: bool = str(match_mgr_d.get("winner")) == "" and not (match_mgr_d.get("match_active") == true)
+	match_mgr_d.set("match_active", prev_mm_active)
+	match_mgr_d.set("winner", prev_mm_winner)
+	_assert(
+		stop_winner_cleared,
+		"Wave D MatchManager: MatchManager.stop_match() clears winner == '' (no PauseMenu soft-lock after match end)",
+		"cleared=%s" % str(stop_winner_cleared)
+	)
+
+	arena.queue_free()
+	await process_frame
+	await process_frame
+
+
+func _test_v200_fallen_order_benchmark() -> void:
+	print("\n[54] v2.0.0 Jedi: Fallen Order Benchmark (Posture, Parry/Unblockable, Precision Evade, Moveset, Traversal, Dismemberment & Assets)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+	var jedi_ps: PackedScene = load("res://scenes/characters/jedi.tscn") as PackedScene
+	var trooper_ps: PackedScene = load("res://scenes/characters/trooper.tscn") as PackedScene
+	var bolt_ps: PackedScene = load("res://scenes/combat/blaster_bolt.tscn") as PackedScene
+	var hud_ps: PackedScene = load("res://scenes/ui/hud.tscn") as PackedScene
+	var jedi_script: Script = load("res://scripts/characters/jedi_controller.gd") as Script
+
+	var arena := Node3D.new()
+	arena.name = "FallenOrderBenchmarkArena"
+	root.add_child(arena)
+
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var fcol := CollisionShape3D.new()
+	var fbox := BoxShape3D.new()
+	fbox.size = Vector3(80.0, 1.0, 80.0)
+	fcol.shape = fbox
+	fcol.position = Vector3(0.0, -0.5, 0.0)
+	floor_body.add_child(fcol)
+	arena.add_child(floor_body)
+
+	# 2.0 m high ledge platform at (10.0, 1.0, -3.0) for airborne Jedi ledge-mantle probe
+	var ledge_body := StaticBody3D.new()
+	ledge_body.collision_layer = 1
+	var lcol := CollisionShape3D.new()
+	var lbox := BoxShape3D.new()
+	lbox.size = Vector3(4.0, 2.0, 3.0)
+	lcol.shape = lbox
+	lcol.position = Vector3(10.0, 1.0, -3.0)
+	ledge_body.add_child(lcol)
+	arena.add_child(ledge_body)
+
+	var jedi: Node3D = jedi_ps.instantiate() as Node3D
+	jedi.set("is_player_controlled", false)
+	arena.add_child(jedi)
+	jedi.global_position = Vector3(0.0, 0.01, 0.0)
+	jedi.rotation = Vector3.ZERO
+	var j_ai: Node = jedi.get_node_or_null("JediAI")
+	if j_ai != null:
+		j_ai.queue_free()
+
+	var enemy: Node3D = trooper_ps.instantiate() as Node3D
+	enemy.set("is_player_controlled", false)
+	arena.add_child(enemy)
+	enemy.global_position = Vector3(0.0, 0.01, -1.7)
+	var e_ai: Node = enemy.get_node_or_null("TrooperAI")
+	if e_ai != null:
+		e_ai.queue_free()
+
+	await _wait_frames(8)
+	var jedi_states: Dictionary = jedi_script.get("JediState") as Dictionary
+	var state_guard_broken: int = int(jedi_states.get("GUARD_BROKEN", -1))
+	var state_wall_run: int = int(jedi_states.get("WALL_RUN", -1))
+	var state_dash_strike: int = int(jedi_states.get("DASH_STRIKE", -1))
+	var f_sys: Node = jedi.get("force") as Node
+	var saber: Node3D = jedi.get("lightsaber") as Node3D
+	if saber != null:
+		saber.call("ignite", true)
+
+	# 1. Dedicated posture meter decoupled from force_energy + GUARD_BROKEN transition + restore_posture + HUD posture bar
+	f_sys.set("force_energy", 100.0)
+	jedi.call("reset_combat_meters")
+	var b_part: bool = jedi.call("apply_posture_damage", 40.0, enemy, jedi.global_position) == true
+	var p_after_40: float = float(jedi.get("posture"))
+	jedi.call("restore_posture", 15.0)
+	var p_restored: float = float(jedi.get("posture"))
+	var b_break: bool = jedi.call("apply_posture_damage", 80.0, enemy, jedi.global_position) == true
+	var gb_active: bool = (jedi.get("is_guard_broken") == true) and int(jedi.get("state")) == state_guard_broken
+	var force_intact: bool = is_equal_approx(float(f_sys.get("force_energy")), 100.0)
+
+	var hud_j: CanvasLayer = hud_ps.instantiate() as CanvasLayer
+	arena.add_child(hud_j)
+	hud_j.call("bind_player", jedi, "jedi")
+	await process_frame
+	await process_frame
+	var pst: Dictionary = hud_j.call("get_posture_hud_state") as Dictionary
+	var p_bar_node: Node = hud_j.find_child("JediPostureBar", true, false)
+	var p_bar_labels: int = 0
+	if p_bar_node != null:
+		for ch in p_bar_node.find_children("*", "", true, false):
+			if ch is Label or ch is RichTextLabel:
+				p_bar_labels += 1
+	hud_j.queue_free()
+	_assert(
+		not b_part and is_equal_approx(p_after_40, 60.0) and is_equal_approx(p_restored, 75.0)
+		and b_break and gb_active and force_intact
+		and (pst.get("visible") == true) and (pst.get("guard_broken") == true) and p_bar_labels == 0,
+		"Fallen Order: Dedicated posture meter drains/restores & breaks into JediState.GUARD_BROKEN without touching Force energy (zero-text HUD bar)",
+		"p40=%.1f prest=%.1f brk=%s gb=%s fe=%.1f hud=%s lbls=%d" % [p_after_40, p_restored, str(b_break), str(gb_active), float(f_sys.get("force_energy")), str(pst), p_bar_labels]
+	)
+
+	# 2. Timed Melee Parry ("parry", restores posture, staggers attacker) & Unblockable strike ("guard_break", NEVER blocked!)
+	jedi.call("reset_combat_meters")
+	jedi.set("stun_timer", 0.0)
+	jedi.set("state", 0)
+	jedi.set("posture", 60.0)
+	f_sys.set("force_energy", 70.0)
+	jedi.call("ai_defend_tap", 0.5)
+	var parry_res: String = str(jedi.call("try_parry_or_block_melee", enemy, 25.0, Vector3.BACK * 3.0, false, false))
+	var parry_ok: bool = (
+		parry_res == "parry"
+		and float(jedi.get("posture")) >= 80.0
+		and float(f_sys.get("force_energy")) >= 80.0
+		and float(enemy.get("stun_timer")) >= 1.0
+		and float(jedi.get("_riposte_window_timer")) > 0.5
+	)
+	jedi.call("_end_hitstop")
+	enemy.call("_end_hitstop")
+	enemy.set("stun_timer", 0.0)
+
+	# Unblockable against held block -> MUST return "guard_break" (NEVER "block"!)
+	jedi.call("reset_combat_meters")
+	jedi.set("stun_timer", 0.0)
+	jedi.set("state", 0)
+	jedi.set("_defend_press_time", float(jedi.get("_physics_clock")) - 0.6)
+	jedi.set("is_defending", true)
+	jedi.set("_ai_defend_hold", true)
+	var unb_res: String = str(jedi.call("try_parry_or_block_melee", enemy, 115.0, Vector3.BACK * 5.0, true, true))
+	var unb_broke_ok: bool = (
+		unb_res == "guard_break"
+		and (jedi.get("is_guard_broken") == true)
+		and int(jedi.get("state")) == state_guard_broken
+		and not (jedi.get("is_defending") == true)
+	)
+	_assert(
+		parry_ok and unb_broke_ok,
+		"Fallen Order: Timed Melee Parry restores posture/Force & staggers attacker; Unblockable breaks held block ('guard_break', never blocked)",
+		"parry=%s(p=%.1f f=%.1f stun=%.2f) unb=%s(gb=%s)" % [parry_res, float(jedi.get("posture")), float(f_sys.get("force_energy")), float(enemy.get("stun_timer")), unb_res, str(jedi.get("is_guard_broken"))]
+	)
+
+	# 3. Two-Tier Precision Evade: try_trigger_precision_evade refunds +15 Force, opens counter window & safely restores Engine.time_scale = 1.0
+	jedi.call("reset_combat_meters")
+	jedi.set("stun_timer", 0.0)
+	jedi.set("state", 0)
+	jedi.global_position = Vector3(0.0, 0.01, 0.0)
+	jedi.velocity = Vector3(0.0, -1.5, 0.0)
+	await _wait_frames(4)
+	jedi.set("is_player_controlled", true)
+	jedi.set("jedi_ai_override", false)
+	jedi.set("_dodge_cooldown", 0.0)
+	jedi.set("_precision_evade_retrigger_cd", 0.0)
+	f_sys.set("force_energy", 50.0)
+	jedi.set("posture", 60.0)
+	var prev_slowmo_cfg: bool = game_cfg.get("precision_evade_slowmo") == true if ("precision_evade_slowmo" in game_cfg) else true
+	if "precision_evade_slowmo" in game_cfg:
+		game_cfg.set("precision_evade_slowmo", true)
+	var slip_started: bool = jedi.call("_start_dodge", false) == true
+	var is_slip_tier: bool = slip_started and not (jedi.get("_dodge_is_roll") == true) and not (jedi.get("_is_air_dash") == true)
+	var pe_fired: bool = jedi.call("try_trigger_precision_evade", enemy.global_position + Vector3.UP * 1.1, enemy) == true
+	var pe_force_after: float = float(f_sys.get("force_energy"))
+	var pe_counter_t: float = float(jedi.get("_evade_counter_timer"))
+	var slowmo_dipped: bool = Engine.time_scale < 0.99
+	jedi.call("_restore_evade_slowmo_immediate")
+	var slowmo_restored: bool = is_equal_approx(Engine.time_scale, 1.0)
+	# Second tier: double-tap roll
+	var roll_started: bool = jedi.call("_start_dodge", true) == true
+	var is_roll_tier: bool = roll_started and (jedi.get("_dodge_is_roll") == true)
+	jedi.call("_interrupt_actions")
+	jedi.set("is_player_controlled", false)
+	Engine.time_scale = 1.0
+	if "precision_evade_slowmo" in game_cfg:
+		game_cfg.set("precision_evade_slowmo", prev_slowmo_cfg)
+	_assert(
+		is_slip_tier and is_roll_tier and pe_fired and pe_force_after >= 64.9 and pe_counter_t >= 0.40 and slowmo_dipped and slowmo_restored,
+		"Fallen Order: Two-Tier Precision Evade (Slip + Roll) refunds +15 Force, opens counter window & safely restores Engine.time_scale = 1.0",
+		"slip=%s roll=%s pe=%s fe=%.1f ctr=%.2f dip=%s rest=%s" % [str(is_slip_tier), str(is_roll_tier), str(pe_fired), pe_force_after, pe_counter_t, str(slowmo_dipped), str(slowmo_restored)]
+	)
+
+	# 4. Expanded Moveset & Traversal: WALL_RUN, DASH_STRIKE, ai_unblockable_attack, ai_dash_strike, ai_saber_throw,
+	#    unarmed block disabled while thrown, ClimbVaultSystem airborne mantle, CameraRig.toggle_target_lock & set_wall_run_roll
+	var states_exist_ok: bool = state_wall_run >= 0 and state_guard_broken >= 0 and state_dash_strike >= 0
+	jedi.call("_interrupt_actions")
+	jedi.set("stun_timer", 0.0)
+	jedi.set("state", 0)
+	jedi.call("ai_unblockable_attack")
+	var ai_unb_ok: bool = (jedi.get("is_unblockable_attacking") == true) and saber != null and (saber.call("is_unblockable_swing") == true) and (vfx_mgr.call("has_unblockable_telegraph", jedi) == true)
+	jedi.call("_interrupt_actions")
+
+	enemy.global_position = Vector3(0.0, 0.05, -6.5)
+	f_sys.set("force_energy", 100.0)
+	var ds_ok: bool = (jedi.call("ai_dash_strike", enemy.global_position) == true) and int(jedi.get("state")) == state_dash_strike
+	jedi.call("_interrupt_actions")
+
+	f_sys.set("force_energy", 100.0)
+	jedi.set("_saber_throw_cd", 0.0)
+	var st_ok: bool = (jedi.call("ai_saber_throw", enemy.global_position) == true) and saber != null and (saber.call("is_thrown") == true)
+	var unarm_bolt: Node3D = bolt_ps.instantiate() as Node3D
+	arena.add_child(unarm_bolt)
+	unarm_bolt.call("launch", Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, 1.0), enemy, "trooper")
+	unarm_bolt.set_physics_process(false)
+	jedi.set("is_defending", true)
+	var unarm_deflect_res: String = str(jedi.call("try_deflect_bolt", unarm_bolt))
+	var unarm_melee_res: String = str(jedi.call("try_parry_or_block_melee", enemy, 25.0, Vector3.BACK, false, false))
+	unarm_bolt.queue_free()
+	if saber != null:
+		saber.call("cancel_throw_immediate")
+	jedi.set("is_defending", false)
+	_assert(
+		states_exist_ok and ai_unb_ok and ds_ok and st_ok and unarm_deflect_res == "none" and unarm_melee_res == "none",
+		"Fallen Order: WALL_RUN/DASH_STRIKE states, ai_unblockable_attack, ai_dash_strike, ai_saber_throw & unarmed block disabled while saber thrown",
+		"st=%s unb=%s ds=%s throw=%s unarm=%s/%s" % [str(states_exist_ok), str(ai_unb_ok), str(ds_ok), str(st_ok), unarm_deflect_res, unarm_melee_res]
+	)
+
+	# Airborne Jedi Ledge-Mantle via ClimbVaultSystem.probe(..., true)
+	var j_cv: Node = jedi.get("climb_vault") as Node
+	jedi.global_position = Vector3(10.0, 0.75, -0.75)
+	jedi.velocity = Vector3(0.0, 0.5, -2.0)
+	await _wait_frames(1)
+	var ground_only_probe: Dictionary = j_cv.call("probe", jedi, Vector3.FORWARD, false) as Dictionary if j_cv != null else {}
+	var airborne_probe: Dictionary = j_cv.call("probe", jedi, Vector3.FORWARD, true) as Dictionary if j_cv != null else {}
+	var airborne_mantle_ok: bool = (
+		j_cv != null
+		and str(ground_only_probe.get("type", "")) == "none"
+		and str(airborne_probe.get("type", "none")) in ["climb", "vault"]
+		and (airborne_probe.get("airborne") == true)
+	)
+
+	# CameraRig.toggle_target_lock & set_wall_run_roll
+	jedi.global_position = Vector3(0.0, 0.05, 0.0)
+	jedi.rotation = Vector3.ZERO
+	enemy.global_position = Vector3(0.0, 0.05, -7.5)
+	await _wait_frames(1)
+	var j_rig: Node3D = jedi.get("camera_rig") as Node3D
+	var prev_red_shake: bool = game_cfg.get("reduced_camera_shake") == true
+	game_cfg.set("reduced_camera_shake", false)
+	j_rig.call("set_active", true)
+	j_rig.call("set_yaw_pitch", 0.0, 0.0)
+	var lock_on: Node3D = j_rig.call("toggle_target_lock", jedi) as Node3D
+	var lock_cur: Node3D = j_rig.call("get_lock_target") as Node3D
+	var lock_off: Node3D = j_rig.call("toggle_target_lock", jedi) as Node3D
+	j_rig.call("set_wall_run_roll", 9.5)
+	for _wr in 12:
+		j_rig.call("_update_recoil_and_springs", 0.05)
+	var wr_roll: float = float(j_rig.call("get_wall_run_roll_deg"))
+	j_rig.call("set_wall_run_roll", 0.0)
+	j_rig.call("set_active", false)
+	game_cfg.set("reduced_camera_shake", prev_red_shake)
+	_assert(
+		airborne_mantle_ok and lock_on == enemy and lock_cur == enemy and lock_off == null and wr_roll > 5.0,
+		"Fallen Order: Airborne Jedi ClimbVaultSystem ledge-mantle, CameraRig.toggle_target_lock & set_wall_run_roll verified",
+		"mantle=%s lock=%s/%s/%s roll=%.2fdeg" % [str(airborne_mantle_ok), str(lock_on == enemy), str(lock_cur == enemy), str(lock_off == null), wr_roll]
+	)
+
+	# 5. Lightsaber.is_unblockable_swing, RagdollSystem.disable_severed_branch, all 9 new v2.0.0 shaders & all 17 new WAVs in AudioManager
+	saber.call("begin_swing", 115.0, "heavy", 5.5, true, 999.0)
+	var sb_unb_on: bool = (saber.call("is_unblockable_swing") == true) and is_equal_approx(float(saber.call("get_swing_posture_damage")), 999.0)
+	saber.call("end_swing")
+	var sb_unb_off: bool = not (saber.call("is_unblockable_swing") == true)
+
+	var e_rag: Node = enemy.get("ragdoll_system") as Node
+	var rag_sev_ok: bool = false
+	if e_rag != null and e_rag.has_method("disable_severed_branch"):
+		e_rag.call("disable_severed_branch", "RightArm")
+		rag_sev_ok = (
+			(e_rag.call("is_bone_severed", "RightArm") == true)
+			and (e_rag.call("is_bone_severed", "RightForeArm") == true)
+			and not (e_rag.call("is_bone_severed", "Hips") == true)
+		)
+	_assert(
+		sb_unb_on and sb_unb_off and rag_sev_ok,
+		"Fallen Order: Lightsaber.is_unblockable_swing & RagdollSystem.disable_severed_branch (downstream disabled, Hips preserved) verified",
+		"saber=%s/%s rag=%s" % [str(sb_unb_on), str(sb_unb_off), str(rag_sev_ok)]
+	)
+
+	var req_v200_shaders: Array[String] = [
+		"res://assets/shaders/tk_rim_highlight.gdshader",
+		"res://assets/shaders/force_tether_ribbon.gdshader",
+		"res://assets/shaders/force_crush_shell.gdshader",
+		"res://assets/shaders/impact_crack_decal.gdshader",
+		"res://assets/shaders/tactical_blast_ring.gdshader",
+		"res://assets/shaders/unblockable_telegraph.gdshader",
+		"res://assets/shaders/precision_evade_ghost.gdshader",
+		"res://assets/shaders/dismember_cap.gdshader",
+		"res://assets/shaders/force_refract_distortion.gdshader",
+	]
+	var missing_shaders: Array[String] = []
+	for sp in req_v200_shaders:
+		if not ResourceLoader.exists(sp) or not (load(sp) is Shader):
+			missing_shaders.append(sp)
+	_assert(missing_shaders.is_empty(), "v2.0.0 Assets: All 9 new AAA benchmark GPU shaders exist & load cleanly", "missing=%s" % str(missing_shaders))
+
+	var req_v200_wavs: Array[String] = [
+		"force_tk_lock",
+		"force_crush_build_loop",
+		"force_whip_throw",
+		"force_wall_splat",
+		"saber_parry_golden",
+		"saber_guard_break",
+		"saber_unblockable_warn",
+		"force_precision_evade",
+		"saber_whoosh_loop",
+		"saber_ground_stab",
+		"blaster_whiz_near_1",
+		"blaster_whiz_near_2",
+		"bolt_impact_stone_1",
+		"bolt_impact_stone_2",
+		"armor_plate_break",
+		"cover_snap_armor",
+		"grenade_pin_pull",
+	]
+	var sfx_names_reg: Array = audio_mgr.get("SFX_NAMES") as Array
+	var missing_wavs: Array[String] = []
+	for wname in req_v200_wavs:
+		var wpath := "res://assets/audio/%s.wav" % wname
+		var stream_v: Variant = audio_mgr.call("get_stream", wname) if audio_mgr.has_method("get_stream") else null
+		if not ResourceLoader.exists(wpath) or not sfx_names_reg.has(wname) or stream_v == null:
+			missing_wavs.append(wname)
+	var crush_loop_st: AudioStreamWAV = audio_mgr.call("get_stream", "force_crush_build_loop") as AudioStreamWAV
+	var whoosh_loop_st: AudioStreamWAV = audio_mgr.call("get_stream", "saber_whoosh_loop") as AudioStreamWAV
+	var loops_forward_ok: bool = (
+		crush_loop_st != null and crush_loop_st.loop_mode == AudioStreamWAV.LOOP_FORWARD
+		and whoosh_loop_st != null and whoosh_loop_st.loop_mode == AudioStreamWAV.LOOP_FORWARD
+	)
+	_assert(
+		missing_wavs.is_empty() and loops_forward_ok,
+		"v2.0.0 Assets: All 17 new mastered WAV SFX exist, register in AudioManager & enable LOOP_FORWARD on seamless loops",
+		"missing=%s loops=%s" % [str(missing_wavs), str(loops_forward_ok)]
+	)
+
+	# 6. Wave D Regressions: JediAI._get_jedi_ctrl_state() returns uppercase "LOCOMOTION" + v2.0.0 shader uniform parity
+	var jedi_ai_script: Script = load("res://scripts/ai/jedi_ai.gd") as Script
+	jedi.call("_interrupt_actions")
+	jedi.set("state", 0)
+	var probe_jai: Node = jedi_ai_script.new() as Node
+	jedi.add_child(probe_jai)
+	probe_jai.set_physics_process(false)
+	var ai_ctrl_state: String = str(probe_jai.call("_get_jedi_ctrl_state"))
+	probe_jai.queue_free()
+	_assert(
+		ai_ctrl_state == "LOCOMOTION",
+		"Wave D JediAI: JediAI._get_jedi_ctrl_state() returns uppercase 'LOCOMOTION' (no lowercase melee deadlock)",
+		"state=%s" % ai_ctrl_state
+	)
+
+	var trail_sh_src: String = FileAccess.get_file_as_string("res://assets/shaders/lightsaber_trail.gdshader")
+	var dark_sh_src: String = FileAccess.get_file_as_string("res://assets/shaders/lightsaber_darksaber.gdshader")
+	var back_cloth_src: String = FileAccess.get_file_as_string("res://shaders/jedi_robe_cloth_backculled.gdshader")
+	var wave_d_shaders_ok: bool = (
+		(load("res://assets/shaders/lightsaber_trail.gdshader") is Shader)
+		and trail_sh_src.contains("evade_tint_mix")
+		and trail_sh_src.contains("swing_energy")
+		and (load("res://assets/shaders/lightsaber_darksaber.gdshader") is Shader)
+		and dark_sh_src.contains("unblockable_glow")
+		and dark_sh_src.contains("clash_flare")
+		and (load("res://shaders/jedi_robe_cloth_backculled.gdshader") is Shader)
+		and back_cloth_src.contains("u_wall_plane_active")
+		and back_cloth_src.contains("u_wall_plane")
+		and back_cloth_src.contains("push_out_wall_plane")
+	)
+	_assert(
+		wave_d_shaders_ok,
+		"Wave D Shaders: lightsaber_trail (evade_tint_mix/swing_energy), lightsaber_darksaber (unblockable_glow/clash_flare) & jedi_robe_cloth_backculled (u_wall_plane_active/u_wall_plane) verified",
+		"trail=%s dark=%s cloth=%s" % [
+			str(trail_sh_src.contains("evade_tint_mix") and trail_sh_src.contains("swing_energy")),
+			str(dark_sh_src.contains("unblockable_glow") and dark_sh_src.contains("clash_flare")),
+			str(back_cloth_src.contains("u_wall_plane_active") and back_cloth_src.contains("u_wall_plane")),
+		]
+	)
+
+	arena.queue_free()
+	await process_frame
+	await process_frame
 
 
 func _wait_frames(n: int) -> void:

@@ -43,6 +43,12 @@ const BELT_HOLSTER_RADIUS := 0.30
 const FORCE_RECALL_MIN_SPEED := 1.35
 const VR_SABER_THROW_MIN_SPEED := 2.2
 const VR_SABER_THROW_FORCE_COST := 25.0
+const THROW_PEAK_WINDOW_SEC := 0.095
+const THROW_TAIL_SEC := 0.016
+const IMPALE_HIT_RADIUS := 0.42
+const IMPALE_MIN_REL_SPEED := 1.85
+const IMPALE_COOLDOWN_SEC := 0.45
+const FLOURISH_HAPTIC_MIN_SPEED := 0.90
 
 var jedi: JediController = null
 var saber: Lightsaber = null
@@ -54,6 +60,10 @@ var weapon_mount: Node3D = null
 var hand_side: String = "right"
 var off_hand_side: String = "left"
 var off_hand_vis: VRHandVisual = null
+var physical_grab_handler: Node = null
+var dom_physical_grab_handler: Node = null
+var dom_hand_collider: VRPhysicalHandCollider = null
+var off_hand_collider: VRPhysicalHandCollider = null
 
 var is_two_handed: bool = false
 var is_holstered: bool = false
@@ -69,10 +79,17 @@ var _smoothed_base_vel: Vector3 = Vector3.ZERO
 var _recent_sweeps: Array[Dictionary] = []
 var _prev_blade_axis: Vector3 = Vector3.UP
 var _dom_grip_prev: bool = false
+var _dom_grip_held: bool = false
 var _holster_cd: float = 0.0
 var _prev_dom_hand_local: Vector3 = Vector3.ZERO
 var _has_prev_dom_hand: bool = false
 var _in_belt_zone_prev: bool = false
+var _dom_vel_samples: Array[Dictionary] = []
+var _sample_clock: float = 0.0
+var _impale_cooldowns: Dictionary = {}
+var _world_1h_basis: Basis = Basis.IDENTITY
+var _has_world_1h_basis: bool = false
+var _kyber_crackle_cd: float = 0.0
 
 var _prev_tip: Vector3 = Vector3.ZERO
 var _prev_base: Vector3 = Vector3.ZERO
@@ -112,6 +129,12 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 	_prev_blade_axis = Vector3.UP
 	_swing_arc_dist = 0.0
 	_axial_thrust_dist = 0.0
+	_dom_grip_held = false
+	_dom_vel_samples.clear()
+	_sample_clock = 0.0
+	_impale_cooldowns.clear()
+	_has_world_1h_basis = false
+	_kyber_crackle_cd = 0.0
 	_default_mount_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0)), Vector3.ZERO)
 	add_to_group("vr_blades")
 	if saber != null:
@@ -142,10 +165,83 @@ func teardown() -> void:
 	is_two_handed = false
 	_two_hand_toggle_locked = false
 	is_holstered = false
+	_dom_grip_held = false
+	_dom_vel_samples.clear()
+	_impale_cooldowns.clear()
+	_has_world_1h_basis = false
+	if weapon_mount != null and is_instance_valid(weapon_mount):
+		weapon_mount.transform = Transform3D.IDENTITY
+
+
+func set_hand_colliders(dom_col: VRPhysicalHandCollider, off_col: VRPhysicalHandCollider) -> void:
+	dom_hand_collider = dom_col
+	off_hand_collider = off_col
+
+
+func is_dominant_grip_held() -> bool:
+	return _dom_grip_held
+
+
+func is_two_hand_guard_active() -> bool:
+	return is_two_handed
+
+
+func get_resolved_dom_hand_transform() -> Transform3D:
+	if dom_hand_collider != null and is_instance_valid(dom_hand_collider) and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active():
+		return dom_hand_collider.get_resolved_hand_transform(hand_side)
+	if right_ctrl != null and is_instance_valid(right_ctrl) and right_ctrl.is_inside_tree():
+		return right_ctrl.global_transform
+	return Transform3D.IDENTITY
+
+
+func get_resolved_off_hand_transform() -> Transform3D:
+	if off_hand_collider != null and is_instance_valid(off_hand_collider) and GameConfig.vr_hand_collision_enabled and XRManager.is_vr_active():
+		return off_hand_collider.get_resolved_hand_transform(off_hand_side)
+	if left_ctrl != null and is_instance_valid(left_ctrl) and left_ctrl.is_inside_tree():
+		return left_ctrl.global_transform
+	return Transform3D.IDENTITY
+
+
+func _has_audio_stream(sfx_name: String) -> bool:
+	if AudioManager == null or not AudioManager.has_method("get_stream"):
+		return false
+	return AudioManager.call("get_stream", sfx_name) != null
+
+
+func _play_haptic_stages(hand: String, stages: Array, fallback_amp: float, fallback_dur: float, fallback_freq: float) -> void:
+	if XRManager.has_method("play_haptic_pattern"):
+		XRManager.call("play_haptic_pattern", hand, stages)
+	else:
+		XRManager.trigger_haptic(hand, fallback_amp, fallback_dur, fallback_freq)
+
+
+func _trigger_golden_parry_haptics() -> void:
+	# Fallen Order 2-stage golden parry: sharp plasma ring snap -> deep resonant kinetic settle
+	var dom_stages: Array = [
+		{"amp_start": 0.96, "amp_end": 0.80, "freq_start": 215.0, "freq_end": 180.0, "duration": 0.048, "amplitude": 0.92, "frequency": 210.0},
+		{"amp_start": 0.64, "amp_end": 0.14, "freq_start": 112.0, "freq_end": 78.0, "duration": 0.088, "amplitude": 0.52, "frequency": 98.0},
+	]
+	_play_haptic_stages(hand_side, dom_stages, 0.92, 0.11, 210.0)
+	if is_two_handed:
+		var off_stages: Array = [
+			{"amp_start": 0.70, "amp_end": 0.52, "freq_start": 195.0, "freq_end": 160.0, "duration": 0.045, "amplitude": 0.66, "frequency": 190.0},
+			{"amp_start": 0.44, "amp_end": 0.10, "freq_start": 100.0, "freq_end": 72.0, "duration": 0.075, "amplitude": 0.36, "frequency": 92.0},
+		]
+		_play_haptic_stages(off_hand_side, off_stages, 0.66, 0.095, 190.0)
+
+
+func _trigger_guard_break_haptics() -> void:
+	var gb_stages: Array = [
+		{"amp_start": 0.96, "amp_end": 0.72, "freq_start": 94.0, "freq_end": 62.0, "duration": 0.12, "amplitude": 0.94, "frequency": 88.0},
+		{"amp_start": 0.62, "amp_end": 0.14, "freq_start": 62.0, "freq_end": 44.0, "duration": 0.12, "amplitude": 0.48, "frequency": 56.0},
+	]
+	_play_haptic_stages(hand_side, gb_stages, 0.94, 0.24, 86.0)
+	if is_two_handed:
+		_play_haptic_stages(off_hand_side, gb_stages, 0.72, 0.20, 80.0)
 
 
 func _input_blocked() -> bool:
-	return bool(GameConfig.get("gameplay_input_blocked")) if "gameplay_input_blocked" in GameConfig else false
+	return GameConfig.get("gameplay_input_blocked") == true if "gameplay_input_blocked" in GameConfig else false
 
 
 func _on_dom_button_pressed(btn_name: String) -> void:
@@ -163,7 +259,16 @@ func _handle_saber_button(side: String, btn_name: String) -> void:
 		if is_holstered:
 			set_holstered(false, true)
 		saber.toggle_ignition()
-		XRManager.trigger_haptic(hand_side, 0.55 if saber.is_ignited else 0.35, 0.14, 140.0)
+		if saber.is_ignited:
+			# 2-stage ignition choreography matching Lightsaber.IGNITE_TIME (0.20 s): emitter snap + resonant plasma settle
+			_play_haptic_stages(hand_side, [
+				{"amp_start": 0.72, "amp_end": 0.46, "freq_start": 175.0, "freq_end": 135.0, "duration": 0.075, "amplitude": 0.66, "frequency": 165.0},
+				{"amp_start": 0.44, "amp_end": 0.12, "freq_start": 125.0, "freq_end": 88.0, "duration": 0.125, "amplitude": 0.34, "frequency": 108.0},
+			], 0.58, 0.18, 142.0)
+		else:
+			_play_haptic_stages(hand_side, [
+				{"amp_start": 0.40, "amp_end": 0.10, "freq_start": 130.0, "freq_end": 78.0, "duration": 0.15, "amplitude": 0.34, "frequency": 110.0},
+			], 0.35, 0.14, 115.0)
 
 
 func set_holstered(holstered: bool, force_recall_sfx: bool = false) -> void:
@@ -200,9 +305,66 @@ static func evaluate_force_saber_recall(hand_vel_world: Vector3, holstered: bool
 	return holstered and grip_held and hand_vel_world.length() >= FORCE_RECALL_MIN_SPEED and hand_vel_world.y >= 0.35
 
 
-## Pure testable helper: true when releasing Grip with Trigger held during a brisk forward VR throw.
-static func evaluate_vr_saber_throw(hand_vel_world: Vector3, ignited: bool, trigger_held: bool, grip_just_released: bool) -> bool:
-	return ignited and trigger_held and grip_just_released and hand_vel_world.length() >= VR_SABER_THROW_MIN_SPEED
+## Pure testable helper: true when releasing dominant Grip after a brisk forward whip while ignited.
+## Uses Grip-only release (no dominant Trigger required!) so Saber Throw never collides with vr_jedi_dodge.
+## `grip_armed_or_legacy` defaults to true for Grip-only throws while remaining 100% compatible with 4-arg tests.
+static func evaluate_vr_saber_throw(
+	hand_vel_world: Vector3,
+	ignited: bool,
+	grip_armed_or_legacy: bool = true,
+	grip_just_released: bool = true,
+	aim_forward: Vector3 = Vector3.ZERO
+) -> bool:
+	if not (ignited and grip_armed_or_legacy and grip_just_released):
+		return false
+	var spd: float = hand_vel_world.length()
+	if spd < VR_SABER_THROW_MIN_SPEED:
+		return false
+	if aim_forward.length_squared() > 0.0001:
+		var fwd: Vector3 = aim_forward.normalized()
+		if (hand_vel_world / spd).dot(fwd) < 0.20:
+			return false
+	return true
+
+
+## Pure testable helper: true when a Force-grabbed / pulled / thrown enemy impacts an active ignited VR blade.
+static func evaluate_tk_blade_impalement(
+	blade_base: Vector3,
+	blade_tip: Vector3,
+	target_pos: Vector3,
+	blade_vel: Vector3,
+	target_vel: Vector3,
+	hit_radius: float = IMPALE_HIT_RADIUS,
+	min_rel_speed: float = IMPALE_MIN_REL_SPEED
+) -> bool:
+	var cp: Vector3 = _closest_point_on_segment(target_pos, blade_base, blade_tip)
+	if cp.distance_to(target_pos) > hit_radius:
+		return false
+	return (blade_vel - target_vel).length() >= min_rel_speed
+
+
+func _find_saber_throw_homing_target(origin: Vector3, dir: Vector3) -> Node3D:
+	if not is_inside_tree() or jedi == null:
+		return null
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var cos_cone: float = cos(deg_to_rad(18.0))
+	var best: Node3D = null
+	var best_dot: float = cos_cone
+	for n in tree.get_nodes_in_group("character"):
+		var c := n as CharacterBase
+		if c == null or c == jedi or c.is_dead or c.team == jedi.team:
+			continue
+		var to: Vector3 = c.get_chest_position() - origin
+		var d: float = to.length()
+		if d < 1.5 or d > 20.0:
+			continue
+		var dt: float = (to / d).dot(dir)
+		if dt > best_dot:
+			best_dot = dt
+			best = c
+	return best
 
 
 ## Physically throws the ignited VR lightsaber along hand velocity (25 Force, boomerang return).
@@ -213,12 +375,17 @@ func try_vr_saber_throw(hand_vel_world: Vector3) -> bool:
 		return false
 	if jedi.force != null and not jedi.force.spend(VR_SABER_THROW_FORCE_COST):
 		return false
-	var dir := hand_vel_world.normalized()
-	var origin := saber.global_position + dir * 0.25
-	var spd := clampf(hand_vel_world.length() * 4.5, 16.0, 24.0)
-	if saber.launch_throw(origin, dir, 18.0, spd):
+	var dir: Vector3 = hand_vel_world.normalized()
+	var origin: Vector3 = saber.global_position + dir * 0.25
+	var spd: float = clampf(hand_vel_world.length() * 4.5, 16.0, 24.0)
+	var homing_target: Node3D = _find_saber_throw_homing_target(origin, dir)
+	if saber.launch_throw(origin, dir, 18.0, spd, homing_target):
 		is_two_handed = false
-		XRManager.trigger_haptic(hand_side, 0.78, 0.11, 180.0)
+		_two_hand_toggle_locked = false
+		_play_haptic_stages(hand_side, [
+			{"amp_start": 0.84, "amp_end": 0.42, "freq_start": 175.0, "freq_end": 115.0, "duration": 0.065, "amplitude": 0.80, "frequency": 170.0},
+			{"amp_start": 0.34, "amp_end": 0.08, "freq_start": 110.0, "freq_end": 78.0, "duration": 0.055, "amplitude": 0.26, "frequency": 96.0},
+		], 0.78, 0.11, 175.0)
 		return true
 	return false
 
@@ -269,18 +436,22 @@ func _physics_process(delta: float) -> void:
 		saber.end_swing()
 		return
 	_default_mount_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0)), Vector3.ZERO)
+	_sample_clock += delta
 	_holster_cd = maxf(0.0, _holster_cd - delta)
+	_kyber_crackle_cd = maxf(0.0, _kyber_crackle_cd - delta)
 	_tick_belt_holster_and_recall(delta)
 	if saber.is_thrown():
 		# Squeezing dominant Grip recalls an airborne VR lightsaber straight back to your palm!
-		var dom_g := GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
-		if dom_g >= GRIP_HOLD_THRESHOLD and not _dom_grip_prev:
+		var dom_g: float = GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
+		_dom_grip_held = dom_g >= GRIP_HOLD_THRESHOLD
+		if _dom_grip_held and not _dom_grip_prev:
 			saber.recall_throw()
 			XRManager.trigger_haptic(hand_side, 0.44, 0.06, 165.0)
-		_dom_grip_prev = dom_g >= GRIP_HOLD_THRESHOLD
+		_dom_grip_prev = _dom_grip_held
 		return
 	if is_holstered:
 		saber.end_swing()
+		_has_world_1h_basis = false
 		return
 	_update_two_hand_grip(delta)
 
@@ -289,7 +460,14 @@ func _physics_process(delta: float) -> void:
 	var raw_tip_vel := Vector3.ZERO
 	var raw_base_vel := Vector3.ZERO
 	var used_pose := false
-	if (not is_two_handed) and xr_origin != null and right_ctrl != null and right_ctrl.has_method("get_pose"):
+	var dom_hand_blocked: bool = (
+		dom_hand_collider != null
+		and is_instance_valid(dom_hand_collider)
+		and GameConfig.vr_hand_collision_enabled
+		and XRManager.is_vr_active()
+		and (dom_hand_collider.is_touching_surface or dom_hand_collider.penetration_dist > 0.002)
+	)
+	if (not is_two_handed) and (not dom_hand_blocked) and xr_origin != null and right_ctrl != null and right_ctrl.has_method("get_pose"):
 		var pose: XRPose = right_ctrl.get_pose()
 		if pose != null and pose.has_tracking_data and (pose.linear_velocity.length_squared() > 0.0001 or pose.angular_velocity.length_squared() > 0.0001):
 			var ob := xr_origin.global_basis
@@ -339,6 +517,7 @@ func _physics_process(delta: float) -> void:
 
 	if saber.is_ignited:
 		_tick_velocity_slash(delta)
+		_tick_tk_blade_impalement(delta, base, tip, blade_axis)
 	else:
 		saber.end_swing()
 
@@ -374,64 +553,136 @@ func get_two_hand_off_palm_transform() -> Transform3D:
 	return Transform3D(hand_b, pommel_pos)
 
 
+func _record_dom_hand_sample(dom_loc: Vector3, t: float) -> void:
+	_dom_vel_samples.append({"t": t, "pos": dom_loc})
+	while _dom_vel_samples.size() > 2 and (t - float(_dom_vel_samples[0]["t"])) > 0.14:
+		_dom_vel_samples.remove_at(0)
+
+
+func _compute_dom_peak_throw_vel_world() -> Vector3:
+	if _dom_vel_samples.size() < 2:
+		return Vector3.ZERO
+	var t_now: float = float(_dom_vel_samples[_dom_vel_samples.size() - 1]["t"])
+	var t_hi: float = t_now - THROW_TAIL_SEC
+	var t_lo: float = t_hi - THROW_PEAK_WINDOW_SEC
+	var best_v: Vector3 = Vector3.ZERO
+	var best_lsq: float = 0.0
+	for i in range(1, _dom_vel_samples.size()):
+		var t1: float = float(_dom_vel_samples[i]["t"])
+		var t0: float = float(_dom_vel_samples[i - 1]["t"])
+		if t1 < t_lo or t0 > t_hi:
+			continue
+		var dt: float = t1 - t0
+		if dt < 0.002:
+			continue
+		var v: Vector3 = ((_dom_vel_samples[i]["pos"] as Vector3) - (_dom_vel_samples[i - 1]["pos"] as Vector3)) / dt
+		var lsq: float = v.length_squared()
+		if lsq > best_lsq:
+			best_lsq = lsq
+			best_v = v
+	var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	return ob * best_v
+
+
 func _tick_belt_holster_and_recall(delta: float) -> void:
 	if right_ctrl == null or jedi == null or saber == null:
 		return
-	var dom_grip_val := GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
-	var dom_grip := dom_grip_val >= GRIP_HOLD_THRESHOLD
-	var dom_loc := xr_origin.to_local(right_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else right_ctrl.position
-	var ob := xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
-	var hand_vel_w := Vector3.ZERO
+	var dom_grip_val: float = GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
+	var dom_grip: bool = dom_grip_val >= (GRIP_EXIT_THRESHOLD if _dom_grip_prev else GRIP_HOLD_THRESHOLD)
+	_dom_grip_held = dom_grip
+	var dom_loc: Vector3 = xr_origin.to_local(right_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else right_ctrl.position
+	var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var hand_vel_w: Vector3 = Vector3.ZERO
 	if _has_prev_dom_hand and delta > 0.0001:
 		hand_vel_w = ob * ((dom_loc - _prev_dom_hand_local) / delta)
 	_prev_dom_hand_local = dom_loc
 	_has_prev_dom_hand = true
+	_record_dom_hand_sample(dom_loc, _sample_clock)
 
-	var head_p := xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_position + Vector3.UP * 1.62
-	var head_r := xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_basis.x
-	var dom_sign := 1.0 if hand_side == "right" else -1.0
-	var in_belt := evaluate_belt_holster_zone(head_p, head_r, right_ctrl.global_position, dom_sign)
-	if in_belt and not _in_belt_zone_prev and (is_holstered or not saber.is_ignited):
+	var head_p: Vector3 = xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_position + Vector3.UP * 1.62
+	var head_r: Vector3 = xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_basis.x
+	var head_fwd: Vector3 = (-xr_cam.global_basis.z).normalized() if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.get_facing_direction()
+	var dom_sign: float = 1.0 if hand_side == "right" else -1.0
+	var dom_phys_busy: bool = false
+	if is_holstered:
+		var dom_pgh := _find_dom_physical_grab_handler()
+		if dom_pgh != null and is_instance_valid(dom_pgh):
+			if (dom_pgh.has_method("is_holding") and dom_pgh.call("is_holding") == true) or (dom_pgh.has_method("has_touch_target") and dom_pgh.call("has_touch_target") == true):
+				dom_phys_busy = true
+
+	var in_belt: bool = evaluate_belt_holster_zone(head_p, head_r, right_ctrl.global_position, dom_sign)
+	if in_belt and not _in_belt_zone_prev and (is_holstered or not saber.is_ignited) and not (is_holstered and dom_phys_busy):
 		XRManager.trigger_haptic(hand_side, 0.12, 0.02, 170.0)
 	_in_belt_zone_prev = in_belt
 
-	# VR Physical Saber Throw: hold dominant Trigger + release Grip while throwing forward >= 2.2 m/s!
-	var dom_trig := right_ctrl.get_float("trigger") >= 0.55
-	if not is_holstered and not saber.is_thrown() and evaluate_vr_saber_throw(hand_vel_w, saber.is_ignited, dom_trig, (not dom_grip and _dom_grip_prev)):
-		if try_vr_saber_throw(hand_vel_w):
-			_dom_grip_prev = dom_grip
-			return
+	# VR Physical Saber Throw: Grip-hold + forward whip >= 2.2 m/s + release Grip while ignited!
+	# Requires ZERO dominant Trigger so it NEVER collides with vr_jedi_dodge!
+	var grip_just_released: bool = (not dom_grip) and _dom_grip_prev
+	if not is_holstered and not saber.is_thrown() and not in_belt and grip_just_released:
+		var peak_vel_w: Vector3 = _compute_dom_peak_throw_vel_world()
+		var throw_vel: Vector3 = peak_vel_w if peak_vel_w.length_squared() >= hand_vel_w.length_squared() else hand_vel_w
+		if evaluate_vr_saber_throw(throw_vel, saber.is_ignited, true, true, head_fwd):
+			if try_vr_saber_throw(throw_vel):
+				_dom_grip_prev = dom_grip
+				return
 	# Optional "hold_grip" mode: releasing dominant grip auto-holsters; default "persistent" mode
 	# holds the saber effortlessly with ZERO buttons pressed until explicitly clipped to the belt!
 	if not is_persistent_grip_active():
-		if not is_holstered and not dom_grip and _dom_grip_prev and not saber.is_ignited and _holster_cd <= 0.0:
+		if not is_holstered and grip_just_released and not saber.is_ignited and _holster_cd <= 0.0:
 			set_holstered(true, false)
 			_holster_cd = 0.35
 
 	if _holster_cd <= 0.0:
 		if is_holstered:
-			if in_belt and dom_grip and not _dom_grip_prev:
-				set_holstered(false, false)
-				_holster_cd = 0.40
-			elif evaluate_force_saber_recall(hand_vel_w, true, dom_grip):
-				set_holstered(false, true)
-				_holster_cd = 0.45
+			if not dom_phys_busy:
+				if in_belt and dom_grip and not _dom_grip_prev:
+					set_holstered(false, false)
+					_holster_cd = 0.40
+				elif evaluate_force_saber_recall(hand_vel_w, true, dom_grip):
+					set_holstered(false, true)
+					_holster_cd = 0.45
 		elif not saber.is_ignited and in_belt and dom_grip and not _dom_grip_prev:
 			set_holstered(true, false)
 			_holster_cd = 0.40
 	_dom_grip_prev = dom_grip
 
 
+func _find_dom_physical_grab_handler() -> Node:
+	if dom_physical_grab_handler != null and is_instance_valid(dom_physical_grab_handler):
+		return dom_physical_grab_handler
+	var p := get_parent()
+	if p != null:
+		var cand := p.get_node_or_null("VRDomPhysicalGrabHandler")
+		if cand != null:
+			dom_physical_grab_handler = cand
+			return cand
+	return null
+
+
+func _find_physical_grab_handler() -> Node:
+	if physical_grab_handler != null and is_instance_valid(physical_grab_handler):
+		return physical_grab_handler
+	var p := get_parent()
+	if p != null:
+		var cand := p.get_node_or_null("VRPhysicalGrabHandler")
+		if cand != null:
+			physical_grab_handler = cand
+			return cand
+	return null
+
+
 func _update_two_hand_grip(delta: float) -> void:
 	if weapon_mount == null or right_ctrl == null or left_ctrl == null or saber == null:
 		return
-	var off_grip := GameConfig.get_vr_action_analog("vr_saber_two_hand", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
-	var pommel_pos := saber.global_position - saber.global_basis.y * 0.105
-	var dist := left_ctrl.global_position.distance_to(pommel_pos)
-	var radius := TWO_HAND_EXIT_RADIUS if is_two_handed else TWO_HAND_GRAB_RADIUS
-	var toggle_mode := GameConfig.vr_two_hand_mode == "toggle"
-	var off_down := off_grip >= (GRIP_EXIT_THRESHOLD if is_two_handed else GRIP_HOLD_THRESHOLD)
-	var can_two := false
+	var dom_xf: Transform3D = get_resolved_dom_hand_transform()
+	var off_xf: Transform3D = get_resolved_off_hand_transform()
+	var off_grip: float = GameConfig.get_vr_action_analog("vr_saber_two_hand", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
+	var pommel_pos: Vector3 = saber.global_position - saber.global_basis.y * 0.105
+	var dist: float = off_xf.origin.distance_to(pommel_pos)
+	var radius: float = TWO_HAND_EXIT_RADIUS if is_two_handed else TWO_HAND_GRAB_RADIUS
+	var toggle_mode: bool = GameConfig.vr_two_hand_mode == "toggle"
+	var off_down: bool = off_grip >= (GRIP_EXIT_THRESHOLD if is_two_handed else GRIP_HOLD_THRESHOLD)
+	var can_two: bool = false
 	if toggle_mode:
 		if off_down and not _off_two_hand_prev:
 			if _two_hand_toggle_locked:
@@ -445,7 +696,15 @@ func _update_two_hand_grip(delta: float) -> void:
 		_two_hand_toggle_locked = false
 		can_two = off_down and dist <= radius
 	_off_two_hand_prev = off_down
-	if jedi.force != null and jedi.force.is_grabbing():
+	# Protect active off-hand Force states (Grab, Hold, Push Charge) & Direct Physical Grab from 2H hilt theft!
+	var force_busy: bool = jedi.force != null and (
+		jedi.force.is_grabbing()
+		or jedi.force.is_holding()
+		or jedi.force.is_push_charging
+	)
+	var pgh := _find_physical_grab_handler()
+	var phys_busy: bool = pgh != null and pgh.has_method("is_holding") and pgh.call("is_holding") == true
+	if force_busy or phys_busy:
 		can_two = false
 		_two_hand_toggle_locked = false
 	if can_two != is_two_handed:
@@ -453,22 +712,37 @@ func _update_two_hand_grip(delta: float) -> void:
 		if is_two_handed:
 			XRManager.trigger_haptic(off_hand_side, 0.36, 0.06, 155.0)
 			XRManager.trigger_haptic(hand_side, 0.24, 0.045, 155.0)
-	# Physical blade-on-wall melting drag resistance slows mount response slightly while carving stone/metal
-	var wall_drag_mult := 0.42 if (saber != null and saber.is_wall_melting()) else 1.0
+
+	# Note: VRPlayerRig._update_hands_and_hud() is the sole writer of weapon_mount wall-collision position
+	# so palm and hilt stay rigidly coupled without dual-writer jitter!
+
+	# Physical blade-on-wall melting drag resistance slows mount orientation response while carving stone/metal
+	var wall_melting: bool = saber != null and saber.is_wall_melting()
+	var wall_drag_mult: float = 0.42 if wall_melting else 1.0
 	if is_two_handed:
-		var dir_vec := (right_ctrl.global_position - left_ctrl.global_position)
+		_has_world_1h_basis = false
+		var dir_vec: Vector3 = dom_xf.origin - off_xf.origin
 		if dir_vec.length_squared() > 0.0004:
-			var y_axis := dir_vec.normalized()
-			var ref := right_ctrl.global_basis.z
-			var x_axis := y_axis.cross(ref)
+			var y_axis: Vector3 = dir_vec.normalized()
+			var ref: Vector3 = dom_xf.basis.z
+			var x_axis: Vector3 = y_axis.cross(ref)
 			if x_axis.length_squared() < 0.0001:
 				x_axis = y_axis.cross(Vector3.RIGHT)
 			x_axis = x_axis.normalized()
-			var z_axis := x_axis.cross(y_axis).normalized()
-			var world_b := Basis(x_axis, y_axis, z_axis)
+			var z_axis: Vector3 = x_axis.cross(y_axis).normalized()
+			var world_b: Basis = Basis(x_axis, y_axis, z_axis).orthonormalized()
 			weapon_mount.global_basis = weapon_mount.global_basis.slerp(world_b, 1.0 - exp(-26.0 * wall_drag_mult * delta))
+	elif wall_melting and weapon_mount.is_inside_tree():
+		# True 1H world-space rotational lag while carving Temple stone/metal
+		var target_world_b: Basis = (dom_xf.basis * _default_mount_xf.basis).orthonormalized()
+		if not _has_world_1h_basis:
+			_world_1h_basis = weapon_mount.global_basis.orthonormalized()
+			_has_world_1h_basis = true
+		_world_1h_basis = _world_1h_basis.slerp(target_world_b, 1.0 - exp(-15.0 * wall_drag_mult * delta)).orthonormalized()
+		weapon_mount.global_basis = _world_1h_basis
 	else:
-		weapon_mount.transform = weapon_mount.transform.interpolate_with(_default_mount_xf, 1.0 - exp(-18.0 * wall_drag_mult * delta))
+		_has_world_1h_basis = false
+		weapon_mount.basis = weapon_mount.basis.slerp(_default_mount_xf.basis, 1.0 - exp(-18.0 * delta)).orthonormalized()
 
 
 ## Pure evaluation helper for controller-velocity slashing (0 Force cost).
@@ -503,53 +777,217 @@ func _tick_velocity_slash(delta: float) -> void:
 		saber.vr_update_swing(true, float(eval["damage"]), kind, float(eval["knockback"]))
 		if _last_swing_audio_t <= 0.0:
 			_last_swing_audio_t = 0.24 if kind == "light" else 0.34
-			var sfx_name := "saber_swing_light" if kind == "light" else "saber_swing_heavy"
-			var pitch := 1.0 + clampf((current_tip_speed - LIGHT_SWING_SPEED) / 10.0, 0.0, 0.3)
+			var sfx_name: String = "saber_swing_light" if kind == "light" else "saber_swing_heavy"
+			var pitch: float = 1.0 + clampf((current_tip_speed - LIGHT_SWING_SPEED) / 10.0, 0.0, 0.3)
 			AudioManager.play_3d(sfx_name, saber.get_blade_tip(), -4.0 if kind == "light" else -1.5, 0.04, pitch)
 			if jedi.has_method("broadcast_vr_saber_swing"):
 				jedi.call("broadcast_vr_saber_swing", kind, saber.get_blade_tip(), pitch)
-		if current_tip_speed >= LIGHT_SWING_SPEED and _swing_haptic_cd <= 0.0:
-			_swing_haptic_cd = 0.075
-			var h_amp := clampf((current_tip_speed - LIGHT_SWING_SPEED) * 0.08 + 0.10, 0.10, 0.34)
-			XRManager.trigger_haptic(hand_side, h_amp, 0.055, 130.0)
-			if is_two_handed:
-				XRManager.trigger_haptic(off_hand_side, h_amp * 0.72, 0.055, 130.0)
 	else:
 		saber.end_swing()
+
+	# Continuous velocity-scaled plasma Doppler micro-haptics (0.9 m/s flourish -> 5.5 m/s heavy cleave)
+	if current_tip_speed >= FLOURISH_HAPTIC_MIN_SPEED and _swing_haptic_cd <= 0.0:
+		_swing_haptic_cd = 0.036
+		var spd_t: float = clampf((current_tip_speed - FLOURISH_HAPTIC_MIN_SPEED) / 4.6, 0.0, 1.0)
+		var h_amp: float = lerpf(0.045, 0.36, spd_t)
+		var h_freq: float = lerpf(85.0, 155.0, spd_t)
+		XRManager.trigger_haptic(hand_side, h_amp, 0.038, h_freq)
+		if is_two_handed:
+			XRManager.trigger_haptic(off_hand_side, h_amp * 0.72, 0.038, h_freq * 0.94)
+	# Subtle Kyber crystal micro-crackle texture for Unstable & Darksaber blades
+	elif _kyber_crackle_cd <= 0.0 and ("_blade_style" in saber):
+		var bstyle: String = str(saber.get("_blade_style"))
+		if bstyle == "unstable" or bstyle == "darksaber":
+			_kyber_crackle_cd = 0.14 if bstyle == "unstable" else 0.18
+			XRManager.trigger_haptic(hand_side, 0.055 if bstyle == "unstable" else 0.045, 0.022, 118.0 if bstyle == "unstable" else 92.0)
+
+
+## Synapse TK-to-Blade Impalement: pulling or whipping a Force-grabbed enemy directly onto an active ignited
+## VR lightsaber blade resolves a clean lethal stab + 55 ms tactile haptic punch + focused plasma spark burst!
+func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vector3, blade_axis: Vector3) -> void:
+	if jedi == null or saber == null or not saber.is_ignited or not is_inside_tree():
+		return
+	var stale_ids: Array = []
+	for k in _impale_cooldowns.keys():
+		var rem: float = float(_impale_cooldowns[k]) - delta
+		if rem <= 0.0:
+			stale_ids.append(k)
+		else:
+			_impale_cooldowns[k] = rem
+	for k in stale_ids:
+		_impale_cooldowns.erase(k)
+
+	var candidates: Array[CharacterBase] = []
+	if jedi.force != null:
+		if jedi.force.grabbed_target is CharacterBase:
+			var g_char := jedi.force.grabbed_target as CharacterBase
+			if is_instance_valid(g_char) and not g_char.is_dead and g_char.team != jedi.team:
+				candidates.append(g_char)
+		if jedi.force.held_trooper != null and is_instance_valid(jedi.force.held_trooper):
+			var h_char: CharacterBase = jedi.force.held_trooper
+			if not h_char.is_dead and h_char.team != jedi.team and not candidates.has(h_char):
+				candidates.append(h_char)
+	var tree := get_tree()
+	if tree != null:
+		var blade_mid: Vector3 = (blade_base + blade_tip) * 0.5
+		for n in tree.get_nodes_in_group("character"):
+			var c := n as CharacterBase
+			if c == null or c == jedi or c.is_dead or c.team == jedi.team or candidates.has(c):
+				continue
+			if not (c.is_force_grabbed or c.is_force_held or c.is_thrown()):
+				continue
+			if c.get_chest_position().distance_squared_to(blade_mid) <= 4.84:
+				candidates.append(c)
+
+	for c in candidates:
+		var cid: int = c.get_instance_id()
+		if _impale_cooldowns.has(cid):
+			continue
+		var c_bot: Vector3 = c.global_position + Vector3.UP * 0.42
+		var c_top: Vector3 = c.global_position + Vector3.UP * 1.56
+		var seg_pts: Array = Lightsaber.closest_points_segments(c_bot, c_top, blade_base, blade_tip)
+		var pa: Vector3 = seg_pts[0] as Vector3
+		var pb: Vector3 = seg_pts[1] as Vector3
+		var contact_dist: float = pa.distance_to(pb)
+		if contact_dist > IMPALE_HIT_RADIUS:
+			continue
+		var tgt_vel: Vector3 = c.velocity
+		if jedi.force != null and jedi.force.grabbed_target == c and jedi.force.has_method("get_grab_carried_velocity"):
+			var carried: Vector3 = jedi.force.call("get_grab_carried_velocity") as Vector3
+			if carried.length_squared() > tgt_vel.length_squared():
+				tgt_vel = carried
+		elif jedi.force != null and jedi.force.held_trooper == c and jedi.force.is_hold_pulling:
+			var pull_dir: Vector3 = (pb - pa).normalized() if contact_dist > 0.01 else -blade_axis
+			if tgt_vel.length() < 4.5:
+				tgt_vel = pull_dir * 4.5
+		var rel_spd: float = (_smoothed_tip_vel - tgt_vel).length()
+		var close_hold_impale: bool = c.is_force_held and contact_dist <= 0.34
+		if rel_spd < IMPALE_MIN_REL_SPEED and not close_hold_impale:
+			continue
+		_impale_cooldowns[cid] = IMPALE_COOLDOWN_SEC
+		var was_tk_by_us: bool = jedi.force != null and (jedi.force.grabbed_target == c or jedi.force.held_trooper == c)
+		if jedi.force != null:
+			if jedi.force.grabbed_target == c:
+				jedi.force.grab_release_with_velocity(blade_axis * 1.8)
+			elif jedi.force.held_trooper == c:
+				jedi.force.release_hold(blade_axis * 1.8)
+		saber.strike_target(c, Lightsaber.STAB_DAMAGE, pb, "stab", 2.4)
+		var spark_col: Color = saber.blade_color.lerp(Color(1.0, 0.94, 0.68), 0.50)
+		VfxManager.spawn_spark_burst(pb, spark_col, 20, blade_axis, 42.0)
+		VfxManager.spawn_impact_flash(pb, Color(1.0, 0.92, 0.62), 6.2, 5.5, 0.16)
+		# Crisp 55 ms tactile impalement punch on blade hand + subtle confirmation rumble on off-hand TK palm!
+		_play_haptic_stages(hand_side, [
+			{"amp_start": 0.95, "amp_end": 0.42, "freq_start": 165.0, "freq_end": 105.0, "duration": 0.055, "amplitude": 0.92, "frequency": 155.0},
+		], 0.92, 0.055, 155.0)
+		if was_tk_by_us or is_two_handed:
+			_play_haptic_stages(off_hand_side, [
+				{"amp_start": 0.58, "amp_end": 0.16, "freq_start": 74.0, "freq_end": 52.0, "duration": 0.055, "amplitude": 0.54, "frequency": 68.0},
+			], 0.54, 0.055, 68.0)
+
+
+## Fallen Order VR melee/saber parry & block resolver (matches JediController.try_parry_or_block_melee contract).
+## Returns "parry", "block", "guard_break", or "none".
+func try_parry_or_block_melee(attacker: Node, _damage: float, _knockback: Vector3 = Vector3.ZERO, is_saber: bool = false, is_unblockable: bool = false) -> String:
+	if jedi == null or saber == null or not saber.is_ignited or jedi.is_dead:
+		return "none"
+	if is_unblockable:
+		return "none"
+	var mid: Vector3 = jedi.global_position + Vector3.UP * 1.15
+	if attacker is Node3D and is_instance_valid(attacker):
+		mid = (mid + (attacker as Node3D).global_position + Vector3.UP * 1.15) * 0.5
+	var cp: Vector3 = _closest_point_on_segment(mid, saber.get_blade_base(), saber.get_blade_tip())
+	if cp.distance_to(mid) > 0.84:
+		return "none"
+	var parry_n: Vector3 = (mid - jedi.global_position)
+	parry_n.y = 0.0
+	parry_n = parry_n.normalized() if parry_n.length_squared() > 0.001 else Vector3.UP
+	var active_parry: bool = current_tip_speed >= 1.55 or _current_angular_speed >= 3.2
+	if active_parry:
+		if jedi.has_method("restore_posture"):
+			jedi.restore_posture(JediController.PARRY_POSTURE_RESTORE)
+		if jedi.force != null:
+			jedi.force.restore_energy(JediController.PARRY_FORCE_RESTORE)
+		if saber.has_method("_trigger_emissive_boost"):
+			saber.call("_trigger_emissive_boost", 1.88, 0.14)
+		if _has_audio_stream("saber_parry_golden"):
+			AudioManager.play_3d("saber_parry_golden", cp, -0.8, 0.04)
+			AudioManager.play_2d("saber_parry_golden", -6.5)
+		else:
+			AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), cp, -1.0)
+		if VfxManager.has_method("spawn_parry_golden_burst"):
+			VfxManager.call("spawn_parry_golden_burst", cp, parry_n)
+		else:
+			VfxManager.spawn_spark_burst(cp, Color(1.0, 0.90, 0.42), 20, parry_n, 54.0)
+		_trigger_golden_parry_haptics()
+		# For non-saber melee (Trooper rifle-butt/bash), apply attacker stagger/posture here.
+		# For lightsaber strikes (is_saber == true), Lightsaber.strike_target() applies attacker stagger/posture
+		# once for VR defenders (defender_is_vr), so skip here to prevent double posture damage & double recoil!
+		if not is_saber and attacker != null and is_instance_valid(attacker):
+			var push_dir: Vector3 = ((attacker as Node3D).global_position - jedi.global_position) if attacker is Node3D else parry_n
+			push_dir.y = 0.0
+			push_dir = push_dir.normalized() if push_dir.length_squared() > 0.0001 else parry_n
+			if attacker.has_method("trigger_hitstop"):
+				attacker.call("trigger_hitstop", JediController.PARRY_HITSTOP_SEC, push_dir)
+			if attacker.has_method("apply_stagger"):
+				attacker.call("apply_stagger", 3, 1.25, push_dir)
+			if "stun_timer" in attacker:
+				attacker.set("stun_timer", maxf(float(attacker.get("stun_timer")), 1.25))
+			if attacker.has_method("apply_posture_damage"):
+				attacker.call("apply_posture_damage", 65.0, jedi, cp)
+			if attacker is CharacterBody3D:
+				(attacker as CharacterBody3D).velocity += push_dir * 4.2
+			if attacker.has_method("get_hit_reaction_modifier"):
+				var att_hrm: Variant = attacker.call("get_hit_reaction_modifier")
+				if att_hrm != null and is_instance_valid(att_hrm) and att_hrm.has_method("apply_hit_impulse"):
+					att_hrm.call("apply_hit_impulse", attacker, cp, push_dir * 5.0, push_dir, "parry_recoil", 60.0)
+			if attacker.has_method("_interrupt_actions"):
+				attacker.call("_interrupt_actions")
+		if "_riposte_window_timer" in jedi:
+			jedi.set("_riposte_window_timer", JediController.RIPOSTE_WINDOW_TIME)
+		if "_riposte_target" in jedi and attacker is CharacterBase and is_instance_valid(attacker):
+			jedi.set("_riposte_target", attacker as CharacterBase)
+		jedi.bolt_deflected.emit("perfect")
+		return "parry"
+	var guard_cost: float = 24.0 if is_saber else ForceSystem.BLOCK_BOLT_COST
+	var guard_held: bool = true
+	if jedi.force != null:
+		if jedi.force.has_method("consume_posture_or_guard"):
+			guard_held = jedi.force.call("consume_posture_or_guard", guard_cost, attacker, cp) == true
+		else:
+			guard_held = jedi.force.consume_block_bolt()
+	if not guard_held:
+		var fx_already_played: bool = jedi.has_method("apply_posture_damage") and ("is_guard_broken" in jedi) and (jedi.get("is_guard_broken") == true)
+		jedi.stun_timer = maxf(jedi.stun_timer, ForceSystem.GUARD_BREAK_STUN)
+		if not fx_already_played:
+			if _has_audio_stream("saber_guard_break"):
+				AudioManager.play_3d("saber_guard_break", cp, -0.8, 0.04)
+				AudioManager.play_2d("saber_guard_break", -5.5)
+			else:
+				AudioManager.play_3d("melee_bash", cp, -1.5)
+			if VfxManager.has_method("spawn_guard_break_burst"):
+				VfxManager.call("spawn_guard_break_burst", cp)
+			else:
+				VfxManager.spawn_spark_burst(cp, Color(1.0, 0.62, 0.22), 16)
+			jedi.bolt_deflected.emit("guard_break")
+		_trigger_guard_break_haptics()
+		return "guard_break"
+	AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), cp, -2.5)
+	VfxManager.spawn_spark_burst(cp, Color(1.0, 0.85, 0.55), 12)
+	XRManager.trigger_haptic(hand_side, 0.56, 0.08, 160.0)
+	if is_two_handed:
+		XRManager.trigger_haptic(off_hand_side, 0.38, 0.07, 155.0)
+	jedi.bolt_deflected.emit("block")
+	return "block"
 
 
 ## Physical melee parry/block for Trooper rifle-butt bashes against an ignited VR lightsaber.
 func try_block_melee(attacker: Node3D, _damage: float, _knockback: Vector3) -> String:
-	if jedi == null or saber == null or not saber.is_ignited or jedi.is_dead:
-		return "none"
-	var mid := jedi.global_position + Vector3.UP * 1.15
-	if attacker != null:
-		mid = (mid + attacker.global_position + Vector3.UP * 1.15) * 0.5
-	var cp := _closest_point_on_segment(mid, saber.get_blade_base(), saber.get_blade_tip())
-	if cp.distance_to(mid) > 0.78:
-		return "none"
-	if current_tip_speed >= 1.6:
-		AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), cp, -1.0)
-		VfxManager.spawn_spark_burst(cp, Color(0.85, 0.95, 1.0), 16)
-		XRManager.trigger_haptic(hand_side, 0.88, 0.10, 200.0)
-		if is_two_handed:
-			XRManager.trigger_haptic(off_hand_side, 0.65, 0.09, 200.0)
-		jedi.bolt_deflected.emit("perfect")
+	var res: String = try_parry_or_block_melee(attacker, _damage, _knockback, false, false)
+	if res == "parry":
 		return "perfect"
-	if jedi.force != null and not jedi.force.consume_block_bolt():
-		jedi.stun_timer = maxf(jedi.stun_timer, ForceSystem.GUARD_BREAK_STUN)
-		AudioManager.play_3d("melee_bash", cp, -1.5)
-		VfxManager.spawn_spark_burst(cp, Color(1.0, 0.62, 0.22), 14)
-		XRManager.trigger_haptic(hand_side, 0.92, 0.22, 90.0)
-		jedi.bolt_deflected.emit("guard_break")
+	if res == "guard_break":
 		return "none"
-	AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), cp, -3.0)
-	VfxManager.spawn_spark_burst(cp, Color(1.0, 0.85, 0.55), 11)
-	XRManager.trigger_haptic(hand_side, 0.52, 0.08, 160.0)
-	if is_two_handed:
-		XRManager.trigger_haptic(off_hand_side, 0.36, 0.07, 160.0)
-	jedi.bolt_deflected.emit("block")
-	return "block"
+	return res
 
 
 ## Pure, unit-testable VR directional aiming math:
@@ -655,15 +1093,15 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 	var aimed_dir := compute_vr_aimed_deflect_dir(d, b_base, b_tip, saber_fwd, v_c if is_flick else Vector3.ZERO, head_fwd)
 
 	if is_flick:
-		var out_dir := _apply_aim_assist(hit_pt, aimed_dir, AIM_ASSIST_CONE_PERFECT_DEG, 0.96, bolt)
+		var out_dir: Vector3 = _apply_aim_assist(hit_pt, aimed_dir, AIM_ASSIST_CONE_PERFECT_DEG, 0.96, bolt)
 		if bolt.is_inside_tree():
 			bolt.global_position = hit_pt
 		bolt.deflect(out_dir, jedi, true)
 		_spawn_vr_deflect_vfx(hit_pt, out_dir, true)
 		_notify_network_vr_deflect(hit_pt, out_dir, true)
-		XRManager.trigger_haptic(hand_side, 0.90, 0.11, 230.0)
-		if is_two_handed:
-			XRManager.trigger_haptic(off_hand_side, 0.62, 0.09, 205.0)
+		if _has_audio_stream("saber_parry_golden"):
+			AudioManager.play_3d("saber_parry_golden", hit_pt, -2.5, 0.04)
+		_trigger_golden_parry_haptics()
 		jedi.bolt_deflected.emit("perfect")
 		return "perfect"
 	# Guard break fires at most once per bolt.
@@ -672,9 +1110,16 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 	if jedi.force != null and not jedi.force.consume_block_bolt():
 		bolt.set_meta("vr_gb", true)
 		jedi.stun_timer = maxf(jedi.stun_timer, ForceSystem.GUARD_BREAK_STUN)
-		AudioManager.play_3d("melee_bash", hit_pt, -1.5)
-		VfxManager.spawn_spark_burst(hit_pt, Color(1.0, 0.62, 0.22), 14, n, 45.0)
-		XRManager.trigger_haptic(hand_side, 0.92, 0.24, 90.0)
+		if _has_audio_stream("saber_guard_break"):
+			AudioManager.play_3d("saber_guard_break", hit_pt, -1.0, 0.04)
+			AudioManager.play_2d("saber_guard_break", -5.5)
+		else:
+			AudioManager.play_3d("melee_bash", hit_pt, -1.5)
+		if VfxManager.has_method("spawn_guard_break_burst"):
+			VfxManager.call("spawn_guard_break_burst", hit_pt)
+		else:
+			VfxManager.spawn_spark_burst(hit_pt, Color(1.0, 0.62, 0.22), 14, n, 45.0)
+		_trigger_guard_break_haptics()
 		jedi.bolt_deflected.emit("guard_break")
 		return "guard_break"
 	# Forgiving directional steady block: aims where you angle your blade with smooth 22 deg magnetism!
@@ -696,7 +1141,9 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 func _spawn_vr_deflect_vfx(hit_pt: Vector3, out_dir: Vector3, is_perfect: bool) -> void:
 	if not is_inside_tree():
 		return
-	var spark_col := Color(0.50, 0.94, 1.0) if is_perfect else Color(1.0, 0.86, 0.48)
+	if is_perfect and VfxManager.has_method("spawn_parry_golden_burst"):
+		VfxManager.call("spawn_parry_golden_burst", hit_pt, out_dir)
+	var spark_col: Color = Color(0.50, 0.94, 1.0) if is_perfect else Color(1.0, 0.86, 0.48)
 	VfxManager.spawn_spark_burst(hit_pt, spark_col, 16 if is_perfect else 10, out_dir, 26.0 if is_perfect else 34.0)
 	if VfxManager.has_method("spawn_force_ring"):
 		VfxManager.call("spawn_force_ring", hit_pt + out_dir * 0.04, out_dir, 0.68 if is_perfect else 0.42)
@@ -737,9 +1184,9 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 					best_dir = nd
 		# Also magnetize cleanly onto explosive Power Cells when the VR player angles their blade at one!
 		for p in tree.get_nodes_in_group("physics_props"):
-			if p == null or not is_instance_valid(p) or not bool(p.get("is_explosive")):
+			if p == null or not is_instance_valid(p) or p.get("is_explosive") != true:
 				continue
-			if bool(p.get("has_exploded")):
+			if p.get("has_exploded") == true:
 				continue
 			var p_pos := (p as Node3D).global_position + Vector3(0.0, 0.45, 0.0)
 			var to_p := p_pos - hit_pt

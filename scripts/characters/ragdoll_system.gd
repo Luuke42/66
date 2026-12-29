@@ -140,6 +140,7 @@ var _cached_posed_rots: Array[Quaternion] = []
 var _cached_hips_pos: Vector3 = Vector3.ZERO
 var _has_posed_cache: bool = false
 var _bound_limb_specs: Array[Dictionary] = []
+var _disabled_bones: Dictionary = {}
 
 
 ## Caches limb bone indices without spawning Jolt PhysicalBone3D nodes until start_ragdoll().
@@ -150,6 +151,7 @@ func bind_skeleton(skel: Skeleton3D, owner_char: Node3D = null) -> bool:
 	_active = false
 	is_permanent_dead = false
 	_bound_limb_specs.clear()
+	_disabled_bones.clear()
 	if _skeleton == null:
 		return false
 
@@ -254,6 +256,7 @@ func _clear_simulator() -> void:
 	if _skeleton != null and is_instance_valid(_skeleton) and _skeleton.skeleton_updated.is_connected(_on_skeleton_updated):
 		_skeleton.skeleton_updated.disconnect(_on_skeleton_updated)
 	_has_posed_cache = false
+	_disabled_bones.clear()
 	for pb in _bones:
 		if pb != null and is_instance_valid(pb):
 			pb.collision_layer = 0
@@ -367,8 +370,12 @@ func _set_bones_collision(enabled: bool) -> void:
 	var mask := RAGDOLL_COLLISION_MASK if enabled else 0
 	for pb in _bones:
 		if pb != null and is_instance_valid(pb):
-			pb.collision_layer = layer
-			pb.collision_mask = mask
+			var is_disabled := _disabled_bones.has(String(pb.bone_name))
+			pb.collision_layer = layer if (enabled and not is_disabled) else 0
+			pb.collision_mask = mask if (enabled and not is_disabled) else 0
+			for ch in pb.get_children():
+				if ch is CollisionShape3D:
+					(ch as CollisionShape3D).disabled = (not enabled) or is_disabled
 
 
 # ==============================================================================
@@ -427,13 +434,23 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 			(ap as AnimationPlayer).pause()
 
 	_simulator.active = true
-	_simulator.physical_bones_start_simulation()
+	if _disabled_bones.is_empty():
+		_simulator.physical_bones_start_simulation()
+	else:
+		var active_names: Array[StringName] = []
+		for pb in _bones:
+			if pb != null and is_instance_valid(pb) and not _disabled_bones.has(String(pb.bone_name)):
+				active_names.append(StringName(pb.bone_name))
+		if not active_names.is_empty():
+			_simulator.physical_bones_start_simulation(active_names)
 
 	var base_vel := initial_vel.limit_length(MAX_LAUNCH_SPEED)
 	var base_ang := initial_ang_vel.limit_length(8.5)
 	var hips_pos := _hips_pb.global_position if (_hips_pb != null and is_instance_valid(_hips_pb)) else (_owner_char.global_position + Vector3.UP * 0.95 if _owner_char != null else Vector3.ZERO)
 	for pb in _bones:
 		if pb != null and is_instance_valid(pb):
+			if _disabled_bones.has(String(pb.bone_name)):
+				continue
 			var rid := pb.get_rid()
 			if rid.is_valid():
 				# P1-31: Give each limb coherent rigid-body launch velocity v + omega x (p - hips) to stop joint stretching.
@@ -461,17 +478,17 @@ func apply_ragdoll_impulse(world_impulse: Vector3, hit_pos: Vector3 = Vector3.ZE
 	if not _active or _bones.is_empty():
 		return
 	var clamped := world_impulse.limit_length(650.0)
-	var target_pb: PhysicalBone3D = _spine_pb if _spine_pb != null else _hips_pb
+	var target_pb: PhysicalBone3D = _spine_pb if (_spine_pb != null and not _disabled_bones.has(String(_spine_pb.bone_name))) else _hips_pb
 	if hit_pos.length_squared() > 0.001:
 		var best_dist := INF
 		for pb in _bones:
-			if pb == null or not is_instance_valid(pb):
+			if pb == null or not is_instance_valid(pb) or _disabled_bones.has(String(pb.bone_name)):
 				continue
 			var d := pb.global_position.distance_squared_to(hit_pos)
 			if d < best_dist:
 				best_dist = d
 				target_pb = pb
-	if target_pb != null and is_instance_valid(target_pb):
+	if target_pb != null and is_instance_valid(target_pb) and not _disabled_bones.has(String(target_pb.bone_name)):
 		var rid := target_pb.get_rid()
 		if rid.is_valid():
 			PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, false)
@@ -479,9 +496,181 @@ func apply_ragdoll_impulse(world_impulse: Vector3, hit_pos: Vector3 = Vector3.ZE
 			var dir := clamped.normalized()
 			var tumble_axis := Vector3.UP.cross(dir)
 			if tumble_axis.length_squared() > 0.01:
-				var cur_ang: Vector3 = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+				var raw_ang: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+				var cur_ang: Vector3 = raw_ang as Vector3 if raw_ang is Vector3 else Vector3.ZERO
 				var add_ang := tumble_axis.normalized() * clampf(clamped.length() * 0.028, 0.8, 5.2)
 				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, cur_ang + add_ang)
+
+
+## Disables collision and Jolt physics simulation for every PhysicalBone3D at or downstream of
+## `cut_bone_name` (never disabling root Hips) so dismembered stumps never prop up on ghost limbs.
+func disable_severed_branch(cut_bone_name: String) -> void:
+	if _skeleton == null or not is_instance_valid(_skeleton) or cut_bone_name.is_empty():
+		return
+	var cut_idx := _skeleton.find_bone(cut_bone_name)
+	if cut_idx < 0 and cut_bone_name == "Spine1":
+		cut_idx = _skeleton.find_bone("Spine2")
+	if cut_idx < 0:
+		return
+
+	var branch_names: Dictionary = {}
+	var bcount := _skeleton.get_bone_count()
+	for bi in bcount:
+		if bi == _hips_idx:
+			continue
+		var cur := bi
+		var in_branch := false
+		var guard := 0
+		while cur >= 0 and guard < 64:
+			if cur == cut_idx:
+				in_branch = true
+				break
+			cur = _skeleton.get_bone_parent(cur)
+			guard += 1
+		if in_branch:
+			branch_names[_skeleton.get_bone_name(bi)] = true
+
+	if branch_names.is_empty():
+		return
+
+	var newly_disabled := false
+	for spec in LIMB_SPECS:
+		var sname := str(spec["bone"])
+		if sname != "Hips" and branch_names.has(sname):
+			if not _disabled_bones.has(sname):
+				_disabled_bones[sname] = true
+				newly_disabled = true
+
+	# Snapshot active velocities before selectively restarting simulation without severed limbs.
+	var saved_lin: Dictionary = {}
+	var saved_ang: Dictionary = {}
+	var keep_names: Array[StringName] = []
+	for pb in _bones:
+		if pb == null or not is_instance_valid(pb):
+			continue
+		var bname := String(pb.bone_name)
+		var rid := pb.get_rid()
+		if _disabled_bones.has(bname):
+			pb.collision_layer = 0
+			pb.collision_mask = 0
+			for ch in pb.get_children():
+				if ch is CollisionShape3D:
+					(ch as CollisionShape3D).disabled = true
+			if rid.is_valid():
+				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
+				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3.ZERO)
+				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, true)
+		else:
+			keep_names.append(StringName(bname))
+			if _active and rid.is_valid():
+				var lv: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+				var av: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+				saved_lin[bname] = lv as Vector3 if lv is Vector3 else Vector3.ZERO
+				saved_ang[bname] = av as Vector3 if av is Vector3 else Vector3.ZERO
+
+	if _active and newly_disabled and _simulator != null and is_instance_valid(_simulator):
+		_simulator.physical_bones_stop_simulation()
+		if not keep_names.is_empty():
+			_simulator.physical_bones_start_simulation(keep_names)
+			for pb in _bones:
+				if pb == null or not is_instance_valid(pb):
+					continue
+				var bname := String(pb.bone_name)
+				if _disabled_bones.has(bname):
+					continue
+				var rid := pb.get_rid()
+				if rid.is_valid():
+					PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+					if saved_lin.has(bname):
+						PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, saved_lin[bname])
+					if saved_ang.has(bname):
+						PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, saved_ang[bname])
+
+
+func is_bone_severed(bone_name: String) -> bool:
+	return _disabled_bones.has(bone_name)
+
+
+func get_disabled_bones() -> Array[String]:
+	var out: Array[String] = []
+	for k in _disabled_bones.keys():
+		out.append(str(k))
+	return out
+
+
+## Synapse-grade domino bowling recoil: damps projectile velocity (~18%) and injects shoulder tumble
+## torque + recoil impulse so slamming a thrown Trooper through squadmates feels weighty and kinetic.
+func apply_bowling_recoil(impulse: Vector3 = Vector3.ZERO, spin: Vector3 = Vector3.ZERO) -> void:
+	if not _active or _bones.is_empty():
+		return
+	var base_v := get_hips_linear_velocity()
+	var add_spin := spin.limit_length(10.0)
+	if add_spin.length_squared() < 0.0001:
+		if base_v.length_squared() > 0.25:
+			var side_tumble := Vector3.UP.cross(base_v.normalized())
+			if side_tumble.length_squared() > 0.001:
+				add_spin = side_tumble.normalized() * clampf(base_v.length() * 0.22, 1.4, 4.6)
+			else:
+				add_spin = Vector3(0.0, 2.8, 0.0)
+		else:
+			add_spin = Vector3(0.0, 2.4, 0.0)
+	var clamped_imp := impulse.limit_length(240.0)
+	for pb in _bones:
+		if pb == null or not is_instance_valid(pb) or _disabled_bones.has(String(pb.bone_name)):
+			continue
+		var rid := pb.get_rid()
+		if not rid.is_valid():
+			continue
+		var raw_v: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+		var raw_w: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+		var cur_v: Vector3 = raw_v as Vector3 if raw_v is Vector3 else base_v
+		var cur_w: Vector3 = raw_w as Vector3 if raw_w is Vector3 else Vector3.ZERO
+		var bname := String(pb.bone_name)
+		var spin_mul := 1.35 if bname in ["Spine2", "LeftArm", "RightArm", "Head"] else 0.75
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, cur_v * 0.82)
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, (cur_w + add_spin * spin_mul).limit_length(14.0))
+	if clamped_imp.length_squared() > 0.01:
+		var anchor_pb: PhysicalBone3D = _spine_pb if (_spine_pb != null and is_instance_valid(_spine_pb) and not _disabled_bones.has(String(_spine_pb.bone_name))) else _hips_pb
+		if anchor_pb != null and is_instance_valid(anchor_pb):
+			var arid := anchor_pb.get_rid()
+			if arid.is_valid():
+				PhysicsServer3D.body_apply_central_impulse(arid, clamped_imp)
+
+
+## Synapse-grade wall-splat physics response: kills rubbery wall-bounce velocity and briefly spreads
+## limbs tangent to `wall_normal` so slammed fighters flatten cleanly against stone before peeling down.
+func apply_wall_splat_response(wall_normal: Vector3, impact_speed: float = 12.0) -> void:
+	if not _active or _bones.is_empty():
+		return
+	var n := wall_normal.normalized() if wall_normal.length_squared() > 0.0001 else Vector3.BACK
+	var spd_k := clampf(impact_speed / 20.0, 0.25, 1.4)
+	var spread_mag := lerpf(0.85, 2.35, clampf(spd_k, 0.0, 1.0))
+	var hips_p := get_hips_world_position()
+	for pb in _bones:
+		if pb == null or not is_instance_valid(pb) or _disabled_bones.has(String(pb.bone_name)):
+			continue
+		var rid := pb.get_rid()
+		if not rid.is_valid():
+			continue
+		var raw_v: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+		var raw_w: Variant = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+		var cur_v: Vector3 = raw_v as Vector3 if raw_v is Vector3 else Vector3.ZERO
+		var cur_w: Vector3 = raw_w as Vector3 if raw_w is Vector3 else Vector3.ZERO
+		# Cancel elastic wall rebound along normal and damp slide so the body visibly pancakes on impact
+		var bounce_dot := cur_v.dot(n)
+		if bounce_dot > 0.0:
+			cur_v -= n * (bounce_dot * 0.90)
+		var tang_v := cur_v - n * cur_v.dot(n)
+		var out_v := tang_v * 0.48 + Vector3.DOWN * (0.40 * spd_k) - n * (0.42 * spd_k)
+		if pb != _hips_pb:
+			var rel := pb.global_position - hips_p
+			var rel_tang := rel - n * rel.dot(n)
+			if rel_tang.length_squared() > 0.0004:
+				out_v += rel_tang.normalized() * spread_mag
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, out_v.limit_length(10.0))
+		PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, cur_w * 0.32)
 
 
 ## Exits a non-lethal thrown ragdoll and smoothly slerps back into the living animation pose.
@@ -503,6 +692,7 @@ func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
 
 	_simulator.physical_bones_stop_simulation()
 	_simulator.active = false
+	_disabled_bones.clear()
 	_set_bones_collision(false)
 	_active = false
 	is_permanent_dead = false

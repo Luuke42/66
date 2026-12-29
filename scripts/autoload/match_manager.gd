@@ -21,6 +21,9 @@ const JEDI_RESPAWN_DELAY := 1.5
 const JEDI_REINFORCE_RESPAWN_DELAY := 5.0
 const TROOPER_RESPAWN_DELAY := 1.5
 const DEFAULT_JEDI_REINFORCEMENTS := 4
+const SIEGE_SYNC_INTERVAL := 0.10
+const BATTLE_DIRECTOR_SCRIPT_PATH := "res://scripts/ai/battle_director.gd"
+const JEDI_AI_SCRIPT_PATH := "res://scripts/ai/jedi_ai.gd"
 
 var match_active: bool = false
 var jedi_alive: int = 0
@@ -40,9 +43,109 @@ var knightfall_phase: int = 0
 var knightfall_progress: float = 0.0
 var knightfall_contested: bool = false
 var knightfall_sectors: Array = []
+var _siege_sync_timer: float = 0.0
+var _battle_director_script: Script = null
+var _jedi_ai_script: Script = null
+
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+
+
+func _get_battle_director_script() -> Script:
+	if _battle_director_script == null and ResourceLoader.exists(BATTLE_DIRECTOR_SCRIPT_PATH):
+		_battle_director_script = load(BATTLE_DIRECTOR_SCRIPT_PATH) as Script
+	return _battle_director_script
+
+
+func _get_jedi_ai_script() -> Script:
+	if _jedi_ai_script == null and ResourceLoader.exists(JEDI_AI_SCRIPT_PATH):
+		_jedi_ai_script = load(JEDI_AI_SCRIPT_PATH) as Script
+	return _jedi_ai_script
+
+
+## Clears transient round/combat runtime state so slow-mo, tactical contact boards, and
+## multi-Jedi duel engagement tokens never leak across rounds, restarts, or mode transitions.
+func _cleanup_round_runtime_state() -> void:
+	Engine.time_scale = 1.0
+	var bd: Script = _get_battle_director_script()
+	if bd != null and bd.has_method("clear_contacts"):
+		bd.call("clear_contacts")
+	var jai: Script = _get_jedi_ai_script()
+	if jai != null and jai.has_method("reset_engagement_tokens"):
+		jai.call("reset_engagement_tokens")
+	var nm: Node = get_node_or_null("/root/NetworkManager")
+	if nm != null and nm.has_method("clear_match_replication_caches"):
+		nm.call("clear_match_replication_caches")
+
+
+func get_jedi_respawn_time(use_reinforcement_pool: bool = false) -> float:
+	return JEDI_REINFORCE_RESPAWN_DELAY if use_reinforcement_pool else JEDI_RESPAWN_DELAY
+
+
+func get_jedi_reinforce_respawn_time() -> float:
+	return JEDI_REINFORCE_RESPAWN_DELAY
+
+
+func get_trooper_respawn_time() -> float:
+	return TROOPER_RESPAWN_DELAY
+
+
+## Canonical active match mode identifier ("jedi_hunt", "order66_siege", "sandbox", "explore").
+func get_active_mode_id() -> String:
+	if GameConfig.is_debug_mode():
+		return "sandbox"
+	if GameConfig.is_explore_mode():
+		return "explore"
+	if is_knightfall or GameConfig.is_knightfall_mode():
+		return "order66_siege"
+	return "jedi_hunt"
+
+
+func get_match_rules_summary() -> Dictionary:
+	return {
+		"mode_id": get_active_mode_id(),
+		"jedi_respawn_time": get_jedi_respawn_time(false),
+		"jedi_reinforce_respawn_time": get_jedi_reinforce_respawn_time(),
+		"trooper_respawn_time": get_trooper_respawn_time(),
+		"jedi_reinforcements": jedi_reinforcements,
+		"jedi_max_reinforcements": jedi_max_reinforcements,
+		"kill_target": kill_target if match_active else GameConfig.trooper_kill_target,
+		"is_knightfall": is_knightfall,
+		"knightfall_phase": knightfall_phase,
+		"knightfall_sector_count": knightfall_sectors.size(),
+	}
+
+
+func reset_match(sync_clients: bool = true) -> void:
+	match_active = false
+	jedi_alive = 0
+	jedi_reinforcements = DEFAULT_JEDI_REINFORCEMENTS
+	jedi_max_reinforcements = DEFAULT_JEDI_REINFORCEMENTS
+	trooper_alive = 0
+	trooper_kills = 0
+	jedi_kills = 0
+	kill_target = GameConfig.trooper_kill_target
+	winner = ""
+	elapsed_time = 0.0
+	_pending_respawns.clear()
+	_last_stand_tier = 0
+	is_knightfall = false
+	knightfall_phase = 0
+	knightfall_progress = 0.0
+	knightfall_contested = false
+	knightfall_sectors.clear()
+	_siege_sync_timer = 0.0
+	_cleanup_round_runtime_state()
+	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_emit_knightfall_update()
+	if sync_clients:
+		_sync_state_to_clients()
+		sync_siege_state()
 
 
 func start_match(initial_jedi: int = 4, initial_troopers: int = -1, target_kills: int = -1, initial_jedi_reinforcements: int = DEFAULT_JEDI_REINFORCEMENTS) -> void:
+	_cleanup_round_runtime_state()
 	jedi_alive = initial_jedi
 	jedi_reinforcements = maxi(0, initial_jedi_reinforcements)
 	jedi_max_reinforcements = jedi_reinforcements
@@ -59,15 +162,18 @@ func start_match(initial_jedi: int = 4, initial_troopers: int = -1, target_kills
 	knightfall_progress = 0.0
 	knightfall_contested = false
 	knightfall_sectors = MapRegistry.get_siege_sectors(GameConfig.active_map_id) if is_knightfall else []
+	_siege_sync_timer = 0.0
 	match_active = true
 	_refresh_last_stand_tier(false)
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 	_emit_knightfall_update()
 	_sync_state_to_clients()
+	sync_siege_state()
 
 
 func stop_match() -> void:
 	match_active = false
+	winner = ""
 	_pending_respawns.clear()
 	_last_stand_tier = 0
 	is_knightfall = false
@@ -75,6 +181,8 @@ func stop_match() -> void:
 	knightfall_progress = 0.0
 	knightfall_contested = false
 	knightfall_sectors.clear()
+	_siege_sync_timer = 0.0
+	_cleanup_round_runtime_state()
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 	_emit_knightfall_update()
 
@@ -100,6 +208,8 @@ func get_knightfall_state() -> Dictionary:
 
 
 func step_knightfall_capture(troopers_in_zone: int, jedi_in_zone: int, delta: float) -> void:
+	if not NetworkManager.is_authority():
+		return
 	if not match_active or not is_knightfall or knightfall_sectors.is_empty():
 		return
 	if knightfall_phase >= knightfall_sectors.size():
@@ -120,15 +230,22 @@ func step_knightfall_capture(troopers_in_zone: int, jedi_in_zone: int, delta: fl
 		knightfall_contested = false
 		if knightfall_phase >= knightfall_sectors.size():
 			_emit_knightfall_update()
+			sync_siege_state()
 			var siege_msg := "The Coruscant Guard has seized the Command Bridge — Venator Deck Lockdown complete." if GameConfig.active_map_id == "venator_hangar" else "The 501st Legion has seized the High Council Chamber — Operation Knightfall complete."
 			_finish_match("troopers", siege_msg)
 			return
 		if DisplayServer.get_name() != "headless":
 			AudioManager.play_2d("force_push_charge", -7.0)
 		_emit_knightfall_update()
+		sync_siege_state()
 		return
-	if absf(knightfall_progress - prev_prog) > 0.002 or knightfall_contested != prev_cont:
+	var contested_changed := knightfall_contested != prev_cont
+	if absf(knightfall_progress - prev_prog) > 0.002 or contested_changed:
 		_emit_knightfall_update()
+		_siege_sync_timer -= delta
+		if contested_changed or _siege_sync_timer <= 0.0:
+			_siege_sync_timer = SIEGE_SYNC_INTERVAL
+			_sync_siege_progress_to_clients()
 
 
 func _emit_knightfall_update() -> void:
@@ -152,7 +269,19 @@ func cancel_pending_respawns_for_peer(left_peer_id: int) -> void:
 			_pending_respawns[i]["peer_id"] = 0
 
 
-func apply_remote_snapshot(ja: int, ta: int, tk: int, kt: int, active: bool, elapsed: float, jr: int = -1) -> void:
+func apply_remote_snapshot(
+	ja: int,
+	ta: int,
+	tk: int,
+	kt: int,
+	active: bool,
+	elapsed: float,
+	jr: int = -1,
+	kf_active: Variant = null,
+	kf_phase: int = -1,
+	kf_progress: float = -1.0,
+	kf_contested: Variant = null
+) -> void:
 	jedi_alive = ja
 	if jr >= 0:
 		jedi_reinforcements = jr
@@ -160,10 +289,31 @@ func apply_remote_snapshot(ja: int, ta: int, tk: int, kt: int, active: bool, ela
 	trooper_kills = tk
 	kill_target = kt
 	match_active = active
+	if active:
+		winner = ""
 	elapsed_time = elapsed
+	if kf_active != null:
+		is_knightfall = (kf_active == true)
+	elif active and not is_knightfall and GameConfig.is_knightfall_mode():
+		is_knightfall = true
+	if is_knightfall:
+		if knightfall_sectors.is_empty():
+			knightfall_sectors = MapRegistry.get_siege_sectors(GameConfig.active_map_id)
+		if kf_phase >= 0:
+			knightfall_phase = clampi(kf_phase, 0, knightfall_sectors.size())
+		if kf_progress >= 0.0:
+			knightfall_progress = clampf(kf_progress, 0.0, 1.0)
+		if kf_contested != null:
+			knightfall_contested = (kf_contested == true)
+	else:
+		knightfall_sectors.clear()
+		knightfall_phase = 0
+		knightfall_progress = 0.0
+		knightfall_contested = false
 	_pending_respawns.clear()
 	_refresh_last_stand_tier(false)
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	_emit_knightfall_update()
 
 
 func adjust_trooper_alive(delta: int) -> void:
@@ -309,6 +459,7 @@ func _finish_match(winning_team: String, reason: String) -> void:
 	winner = winning_team
 	_pending_respawns.clear()
 	_last_stand_tier = 0
+	_cleanup_round_runtime_state()
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 	if winning_team == "jedi":
 		AudioManager.play_2d("victory_jedi", -4.0)
@@ -324,6 +475,135 @@ func _sync_state_to_clients() -> void:
 		rpc("_rpc_sync_match_state", jedi_alive, trooper_alive, trooper_kills, kill_target, match_active, jedi_reinforcements)
 
 
+func get_siege_sync_payload() -> Dictionary:
+	return {
+		"map_id": GameConfig.active_map_id,
+		"match_mode": GameConfig.match_mode,
+		"game_mode": GameConfig.game_mode,
+		"arena_size": GameConfig.temple_arena_size,
+		"active": is_knightfall,
+		"phase": knightfall_phase,
+		"sector_count": knightfall_sectors.size(),
+		"progress": knightfall_progress,
+		"contested": knightfall_contested,
+		"match_active": match_active,
+		"jedi_alive": jedi_alive,
+		"jedi_reinforcements": jedi_reinforcements,
+		"jedi_max_reinforcements": jedi_max_reinforcements,
+		"trooper_alive": trooper_alive,
+		"trooper_kills": trooper_kills,
+		"kill_target": kill_target,
+		"elapsed_time": elapsed_time,
+		"winner": winner,
+	}
+
+
+## Authoritative reliable Operation Knightfall Siege & ticket state broadcast (all peers or late-join peer_id).
+func sync_siege_state(target_peer_id: int = 0) -> void:
+	if not (NetworkManager.is_online and multiplayer.is_server() and is_inside_tree()):
+		return
+	var payload: Dictionary = get_siege_sync_payload()
+	if target_peer_id > 1:
+		rpc_id(target_peer_id, "_rpc_sync_siege_state", payload)
+	else:
+		rpc("_rpc_sync_siege_state", payload)
+
+
+func _sync_siege_progress_to_clients() -> void:
+	if NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
+		rpc("_rpc_sync_siege_progress", knightfall_phase, knightfall_progress, knightfall_contested)
+
+
+func apply_siege_state(state: Dictionary) -> void:
+	if state.is_empty():
+		return
+	var map_id: String = str(state.get("map_id", ""))
+	if not map_id.is_empty() and MapRegistry.has_map(map_id):
+		GameConfig.active_map_id = map_id
+		NetworkManager.host_map_id = map_id
+	var m_mode: String = str(state.get("match_mode", ""))
+	if not m_mode.is_empty() and GameConfig.MATCH_MODES.has(m_mode):
+		GameConfig.match_mode = m_mode
+		NetworkManager.host_match_mode = m_mode
+	var a_size: String = str(state.get("arena_size", ""))
+	if not a_size.is_empty() and GameConfig.TEMPLE_ARENA_SIZES.has(a_size):
+		GameConfig.temple_arena_size = a_size
+		NetworkManager.host_arena_size = a_size
+	var prev_phase: int = knightfall_phase
+	is_knightfall = state.get("active", false) == true
+	if is_knightfall:
+		knightfall_sectors = MapRegistry.get_siege_sectors(GameConfig.active_map_id)
+		knightfall_phase = clampi(int(state.get("phase", 0)), 0, knightfall_sectors.size())
+		knightfall_progress = clampf(float(state.get("progress", 0.0)), 0.0, 1.0)
+		knightfall_contested = state.get("contested", false) == true
+	else:
+		knightfall_sectors.clear()
+		knightfall_phase = 0
+		knightfall_progress = 0.0
+		knightfall_contested = false
+
+	var incoming_active: bool = (state.get("match_active", false) == true)
+	if incoming_active:
+		if state.has("jedi_alive"):
+			jedi_alive = int(state["jedi_alive"])
+		if state.has("jedi_reinforcements"):
+			jedi_reinforcements = maxi(0, int(state["jedi_reinforcements"]))
+		if state.has("jedi_max_reinforcements"):
+			jedi_max_reinforcements = maxi(0, int(state["jedi_max_reinforcements"]))
+		if state.has("trooper_alive"):
+			trooper_alive = int(state["trooper_alive"])
+		if state.has("trooper_kills"):
+			trooper_kills = int(state["trooper_kills"])
+		if state.has("kill_target"):
+			kill_target = maxi(1, int(state["kill_target"]))
+		if state.has("elapsed_time"):
+			elapsed_time = maxf(0.0, float(state["elapsed_time"]))
+		match_active = true
+		winner = str(state.get("winner", ""))
+		_refresh_last_stand_tier(false)
+		state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+	else:
+		match_active = false
+		winner = str(state.get("winner", ""))
+		_refresh_last_stand_tier(false)
+		state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
+
+	_emit_knightfall_update()
+	if is_knightfall and knightfall_phase > prev_phase and knightfall_phase < knightfall_sectors.size() and DisplayServer.get_name() != "headless":
+		AudioManager.play_2d("force_push_charge", -7.0)
+	if is_inside_tree():
+		var cur: Node = get_tree().current_scene
+		if cur != null and is_instance_valid(cur) and cur.has_method("_sync_knightfall_ring_to_active_sector"):
+			cur.call("_sync_knightfall_ring_to_active_sector")
+	if NetworkManager != null and NetworkManager.has_signal("siege_state_synced"):
+		NetworkManager.siege_state_synced.emit(state)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_sync_siege_state(state: Dictionary) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	apply_siege_state(state)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _rpc_sync_siege_progress(phase_idx: int, progress: float, contested: bool) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var prev_phase: int = knightfall_phase
+	is_knightfall = true
+	if knightfall_sectors.is_empty():
+		knightfall_sectors = MapRegistry.get_siege_sectors(GameConfig.active_map_id)
+	knightfall_phase = clampi(phase_idx, 0, knightfall_sectors.size())
+	knightfall_progress = clampf(progress, 0.0, 1.0)
+	knightfall_contested = contested
+	_emit_knightfall_update()
+	if knightfall_phase != prev_phase and is_inside_tree():
+		var cur: Node = get_tree().current_scene
+		if cur != null and is_instance_valid(cur) and cur.has_method("_sync_knightfall_ring_to_active_sector"):
+			cur.call("_sync_knightfall_ring_to_active_sector")
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_sync_match_state(ja: int, ta: int, tk: int, kt: int, active: bool, jr: int = -1) -> void:
 	if multiplayer.get_remote_sender_id() != 1:
@@ -335,6 +615,8 @@ func _rpc_sync_match_state(ja: int, ta: int, tk: int, kt: int, active: bool, jr:
 	trooper_kills = tk
 	kill_target = kt
 	match_active = active
+	if active:
+		winner = ""
 	_refresh_last_stand_tier(true)
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 
@@ -350,6 +632,7 @@ func _rpc_match_ended(winning_team: String, reason: String, ja: int, ta: int, tk
 	match_active = false
 	winner = winning_team
 	_pending_respawns.clear()
+	_cleanup_round_runtime_state()
 	state_updated.emit(jedi_alive, trooper_alive, trooper_kills, kill_target)
 	match_ended.emit(winning_team, reason)
 

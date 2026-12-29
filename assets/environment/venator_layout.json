@@ -1015,6 +1015,476 @@
         -27.6
       ],
       "yaw_deg": -10.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        -3.4,
+        0.0,
+        -7.2
+      ],
+      "yaw_deg": 14.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        3.4,
+        0.0,
+        -7.2
+      ],
+      "yaw_deg": -14.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        0.0,
+        -1.2
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        -2.8,
+        0.0,
+        4.0
+      ],
+      "yaw_deg": 12.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        2.8,
+        0.0,
+        4.0
+      ],
+      "yaw_deg": -12.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        0.0,
+        0.0,
+        10.6
+      ],
+      "yaw_deg": 4.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "main_hangar",
+      "pos": [
+        -8.6,
+        0.0,
+        -5.8
+      ],
+      "yaw_deg": 18.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "main_hangar",
+      "pos": [
+        9.2,
+        0.0,
+        5.6
+      ],
+      "yaw_deg": -22.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "main_hangar",
+      "pos": [
+        4.0,
+        5.4,
+        -20.6
+      ],
+      "yaw_deg": 15.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        -24.4,
+        5.4,
+        -7.8
+      ],
+      "yaw_deg": 90.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "main_hangar",
+      "pos": [
+        24.4,
+        5.4,
+        -1.5
+      ],
+      "yaw_deg": -90.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        -6.5,
+        5.4,
+        -21.2
+      ],
+      "yaw_deg": 8.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "main_hangar",
+      "pos": [
+        6.5,
+        5.4,
+        -21.2
+      ],
+      "yaw_deg": -8.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "bridge_command",
+      "pos": [
+        0.0,
+        5.4,
+        -33.2
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "bridge_command",
+      "pos": [
+        -1.8,
+        5.4,
+        -38.8
+      ],
+      "yaw_deg": 10.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "bridge_command",
+      "pos": [
+        1.8,
+        5.4,
+        -43.5
+      ],
+      "yaw_deg": -10.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "bridge_command",
+      "pos": [
+        -1.8,
+        5.4,
+        -48.2
+      ],
+      "yaw_deg": 12.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "bridge_command",
+      "pos": [
+        -4.8,
+        5.4,
+        -55.4
+      ],
+      "yaw_deg": 18.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "bridge_command",
+      "pos": [
+        4.8,
+        5.4,
+        -55.4
+      ],
+      "yaw_deg": -18.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "bridge_command",
+      "pos": [
+        -15.8,
+        5.4,
+        -41.5
+      ],
+      "yaw_deg": 6.0
+    },
+    {
+      "type": "republic_crate_tall",
+      "zone": "bridge_command",
+      "pos": [
+        15.8,
+        5.4,
+        -41.5
+      ],
+      "yaw_deg": -6.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "bridge_command",
+      "pos": [
+        15.8,
+        5.4,
+        -49.5
+      ],
+      "yaw_deg": 10.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        -5.2,
+        5.4,
+        -58.2
+      ],
+      "yaw_deg": 10.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        -8.8,
+        5.4,
+        -56.4
+      ],
+      "yaw_deg": -20.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        5.2,
+        5.4,
+        -58.2
+      ],
+      "yaw_deg": -10.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        8.8,
+        5.4,
+        -56.4
+      ],
+      "yaw_deg": 20.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        -6.6,
+        4.2,
+        -43.8
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        -6.6,
+        4.2,
+        -47.8
+      ],
+      "yaw_deg": 30.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        6.6,
+        4.2,
+        -43.8
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "bridge_command",
+      "pos": [
+        6.6,
+        4.2,
+        -47.8
+      ],
+      "yaw_deg": -30.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        39.2,
+        0.0,
+        -5.8
+      ],
+      "yaw_deg": 38.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        39.2,
+        0.0,
+        5.8
+      ],
+      "yaw_deg": 142.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        52.8,
+        0.0,
+        -5.8
+      ],
+      "yaw_deg": -38.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        52.8,
+        0.0,
+        5.8
+      ],
+      "yaw_deg": -140.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        0.0,
+        9.6
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        49.8,
+        0.0,
+        -10.2
+      ],
+      "yaw_deg": 14.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        42.5,
+        0.0,
+        11.4
+      ],
+      "yaw_deg": -12.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.5,
+        0.0,
+        12.2
+      ],
+      "yaw_deg": 25.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        30.4,
+        5.4,
+        5.5
+      ],
+      "yaw_deg": 90.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        61.4,
+        5.4,
+        -5.5
+      ],
+      "yaw_deg": -90.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        -11.5
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "republic_crate_low",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        51.5,
+        5.4,
+        19.4
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        46.0,
+        5.4,
+        15.2
+      ],
+      "yaw_deg": 10.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        35.5,
+        5.4,
+        -19.6
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "hyperdrive_reactor",
+      "pos": [
+        39.5,
+        5.4,
+        -19.6
+      ],
+      "yaw_deg": 25.0
+    },
+    {
+      "type": "explosive_power_cell",
+      "zone": "corridors_medbay",
+      "pos": [
+        -33.4,
+        0.0,
+        16.4
+      ],
+      "yaw_deg": -15.0
+    },
+    {
+      "type": "clone_field_barricade",
+      "zone": "corridors_medbay",
+      "pos": [
+        -31.0,
+        0.0,
+        -29.2
+      ],
+      "yaw_deg": 90.0
     }
   ],
   "dark_stealth_zones": [

@@ -10,7 +10,7 @@ signal gameplay_input_block_changed(blocked: bool)
 const PROFILE_PATH := "user://jedi_profile.json"
 const SETTINGS_PATH := "user://settings.json"
 const PROFILE_SCHEMA_VERSION := 2
-const SETTINGS_SCHEMA_VERSION := 5
+const SETTINGS_SCHEMA_VERSION := 6
 const DEFAULT_TROOPER_KILL_TARGET := 50
 const TOTAL_JEDI_SLOTS := 4
 const TOTAL_TROOPER_SLOTS := 28
@@ -569,6 +569,9 @@ const QUALITY_PRESETS := ["Ultra", "Balanced", "Performance"]
 const WINDOW_MODES := ["windowed", "borderless", "fullscreen"]
 const VR_LOCOMOTION_MODES := ["smooth", "teleport", "hybrid"]
 const VR_VIGNETTE_LEVELS := ["off", "low", "medium", "strong"]
+const TARGET_LOCK_MODES := ["toggle", "hold"]
+const COVER_MOVE_MODES := ["hold_vault", "dedicated"]
+const VR_HAPTIC_STRENGTH_RANGE := Vector2(0.0, 1.5)
 const MOUSE_SENS_RANGE := Vector2(0.0006, 0.008)
 const STICK_SENS_RANGE := Vector2(0.8, 6.0)
 const FOV_RANGE := Vector2(60.0, 100.0)
@@ -596,6 +599,13 @@ var vr_vignette_strength: String = "medium"   # "off", "low", "medium", "strong"
 var vr_seated_mode: bool = false              # +0.38 m standing eye-height boost & seated crouch threshold
 var reduced_camera_shake: bool = false        # Accessibility: dampens camera shake, bob & FOV punch
 var auto_sprint_enabled: bool = false         # Accessibility: auto-sprint at full stick/WASD deflection
+var vr_haptic_strength: float = 1.0           # Global VR haptic intensity multiplier (0.0..1.5)
+var auto_shoulder_cover: bool = true          # Automatically align camera shoulder with cover corner/peek side
+var target_lock_auto_switch: bool = true      # Auto-advance Target Lock to nearest hostile on kill
+var precision_evade_slowmo: bool = true       # Brief Fallen Order focus pulse on Precision Evade (desktop only)
+var target_lock_mode: String = "toggle"       # "toggle" or "hold"
+var cover_move_mode: String = "hold_vault"    # "hold_vault" or "dedicated"
+var shoulder_swap_memory: bool = true         # Remember camera shoulder side across ADS/cover transitions
 
 const VR_BINDABLE_ACTIONS := [
 	{"id": "vr_saber_ignite",  "label": "Ignite / Retract Lightsaber", "category": "jedi",    "hand": "dominant", "input": "ax_button"},
@@ -603,6 +613,7 @@ const VR_BINDABLE_ACTIONS := [
 	{"id": "vr_saber_two_hand","label": "Two-Hand Saber Pommel Grip",  "category": "jedi",    "hand": "off",      "input": "grip"},
 	{"id": "vr_jedi_dodge",    "label": "Force Dash / Dodge",          "category": "jedi",    "hand": "dominant", "input": "trigger"},
 	{"id": "vr_force_grab",    "label": "Force Telekinesis Grab",      "category": "jedi",    "hand": "off",      "input": "grip"},
+	{"id": "vr_force_crush",   "label": "Force Crush (Hold w/ Grab)",  "category": "jedi",    "hand": "off",      "input": "trigger"},
 	{"id": "vr_force_push",    "label": "Force Push Charge / Release", "category": "jedi",    "hand": "off",      "input": "trigger"},
 	{"id": "vr_force_pull",    "label": "Force Pull",                  "category": "jedi",    "hand": "off",      "input": "ax_button"},
 	{"id": "vr_physical_grab", "label": "Direct Hand Grab (Prop/Enemy)","category": "shared", "hand": "off",      "input": "grip"},
@@ -611,7 +622,7 @@ const VR_BINDABLE_ACTIONS := [
 	{"id": "vr_crouch_toggle", "label": "Crouch Toggle",               "category": "shared",  "hand": "right",    "input": "primary_click"},
 	{"id": "vr_pause_menu",    "label": "Pause Menu",                  "category": "shared",  "hand": "off",      "input": "by_button"},
 	{"id": "vr_blaster_fire",  "label": "Fire Blaster",                "category": "trooper", "hand": "dominant", "input": "trigger"},
-	{"id": "vr_blaster_cool",  "label": "Blaster Active Cooling",      "category": "trooper", "hand": "dominant", "input": "by_button"},
+	{"id": "vr_blaster_cool",  "label": "Blaster Active Cooling",      "category": "trooper", "hand": "dominant", "input": "grip"},
 	{"id": "vr_blaster_swap",  "label": "Swap DC-15S / DC-17",         "category": "trooper", "hand": "off",      "input": "ax_button"},
 	{"id": "vr_flashlight",    "label": "Toggle Tactical Flashlight",  "category": "trooper", "hand": "dominant", "input": "ax_button"},
 	{"id": "vr_grenade_arm",   "label": "Arm Thermal Detonator",       "category": "trooper", "hand": "off",      "input": "trigger"},
@@ -767,6 +778,11 @@ func _clamp_settings() -> void:
 		vr_vignette_strength = "medium" if vr_comfort_vignette else "off"
 	vr_comfort_vignette = vr_vignette_strength != "off"
 	vr_height_offset = clampf(vr_height_offset, -0.5, 0.6)
+	vr_haptic_strength = clampf(vr_haptic_strength, VR_HAPTIC_STRENGTH_RANGE.x, VR_HAPTIC_STRENGTH_RANGE.y)
+	if not TARGET_LOCK_MODES.has(target_lock_mode):
+		target_lock_mode = "toggle"
+	if not COVER_MOVE_MODES.has(cover_move_mode):
+		cover_move_mode = "hold_vault"
 	if not MATCH_MODES.has(match_mode):
 		match_mode = "skirmish"
 	if not TEMPLE_ARENA_SIZES.has(temple_arena_size):
@@ -876,6 +892,13 @@ func get_settings_dict() -> Dictionary:
 		"vr_seated_mode": vr_seated_mode,
 		"reduced_camera_shake": reduced_camera_shake,
 		"auto_sprint_enabled": auto_sprint_enabled,
+		"vr_haptic_strength": vr_haptic_strength,
+		"auto_shoulder_cover": auto_shoulder_cover,
+		"target_lock_auto_switch": target_lock_auto_switch,
+		"precision_evade_slowmo": precision_evade_slowmo,
+		"target_lock_mode": target_lock_mode,
+		"cover_move_mode": cover_move_mode,
+		"shoulder_swap_memory": shoulder_swap_memory,
 		"custom_input_bindings": custom_input_bindings.duplicate(true),
 		"vr_bindings": vr_bindings.duplicate(true),
 	}
@@ -918,6 +941,13 @@ func load_settings() -> void:
 	vr_seated_mode = bool(d.get("vr_seated_mode", vr_seated_mode))
 	reduced_camera_shake = bool(d.get("reduced_camera_shake", reduced_camera_shake))
 	auto_sprint_enabled = bool(d.get("auto_sprint_enabled", auto_sprint_enabled))
+	vr_haptic_strength = float(_num(d, "vr_haptic_strength", vr_haptic_strength))
+	auto_shoulder_cover = bool(d.get("auto_shoulder_cover", auto_shoulder_cover))
+	target_lock_auto_switch = bool(d.get("target_lock_auto_switch", target_lock_auto_switch))
+	precision_evade_slowmo = bool(d.get("precision_evade_slowmo", precision_evade_slowmo))
+	target_lock_mode = str(d.get("target_lock_mode", target_lock_mode))
+	cover_move_mode = str(d.get("cover_move_mode", cover_move_mode))
+	shoulder_swap_memory = bool(d.get("shoulder_swap_memory", shoulder_swap_memory))
 	if d.has("custom_input_bindings") and typeof(d["custom_input_bindings"]) == TYPE_DICTIONARY:
 		custom_input_bindings = (d["custom_input_bindings"] as Dictionary).duplicate(true)
 	if d.has("vr_bindings") and typeof(d["vr_bindings"]) == TYPE_DICTIONARY:
@@ -951,6 +981,9 @@ func load_settings() -> void:
 		# v1.28.1: Restore Beethoven Symphony No. 7 Allegretto as the default in-game soundtrack.
 		adaptive_music_enabled = false
 		migrated = true
+	if loaded_ver < 6:
+		# v2.0.0: Preserve existing custom_input_bindings while seeding new combat ergonomics settings.
+		migrated = true
 	_clamp_settings()
 	if migrated:
 		save_settings()
@@ -982,6 +1015,13 @@ func reset_settings_to_defaults() -> void:
 	vr_seated_mode = false
 	reduced_camera_shake = false
 	auto_sprint_enabled = false
+	vr_haptic_strength = 1.0
+	auto_shoulder_cover = true
+	target_lock_auto_switch = true
+	precision_evade_slowmo = true
+	target_lock_mode = "toggle"
+	cover_move_mode = "hold_vault"
+	shoulder_swap_memory = true
 
 
 func _init_default_vr_bindings() -> void:

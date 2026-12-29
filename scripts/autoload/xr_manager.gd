@@ -25,6 +25,14 @@ var _xr_camera: XRCamera3D = null
 var _xr_origin: XROrigin3D = null
 var _vignette_amount: float = 0.0
 
+## Per-hand progressive haptic envelope sequencer state (v2.0.0).
+## Supports priority preemption and smooth ramp interpolation (amp_start -> amp_end, freq_start -> freq_end).
+const HAPTIC_SLICE_SEC := 0.022
+var _haptic_channels: Dictionary = {
+	"left": {"active": false, "priority": 0, "stages": [], "stage_idx": 0, "stage_elapsed": 0.0, "slice_cd": 0.0},
+	"right": {"active": false, "priority": 0, "stages": [], "stage_idx": 0, "stage_elapsed": 0.0, "slice_cd": 0.0},
+}
+
 
 func _ready() -> void:
 	_parse_cmdline_flags()
@@ -159,6 +167,7 @@ func exit_vr() -> void:
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
 	Engine.physics_ticks_per_second = 60
 	_vr_active = false
+	stop_haptic_pattern("both")
 	_xr_origin = null
 	_xr_camera = null
 	_left_controller = null
@@ -196,6 +205,7 @@ func register_rig_nodes(origin: XROrigin3D, cam: XRCamera3D, left_ctrl: XRContro
 
 func clear_rig_nodes(origin: XROrigin3D) -> void:
 	if _xr_origin == origin:
+		stop_haptic_pattern("both")
 		_xr_origin = null
 		_xr_camera = null
 		_left_controller = null
@@ -208,15 +218,198 @@ func recenter_view() -> void:
 	recenter_requested.emit()
 
 
+func _get_haptic_strength_mult() -> float:
+	var cfg: Node = get_node_or_null("/root/GameConfig")
+	if cfg != null and "vr_haptic_strength" in cfg:
+		return clampf(float(cfg.get("vr_haptic_strength")), 0.0, 1.5)
+	return 1.0
+
+
 func trigger_haptic(hand: String, amplitude: float, duration: float, frequency: float = 0.0) -> void:
 	if not _vr_active:
+		return
+	var strength: float = _get_haptic_strength_mult()
+	if strength <= 0.001:
 		return
 	var ctrl: XRController3D = _right_controller if hand == "right" else _left_controller
 	if ctrl == null or not is_instance_valid(ctrl):
 		return
-	var amp := clampf(amplitude, 0.0, 1.0)
-	var dur := maxf(0.01, duration)
-	ctrl.trigger_haptic_pulse("haptic", frequency, amp, dur, 0.0)
+	var amp: float = clampf(amplitude * strength, 0.0, 1.0)
+	if amp <= 0.001:
+		return
+	var dur: float = maxf(0.01, duration)
+	ctrl.trigger_haptic_pulse("haptic", maxf(0.0, frequency), amp, dur, 0.0)
+
+
+## Normalizes either a Dictionary stage ({amp_start, amp_end, freq_start, freq_end, duration, delay})
+## or an Array stage ([amp, duration, freq] / [amp_start, amp_end, duration, freq_start, freq_end]).
+static func parse_haptic_stage(raw_stage: Variant) -> Dictionary:
+	var amp_start: float = 0.5
+	var amp_end: float = 0.5
+	var freq_start: float = 0.0
+	var freq_end: float = 0.0
+	var duration: float = 0.05
+	var delay: float = 0.0
+	if raw_stage is Dictionary:
+		var d: Dictionary = raw_stage as Dictionary
+		var base_amp: float = float(d.get("amp", d.get("amplitude", 0.5)))
+		amp_start = float(d.get("amp_start", base_amp))
+		amp_end = float(d.get("amp_end", amp_start))
+		var base_freq: float = float(d.get("freq", d.get("frequency", 0.0)))
+		freq_start = float(d.get("freq_start", base_freq))
+		freq_end = float(d.get("freq_end", freq_start))
+		duration = float(d.get("duration", d.get("dur", 0.05)))
+		delay = float(d.get("delay", 0.0))
+	elif raw_stage is Array:
+		var arr: Array = raw_stage as Array
+		var n: int = arr.size()
+		if n >= 5:
+			amp_start = float(arr[0])
+			amp_end = float(arr[1])
+			duration = float(arr[2])
+			freq_start = float(arr[3])
+			freq_end = float(arr[4])
+		elif n == 4:
+			amp_start = float(arr[0])
+			amp_end = float(arr[1])
+			duration = float(arr[2])
+			freq_start = float(arr[3])
+			freq_end = freq_start
+		elif n == 3:
+			amp_start = float(arr[0])
+			amp_end = amp_start
+			duration = float(arr[1])
+			freq_start = float(arr[2])
+			freq_end = freq_start
+		elif n == 2:
+			amp_start = float(arr[0])
+			amp_end = amp_start
+			duration = float(arr[1])
+		elif n == 1:
+			amp_start = float(arr[0])
+			amp_end = amp_start
+	return {
+		"amp_start": clampf(amp_start, 0.0, 1.0),
+		"amp_end": clampf(amp_end, 0.0, 1.0),
+		"freq_start": maxf(0.0, freq_start),
+		"freq_end": maxf(0.0, freq_end),
+		"duration": maxf(0.005, duration),
+		"delay": maxf(0.0, delay),
+	}
+
+
+## Plays a multi-stage progressive haptic envelope pattern on `hand` ("left", "right", or "both").
+## Supports priority preemption, ramp interpolation (amp_start -> amp_end, freq_start -> freq_end),
+## and scaling via GameConfig.vr_haptic_strength (0.0..1.5).
+func play_haptic_pattern(hand: String, stages: Array, priority: int = 0) -> void:
+	if stages == null or stages.is_empty():
+		return
+	if not _vr_active:
+		return
+	if _get_haptic_strength_mult() <= 0.001:
+		return
+	var parsed: Array[Dictionary] = []
+	for raw in stages:
+		var st: Dictionary = parse_haptic_stage(raw)
+		var gap: float = float(st["delay"])
+		if gap > 0.002:
+			parsed.append({
+				"amp_start": 0.0,
+				"amp_end": 0.0,
+				"freq_start": 0.0,
+				"freq_end": 0.0,
+				"duration": gap,
+				"delay": 0.0,
+			})
+		parsed.append(st)
+	if parsed.is_empty():
+		return
+	var targets: PackedStringArray = PackedStringArray(["left", "right"]) if hand == "both" else PackedStringArray(["right" if hand == "right" else "left"])
+	for side in targets:
+		var ch: Dictionary = _haptic_channels[side]
+		if bool(ch["active"]) and int(ch["priority"]) > priority:
+			continue
+		ch["active"] = true
+		ch["priority"] = priority
+		ch["stages"] = parsed.duplicate(true) if targets.size() > 1 else parsed
+		ch["stage_idx"] = 0
+		ch["stage_elapsed"] = 0.0
+		ch["slice_cd"] = 0.0
+
+
+func stop_haptic_pattern(hand: String = "both") -> void:
+	var targets: PackedStringArray = PackedStringArray(["left", "right"]) if hand == "both" else PackedStringArray(["right" if hand == "right" else "left"])
+	for side in targets:
+		if _haptic_channels.has(side):
+			var ch: Dictionary = _haptic_channels[side]
+			ch["active"] = false
+			ch["priority"] = 0
+			ch["stages"] = []
+			ch["stage_idx"] = 0
+			ch["stage_elapsed"] = 0.0
+			ch["slice_cd"] = 0.0
+
+
+func is_haptic_pattern_active(hand: String) -> bool:
+	var side: String = "right" if hand == "right" else "left"
+	if not _haptic_channels.has(side):
+		return false
+	return bool((_haptic_channels[side] as Dictionary)["active"])
+
+
+func _process(delta: float) -> void:
+	if not _vr_active:
+		return
+	var dt: float = clampf(delta, 0.0, 0.05)
+	if dt <= 0.0:
+		return
+	var strength: float = _get_haptic_strength_mult()
+	for side in ["left", "right"]:
+		var ch: Dictionary = _haptic_channels[side]
+		if not bool(ch["active"]):
+			continue
+		if strength <= 0.001:
+			stop_haptic_pattern(side)
+			continue
+		var stages: Array = ch["stages"]
+		var idx: int = int(ch["stage_idx"])
+		if idx < 0 or idx >= stages.size():
+			ch["active"] = false
+			continue
+		var ctrl: XRController3D = _right_controller if side == "right" else _left_controller
+		if ctrl == null or not is_instance_valid(ctrl):
+			ch["active"] = false
+			continue
+		var st: Dictionary = stages[idx]
+		var dur: float = maxf(0.005, float(st["duration"]))
+		var elapsed: float = float(ch["stage_elapsed"])
+		var slice_cd: float = float(ch["slice_cd"]) - dt
+		if slice_cd <= 0.0:
+			var t: float = clampf(elapsed / dur, 0.0, 1.0)
+			var raw_amp: float = lerpf(float(st["amp_start"]), float(st["amp_end"]), t)
+			var scaled_amp: float = clampf(raw_amp * strength, 0.0, 1.0)
+			var cur_freq: float = maxf(0.0, lerpf(float(st["freq_start"]), float(st["freq_end"]), t))
+			var rem_stage: float = maxf(0.005, dur - elapsed)
+			var pulse_dur: float = minf(rem_stage, HAPTIC_SLICE_SEC + 0.006)
+			if scaled_amp > 0.001:
+				ctrl.trigger_haptic_pulse("haptic", cur_freq, scaled_amp, maxf(0.01, pulse_dur), 0.0)
+			slice_cd = minf(rem_stage, HAPTIC_SLICE_SEC)
+		elapsed += dt
+		if elapsed >= dur:
+			idx += 1
+			elapsed = 0.0
+			slice_cd = 0.0
+			if idx >= stages.size():
+				ch["active"] = false
+				ch["priority"] = 0
+				ch["stages"] = []
+				ch["stage_idx"] = 0
+				ch["stage_elapsed"] = 0.0
+				ch["slice_cd"] = 0.0
+				continue
+		ch["stage_idx"] = idx
+		ch["stage_elapsed"] = elapsed
+		ch["slice_cd"] = slice_cd
 
 
 func get_head_position() -> Vector3:

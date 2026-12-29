@@ -23,6 +23,12 @@ signal damage_taken_from(source_pos: Vector3, amount: float)
 signal died(character: CharacterBase, killer: Node)
 signal force_state_changed(grabbed: bool, held: bool)
 signal thrown_impact(impact_speed: float, damage: float)
+signal posture_changed(current: float, maximum: float)
+signal guard_broken_changed(broken: bool)
+signal armor_changed(current: float, maximum: float)
+signal suppression_changed(value: float)
+
+enum StaggerTier { NONE, LIGHT, HEAVY, GUARD_BREAK }
 
 const LAYER_WORLD := 1
 const LAYER_CHARACTER := 2
@@ -45,6 +51,17 @@ const THROWN_DAMAGE_BASE_SPEED := 4.0
 const THROWN_DAMAGE_PER_MPS := 16.0
 const FORCE_THROW_WALL_LETHAL_SPEED := 12.5
 const TROOPER_FORCE_THROW_MAX_DAMAGE := 55.0
+const TROOPER_FORCE_THROW_CRACKED_MAX_DAMAGE := 120.0
+const BASE_POSTURE_REGEN_RATE := 28.0
+const BASE_POSTURE_REGEN_DELAY_SEC := 0.85
+const BASE_GUARD_BROKEN_DURATION := 1.25
+const BASE_SUPPRESSION_DECAY_RATE := 35.0
+const BASE_SUPPRESSION_DECAY_DELAY_SEC := 1.6
+const BASE_ARMOR_PLATES := 3
+const BASE_ARMOR_DAMAGE_ABSORB_MULT := 0.85
+const BASE_ARMOR_REGEN_RATE := 8.0
+const BASE_ARMOR_REGEN_DELAY_SEC := 6.5
+const BASE_RAGDOLL_BOWLING_RADIUS := 0.85
 const FORCE_GRAB_SLAM_SPEED := 5.5
 const FALL_DAMAGE_MIN_HEIGHT := 2.0
 const FALL_DAMAGE_LETHAL_HEIGHT := 5.2
@@ -74,6 +91,15 @@ const NET_FLAG_FLASHLIGHT := 128
 const NET_FLAG_SABER_LIT := 256
 const NET_FLAG_SIDEARM := 512
 const NET_FLAG_VR_PLAYER := 1024
+const NET_FLAG_GUARD_BROKEN := 2048
+const NET_FLAG_SUPPRESSED := 4096
+const NET_FLAG_UNBLOCKABLE := 8192
+const NET_FLAG_IN_COVER := 16384
+const NET_FLAG_COVER_HIGH := 32768
+const NET_FLAG_COVER_PEEK_L := 65536
+const NET_FLAG_COVER_PEEK_R := 131072
+const NET_FLAG_COVER_PEEK_TOP := 262144
+const NET_FLAG_COVER_DASH := 524288
 
 const LOOPING_ANIM_KEYWORDS := [
 	"idle", "walk", "run", "sprint", "loop", "guard", "hold", "fall", "crouch",
@@ -99,6 +125,8 @@ static var _shared_anim_lib_cache: Dictionary = {}
 @export var infinite_health: bool = false
 @export var peer_id: int = 1
 @export var max_health: float = 100.0
+@export var max_posture: float = 100.0
+@export var max_armor: float = 0.0
 ## Multiplier on project gravity for free movement.
 @export var gravity_multiplier: float = 1.0
 ## Seconds before a corpse is freed (<= 0 keeps corpses forever).
@@ -109,6 +137,18 @@ static var _shared_anim_lib_cache: Dictionary = {}
 @export var animation_library_paths: PackedStringArray = PackedStringArray()
 
 var health: float = 100.0
+var posture: float = 100.0
+var is_guard_broken: bool = false
+var guard_broken_timer: float = 0.0
+var posture_regen_delay: float = 0.0
+var stagger_tier: int = StaggerTier.NONE
+var armor: float = 0.0
+var armor_cracked: bool = false
+var armor_regen_delay: float = 0.0
+var suppression: float = 0.0
+var suppression_decay_delay: float = 0.0
+var is_unblockable_attacking: bool = false
+var last_hit_kind: String = "flesh"
 var is_dead: bool = false
 var is_force_grabbed: bool = false
 var is_force_held: bool = false
@@ -153,7 +193,23 @@ var _stun_elapsed: float = 0.0
 var _root_motion_enabled: bool = false
 var _ragdoll_prev_vel: Vector3 = Vector3.ZERO
 var _ragdoll_vel_prev2: Vector3 = Vector3.ZERO
+var _ragdoll_prev_hips_pos: Vector3 = Vector3.ZERO
+var _ragdoll_has_prev_hips: bool = false
 var _ragdoll_settle_time: float = 0.0
+var _domino_hit_ids: Dictionary = {}
+var _dead_wall_splat_done: bool = false
+var _force_crush_progress: float = 0.0
+var _force_crush_active: bool = false
+var _force_crush_stale_timer: float = 0.0
+var _force_crush_spasm_cd: float = 0.0
+var _force_crush_rpc_cd: float = 0.0
+var _force_crush_damage_accum: float = 0.0
+var _last_suppression_source_pos: Vector3 = Vector3.ZERO
+var _hit_reaction_cached: HitReactionModifier = null
+var _server_force_authority_lock: bool = false
+var _authoritative_force_remote_lock: bool = false
+var _is_physical_grapple: bool = false
+var _net_force_auth_pose_cd: float = 0.0
 var _force_spin_basis: Basis = Basis.IDENTITY
 var _force_ang_vel: Vector3 = Vector3.ZERO
 var _force_prev_vel: Vector3 = Vector3.ZERO
@@ -209,6 +265,18 @@ var _vr_avatar_ik: SkeletonModifier3D = null
 
 func _ready() -> void:
 	health = max_health
+	posture = max_posture
+	armor = max_armor
+	is_guard_broken = false
+	guard_broken_timer = 0.0
+	posture_regen_delay = 0.0
+	stagger_tier = StaggerTier.NONE
+	armor_cracked = false
+	armor_regen_delay = 0.0
+	suppression = 0.0
+	suppression_decay_delay = 0.0
+	is_unblockable_attacking = false
+	last_hit_kind = "flesh"
 	_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.81))
 	collision_layer = LAYER_CHARACTER
 	collision_mask = CHARACTER_COLLISION_MASK
@@ -934,7 +1002,10 @@ func update_locomotion_blend_space(
 	_anim_tree_loco_target = Vector2(clampf(local_vel_norm.x, -1.0, 1.0), clampf(local_vel_norm.y, -1.0, 1.0))
 	_anim_tree_action_target = 0.0
 	_anim_tree_blend_rate = 9.5
-	anim_tree.set("parameters/LocoScale/scale", clampf(speed_scale, 0.65, 1.5))
+	var eff_loco_scale := clampf(speed_scale, 0.65, 1.5)
+	if local_vel_norm.y < -0.22 and absf(local_vel_norm.y) > absf(local_vel_norm.x):
+		eff_loco_scale = -clampf(speed_scale, 0.72, 1.15)
+	anim_tree.set("parameters/LocoScale/scale", eff_loco_scale)
 	if not upper_clip.is_empty() and has_anim(upper_clip) and _anim_tree_upper_node != null:
 		if _anim_tree_upper_node.animation != upper_clip:
 			_anim_tree_upper_node.animation = upper_clip
@@ -1048,6 +1119,11 @@ func apply_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vecto
 	_apply_damage_local(amount, attacker, hit_pos, knockback)
 
 
+## Alias for callers using the canonical Wave B `take_damage` entrypoint.
+func take_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vector3.ZERO, knockback: Vector3 = Vector3.ZERO) -> void:
+	apply_damage(amount, attacker, hit_pos, knockback)
+
+
 func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	var damage_kind := _pending_damage_kind
 	_pending_damage_kind = ""
@@ -1062,10 +1138,46 @@ func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockb
 	_last_hit_slash_dir = hit_slash
 	if is_dead:
 		return
+
+	var is_headshot: bool = (damage_kind == "headshot" or hit_ctx == "headshot")
+	var bypasses_armor: bool = is_headshot or (damage_kind in ["kill", "saber", "force", "crush", "melee", "stab", "heavy", "light", "combo_finisher"]) or (hit_ctx in ["saber", "light", "heavy", "combo_finisher", "stab"])
+	var hp_damage: float = amount
+	if is_headshot:
+		last_hit_kind = "headshot"
+	elif not bypasses_armor and max_armor > 0.0 and armor > 0.0:
+		var plate_size: float = maxf(max_armor / float(BASE_ARMOR_PLATES), 0.001)
+		var prev_plates: int = int(ceilf(armor / plate_size))
+		var eff_dmg: float = amount * BASE_ARMOR_DAMAGE_ABSORB_MULT
+		var absorbed: float = minf(armor, eff_dmg)
+		if not infinite_health:
+			armor = maxf(0.0, armor - absorbed)
+		armor_regen_delay = _get_armor_regen_delay()
+		hp_damage = maxf(0.0, eff_dmg - absorbed)
+		var new_plates: int = int(ceilf(armor / plate_size))
+		var broke_plate: bool = (not infinite_health) and ((new_plates < prev_plates) or (armor <= 0.0))
+		if armor <= 0.0 and not infinite_health:
+			armor_cracked = true
+		armor_changed.emit(armor, max_armor)
+		if broke_plate:
+			last_hit_kind = "armor_break"
+			var fx_pos := hit_pos if hit_pos.length_squared() > 0.0001 else get_chest_position()
+			var fx_nrm := (-knockback.normalized()) if knockback.length_squared() > 0.001 else get_facing_direction()
+			var fx_dir := knockback.normalized() if knockback.length_squared() > 0.001 else Vector3.ZERO
+			VfxManager.spawn_armor_break_burst(fx_pos, fx_nrm, fx_dir)
+			AudioManager.play_sfx_3d("armor_plate_break", fx_pos, -1.5)
+			if _net_online() and multiplayer.is_server() and NetworkManager != null and NetworkManager.has_method("broadcast_combat_event"):
+				var valid_att: Node = attacker if (attacker != null and is_instance_valid(attacker)) else null
+				NetworkManager.broadcast_combat_event("armor_break", valid_att, self, fx_pos, fx_nrm, 1.0, {"cracked": armor_cracked})
+		else:
+			last_hit_kind = "armor"
+	else:
+		last_hit_kind = "flesh"
+
 	if infinite_health:
 		health = max_health
+		armor = max_armor
 	else:
-		health = maxf(0.0, health - amount)
+		health = maxf(0.0, health - hp_damage)
 	last_attacker = attacker
 	_last_hit_pos = hit_pos
 	_last_knockback = knockback
@@ -1085,6 +1197,323 @@ func _apply_damage_local(amount: float, attacker: Node, hit_pos: Vector3, knockb
 			_apply_knockback(knockback, attacker)
 		_on_damaged(amount, attacker, hit_pos, knockback)
 	_net_push_health(hit_pos, knockback)
+
+
+# ==============================================================================
+# v2.0.0 AAA COMBAT METERS: POSTURE, GUARD BREAK, ARMOR, SUPPRESSION, STAGGER, CRUSH
+# ==============================================================================
+
+func get_posture_ratio() -> float:
+	if max_posture <= 0.0:
+		return 0.0
+	return clampf(posture / max_posture, 0.0, 1.0)
+
+
+func get_armor_ratio() -> float:
+	if max_armor <= 0.0:
+		return 0.0
+	return clampf(armor / max_armor, 0.0, 1.0)
+
+
+## Drains posture; returns true if the hit broke the character's guard (triggers GUARD_BREAK stagger & shatter VFX/SFX).
+func apply_posture_damage(amount: float, attacker: Node = null, hit_pos: Vector3 = Vector3.ZERO) -> bool:
+	if is_dead or is_peaceful_npc or amount <= 0.0 or max_posture <= 0.0:
+		return false
+	posture = maxf(0.0, posture - amount)
+	posture_regen_delay = BASE_POSTURE_REGEN_DELAY_SEC
+	posture_changed.emit(posture, max_posture)
+	if posture <= 0.0:
+		var newly_broken := not is_guard_broken
+		is_guard_broken = true
+		guard_broken_timer = maxf(guard_broken_timer, BASE_GUARD_BROKEN_DURATION)
+		is_defending = false
+		stagger_tier = StaggerTier.GUARD_BREAK
+		stun_timer = maxf(stun_timer, BASE_GUARD_BROKEN_DURATION)
+		last_hit_kind = "guard_break"
+		if newly_broken:
+			guard_broken_changed.emit(true)
+			var fx_pos := hit_pos if hit_pos.length_squared() > 0.0001 else get_chest_position()
+			AudioManager.play_sfx_3d("saber_guard_break", fx_pos, -0.5)
+			if is_player_controlled and is_locally_simulated():
+				AudioManager.play_2d("saber_guard_break", -5.0)
+				AudioManager.trigger_combat_focus_duck(0.32, -4.5, 1300.0)
+			VfxManager.spawn_guard_break_burst(fx_pos)
+			var hit_dir := -get_facing_direction()
+			if attacker != null and is_instance_valid(attacker) and attacker is Node3D:
+				var away := global_position - (attacker as Node3D).global_position
+				away.y = 0.0
+				if away.length_squared() > 0.0001:
+					hit_dir = away.normalized()
+			apply_stagger(StaggerTier.GUARD_BREAK, BASE_GUARD_BROKEN_DURATION, hit_dir)
+			if _net_online() and NetworkManager != null and NetworkManager.has_method("broadcast_combat_event"):
+				if multiplayer.is_server() or is_locally_simulated():
+					NetworkManager.broadcast_combat_event("guard_break", self, self, fx_pos, hit_dir, 1.0)
+		return true
+	return false
+
+
+func restore_posture(amount: float) -> void:
+	if is_dead or amount <= 0.0 or max_posture <= 0.0:
+		return
+	var prev := posture
+	posture = clampf(posture + amount, 0.0, max_posture)
+	if not is_equal_approx(posture, prev):
+		posture_changed.emit(posture, max_posture)
+
+
+func apply_suppression(amount: float, source_pos: Vector3 = Vector3.ZERO) -> void:
+	if is_dead or is_peaceful_npc or amount <= 0.0:
+		return
+	var prev := suppression
+	suppression = clampf(suppression + amount, 0.0, 100.0)
+	suppression_decay_delay = BASE_SUPPRESSION_DECAY_DELAY_SEC
+	if source_pos.length_squared() > 0.0001:
+		_last_suppression_source_pos = source_pos
+	if not is_equal_approx(suppression, prev):
+		suppression_changed.emit(suppression)
+	if is_player_controlled and is_locally_simulated() and prev < 55.0 and suppression >= 55.0:
+		AudioManager.trigger_combat_focus_duck(0.24, -2.5, 2200.0)
+
+
+func apply_stagger(tier: int, duration: float, hit_dir: Vector3 = Vector3.ZERO) -> void:
+	if is_dead or is_peaceful_npc:
+		return
+	var safe_tier: int = clampi(tier, StaggerTier.NONE, StaggerTier.GUARD_BREAK)
+	if safe_tier >= stagger_tier or stun_timer <= 0.0:
+		stagger_tier = safe_tier
+	if duration > 0.0:
+		stun_timer = maxf(stun_timer, duration)
+		_stun_elapsed = 0.0
+	var hr := _get_hit_reaction_modifier()
+	if hr != null and safe_tier > StaggerTier.NONE:
+		var push_dir := hit_dir.normalized() if hit_dir.length_squared() > 0.0001 else -get_facing_direction()
+		var hr_kind := "heavy" if safe_tier >= StaggerTier.HEAVY else "light"
+		var hr_mag := 6.2 if safe_tier == StaggerTier.GUARD_BREAK else (4.8 if safe_tier == StaggerTier.HEAVY else 2.6)
+		var hr_dmg := 68.0 if safe_tier == StaggerTier.GUARD_BREAK else (52.0 if safe_tier == StaggerTier.HEAVY else 26.0)
+		hr.apply_hit_impulse(self, get_chest_position(), push_dir * hr_mag, Vector3.ZERO, hr_kind, hr_dmg)
+	if safe_tier >= StaggerTier.HEAVY and not is_force_grabbed and not is_force_held and not is_ragdoll_active():
+		var dir_suffix := _hit_react_direction_suffix(null, Vector3.ZERO, hit_dir * 4.0)
+		_play_team_anim(PackedStringArray(["hit_react_" + dir_suffix, "hit_react", "hit"]), 0.06, true)
+
+
+## Applies continuous Telekinetic Force Crush pressure, cracking plastoid armor at progress >= 0.45.
+func apply_force_crush_tick(crusher: Node, progress: float, dt: float) -> void:
+	if is_dead or is_peaceful_npc:
+		return
+	var p: float = clampf(progress, 0.0, 1.0)
+	_force_crush_progress = p
+	_force_crush_active = p > 0.02
+	_force_crush_stale_timer = 0.14
+	if not _force_crush_active:
+		if _force_aura != null and is_instance_valid(_force_aura) and _force_aura.has_method("set_crush_ratio"):
+			_force_aura.call("set_crush_ratio", 0.0, false)
+		return
+
+	# Silence AI weapon fire / panic bursts while being crushed in Force Grip.
+	stun_timer = maxf(stun_timer, 0.28)
+	if "_fire_cd" in self:
+		var fc: float = float(get("_fire_cd"))
+		set("_fire_cd", maxf(fc, 0.35))
+	if "_grab_panic_burst_cd" in self:
+		var gpbc: float = float(get("_grab_panic_burst_cd"))
+		set("_grab_panic_burst_cd", maxf(gpbc, 0.50))
+	if "_grab_panic_shot_cd" in self:
+		var gpsc: float = float(get("_grab_panic_shot_cd"))
+		set("_grab_panic_shot_cd", maxf(gpsc, 0.35))
+	if "_grab_panic_shots_left" in self:
+		set("_grab_panic_shots_left", 0)
+	if "_want_fire" in self:
+		set("_want_fire", false)
+	if "_ai_want_fire" in self:
+		set("_ai_want_fire", false)
+	if max_armor > 0.0:
+		armor_regen_delay = maxf(armor_regen_delay, _get_armor_regen_delay())
+	if "_armor_regen_delay" in self:
+		set("_armor_regen_delay", _get_armor_regen_delay())
+
+	if _force_aura != null and is_instance_valid(_force_aura) and _force_aura.has_method("set_crush_ratio"):
+		_force_aura.call("set_crush_ratio", p, false)
+
+	# Continuous skeletal crush spasm via HitReactionModifier.
+	_force_crush_spasm_cd -= maxf(dt, 0.0)
+	if _force_crush_spasm_cd <= 0.0:
+		_force_crush_spasm_cd = lerpf(0.18, 0.08, p)
+		var hr := _get_hit_reaction_modifier()
+		if hr != null:
+			var spasm_dir := Vector3(randf_range(-1.0, 1.0), -0.45, randf_range(-1.0, 1.0)).normalized()
+			hr.apply_hit_impulse(self, get_chest_position(), spasm_dir * lerpf(2.2, 5.4, p), Vector3.ZERO, "heavy" if p >= 0.55 else "light", lerpf(18.0, 48.0, p))
+
+	# Cracking armor at 45% progress makes Force Crush + Wall Slam a crisp 1-combo kill!
+	if p >= 0.45 and not armor_cracked:
+		armor_cracked = true
+		if armor > 0.0:
+			armor = 0.0
+			armor_regen_delay = _get_armor_regen_delay()
+			armor_changed.emit(armor, max_armor)
+		last_hit_kind = "armor_break"
+		var chest_p := get_chest_position()
+		VfxManager.spawn_armor_break_burst(chest_p, Vector3.UP, Vector3.ZERO)
+		AudioManager.play_sfx_3d("armor_plate_break", chest_p, -1.0)
+
+	# Smoothly drain armor then HP over the crush squeeze.
+	var step_dt := maxf(dt, 0.0)
+	var drain: float = (26.0 + 30.0 * p) * step_dt
+	if armor > 0.0 and not infinite_health:
+		var a_take := minf(armor, drain)
+		armor = maxf(0.0, armor - a_take)
+		armor_regen_delay = _get_armor_regen_delay()
+		armor_changed.emit(armor, max_armor)
+		drain = maxf(0.0, drain - a_take)
+	if drain > 0.0:
+		_force_crush_damage_accum += drain
+	if p >= 0.99:
+		var collapse_dmg: float = maxf(85.0, health + 10.0) if team == "trooper" else 65.0
+		_force_crush_damage_accum = 0.0
+		_force_crush_active = false
+		_force_crush_progress = 0.0
+		set_pending_damage_kind("force")
+		apply_damage(collapse_dmg, crusher, get_chest_position(), Vector3.DOWN * 5.0)
+		AudioManager.play_sfx_3d("force_wall_splat", get_chest_position(), -1.0)
+	elif _force_crush_damage_accum >= 4.0:
+		var chunk := _force_crush_damage_accum
+		_force_crush_damage_accum = 0.0
+		set_pending_damage_kind("crush")
+		apply_damage(chunk, crusher, get_chest_position(), Vector3.ZERO)
+
+	# Authoritative server broadcast of Force Crush progress to clients (throttled to ~15 Hz).
+	if _net_online() and multiplayer.is_server() and is_inside_tree():
+		_force_crush_rpc_cd -= step_dt
+		if _force_crush_rpc_cd <= 0.0 or p >= 0.99:
+			_force_crush_rpc_cd = 0.065
+			rpc("_rpc_apply_authoritative_force_crush", p, _force_crush_active)
+
+
+func _get_hit_reaction_modifier() -> HitReactionModifier:
+	if _hit_reaction_cached != null and is_instance_valid(_hit_reaction_cached):
+		return _hit_reaction_cached
+	if "hit_reaction" in self:
+		var raw_hr: Variant = get("hit_reaction")
+		if raw_hr is HitReactionModifier and is_instance_valid(raw_hr):
+			_hit_reaction_cached = raw_hr as HitReactionModifier
+			return _hit_reaction_cached
+	if "_hit_reaction" in self:
+		var raw_hr2: Variant = get("_hit_reaction")
+		if raw_hr2 is HitReactionModifier and is_instance_valid(raw_hr2):
+			_hit_reaction_cached = raw_hr2 as HitReactionModifier
+			return _hit_reaction_cached
+	if skeleton != null and is_instance_valid(skeleton):
+		for child in skeleton.get_children():
+			if child is HitReactionModifier:
+				_hit_reaction_cached = child as HitReactionModifier
+				return _hit_reaction_cached
+	return null
+
+
+## Virtual armor regeneration rate (units/s); subclasses (e.g. TrooperController) can override for cover bonuses.
+func _get_armor_regen_rate() -> float:
+	return BASE_ARMOR_REGEN_RATE
+
+
+## Virtual armor regeneration delay (seconds after armor damage or Force Crush).
+func _get_armor_regen_delay() -> float:
+	return BASE_ARMOR_REGEN_DELAY_SEC
+
+
+func _tick_base_combat_meters(delta: float) -> void:
+	if is_dead:
+		return
+	var was_crushing: bool = _force_crush_active
+	if _force_crush_active:
+		_force_crush_stale_timer -= delta
+		if _force_crush_stale_timer <= 0.0:
+			_force_crush_active = false
+			_force_crush_progress = 0.0
+			_force_crush_damage_accum = 0.0
+			if _force_aura != null and is_instance_valid(_force_aura) and _force_aura.has_method("set_crush_ratio"):
+				_force_aura.call("set_crush_ratio", 0.0, false)
+			if _net_online() and multiplayer.is_server() and is_inside_tree():
+				rpc("_rpc_apply_authoritative_force_crush", 0.0, false)
+
+	if is_guard_broken:
+		guard_broken_timer = maxf(0.0, guard_broken_timer - delta)
+		if guard_broken_timer <= 0.0:
+			is_guard_broken = false
+			if stagger_tier == StaggerTier.GUARD_BREAK:
+				stagger_tier = StaggerTier.NONE
+			if max_posture > 0.0:
+				posture = maxf(posture, max_posture * 0.60)
+				posture_changed.emit(posture, max_posture)
+			guard_broken_changed.emit(false)
+	else:
+		if posture_regen_delay > 0.0:
+			posture_regen_delay = maxf(0.0, posture_regen_delay - delta)
+		elif not is_defending and max_posture > 0.0 and posture < max_posture:
+			posture = minf(max_posture, posture + BASE_POSTURE_REGEN_RATE * delta)
+			posture_changed.emit(posture, max_posture)
+
+	if stun_timer <= 0.0 and not is_guard_broken and stagger_tier != StaggerTier.NONE:
+		stagger_tier = StaggerTier.NONE
+
+	if suppression_decay_delay > 0.0:
+		suppression_decay_delay = maxf(0.0, suppression_decay_delay - delta)
+	elif suppression > 0.0:
+		suppression = maxf(0.0, suppression - BASE_SUPPRESSION_DECAY_RATE * delta)
+		suppression_changed.emit(suppression)
+
+	if max_armor > 0.0 and not is_force_grabbed and not is_force_held and not _force_crush_active and not was_crushing:
+		if armor_regen_delay > 0.0:
+			armor_regen_delay = maxf(0.0, armor_regen_delay - delta)
+		elif armor < max_armor:
+			var regen_rate: float = maxf(_get_armor_regen_rate(), 0.0)
+			if regen_rate > 0.0:
+				armor = minf(max_armor, armor + regen_rate * delta)
+				var plate_threshold: float = maxf(max_armor / float(BASE_ARMOR_PLATES), 20.0) if max_armor >= 20.0 else (max_armor / float(BASE_ARMOR_PLATES))
+				if armor_cracked and armor >= plate_threshold:
+					armor_cracked = false
+				armor_changed.emit(armor, max_armor)
+
+
+## Resets posture, armor, suppression, and stagger meters to clean full defaults.
+func reset_combat_meters() -> void:
+	posture = max_posture
+	is_guard_broken = false
+	guard_broken_timer = 0.0
+	posture_regen_delay = 0.0
+	stagger_tier = StaggerTier.NONE
+	armor = max_armor
+	armor_cracked = false
+	armor_regen_delay = 0.0
+	suppression = 0.0
+	suppression_decay_delay = 0.0
+	is_unblockable_attacking = false
+	last_hit_kind = "flesh"
+	_force_crush_progress = 0.0
+	_force_crush_active = false
+	_force_crush_damage_accum = 0.0
+	posture_changed.emit(posture, max_posture)
+	guard_broken_changed.emit(false)
+	armor_changed.emit(armor, max_armor)
+	suppression_changed.emit(suppression)
+
+
+## Restores a character to clean living defaults (used by respawn/reset flows and tests).
+func reset_state() -> void:
+	force_recover_upright()
+	is_dead = false
+	health = max_health
+	_server_force_authority_lock = false
+	_authoritative_force_remote_lock = false
+	_is_physical_grapple = false
+	_domino_hit_ids.clear()
+	_dead_wall_splat_done = false
+	reset_combat_meters()
+	health_changed.emit(health, max_health)
+
+
+func respawn(spawn_pos: Vector3 = Vector3.INF) -> void:
+	reset_state()
+	if spawn_pos.is_finite():
+		global_position = spawn_pos
 
 
 ## 0 = apply locally, 1 = forward to server, 2 = ignore (server will receive the owning client's request).
@@ -1171,6 +1600,7 @@ func is_in_hitstop() -> bool:
 
 func kill(killer: Node = null) -> void:
 	if not is_dead:
+		_pending_damage_kind = "kill"
 		_apply_damage_local(health + 1.0, killer, global_position, Vector3.ZERO)
 
 
@@ -1190,9 +1620,21 @@ func _die(killer: Node, damage_kind: String = "") -> void:
 	is_force_held = false
 	force_holder = null
 	_force_has_target = false
+	_server_force_authority_lock = false
+	_authoritative_force_remote_lock = false
+	_is_physical_grapple = false
+	_force_crush_active = false
+	_force_crush_progress = 0.0
+	is_unblockable_attacking = false
+	if is_guard_broken:
+		is_guard_broken = false
+		guard_broken_timer = 0.0
+		guard_broken_changed.emit(false)
 	is_defending = false
 	is_sprinting = false
 	stun_timer = 0.0
+	stagger_tier = StaggerTier.NONE
+	_dead_wall_splat_done = _wall_impact_taken
 	if was_suspended:
 		_release_force_aura(velocity)
 		force_state_changed.emit(false, false)
@@ -1201,10 +1643,15 @@ func _die(killer: Node, damage_kind: String = "") -> void:
 		camera_rig.set_first_person(false)
 	var ragdoll_started := false
 	if ragdoll_system != null and is_instance_valid(ragdoll_system):
+		var already_splatted: bool = ragdoll_system.is_active() and (_wall_impact_taken or _fall_impact_taken)
 		var launch_vel := velocity.limit_length(28.0)
 		var impulse := _last_knockback * 28.0
 		var launch_ang := _force_ang_vel
-		if kill_kind == "saber":
+		if already_splatted:
+			launch_vel = Vector3.ZERO
+			impulse = Vector3.ZERO
+			launch_ang = Vector3.ZERO
+		elif kill_kind == "saber":
 			var slash_n := _last_hit_slash_dir.normalized() if _last_hit_slash_dir.length_squared() > 0.001 else Vector3.ZERO
 			var kb_flat := Vector3(_last_knockback.x, 0.0, _last_knockback.z)
 			var kb_n := kb_flat.normalized() if kb_flat.length_squared() > 0.001 else -get_facing_direction()
@@ -1222,12 +1669,20 @@ func _die(killer: Node, damage_kind: String = "") -> void:
 			if pitch_tumble.length_squared() > 0.001:
 				launch_ang += pitch_tumble.normalized() * (4.4 if is_heavy_kill else 2.8)
 			launch_ang += Vector3.UP * (slash_twist * (5.6 if is_heavy_kill else 3.8))
-		if impulse.length_squared() < 1.0 and launch_vel.length_squared() > 4.0:
+		if not already_splatted and impulse.length_squared() < 1.0 and launch_vel.length_squared() > 4.0:
 			impulse = launch_vel * 16.0
+		if not already_splatted and launch_vel.length() >= THROWN_LETHAL_SPEED:
+			_thrown_elapsed = 0.0
+			_domino_hit_ids.clear()
+			if (thrower == null or not is_instance_valid(thrower)) and killer != null and is_instance_valid(killer):
+				thrower = killer
 		var hit_world := _last_hit_pos if _last_hit_pos.length_squared() > 0.0001 else get_chest_position()
 		ragdoll_started = ragdoll_system.start_ragdoll(launch_vel, hit_world, impulse, true, launch_ang)
-		_ragdoll_prev_vel = launch_vel
-		_ragdoll_vel_prev2 = launch_vel
+		var post_vel: Vector3 = ragdoll_system.get_hips_linear_velocity() if already_splatted else launch_vel
+		_ragdoll_prev_vel = post_vel
+		_ragdoll_vel_prev2 = post_vel
+		_ragdoll_prev_hips_pos = ragdoll_system.get_hips_world_position()
+		_ragdoll_has_prev_hips = true
 		_dead_floor_thud_done = false
 		_reset_visual_root_pose(0.0, true)
 	if ragdoll_started:
@@ -1282,14 +1737,23 @@ func enter_force_grab(grabber: Node3D) -> void:
 		return
 	is_force_held = false
 	is_force_grabbed = true
-	_enter_force_suspension(grabber)
+	_enter_force_suspension(grabber, false)
+
+
+## Enters a bare-handed physical VR grapple (zero ForceGripAura, zero zero-G spin, no duplicate wall-slam).
+func enter_physical_grapple(holder: Node3D) -> void:
+	if is_peaceful_npc or is_dead:
+		return
+	is_force_held = false
+	is_force_grabbed = true
+	_enter_force_suspension(holder, true)
 
 
 func exit_force_grab(throw_vel: Vector3 = Vector3.ZERO) -> void:
 	if not is_force_grabbed:
 		return
 	is_force_grabbed = false
-	_release_from_force(throw_vel)
+	_release_from_force(throw_vel, false)
 
 
 func enter_force_hold(holder: Node3D) -> void:
@@ -1304,7 +1768,7 @@ func exit_force_hold(throw_vel: Vector3 = Vector3.ZERO) -> void:
 	if not is_force_held:
 		return
 	is_force_held = false
-	_release_from_force(throw_vel)
+	_release_from_force(throw_vel, true)
 
 
 ## Spring-damper goal used while grabbed/held (set every frame by ForceSystem).
@@ -1336,6 +1800,9 @@ func apply_force_impulse(vel: Vector3, source: Node = null) -> void:
 	_thrown_timer = THROWN_MAX_TIME
 	_thrown_elapsed = 0.0
 	_impact_cooldown = 0.0
+	_domino_hit_ids.clear()
+	_ragdoll_has_prev_hips = false
+	_dead_wall_splat_done = false
 	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y) if was_suspended else global_position.y
 	_wall_impact_taken = false
 	_fall_impact_taken = false
@@ -1353,6 +1820,8 @@ func apply_force_impulse(vel: Vector3, source: Node = null) -> void:
 			collision_mask = 0
 			_ragdoll_prev_vel = vel
 			_ragdoll_vel_prev2 = vel
+			_ragdoll_prev_hips_pos = ragdoll_system.get_hips_world_position()
+			_ragdoll_has_prev_hips = true
 			_ragdoll_settle_time = 0.0
 			return
 	if not is_dead:
@@ -1436,6 +1905,7 @@ func force_recover_upright() -> void:
 		var hips_pos := ragdoll_system.get_hips_world_position()
 		global_position = _resolve_ragdoll_stand_position(hips_pos)
 		ragdoll_system.stop_ragdoll_with_blend(0.08)
+	_is_physical_grapple = false
 	collision_layer = LAYER_CHARACTER
 	collision_mask = CHARACTER_COLLISION_MASK
 	_reset_visual_root_pose(0.0, true)
@@ -1455,12 +1925,14 @@ func get_camera_follow_position() -> Vector3:
 	return global_position
 
 
-func _enter_force_suspension(holder: Node3D) -> void:
+func _enter_force_suspension(holder: Node3D, is_physical: bool = false) -> void:
+	_is_physical_grapple = is_physical and not is_force_held
 	if is_ragdoll_active():
 		ragdoll_system.stop_ragdoll_with_blend(0.18)
+		_reset_visual_root_pose(0.0, true)
+	if collision_layer == 0:
 		collision_layer = LAYER_CHARACTER
 		collision_mask = CHARACTER_COLLISION_MASK
-		_reset_visual_root_pose(0.0, true)
 	force_holder = holder
 	thrower = holder
 	_force_has_target = false
@@ -1469,9 +1941,9 @@ func _enter_force_suspension(holder: Node3D) -> void:
 	stun_timer = 0.0
 	is_sprinting = false
 	is_defending = false
-	velocity = velocity * 0.25 + Vector3.UP * 1.6
+	velocity = (velocity * 0.20) if _is_physical_grapple else (velocity * 0.25 + Vector3.UP * 1.6)
 	_force_spin_basis = Basis.IDENTITY
-	_force_ang_vel = Vector3(randf_range(-0.5, 0.5), randf_range(-1.6, 1.6), randf_range(-0.5, 0.5))
+	_force_ang_vel = Vector3.ZERO if _is_physical_grapple else Vector3(randf_range(-0.5, 0.5), randf_range(-1.6, 1.6), randf_range(-0.5, 0.5))
 	_force_prev_vel = velocity
 	_force_float_time = 0.0
 	_thrown_peak_y = global_position.y
@@ -1479,15 +1951,33 @@ func _enter_force_suspension(holder: Node3D) -> void:
 	_fall_impact_taken = false
 	_throw_damage_taken = 0.0
 	_dead_floor_thud_done = false
-	_attach_force_aura()
+	_dead_wall_splat_done = false
+	_domino_hit_ids.clear()
+	_ragdoll_has_prev_hips = false
+	_force_crush_progress = 0.0
+	_force_crush_active = false
+	_force_crush_damage_accum = 0.0
+	if _is_physical_grapple:
+		_release_force_aura(Vector3.ZERO)
+	else:
+		_attach_force_aura()
 	_on_force_state_changed()
 	force_state_changed.emit(is_force_grabbed, is_force_held)
+	if _net_online() and multiplayer.is_server() and is_inside_tree():
+		if get_simulation_peer_id() != 1:
+			_server_force_authority_lock = true
+		var hpath := get_path_to(holder) if (holder != null and is_instance_valid(holder) and holder.is_inside_tree()) else NodePath("")
+		rpc("_rpc_apply_authoritative_force_grab", hpath, is_force_held, _is_physical_grapple)
 
 
-func _release_from_force(throw_vel: Vector3) -> void:
+func _release_from_force(throw_vel: Vector3, was_hold: bool = false) -> void:
 	var holder := force_holder
 	force_holder = null
+	_is_physical_grapple = false
 	_force_has_target = false
+	_force_crush_progress = 0.0
+	_force_crush_active = false
+	_force_crush_damage_accum = 0.0
 	velocity = throw_vel
 	thrower = holder
 	_release_force_aura(throw_vel)
@@ -1495,12 +1985,18 @@ func _release_from_force(throw_vel: Vector3) -> void:
 	_thrown_timer = THROWN_MAX_TIME
 	_thrown_elapsed = 0.0
 	_impact_cooldown = 0.0
+	_domino_hit_ids.clear()
+	_ragdoll_has_prev_hips = false
+	_dead_wall_splat_done = false
 	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
 	_thrown_initial_down_speed = maxf(0.0, -throw_vel.y)
 	_wall_impact_taken = false
 	_fall_impact_taken = false
 	_throw_damage_taken = 0.0
 	_dead_floor_thud_done = false
+	if _net_online() and multiplayer.is_server() and is_inside_tree():
+		_server_force_authority_lock = false
+		rpc("_rpc_apply_authoritative_force_release", throw_vel.limit_length(38.0), was_hold)
 	force_state_changed.emit(false, false)
 	_on_force_state_changed()
 	if throw_vel.length() >= RAGDOLL_LAUNCH_SPEED and ragdoll_system != null and is_instance_valid(ragdoll_system):
@@ -1511,6 +2007,8 @@ func _release_from_force(throw_vel: Vector3) -> void:
 			collision_mask = 0
 			_ragdoll_prev_vel = throw_vel
 			_ragdoll_vel_prev2 = throw_vel
+			_ragdoll_prev_hips_pos = ragdoll_system.get_hips_world_position()
+			_ragdoll_has_prev_hips = true
 			_ragdoll_settle_time = 0.0
 			return
 	if throw_vel.length() > 1.0:
@@ -1535,8 +2033,9 @@ func _process_force_suspended(delta: float) -> void:
 	var pre_vel := velocity
 	move_and_slide()
 
-	# Direct wall slam while still holding the enemy in Force Grip.
-	if _impact_cooldown <= 0.0:
+	# Direct wall slam while still holding the enemy in Force Grip (physical grapples own their own wall slam).
+	if not _is_physical_grapple and _impact_cooldown <= 0.0:
+		var valid_holder: Node = force_holder if (force_holder != null and is_instance_valid(force_holder)) else null
 		for i in get_slide_collision_count():
 			var col := get_slide_collision(i)
 			if col == null:
@@ -1546,30 +2045,46 @@ func _process_force_suspended(delta: float) -> void:
 			if into < FORCE_GRAB_SLAM_SPEED:
 				continue
 			var raw_slam_dmg := max_health if into >= 10.5 else clampf((into - 3.5) * 14.5, 25.0, max_health)
-			var slam_dmg := minf(raw_slam_dmg, TROOPER_FORCE_THROW_MAX_DAMAGE) if team == "trooper" else raw_slam_dmg
+			var slam_cap := TROOPER_FORCE_THROW_CRACKED_MAX_DAMAGE if armor_cracked else TROOPER_FORCE_THROW_MAX_DAMAGE
+			var slam_dmg := minf(raw_slam_dmg, slam_cap) if team == "trooper" else raw_slam_dmg
 			var pos := col.get_position()
 			_impact_cooldown = 0.25
-			var other := col.get_collider() as CharacterBase
-			if other != null and other != force_holder and not other.is_dead:
+			var col_obj := col.get_collider()
+			var other := col_obj as CharacterBase
+			if other != null and (valid_holder == null or other != valid_holder) and not other.is_dead:
 				other.set_pending_damage_kind("force")
-				other.apply_damage(slam_dmg * 0.65, force_holder, pos, pre_vel * 0.45)
-			VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 10)
-			AudioManager.play_3d("melee_bash", pos, -3.0)
-			var holder_char := force_holder as CharacterBase
-			if holder_char != null:
-				if holder_char.camera_rig != null:
-					holder_char.camera_rig.add_shake(0.38)
-				var h_rig_v: Variant = holder_char.get("vr_rig")
-				if h_rig_v is Node3D and is_instance_valid(h_rig_v) and XRManager.is_vr_active():
-					var off_hand := str((h_rig_v as Node3D).call("get_off_hand_name")) if (h_rig_v as Node3D).has_method("get_off_hand_name") else "left"
-					XRManager.trigger_haptic(off_hand, 0.85, 0.14, 95.0)
+				other.apply_damage(slam_dmg * 0.65, valid_holder, pos, pre_vel * 0.45)
+			elif col_obj is PhysicsProp:
+				var hit_prop := col_obj as PhysicsProp
+				if hit_prop.is_explosive and not hit_prop.is_exploded and into >= 7.0 and hit_prop.has_method("detonate_power_cell"):
+					hit_prop.thrower = valid_holder
+					hit_prop.call("detonate_power_cell", hit_prop.global_position, valid_holder)
+				elif hit_prop.destructible and not hit_prop.is_shattered and hit_prop.has_method("take_prop_damage"):
+					hit_prop.thrower = valid_holder
+					hit_prop.call("take_prop_damage", slam_dmg, pos, pre_vel * 0.65)
+			VfxManager.spawn_wall_splat_burst(pos, n, into)
+			AudioManager.play_sfx_3d("force_wall_splat", pos, clampf(lerpf(-6.5, -0.5, (into - 5.5) / 14.0), -6.5, -0.5))
+			_trigger_thrower_impact_feedback(into, false)
 			add_force_spin_impulse(Vector3(n.z * 4.0, randf_range(-3.0, 3.0), -n.x * 4.0))
 			thrown_impact.emit(into, slam_dmg)
 			set_pending_damage_kind("force")
-			apply_damage(slam_dmg, force_holder, pos, n * into * 0.35)
+			apply_damage(slam_dmg, valid_holder, pos, n * into * 0.35)
 			if is_dead:
 				return
 			break
+
+	# Stream authoritative grabbed pose from server to client-owned victims so client movement never fights the grab.
+	if _net_online() and multiplayer.is_server() and _server_force_authority_lock and is_inside_tree():
+		_net_force_auth_pose_cd -= delta
+		if _net_force_auth_pose_cd <= 0.0:
+			_net_force_auth_pose_cd = NET_SEND_INTERVAL
+			rpc("_rpc_apply_authoritative_force_pose", global_position, velocity)
+
+	if _is_physical_grapple:
+		_force_ang_vel = Vector3.ZERO
+		_reset_visual_root_pose(delta)
+		_force_prev_vel = velocity
+		return
 
 	# Dynamic 3D spin driven by sweeping/accelerating the floating target + subtle zero-G drift.
 	var safe_dt := maxf(delta, 0.001)
@@ -1600,7 +2115,15 @@ func _process_force_suspended(delta: float) -> void:
 	if visual_root != null and is_instance_valid(visual_root):
 		var base_basis := Basis(Vector3.UP, PI)
 		visual_root.basis = _force_spin_basis * base_basis
-		visual_root.position = FORCE_SPIN_PIVOT - (_force_spin_basis * FORCE_SPIN_PIVOT)
+		var crush_jitter := Vector3.ZERO
+		if _force_crush_active and _force_crush_progress > 0.04:
+			var j_amp := 0.024 * _force_crush_progress
+			crush_jitter = Vector3(
+				sin(_force_float_time * 68.0),
+				cos(_force_float_time * 54.0) * 0.6,
+				sin(_force_float_time * 79.0 + 1.3)
+			) * j_amp
+		visual_root.position = FORCE_SPIN_PIVOT - (_force_spin_basis * FORCE_SPIN_PIVOT) + crush_jitter
 	if _force_aura != null and is_instance_valid(_force_aura):
 		_force_aura.set_kinetic_intensity(velocity.length(), ang_speed)
 	_force_prev_vel = velocity
@@ -1627,6 +2150,8 @@ func _process_thrown(delta: float) -> void:
 			collision_mask = 0
 			_ragdoll_prev_vel = velocity
 			_ragdoll_vel_prev2 = velocity
+			_ragdoll_prev_hips_pos = ragdoll_system.get_hips_world_position()
+			_ragdoll_has_prev_hips = true
 			_ragdoll_settle_time = 0.0
 			return
 	var pre_vel := velocity
@@ -1660,6 +2185,7 @@ func _process_thrown_ragdoll(delta: float) -> void:
 	var horiz_dv2 := Vector2(_ragdoll_vel_prev2.x - cur_vel.x, _ragdoll_vel_prev2.z - cur_vel.z).length()
 
 	var floor_hit: Dictionary = {}
+	var wall_hit: Dictionary = {}
 	var is_pure_floor_hit := false
 	if is_inside_tree():
 		var world := get_world_3d()
@@ -1669,13 +2195,16 @@ func _process_thrown_ragdoll(delta: float) -> void:
 			floor_hit = space.intersect_ray(fq)
 			if not floor_hit.is_empty() and horiz_dv1 < 3.0 and absf(_ragdoll_prev_vel.y - cur_vel.y) > 4.0:
 				is_pure_floor_hit = true
-			if pre_speed >= THROWN_LETHAL_SPEED and dv1 >= 4.0:
-				var wq := PhysicsRayQueryParameters3D.create(hips_pos, hips_pos + _ragdoll_prev_vel.normalized() * 0.65, LAYER_WORLD | LAYER_PROP, [get_rid()])
+			if pre_speed >= THROWN_LETHAL_SPEED and dv1 >= 3.5:
+				var probe_dir := _ragdoll_prev_vel.normalized() if pre_speed > 0.01 else Vector3.FORWARD
+				var wq := PhysicsRayQueryParameters3D.create(hips_pos - probe_dir * 0.15, hips_pos + probe_dir * 1.15, LAYER_WORLD | LAYER_PROP, [get_rid()])
 				var whit := space.intersect_ray(wq)
-				if not whit.is_empty() and float((whit["normal"] as Vector3).y) <= 0.65:
-					is_pure_floor_hit = false
+				if not whit.is_empty():
+					wall_hit = whit
+					if float((whit["normal"] as Vector3).y) <= 0.65:
+						is_pure_floor_hit = false
 
-	# Wall / pillar / ceiling slam damage (100% lethal at >= FORCE_THROW_WALL_LETHAL_SPEED).
+	# Wall / pillar / ceiling slam damage (100% lethal at >= FORCE_THROW_WALL_LETHAL_SPEED; 1-hit kill if armor_cracked!).
 	var wall_trigger := (horiz_prev1 >= THROWN_LETHAL_SPEED and horiz_dv1 >= 4.2) \
 		or (horiz_prev2 >= THROWN_LETHAL_SPEED and horiz_dv2 >= 5.5) \
 		or (pre_speed >= THROWN_LETHAL_SPEED and dv1 >= 5.0 and not is_pure_floor_hit)
@@ -1685,15 +2214,20 @@ func _process_thrown_ragdoll(delta: float) -> void:
 		var dmg := _cap_force_throw_damage(raw_dmg)
 		_wall_impact_taken = true
 		_impact_cooldown = 0.22
+		var hit_pos: Vector3 = (wall_hit["position"] as Vector3) if not wall_hit.is_empty() else hips_pos
+		var hit_normal: Vector3 = (wall_hit["normal"] as Vector3) if not wall_hit.is_empty() else (-_ragdoll_prev_vel.normalized() if pre_speed > 0.01 else Vector3.UP)
 		if dmg > 0.0:
-			VfxManager.spawn_spark_burst(hips_pos, Color(0.85, 0.82, 0.78), 12)
-			AudioManager.play_3d("melee_bash", hips_pos, -2.5)
-			if camera_rig != null:
-				camera_rig.add_shake(0.5)
+			VfxManager.spawn_wall_splat_burst(hit_pos, hit_normal, impact)
+			AudioManager.play_sfx_3d("force_wall_splat", hit_pos, clampf(lerpf(-7.0, -0.5, (impact - 6.0) / 16.0), -7.0, -0.5))
+			if ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.has_method("apply_wall_splat_response"):
+				ragdoll_system.call("apply_wall_splat_response", hit_normal, impact)
+			_trigger_thrower_impact_feedback(impact, false)
 			thrown_impact.emit(impact, dmg)
 			set_pending_damage_kind("force")
-			apply_damage(dmg, thrower, hips_pos, Vector3.ZERO)
+			apply_damage(dmg, thrower, hit_pos, Vector3.ZERO)
 		if is_dead:
+			_ragdoll_prev_hips_pos = hips_pos
+			_ragdoll_has_prev_hips = true
 			_ragdoll_vel_prev2 = _ragdoll_prev_vel
 			_ragdoll_prev_vel = cur_vel
 			return
@@ -1713,43 +2247,35 @@ func _process_thrown_ragdoll(delta: float) -> void:
 			var v_dmg := (down_spd - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS if down_spd >= THROWN_LETHAL_SPEED else 0.0
 			var fall_dmg := _cap_force_throw_damage(clampf(maxf(h_dmg, v_dmg), 20.0, max_health))
 			var fpos: Vector3 = floor_hit["position"]
+			var fnrm: Vector3 = floor_hit.get("normal", Vector3.UP) as Vector3
 			_fall_impact_taken = true
 			if fall_dmg > 0.0:
-				VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 14 if active_down_slam else 10)
-				if active_down_slam:
-					VfxManager.spawn_force_ring(fpos + Vector3.UP * 0.08, Vector3.UP, 2.2)
-				AudioManager.play_3d("melee_bash", fpos, -1.5 if active_down_slam else -3.0)
-				if camera_rig != null:
-					camera_rig.add_shake(0.45 if active_down_slam else 0.38)
-				var thrower_char := thrower as CharacterBase
-				if active_down_slam and thrower_char != null and is_instance_valid(thrower_char) and thrower_char.camera_rig != null:
-					thrower_char.camera_rig.add_shake(0.32)
-				thrown_impact.emit(maxf(down_spd, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
+				var slam_spd := maxf(down_spd, sqrt(2.0 * _gravity * drop_h))
+				if active_down_slam or slam_spd >= 9.0:
+					VfxManager.spawn_wall_splat_burst(fpos, fnrm, slam_spd)
+				else:
+					VfxManager.spawn_spark_burst(fpos + Vector3.UP * 0.08, Color(0.72, 0.66, 0.58), 12, fnrm, 52.0)
+				AudioManager.play_sfx_3d("force_wall_splat", fpos, -1.5 if active_down_slam else -3.5)
+				if ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.has_method("apply_wall_splat_response"):
+					ragdoll_system.call("apply_wall_splat_response", fnrm, slam_spd)
+				_trigger_thrower_impact_feedback(slam_spd, false)
+				thrown_impact.emit(slam_spd, fall_dmg)
 				if not is_dead:
 					set_pending_damage_kind("force")
-					apply_damage(fall_dmg, thrower, hips_pos, Vector3.ZERO)
+					apply_damage(fall_dmg, thrower, fpos, Vector3.ZERO)
 			if is_dead:
+				_ragdoll_prev_hips_pos = hips_pos
+				_ragdoll_has_prev_hips = true
 				_ragdoll_vel_prev2 = _ragdoll_prev_vel
 				_ragdoll_prev_vel = cur_vel
 				return
 
-	# Domino bowling: flying ragdolls knock down and damage other living fighters.
+	# Swept multi-pin domino bowling & explosive prop chain-detonation (zero tunneling, zero single-pin break!).
+	_check_ragdoll_domino_bowling(hips_pos, cur_vel)
 	var cur_speed := cur_vel.length()
-	if _impact_cooldown <= 0.0 and cur_speed > THROWN_LETHAL_SPEED and is_inside_tree():
-		var impact_dmg := (cur_speed - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS * 0.75
-		for n in get_tree().get_nodes_in_group("character"):
-			var other := n as CharacterBase
-			if other == null or other == self or other == thrower or other.is_dead:
-				continue
-			if other.global_position.distance_squared_to(hips_pos) <= 0.75 * 0.75 + 0.85 * 0.85:
-				if Vector2(other.global_position.x - hips_pos.x, other.global_position.z - hips_pos.z).length() <= 0.75 and absf((other.global_position.y + 0.9) - hips_pos.y) <= 1.0:
-					_impact_cooldown = 0.22
-					other.set_pending_damage_kind("force")
-					other.apply_damage(impact_dmg, thrower, hips_pos, cur_vel * 0.55)
-					VfxManager.spawn_spark_burst(hips_pos, Color(0.85, 0.82, 0.78), 8)
-					AudioManager.play_3d("melee_bash", hips_pos, -4.0)
-					break
 
+	_ragdoll_prev_hips_pos = hips_pos
+	_ragdoll_has_prev_hips = true
 	_ragdoll_vel_prev2 = _ragdoll_prev_vel
 	_ragdoll_prev_vel = cur_vel
 	if is_dead:
@@ -1827,18 +2353,124 @@ func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
 	return stand_pos
 
 
-## Caps cumulative impact damage from a single Force throw on Clone Troopers so a healthy 100 HP
-## Trooper survives 1 full Force throw (~45 HP remaining) and falls cleanly on the 2nd Force throw.
+## Caps cumulative impact damage from a single Force throw on Clone Troopers so a healthy uncracked 100 HP
+## Trooper survives 1 full Force throw (~45 HP remaining) and falls cleanly on the 2nd Force throw,
+## while a Force-Crushed (`armor_cracked == true`) Trooper is a crisp 1-combo Wall Slam kill!
 func _cap_force_throw_damage(raw_dmg: float) -> float:
 	if team != "trooper":
 		return raw_dmg
-	var budget := maxf(0.0, TROOPER_FORCE_THROW_MAX_DAMAGE - _throw_damage_taken)
+	var cap: float = TROOPER_FORCE_THROW_CRACKED_MAX_DAMAGE if armor_cracked else TROOPER_FORCE_THROW_MAX_DAMAGE
+	var budget := maxf(0.0, cap - _throw_damage_taken)
 	var applied := minf(raw_dmg, budget)
 	_throw_damage_taken += applied
 	return applied
 
 
+## Routes wall-splat / domino bowling impact shake & deep sub-bass VR haptics to the THROWER (never a dead victim's null camera!).
+func _trigger_thrower_impact_feedback(impact_speed: float, is_multi_pin: bool = false) -> void:
+	var src_node: Node = thrower if (thrower != null and is_instance_valid(thrower)) else force_holder
+	var thrower_char := src_node as CharacterBase
+	if thrower_char != null and is_instance_valid(thrower_char):
+		var h_rig_v: Variant = thrower_char.get("vr_rig") if "vr_rig" in thrower_char else null
+		var is_vr_thrower := (h_rig_v is Node3D and is_instance_valid(h_rig_v) and XRManager.is_vr_active())
+		if is_vr_thrower:
+			var off_hand := str((h_rig_v as Node3D).call("get_off_hand_name")) if (h_rig_v as Node3D).has_method("get_off_hand_name") else "left"
+			var peak_amp := clampf(impact_speed / 19.0, 0.48, 1.0)
+			XRManager.play_haptic_pattern(off_hand, [
+				{"amp_start": peak_amp, "amp_end": peak_amp * 0.45, "freq_start": 62.0, "freq_end": 48.0, "duration": 0.11},
+				{"amp_start": peak_amp * 0.38, "amp_end": 0.0, "freq_start": 50.0, "freq_end": 44.0, "duration": 0.07},
+			], 2)
+		else:
+			if thrower_char.camera_rig != null and is_instance_valid(thrower_char.camera_rig):
+				thrower_char.camera_rig.add_shake(clampf(impact_speed / 24.0, 0.28, 0.65))
+			if is_multi_pin and thrower_char.is_player_controlled and thrower_char.is_locally_simulated():
+				thrower_char.trigger_hitstop(0.025)
+	if not is_dead and is_player_controlled and camera_rig != null and is_instance_valid(camera_rig) and not XRManager.is_vr_active():
+		camera_rig.add_shake(clampf(impact_speed / 22.0, 0.30, 0.55))
+
+
+## Swept segment multi-pin domino bowling & explosive prop chain-detonation (shared by living & dead flying ragdolls).
+func _check_ragdoll_domino_bowling(hips_pos: Vector3, cur_vel: Vector3) -> void:
+	var cur_speed := cur_vel.length()
+	if cur_speed <= THROWN_LETHAL_SPEED or _thrown_elapsed >= THROWN_MAX_TIME or not is_inside_tree():
+		return
+	var seg_from := _ragdoll_prev_hips_pos if _ragdoll_has_prev_hips else hips_pos
+	var seg_to := hips_pos
+	var seg := seg_to - seg_from
+	var seg_len_sq := seg.length_squared()
+	var cur_dir := cur_vel / maxf(cur_speed, 0.001)
+	var impact_dmg := clampf((cur_speed - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS * 0.75, 24.0, max_health)
+
+	var valid_thrower: Node = thrower if (thrower != null and is_instance_valid(thrower)) else null
+	if thrower != null and valid_thrower == null:
+		thrower = null
+	var thrower_char: CharacterBase = valid_thrower as CharacterBase
+
+	# 1. Swept multi-pin character bowling (zero break, per-throw _domino_hit_ids so pins #2..#4 are never skipped!).
+	var struck_any := false
+	for n in get_tree().get_nodes_in_group("character"):
+		var other := n as CharacterBase
+		if other == null or not is_instance_valid(other) or other == self or (valid_thrower != null and other == valid_thrower) or other.is_dead:
+			continue
+		if thrower_char != null and thrower_char.team == other.team:
+			continue
+		var oid: int = other.get_instance_id()
+		if _domino_hit_ids.has(oid):
+			continue
+		var chest_p := other.get_chest_position()
+		var t_seg := clampf((chest_p - seg_from).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > 0.0001 else 1.0
+		var closest_pt := seg_from + seg * t_seg
+		var horiz_dist := Vector2(chest_p.x - closest_pt.x, chest_p.z - closest_pt.z).length()
+		var vert_dist := absf(chest_p.y - closest_pt.y)
+		if horiz_dist <= BASE_RAGDOLL_BOWLING_RADIUS and vert_dist <= 1.05:
+			_domino_hit_ids[oid] = true
+			struck_any = true
+			var lat := Vector3(chest_p.x - closest_pt.x, 0.0, chest_p.z - closest_pt.z)
+			var lat_dir := lat.normalized() if lat.length_squared() > 0.0004 else Vector3.UP.cross(cur_dir).normalized()
+			var launch_dir := (cur_dir * 0.76 + lat_dir * 0.24).normalized()
+			var pin_speed := maxf(cur_speed * 0.75, RAGDOLL_LAUNCH_SPEED + 2.5)
+			var pin_vel := launch_dir * pin_speed + Vector3.UP * 2.8
+			var pin_dmg := minf(impact_dmg, TROOPER_FORCE_THROW_CRACKED_MAX_DAMAGE if other.armor_cracked else TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else impact_dmg
+			other.set_pending_damage_kind("force")
+			other.apply_damage(pin_dmg, valid_thrower, closest_pt, Vector3.ZERO)
+			if not other.is_dead:
+				other.apply_force_impulse(pin_vel, valid_thrower)
+			elif other.is_ragdoll_active():
+				other.ragdoll_system.apply_ragdoll_impulse(pin_vel * 24.0, closest_pt)
+			if ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.has_method("apply_bowling_recoil"):
+				ragdoll_system.call("apply_bowling_recoil", -cur_dir * 38.0, Vector3.UP.cross(cur_dir) * 3.5)
+			VfxManager.spawn_surface_shockwave(closest_pt, cur_dir, 1.55, Color(0.65, 0.88, 1.0))
+			VfxManager.spawn_spark_burst(closest_pt, Color(0.92, 0.94, 1.0), 14, -cur_dir, 58.0)
+			AudioManager.play_sfx_3d("force_wall_splat", closest_pt, -3.5)
+	if struck_any:
+		_trigger_thrower_impact_feedback(cur_speed, _domino_hit_ids.size() >= 2)
+
+	# 2. Explosive & destructible PhysicsProp collisions during ragdoll flight (speed >= 7.0 m/s chain-detonates power cells!).
+	if cur_speed >= 7.0:
+		for pn in get_tree().get_nodes_in_group("physics_prop"):
+			var prop := pn as PhysicsProp
+			if prop == null or not is_instance_valid(prop):
+				continue
+			var pid: int = prop.get_instance_id()
+			if _domino_hit_ids.has(pid):
+				continue
+			var ppos := prop.global_position
+			var t_p := clampf((ppos - seg_from).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > 0.0001 else 1.0
+			var closest_p := seg_from + seg * t_p
+			if closest_p.distance_to(ppos) <= 0.95:
+				_domino_hit_ids[pid] = true
+				if prop.is_explosive and not prop.is_exploded and prop.has_method("detonate_power_cell"):
+					prop.thrower = valid_thrower
+					prop.call("detonate_power_cell", ppos, valid_thrower)
+				elif prop.destructible and not prop.is_shattered and prop.has_method("take_prop_damage"):
+					prop.thrower = valid_thrower
+					prop.call("take_prop_damage", clampf(cur_speed * 5.0, 35.0, 120.0), closest_p, cur_vel * 0.65)
+
+
 func _check_thrown_impacts(pre_vel: Vector3) -> void:
+	var valid_thrower: Node = thrower if (thrower != null and is_instance_valid(thrower)) else null
+	if thrower != null and valid_thrower == null:
+		thrower = null
 	var speed := pre_vel.length()
 	for i in get_slide_collision_count():
 		var col := get_slide_collision(i)
@@ -1858,13 +2490,13 @@ func _check_thrown_impacts(pre_vel: Vector3) -> void:
 			var fall_dmg := _cap_force_throw_damage(clampf(maxf(h_dmg, v_dmg), 20.0, max_health))
 			_fall_impact_taken = true
 			if fall_dmg > 0.0:
-				VfxManager.spawn_spark_burst(pos + Vector3.UP * 0.06, Color(0.72, 0.66, 0.58), 10)
-				AudioManager.play_3d("melee_bash", pos, -3.0)
-				if camera_rig != null:
-					camera_rig.add_shake(0.38)
-				thrown_impact.emit(maxf(into, sqrt(2.0 * _gravity * drop_h)), fall_dmg)
+				var slam_spd := maxf(into, sqrt(2.0 * _gravity * drop_h))
+				VfxManager.spawn_wall_splat_burst(pos, n, slam_spd)
+				AudioManager.play_sfx_3d("force_wall_splat", pos, -3.0)
+				_trigger_thrower_impact_feedback(slam_spd, false)
+				thrown_impact.emit(slam_spd, fall_dmg)
 				set_pending_damage_kind("force")
-				apply_damage(fall_dmg, thrower, pos, Vector3.ZERO)
+				apply_damage(fall_dmg, valid_thrower, pos, Vector3.ZERO)
 			return
 		# Walls, ceilings, props, characters: non-grazing hits count with full speed.
 		if _impact_cooldown > 0.0 or speed < THROWN_LETHAL_SPEED:
@@ -1876,30 +2508,66 @@ func _check_thrown_impacts(pre_vel: Vector3) -> void:
 		var dmg := _cap_force_throw_damage(raw_dmg)
 		_wall_impact_taken = true
 		_impact_cooldown = 0.2
-		var other := col.get_collider() as CharacterBase
-		if other != null and other != thrower and not other.is_dead:
+		var col_obj := col.get_collider()
+		var other := col_obj as CharacterBase
+		if other != null and (valid_thrower == null or other != valid_thrower) and not other.is_dead:
 			other.set_pending_damage_kind("force")
 			var domino_dmg := minf(raw_dmg * 0.55, TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else raw_dmg * 0.75
-			other.apply_damage(domino_dmg, thrower, pos, pre_vel * 0.45)
+			other.apply_damage(domino_dmg, valid_thrower, pos, pre_vel * 0.45)
+		elif col_obj is PhysicsProp:
+			var hit_prop := col_obj as PhysicsProp
+			if hit_prop.is_explosive and not hit_prop.is_exploded and impact >= 7.0 and hit_prop.has_method("detonate_power_cell"):
+				hit_prop.thrower = valid_thrower
+				hit_prop.call("detonate_power_cell", hit_prop.global_position, valid_thrower)
+			elif hit_prop.destructible and not hit_prop.is_shattered and hit_prop.has_method("take_prop_damage"):
+				hit_prop.thrower = valid_thrower
+				hit_prop.call("take_prop_damage", raw_dmg, pos, pre_vel * 0.65)
 		if dmg > 0.0:
-			VfxManager.spawn_spark_burst(pos, Color(0.85, 0.82, 0.78), 12)
-			AudioManager.play_3d("melee_bash", pos, -2.5)
-			if camera_rig != null:
-				camera_rig.add_shake(0.5)
+			VfxManager.spawn_wall_splat_burst(pos, n, impact)
+			AudioManager.play_sfx_3d("force_wall_splat", pos, clampf(lerpf(-7.0, -0.5, (impact - 6.0) / 16.0), -7.0, -0.5))
+			_trigger_thrower_impact_feedback(impact, false)
 			thrown_impact.emit(impact, dmg)
 			set_pending_damage_kind("force")
-			apply_damage(dmg, thrower, pos, Vector3.ZERO)
+			apply_damage(dmg, valid_thrower, pos, Vector3.ZERO)
 		return
 
 
 func _process_dead(delta: float) -> void:
 	if is_ragdoll_active():
+		_thrown_elapsed += delta
 		var hips_pos := ragdoll_system.get_hips_world_position()
 		var cur_vel := ragdoll_system.get_hips_linear_velocity()
+		# Swept domino bowling & explosive prop chain-detonation also run on lethally hurled corpses!
+		_check_ragdoll_domino_bowling(hips_pos, cur_vel)
+		# Wall-splat payoff on flying dead ragdolls (e.g. Force Crush / lethal push hurled into a pillar).
+		if not _dead_wall_splat_done and _thrown_elapsed < THROWN_MAX_TIME:
+			var pre_spd := _ragdoll_prev_vel.length()
+			var horiz_prev := Vector2(_ragdoll_prev_vel.x, _ragdoll_prev_vel.z).length()
+			var horiz_dv := Vector2(_ragdoll_prev_vel.x - cur_vel.x, _ragdoll_prev_vel.z - cur_vel.z).length()
+			if horiz_prev >= THROWN_LETHAL_SPEED and horiz_dv >= 4.2:
+				_dead_wall_splat_done = true
+				var hit_pos := hips_pos
+				var hit_nrm := (-_ragdoll_prev_vel.normalized()) if pre_spd > 0.01 else Vector3.UP
+				if is_inside_tree():
+					var world := get_world_3d()
+					if world != null and world.direct_space_state != null and pre_spd > 0.01:
+						var pdir := _ragdoll_prev_vel / pre_spd
+						var wq := PhysicsRayQueryParameters3D.create(hips_pos - pdir * 0.15, hips_pos + pdir * 1.15, LAYER_WORLD | LAYER_PROP, [get_rid()])
+						var whit := world.direct_space_state.intersect_ray(wq)
+						if not whit.is_empty():
+							hit_pos = whit["position"] as Vector3
+							hit_nrm = whit["normal"] as Vector3
+				VfxManager.spawn_wall_splat_burst(hit_pos, hit_nrm, pre_spd)
+				AudioManager.play_sfx_3d("force_wall_splat", hit_pos, clampf(lerpf(-6.5, -0.5, (pre_spd - 6.0) / 16.0), -6.5, -0.5))
+				if ragdoll_system.has_method("apply_wall_splat_response"):
+					ragdoll_system.call("apply_wall_splat_response", hit_nrm, pre_spd)
+				_trigger_thrower_impact_feedback(pre_spd, false)
 		if not _dead_floor_thud_done and _ragdoll_prev_vel.y < -5.5 and absf(cur_vel.y) < 1.5:
 			_dead_floor_thud_done = true
-			AudioManager.play_3d("melee_bash", hips_pos, -4.0)
-			VfxManager.spawn_spark_burst(hips_pos + Vector3.DOWN * 0.25, Color(0.72, 0.66, 0.58), 8)
+			AudioManager.play_sfx_3d("force_wall_splat", hips_pos, -4.5)
+			VfxManager.spawn_spark_burst(hips_pos + Vector3.DOWN * 0.25, Color(0.72, 0.66, 0.58), 10, Vector3.UP, 55.0)
+		_ragdoll_prev_hips_pos = hips_pos
+		_ragdoll_has_prev_hips = true
 		_ragdoll_vel_prev2 = _ragdoll_prev_vel
 		_ragdoll_prev_vel = cur_vel
 		global_position = Vector3(hips_pos.x, maxf(hips_pos.y - 0.85, -1.5), hips_pos.z)
@@ -1931,6 +2599,7 @@ func _tick_base_timers(delta: float) -> void:
 		stun_timer = maxf(0.0, stun_timer - delta)
 	if _impact_cooldown > 0.0:
 		_impact_cooldown = maxf(0.0, _impact_cooldown - delta)
+	_tick_base_combat_meters(delta)
 
 
 # ==============================================================================
@@ -2013,6 +2682,17 @@ func get_hud_state() -> Dictionary:
 		"team": team,
 		"health": health,
 		"max_health": max_health,
+		"posture": posture,
+		"max_posture": max_posture,
+		"posture_ratio": get_posture_ratio(),
+		"guard_broken": is_guard_broken,
+		"armor": armor,
+		"max_armor": max_armor,
+		"armor_ratio": get_armor_ratio(),
+		"armor_cracked": armor_cracked,
+		"suppression": suppression,
+		"stagger_tier": stagger_tier,
+		"unblockable": is_unblockable_attacking,
 		"is_dead": is_dead,
 		"force_energy": 0.0,
 		"max_force_energy": 0.0,
@@ -2050,6 +2730,10 @@ func get_simulation_peer_id() -> int:
 func is_locally_simulated() -> bool:
 	if not _net_online():
 		return true
+	if multiplayer.is_server() and _server_force_authority_lock:
+		return true
+	if not multiplayer.is_server() and _authoritative_force_remote_lock:
+		return false
 	return multiplayer.get_unique_id() == get_simulation_peer_id()
 
 
@@ -2070,6 +2754,12 @@ func _get_net_flags() -> int:
 	var rig_v: Variant = get("vr_rig") if "vr_rig" in self else null
 	if rig_v != null and is_instance_valid(rig_v):
 		flags |= NET_FLAG_VR_PLAYER
+	if is_guard_broken:
+		flags |= NET_FLAG_GUARD_BROKEN
+	if suppression >= 25.0:
+		flags |= NET_FLAG_SUPPRESSED
+	if is_unblockable_attacking:
+		flags |= NET_FLAG_UNBLOCKABLE
 	return flags
 
 
@@ -2110,7 +2800,14 @@ func _net_broadcast(delta: float) -> void:
 ## Unreliable transform/animation/aim sync from the simulating peer to everyone else.
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: String, anim_seq: int, flags: int, aim_dir: Vector3) -> void:
-	if multiplayer.get_remote_sender_id() != get_simulation_peer_id():
+	var sender_id := multiplayer.get_remote_sender_id()
+	if sender_id != get_simulation_peer_id():
+		# Allow server authoritative override packets while server owns Force suspension.
+		if not (sender_id == 1 and _authoritative_force_remote_lock):
+			return
+	# When the server currently owns Force Grab authority over a client-owned character,
+	# ignore stale client movement packets so they never rubberband or clear the grab!
+	if multiplayer.is_server() and _server_force_authority_lock and sender_id != 1:
 		return
 	_net_has_state = true
 	_net_pos = pos
@@ -2119,8 +2816,13 @@ func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: Strin
 	is_crouching = (flags & NET_FLAG_CROUCH) != 0
 	is_sprinting = (flags & NET_FLAG_SPRINT) != 0
 	is_defending = (flags & NET_FLAG_DEFEND) != 0
-	is_force_grabbed = (flags & NET_FLAG_GRABBED) != 0
-	is_force_held = (flags & NET_FLAG_HELD) != 0
+	if not _authoritative_force_remote_lock:
+		is_force_grabbed = (flags & NET_FLAG_GRABBED) != 0
+		is_force_held = (flags & NET_FLAG_HELD) != 0
+	is_guard_broken = (flags & NET_FLAG_GUARD_BROKEN) != 0
+	is_unblockable_attacking = (flags & NET_FLAG_UNBLOCKABLE) != 0
+	if (flags & NET_FLAG_SUPPRESSED) != 0 and suppression < 25.0:
+		suppression = 30.0
 	if (flags & NET_FLAG_VR_PLAYER) != 0:
 		is_remote_vr_player = true
 	_apply_remote_net_state(flags, aim_dir)
@@ -2174,6 +2876,21 @@ func _ensure_vr_avatar_ik() -> void:
 	_vr_avatar_ik.name = "VRAvatarIKModifier"
 	_vr_avatar_ik.set("owner_char", self)
 	skeleton.add_child(_vr_avatar_ik)
+	# Keep PistolStanceModifier (weapon clearance/aim) and RobeClothModifier (bell-sleeve/coat cloth)
+	# AFTER VRAvatarIKModifier on skeleton so remote VR avatars track arms & sleeves cleanly.
+	var pistol_mods: Array[Node] = []
+	var cloth_mods: Array[Node] = []
+	for ch in skeleton.get_children():
+		if ch == _vr_avatar_ik or not is_instance_valid(ch):
+			continue
+		if ch is RobeClothModifier:
+			cloth_mods.append(ch)
+		elif ch is SkeletonModifier3D and (String(ch.name) == "PistolStanceModifier" or String(ch.name).contains("PistolStance")):
+			pistol_mods.append(ch)
+	for pm in pistol_mods:
+		skeleton.move_child(pm, skeleton.get_child_count() - 1)
+	for cm in cloth_mods:
+		skeleton.move_child(cm, skeleton.get_child_count() - 1)
 
 
 func has_active_remote_vr_pose() -> bool:
@@ -2235,14 +2952,15 @@ func _rpc_request_force_impulse(vel: Vector3, source_path: NodePath) -> void:
 	apply_force_impulse(vel.limit_length(38.0), src)
 
 
-func request_network_force_grab(holder: Node3D, is_hold: bool) -> void:
-	if not _net_online() or multiplayer.is_server() or not is_inside_tree() or holder == null or not holder.is_inside_tree():
+func request_network_force_grab(holder: Node3D, is_hold: bool, is_physical: bool = false) -> void:
+	if not _net_online() or multiplayer.is_server() or not is_inside_tree() or holder == null or not is_instance_valid(holder) or not holder.is_inside_tree():
 		return
-	rpc_id(1, "_rpc_request_force_grab", get_path_to(holder), is_hold)
+	var eff_physical: bool = is_physical or (_is_physical_grapple and not is_hold)
+	rpc_id(1, "_rpc_request_force_grab", get_path_to(holder), is_hold, eff_physical)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _rpc_request_force_grab(holder_path: NodePath, is_hold: bool) -> void:
+func _rpc_request_force_grab(holder_path: NodePath, is_hold: bool, is_physical: bool = false) -> void:
 	if not multiplayer.is_server() or holder_path.is_empty():
 		return
 	var holder := get_node_or_null(holder_path) as CharacterBase
@@ -2250,6 +2968,8 @@ func _rpc_request_force_grab(holder_path: NodePath, is_hold: bool) -> void:
 		return
 	if is_hold:
 		enter_force_hold(holder)
+	elif is_physical:
+		enter_physical_grapple(holder)
 	else:
 		enter_force_grab(holder)
 
@@ -2307,6 +3027,83 @@ func _rpc_request_force_release(throw_vel: Vector3, is_hold: bool) -> void:
 		exit_force_hold(throw_vel)
 	else:
 		exit_force_grab(throw_vel)
+
+
+## Authoritative server -> all clients Force Grab/Hold lock so grabbing a client-owned character never fights client movement.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_apply_authoritative_force_grab(holder_path: NodePath, is_hold: bool, is_physical: bool = false) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var holder: Node3D = get_node_or_null(holder_path) as Node3D if not holder_path.is_empty() else null
+	_authoritative_force_remote_lock = true
+	_is_physical_grapple = is_physical and not is_hold
+	is_force_held = is_hold
+	is_force_grabbed = not is_hold
+	force_holder = holder
+	thrower = holder
+	_force_has_target = false
+	_thrown_timer = 0.0
+	stun_timer = 0.0
+	is_sprinting = false
+	is_defending = false
+	_net_has_state = true
+	_net_pos = global_position
+	_net_vel = Vector3.ZERO
+	if _is_physical_grapple:
+		_force_ang_vel = Vector3.ZERO
+		_release_force_aura(Vector3.ZERO)
+	else:
+		_attach_force_aura()
+	_on_force_state_changed()
+	force_state_changed.emit(is_force_grabbed, is_force_held)
+
+
+## Authoritative server -> all clients Force Release / Throw impulse.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_apply_authoritative_force_release(throw_vel: Vector3, is_hold: bool) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	_authoritative_force_remote_lock = false
+	if is_hold:
+		is_force_held = false
+	else:
+		is_force_grabbed = false
+	is_force_grabbed = false
+	is_force_held = false
+	_force_crush_active = false
+	_force_crush_progress = 0.0
+	var safe_vel := throw_vel.limit_length(38.0)
+	_release_from_force(safe_vel, is_hold)
+
+
+## Authoritative server -> all clients Force Crush pressure visuals & armor crack state.
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_apply_authoritative_force_crush(progress: float, active: bool) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var p := clampf(progress, 0.0, 1.0)
+	_force_crush_progress = p
+	_force_crush_active = active and p > 0.02
+	_force_crush_stale_timer = 0.25 if _force_crush_active else 0.0
+	if _force_aura != null and is_instance_valid(_force_aura) and _force_aura.has_method("set_crush_ratio"):
+		_force_aura.call("set_crush_ratio", p if _force_crush_active else 0.0, false)
+	if _force_crush_active and p >= 0.45 and not armor_cracked:
+		armor_cracked = true
+		if armor > 0.0:
+			armor = 0.0
+			armor_changed.emit(armor, max_armor)
+		VfxManager.spawn_armor_break_burst(get_chest_position(), Vector3.UP, Vector3.ZERO)
+		AudioManager.play_sfx_3d("armor_plate_break", get_chest_position(), -1.5)
+
+
+## Authoritative server -> clients 20 Hz suspended Force pose stream during server-locked Force Grab.
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _rpc_apply_authoritative_force_pose(world_pos: Vector3, world_vel: Vector3) -> void:
+	if multiplayer.get_remote_sender_id() != 1 or not _authoritative_force_remote_lock:
+		return
+	_net_has_state = true
+	_net_pos = world_pos
+	_net_vel = world_vel
 
 
 func broadcast_dismemberment(
