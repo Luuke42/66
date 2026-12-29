@@ -16,6 +16,7 @@ signal holocron_destroyed(shrine_id: String, attacker: Node3D)
 
 const CONSOLE_GLB_PATH := "res://assets/environment/props/temple_security_console.glb"
 const HOLOCRON_SHRINE_GLB_PATH := "res://assets/environment/props/temple_holocron_shrine.glb"
+const HOLOCRON_HERO_GLB_PATH := "res://assets/environment/props/jedi_holocron_hero.glb"
 const BLACKOUT_DURATION := 22.0
 const HANGAR_VENT_DURATION := 5.0
 const HANGAR_CRANE_COOLDOWN := 14.0
@@ -39,6 +40,8 @@ var _holocron_destroy_count: int = 0
 var _holo_time: float = 0.0
 var _console_scene: PackedScene = null
 var _shrine_scene: PackedScene = null
+var _holocron_hero_scene: PackedScene = null
+var _hero_holocron_count: int = 0
 
 
 func setup(owner_level: Node) -> void:
@@ -47,6 +50,8 @@ func setup(owner_level: Node) -> void:
 		_console_scene = load(CONSOLE_GLB_PATH) as PackedScene
 	if ResourceLoader.exists(HOLOCRON_SHRINE_GLB_PATH):
 		_shrine_scene = load(HOLOCRON_SHRINE_GLB_PATH) as PackedScene
+	if ResourceLoader.exists(HOLOCRON_HERO_GLB_PATH):
+		_holocron_hero_scene = load(HOLOCRON_HERO_GLB_PATH) as PackedScene
 	_spawn_security_consoles()
 	_spawn_holocron_shrines()
 
@@ -182,6 +187,17 @@ func _spawn_holocron_shrines() -> void:
 			holo_pivot.name = "HolocronCubePivot"
 			holo_pivot.position = Vector3(0.0, 1.38, 0.0)
 			root.add_child(holo_pivot)
+
+		# v1.38.0: Mount Decronn's open floating-facet Hero Jedi Holocron onto HolocronCubePivot!
+		if _holocron_hero_scene != null:
+			for old_ch in holo_pivot.get_children():
+				if old_ch is Node3D:
+					(old_ch as Node3D).visible = false
+			var hero_holo := _holocron_hero_scene.instantiate() as Node3D
+			if hero_holo != null:
+				hero_holo.name = "HeroJediHolocron"
+				holo_pivot.add_child(hero_holo)
+				_hero_holocron_count += 1
 
 		var light: OmniLight3D = null
 		if not headless:
@@ -468,4 +484,5 @@ func get_metrics() -> Dictionary:
 		"hangar_vent_active": is_hangar_vent_active(),
 		"holocron_channels": _holocron_channel_count,
 		"holocron_destroyed": _holocron_destroy_count,
+		"hero_holocrons_mounted": _hero_holocron_count,
 	}

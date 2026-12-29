@@ -73,6 +73,7 @@ func _run_all() -> void:
 	await _test_v1350_venator_packages_1_to_4()
 	await _test_v1360_explore_debug_menu_and_jedi_spawns()
 	await _test_v1370_smooth_menu_transitions_and_loading()
+	await _test_v1380_sketchfab_assets_and_living_droids()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -7044,8 +7045,8 @@ func _test_v1340_venator_star_destroyer_map() -> void:
 	var ship_count := ships_root.get_child_count() if ships_root != null else 0
 	var acoustic_root := ven_lvl.get_node_or_null("AcousticZones") as Node3D
 	var acoustic_count := acoustic_root.get_child_count() if acoustic_root != null else 0
-	_assert(zones_ok and doors_ok and barrier != null and core_has_multideck and ship_count == 6 and acoustic_count == 4,
-		"VenatorLevel mounts all 5 zone GLBs, Mag-Con barrier, 4 blast doors, multi-deck Hyperdrive Core collider, 6 parked ships & 4 reverb zones",
+	_assert(zones_ok and doors_ok and barrier != null and core_has_multideck and ship_count >= 6 and acoustic_count == 4,
+		"VenatorLevel mounts all 5 zone GLBs, Mag-Con barrier, 4 blast doors, multi-deck Hyperdrive Core collider, >=6 parked ships & 4 reverb zones",
 		"zones=%d doors=%d barrier=%s core_md=%s ships=%d ac=%d" % [
 			int(metrics.get("zones_loaded", 0)), int(metrics.get("blast_doors", 0)), str(barrier != null), str(core_has_multideck), ship_count, acoustic_count
 		])
@@ -7603,6 +7604,164 @@ func _test_v1370_smooth_menu_transitions_and_loading() -> void:
 		"JediCustomizer displays and clears inline PreviewLoadingPill cleanly during cold tab switches")
 	cust.queue_free()
 	await _wait_frames(2)
+
+
+func _test_v1380_sketchfab_assets_and_living_droids() -> void:
+	print("\n[51] v1.38.0 Sketchfab CC-BY 4.0 Hero Assets, Fleet Vista & Living Star Wars Droids")
+	var gc: Node = root.get_node("/root/GameConfig")
+	var prev_map := str(gc.get("active_map_id"))
+	var prev_mode := str(gc.get("game_mode"))
+	var prev_team := str(gc.get("preferred_team"))
+
+	# 1. Verify all 10 Sketchfab CC-BY 4.0 normalized GLBs & 3 new droid WAVs exist
+	var req_assets := [
+		"res://assets/environment/props/arc170_starfighter.glb",
+		"res://assets/environment/props/laat_gunship_escort.glb",
+		"res://assets/environment/props/munificent_frigate.glb",
+		"res://assets/environment/props/eta2_anakin.glb",
+		"res://assets/environment/props/eta2_obiwan.glb",
+		"res://assets/environment/props/eta2_mace.glb",
+		"res://assets/environment/props/coruscant_xj6_speeder.glb",
+		"res://assets/environment/props/temple_crashed_speeder.glb",
+		"res://assets/environment/props/droid_gonk.glb",
+		"res://assets/environment/props/droid_mouse.glb",
+		"res://assets/environment/props/droid_jn66_archive.glb",
+		"res://assets/environment/props/jedi_holocron_hero.glb",
+		"res://assets/environment/props/temple_security_console.glb",
+		"res://assets/environment/props/venator_control_console.glb",
+		"res://assets/audio/droid_gonk.wav",
+		"res://assets/audio/droid_mouse_chirp.wav",
+		"res://assets/audio/droid_jn66_scan.wav",
+	]
+	var missing: Array[String] = []
+	for ap in req_assets:
+		if not ResourceLoader.exists(ap) and not FileAccess.file_exists(ap):
+			missing.append(ap)
+	_assert(missing.is_empty(),
+		"All 10 Sketchfab CC-BY 4.0 hero GLBs & 3 droid SFX WAVs are present",
+		"missing=%s" % str(missing))
+
+	# 2. Verify MainMenu CREDITS_SECTIONS attributes all Sketchfab CC-BY 4.0 artists
+	var menu_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var menu := menu_ps.instantiate() as Control
+	var cred_blob := ""
+	var secs: Array = menu.get("CREDITS_SECTIONS")
+	for sec in secs:
+		for item in sec["items"]:
+			cred_blob += " " + str(item[0]) + " " + str(item[1])
+	menu.free()
+	var req_artists := ["DrEgguin", "A308 Digital", "Zorg_Sinister", "gazthing", "Ioana Oprisan", "Mathilde Beuvin", "Decronn", "honky"]
+	var missing_art: Array[String] = []
+	for art in req_artists:
+		if not cred_blob.contains(art):
+			missing_art.append(art)
+	_assert(missing_art.is_empty(),
+		"MainMenu CREDITS_SECTIONS attributes all 8 Sketchfab CC-BY 4.0 community artists",
+		"missing=%s" % str(missing_art))
+
+	# 3. Venator Star Destroyer: 2 parked ARC-170s, 2 CIS Munificent Frigates, 2 Gonks, 3 Mouse Droids + live interactions!
+	gc.set("active_map_id", "venator_hangar")
+	gc.set("game_mode", "battle")
+	gc.set("preferred_team", "trooper")
+	var ven_ps := load("res://scenes/venator_arena.tscn") as PackedScene
+	var ven := ven_ps.instantiate() as Node3D
+	root.add_child(ven)
+	await _wait_frames(5)
+
+	var vm: Dictionary = ven.call("get_sketchfab_v1380_metrics")
+	_assert(
+		int(vm.get("arc170_hangar_ships", 0)) == 2
+		and int(vm.get("munificent_frigates", 0)) == 2
+		and int(vm.get("gonk_droids", 0)) == 2
+		and int(vm.get("mouse_droids", 0)) == 3,
+		"Venator mounts 2 parked ARC-170s, 2 CIS Munificent Frigates, 2 Gonk Droids & 3 Mouse Droids",
+		str(vm)
+	)
+
+	# Interactive test: Clone Trooper recharges overheated blaster & Thermal Detonator via Gonk Power Droid!
+	var gonk_recharged_ok := false
+	var mouse_panicked_ok := false
+	var p_trooper := ven.call("get_player_node") as Node3D
+	for dn in get_nodes_in_group("droid_gonk"):
+		var dnode := dn as Node3D
+		if dnode != null and dnode.has_meta("ambient_star_wars_droid") and p_trooper != null:
+			var dai := dnode.get_meta("ambient_star_wars_droid") as Node
+			if p_trooper.has_method("_ensure_weapon_heat_entry"):
+				var hst: Dictionary = p_trooper.call("_ensure_weapon_heat_entry", "dc15s")
+				hst["heat"] = 1.0
+				hst["overheated"] = true
+				p_trooper.set("_grenade_cd", 11.5)
+				var used := bool(dai.call("interact_droid", p_trooper))
+				var st_after: Dictionary = p_trooper.call("get_weapon_heat_state", "dc15s")
+				gonk_recharged_ok = (
+					used
+					and float(st_after.get("heat", 1.0)) <= 0.01
+					and not bool(st_after.get("overheated", true))
+					and float(st_after.get("super_cool_t", 0.0)) >= 2.0
+					and float(p_trooper.get("_grenade_cd")) <= 0.01
+				)
+			break
+	for mn in get_nodes_in_group("droid_mouse"):
+		var mnode := mn as Node3D
+		if mnode != null and mnode.has_meta("ambient_star_wars_droid"):
+			var mai := mnode.get_meta("ambient_star_wars_droid") as Node
+			mai.call("on_force_pushed", Vector3(6.0, 0.0, 2.0), null)
+			var mst: Dictionary = mai.call("get_droid_state")
+			mouse_panicked_ok = bool(mst.get("panicking", false)) and int(mst.get("panic_count", 0)) >= 1
+			break
+	_assert(gonk_recharged_ok and mouse_panicked_ok,
+		"Gonk Power Droid recharges Clone blaster Super-Cool + Thermal Detonator; Mouse Droid panics & darts on Force Push",
+		"gonk=%s mouse=%s" % [str(gonk_recharged_ok), str(mouse_panicked_ok)])
+
+	ven.queue_free()
+	await _wait_frames(4)
+
+	# 4. Coruscant Jedi Temple: 2 JN-66 Archives Droids, 1 Hangar Gonk, 3 Shrine Hero Holocrons, 2 Archives Holocrons, XJ-6 & Explore LAAT Escort!
+	gc.set("active_map_id", "coruscant_temple")
+	gc.set("game_mode", "battle")
+	gc.set("preferred_team", "jedi")
+	var temple_ps := load("res://scenes/temple_arena.tscn") as PackedScene
+	var t_battle := temple_ps.instantiate() as Node3D
+	root.add_child(t_battle)
+	await _wait_frames(5)
+	var tm_b: Dictionary = t_battle.call("get_sketchfab_v1380_metrics")
+	var jn66_scan_ok := false
+	var p_jedi := t_battle.call("get_player_node") as Node3D
+	for jn in get_nodes_in_group("droid_jn66"):
+		var jnode := jn as Node3D
+		if jnode != null and jnode.has_meta("ambient_star_wars_droid"):
+			var jai := jnode.get_meta("ambient_star_wars_droid") as Node
+			var scanned := bool(jai.call("interact_droid", p_jedi))
+			var jst: Dictionary = jai.call("get_droid_state")
+			jn66_scan_ok = scanned and int(jst.get("scan_count", 0)) == 1
+			break
+	_assert(
+		int(tm_b.get("jn66_droids", 0)) == 2
+		and int(tm_b.get("gonk_droids", 0)) == 1
+		and int(tm_b.get("shrine_hero_holocrons", 0)) == 3
+		and int(tm_b.get("archive_hero_holocrons", 0)) == 2
+		and bool(tm_b.get("has_crashed_xj6", false))
+		and jn66_scan_ok,
+		"Coruscant Temple mounts 2 JN-66 Archives Droids (scan OK), 1 Hangar Gonk, 3+2 Hero Holocrons & Crashed XJ-6",
+		str(tm_b) + " jn66_scan=%s" % str(jn66_scan_ok)
+	)
+	t_battle.queue_free()
+	await _wait_frames(3)
+
+	gc.set("game_mode", "explore")
+	var t_exp := temple_ps.instantiate() as Node3D
+	root.add_child(t_exp)
+	await _wait_frames(4)
+	var tm_e: Dictionary = t_exp.call("get_sketchfab_v1380_metrics")
+	_assert(bool(tm_e.get("has_explore_escort_laat", false)),
+		"Explore Mode parks A308 Digital's Hero LAAT/i Gunship Escort on the East Landing Pad cleanly",
+		str(tm_e))
+	t_exp.queue_free()
+	await _wait_frames(2)
+
+	gc.set("active_map_id", prev_map)
+	gc.set("game_mode", prev_mode)
+	gc.set("preferred_team", prev_team)
 
 
 func _wait_frames(n: int) -> void:

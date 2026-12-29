@@ -1,5 +1,5 @@
 {
-  "version": "1.36.0",
+  "version": "1.38.0",
   "map_name": "Venator-Class Star Destroyer \u2014 Main Hangar (Order 66)",
   "map_metrics": {
     "playable_area_m2": 7680,
@@ -568,6 +568,30 @@
         17.5
       ],
       "yaw_deg": -165.0
+    },
+    {
+      "id": "venator_arc170_stbd",
+      "model": "arc170_starfighter",
+      "name": "Republic ARC-170 Starfighter (Starboard)",
+      "zone": "main_hangar",
+      "pos": [
+        15.4,
+        0.0,
+        -16.6
+      ],
+      "yaw_deg": 158.0
+    },
+    {
+      "id": "venator_arc170_port",
+      "model": "arc170_starfighter",
+      "name": "Republic ARC-170 Starfighter (Port)",
+      "zone": "main_hangar",
+      "pos": [
+        -17.5,
+        0.0,
+        -14.2
+      ],
+      "yaw_deg": -125.0
     }
   ],
   "prop_anchors": [

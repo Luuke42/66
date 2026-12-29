@@ -313,12 +313,23 @@ var _v1300_speeder_spark_timer: float = 1.4
 var _v1300_speeder_light: OmniLight3D = null
 const TempleTacticalSystemScript := preload("res://scripts/world/temple_tactical_system.gd")
 const TempleAstromechScript := preload("res://scripts/world/temple_astromech.gd")
+const AmbientStarWarsDroidScript := preload("res://scripts/world/ambient_star_wars_droids.gd")
+const XJ6_SPEEDER_GLB_PATH := "res://assets/environment/props/coruscant_xj6_speeder.glb"
+const LAAT_ESCORT_GLB_PATH := "res://assets/environment/props/laat_gunship_escort.glb"
+const GONK_DROID_GLB_PATH := "res://assets/environment/props/droid_gonk.glb"
+const MOUSE_DROID_GLB_PATH := "res://assets/environment/props/droid_mouse.glb"
+const JN66_DROID_GLB_PATH := "res://assets/environment/props/droid_jn66_archive.glb"
+const HOLOCRON_HERO_GLB_PATH := "res://assets/environment/props/jedi_holocron_hero.glb"
 var _v1310_tactical_system: Node3D = null
 var _v1310_holobook_scene: PackedScene = null
 var _v1310_active_holobooks: Array[PhysicsProp] = []
 var _v1310_holobook_spawned_total: int = 0
 var _v1310_marble_chunks_total: int = 0
 var _v1310_living_astromechs: Array[Node] = []
+var _v1380_living_droids: Array[Node] = []
+var _v1380_hero_traffic: Array[Dictionary] = []
+var _v1380_archive_holocrons: Array[Node3D] = []
+var _v1380_parked_escort_laat: Node3D = null
 static var _v1300_wet_albedo_tex: ImageTexture = null
 static var _v1300_wet_orm_tex: ImageTexture = null
 static var _v1300_ash_albedo_tex: ImageTexture = null
@@ -381,6 +392,7 @@ func _spawn_level_specific_features() -> void:
 	_spawn_v1280_temple_overhaul()
 	_spawn_v1300_graphics_and_living_temple()
 	_spawn_v1310_world_interactions()
+	_spawn_v1380_sketchfab_features()
 	_setup_acoustic_zones()
 	_setup_reflection_probes()
 	_spawn_coruscant_traffic_lanes()
@@ -398,6 +410,7 @@ func _animate_level_specific(delta: float) -> void:
 	_animate_sparking_cables(delta)
 	_animate_v1280_atmosphere(delta)
 	_animate_v1300_living_temple(delta)
+	_animate_v1380_sketchfab_features(delta)
 	_animate_traffic(delta)
 	_tick_distant_siege_audio(delta)
 	_tick_astromech_audio(delta)
@@ -3280,10 +3293,58 @@ func _spawn_coruscant_traffic_lanes() -> void:
 			})
 		_traffic_streams.append({"mm": mm, "cars": cars})
 
+	_v1380_hero_traffic.clear()
+	var xj6_packed := load(XJ6_SPEEDER_GLB_PATH) as PackedScene if ResourceLoader.exists(XJ6_SPEEDER_GLB_PATH) else null
+	var laat_escort_packed := load(LAAT_ESCORT_GLB_PATH) as PackedScene if ResourceLoader.exists(LAAT_ESCORT_GLB_PATH) else null
+	var hero_specs := [
+		{"kind": "xj6", "cx": 0.0, "cz": 52.0, "rx": 86.0, "rz": 56.0, "y": 11.5, "ang": 0.35, "spd": 0.24, "scale": 1.05},
+		{"kind": "xj6", "cx": 0.0, "cz": 56.0, "rx": 98.0, "rz": 64.0, "y": 17.0, "ang": 2.15, "spd": -0.21, "scale": 1.05},
+		{"kind": "xj6", "cx": 0.0, "cz": -18.0, "rx": 108.0, "rz": 74.0, "y": 14.5, "ang": 1.15, "spd": 0.19, "scale": 1.05},
+		{"kind": "xj6", "cx": 64.0, "cz": 10.0, "rx": 78.0, "rz": 66.0, "y": 9.0, "ang": 4.20, "spd": -0.22, "scale": 1.05},
+		{"kind": "xj6", "cx": -12.0, "cz": 38.0, "rx": 118.0, "rz": 84.0, "y": 23.0, "ang": 3.40, "spd": 0.17, "scale": 1.05},
+		{"kind": "xj6", "cx": 18.0, "cz": 44.0, "rx": 92.0, "rz": 60.0, "y": 6.5, "ang": 5.30, "spd": -0.25, "scale": 1.05},
+		{"kind": "laat_escort", "cx": 8.0, "cz": 64.0, "rx": 74.0, "rz": 42.0, "y": 21.5, "ang": 0.80, "spd": 0.13, "scale": 0.92},
+		{"kind": "laat_escort", "cx": -8.0, "cz": 70.0, "rx": 90.0, "rz": 48.0, "y": 27.5, "ang": 3.90, "spd": -0.11, "scale": 0.92},
+	]
+	var max_hero := 4 if is_mob else hero_specs.size()
+	for hi in max_hero:
+		var hs: Dictionary = hero_specs[hi]
+		var pk := xj6_packed if str(hs["kind"]) == "xj6" else laat_escort_packed
+		if pk == null:
+			continue
+		var hnode := pk.instantiate() as Node3D
+		if hnode == null:
+			continue
+		hnode.name = "HeroTraffic_%s_%d" % [str(hs["kind"]), hi]
+		hnode.scale = Vector3.ONE * float(hs["scale"])
+		for mi in hnode.find_children("*", "GeometryInstance3D", true, false):
+			(mi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		traffic_root.add_child(hnode)
+		var rec := hs.duplicate()
+		rec["node"] = hnode
+		_v1380_hero_traffic.append(rec)
+
 	_animate_traffic(0.0)
 
 
 func _animate_traffic(delta: float) -> void:
+	for h in _v1380_hero_traffic:
+		var hn := h.get("node", null) as Node3D
+		if hn == null or not is_instance_valid(hn):
+			continue
+		var hang := wrapf(float(h["ang"]) + float(h["spd"]) * delta, 0.0, TAU)
+		h["ang"] = hang
+		var rx := float(h["rx"])
+		var rz := float(h["rz"])
+		var px := float(h["cx"]) + cos(hang) * rx
+		var pz := float(h["cz"]) + sin(hang) * rz
+		var py := float(h["y"]) + sin(hang * 2.0) * 1.4
+		var sgn := 1.0 if float(h["spd"]) >= 0.0 else -1.0
+		var fwd := Vector3(-sin(hang) * rx * sgn, 0.0, cos(hang) * rz * sgn).normalized()
+		hn.global_position = Vector3(px, py, pz)
+		if fwd.length_squared() > 0.001:
+			hn.look_at(hn.global_position + fwd, Vector3.UP)
+			hn.rotate_object_local(Vector3.FORWARD, -0.14 * sgn)
 	if _traffic_streams.is_empty():
 		return
 	for stream in _traffic_streams:
@@ -7202,4 +7263,172 @@ func get_v1310_world_metrics() -> Dictionary:
 		"marble_chunks_spawned": _v1310_marble_chunks_total,
 		"living_astromechs": alive_r2,
 		"prop_shield_blocks": BlasterBolt.prop_shield_blocks_total,
+	}
+
+
+# ==============================================================================
+# v1.38.0 SKETCHFAB CC-BY 4.0 HERO ASSETS & LIVING STAR WARS DROIDS
+# ==============================================================================
+
+func _spawn_ambient_star_wars_droid(
+	droid_name: String,
+	kind: String,
+	glb_path: String,
+	patrol_pts: Array[Vector3],
+	yaw_rad: float = 0.0
+) -> PhysicsProp:
+	if patrol_pts.is_empty():
+		return null
+	var prop := PhysicsProp.new()
+	prop.name = droid_name
+	prop.prop_id = "droid_%s" % kind
+	prop.destructible = false
+	prop.is_force_throwable = true
+	prop.mass = 26.0 if kind == "gonk" else (7.5 if kind == "mouse" else 14.0)
+	_props_root.add_child(prop)
+
+	var visual_anchor := Node3D.new()
+	visual_anchor.name = "VisualAnchor"
+	prop.add_child(visual_anchor)
+
+	var bounds := AABB()
+	if ResourceLoader.exists(glb_path):
+		var pk := load(glb_path) as PackedScene
+		if pk != null:
+			var inst := pk.instantiate() as Node3D
+			if inst != null:
+				visual_anchor.add_child(inst)
+				bounds = _compute_hierarchy_aabb(visual_anchor)
+	if bounds.size.length_squared() < 0.0001:
+		var fb := Vector3(0.58, 1.14, 0.84) if kind == "gonk" else (Vector3(0.26, 0.34, 0.46) if kind == "mouse" else Vector3(0.90, 1.12, 0.55))
+		bounds = AABB(Vector3(-fb.x * 0.5, 0.0, -fb.z * 0.5), fb)
+	if absf(bounds.position.y) > 0.001:
+		visual_anchor.position.y -= bounds.position.y
+		bounds.position.y = 0.0
+
+	var cs := CollisionShape3D.new()
+	cs.name = "CollisionShape3D"
+	var box := BoxShape3D.new()
+	box.size = Vector3(maxf(0.24, bounds.size.x * 0.92), maxf(0.24, bounds.size.y * 0.95), maxf(0.24, bounds.size.z * 0.92))
+	cs.shape = box
+	cs.position = bounds.get_center()
+	prop.add_child(cs)
+	prop.cover_height = box.size.y
+
+	var lift := 0.82 if kind == "jn66" else 0.04
+	prop.global_position = patrol_pts[0] + Vector3(0.0, lift, 0.0)
+	prop.rotation.y = yaw_rad
+
+	var ai := AmbientStarWarsDroidScript.new() as Node
+	ai.name = "AmbientDroidAI"
+	ai.set("droid_kind", kind)
+	ai.set("patrol_points", patrol_pts)
+	prop.add_child(ai)
+	_v1380_living_droids.append(ai)
+	return prop
+
+
+func _spawn_v1380_sketchfab_features() -> void:
+	_v1380_living_droids.clear()
+	_v1380_archive_holocrons.clear()
+	_v1380_parked_escort_laat = null
+
+	# 1. Two hovering JN-66 Jedi Archives Analysis Droids gliding along the Archives aisles!
+	var jn_pts_n: Array[Vector3] = [Vector3(29.5, 0.0, -3.6), Vector3(43.5, 0.0, -3.6), Vector3(43.5, 0.0, -1.8), Vector3(29.5, 0.0, -1.8)]
+	var jn_pts_s: Array[Vector3] = [Vector3(43.5, 0.0,  3.6), Vector3(29.5, 0.0,  3.6), Vector3(29.5, 0.0,  1.8), Vector3(43.5, 0.0,  1.8)]
+	_spawn_ambient_star_wars_droid("TempleJN66_ArchivesNorth", "jn66", JN66_DROID_GLB_PATH, jn_pts_n, -PI * 0.5)
+	_spawn_ambient_star_wars_droid("TempleJN66_ArchivesSouth", "jn66", JN66_DROID_GLB_PATH, jn_pts_s, PI * 0.5)
+
+	# 2. Living waddling GNK Gonk Power Droid in the Temple Starfighter Hangar!
+	var gonk_pts: Array[Vector3] = [Vector3(93.5, 0.0, -2.8), Vector3(103.5, 0.0, -2.8), Vector3(103.5, 0.0, 2.8), Vector3(93.5, 0.0, 2.8)]
+	_spawn_ambient_star_wars_droid("TempleGonk_Hangar", "gonk", GONK_DROID_GLB_PATH, gonk_pts, 0.4)
+
+	# 3. Two Hero Floating Open Jedi Holocrons hovering above the Jedi Archives reading pedestals!
+	var headless := DisplayServer.get_name() == "headless"
+	var holo_pk := load(HOLOCRON_HERO_GLB_PATH) as PackedScene if ResourceLoader.exists(HOLOCRON_HERO_GLB_PATH) else null
+	if holo_pk != null:
+		for hspec in [
+			{"name": "ArchivesHeroHolocron_West", "pos": Vector3(28.5, 1.56, 0.0)},
+			{"name": "ArchivesHeroHolocron_East", "pos": Vector3(45.5, 1.56, 0.0)},
+		]:
+			var pivot := Node3D.new()
+			pivot.name = str(hspec["name"])
+			pivot.position = hspec["pos"] as Vector3
+			pivot.add_to_group("hero_jedi_holocron")
+			var hinst := holo_pk.instantiate() as Node3D
+			if hinst != null:
+				pivot.add_child(hinst)
+			if not headless:
+				var hl := OmniLight3D.new()
+				hl.name = "HolocronAura"
+				hl.light_color = Color(0.32, 0.88, 1.0)
+				hl.light_energy = 1.65
+				hl.omni_range = 4.6
+				hl.shadow_enabled = false
+				pivot.add_child(hl)
+			_vfx_root.add_child(pivot)
+			_v1380_archive_holocrons.append(pivot)
+
+	# 4. Parked Hero LAAT/i Gunship Escort on the East LAAT Landing Pad in Explore mode (zero Battle wave overlap!)
+	if GameConfig.is_explore_mode() and ResourceLoader.exists(LAAT_ESCORT_GLB_PATH):
+		var lpk := load(LAAT_ESCORT_GLB_PATH) as PackedScene
+		if lpk != null:
+			var lbody := StaticBody3D.new()
+			lbody.name = "ExploreHeroLaatEscort"
+			lbody.position = Vector3(61.8, 0.0, 60.0)
+			lbody.rotation.y = deg_to_rad(-118.0)
+			lbody.collision_layer = 1
+			lbody.collision_mask = 0
+			lbody.add_to_group("hangar_ship")
+			lbody.add_to_group("cover_surface")
+			var linst := lpk.instantiate() as Node3D
+			if linst != null:
+				lbody.add_child(linst)
+			var lcs := CollisionShape3D.new()
+			var lbox := BoxShape3D.new()
+			lbox.size = Vector3(6.5, 5.2, 14.5)
+			lcs.shape = lbox
+			lcs.position = Vector3(0.0, 2.6, 0.0)
+			lbody.add_child(lcs)
+			_props_root.add_child(lbody)
+			_v1380_parked_escort_laat = lbody
+
+
+func _animate_v1380_sketchfab_features(delta: float) -> void:
+	var t := _holomap_time
+	for i in _v1380_archive_holocrons.size():
+		var hp := _v1380_archive_holocrons[i]
+		if not is_instance_valid(hp):
+			continue
+		hp.rotation.y += delta * 0.95
+		hp.rotation.x = sin(t * 1.2 + float(i) * 1.7) * 0.18
+		hp.position.y = 1.56 + sin(t * 2.1 + float(i) * 2.0) * 0.07
+
+
+func get_sketchfab_v1380_metrics() -> Dictionary:
+	var gonk_n := 0
+	var mouse_n := 0
+	var jn66_n := 0
+	for d in _v1380_living_droids:
+		if not is_instance_valid(d):
+			continue
+		var k := str(d.get("droid_kind"))
+		if k == "gonk":
+			gonk_n += 1
+		elif k == "mouse":
+			mouse_n += 1
+		elif k == "jn66":
+			jn66_n += 1
+	var t_metrics: Dictionary = _v1310_tactical_system.call("get_metrics") if (_v1310_tactical_system != null and is_instance_valid(_v1310_tactical_system)) else {}
+	return {
+		"map_id": _get_map_id(),
+		"gonk_droids": gonk_n,
+		"mouse_droids": mouse_n,
+		"jn66_droids": jn66_n,
+		"living_droids_total": gonk_n + mouse_n + jn66_n,
+		"shrine_hero_holocrons": int(t_metrics.get("hero_holocrons_mounted", 0)),
+		"archive_hero_holocrons": _v1380_archive_holocrons.size(),
+		"hero_skyline_traffic": _v1380_hero_traffic.size(),
+		"has_explore_escort_laat": is_instance_valid(_v1380_parked_escort_laat),
+		"has_crashed_xj6": is_instance_valid(_v1300_crashed_speeder_node),
 	}

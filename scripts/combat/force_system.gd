@@ -696,6 +696,10 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 						var dr: Variant = p_prop.get_meta("temple_astromech")
 						if dr != null and is_instance_valid(dr) and dr.has_method("on_force_pushed"):
 							dr.call("on_force_pushed", vel, jedi)
+					if p_prop.has_meta("ambient_star_wars_droid"):
+						var swdr: Variant = p_prop.get_meta("ambient_star_wars_droid")
+						if swdr != null and is_instance_valid(swdr) and swdr.has_method("on_force_pushed"):
+							swdr.call("on_force_pushed", vel, jedi)
 					if charge >= 0.72 and p_prop.has_method("take_prop_damage") and p_prop.destructible:
 						p_prop.call("take_prop_damage", 48.0 * charge, p_prop.global_position, vel * 0.55)
 					if is_instance_valid(p_prop) and not p_prop.is_shattered:

@@ -3259,6 +3259,8 @@ def build_venator_layout_manifest() -> dict:
             {"id": "venator_eta2_obiwan", "model": "eta2_obiwan",  "name": "Obi-Wan's Eta-2 (Crimson)",        "zone": "main_hangar", "pos": [+12.5, 0.0, -7.8],  "yaw_deg": -155.0},
             {"id": "venator_eta2_ahsoka", "model": "eta2_ahsoka",  "name": "Ahsoka's Eta-2 (Crimson-White)",   "zone": "main_hangar", "pos": [-12.5, 0.0, -7.8],  "yaw_deg": 155.0},
             {"id": "venator_eta2_mace",   "model": "eta2_mace",    "name": "Mace Windu's Eta-2 (Amethyst)",    "zone": "main_hangar", "pos": [+14.0, 0.0, +17.5], "yaw_deg": -165.0},
+            {"id": "venator_arc170_stbd", "model": "arc170_starfighter", "name": "Republic ARC-170 Starfighter (Starboard)", "zone": "main_hangar", "pos": [+15.4, 0.0, -16.6], "yaw_deg": 158.0},
+            {"id": "venator_arc170_port", "model": "arc170_starfighter", "name": "Republic ARC-170 Starfighter (Port)",      "zone": "main_hangar", "pos": [-17.5, 0.0, -14.2], "yaw_deg": -125.0},
         ],
         "prop_anchors": [
             {"type": "venator_hyperdrive_core", "zone": "hyperdrive_reactor", "pos": [46.0, 0.0, 0.0],    "yaw_deg": 0.0,   "scale": 1.0},

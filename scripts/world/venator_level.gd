@@ -16,6 +16,8 @@ const VENATOR_SKY_SHADER_PATH := "res://assets/shaders/venator_space_sky.gdshade
 const VENATOR_MAGCON_SHADER_PATH := "res://assets/shaders/venator_magcon_shield.gdshader"
 const HOLO_SHADER_PATH := "res://assets/shaders/temple_hologram.gdshader"
 const VENATOR_SKYBOX_GLB := "res://assets/environment/venator_skybox.glb"
+const ARC170_GLB_PATH := "res://assets/environment/props/arc170_starfighter.glb"
+const MUNIFICENT_GLB_PATH := "res://assets/environment/props/munificent_frigate.glb"
 const VenatorTacticalSystemScript := preload("res://scripts/world/venator_tactical_system.gd")
 
 const VENATOR_ZONE_GLBS := [
@@ -82,6 +84,8 @@ var _venator_escalation: float = 0.0
 var _space_bolts: Array[Dictionary] = []
 var _space_flaks: Array[Dictionary] = []
 var _space_fighters: Array[Dictionary] = []
+var _munificent_frigates: Array[Node3D] = []
+var _arc170_hangar_count: int = 0
 var _space_salvo_timer: float = 0.8
 var _space_flak_timer: float = 1.6
 var _space_hull_rumble_timer: float = 14.0
@@ -299,6 +303,9 @@ func _spawn_level_specific_features() -> void:
 	_space_bolts.clear()
 	_space_flaks.clear()
 	_space_fighters.clear()
+	_munificent_frigates.clear()
+	_v1380_living_droids.clear()
+	_arc170_hangar_count = 0
 	_venator_decal_count = 0
 	_venator_battle_decal_count = 0
 	_venator_steam_count = 0
@@ -319,6 +326,7 @@ func _spawn_level_specific_features() -> void:
 	_spawn_venator_steam_and_decals(headless, is_battle)
 	_spawn_venator_repulsorlift(headless)
 	_spawn_venator_tactical_system()
+	_spawn_venator_living_droids()
 	_setup_venator_reflection_probes(headless)
 	_setup_venator_acoustic_zones()
 
@@ -365,6 +373,8 @@ func _spawn_hangar_ships() -> void:
 			bounds.position.y = 0.0
 
 		var b_center := bounds.get_center()
+		if model_id == "arc170_starfighter":
+			_arc170_hangar_count += 1
 		if model_id == "laat_gunship":
 			# Split LAAT/i hull colliders leaving central troop bay (|local_z| < 1.9 m, Y < 2.4 m) open & walkable!
 			var nose_cs := CollisionShape3D.new()
@@ -796,13 +806,47 @@ func trigger_bridge_holo_glitch() -> void:
 		VfxManager.spawn_spark_burst(Vector3(0.0, 6.85, -56.5), Color(0.84, 0.96, 1.0), 14, Vector3.UP, 74.0)
 
 
-## Package 1: Live Space Battle Outside Bridge Viewport & Aft Mag-Con Shield!
+## Package 1 + v1.38.0: Live Space Battle Outside Bridge Viewport & Aft Mag-Con Shield
+## featuring 2 massive CIS Munificent-Class Star Frigates and 3D ARC-170 / LAAT/i orbital squadrons!
 func _spawn_venator_space_battle(headless: bool, is_battle: bool) -> void:
-	if headless:
-		return
 	var vista_root := Node3D.new()
 	vista_root.name = "VenatorSpaceBattleFX"
 	_venator_root.add_child(vista_root)
+
+	# 0. v1.38.0: Two Separatist CIS Munificent-Class Star Frigates exchanging broadsides with our Venator!
+	var mun_pk := load(MUNIFICENT_GLB_PATH) as PackedScene if ResourceLoader.exists(MUNIFICENT_GLB_PATH) else null
+	var mun_specs := [
+		{
+			"name": "MunificentCIS_BridgeBow",
+			"pos": Vector3(-114.0, 16.0, -242.0),
+			"rot_deg": Vector3(3.5, -34.0, -5.0),
+			"scale": 1.48,
+		},
+		{
+			"name": "MunificentCIS_AftMagCon",
+			"pos": Vector3(106.0, 18.0, 224.0),
+			"rot_deg": Vector3(-2.5, 146.0, 4.5),
+			"scale": 1.38,
+		},
+	]
+	for ms in mun_specs:
+		var mroot := Node3D.new()
+		mroot.name = str(ms["name"])
+		mroot.position = ms["pos"] as Vector3
+		mroot.rotation_degrees = ms["rot_deg"] as Vector3
+		mroot.scale = Vector3.ONE * float(ms["scale"])
+		mroot.add_to_group("cis_munificent_frigate")
+		if mun_pk != null:
+			var minst := mun_pk.instantiate() as Node3D
+			if minst != null:
+				for gi in minst.find_children("*", "GeometryInstance3D", true, false):
+					(gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mroot.add_child(minst)
+		vista_root.add_child(mroot)
+		_munificent_frigates.append(mroot)
+
+	if headless:
+		return
 
 	# 1. Turbolaser Bolt Pool (Republic Blue-Green Bow Salvos + Separatist Red Broadsides)
 	var blue_mat := StandardMaterial3D.new()
@@ -871,7 +915,9 @@ void fragment() {
 		vista_root.add_child(fmi)
 		_space_flaks.append({"node": fmi, "mat": fmat, "t": -1.0, "dur": 0.85, "max_r": 9.0})
 
-	# 3. Orbiting / Streaking ARC-170 & Vulture Droid Starfighter Flybys (both Battle & serene Explore!)
+	# 3. Orbiting / Streaking 3D Republic ARC-170 & LAAT/i Gunship Escort Flybys (both Battle & Explore!)
+	var arc_pk := load(ARC170_GLB_PATH) as PackedScene if ResourceLoader.exists(ARC170_GLB_PATH) else null
+	var laat_pk := load(LAAT_ESCORT_GLB_PATH) as PackedScene if ResourceLoader.exists(LAAT_ESCORT_GLB_PATH) else null
 	var sf_mesh := BoxMesh.new()
 	sf_mesh.size = Vector3(1.1, 0.35, 3.8)
 	var sf_mat := StandardMaterial3D.new()
@@ -880,17 +926,39 @@ void fragment() {
 	sf_mat.emission_enabled = true
 	sf_mat.emission = Color(0.45, 0.86, 1.0)
 	sf_mat.emission_energy_multiplier = 4.2
+	var eng_mesh := SphereMesh.new()
+	eng_mesh.radius = 0.55
+	eng_mesh.height = 1.1
 	var sf_n := 4 if _is_quest_mobile else 6
 	for i in sf_n:
-		var smi := MeshInstance3D.new()
-		smi.name = "SpaceStarfighter_%d" % i
-		smi.mesh = sf_mesh
-		smi.material_override = sf_mat
-		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		vista_root.add_child(smi)
+		var craft_root := Node3D.new()
+		craft_root.name = "SpaceStarfighter_%d" % i
+		var use_laat := (i == 2 or i == 5) and laat_pk != null
+		var chosen_pk := laat_pk if use_laat else arc_pk
+		if chosen_pk != null:
+			var cinst := chosen_pk.instantiate() as Node3D
+			if cinst != null:
+				cinst.scale = Vector3.ONE * (0.58 if use_laat else 0.72)
+				for gi in cinst.find_children("*", "GeometryInstance3D", true, false):
+					(gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				craft_root.add_child(cinst)
+			# Subtle cyan ion-engine glow tail so starfighters stand out cleanly against deep space
+			var eng := MeshInstance3D.new()
+			eng.mesh = eng_mesh
+			eng.material_override = sf_mat
+			eng.position = Vector3(0.0, 0.8, 3.4)
+			eng.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			craft_root.add_child(eng)
+		else:
+			var smi := MeshInstance3D.new()
+			smi.mesh = sf_mesh
+			smi.material_override = sf_mat
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			craft_root.add_child(smi)
+		vista_root.add_child(craft_root)
 		var is_aft := (i >= sf_n / 2)
 		_space_fighters.append({
-			"node": smi,
+			"node": craft_root,
 			"is_aft": is_aft,
 			"phase": float(i) * 1.15,
 			"speed": (0.34 if is_battle else 0.16) + float(i % 3) * 0.06,
@@ -927,10 +995,16 @@ func _spawn_space_flak(world_pos: Vector3, max_radius: float = 8.5) -> void:
 
 
 func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
-	# 1. Always glide distant Republic starfighters across Bridge & Mag-Con orbital sightlines
+	# 0. Slow ominous orbital roll/heave on the 2 flanking CIS Munificent-Class Frigates
+	for mi_idx in _munificent_frigates.size():
+		var mf := _munificent_frigates[mi_idx]
+		if is_instance_valid(mf):
+			mf.position.y = (16.0 if mi_idx == 0 else 18.0) + sin(_venator_time * 0.28 + float(mi_idx) * 2.1) * 1.8
+
+	# 1. Always glide distant Republic 3D ARC-170 & LAAT/i squadrons across Bridge & Mag-Con sightlines
 	for sf in _space_fighters:
-		var mi := sf["node"] as MeshInstance3D
-		if not is_instance_valid(mi):
+		var mi := sf["node"] as Node3D
+		if mi == null or not is_instance_valid(mi):
 			continue
 		sf["phase"] = float(sf["phase"]) + delta * float(sf["speed"])
 		var ph := float(sf["phase"])
@@ -997,16 +1071,16 @@ func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
 			_fire_space_turbolaser(Vector3(tx - 0.7, ty, tz - 5.5), aim_dir, 260.0, true, 1.35)
 			_fire_space_turbolaser(Vector3(tx + 0.7, ty, tz - 5.5), aim_dir, 260.0, true, 1.35)
 		elif roll < 0.80:
-			# Flanking Sister Venator Forward Broadsides (Port & Starboard of Bridge Viewport)
+			# Separatist Munificent-Class CIS Frigate Crimson Broadside vs Sister Venator Return Fire!
 			var from_port := _rng.randf() < 0.5
-			var origin := Vector3(-94.0, 27.0, -242.0) if from_port else Vector3(98.0, 29.0, -236.0)
-			var aim := Vector3(1.0 if from_port else -1.0, _rng.randf_range(-0.18, 0.22), _rng.randf_range(-0.35, 0.35)).normalized()
-			_fire_space_turbolaser(origin + Vector3(0.0, _rng.randf_range(-3.0, 4.0), 0.0), aim, 230.0, _rng.randf() < 0.55, 1.6)
+			var origin := Vector3(-104.0, 18.0, -236.0) if from_port else Vector3(98.0, 29.0, -236.0)
+			var aim := Vector3(1.0 if from_port else -1.0, _rng.randf_range(-0.18, 0.22), _rng.randf_range(0.10, 0.42)).normalized()
+			_fire_space_turbolaser(origin + Vector3(0.0, _rng.randf_range(-3.0, 4.0), 0.0), aim, 235.0, not from_port, 1.65)
 		else:
-			# Aft Mag-Con Shield Orbital Exchange (Sister Venator 3 at +44, +32, +225)
-			var aft_origin := Vector3(44.0, 32.0, 225.0)
-			var aft_dir := Vector3(_rng.randf_range(-1.0, -0.35), _rng.randf_range(-0.22, 0.18), _rng.randf_range(-0.35, 0.25)).normalized()
-			_fire_space_turbolaser(aft_origin, aft_dir, 220.0, _rng.randf() < 0.5, 1.65)
+			# Aft Mag-Con Shield Orbital Exchange (CIS Munificent Frigate firing crimson bolts at Aft Hull)
+			var aft_origin := Vector3(96.0, 19.0, 218.0)
+			var aft_dir := Vector3(_rng.randf_range(-1.0, -0.45), _rng.randf_range(-0.18, 0.16), _rng.randf_range(-0.55, -0.15)).normalized()
+			_fire_space_turbolaser(aft_origin, aft_dir, 225.0, _rng.randf() < 0.35, 1.65)
 
 	# 4. Distant Flak Explosions
 	_space_flak_timer -= delta
@@ -1606,6 +1680,30 @@ func _populate_patrol_waypoints() -> void:
 		{"zone": "corridors_medbay",   "pos": Vector3(-35.0, 0.0,  15.0)},
 		{"zone": "corridors_medbay",   "pos": Vector3(-32.0, 0.0, -30.0)},
 	]
+
+
+func _spawn_venator_living_droids() -> void:
+	# 1. Two Living GNK Gonk Power Droids (Main Hangar deck + Hyperdrive Reactor floor)
+	var gonk_hangar_pts: Array[Vector3] = [Vector3(-6.8, 0.0, -5.0), Vector3(-6.8, 0.0, 3.8), Vector3(-4.2, 0.0, 2.2), Vector3(-4.2, 0.0, -4.5)]
+	var gonk_reactor_pts: Array[Vector3] = [Vector3(35.8, 0.0, -3.2), Vector3(35.8, 0.0, 3.4)]
+	_spawn_ambient_star_wars_droid("VenatorGonk_Hangar", "gonk", GONK_DROID_GLB_PATH, gonk_hangar_pts, 0.25)
+	_spawn_ambient_star_wars_droid("VenatorGonk_Reactor", "gonk", GONK_DROID_GLB_PATH, gonk_reactor_pts, 1.57)
+
+	# 2. Three Living MSE-6 Mouse Droids zipping through Hangar, Gunmetal Corridors & Bridge Promenade!
+	var mouse_hangar_pts: Array[Vector3] = [Vector3(-5.8, 0.0, 12.2), Vector3(5.8, 0.0, 12.2), Vector3(6.2, 0.0, -9.8), Vector3(-6.2, 0.0, -9.8)]
+	var mouse_corridor_pts: Array[Vector3] = [Vector3(-45.2, 0.0, -13.5), Vector3(-45.2, 0.0, 10.5)]
+	var mouse_bridge_pts: Array[Vector3] = [Vector3(-13.8, 5.4, -36.5), Vector3(13.8, 5.4, -36.5)]
+	_spawn_ambient_star_wars_droid("VenatorMouse_Hangar", "mouse", MOUSE_DROID_GLB_PATH, mouse_hangar_pts, 0.0)
+	_spawn_ambient_star_wars_droid("VenatorMouse_Corridor", "mouse", MOUSE_DROID_GLB_PATH, mouse_corridor_pts, PI)
+	_spawn_ambient_star_wars_droid("VenatorMouse_Bridge", "mouse", MOUSE_DROID_GLB_PATH, mouse_bridge_pts, -PI * 0.5)
+
+
+func get_sketchfab_v1380_metrics() -> Dictionary:
+	var base_m: Dictionary = super.get_sketchfab_v1380_metrics()
+	base_m["arc170_hangar_ships"] = _arc170_hangar_count
+	base_m["munificent_frigates"] = _munificent_frigates.size()
+	base_m["space_3d_squadron"] = _space_fighters.size()
+	return base_m
 
 
 func get_venator_escalation() -> float:

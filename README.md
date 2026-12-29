@@ -2,7 +2,20 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `1.37.0`
+**Current Version:** `1.38.0`
+
+## Highlights in `v1.38.0`
+
+- **10 Community Sketchfab CC-BY 4.0 Hero Star Wars Assets Across Coruscant Jedi Temple & Venator Star Destroyer (`import_sketchfab_assets.py`, `venator_level.gd`, `temple_level.gd`, `temple_tactical_system.gd`, `venator_layout.json`):**
+  - **Republic Fleet & Orbital Space Battle Overhaul:** Added 2 parked **ARC-170 Starfighters** (*DrEgguin*) inside the Venator Main Hangar alongside 2 massive flanking **CIS Munificent-Class Star Frigates** (*A308 Digital*) outside the Command Bridge viewport and Aft Mag-Con Shield exchanging live red/blue turbolaser broadsides, plus real 3D orbiting **ARC-170 & LAAT/i Gunship Escort** (*A308 Digital*) squadrons streaking across orbital sightlines and patrolling above Coruscant's night skyline (with a close-up parked hero LAAT/i Escort on the East Landing Pad in Explore mode).
+  - **SWBF2-Grade Eta-2 Actis Interceptors (7 Weathered Jedi Liveries):** Replaced all 7 Eta-2 Jedi Interceptors across both the Coruscant Starfighter Hangar and Venator Main Hangar with *Zorg_Sinister*'s SWBF2 custom Eta-2 Actis Interceptor featuring selective HSV-recolored battle-worn wing liveries (Anakin Yellow, Obi-Wan Crimson, Ahsoka Burgundy, Mace Windu Amethyst, Utapau Cobalt, Consular Emerald, and Yoda Olive-Sage) preserving full metallic hull wear & cockpit detail.
+  - **Coruscant XJ-6 Airspeeders & Terrace Wreckage:** Replaced the Coruscant Exterior Terrace Battle wreckage with a pitched, smoking crashed **XJ-6 Airspeeder** (*Zorg_Sinister*) and populated the Coruscant night skyline with 6 cruising 3D **XJ-6 Airspeeders** gliding past the Terrace, Hangar, and High Council windows.
+  - **Hero Open Jedi Holocrons & Star Wars Tactical/Bridge Consoles:** Mounted *Decronn*'s open floating-facet **Jedi Holocron** directly onto `HolocronCubePivot` inside all 3 `TempleTacticalSystem` Holocron Shrines plus 2 levitating Archives reading holocrons; replaced both `temple_security_console.glb` (all 4 Coruscant & 3 Venator tactical terminals) and `venator_control_console.glb` (all 6 Venator Command Bridge crew-pit console banks) with extracted high-detail standing single-bay and seamless 3-bay Imperial/Republic consoles (*honky*).
+- **Living Interactive Star Wars Droids & Film-Authentic Droid Acoustics (`ambient_star_wars_droids.gd`, `generate_v1380_droid_sfx.py`, `trooper_controller.gd`, `character_base.gd`, `force_system.gd`, `audio_manager.gd`):**
+  - **GNK Gonk Power Droids (*gazthing*):** Waddling bipedal patrol in the Venator Hangar, Venator Reactor, and Temple Starfighter Hangar with deep bass `"GONK!"` vocalizations (`droid_gonk.wav`), full Force Grab/Throw physics, and live `E` / `R1` tactical recharge (Clone Troopers instantly vent blaster heat, gain `2.5 s` golden Super-Cool, and refresh their Thermal Detonator cooldown; Jedi gain `+22` Force energy).
+  - **MSE-6 Mouse Droids (*Ioana Oprisan*):** Brisk patrolling floor droids across the Venator Hangar, Gunmetal Corridors, and Command Bridge promenade that emit startled mechanical warbles (`droid_mouse_chirp.wav`) and dart swiftly away from blaster fire, nearby sprint combat, or Force Push.
+  - **JN-66 Jedi Archives Analysis Droids (*Mathilde Beuvin*):** Hovering Episode II repulsor analysis droids gliding serenely along the Coruscant Jedi Archives holoshelf aisles with cyan optical scanner lights, soft archival scan chimes (`droid_jn66_scan.wav`), Force Grab/Push compatibility, and an interactive `18 m` archival recon scan pulse.
+- **Full CC-BY 4.0 Attribution:** Added complete credits for all 10 Sketchfab CC-BY 4.0 community assets in both the in-game `OPTIONS -> CREDITS & LICENSES` modal (`main_menu.gd`) and `README.md`.
 
 ## Highlights in `v1.37.0`
 
@@ -539,7 +552,14 @@ Open `project.godot` in Godot 4.8 and run the main scene (`res://scenes/ui/main_
 | **Lightsabers** | Jedi Knight Lightsaber Hilt | JeanStroh (`@JeanStroh`) — Sketchfab | CC BY 4.0 |
 | **Lightsabers** | Jedi Knight Lightsaber | DMC_RELAX (`@WhamGallion`) — Sketchfab | CC BY 4.0 |
 | **Temple & Skybox** | Jedi Council (baked) | Elin (`@ElinHohler`) — Sketchfab | CC BY 4.0 |
-| **Temple & Skybox** | Venator-Class Star Destroyer | A308 Digital (`@A308`) — Sketchfab | CC BY 4.0 |
+| **Fleet & Vehicles** | Venator Star Destroyer, LAAT/i Gunship & Munificent-Class Star Frigate | A308 Digital (`@A308`) — Sketchfab | CC BY 4.0 |
+| **Fleet & Vehicles** | ARC-170 Starfighter | DrEgguin — Sketchfab | CC BY 4.0 |
+| **Fleet & Vehicles** | SWBF2 Eta-2 Actis Interceptor (7 Liveries) & XJ-6 Airspeeder | Zorg_Sinister — Sketchfab | CC BY 4.0 |
+| **Living Droids** | GNK Gonk Power Droid | gazthing — Sketchfab | CC BY 4.0 |
+| **Living Droids** | MSE-6 Mouse Droid | Ioana Oprisan — Sketchfab | CC BY 4.0 |
+| **Living Droids** | JN-66 Jedi Archives Analysis Droid | Mathilde Beuvin — Sketchfab | CC BY 4.0 |
+| **Temple & Bridge Props** | Jedi Holocron (Open Floating Facets) | Decronn — Sketchfab | CC BY 4.0 |
+| **Temple & Bridge Props** | Star Wars Computers & Command Bridge Consoles Pack | honky — Sketchfab | CC BY 4.0 |
 | **Temple Props** | R2-D2 low-poly | IgorLethe (`@IgorLethe`) — Sketchfab | CC BY 4.0 |
 | **Temple Props** | Jedi Crest Keychain | Davetheconqueror — Sketchfab | CC BY 4.0 |
 | **Temple Architecture** | Halls, Archives, Map Room & Terrace | Order 66 Project (Blender 5.3) | Original |

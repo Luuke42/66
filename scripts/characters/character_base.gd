@@ -2472,4 +2472,19 @@ func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 		var rcomp := best_r2.get_meta("temple_astromech") as Node
 		if rcomp != null and is_instance_valid(rcomp) and rcomp.has_method("interact_droid"):
 			return bool(rcomp.call("interact_droid", self))
+	# v1.38.0: Interactive Living Star Wars Droids (Gonk Power Recharge, MSE-6 Mouse, JN-66 Archives)
+	var best_swd: Node3D = null
+	var best_swd_d2 := (max_range + 0.5) * (max_range + 0.5)
+	for dn in get_tree().get_nodes_in_group("ambient_star_wars_droid"):
+		var dnode := dn as Node3D
+		if dnode == null or not is_instance_valid(dnode) or not dnode.has_meta("ambient_star_wars_droid"):
+			continue
+		var d2 := dnode.global_position.distance_squared_to(global_position)
+		if d2 <= best_swd_d2:
+			best_swd_d2 = d2
+			best_swd = dnode
+	if best_swd != null:
+		var dcomp := best_swd.get_meta("ambient_star_wars_droid") as Node
+		if dcomp != null and is_instance_valid(dcomp) and dcomp.has_method("interact_droid"):
+			return bool(dcomp.call("interact_droid", self))
 	return false

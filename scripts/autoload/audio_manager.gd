@@ -36,7 +36,7 @@ const SFX_NAMES := [
 	"melee_bash", "melee_bash_2", "armor_impact_1", "armor_impact_2", "armor_impact_3",
 	"prop_shatter_1", "prop_shatter_2", "saber_throw_loop", "force_slam_boom",
 	"fire_crackle", "night_wind", "flashlight_click", "cable_spark",
-	"droid_r2_chirp", "droid_r5_chirp",
+	"droid_r2_chirp", "droid_r5_chirp", "droid_gonk", "droid_mouse_chirp", "droid_jn66_scan",
 	"laat_engine_loop", "laat_flyby", "laat_door_open", "laat_door_close", "laat_laser_cannon",
 	"hitmarker_body", "hitmarker_headshot", "kill_confirm",
 	"thermal_detonator_throw", "thermal_detonator_bounce", "thermal_detonator_beep", "thermal_detonator_explode",
@@ -79,6 +79,9 @@ const SFX_VARIANTS := {
 	"saber_clash": ["saber_clash_1", "saber_clash_2", "saber_clash_3", "saber_clash_4"],
 	"thermal_explode": ["thermal_detonator_explode"],
 	"droid_astromech": ["droid_r2_chirp", "droid_r5_chirp"],
+	"droid_gonk": ["droid_gonk"],
+	"droid_mouse": ["droid_mouse_chirp"],
+	"droid_jn66": ["droid_jn66_scan"],
 }
 
 const MUSIC_TRACKS := {

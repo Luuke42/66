@@ -2939,6 +2939,23 @@ func is_weapon_super_cooled(weapon_id: String = "") -> bool:
 	return float(_ensure_weapon_heat_entry(wid)["super_cool_t"]) > 0.0
 
 
+## v1.38.0: GNK Gonk Power Droid battery recharge — instantly vents blaster heat,
+## grants 2.5 s golden Super-Cool, and refreshes Thermal Detonator cooldown!
+func apply_gonk_power_recharge() -> void:
+	for wid in [WEAPON_RIFLE, WEAPON_PISTOL]:
+		var st := _ensure_weapon_heat_entry(wid)
+		st["heat"] = 0.0
+		st["cool_delay"] = 0.0
+		st["overheated"] = false
+		st["overheat_progress"] = 0.0
+		st["manual_flush_t"] = 0.0
+		st["cool_failed"] = false
+		st["cool_success_flash"] = 0.55
+		st["super_cool_t"] = maxf(float(st["super_cool_t"]), 2.5)
+	_grenade_cd = 0.0
+	weapon_cooled.emit(active_weapon, "super")
+
+
 func get_weapon_heat_state(weapon_id: String = "") -> Dictionary:
 	var wid := active_weapon if weapon_id.is_empty() else weapon_id
 	var st := _ensure_weapon_heat_entry(wid)

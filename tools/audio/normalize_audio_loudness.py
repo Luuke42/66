@@ -110,6 +110,9 @@ EXACT_CATEGORIES: dict[str, str] = {
     "clone_death_2": "voice_comm",
     "droid_r2_chirp": "voice_comm",
     "droid_r5_chirp": "voice_comm",
+    "droid_gonk": "voice_comm",
+    "droid_mouse_chirp": "voice_comm",
+    "droid_jn66_scan": "voice_comm",
     # Stingers & Adaptive Score Stems (-14.5 dBFS)
     "victory_jedi": "stinger_score",
     "victory_trooper": "stinger_score",
