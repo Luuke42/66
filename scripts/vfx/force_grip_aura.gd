@@ -71,9 +71,11 @@ static func _load_sculpted_debris_meshes() -> Array[Mesh]:
 		if scene != null:
 			var inst := scene.instantiate()
 			if inst != null:
-				for n in inst.find_children("*", "MeshInstance3D", true, false):
-					var mi := n as MeshInstance3D
-					if mi != null and mi.mesh != null:
+				for raw_n: Variant in inst.find_children("*", "MeshInstance3D", true, false):
+					if not is_instance_valid(raw_n) or not (raw_n is MeshInstance3D):
+						continue
+					var mi := raw_n as MeshInstance3D
+					if mi.mesh != null:
 						_debris_meshes_cache.append(mi.mesh)
 				inst.free()
 	return _debris_meshes_cache
@@ -319,9 +321,10 @@ func _process(delta: float) -> void:
 		_scatter_elapsed += delta
 		var k := clampf(1.0 - (_scatter_elapsed / SCATTER_DURATION), 0.0, 1.0)
 		for entry in _shards:
-			var mi := entry["node"] as MeshInstance3D
-			if mi == null or not is_instance_valid(mi):
+			var raw_mi: Variant = entry.get("node", null)
+			if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
 				continue
+			var mi := raw_mi as MeshInstance3D
 			var v: Vector3 = entry["vel"]
 			v.y += SCATTER_GRAVITY * delta
 			entry["vel"] = v
@@ -385,9 +388,10 @@ func _process(delta: float) -> void:
 				vfx.call("spawn_spark_burst", global_position, spark_col, 7, Vector3.UP, 80.0)
 
 	for entry in _shards:
-		var mi := entry["node"] as MeshInstance3D
-		if mi == null or not is_instance_valid(mi):
+		var raw_mi: Variant = entry.get("node", null)
+		if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
 			continue
+		var mi := raw_mi as MeshInstance3D
 		entry["angle"] = float(entry["angle"]) + float(entry["angular_speed"]) * eff_orbit * delta
 		mi.position = _compute_orbit_pos(entry, _time)
 		mi.rotate(entry["tumble_axis"], float(entry["tumble_speed"]) * eff_orbit * delta)
@@ -448,9 +452,10 @@ func scatter_and_free(throw_vel: Vector3 = Vector3.ZERO) -> void:
 
 	var burst_mult := 1.0 + _crush_progress * 0.9
 	for entry in _shards:
-		var mi := entry["node"] as MeshInstance3D
-		if mi == null or not is_instance_valid(mi):
+		var raw_mi: Variant = entry.get("node", null)
+		if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
 			continue
+		var mi := raw_mi as MeshInstance3D
 		var outward := mi.position
 		if outward.length_squared() < 0.001:
 			outward = Vector3(_rng.randf_range(-1.0, 1.0), 0.2, _rng.randf_range(-1.0, 1.0))

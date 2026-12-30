@@ -155,7 +155,7 @@ var _capsule_query: PhysicsShapeQueryParameters3D = null
 ## Returns {"type", "point", "normal", "tangent", "height", "distance", "collider", "direction"}.
 func probe_cover(body: CharacterBody3D, forward: Vector3) -> Dictionary:
 	var result: Dictionary = _empty_info()
-	if body == null or not body.is_inside_tree():
+	if not is_instance_valid(body) or not body.is_inside_tree():
 		return result
 	var space: PhysicsDirectSpaceState3D = body.get_world_3d().direct_space_state
 	if space == null:
@@ -192,7 +192,7 @@ func probe_cover(body: CharacterBody3D, forward: Vector3) -> Dictionary:
 ##          "height", "collider", "dist", "distance", "stand_pos", "direction"}.
 func probe_cover_to_cover(body: CharacterBody3D, cam_origin: Vector3, cam_dir: Vector3, min_dist: float = C2C_MIN_DIST, max_dist: float = C2C_MAX_DIST) -> Dictionary:
 	var invalid: Dictionary = _empty_c2c_info()
-	if body == null or not body.is_inside_tree():
+	if not is_instance_valid(body) or not body.is_inside_tree():
 		return invalid
 	if cam_dir.length_squared() < 0.0001:
 		return invalid
@@ -271,7 +271,7 @@ func probe_cover_to_cover(body: CharacterBody3D, cam_origin: Vector3, cam_dir: V
 ## Computes a smooth obstacle-aware Cover-to-Cover path (NavigationServer3D with Bezier fallback).
 func compute_c2c_path(body: CharacterBody3D, dest_info: Dictionary) -> PackedVector3Array:
 	var out := PackedVector3Array()
-	if body == null or not body.is_inside_tree() or dest_info.is_empty():
+	if not is_instance_valid(body) or not body.is_inside_tree() or dest_info.is_empty():
 		return out
 	if not bool(dest_info.get("valid", str(dest_info.get("type", "none")) != "none")):
 		return out
@@ -643,7 +643,7 @@ func enter_cover_from_info(body: CharacterBody3D, info: Dictionary, instant_lock
 
 ## Begins a Division-style Cover-to-Cover crouched tactical sprint into `dest_info`.
 func start_cover_to_cover(body: CharacterBody3D, dest_info: Dictionary) -> bool:
-	if body == null or not body.is_inside_tree() or dest_info.is_empty():
+	if not is_instance_valid(body) or not body.is_inside_tree() or dest_info.is_empty():
 		return false
 	if not bool(dest_info.get("valid", str(dest_info.get("type", "none")) != "none")):
 		return false
@@ -784,8 +784,8 @@ func get_approach_remaining_dist(body: CharacterBody3D = null) -> float:
 		return 0.0
 	if is_c2c_dashing and not c2c_dest_info.is_empty():
 		var dest_stand: Vector3 = c2c_dest_info.get("stand_pos", cover_point + cover_normal * SURFACE_OFFSET) as Vector3
-		return _flat_dist(body.global_position, dest_stand) if body != null else 0.0
-	if not is_approaching_cover or body == null:
+		return _flat_dist(body.global_position, dest_stand) if is_instance_valid(body) else 0.0
+	if not is_approaching_cover or not is_instance_valid(body):
 		return 0.0
 	var goal: Vector3 = cover_point + cover_normal * SURFACE_OFFSET
 	return _flat_dist(body.global_position, goal)
@@ -803,7 +803,7 @@ func get_approach_remaining_dist(body: CharacterBody3D = null) -> float:
 ##          "peek", "peek_blend", "stance", "face_dir", "lateral", "at_left_edge", "at_right_edge",
 ##          "normal", "tangent", "lean_offset", "height", "preferred_shoulder_side"}.
 func update_cover(body: CharacterBody3D, move_input: Vector2, is_aiming: bool, dt: float, view_forward: Vector3 = Vector3.ZERO, move_world: Vector3 = Vector3.ZERO) -> Dictionary:
-	if not in_cover or body == null or not body.is_inside_tree():
+	if not in_cover or not is_instance_valid(body) or not body.is_inside_tree():
 		return {"active": false, "detach": false, "velocity": Vector3.ZERO}
 	var space: PhysicsDirectSpaceState3D = body.get_world_3d().direct_space_state
 	if space == null:

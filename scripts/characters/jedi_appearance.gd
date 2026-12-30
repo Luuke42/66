@@ -378,10 +378,10 @@ func _get_rig_bones() -> Array:
 
 func _get_or_create_attachment(bone_name: String) -> BoneAttachment3D:
 	if _attachments.has(bone_name):
-		var existing := _attachments[bone_name] as BoneAttachment3D
-		if existing != null and is_instance_valid(existing):
-			return existing
-	if skeleton == null or skeleton.find_bone(bone_name) < 0:
+		var raw_existing: Variant = _attachments[bone_name]
+		if is_instance_valid(raw_existing) and raw_existing is BoneAttachment3D:
+			return raw_existing as BoneAttachment3D
+	if not is_instance_valid(skeleton) or skeleton.find_bone(bone_name) < 0:
 		return null
 	var att := BoneAttachment3D.new()
 	att.name = "Socket_%s" % bone_name
@@ -398,13 +398,14 @@ func _get_or_create_attachment(bone_name: String) -> BoneAttachment3D:
 func _rescue_foreign_children() -> Array:
 	var rescued: Array = []
 	for bone in _attachments.keys():
-		var att := _attachments[bone] as BoneAttachment3D
-		if att == null or not is_instance_valid(att):
+		var raw_att: Variant = _attachments[bone]
+		if not is_instance_valid(raw_att) or not (raw_att is BoneAttachment3D):
 			continue
+		var att := raw_att as BoneAttachment3D
 		for child in att.get_children():
-			if child.has_meta(PART_META):
+			if not is_instance_valid(child) or child.has_meta(PART_META):
 				continue
-			var n3 := child as Node3D
+			var n3: Node3D = (child as Node3D) if child is Node3D else null
 			rescued.append({"node": child, "bone": str(bone), "xf": n3.transform if n3 != null else Transform3D.IDENTITY})
 			att.remove_child(child)
 	return rescued
@@ -413,15 +414,15 @@ func _rescue_foreign_children() -> Array:
 func _restore_foreign_children(rescued: Array) -> void:
 	for r in rescued:
 		var rd: Dictionary = r
-		var node: Node = rd["node"]
-		if node == null or not is_instance_valid(node):
+		var raw_node: Variant = rd.get("node", null)
+		if not is_instance_valid(raw_node) or not (raw_node is Node):
 			continue
+		var node := raw_node as Node
 		var att := _get_or_create_attachment(str(rd["bone"]))
 		var parent: Node = att if att != null else self
 		parent.add_child(node)
-		var n3 := node as Node3D
-		if n3 != null:
-			n3.transform = rd["xf"]
+		if node is Node3D:
+			(node as Node3D).transform = rd["xf"]
 
 
 # ==============================================================================
@@ -1130,10 +1131,10 @@ func _apply_head_skin_tone(skin_id: String) -> void:
 		return
 	var entry := GameConfig.find_entry(GameConfig.JEDI_SKIN_TONES, skin_id)
 	var tint: Color = entry.get("tint", Color.WHITE) as Color
-	for hn in head_nodes:
-		var n3 := hn as Node3D
-		if n3 == null or not is_instance_valid(n3):
+	for hn_raw: Variant in head_nodes:
+		if not is_instance_valid(hn_raw) or not (hn_raw is Node3D):
 			continue
+		var n3 := hn_raw as Node3D
 		var meshes: Array[MeshInstance3D] = []
 		_collect_meshes(n3, meshes)
 		for mi in meshes:
@@ -1163,12 +1164,13 @@ func _update_preview_lightsaber() -> void:
 	if preview_lightsaber == null or not is_instance_valid(preview_lightsaber):
 		preview_lightsaber = Lightsaber.new()
 		preview_lightsaber.name = "PreviewLightsaber"
-	var parent: Node = right_hand_attachment if right_hand_attachment != null else self
+	var has_rh := is_instance_valid(right_hand_attachment)
+	var parent: Node = right_hand_attachment if has_rh else self
 	if preview_lightsaber.get_parent() != parent:
 		if preview_lightsaber.get_parent() != null:
 			preview_lightsaber.get_parent().remove_child(preview_lightsaber)
 		parent.add_child(preview_lightsaber)
-	preview_lightsaber.transform = get_right_hand_grip_transform() if right_hand_attachment != null else Transform3D(Basis.IDENTITY, Vector3(-0.62, 1.1, 0.1))
+	preview_lightsaber.transform = get_right_hand_grip_transform() if has_rh else Transform3D(Basis.IDENTITY, Vector3(-0.62, 1.1, 0.1))
 	preview_lightsaber.apply_profile(profile)
 	if not preview_lightsaber.is_ignited:
 		preview_lightsaber.ignite(true)
@@ -1294,6 +1296,8 @@ func _instantiate_glb(path: String) -> Node3D:
 
 
 func _find_skeleton(root: Node) -> Skeleton3D:
+	if not is_instance_valid(root):
+		return null
 	if root is Skeleton3D:
 		return root as Skeleton3D
 	for child in root.get_children():
@@ -1304,6 +1308,8 @@ func _find_skeleton(root: Node) -> Skeleton3D:
 
 
 func _collect_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
+	if not is_instance_valid(root):
+		return
 	if root is MeshInstance3D:
 		out.append(root as MeshInstance3D)
 	for child in root.get_children():
@@ -1311,14 +1317,19 @@ func _collect_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
 
 
 func _collect_skinned_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
-	var mi := root as MeshInstance3D
-	if mi != null and mi.skin != null:
-		out.append(mi)
+	if not is_instance_valid(root):
+		return
+	if root is MeshInstance3D:
+		var mi := root as MeshInstance3D
+		if mi.skin != null:
+			out.append(mi)
 	for child in root.get_children():
 		_collect_skinned_meshes(child, out)
 
 
 func _has_geometry(root: Node) -> bool:
+	if not is_instance_valid(root):
+		return false
 	if root is GeometryInstance3D:
 		return true
 	for child in root.get_children():
@@ -1328,6 +1339,8 @@ func _has_geometry(root: Node) -> bool:
 
 
 func _clear_owner_recursive(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
 	node.owner = null
 	for child in node.get_children():
 		_clear_owner_recursive(child)
@@ -1335,14 +1348,18 @@ func _clear_owner_recursive(node: Node) -> void:
 
 func _estimate_aabb(node: Node, xf: Transform3D) -> AABB:
 	var result := AABB()
+	if not is_instance_valid(node):
+		return result
 	var has := false
-	var mi := node as MeshInstance3D
-	if mi != null and mi.mesh != null:
-		result = xf * mi.mesh.get_aabb()
-		has = true
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			result = xf * mi.mesh.get_aabb()
+			has = true
 	for child in node.get_children():
-		var c3 := child as Node3D
-		var child_xf := xf * c3.transform if c3 != null else xf
+		if not is_instance_valid(child):
+			continue
+		var child_xf := xf * (child as Node3D).transform if child is Node3D else xf
 		var sub := _estimate_aabb(child, child_xf)
 		if sub.size.length() > 0.0:
 			result = sub if not has else result.merge(sub)
@@ -1353,9 +1370,9 @@ func _estimate_aabb(node: Node, xf: Transform3D) -> AABB:
 func _clear_slot(slot: String) -> void:
 	if not _parts.has(slot):
 		return
-	for n in _parts[slot]:
-		var node := n as Node
-		if node != null and is_instance_valid(node):
+	for n_raw: Variant in _parts[slot]:
+		if is_instance_valid(n_raw) and n_raw is Node:
+			var node := n_raw as Node
 			if node.get_parent() != null:
 				node.get_parent().remove_child(node)
 			node.queue_free()

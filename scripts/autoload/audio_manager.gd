@@ -127,6 +127,13 @@ const SFX_VOLUME_BUSES := [
 	"SFX_Exterior",
 	"SFX_Distant_Echo",
 ]
+## Per-bus trim offsets (dB) so room reverb sends stay subtle and never drown firefights in Grand Hall echo.
+const SFX_BUS_TRIM_DB := {
+	"SFX_Cathedral_Hall": -11.5,
+	"SFX_Cloister": -10.0,
+	"SFX_Exterior": -12.0,
+	"SFX_Distant_Echo": -9.0,
+}
 
 const ECHOING_COMBAT_SFX := [
 	"blaster_dc15s",
@@ -546,21 +553,21 @@ func _setup_acoustic_buses() -> void:
 		pcomp.mix = 1.0
 		AudioServer.add_bus_effect(prio_idx, pcomp)
 
-	# Grand Hall / Archives / High Council subtle marble room acoustics (pure wet send bus).
+	# Grand Hall / Archives / High Council subtle marble room acoustics (pure wet send bus, tightly damped).
 	var hall_idx := _ensure_bus("SFX_Cathedral_Hall", "Master")
 	if AudioServer.get_bus_effect_count(hall_idx) == 0:
 		var rev := AudioEffectReverb.new()
-		rev.room_size = 0.44
-		rev.damping = 0.72
-		rev.spread = 0.72
-		rev.predelay_msec = 20.0
-		rev.predelay_feedback = 0.04
-		rev.hipass = 0.16
+		rev.room_size = 0.22
+		rev.damping = 0.90
+		rev.spread = 0.55
+		rev.predelay_msec = 12.0
+		rev.predelay_feedback = 0.0
+		rev.hipass = 0.34
 		AudioServer.add_bus_effect(hall_idx, rev)
 		var del := AudioEffectDelay.new()
-		del.tap1_active = true
+		del.tap1_active = false
 		del.tap1_delay_ms = 95.0
-		del.tap1_level_db = -38.0
+		del.tap1_level_db = -60.0
 		del.tap1_pan = -0.25
 		del.tap2_active = false
 		del.feedback_active = false
@@ -570,27 +577,29 @@ func _setup_acoustic_buses() -> void:
 	var cloister_idx := _ensure_bus("SFX_Cloister", "Master")
 	if AudioServer.get_bus_effect_count(cloister_idx) == 0:
 		var crev := AudioEffectReverb.new()
-		crev.room_size = 0.36
-		crev.damping = 0.74
-		crev.spread = 0.68
-		crev.predelay_msec = 14.0
-		crev.predelay_feedback = 0.03
+		crev.room_size = 0.20
+		crev.damping = 0.88
+		crev.spread = 0.55
+		crev.predelay_msec = 10.0
+		crev.predelay_feedback = 0.0
+		crev.hipass = 0.30
 		AudioServer.add_bus_effect(cloister_idx, crev)
 
 	# Exterior Terrace & Coruscant skyline canyon subtle air decay.
 	var ext_idx := _ensure_bus("SFX_Exterior", "Master")
 	if AudioServer.get_bus_effect_count(ext_idx) == 0:
 		var erev := AudioEffectReverb.new()
-		erev.room_size = 0.36
-		erev.damping = 0.70
-		erev.spread = 0.76
-		erev.predelay_msec = 38.0
-		erev.predelay_feedback = 0.03
+		erev.room_size = 0.20
+		erev.damping = 0.88
+		erev.spread = 0.60
+		erev.predelay_msec = 24.0
+		erev.predelay_feedback = 0.0
+		erev.hipass = 0.30
 		AudioServer.add_bus_effect(ext_idx, erev)
 		var edel := AudioEffectDelay.new()
-		edel.tap1_active = true
+		edel.tap1_active = false
 		edel.tap1_delay_ms = 160.0
-		edel.tap1_level_db = -40.0
+		edel.tap1_level_db = -60.0
 		edel.tap1_pan = 0.20
 		edel.tap2_active = false
 		edel.feedback_active = false
@@ -611,22 +620,22 @@ func _setup_acoustic_buses() -> void:
 	var dist_idx := _ensure_bus("SFX_Distant_Echo", "Master")
 	if AudioServer.get_bus_effect_count(dist_idx) == 0:
 		var lpf := AudioEffectLowPassFilter.new()
-		lpf.cutoff_hz = 760.0
-		lpf.resonance = 0.15
+		lpf.cutoff_hz = 680.0
+		lpf.resonance = 0.12
 		AudioServer.add_bus_effect(dist_idx, lpf)
 		var drev := AudioEffectReverb.new()
-		drev.room_size = 0.46
-		drev.damping = 0.82
-		drev.spread = 0.85
-		drev.wet = 0.28
+		drev.room_size = 0.26
+		drev.damping = 0.92
+		drev.spread = 0.70
+		drev.wet = 0.16
 		drev.dry = 0.0
-		drev.predelay_msec = 24.0
-		drev.predelay_feedback = 0.02
+		drev.predelay_msec = 18.0
+		drev.predelay_feedback = 0.0
 		AudioServer.add_bus_effect(dist_idx, drev)
 		var ddel := AudioEffectDelay.new()
-		ddel.tap1_active = true
+		ddel.tap1_active = false
 		ddel.tap1_delay_ms = 120.0
-		ddel.tap1_level_db = -42.0
+		ddel.tap1_level_db = -54.0
 		ddel.tap1_pan = -0.30
 		ddel.tap2_active = false
 		ddel.feedback_active = false
@@ -708,7 +717,7 @@ func apply_volume_settings(master: float, music: float, sfx: float) -> void:
 	_set_bus_linear("Master", master_volume_linear, 0.0)
 	_apply_music_bus_volume()
 	for bus_name in SFX_VOLUME_BUSES:
-		_set_bus_linear(bus_name, sfx_volume_linear, 0.0)
+		_set_bus_linear(bus_name, sfx_volume_linear, float(SFX_BUS_TRIM_DB.get(bus_name, 0.0)))
 
 
 func _apply_music_bus_volume() -> void:
@@ -1008,8 +1017,9 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	p.global_position = world_pos
 	p.stream = stream
 	p.bus = target_bus
-	# Keep deep 28-340 Hz Force sub-bass punchy and un-muddied by cathedral room reverb sends.
-	p.area_mask = REVERB_AREA_LAYER if (is_echoing and target_bus != "SFX_Force_Sub") else 0
+	var is_blaster: bool = BLASTER_VARIANTS.has(sfx_name) or sfx_name.begins_with("blaster_dc")
+	# Keep rapid blaster fire and deep 28-340 Hz Force sub-bass crisp, punchy, and free of Grand Hall echo wash.
+	p.area_mask = REVERB_AREA_LAYER if (is_echoing and not is_blaster and target_bus != "SFX_Force_Sub") else 0
 	p.max_distance = max_d
 	p.unit_size = 11.5 if is_echoing else 6.0
 	if occluded:
@@ -1018,13 +1028,13 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	else:
 		p.volume_db = volume_db
 		p.attenuation_filter_cutoff_hz = 5200.0
-	var eff_pitch_var := minf(pitch_var, 0.025) if BLASTER_VARIANTS.has(sfx_name) else pitch_var
+	var eff_pitch_var := minf(pitch_var, 0.025) if is_blaster else pitch_var
 	p.pitch_scale = maxf(0.05, pitch_scale * (1.0 + randf_range(-eff_pitch_var, eff_pitch_var)))
 	_voice_name[idx] = sfx_name
 	_voice_prio[idx] = prio
 	p.play()
 
-	if is_echoing and ((occluded and dist > ECHO_MIN_DIST_OCCLUDED) or dist > ECHO_MIN_DIST_OPEN):
+	if is_echoing and not is_blaster and ((occluded and dist > ECHO_MIN_DIST_OCCLUDED) or dist > ECHO_MIN_DIST_OPEN):
 		var now_ms := Time.get_ticks_msec()
 		if now_ms - _last_echo_msec >= ECHO_COOLDOWN_MSEC:
 			_last_echo_msec = now_ms

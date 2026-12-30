@@ -13,14 +13,14 @@ extends Node
 
 var _head_root: Node3D = null
 var _head_id: String = ""
-var _eye_meshes: Array[MeshInstance3D] = []
-var _brow_meshes: Array[MeshInstance3D] = []
-var _eyelid_shutters: Array[MeshInstance3D] = []
+var _eye_meshes: Array = []
+var _brow_meshes: Array = []
+var _eyelid_shutters: Array = []
 var _eyelid_open_y: Array[float] = []
 var _eyelid_travel: float = 0.0125
 var _eye_base_xforms: Array[Transform3D] = []
 var _brow_base_y: Array[float] = []
-var _lekku_meshes: Array[MeshInstance3D] = []
+var _lekku_meshes: Array = []
 var _lekku_base_rots: Array[Vector3] = []
 var _lekku_sway_phase: float = 0.0
 
@@ -68,9 +68,11 @@ func bind_head(head_root: Node3D, head_id: String) -> void:
 	_active = true
 	var skin_col := _estimate_head_skin_color(head_root, low_id)
 	var is_goggled := low_id.contains("keldor")
-	for child in head_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or mi.mesh == null:
+	for child_raw: Variant in head_root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(child_raw) or not (child_raw is MeshInstance3D):
+			continue
+		var mi := child_raw as MeshInstance3D
+		if mi.mesh == null:
 			continue
 		var cname := mi.name.to_lower()
 		if cname.contains("lekku") or cname.contains("montral") or cname.contains("padawan_braid"):
@@ -85,7 +87,9 @@ func bind_head(head_root: Node3D, head_id: String) -> void:
 
 	# Build anatomically fitted, skin-matched upper eyelid blink shutters over real Eyes_* orbits
 	if not is_goggled and not _eye_meshes.is_empty():
-		_build_eyelid_shutters(_eye_meshes[0], skin_col)
+		var first_eye_raw: Variant = _eye_meshes[0]
+		if is_instance_valid(first_eye_raw) and first_eye_raw is MeshInstance3D:
+			_build_eyelid_shutters(first_eye_raw as MeshInstance3D, skin_col)
 
 
 func set_combat_intensity(intensity: float) -> void:
@@ -152,9 +156,10 @@ func _apply_facial_pose() -> void:
 	# Eyelid shutters: invisible when fully open (0.0mm artifact risk!), glide down cleanly during blink!
 	var show_lid := _blink_weight > 0.04
 	for i in _eyelid_shutters.size():
-		var lid := _eyelid_shutters[i]
-		if not is_instance_valid(lid):
+		var lid_raw: Variant = _eyelid_shutters[i]
+		if not is_instance_valid(lid_raw) or not (lid_raw is MeshInstance3D):
 			continue
+		var lid := lid_raw as MeshInstance3D
 		lid.visible = show_lid
 		if show_lid:
 			lid.position.y = _eyelid_open_y[i] - _eyelid_travel * _blink_weight
@@ -164,8 +169,11 @@ func _apply_facial_pose() -> void:
 	var yaw_r := deg_to_rad(_gaze_current.x)
 	var pitch_r := deg_to_rad(_gaze_current.y)
 	for i in _eye_meshes.size():
-		var em := _eye_meshes[i]
-		if not is_instance_valid(em) or i >= _eye_base_xforms.size():
+		var em_raw: Variant = _eye_meshes[i]
+		if not is_instance_valid(em_raw) or not (em_raw is MeshInstance3D) or i >= _eye_base_xforms.size():
+			continue
+		var em := em_raw as MeshInstance3D
+		if em.mesh == null:
 			continue
 		var base_xf: Transform3D = _eye_base_xforms[i]
 		var aabb := em.mesh.get_aabb()
@@ -175,9 +183,10 @@ func _apply_facial_pose() -> void:
 
 	# Focused combat brow intensity (subtle -1.4 mm lower when defending / fighting)
 	for i in _brow_meshes.size():
-		var bm := _brow_meshes[i]
-		if not is_instance_valid(bm) or i >= _brow_base_y.size():
+		var bm_raw: Variant = _brow_meshes[i]
+		if not is_instance_valid(bm_raw) or not (bm_raw is MeshInstance3D) or i >= _brow_base_y.size():
 			continue
+		var bm := bm_raw as MeshInstance3D
 		bm.position.y = _brow_base_y[i] - 0.0014 * _combat_intensity - 0.0008 * _blink_weight
 
 	# v1.31.0 P2 — Organic Togruta Lekku / Padawan Braid gentle secondary sway synced with breathing
@@ -185,9 +194,10 @@ func _apply_facial_pose() -> void:
 		_lekku_sway_phase = _breath_phase
 		var sway_amp := lerpf(0.018, 0.044, _combat_intensity)
 		for i in _lekku_meshes.size():
-			var lm := _lekku_meshes[i]
-			if not is_instance_valid(lm) or i >= _lekku_base_rots.size():
+			var lm_raw: Variant = _lekku_meshes[i]
+			if not is_instance_valid(lm_raw) or not (lm_raw is MeshInstance3D) or i >= _lekku_base_rots.size():
 				continue
+			var lm := lm_raw as MeshInstance3D
 			var br: Vector3 = _lekku_base_rots[i]
 			lm.rotation = br + Vector3(sin(_lekku_sway_phase) * sway_amp * 0.65, 0.0, cos(_lekku_sway_phase * 0.85) * sway_amp)
 
@@ -245,9 +255,11 @@ func _estimate_head_skin_color(head_root: Node3D, low_id: String) -> Color:
 		return Color(0.76, 0.62, 0.50)
 	if low_id.contains("elder"):
 		return Color(0.74, 0.58, 0.48)
-	for child in head_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi != null and mi.name.to_lower().contains("head") and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+	for child_raw: Variant in head_root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(child_raw) or not (child_raw is MeshInstance3D):
+			continue
+		var mi := child_raw as MeshInstance3D
+		if mi.name.to_lower().contains("head") and mi.mesh != null and mi.mesh.get_surface_count() > 0:
 			var m := mi.mesh.surface_get_material(0) as BaseMaterial3D
 			if m != null and m.albedo_color.v > 0.15:
 				return m.albedo_color.lerp(Color(0.72, 0.56, 0.46), 0.55)
@@ -255,9 +267,9 @@ func _estimate_head_skin_color(head_root: Node3D, low_id: String) -> Color:
 
 
 func _cleanup_shutters() -> void:
-	for s in _eyelid_shutters:
-		if is_instance_valid(s):
-			s.queue_free()
+	for s_raw: Variant in _eyelid_shutters:
+		if is_instance_valid(s_raw) and s_raw is Node:
+			(s_raw as Node).queue_free()
 	_eyelid_shutters.clear()
 	_eyelid_open_y.clear()
 

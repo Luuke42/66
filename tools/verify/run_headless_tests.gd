@@ -77,6 +77,7 @@ func _run_all() -> void:
 	await _test_v200_synapse_benchmark()
 	await _test_v200_division_benchmark()
 	await _test_v200_fallen_order_benchmark()
+	await _test_v2010_crash_echo_temple_fixes()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -8769,6 +8770,126 @@ func _test_v200_fallen_order_benchmark() -> void:
 	arena.queue_free()
 	await process_frame
 	await process_frame
+
+
+func _test_v2010_crash_echo_temple_fixes() -> void:
+	print("\n[55] v2.0.1 Release Crash Hardening, Grand Hall Blaster Echo, 2F Arches & Archives Walkability")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. AudioManager Grand Hall blaster echo taming & persistent per-bus trim
+	audio_mgr.call("apply_volume_settings", 1.0, 1.0, 1.0)
+	var hall_idx: int = AudioServer.get_bus_index("SFX_Cathedral_Hall")
+	var hall_db: float = AudioServer.get_bus_volume_db(hall_idx) if hall_idx >= 0 else 0.0
+	var hall_slap_off := true
+	if hall_idx >= 0:
+		for ei in AudioServer.get_bus_effect_count(hall_idx):
+			var fx := AudioServer.get_bus_effect(hall_idx, ei)
+			if fx is AudioEffectDelay and (fx as AudioEffectDelay).tap1_active:
+				hall_slap_off = false
+	_assert(hall_db <= -10.0 and hall_slap_off, "SFX_Cathedral_Hall trimmed <= -10 dB with slapback delay disabled", "db=%.1f slap_off=%s" % [hall_db, str(hall_slap_off)])
+
+	# 2. Zero unguarded bare get_viewport().set_input_as_handled() across UI/World scripts
+	var bare_vp_paths := [
+		"res://scripts/ui/controls_rebind_panel.gd",
+		"res://scripts/ui/jedi_customizer.gd",
+		"res://scripts/ui/main_menu.gd",
+		"res://scripts/ui/pause_menu.gd",
+		"res://scripts/ui/hud.gd",
+		"res://scripts/world/temple_level.gd",
+	]
+	var bare_vp_hits := 0
+	for vp_p in bare_vp_paths:
+		var src := FileAccess.get_file_as_string(vp_p)
+		if src.contains("get_viewport().set_input_as_handled()"):
+			bare_vp_hits += 1
+	_assert(bare_vp_hits == 0, "Zero unguarded get_viewport().set_input_as_handled() calls across UI & Temple scripts", "hits=%d" % bare_vp_hits)
+
+	# 3. Freed-Object resilience on CameraRig._update_near_camera_fade & TempleLevel._get_cached_char_meshes
+	var saved_mode := str(game_cfg.get("game_mode"))
+	var saved_team := str(game_cfg.get("preferred_team"))
+	var saved_map := str(game_cfg.get("active_map_id"))
+	game_cfg.set("game_mode", "explore")
+	game_cfg.set("preferred_team", "jedi")
+	game_cfg.set("active_map_id", "coruscant_temple")
+	var lvl: Node = (load("res://scenes/temple_arena.tscn") as PackedScene).instantiate()
+	root.add_child(lvl)
+	await _wait_frames(8)
+
+	var p_node_v: Variant = lvl.get("_player_node")
+	var freed_ok := false
+	if is_instance_valid(p_node_v) and p_node_v is Node3D:
+		var p_node := p_node_v as Node3D
+		var dummy_mi := MeshInstance3D.new()
+		var vr := p_node.get_node_or_null("VisualRoot")
+		if is_instance_valid(vr):
+			vr.set_meta("o66_cam_fade_geoms", [dummy_mi])
+		var cache_d: Variant = lvl.get("_char_mesh_cache")
+		if cache_d is Dictionary:
+			(cache_d as Dictionary)[p_node.get_instance_id()] = [dummy_mi]
+		var rig := p_node.get_node_or_null("CameraRig")
+		if is_instance_valid(rig):
+			var faded_v: Variant = rig.get("_near_faded_nodes")
+			if faded_v is Array:
+				(faded_v as Array).append(dummy_mi)
+		dummy_mi.free()
+		if is_instance_valid(rig) and rig.has_method("_update_near_camera_fade"):
+			rig.call("_update_near_camera_fade")
+		lvl.call("_update_character_shadow_culling")
+		var slide_ang := float(p_node.get("wall_min_slide_angle"))
+		freed_ok = slide_ang <= deg_to_rad(6.0)
+	_assert(freed_ok, "Freed-Object cache resilience (CameraRig + TempleLevel) & smooth wall_min_slide_angle (<=6 deg) verified")
+
+	# 4. Grand Hall acoustic zone reverb <= 0.05
+	var gh_az := lvl.get_node_or_null("AcousticZones/AcousticZone_GrandHall") as Area3D
+	_assert(gh_az != null and gh_az.reverb_bus_amount <= 0.05, "AcousticZone_GrandHall tamed reverb_bus_amount <= 0.05", "amt=%.3f" % (gh_az.reverb_bus_amount if gh_az != null else -1.0))
+
+	# 5. Archives portals open, outer holoshelves solid (no walk-through), 1F & 2F promenades + Grand Hall 2F galleries clear
+	var space := (lvl as Node3D).get_world_3d().direct_space_state
+	var open_ok := true
+	for pr in [
+		[Vector3(29.5, 1.2, -5.0), Vector3(29.5, 1.2, -21.0)],
+		[Vector3(41.5, 1.2, -5.0), Vector3(41.5, 1.2, -21.0)],
+		[Vector3(41.5, 1.2,  5.0), Vector3(41.5, 1.2,  21.0)],
+	]:
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(pr[0], pr[1], 1)).is_empty():
+			open_ok = false
+	_assert(open_ok, "All 3 Jedi Archives perimeter portals are 100% open from nave straight out")
+
+	var solid_ok := true
+	for sr in [
+		[Vector3(33.5, 1.4, -14.0), Vector3(33.5, 1.4, -19.5)],
+		[Vector3(37.5, 1.4, -14.0), Vector3(37.5, 1.4, -19.5)],
+		[Vector3(33.5, 1.4,  14.0), Vector3(33.5, 1.4,  19.5)],
+		[Vector3(29.5, 6.0, -14.0), Vector3(29.5, 6.0, -19.5)],
+	]:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(sr[0], sr[1], 1))
+		if hit.is_empty() or absf((hit["position"] as Vector3).z) > 17.75:
+			solid_ok = false
+	_assert(solid_ok, "Archives outer glowing holoshelves carry flush solid colliders (zero walk-through walls)")
+
+	var walk_ok := true
+	for wr in [
+		[Vector3(26.2, 1.2, -7.4), Vector3(49.0, 1.2, -7.4)],
+		[Vector3(26.2, 1.2,  7.4), Vector3(49.0, 1.2,  7.4)],
+		[Vector3(26.2, 5.8, -7.4), Vector3(48.8, 5.8, -7.4)],
+		[Vector3(26.2, 5.8,  7.4), Vector3(48.8, 5.8,  7.4)],
+		[Vector3(48.0, 5.8, -6.8), Vector3(48.0, 5.8,  6.8)],
+		[Vector3(16.2, 5.8, -32.0), Vector3(16.2, 5.8, 32.0)],
+		[Vector3(-16.2, 5.8, -32.0), Vector3(-16.2, 5.8, 32.0)],
+		[Vector3(16.2, 5.2, -21.1), Vector3(22.5, 5.2, -21.1)],
+		[Vector3(-16.2, 5.2, -21.1), Vector3(-22.5, 5.2, -21.1)],
+	]:
+		if not space.intersect_ray(PhysicsRayQueryParameters3D.create(wr[0], wr[1], 1 | 4)).is_empty():
+			walk_ok = false
+	_assert(walk_ok, "Archives 1F/2F promenades, East bridge & Grand Hall 2F galleries/portals are 100% unobstructed")
+
+	lvl.queue_free()
+	await process_frame
+	await process_frame
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("active_map_id", saved_map)
 
 
 func _wait_frames(n: int) -> void:

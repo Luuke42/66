@@ -105,7 +105,7 @@ var _default_mount_xf: Transform3D = Transform3D.IDENTITY
 
 func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRController3D, mount: Node3D, origin: XROrigin3D = null, dom_side: String = "right", off_vis: VRHandVisual = null, cam: XRCamera3D = null) -> void:
 	jedi = jedi_node
-	saber = jedi_node.lightsaber if jedi_node != null else null
+	saber = jedi_node.lightsaber if is_instance_valid(jedi_node) else null
 	right_ctrl = right_c
 	left_ctrl = left_c
 	weapon_mount = mount
@@ -137,15 +137,15 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 	_kyber_crackle_cd = 0.0
 	_default_mount_xf = Transform3D(Basis.from_euler(Vector3(deg_to_rad(GameConfig.vr_saber_pitch_deg), 0.0, 0.0)), Vector3.ZERO)
 	add_to_group("vr_blades")
-	if saber != null:
+	if is_instance_valid(saber):
 		saber.vr_physical_mode = true
 		saber.visible = true
 		if saber.has_method("set_hero_detail_mode"):
 			saber.call("set_hero_detail_mode", true)
 		saber.add_to_group("fpv_visible")
-	if right_ctrl != null and not right_ctrl.button_pressed.is_connected(_on_dom_button_pressed):
+	if is_instance_valid(right_ctrl) and not right_ctrl.button_pressed.is_connected(_on_dom_button_pressed):
 		right_ctrl.button_pressed.connect(_on_dom_button_pressed)
-	if left_ctrl != null and not left_ctrl.button_pressed.is_connected(_on_off_button_pressed):
+	if is_instance_valid(left_ctrl) and not left_ctrl.button_pressed.is_connected(_on_off_button_pressed):
 		left_ctrl.button_pressed.connect(_on_off_button_pressed)
 
 
@@ -253,7 +253,7 @@ func _on_off_button_pressed(btn_name: String) -> void:
 
 
 func _handle_saber_button(side: String, btn_name: String) -> void:
-	if _input_blocked() or jedi == null or jedi.is_dead or saber == null:
+	if _input_blocked() or not is_instance_valid(jedi) or jedi.is_dead or not is_instance_valid(saber):
 		return
 	if GameConfig.matches_vr_button("vr_saber_ignite", side, btn_name, hand_side):
 		if is_holstered:
@@ -283,10 +283,11 @@ func set_holstered(holstered: bool, force_recall_sfx: bool = false) -> void:
 			saber.end_swing()
 	if holstered:
 		is_two_handed = false
-		AudioManager.play_3d("weapon_swap", right_ctrl.global_position if right_ctrl != null else jedi.global_position, -7.0)
+		var h_pos: Vector3 = right_ctrl.global_position if is_instance_valid(right_ctrl) else (jedi.global_position if is_instance_valid(jedi) else Vector3.ZERO)
+		AudioManager.play_3d("weapon_swap", h_pos, -7.0)
 		XRManager.trigger_haptic(hand_side, 0.34, 0.055, 165.0)
 	else:
-		var pos := right_ctrl.global_position if right_ctrl != null else jedi.global_position
+		var pos := right_ctrl.global_position if is_instance_valid(right_ctrl) else (jedi.global_position if is_instance_valid(jedi) else Vector3.ZERO)
 		AudioManager.play_3d("force_pull" if force_recall_sfx else "weapon_swap", pos, -5.5 if force_recall_sfx else -6.5)
 		XRManager.trigger_haptic(hand_side, 0.52 if force_recall_sfx else 0.38, 0.075, 190.0)
 
@@ -344,7 +345,7 @@ static func evaluate_tk_blade_impalement(
 
 
 func _find_saber_throw_homing_target(origin: Vector3, dir: Vector3) -> Node3D:
-	if not is_inside_tree() or jedi == null:
+	if not is_inside_tree() or not is_instance_valid(jedi):
 		return null
 	var tree := get_tree()
 	if tree == null:
@@ -352,8 +353,10 @@ func _find_saber_throw_homing_target(origin: Vector3, dir: Vector3) -> Node3D:
 	var cos_cone: float = cos(deg_to_rad(18.0))
 	var best: Node3D = null
 	var best_dot: float = cos_cone
-	for n in tree.get_nodes_in_group("character"):
-		var c := n as CharacterBase
+	for raw_n: Variant in tree.get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n):
+			continue
+		var c := raw_n as CharacterBase
 		if c == null or c == jedi or c.is_dead or c.team == jedi.team:
 			continue
 		var to: Vector3 = c.get_chest_position() - origin
@@ -369,11 +372,11 @@ func _find_saber_throw_homing_target(origin: Vector3, dir: Vector3) -> Node3D:
 
 ## Physically throws the ignited VR lightsaber along hand velocity (25 Force, boomerang return).
 func try_vr_saber_throw(hand_vel_world: Vector3) -> bool:
-	if jedi == null or saber == null or not saber.is_ignited or saber.is_thrown() or is_holstered:
+	if not is_instance_valid(jedi) or not is_instance_valid(saber) or not saber.is_ignited or saber.is_thrown() or is_holstered:
 		return false
 	if hand_vel_world.length() < VR_SABER_THROW_MIN_SPEED:
 		return false
-	if jedi.force != null and not jedi.force.spend(VR_SABER_THROW_FORCE_COST):
+	if is_instance_valid(jedi.force) and not jedi.force.spend(VR_SABER_THROW_FORCE_COST):
 		return false
 	var dir: Vector3 = hand_vel_world.normalized()
 	var origin: Vector3 = saber.global_position + dir * 0.25
@@ -419,7 +422,7 @@ func get_vr_blade_sweep() -> Dictionary:
 
 
 func on_swept_bolt_hit(bolt: BlasterBolt, hit_pt: Vector3) -> String:
-	if bolt == null or saber == null or not saber.is_ignited:
+	if not is_instance_valid(bolt) or not is_instance_valid(saber) or not saber.is_ignited:
 		return "none"
 	var b := saber.get_blade_base()
 	var t := saber.get_blade_tip()
@@ -467,7 +470,7 @@ func _physics_process(delta: float) -> void:
 		and XRManager.is_vr_active()
 		and (dom_hand_collider.is_touching_surface or dom_hand_collider.penetration_dist > 0.002)
 	)
-	if (not is_two_handed) and (not dom_hand_blocked) and xr_origin != null and right_ctrl != null and right_ctrl.has_method("get_pose"):
+	if (not is_two_handed) and (not dom_hand_blocked) and is_instance_valid(xr_origin) and is_instance_valid(right_ctrl) and right_ctrl.has_method("get_pose"):
 		var pose: XRPose = right_ctrl.get_pose()
 		if pose != null and pose.has_tracking_data and (pose.linear_velocity.length_squared() > 0.0001 or pose.angular_velocity.length_squared() > 0.0001):
 			var ob := xr_origin.global_basis
@@ -477,10 +480,10 @@ func _physics_process(delta: float) -> void:
 			raw_base_vel = lin + ang.cross(base - right_ctrl.global_position)
 			used_pose = true
 
-	var tip_loc := xr_origin.to_local(tip) if xr_origin != null else tip
-	var base_loc := xr_origin.to_local(base) if xr_origin != null else base
+	var tip_loc := xr_origin.to_local(tip) if is_instance_valid(xr_origin) else tip
+	var base_loc := xr_origin.to_local(base) if is_instance_valid(xr_origin) else base
 	if not used_pose and delta > 0.0001:
-		var ob2 := xr_origin.global_basis if xr_origin != null else Basis.IDENTITY
+		var ob2 := xr_origin.global_basis if is_instance_valid(xr_origin) else Basis.IDENTITY
 		if _has_prev:
 			raw_tip_vel = ob2 * ((tip_loc - _prev_tip_local) / delta)
 			raw_base_vel = ob2 * ((base_loc - _prev_base_local) / delta)
@@ -580,18 +583,18 @@ func _compute_dom_peak_throw_vel_world() -> Vector3:
 		if lsq > best_lsq:
 			best_lsq = lsq
 			best_v = v
-	var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var ob: Basis = xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	return ob * best_v
 
 
 func _tick_belt_holster_and_recall(delta: float) -> void:
-	if right_ctrl == null or jedi == null or saber == null:
+	if not is_instance_valid(right_ctrl) or not is_instance_valid(jedi) or not is_instance_valid(saber):
 		return
 	var dom_grip_val: float = GameConfig.get_vr_action_analog("vr_saber_holster", _dom_ctrl_all_left, _dom_ctrl_all_right, hand_side)
 	var dom_grip: bool = dom_grip_val >= (GRIP_EXIT_THRESHOLD if _dom_grip_prev else GRIP_HOLD_THRESHOLD)
 	_dom_grip_held = dom_grip
-	var dom_loc: Vector3 = xr_origin.to_local(right_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else right_ctrl.position
-	var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var dom_loc: Vector3 = xr_origin.to_local(right_ctrl.global_position) if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else right_ctrl.position
+	var ob: Basis = xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	var hand_vel_w: Vector3 = Vector3.ZERO
 	if _has_prev_dom_hand and delta > 0.0001:
 		hand_vel_w = ob * ((dom_loc - _prev_dom_hand_local) / delta)
@@ -599,9 +602,9 @@ func _tick_belt_holster_and_recall(delta: float) -> void:
 	_has_prev_dom_hand = true
 	_record_dom_hand_sample(dom_loc, _sample_clock)
 
-	var head_p: Vector3 = xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_position + Vector3.UP * 1.62
-	var head_r: Vector3 = xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_basis.x
-	var head_fwd: Vector3 = (-xr_cam.global_basis.z).normalized() if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.get_facing_direction()
+	var head_p: Vector3 = xr_cam.global_position if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else jedi.global_position + Vector3.UP * 1.62
+	var head_r: Vector3 = xr_cam.global_basis.x if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else jedi.global_basis.x
+	var head_fwd: Vector3 = (-xr_cam.global_basis.z).normalized() if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else jedi.get_facing_direction()
 	var dom_sign: float = 1.0 if hand_side == "right" else -1.0
 	var dom_phys_busy: bool = false
 	if is_holstered:
@@ -672,7 +675,7 @@ func _find_physical_grab_handler() -> Node:
 
 
 func _update_two_hand_grip(delta: float) -> void:
-	if weapon_mount == null or right_ctrl == null or left_ctrl == null or saber == null:
+	if not is_instance_valid(weapon_mount) or not is_instance_valid(right_ctrl) or not is_instance_valid(left_ctrl) or not is_instance_valid(saber):
 		return
 	var dom_xf: Transform3D = get_resolved_dom_hand_transform()
 	var off_xf: Transform3D = get_resolved_off_hand_transform()
@@ -697,7 +700,7 @@ func _update_two_hand_grip(delta: float) -> void:
 		can_two = off_down and dist <= radius
 	_off_two_hand_prev = off_down
 	# Protect active off-hand Force states (Grab, Hold, Push Charge) & Direct Physical Grab from 2H hilt theft!
-	var force_busy: bool = jedi.force != null and (
+	var force_busy: bool = is_instance_valid(jedi) and is_instance_valid(jedi.force) and (
 		jedi.force.is_grabbing()
 		or jedi.force.is_holding()
 		or jedi.force.is_push_charging
@@ -805,7 +808,7 @@ func _tick_velocity_slash(delta: float) -> void:
 ## Synapse TK-to-Blade Impalement: pulling or whipping a Force-grabbed enemy directly onto an active ignited
 ## VR lightsaber blade resolves a clean lethal stab + 55 ms tactile haptic punch + focused plasma spark burst!
 func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vector3, blade_axis: Vector3) -> void:
-	if jedi == null or saber == null or not saber.is_ignited or not is_inside_tree():
+	if not is_instance_valid(jedi) or not is_instance_valid(saber) or not saber.is_ignited or not is_inside_tree():
 		return
 	var stale_ids: Array = []
 	for k in _impale_cooldowns.keys():
@@ -817,21 +820,25 @@ func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vec
 	for k in stale_ids:
 		_impale_cooldowns.erase(k)
 
-	var candidates: Array[CharacterBase] = []
-	if jedi.force != null:
-		if jedi.force.grabbed_target is CharacterBase:
-			var g_char := jedi.force.grabbed_target as CharacterBase
-			if is_instance_valid(g_char) and not g_char.is_dead and g_char.team != jedi.team:
+	var candidates: Array = []
+	if is_instance_valid(jedi.force):
+		var gt_raw: Variant = jedi.force.grabbed_target
+		if is_instance_valid(gt_raw) and gt_raw is CharacterBase:
+			var g_char := gt_raw as CharacterBase
+			if not g_char.is_dead and g_char.team != jedi.team:
 				candidates.append(g_char)
-		if jedi.force.held_trooper != null and is_instance_valid(jedi.force.held_trooper):
-			var h_char: CharacterBase = jedi.force.held_trooper
+		var ht_raw: Variant = jedi.force.held_trooper
+		if is_instance_valid(ht_raw) and ht_raw is CharacterBase:
+			var h_char := ht_raw as CharacterBase
 			if not h_char.is_dead and h_char.team != jedi.team and not candidates.has(h_char):
 				candidates.append(h_char)
 	var tree := get_tree()
 	if tree != null:
 		var blade_mid: Vector3 = (blade_base + blade_tip) * 0.5
-		for n in tree.get_nodes_in_group("character"):
-			var c := n as CharacterBase
+		for raw_n: Variant in tree.get_nodes_in_group("character"):
+			if not is_instance_valid(raw_n):
+				continue
+			var c := raw_n as CharacterBase
 			if c == null or c == jedi or c.is_dead or c.team == jedi.team or candidates.has(c):
 				continue
 			if not (c.is_force_grabbed or c.is_force_held or c.is_thrown()):
@@ -839,7 +846,12 @@ func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vec
 			if c.get_chest_position().distance_squared_to(blade_mid) <= 4.84:
 				candidates.append(c)
 
-	for c in candidates:
+	for raw_c: Variant in candidates:
+		if not is_instance_valid(raw_c):
+			continue
+		var c := raw_c as CharacterBase
+		if c == null or c.is_dead:
+			continue
 		var cid: int = c.get_instance_id()
 		if _impale_cooldowns.has(cid):
 			continue
@@ -852,11 +864,11 @@ func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vec
 		if contact_dist > IMPALE_HIT_RADIUS:
 			continue
 		var tgt_vel: Vector3 = c.velocity
-		if jedi.force != null and jedi.force.grabbed_target == c and jedi.force.has_method("get_grab_carried_velocity"):
+		if is_instance_valid(jedi.force) and jedi.force.grabbed_target == c and jedi.force.has_method("get_grab_carried_velocity"):
 			var carried: Vector3 = jedi.force.call("get_grab_carried_velocity") as Vector3
 			if carried.length_squared() > tgt_vel.length_squared():
 				tgt_vel = carried
-		elif jedi.force != null and jedi.force.held_trooper == c and jedi.force.is_hold_pulling:
+		elif is_instance_valid(jedi.force) and jedi.force.held_trooper == c and jedi.force.is_hold_pulling:
 			var pull_dir: Vector3 = (pb - pa).normalized() if contact_dist > 0.01 else -blade_axis
 			if tgt_vel.length() < 4.5:
 				tgt_vel = pull_dir * 4.5
@@ -865,8 +877,8 @@ func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vec
 		if rel_spd < IMPALE_MIN_REL_SPEED and not close_hold_impale:
 			continue
 		_impale_cooldowns[cid] = IMPALE_COOLDOWN_SEC
-		var was_tk_by_us: bool = jedi.force != null and (jedi.force.grabbed_target == c or jedi.force.held_trooper == c)
-		if jedi.force != null:
+		var was_tk_by_us: bool = is_instance_valid(jedi.force) and (jedi.force.grabbed_target == c or jedi.force.held_trooper == c)
+		if is_instance_valid(jedi.force):
 			if jedi.force.grabbed_target == c:
 				jedi.force.grab_release_with_velocity(blade_axis * 1.8)
 			elif jedi.force.held_trooper == c:
@@ -888,12 +900,12 @@ func _tick_tk_blade_impalement(delta: float, blade_base: Vector3, blade_tip: Vec
 ## Fallen Order VR melee/saber parry & block resolver (matches JediController.try_parry_or_block_melee contract).
 ## Returns "parry", "block", "guard_break", or "none".
 func try_parry_or_block_melee(attacker: Node, _damage: float, _knockback: Vector3 = Vector3.ZERO, is_saber: bool = false, is_unblockable: bool = false) -> String:
-	if jedi == null or saber == null or not saber.is_ignited or jedi.is_dead:
+	if not is_instance_valid(jedi) or not is_instance_valid(saber) or not saber.is_ignited or jedi.is_dead:
 		return "none"
 	if is_unblockable:
 		return "none"
 	var mid: Vector3 = jedi.global_position + Vector3.UP * 1.15
-	if attacker is Node3D and is_instance_valid(attacker):
+	if is_instance_valid(attacker) and attacker is Node3D:
 		mid = (mid + (attacker as Node3D).global_position + Vector3.UP * 1.15) * 0.5
 	var cp: Vector3 = _closest_point_on_segment(mid, saber.get_blade_base(), saber.get_blade_tip())
 	if cp.distance_to(mid) > 0.84:
@@ -934,23 +946,23 @@ func try_parry_or_block_melee(attacker: Node, _damage: float, _knockback: Vector
 				attacker.set("stun_timer", maxf(float(attacker.get("stun_timer")), 1.25))
 			if attacker.has_method("apply_posture_damage"):
 				attacker.call("apply_posture_damage", 65.0, jedi, cp)
-			if attacker is CharacterBody3D:
+			if is_instance_valid(attacker) and attacker is CharacterBody3D:
 				(attacker as CharacterBody3D).velocity += push_dir * 4.2
-			if attacker.has_method("get_hit_reaction_modifier"):
+			if is_instance_valid(attacker) and attacker.has_method("get_hit_reaction_modifier"):
 				var att_hrm: Variant = attacker.call("get_hit_reaction_modifier")
-				if att_hrm != null and is_instance_valid(att_hrm) and att_hrm.has_method("apply_hit_impulse"):
+				if is_instance_valid(att_hrm) and att_hrm.has_method("apply_hit_impulse"):
 					att_hrm.call("apply_hit_impulse", attacker, cp, push_dir * 5.0, push_dir, "parry_recoil", 60.0)
-			if attacker.has_method("_interrupt_actions"):
+			if is_instance_valid(attacker) and attacker.has_method("_interrupt_actions"):
 				attacker.call("_interrupt_actions")
 		if "_riposte_window_timer" in jedi:
 			jedi.set("_riposte_window_timer", JediController.RIPOSTE_WINDOW_TIME)
-		if "_riposte_target" in jedi and attacker is CharacterBase and is_instance_valid(attacker):
+		if "_riposte_target" in jedi and is_instance_valid(attacker) and attacker is CharacterBase:
 			jedi.set("_riposte_target", attacker as CharacterBase)
 		jedi.bolt_deflected.emit("perfect")
 		return "parry"
 	var guard_cost: float = 24.0 if is_saber else ForceSystem.BLOCK_BOLT_COST
 	var guard_held: bool = true
-	if jedi.force != null:
+	if is_instance_valid(jedi.force):
 		if jedi.force.has_method("consume_posture_or_guard"):
 			guard_held = jedi.force.call("consume_posture_or_guard", guard_cost, attacker, cp) == true
 		else:
@@ -1063,7 +1075,7 @@ static func compute_vr_aimed_deflect_dir(
 ## `tip_speed_or_vel` accepts either a Vector3 contact velocity or a scalar float speed.
 ## Returns "perfect", "block", "guard_break", or "none".
 func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_vel: Variant) -> String:
-	if bolt == null or jedi == null or saber == null or not saber.is_ignited:
+	if not is_instance_valid(bolt) or not is_instance_valid(jedi) or not is_instance_valid(saber) or not saber.is_ignited:
 		return "none"
 	if bolt.team == "jedi" or bolt.was_deflected:
 		return "none"
@@ -1107,7 +1119,7 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 	# Guard break fires at most once per bolt.
 	if bolt.has_meta("vr_gb"):
 		return "none"
-	if jedi.force != null and not jedi.force.consume_block_bolt():
+	if is_instance_valid(jedi.force) and not jedi.force.consume_block_bolt():
 		bolt.set_meta("vr_gb", true)
 		jedi.stun_timer = maxf(jedi.stun_timer, ForceSystem.GUARD_BREAK_STUN)
 		if _has_audio_stream("saber_guard_break"):
@@ -1150,10 +1162,10 @@ func _spawn_vr_deflect_vfx(hit_pt: Vector3, out_dir: Vector3, is_perfect: bool) 
 
 
 func _notify_network_vr_deflect(origin: Vector3, new_dir: Vector3, perfect: bool) -> void:
-	if not NetworkManager.is_online or multiplayer.is_server() or not is_inside_tree() or jedi == null or not jedi.is_locally_simulated():
+	if not NetworkManager.is_online or multiplayer.is_server() or not is_inside_tree() or not is_instance_valid(jedi) or not jedi.is_locally_simulated():
 		return
 	var lvl := get_tree().get_first_node_in_group("temple_level")
-	if lvl != null and lvl.has_method("request_vr_deflected_bolt"):
+	if is_instance_valid(lvl) and lvl.has_method("request_vr_deflected_bolt"):
 		lvl.call("request_vr_deflected_bolt", origin, new_dir, String(jedi.name), perfect)
 
 
@@ -1165,8 +1177,10 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 	var best_score := cos_cone
 	var tree := get_tree()
 	if tree != null:
-		for n in tree.get_nodes_in_group("trooper"):
-			var c := n as CharacterBase
+		for raw_n: Variant in tree.get_nodes_in_group("trooper"):
+			if not is_instance_valid(raw_n):
+				continue
+			var c := raw_n as CharacterBase
 			if c == null or c.is_dead or c.team == "jedi":
 				continue
 			var to := c.get_chest_position() - hit_pt
@@ -1183,12 +1197,15 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 					best_score = score
 					best_dir = nd
 		# Also magnetize cleanly onto explosive Power Cells when the VR player angles their blade at one!
-		for p in tree.get_nodes_in_group("physics_props"):
-			if p == null or not is_instance_valid(p) or p.get("is_explosive") != true:
+		for raw_p: Variant in tree.get_nodes_in_group("physics_props"):
+			if not is_instance_valid(raw_p) or not (raw_p is Node3D):
+				continue
+			var p := raw_p as Node3D
+			if p.get("is_explosive") != true:
 				continue
 			if p.get("has_exploded") == true:
 				continue
-			var p_pos := (p as Node3D).global_position + Vector3(0.0, 0.45, 0.0)
+			var p_pos := p.global_position + Vector3(0.0, 0.45, 0.0)
 			var to_p := p_pos - hit_pt
 			var lsq_p := to_p.length_squared()
 			if lsq_p < 0.36 or lsq_p > 3600.0:
@@ -1200,7 +1217,7 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 				best_dir = nd_p
 	if best_dir != Vector3.ZERO:
 		return phys_dir.lerp(best_dir, weight).normalized()
-	if weight >= 0.95 and bolt != null:
+	if weight >= 0.95 and is_instance_valid(bolt):
 		var cand := bolt.compute_perfect_return_dir(hit_pt)
 		if cand.dot(phys_dir) > cos_cone:
 			return cand

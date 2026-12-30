@@ -111,7 +111,7 @@ func cancel(body: CharacterBody3D = null) -> void:
 ## Set `allow_airborne = true` for airborne Jedi ledge-mantles (balconies & railed catwalks).
 ## Returns "vault", "climb" or "none".
 func try_start(body: CharacterBody3D, forward: Vector3, allow_hop: bool = true, allow_airborne: bool = false) -> String:
-	if body == null or _active:
+	if not is_instance_valid(body) or _active:
 		return "none"
 	if not allow_airborne and not body.is_on_floor():
 		return "none"
@@ -130,7 +130,7 @@ func try_start(body: CharacterBody3D, forward: Vector3, allow_hop: bool = true, 
 ## Returns {"type", "height", "top_y", "wall_dist", "wall_normal", "forward", "start", "mid", "end", "collider", "airborne"}.
 func probe(body: CharacterBody3D, forward: Vector3, allow_airborne: bool = false) -> Dictionary:
 	var none: Dictionary = {"type": "none", "height": 0.0}
-	if body == null or not body.is_inside_tree():
+	if not is_instance_valid(body) or not body.is_inside_tree():
 		return none
 	var grounded: bool = body.is_on_floor()
 	if not allow_airborne and not grounded:
@@ -418,6 +418,8 @@ func _find_top(space: PhysicsDirectSpaceState3D, at: Vector3, floor_y: float, ma
 
 
 func _begin(body: CharacterBody3D, info: Dictionary) -> void:
+	if not is_instance_valid(body):
+		return
 	_info = info.duplicate()
 	_body = body
 	_obstacle_collider = info.get("collider", null)

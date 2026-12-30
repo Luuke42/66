@@ -28,7 +28,7 @@ const DEFAULT_BOUNCE := 0.08
 const MAX_ACTIVE_RAGDOLLS_PC := 6
 const MAX_ACTIVE_RAGDOLLS_MOBILE := 3
 
-static var _active_ragdolls: Array[RagdollSystem] = []
+static var _active_ragdolls: Array = []
 
 ## 11-limb canonical rig chain for Order66Rig / clone_501st.
 const LIMB_SPECS := [
@@ -106,7 +106,7 @@ class RecoverBlendModifier extends SkeletonModifier3D:
 		if not _blending:
 			return
 		var skel := get_skeleton()
-		if skel == null:
+		if not is_instance_valid(skel):
 			_blending = false
 			active = false
 			return
@@ -131,7 +131,7 @@ var _skeleton: Skeleton3D = null
 var _owner_char: Node3D = null
 var _simulator: PhysicalBoneSimulator3D = null
 var _recover_mod: RecoverBlendModifier = null
-var _bones: Array[PhysicalBone3D] = []
+var _bones: Array = []
 var _hips_pb: PhysicalBone3D = null
 var _spine_pb: PhysicalBone3D = null
 var _hips_idx: int = -1
@@ -152,7 +152,7 @@ func bind_skeleton(skel: Skeleton3D, owner_char: Node3D = null) -> bool:
 	is_permanent_dead = false
 	_bound_limb_specs.clear()
 	_disabled_bones.clear()
-	if _skeleton == null:
+	if not is_instance_valid(_skeleton):
 		return false
 
 	_hips_idx = _skeleton.find_bone("Hips")
@@ -257,8 +257,9 @@ func _clear_simulator() -> void:
 		_skeleton.skeleton_updated.disconnect(_on_skeleton_updated)
 	_has_posed_cache = false
 	_disabled_bones.clear()
-	for pb in _bones:
-		if pb != null and is_instance_valid(pb):
+	for raw_pb: Variant in _bones:
+		if is_instance_valid(raw_pb) and raw_pb is PhysicalBone3D:
+			var pb := raw_pb as PhysicalBone3D
 			pb.collision_layer = 0
 			pb.collision_mask = 0
 	_bones.clear()
@@ -279,20 +280,20 @@ func _clear_simulator() -> void:
 
 
 func _ensure_modifier_order() -> void:
-	if _skeleton == null:
+	if not is_instance_valid(_skeleton):
 		return
 	# Order: PhysicalBoneSimulator3D -> RagdollRecoverBlend -> RobeClothModifier (last).
-	if _simulator != null and _simulator.get_parent() == _skeleton:
+	if is_instance_valid(_simulator) and _simulator.get_parent() == _skeleton:
 		_skeleton.move_child(_simulator, 0)
-	if _recover_mod != null and _recover_mod.get_parent() == _skeleton:
+	if is_instance_valid(_recover_mod) and _recover_mod.get_parent() == _skeleton:
 		_skeleton.move_child(_recover_mod, 1)
 	for child in _skeleton.get_children():
-		if child is RobeClothModifier:
+		if is_instance_valid(child) and child is RobeClothModifier:
 			_skeleton.move_child(child, _skeleton.get_child_count() - 1)
 
 
 func _find_first_bone(candidates: Array) -> int:
-	if _skeleton == null:
+	if not is_instance_valid(_skeleton):
 		return -1
 	for c in candidates:
 		var idx := _skeleton.find_bone(str(c))
@@ -368,13 +369,14 @@ static func _basis_align_y(dir: Vector3) -> Basis:
 func _set_bones_collision(enabled: bool) -> void:
 	var layer := LAYER_RAGDOLL if enabled else 0
 	var mask := RAGDOLL_COLLISION_MASK if enabled else 0
-	for pb in _bones:
-		if pb != null and is_instance_valid(pb):
+	for raw_pb: Variant in _bones:
+		if is_instance_valid(raw_pb) and raw_pb is PhysicalBone3D:
+			var pb := raw_pb as PhysicalBone3D
 			var is_disabled := _disabled_bones.has(String(pb.bone_name))
 			pb.collision_layer = layer if (enabled and not is_disabled) else 0
 			pb.collision_mask = mask if (enabled and not is_disabled) else 0
 			for ch in pb.get_children():
-				if ch is CollisionShape3D:
+				if is_instance_valid(ch) and ch is CollisionShape3D:
 					(ch as CollisionShape3D).disabled = (not enabled) or is_disabled
 
 
@@ -388,7 +390,7 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 		return false
 	if not _ensure_simulator_built():
 		return false
-	if _simulator == null or _skeleton == null or _bones.is_empty() or not _simulator.is_inside_tree():
+	if not is_instance_valid(_simulator) or not is_instance_valid(_skeleton) or _bones.is_empty() or not _simulator.is_inside_tree():
 		return false
 
 	if _active:
@@ -397,23 +399,26 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 			apply_ragdoll_impulse(hit_impulse, hit_pos)
 		return true
 
-	if _recover_mod != null:
+	if is_instance_valid(_recover_mod):
 		_recover_mod.cancel()
 
 	# Prune stale refs and enforce active Jolt ragdoll budget by sleeping oldest dead corpses.
 	for i in range(_active_ragdolls.size() - 1, -1, -1):
-		if _active_ragdolls[i] == null or not is_instance_valid(_active_ragdolls[i]):
+		var raw_r: Variant = _active_ragdolls[i]
+		if not is_instance_valid(raw_r) or not (raw_r is RagdollSystem):
 			_active_ragdolls.remove_at(i)
 	var cap := MAX_ACTIVE_RAGDOLLS_MOBILE if XRManager.is_quest_standalone() else MAX_ACTIVE_RAGDOLLS_PC
 	while _active_ragdolls.size() >= cap:
 		var evicted := false
 		for i in _active_ragdolls.size():
-			var old := _active_ragdolls[i]
-			if old != self and is_instance_valid(old) and old.is_permanent_dead:
-				old._sleep_bodies()
-				_active_ragdolls.remove_at(i)
-				evicted = true
-				break
+			var raw_old: Variant = _active_ragdolls[i]
+			if raw_old != self and is_instance_valid(raw_old) and raw_old is RagdollSystem:
+				var old := raw_old as RagdollSystem
+				if old.is_permanent_dead:
+					old._sleep_bodies()
+					_active_ragdolls.remove_at(i)
+					evicted = true
+					break
 		if not evicted:
 			break
 	if not _active_ragdolls.has(self):
@@ -425,12 +430,12 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 	_set_bones_collision(true)
 
 	# Pause CharacterBase animation player & AnimationTree so they stop writing over the physics pose.
-	if _owner_char != null:
-		var at = _owner_char.get("anim_tree")
-		if at is AnimationTree and is_instance_valid(at):
+	if is_instance_valid(_owner_char):
+		var at: Variant = _owner_char.get("anim_tree")
+		if is_instance_valid(at) and at is AnimationTree:
 			(at as AnimationTree).active = false
-		var ap = _owner_char.get("anim_player")
-		if ap is AnimationPlayer and is_instance_valid(ap):
+		var ap: Variant = _owner_char.get("anim_player")
+		if is_instance_valid(ap) and ap is AnimationPlayer:
 			(ap as AnimationPlayer).pause()
 
 	_simulator.active = true
@@ -438,17 +443,20 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 		_simulator.physical_bones_start_simulation()
 	else:
 		var active_names: Array[StringName] = []
-		for pb in _bones:
-			if pb != null and is_instance_valid(pb) and not _disabled_bones.has(String(pb.bone_name)):
-				active_names.append(StringName(pb.bone_name))
+		for raw_pb: Variant in _bones:
+			if is_instance_valid(raw_pb) and raw_pb is PhysicalBone3D:
+				var pb := raw_pb as PhysicalBone3D
+				if not _disabled_bones.has(String(pb.bone_name)):
+					active_names.append(StringName(pb.bone_name))
 		if not active_names.is_empty():
 			_simulator.physical_bones_start_simulation(active_names)
 
 	var base_vel := initial_vel.limit_length(MAX_LAUNCH_SPEED)
 	var base_ang := initial_ang_vel.limit_length(8.5)
-	var hips_pos := _hips_pb.global_position if (_hips_pb != null and is_instance_valid(_hips_pb)) else (_owner_char.global_position + Vector3.UP * 0.95 if _owner_char != null else Vector3.ZERO)
-	for pb in _bones:
-		if pb != null and is_instance_valid(pb):
+	var hips_pos := _hips_pb.global_position if is_instance_valid(_hips_pb) else (_owner_char.global_position + Vector3.UP * 0.95 if is_instance_valid(_owner_char) else Vector3.ZERO)
+	for raw_pb: Variant in _bones:
+		if is_instance_valid(raw_pb) and raw_pb is PhysicalBone3D:
+			var pb := raw_pb as PhysicalBone3D
 			if _disabled_bones.has(String(pb.bone_name)):
 				continue
 			var rid := pb.get_rid()
@@ -467,7 +475,7 @@ func start_ragdoll(initial_vel: Vector3, hit_pos: Vector3 = Vector3.ZERO, hit_im
 		apply_ragdoll_impulse(impulse, hit_pos)
 	elif permanent_dead:
 		# Subtle limp slump impulse when killed in place with zero knockback.
-		var fwd := -_owner_char.global_basis.z if _owner_char != null else Vector3.FORWARD
+		var fwd := -_owner_char.global_basis.z if is_instance_valid(_owner_char) else Vector3.FORWARD
 		apply_ragdoll_impulse(-fwd * 32.0 + Vector3.UP * 8.0, hit_pos)
 
 	return true
@@ -478,11 +486,14 @@ func apply_ragdoll_impulse(world_impulse: Vector3, hit_pos: Vector3 = Vector3.ZE
 	if not _active or _bones.is_empty():
 		return
 	var clamped := world_impulse.limit_length(650.0)
-	var target_pb: PhysicalBone3D = _spine_pb if (_spine_pb != null and not _disabled_bones.has(String(_spine_pb.bone_name))) else _hips_pb
+	var target_pb: PhysicalBone3D = _spine_pb if (is_instance_valid(_spine_pb) and not _disabled_bones.has(String(_spine_pb.bone_name))) else _hips_pb
 	if hit_pos.length_squared() > 0.001:
 		var best_dist := INF
-		for pb in _bones:
-			if pb == null or not is_instance_valid(pb) or _disabled_bones.has(String(pb.bone_name)):
+		for raw_pb: Variant in _bones:
+			if not is_instance_valid(raw_pb) or not (raw_pb is PhysicalBone3D):
+				continue
+			var pb := raw_pb as PhysicalBone3D
+			if _disabled_bones.has(String(pb.bone_name)):
 				continue
 			var d := pb.global_position.distance_squared_to(hit_pos)
 			if d < best_dist:
@@ -545,16 +556,17 @@ func disable_severed_branch(cut_bone_name: String) -> void:
 	var saved_lin: Dictionary = {}
 	var saved_ang: Dictionary = {}
 	var keep_names: Array[StringName] = []
-	for pb in _bones:
-		if pb == null or not is_instance_valid(pb):
+	for raw_pb: Variant in _bones:
+		if not is_instance_valid(raw_pb) or not (raw_pb is PhysicalBone3D):
 			continue
+		var pb := raw_pb as PhysicalBone3D
 		var bname := String(pb.bone_name)
 		var rid := pb.get_rid()
 		if _disabled_bones.has(bname):
 			pb.collision_layer = 0
 			pb.collision_mask = 0
 			for ch in pb.get_children():
-				if ch is CollisionShape3D:
+				if is_instance_valid(ch) and ch is CollisionShape3D:
 					(ch as CollisionShape3D).disabled = true
 			if rid.is_valid():
 				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3.ZERO)
@@ -572,9 +584,10 @@ func disable_severed_branch(cut_bone_name: String) -> void:
 		_simulator.physical_bones_stop_simulation()
 		if not keep_names.is_empty():
 			_simulator.physical_bones_start_simulation(keep_names)
-			for pb in _bones:
-				if pb == null or not is_instance_valid(pb):
+			for raw_pb: Variant in _bones:
+				if not is_instance_valid(raw_pb) or not (raw_pb is PhysicalBone3D):
 					continue
+				var pb := raw_pb as PhysicalBone3D
 				var bname := String(pb.bone_name)
 				if _disabled_bones.has(bname):
 					continue
@@ -615,8 +628,11 @@ func apply_bowling_recoil(impulse: Vector3 = Vector3.ZERO, spin: Vector3 = Vecto
 		else:
 			add_spin = Vector3(0.0, 2.4, 0.0)
 	var clamped_imp := impulse.limit_length(240.0)
-	for pb in _bones:
-		if pb == null or not is_instance_valid(pb) or _disabled_bones.has(String(pb.bone_name)):
+	for raw_pb: Variant in _bones:
+		if not is_instance_valid(raw_pb) or not (raw_pb is PhysicalBone3D):
+			continue
+		var pb := raw_pb as PhysicalBone3D
+		if _disabled_bones.has(String(pb.bone_name)):
 			continue
 		var rid := pb.get_rid()
 		if not rid.is_valid():
@@ -647,8 +663,11 @@ func apply_wall_splat_response(wall_normal: Vector3, impact_speed: float = 12.0)
 	var spd_k := clampf(impact_speed / 20.0, 0.25, 1.4)
 	var spread_mag := lerpf(0.85, 2.35, clampf(spd_k, 0.0, 1.0))
 	var hips_p := get_hips_world_position()
-	for pb in _bones:
-		if pb == null or not is_instance_valid(pb) or _disabled_bones.has(String(pb.bone_name)):
+	for raw_pb: Variant in _bones:
+		if not is_instance_valid(raw_pb) or not (raw_pb is PhysicalBone3D):
+			continue
+		var pb := raw_pb as PhysicalBone3D
+		if _disabled_bones.has(String(pb.bone_name)):
 			continue
 		var rid := pb.get_rid()
 		if not rid.is_valid():
@@ -675,7 +694,7 @@ func apply_wall_splat_response(wall_normal: Vector3, impact_speed: float = 12.0)
 
 ## Exits a non-lethal thrown ragdoll and smoothly slerps back into the living animation pose.
 func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
-	if not _active or _simulator == null or _skeleton == null:
+	if not _active or not is_instance_valid(_simulator) or not is_instance_valid(_skeleton):
 		return
 	var start_rots: Array[Quaternion] = []
 	var bcount := _skeleton.get_bone_count()
@@ -698,26 +717,26 @@ func stop_ragdoll_with_blend(blend_sec: float = 0.35) -> void:
 	is_permanent_dead = false
 	_active_ragdolls.erase(self)
 
-	if _owner_char != null:
+	if is_instance_valid(_owner_char):
 		var resumed_tree := false
-		var at = _owner_char.get("anim_tree")
-		if at is AnimationTree and is_instance_valid(at):
+		var at: Variant = _owner_char.get("anim_tree")
+		if is_instance_valid(at) and at is AnimationTree:
 			(at as AnimationTree).active = true
 			resumed_tree = true
-		var ap = _owner_char.get("anim_player")
-		if not resumed_tree and ap is AnimationPlayer and is_instance_valid(ap):
+		var ap: Variant = _owner_char.get("anim_player")
+		if not resumed_tree and is_instance_valid(ap) and ap is AnimationPlayer:
 			var player := ap as AnimationPlayer
 			if player.assigned_animation != "":
 				player.play()
 
-	if _recover_mod != null:
+	if is_instance_valid(_recover_mod):
 		_recover_mod.begin_blend(start_rots, _hips_idx, start_hips, blend_sec)
 
 
 func _sleep_bodies() -> void:
-	for pb in _bones:
-		if pb != null and is_instance_valid(pb):
-			var rid := pb.get_rid()
+	for raw_pb: Variant in _bones:
+		if is_instance_valid(raw_pb) and raw_pb is PhysicalBone3D:
+			var rid := (raw_pb as PhysicalBone3D).get_rid()
 			if rid.is_valid():
 				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_SLEEPING, true)
 

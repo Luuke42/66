@@ -172,8 +172,8 @@ var _base_moon_energy: float = 0.92
 const DYNAMIC_COVER_MAX_DISP_SQ := 1.44 # 1.2 m displacement invalidates dynamic prop cover
 const DYNAMIC_COVER_MIN_UP_DOT := 0.81915 # cos(35 deg) tilt invalidates dynamic prop cover
 
-var _jedi_nodes: Array[Node3D] = []
-var _trooper_nodes: Array[Node3D] = []
+var _jedi_nodes: Array = []
+var _trooper_nodes: Array = []
 var _cover_anchors: Array[Vector3] = []
 var _dynamic_cover_anchors: Array[Dictionary] = []
 var _tactical_barricade_count: int = 0
@@ -245,7 +245,7 @@ var _jedi_ai_script: Script
 var _trooper_ai_script: Script
 var _laat_script: Script = null
 var _laat_root: Node3D = null
-var _active_laats: Array[Node3D] = []
+var _active_laats: Array = []
 var _pending_laat_manifest: Array[Dictionary] = []
 var _laat_wave_timer: float = LAAT_WAVE_INTERVAL_SEC
 var _laat_lz_cursor: int = 0
@@ -258,7 +258,7 @@ var force_laat_wave_in_headless: bool = false
 var force_opening_laat_in_headless: bool = false
 var _debug_jedi_actor: Node3D = null
 var _debug_trooper_actor: Node3D = null
-var _explore_spawned_units: Array[Node3D] = []
+var _explore_spawned_units: Array = []
 var _explore_spawn_uid: int = 0
 var _explore_infinite_hp: bool = true
 var _last_match_jedi_spawn_ids: Array[String] = []
@@ -274,9 +274,9 @@ var _intro_t: float = 0.0
 var _intro_duration: float = 2.8
 var _slowmo_active: bool = false
 var _v1280_root: Node3D = null
-var _v1280_chandeliers: Array[Node3D] = []
-var _v1280_blast_doors: Array[Node3D] = []
-var _v1280_power_cells: Array[Node3D] = []
+var _v1280_chandeliers: Array = []
+var _v1280_blast_doors: Array = []
+var _v1280_power_cells: Array = []
 var _v1280_barricade_count: int = 0
 var _v1280_scorch_decal_count: int = 0
 var _v1280_tree_count: int = 0
@@ -523,13 +523,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			or event.is_action_pressed("jedi_jump") or event.is_action_pressed("jedi_light_attack") \
 			or (event is InputEventMouseButton and (event as InputEventMouseButton).pressed):
 			_stop_cinematic_intro()
-			if get_viewport() != null:
-				get_viewport().set_input_as_handled()
+			var _vp := get_viewport()
+			if is_inside_tree() and _vp != null:
+				_vp.set_input_as_handled()
 			return
 	if GameConfig.is_sandbox_mode() and not GameConfig.gameplay_input_blocked and event.is_action_pressed("debug_swap_team"):
 		debug_toggle_player_team()
-		if get_viewport() != null:
-			get_viewport().set_input_as_handled()
+		var _vp2 := get_viewport()
+		if is_inside_tree() and _vp2 != null:
+			_vp2.set_input_as_handled()
 
 
 func _process(delta: float) -> void:
@@ -571,14 +573,17 @@ func is_position_in_laat_landing_zone(pos: Vector3) -> bool:
 	if pos.x >= 42.0 and pos.z >= 46.0:
 		return true
 	# Active descending / unloading LAAT drop-zone safety radius on the Terrace
-	for ship in _active_laats:
-		if not is_instance_valid(ship):
+	for raw_ship: Variant in _active_laats:
+		if not is_instance_valid(raw_ship):
+			continue
+		var ship := raw_ship as Node3D
+		if ship == null:
 			continue
 		var ph := int(ship.call("get_phase")) if ship.has_method("get_phase") else 0
 		if ph >= 1 and ph <= 3:
-			var sp := ship.global_position
-			var dx := pos.x - sp.x
-			var dz := pos.z - sp.z
+			var sp: Vector3 = ship.global_position
+			var dx: float = pos.x - sp.x
+			var dz: float = pos.z - sp.z
 			if dx * dx + dz * dz <= 10.5 * 10.5 and pos.z >= 42.0:
 				return true
 	return false
@@ -1173,28 +1178,41 @@ func _on_game_settings_changed() -> void:
 
 
 func _get_cached_char_meshes(node: Node3D) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	if not is_instance_valid(node):
+		return out
 	var id := node.get_instance_id()
 	if _char_mesh_cache.has(id):
-		var cached: Array[MeshInstance3D] = _char_mesh_cache[id]
-		var all_valid := true
-		for mi in cached:
-			if not is_instance_valid(mi):
-				all_valid = false
-				break
-		if all_valid:
-			return cached
-	var list: Array[MeshInstance3D] = []
+		var cached_raw: Variant = _char_mesh_cache[id]
+		if cached_raw is Array:
+			var all_valid := true
+			for raw_mi: Variant in (cached_raw as Array):
+				if not is_instance_valid(raw_mi):
+					all_valid = false
+					break
+				var mi := raw_mi as MeshInstance3D
+				if mi != null:
+					out.append(mi)
+			if all_valid:
+				return out
+			out.clear()
+	var raw_list: Array = []
 	var vr: Node = node.get_node_or_null("VisualRoot")
-	if vr != null:
-		for child in vr.find_children("*", "MeshInstance3D", true, false):
-			var mi := child as MeshInstance3D
+	if is_instance_valid(vr):
+		for raw_child: Variant in vr.find_children("*", "MeshInstance3D", true, false):
+			if not is_instance_valid(raw_child):
+				continue
+			var mi := raw_child as MeshInstance3D
 			if mi != null:
-				list.append(mi)
-	_char_mesh_cache[id] = list
-	return list
+				raw_list.append(mi)
+				out.append(mi)
+	_char_mesh_cache[id] = raw_list
+	return out
 
 
 func _set_char_shadow_mode(node: Node3D, mode: GeometryInstance3D.ShadowCastingSetting) -> void:
+	if not is_instance_valid(node):
+		return
 	for mi in _get_cached_char_meshes(node):
 		if is_instance_valid(mi) and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY and mi.cast_shadow != mode:
 			mi.cast_shadow = mode
@@ -1202,7 +1220,7 @@ func _set_char_shadow_mode(node: Node3D, mode: GeometryInstance3D.ShadowCastingS
 
 func _update_character_shadow_culling() -> void:
 	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
-	if cam == null:
+	if not is_instance_valid(cam):
 		return
 	var cam_pos := cam.global_position
 	var mobile := _is_quest_mobile or GameConfig.is_mobile_renderer()
@@ -1211,8 +1229,11 @@ func _update_character_shadow_culling() -> void:
 	var max_shadow_troopers := 3 if (mobile or preset == "Performance") else 6
 
 	# Distance-cull hero spotlight shadows
-	for sp in _hero_spots:
-		if is_instance_valid(sp):
+	for raw_sp: Variant in _hero_spots:
+		if not is_instance_valid(raw_sp):
+			continue
+		var sp := raw_sp as SpotLight3D
+		if sp != null:
 			var want_spot_shadow := (not mobile and preset != "Performance" and sp.global_position.distance_squared_to(cam_pos) <= 38.0 * 38.0)
 			if sp.shadow_enabled != want_spot_shadow:
 				sp.shadow_enabled = want_spot_shadow
@@ -1224,8 +1245,11 @@ func _update_character_shadow_culling() -> void:
 
 	# Jedi shadows (living Jedi within 16m + player)
 	var jedi_d2 := 16.0 * 16.0
-	for j in _jedi_nodes:
-		if not is_instance_valid(j):
+	for raw_j: Variant in _jedi_nodes:
+		if not is_instance_valid(raw_j):
+			continue
+		var j := raw_j as Node3D
+		if j == null:
 			continue
 		var is_p := (j == _player_node)
 		var mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (is_p or j.global_position.distance_squared_to(cam_pos) <= jedi_d2) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1234,10 +1258,15 @@ func _update_character_shadow_culling() -> void:
 	# 501st Trooper Crowd Director: hard shadow cap + 3-tier LOD + AI flashlight budget
 	var trooper_entries: Array[Dictionary] = []
 	var flashlight_entries: Array[Dictionary] = []
-	for t in _trooper_nodes:
-		if not is_instance_valid(t):
+	for raw_t: Variant in _trooper_nodes:
+		if not is_instance_valid(raw_t):
+			continue
+		var t := raw_t as Node3D
+		if t == null:
 			continue
 		var d2 := t.global_position.distance_squared_to(cam_pos)
+		if is_nan(d2) or is_inf(d2):
+			continue
 		if t == _player_node:
 			_set_char_shadow_mode(t, GeometryInstance3D.SHADOW_CASTING_SETTING_ON)
 			if t.has_method("set_perf_lod_tier"):
@@ -1260,12 +1289,15 @@ func _update_character_shadow_culling() -> void:
 	trooper_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
 	for i in trooper_entries.size():
 		var e: Dictionary = trooper_entries[i]
+		var en_raw: Variant = e["node"]
+		if not is_instance_valid(en_raw):
+			continue
 		var cast := (i < max_shadow_troopers) and (float(e["d2"]) <= max_d2)
-		_set_char_shadow_mode(e["node"] as Node3D, GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		_set_char_shadow_mode(en_raw as Node3D, GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	var ai_flashlight_cap: int = MAX_AI_FLASHLIGHTS
 	var tsys: Node = get_tactical_system()
-	if tsys != null and is_instance_valid(tsys):
+	if is_instance_valid(tsys):
 		var blackout_active: bool = false
 		if tsys.has_method("is_blackout_active") and (tsys.call("is_blackout_active") == true):
 			blackout_active = true
@@ -1278,7 +1310,10 @@ func _update_character_shadow_culling() -> void:
 
 	flashlight_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
 	for i in flashlight_entries.size():
-		var tn := flashlight_entries[i]["node"] as Node3D
+		var fn_raw: Variant = flashlight_entries[i]["node"]
+		if not is_instance_valid(fn_raw):
+			continue
+		var tn := fn_raw as Node3D
 		if tn != null and tn.has_method("set_ai_flashlight_budget_allowed"):
 			tn.call("set_ai_flashlight_budget_allowed", i < ai_flashlight_cap)
 
@@ -1912,9 +1947,9 @@ func _populate_patrol_waypoints() -> void:
 		{"zone": "grand_hall", "pos": Vector3(8.5, 0.0, -14.0)},
 		{"zone": "grand_hall", "pos": Vector3(0.0, 0.4, -26.0)},
 		{"zone": "archives", "pos": Vector3(24.5, 0.0, 0.0)},
-		{"zone": "archives", "pos": Vector3(31.5, 0.0, 5.2)},
-		{"zone": "archives", "pos": Vector3(38.0, 0.0, -3.5)},
-		{"zone": "archives", "pos": Vector3(44.0, 0.0, 3.5)},
+		{"zone": "archives", "pos": Vector3(31.5, 0.0, 7.6)},
+		{"zone": "archives", "pos": Vector3(38.0, 0.0, -7.6)},
+		{"zone": "archives", "pos": Vector3(44.0, 0.0, 2.8)},
 		{"zone": "map_room", "pos": Vector3(-26.0, 0.0, -4.0)},
 		{"zone": "map_room", "pos": Vector3(-34.0, 0.0, 8.5)},
 		{"zone": "map_room", "pos": Vector3(-42.5, 0.0, 0.0)},
@@ -2677,8 +2712,11 @@ func _animate_fires() -> void:
 		return
 	var t := _holomap_time
 	for entry in _fire_lights:
-		var fl := entry["light"] as OmniLight3D
-		if fl == null or not is_instance_valid(fl):
+		var fl_raw: Variant = entry["light"]
+		if not is_instance_valid(fl_raw):
+			continue
+		var fl := fl_raw as OmniLight3D
+		if fl == null:
 			continue
 		var ph := float(entry["phase"])
 		var spd := float(entry["speed"])
@@ -2953,10 +2991,15 @@ func _spawn_sparking_cables() -> void:
 func set_sparking_cables_override(mode: String) -> void:
 	_sparking_cables_override = mode
 	for entry in _sparking_cables:
-		var arc_light := entry["light"] as OmniLight3D
-		var arc_core := entry["core"] as MeshInstance3D
-		var shower := entry["shower"] as GPUParticles3D
-		if not is_instance_valid(arc_light) or not is_instance_valid(arc_core):
+		var al_raw: Variant = entry["light"]
+		var ac_raw: Variant = entry["core"]
+		var sh_raw: Variant = entry["shower"]
+		if not is_instance_valid(al_raw) or not is_instance_valid(ac_raw):
+			continue
+		var arc_light := al_raw as OmniLight3D
+		var arc_core := ac_raw as MeshInstance3D
+		var shower: GPUParticles3D = sh_raw as GPUParticles3D if is_instance_valid(sh_raw) else null
+		if arc_light == null or arc_core == null:
 			continue
 		if mode == "off":
 			arc_light.light_energy = 0.0
@@ -2980,28 +3023,40 @@ func _animate_sparking_cables(delta: float) -> void:
 		return
 	if _sparking_cables_override == "spark":
 		for entry in _sparking_cables:
-			var arc_light := entry["light"] as OmniLight3D
-			var arc_core := entry["core"] as MeshInstance3D
-			var shower := entry["shower"] as GPUParticles3D
-			if is_instance_valid(arc_light):
-				arc_light.visible = true
-				arc_light.light_energy = float(entry["peak_energy"])
-			if is_instance_valid(arc_core):
-				arc_core.visible = true
-			if shower != null and is_instance_valid(shower) and not shower.emitting:
-				shower.restart()
-				shower.emitting = true
+			var al_raw: Variant = entry["light"]
+			var ac_raw: Variant = entry["core"]
+			var sh_raw: Variant = entry["shower"]
+			if is_instance_valid(al_raw):
+				var arc_light := al_raw as OmniLight3D
+				if arc_light != null:
+					arc_light.visible = true
+					arc_light.light_energy = float(entry["peak_energy"])
+			if is_instance_valid(ac_raw):
+				var arc_core := ac_raw as MeshInstance3D
+				if arc_core != null:
+					arc_core.visible = true
+			if is_instance_valid(sh_raw):
+				var shower := sh_raw as GPUParticles3D
+				if shower != null and not shower.emitting:
+					shower.restart()
+					shower.emitting = true
 		return
 
 	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
 	var headless := DisplayServer.get_name() == "headless"
 	var t := _holomap_time
 	for entry in _sparking_cables:
-		var arc_light := entry["light"] as OmniLight3D
-		var arc_core := entry["core"] as MeshInstance3D
-		var shower := entry["shower"] as GPUParticles3D
-		var cable_node := entry["node"] as Node3D
-		if not is_instance_valid(arc_light) or not is_instance_valid(arc_core) or not is_instance_valid(cable_node):
+		var al_raw: Variant = entry["light"]
+		var ac_raw: Variant = entry["core"]
+		var sh_raw: Variant = entry["shower"]
+		var cn_raw: Variant = entry["node"]
+		if not is_instance_valid(al_raw) or not is_instance_valid(ac_raw) or not is_instance_valid(cn_raw):
+			continue
+		var arc_light := al_raw as OmniLight3D
+		var arc_core := ac_raw as MeshInstance3D
+		var shower: GPUParticles3D = sh_raw as GPUParticles3D if is_instance_valid(sh_raw) else null
+		var cable_node := cn_raw as Node3D
+		if arc_light == null or arc_core == null or cable_node == null:
 			continue
 		var timer := float(entry["timer"]) - delta
 		if str(entry["state"]) == "dark":
@@ -3250,15 +3305,15 @@ func _setup_acoustic_zones() -> void:
 	if zone_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.12, "uniformity": 0.05},
-		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.10, "uniformity": 0.04},
-		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.12, "uniformity": 0.05},
-		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.09, "uniformity": 0.04},
-		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.06, "uniformity": 0.02},
-		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.10, "uniformity": 0.04},
-		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.10, "uniformity": 0.04},
-		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.13, "uniformity": 0.05},
-		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.12, "uniformity": 0.05},
+		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.035, "uniformity": 0.015},
+		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.035, "uniformity": 0.015},
+		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.04, "uniformity": 0.015},
+		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.04, "uniformity": 0.015},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.025, "uniformity": 0.01},
+		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.04, "uniformity": 0.015},
+		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.04, "uniformity": 0.015},
+		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.045, "uniformity": 0.015},
+		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.04, "uniformity": 0.015},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -3300,18 +3355,12 @@ func _tick_distant_siege_audio(delta: float) -> void:
 	]
 	var anchor: Vector3 = wing_anchors[_rng.randi() % wing_anchors.size()]
 	var roll := _rng.randf()
-	if roll < 0.55:
-		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-21.5, -18.0))
-		var tree := get_tree()
-		if tree != null:
-			tree.create_timer(0.22).timeout.connect(func():
-				if is_instance_valid(self):
-					AudioManager.play_distant_siege_echo("blaster_dc15s", anchor + Vector3(1.5, 0.0, -1.0), -20.5)
-			)
-	elif roll < 0.80:
-		AudioManager.play_distant_siege_echo("force_push_release", anchor, -19.5)
+	if roll < 0.35:
+		AudioManager.play_distant_siege_echo("blaster_dc15s", anchor, _rng.randf_range(-30.0, -26.5))
+	elif roll < 0.72:
+		AudioManager.play_distant_siege_echo("force_push_release", anchor, -24.5)
 	else:
-		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -20.5)
+		AudioManager.play_distant_siege_echo("blaster_deflect", anchor, -26.0)
 
 
 func _tick_astromech_audio(delta: float) -> void:
@@ -3459,15 +3508,16 @@ func _spawn_coruscant_traffic_lanes() -> void:
 	_v1380_hero_traffic.clear()
 	var xj6_packed := load(XJ6_SPEEDER_GLB_PATH) as PackedScene if ResourceLoader.exists(XJ6_SPEEDER_GLB_PATH) else null
 	var laat_escort_packed := load(LAAT_ESCORT_GLB_PATH) as PackedScene if ResourceLoader.exists(LAAT_ESCORT_GLB_PATH) else null
+	# Strictly OUTSIDE the Temple interior footprint (X=[-80..+130], Z=[-65..+42], Y<28) so ZERO speeders clip indoors!
 	var hero_specs := [
-		{"kind": "xj6", "cx": 0.0, "cz": 52.0, "rx": 86.0, "rz": 56.0, "y": 11.5, "ang": 0.35, "spd": 0.24, "scale": 1.05},
-		{"kind": "xj6", "cx": 0.0, "cz": 56.0, "rx": 98.0, "rz": 64.0, "y": 17.0, "ang": 2.15, "spd": -0.21, "scale": 1.05},
-		{"kind": "xj6", "cx": 0.0, "cz": -18.0, "rx": 108.0, "rz": 74.0, "y": 14.5, "ang": 1.15, "spd": 0.19, "scale": 1.05},
-		{"kind": "xj6", "cx": 64.0, "cz": 10.0, "rx": 78.0, "rz": 66.0, "y": 9.0, "ang": 4.20, "spd": -0.22, "scale": 1.05},
-		{"kind": "xj6", "cx": -12.0, "cz": 38.0, "rx": 118.0, "rz": 84.0, "y": 23.0, "ang": 3.40, "spd": 0.17, "scale": 1.05},
-		{"kind": "xj6", "cx": 18.0, "cz": 44.0, "rx": 92.0, "rz": 60.0, "y": 6.5, "ang": 5.30, "spd": -0.25, "scale": 1.05},
-		{"kind": "laat_escort", "cx": 8.0, "cz": 64.0, "rx": 74.0, "rz": 42.0, "y": 21.5, "ang": 0.80, "spd": 0.13, "scale": 0.92},
-		{"kind": "laat_escort", "cx": -8.0, "cz": 70.0, "rx": 90.0, "rz": 48.0, "y": 27.5, "ang": 3.90, "spd": -0.11, "scale": 0.92},
+		{"kind": "xj6", "cx": 0.0, "cz": 122.0, "rx": 110.0, "rz": 42.0, "y": 14.5, "ang": 0.35, "spd": 0.24, "scale": 1.05},
+		{"kind": "xj6", "cx": 0.0, "cz": 136.0, "rx": 135.0, "rz": 48.0, "y": 21.0, "ang": 2.15, "spd": -0.21, "scale": 1.05},
+		{"kind": "xj6", "cx": 0.0, "cz": -10.0, "rx": 168.0, "rz": 126.0, "y": 18.5, "ang": 1.15, "spd": 0.16, "scale": 1.05},
+		{"kind": "xj6", "cx": 15.0, "cz": 8.0, "rx": 185.0, "rz": 138.0, "y": 14.0, "ang": 4.20, "spd": -0.15, "scale": 1.05},
+		{"kind": "xj6", "cx": -12.0, "cz": 24.0, "rx": 196.0, "rz": 146.0, "y": 26.0, "ang": 3.40, "spd": 0.14, "scale": 1.05},
+		{"kind": "xj6", "cx": 0.0, "cz": 112.0, "rx": 96.0, "rz": 34.0, "y": 9.5, "ang": 5.30, "spd": -0.25, "scale": 1.05},
+		{"kind": "laat_escort", "cx": 0.0, "cz": 126.0, "rx": 88.0, "rz": 36.0, "y": 23.5, "ang": 0.80, "spd": 0.13, "scale": 0.92},
+		{"kind": "laat_escort", "cx": 0.0, "cz": 142.0, "rx": 112.0, "rz": 42.0, "y": 30.5, "ang": 3.90, "spd": -0.11, "scale": 0.92},
 	]
 	var max_hero := 4 if is_mob else hero_specs.size()
 	for hi in max_hero:
@@ -3492,8 +3542,11 @@ func _spawn_coruscant_traffic_lanes() -> void:
 
 func _animate_traffic(delta: float) -> void:
 	for h in _v1380_hero_traffic:
-		var hn := h.get("node", null) as Node3D
-		if hn == null or not is_instance_valid(hn):
+		var hn_raw: Variant = h.get("node", null)
+		if not is_instance_valid(hn_raw):
+			continue
+		var hn := hn_raw as Node3D
+		if hn == null:
 			continue
 		var hang := wrapf(float(h["ang"]) + float(h["spd"]) * delta, 0.0, TAU)
 		h["ang"] = hang
@@ -3718,16 +3771,20 @@ func _update_black_vault_atmosphere(delta: float) -> void:
 		_moon_light.light_energy = lerpf(_base_moon_energy, 0.0, _black_vault_blend)
 	var upper_scale := lerpf(1.0, 0.0, _black_vault_blend)
 	for entry in _upper_temple_lights:
-		var ul := entry["light"] as Light3D
-		if is_instance_valid(ul):
-			ul.light_energy = float(entry["base_energy"]) * upper_scale
+		var ul_raw: Variant = entry["light"]
+		if is_instance_valid(ul_raw):
+			var ul := ul_raw as Light3D
+			if ul != null:
+				ul.light_energy = float(entry["base_energy"]) * upper_scale
 	if _is_quest_mobile or GameConfig.is_mobile_renderer():
 		var show_upper := _black_vault_blend < 0.99
 		for zid in _zone_roots.keys():
 			if str(zid) != "black_vault":
-				var zn := _zone_roots[zid] as Node3D
-				if is_instance_valid(zn) and zn.visible != show_upper:
-					zn.visible = show_upper
+				var zn_raw: Variant = _zone_roots[zid]
+				if is_instance_valid(zn_raw):
+					var zn := zn_raw as Node3D
+					if zn != null and zn.visible != show_upper:
+						zn.visible = show_upper
 		if is_instance_valid(_venator_node) and _venator_node.visible != show_upper:
 			_venator_node.visible = show_upper
 		if is_instance_valid(_traffic_root) and _traffic_root.visible != show_upper:
@@ -3742,17 +3799,24 @@ func _update_mobile_arch_light_culling() -> void:
 		return
 	var ref_pos := cam.global_position
 	var scored: Array[Dictionary] = []
-	for l in _arch_lights:
-		if not is_instance_valid(l):
+	for raw_l: Variant in _arch_lights:
+		if not is_instance_valid(raw_l):
+			continue
+		var l := raw_l as OmniLight3D
+		if l == null:
 			continue
 		var d2 := l.global_position.distance_squared_to(ref_pos)
+		if is_nan(d2) or is_inf(d2):
+			continue
 		if d2 <= 34.0 * 34.0:
 			scored.append({"light": l, "d2": d2})
 		else:
 			l.visible = false
 	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) < float(b["d2"]))
 	for i in scored.size():
-		(scored[i]["light"] as OmniLight3D).visible = (i < 6)
+		var sl_raw: Variant = scored[i]["light"]
+		if is_instance_valid(sl_raw):
+			(sl_raw as OmniLight3D).visible = (i < 6)
 
 
 func _start_explore_mode() -> void:
@@ -4514,9 +4578,11 @@ func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
 
 	var assigned: Node3D = null
 	if _peer_assigned_actor.has(cid):
-		var existing := _peer_assigned_actor[cid] as Node3D
-		if is_instance_valid(existing) and _is_character_alive(existing):
-			assigned = existing
+		var ex_raw: Variant = _peer_assigned_actor[cid]
+		if is_instance_valid(ex_raw):
+			var existing := ex_raw as Node3D
+			if existing != null and _is_character_alive(existing):
+				assigned = existing
 
 	if assigned == null:
 		if pref_team == "jedi":
@@ -4597,9 +4663,9 @@ func _on_peer_arena_ready(cid: int, prefs: Dictionary) -> void:
 		"elapsed_time": MatchManager.elapsed_time,
 	}
 	var actors_arr: Array = []
-	for child in _actors_root.get_children():
-		if child is Node3D and is_instance_valid(child) and not child.is_queued_for_deletion():
-			actors_arr.append(_serialize_actor(child as Node3D))
+	for raw_child: Variant in _actors_root.get_children():
+		if is_instance_valid(raw_child) and raw_child is Node3D and not (raw_child as Node3D).is_queued_for_deletion():
+			actors_arr.append(_serialize_actor(raw_child as Node3D))
 	rpc_id(cid, "_rpc_receive_match_snapshot", match_state, actors_arr)
 
 
@@ -4619,9 +4685,12 @@ func _on_peer_left(left_peer_id: int) -> void:
 				arr[j]["peer_id"] = 0
 	if not _peer_assigned_actor.has(left_peer_id):
 		return
-	var unit := _peer_assigned_actor[left_peer_id] as Node3D
+	var unit_raw: Variant = _peer_assigned_actor[left_peer_id]
 	_peer_assigned_actor.erase(left_peer_id)
-	if unit == null or not is_instance_valid(unit) or unit.is_queued_for_deletion():
+	if not is_instance_valid(unit_raw):
+		return
+	var unit := unit_raw as Node3D
+	if unit == null or unit.is_queued_for_deletion():
 		return
 	unit.set("peer_id", 0)
 	unit.set("is_player_controlled", false)
@@ -4923,14 +4992,22 @@ func _sync_trooper_count_live() -> void:
 		var to_remove := current - desired
 		var ref_pos := _player_node.global_position if is_instance_valid(_player_node) else Vector3.ZERO
 		var candidates: Array[Dictionary] = []
-		for t in alive_troopers:
-			if t != _player_node and int(t.get("peer_id")) == 0 and is_instance_valid(t):
-				candidates.append({"node": t, "d2": t.global_position.distance_squared_to(ref_pos)})
+		for raw_t: Variant in alive_troopers:
+			if not is_instance_valid(raw_t):
+				continue
+			var t := raw_t as Node3D
+			if t != null and t != _player_node and int(t.get("peer_id")) == 0:
+				var d2 := t.global_position.distance_squared_to(ref_pos)
+				if not is_nan(d2) and not is_inf(d2):
+					candidates.append({"node": t, "d2": d2})
 		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d2"]) > float(b["d2"]))
 		var removed := 0
 		for i in mini(to_remove, candidates.size()):
-			var victim := candidates[i]["node"] as Node3D
-			if victim == null or not is_instance_valid(victim):
+			var v_raw: Variant = candidates[i]["node"]
+			if not is_instance_valid(v_raw):
+				continue
+			var victim := v_raw as Node3D
+			if victim == null:
 				continue
 			var vname := String(victim.name)
 			_trooper_nodes.erase(victim)
@@ -5116,9 +5193,9 @@ func _attach_ai(unit: Node3D, ai_script: Script, ai_node_name: String) -> Node:
 func _on_actor_died(actor: Node, _killer: Node) -> void:
 	if not NetworkManager.is_authority():
 		return
-	var pos := (actor as Node3D).global_position if (actor is Node3D and is_instance_valid(actor)) else Vector3.ZERO
+	var pos := (actor as Node3D).global_position if (is_instance_valid(actor) and actor is Node3D) else Vector3.ZERO
 	BattleDirectorScript.report_event("kill", pos)
-	if actor != null and is_instance_valid(actor) and actor.is_in_group("trooper"):
+	if is_instance_valid(actor) and actor.is_in_group("trooper"):
 		if actor.get_node_or_null("TrooperAI") == null:
 			# Human Clone Trooper death: also alert nearby 501st AI squadmates for regroup logic.
 			TrooperAI.notify_ally_killed(pos)
@@ -5459,8 +5536,8 @@ func _clear_active_laats() -> void:
 func _prune_active_laats() -> void:
 	var i := _active_laats.size() - 1
 	while i >= 0:
-		var s := _active_laats[i]
-		if s == null or not is_instance_valid(s) or s.is_queued_for_deletion():
+		var s: Variant = _active_laats[i]
+		if not is_instance_valid(s) or (s is Node and (s as Node).is_queued_for_deletion()):
 			_active_laats.remove_at(i)
 		i -= 1
 
@@ -5501,10 +5578,13 @@ func _tick_laat_system(delta: float) -> void:
 	if is_instance_valid(_laat_ride_ship) and not XRManager.is_vr_active() and DisplayServer.get_name() != "headless":
 		_update_laat_ride_camera(delta, false)
 	# Keep any boarded opening-sortie troopers cleanly inside their flying gunship cabin.
-	for ship in _active_laats:
-		if not is_instance_valid(ship):
+	for raw_ship: Variant in _active_laats:
+		if not is_instance_valid(raw_ship):
 			continue
-		var sid := ship.get_instance_id()
+		var ship := raw_ship as Node3D
+		if ship == null:
+			continue
+		var sid: int = ship.get_instance_id()
 		if _laat_boarded_troopers.has(sid):
 			var arr: Array = _laat_boarded_troopers[sid]
 			for idx in arr.size():
@@ -5821,13 +5901,13 @@ func _spawn_volumetric_god_rays() -> void:
 		return
 	# Carefully placed angled cathedral shafts avoiding the pitch-black Black Vault!
 	var specs := [
-		# Grand Hall Clerestory Lancets (warm Coruscant siege twilight & firelight)
-		{"pos": Vector3(-13.5, 13.5, -18.0), "rot": Vector3(0.0, 0.0, -0.44), "r_top": 1.15, "r_bot": 3.4, "h": 17.5, "col": Color(0.95, 0.72, 0.44), "op": 0.145, "mobile": true},
-		{"pos": Vector3(13.5, 13.5, -18.0),  "rot": Vector3(0.0, 0.0, 0.44),  "r_top": 1.15, "r_bot": 3.4, "h": 17.5, "col": Color(0.86, 0.76, 0.62), "op": 0.13,  "mobile": false},
-		{"pos": Vector3(-13.5, 13.5, 0.0),   "rot": Vector3(0.0, 0.0, -0.44), "r_top": 1.25, "r_bot": 3.7, "h": 18.0, "col": Color(0.98, 0.68, 0.40), "op": 0.155, "mobile": true},
-		{"pos": Vector3(13.5, 13.5, 0.0),    "rot": Vector3(0.0, 0.0, 0.44),  "r_top": 1.25, "r_bot": 3.7, "h": 18.0, "col": Color(0.76, 0.80, 0.94), "op": 0.125, "mobile": false},
-		{"pos": Vector3(-13.5, 13.5, 18.0),  "rot": Vector3(0.0, 0.0, -0.42), "r_top": 1.2,  "r_bot": 3.5, "h": 17.5, "col": Color(1.00, 0.62, 0.32), "op": 0.15,  "mobile": false},
-		{"pos": Vector3(13.5, 13.5, 18.0),   "rot": Vector3(0.0, 0.0, 0.42),  "r_top": 1.2,  "r_bot": 3.5, "h": 17.5, "col": Color(0.92, 0.66, 0.38), "op": 0.14,  "mobile": false},
+		# Grand Hall Clerestory Lancets (warm Coruscant siege twilight slanting INWARD into the central nave, clear of 2nd-floor decks!)
+		{"pos": Vector3(-11.8, 14.5, -18.0), "rot": Vector3(0.0, 0.0,  0.42), "r_top": 1.15, "r_bot": 3.4, "h": 17.5, "col": Color(0.95, 0.72, 0.44), "op": 0.145, "mobile": true},
+		{"pos": Vector3( 11.8, 14.5, -18.0), "rot": Vector3(0.0, 0.0, -0.42), "r_top": 1.15, "r_bot": 3.4, "h": 17.5, "col": Color(0.86, 0.76, 0.62), "op": 0.13,  "mobile": false},
+		{"pos": Vector3(-11.8, 14.5,   0.0), "rot": Vector3(0.0, 0.0,  0.42), "r_top": 1.25, "r_bot": 3.7, "h": 18.0, "col": Color(0.98, 0.68, 0.40), "op": 0.155, "mobile": true},
+		{"pos": Vector3( 11.8, 14.5,   0.0), "rot": Vector3(0.0, 0.0, -0.42), "r_top": 1.25, "r_bot": 3.7, "h": 18.0, "col": Color(0.76, 0.80, 0.94), "op": 0.125, "mobile": false},
+		{"pos": Vector3(-11.8, 14.5,  18.0), "rot": Vector3(0.0, 0.0,  0.40), "r_top": 1.2,  "r_bot": 3.5, "h": 17.5, "col": Color(1.00, 0.62, 0.32), "op": 0.15,  "mobile": false},
+		{"pos": Vector3( 11.8, 14.5,  18.0), "rot": Vector3(0.0, 0.0, -0.40), "r_top": 1.2,  "r_bot": 3.5, "h": 17.5, "col": Color(0.92, 0.66, 0.38), "op": 0.14,  "mobile": false},
 		# High Council Chamber Spire Windows (cool silver-blue Coruscant moonlight)
 		{"pos": Vector3(0.0, 10.5, -55.0),   "rot": Vector3(0.46, 0.0, 0.0),  "r_top": 1.4,  "r_bot": 3.8, "h": 14.0, "col": Color(0.64, 0.78, 1.00), "op": 0.16,  "mobile": true},
 		{"pos": Vector3(-6.2, 10.2, -52.5),  "rot": Vector3(0.32, 0.0, -0.34),"r_top": 1.0,  "r_bot": 2.9, "h": 13.5, "col": Color(0.60, 0.75, 0.98), "op": 0.135, "mobile": false},
@@ -5972,14 +6052,14 @@ func _tick_knightfall_siege(delta: float) -> void:
 	var troopers_in := 0
 	var jedi_in := 0
 	if NetworkManager.is_authority():
-		for t in _trooper_nodes:
-			if _is_character_alive(t):
-				var dp := (t as Node3D).global_position - center
+		for raw_t: Variant in _trooper_nodes:
+			if is_instance_valid(raw_t) and _is_character_alive(raw_t as Node3D):
+				var dp := (raw_t as Node3D).global_position - center
 				if dp.x * dp.x + dp.z * dp.z <= r2 and absf(dp.y) <= 3.5:
 					troopers_in += 1
-		for j in _jedi_nodes:
-			if _is_character_alive(j):
-				var dpj := (j as Node3D).global_position - center
+		for raw_j: Variant in _jedi_nodes:
+			if is_instance_valid(raw_j) and _is_character_alive(raw_j as Node3D):
+				var dpj := (raw_j as Node3D).global_position - center
 				if dpj.x * dpj.x + dpj.z * dpj.z <= r2 and absf(dpj.y) <= 3.5:
 					jedi_in += 1
 		MatchManager.step_knightfall_capture(troopers_in, jedi_in, delta)
@@ -6715,8 +6795,11 @@ func _animate_v1280_atmosphere(delta: float) -> void:
 	var t := _holomap_time
 	# Shimmering aqua fountain caustics
 	for entry in _v1280_caustic_lights:
-		var cl := entry["light"] as OmniLight3D
-		if cl == null or not is_instance_valid(cl):
+		var cl_raw: Variant = entry["light"]
+		if not is_instance_valid(cl_raw):
+			continue
+		var cl := cl_raw as OmniLight3D
+		if cl == null:
 			continue
 		var ph := float(entry["phase"])
 		var bp: Vector3 = entry["base_pos"]
@@ -6725,8 +6808,11 @@ func _animate_v1280_atmosphere(delta: float) -> void:
 
 	# Sweeping Venator searchlights
 	for b in _v1280_venator_beams:
-		var piv := b["pivot"] as Node3D
-		if piv == null or not is_instance_valid(piv):
+		var piv_raw: Variant = b["pivot"]
+		if not is_instance_valid(piv_raw):
+			continue
+		var piv := piv_raw as Node3D
+		if piv == null:
 			continue
 		var ph := float(b["phase"])
 		var spd := float(b["speed"])
@@ -7210,16 +7296,16 @@ func _spawn_v1300_landmarks(is_battle: bool, headless: bool) -> void:
 	lm_root.name = "EpisodeIIILandmarks"
 	_v1300_root.add_child(lm_root)
 
-	# 1. 12 Sculpted Bronze Jedi Master Archive Busts framing every luminous cyan Archives alcove along the Grand Nave!
+	# 1. 12 Sculpted Bronze Jedi Master Archive Busts flanking the 6 holobook stack ends (Z=±8.65, keeping EVERY archway & promenade 100% open!)
 	var bust_path := "res://assets/environment/props/temple_archive_bust.glb"
 	var bust_packed: PackedScene = load(bust_path) as PackedScene if ResourceLoader.exists(bust_path) else null
-	var bust_xs := [25.5, 29.5, 33.5, 37.5, 41.5, 45.25]
+	var bust_xs := [27.5, 31.5, 35.5, 39.5, 43.5, 47.0]
 	var bust_idx := 0
 	for bx in bust_xs:
 		for side in [-1.0, 1.0]:
 			var body := StaticBody3D.new()
 			body.name = "ArchiveBronzeBust_%d" % bust_idx
-			body.position = Vector3(bx, 0.0, side * 6.15)
+			body.position = Vector3(bx, 0.0, side * 8.65)
 			body.rotation.y = 0.0 if side < 0.0 else PI
 			body.collision_layer = 1
 			body.collision_mask = 0
@@ -7437,8 +7523,11 @@ func _animate_v1300_living_temple(delta: float) -> void:
 
 	# 2. Flickering & short-circuiting Archive holo-shelves as Siege intensifies (steady in Explore!)
 	for entry in _v1300_archive_flicker_lights:
-		var fl := entry["light"] as OmniLight3D
-		if fl == null or not is_instance_valid(fl):
+		var fl_raw: Variant = entry["light"]
+		if not is_instance_valid(fl_raw):
+			continue
+		var fl := fl_raw as OmniLight3D
+		if fl == null:
 			continue
 		var ph := float(entry["phase"])
 		var base := float(entry["base_energy"])

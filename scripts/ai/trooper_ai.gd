@@ -256,6 +256,7 @@ var _has_patrol_goal: bool = false
 var _advance_goal: Vector3 = Vector3.ZERO
 var _stuck_ref: Vector3 = Vector3.ZERO
 var _stuck_t: float = 0.0
+var _stuck_streak: int = 0
 var _sidestep_t: float = 0.0
 var _sidestep_dir: Vector3 = Vector3.ZERO
 var _separation: Vector3 = Vector3.ZERO
@@ -566,7 +567,7 @@ func on_damaged(attacker: Node = null) -> void:
 	_under_fire_t = 4.0
 	_opening_hold_t = 0.0
 	_patrol_pause_t = 0.0
-	if attacker is Node3D and is_instance_valid(attacker) and str(attacker.get("team")) == "jedi" and not _is_dead(attacker):
+	if is_instance_valid(attacker) and attacker is Node3D and str(attacker.get("team")) == "jedi" and not _is_dead(attacker):
 		target = attacker as Node3D
 		last_known_pos = target.global_position
 		last_seen_time = _clock
@@ -593,7 +594,7 @@ func on_ally_hit_nearby(_ally_pos: Vector3, attacker: Node = null) -> void:
 	_cover_retry_t = 0.0
 	_under_fire_t = maxf(_under_fire_t, 2.8)
 	_opening_hold_t = 0.0
-	if target == null and attacker is Node3D and is_instance_valid(attacker) and str(attacker.get("team")) == "jedi" and not _is_dead(attacker):
+	if target == null and is_instance_valid(attacker) and attacker is Node3D and str(attacker.get("team")) == "jedi" and not _is_dead(attacker):
 		target = attacker as Node3D
 		last_known_pos = target.global_position
 		last_seen_time = _clock
@@ -843,12 +844,12 @@ func _refresh_actor_cache() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	for n in tree.get_nodes_in_group("jedi"):
-		if n is Node3D and not _is_dead(n):
-			_cached_jedi.append(n)
-	for n in tree.get_nodes_in_group("trooper"):
-		if n is Node3D and not _is_dead(n):
-			_cached_troopers.append(n)
+	for raw_n: Variant in tree.get_nodes_in_group("jedi"):
+		if is_instance_valid(raw_n) and raw_n is Node3D and not _is_dead(raw_n as Node):
+			_cached_jedi.append(raw_n as Node3D)
+	for raw_n: Variant in tree.get_nodes_in_group("trooper"):
+		if is_instance_valid(raw_n) and raw_n is Node3D and not _is_dead(raw_n as Node):
+			_cached_troopers.append(raw_n as Node3D)
 
 
 func _get_jedi() -> Array[Node3D]:
@@ -1180,8 +1181,8 @@ func _check_force_threats() -> bool:
 	# 0) Enemy or Force-reflected Thermal Detonator flush reaction!
 	if tree != null:
 		var flush_r2: float = GRENADE_FLUSH_THREAT_RADIUS * GRENADE_FLUSH_THREAT_RADIUS
-		for det_n in tree.get_nodes_in_group("thermal_detonators"):
-			if not (det_n is Node3D) or not is_instance_valid(det_n):
+		for det_n: Variant in tree.get_nodes_in_group("thermal_detonators"):
+			if not is_instance_valid(det_n) or not (det_n is Node3D):
 				continue
 			var det3: Node3D = det_n as Node3D
 			var det_team: String = str(det3.get("team"))
@@ -1239,11 +1240,11 @@ func _check_force_threats() -> bool:
 			var grabbing_ally: bool = false
 			if force_sys.has_method("is_grabbing") and bool(force_sys.call("is_grabbing")):
 				var gt: Variant = force_sys.get("grabbed_target")
-				if gt is Node and is_instance_valid(gt) and (gt as Node).is_in_group("trooper"):
+				if is_instance_valid(gt) and gt is Node and (gt as Node).is_in_group("trooper"):
 					grabbing_ally = true
 			elif force_sys.has_method("is_holding") and bool(force_sys.call("is_holding")):
 				var ht: Variant = force_sys.get("held_trooper")
-				if ht is Node and is_instance_valid(ht) and (ht as Node).is_in_group("trooper"):
+				if is_instance_valid(ht) and ht is Node and (ht as Node).is_in_group("trooper"):
 					grabbing_ally = true
 			if grabbing_ally and d < rescue_d and _has_los(j):
 				rescue_d = d
@@ -1251,9 +1252,11 @@ func _check_force_threats() -> bool:
 
 	# 3) Incoming Force-thrown / Force-grabbed PhysicsProp headed directly toward this clone!
 	if any_jedi_near and tree != null:
-		for p_node in tree.get_nodes_in_group("physics_prop"):
+		for p_node: Variant in tree.get_nodes_in_group("physics_prop"):
+			if not is_instance_valid(p_node):
+				continue
 			var prop := p_node as PhysicsProp
-			if prop == null or not is_instance_valid(prop):
+			if prop == null:
 				continue
 			if not prop.is_force_grabbed and prop.linear_velocity.length_squared() < 42.25:
 				continue
@@ -2062,8 +2065,8 @@ func _can_start_grenade_throw(dist: float) -> bool:
 	var tree: SceneTree = get_tree()
 	if tree != null:
 		var live_friendly_dets: int = 0
-		for dn in tree.get_nodes_in_group("thermal_detonators"):
-			if dn is Node3D and is_instance_valid(dn) and str(dn.get("team")) == "trooper":
+		for dn: Variant in tree.get_nodes_in_group("thermal_detonators"):
+			if is_instance_valid(dn) and dn is Node3D and str(dn.get("team")) == "trooper":
 				if (dn as Node3D).global_position.distance_to(target.global_position) <= 16.0:
 					live_friendly_dets += 1
 		if live_friendly_dets >= max_conc:
@@ -3066,17 +3069,23 @@ func _update_separation() -> void:
 func _update_stuck(delta: float) -> void:
 	if not _want_move or trooper.is_busy():
 		_stuck_t = 0.0
+		_stuck_streak = 0
 		_stuck_ref = trooper.global_position
 		return
 	_stuck_t += delta
-	if _stuck_t < 1.3:
+	if _stuck_t < 1.05:
 		return
 	var moved := trooper.global_position.distance_to(_stuck_ref)
 	_stuck_t = 0.0
 	_stuck_ref = trooper.global_position
 	if moved > 0.35:
+		_stuck_streak = 0
 		return
-	var fwd := -trooper.global_transform.basis.z
+	_stuck_streak += 1
+	_repath_t = 0.0
+	var fwd := _flat(-trooper.global_transform.basis.z)
+	if fwd == Vector3.ZERO:
+		fwd = Vector3.FORWARD
 	if _vault_cd <= 0.0:
 		var info: Dictionary = trooper.climb_vault.probe(trooper, fwd)
 		var ptype := str(info.get("type", "none"))
@@ -3084,11 +3093,35 @@ func _update_stuck(delta: float) -> void:
 		if ptype == "vault" or (ptype == "climb" and pheight <= 1.45):
 			if trooper.ai_vault_or_climb(fwd) != "none":
 				_vault_cd = 3.5
+				_stuck_streak = 0
 				return
-	var ang := _rng.randf_range(70.0, 130.0) * (1.0 if _rng.randf() < 0.5 else -1.0)
-	_sidestep_dir = fwd.rotated(Vector3.UP, deg_to_rad(ang)).normalized()
-	_sidestep_t = 0.9
+	# Pick a ray-verified clear detour direction (never sidestep blindly back into the same wall/shelf!)
+	var space := trooper.get_world_3d().direct_space_state
+	var from := trooper.global_position + Vector3.UP * 0.65
+	var excl: Array[RID] = [trooper.get_rid()]
+	var best_dir := Vector3.ZERO
+	var pref_sign := 1.0 if (_stuck_streak % 2 == 1) else -1.0
+	for deg_base in [65.0, 105.0, 145.0, 180.0]:
+		for sgn in [pref_sign, -pref_sign]:
+			var cand := fwd.rotated(Vector3.UP, deg_to_rad(deg_base * sgn)).normalized()
+			var q := PhysicsRayQueryParameters3D.create(from, from + cand * 2.0, LOS_MASK, excl)
+			if space.intersect_ray(q).is_empty():
+				best_dir = cand
+				break
+		if best_dir != Vector3.ZERO:
+			break
+	if best_dir == Vector3.ZERO:
+		var ang := _rng.randf_range(85.0, 155.0) * pref_sign
+		best_dir = fwd.rotated(Vector3.UP, deg_to_rad(ang)).normalized()
+	_sidestep_dir = best_dir
+	_sidestep_t = 0.95
 	_has_patrol_goal = false
+	# If stuck twice trying to reach a cover/flank spot, drop the bad spot and re-engage cleanly!
+	if _stuck_streak >= 2 and (state == State.SEEK_COVER or state == State.BOUND_COVER):
+		_cover_retry_t = 2.5
+		_release_bound_slot()
+		_set_state(State.ENGAGE if (target != null and is_instance_valid(target)) else State.PATROL)
+		_stuck_streak = 0
 
 
 ## Debug/HUD helper: current state name.

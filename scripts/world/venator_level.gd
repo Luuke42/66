@@ -100,8 +100,8 @@ var grand_hall_position: Vector3 = Vector3(0.0, 0.1, 0.0)
 var _venator_root: Node3D = null
 var _venator_tactical_sys: Node3D = null
 var _magcon_shield_mesh: MeshInstance3D = null
-var _reactor_core_lights: Array[OmniLight3D] = []
-var _alert_strobes: Array[SpotLight3D] = []
+var _reactor_core_lights: Array = []
+var _alert_strobes: Array = []
 var _bridge_holo_root: Node3D = null
 var _bridge_holo_mats: Array[ShaderMaterial] = []
 var _bridge_holo_spin_boost: float = 0.0
@@ -114,7 +114,7 @@ var _venator_escalation: float = 0.0
 var _space_bolts: Array[Dictionary] = []
 var _space_flaks: Array[Dictionary] = []
 var _space_fighters: Array[Dictionary] = []
-var _munificent_frigates: Array[Node3D] = []
+var _munificent_frigates: Array = []
 var _arc170_hangar_count: int = 0
 var _space_salvo_timer: float = 0.8
 var _space_flak_timer: float = 1.6
@@ -128,10 +128,10 @@ var _venator_battle_decal_count: int = 0
 var _venator_steam_count: int = 0
 
 # Package 4: Repulsorlift Columns & Eta-2 Standby Avionics
-var _repulsorlift_rings: Array[MeshInstance3D] = []
+var _repulsorlift_rings: Array = []
 var _repulsorlift_entries: Array[Dictionary] = []
 var _repulsorlift_active_count: int = 0
-var _eta2_cockpit_lights: Array[OmniLight3D] = []
+var _eta2_cockpit_lights: Array = []
 var _walkthrough_laat_count: int = 0
 
 
@@ -314,7 +314,7 @@ func _setup_level_atmosphere() -> void:
 	_base_env_vol_emission = env.volumetric_fog_emission_energy
 	_world_env.environment = env
 
-	if _moon_light != null:
+	if is_instance_valid(_moon_light):
 		_moon_light.light_color = Color(0.76, 0.87, 1.0)
 		_moon_light.light_energy = 0.72
 		_base_moon_energy = 0.72
@@ -701,9 +701,10 @@ func _spawn_venator_bridge_hologram(headless: bool) -> void:
 	_venator_root.add_child(holo_anchor)
 
 	# Bind hologram metadata onto the bolted holo-table StaticBody3D so direct melee saber slashes glitch it!
-	for p in _props_root.get_children():
-		if p is StaticBody3D and String(p.name).contains("venator_holo_bridge_table"):
-			p.set_meta("temple_holo_landmark", holo_anchor)
+	if is_instance_valid(_props_root):
+		for raw_p: Variant in _props_root.get_children():
+			if is_instance_valid(raw_p) and raw_p is StaticBody3D and String((raw_p as Node).name).contains("venator_holo_bridge_table"):
+				(raw_p as Node).set_meta("temple_holo_landmark", holo_anchor)
 
 	_bridge_holo_root = Node3D.new()
 	_bridge_holo_root.name = "HoloSpinRotor"
@@ -748,10 +749,13 @@ func _spawn_venator_bridge_hologram(headless: bool) -> void:
 				vinst.scale = Vector3.ONE * target_scale
 				vinst.position = Vector3(0.0, 0.14, 0.0)
 				vinst.rotation_degrees = Vector3(8.0, 24.0, -5.0)
-				for mi in vinst.find_children("*", "MeshInstance3D", true, false):
-					var mesh_i := mi as MeshInstance3D
-					mesh_i.material_override = holo_mat
-					mesh_i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				for raw_mi: Variant in vinst.find_children("*", "MeshInstance3D", true, false):
+					if not is_instance_valid(raw_mi):
+						continue
+					var mesh_i := raw_mi as MeshInstance3D
+					if mesh_i != null:
+						mesh_i.material_override = holo_mat
+						mesh_i.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				flagship_loaded = true
 
 	if not flagship_loaded:
@@ -851,8 +855,9 @@ func _spawn_venator_space_battle(headless: bool, is_battle: bool) -> void:
 		if mun_pk != null:
 			var minst := mun_pk.instantiate() as Node3D
 			if minst != null:
-				for gi in minst.find_children("*", "GeometryInstance3D", true, false):
-					(gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				for raw_gi: Variant in minst.find_children("*", "GeometryInstance3D", true, false):
+					if is_instance_valid(raw_gi) and raw_gi is GeometryInstance3D:
+						(raw_gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mroot.add_child(minst)
 		vista_root.add_child(mroot)
 		_munificent_frigates.append(mroot)
@@ -951,8 +956,9 @@ void fragment() {
 			var cinst := chosen_pk.instantiate() as Node3D
 			if cinst != null:
 				cinst.scale = Vector3.ONE * (0.58 if use_laat else 0.72)
-				for gi in cinst.find_children("*", "GeometryInstance3D", true, false):
-					(gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				for raw_gi: Variant in cinst.find_children("*", "GeometryInstance3D", true, false):
+					if is_instance_valid(raw_gi) and raw_gi is GeometryInstance3D:
+						(raw_gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				craft_root.add_child(cinst)
 			# Subtle cyan ion-engine glow tail so starfighters stand out cleanly against deep space
 			var eng := MeshInstance3D.new()
@@ -982,7 +988,12 @@ void fragment() {
 func _fire_space_turbolaser(start_pos: Vector3, dir: Vector3, speed: float, is_republic_blue: bool, ttl: float = 1.65) -> void:
 	for b in _space_bolts:
 		if float(b["life"]) <= 0.0:
-			var mi := b["node"] as MeshInstance3D
+			var mi_raw: Variant = b.get("node", null)
+			if not is_instance_valid(mi_raw):
+				continue
+			var mi := mi_raw as MeshInstance3D
+			if mi == null:
+				continue
 			mi.global_position = start_pos
 			mi.look_at(start_pos + dir, Vector3.UP)
 			mi.material_override = b["blue_mat"] if is_republic_blue else b["red_mat"]
@@ -996,7 +1007,12 @@ func _fire_space_turbolaser(start_pos: Vector3, dir: Vector3, speed: float, is_r
 func _spawn_space_flak(world_pos: Vector3, max_radius: float = 8.5) -> void:
 	for fl in _space_flaks:
 		if float(fl["t"]) < 0.0:
-			var mi := fl["node"] as MeshInstance3D
+			var mi_raw: Variant = fl.get("node", null)
+			if not is_instance_valid(mi_raw):
+				continue
+			var mi := mi_raw as MeshInstance3D
+			if mi == null:
+				continue
 			mi.global_position = world_pos
 			mi.scale = Vector3.ONE * 0.8
 			mi.visible = true
@@ -1009,14 +1025,20 @@ func _spawn_space_flak(world_pos: Vector3, max_radius: float = 8.5) -> void:
 func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
 	# 0. Slow ominous orbital roll/heave on the 2 flanking CIS Munificent-Class Frigates
 	for mi_idx in _munificent_frigates.size():
-		var mf := _munificent_frigates[mi_idx]
-		if is_instance_valid(mf):
+		var mf_raw: Variant = _munificent_frigates[mi_idx]
+		if not is_instance_valid(mf_raw):
+			continue
+		var mf := mf_raw as Node3D
+		if mf != null:
 			mf.position.y = (16.0 if mi_idx == 0 else 18.0) + sin(_venator_time * 0.28 + float(mi_idx) * 2.1) * 1.8
 
 	# 1. Always glide distant Republic 3D ARC-170 & LAAT/i squadrons across Bridge & Mag-Con sightlines
 	for sf in _space_fighters:
-		var mi := sf["node"] as Node3D
-		if mi == null or not is_instance_valid(mi):
+		var mi_raw: Variant = sf.get("node", null)
+		if not is_instance_valid(mi_raw):
+			continue
+		var mi := mi_raw as Node3D
+		if mi == null:
 			continue
 		sf["phase"] = float(sf["phase"]) + delta * float(sf["speed"])
 		var ph := float(sf["phase"])
@@ -1036,7 +1058,14 @@ func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
 			continue
 		life -= delta
 		b["life"] = life
-		var mi := b["node"] as MeshInstance3D
+		var mi_raw: Variant = b.get("node", null)
+		if not is_instance_valid(mi_raw):
+			b["life"] = 0.0
+			continue
+		var mi := mi_raw as MeshInstance3D
+		if mi == null:
+			b["life"] = 0.0
+			continue
 		if life <= 0.0:
 			mi.visible = false
 		else:
@@ -1048,7 +1077,14 @@ func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
 			continue
 		ft += delta
 		var dur := float(fl["dur"])
-		var mi := fl["node"] as MeshInstance3D
+		var mi_raw: Variant = fl.get("node", null)
+		if not is_instance_valid(mi_raw):
+			fl["t"] = -1.0
+			continue
+		var mi := mi_raw as MeshInstance3D
+		if mi == null:
+			fl["t"] = -1.0
+			continue
 		if ft >= dur:
 			fl["t"] = -1.0
 			mi.visible = false
@@ -1109,10 +1145,10 @@ func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
 		_space_hull_rumble_timer = _rng.randf_range(15.0, 24.0) * lerpf(1.0, 0.68, _venator_escalation)
 		if DisplayServer.get_name() != "headless":
 			AudioManager.play_2d("force_push_release", -20.5, 0.34)
-			if is_instance_valid(_player_node) and _player_node.get("camera_rig") != null:
-				var crig: Node = _player_node.get("camera_rig")
-				if crig.has_method("add_shake"):
-					crig.call("add_shake", 0.13 + _venator_escalation * 0.06)
+			if is_instance_valid(_player_node):
+				var crig_raw: Variant = _player_node.get("camera_rig")
+				if is_instance_valid(crig_raw) and crig_raw.has_method("add_shake"):
+					crig_raw.call("add_shake", 0.13 + _venator_escalation * 0.06)
 
 
 ## Package 3: Subtle Deck Grate / Reactor Coolant Steam Plumes & Battle-Only Surface Wear Decals!
@@ -1316,7 +1352,7 @@ void fragment() {
 		lift_root.add_to_group("venator_repulsorlift")
 		_venator_root.add_child(lift_root)
 
-		var local_rings: Array[MeshInstance3D] = []
+		var local_rings: Array = []
 		if not headless:
 			var pad := MeshInstance3D.new()
 			pad.mesh = pcyl
@@ -1371,8 +1407,11 @@ func _tick_venator_repulsorlift(delta: float) -> void:
 		var rings_arr: Array = entry["rings"] as Array
 		var ph := float(entry["phase"])
 		for i in rings_arr.size():
-			var rmi := rings_arr[i] as MeshInstance3D
-			if rmi != null and is_instance_valid(rmi):
+			var rmi_raw: Variant = rings_arr[i]
+			if not is_instance_valid(rmi_raw):
+				continue
+			var rmi := rmi_raw as MeshInstance3D
+			if rmi != null:
 				var y := fmod(_venator_time * 2.6 + ph + float(i) * 1.55, 6.2)
 				rmi.position.y = 0.16 + y
 
@@ -1380,9 +1419,11 @@ func _tick_venator_repulsorlift(delta: float) -> void:
 		var arr: Variant = get(group_key)
 		if not (arr is Array):
 			continue
-		for u in arr:
-			var ch := u as CharacterBody3D
-			if ch == null or not is_instance_valid(ch) or (ch.get("is_dead") == true):
+		for raw_u: Variant in (arr as Array):
+			if not is_instance_valid(raw_u):
+				continue
+			var ch := raw_u as CharacterBody3D
+			if ch == null or (ch.get("is_dead") == true):
 				continue
 			var pos := ch.global_position
 			if pos.y < -0.25 or pos.y > 7.0:
@@ -1625,8 +1666,11 @@ func _animate_level_specific(delta: float) -> void:
 	var pulse_speed := 3.1 + _venator_escalation * 2.4
 	var pulse_amp := 0.65 + _venator_escalation * 0.95
 	for i in _reactor_core_lights.size():
-		var rl := _reactor_core_lights[i]
-		if is_instance_valid(rl):
+		var rl_raw: Variant = _reactor_core_lights[i]
+		if not is_instance_valid(rl_raw):
+			continue
+		var rl := rl_raw as OmniLight3D
+		if rl != null:
 			var base_e := (6.2 if i == 0 else 5.8) + _venator_escalation * 1.1
 			rl.light_energy = base_e + sin(_venator_time * pulse_speed + float(i) * 1.4) * pulse_amp
 
@@ -1643,8 +1687,11 @@ func _animate_level_specific(delta: float) -> void:
 	var strobe_speed := 2.2 + _venator_escalation * 3.0
 	var strobe_energy := 3.2 + _venator_escalation * 3.6
 	for i in _alert_strobes.size():
-		var st := _alert_strobes[i]
-		if is_instance_valid(st):
+		var st_raw: Variant = _alert_strobes[i]
+		if not is_instance_valid(st_raw):
+			continue
+		var st := st_raw as SpotLight3D
+		if st != null:
 			st.rotate_y(delta * strobe_speed * (1.0 if (i % 2 == 0) else -1.0))
 			st.light_energy = strobe_energy
 
@@ -1654,8 +1701,11 @@ func _animate_level_specific(delta: float) -> void:
 
 	# 5. Subtle standby cockpit avionics pulse on parked Eta-2 Jedi Interceptors
 	for i in _eta2_cockpit_lights.size():
-		var el := _eta2_cockpit_lights[i]
-		if is_instance_valid(el):
+		var el_raw: Variant = _eta2_cockpit_lights[i]
+		if not is_instance_valid(el_raw):
+			continue
+		var el := el_raw as OmniLight3D
+		if el != null:
 			el.light_energy = 1.05 + sin(_venator_time * 2.4 + float(i) * 1.3) * 0.25
 
 	# 6. Live Space Battle + Express Repulsorlift + R2 Astromech audio
@@ -1670,9 +1720,10 @@ func _spawn_parked_explore_laat() -> void:
 	for ship in _hangar_ships:
 		if str((ship as Dictionary).get("model", "")) == "laat_gunship":
 			return
-	if _laat_script == null or _laat_root == null:
+	if _laat_script == null or not is_instance_valid(_laat_root):
 		return
-	var parked: Node3D = _laat_script.new() as Node3D
+	var parked_raw: Variant = _laat_script.new()
+	var parked: Node3D = parked_raw as Node3D if is_instance_valid(parked_raw) else null
 	if parked == null:
 		return
 	parked.name = "LAAT_ParkedShowcase"
@@ -1869,13 +1920,13 @@ func get_venator_escalation() -> float:
 func get_venator_feature_metrics() -> Dictionary:
 	var tac: Dictionary = _venator_tactical_sys.call("get_metrics") if (_venator_tactical_sys != null and is_instance_valid(_venator_tactical_sys)) else {}
 	var alive_r2 := 0
-	for r2 in _v1310_living_astromechs:
-		if is_instance_valid(r2):
+	for r2_raw: Variant in _v1310_living_astromechs:
+		if is_instance_valid(r2_raw):
 			alive_r2 += 1
 	return {
 		"map_id": _get_map_id(),
 		"zones_loaded": _zone_roots.size(),
-		"has_magcon_shield": _magcon_shield_mesh != null or DisplayServer.get_name() == "headless",
+		"has_magcon_shield": is_instance_valid(_magcon_shield_mesh) or DisplayServer.get_name() == "headless",
 		"blast_doors": _v1280_blast_doors.size(),
 		"reactor_lights": _reactor_core_lights.size(),
 		"alert_strobes": _alert_strobes.size(),
@@ -1897,6 +1948,6 @@ func get_venator_feature_metrics() -> Dictionary:
 		"steam_emitters": _venator_steam_count,
 		"decals": _venator_decal_count,
 		"battle_decals": _venator_battle_decal_count,
-		"has_bridge_holo": _bridge_holo_root != null,
+		"has_bridge_holo": is_instance_valid(_bridge_holo_root),
 		"tactical": tac,
 	}

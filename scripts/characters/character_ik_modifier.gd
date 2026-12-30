@@ -375,7 +375,7 @@ func update_suppression(suppression_val: float) -> void:
 func trigger_parry_clash(incoming_world_dir: Vector3, is_perfect: bool = false) -> void:
 	var skel := get_skeleton()
 	var local_dir := incoming_world_dir.normalized() if incoming_world_dir.length_squared() > 0.0001 else Vector3.FORWARD
-	if skel != null and skel.is_inside_tree():
+	if is_instance_valid(skel) and skel.is_inside_tree():
 		local_dir = (skel.global_basis.orthonormalized().transposed() * local_dir).normalized()
 	_parry_clash_side = clampf(local_dir.x, -1.0, 1.0)
 	_parry_clash_elev = clampf(local_dir.y, -0.65, 0.75)
@@ -478,7 +478,7 @@ func is_squad_signaling() -> bool:
 func trigger_directional_deflect(incoming_world_dir: Vector3, is_perfect: bool = false) -> void:
 	var skel := get_skeleton()
 	var local_dir := incoming_world_dir.normalized() if incoming_world_dir.length_squared() > 0.0001 else Vector3.FORWARD
-	if skel != null and skel.is_inside_tree():
+	if is_instance_valid(skel) and skel.is_inside_tree():
 		local_dir = (skel.global_basis.orthonormalized().transposed() * local_dir).normalized()
 	_dir_deflect_side = clampf(local_dir.x, -1.0, 1.0)
 	_dir_deflect_elev = clampf(local_dir.y, -0.75, 0.85)
@@ -634,7 +634,7 @@ func _sync_owner_tactical_state() -> void:
 					peek_st = String(rem_peek_v)
 					if peek_st in ["left_peek", "right_peek", "top_peek"]:
 						peek_b = 1.0
-		elif cov_v is Object and is_instance_valid(cov_v):
+		elif is_instance_valid(cov_v) and cov_v is Object:
 			var cov_obj: Object = cov_v as Object
 			if cov_obj.get("in_cover") == true:
 				var dashing: bool = cov_obj.get("is_c2c_dashing") == true or cov_obj.get("is_approaching_cover") == true
@@ -679,7 +679,7 @@ func _is_trooper_holding_two_hand_rifle() -> bool:
 
 func _process_modification_with_delta(delta: float) -> void:
 	var skel := get_skeleton()
-	if skel == null:
+	if not is_instance_valid(skel):
 		return
 	if owner_body != null and is_instance_valid(owner_body):
 		if owner_body.get("is_dead") == true or (owner_body.has_method("is_ragdoll_active") and owner_body.call("is_ragdoll_active") == true):
@@ -1142,7 +1142,7 @@ func _update_wall_touch_probe(skel: Skeleton3D, dt: float) -> void:
 						# Probe RIGHT wall (-1), skipping when Jedi carries an ignited lightsaber in RightHand
 						var saber_in_right := false
 						var ls_v: Variant = owner_body.get("lightsaber")
-						if ls_v is Object and is_instance_valid(ls_v):
+						if is_instance_valid(ls_v) and ls_v is Object:
 							var ls_obj: Object = ls_v as Object
 							if ls_obj.get("is_ignited") == true and not (ls_obj.has_method("is_thrown") and ls_obj.call("is_thrown") == true):
 								saber_in_right = true

@@ -220,18 +220,18 @@ func _physics_process(delta: float) -> void:
 	_tension_haptic_cd = maxf(0.0, _tension_haptic_cd - delta)
 	_vault_abort_cd = maxf(0.0, _vault_abort_cd - delta)
 	var blocked: bool = GameConfig.get("gameplay_input_blocked") == true if "gameplay_input_blocked" in GameConfig else false
-	if trooper == null or not is_instance_valid(trooper) or trooper.is_dead or left_ctrl == null or blocked:
+	if not is_instance_valid(trooper) or trooper.is_dead or not is_instance_valid(left_ctrl) or blocked:
 		if _anchored:
 			release_anchor()
-		if _ring_mesh != null:
+		if is_instance_valid(_ring_mesh):
 			_ring_mesh.visible = false
 		return
 
 	var hand_pos: Vector3 = _get_hand_world_pos()
 	var raw_hand_pos: Vector3 = left_ctrl.global_position
 	# Origin-local hand velocity rotated by xr_origin.global_basis prevents crouch eye-drop from triggering auto-mantle.
-	var hand_local: Vector3 = xr_origin.to_local(raw_hand_pos) if (xr_origin != null and xr_origin.is_inside_tree()) else left_ctrl.position
-	var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var hand_local: Vector3 = xr_origin.to_local(raw_hand_pos) if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else left_ctrl.position
+	var ob: Basis = xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	var hand_vel: Vector3 = ob * ((hand_local - _prev_hand_local) / maxf(delta, 0.001)) if _has_prev_hand else Vector3.ZERO
 	_prev_hand_local = hand_local
 	_has_prev_hand = true
@@ -241,13 +241,13 @@ func _physics_process(delta: float) -> void:
 	var grip_now: bool = grip_val >= grip_thresh
 	var grip_just_pressed: bool = grip_now and not _grip_held_prev
 	_grip_held_prev = grip_now
-	var loco_c: XRController3D = _loco_ctrl if (_loco_ctrl != null and is_instance_valid(_loco_ctrl)) else left_ctrl
-	var stick_y: float = loco_c.get_vector2("primary").y if (loco_c != null and is_instance_valid(loco_c) and loco_c.has_method("get_vector2")) else 0.0
+	var loco_c: XRController3D = _loco_ctrl if is_instance_valid(_loco_ctrl) else left_ctrl
+	var stick_y: float = loco_c.get_vector2("primary").y if (is_instance_valid(loco_c) and loco_c.has_method("get_vector2")) else 0.0
 
 	if trooper.is_vr_two_handed() or _is_blocked_by_physical_grab():
 		if _anchored:
 			release_anchor()
-		if _ring_mesh != null:
+		if is_instance_valid(_ring_mesh):
 			_ring_mesh.visible = false
 		return
 
@@ -256,25 +256,26 @@ func _physics_process(delta: float) -> void:
 		if not _probe_hit.is_empty():
 			var hp: Vector3 = _probe_hit["position"]
 			var hn: Vector3 = _probe_hit["normal"]
-			var col_obj: Object = _probe_hit.get("collider", null)
+			var col_raw: Variant = _probe_hit.get("collider", null)
+			var col_valid: bool = is_instance_valid(col_raw)
 			# Yield light throwable / explosive / debris props to VRPhysicalGrabHandler so players can grab & throw them!
 			var yield_to_grab: bool = false
-			if col_obj is PhysicsProp:
-				var pp := col_obj as PhysicsProp
+			if col_valid and col_raw is PhysicsProp:
+				var pp := col_raw as PhysicsProp
 				if pp.is_debris_chunk or pp.is_explosive or (pp.mass < 35.0 and pp.cover_height < 0.85):
 					yield_to_grab = true
 			if yield_to_grab:
-				if _ring_mesh != null:
+				if is_instance_valid(_ring_mesh):
 					_ring_mesh.visible = false
 			else:
 				_show_ring(hp + hn * 0.015, hn, false)
 				if grip_just_pressed:
 					var h_est: float = _probe_cover_height(hp, hn)
-					var col_node: Node3D = col_obj as Node3D
+					var col_node: Node3D = col_raw as Node3D if col_valid else null
 					_bind_anchor_collider(col_node, hp, hn)
 					try_anchor_surface(hp, hn, h_est)
 		else:
-			if _ring_mesh != null:
+			if is_instance_valid(_ring_mesh):
 				_ring_mesh.visible = false
 	else:
 		# Track movable PhysicsProp cover in collider-local space (release if shattered/force-grabbed/fast)
@@ -371,7 +372,7 @@ func _update_pull_peek_lean(hand_diff: Vector3, delta: float) -> void:
 ## Validates vault apex & landing head+chest clearance before launching a Trooper over cover.
 func _validate_vault_clearance(anchor_pos: Vector3, anchor_normal: Vector3, cover_height: float) -> bool:
 	var world := get_world_3d()
-	if world == null or world.direct_space_state == null or trooper == null:
+	if world == null or world.direct_space_state == null or not is_instance_valid(trooper):
 		return true
 	_init_shape_queries()
 	var space := world.direct_space_state
@@ -417,7 +418,7 @@ func _validate_vault_clearance(anchor_pos: Vector3, anchor_normal: Vector3, cove
 
 ## Public anchor entry point (used live & by Suite [14] headless tests).
 func try_anchor_surface(world_pos: Vector3, normal: Vector3, cover_height: float) -> bool:
-	if trooper == null:
+	if not is_instance_valid(trooper):
 		return false
 	var was_anchored: bool = _anchored
 	_anchored = true
@@ -468,9 +469,9 @@ func release_anchor() -> void:
 
 
 func _probe_cover_height(hp: Vector3, hn: Vector3) -> float:
-	var fallback := maxf(0.6, hp.y - trooper.global_position.y) if trooper != null else 1.0
+	var fallback := maxf(0.6, hp.y - trooper.global_position.y) if is_instance_valid(trooper) else 1.0
 	var world := get_world_3d()
-	if world == null or world.direct_space_state == null or trooper == null:
+	if world == null or world.direct_space_state == null or not is_instance_valid(trooper):
 		return fallback
 	var n := hn.normalized() if hn.length_squared() > 0.0001 else Vector3.BACK
 	var top_start := Vector3(hp.x - n.x * 0.25, trooper.global_position.y + 2.4, hp.z - n.z * 0.25)
@@ -490,7 +491,7 @@ func _probe_surface(hand_pos: Vector3) -> Dictionary:
 	_init_shape_queries()
 	var space := world.direct_space_state
 	var exclude: Array[RID] = []
-	if trooper != null:
+	if is_instance_valid(trooper):
 		exclude.append(trooper.get_rid())
 
 	# 1. Sphere rest-info probe catches walls/pillars even when VRPhysicalHandCollider presses palm flush!
@@ -502,11 +503,13 @@ func _probe_surface(hand_pos: Vector3) -> Dictionary:
 		var rp: Vector3 = rest.get("point", hand_pos)
 		if rn.length_squared() > 0.0001:
 			var cid: int = int(rest.get("collider_id", 0))
-			var col_raw: Object = instance_from_id(cid) if cid != 0 else null
-			var col_obj: Object = col_raw if (col_raw != null and is_instance_valid(col_raw)) else null
+			var col_raw: Variant = instance_from_id(cid) if cid != 0 else null
+			var col_obj: Object = col_raw as Object if is_instance_valid(col_raw) else null
 			return {"position": rp, "normal": rn.normalized(), "collider": col_obj}
 
 	# 2. Multi-direction proximity raycasts (with hit_from_inside = true) for 24 cm reach anticipation
+	if not is_instance_valid(left_ctrl):
+		return {}
 	var fwd: Vector3 = (-left_ctrl.global_basis.z).normalized()
 	var dirs: Array[Vector3] = [fwd, Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK, Vector3.DOWN * 0.6 + fwd * 0.4]
 	var best_hit: Dictionary = {}
@@ -529,7 +532,7 @@ func _probe_surface(hand_pos: Vector3) -> Dictionary:
 
 
 func _show_ring(pos: Vector3, normal: Vector3, locked: bool) -> void:
-	if _ring_mesh == null:
+	if not is_instance_valid(_ring_mesh):
 		return
 	_ring_mesh.visible = true
 	_ring_mesh.global_position = pos

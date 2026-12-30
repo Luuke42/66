@@ -55,7 +55,7 @@ const WAKE_BASE_LEN := 1.5
 const WAKE_BOOST_SCALE := 1.45
 const WAKE_MIN_TRAVEL_VISIBLE := 0.08
 
-static var _active_lit_bolts: Array[BlasterBolt] = []
+static var _active_lit_bolts: Array = []
 static var prop_shield_blocks_total: int = 0
 static var _last_whiz_msec: int = 0
 static var _whiz_rr: int = 0
@@ -157,9 +157,10 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 		global_position = origin
 	else:
 		position = origin
+	var valid_shooter_node: Node3D = shooter_node if is_instance_valid(shooter_node) else null
 	direction = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
-	shooter = shooter_node
-	original_shooter = shooter_node
+	shooter = valid_shooter_node
+	original_shooter = valid_shooter_node
 	deflected_by = null
 	team = team_name
 	was_deflected = false
@@ -176,15 +177,14 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 	_suppressed_ids.clear()
 	_has_shooter_origin = false
 	_ensure_ray_queries()
-	var body := shooter_node as CollisionObject3D
-	if body != null:
-		_exclude.append(body.get_rid())
-	if shooter_node != null and is_instance_valid(shooter_node):
-		if shooter_node.has_method("get_aim_origin"):
-			_shooter_chest_origin = shooter_node.call("get_aim_origin") as Vector3
+	if valid_shooter_node != null:
+		if valid_shooter_node is CollisionObject3D:
+			_exclude.append((valid_shooter_node as CollisionObject3D).get_rid())
+		if valid_shooter_node.has_method("get_aim_origin"):
+			_shooter_chest_origin = valid_shooter_node.call("get_aim_origin") as Vector3
 			_has_shooter_origin = true
-		elif shooter_node is Node3D:
-			_shooter_chest_origin = (shooter_node as Node3D).global_position + Vector3.UP * 1.32
+		else:
+			_shooter_chest_origin = valid_shooter_node.global_position + Vector3.UP * 1.32
 			_has_shooter_origin = true
 	_acquire_light_slot()
 	_refresh_wake_material()
@@ -204,7 +204,9 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 			_ray_query.hit_back_faces = true
 			var whit: Dictionary = w.direct_space_state.intersect_ray(_ray_query)
 			if not whit.is_empty():
-				_handle_hit(whit.get("collider", null), whit["position"], whit["normal"])
+				var wcol_raw: Variant = whit.get("collider", null)
+				var wcol: Object = wcol_raw as Object if is_instance_valid(wcol_raw) else null
+				_handle_hit(wcol, whit["position"], whit["normal"])
 				return
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 35.0, team_name)
@@ -221,7 +223,7 @@ func _physics_process(delta: float) -> void:
 	if _age >= lifetime:
 		_expire()
 		return
-	if _light != null and _has_light_slot and _light.visible:
+	if _light != null and is_instance_valid(_light) and _has_light_slot and _light.visible:
 		_light.light_energy = _base_light_energy * (0.90 + 0.14 * sin(_age * 78.0 + _flicker_phase))
 	var from: Vector3 = global_position
 	var to: Vector3 = from + direction * speed * delta
@@ -362,9 +364,11 @@ func _check_near_miss_suppression_and_whiz(
 	var broad_r: float = SUPPRESSION_RADIUS + seg_len + 0.65
 	var broad_r_sq: float = broad_r * broad_r
 	for grp in groups:
-		for n in tree.get_nodes_in_group(grp):
-			var target: CharacterBase = n as CharacterBase
-			if target == null or not is_instance_valid(target) or target.is_dead or target.team == team:
+		for raw_n: Variant in tree.get_nodes_in_group(grp):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var target := raw_n as CharacterBase
+			if target.is_dead or target.team == team:
 				continue
 			if target == direct_hit_char:
 				continue
@@ -409,14 +413,17 @@ func _check_near_miss_suppression_and_whiz(
 func _try_vr_blade_intercept(from: Vector3, to: Vector3) -> bool:
 	if not is_inside_tree() or team == "jedi" or was_deflected:
 		return false
-	for blade_node in get_tree().get_nodes_in_group("vr_blades"):
-		if blade_node == null or not is_instance_valid(blade_node) or not blade_node.has_method("get_vr_blade_sweep"):
+	for raw_blade: Variant in get_tree().get_nodes_in_group("vr_blades"):
+		if not is_instance_valid(raw_blade) or not (raw_blade is Node):
+			continue
+		var blade_node := raw_blade as Node
+		if not blade_node.has_method("get_vr_blade_sweep"):
 			continue
 		var sweep: Dictionary = blade_node.call("get_vr_blade_sweep")
 		if not bool(sweep.get("ignited", false)):
 			continue
 		var owner_jedi: Variant = sweep.get("jedi", null)
-		if owner_jedi != null and is_instance_valid(owner_jedi) and owner_jedi == shooter:
+		if is_instance_valid(owner_jedi) and is_instance_valid(shooter) and owner_jedi == shooter:
 			continue
 		var radius: float = float(sweep.get("radius", 0.22))
 		var cur_base: Vector3 = sweep.get("base", Vector3.ZERO)
@@ -459,11 +466,15 @@ func _try_vr_blade_intercept(from: Vector3, to: Vector3) -> bool:
 func _try_vr_body_proximity_guard(target_jedi: CharacterBase, hit_pos: Vector3) -> bool:
 	if not is_inside_tree() or target_jedi == null or not is_instance_valid(target_jedi) or was_deflected or team == "jedi":
 		return false
-	for blade_node in get_tree().get_nodes_in_group("vr_blades"):
-		if blade_node == null or not is_instance_valid(blade_node) or not blade_node.has_method("get_vr_blade_sweep"):
+	for raw_blade: Variant in get_tree().get_nodes_in_group("vr_blades"):
+		if not is_instance_valid(raw_blade) or not (raw_blade is Node):
+			continue
+		var blade_node := raw_blade as Node
+		if not blade_node.has_method("get_vr_blade_sweep"):
 			continue
 		var sweep: Dictionary = blade_node.call("get_vr_blade_sweep")
-		if not bool(sweep.get("ignited", false)) or sweep.get("jedi", null) != target_jedi:
+		var sw_jedi: Variant = sweep.get("jedi", null)
+		if not bool(sweep.get("ignited", false)) or not is_instance_valid(sw_jedi) or sw_jedi != target_jedi:
 			continue
 		var guard_r: float = float(sweep.get("body_guard_radius", 0.42))
 		var cur_b: Vector3 = sweep.get("base", Vector3.ZERO)
@@ -477,7 +488,9 @@ func _try_vr_body_proximity_guard(target_jedi: CharacterBase, hit_pos: Vector3) 
 
 
 func _should_pass_through(col: Object) -> bool:
-	var c := col as CharacterBase
+	if not is_instance_valid(col):
+		return false
+	var c: CharacterBase = col as CharacterBase if col is CharacterBase else null
 	if c != null:
 		if c.is_dead or c.team == team:
 			return true
@@ -524,9 +537,10 @@ func _is_headshot_hit(target: CharacterBase, hit_pos: Vector3) -> bool:
 
 
 func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
+	var valid_col: Object = col if is_instance_valid(col) else null
 	var hit_nrm: Vector3 = normal.normalized() if normal.length_squared() > 0.0001 else -direction
 	if is_remote_visual:
-		var remote_char := col as CharacterBase
+		var remote_char: CharacterBase = valid_col as CharacterBase if (valid_col != null and valid_col is CharacterBase) else null
 		if remote_char != null:
 			if _passed_ids.has(remote_char.get_instance_id()) or _is_character_invulnerable(remote_char):
 				if remote_char.is_player_controlled and remote_char.is_locally_simulated() and remote_char.has_method("try_trigger_precision_evade"):
@@ -536,16 +550,17 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		VfxManager.spawn_spark_burst(pos + hit_nrm * 0.02, bolt_color.lerp(Color(1.0, 0.82, 0.45), 0.35), 8, hit_nrm, 42.0)
 		VfxManager.spawn_impact_flash(pos + hit_nrm * 0.18, bolt_color.lerp(Color(1.0, 0.82, 0.5), 0.35), 5.6, 7.0, 0.14)
 		if remote_char == null:
-			_play_world_impact_audio(pos, col)
+			_play_world_impact_audio(pos, valid_col)
 			if VfxManager.has_method("spawn_blaster_scorch_mark"):
-				var p_remote := col as PhysicsProp
+				var p_remote: PhysicsProp = valid_col as PhysicsProp if (valid_col != null and valid_col is PhysicsProp) else null
 				VfxManager.call("spawn_blaster_scorch_mark", pos, hit_nrm, 0.22, p_remote if p_remote != null else null)
-		bolt_hit_typed.emit(col as Node, pos, "remote")
-		bolt_hit.emit(col as Node, pos)
+		var remote_col_node: Node = valid_col as Node if (valid_col != null and valid_col is Node) else null
+		bolt_hit_typed.emit(remote_col_node, pos, "remote")
+		bolt_hit.emit(remote_col_node, pos)
 		_expire()
 		return
 
-	var c := col as CharacterBase
+	var c: CharacterBase = valid_col as CharacterBase if (valid_col != null and valid_col is CharacterBase) else null
 	if c != null:
 		# Final wall-occlusion safety check so bolts grazing doorway jambs/thin walls never hurt characters behind walls.
 		var w := get_world_3d()
@@ -565,7 +580,9 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 				if not wall_hit.is_empty():
 					var wpos: Vector3 = wall_hit["position"]
 					if check_from.distance_squared_to(wpos) < check_from.distance_squared_to(pos) - 0.002:
-						_handle_hit(wall_hit.get("collider", null), wpos, wall_hit["normal"])
+						var wcol_raw: Variant = wall_hit.get("collider", null)
+						var wcol_obj: Object = wcol_raw as Object if is_instance_valid(wcol_raw) else null
+						_handle_hit(wcol_obj, wpos, wall_hit["normal"])
 						return
 
 		# P0 Precision Evade & Dodge i-Frame Clean Pass-Through:
@@ -595,7 +612,7 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 			var was_gb_pre: bool = bool(c.get("is_guard_broken")) if ("is_guard_broken" in c) else false
 			var res: String = c.try_deflect_bolt(self)
 			if res == "perfect":
-				var src_shooter: Node = original_shooter if (original_shooter != null and is_instance_valid(original_shooter)) else shooter
+				var src_shooter: Node = original_shooter if is_instance_valid(original_shooter) else valid_shooter
 				TrooperAI.notify_perfect_deflect(pos, src_shooter)
 				deflect(compute_perfect_return_dir(pos, c), c, true)
 				return
@@ -616,16 +633,17 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		var kb: Vector3 = direction * (6.0 if final_dmg >= 50.0 else (2.4 if is_headshot else 1.6))
 		c.set_pending_damage_kind("deflect" if was_deflected else ("headshot" if is_headshot else "blaster"))
 		c.apply_damage(final_dmg, valid_shooter, pos, kb)
-		var is_kill: bool = was_alive and c.is_dead
-		var hit_kind: String = _resolve_character_hit_kind(c, is_headshot, triggered_guard_break)
+		var is_kill: bool = was_alive and is_instance_valid(c) and c.is_dead
+		var hit_kind: String = _resolve_character_hit_kind(c, is_headshot, triggered_guard_break) if is_instance_valid(c) else "flesh"
 		_notify_shooter_hit(valid_shooter, is_headshot, is_kill, pos, hit_kind, false)
 		_spawn_typed_character_impact_fx(pos, hit_nrm, hit_kind)
-		bolt_hit_typed.emit(c, pos, hit_kind)
-		bolt_hit.emit(c, pos)
+		var emit_c: Node = c if is_instance_valid(c) else null
+		bolt_hit_typed.emit(emit_c, pos, hit_kind)
+		bolt_hit.emit(emit_c, pos)
 		_expire()
 		return
 
-	var prop := col as PhysicsProp
+	var prop: PhysicsProp = valid_col as PhysicsProp if (valid_col != null and valid_col is PhysicsProp) else null
 	if prop != null:
 		# v1.31.0 I4: Telekinetic Force-Grab Prop Shield! A Jedi holding a PhysicsProp in front of them
 		# cleanly blocks & ricochets incoming enemy blaster fire off the suspended shield object!
@@ -642,41 +660,43 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 		prop.apply_impulse(direction * 1.6, pos - prop.global_position)
 		if prop.has_method("take_prop_damage"):
 			prop.call("take_prop_damage", damage, pos, direction * 4.5 + Vector3.UP * 1.4)
-		var prop_surface: String = _classify_world_surface(pos, prop)
+		var safe_prop: PhysicsProp = prop if is_instance_valid(prop) else null
+		var prop_surface: String = _classify_world_surface(pos, safe_prop)
 		var prop_spark_col: Color = Color(0.84, 0.94, 1.0) if prop_surface == "metal" else Color(1.0, 0.82, 0.5)
 		VfxManager.spawn_spark_burst(pos + hit_nrm * 0.02, prop_spark_col, 9, hit_nrm, 48.0)
 		VfxManager.spawn_impact_flash(pos + hit_nrm * 0.18, bolt_color.lerp(prop_spark_col, 0.40), 6.2, 7.5, 0.15)
-		_play_world_impact_audio(pos, prop)
+		_play_world_impact_audio(pos, safe_prop)
 		if VfxManager.has_method("spawn_blaster_scorch_mark"):
-			VfxManager.call("spawn_blaster_scorch_mark", pos, hit_nrm, 0.22, prop)
-		bolt_hit_typed.emit(prop, pos, prop_surface)
-		bolt_hit.emit(prop, pos)
+			VfxManager.call("spawn_blaster_scorch_mark", pos, hit_nrm, 0.22, safe_prop)
+		bolt_hit_typed.emit(safe_prop, pos, prop_surface)
+		bolt_hit.emit(safe_prop, pos)
 		_expire()
 		return
 
-	if col != null and col.has_meta("temple_holocron_shrine"):
-		var tsys := col.get_meta("temple_holocron_shrine") as Node
-		var sid: String = str(col.get_meta("shrine_id", ""))
-		if tsys != null and is_instance_valid(tsys) and tsys.has_method("apply_shrine_damage"):
+	if valid_col != null and valid_col.has_meta("temple_holocron_shrine"):
+		var tsys_raw: Variant = valid_col.get_meta("temple_holocron_shrine")
+		var sid: String = str(valid_col.get_meta("shrine_id", ""))
+		if is_instance_valid(tsys_raw) and tsys_raw is Node and (tsys_raw as Node).has_method("apply_shrine_damage"):
 			var vs: Node = shooter if (shooter != null and is_instance_valid(shooter)) else null
-			tsys.call("apply_shrine_damage", sid, damage, pos, vs)
-	if col != null and col.has_meta("temple_blast_door"):
-		var bdoor := col.get_meta("temple_blast_door") as Node
-		if bdoor != null and is_instance_valid(bdoor) and bdoor.has_method("apply_blaster_hit"):
-			bdoor.call("apply_blaster_hit", damage, pos)
+			(tsys_raw as Node).call("apply_shrine_damage", sid, damage, pos, vs)
+	if valid_col != null and valid_col.has_meta("temple_blast_door"):
+		var bdoor_raw: Variant = valid_col.get_meta("temple_blast_door")
+		if is_instance_valid(bdoor_raw) and bdoor_raw is Node and (bdoor_raw as Node).has_method("apply_blaster_hit"):
+			(bdoor_raw as Node).call("apply_blaster_hit", damage, pos)
 	if pos.x > 123.0 and absf(pos.z) < 25.5 and pos.y > 0.2 and pos.y < 18.0:
 		# M4 Hangar atmospheric containment force-field impact ripple!
 		VfxManager.spawn_force_ring(pos, Vector3.LEFT, 2.2)
 		VfxManager.spawn_impact_flash(pos, Color(0.24, 0.86, 1.0), 6.2, 5.5, 0.18)
-	var world_surface: String = _classify_world_surface(pos, col)
+	var world_surface: String = _classify_world_surface(pos, valid_col)
 	var world_spark_col: Color = Color(0.84, 0.94, 1.0) if world_surface == "metal" else Color(1.0, 0.78, 0.45)
 	VfxManager.spawn_spark_burst(pos + hit_nrm * 0.02, world_spark_col, 9, hit_nrm, 50.0)
 	VfxManager.spawn_impact_flash(pos + hit_nrm * 0.18, bolt_color.lerp(world_spark_col, 0.42), 6.2, 7.5, 0.15)
-	_play_world_impact_audio(pos, col)
+	_play_world_impact_audio(pos, valid_col)
 	if VfxManager.has_method("spawn_blaster_scorch_mark"):
 		VfxManager.call("spawn_blaster_scorch_mark", pos, hit_nrm, 0.22, null)
-	bolt_hit_typed.emit(col as Node, pos, world_surface)
-	bolt_hit.emit(col as Node, pos)
+	var world_col_node: Node = valid_col as Node if (valid_col != null and valid_col is Node) else null
+	bolt_hit_typed.emit(world_col_node, pos, world_surface)
+	bolt_hit.emit(world_col_node, pos)
 	_expire()
 
 
@@ -741,7 +761,7 @@ func _spawn_typed_character_impact_fx(pos: Vector3, hit_nrm: Vector3, hit_kind: 
 
 
 func _classify_world_surface(pos: Vector3, col: Object) -> String:
-	if col != null:
+	if col != null and is_instance_valid(col):
 		if col is PhysicsProp:
 			var prop: PhysicsProp = col as PhysicsProp
 			var pid: String = prop.prop_id.to_lower()
@@ -780,16 +800,16 @@ func _play_world_impact_audio(pos: Vector3, col: Object) -> void:
 func compute_perfect_return_dir(from_pos: Vector3, deflector: CharacterBase = null) -> Vector3:
 	if deflector != null and is_instance_valid(deflector) and deflector.has_method("get_ai_deflect_redirect_target"):
 		var redir_v: Variant = deflector.call("get_ai_deflect_redirect_target", self)
-		if redir_v is Node3D and is_instance_valid(redir_v) and (redir_v as Node3D).is_inside_tree():
-			var redir_char := redir_v as CharacterBase
+		if is_instance_valid(redir_v) and redir_v is Node3D and (redir_v as Node3D).is_inside_tree():
+			var redir_char: CharacterBase = redir_v as CharacterBase if redir_v is CharacterBase else null
 			if redir_char == null or not redir_char.is_dead:
 				var aim_r: Vector3 = redir_char.get_chest_position() if redir_char != null else ((redir_v as Node3D).global_position + SHOOTER_CHEST_OFFSET)
 				var dr: Vector3 = aim_r - from_pos
 				if dr.length_squared() > 0.0001:
 					return dr.normalized()
-	var target: Node3D = original_shooter if original_shooter != null and is_instance_valid(original_shooter) else shooter
-	var target_char := target as CharacterBase
-	var target_alive: bool = target != null and is_instance_valid(target) and target.is_inside_tree() and (target_char == null or not target_char.is_dead)
+	var target: Node3D = original_shooter if is_instance_valid(original_shooter) else (shooter if is_instance_valid(shooter) else null)
+	var target_char: CharacterBase = target as CharacterBase if (target != null and target is CharacterBase) else null
+	var target_alive: bool = target != null and target.is_inside_tree() and (target_char == null or not target_char.is_dead)
 	if target_alive:
 		var aim: Vector3 = target.global_position + SHOOTER_CHEST_OFFSET
 		var d: Vector3 = aim - from_pos
@@ -801,9 +821,11 @@ func compute_perfect_return_dir(from_pos: Vector3, deflector: CharacterBase = nu
 		var cos_cone: float = cos(deg_to_rad(25.0))
 		var best_dir: Vector3 = Vector3.ZERO
 		var best_dot: float = cos_cone
-		for n in get_tree().get_nodes_in_group("trooper"):
-			var c := n as CharacterBase
-			if c == null or c.is_dead or c.team == "jedi":
+		for raw_n: Variant in get_tree().get_nodes_in_group("trooper"):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var c := raw_n as CharacterBase
+			if c.is_dead or c.team == "jedi":
 				continue
 			var to: Vector3 = c.get_chest_position() - from_pos
 			var lsq: float = to.length_squared()
@@ -837,23 +859,23 @@ func compute_block_deflect_dir(from_pos: Vector3) -> Vector3:
 
 ## Redirects the bolt. Perfect deflects become lethal Jedi counter-shots with golden parry feedback.
 func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
+	var safe_deflector: Node3D = deflector if is_instance_valid(deflector) else null
 	direction = new_dir.normalized() if new_dir.length_squared() > 0.0001 else -direction
-	if original_shooter == null:
-		original_shooter = shooter
+	if not is_instance_valid(original_shooter):
+		original_shooter = shooter if is_instance_valid(shooter) else null
 	was_deflected = true
 	is_perfect_deflect = perfect
-	deflected_by = deflector
+	deflected_by = safe_deflector
 	team = "jedi"
-	shooter = deflector
+	shooter = safe_deflector
 	_exclude.clear()
 	_ignored_rids.clear()
 	_passed_ids.clear()
 	_suppressed_ids.clear()
 	_whiz_played = false
 	_passed_through_last_hit = false
-	var body := deflector as CollisionObject3D
-	if body != null:
-		_exclude.append(body.get_rid())
+	if safe_deflector != null and safe_deflector is CollisionObject3D:
+		_exclude.append((safe_deflector as CollisionObject3D).get_rid())
 	_age = 0.0
 	_traveled_dist = 0.22
 	if is_inside_tree():
@@ -878,11 +900,11 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 	_refresh_wake_material()
 	_orient()
 	_update_visual_muzzle_clamp()
-	bolt_deflected.emit(deflector, perfect)
+	bolt_deflected.emit(safe_deflector, perfect)
 	if not is_remote_visual and NetworkManager.is_online and multiplayer.is_server() and is_inside_tree():
 		var lvl := get_tree().get_first_node_in_group("temple_level")
-		if lvl != null and lvl.has_method("broadcast_deflected_bolt") and deflector != null:
-			lvl.call("broadcast_deflected_bolt", pos, direction, String(deflector.name), perfect)
+		if lvl != null and is_instance_valid(lvl) and lvl.has_method("broadcast_deflected_bolt") and safe_deflector != null:
+			lvl.call("broadcast_deflected_bolt", pos, direction, String(safe_deflector.name), perfect)
 
 
 # ==============================================================================
@@ -1190,13 +1212,17 @@ func _configure_bolt_light() -> void:
 
 
 func _acquire_light_slot() -> void:
-	if _light == null:
+	if _light == null or not is_instance_valid(_light):
 		return
 	var i: int = _active_lit_bolts.size() - 1
 	while i >= 0:
-		var other: BlasterBolt = _active_lit_bolts[i]
-		if other == null or not is_instance_valid(other) or not other._alive or other.is_queued_for_deletion():
+		var raw_other: Variant = _active_lit_bolts[i]
+		if not is_instance_valid(raw_other) or not (raw_other is BlasterBolt):
 			_active_lit_bolts.remove_at(i)
+		else:
+			var other := raw_other as BlasterBolt
+			if not other._alive or other.is_queued_for_deletion():
+				_active_lit_bolts.remove_at(i)
 		i -= 1
 	if _active_lit_bolts.has(self):
 		_has_light_slot = true
@@ -1206,21 +1232,23 @@ func _acquire_light_slot() -> void:
 	while _active_lit_bolts.size() >= cap:
 		var evict_idx: int = 0
 		var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() and get_viewport() != null else null
-		if cam != null:
+		if cam != null and is_instance_valid(cam):
 			var cam_pos: Vector3 = cam.global_position
 			var worst_dist_sq: float = -1.0
 			for j in _active_lit_bolts.size():
-				var cand: BlasterBolt = _active_lit_bolts[j]
-				if cand == null or not is_instance_valid(cand):
+				var raw_cand: Variant = _active_lit_bolts[j]
+				if not is_instance_valid(raw_cand) or not (raw_cand is BlasterBolt):
 					evict_idx = j
 					break
+				var cand := raw_cand as BlasterBolt
 				var dsq: float = cand.global_position.distance_squared_to(cam_pos)
 				if dsq > worst_dist_sq:
 					worst_dist_sq = dsq
 					evict_idx = j
-		var evicted: BlasterBolt = _active_lit_bolts[evict_idx]
+		var raw_evicted: Variant = _active_lit_bolts[evict_idx]
 		_active_lit_bolts.remove_at(evict_idx)
-		if evicted != null and is_instance_valid(evicted):
+		if is_instance_valid(raw_evicted) and raw_evicted is BlasterBolt:
+			var evicted := raw_evicted as BlasterBolt
 			evicted._has_light_slot = false
 			if evicted._light != null and is_instance_valid(evicted._light):
 				evicted._light.visible = false

@@ -118,8 +118,8 @@ var _lock_switch_cd: float = 0.0
 var _lock_los_lost_t: float = 0.0
 var _lock_ray_query: PhysicsRayQueryParameters3D = null
 var _excluded_targets: Array[RID] = []
-var _hidden_geometry: Array[GeometryInstance3D] = []
-var _near_faded_nodes: Array[GeometryInstance3D] = []
+var _hidden_geometry: Array = []
+var _near_faded_nodes: Array = []
 var _fpv_ads_dof_blend: float = 0.0
 var _fpv_dof_attrs: CameraAttributesPractical = null
 
@@ -135,12 +135,11 @@ func _ready() -> void:
 	_cur_shoulder = third_person_shoulder
 	_cur_height = follow_height
 	_cur_fov = third_person_fov
-	if target_body != null:
+	if is_instance_valid(target_body):
 		yaw = target_body.global_rotation.y if target_body.is_inside_tree() else target_body.rotation.y
 		_smoothed_pos = target_body.global_position if target_body.is_inside_tree() else target_body.position
-		var body := target_body as CollisionObject3D
-		if body != null:
-			spring_arm.add_excluded_object(body.get_rid())
+		if target_body is CollisionObject3D:
+			spring_arm.add_excluded_object((target_body as CollisionObject3D).get_rid())
 	_update_transforms(0.0, true)
 
 
@@ -188,18 +187,19 @@ func _process(delta: float) -> void:
 	if not _input_blocked():
 		_handle_stick_look(dt)
 		var has_lock_action: bool = InputMap.has_action("target_lock")
+		var owner_char: CharacterBase = (target_body as CharacterBase) if (is_instance_valid(target_body) and target_body is CharacterBase) else null
 		if has_lock_action:
 			var lock_mode: String = str(GameConfig.get("target_lock_mode")) if (GameConfig != null and "target_lock_mode" in GameConfig) else "toggle"
 			if lock_mode == "hold":
 				if Input.is_action_just_pressed("target_lock"):
-					acquire_target_lock(target_body as CharacterBase, true)
+					acquire_target_lock(owner_char, true)
 				elif Input.is_action_just_released("target_lock"):
 					clear_target_lock()
 			elif Input.is_action_just_pressed("target_lock"):
-				toggle_target_lock(target_body as CharacterBase)
+				toggle_target_lock(owner_char)
 		if InputMap.has_action("camera_center") and Input.is_action_just_pressed("camera_center"):
 			if not has_lock_action:
-				toggle_target_lock(target_body as CharacterBase)
+				toggle_target_lock(owner_char)
 			else:
 				recenter()
 		if InputMap.has_action("shoulder_swap") and Input.is_action_just_pressed("shoulder_swap"):
@@ -412,7 +412,7 @@ func acquire_target_lock(owner_body: CharacterBase = null, recenter_if_none: boo
 	if is_active and XRManager.is_vr_active():
 		clear_target_lock()
 		return null
-	var owner: CharacterBase = owner_body if (owner_body != null and is_instance_valid(owner_body)) else ((target_body as CharacterBase) if (target_body != null and is_instance_valid(target_body)) else null)
+	var owner: CharacterBase = owner_body if is_instance_valid(owner_body) else ((target_body as CharacterBase) if (is_instance_valid(target_body) and target_body is CharacterBase) else null)
 	if lock_target != null and is_instance_valid(lock_target) and not lock_target.is_dead:
 		return lock_target
 	var best: CharacterBase = _find_best_lock_target(owner, lock_acquire_range, LOCK_CONE_HALF_DEG)
@@ -458,8 +458,8 @@ func cycle_target_lock(dir_sign: float) -> CharacterBase:
 		return null
 	if absf(dir_sign) < 0.01:
 		return lock_target
-	var owner: CharacterBase = target_body as CharacterBase
-	if owner == null or not is_instance_valid(owner) or not owner.is_inside_tree():
+	var owner: CharacterBase = (target_body as CharacterBase) if (is_instance_valid(target_body) and target_body is CharacterBase) else null
+	if owner == null or not owner.is_inside_tree():
 		return lock_target
 	var tree := get_tree()
 	if tree == null:
@@ -475,9 +475,11 @@ func cycle_target_lock(dir_sign: float) -> CharacterBase:
 	var best: CharacterBase = null
 	var best_score: float = INF
 	for grp in ["jedi", "trooper"]:
-		for n in tree.get_nodes_in_group(grp):
-			var cand := n as CharacterBase
-			if cand == null or not is_instance_valid(cand) or cand == owner or cand == lock_target:
+		for raw_n: Variant in tree.get_nodes_in_group(grp):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var cand := raw_n as CharacterBase
+			if cand == owner or cand == lock_target:
 				continue
 			if cand.is_dead or not cand.is_inside_tree() or cand.team == owner.team:
 				continue
@@ -517,9 +519,11 @@ func _find_best_lock_target(owner: CharacterBase, max_range: float, cone_half_de
 	var best: CharacterBase = null
 	var best_score: float = INF
 	for grp in ["jedi", "trooper"]:
-		for n in tree.get_nodes_in_group(grp):
-			var cand := n as CharacterBase
-			if cand == null or not is_instance_valid(cand) or cand == owner or cand == exclude_target:
+		for raw_n: Variant in tree.get_nodes_in_group(grp):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var cand := raw_n as CharacterBase
+			if cand == owner or cand == exclude_target:
 				continue
 			if cand.is_dead or not cand.is_inside_tree() or cand.team == owner.team:
 				continue
@@ -543,7 +547,7 @@ func _find_best_lock_target(owner: CharacterBase, max_range: float, cone_half_de
 
 
 func _has_lock_los(owner: CharacterBase, cand: CharacterBase) -> bool:
-	if owner == null or cand == null or not owner.is_inside_tree():
+	if not is_instance_valid(owner) or not is_instance_valid(cand) or not owner.is_inside_tree():
 		return false
 	var world := owner.get_world_3d()
 	if world == null or world.direct_space_state == null:
@@ -587,8 +591,8 @@ func _update_target_lock(delta: float) -> void:
 	if is_active and XRManager.is_vr_active():
 		clear_target_lock()
 		return
-	var owner: CharacterBase = target_body as CharacterBase
-	if owner == null or not is_instance_valid(owner) or owner.is_dead:
+	var owner: CharacterBase = (target_body as CharacterBase) if (is_instance_valid(target_body) and target_body is CharacterBase) else null
+	if owner == null or owner.is_dead:
 		clear_target_lock()
 		return
 	if not is_instance_valid(lock_target) or lock_target.is_dead or not lock_target.is_inside_tree():
@@ -621,7 +625,7 @@ func _update_target_lock(delta: float) -> void:
 
 
 func _handle_recenter(delta: float) -> void:
-	if not _recentering or target_body == null:
+	if not _recentering or not is_instance_valid(target_body):
 		return
 	var target_yaw := target_body.global_rotation.y
 	var k := 1.0 - exp(-10.0 * delta)
@@ -637,7 +641,7 @@ func _clamp_pitch() -> void:
 
 
 func _current_eye_height() -> float:
-	if target_body != null and target_body.get("is_crouching") == true:
+	if is_instance_valid(target_body) and target_body.get("is_crouching") == true:
 		return eye_height_crouch
 	return eye_height
 
@@ -645,9 +649,10 @@ func _current_eye_height() -> float:
 func _update_transforms(delta: float, snap: bool) -> void:
 	var cfg_fov := float(GameConfig.get("camera_fov")) if "camera_fov" in GameConfig else third_person_fov
 	var base_tpv_fov := clampf(cfg_fov, 55.0, 95.0)
-	var is_jedi: bool = target_body != null and str(target_body.get("team")) == "jedi"
-	var is_sprinting: bool = target_body != null and target_body.get("is_sprinting") == true
-	var is_crouching_now: bool = target_body != null and target_body.get("is_crouching") == true
+	var body_valid: bool = is_instance_valid(target_body)
+	var is_jedi: bool = body_valid and str(target_body.get("team")) == "jedi"
+	var is_sprinting: bool = body_valid and target_body.get("is_sprinting") == true
+	var is_crouching_now: bool = body_valid and target_body.get("is_crouching") == true
 	var has_lock: bool = lock_target != null and is_instance_valid(lock_target) and not lock_target.is_dead
 	var want_distance := third_person_distance
 	var want_shoulder := third_person_shoulder * shoulder_side
@@ -657,7 +662,7 @@ func _update_transforms(delta: float, snap: bool) -> void:
 		want_distance = 0.0
 		want_shoulder = 0.0
 		want_height = _current_eye_height()
-		var using_pistol := target_body != null and target_body.has_method("is_using_pistol") and bool(target_body.call("is_using_pistol"))
+		var using_pistol := body_valid and target_body.has_method("is_using_pistol") and bool(target_body.call("is_using_pistol"))
 		var want_ads_fov := fpv_pistol_ads_fov if using_pistol else fpv_ads_fov
 		want_fov = want_ads_fov if is_aiming else clampf(cfg_fov + 8.0, 66.0, 104.0)
 	elif is_in_cover:
@@ -700,7 +705,7 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	elif is_sprinting:
 		want_fov += 3.5 if is_jedi else 3.0
 		want_distance += 0.25 if is_jedi else 0.32
-	if target_body != null and target_body.get("is_dead") == true:
+	if body_valid and target_body.get("is_dead") == true:
 		want_height = 0.45
 		want_distance = maxf(want_distance, 3.8)
 	var k := 1.0 if snap else 1.0 - exp(-8.5 * delta)
@@ -766,9 +771,8 @@ func _update_transforms(delta: float, snap: bool) -> void:
 	var space_3d: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if (is_inside_tree() and get_world_3d() != null) else null
 	var excl: Array[RID] = []
 	if not is_first_person and space_3d != null and _arm_query != null:
-		var body_col := target_body as CollisionObject3D
-		if body_col != null:
-			excl.append(body_col.get_rid())
+		if is_instance_valid(target_body) and target_body is CollisionObject3D:
+			excl.append((target_body as CollisionObject3D).get_rid())
 		for rid in _excluded_targets:
 			excl.append(rid)
 		_arm_query.exclude = excl
@@ -800,10 +804,10 @@ func _update_transforms(delta: float, snap: bool) -> void:
 		_cur_arm_len = lerpf(_cur_arm_len, target_arm_len, 1.0 - exp(-18.0 * delta))
 	else:
 		_cur_arm_len = lerpf(_cur_arm_len, target_arm_len, 1.0 - exp(-5.0 * delta))
-	if spring_arm != null:
+	if is_instance_valid(spring_arm):
 		spring_arm.transform = Transform3D(basis_cam, arm_origin)
 		spring_arm.spring_length = _cur_arm_len
-	if camera != null:
+	if is_instance_valid(camera):
 		camera.position = Vector3(0.0, 0.0, _cur_arm_len)
 		camera.fov = clampf(_cur_fov + _fov_punch, 32.0, 110.0)
 
@@ -811,13 +815,14 @@ func _update_transforms(delta: float, snap: bool) -> void:
 ## Realistic near-field weapon Depth-of-Field blur during desktop First-Person ADS:
 ## keeps distant targets & Temple arena 100% razor sharp while softening the near blaster receiver/hands (< 0.90 m).
 func _update_fpv_ads_dof(delta: float, snap: bool) -> void:
-	var target_dead: bool = target_body != null and ("is_dead" in target_body) and (target_body.get("is_dead") == true)
-	var overheated: bool = target_body != null and target_body.has_method("is_weapon_overheated") and (target_body.call("is_weapon_overheated") == true)
+	var body_valid: bool = is_instance_valid(target_body)
+	var target_dead: bool = body_valid and ("is_dead" in target_body) and (target_body.get("is_dead") == true)
+	var overheated: bool = body_valid and target_body.has_method("is_weapon_overheated") and (target_body.call("is_weapon_overheated") == true)
 	var allow_dof: bool = is_first_person and is_aiming and not target_dead and not overheated and not (is_active and XRManager.is_vr_active())
 	var want_dof := 1.0 if allow_dof else 0.0
 	var dk := 1.0 if snap else 1.0 - exp(-13.0 * maxf(delta, 0.001))
 	_fpv_ads_dof_blend = lerpf(_fpv_ads_dof_blend, want_dof, dk)
-	if camera == null:
+	if not is_instance_valid(camera):
 		return
 	var enable_near := _fpv_ads_dof_blend > 0.015 and not GameConfig.is_mobile_renderer()
 	if enable_near:
@@ -851,18 +856,19 @@ func get_fpv_ads_dof_state() -> Dictionary:
 
 
 func _update_near_camera_fade() -> void:
-	if camera == null or not is_inside_tree() or (is_active and XRManager.is_vr_active()):
-		for gi in _near_faded_nodes:
-			if is_instance_valid(gi):
-				gi.visible = true
+	if not is_instance_valid(camera) or not is_inside_tree() or (is_active and XRManager.is_vr_active()):
+		for raw_gi: Variant in _near_faded_nodes:
+			if is_instance_valid(raw_gi) and raw_gi is GeometryInstance3D:
+				(raw_gi as GeometryInstance3D).visible = true
 		_near_faded_nodes.clear()
 		return
 	var cam_pos := camera.global_position
 	# Hysteresis (hide < 0.42 m, restore > 0.62 m) prevents strobing near the threshold.
-	var keep_hidden: Array[GeometryInstance3D] = []
-	for gi in _near_faded_nodes:
-		if not is_instance_valid(gi):
+	var keep_hidden: Array = []
+	for raw_gi: Variant in _near_faded_nodes:
+		if not is_instance_valid(raw_gi) or not (raw_gi is GeometryInstance3D):
 			continue
+		var gi := raw_gi as GeometryInstance3D
 		if gi.global_position.distance_to(cam_pos) > 0.62:
 			gi.visible = true
 		else:
@@ -872,32 +878,55 @@ func _update_near_camera_fade() -> void:
 	if tree == null:
 		return
 	for grp in ["jedi", "trooper"]:
-		for n in tree.get_nodes_in_group(grp):
-			var c := n as Node3D
-			if c == null or c == target_body or not is_instance_valid(c):
+		for raw_n: Variant in tree.get_nodes_in_group(grp):
+			if not is_instance_valid(raw_n) or not (raw_n is Node3D):
+				continue
+			var c := raw_n as Node3D
+			if c == target_body:
 				continue
 			if c.global_position.distance_to(cam_pos) > 2.0:
 				continue
-			var vr := c.get("visual_root") as Node3D
-			if vr == null:
+			var raw_vr: Variant = c.get("visual_root")
+			if not is_instance_valid(raw_vr) or not (raw_vr is Node3D):
 				continue
-			var geoms: Array
+			var vr := raw_vr as Node3D
+			var cached_geoms: Array = []
+			var has_cache := false
 			if vr.has_meta("o66_cam_fade_geoms"):
-				geoms = vr.get_meta("o66_cam_fade_geoms") as Array
-			else:
-				geoms = vr.find_children("*", "GeometryInstance3D", true, false)
-				vr.set_meta("o66_cam_fade_geoms", geoms)
-			for child in geoms:
-				var gi := child as GeometryInstance3D
-				if gi != null and is_instance_valid(gi) and gi.visible and gi.global_position.distance_to(cam_pos) < 0.42:
+				var raw_meta: Variant = vr.get_meta("o66_cam_fade_geoms")
+				if raw_meta is Array:
+					cached_geoms = raw_meta as Array
+					has_cache = true
+			if not has_cache:
+				cached_geoms = vr.find_children("*", "GeometryInstance3D", true, false)
+				vr.set_meta("o66_cam_fade_geoms", cached_geoms)
+			var cache_dirty := false
+			for raw_child: Variant in cached_geoms:
+				if not is_instance_valid(raw_child):
+					cache_dirty = true
+					continue
+				if not (raw_child is GeometryInstance3D):
+					continue
+				var gi := raw_child as GeometryInstance3D
+				if gi.visible and gi.global_position.distance_to(cam_pos) < 0.42:
 					gi.visible = false
 					_near_faded_nodes.append(gi)
+			if cache_dirty:
+				cached_geoms = vr.find_children("*", "GeometryInstance3D", true, false)
+				vr.set_meta("o66_cam_fade_geoms", cached_geoms)
+				for raw_child: Variant in cached_geoms:
+					if not is_instance_valid(raw_child) or not (raw_child is GeometryInstance3D):
+						continue
+					var gi := raw_child as GeometryInstance3D
+					if gi.visible and gi.global_position.distance_to(cam_pos) < 0.42:
+						gi.visible = false
+						_near_faded_nodes.append(gi)
 
 
 func _update_shake(delta: float) -> void:
 	_shake_time += delta
 	_shake = maxf(0.0, _shake - 1.8 * delta)
-	if camera == null:
+	if not is_instance_valid(camera):
 		return
 	var amp := _shake * _shake
 	var t := _shake_time
@@ -921,10 +950,10 @@ func set_active(enabled: bool) -> void:
 		_wall_run_roll_cur = 0.0
 	# Inactive rigs (bots) are fully disabled so 30+ idle spring arms don't raycast every frame.
 	process_mode = Node.PROCESS_MODE_INHERIT if enabled else Node.PROCESS_MODE_DISABLED
-	if camera != null:
+	if is_instance_valid(camera):
 		camera.current = enabled and not XRManager.is_vr_active()
 	if enabled:
-		if target_body != null and target_body.is_inside_tree():
+		if is_instance_valid(target_body) and target_body.is_inside_tree():
 			yaw = target_body.global_rotation.y
 		_update_transforms(0.0, true)
 		if capture_mouse_on_activate and DisplayServer.get_name() != "headless" and not _input_blocked():
@@ -936,7 +965,7 @@ func recenter() -> void:
 
 
 func snap_behind_target() -> void:
-	if target_body != null:
+	if is_instance_valid(target_body):
 		yaw = target_body.global_rotation.y
 		pitch = RECENTER_PITCH
 	_recentering = false
@@ -970,24 +999,28 @@ func set_first_person(enabled: bool) -> void:
 ## v1.31.0 N4: Desktop Trooper FPV keeps torso chestplate, tactical chest rig, GPU Kama cloth & legs visible
 ## when looking down, hiding only helmet/visor/pauldron/backpack/neck/TPV arms! VR keeps full body shadow-only.
 func refresh_first_person_visibility() -> void:
-	for gi in _hidden_geometry:
-		if is_instance_valid(gi):
+	for raw_gi: Variant in _hidden_geometry:
+		if is_instance_valid(raw_gi) and raw_gi is GeometryInstance3D:
+			var gi := raw_gi as GeometryInstance3D
 			gi.cast_shadow = int(gi.get_meta("o66_fpv_shadow", GeometryInstance3D.SHADOW_CASTING_SETTING_ON)) as GeometryInstance3D.ShadowCastingSetting
 			gi.remove_meta("o66_fpv_shadow")
 	_hidden_geometry.clear()
 	var vr_active := is_active and XRManager.is_vr_active()
 	if not is_first_person and not vr_active:
 		return
-	if target_body == null:
+	if not is_instance_valid(target_body):
 		return
-	var vis := target_body.get("visual_root") as Node3D
-	if vis == null:
+	var vis_raw: Variant = target_body.get("visual_root")
+	if not is_instance_valid(vis_raw) or not (vis_raw is Node3D):
 		return
+	var vis := vis_raw as Node3D
 	var use_full_body := fpv_full_body_awareness and is_first_person and not vr_active and str(target_body.get("team")) == "trooper"
 	_collect_fpv_hidden(vis, use_full_body)
 
 
 func _collect_fpv_hidden(node: Node, trooper_full_body: bool = false) -> void:
+	if not is_instance_valid(node):
+		return
 	if node.is_in_group("fpv_visible") or node.has_meta("fpv_visible"):
 		return
 	if trooper_full_body:
@@ -1002,8 +1035,8 @@ func _collect_fpv_hidden(node: Node, trooper_full_body: bool = false) -> void:
 		for child in node.get_children():
 			_collect_fpv_hidden(child, true)
 		return
-	var gi := node as GeometryInstance3D
-	if gi != null:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
 		gi.set_meta("o66_fpv_shadow", gi.cast_shadow)
 		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 		_hidden_geometry.append(gi)
@@ -1014,12 +1047,11 @@ func _collect_fpv_hidden(node: Node, trooper_full_body: bool = false) -> void:
 ## Pulls the camera back/up to frame a Force-grabbed target; `target` is excluded from spring-arm collision.
 func set_force_grab_framing(active: bool, target: Node3D = null) -> void:
 	is_force_framing = active
-	if spring_arm == null:
+	if not is_instance_valid(spring_arm):
 		return
 	if active:
-		var body := target as CollisionObject3D
-		if body != null:
-			var rid := body.get_rid()
+		if is_instance_valid(target) and target is CollisionObject3D:
+			var rid := (target as CollisionObject3D).get_rid()
 			if not _excluded_targets.has(rid):
 				_excluded_targets.append(rid)
 				spring_arm.add_excluded_object(rid)
@@ -1043,7 +1075,7 @@ func get_camera_basis() -> Basis:
 func get_camera_position() -> Vector3:
 	if is_active and XRManager.is_vr_active():
 		return XRManager.get_head_position()
-	if camera != null and camera.is_inside_tree():
+	if is_instance_valid(camera) and camera.is_inside_tree():
 		return camera.global_position
 	var origin := _smoothed_pos + Vector3(0.0, _cur_height, 0.0)
 	return origin + get_camera_basis() * Vector3(_cur_shoulder, 0.0, _cur_distance)
@@ -1076,9 +1108,8 @@ func get_aim_point(max_distance: float = 120.0, mask: int = 1 | 2 | 4) -> Vector
 	if space == null:
 		return to
 	var exclude: Array[RID] = []
-	var body := target_body as CollisionObject3D
-	if body != null:
-		exclude.append(body.get_rid())
+	if is_instance_valid(target_body) and target_body is CollisionObject3D:
+		exclude.append((target_body as CollisionObject3D).get_rid())
 	var q := PhysicsRayQueryParameters3D.create(from, to, mask, exclude)
 	var hit := space.intersect_ray(q)
 	if hit.is_empty():

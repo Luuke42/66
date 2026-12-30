@@ -29,7 +29,8 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
-	prop = get_parent() as PhysicsProp
+	var p_raw: Variant = get_parent()
+	prop = p_raw as PhysicsProp if is_instance_valid(p_raw) else null
 	if prop == null:
 		return
 	prop.add_to_group("temple_astromech")
@@ -39,12 +40,17 @@ func _ready() -> void:
 
 
 func _find_dome_node() -> void:
-	if prop == null:
+	if not is_instance_valid(prop):
 		return
-	for ch in prop.find_children("*", "Node3D", true, false):
+	for raw_ch: Variant in prop.find_children("*", "Node3D", true, false):
+		if not is_instance_valid(raw_ch):
+			continue
+		var ch := raw_ch as Node3D
+		if ch == null:
+			continue
 		var nm := String(ch.name).to_lower()
 		if nm.contains("dome") or nm.contains("head"):
-			_dome_node = ch as Node3D
+			_dome_node = ch
 			return
 
 
@@ -81,16 +87,20 @@ func _probe_nearby_combat() -> void:
 	var my_pos := prop.global_position
 	var threat_pos := Vector3.ZERO
 	var found := false
-	for b in get_tree().get_nodes_in_group("blaster_bolts"):
-		var bn := b as Node3D
-		if bn != null and is_instance_valid(bn) and bn.global_position.distance_squared_to(my_pos) <= r2:
+	for raw_b: Variant in get_tree().get_nodes_in_group("blaster_bolts"):
+		if not is_instance_valid(raw_b):
+			continue
+		var bn := raw_b as Node3D
+		if bn != null and bn.global_position.distance_squared_to(my_pos) <= r2:
 			threat_pos = bn.global_position
 			found = true
 			break
 	if not found:
-		for cn in get_tree().get_nodes_in_group("character"):
-			var c := cn as CharacterBase
-			if c == null or not is_instance_valid(c) or c.is_dead:
+		for raw_cn: Variant in get_tree().get_nodes_in_group("character"):
+			if not is_instance_valid(raw_cn):
+				continue
+			var c := raw_cn as CharacterBase
+			if c == null or c.is_dead:
 				continue
 			if c.global_position.distance_squared_to(my_pos) <= 4.5 * 4.5 and c.velocity.length() > 3.5:
 				threat_pos = c.global_position
@@ -101,6 +111,8 @@ func _probe_nearby_combat() -> void:
 
 
 func trigger_panic_roll(away_vec: Vector3) -> void:
+	if not is_instance_valid(prop):
+		return
 	var flat := Vector3(away_vec.x, 0.0, away_vec.z)
 	if flat.length_squared() < 0.01:
 		flat = Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0))
@@ -123,7 +135,8 @@ func on_force_pushed(vel: Vector3, _source: Node3D = null) -> void:
 func interact_droid(actor: Node3D) -> bool:
 	if prop == null or not is_instance_valid(prop) or prop.is_shattered:
 		return false
-	var team := str(actor.get("team")) if actor != null else ""
+	var actor_valid: Node3D = actor if is_instance_valid(actor) else null
+	var team := str(actor_valid.get("team")) if actor_valid != null else ""
 	var dpos := prop.global_position + Vector3.UP * 0.75
 	if team == "trooper":
 		if _hack_cd > 0.0:
@@ -133,9 +146,11 @@ func interact_droid(actor: Node3D) -> bool:
 		var revealed := 0
 		var r2 := HACK_SCAN_RADIUS * HACK_SCAN_RADIUS
 		if is_inside_tree():
-			for jn in get_tree().get_nodes_in_group("jedi"):
-				var j := jn as CharacterBase
-				if j == null or not is_instance_valid(j) or j.is_dead:
+			for raw_jn: Variant in get_tree().get_nodes_in_group("jedi"):
+				if not is_instance_valid(raw_jn):
+					continue
+				var j := raw_jn as CharacterBase
+				if j == null or j.is_dead:
 					continue
 				if j.global_position.distance_squared_to(dpos) <= r2:
 					if VfxManager.has_method("apply_scan_reveal"):
@@ -145,11 +160,11 @@ func interact_droid(actor: Node3D) -> bool:
 			VfxManager.call("spawn_scan_pulse_ring", dpos, HACK_SCAN_RADIUS)
 		AudioManager.play_3d("scan_dart_ping", dpos, -2.0, 0.04, 1.08)
 		AudioManager.play_3d("r2_chirp", dpos, -4.5, 0.10, 1.15)
-		droid_hacked.emit(actor, revealed)
+		droid_hacked.emit(actor_valid, revealed)
 		return true
 	else:
 		# Jedi calming / directing astromech to roll to safety
-		var away := prop.global_position - (actor.global_position if actor != null else Vector3.ZERO)
+		var away := prop.global_position - (actor_valid.global_position if actor_valid != null else Vector3.ZERO)
 		trigger_panic_roll(away)
 		return true
 

@@ -282,6 +282,8 @@ func _ready() -> void:
 	collision_mask = CHARACTER_COLLISION_MASK
 	floor_snap_length = 0.32
 	floor_max_angle = deg_to_rad(50.0)
+	wall_min_slide_angle = deg_to_rad(5.0)
+	safe_margin = 0.004
 	add_to_group("character")
 	if team != "" and not is_in_group(team):
 		add_to_group(team)
@@ -380,7 +382,7 @@ func _hit_react_direction_suffix(attacker: Node, hit_pos: Vector3, knockback: Ve
 	var incoming := Vector3.ZERO
 	if knockback.length_squared() > 0.04:
 		incoming = -knockback
-	elif attacker != null and attacker is Node3D:
+	elif is_instance_valid(attacker) and attacker is Node3D:
 		incoming = (attacker as Node3D).global_position - global_position
 	elif hit_pos != Vector3.ZERO:
 		incoming = hit_pos - global_position
@@ -1520,7 +1522,7 @@ func respawn(spawn_pos: Vector3 = Vector3.INF) -> void:
 func _damage_routing(attacker: Node) -> int:
 	if not _net_online():
 		return 0
-	var attacker_char := attacker as CharacterBase
+	var attacker_char: CharacterBase = attacker as CharacterBase if is_instance_valid(attacker) else null
 	if not multiplayer.is_server():
 		if attacker_char != null and attacker_char.is_player_controlled and attacker_char.is_locally_simulated():
 			return 1
@@ -2049,12 +2051,12 @@ func _process_force_suspended(delta: float) -> void:
 			var slam_dmg := minf(raw_slam_dmg, slam_cap) if team == "trooper" else raw_slam_dmg
 			var pos := col.get_position()
 			_impact_cooldown = 0.25
-			var col_obj := col.get_collider()
-			var other := col_obj as CharacterBase
+			var col_obj: Variant = col.get_collider()
+			var other: CharacterBase = col_obj as CharacterBase if is_instance_valid(col_obj) else null
 			if other != null and (valid_holder == null or other != valid_holder) and not other.is_dead:
 				other.set_pending_damage_kind("force")
 				other.apply_damage(slam_dmg * 0.65, valid_holder, pos, pre_vel * 0.45)
-			elif col_obj is PhysicsProp:
+			elif is_instance_valid(col_obj) and col_obj is PhysicsProp:
 				var hit_prop := col_obj as PhysicsProp
 				if hit_prop.is_explosive and not hit_prop.is_exploded and into >= 7.0 and hit_prop.has_method("detonate_power_cell"):
 					hit_prop.thrower = valid_holder
@@ -2408,9 +2410,11 @@ func _check_ragdoll_domino_bowling(hips_pos: Vector3, cur_vel: Vector3) -> void:
 
 	# 1. Swept multi-pin character bowling (zero break, per-throw _domino_hit_ids so pins #2..#4 are never skipped!).
 	var struck_any := false
-	for n in get_tree().get_nodes_in_group("character"):
-		var other := n as CharacterBase
-		if other == null or not is_instance_valid(other) or other == self or (valid_thrower != null and other == valid_thrower) or other.is_dead:
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n):
+			continue
+		var other := raw_n as CharacterBase
+		if other == null or other == self or (valid_thrower != null and other == valid_thrower) or other.is_dead:
 			continue
 		if thrower_char != null and thrower_char.team == other.team:
 			continue
@@ -2447,9 +2451,11 @@ func _check_ragdoll_domino_bowling(hips_pos: Vector3, cur_vel: Vector3) -> void:
 
 	# 2. Explosive & destructible PhysicsProp collisions during ragdoll flight (speed >= 7.0 m/s chain-detonates power cells!).
 	if cur_speed >= 7.0:
-		for pn in get_tree().get_nodes_in_group("physics_prop"):
-			var prop := pn as PhysicsProp
-			if prop == null or not is_instance_valid(prop):
+		for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+			if not is_instance_valid(raw_pn):
+				continue
+			var prop := raw_pn as PhysicsProp
+			if prop == null:
 				continue
 			var pid: int = prop.get_instance_id()
 			if _domino_hit_ids.has(pid):
@@ -2508,13 +2514,13 @@ func _check_thrown_impacts(pre_vel: Vector3) -> void:
 		var dmg := _cap_force_throw_damage(raw_dmg)
 		_wall_impact_taken = true
 		_impact_cooldown = 0.2
-		var col_obj := col.get_collider()
-		var other := col_obj as CharacterBase
+		var col_obj: Variant = col.get_collider()
+		var other: CharacterBase = col_obj as CharacterBase if is_instance_valid(col_obj) else null
 		if other != null and (valid_thrower == null or other != valid_thrower) and not other.is_dead:
 			other.set_pending_damage_kind("force")
 			var domino_dmg := minf(raw_dmg * 0.55, TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else raw_dmg * 0.75
 			other.apply_damage(domino_dmg, valid_thrower, pos, pre_vel * 0.45)
-		elif col_obj is PhysicsProp:
+		elif is_instance_valid(col_obj) and col_obj is PhysicsProp:
 			var hit_prop := col_obj as PhysicsProp
 			if hit_prop.is_explosive and not hit_prop.is_exploded and impact >= 7.0 and hit_prop.has_method("detonate_power_cell"):
 				hit_prop.thrower = valid_thrower
@@ -2988,7 +2994,7 @@ func request_network_force_target(target_pos: Vector3, delta: float) -> void:
 func _rpc_request_force_target(target_pos: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
-	var holder := force_holder as CharacterBase
+	var holder: CharacterBase = force_holder as CharacterBase if is_instance_valid(force_holder) else null
 	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
 		return
 	set_force_target_position(target_pos)
@@ -3010,7 +3016,7 @@ func request_network_force_spin(ang_impulse: Vector3) -> void:
 func _rpc_request_force_spin(ang_impulse: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
-	var holder := force_holder as CharacterBase
+	var holder: CharacterBase = force_holder as CharacterBase if is_instance_valid(force_holder) else null
 	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
 		return
 	add_force_spin_impulse(ang_impulse.limit_length(8.0))
@@ -3020,7 +3026,7 @@ func _rpc_request_force_spin(ang_impulse: Vector3) -> void:
 func _rpc_request_force_release(throw_vel: Vector3, is_hold: bool) -> void:
 	if not multiplayer.is_server():
 		return
-	var holder := force_holder as CharacterBase
+	var holder: CharacterBase = force_holder as CharacterBase if is_instance_valid(force_holder) else null
 	if holder == null or holder.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
 		return
 	if is_hold:
@@ -3156,7 +3162,7 @@ func _rpc_request_damage(amount: float, hit_pos: Vector3, knockback: Vector3, at
 	if attacker_path.is_empty():
 		return
 	var attacker: Node = get_node_or_null(attacker_path)
-	var attacker_char := attacker as CharacterBase
+	var attacker_char: CharacterBase = attacker as CharacterBase if is_instance_valid(attacker) else null
 	if attacker_char == null or attacker_char.get_simulation_peer_id() != multiplayer.get_remote_sender_id():
 		return
 	_pending_damage_kind = damage_kind
@@ -3199,9 +3205,11 @@ func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 		return false
 	var best: Node3D = null
 	var best_d2 := max_range * max_range
-	for n in get_tree().get_nodes_in_group("temple_blast_door"):
-		var d := n as Node3D
-		if d == null or not is_instance_valid(d) or not d.has_method("interact_toggle"):
+	for raw_n: Variant in get_tree().get_nodes_in_group("temple_blast_door"):
+		if not is_instance_valid(raw_n):
+			continue
+		var d := raw_n as Node3D
+		if d == null or not d.has_method("interact_toggle"):
 			continue
 		var d2 := d.global_position.distance_squared_to(global_position)
 		if d2 <= best_d2:
@@ -3212,9 +3220,11 @@ func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 	# v1.30.0 W2: Interactive Episode III High Council Recall Beacon recalibration (Red Trap <-> Blue Warning)
 	var best_beacon: Node3D = null
 	var best_b2 := (max_range + 0.8) * (max_range + 0.8)
-	for bn in get_tree().get_nodes_in_group("temple_recall_beacon"):
-		var b := bn as Node3D
-		if b == null or not is_instance_valid(b) or not b.has_method("toggle_beacon_signal"):
+	for raw_bn: Variant in get_tree().get_nodes_in_group("temple_recall_beacon"):
+		if not is_instance_valid(raw_bn):
+			continue
+		var b := raw_bn as Node3D
+		if b == null or not b.has_method("toggle_beacon_signal"):
 			continue
 		var d2 := b.global_position.distance_squared_to(global_position)
 		if d2 <= best_b2:
@@ -3225,63 +3235,75 @@ func try_interact_nearest_blast_door(max_range: float = 3.6) -> bool:
 	# v1.31.0 I2: Interactive Temple Wing Blackout & Hangar Control Security Consoles
 	var best_console: Node3D = null
 	var best_c2 := (max_range + 0.6) * (max_range + 0.6)
-	for cn in get_tree().get_nodes_in_group("temple_security_console"):
-		var cnode := cn as Node3D
-		if cnode == null or not is_instance_valid(cnode) or not cnode.has_meta("tactical_system"):
+	for raw_cn: Variant in get_tree().get_nodes_in_group("temple_security_console"):
+		if not is_instance_valid(raw_cn):
+			continue
+		var cnode := raw_cn as Node3D
+		if cnode == null or not cnode.has_meta("tactical_system"):
 			continue
 		var d2 := cnode.global_position.distance_squared_to(global_position)
 		if d2 <= best_c2:
 			best_c2 = d2
 			best_console = cnode
 	if best_console != null:
-		var tsys := best_console.get_meta("tactical_system") as Node
+		var tsys_raw: Variant = best_console.get_meta("tactical_system")
+		var tsys: Node = tsys_raw as Node if is_instance_valid(tsys_raw) else null
 		var cid := str(best_console.get_meta("console_id", ""))
-		if tsys != null and is_instance_valid(tsys) and tsys.has_method("interact_console_by_id"):
+		if tsys != null and tsys.has_method("interact_console_by_id"):
 			return bool(tsys.call("interact_console_by_id", cid, self))
 	# v1.31.0 I2: Interactive Holocron Shrines (Jedi Force surge / Clone sabotage)
 	var best_shrine: Node3D = null
 	var best_s2 := (max_range + 0.5) * (max_range + 0.5)
-	for sn in get_tree().get_nodes_in_group("temple_holocron_shrine"):
-		var snode := sn as Node3D
-		if snode == null or not is_instance_valid(snode) or not snode.has_meta("temple_holocron_shrine"):
+	for raw_sn: Variant in get_tree().get_nodes_in_group("temple_holocron_shrine"):
+		if not is_instance_valid(raw_sn):
+			continue
+		var snode := raw_sn as Node3D
+		if snode == null or not snode.has_meta("temple_holocron_shrine"):
 			continue
 		var d2 := snode.global_position.distance_squared_to(global_position)
 		if d2 <= best_s2:
 			best_s2 = d2
 			best_shrine = snode
 	if best_shrine != null:
-		var ssys := best_shrine.get_meta("temple_holocron_shrine") as Node
+		var ssys_raw: Variant = best_shrine.get_meta("temple_holocron_shrine")
+		var ssys: Node = ssys_raw as Node if is_instance_valid(ssys_raw) else null
 		var sid := str(best_shrine.get_meta("shrine_id", ""))
-		if ssys != null and is_instance_valid(ssys) and ssys.has_method("interact_shrine_by_id"):
+		if ssys != null and ssys.has_method("interact_shrine_by_id"):
 			return bool(ssys.call("interact_shrine_by_id", sid, self))
 	# v1.31.0 I4: Interactive Living Temple R2 Astromechs (Clone radar hack / Jedi calm-roll)
 	var best_r2: Node3D = null
 	var best_r2_d2 := (max_range + 0.4) * (max_range + 0.4)
-	for rn in get_tree().get_nodes_in_group("temple_astromech"):
-		var rnode := rn as Node3D
-		if rnode == null or not is_instance_valid(rnode) or not rnode.has_meta("temple_astromech"):
+	for raw_rn: Variant in get_tree().get_nodes_in_group("temple_astromech"):
+		if not is_instance_valid(raw_rn):
+			continue
+		var rnode := raw_rn as Node3D
+		if rnode == null or not rnode.has_meta("temple_astromech"):
 			continue
 		var d2 := rnode.global_position.distance_squared_to(global_position)
 		if d2 <= best_r2_d2:
 			best_r2_d2 = d2
 			best_r2 = rnode
 	if best_r2 != null:
-		var rcomp := best_r2.get_meta("temple_astromech") as Node
-		if rcomp != null and is_instance_valid(rcomp) and rcomp.has_method("interact_droid"):
+		var rcomp_raw: Variant = best_r2.get_meta("temple_astromech")
+		var rcomp: Node = rcomp_raw as Node if is_instance_valid(rcomp_raw) else null
+		if rcomp != null and rcomp.has_method("interact_droid"):
 			return bool(rcomp.call("interact_droid", self))
 	# v1.38.0: Interactive Living Star Wars Droids (Gonk Power Recharge, MSE-6 Mouse, JN-66 Archives)
 	var best_swd: Node3D = null
 	var best_swd_d2 := (max_range + 0.5) * (max_range + 0.5)
-	for dn in get_tree().get_nodes_in_group("ambient_star_wars_droid"):
-		var dnode := dn as Node3D
-		if dnode == null or not is_instance_valid(dnode) or not dnode.has_meta("ambient_star_wars_droid"):
+	for raw_dn: Variant in get_tree().get_nodes_in_group("ambient_star_wars_droid"):
+		if not is_instance_valid(raw_dn):
+			continue
+		var dnode := raw_dn as Node3D
+		if dnode == null or not dnode.has_meta("ambient_star_wars_droid"):
 			continue
 		var d2 := dnode.global_position.distance_squared_to(global_position)
 		if d2 <= best_swd_d2:
 			best_swd_d2 = d2
 			best_swd = dnode
 	if best_swd != null:
-		var dcomp := best_swd.get_meta("ambient_star_wars_droid") as Node
-		if dcomp != null and is_instance_valid(dcomp) and dcomp.has_method("interact_droid"):
+		var dcomp_raw: Variant = best_swd.get_meta("ambient_star_wars_droid")
+		var dcomp: Node = dcomp_raw as Node if is_instance_valid(dcomp_raw) else null
+		if dcomp != null and dcomp.has_method("interact_droid"):
 			return bool(dcomp.call("interact_droid", self))
 	return false

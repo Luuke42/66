@@ -403,7 +403,7 @@ func _rpc_sync_host_map(map_id: String, match_mode: String = "", arena_size: Str
 	host_rules_synced.emit(map_id, host_match_mode, host_arena_size)
 	# If the client already loaded a mismatched arena scene while joining, seamlessly switch to the host's map.
 	var cur := get_tree().current_scene
-	if changed and cur != null and cur.is_in_group("temple_level"):
+	if changed and cur != null and is_instance_valid(cur) and cur.is_in_group("temple_level"):
 		var want_path := _resolve_active_arena_scene(map_id)
 		if cur.scene_file_path != want_path:
 			var meta: Dictionary = SceneTransition.get_map_transition_meta(map_id)
@@ -470,8 +470,8 @@ func _read_actor_float(actor: Variant, prop: String, fallback: float) -> float:
 			if dv is float or dv is int:
 				return float(dv)
 		return fallback
-	if actor is Object and is_instance_valid(actor):
-		var obj: Object = actor
+	if is_instance_valid(actor):
+		var obj: Object = actor as Object
 		if prop in obj:
 			var v: Variant = obj.get(prop)
 			if v is float or v is int:
@@ -485,8 +485,8 @@ func _read_actor_bool(actor: Variant, prop: String) -> bool:
 	if actor is Dictionary:
 		var d: Dictionary = actor
 		return d.get(prop, false) == true
-	if actor is Object and is_instance_valid(actor):
-		var obj: Object = actor
+	if is_instance_valid(actor):
+		var obj: Object = actor as Object
 		if prop in obj:
 			return obj.get(prop) == true
 	return false
@@ -614,7 +614,7 @@ func apply_packed_combat_state(actor: Node, packed: int, respect_local_attack: b
 			actor.set("is_unblockable_attacking", next_unb)
 			if "lightsaber" in actor:
 				var saber_v: Variant = actor.get("lightsaber")
-				if saber_v is Object and is_instance_valid(saber_v) and (saber_v as Object).has_method("set_unblockable_glow"):
+				if is_instance_valid(saber_v) and (saber_v as Object).has_method("set_unblockable_glow"):
 					(saber_v as Object).call("set_unblockable_glow", 1.0 if next_unb else 0.0)
 
 
@@ -669,13 +669,16 @@ func _tick_server_combat_state_sync(delta: float) -> void:
 	_combat_sync_timer = COMBAT_SYNC_INTERVAL
 	if not is_inside_tree():
 		return
-	var chars: Array[Node] = get_tree().get_nodes_in_group("character")
+	var chars: Array = get_tree().get_nodes_in_group("character")
 	if chars.is_empty():
 		return
 	var batch: Dictionary = {}
 	var live_names: Dictionary = {}
-	for c in chars:
-		if c == null or not is_instance_valid(c) or c.is_queued_for_deletion():
+	for raw_c: Variant in chars:
+		if not is_instance_valid(raw_c) or not (raw_c is Node):
+			continue
+		var c := raw_c as Node
+		if c.is_queued_for_deletion():
 			continue
 		var aname: String = String(c.name)
 		if aname.is_empty():
@@ -747,10 +750,8 @@ func _resolve_scene_node_path(node_or_path: Variant) -> String:
 		return (node_or_path as String).strip_edges()
 	if node_or_path is NodePath:
 		return str(node_or_path as NodePath).strip_edges()
-	if node_or_path is Node:
-		var n: Node = node_or_path
-		if not is_instance_valid(n):
-			return ""
+	if is_instance_valid(node_or_path) and node_or_path is Node:
+		var n: Node = node_or_path as Node
 		var cur: Node = get_tree().current_scene if is_inside_tree() else null
 		if cur != null and is_instance_valid(cur) and n.is_inside_tree():
 			if cur.is_ancestor_of(n):
@@ -780,12 +781,16 @@ func _resolve_node_from_path(path_str: String) -> Node:
 	var leaf_name: String = path_str.get_file()
 	if leaf_name.is_empty():
 		leaf_name = path_str
-	for c in get_tree().get_nodes_in_group("character"):
-		if is_instance_valid(c) and String(c.name) == leaf_name:
-			return c
-	for p in get_tree().get_nodes_in_group("physics_prop"):
-		if is_instance_valid(p) and String(p.name) == leaf_name:
-			return p
+	for raw_c: Variant in get_tree().get_nodes_in_group("character"):
+		if is_instance_valid(raw_c) and raw_c is Node:
+			var c := raw_c as Node
+			if String(c.name) == leaf_name:
+				return c
+	for raw_p: Variant in get_tree().get_nodes_in_group("physics_prop"):
+		if is_instance_valid(raw_p) and raw_p is Node:
+			var p := raw_p as Node
+			if String(p.name) == leaf_name:
+				return p
 	return null
 
 
@@ -837,8 +842,8 @@ func broadcast_prop_telekinesis_state(
 	var eff_pos: Vector3 = pos
 	var eff_rot: Vector3 = rot
 	var eff_vel: Vector3 = vel
-	if prop is Node3D and is_instance_valid(prop):
-		var p3: Node3D = prop
+	if is_instance_valid(prop) and prop is Node3D:
+		var p3: Node3D = prop as Node3D
 		if eff_pos == Vector3.ZERO and p3.is_inside_tree():
 			eff_pos = p3.global_position
 		if eff_rot == Vector3.ZERO and p3.is_inside_tree():
@@ -895,7 +900,7 @@ func _rpc_request_prop_telekinesis_state(
 	if int(holder_node.call("get_simulation_peer_id")) != sender_id:
 		return
 	var prop_node: Node = _resolve_node_from_path(prop_path)
-	if prop_node is Node3D and holder_node is Node3D:
+	if is_instance_valid(prop_node) and prop_node is Node3D and is_instance_valid(holder_node) and holder_node is Node3D:
 		if clean_op == "grab" or clean_op == "push" or clean_op == "cover_rip":
 			if (prop_node as Node3D).global_position.distance_to((holder_node as Node3D).global_position) > MAX_PROP_TK_RANGE:
 				return
@@ -951,16 +956,17 @@ func _apply_prop_telekinesis_local(
 	}
 	_replicated_prop_states[prop_path] = state_record
 	var prop_node: Node = _resolve_node_from_path(prop_path)
-	var holder_node: Node3D = _resolve_node_from_path(holder_path) as Node3D
+	var holder_raw: Node = _resolve_node_from_path(holder_path)
+	var holder_node: Node3D = holder_raw as Node3D if (is_instance_valid(holder_raw) and holder_raw is Node3D) else null
 	if prop_node != null and is_instance_valid(prop_node):
-		var prop_3d: Node3D = prop_node as Node3D
+		var prop_3d: Node3D = prop_node as Node3D if prop_node is Node3D else null
 		match op:
 			"grab":
 				if prop_3d != null and pos != Vector3.ZERO and prop_3d.global_position.distance_to(pos) > 0.75:
 					prop_3d.global_position = pos
 				if prop_node.has_method("enter_force_grab") and not (prop_node.get("is_force_grabbed") == true):
 					prop_node.call("enter_force_grab", holder_node)
-				if prop_3d != null and VfxManager.has_method("set_tk_highlight"):
+				if prop_3d != null and is_instance_valid(prop_3d) and VfxManager.has_method("set_tk_highlight"):
 					VfxManager.call("set_tk_highlight", prop_3d, "grab", 0.0)
 			"hold_target":
 				if prop_node.has_method("set_force_target_position"):
@@ -970,17 +976,17 @@ func _apply_prop_telekinesis_local(
 			"crush":
 				if prop_node.has_method("apply_crush_progress"):
 					prop_node.call("apply_crush_progress", crush_progress, holder_node, 0.05)
-				if prop_3d != null and VfxManager.has_method("set_tk_highlight"):
+				if prop_3d != null and is_instance_valid(prop_3d) and VfxManager.has_method("set_tk_highlight"):
 					VfxManager.call("set_tk_highlight", prop_3d, "crush" if crush_progress > 0.04 else "grab", crush_progress)
 			"throw":
 				if prop_3d != null and pos != Vector3.ZERO and prop_3d.global_position.distance_to(pos) > 0.75:
 					prop_3d.global_position = pos
 				if prop_node.has_method("exit_force_grab"):
 					prop_node.call("exit_force_grab", vel)
-				if prop_3d != null and VfxManager.has_method("clear_tk_highlight"):
+				if prop_3d != null and is_instance_valid(prop_3d) and VfxManager.has_method("clear_tk_highlight"):
 					VfxManager.call("clear_tk_highlight", prop_3d)
 				if DisplayServer.get_name() != "headless" and AudioManager.has_method("play_sfx_3d"):
-					var fx_p: Vector3 = pos if pos != Vector3.ZERO else (prop_3d.global_position if prop_3d != null else Vector3.ZERO)
+					var fx_p: Vector3 = pos if pos != Vector3.ZERO else (prop_3d.global_position if (prop_3d != null and is_instance_valid(prop_3d)) else Vector3.ZERO)
 					AudioManager.call("play_sfx_3d", "force_whip_throw", fx_p, -2.5)
 			"push":
 				if prop_node.has_method("apply_force_push"):
@@ -988,7 +994,7 @@ func _apply_prop_telekinesis_local(
 			"release":
 				if prop_node.has_method("exit_force_grab"):
 					prop_node.call("exit_force_grab", Vector3.ZERO)
-				if prop_3d != null and VfxManager.has_method("clear_tk_highlight"):
+				if prop_3d != null and is_instance_valid(prop_3d) and VfxManager.has_method("clear_tk_highlight"):
 					VfxManager.call("clear_tk_highlight", prop_3d)
 			"cover_rip":
 				if prop_node.has_method("notify_cover_ripped"):
@@ -1022,9 +1028,9 @@ func broadcast_combat_event(
 	var target_path: String = _resolve_scene_node_path(target)
 	var eff_origin: Vector3 = origin
 	if eff_origin == Vector3.ZERO:
-		if actor is Node3D and is_instance_valid(actor) and (actor as Node3D).is_inside_tree():
+		if is_instance_valid(actor) and actor is Node3D and (actor as Node3D).is_inside_tree():
 			eff_origin = (actor as Node3D).global_position
-		elif target is Node3D and is_instance_valid(target) and (target as Node3D).is_inside_tree():
+		elif is_instance_valid(target) and target is Node3D and (target as Node3D).is_inside_tree():
 			eff_origin = (target as Node3D).global_position
 	var safe_dir: Vector3 = direction.limit_length(42.0)
 	var safe_intensity: float = clampf(intensity, 0.0, 40.0)
@@ -1071,7 +1077,7 @@ func _rpc_request_combat_event(
 		return
 	if int(actor_node.call("get_simulation_peer_id")) != sender_id:
 		return
-	if actor_node is Node3D and origin != Vector3.ZERO:
+	if is_instance_valid(actor_node) and actor_node is Node3D and origin != Vector3.ZERO:
 		if (actor_node as Node3D).global_position.distance_to(origin) > MAX_COMBAT_EVENT_ORIGIN_DIST:
 			return
 	var safe_dir: Vector3 = direction.limit_length(42.0)
@@ -1112,8 +1118,8 @@ func _apply_combat_event_local(
 ) -> void:
 	var actor_node: Node = _resolve_node_from_path(actor_path)
 	var target_node: Node = _resolve_node_from_path(target_path)
-	var actor_3d: Node3D = actor_node as Node3D
-	var target_3d: Node3D = target_node as Node3D
+	var actor_3d: Node3D = actor_node as Node3D if (is_instance_valid(actor_node) and actor_node is Node3D) else null
+	var target_3d: Node3D = target_node as Node3D if (is_instance_valid(target_node) and target_node is Node3D) else null
 	var fx_pos: Vector3 = origin
 	if fx_pos == Vector3.ZERO:
 		if target_3d != null and is_instance_valid(target_3d):
@@ -1148,7 +1154,7 @@ func _apply_combat_event_local(
 					actor_node.set("is_unblockable_attacking", true)
 				if "lightsaber" in actor_node:
 					var saber_v: Variant = actor_node.get("lightsaber")
-					if saber_v is Object and is_instance_valid(saber_v) and (saber_v as Object).has_method("set_unblockable_glow"):
+					if is_instance_valid(saber_v) and (saber_v as Object).has_method("set_unblockable_glow"):
 						(saber_v as Object).call("set_unblockable_glow", 1.0)
 				if not headless and actor_3d != null and VfxManager.has_method("apply_unblockable_telegraph"):
 					VfxManager.call("apply_unblockable_telegraph", actor_3d, dur, fx_pos)
@@ -1213,8 +1219,8 @@ func _apply_combat_event_local(
 		"cover_ripped":
 			if target_node != null and is_instance_valid(target_node) and "cover_system" in target_node:
 				var cs_v: Variant = target_node.get("cover_system")
-				if cs_v is Object and is_instance_valid(cs_v):
-					var cs_obj: Object = cs_v
+				if is_instance_valid(cs_v):
+					var cs_obj: Object = cs_v as Object
 					if cs_obj.get("in_cover") == true and cs_obj.has_method("exit_cover"):
 						cs_obj.call("exit_cover", "cover_ripped")
 			if not headless:
@@ -1274,8 +1280,11 @@ func _push_late_join_state_to_peer(cid: int) -> void:
 	rpc_id(cid, "_rpc_sync_host_map", GameConfig.active_map_id, GameConfig.match_mode, GameConfig.temple_arena_size)
 	broadcast_siege_state(cid)
 	var full_batch: Dictionary = {}
-	for c in get_tree().get_nodes_in_group("character"):
-		if c == null or not is_instance_valid(c) or c.is_queued_for_deletion():
+	for raw_c: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_c) or not (raw_c is Node):
+			continue
+		var c := raw_c as Node
+		if c.is_queued_for_deletion():
 			continue
 		var aname: String = String(c.name)
 		if not aname.is_empty():

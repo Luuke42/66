@@ -472,8 +472,9 @@ func _mount_lightsaber() -> void:
 	if lightsaber == null:
 		return
 	if vr_rig != null and is_instance_valid(vr_rig) and vr_rig.has_method("get_right_weapon_mount"):
-		var vr_mount := vr_rig.call("get_right_weapon_mount") as Node3D
-		if vr_mount != null:
+		var vr_mount_raw: Variant = vr_rig.call("get_right_weapon_mount")
+		if is_instance_valid(vr_mount_raw) and vr_mount_raw is Node3D:
+			var vr_mount := vr_mount_raw as Node3D
 			if lightsaber.get_parent() != vr_mount:
 				if lightsaber.get_parent() != null:
 					lightsaber.get_parent().remove_child(lightsaber)
@@ -1282,7 +1283,7 @@ func _try_start_wall_run() -> bool:
 		if absf(nrm.y) > WALL_RUN_MAX_NORMAL_Y:
 			continue
 		var col_v: Variant = hit.get("collider", null)
-		var col_id: int = (col_v as Object).get_instance_id() if (col_v is Object and is_instance_valid(col_v)) else 0
+		var col_id: int = (col_v as Object).get_instance_id() if (is_instance_valid(col_v) and col_v is Object) else 0
 		if _wall_run_same_cd > 0.0:
 			if (col_id != 0 and col_id == _wall_run_prev_collider_id) or nrm.dot(_wall_run_prev_normal) > 0.72:
 				continue
@@ -1310,7 +1311,7 @@ func _try_start_wall_run() -> bool:
 	_wall_run_tangent = best_tangent
 	_wall_run_side = best_side
 	_wall_run_contact = hit_p
-	_wall_run_prev_collider_id = (hit_col_v as Object).get_instance_id() if (hit_col_v is Object and is_instance_valid(hit_col_v)) else 0
+	_wall_run_prev_collider_id = (hit_col_v as Object).get_instance_id() if (is_instance_valid(hit_col_v) and hit_col_v is Object) else 0
 	_wall_run_step_accum = 0.0
 	_jump_boosting = false
 	_double_jump_used = false
@@ -1376,7 +1377,7 @@ func _tick_wall_run(delta: float) -> void:
 		_end_wall_run(true)
 		return
 	var stick_col_v: Variant = stick_hit.get("collider", null)
-	if stick_col_v is Object and is_instance_valid(stick_col_v):
+	if is_instance_valid(stick_col_v) and stick_col_v is Object:
 		_wall_run_prev_collider_id = (stick_col_v as Object).get_instance_id()
 	_wall_run_normal = new_n
 	_wall_run_contact = stick_hit["position"] as Vector3
@@ -1521,9 +1522,11 @@ func _start_dash_strike(explicit_target_pos: Vector3 = Vector3.ZERO) -> bool:
 		_dash_strike_has_explicit_pos = true
 		if is_inside_tree():
 			var best_d: float = 2.5
-			for n in get_tree().get_nodes_in_group("character"):
-				var c := n as CharacterBase
-				if c == null or c == self or c.is_dead or c.team == team:
+			for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+				if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+					continue
+				var c := raw_n as CharacterBase
+				if c == self or c.is_dead or c.team == team:
 					continue
 				var ed: float = c.global_position.distance_to(explicit_target_pos)
 				if ed < best_d:
@@ -1535,9 +1538,11 @@ func _start_dash_strike(explicit_target_pos: Vector3 = Vector3.ZERO) -> bool:
 			_dash_strike_target = locked
 		elif is_inside_tree():
 			var best_score: float = INF
-			for n in get_tree().get_nodes_in_group("character"):
-				var c := n as CharacterBase
-				if c == null or c == self or c.is_dead or c.team == team:
+			for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+				if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+					continue
+				var c := raw_n as CharacterBase
+				if c == self or c.is_dead or c.team == team:
 					continue
 				var to_c: Vector3 = c.global_position - global_position
 				to_c.y = 0.0
@@ -1697,11 +1702,13 @@ func _tick_locomotion(delta: float) -> void:
 		var turn_spd := AIR_TURN_SPEED if not is_on_floor() else (SPRINT_TURN_SPEED if is_sprinting else TURN_SPEED)
 		face_direction(dir, delta, turn_spd)
 	elif vr_rig != null and is_instance_valid(vr_rig) and "xr_camera" in vr_rig:
-		var xcam := vr_rig.get("xr_camera") as Node3D
-		if xcam != null and xcam.is_inside_tree():
-			var h_fwd := _flat(-xcam.global_basis.z)
-			if h_fwd.length_squared() > 0.001:
-				face_direction(h_fwd, delta, 8.5)
+		var xcam_raw: Variant = vr_rig.get("xr_camera")
+		if is_instance_valid(xcam_raw) and xcam_raw is Node3D:
+			var xcam := xcam_raw as Node3D
+			if xcam.is_inside_tree():
+				var h_fwd := _flat(-xcam.global_basis.z)
+				if h_fwd.length_squared() > 0.001:
+					face_direction(h_fwd, delta, 8.5)
 	elif aim_direction_override.length_squared() > 0.0001 and (not is_player_controlled or jedi_ai_override):
 		face_direction(aim_direction_override, delta, IDLE_AIM_TURN_SPEED)
 	_try_start_jump()
@@ -1913,9 +1920,11 @@ func _try_start_riposte_slash() -> bool:
 		candidate = null
 		if is_inside_tree():
 			var best_d: float = RIPOSTE_RANGE
-			for n in get_tree().get_nodes_in_group("character"):
-				var c := n as CharacterBase
-				if c == null or c == self or c.is_dead or c.team == team:
+			for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+				if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+					continue
+				var c := raw_n as CharacterBase
+				if c == self or c.is_dead or c.team == team:
 					continue
 				var c_gb: bool = bool(c.get("is_guard_broken")) if ("is_guard_broken" in c) else false
 				if c.stun_timer <= 0.0 and not c_gb:
@@ -1982,9 +1991,11 @@ func try_start_takedown_finisher(explicit_target: CharacterBase = null) -> bool:
 	if candidate == null:
 		var best_d := FINISHER_RANGE
 		var aim_f := _get_aim_flat()
-		for n in get_tree().get_nodes_in_group("character"):
-			var c := n as CharacterBase
-			if c == null or c == self or c.is_dead or c.team == team:
+		for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var c := raw_n as CharacterBase
+			if c == self or c.is_dead or c.team == team:
 				continue
 			var diff := c.global_position - global_position
 			diff.y = 0.0
@@ -2150,9 +2161,11 @@ func _find_plunge_slam_target() -> CharacterBase:
 	var aim_f: Vector3 = _get_aim_flat()
 	var best: CharacterBase = null
 	var best_score: float = INF
-	for n in get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == self or c.is_dead or c.team == team:
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == self or c.is_dead or c.team == team:
 			continue
 		if c.global_position.y > global_position.y + 0.5:
 			continue
@@ -2177,9 +2190,9 @@ func _start_slam_dive_audio() -> void:
 	var sfx_key: String = "force_plunge_dive_loop"
 	if AudioManager.has_method("get_stream") and AudioManager.call("get_stream", sfx_key) == null:
 		sfx_key = "force_grab_loop"
-	var pl := AudioManager.call("create_looping_player_3d", sfx_key, self, -7.0, 5.0, 28.0) as AudioStreamPlayer3D
-	if pl != null:
-		_slam_dive_player = pl
+	var pl_raw: Variant = AudioManager.call("create_looping_player_3d", sfx_key, self, -7.0, 5.0, 28.0)
+	if is_instance_valid(pl_raw) and pl_raw is AudioStreamPlayer3D:
+		_slam_dive_player = pl_raw as AudioStreamPlayer3D
 		_slam_dive_player.pitch_scale = 0.84
 		_slam_dive_player.play()
 
@@ -2257,9 +2270,11 @@ func _detonate_force_slam() -> void:
 	if not is_inside_tree():
 		return
 	var r2 := slam_radius * slam_radius
-	for n in get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == self or c.is_dead or c.team == team:
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == self or c.is_dead or c.team == team:
 			continue
 		var diff := c.global_position - global_position
 		if diff.length_squared() > r2:
@@ -2276,10 +2291,10 @@ func _detonate_force_slam() -> void:
 		if not c.is_dead and c.has_method("launch_as_thrown"):
 			c.launch_as_thrown(launch_v, self)
 	var prop_r2 := (slam_radius + 0.8) * (slam_radius + 0.8)
-	for pn in get_tree().get_nodes_in_group("physics_prop"):
-		var prop := pn as PhysicsProp
-		if prop == null or not is_instance_valid(prop):
+	for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+		if not is_instance_valid(raw_pn) or not (raw_pn is PhysicsProp):
 			continue
+		var prop := raw_pn as PhysicsProp
 		var diff_p := prop.global_position - global_position
 		if diff_p.length_squared() > prop_r2:
 			continue
@@ -2467,9 +2482,11 @@ func _soft_lock_direction() -> Vector3:
 		return pref
 	var best: CharacterBase = null
 	var best_d := SOFT_LOCK_RANGE
-	for n in get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == self or c.is_dead or c.team == team:
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == self or c.is_dead or c.team == team:
 			continue
 		var to := c.global_position - global_position
 		to.y = 0.0
@@ -2717,9 +2734,11 @@ func _scan_imminent_precision_evade_threats() -> void:
 	var chest: Vector3 = get_chest_position()
 	var tree := get_tree()
 	# 1. Incoming enemy blaster bolts within 0.22 s time-to-impact passing within 1.35 m of chest
-	for b in tree.get_nodes_in_group("blaster_bolts"):
-		var bolt := b as Node3D
-		if bolt == null or not is_instance_valid(bolt) or str(bolt.get("team")) == team:
+	for raw_b: Variant in tree.get_nodes_in_group("blaster_bolts"):
+		if not is_instance_valid(raw_b) or not (raw_b is Node3D):
+			continue
+		var bolt := raw_b as Node3D
+		if str(bolt.get("team")) == team:
 			continue
 		var rel: Vector3 = chest - bolt.global_position
 		var d: float = rel.length()
@@ -2740,9 +2759,11 @@ func _scan_imminent_precision_evade_threats() -> void:
 			if try_trigger_precision_evade(bolt.global_position, bolt):
 				return
 	# 2. Active close-range enemy melee or enemy Jedi attack swings within 3.2 m
-	for n in tree.get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == self or c.is_dead or c.team == team:
+	for raw_n: Variant in tree.get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == self or c.is_dead or c.team == team:
 			continue
 		var d: float = c.global_position.distance_to(global_position)
 		if d > 3.2:
@@ -2750,7 +2771,7 @@ func _scan_imminent_precision_evade_threats() -> void:
 		var c_melee_t: float = float(c.get("_melee_t")) if ("_melee_t" in c) else 0.0
 		var c_unb: bool = bool(c.get("is_unblockable_attacking")) if ("is_unblockable_attacking" in c) else false
 		var c_saber_v: Variant = c.get("lightsaber") if ("lightsaber" in c) else null
-		var c_swinging: bool = (c_saber_v is Lightsaber and (c_saber_v as Lightsaber).is_swinging())
+		var c_swinging: bool = (is_instance_valid(c_saber_v) and c_saber_v is Lightsaber and (c_saber_v as Lightsaber).is_swinging())
 		if c_melee_t > 0.0 or c_unb or c_swinging:
 			if try_trigger_precision_evade(c.get_chest_position(), c):
 				return
@@ -2943,7 +2964,8 @@ func try_parry_or_block_melee(attacker: Node, damage: float, knockback: Vector3 
 			if sh.has_method("try_parry_or_block_melee"):
 				return str(sh.call("try_parry_or_block_melee", attacker, damage, knockback, is_saber, is_unblockable))
 			if sh.has_method("try_block_melee"):
-				var vr_res: String = str(sh.call("try_block_melee", attacker as Node3D, damage, knockback))
+				var safe_att: Node3D = (attacker as Node3D) if (is_instance_valid(attacker) and attacker is Node3D) else null
+				var vr_res: String = str(sh.call("try_block_melee", safe_att, damage, knockback))
 				return "parry" if vr_res == "perfect" else vr_res
 		return "none"
 	var in_parry_window: bool = (_now() - _defend_press_time <= _get_effective_perfect_deflect_window())
@@ -2996,16 +3018,16 @@ func try_parry_or_block_melee(attacker: Node, damage: float, knockback: Vector3 
 				attacker.set("stun_timer", maxf(float(attacker.get("stun_timer")), 1.25))
 			if attacker.has_method("apply_posture_damage"):
 				attacker.call("apply_posture_damage", 65.0, self, impact_pos)
-			if attacker is CharacterBody3D:
+			if is_instance_valid(attacker) and attacker is CharacterBody3D:
 				(attacker as CharacterBody3D).velocity += push_dir * 4.2
-			if attacker.has_method("get_hit_reaction_modifier"):
+			if is_instance_valid(attacker) and attacker.has_method("get_hit_reaction_modifier"):
 				var att_hrm: Variant = attacker.call("get_hit_reaction_modifier")
 				if att_hrm != null and is_instance_valid(att_hrm) and att_hrm.has_method("apply_hit_impulse"):
 					att_hrm.call("apply_hit_impulse", attacker, impact_pos, push_dir * 5.0, push_dir, "parry_recoil", 60.0)
-			if attacker.has_method("_interrupt_actions"):
+			if is_instance_valid(attacker) and attacker.has_method("_interrupt_actions"):
 				attacker.call("_interrupt_actions")
 		_riposte_window_timer = RIPOSTE_WINDOW_TIME
-		_riposte_target = (attacker as CharacterBase) if (not attacker_saber_thrown and attacker is CharacterBase and is_instance_valid(attacker)) else null
+		_riposte_target = (attacker as CharacterBase) if (not attacker_saber_thrown and is_instance_valid(attacker) and attacker is CharacterBase) else null
 		bolt_deflected.emit("perfect")
 		return "parry"
 	# Held Block: drain posture (24 light / 38 heavy melee); break guard cleanly at 0 posture!
@@ -3085,7 +3107,7 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 		incoming_3d = get_facing_direction()
 	var impact_pt: Vector3 = bolt.global_position
 	var bolt_shooter_v: Variant = bolt.get("shooter")
-	var bolt_shooter: Node = bolt_shooter_v as Node if (bolt_shooter_v is Node and is_instance_valid(bolt_shooter_v)) else null
+	var bolt_shooter: Node = bolt_shooter_v as Node if (is_instance_valid(bolt_shooter_v) and bolt_shooter_v is Node) else null
 	if now - _defend_press_time <= _get_effective_perfect_deflect_window():
 		_defend_whiff_lockout = 0.0
 		_ensure_saber_ignited()
@@ -3139,7 +3161,7 @@ func get_ai_deflect_redirect_target(bolt: Node3D) -> Node3D:
 	var ai := get_node_or_null("JediAI")
 	if ai != null and ai.has_method("pick_deflect_redirect_target"):
 		var res: Variant = ai.call("pick_deflect_redirect_target", bolt)
-		if res is Node3D and is_instance_valid(res):
+		if is_instance_valid(res) and res is Node3D:
 			return res as Node3D
 	return null
 
@@ -3234,6 +3256,9 @@ func _tick_force_grab(delta: float) -> void:
 		_end_force_grab()
 		return
 	var grabbed := force.grabbed_target
+	if not is_instance_valid(grabbed):
+		_end_force_grab()
+		return
 	face_direction(grabbed.global_position - global_position, delta, 8.0)
 	var ai_driven := not is_player_controlled or jedi_ai_override
 	if ai_driven:
@@ -3505,6 +3530,10 @@ func _tick_force_hold(delta: float) -> void:
 		_set_state(JediState.LOCOMOTION)
 		return
 	var held := force.get_held_trooper()
+	if not is_instance_valid(held):
+		_pull_queued_followup = ""
+		_set_state(JediState.LOCOMOTION)
+		return
 	face_direction(held.global_position - global_position, delta, 10.0)
 	if _state_time > 0.35:
 		play_first_available(PackedStringArray(["jedi_force_grab_hold", "jedi_guard_idle", "jedi_idle_ready"]), 0.2)
@@ -3724,7 +3753,7 @@ func _get_locked_target() -> CharacterBase:
 		lt_v = camera_rig.get("lock_target")
 	elif "locked_target" in camera_rig:
 		lt_v = camera_rig.get("locked_target")
-	if lt_v is CharacterBase and is_instance_valid(lt_v):
+	if is_instance_valid(lt_v) and lt_v is CharacterBase:
 		var c := lt_v as CharacterBase
 		if not c.is_dead and c.team != team:
 			return c
@@ -3785,7 +3814,7 @@ func _broadcast_mp_combat_event(event_kind: String, target: Variant = null, orig
 	if not is_locally_simulated() and not NetworkManager.is_authority():
 		return
 	if NetworkManager != null and NetworkManager.has_method("broadcast_combat_event"):
-		var safe_target: Node = (target as Node) if (target is Node and is_instance_valid(target)) else null
+		var safe_target: Node = (target as Node) if (is_instance_valid(target) and target is Node) else null
 		NetworkManager.call("broadcast_combat_event", event_kind, self, safe_target, origin, direction, intensity, extra)
 
 
@@ -3906,9 +3935,11 @@ func ai_saber_throw(target_pos: Vector3 = Vector3.ZERO) -> bool:
 			ai_set_aim(aim_dir)
 		if is_inside_tree():
 			var best_d: float = 2.6
-			for n in get_tree().get_nodes_in_group("character"):
-				var c := n as CharacterBase
-				if c == null or c == self or c.is_dead or c.team == team:
+			for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+				if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+					continue
+				var c := raw_n as CharacterBase
+				if c == self or c.is_dead or c.team == team:
 					continue
 				var d: float = c.global_position.distance_to(target_pos)
 				if d < best_d:

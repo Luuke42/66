@@ -59,8 +59,10 @@ func _build_door() -> void:
 				add_child(inst)
 				_leaf_left = inst.find_child("LeafLeft", true, false) as Node3D
 				_leaf_right = inst.find_child("LeafRight", true, false) as Node3D
-				for mi in inst.find_children("*", "MeshInstance3D", true, false):
-					var m3 := mi as MeshInstance3D
+				for raw_mi: Variant in inst.find_children("*", "MeshInstance3D", true, false):
+					if not is_instance_valid(raw_mi):
+						continue
+					var m3 := raw_mi as MeshInstance3D
 					if m3 == null or m3.mesh == null:
 						continue
 					for s in m3.mesh.get_surface_count():
@@ -164,7 +166,7 @@ func apply_saber_cut(damage: float, hit_pos: Vector3 = Vector3.ZERO, _attacker: 
 	VfxManager.spawn_spark_burst(fx, Color(1.0, 0.54, 0.14), 22, Vector3.UP, 68.0)
 	var clash_name := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_clash"
 	AudioManager.play_3d(clash_name, fx, -2.0, 0.06, 0.82)
-	if _seam_melt_light != null:
+	if is_instance_valid(_seam_melt_light):
 		_seam_melt_light.light_energy = lerpf(1.2, 4.8, 1.0 - (door_hp / DOOR_MAX_HP))
 	if door_hp <= 0.0:
 		_complete_breach(fx)
@@ -214,8 +216,10 @@ func _physics_process(delta: float) -> void:
 		elif is_inside_tree():
 			# Anti-stuck AI awareness: if any combatant queues within 3.2m of a closed blast door, auto-hack open!
 			var near_actor := false
-			for n in get_tree().get_nodes_in_group("character"):
-				var c := n as CharacterBase
+			for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+				if not is_instance_valid(raw_n):
+					continue
+				var c := raw_n as CharacterBase
 				if c != null and not c.is_dead and c.global_position.distance_squared_to(global_position) < 10.5:
 					near_actor = true
 					break
@@ -233,17 +237,17 @@ func _physics_process(delta: float) -> void:
 		_slide_alpha = move_toward(_slide_alpha, target_alpha, speed * delta)
 		_apply_leaf_visuals()
 
-	if _seam_melt_light != null and _seam_melt_light.light_energy > 0.01 and state == DoorState.BREACHED:
+	if is_instance_valid(_seam_melt_light) and _seam_melt_light.light_energy > 0.01 and state == DoorState.BREACHED:
 		_seam_melt_light.light_energy = maxf(0.0, _seam_melt_light.light_energy - 0.55 * delta)
 
 
 func _apply_leaf_visuals() -> void:
 	var slide := _slide_alpha * OPEN_SLIDE_X
-	if _leaf_left != null:
+	if is_instance_valid(_leaf_left):
 		_leaf_left.position.x = -slide
-	if _leaf_right != null:
+	if is_instance_valid(_leaf_right):
 		_leaf_right.position.x = slide
-	if _blocker_shape != null:
+	if is_instance_valid(_blocker_shape):
 		_blocker_shape.disabled = (_slide_alpha > 0.65)
 
 
@@ -261,6 +265,6 @@ func _update_status_visuals() -> void:
 	if _led_mat != null:
 		_led_mat.albedo_color = col
 		_led_mat.emission = col
-	if _status_light != null:
+	if is_instance_valid(_status_light):
 		_status_light.light_color = col
 		_status_light.light_energy = 1.6 if state != DoorState.OPEN else 0.55

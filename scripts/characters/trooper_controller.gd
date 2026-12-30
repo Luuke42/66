@@ -682,14 +682,13 @@ func _rebuild_clone_model(entry: Dictionary, glb_path: String) -> void:
 
 
 func _teardown_weapons() -> void:
-	for n in [_weapon_pivot, _hand_attach, _holster_root, _back_sling_root, _hit_react_mod, _pistol_pose_mod]:
-		if n == null or not is_instance_valid(n):
+	for raw_n: Variant in [_weapon_pivot, _hand_attach, _holster_root, _back_sling_root, _hit_react_mod, _pistol_pose_mod]:
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
 			continue
-		var node := n as Node
-		if node != null:
-			if node.get_parent() != null:
-				node.get_parent().remove_child(node)
-			node.queue_free()
+		var node := raw_n as Node
+		if node.get_parent() != null:
+			node.get_parent().remove_child(node)
+		node.queue_free()
 	_weapon_pivot = null
 	_hand_attach = null
 	_holster_root = null
@@ -728,18 +727,23 @@ func _apply_skin_textures(model_root: Node, skin_entry: Dictionary) -> void:
 ## materials are never mutated: each surface gets a cached duplicate as surface override, and an
 ## empty override restores the original material. Static so the customizer preview can reuse it.
 static func apply_skin_textures_to(model_root: Node, skin_entry: Dictionary) -> void:
-	if model_root == null:
+	if not is_instance_valid(model_root):
 		return
 	var overrides := _collect_skin_overrides(skin_entry)
-	var stack: Array[Node] = [model_root]
+	var stack: Array = [model_root]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		if n is BoneAttachment3D:
 			continue # Weapons / holsters ride on bone attachments: never re-skin them.
 		for c in n.get_children():
 			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
 		var mi := n as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			_apply_surface_skin(mi, s, overrides)
@@ -811,7 +815,8 @@ static func _apply_surface_skin(mi: MeshInstance3D, surface: int, overrides: Dic
 		return
 	key_parts.sort()
 	var cache_key := "%d|%s" % [base.get_instance_id(), ";".join(key_parts)]
-	var mat := _skin_material_cache.get(cache_key, null) as BaseMaterial3D
+	var raw_mat: Variant = _skin_material_cache.get(cache_key, null)
+	var mat: BaseMaterial3D = (raw_mat as BaseMaterial3D) if (is_instance_valid(raw_mat) and raw_mat is BaseMaterial3D) else null
 	if mat == null:
 		mat = base.duplicate() as BaseMaterial3D
 		if loaded.has("albedo"):
@@ -837,7 +842,9 @@ static func _apply_surface_skin(mi: MeshInstance3D, surface: int, overrides: Dic
 static func _get_base_surface_material(mi: MeshInstance3D, surface: int) -> Material:
 	var meta_key := "o66_skin_base_%d" % surface
 	if mi.has_meta(meta_key):
-		return mi.get_meta(meta_key) as Material
+		var raw_m: Variant = mi.get_meta(meta_key)
+		if is_instance_valid(raw_m) and raw_m is Material:
+			return raw_m as Material
 	var existing := mi.get_surface_override_material(surface)
 	var base: Material = existing if existing != null else mi.mesh.surface_get_material(surface)
 	if base != null:
@@ -851,7 +858,9 @@ static func _restore_surface_material(mi: MeshInstance3D, surface: int) -> void:
 	if not mi.has_meta(meta_key):
 		return
 	var was_override := bool(mi.get_meta("o66_skin_base_override_%d" % surface, false))
-	mi.set_surface_override_material(surface, mi.get_meta(meta_key) as Material if was_override else null)
+	var raw_m: Variant = mi.get_meta(meta_key) if was_override else null
+	var restored: Material = (raw_m as Material) if (is_instance_valid(raw_m) and raw_m is Material) else null
+	mi.set_surface_override_material(surface, restored)
 
 
 ## Imported texture when the .import cache exists, raw PNG/JPG fallback while it is still building.
@@ -1242,10 +1251,10 @@ static func _attach_fpv_sleeve_extension(hand: VRHandVisual, side: String) -> vo
 		_fpv_elbow_armor_mat.roughness = 0.44
 		_fpv_elbow_armor_mat.metallic = 0.06
 	# Hide VR's jagged alpha fade-out cuff; Clone_P2_Armor already ends in a crisp gauntlet rim at Z = 0.216.
-	for child in hand.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null:
+	for child_raw: Variant in hand.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(child_raw) or not (child_raw is MeshInstance3D):
 			continue
+		var mi := child_raw as MeshInstance3D
 		if String(mi.name).to_lower().contains("fadecuff"):
 			mi.visible = false
 	var sign_x := -1.0 if side == "left" else 1.0
@@ -1355,10 +1364,11 @@ func _setup_thermal_steam_emitter() -> void:
 
 
 static func _disable_fpv_hand_shadows(root_node: Node) -> void:
-	for child in root_node.find_children("*", "GeometryInstance3D", true, false):
-		var gi := child as GeometryInstance3D
-		if gi != null:
-			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if not is_instance_valid(root_node):
+		return
+	for child_raw: Variant in root_node.find_children("*", "GeometryInstance3D", true, false):
+		if is_instance_valid(child_raw) and child_raw is GeometryInstance3D:
+			(child_raw as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _setup_sidearm(cfg: Dictionary) -> void:
@@ -1400,10 +1410,9 @@ func _setup_sidearm(cfg: Dictionary) -> void:
 	_sidearm.name = "DC17"
 	align.add_child(_sidearm)
 	_apply_weapon_alignment(align, cfg, DC17_LENGTH_M)
-	for child in _sidearm.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi != null:
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child_raw: Variant in _sidearm.find_children("*", "MeshInstance3D", true, false):
+		if is_instance_valid(child_raw) and child_raw is MeshInstance3D:
+			(child_raw as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Magnetically slings the stowed DC-15S diagonally across the upper backplate when using the DC-17.
@@ -1450,10 +1459,9 @@ func _setup_back_sling(cfg: Dictionary) -> void:
 	stowed.name = "DC15SStowed"
 	align.add_child(stowed)
 	_apply_weapon_alignment(align, cfg, DC15S_LENGTH_M)
-	for child in stowed.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi != null:
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child_raw: Variant in stowed.find_children("*", "MeshInstance3D", true, false):
+		if is_instance_valid(child_raw) and child_raw is MeshInstance3D:
+			(child_raw as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_back_sling_root.visible = false
 	_refresh_back_sling_clearance()
 
@@ -1739,15 +1747,20 @@ func _update_armor_hit_rim_shader(force_unique: bool) -> void:
 	var cur_a: float = float(get("armor")) if ("armor" in self) else max_a
 	var dmg_ratio: float = clampf(1.0 - (cur_a / maxf(max_a, 1.0)), 0.0, 1.0) if max_a > 0.01 else 0.0
 	var need_unique: bool = force_unique or _armor_hit_rim_flash > 0.01 or dmg_ratio > 0.02
-	var stack: Array[Node] = [_model_node]
+	var stack: Array = [_model_node]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		if n is BoneAttachment3D:
 			continue
 		for c in n.get_children():
 			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
 		var mi := n as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
@@ -2155,10 +2168,9 @@ func set_perf_lod_tier(tier: int) -> void:
 			_lod_anim_accum = 0.0
 	var bias := 1.0 if target_tier == 0 else (0.65 if target_tier == 1 else 0.45)
 	if _model_node != null and is_instance_valid(_model_node):
-		for child in _model_node.find_children("*", "MeshInstance3D", true, false):
-			var mi := child as MeshInstance3D
-			if mi != null:
-				mi.lod_bias = bias
+		for child_raw: Variant in _model_node.find_children("*", "MeshInstance3D", true, false):
+			if is_instance_valid(child_raw) and child_raw is MeshInstance3D:
+				(child_raw as MeshInstance3D).lod_bias = bias
 
 
 func set_ai_flashlight_budget_allowed(allowed: bool) -> void:
@@ -2505,12 +2517,14 @@ func _tick_locomotion(delta: float) -> void:
 	var face := _move_world
 	var turn_rate := SPRINT_TURN_RATE if is_sprinting else TURN_RATE
 	if vr_rig != null and is_instance_valid(vr_rig) and "xr_camera" in vr_rig:
-		var xcam := vr_rig.get("xr_camera") as Node3D
-		if xcam != null and xcam.is_inside_tree():
-			var hf := Vector3(-xcam.global_basis.z.x, 0.0, -xcam.global_basis.z.z)
-			if hf.length_squared() > 0.001:
-				face = hf.normalized()
-				turn_rate = 10.0
+		var xcam_raw: Variant = vr_rig.get("xr_camera")
+		if is_instance_valid(xcam_raw) and xcam_raw is Node3D:
+			var xcam := xcam_raw as Node3D
+			if xcam.is_inside_tree():
+				var hf := Vector3(-xcam.global_basis.z.x, 0.0, -xcam.global_basis.z.z)
+				if hf.length_squared() > 0.001:
+					face = hf.normalized()
+					turn_rate = 10.0
 	elif is_first_person and _has_local_input():
 		face = _view_flat_forward()
 		turn_rate = 18.0
@@ -2925,9 +2939,11 @@ func _tick_grenade_aim_preview(_delta: float) -> void:
 	var enemy_count: int = 0
 	var r_sq: float = ThermalDetonator.BLAST_RADIUS * ThermalDetonator.BLAST_RADIUS
 	if is_inside_tree():
-		for n in get_tree().get_nodes_in_group("character"):
-			var ch := n as CharacterBase
-			if ch == null or not is_instance_valid(ch) or ch.is_dead or ch.team == team:
+		for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var ch := raw_n as CharacterBase
+			if ch.is_dead or ch.team == team:
 				continue
 			if ch.get_chest_position().distance_squared_to(land_pos) <= r_sq:
 				enemy_count += 1
@@ -3093,9 +3109,11 @@ func trigger_scan_pulse() -> int:
 	AudioManager.play_3d("scan_dart_ping", origin, -2.5, 0.04)
 	var revealed := 0
 	var r_sq := SCAN_PULSE_RADIUS * SCAN_PULSE_RADIUS
-	for n in get_tree().get_nodes_in_group("jedi"):
-		var j := n as CharacterBase
-		if j == null or not is_instance_valid(j) or j.is_dead or j.team == team:
+	for raw_n: Variant in get_tree().get_nodes_in_group("jedi"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var j := raw_n as CharacterBase
+		if j.is_dead or j.team == team:
 			continue
 		if j.global_position.distance_squared_to(origin) <= r_sq:
 			if VfxManager.has_method("apply_scan_reveal"):
@@ -3231,17 +3249,18 @@ func _do_melee_hit() -> void:
 	var landed := false
 	var done: Array = []
 	for h in hits:
-		var body = h.get("collider")
-		if body == null or not is_instance_valid(body) or done.has(body) or body == self:
+		var body: Variant = h.get("collider")
+		if not is_instance_valid(body) or not (body is Node3D) or done.has(body) or body == self:
 			continue
 		done.append(body)
-		var to: Vector3 = (body as Node3D).global_position - global_position
+		var body_3d := body as Node3D
+		var to: Vector3 = body_3d.global_position - global_position
 		to.y = 0.0
 		if to.length() > MELEE_RANGE + 0.4:
 			continue
 		if to.length_squared() > 0.0001 and fwd.dot(to.normalized()) < cos_arc:
 			continue
-		var hit_pos: Vector3 = (body as Node3D).global_position + Vector3.UP * 1.1
+		var hit_pos: Vector3 = body_3d.global_position + Vector3.UP * 1.1
 		if body.has_method("apply_damage"):
 			var other_team = body.get("team")
 			if other_team != null and str(other_team) == team:
@@ -3297,10 +3316,11 @@ func set_vr_rig(rig: Node3D) -> void:
 	if _fpv_hands_root != null and is_instance_valid(_fpv_hands_root):
 		_fpv_hands_root.visible = (vr_rig == null) and is_first_person and _has_local_input() and not is_dead
 	if _weapon_pivot != null and is_instance_valid(_weapon_pivot):
-		if vr_rig != null and vr_rig.has_method("get_right_weapon_mount"):
+		if is_instance_valid(vr_rig) and vr_rig.has_method("get_right_weapon_mount"):
 			if _vr_weapon_saved_parent == null:
 				_vr_weapon_saved_parent = _weapon_pivot.get_parent()
-			var mount := vr_rig.call("get_right_weapon_mount") as Node3D
+			var mount_raw: Variant = vr_rig.call("get_right_weapon_mount")
+			var mount: Node3D = (mount_raw as Node3D) if (is_instance_valid(mount_raw) and mount_raw is Node3D) else null
 			if mount != null and _weapon_pivot.get_parent() != mount:
 				if _weapon_pivot.get_parent() != null:
 					_weapon_pivot.get_parent().remove_child(_weapon_pivot)
@@ -4051,8 +4071,10 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 			_pistol_pose_mod.set("arm_clearance_enabled", want_clear)
 		_update_thermal_glow(heat_st, pistol)
 	if vr_rig != null and is_instance_valid(vr_rig):
-		var dom_c: XRController3D = vr_rig.call("get_dominant_grip_controller") if vr_rig.has_method("get_dominant_grip_controller") else (vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null)
-		var off_c: XRController3D = vr_rig.call("get_off_grip_controller") if vr_rig.has_method("get_off_grip_controller") else (vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null)
+		var dom_raw: Variant = vr_rig.call("get_dominant_grip_controller") if vr_rig.has_method("get_dominant_grip_controller") else (vr_rig.call("get_right_controller") if vr_rig.has_method("get_right_controller") else null)
+		var off_raw: Variant = vr_rig.call("get_off_grip_controller") if vr_rig.has_method("get_off_grip_controller") else (vr_rig.call("get_left_controller") if vr_rig.has_method("get_left_controller") else null)
+		var dom_c: XRController3D = (dom_raw as XRController3D) if (is_instance_valid(dom_raw) and dom_raw is XRController3D) else null
+		var off_c: XRController3D = (off_raw as XRController3D) if (is_instance_valid(off_raw) and off_raw is XRController3D) else null
 		if dom_c != null and off_c != null:
 			var off_grip := off_c.get_float("grip") if off_c.has_method("get_float") else 0.0
 			var off_hand_busy: bool = false
@@ -4113,7 +4135,8 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 			else:
 				_weapon_pivot.transform = _weapon_pivot.transform.interpolate_with(recoil_xf, sm_k)
 			# Physical VR rifle-butt melee swing
-			var origin_n: Node3D = vr_rig.get("xr_origin") as Node3D if "xr_origin" in vr_rig else null
+			var origin_raw: Variant = vr_rig.get("xr_origin") if "xr_origin" in vr_rig else null
+			var origin_n: Node3D = (origin_raw as Node3D) if (is_instance_valid(origin_raw) and origin_raw is Node3D) else null
 			var rifle_loc := origin_n.to_local(_weapon_pivot.global_position) if origin_n != null else _weapon_pivot.global_position
 			if _vr_has_prev_rifle and _vr_melee_cd <= 0.0 and can_act():
 				var r_spd := rifle_loc.distance_to(_vr_prev_rifle_local) / dt
@@ -4128,8 +4151,8 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 						q.collision_mask = LAYER_CHARACTER
 						q.exclude = [get_rid()]
 						for h in world.direct_space_state.intersect_shape(q, 4):
-							var body = h.get("collider")
-							if body is CharacterBase and body != self and (body as CharacterBase).team != team and not (body as CharacterBase).is_dead:
+							var body: Variant = h.get("collider")
+							if is_instance_valid(body) and body is CharacterBase and body != self and (body as CharacterBase).team != team and not (body as CharacterBase).is_dead:
 								_vr_melee_cd = 0.55
 								var fwd_m := -_weapon_pivot.global_basis.z.normalized()
 								var kb_m := fwd_m * MELEE_KNOCKBACK + Vector3.UP * 1.4
@@ -4422,9 +4445,9 @@ func _update_thermal_glow(heat_st: Dictionary, pistol: bool) -> void:
 	if is_dead:
 		_thermal_glow.visible = false
 		_thermal_glow.light_energy = 0.0
-		if _thermal_vent_mesh != null:
+		if is_instance_valid(_thermal_vent_mesh):
 			_thermal_vent_mesh.visible = false
-		if _thermal_steam != null:
+		if is_instance_valid(_thermal_steam):
 			_thermal_steam.emitting = false
 		return
 	_thermal_glow.position = Vector3(0.0, 0.098 if pistol else 0.115, -0.145 if pistol else -0.34)
@@ -4809,15 +4832,15 @@ func get_weapon_aim_direction() -> Vector3:
 
 
 func get_muzzle_position() -> Vector3:
-	return _muzzle.global_position if _muzzle != null else get_aim_origin()
+	return _muzzle.global_position if is_instance_valid(_muzzle) else get_aim_origin()
 
 
 func get_flashlight_position() -> Vector3:
-	return _flashlight.global_position if _flashlight != null else get_aim_origin()
+	return _flashlight.global_position if is_instance_valid(_flashlight) else get_aim_origin()
 
 
 func get_flashlight_direction() -> Vector3:
-	if _flashlight != null and _flashlight.is_inside_tree():
+	if is_instance_valid(_flashlight) and _flashlight.is_inside_tree():
 		return -_flashlight.global_transform.basis.z.normalized()
 	return _aim_dir
 
@@ -5132,11 +5155,16 @@ static func _find_first(root: Node, type_name: String) -> Node:
 ## AABB of all meshes under `node`, expressed in `space` local coordinates.
 static func _local_aabb(node: Node3D, space: Node3D) -> AABB:
 	var result := AABB()
+	if not is_instance_valid(node) or not is_instance_valid(space):
+		return result
 	var first := true
 	var inv := space.global_transform.affine_inverse()
-	var stack: Array[Node] = [node]
+	var stack: Array = [node]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
 			var mi := n as MeshInstance3D
 			var box := (inv * mi.global_transform) * mi.get_aabb()
@@ -5153,7 +5181,7 @@ static func _local_aabb(node: Node3D, space: Node3D) -> AABB:
 static func _local_pos_in_ancestor(node: Node3D, ancestor: Node3D) -> Vector3:
 	var xf := Transform3D.IDENTITY
 	var cur: Node = node
-	while cur != null and cur != ancestor:
+	while is_instance_valid(cur) and cur != ancestor:
 		if cur is Node3D:
 			xf = (cur as Node3D).transform * xf
 		cur = cur.get_parent()
@@ -5219,7 +5247,7 @@ class PistolStanceModifier extends SkeletonModifier3D:
 		if not need_stance and not arm_clearance_enabled:
 			return
 		var skel := get_skeleton()
-		if skel == null:
+		if not is_instance_valid(skel):
 			return
 		_cache_bones(skel)
 		if _spine2_idx < 0:

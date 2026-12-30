@@ -32,7 +32,7 @@ const MAX_ACTIVE_DEBRIS_PC := 24
 const MAX_ACTIVE_DEBRIS_MOBILE := 10
 const DEBRIS_LIFETIME_SEC := 9.5
 
-static var _active_debris_chunks: Array[PhysicsProp] = []
+static var _active_debris_chunks: Array = []
 
 @export var prop_id: String = ""
 @export var cover_height: float = 1.0
@@ -177,19 +177,20 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		if is_explosive and is_primed_bomb and not is_force_grabbed and not is_exploded and impact_speed >= PRIMED_DETONATE_SPEED:
 			var safe_thrower: Node = _valid_node(thrower)
 			for i in state.get_contact_count():
-				var c_obj := state.get_contact_collider_object(i)
-				if _thrown_elapsed < 0.08 and safe_thrower != null and c_obj == safe_thrower:
+				var c_obj_raw: Variant = state.get_contact_collider_object(i)
+				if _thrown_elapsed < 0.08 and safe_thrower != null and is_instance_valid(c_obj_raw) and c_obj_raw == safe_thrower:
 					continue
 				call_deferred("detonate_power_cell", state.get_contact_collider_position(i), safe_thrower)
 				break
 		if impact_speed > IMPACT_MIN_SPEED:
 			for i in state.get_contact_count():
-				var obj := state.get_contact_collider_object(i)
-				_try_impact(obj, state.get_contact_collider_position(i), impact_speed, impact_vel)
+				var obj_raw: Variant = state.get_contact_collider_object(i)
+				if is_instance_valid(obj_raw):
+					_try_impact(obj_raw as Object, state.get_contact_collider_position(i), impact_speed, impact_vel)
 	elif is_explosive and not is_exploded and not is_shattered:
 		for i in state.get_contact_count():
-			var striker := state.get_contact_collider_object(i)
-			if _check_stationary_explosive_strike(striker, v):
+			var striker_raw: Variant = state.get_contact_collider_object(i)
+			if is_instance_valid(striker_raw) and _check_stationary_explosive_strike(striker_raw as Object, v):
 				break
 	_last_velocity = v
 	_last_speed = cur_speed
@@ -236,7 +237,7 @@ func _apply_curve_assist_steer(state: PhysicsDirectBodyState3D) -> void:
 
 ## Enables gentle mid-flight homing steer toward `target_node` after a magnetic Force whip-throw.
 func set_curve_assist(target_node: Node3D, strength: float = 0.55, duration: float = 0.30) -> void:
-	_curve_target = target_node
+	_curve_target = target_node if is_instance_valid(target_node) else null
 	_curve_strength = clampf(strength, 0.0, 1.0)
 	_curve_timer = maxf(0.0, duration)
 
@@ -244,22 +245,24 @@ func set_curve_assist(target_node: Node3D, strength: float = 0.55, duration: flo
 func _on_body_entered(body: Node) -> void:
 	if is_exploded or is_shattered:
 		return
+	var body_valid := is_instance_valid(body)
 	var v := linear_velocity
 	var impact_speed := maxf(_last_speed, v.length())
 	if is_explosive and is_primed_bomb and not is_force_grabbed:
 		var safe_thrower: Node = _valid_node(thrower)
-		if not (_thrown_elapsed < 0.08 and safe_thrower != null and body == safe_thrower) and impact_speed >= PRIMED_DETONATE_SPEED:
+		if not (_thrown_elapsed < 0.08 and safe_thrower != null and body_valid and body == safe_thrower) and impact_speed >= PRIMED_DETONATE_SPEED:
 			call_deferred("detonate_power_cell", global_position, safe_thrower)
 			return
 	if _thrown_timer <= 0.0 and not is_force_grabbed:
-		if is_explosive:
+		if is_explosive and body_valid:
 			_check_stationary_explosive_strike(body, v)
 		return
-	var b3 := body as Node3D
+	var b3: Node3D = body as Node3D if (body_valid and body is Node3D) else null
 	var pos := global_position
 	if b3 != null:
 		pos = b3.global_position + Vector3.UP * 1.0
-	_try_impact(body, pos, impact_speed, _last_velocity if _last_speed >= v.length() else v)
+	if body_valid:
+		_try_impact(body, pos, impact_speed, _last_velocity if _last_speed >= v.length() else v)
 	if destructible and not is_debris_chunk and not is_shattered and _thrown_timer > 0.0:
 		var break_speed := (PRIMED_DETONATE_SPEED if is_primed_bomb else 8.5) if is_explosive else SHATTER_WALL_SPEED
 		if impact_speed >= break_speed:
@@ -309,7 +312,7 @@ func _check_stationary_explosive_strike(striker: Object, self_vel: Vector3) -> b
 func _find_owning_character(node: Node) -> CharacterBase:
 	var cur: Node = node
 	var depth := 0
-	while cur != null and depth < 10:
+	while cur != null and is_instance_valid(cur) and depth < 10:
 		if cur is CharacterBase:
 			return cur as CharacterBase
 		cur = cur.get_parent()
@@ -473,9 +476,11 @@ func _apply_crush_shrapnel_burst(crusher: Node3D) -> void:
 	VfxManager.spawn_spark_burst(origin + Vector3.UP * 0.35, Color(1.0, 0.80, 0.42), 28, Vector3.UP, 88.0)
 	if VfxManager.has_method("spawn_surface_shockwave"):
 		VfxManager.call("spawn_surface_shockwave", origin + Vector3.UP * 0.15, Vector3.UP, CRUSH_SHRAPNEL_RADIUS * 0.85, Color(0.58, 0.88, 1.0))
-	for n in get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or not is_instance_valid(c) or c.is_dead or (safe_crusher != null and c == safe_crusher):
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c.is_dead or (safe_crusher != null and c == safe_crusher):
 			continue
 		if c.team == crusher_team:
 			continue
@@ -513,16 +518,19 @@ func notify_cover_ripped(ripper: Node3D, rip_dir: Vector3 = Vector3.ZERO) -> Arr
 		if tr_v.length_squared() > 0.001:
 			to_ripper_flat = tr_v.normalized()
 
-	for n in get_tree().get_nodes_in_group("trooper"):
-		var t := n as CharacterBase
-		if t == null or not is_instance_valid(t) or t.is_dead:
+	for raw_n: Variant in get_tree().get_nodes_in_group("trooper"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var t := raw_n as CharacterBase
+		if t.is_dead:
 			continue
 		if t.team == ripper_team or t.is_force_grabbed or t.is_force_held:
 			continue
 		var cs_v: Variant = t.get("cover_system")
-		var cs: Object = (cs_v as Object) if (cs_v is Object and is_instance_valid(cs_v)) else null
-		var in_cov: bool = cs != null and is_instance_valid(cs) and cs.get("in_cover") == true
-		var same_collider: bool = in_cov and (cs.get("cover_collider") == self)
+		var cs: Object = (cs_v as Object) if is_instance_valid(cs_v) else null
+		var in_cov: bool = cs != null and cs.get("in_cover") == true
+		var cov_col: Variant = cs.get("cover_collider") if in_cov else null
+		var same_collider: bool = in_cov and is_instance_valid(cov_col) and (cov_col == self)
 		var dist := t.global_position.distance_to(origin)
 		var behind_cover := false
 		if dist <= 1.85 and to_ripper_flat.length_squared() > 0.001:
@@ -557,8 +565,8 @@ func notify_cover_ripped(ripper: Node3D, rip_dir: Vector3 = Vector3.ZERO) -> Arr
 		if VfxManager.has_method("spawn_surface_shockwave"):
 			VfxManager.call("spawn_surface_shockwave", origin + Vector3.UP * 0.35, Vector3.UP, 2.4, Color(0.42, 0.84, 1.0))
 		if _is_mp_online() and NetworkManager.has_method("broadcast_prop_telekinesis_state"):
-			if NetworkManager.is_authority() or (safe_ripper is CharacterBase and (safe_ripper as CharacterBase).is_locally_simulated()):
-				NetworkManager.broadcast_prop_telekinesis_state(self, "cover_rip", safe_ripper, origin, safe_rip, global_rotation, crush_progress)
+			if NetworkManager.is_authority() or (is_instance_valid(safe_ripper) and safe_ripper is CharacterBase and (safe_ripper as CharacterBase).is_locally_simulated()):
+				NetworkManager.broadcast_prop_telekinesis_state(self, "cover_rip", safe_ripper if is_instance_valid(safe_ripper) else null, origin, safe_rip, global_rotation, crush_progress)
 	return exposed
 
 
@@ -577,9 +585,11 @@ func _ensure_explosive_hazard_visuals() -> void:
 		_hazard_light.position = Vector3(0.0, 0.68, 0.0)
 		add_child(_hazard_light)
 	_hazard_emissive_mats.clear()
-	for child in find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or mi.mesh == null:
+	for raw_child: Variant in find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_child) or not (raw_child is MeshInstance3D):
+			continue
+		var mi := raw_child as MeshInstance3D
+		if mi.mesh == null:
 			continue
 		var surf_cnt := mi.mesh.get_surface_count()
 		for si in surf_cnt:
@@ -606,7 +616,7 @@ func _tick_explosive_hazard_visuals(delta: float) -> void:
 		var near_cam := true
 		var vp := get_viewport()
 		var cam := vp.get_camera_3d() if vp != null else null
-		if cam != null and cam.is_inside_tree():
+		if cam != null and is_instance_valid(cam) and cam.is_inside_tree():
 			var max_light_d := 20.0 if GameConfig.is_mobile_renderer() else 28.0
 			near_cam = cam.global_position.distance_squared_to(global_position) <= max_light_d * max_light_d
 		_hazard_light.visible = near_cam or is_primed_bomb or crush_progress > 0.05
@@ -670,11 +680,12 @@ func _update_crush_visuals(dt: float) -> void:
 func _get_visual_anchor() -> Node3D:
 	if _visual_anchor_cached != null and is_instance_valid(_visual_anchor_cached):
 		return _visual_anchor_cached
-	var va := get_node_or_null("VisualAnchor") as Node3D
+	var va_raw: Node = get_node_or_null("VisualAnchor")
+	var va: Node3D = va_raw as Node3D if (is_instance_valid(va_raw) and va_raw is Node3D) else null
 	if va == null:
-		for ch in get_children():
-			if ch is MeshInstance3D:
-				va = ch as Node3D
+		for raw_ch: Variant in get_children():
+			if is_instance_valid(raw_ch) and raw_ch is MeshInstance3D:
+				va = raw_ch as Node3D
 				break
 	if va != null:
 		_visual_anchor_cached = va
@@ -739,7 +750,7 @@ func detonate_power_cell(impact_pos: Vector3 = Vector3.ZERO, attacker: Node = nu
 	var origin := global_position if is_inside_tree() else position
 	var fx_pos := impact_pos if impact_pos != Vector3.ZERO else origin
 	if _is_mp_online() and NetworkManager.has_method("broadcast_prop_telekinesis_state") and is_inside_tree():
-		if NetworkManager.is_authority() or (eff_attacker is CharacterBase and (eff_attacker as CharacterBase).is_locally_simulated()):
+		if NetworkManager.is_authority() or (is_instance_valid(eff_attacker) and eff_attacker is CharacterBase and (eff_attacker as CharacterBase).is_locally_simulated()):
 			NetworkManager.broadcast_prop_telekinesis_state(self, "explode", eff_attacker, fx_pos, linear_velocity, global_rotation, crush_progress)
 	AudioManager.play_3d("thermal_detonator_explode", fx_pos, -0.5, 0.06)
 	if AudioManager.has_method("report_noise"):
@@ -753,9 +764,11 @@ func detonate_power_cell(impact_pos: Vector3 = Vector3.ZERO, attacker: Node = nu
 	if is_inside_tree():
 		RobeClothModifier.broadcast_force_gust(get_tree(), fx_pos, Vector3.UP, 24.0 * primed_boost, eff_radius + 5.0)
 		var r2 := eff_radius * eff_radius
-		for n in get_tree().get_nodes_in_group("character"):
-			var c := n as CharacterBase
-			if c == null or c.is_dead:
+		for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var c := raw_n as CharacterBase
+			if c.is_dead:
 				continue
 			var diff := c.global_position - origin
 			var d2 := diff.length_squared()
@@ -769,12 +782,14 @@ func detonate_power_cell(impact_pos: Vector3 = Vector3.ZERO, attacker: Node = nu
 			c.set_pending_damage_kind("explosion")
 			c.set_pending_hit_context("heavy", away)
 			c.apply_damage(eff_damage * falloff, eff_attacker, c.get_chest_position(), launch)
-			if not c.is_dead and (launch.length() < CharacterBase.KNOCKBACK_BALLISTIC_SPEED or not c.is_thrown()):
+			if is_instance_valid(c) and not c.is_dead and (launch.length() < CharacterBase.KNOCKBACK_BALLISTIC_SPEED or not c.is_thrown()):
 				c.apply_force_impulse(launch, eff_attacker)
 		# Chain-react into nearby props & adjacent explosive power cells (staggered 0.14s cascade!)
-		for pn in get_tree().get_nodes_in_group("physics_prop"):
-			var other := pn as PhysicsProp
-			if other == null or other == self or not is_instance_valid(other) or other.is_shattered or other.is_debris_chunk:
+		for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+			if not is_instance_valid(raw_pn) or not (raw_pn is PhysicsProp):
+				continue
+			var other := raw_pn as PhysicsProp
+			if other == self or other.is_shattered or other.is_debris_chunk:
 				continue
 			var odiff := other.global_position - origin
 			if odiff.length_squared() > r2:
@@ -805,8 +820,8 @@ func shatter_prop(impact_pos: Vector3 = Vector3.ZERO, impulse: Vector3 = Vector3
 	var origin := global_position if is_inside_tree() else position
 	var fx_pos := impact_pos if impact_pos != Vector3.ZERO else origin
 	if not is_exploded and _is_mp_online() and NetworkManager.has_method("broadcast_prop_telekinesis_state") and is_inside_tree():
-		if NetworkManager.is_authority() or (valid_thrower is CharacterBase and (valid_thrower as CharacterBase).is_locally_simulated()):
-			NetworkManager.broadcast_prop_telekinesis_state(self, "shatter", valid_thrower, fx_pos, impulse, global_rotation, crush_progress)
+		if NetworkManager.is_authority() or (is_instance_valid(valid_thrower) and valid_thrower is CharacterBase and (valid_thrower as CharacterBase).is_locally_simulated()):
+			NetworkManager.broadcast_prop_telekinesis_state(self, "shatter", valid_thrower if is_instance_valid(valid_thrower) else null, fx_pos, impulse, global_rotation, crush_progress)
 	var chunk_mat := _sample_prop_material()
 	var chunk_count := 4 if GameConfig.is_mobile_renderer() else 6
 	var debris_cap := MAX_ACTIVE_DEBRIS_MOBILE if GameConfig.is_mobile_renderer() else MAX_ACTIVE_DEBRIS_PC
@@ -816,9 +831,9 @@ func shatter_prop(impact_pos: Vector3 = Vector3.ZERO, impulse: Vector3 = Vector3
 		_prune_debris_list()
 		for i in chunk_count:
 			while _active_debris_chunks.size() >= debris_cap:
-				var oldest := _active_debris_chunks.pop_front() as PhysicsProp
-				if oldest != null and is_instance_valid(oldest):
-					oldest.queue_free()
+				var raw_oldest: Variant = _active_debris_chunks.pop_front()
+				if is_instance_valid(raw_oldest) and raw_oldest is Node:
+					(raw_oldest as Node).queue_free()
 			var chunk := _build_debris_chunk(i, chunk_count, origin, impulse, chunk_mat)
 			parent_node.add_child(chunk)
 			_active_debris_chunks.append(chunk)
@@ -850,9 +865,11 @@ func _sample_prop_material() -> StandardMaterial3D:
 	fallback.albedo_color = Color(0.36, 0.34, 0.31)
 	fallback.metallic = 0.25
 	fallback.roughness = 0.62
-	for child in find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or mi.mesh == null:
+	for raw_child: Variant in find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_child) or not (raw_child is MeshInstance3D):
+			continue
+		var mi := raw_child as MeshInstance3D
+		if mi.mesh == null:
 			continue
 		var m := mi.get_active_material(0) as BaseMaterial3D
 		if m != null:

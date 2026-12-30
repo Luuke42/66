@@ -142,7 +142,7 @@ var _lbl_head_val: Label = null
 var _lbl_hair_val: Label = null
 var _btn_hair_prev: Button = null
 var _btn_hair_next: Button = null
-var _hair_swatch_btns: Array[Button] = []
+var _hair_swatch_btns: Array = []
 var _lbl_beard_val: Label = null
 var _lbl_scar_val: Label = null
 var _lbl_skin_tone_val: Label = null
@@ -155,10 +155,10 @@ var _lbl_hilt_val: Label = null
 var _lbl_blade_val: Label = null
 var _btn_npc_jedi_no_robes: CheckButton = null
 var _lbl_robe_tint_val: Label = null
-var _robe_swatch_btns: Array[Button] = []
+var _robe_swatch_btns: Array = []
 var _lbl_tunic_tint_val: Label = null
-var _tunic_swatch_btns: Array[Button] = []
-var _blade_color_btns: Array[Button] = []
+var _tunic_swatch_btns: Array = []
+var _blade_color_btns: Array = []
 
 # Modular Fallen Order Lightsaber Forge UI refs
 var _lbl_saber_preset_val: Label = null
@@ -174,17 +174,17 @@ var _lbl_saber_pmat_val: Label = null
 var _lbl_saber_smat_val: Label = null
 var _lbl_saber_gmat_val: Label = null
 var _lbl_saber_wear_val: Label = null
-var _saber_pmat_btns: Array[Button] = []
-var _saber_smat_btns: Array[Button] = []
-var _saber_gmat_btns: Array[Button] = []
+var _saber_pmat_btns: Array = []
+var _saber_smat_btns: Array = []
+var _saber_gmat_btns: Array = []
 var _lbl_saber_blade_col_val: Label = null
-var _saber_blade_col_btns: Array[Button] = []
+var _saber_blade_col_btns: Array = []
 var _lbl_saber_blade_style_val: Label = null
 var _btn_saber_ignite_toggle: Button = null
 
 # Modular Clone UI refs (flat single-list layout)
 var _lbl_legion_color_val: Label = null
-var _clone_color_btns: Array[Button] = []
+var _clone_color_btns: Array = []
 var _lbl_helmet_marking_val: Label = null
 var _lbl_torso_marking_val: Label = null
 var _lbl_legs_marking_val: Label = null
@@ -297,10 +297,17 @@ func _on_vr_state_changed(active: bool) -> void:
 		_vr_stage = null
 
 
+func _mark_input_handled() -> void:
+	var _vp := get_viewport()
+	if is_inside_tree() and _vp != null:
+		_vp.set_input_as_handled()
+
+
 func _ensure_vr_stage() -> void:
 	if embedded_mode or not XRManager.is_vr_active():
 		return
-	if get_parent() is SubViewport:
+	var cur_parent := get_parent()
+	if is_instance_valid(cur_parent) and cur_parent is SubViewport:
 		return
 	var root_parent := get_parent()
 	if root_parent == null or root_parent.get_node_or_null("VRCustomizerStage") != null:
@@ -552,23 +559,23 @@ func _input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_up"):
 		nav_move(-1)
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 	if event.is_action_pressed("ui_down"):
 		nav_move(1)
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 	if event.is_action_pressed("ui_left"):
 		nav_adjust(-1)
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 	if event.is_action_pressed("ui_right"):
 		nav_adjust(1)
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 	if event.is_action_pressed("ui_accept"):
 		nav_confirm()
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 
 
@@ -577,19 +584,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		var jb := event as InputEventJoypadButton
 		if jb.button_index == JOY_BUTTON_LEFT_SHOULDER:
 			_step_top_mode(-1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		elif jb.button_index == JOY_BUTTON_RIGHT_SHOULDER:
 			_step_top_mode(1)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		elif jb.button_index == JOY_BUTTON_RIGHT_STICK:
 			_reset_camera_view()
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
 		_on_cancel_pressed()
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 
 
 func _update_studio_camera() -> void:
@@ -1135,10 +1142,10 @@ func _build_workbench_kyber_crystal() -> void:
 	_saber_crystal_core_mat.albedo_color = Color(1.0, 1.0, 1.0)
 	_saber_crystal_core_mat.emission_enabled = true
 	_saber_crystal_core_mat.emission_energy_multiplier = 7.5
-	for mi_n in crystal_node.find_children("*", "MeshInstance3D", true, false):
-		var mi := mi_n as MeshInstance3D
-		if mi == null:
+	for mi_raw: Variant in crystal_node.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(mi_raw) or not (mi_raw is MeshInstance3D):
 			continue
+		var mi := mi_raw as MeshInstance3D
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var nlow := String(mi.name).to_lower()
 		if nlow.contains("core"):
@@ -1258,6 +1265,8 @@ func _rebuild_trooper_preview() -> void:
 
 
 func _find_first_skeleton_in(node: Node) -> Skeleton3D:
+	if not is_instance_valid(node):
+		return null
 	if node is Skeleton3D:
 		return node as Skeleton3D
 	for child in node.get_children():
@@ -1284,10 +1293,10 @@ func _load_cached_preview_anim(anim_glb_path: String, clip_name: String) -> Anim
 	if inst is AnimationPlayer:
 		players.push_front(inst)
 	var target_low := clip_name.to_lower()
-	for p in players:
-		var ap := p as AnimationPlayer
-		if ap == null:
+	for raw_p: Variant in players:
+		if not is_instance_valid(raw_p) or not (raw_p is AnimationPlayer):
 			continue
+		var ap := raw_p as AnimationPlayer
 		for lib_name in ap.get_animation_library_list():
 			var lib := ap.get_animation_library(lib_name)
 			if lib == null:
@@ -1481,6 +1490,8 @@ func _try_instance_glb(path: String, parent: Node3D) -> Node3D:
 
 
 func _apply_tint_to_meshes(root: Node, tint: Color) -> void:
+	if not is_instance_valid(root):
+		return
 	if root is MeshInstance3D:
 		var mi := root as MeshInstance3D
 		if mi.mesh != null:
@@ -1495,6 +1506,8 @@ func _apply_tint_to_meshes(root: Node, tint: Color) -> void:
 
 
 func _has_any_mesh(node: Node) -> bool:
+	if not is_instance_valid(node):
+		return false
 	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
 		return true
 	for child in node.get_children():
@@ -1504,6 +1517,8 @@ func _has_any_mesh(node: Node) -> bool:
 
 
 func _clear_children(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
 	for child in node.get_children():
 		child.queue_free()
 
@@ -2393,14 +2408,16 @@ func _refresh_nav_highlight() -> void:
 	var active_id := get_selected_row_id()
 	for rid in _row_wraps.keys():
 		var info: Dictionary = _row_wraps[rid]
-		var pc := info.get("panel") as PanelContainer
-		var tl := info.get("title") as Label
+		var pc_raw: Variant = info.get("panel")
+		var tl_raw: Variant = info.get("title")
 		var is_sel := (str(rid) == active_id)
-		if is_instance_valid(pc):
+		if is_instance_valid(pc_raw) and pc_raw is PanelContainer:
+			var pc := pc_raw as PanelContainer
 			pc.add_theme_stylebox_override("panel", _make_nav_row_style(is_sel))
 			if is_sel and is_instance_valid(_scroll_container) and pc.is_visible_in_tree() and _scroll_container.is_ancestor_of(pc):
 				_scroll_container.ensure_control_visible(pc)
-		if is_instance_valid(tl):
+		if is_instance_valid(tl_raw) and tl_raw is Label:
+			var tl := tl_raw as Label
 			tl.add_theme_color_override("font_color", COL_GOLD if is_sel else COL_BRONZE)
 	if is_instance_valid(_btn_rand) and is_instance_valid(_btn_reset):
 		var util_sel := (active_id == "footer_util")
@@ -2920,8 +2937,12 @@ func _refresh_ui_values() -> void:
 	if is_instance_valid(_btn_hair_next):
 		_btn_hair_next.disabled = not hair_enabled
 	for hi in _hair_swatch_btns.size():
-		_hair_swatch_btns[hi].disabled = not hair_enabled
-		_style_swatch_button(_hair_swatch_btns[hi], GameConfig.HAIR_COLORS[hi], hi == hair_col_idx and hair_enabled)
+		var raw_hb: Variant = _hair_swatch_btns[hi]
+		if not is_instance_valid(raw_hb) or not (raw_hb is Button):
+			continue
+		var hb := raw_hb as Button
+		hb.disabled = not hair_enabled
+		_style_swatch_button(hb, GameConfig.HAIR_COLORS[hi], hi == hair_col_idx and hair_enabled)
 	if is_instance_valid(_lbl_robe_val):
 		_lbl_robe_val.text = "Cloak" if wear_robe else "Tunic Only"
 	if is_instance_valid(_lbl_hood_val):
@@ -2934,12 +2955,16 @@ func _refresh_ui_values() -> void:
 	if is_instance_valid(_lbl_robe_tint_val):
 		_lbl_robe_tint_val.text = str(GameConfig.ROBE_TINT_NAMES[active_tint])
 	for i in _robe_swatch_btns.size():
-		_style_swatch_button(_robe_swatch_btns[i], Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i], i == active_tint)
+		var raw_rb: Variant = _robe_swatch_btns[i]
+		if is_instance_valid(raw_rb) and raw_rb is Button:
+			_style_swatch_button(raw_rb as Button, Color(0.32, 0.21, 0.14) * GameConfig.ROBE_TINTS[i], i == active_tint)
 	var active_tunic := clampi(int(_working_profile.get("tunic_tint_index", 0)), 0, GameConfig.TUNIC_TINTS.size() - 1)
 	if is_instance_valid(_lbl_tunic_tint_val):
 		_lbl_tunic_tint_val.text = str(GameConfig.TUNIC_TINT_NAMES[active_tunic])
 	for ti in _tunic_swatch_btns.size():
-		_style_swatch_button(_tunic_swatch_btns[ti], Color(0.88, 0.80, 0.70) * GameConfig.TUNIC_TINTS[ti], ti == active_tunic)
+		var raw_tb: Variant = _tunic_swatch_btns[ti]
+		if is_instance_valid(raw_tb) and raw_tb is Button:
+			_style_swatch_button(raw_tb as Button, Color(0.88, 0.80, 0.70) * GameConfig.TUNIC_TINTS[ti], ti == active_tunic)
 	var s_preset_id := str(_working_profile.get("saber_preset", "anakin"))
 	var s_preset_name := str(GameConfig.find_entry(GameConfig.SABER_PRESET_CATALOG, s_preset_id)["name"])
 	if is_instance_valid(_lbl_hilt_val):
@@ -2950,7 +2975,9 @@ func _refresh_ui_values() -> void:
 		_lbl_blade_val.text = "KYBER BLADE  ·  %s" % blade_name.to_upper()
 	for i in _blade_color_btns.size():
 		var e: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
-		_style_kyber_crystal_btn(_blade_color_btns[i], str(e["id"]) == blade_id)
+		var raw_bb: Variant = _blade_color_btns[i]
+		if is_instance_valid(raw_bb) and raw_bb is Button:
+			_style_kyber_crystal_btn(raw_bb as Button, str(e["id"]) == blade_id)
 	if is_instance_valid(_btn_npc_jedi_no_robes) and _btn_npc_jedi_no_robes.button_pressed != _working_npc_jedi_no_robes:
 		_btn_npc_jedi_no_robes.set_pressed_no_signal(_working_npc_jedi_no_robes)
 
@@ -2958,7 +2985,9 @@ func _refresh_ui_values() -> void:
 	if is_instance_valid(_lbl_saber_preset_val):
 		_lbl_saber_preset_val.text = s_preset_name
 	for stid in _saber_subtab_btns.keys():
-		_style_subtab_btn(_saber_subtab_btns[stid], str(stid) == _saber_subtab)
+		var raw_stb: Variant = _saber_subtab_btns[stid]
+		if is_instance_valid(raw_stb) and raw_stb is Button:
+			_style_subtab_btn(raw_stb as Button, str(stid) == _saber_subtab)
 	if is_instance_valid(_lbl_saber_emitter_val):
 		_lbl_saber_emitter_val.text = str(GameConfig.find_entry(GameConfig.SABER_EMITTER_CATALOG, str(_working_profile.get("saber_emitter", "anakin_graflex")))["name"])
 	if is_instance_valid(_lbl_saber_switch_val):
@@ -2978,20 +3007,28 @@ func _refresh_ui_values() -> void:
 		_lbl_saber_gmat_val.text = str(GameConfig.find_entry(GameConfig.SABER_GRIP_CATALOG, gmat_id)["name"])
 	for i in _saber_pmat_btns.size():
 		var me: Dictionary = GameConfig.SABER_METAL_CATALOG[i]
-		_style_swatch_button(_saber_pmat_btns[i], me["color"], str(me["id"]) == pmat_id)
+		var raw_pb: Variant = _saber_pmat_btns[i]
+		if is_instance_valid(raw_pb) and raw_pb is Button:
+			_style_swatch_button(raw_pb as Button, me["color"], str(me["id"]) == pmat_id)
 	for i in _saber_smat_btns.size():
 		var me: Dictionary = GameConfig.SABER_METAL_CATALOG[i]
-		_style_swatch_button(_saber_smat_btns[i], me["color"], str(me["id"]) == smat_id)
+		var raw_sb: Variant = _saber_smat_btns[i]
+		if is_instance_valid(raw_sb) and raw_sb is Button:
+			_style_swatch_button(raw_sb as Button, me["color"], str(me["id"]) == smat_id)
 	for i in _saber_gmat_btns.size():
 		var ge: Dictionary = GameConfig.SABER_GRIP_CATALOG[i]
-		_style_swatch_button(_saber_gmat_btns[i], ge["color"], str(ge["id"]) == gmat_id)
+		var raw_gb: Variant = _saber_gmat_btns[i]
+		if is_instance_valid(raw_gb) and raw_gb is Button:
+			_style_swatch_button(raw_gb as Button, ge["color"], str(ge["id"]) == gmat_id)
 	if is_instance_valid(_lbl_saber_wear_val):
 		_lbl_saber_wear_val.text = str(GameConfig.find_entry(GameConfig.SABER_WEAR_CATALOG, str(_working_profile.get("saber_wear", "well_kept")))["name"])
 	if is_instance_valid(_lbl_saber_blade_col_val):
 		_lbl_saber_blade_col_val.text = blade_name
 	for i in _saber_blade_col_btns.size():
 		var be: Dictionary = GameConfig.BLADE_COLOR_WEIGHTS[i]
-		_style_kyber_crystal_btn(_saber_blade_col_btns[i], str(be["id"]) == blade_id)
+		var raw_sbb: Variant = _saber_blade_col_btns[i]
+		if is_instance_valid(raw_sbb) and raw_sbb is Button:
+			_style_kyber_crystal_btn(raw_sbb as Button, str(be["id"]) == blade_id)
 	if is_instance_valid(_lbl_saber_blade_style_val):
 		_lbl_saber_blade_style_val.text = str(GameConfig.find_entry(GameConfig.SABER_BLADE_STYLE_CATALOG, str(_working_profile.get("blade_style", "standard")))["name"])
 	if is_instance_valid(_btn_toggle_saber_blade):
@@ -3005,7 +3042,9 @@ func _refresh_ui_values() -> void:
 		_lbl_legion_color_val.text = str(GameConfig.get_clone_legion_color_entry(legion_col_id)["name"])
 	for i in _clone_color_btns.size():
 		var ce: Dictionary = GameConfig.CLONE_LEGION_COLORS[i]
-		_style_swatch_button(_clone_color_btns[i], ce["color"], str(ce["id"]) == legion_col_id)
+		var raw_cb: Variant = _clone_color_btns[i]
+		if is_instance_valid(raw_cb) and raw_cb is Button:
+			_style_swatch_button(raw_cb as Button, ce["color"], str(ce["id"]) == legion_col_id)
 	if is_instance_valid(_lbl_helmet_marking_val):
 		_lbl_helmet_marking_val.text = str(GameConfig.find_entry(GameConfig.CLONE_HELMET_MARKINGS, str(_working_clone_profile.get("helmet_marking", "501st")))["name"])
 	if is_instance_valid(_lbl_torso_marking_val):
@@ -3180,9 +3219,8 @@ func _make_kyber_crystal_btn(crystal_id: String, col: Color, tooltip: String, va
 
 
 func _style_kyber_crystal_btn(b: Button, active: bool) -> void:
-	var kb := b as KyberCrystalButton
-	if kb != null:
-		kb.set_selected(active)
+	if is_instance_valid(b) and b is KyberCrystalButton:
+		(b as KyberCrystalButton).set_selected(active)
 
 
 ## Sculpted multi-faceted Ilum Kyber Crystal button widget (replaces flat color circles in the Forge).

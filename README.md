@@ -2,7 +2,23 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `2.0.0`
+**Current Version:** `2.0.1`
+
+## Highlights in `v2.0.1` — Stability, Acoustics & Jedi Temple Architecture Hotfix
+
+- **Godot 4.8 Release-Build Crash Hardening (47 Scripts Hardened Across UI, Characters, Combat, VR & World):**
+  - Eliminated the confirmed Windows Release `0xc0000005` access violations (`Object::is_class_ptr` on freed `Object*` via `is`/`as`/typed node arrays in Release templates, and `Viewport::set_input_as_handled` on null/detached viewports during scene transitions).
+  - Guarded all 34 `get_viewport().set_input_as_handled()` calls across `controls_rebind_panel.gd`, `jedi_customizer.gd`, `main_menu.gd`, `pause_menu.gd`, `hud.gd`, and `temple_level.gd` with safe tree-membership & non-null viewport helpers.
+  - Hardened `camera_rig.gd` (`_update_near_camera_fade` & `o66_cam_fade_geoms` cache), `temple_level.gd` (`_char_mesh_cache`, `_jedi_nodes`, `_trooper_nodes`, `_active_laats`, NaN/Inf-guarded `sort_custom`), and all 40+ character, combat, VFX, autoload, VR, and Venator scripts so `is_instance_valid(raw)` always runs on untyped `Variant` references prior to any class check or cast.
+- **Tamed Blaster Echo & Grand Hall Cathedral Reverb (`audio_manager.gd`, `temple_level.gd`):**
+  - Bypassed cathedral `Area3D` reverb feeds (`area_mask = 0`) and duplicate echo tails for rapid DC-15S / DC-17 blaster fire so gunplay stays razor-crisp and punchy in the Grand Hall while sabers, Force powers, and impacts preserve natural marble acoustics.
+  - Tightened `SFX_Cathedral_Hall`, `SFX_Cloister`, `SFX_Exterior`, and `SFX_Distant_Echo` reverb decay/damping with persistent bus trim levels (`SFX_BUS_TRIM_DB`), dialed back `AcousticZone_GrandHall` (`amount = 0.035`), and softened distant siege background fire.
+- **Jedi Temple 2nd-Floor Architecture & Visual Polish (`build_temple_map.py`, `temple_level.gd`, `temple_layout.json`):**
+  - Capped all ground-floor portal arches, colonnade ribs, doorway spandrels, and bronze lintels strictly below the `Z = 4.20 m` upper-deck slab soffit (`max_top_z <= 4.16 m`), eliminating every arch & molding protruding through the 2nd-floor galleries in the Grand Hall, Archives, and East Training Dojo.
+  - Corrected Grand Hall volumetric god-ray slant angles so sunbeams angle cleanly inward into the central nave instead of cutting backward through the 2nd-floor deck, and moved Coruscant background XJ-6 airspeeder & LAAT escort orbits strictly outside the Temple interior footprint.
+- **Jedi Archives Solid Walls, Open Portals & Smooth Navigation (`build_temple_map.py`, `temple_layout.json`, `temple_level.gd`, `character_base.gd`, `trooper_ai.gd`, `jedi_ai.gd`):**
+  - Removed walk-through glowing holoshelf panels spanning the 3 Archives perimeter portals (North-West, North-East, South-East) and added beveled backing frames with flush physics colliders (`bm_shelves_col`) behind every remaining outer holoshelf wall — zero walk-through walls anywhere in the Archives.
+  - Deleted aisle-sealing `Y = ±9.65 m` cross-walls and widened both 1st- and 2nd-floor Archives promenades to continuous unobstructed `3.0 m` corridors, relocated blocking `ArchiveBronzeBust` pedestals and overlapping benches/props cleanly into reading alcoves & stack ends, lowered `CharacterBase.wall_min_slide_angle` to `5°`, and upgraded `TrooperAI` & `JediAI` stuck-recovery with multi-angle ray-verified detour steering.
 
 ## Highlights in `v2.0.0` — Triple-A Benchmark Edition (*Synapse* × *The Division* × *Jedi: Fallen Order*)
 

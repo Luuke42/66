@@ -72,8 +72,14 @@ var _status_notice: String = ""
 var _focus_targets: Dictionary = {}
 var _last_edited_focus_key: String = ""
 var _pending_focus_key: String = ""
-var _external_protected_controls: Array[Control] = []
+var _external_protected_controls: Array = []
 var _style_cache: Dictionary = {}
+
+
+func _mark_input_handled() -> void:
+	var _vp := get_viewport()
+	if is_inside_tree() and _vp != null:
+		_vp.set_input_as_handled()
 
 
 func _ready() -> void:
@@ -155,9 +161,10 @@ func select_tab(tab_id: String) -> void:
 	_desktop_capture_arm_t = 0.0
 	_vr_capture_arm_t = 0.0
 	for tid in _tab_buttons.keys():
-		var b := _tab_buttons[tid] as Button
-		if b == null:
+		var b_raw: Variant = _tab_buttons[tid]
+		if not is_instance_valid(b_raw) or not (b_raw is Button):
 			continue
+		var b := b_raw as Button
 		var sel: bool = (str(tid) == _active_tab)
 		b.add_theme_stylebox_override("normal", _make_btn_style(COL_ACTIVE if sel else COL_CARD, COL_GOLD if sel else Color(0.30, 0.78, 1.0, 0.45), 3 if sel else 1))
 		b.add_theme_color_override("font_color", COL_GOLD if sel else COL_TEXT)
@@ -444,9 +451,9 @@ func _rebuild_rows() -> void:
 	if not _pending_focus_key.is_empty() and _focus_targets.has(_pending_focus_key):
 		var target_key := _pending_focus_key
 		_pending_focus_key = ""
-		var ctrl := _focus_targets[target_key] as Control
-		if ctrl != null and is_instance_valid(ctrl) and is_visible_in_tree():
-			ctrl.grab_focus()
+		var ctrl_raw: Variant = _focus_targets[target_key]
+		if is_instance_valid(ctrl_raw) and ctrl_raw is Control and is_visible_in_tree():
+			(ctrl_raw as Control).grab_focus()
 		call_deferred("_apply_pending_focus", target_key)
 
 
@@ -455,9 +462,9 @@ func _apply_pending_focus(target_key: String) -> void:
 		return
 	if not _focus_targets.has(target_key):
 		return
-	var ctrl := _focus_targets[target_key] as Control
-	if ctrl != null and is_instance_valid(ctrl) and ctrl.is_visible_in_tree():
-		ctrl.grab_focus()
+	var ctrl_raw: Variant = _focus_targets[target_key]
+	if is_instance_valid(ctrl_raw) and ctrl_raw is Control and (ctrl_raw as Control).is_visible_in_tree():
+		(ctrl_raw as Control).grab_focus()
 
 
 func _build_desktop_tab_rows(category: String) -> void:
@@ -709,14 +716,14 @@ func _on_slot_btn_gui_input(event: InputEvent, action_name: String, gamepad_slot
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
 			_clear_desktop_slot(action_name, gamepad_slot, false)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 	elif event is InputEventKey:
 		var k := event as InputEventKey
 		if k.pressed and not k.echo:
 			var code := k.physical_keycode if k.physical_keycode != KEY_NONE else k.keycode
 			if code == KEY_DELETE or code == KEY_BACKSPACE:
 				_clear_desktop_slot(action_name, gamepad_slot, false)
-				get_viewport().set_input_as_handled()
+				_mark_input_handled()
 
 
 func _begin_desktop_capture(action_name: String, gamepad_slot: bool) -> void:
@@ -768,16 +775,21 @@ func _get_first_slot_event(action_name: String, gamepad_slot: bool) -> InputEven
 
 
 func _is_point_over_protected_button(point: Vector2) -> bool:
-	for b_raw in _tab_buttons.values():
-		var b := b_raw as Control
-		if b != null and is_instance_valid(b) and b.is_visible_in_tree() and b.get_global_rect().has_point(point):
-			return true
-	for ctrl in [_btn_cancel_capture, _btn_reset_tab, _btn_reset_all, _btn_conflict_swap, _btn_conflict_clear, _btn_conflict_keep]:
-		if ctrl != null and is_instance_valid(ctrl) and ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(point):
-			return true
-	for ext in _external_protected_controls:
-		if ext != null and is_instance_valid(ext) and ext.is_visible_in_tree() and ext.get_global_rect().has_point(point):
-			return true
+	for b_raw: Variant in _tab_buttons.values():
+		if is_instance_valid(b_raw) and b_raw is Control:
+			var b := b_raw as Control
+			if b.is_visible_in_tree() and b.get_global_rect().has_point(point):
+				return true
+	for ctrl_raw: Variant in [_btn_cancel_capture, _btn_reset_tab, _btn_reset_all, _btn_conflict_swap, _btn_conflict_clear, _btn_conflict_keep]:
+		if is_instance_valid(ctrl_raw) and ctrl_raw is Control:
+			var ctrl := ctrl_raw as Control
+			if ctrl.is_visible_in_tree() and ctrl.get_global_rect().has_point(point):
+				return true
+	for ext_raw: Variant in _external_protected_controls:
+		if is_instance_valid(ext_raw) and ext_raw is Control:
+			var ext := ext_raw as Control
+			if ext.is_visible_in_tree() and ext.get_global_rect().has_point(point):
+				return true
 	# Protect scrollbars & other row buttons inside _rows_box so scrolling or clicking another row
 	# switches/clears cleanly instead of binding LMB to the currently capturing action.
 	if _scroll != null and is_instance_valid(_scroll):
@@ -791,25 +803,29 @@ func _is_point_over_protected_button(point: Vector2) -> bool:
 		var active_btn: Control = null
 		if not _capturing_action.is_empty():
 			var act_v: Variant = _focus_targets.get(_slot_focus_key(_capturing_action, _capturing_gamepad), null)
-			if act_v is Control:
+			if is_instance_valid(act_v) and act_v is Control:
 				active_btn = act_v as Control
 		var clip_by_scroll: bool = (_scroll != null and is_instance_valid(_scroll) and _scroll.is_visible_in_tree())
 		if not clip_by_scroll or _scroll.get_global_rect().has_point(point):
-			for node in _rows_box.find_children("*", "BaseButton", true, false):
-				var rb := node as Control
-				if rb == null or not is_instance_valid(rb) or rb == active_btn:
+			for node_raw: Variant in _rows_box.find_children("*", "BaseButton", true, false):
+				if not is_instance_valid(node_raw) or not (node_raw is Control):
+					continue
+				var rb := node_raw as Control
+				if rb == active_btn:
 					continue
 				if rb.is_visible_in_tree() and rb.get_global_rect().has_point(point):
 					return true
 	# Also protect sibling header buttons in the hosting card (e.g. PauseMenu Back / MainMenu CLOSE).
 	var host := get_parent()
-	if host != null and host is Control:
+	if is_instance_valid(host) and host is Control:
 		var siblings := host.find_children("*", "BaseButton", true, false)
-		for node in siblings:
-			if node == self or is_ancestor_of(node):
+		for node_raw: Variant in siblings:
+			if not is_instance_valid(node_raw) or not (node_raw is Control):
 				continue
-			var sb := node as Control
-			if sb != null and is_instance_valid(sb) and sb.is_visible_in_tree() and sb.get_global_rect().has_point(point):
+			var sb := node_raw as Control
+			if sb == self or is_ancestor_of(sb):
+				continue
+			if sb.is_visible_in_tree() and sb.get_global_rect().has_point(point):
 				return true
 	return false
 
@@ -824,20 +840,20 @@ func _input(event: InputEvent) -> void:
 		var code := k.physical_keycode if k.physical_keycode != KEY_NONE else k.keycode
 		if code == KEY_ESCAPE:
 			cancel_capture(true)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		if code == KEY_DELETE or code == KEY_BACKSPACE:
 			_clear_desktop_slot(_capturing_action, _capturing_gamepad, true)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		if _desktop_capture_arm_t > 0.0 and (code == KEY_ENTER or code == KEY_KP_ENTER or code == KEY_SPACE):
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		if not _capturing_gamepad:
 			var clean_k := InputEventKey.new()
 			clean_k.physical_keycode = code
 			_finish_desktop_capture(clean_k)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if not mb.pressed:
@@ -853,28 +869,28 @@ func _input(event: InputEvent) -> void:
 				return
 			if _desktop_capture_arm_t > 0.0:
 				# Grace period after clicking a row button prevents instantaneous self-capture of LMB.
-				get_viewport().set_input_as_handled()
+				_mark_input_handled()
 				return
 		if not _capturing_gamepad:
 			var clean_m := InputEventMouseButton.new()
 			clean_m.button_index = mb.button_index
 			_finish_desktop_capture(clean_m)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 	elif event is InputEventJoypadButton and _capturing_gamepad:
 		var jb := event as InputEventJoypadButton
 		if not jb.pressed:
 			return
 		if _desktop_capture_arm_t > 0.0:
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		if (jb.button_index == JOY_BUTTON_START and _capturing_action != "pause") or (jb.button_index == JOY_BUTTON_BACK and _capturing_action == "pause"):
 			cancel_capture(true)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		var clean_j := InputEventJoypadButton.new()
 		clean_j.button_index = jb.button_index
 		_finish_desktop_capture(clean_j)
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 	elif event is InputEventJoypadMotion and _capturing_gamepad:
 		var jm := event as InputEventJoypadMotion
 		if _desktop_capture_arm_t > 0.0:
@@ -892,7 +908,7 @@ func _input(event: InputEvent) -> void:
 		clean_a.axis = jm.axis
 		clean_a.axis_value = 1.0 if jm.axis_value >= 0.0 else -1.0
 		_finish_desktop_capture(clean_a)
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 
 
 func _finish_desktop_capture(ev: InputEvent) -> void:
@@ -937,14 +953,17 @@ func _process(delta: float) -> void:
 	if _vr_capture_arm_t > 0.0:
 		_vr_capture_arm_t = maxf(0.0, _vr_capture_arm_t - delta)
 		return
-	var left_c: XRController3D = XRManager.get("_left_controller") as XRController3D if "_left_controller" in XRManager else null
-	var right_c: XRController3D = XRManager.get("_right_controller") as XRController3D if "_right_controller" in XRManager else null
+	var left_raw: Variant = XRManager.get("_left_controller") if "_left_controller" in XRManager else null
+	var right_raw: Variant = XRManager.get("_right_controller") if "_right_controller" in XRManager else null
+	var left_c: XRController3D = (left_raw as XRController3D) if (is_instance_valid(left_raw) and left_raw is XRController3D) else null
+	var right_c: XRController3D = (right_raw as XRController3D) if (is_instance_valid(right_raw) and right_raw is XRController3D) else null
 	var dom := GameConfig.vr_dominant_hand
 	for pair in [["left", left_c], ["right", right_c]]:
 		var side := str(pair[0])
-		var ctrl := pair[1] as XRController3D
-		if ctrl == null or not is_instance_valid(ctrl):
+		var ctrl_raw: Variant = pair[1]
+		if not is_instance_valid(ctrl_raw) or not (ctrl_raw is XRController3D):
 			continue
+		var ctrl := ctrl_raw as XRController3D
 		var detected := ""
 		if ctrl.has_method("get_float") and ctrl.get_float("trigger") >= 0.78:
 			detected = "trigger"

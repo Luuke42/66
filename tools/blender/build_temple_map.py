@@ -1102,10 +1102,14 @@ def bm_add_temple_portal_frame(
     mat_door: int = 2,
     mat_sconce: int = 3,
     open_doors: bool = True,
+    max_top_z: float | None = None,
 ) -> None:
     """
     Build a monumental circular-emblem arched Temple doorway (ref #5) with
     beveled layered architrave, recessed open carved double blast doors, and sconces.
+    When max_top_z is set (e.g. 4.16m under a Z=4.60m 2nd-floor deck), the arch ring,
+    spandrel wall, and sleek bronze transom cap strictly at <= max_top_z so ZERO
+    lower-floor stonework protrudes through the upper deck!
     """
     cx, cy, cz = center
     rot_z = 0.0 if normal_axis == "Y" else math.pi * 0.5
@@ -1128,7 +1132,17 @@ def bm_add_temple_portal_frame(
     half_w = width * 0.5
     jamb_w = 0.72
     arch_r = half_w
-    spring_z = max(2.2, height - arch_r * 0.85)
+    capped = max_top_z is not None
+    avail_h = max(2.4, (max_top_z - cz)) if capped else (height + 0.99)
+    arch_thick = 0.32 if capped else 0.68
+    bronze_thick = 0.14 if capped else 0.18
+    if capped:
+        max_rise = min(arch_r * 0.85, max(0.85, avail_h - 2.45 - arch_thick))
+        spring_z = min(max(2.35, height - max_rise), max(2.35, avail_h - max_rise - arch_thick))
+        rise_z = max(0.65, min(height - spring_z, avail_h - spring_z - arch_thick - 0.04))
+    else:
+        spring_z = max(2.2, height - arch_r * 0.85)
+        rise_z = height - spring_z
 
     # Layered beveled stone jamb piers (both sides)
     for side in (-1.0, 1.0):
@@ -1136,33 +1150,33 @@ def bm_add_temple_portal_frame(
         place_local(bm_vis, jx, 0.0, spring_z * 0.5, jamb_w, wall_thick + 0.45, spring_z, 0.06, mat_stone)
         place_local(bm_col, jx, 0.0, spring_z * 0.5, jamb_w, wall_thick + 0.35, spring_z, 0.0, 0)
         # Bronze inner reveal trim
-        place_local(bm_vis, side * (half_w + 0.08), 0.0, spring_z * 0.5, 0.18, wall_thick + 0.56, spring_z + 0.1, 0.03, mat_bronze)
+        place_local(bm_vis, side * (half_w + 0.08), 0.0, spring_z * 0.5, 0.18, wall_thick + 0.56, spring_z + 0.08, 0.03, mat_bronze)
         # Flared jamb plinth base
         place_local(bm_vis, jx, 0.0, 0.38, jamb_w + 0.24, wall_thick + 0.68, 0.76, 0.05, mat_bronze)
         # Vertical warm recessed sconce lamp on both faces of jamb (ref #5!)
+        sconce_z = min(2.25, spring_z - 0.52)
         for face_s in (-1.0, 1.0):
             place_local(
                 bm_vis,
                 side * (half_w + jamb_w * 0.55),
                 face_s * (wall_thick * 0.5 + 0.25),
-                2.25,
+                sconce_z,
                 0.24,
                 0.14,
-                0.95,
+                0.90,
                 0.02,
                 mat_sconce,
             )
 
     # Sculpted curved stone arch ring & inner bronze rib
     arch_axis = "X" if normal_axis == "Y" else "Y"
-    rise_z = height - spring_z
     bm_add_arch_rib(
         bm_vis,
         (cx, cy, cz + spring_z),
         span_x=width,
         rise_z=rise_z,
         depth_y=wall_thick + 0.46,
-        thickness=0.68,
+        thickness=arch_thick,
         axis=arch_axis,
         segments=24,
         pointed=False,
@@ -1174,26 +1188,24 @@ def bm_add_temple_portal_frame(
         span_x=width - 0.08,
         rise_z=rise_z - 0.04,
         depth_y=wall_thick + 0.58,
-        thickness=0.18,
+        thickness=bronze_thick,
         axis=arch_axis,
         segments=24,
         pointed=False,
         mat_idx=mat_bronze,
     )
 
-    # Solid watertight spandrel wall fills above the curved arch shoulders up to Z = height + 0.6
-    # Eliminates any triangular sky/light gaps above circular doorway arches!
-    sp_top = height + 0.65
+    # Solid watertight spandrel wall fills above the curved arch shoulders
+    sp_top = avail_h if capped else (height + 0.65)
     sp_segs = 12
     for side in (-1.0, 1.0):
-        # Arc from angle 0 (or pi) up to pi/2
         for k in range(sp_segs):
             a0 = (math.pi * 0.5) * (k / sp_segs)
             a1 = (math.pi * 0.5) * ((k + 1) / sp_segs)
             u0 = side * math.cos(a0) * (half_w + 0.35)
             u1 = side * math.cos(a1) * (half_w + 0.35)
-            z0 = spring_z + math.sin(a0) * (rise_z + 0.30)
-            z1 = spring_z + math.sin(a1) * (rise_z + 0.30)
+            z0 = min(sp_top - 0.02, spring_z + math.sin(a0) * (rise_z + (arch_thick * 0.5 if capped else 0.30)))
+            z1 = min(sp_top - 0.02, spring_z + math.sin(a1) * (rise_z + (arch_thick * 0.5 if capped else 0.30)))
             for face_y in (-wall_thick * 0.48, wall_thick * 0.48):
                 pts_local = [
                     (u0, face_y, z0),
@@ -1215,13 +1227,17 @@ def bm_add_temple_portal_frame(
                 except ValueError:
                     pass
 
-    # Heavy beveled lintel cornice above the arch
-    place_local(bm_vis, 0.0, 0.0, height + 0.78, width + 2.2, wall_thick + 0.72, 0.42, 0.06, mat_bronze)
+    # Heavy beveled lintel cornice above the arch (or sleek flush bronze transom strictly <= max_top_z)
+    if capped:
+        transom_h = 0.18
+        place_local(bm_vis, 0.0, 0.0, sp_top - transom_h * 0.5, width + 1.8, wall_thick + 0.56, transom_h, 0.03, mat_bronze)
+    else:
+        place_local(bm_vis, 0.0, 0.0, height + 0.78, width + 2.2, wall_thick + 0.72, 0.42, 0.06, mat_bronze)
 
     # Partially retracted / recessed open carved circular-emblem blast doors (ref #5)
     if open_doors:
         leaf_w = min(1.35, width * 0.22)
-        leaf_h = min(spring_z + 0.4, height - 0.5)
+        leaf_h = min(spring_z + 0.25, (spring_z + rise_z) - 0.35)
         for side in (-1.0, 1.0):
             # Door leaf slid open into pocket, jutting slightly into jamb reveal so circular relief shows!
             lx = side * (half_w - leaf_w * 0.22)
@@ -3970,7 +3986,8 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
         for y0, y1 in arch_pairs:
             ymid = 0.5 * (y0 + y1)
             span = (y1 - y0) - 0.58
-            bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 2.75), span_x=span, rise_z=1.35 if span < 8.0 else 1.55, depth_y=0.66, thickness=0.34, axis="Y", segments=24, mat_idx=5)
+            # Lower colonnade arch strictly <= 4.08m so ZERO stonework pokes through the Z=4.20..4.60m 2nd-floor deck!
+            bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 2.50), span_x=span, rise_z=1.15 if span < 8.0 else 1.30, depth_y=0.66, thickness=0.28, axis="Y", segments=24, mat_idx=5)
             bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 13.60), span_x=span, rise_z=min(2.10, span * 0.40), depth_y=0.58, thickness=0.30, axis="Y", segments=24, mat_idx=5)
             bm_add_arch_rib(bm_balc, (side * 13.05, ymid, 22.15), span_x=span, rise_z=min(2.50, span * 0.44), depth_y=0.64, thickness=0.38, axis="Y", segments=24, mat_idx=5)
 
@@ -4046,9 +4063,9 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             ylen = y1 - y0
             bm_add_box(bm_walls, (wx, ymid, 13.3), (0.70, ylen, 26.6), bevel=0.03, mat_idx=5)
             bm_add_box(bm_walls_col, (wx, ymid, 8.5), (0.70, ylen, 17.0), bevel=0.0, mat_idx=0)
-        # Central doorway header Y=[-4,+4], Z=[6.2, 26.6] (matches shifted Archives & Map Room!)
-        bm_add_box(bm_walls, (wx, 0.0, 16.4), (0.70, 8.2, 20.4), bevel=0.03, mat_idx=5)
-        bm_add_box(bm_walls_col, (wx, 0.0, 11.6), (0.70, 8.2, 10.8), bevel=0.0, mat_idx=0)
+        # Central doorway header Y=[-4,+4], Z=[4.15, 26.6] (cleanly beneath Z=4.20..4.60m 2nd-floor deck!)
+        bm_add_box(bm_walls, (wx, 0.0, 15.375), (0.70, 8.2, 22.45), bevel=0.03, mat_idx=5)
+        bm_add_box(bm_walls_col, (wx, 0.0, 10.575), (0.70, 8.2, 12.85), bevel=0.0, mat_idx=0)
         # SE / SW ground portal header Y=[-23.0, -19.2], Z=[4.15, 26.6]
         bm_add_box(bm_walls, (wx, -21.1, 15.375), (0.70, 3.85, 22.45), bevel=0.03, mat_idx=5)
         bm_add_box(bm_walls_col, (wx, -21.1, 10.575), (0.70, 3.85, 12.85), bevel=0.0, mat_idx=0)
@@ -4056,6 +4073,7 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             bm_walls, bm_walls_col, (side * 20.0, -21.1, 0.0),
             width=3.8, height=4.15, wall_thick=0.78, normal_axis="X",
             mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
+            max_top_z=4.16,
         )
         # NE / NW ground + balcony portal transom Z=[4.15, 4.60] & upper header Z=[8.60, 26.6]
         bm_add_box(bm_walls, (wx, 21.1, 4.375), (0.70, 3.85, 0.45), bevel=0.02, mat_idx=5)
@@ -4066,6 +4084,7 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             bm_walls, bm_walls_col, (side * 20.0, 21.1, 0.0),
             width=3.8, height=4.15, wall_thick=0.78, normal_axis="X",
             mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
+            max_top_z=4.16,
         )
         bm_add_temple_portal_frame(
             bm_walls, bm_walls_col, (side * 20.0, 21.1, 4.60),
@@ -4074,8 +4093,9 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
         )
         bm_add_temple_portal_frame(
             bm_walls, bm_walls_col, (side * 20.0, 0.0, 0.0),
-            width=8.0, height=6.2, wall_thick=0.80, normal_axis="X",
+            width=8.0, height=4.15, wall_thick=0.80, normal_axis="X",
             mat_stone=5, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True,
+            max_top_z=4.16,
         )
 
         # Deep arched architectural side bays & slim fluted wall pilasters rising 26.6m along X=±19.75
@@ -4085,7 +4105,8 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_box(bm_walls, (side * 19.68, bay_y, 16.40), (0.78, 0.98, 0.34), bevel=0.05, mat_idx=3)
             bm_add_box(bm_walls_col, (side * 19.75, bay_y, 8.0), (0.70, 0.96, 16.0), bevel=0.0, mat_idx=0)
         for mid_y in (-31.2, -26.2, -15.2, -9.2, 9.2, 15.2, 26.2, 31.2):
-            bm_add_arch_rib(bm_walls, (side * 19.82, mid_y, 2.8), span_x=4.6, rise_z=1.4, depth_y=0.45, thickness=0.35, axis="Y", segments=24, mat_idx=3)
+            # Lower wall bay arch strictly <= 3.88m so ZERO trim clips into the Z=4.20..4.60m gallery deck!
+            bm_add_arch_rib(bm_walls, (side * 19.82, mid_y, 2.45), span_x=4.6, rise_z=1.15, depth_y=0.45, thickness=0.28, axis="Y", segments=24, mat_idx=3)
             bm_add_arch_rib(bm_walls, (side * 19.82, mid_y, 16.5), span_x=4.6, rise_z=1.6, depth_y=0.45, thickness=0.35, axis="Y", segments=24, mat_idx=3)
             if mid_y > 0.0:
                 bm_add_box(bm_walls, (side * 19.94, mid_y, 2.5), (0.10, 0.22, 3.0), bevel=0.02, mat_idx=7)
@@ -4172,7 +4193,7 @@ def build_grand_hall(tex: TextureLibrary) -> tuple[float, int]:
         # Header above side arch X=±[9.5, 13.5], Z=[4.2, 26.6]
         bm_add_box(bm_walls, (side * 11.5, wy_s, 15.4), (4.0, 0.70, 22.4), bevel=0.03, mat_idx=5)
         bm_add_box(bm_walls_col, (side * 11.5, wy_s, 11.6), (4.0, 0.70, 14.8), bevel=0.0, mat_idx=0)
-        bm_add_arch_rib(bm_walls, (side * 11.5, -38.0, 2.8), span_x=3.9, rise_z=1.45, depth_y=0.95, thickness=0.35, axis="X", segments=24, mat_idx=3)
+        bm_add_arch_rib(bm_walls, (side * 11.5, -38.0, 2.55), span_x=3.9, rise_z=1.25, depth_y=0.95, thickness=0.30, axis="X", segments=24, mat_idx=3)
     # Header above central breach portal X=[-7.0, +7.0], Z=[10.2, 26.6]
     bm_add_box(bm_walls, (0.0, wy_s, 18.4), (14.4, 0.70, 16.4), bevel=0.03, mat_idx=5)
     bm_add_box(bm_walls_col, (0.0, wy_s, 14.6), (14.4, 0.70, 8.8), bevel=0.0, mat_idx=0)
@@ -4335,17 +4356,19 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
 
     stack_xs = (21.5, 25.5, 29.5, 33.5, 37.5, 41.0)
     for story_idx, z_base in enumerate((0.0, 4.60)):
-        stack_h = 4.24 if story_idx == 0 else 4.45
+        stack_h = 4.14 if story_idx == 0 else 4.45
         for sx in stack_xs:
             for side in (-1.0, 1.0):
                 # South-West 3 stacks remain darkened & shattered for Order 66 stealth gameplay!
                 is_damaged = (side < 0.0) and (sx <= 29.5)
-                y_inner = side * 6.25
-                y_outer = side * 17.55
+                # Leave a wide 3.0m continuous walkable promenade along Y=±[6.20, 9.20] on BOTH floors!
+                # On Floor 2, shorten the westernmost stack (sx=21.5) to Y=±14.40 so the West stair landing opens cleanly!
+                y_inner = side * 9.20
+                y_outer = side * (14.40 if (story_idx == 1 and sx == 21.5) else 17.50)
                 y_mid = 0.5 * (y_inner + y_outer)
                 stack_len = abs(y_outer - y_inner)
 
-                tilt = math.radians(3.2) if (is_damaged and story_idx == 0 and sx == 25.5) else 0.0
+                tilt = math.radians(2.8) if (is_damaged and story_idx == 0 and sx == 25.5) else 0.0
                 # Dark-steel shelf spine
                 bm_add_box(
                     bm_shelves_frame,
@@ -4358,7 +4381,7 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
                 bm_add_box(
                     bm_shelves_col,
                     (sx, y_mid, z_base + stack_h * 0.5),
-                    (0.76, stack_len + 0.3, stack_h),
+                    (0.76, stack_len + 0.16, stack_h),
                     bevel=0.0,
                     mat_idx=0,
                 )
@@ -4376,9 +4399,10 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
                         mat_idx=target_mat,
                         rot_euler=(0.0, tilt, 0.0),
                     )
-                # Real 3D proud dark-steel vertical bay mullions & horizontal cornice cap along each stack!
-                for ry in (-3.6, -1.2, 1.2, 3.6):
-                    if is_damaged and story_idx == 0 and ry in (-1.2, 1.2):
+                # Real 3D proud dark-steel vertical bay mullions along each stack (strictly within stack_len!)
+                mull_ys = (-2.6, 0.0, 2.6) if stack_len >= 7.0 else (-1.4, 1.4)
+                for ry in mull_ys:
+                    if is_damaged and story_idx == 0 and ry == 0.0:
                         # Broken jagged sheared mullion stubs & twisted steel bracing in damaged SW bay
                         stub_h_bot = 1.15 if sx == 25.5 else 1.55
                         stub_h_top = 0.85 if sx == 25.5 else 1.05
@@ -4388,7 +4412,7 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
                             (0.72, 0.13, stub_h_bot),
                             bevel=0.02,
                             mat_idx=9,
-                            rot_euler=(math.radians(8.0 if ry < 0 else -11.0), math.radians(6.0), 0.0),
+                            rot_euler=(math.radians(8.0), math.radians(6.0), 0.0),
                         )
                         bm_add_box(
                             bm_shelves_frame,
@@ -4396,16 +4420,16 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
                             (0.72, 0.13, stub_h_top),
                             bevel=0.02,
                             mat_idx=9,
-                            rot_euler=(math.radians(-14.0 if ry < 0 else 12.0), math.radians(-8.0), 0.0),
+                            rot_euler=(math.radians(-12.0), math.radians(-8.0), 0.0),
                         )
-                        # Jagged sheared cross-beam hanging crookedly across blasted holobook cavity
+                        # Jagged sheared cross-beam hanging crookedly inside blasted holobook cavity (never blocking aisle!)
                         bm_add_box(
                             bm_shelves_frame,
-                            (sx + 0.18, y_mid + ry * 0.65, z_base + 1.95),
-                            (0.42, 1.45, 0.14),
+                            (sx + 0.14, y_mid + 0.35, z_base + 2.35),
+                            (0.38, 1.35, 0.14),
                             bevel=0.02,
                             mat_idx=5,
-                            rot_euler=(math.radians(24.0 if ry < 0 else -28.0), math.radians(16.0), math.radians(12.0)),
+                            rot_euler=(math.radians(22.0), math.radians(14.0), math.radians(10.0)),
                         )
                     else:
                         bm_add_box(
@@ -4416,132 +4440,106 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
                             mat_idx=9 if is_damaged else 5,
                         )
 
-                # Damaged SW bay storytelling: charred beveled blast framing, recessed scorched power conduits (>=24 segs) & subtle spark nodes
+                # Damaged SW bay storytelling: charred beveled blast framing, recessed scorched conduits (>=24 segs) tucked cleanly along stack!
                 if is_damaged and story_idx == 0:
-                    # Charred beveled blast frame collars & fractured stone cornice shards around blown-out bay entrance
                     bm_add_box(
                         bm_shelves_frame,
-                        (sx, y_inner + 0.12, z_base + 0.42),
-                        (0.92, 0.46, 0.84),
+                        (sx, y_inner - 0.12, z_base + 0.42),
+                        (0.78, 0.36, 0.84),
                         bevel=0.055,
                         mat_idx=9,
                         rot_euler=(math.radians(-4.0), math.radians(3.0), 0.0),
                     )
                     bm_add_box(
                         bm_shelves_frame,
-                        (sx, y_inner + 0.08, z_base + stack_h - 0.36),
-                        (0.96, 0.52, 0.54),
+                        (sx, y_inner - 0.10, z_base + stack_h - 0.36),
+                        (0.84, 0.42, 0.54),
                         bevel=0.055,
                         mat_idx=9,
                         rot_euler=(math.radians(9.0), math.radians(-5.0), 0.0),
                     )
-                    # Recessed scorched armored power conduit pipes (24 segs) & flanged couplings exposed along damaged bay faces
-                    for c_off_z, c_rad in ((1.05, 0.068), (2.25, 0.056), (3.30, 0.050)):
+                    # Recessed scorched armored power conduit pipes (24 segs) tucked tightly along damaged stack faces
+                    for c_off_z, c_rad in ((1.25, 0.062), (2.35, 0.052), (3.25, 0.048)):
                         for face_s in (-1.0, 1.0):
-                            cx_p = sx + face_s * 0.36
+                            cx_p = sx + face_s * 0.34
                             bm_add_cylinder(
                                 bm_shelves_frame,
-                                (cx_p, y_mid + 1.45, z_base + c_off_z),
+                                (cx_p, y_mid + 0.85, z_base + c_off_z),
                                 c_rad,
                                 c_rad,
-                                4.40,
+                                3.60,
                                 segments=24,
                                 mat_idx=5,
                                 rot_euler=(math.pi * 0.5, 0.0, 0.0),
                             )
-                            # Flanged armored conduit collar rings & severed bent hanging conduit stub
-                            for fl_y in (y_mid + 3.2, y_mid + 0.2):
+                            for fl_y in (y_mid + 2.2, y_mid - 0.4):
                                 bm_add_cylinder(
                                     bm_shelves_frame,
                                     (cx_p, fl_y, z_base + c_off_z),
-                                    c_rad * 1.42,
-                                    c_rad * 1.42,
+                                    c_rad * 1.40,
+                                    c_rad * 1.40,
                                     0.14,
                                     segments=24,
                                     mat_idx=9,
                                     rot_euler=(math.pi * 0.5, 0.0, 0.0),
                                 )
-                            bm_add_cylinder(
-                                bm_shelves_frame,
-                                (cx_p + face_s * 0.08, y_mid - 1.15, z_base + c_off_z - 0.28),
-                                c_rad * 0.92,
-                                c_rad * 0.78,
-                                1.15,
-                                segments=24,
-                                mat_idx=9,
-                                rot_euler=(math.radians(62.0), face_s * math.radians(22.0), 0.0),
-                            )
-                    # Nave-visible jagged shattered framing & exposed scorched conduit stubs right inside the SW bay archway (Y=-6.0..-7.2)
+                    # Overhead jagged shattered framing & spark stub strictly above head height (Z>=2.45m) inside SW stack entrance
                     bm_add_box(
                         bm_shelves_frame,
-                        (sx + 0.55, -6.35, z_base + 3.45),
-                        (1.18, 0.24, 0.20),
+                        (sx + 0.25, y_inner - 0.25, z_base + 3.45),
+                        (0.82, 0.22, 0.18),
                         bevel=0.03,
                         mat_idx=9,
-                        rot_euler=(math.radians(16.0), math.radians(-24.0), math.radians(14.0)),
+                        rot_euler=(math.radians(14.0), math.radians(-20.0), math.radians(12.0)),
                     )
                     bm_add_cylinder(
                         bm_shelves_frame,
-                        (sx + 0.32, -6.48, z_base + 2.65),
-                        0.062,
-                        0.048,
-                        1.42,
-                        segments=24,
-                        mat_idx=5,
-                        rot_euler=(math.radians(38.0), math.radians(-28.0), 0.0),
-                    )
-                    bm_add_cylinder(
-                        bm_shelves_frame,
-                        (sx + 0.56, -6.12, z_base + 2.15),
-                        0.055,
+                        (sx + 0.36, y_mid - 1.15, z_base + 2.55),
+                        0.052,
                         0.030,
                         0.12,
                         segments=24,
                         mat_idx=15,
-                        rot_euler=(math.radians(38.0), math.radians(-28.0), 0.0),
+                        rot_euler=(math.radians(52.0), math.radians(22.0), 0.0),
                     )
-                    # Exposed glowing severed-conduit spark tip + charred beveled rubble chunks at foot of damaged stack
-                    bm_add_cylinder(
-                        bm_shelves_frame,
-                        (sx + 0.42, y_mid - 1.55, z_base + 1.88),
-                        0.055,
-                        0.032,
-                        0.12,
-                        segments=24,
-                        mat_idx=15,
-                        rot_euler=(math.radians(58.0), math.radians(24.0), 0.0),
-                    )
+                    # Compact low beveled debris shards hugging the shelf plinth (never jutting into walking lanes!)
                     for r_idx, (rx_o, ry_o, rsx, rsy, rsz, ryaw) in enumerate((
-                        (-0.85, 3.8, 0.58, 0.42, 0.26, 0.42),
-                        (0.72, 2.9, 0.46, 0.36, 0.22, -0.68),
-                        (-0.42, 1.2, 0.64, 0.38, 0.28, 1.12),
-                        (0.68, -0.8, 0.52, 0.44, 0.24, 0.85),
-                        (0.35, 5.45, 0.62, 0.46, 0.30, -0.45),
+                        (-0.44, 2.4, 0.38, 0.32, 0.14, 0.42),
+                        (0.42, 1.4, 0.34, 0.28, 0.12, -0.68),
+                        (-0.40, -0.9, 0.40, 0.30, 0.14, 1.12),
+                        (0.42, -2.1, 0.36, 0.32, 0.13, 0.85),
                     )):
                         bm_add_box(
                             bm_shelves_frame,
                             (sx + rx_o, y_mid + ry_o, z_base + rsz * 0.45),
                             (rsx, rsy, rsz),
-                            bevel=0.04,
+                            bevel=0.03,
                             mat_idx=9 if (r_idx % 2 == 0) else 1,
-                            rot_euler=(math.radians(7.0), math.radians(-5.0), ryaw),
+                            rot_euler=(math.radians(5.0), math.radians(-4.0), ryaw),
                         )
 
-    # Nave-facing recessed luminous holobook gallery walls on BOTH levels (floods nave with dense turquoise glow just like Ref #12!)
+    # Outer perimeter recessed luminous holobook gallery walls on BOTH levels (strictly solid with matching colliders,
+    # and cleanly SKIPPED across ALL 3 ground-floor portals so ZERO walk-through walls exist anywhere in the Archives!)
     for story_idx, z_base in enumerate((0.0, 4.60)):
         wall_h = 4.05 if story_idx == 0 else 4.35
         for sx in (19.5, 23.5, 27.5, 31.5, 35.5, 39.25):
             for side in (-1.0, 1.0):
+                # Never cover the 3 open ground-floor perimeter portals (North X=23.5, 35.5; South X=35.5)!
+                if story_idx == 0:
+                    if side > 0.0 and sx in (23.5, 35.5):
+                        continue
+                    if side < 0.0 and sx == 35.5:
+                        continue
                 is_damaged = (side < 0.0) and (sx < 30.0)
                 t_bm = bm_holo_dmg if is_damaged else bm_holo_lit
                 t_mat = 4 if is_damaged else 3
-                # Outer wall recessed holoshelves (Y = ±17.55)
-                bm_add_box(t_bm, (sx, side * 17.55, z_base + wall_h * 0.5), (3.35, 0.12, wall_h - 0.12), bevel=0.0, mat_idx=t_mat)
-                # Inner nave-facing recessed holoshelf bays (Y = ±9.65, cleanly leaving Y=±[6.0, 9.4] flanking aisles!)
-                if sx >= 23.0:
-                    bm_add_box(t_bm, (sx, side * 9.65, z_base + wall_h * 0.5), (3.25, 0.10, wall_h - 0.14), bevel=0.0, mat_idx=t_mat)
-                    bm_add_box(bm_shelves_frame, (sx, side * 9.75, z_base + wall_h * 0.5), (3.40, 0.14, wall_h + 0.05), bevel=0.02, mat_idx=9 if is_damaged else 5)
-                    bm_add_box(bm_shelves_col, (sx, side * 9.70, z_base + wall_h * 0.5), (3.40, 0.26, wall_h + 0.05), bevel=0.0, mat_idx=0)
+                # Keep the westernmost bay (sx=19.5) strictly east of the West staircase opening (X>=19.75)
+                panel_cx = 20.45 if sx == 19.5 else sx
+                panel_w = 1.32 if sx == 19.5 else 3.35
+                # Outer wall recessed holoshelves (Y = ±17.62) + solid backing frame + watertight flush collider!
+                bm_add_box(t_bm, (panel_cx, side * 17.58, z_base + wall_h * 0.5), (panel_w, 0.10, wall_h - 0.12), bevel=0.0, mat_idx=t_mat)
+                bm_add_box(bm_shelves_frame, (panel_cx, side * 17.74, z_base + wall_h * 0.5), (panel_w + 0.14, 0.24, wall_h + 0.04), bevel=0.02, mat_idx=9 if is_damaged else 5)
+                bm_add_box(bm_shelves_col, (panel_cx, side * 17.74, z_base + wall_h * 0.5), (panel_w + 0.14, 0.42, wall_h + 0.06), bevel=0.0, mat_idx=0)
 
     # Main Aisle Set Dressing: Ref #11 Sculpted Antique-Bronze Jedi Master Busts on Paneled Marble Pedestals
     # + Ref #11/#12 Circular Marble Reading-Table Islands with Warm Glowing Reading Lamps!
@@ -4678,11 +4676,11 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
             bm_add_revolved_profile(bm_mezz, (cx, side * 5.82), cap_hi, segments=28, mat_idx=6)
             bm_add_box(bm_mezz_col, (cx, side * 5.82, 4.95), (0.76, 0.76, 9.90), bevel=0.0, mat_idx=0)
 
-        # Arched bay headers between columns on BOTH ground & upper stories framing the recessed glowing holoshelves!
+        # Arched bay headers between columns on BOTH ground & upper stories (ground arch <= 3.96m < 4.16m mezzanine soffit!)
         for x0, x1 in ((21.5, 25.5), (25.5, 29.5), (29.5, 33.5), (33.5, 37.5), (37.5, 41.0)):
             xmid = 0.5 * (x0 + x1)
             span = (x1 - x0) - 0.68
-            bm_add_arch_rib(bm_mezz, (xmid, side * 5.85, 3.05), span, 0.92, 0.55, 0.28, axis="X", segments=24, mat_idx=1)
+            bm_add_arch_rib(bm_mezz, (xmid, side * 5.85, 2.82), span, 0.88, 0.55, 0.26, axis="X", segments=24, mat_idx=1)
             bm_add_arch_rib(bm_mezz, (xmid, side * 5.85, 8.35), span, 1.05, 0.55, 0.32, axis="X", segments=24, mat_idx=1)
 
         # Wide West Staircases ascending from Y=±5.8 (Z=0.0) to Y=±14.6 (Z=4.60) along X=16.8
@@ -4735,6 +4733,7 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
             bm_walls, bm_walls_col, (ax_n, 18.0, 0.0),
             width=2.8, height=4.15, wall_thick=0.76, normal_axis="Y",
             mat_stone=6, mat_bronze=2, mat_door=10, mat_sconce=11, open_doors=True,
+            max_top_z=4.14,
         )
 
     # South Wall (Y=-18.0): open flank portal X=[34.1, 36.9] connecting into SE Guardhouse
@@ -4747,14 +4746,15 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
         bm_walls, bm_walls_col, (35.5, -18.0, 0.0),
         width=2.8, height=4.15, wall_thick=0.76, normal_axis="Y",
         mat_stone=6, mat_bronze=2, mat_door=10, mat_sconce=11, open_doors=True,
+        max_top_z=4.14,
     )
 
-    # West Wall (X=+14.0) preserving exact Grand Hall East doorway Y=[-4,+4], Z=[0, 6.2]
+    # West Wall (X=+14.0) matching Grand Hall East ground doorway Y=[-4,+4], Z=[0, 4.15] (zero 2nd-floor hole!)
     for y0, y1 in ((-18.4, -4.0), (4.0, 18.4)):
         bm_add_box(bm_walls, (13.65, 0.5 * (y0 + y1), 7.0), (0.70, y1 - y0, 14.0), bevel=0.02, mat_idx=1)
         bm_add_box(bm_walls_col, (13.65, 0.5 * (y0 + y1), 7.0), (0.70, y1 - y0, 14.0), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_walls, (13.65, 0.0, 10.1), (0.70, 8.2, 7.8), bevel=0.02, mat_idx=1)
-    bm_add_box(bm_walls_col, (13.65, 0.0, 10.1), (0.70, 8.2, 7.8), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (13.65, 0.0, 9.075), (0.70, 8.2, 9.85), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (13.65, 0.0, 9.075), (0.70, 8.2, 9.85), bevel=0.0, mat_idx=0)
 
     # East Gothic Cathedral End Wall (X=+44.0): split Y=[-2.0, +2.0], Z=[0, 4.15] for East Training Dojo portal!
     # Preserves all 3 Gothic Lancets (Z>=6.15) & Rose Window (Z=11.45) completely untouched.
@@ -4767,9 +4767,9 @@ def build_archives(tex: TextureLibrary) -> tuple[float, int]:
     # Parted monumental East double door leaves framing open portal into East Training Dojo
     for dy_d in (-2.02, 2.02):
         bm_add_box(bm_walls, (43.92, dy_d, 2.05), (0.34, 0.42, 4.10), bevel=0.04, mat_idx=10)
-    bm_add_box(bm_walls, (43.82, -2.28, 2.15), (0.48, 0.46, 4.30), bevel=0.05, mat_idx=6)
-    bm_add_box(bm_walls, (43.82, 2.28, 2.15), (0.48, 0.46, 4.30), bevel=0.05, mat_idx=6)
-    bm_add_box(bm_walls, (43.80, 0.0, 4.30), (0.52, 5.10, 0.35), bevel=0.04, mat_idx=2)
+    bm_add_box(bm_walls, (43.82, -2.28, 2.02), (0.48, 0.46, 4.04), bevel=0.05, mat_idx=6)
+    bm_add_box(bm_walls, (43.82, 2.28, 2.02), (0.48, 0.46, 4.04), bevel=0.05, mat_idx=6)
+    bm_add_box(bm_walls, (43.80, 0.0, 4.02), (0.52, 5.10, 0.24), bevel=0.04, mat_idx=2)
     # Small glowing central Gothic oculus-triangle window right above ground door (Ref #11 & #12!)
     bm_add_box(bm_walls, (43.86, 0.0, 5.15), (0.14, 0.58, 0.62), bevel=0.02, mat_idx=7)
 
@@ -5890,8 +5890,8 @@ def build_map_room(tex: TextureLibrary) -> tuple[float, int]:
     for y0, y1, m_i in ((-18.4, -4.0, 8), (4.0, 18.4, 1)):
         bm_add_box(bm_walls, (-13.65, 0.5 * (y0 + y1), 6.0), (0.70, y1 - y0, 12.0), bevel=0.02, mat_idx=m_i)
         bm_add_box(bm_walls_col, (-13.65, 0.5 * (y0 + y1), 6.0), (0.70, y1 - y0, 12.0), bevel=0.0, mat_idx=0)
-    bm_add_box(bm_walls, (-13.65, 0.0, 9.1), (0.70, 8.2, 5.8), bevel=0.02, mat_idx=1)
-    bm_add_box(bm_walls_col, (-13.65, 0.0, 9.1), (0.70, 8.2, 5.8), bevel=0.0, mat_idx=0)
+    bm_add_box(bm_walls, (-13.65, 0.0, 8.075), (0.70, 8.2, 7.85), bevel=0.02, mat_idx=1)
+    bm_add_box(bm_walls_col, (-13.65, 0.0, 8.075), (0.70, 8.2, 7.85), bevel=0.0, mat_idx=0)
 
     apply_box_uv(bm_cl, 0.24)
     apply_box_uv(bm_walls, 0.22)
@@ -8907,7 +8907,7 @@ def build_east_training(tex: TextureLibrary) -> tuple[float, int]:
         bm_add_box(bm_col, (0.5 * (x0 + x1), 18.35, 6.75), (x1 - x0, 0.70, 13.5), bevel=0.0, mat_idx=0)
     bm_add_box(bm_arch, (50.0, 18.35, 8.825), (4.1, 0.70, 9.35), bevel=0.02, mat_idx=2)
     bm_add_box(bm_col, (50.0, 18.35, 8.825), (4.1, 0.70, 9.35), bevel=0.0, mat_idx=0)
-    bm_add_temple_portal_frame(bm_arch, bm_col, (50.0, 18.0, 0.0), width=4.0, height=4.15, wall_thick=0.76, normal_axis="Y", mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True)
+    bm_add_temple_portal_frame(bm_arch, bm_col, (50.0, 18.0, 0.0), width=4.0, height=4.15, wall_thick=0.76, normal_axis="Y", mat_stone=2, mat_bronze=3, mat_door=6, mat_sconce=7, open_doors=True, max_top_z=4.16)
     # South wall (Y=-18.0): open X=[45.0, 49.0], Z=[0, 4.15] into SE Guardhouse bend
     for x0, x1 in ((44.0, 45.0), (49.0, 72.4)):
         bm_add_box(bm_arch, (0.5 * (x0 + x1), -18.35, 6.75), (x1 - x0, 0.70, 13.5), bevel=0.02, mat_idx=2)
@@ -11261,8 +11261,8 @@ def build_layout_manifest() -> dict:
             },
         },
         "doorway_thresholds": [
-            {"connects": ["grand_hall", "archives"], "center": to_godot(20.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
-            {"connects": ["grand_hall", "map_room"], "center": to_godot(-20.0, 0.0, 0.0), "width": 8.0, "height": 6.2},
+            {"connects": ["grand_hall", "archives"], "center": to_godot(20.0, 0.0, 0.0), "width": 8.0, "height": 4.15},
+            {"connects": ["grand_hall", "map_room"], "center": to_godot(-20.0, 0.0, 0.0), "width": 8.0, "height": 4.15},
             {"connects": ["grand_hall", "council_chamber"], "center": to_godot(0.0, 38.0, 0.40), "width": 10.0, "height": 7.2},
             {"connects": ["grand_hall", "terrace_skyline"], "center": to_godot(0.0, -38.0, 0.40), "width": 14.0, "height": 9.8},
             {"connects": ["grand_hall", "east_training_ne"], "center": to_godot(20.0, 21.1, 0.0), "width": 3.8, "height": 4.15},

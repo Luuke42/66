@@ -72,20 +72,20 @@ func _on_recenter_requested() -> void:
 	var target_cam: Node3D = _placed_cam if (_placed_cam != null and is_instance_valid(_placed_cam) and _placed_cam.is_inside_tree()) else null
 	if target_cam == null and XRManager != null and "_xr_camera" in XRManager:
 		var xc: Variant = XRManager.get("_xr_camera")
-		if xc is Node3D and is_instance_valid(xc) and (xc as Node3D).is_inside_tree():
+		if is_instance_valid(xc) and xc is Node3D and (xc as Node3D).is_inside_tree():
 			target_cam = xc as Node3D
 	if target_cam != null:
 		place_in_front_of(target_cam)
 
 
 func host_control(ctrl: Control) -> void:
-	if viewport == null:
+	if not is_instance_valid(viewport):
 		_build_panel()
 	if _hosted_control != null and is_instance_valid(_hosted_control):
 		if _hosted_control.get_parent() == viewport:
 			viewport.remove_child(_hosted_control)
-	_hosted_control = ctrl
-	if ctrl != null:
+	_hosted_control = ctrl if is_instance_valid(ctrl) else null
+	if is_instance_valid(ctrl):
 		if ctrl.get_parent() != null:
 			ctrl.get_parent().remove_child(ctrl)
 		viewport.add_child(ctrl)
@@ -342,7 +342,7 @@ func _build_laser() -> void:
 
 ## Analytical ray intersection with the curved cylindrical spatial screen (falls back cleanly to plane).
 func _intersect_curved_panel(origin: Vector3, dir: Vector3) -> Dictionary:
-	if screen_mesh == null or not screen_mesh.is_inside_tree():
+	if not is_instance_valid(screen_mesh) or not screen_mesh.is_inside_tree():
 		return {"hit": false}
 	var inv_xf: Transform3D = screen_mesh.global_transform.affine_inverse()
 	var ro: Vector3 = inv_xf * origin
@@ -437,28 +437,28 @@ func _choose_pointer_controller(delta: float) -> XRController3D:
 			best_score = score
 			best_ctrl = c
 	if best_ctrl != null:
-		if best_ctrl != _active_ctrl:
+		if not is_instance_valid(_active_ctrl) or best_ctrl != _active_ctrl:
 			_ctrl_switch_cd = CTRL_SWITCH_HYSTERESIS_SEC
 		return best_ctrl
-	return _active_ctrl if (_active_ctrl != null and candidates.has(_active_ctrl)) else candidates[0]
+	return _active_ctrl if (is_instance_valid(_active_ctrl) and candidates.has(_active_ctrl)) else candidates[0]
 
 
 func _process(delta: float) -> void:
-	if viewport != null:
+	if is_instance_valid(viewport):
 		var want_mode: SubViewport.UpdateMode = SubViewport.UPDATE_ALWAYS if visible else SubViewport.UPDATE_DISABLED
 		if viewport.render_target_update_mode != want_mode:
 			viewport.render_target_update_mode = want_mode
-	if not visible or screen_mesh == null or not is_inside_tree():
+	if not visible or not is_instance_valid(screen_mesh) or not is_inside_tree():
 		_release_trigger_if_held()
 		_prev_trig_val = 0.0
 		_last_hovered_ctrl_id = 0
 		if viewport != null and is_instance_valid(viewport) and viewport.has_method("get_embedded_subwindows"):
-			for sw in viewport.get_embedded_subwindows():
-				if sw != null and is_instance_valid(sw) and sw.has_method("hide") and sw.visible:
+			for sw: Variant in viewport.get_embedded_subwindows():
+				if is_instance_valid(sw) and sw.has_method("hide") and sw.visible:
 					sw.hide()
-		if _laser_line != null:
+		if is_instance_valid(_laser_line):
 			_laser_line.visible = false
-		if _hit_dot != null:
+		if is_instance_valid(_hit_dot):
 			_hit_dot.visible = false
 		_has_smoothed_uv = false
 		_click_freeze_timer = 0.0
@@ -503,20 +503,22 @@ func _process(delta: float) -> void:
 			t = minf(raw_t, MISS_LASER_LENGTH)
 			hit = origin + dir * t
 
-	_laser_line.visible = true
-	_laser_line.global_position = origin.lerp(hit, 0.5)
-	var ref: Vector3 = Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
-	var x: Vector3 = dir.cross(ref).normalized()
-	var z: Vector3 = x.cross(dir).normalized()
-	# Encode laser length directly in Y basis vector so scale is not reset.
-	_laser_line.global_basis = Basis(x, dir * t, z)
+	if is_instance_valid(_laser_line):
+		_laser_line.visible = true
+		_laser_line.global_position = origin.lerp(hit, 0.5)
+		var ref: Vector3 = Vector3.UP if absf(dir.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
+		var x: Vector3 = dir.cross(ref).normalized()
+		var z: Vector3 = x.cross(dir).normalized()
+		# Encode laser length directly in Y basis vector so scale is not reset.
+		_laser_line.global_basis = Basis(x, dir * t, z)
 
 	var active_drag_outside: bool = _trigger_down and has_hit and not inside
 	var show_dot: bool = inside or active_drag_outside
-	_hit_dot.visible = show_dot
-	if _hit_dot_mat != null:
-		_hit_dot_mat.albedo_color = Color(1.0, 0.92, 0.52, 1.0) if _trigger_down else Color(0.55, 0.94, 1.0, 0.95)
-	_hit_dot.scale = Vector3.ONE * (1.28 if _trigger_down else 1.0)
+	if is_instance_valid(_hit_dot):
+		_hit_dot.visible = show_dot
+		if _hit_dot_mat != null:
+			_hit_dot_mat.albedo_color = Color(1.0, 0.92, 0.52, 1.0) if _trigger_down else Color(0.55, 0.94, 1.0, 0.95)
+		_hit_dot.scale = Vector3.ONE * (1.28 if _trigger_down else 1.0)
 
 	if inside or active_drag_outside:
 		var clamped_raw := Vector2(clampf(u, 0.0, 1.0), clampf(v, 0.0, 1.0))
@@ -537,13 +539,14 @@ func _process(delta: float) -> void:
 			_smoothed_norm_uv = smooth_cursor_uv(_smoothed_norm_uv, clamped_raw, safe_dt, trig)
 			final_uv = _smoothed_norm_uv
 
-		if inside:
-			_hit_dot.global_position = hit + hit_n * 0.006
-		else:
-			# Clamp hit dot onto the curved screen edge during off-edge slider drags
-			var theta_c: float = (final_uv.x - 0.5) * (PANEL_WIDTH / PANEL_CURVE_RADIUS)
-			var loc_c := Vector3(sin(theta_c) * PANEL_CURVE_RADIUS, (0.5 - final_uv.y) * PANEL_HEIGHT, PANEL_CURVE_RADIUS * (1.0 - cos(theta_c)))
-			_hit_dot.global_position = screen_mesh.to_global(loc_c) + hit_n * 0.006
+		if is_instance_valid(_hit_dot):
+			if inside:
+				_hit_dot.global_position = hit + hit_n * 0.006
+			else:
+				# Clamp hit dot onto the curved screen edge during off-edge slider drags
+				var theta_c: float = (final_uv.x - 0.5) * (PANEL_WIDTH / PANEL_CURVE_RADIUS)
+				var loc_c := Vector3(sin(theta_c) * PANEL_CURVE_RADIUS, (0.5 - final_uv.y) * PANEL_HEIGHT, PANEL_CURVE_RADIUS * (1.0 - cos(theta_c)))
+				_hit_dot.global_position = screen_mesh.to_global(loc_c) + hit_n * 0.006
 
 		var vp_pos := Vector2(final_uv.x * VIEWPORT_SIZE.x, final_uv.y * VIEWPORT_SIZE.y)
 		_inject_pointer(vp_pos, want_down, ctrl)
@@ -555,7 +558,7 @@ func _process(delta: float) -> void:
 
 
 func _tick_thumbstick_scroll(delta: float, vp_pos: Vector2, active_ctrl: XRController3D) -> void:
-	if viewport == null:
+	if not is_instance_valid(viewport) or not is_instance_valid(active_ctrl):
 		return
 	var sy: float = active_ctrl.get_vector2("primary").y if active_ctrl.has_method("get_vector2") else 0.0
 	if absf(sy) < SCROLL_STICK_DEADZONE:
@@ -595,7 +598,7 @@ func _release_trigger_if_held() -> void:
 
 func _send_trigger_event(down: bool, vp_pos: Vector2, ctrl: XRController3D) -> void:
 	_trigger_down = down
-	if viewport == null:
+	if not is_instance_valid(viewport):
 		return
 	var btn := InputEventMouseButton.new()
 	btn.button_index = MOUSE_BUTTON_LEFT
@@ -604,12 +607,12 @@ func _send_trigger_event(down: bool, vp_pos: Vector2, ctrl: XRController3D) -> v
 	btn.position = vp_pos
 	btn.global_position = vp_pos
 	viewport.push_input(btn)
-	if down and ctrl != null:
+	if down and is_instance_valid(ctrl):
 		XRManager.trigger_haptic("right" if ctrl == _right_ctrl else "left", 0.25, 0.04, 150.0)
 
 
 func _inject_pointer(vp_pos: Vector2, want_down: bool, ctrl: XRController3D) -> void:
-	if viewport == null:
+	if not is_instance_valid(viewport):
 		return
 	var motion := InputEventMouseMotion.new()
 	motion.position = vp_pos
@@ -619,12 +622,13 @@ func _inject_pointer(vp_pos: Vector2, want_down: bool, ctrl: XRController3D) -> 
 	_last_uv = vp_pos
 	viewport.push_input(motion)
 	# Subtle crisp haptic micro-tick when laser crosses onto a new interactive Control!
-	if not _trigger_down and ctrl != null and viewport.has_method("gui_get_hovered_control"):
+	if not _trigger_down and is_instance_valid(ctrl) and viewport.has_method("gui_get_hovered_control"):
 		var hov_v: Variant = viewport.call("gui_get_hovered_control")
-		var hov_id: int = hov_v.get_instance_id() if (hov_v is Control and is_instance_valid(hov_v)) else 0
+		var hov_valid: bool = is_instance_valid(hov_v)
+		var hov_id: int = hov_v.get_instance_id() if (hov_valid and hov_v is Control) else 0
 		if hov_id != _last_hovered_ctrl_id:
 			_last_hovered_ctrl_id = hov_id
-			if hov_v is BaseButton or hov_v is Slider:
+			if hov_valid and (hov_v is BaseButton or hov_v is Slider):
 				XRManager.trigger_haptic("right" if ctrl == _right_ctrl else "left", 0.08, 0.015, 140.0)
 	if want_down != _trigger_down:
 		_send_trigger_event(want_down, vp_pos, ctrl)

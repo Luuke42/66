@@ -107,6 +107,8 @@ static func _set_owner_recursive(node: Node, owner_root: Node) -> void:
 
 
 static func _find_skeleton(node: Node) -> Skeleton3D:
+	if not is_instance_valid(node):
+		return null
 	if node is Skeleton3D:
 		return node as Skeleton3D
 	for c in node.get_children():
@@ -119,7 +121,9 @@ static func _find_skeleton(node: Node) -> Skeleton3D:
 static func _get_base_material(mi: MeshInstance3D, surface: int) -> Material:
 	var key := "o66_clone_base_mat_%d" % surface
 	if mi.has_meta(key):
-		return mi.get_meta(key) as Material
+		var raw_m: Variant = mi.get_meta(key)
+		if is_instance_valid(raw_m) and raw_m is Material:
+			return raw_m as Material
 	var existing := mi.get_surface_override_material(surface)
 	var base: Material = existing if existing != null else mi.mesh.surface_get_material(surface)
 	if base != null:
@@ -172,15 +176,20 @@ static func _apply_modular_materials(model_root: Node3D, profile: Dictionary) ->
 	var wear_val := float(wear_entry.get("wear", 0.44))
 	var base_soot := float(wear_entry.get("soot", 0.14))
 
-	var stack: Array[Node] = [model_root]
+	var stack: Array = [model_root]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		if n is BoneAttachment3D or n.has_meta(GEAR_META_KEY):
 			continue
 		for c in n.get_children():
 			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
 		var mi := n as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var base := _get_base_material(mi, s) as BaseMaterial3D
@@ -201,7 +210,8 @@ static func _apply_modular_materials(model_root: Node3D, profile: Dictionary) ->
 			else:
 				cache_key = "B|%d|%d|%s|%d|%s|%s" % [base.get_instance_id(), t_pat, str(profile["torso_color"]), l_pat, str(profile["legs_color"]), w_tag]
 
-			var sm := _mat_cache.get(cache_key, null) as ShaderMaterial
+			var raw_sm: Variant = _mat_cache.get(cache_key, null)
+			var sm: ShaderMaterial = (raw_sm as ShaderMaterial) if (is_instance_valid(raw_sm) and raw_sm is ShaderMaterial) else null
 			if sm == null:
 				sm = ShaderMaterial.new()
 				sm.shader = shader
@@ -246,13 +256,15 @@ static func _clear_modular_gear(model_root: Node3D, skel: Skeleton3D) -> void:
 	for parent in [model_root, skel]:
 		if parent == null or not is_instance_valid(parent):
 			continue
-		var to_remove: Array[Node] = []
+		var to_remove: Array = []
 		for c in parent.get_children():
-			if c.has_meta(GEAR_META_KEY):
+			if is_instance_valid(c) and c.has_meta(GEAR_META_KEY):
 				to_remove.append(c)
-		for rem in to_remove:
-			parent.remove_child(rem)
-			rem.queue_free()
+		for raw_rem: Variant in to_remove:
+			if is_instance_valid(raw_rem) and raw_rem is Node:
+				var rem := raw_rem as Node
+				parent.remove_child(rem)
+				rem.queue_free()
 
 
 static func _attach_modular_gear(model_root: Node3D, skel: Skeleton3D, profile: Dictionary) -> void:
@@ -333,9 +345,11 @@ static func _mount_skinned_kama_gear(target_skel: Skeleton3D, glb_path: String, 
 		return
 	var src_skel := _find_skeleton(inst)
 	var mesh_nodes := inst.find_children("*", "MeshInstance3D", true, false)
-	for mn in mesh_nodes:
-		var mi := mn as MeshInstance3D
-		if mi == null or mi.mesh == null:
+	for mn_raw: Variant in mesh_nodes:
+		if not is_instance_valid(mn_raw) or not (mn_raw is MeshInstance3D):
+			continue
+		var mi := mn_raw as MeshInstance3D
+		if mi.mesh == null:
 			continue
 		var new_mi := MeshInstance3D.new()
 		new_mi.name = "ModularGear_" + String(mi.name)
@@ -431,9 +445,11 @@ static func update_kama_cloth(
 			rl_b = skel.get_bone_global_pose(rf_i).origin
 
 	var updated := 0
-	for child in skel.get_children():
-		var mi := child as MeshInstance3D
-		if mi == null or not mi.has_meta("o66_kama_cloth_mesh") or mi.mesh == null:
+	for child_raw: Variant in skel.get_children():
+		if not is_instance_valid(child_raw) or not (child_raw is MeshInstance3D):
+			continue
+		var mi := child_raw as MeshInstance3D
+		if not mi.has_meta("o66_kama_cloth_mesh") or mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
@@ -462,15 +478,20 @@ static func update_live_weathering(model_root: Node3D, wetness: float, soot: flo
 	if model_root == null or not is_instance_valid(model_root):
 		return
 	var need_unique := wetness > 0.02 or soot > 0.02 or not scorches.is_empty()
-	var stack: Array[Node] = [model_root]
+	var stack: Array = [model_root]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		if n is BoneAttachment3D or n.has_meta(GEAR_META_KEY):
 			continue
 		for c in n.get_children():
 			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
 		var mi := n as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
@@ -524,15 +545,20 @@ static func set_fpv_body_clip(model_root: Node3D, enabled: bool, head_world: Vec
 			r_ha = sxf * skel.get_bone_global_pose(ri2).origin
 	if _fpv_undersuit_shader == null and ResourceLoader.exists(FPV_UNDERSUIT_SHADER_PATH):
 		_fpv_undersuit_shader = load(FPV_UNDERSUIT_SHADER_PATH) as Shader
-	var stack: Array[Node] = [model_root]
+	var stack: Array = [model_root]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		if n is BoneAttachment3D or n.has_meta(GEAR_META_KEY):
 			continue
 		for c in n.get_children():
 			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
 		var mi := n as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var sm := mi.get_surface_override_material(s) as ShaderMaterial
@@ -558,7 +584,8 @@ static func set_fpv_body_clip(model_root: Node3D, enabled: bool, head_world: Vec
 				var u_meta := "o66_fpv_us_mat_%d" % s
 				var orig_meta := "o66_fpv_us_orig_%d" % s
 				if enabled:
-					var usm: ShaderMaterial = (mi.get_meta(u_meta) as ShaderMaterial) if mi.has_meta(u_meta) else null
+					var usm_raw: Variant = mi.get_meta(u_meta) if mi.has_meta(u_meta) else null
+					var usm: ShaderMaterial = (usm_raw as ShaderMaterial) if (is_instance_valid(usm_raw) and usm_raw is ShaderMaterial) else null
 					if usm == null:
 						var cur_ov := mi.get_surface_override_material(s)
 						mi.set_meta(orig_meta, cur_ov)
@@ -586,7 +613,8 @@ static func set_fpv_body_clip(model_root: Node3D, enabled: bool, head_world: Vec
 					usm.set_shader_parameter("fpv_r_el", r_el)
 					usm.set_shader_parameter("fpv_r_ha", r_ha)
 				elif mi.has_meta(u_meta):
-					var orig_ov := mi.get_meta(orig_meta, null) as Material
+					var orig_raw: Variant = mi.get_meta(orig_meta, null)
+					var orig_ov: Material = (orig_raw as Material) if (is_instance_valid(orig_raw) and orig_raw is Material) else null
 					mi.set_surface_override_material(s, orig_ov)
 					mi.remove_meta(u_meta)
 					mi.remove_meta(orig_meta)
@@ -599,9 +627,10 @@ static func set_rangefinder_ads_angle(skel: Skeleton3D, ads_blend: float) -> voi
 	var visor_ba := skel.get_node_or_null("ModularGear_Visor") as Node3D
 	if visor_ba == null or visor_ba.get_child_count() == 0:
 		return
-	var gear := visor_ba.get_child(0) as Node3D
-	if gear == null:
+	var gear_raw: Variant = visor_ba.get_child(0)
+	if not is_instance_valid(gear_raw) or not (gear_raw is Node3D):
 		return
+	var gear := gear_raw as Node3D
 	if not gear.has_meta("o66_rf_checked"):
 		var is_rf := false
 		for ch in gear.find_children("*", "MeshInstance3D", true, false):
@@ -654,13 +683,20 @@ static func tint_blaster_legion_finish(weapon_root: Node3D, raw_profile: Diction
 
 
 static func _tint_legion_accent_meshes(root: Node, accent_color: Color) -> void:
-	var stack: Array[Node] = [root]
+	if not is_instance_valid(root):
+		return
+	var stack: Array = [root]
 	while not stack.is_empty():
-		var n: Node = stack.pop_back()
+		var raw_n: Variant = stack.pop_back()
+		if not is_instance_valid(raw_n) or not (raw_n is Node):
+			continue
+		var n := raw_n as Node
 		for c in n.get_children():
 			stack.append(c)
+		if not (n is MeshInstance3D):
+			continue
 		var mi := n as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi.mesh == null:
 			continue
 		for s in mi.mesh.get_surface_count():
 			var mat := mi.get_active_material(s) as StandardMaterial3D
@@ -683,9 +719,11 @@ static func tint_fpv_gauntlets(hand_node: Node3D, raw_profile: Dictionary) -> vo
 	var t_ci := _legion_color_info(tc_id)
 	var is_shiny := bool(t_ci["is_shiny"])
 	var col: Color = t_ci["color"] as Color
-	for child in hand_node.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or mi.mesh == null:
+	for child_raw: Variant in hand_node.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(child_raw) or not (child_raw is MeshInstance3D):
+			continue
+		var mi := child_raw as MeshInstance3D
+		if mi.mesh == null:
 			continue
 		var nm := String(mi.name).to_lower()
 		if not (nm.contains("armor") or nm.contains("elbowguard") or nm.contains("bicepcuff")):

@@ -176,22 +176,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Let customizer handle Escape/Options save-and-close
 		return
 
-	if _is_open and (_controls_card.visible or (is_instance_valid(_settings_card) and _settings_card.visible) or (is_instance_valid(_explore_debug_card) and _explore_debug_card.visible)):
-		if _controls_card.visible and _controls_rebind_panel != null and _controls_rebind_panel.is_capturing():
+	if _is_open and ((is_instance_valid(_controls_card) and _controls_card.visible) or (is_instance_valid(_settings_card) and _settings_card.visible) or (is_instance_valid(_explore_debug_card) and _explore_debug_card.visible)):
+		if is_instance_valid(_controls_card) and _controls_card.visible and is_instance_valid(_controls_rebind_panel) and _controls_rebind_panel.is_capturing():
 			_controls_rebind_panel.cancel_capture()
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 			return
 		if is_instance_valid(_settings_card) and _settings_card.visible:
 			GameConfig.save_settings()
 		_show_main_pause_card()
-		get_viewport().set_input_as_handled()
+		_mark_input_handled()
 		return
 
 	if event.is_action_pressed("ui_cancel") and not _is_open:
 		return
 
 	toggle_pause()
-	get_viewport().set_input_as_handled()
+	_mark_input_handled()
+
+
+func _mark_input_handled() -> void:
+	var _vp := get_viewport()
+	if is_inside_tree() and _vp != null:
+		_vp.set_input_as_handled()
 
 
 func toggle_pause() -> void:
@@ -244,9 +250,13 @@ func _show_vr_pause_panel() -> void:
 			get_tree().root.add_child(_spatial_ui)
 		_spatial_ui.host_control(_backdrop)
 	var lvl2 := get_tree().get_first_node_in_group("temple_level")
-	var rig := lvl2.get_node_or_null("VRPlayerRig") as Node3D if lvl2 != null else null
-	if rig != null and rig.has_method("get_left_controller") and rig.has_method("get_right_controller"):
-		_spatial_ui.set_controllers(rig.call("get_left_controller") as XRController3D, rig.call("get_right_controller") as XRController3D)
+	var rig := lvl2.get_node_or_null("VRPlayerRig") as Node3D if is_instance_valid(lvl2) else null
+	if is_instance_valid(rig) and rig.has_method("get_left_controller") and rig.has_method("get_right_controller"):
+		var lc_raw: Variant = rig.call("get_left_controller")
+		var rc_raw: Variant = rig.call("get_right_controller")
+		var lc: XRController3D = (lc_raw as XRController3D) if (is_instance_valid(lc_raw) and lc_raw is XRController3D) else null
+		var rc: XRController3D = (rc_raw as XRController3D) if (is_instance_valid(rc_raw) and rc_raw is XRController3D) else null
+		_spatial_ui.set_controllers(lc, rc)
 		var cam := rig.get_node_or_null("XROrigin3D/XRCamera3D") as Node3D
 		_spatial_ui.place_in_front_of(cam)
 	_spatial_ui.visible = true
@@ -728,8 +738,9 @@ func _build_explore_debug_card() -> void:
 	_btn_dbg_spawn_dummy.name = "DebugSpawnDummyTrooperButton"
 	_btn_dbg_spawn_dummy.pressed.connect(func():
 		var lvl := _get_active_level()
-		if lvl != null and lvl.has_method("explore_spawn_trooper"):
-			var u: Node3D = lvl.call("explore_spawn_trooper", false, _explore_infinite_hp) as Node3D
+		if is_instance_valid(lvl) and lvl.has_method("explore_spawn_trooper"):
+			var u_raw: Variant = lvl.call("explore_spawn_trooper", false, _explore_infinite_hp)
+			var u: Node3D = (u_raw as Node3D) if (is_instance_valid(u_raw) and u_raw is Node3D) else null
 			_refresh_explore_debug_ui("Spawned Dummy Clone Trooper ahead" if u != null else "Spawn failed")
 	)
 	outer.add_child(_btn_dbg_spawn_dummy)
@@ -738,8 +749,9 @@ func _build_explore_debug_card() -> void:
 	_btn_dbg_spawn_combat.name = "DebugSpawnCombatTrooperButton"
 	_btn_dbg_spawn_combat.pressed.connect(func():
 		var lvl := _get_active_level()
-		if lvl != null and lvl.has_method("explore_spawn_trooper"):
-			var u: Node3D = lvl.call("explore_spawn_trooper", true, _explore_infinite_hp) as Node3D
+		if is_instance_valid(lvl) and lvl.has_method("explore_spawn_trooper"):
+			var u_raw: Variant = lvl.call("explore_spawn_trooper", true, _explore_infinite_hp)
+			var u: Node3D = (u_raw as Node3D) if (is_instance_valid(u_raw) and u_raw is Node3D) else null
 			_refresh_explore_debug_ui("Spawned Active Combat Trooper ahead" if u != null else "Spawn failed")
 	)
 	outer.add_child(_btn_dbg_spawn_combat)
@@ -748,8 +760,9 @@ func _build_explore_debug_card() -> void:
 	_btn_dbg_spawn_jedi.name = "DebugSpawnJediButton"
 	_btn_dbg_spawn_jedi.pressed.connect(func():
 		var lvl := _get_active_level()
-		if lvl != null and lvl.has_method("explore_spawn_jedi"):
-			var u: Node3D = lvl.call("explore_spawn_jedi", _explore_infinite_hp) as Node3D
+		if is_instance_valid(lvl) and lvl.has_method("explore_spawn_jedi"):
+			var u_raw: Variant = lvl.call("explore_spawn_jedi", _explore_infinite_hp)
+			var u: Node3D = (u_raw as Node3D) if (is_instance_valid(u_raw) and u_raw is Node3D) else null
 			_refresh_explore_debug_ui("Spawned Sparring Jedi ahead" if u != null else "Spawn failed")
 	)
 	outer.add_child(_btn_dbg_spawn_jedi)
@@ -1270,10 +1283,12 @@ func _on_customize_pressed() -> void:
 
 
 func _is_live_player_trooper() -> bool:
-	for lvl in get_tree().get_nodes_in_group("temple_level"):
-		if lvl.has_method("get_player_node"):
-			var p: Variant = lvl.call("get_player_node")
-			if p is Node and is_instance_valid(p):
+	for raw_lvl: Variant in get_tree().get_nodes_in_group("temple_level"):
+		if not is_instance_valid(raw_lvl):
+			continue
+		if raw_lvl.has_method("get_player_node"):
+			var p: Variant = raw_lvl.call("get_player_node")
+			if is_instance_valid(p) and p is Node:
 				return (p as Node).is_in_group("trooper")
 	return GameConfig.preferred_team == "trooper"
 
@@ -1281,11 +1296,13 @@ func _is_live_player_trooper() -> bool:
 func _on_customizer_closed(_saved: bool) -> void:
 	_close_customizer_overlay()
 	var levels := get_tree().get_nodes_in_group("temple_level")
-	for lvl in levels:
-		if lvl.has_method("refresh_player_jedi_appearance"):
-			lvl.call("refresh_player_jedi_appearance")
-		if lvl.has_method("refresh_player_trooper_appearance"):
-			lvl.call("refresh_player_trooper_appearance")
+	for raw_lvl: Variant in levels:
+		if not is_instance_valid(raw_lvl):
+			continue
+		if raw_lvl.has_method("refresh_player_jedi_appearance"):
+			raw_lvl.call("refresh_player_jedi_appearance")
+		if raw_lvl.has_method("refresh_player_trooper_appearance"):
+			raw_lvl.call("refresh_player_trooper_appearance")
 	_show_main_pause_card()
 
 

@@ -55,13 +55,13 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _force_pose_mode == "force_crush" and _crush_amount > 0.02 and _skeleton != null:
+	if _force_pose_mode == "force_crush" and _crush_amount > 0.02 and is_instance_valid(_skeleton):
 		_crush_tremble_t += delta
 		_apply_finger_curls()
 
 
 func configure(side: String, style: String, robed: bool = false) -> void:
-	if hand_side == side and team_style == style and robed_sleeve == robed and _visual_root != null:
+	if hand_side == side and team_style == style and robed_sleeve == robed and is_instance_valid(_visual_root):
 		return
 	hand_side = side
 	team_style = style
@@ -131,12 +131,12 @@ func set_wrist_hud_enabled(enabled: bool) -> void:
 	_force_show_wrist_hud = enabled
 	show_wrist_hud = enabled
 	if enabled:
-		if _wrist_hud_root == null and _visual_root != null:
+		if not is_instance_valid(_wrist_hud_root) and is_instance_valid(_visual_root):
 			_build_wrist_hud()
-		if _wrist_hud_root != null and is_instance_valid(_wrist_hud_root):
+		if is_instance_valid(_wrist_hud_root):
 			_wrist_hud_root.visible = true
 	else:
-		if _wrist_hud_root != null and is_instance_valid(_wrist_hud_root):
+		if is_instance_valid(_wrist_hud_root):
 			_wrist_hud_root.visible = false
 
 
@@ -164,10 +164,12 @@ func set_fpv_pose_mode(mode: String) -> void:
 func apply_appearance_tint(robe_tint: Color, clone_skin_id: String = "standard_501st") -> void:
 	_robe_tint = robe_tint
 	_clone_skin_id = clone_skin_id
-	if _visual_root == null:
+	if not is_instance_valid(_visual_root):
 		return
-	for n in _visual_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := n as MeshInstance3D
+	for raw_n: Variant in _visual_root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_n):
+			continue
+		var mi := raw_n as MeshInstance3D
 		if mi == null or mi.mesh == null or String(mi.name).begins_with("WristHUD") or String(mi.name) == "Housing":
 			continue
 		for s in mi.mesh.get_surface_count():
@@ -203,7 +205,7 @@ func update_wrist_hud(
 	match_jedi_alive: int = -1,
 	match_trooper_progress: float = -1.0
 ) -> void:
-	if _wrist_hud_root == null:
+	if not is_instance_valid(_wrist_hud_root):
 		return
 	var hp: float = clampf(hp_ratio, 0.0, 1.0)
 	var fr: float = clampf(force_ratio, 0.0, 1.0)
@@ -229,7 +231,7 @@ func update_wrist_hud(
 		_wrist_canvas.set("match_jedi_alive", match_jedi_alive)
 		_wrist_canvas.set("match_trooper_progress", mtp)
 		_wrist_canvas.queue_redraw()
-	if _wrist_viewport != null:
+	if is_instance_valid(_wrist_viewport):
 		_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -290,20 +292,22 @@ func set_desktop_fpv_arms(enabled: bool) -> void:
 
 
 func has_sculpted_fpv_arms() -> bool:
-	if _visual_root == null:
+	if not is_instance_valid(_visual_root):
 		return false
-	for n in _visual_root.find_children("*", "MeshInstance3D", true, false):
-		if String(n.name).begins_with("FPV_"):
+	for raw_n: Variant in _visual_root.find_children("*", "MeshInstance3D", true, false):
+		if is_instance_valid(raw_n) and String((raw_n as Node).name).begins_with("FPV_"):
 			return true
 	return false
 
 
 func _apply_fpv_arm_visibility() -> void:
-	if _visual_root == null:
+	if not is_instance_valid(_visual_root):
 		return
 	var has_sculpted := false
-	for n in _visual_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := n as MeshInstance3D
+	for raw_n: Variant in _visual_root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_n):
+			continue
+		var mi := raw_n as MeshInstance3D
 		if mi == null:
 			continue
 		var nm := String(mi.name)
@@ -311,8 +315,10 @@ func _apply_fpv_arm_visibility() -> void:
 			has_sculpted = true
 			mi.visible = desktop_fpv_arms
 	if has_sculpted:
-		for n2 in _visual_root.find_children("*", "MeshInstance3D", true, false):
-			var mi2 := n2 as MeshInstance3D
+		for raw_n2: Variant in _visual_root.find_children("*", "MeshInstance3D", true, false):
+			if not is_instance_valid(raw_n2):
+				continue
+			var mi2 := raw_n2 as MeshInstance3D
 			if mi2 != null and String(mi2.name).to_lower().contains("fadecuff"):
 				mi2.visible = not desktop_fpv_arms
 
@@ -355,10 +361,14 @@ static func _mark_fpv_recursive(node: Node) -> void:
 
 
 static func _find_skeleton(node: Node) -> Skeleton3D:
+	if not is_instance_valid(node):
+		return null
 	if node is Skeleton3D:
 		return node as Skeleton3D
-	for child in node.get_children():
-		var found := _find_skeleton(child)
+	for raw_child: Variant in node.get_children():
+		if not is_instance_valid(raw_child) or not (raw_child is Node):
+			continue
+		var found := _find_skeleton(raw_child as Node)
 		if found != null:
 			return found
 	return null
@@ -366,7 +376,7 @@ static func _find_skeleton(node: Node) -> Skeleton3D:
 
 func _cache_finger_bones() -> void:
 	_finger_bones.clear()
-	if _skeleton == null:
+	if not is_instance_valid(_skeleton):
 		return
 	var side_cap := "Left" if hand_side == "left" else "Right"
 	var mirror := -1.0 if hand_side == "left" else 1.0
@@ -420,7 +430,7 @@ func _cache_finger_bones() -> void:
 
 
 func _apply_finger_curls() -> void:
-	if _skeleton == null or _finger_bones.is_empty():
+	if not is_instance_valid(_skeleton) or _finger_bones.is_empty():
 		return
 	var is_trooper := team_style == "trooper"
 	for entry in _finger_bones:

@@ -232,8 +232,9 @@ func launch(origin: Vector3, init_vel: Vector3, thrower_node: Node3D, team_name:
 		global_position = origin
 	else:
 		position = origin
+	var safe_thrower: Node3D = thrower_node if is_instance_valid(thrower_node) else null
 	velocity = init_vel
-	thrower = thrower_node
+	thrower = safe_thrower
 	team = team_name
 	fuse_remaining = FUSE_DURATION
 	was_force_pushed = false
@@ -251,9 +252,8 @@ func launch(origin: Vector3, init_vel: Vector3, thrower_node: Node3D, team_name:
 	_unblockable_warned = false
 	_last_floor_normal = Vector3.UP
 	_exclude.clear()
-	var col := thrower_node as CollisionObject3D
-	if col != null:
-		_exclude.append(col.get_rid())
+	if safe_thrower != null and safe_thrower is CollisionObject3D:
+		_exclude.append((safe_thrower as CollisionObject3D).get_rid())
 	if is_inside_tree():
 		_update_blast_ring()
 	if AudioManager.has_method("report_noise"):
@@ -300,7 +300,7 @@ func enter_force_grab(grabber: Node3D) -> void:
 		return
 	is_force_grabbed = true
 	was_force_caught = true
-	force_holder = grabber
+	force_holder = grabber if is_instance_valid(grabber) else null
 	_settled = false
 	_bounces = 0
 	velocity = Vector3.ZERO
@@ -611,14 +611,17 @@ func _check_local_unblockable_warning() -> void:
 	if now_ms - _last_unblockable_warn_msec < UNBLOCKABLE_WARN_COOLDOWN_MSEC:
 		return
 	var warn_r_sq: float = (BLAST_RADIUS * 1.15) * (BLAST_RADIUS * 1.15)
+	var valid_thrower: Node3D = thrower if is_instance_valid(thrower) else null
 	for grp in ["jedi", "trooper"]:
-		for n in get_tree().get_nodes_in_group(grp):
-			var c := n as CharacterBase
-			if c == null or not is_instance_valid(c) or c.is_dead:
+		for raw_n: Variant in get_tree().get_nodes_in_group(grp):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+				continue
+			var c := raw_n as CharacterBase
+			if c.is_dead:
 				continue
 			if not (c.is_player_controlled and c.is_locally_simulated()):
 				continue
-			if c.team == team and c != thrower:
+			if c.team == team and c != valid_thrower:
 				continue
 			if c.global_position.distance_squared_to(global_position) <= warn_r_sq:
 				_unblockable_warned = true
@@ -635,7 +638,7 @@ func _physics_process(delta: float) -> void:
 		fuse_remaining = maxf(fuse_remaining, 1.35)
 		if _has_force_target:
 			global_position = global_position.lerp(_force_target, 1.0 - exp(-14.0 * delta))
-		if _visual_root != null:
+		if _visual_root != null and is_instance_valid(_visual_root):
 			_visual_root.rotate(_spin_axis, 4.5 * delta)
 		_update_blast_ring()
 		if typeof(force_holder) != TYPE_NIL and not is_instance_valid(force_holder):
@@ -683,13 +686,16 @@ func _check_force_return_proximity(seg_from: Vector3, seg_to: Vector3) -> bool:
 	var seg: Vector3 = seg_to - seg_from
 	var seg_len_sq: float = seg.length_squared()
 	var prox_sq: float = FORCE_RETURN_PROXIMITY_M * FORCE_RETURN_PROXIMITY_M
+	var valid_thrower: Node3D = thrower if is_instance_valid(thrower) else null
 	var target_groups: PackedStringArray = PackedStringArray(["trooper"]) if team == "jedi" else PackedStringArray(["jedi", "trooper"])
 	for grp in target_groups:
-		for n in get_tree().get_nodes_in_group(grp):
-			var c := n as CharacterBase
-			if c == null or not is_instance_valid(c) or c.is_dead:
+		for raw_n: Variant in get_tree().get_nodes_in_group(grp):
+			if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
 				continue
-			if c.team == team or c == thrower:
+			var c := raw_n as CharacterBase
+			if c.is_dead:
+				continue
+			if c.team == team or c == valid_thrower:
 				continue
 			var chest: Vector3 = c.get_chest_position()
 			var t_seg: float = clampf((chest - seg_from).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > 0.00001 else 0.0
@@ -713,7 +719,7 @@ func _step_ballistics(delta: float) -> void:
 	var from: Vector3 = global_position
 	var step: Vector3 = velocity * delta
 	var dist: float = step.length()
-	if _visual_root != null and _spin_speed > 0.1:
+	if _visual_root != null and is_instance_valid(_visual_root) and _spin_speed > 0.1:
 		_visual_root.rotate(_spin_axis, _spin_speed * delta)
 	if dist < 0.0001:
 		return
@@ -753,9 +759,10 @@ func _step_ballistics(delta: float) -> void:
 	# Synapse Force-Return Direct Impact Detonation: striking an enemy Trooper or explosive cell
 	# detonates immediately on contact with full kill credit to the Jedi!
 	if is_returned:
-		var hit_char := hit_col as CharacterBase
+		var valid_thrower_b: Node3D = thrower if is_instance_valid(thrower) else null
+		var hit_char: CharacterBase = hit_col as CharacterBase if (hit_col != null and hit_col is CharacterBase) else null
 		if hit_char != null:
-			if not hit_char.is_dead and hit_char.team != team and hit_char != thrower:
+			if not hit_char.is_dead and hit_char.team != team and hit_char != valid_thrower_b:
 				global_position = hit_pos
 				detonate()
 				return
@@ -768,9 +775,9 @@ func _step_ballistics(delta: float) -> void:
 				return
 			global_position = pass_pos
 			return
-		var hit_prop := hit_col as PhysicsProp
+		var hit_prop: PhysicsProp = hit_col as PhysicsProp if (hit_col != null and hit_col is PhysicsProp) else null
 		if hit_prop != null and hit_prop.is_explosive and not hit_prop.is_exploded:
-			hit_prop.thrower = thrower if (thrower != null and is_instance_valid(thrower)) else null
+			hit_prop.thrower = valid_thrower_b
 			global_position = hit_pos
 			detonate()
 			return
@@ -809,13 +816,16 @@ func detonate() -> Array:
 		var space := world.direct_space_state if world != null else null
 		var any_hit: bool = false
 		var any_kill: bool = false
+		var valid_thrower: Node = thrower if is_instance_valid(thrower) else null
 		for grp in ["jedi", "trooper"]:
-			for n in get_tree().get_nodes_in_group(grp):
-				var c := n as CharacterBase
-				if c == null or not is_instance_valid(c) or c.is_dead:
+			for raw_n: Variant in get_tree().get_nodes_in_group(grp):
+				if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+					continue
+				var c := raw_n as CharacterBase
+				if c.is_dead:
 					continue
 				# Friendly fire immunity (except self-splash at point blank is reduced; allies immune)
-				if c.team == team and c != thrower:
+				if c.team == team and c != valid_thrower:
 					continue
 				var target_pos: Vector3 = c.get_chest_position()
 				var to_c: Vector3 = target_pos - blast_pos
@@ -837,7 +847,7 @@ func detonate() -> Array:
 				var t: float = 1.0 - clampf(d / BLAST_RADIUS, 0.0, 1.0)
 				var falloff: float = t * (0.45 + 0.55 * t)
 				var dmg: float = lerpf(MIN_DAMAGE, MAX_DAMAGE, falloff)
-				if c == thrower:
+				if c == valid_thrower:
 					dmg *= 0.38 # Self-splash cap so throwing near cover isn't frustrating instant suicide
 				var dir_out: Vector3 = to_c.normalized() if d > 0.05 else Vector3.UP
 				var kb_horiz: Vector3 = Vector3(dir_out.x, 0.0, dir_out.z)
@@ -845,24 +855,25 @@ func detonate() -> Array:
 				var kb: Vector3 = kb_dir * (BLAST_KNOCKBACK * (0.45 + 0.55 * falloff)) + Vector3.UP * (4.2 + 3.8 * falloff)
 				var was_alive: bool = not c.is_dead
 				c.set_pending_damage_kind("explosive")
-				var valid_thrower: Node = thrower if (thrower != null and is_instance_valid(thrower)) else null
-				c.apply_damage(dmg, valid_thrower, target_pos, kb)
-				if not c.is_dead:
-					if c.has_method("apply_posture_damage"):
-						c.call("apply_posture_damage", 100.0, valid_thrower, target_pos)
-					if c.has_method("apply_stagger"):
-						c.call("apply_stagger", 2, 0.85, dir_out)
-				if c != thrower:
-					any_hit = true
-					if was_alive and c.is_dead:
-						any_kill = true
-				affected.append(c)
+				var cur_thrower: Node = valid_thrower if is_instance_valid(valid_thrower) else null
+				c.apply_damage(dmg, cur_thrower, target_pos, kb)
+				if is_instance_valid(c):
+					if not c.is_dead:
+						if c.has_method("apply_posture_damage"):
+							c.call("apply_posture_damage", 100.0, cur_thrower, target_pos)
+						if c.has_method("apply_stagger"):
+							c.call("apply_stagger", 2, 0.85, dir_out)
+					if c != cur_thrower:
+						any_hit = true
+						if was_alive and c.is_dead:
+							any_kill = true
+					affected.append(c)
 
 		# Scatter nearby physics props dramatically (preserving thrower credit on explosive chain reactions!).
-		for p_node in get_tree().get_nodes_in_group("physics_prop"):
-			var prop := p_node as PhysicsProp
-			if prop == null or not is_instance_valid(prop):
+		for raw_p: Variant in get_tree().get_nodes_in_group("physics_prop"):
+			if not is_instance_valid(raw_p) or not (raw_p is PhysicsProp):
 				continue
+			var prop := raw_p as PhysicsProp
 			var dp: Vector3 = prop.global_position - blast_pos
 			var d: float = dp.length()
 			if d > BLAST_RADIUS * 1.15 or d < 0.05:
@@ -870,7 +881,7 @@ func detonate() -> Array:
 			var fall: float = 1.0 - clampf(d / (BLAST_RADIUS * 1.15), 0.0, 1.0)
 			var imp: Vector3 = ((dp / d) + Vector3.UP * 0.65).normalized() * 14.0 * fall
 			if prop.has_method("take_prop_damage") and prop.destructible and fall >= 0.35:
-				if thrower != null and is_instance_valid(thrower):
+				if is_instance_valid(thrower):
 					prop.thrower = thrower
 				prop.call("take_prop_damage", 130.0 * fall, prop.global_position, imp)
 			else:
@@ -884,9 +895,11 @@ func detonate() -> Array:
 
 		# Dramatic shockwave camera shake for nearby local players
 		for grp_p in ["jedi", "trooper"]:
-			for n_p in get_tree().get_nodes_in_group(grp_p):
-				var cp := n_p as CharacterBase
-				if cp != null and cp.is_player_controlled and cp.camera_rig != null:
+			for raw_np: Variant in get_tree().get_nodes_in_group(grp_p):
+				if not is_instance_valid(raw_np) or not (raw_np is CharacterBase):
+					continue
+				var cp := raw_np as CharacterBase
+				if cp.is_player_controlled and cp.camera_rig != null and is_instance_valid(cp.camera_rig):
 					var dp_cam: float = cp.global_position.distance_to(blast_pos)
 					if dp_cam < 18.0:
 						var shake_k: float = clampf(1.0 - dp_cam / 18.0, 0.0, 1.0)

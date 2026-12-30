@@ -144,9 +144,11 @@ func is_hovered_within_gaze(eye_pos: Vector3, gaze_dir: Vector3, max_angle_deg: 
 
 
 func _get_target_center(t: Node3D) -> Vector3:
+	if not is_instance_valid(t):
+		return Vector3.ZERO
 	if t is CharacterBase:
 		var c := t as CharacterBase
-		if c.is_ragdoll_active() and c.ragdoll_system != null and c.ragdoll_system.has_method("get_hips_world_position"):
+		if c.is_ragdoll_active() and is_instance_valid(c.ragdoll_system) and c.ragdoll_system.has_method("get_hips_world_position"):
 			return c.ragdoll_system.get_hips_world_position()
 		return c.get_chest_position()
 	return t.global_position
@@ -188,7 +190,8 @@ func _find_wall_cover_handler() -> Node:
 
 ## True when this hand is currently wielding an active weapon, holding a detonator, or channeling Force.
 func _is_blocked_by_weapon() -> bool:
-	if hand_side == dom_hand_name:
+	var actor_valid: bool = is_instance_valid(actor)
+	if hand_side == dom_hand_name and actor_valid:
 		if actor is JediController:
 			if saber_handler == null or not is_instance_valid(saber_handler) or saber_handler.get("is_holstered") != true:
 				return true
@@ -198,9 +201,9 @@ func _is_blocked_by_weapon() -> bool:
 		return true
 	if blaster_vraf_handler != null and is_instance_valid(blaster_vraf_handler) and blaster_vraf_handler.has_method("is_holding_detonator") and blaster_vraf_handler.call("is_holding_detonator") == true:
 		return true
-	if actor != null and is_instance_valid(actor) and actor.is_in_group("trooper") and actor.has_method("is_vr_two_handed") and actor.call("is_vr_two_handed") == true:
+	if actor_valid and actor.is_in_group("trooper") and actor.has_method("is_vr_two_handed") and actor.call("is_vr_two_handed") == true:
 		return true
-	if actor is JediController and hand_side != dom_hand_name:
+	if actor_valid and actor is JediController and hand_side != dom_hand_name:
 		var fs: Variant = (actor as JediController).get("force")
 		if fs != null and is_instance_valid(fs):
 			if (fs.has_method("is_grabbing") and fs.call("is_grabbing") == true) or (fs.has_method("is_holding") and fs.call("is_holding") == true) or fs.get("is_push_charging") == true:
@@ -233,7 +236,7 @@ func step_grab(delta: float, left_c: XRController3D, right_c: XRController3D) ->
 	_clock += delta
 	_slam_cd = maxf(0.0, _slam_cd - delta)
 	_prop_bash_cd = maxf(0.0, _prop_bash_cd - delta)
-	if actor == null or not is_instance_valid(actor) or actor.is_dead or hand_ctrl == null:
+	if not is_instance_valid(actor) or actor.is_dead or not is_instance_valid(hand_ctrl):
 		if is_holding():
 			_release_held(Vector3.ZERO)
 		return
@@ -241,7 +244,7 @@ func step_grab(delta: float, left_c: XRController3D, right_c: XRController3D) ->
 		return
 
 	var hand_pos: Vector3 = _get_hand_world_pos()
-	var hand_loc: Vector3 = xr_origin.to_local(hand_pos) if (xr_origin != null and xr_origin.is_inside_tree()) else hand_pos
+	var hand_loc: Vector3 = xr_origin.to_local(hand_pos) if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else hand_pos
 	_vel_samples.append({"t": _clock, "pos": hand_loc})
 	while _vel_samples.size() > 2 and (_clock - float(_vel_samples[0]["t"])) > 0.14:
 		_vel_samples.remove_at(0)
@@ -264,8 +267,9 @@ func step_grab(delta: float, left_c: XRController3D, right_c: XRController3D) ->
 			_grip_prev = grip_down
 			return
 		hovered_target = _find_touch_candidate(hand_pos)
-		if hovered_target != _prev_hovered:
-			if hovered_target != null:
+		var prev_hov_ref: Node3D = _prev_hovered if is_instance_valid(_prev_hovered) else null
+		if hovered_target != prev_hov_ref:
+			if is_instance_valid(hovered_target):
 				XRManager.trigger_haptic(hand_side, 0.12, 0.022, 105.0)
 			_prev_hovered = hovered_target
 		if hand_vis != null and is_instance_valid(hand_vis) and hand_vis.has_method("set_force_pose"):
@@ -292,12 +296,14 @@ func _is_target_invalid(t: Node3D) -> bool:
 
 
 func _resolve_character_from_collider(col: Object) -> CharacterBase:
+	if not is_instance_valid(col):
+		return null
 	if col is CharacterBase:
 		return col as CharacterBase
 	if col is Node:
 		var cur: Node = col as Node
 		var depth: int = 0
-		while cur != null and depth < 8:
+		while is_instance_valid(cur) and depth < 8:
 			if cur is CharacterBase:
 				return cur as CharacterBase
 			cur = cur.get_parent()
@@ -306,7 +312,7 @@ func _resolve_character_from_collider(col: Object) -> CharacterBase:
 
 
 func _is_valid_enemy_grapple_target(c: CharacterBase) -> bool:
-	if c == null or c == actor or c.is_dead or c.team == actor.team:
+	if not is_instance_valid(c) or not is_instance_valid(actor) or c == actor or c.is_dead or c.team == actor.team:
 		return false
 	if c.is_force_grabbed or c.is_force_held:
 		return false
@@ -314,10 +320,10 @@ func _is_valid_enemy_grapple_target(c: CharacterBase) -> bool:
 
 
 func _is_valid_prop_grab_target(p: PhysicsProp) -> bool:
-	if p == null or not p.is_force_throwable or p.is_force_grabbed or p.is_shattered:
+	if not is_instance_valid(p) or not p.is_force_throwable or p.is_force_grabbed or p.is_shattered:
 		return false
 	# Resolve Trooper wall-cover vs physical-grab conflict: heavy cover props stay anchored for VRWallCoverHandler.
-	if actor != null and actor.is_in_group("trooper") and _find_wall_cover_handler() != null:
+	if is_instance_valid(actor) and actor.is_in_group("trooper") and _find_wall_cover_handler() != null:
 		if not p.is_debris_chunk and not p.is_explosive and (p.mass >= 35.0 or p.cover_height >= 0.85):
 			return false
 	return true
@@ -338,12 +344,12 @@ func _find_touch_candidate(hand_pos: Vector3) -> Node3D:
 	if world != null and world.direct_space_state != null:
 		_ensure_probe_query()
 		_probe_query.collision_mask = SURFACE_OVERLAP_MASK | RAGDOLL_OVERLAP_MASK
-		_probe_query.exclude = [actor.get_rid()] if actor != null else []
+		_probe_query.exclude = [actor.get_rid()] if is_instance_valid(actor) else []
 		_probe_query.transform = Transform3D(Basis.IDENTITY, hand_pos)
 		var hits: Array[Dictionary] = world.direct_space_state.intersect_shape(_probe_query, 12)
 		for h in hits:
 			var col_v: Variant = h.get("collider", null)
-			if not (col_v is Object) or not is_instance_valid(col_v):
+			if not is_instance_valid(col_v) or not (col_v is Object):
 				continue
 			var col_obj: Object = col_v as Object
 			if col_obj is PhysicsProp:
@@ -365,8 +371,10 @@ func _find_touch_candidate(hand_pos: Vector3) -> Node3D:
 						best = enemy
 
 	# 2. Close-quarters enemy collar/shoulders & downed ragdoll hips reach check
-	for n in tree.get_nodes_in_group("character"):
-		var c := n as CharacterBase
+	for raw_n: Variant in tree.get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n):
+			continue
+		var c := raw_n as CharacterBase
 		if not _is_valid_enemy_grapple_target(c):
 			continue
 		var is_rag: bool = c.is_ragdoll_active()
@@ -406,7 +414,7 @@ func _strip_rogue_force_aura(enemy: CharacterBase) -> void:
 		return
 	if "_force_aura" in enemy:
 		var aura_v: Variant = enemy.get("_force_aura")
-		if aura_v is Node and is_instance_valid(aura_v):
+		if is_instance_valid(aura_v) and aura_v is Node:
 			(aura_v as Node).queue_free()
 		enemy.set("_force_aura", null)
 	if "_force_ang_vel" in enemy:
@@ -476,7 +484,7 @@ func _tick_held_target(delta: float, hand_pos: Vector3) -> void:
 		return
 	var hb: Basis = _get_hand_world_basis()
 	var desired_pos: Vector3 = hand_pos + hb * _held_local_offset
-	if _held_is_enemy:
+	if _held_is_enemy and held_target is CharacterBase:
 		var enemy := held_target as CharacterBase
 		# Keep zero-G Force spin, rogue Jedi ForceGripAura, and duplicate Force-suspension wall-slam suppressed
 		if "_force_aura" in enemy and enemy.get("_force_aura") != null:
@@ -501,7 +509,10 @@ func _tick_held_target(delta: float, hand_pos: Vector3) -> void:
 			if slam_spd >= WALL_SLAM_SPEED:
 				for i in enemy.get_slide_collision_count():
 					var col := enemy.get_slide_collision(i)
-					if col == null or col.get_collider() == actor:
+					if col == null:
+						continue
+					var col_obj: Variant = col.get_collider()
+					if is_instance_valid(col_obj) and col_obj == actor:
 						continue
 					var cn: Vector3 = col.get_normal()
 					if vel.dot(-cn) >= WALL_SLAM_SPEED * 0.65:
@@ -566,9 +577,11 @@ func _tick_held_target(delta: float, hand_pos: Vector3) -> void:
 		if _prop_bash_cd <= 0.0 and prop.linear_velocity.length() >= 3.2 and is_inside_tree():
 			var tree := get_tree()
 			if tree != null:
-				for n in tree.get_nodes_in_group("character"):
-					var ec := n as CharacterBase
-					if ec == null or ec == actor or ec.is_dead or ec.team == actor.team:
+				for raw_n: Variant in tree.get_nodes_in_group("character"):
+					if not is_instance_valid(raw_n):
+						continue
+					var ec := raw_n as CharacterBase
+					if ec == null or ec == actor or ec.is_dead or (is_instance_valid(actor) and ec.team == actor.team):
 						continue
 					if prop.global_position.distance_to(ec.get_chest_position()) <= 0.85:
 						_prop_bash_cd = 0.40
@@ -587,9 +600,11 @@ func _apply_gentle_throw_assist(origin_pos: Vector3, launch_vel: Vector3, thrown
 	var cos_cone: float = cos(deg_to_rad(THROW_AIM_ASSIST_DEG))
 	var best_dir: Vector3 = Vector3.ZERO
 	var best_dot: float = cos_cone
-	for n in tree.get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == actor or c == thrown_node or c.is_dead or c.team == actor.team:
+	for raw_n: Variant in tree.get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n):
+			continue
+		var c := raw_n as CharacterBase
+		if c == null or c == actor or c == thrown_node or c.is_dead or (is_instance_valid(actor) and c.team == actor.team):
 			continue
 		var to: Vector3 = c.get_chest_position() - origin_pos
 		var d: float = to.length()
@@ -658,5 +673,5 @@ func _compute_peak_throw_velocity() -> Vector3:
 		if lsq > best_len_sq:
 			best_len_sq = lsq
 			best_v = v
-	var ob := xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var ob := xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	return ob * best_v

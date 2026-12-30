@@ -79,7 +79,7 @@ func trigger_drop(attacker: Node = null) -> bool:
 	if state != State.HANGING:
 		return false
 	state = State.FALLING
-	_attacker = attacker
+	_attacker = attacker if is_instance_valid(attacker) else null
 	_fall_vel = -1.8
 	_tilt_vel = Vector3(randf_range(-0.9, 0.9), randf_range(-1.4, 1.4), randf_range(-0.9, 0.9))
 	var snap_pos := global_position + Vector3.UP * 2.6
@@ -92,14 +92,14 @@ func trigger_drop(attacker: Node = null) -> bool:
 func _physics_process(delta: float) -> void:
 	if state == State.HANGING:
 		_sway_time += delta
-		if _visual != null:
+		if is_instance_valid(_visual):
 			_visual.rotation.z = sin(_sway_time * 0.85 + _sway_seed) * 0.014
 			_visual.rotation.x = cos(_sway_time * 0.62 + _sway_seed) * 0.010
 		return
 	if state == State.FALLING:
 		_fall_vel -= FALL_GRAVITY * delta
 		global_position.y += _fall_vel * delta
-		if _visual != null:
+		if is_instance_valid(_visual):
 			_visual.rotation += _tilt_vel * delta
 		if global_position.y <= floor_y + 0.52:
 			global_position.y = floor_y + 0.52
@@ -108,9 +108,9 @@ func _physics_process(delta: float) -> void:
 
 func _detonate_crash() -> void:
 	state = State.CRASHED
-	if _visual != null:
+	if is_instance_valid(_visual):
 		_visual.rotation = Vector3(deg_to_rad(11.0), _visual.rotation.y, deg_to_rad(-8.0))
-	if _lamp != null:
+	if is_instance_valid(_lamp):
 		_lamp.light_energy = light_energy * 0.22
 		_lamp.light_color = Color(1.0, 0.48, 0.16)
 	var impact_pos := Vector3(global_position.x, floor_y + 0.25, global_position.z)
@@ -140,9 +140,12 @@ func _detonate_crash() -> void:
 	var hits := 0
 	if is_inside_tree():
 		var r2 := CRASH_RADIUS * CRASH_RADIUS
-		var attacker_char := _attacker as CharacterBase
-		for n in get_tree().get_nodes_in_group("character"):
-			var c := n as CharacterBase
+		var attacker_valid: Node = _attacker if is_instance_valid(_attacker) else null
+		var attacker_char: CharacterBase = attacker_valid as CharacterBase if attacker_valid != null else null
+		for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+			if not is_instance_valid(raw_n):
+				continue
+			var c := raw_n as CharacterBase
 			if c == null or c.is_dead:
 				continue
 			if attacker_char != null and c == attacker_char:
@@ -157,8 +160,8 @@ func _detonate_crash() -> void:
 			var launch := away * (10.5 * falloff) + Vector3.UP * (5.2 * falloff)
 			c.set_pending_damage_kind("force")
 			c.set_pending_hit_context("heavy", away)
-			c.apply_damage(CRASH_DAMAGE * falloff, _attacker, c.get_chest_position(), launch)
-			if not c.is_dead and c.has_method("launch_as_thrown"):
-				c.launch_as_thrown(launch, _attacker)
+			c.apply_damage(CRASH_DAMAGE * falloff, attacker_valid, c.get_chest_position(), launch)
+			if is_instance_valid(c) and not c.is_dead and c.has_method("launch_as_thrown"):
+				c.launch_as_thrown(launch, attacker_valid)
 			hits += 1
 	chandelier_crashed.emit(impact_pos, hits)

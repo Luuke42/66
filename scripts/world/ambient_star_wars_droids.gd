@@ -39,14 +39,16 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
-	prop = get_parent() as PhysicsProp
+	var p_raw: Variant = get_parent()
+	prop = p_raw as PhysicsProp if is_instance_valid(p_raw) else null
 	if prop == null:
 		return
 	prop.add_to_group("ambient_star_wars_droid")
 	prop.add_to_group("droid_%s" % droid_kind)
 	prop.set_meta("ambient_star_wars_droid", self)
 	prop.set_meta("droid_kind", droid_kind)
-	_visual_anchor = prop.get_node_or_null("VisualAnchor") as Node3D
+	var va_raw: Variant = prop.get_node_or_null("VisualAnchor")
+	_visual_anchor = va_raw as Node3D if is_instance_valid(va_raw) else null
 	_home_y = prop.global_position.y
 	_yaw = prop.rotation.y
 	_phase = _rng.randf_range(0.0, TAU)
@@ -220,16 +222,20 @@ func _probe_mouse_threat() -> void:
 	var my_pos := prop.global_position
 	var threat_pos := Vector3.ZERO
 	var found := false
-	for b in get_tree().get_nodes_in_group("blaster_bolts"):
-		var bn := b as Node3D
-		if bn != null and is_instance_valid(bn) and bn.global_position.distance_squared_to(my_pos) <= r2:
+	for raw_b: Variant in get_tree().get_nodes_in_group("blaster_bolts"):
+		if not is_instance_valid(raw_b):
+			continue
+		var bn := raw_b as Node3D
+		if bn != null and bn.global_position.distance_squared_to(my_pos) <= r2:
 			threat_pos = bn.global_position
 			found = true
 			break
 	if not found:
-		for cn in get_tree().get_nodes_in_group("character"):
-			var c := cn as CharacterBase
-			if c == null or not is_instance_valid(c) or c.is_dead:
+		for raw_cn: Variant in get_tree().get_nodes_in_group("character"):
+			if not is_instance_valid(raw_cn):
+				continue
+			var c := raw_cn as CharacterBase
+			if c == null or c.is_dead:
 				continue
 			if c.global_position.distance_squared_to(my_pos) <= 4.8 * 4.8 and c.velocity.length() > 3.2:
 				threat_pos = c.global_position
@@ -240,6 +246,8 @@ func _probe_mouse_threat() -> void:
 
 
 func trigger_panic_flee(away_vec: Vector3) -> void:
+	if not is_instance_valid(prop):
+		return
 	var flat := Vector3(away_vec.x, 0.0, away_vec.z)
 	if flat.length_squared() < 0.01:
 		flat = Vector3(_rng.randf_range(-1.0, 1.0), 0.0, _rng.randf_range(-1.0, 1.0))
@@ -253,6 +261,8 @@ func trigger_panic_flee(away_vec: Vector3) -> void:
 
 
 func on_force_pushed(vel: Vector3, _source: Node3D = null) -> void:
+	if not is_instance_valid(prop):
+		return
 	if droid_kind == "mouse":
 		trigger_panic_flee(vel)
 	elif droid_kind == "gonk":
@@ -266,28 +276,29 @@ func interact_droid(actor: Node3D) -> bool:
 	if prop == null or not is_instance_valid(prop) or prop.is_shattered:
 		return false
 	var dpos := prop.global_position + Vector3.UP * 0.72
-	var team := str(actor.get("team")) if actor != null else ""
+	var actor_valid: Node3D = actor if is_instance_valid(actor) else null
+	var team := str(actor_valid.get("team")) if actor_valid != null else ""
 
 	if droid_kind == "gonk":
 		if _interact_cd > 0.0:
 			return false
 		_interact_cd = GONK_RECHARGE_CD
 		_recharge_count += 1
-		if team == "trooper" and actor != null and actor.has_method("apply_gonk_power_recharge"):
-			actor.call("apply_gonk_power_recharge")
-		elif team == "jedi" and actor != null:
-			var fsys: Variant = actor.get("force")
+		if team == "trooper" and actor_valid != null and actor_valid.has_method("apply_gonk_power_recharge"):
+			actor_valid.call("apply_gonk_power_recharge")
+		elif team == "jedi" and actor_valid != null:
+			var fsys: Variant = actor_valid.get("force")
 			if fsys != null and is_instance_valid(fsys) and fsys.has_method("restore_energy"):
 				fsys.call("restore_energy", 22.0)
 		if DisplayServer.get_name() != "headless":
 			VfxManager.spawn_spark_burst(dpos, Color(0.32, 0.88, 1.0), 14, Vector3.UP, 68.0)
 		AudioManager.play_3d("droid_gonk", dpos, -2.5, 0.06, 1.02)
 		AudioManager.play_3d("blaster_super_cool", dpos, -4.0, 0.04, 1.05)
-		gonk_recharged.emit(actor)
+		gonk_recharged.emit(actor_valid)
 		return true
 
 	if droid_kind == "mouse":
-		var away := prop.global_position - (actor.global_position if actor != null else Vector3.ZERO)
+		var away := prop.global_position - (actor_valid.global_position if actor_valid != null else Vector3.ZERO)
 		trigger_panic_flee(away)
 		return true
 
@@ -300,9 +311,11 @@ func interact_droid(actor: Node3D) -> bool:
 		var r2 := JN66_SCAN_RADIUS * JN66_SCAN_RADIUS
 		var target_group := "trooper" if team == "jedi" else "jedi"
 		if is_inside_tree():
-			for cn in get_tree().get_nodes_in_group(target_group):
-				var ch := cn as CharacterBase
-				if ch == null or not is_instance_valid(ch) or ch.is_dead:
+			for raw_cn: Variant in get_tree().get_nodes_in_group(target_group):
+				if not is_instance_valid(raw_cn):
+					continue
+				var ch := raw_cn as CharacterBase
+				if ch == null or ch.is_dead:
 					continue
 				if ch.global_position.distance_squared_to(dpos) <= r2:
 					if VfxManager.has_method("apply_scan_reveal"):
@@ -311,7 +324,7 @@ func interact_droid(actor: Node3D) -> bool:
 		if VfxManager.has_method("spawn_scan_pulse_ring"):
 			VfxManager.call("spawn_scan_pulse_ring", dpos, JN66_SCAN_RADIUS)
 		AudioManager.play_3d("droid_jn66_scan", dpos, -3.0, 0.05, 1.08)
-		jn66_scanned.emit(actor, revealed)
+		jn66_scanned.emit(actor_valid, revealed)
 		return true
 
 	return false

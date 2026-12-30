@@ -136,7 +136,7 @@ var _using_modular_hilt: bool = false
 var _blade_color_id: String = "blue"
 var _acoustic_profile: Dictionary = {}
 var _blade_style: String = "standard"
-var _quillon_pivots: Array[Node3D] = []
+var _quillon_pivots: Array = []
 var _active_saber_parts: Dictionary = {}
 static var _saber_detail_tex_cache: Dictionary = {}
 static var _saber_pbr_mat_cache: Dictionary = {}
@@ -357,7 +357,8 @@ func _build_scrape_audio() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	if AudioManager.has_method("create_looping_player_3d"):
-		_scrape_player = AudioManager.call("create_looping_player_3d", "saber_scrape_loop", self, -10.0, 4.5, 32.0) as AudioStreamPlayer3D
+		var pl_v: Variant = AudioManager.call("create_looping_player_3d", "saber_scrape_loop", self, -10.0, 4.5, 32.0)
+		_scrape_player = pl_v as AudioStreamPlayer3D if (is_instance_valid(pl_v) and pl_v is AudioStreamPlayer3D) else null
 		if _scrape_player != null:
 			_scrape_player.area_mask = _get_reverb_area_mask()
 
@@ -1166,6 +1167,8 @@ func _build_saber_pbr_material(mat_entry: Dictionary, wear_entry: Dictionary) ->
 
 
 func _apply_modular_saber_materials(node: Node, mat_primary: Material, mat_secondary: Material, mat_grip: Material, mat_accent: Material) -> void:
+	if not is_instance_valid(node):
+		return
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		# Disable cascaded shadow casting on 2.5cm hilt greebles (~60k tris saved/frame across 4 Jedi!).
@@ -1187,13 +1190,15 @@ func _apply_modular_saber_materials(node: Node, mat_primary: Material, mat_secon
 					mi.set_surface_override_material(s, mat_accent)
 				else:
 					mi.set_surface_override_material(s, mat_primary)
-	for child in node.get_children():
-		_apply_modular_saber_materials(child, mat_primary, mat_secondary, mat_grip, mat_accent)
+	for raw_child: Variant in node.get_children():
+		if is_instance_valid(raw_child) and raw_child is Node:
+			_apply_modular_saber_materials(raw_child as Node, mat_primary, mat_secondary, mat_grip, mat_accent)
 
 
 func _clear_quillons() -> void:
-	for q in _quillon_pivots:
-		if is_instance_valid(q):
+	for raw_q: Variant in _quillon_pivots:
+		if is_instance_valid(raw_q) and raw_q is Node:
+			var q := raw_q as Node
 			if q.get_parent() != null:
 				q.get_parent().remove_child(q)
 			q.queue_free()
@@ -1238,7 +1243,7 @@ func _spawn_quillon_blade(qname: String, local_xf: Transform3D) -> void:
 
 
 func _get_vr_dom_hand() -> String:
-	var wc := wielder as CharacterBase
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
 	if wc != null:
 		var rig: Variant = wc.get("vr_rig")
 		if rig != null and is_instance_valid(rig) and rig.has_method("get_dominant_hand_name"):
@@ -1251,7 +1256,7 @@ func _get_vr_off_hand() -> String:
 
 
 func _is_vr_two_handing() -> bool:
-	var wc := wielder as CharacterBase
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
 	if wc != null:
 		var rig: Variant = wc.get("vr_rig")
 		if rig != null and is_instance_valid(rig) and rig.has_method("is_two_handing"):
@@ -1465,8 +1470,9 @@ func _set_ignition(v: float) -> void:
 		blade_pivot.visible = _ignition > 0.001
 	# Kylo Ren TFA iconic staggered quillon side-vent ignition (ignites shortly after main plasma beam!)
 	var q_ign := clampf((_ignition - 0.22) / 0.78, 0.0, 1.0)
-	for qp in _quillon_pivots:
-		if is_instance_valid(qp):
+	for raw_qp: Variant in _quillon_pivots:
+		if is_instance_valid(raw_qp) and raw_qp is Node3D:
+			var qp := raw_qp as Node3D
 			qp.scale = Vector3(1.0, maxf(q_ign, 0.001), 1.0)
 			qp.visible = q_ign > 0.001
 	var core_sm := _core_material as ShaderMaterial
@@ -1775,7 +1781,7 @@ func _physics_process(delta: float) -> void:
 		_set_wall_scrape(false, Vector3.ZERO, Vector3.UP)
 		_blade_clip_scale = 1.0
 	# Isolate Non-VR blade-tip velocity from body sprint/jump velocity so sprinting never falsely roars!
-	var wielder_vel := (wielder as CharacterBody3D).velocity if wielder is CharacterBody3D else Vector3.ZERO
+	var wielder_vel := (wielder as CharacterBody3D).velocity if (is_instance_valid(wielder) and wielder is CharacterBody3D) else Vector3.ZERO
 	var cur_bdir := (tip - base).normalized() if tip.distance_squared_to(base) > 0.0001 else Vector3.UP
 	if _external_vr_speed < 0.0:
 		if is_ignited and _has_prev_sample and delta > 0.0001:
@@ -1813,7 +1819,7 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	_wall_query.from = base
 	_wall_query.to = full_tip
 	var excl: Array[RID] = []
-	var wb := wielder as CollisionObject3D
+	var wb: CollisionObject3D = wielder as CollisionObject3D if (is_instance_valid(wielder) and wielder is CollisionObject3D) else null
 	if wb != null:
 		excl.append(wb.get_rid())
 	_wall_query.exclude = excl
@@ -1829,7 +1835,8 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 		return full_tip
 	var pos: Vector3 = hit.get("position", full_tip)
 	var nrm: Vector3 = hit.get("normal", Vector3.UP)
-	var hit_col: Object = hit.get("collider", null)
+	var hit_col_raw: Variant = hit.get("collider", null)
+	var hit_col_3d: Node3D = hit_col_raw as Node3D if (is_instance_valid(hit_col_raw) and hit_col_raw is Node3D) else null
 	if _has_last_wall_hit and delta > 0.0001:
 		_wall_melt_drag_speed = lerpf(_wall_melt_drag_speed, pos.distance_to(_last_wall_hit_pos) / delta, 0.35)
 	else:
@@ -1841,7 +1848,7 @@ func _check_wall_scrape(base: Vector3, full_tip: Vector3, delta: float) -> Vecto
 	if blade_pivot != null:
 		blade_pivot.scale.y = maxf(_ignition * _blade_clip_scale, 0.001)
 	_set_wall_scrape(true, pos, nrm, delta)
-	_stamp_world_scorch_trail(pos, nrm, hit_col as Node3D)
+	_stamp_world_scorch_trail(pos, nrm, hit_col_3d)
 	if vr_physical_mode and _scrape_haptic_cd <= 0.0 and XRManager.is_vr_active():
 		_scrape_haptic_cd = 0.048
 		# Proportional physical drag resistance haptics while melting through Temple stone/metal!
@@ -1865,7 +1872,7 @@ func get_wall_melt_drag() -> float:
 func _stamp_world_scorch_trail(pos: Vector3, nrm: Vector3, hit_body: Node3D) -> void:
 	if not VfxManager.has_method("spawn_saber_scorch_mark"):
 		return
-	var attach_prop: Node3D = hit_body if (hit_body is RigidBody3D) else null
+	var attach_prop: Node3D = hit_body if (is_instance_valid(hit_body) and hit_body is RigidBody3D) else null
 	if not _has_last_scorch or _last_scorch_normal.dot(nrm) < 0.70 or pos.distance_to(_last_scorch_pos) > 0.95:
 		var blade_tan := (get_unclipped_blade_tip() - get_blade_base())
 		VfxManager.spawn_saber_scorch_mark(pos, nrm, blade_tan, 0.22, 0.135, blade_color, 3.8, 12.5, attach_prop)
@@ -1940,14 +1947,16 @@ func _set_wall_scrape(active: bool, pos: Vector3, nrm: Vector3, delta: float = 0
 func _check_saber_clash(base: Vector3, tip: Vector3) -> void:
 	if _clash_cooldown > 0.0 or not is_inside_tree():
 		return
-	var wc := wielder as CharacterBase
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
 	if wc == null or wc.is_dead:
 		return
-	for n in get_tree().get_nodes_in_group("lightsabers"):
-		var other := n as Lightsaber
-		if other == null or other == self or not other.is_ignited or other._clash_cooldown > 0.0:
+	for raw_n: Variant in get_tree().get_nodes_in_group("lightsabers"):
+		if not is_instance_valid(raw_n) or not (raw_n is Lightsaber):
 			continue
-		var oc := other.wielder as CharacterBase
+		var other := raw_n as Lightsaber
+		if other == self or not other.is_ignited or other._clash_cooldown > 0.0:
+			continue
+		var oc: CharacterBase = other.wielder as CharacterBase if (is_instance_valid(other.wielder) and other.wielder is CharacterBase) else null
 		if oc == null or oc == wc or oc.is_dead or oc.team == wc.team:
 			continue
 		var o_base := other.get_blade_base()
@@ -2066,9 +2075,9 @@ func _check_saber_clash(base: Vector3, tip: Vector3) -> void:
 				wc.trigger_hitstop(CLASH_IMPACT_HITSTOP)
 			if _is_local_combatant(oc):
 				oc.trigger_hitstop(CLASH_IMPACT_HITSTOP)
-			if wc.camera_rig != null:
+			if wc.camera_rig != null and is_instance_valid(wc.camera_rig):
 				wc.camera_rig.add_shake(0.32)
-			if oc.camera_rig != null:
+			if oc.camera_rig != null and is_instance_valid(oc.camera_rig):
 				oc.camera_rig.add_shake(0.32)
 		break
 
@@ -2081,7 +2090,7 @@ func _sweep_hits(base: Vector3, tip: Vector3) -> void:
 	if space == null:
 		return
 	var exclude: Array[RID] = []
-	var wielder_body := wielder as CollisionObject3D
+	var wielder_body: CollisionObject3D = wielder as CollisionObject3D if (is_instance_valid(wielder) and wielder is CollisionObject3D) else null
 	if wielder_body != null:
 		exclude.append(wielder_body.get_rid())
 	var prev_base := _prev_base if _has_prev_sample else base
@@ -2104,8 +2113,11 @@ func _sweep_hits(base: Vector3, tip: Vector3) -> void:
 	_sweep_params.exclude = exclude
 	for r in space.intersect_shape(_sweep_params, 8):
 		var rd: Dictionary = r
-		var col: Object = rd.get("collider", null)
-		var col3 := col as Node3D
+		var raw_col: Variant = rd.get("collider", null)
+		if not is_instance_valid(raw_col):
+			continue
+		var col: Object = raw_col as Object
+		var col3: Node3D = raw_col as Node3D if raw_col is Node3D else null
 		var pos := (base + tip) * 0.5
 		if col3 != null:
 			if col is CharacterBase:
@@ -2122,7 +2134,7 @@ func _sweep_hits(base: Vector3, tip: Vector3) -> void:
 func _sweep_assist(base: Vector3, tip: Vector3) -> void:
 	if vr_physical_mode or swing_assist_range <= 0.0:
 		return
-	var wc := wielder as CharacterBase
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
 	if wc == null or not wc.is_inside_tree() or wc.is_dead:
 		return
 	var world := wc.get_world_3d()
@@ -2140,9 +2152,11 @@ func _sweep_assist(base: Vector3, tip: Vector3) -> void:
 	var cur_ang := atan2(cur_rel.x, cur_rel.z)
 	var sweep_pad := deg_to_rad(15.0)
 	var arc_delta := wrapf(cur_ang - prev_ang, -PI, PI)
-	for n in wc.get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == wc or c.is_dead or c.team == wc.team:
+	for raw_n: Variant in wc.get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == wc or c.is_dead or c.team == wc.team:
 			continue
 		var id := c.get_instance_id()
 		if _hit_this_swing.has(id):
@@ -2194,20 +2208,26 @@ func _ray_hit(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3, excl
 	var hit := space.intersect_ray(_ray_query)
 	if hit.is_empty():
 		return
-	_process_hit(hit.get("collider", null), hit.get("position", to))
+	var raw_col: Variant = hit.get("collider", null)
+	if not is_instance_valid(raw_col):
+		return
+	_process_hit(raw_col as Object, hit.get("position", to))
 
 
 func _process_hit(collider: Object, point: Vector3) -> void:
-	if collider == null or collider == wielder:
+	if collider == null or not is_instance_valid(collider):
+		return
+	var valid_wielder: Node3D = wielder if is_instance_valid(wielder) else null
+	if valid_wielder != null and collider == valid_wielder:
 		return
 	var id := collider.get_instance_id()
 	if _hit_this_swing.has(id):
 		return
-	var target := collider as CharacterBase
+	var target: CharacterBase = collider as CharacterBase if collider is CharacterBase else null
 	if target != null:
 		if target.is_dead:
 			return
-		var wc := wielder as CharacterBase
+		var wc: CharacterBase = valid_wielder as CharacterBase if (valid_wielder != null and valid_wielder is CharacterBase) else null
 		if wc != null and wc.team == target.team:
 			return
 		_hit_this_swing[id] = true
@@ -2215,7 +2235,7 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 			_vr_hit_cooldowns[id] = 0.26
 		strike_target(target, _swing_damage, point, _swing_kind, _swing_knockback)
 		return
-	var prop := collider as PhysicsProp
+	var prop: PhysicsProp = collider as PhysicsProp if collider is PhysicsProp else null
 	if prop != null:
 		_hit_this_swing[id] = true
 		var push_dir := (prop.global_position - _safe_global_position())
@@ -2231,21 +2251,21 @@ func _process_hit(collider: Object, point: Vector3) -> void:
 			_trigger_vr_emissive_boost()
 		return
 	# v1.28.0 M3: Jedi Lightsaber melt-breaches closed Temple Security Blast Doors!
-	if collider != null and collider.has_meta("temple_blast_door"):
+	if collider.has_meta("temple_blast_door"):
 		_hit_this_swing[id] = true
-		var bdoor := collider.get_meta("temple_blast_door") as Node
-		if bdoor != null and is_instance_valid(bdoor) and bdoor.has_method("apply_saber_cut"):
-			bdoor.call("apply_saber_cut", maxf(_swing_damage, 45.0), point, wielder)
+		var bdoor_raw: Variant = collider.get_meta("temple_blast_door")
+		if is_instance_valid(bdoor_raw) and bdoor_raw is Node and (bdoor_raw as Node).has_method("apply_saber_cut"):
+			(bdoor_raw as Node).call("apply_saber_cut", maxf(_swing_damage, 45.0), point, valid_wielder)
 		if vr_physical_mode and XRManager.is_vr_active():
 			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.55, 0.06, 180.0)
 			_trigger_vr_emissive_boost()
 		return
 	# v1.30.0 W2: Lightsaber slashes trigger electromagnetic scanline glitch & sparks on Holo Landmarks!
-	if collider != null and collider.has_meta("temple_holo_landmark"):
+	if collider.has_meta("temple_holo_landmark"):
 		_hit_this_swing[id] = true
-		var hlm := collider.get_meta("temple_holo_landmark") as Node
-		if hlm != null and is_instance_valid(hlm) and hlm.has_method("trigger_saber_glitch"):
-			hlm.call("trigger_saber_glitch", point, wielder)
+		var hlm_raw: Variant = collider.get_meta("temple_holo_landmark")
+		if is_instance_valid(hlm_raw) and hlm_raw is Node and (hlm_raw as Node).has_method("trigger_saber_glitch"):
+			(hlm_raw as Node).call("trigger_saber_glitch", point, valid_wielder)
 		if vr_physical_mode and XRManager.is_vr_active():
 			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.48, 0.05, 195.0)
 			_trigger_vr_emissive_boost()
@@ -2270,13 +2290,14 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	if pos == Vector3.ZERO:
 		pos = target.global_position + Vector3.UP * 1.15
 
+	var valid_wielder: Node3D = wielder if is_instance_valid(wielder) else null
 	# Compute true m/s slash velocity (fixes Non-VR 1-frame ~0.10 m displacement bug & preserves Finisher slash!)
 	var slash_vec := Vector3.ZERO
 	if vr_physical_mode and _vr_swing_vel.length_squared() > 0.16:
 		slash_vec = _vr_swing_vel
 	elif _has_prev_sample:
 		var dt := maxf(get_physics_process_delta_time(), 0.004)
-		var w_vel := (wielder as CharacterBody3D).velocity if wielder is CharacterBody3D else Vector3.ZERO
+		var w_vel := (valid_wielder as CharacterBody3D).velocity if (valid_wielder != null and valid_wielder is CharacterBody3D) else Vector3.ZERO
 		var cur_tip_s := get_blade_tip()
 		var inst_vel := ((cur_tip_s - _prev_tip) / dt) - w_vel
 		if inst_vel.length_squared() > 0.64:
@@ -2288,7 +2309,7 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 		if preset_v is Vector3 and (preset_v as Vector3).length_squared() > 0.01:
 			slash_vec = (preset_v as Vector3).normalized() * 6.0
 
-	var from := wielder.global_position if wielder != null and is_instance_valid(wielder) else _safe_global_position()
+	var from := valid_wielder.global_position if valid_wielder != null else _safe_global_position()
 	var away_dir := target.global_position - from
 	away_dir.y = 0.0
 	away_dir = away_dir.normalized() if away_dir.length_squared() > 0.0001 else Vector3.ZERO
@@ -2303,13 +2324,14 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	var kb_lift := 2.2 if kind in ["heavy", "delay_cleave", "dash_strike"] else (0.9 if kind == "combo_finisher" else (0.35 if kind == "light" else 0.0))
 	var full_kb := kb_dir * knockback + Vector3.UP * kb_lift
 
-	var wc := wielder as CharacterBase
-	var is_vr := vr_physical_mode or (wc != null and wc.get("vr_rig") != null and XRManager.is_vr_active())
+	var wc: CharacterBase = valid_wielder as CharacterBase if (valid_wielder != null and valid_wielder is CharacterBase) else null
+	var wc_vr_v: Variant = wc.get("vr_rig") if wc != null else null
+	var is_vr := vr_physical_mode or (is_instance_valid(wc_vr_v) and XRManager.is_vr_active())
 	var is_unblock := is_unblockable_swing() or (kind == "unblockable")
 
 	# 1. Fallen Order Precision Evade check BEFORE landing unblockable or melee damage (also respects i-frames!)
 	if target.has_method("try_trigger_precision_evade"):
-		if bool(target.call("try_trigger_precision_evade", pos, wielder)):
+		if bool(target.call("try_trigger_precision_evade", pos, valid_wielder)):
 			return false
 	if target.invulnerable_timer > 0.0:
 		return false
@@ -2320,13 +2342,13 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	var melee_res := "none"
 	var used_new_parry_api := false
 	var defender_vr_v: Variant = target.get("vr_rig") if ("vr_rig" in target) else null
-	var defender_is_vr: bool = (defender_vr_v is Object and is_instance_valid(defender_vr_v))
+	var defender_is_vr: bool = is_instance_valid(defender_vr_v)
 	if kind != "stab":
 		if target.has_method("try_parry_or_block_melee"):
 			used_new_parry_api = true
-			melee_res = str(target.call("try_parry_or_block_melee", wielder, eff_damage, full_kb, true, is_unblock))
+			melee_res = str(target.call("try_parry_or_block_melee", valid_wielder, eff_damage, full_kb, true, is_unblock))
 		elif not is_unblock and target.has_method("try_block_melee"):
-			melee_res = str(target.call("try_block_melee", wielder, eff_damage, full_kb))
+			melee_res = str(target.call("try_block_melee", valid_wielder, eff_damage, full_kb))
 
 	if melee_res == "parry" or melee_res == "perfect":
 		var was_thrown: bool = _thrown_active
@@ -2391,7 +2413,7 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 			var bsfx := AudioManager.pick_saber_clash_sfx() if AudioManager.has_method("pick_saber_clash_sfx") else "saber_hit"
 			AudioManager.play_3d(bsfx, pos, -2.0, 0.06)
 			if target.has_method("apply_posture_damage"):
-				target.call("apply_posture_damage", _swing_posture_damage, wielder, pos)
+				target.call("apply_posture_damage", _swing_posture_damage, valid_wielder, pos)
 		if wc != null and is_instance_valid(wc) and not was_thrown:
 			if not is_vr and _is_local_combatant(wc):
 				wc.trigger_hitstop(0.036, -kb_dir)
@@ -2421,8 +2443,8 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	var was_alive := not target.is_dead
 	target.set_pending_damage_kind("saber")
 	target.set_pending_hit_context(eff_kind, slash_vec)
-	target.apply_damage(eff_damage, wielder, pos, full_kb)
-	var lethal := was_alive and target.is_dead
+	target.apply_damage(eff_damage, valid_wielder, pos, full_kb)
+	var lethal := was_alive and is_instance_valid(target) and target.is_dead
 
 	# Drive incandescent slash-ribbon impact flash & blade boost on enemy contact!
 	_trail_impact_flash = 1.0
@@ -2430,12 +2452,12 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 	_trigger_emissive_boost(1.75 if lethal else 1.45, 0.10)
 
 	# v1.24.0 Exact-Plane Lightsaber Dismemberment along real VR or Non-VR slash plane (toggleable in Settings)
-	if lethal and eff_kind != "stab" and GameConfig.dismemberment_enabled:
+	if lethal and eff_kind != "stab" and GameConfig.dismemberment_enabled and is_instance_valid(target):
 		var cut_norm: Vector3 = DismembermentSystem.compute_slash_plane(get_blade_base(), get_blade_tip(), slash_vec, eff_kind)
 		DismembermentSystem.try_dismember(target, pos, cut_norm, slash_vec, blade_color, false)
 
 	# Stamp a glowing molten lightsaber slash scar directly onto the Clone's live armor bone!
-	if VfxManager.has_method("spawn_armor_scorch_mark"):
+	if VfxManager.has_method("spawn_armor_scorch_mark") and is_instance_valid(target):
 		VfxManager.spawn_armor_scorch_mark(target, pos, blade_color, slash_vec, eff_kind)
 	if VfxManager.has_method("spawn_saber_impact_burst"):
 		VfxManager.spawn_saber_impact_burst(pos, blade_color, slash_vec, kb_dir, eff_kind, lethal)
@@ -2467,10 +2489,10 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 		# Remote / Thrown Hitstop Fix: NEVER freeze the thrower when a thrown boomerang saber connects afar,
 		# and NEVER freeze remote networked peer actors!
 		var stop_sec := LETHAL_IMPACT_HITSTOP if lethal else (HEAVY_IMPACT_HITSTOP if is_heavy_tier else LIGHT_HITSTOP)
-		if wc != null:
+		if wc != null and is_instance_valid(wc):
 			if not _thrown_active and _is_local_combatant(wc):
 				wc.trigger_hitstop(stop_sec)
-			if wc.camera_rig != null:
+			if wc.camera_rig != null and is_instance_valid(wc.camera_rig):
 				if _thrown_active:
 					wc.camera_rig.add_shake(0.16 if lethal else 0.10)
 				else:
@@ -2519,7 +2541,7 @@ func _begin_clash_lockup(mid_pos: Vector3, other_saber: Lightsaber) -> void:
 		if not _scrape_player.playing:
 			_scrape_player.play()
 	# v1.30.0 G4/A4: Golden-white Cinema Combat FX pulse on dramatic lightsaber clash lockup!
-	if is_inside_tree() and wielder is CharacterBase and (wielder as CharacterBase).is_player_controlled:
+	if is_inside_tree() and is_instance_valid(wielder) and wielder is CharacterBase and (wielder as CharacterBase).is_player_controlled:
 		var lvl_cl := get_tree().get_first_node_in_group("temple_level")
 		if lvl_cl != null:
 			var hud_cl := lvl_cl.get_node_or_null("HUD")
@@ -2557,7 +2579,8 @@ func _tick_clash_lockup(delta: float) -> void:
 		var cr := da.cross(db)
 		if cr.length_squared() > 0.005:
 			tangent = cr.normalized()
-		other_char = _clash_lockup_other.wielder as CharacterBase
+		var ow: Variant = _clash_lockup_other.wielder
+		other_char = ow as CharacterBase if (is_instance_valid(ow) and ow is CharacterBase) else null
 	# Update live incandescent plasma intersection flare & light
 	if _clash_flare_owner and _clash_flare_root != null and is_instance_valid(_clash_flare_root) and _clash_flare_root.is_inside_tree():
 		var ratio := get_clash_lockup_ratio()
@@ -2570,7 +2593,7 @@ func _tick_clash_lockup(delta: float) -> void:
 		if _clash_flare_light != null:
 			_clash_flare_light.light_energy = (3.8 + 4.4 * ratio) * pulse
 	# Keep duelists steadily locked near ~1.35 m without sliding apart until lockup breaks
-	var wc := wielder as CharacterBase
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
 	if wc != null and is_instance_valid(wc) and not wc.is_dead and _clash_lockup_t > 0.0:
 		wc.velocity.x = lerpf(wc.velocity.x, 0.0, 1.0 - exp(-14.0 * delta))
 		wc.velocity.z = lerpf(wc.velocity.z, 0.0, 1.0 - exp(-14.0 * delta))
@@ -2659,7 +2682,7 @@ func launch_throw(origin_world: Vector3, aim_dir: Vector3, max_range: float = TH
 
 
 func _find_throw_homing_target(origin_world: Vector3, aim_dir: Vector3, max_range: float) -> Node3D:
-	var wc := wielder as CharacterBase
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
 	if wc == null or not is_inside_tree():
 		return null
 	# Prioritize locked combat target if CameraRig holds one cleanly
@@ -2669,7 +2692,7 @@ func _find_throw_homing_target(origin_world: Vector3, aim_dir: Vector3, max_rang
 			lt = wc.camera_rig.call("get_lock_target")
 		elif "lock_target" in wc.camera_rig:
 			lt = wc.camera_rig.get("lock_target")
-		if lt is CharacterBase and is_instance_valid(lt) and not (lt as CharacterBase).is_dead and (lt as CharacterBase).team != wc.team:
+		if is_instance_valid(lt) and lt is CharacterBase and not (lt as CharacterBase).is_dead and (lt as CharacterBase).team != wc.team:
 			var ltc := lt as CharacterBase
 			if ltc.get_chest_position().distance_to(origin_world) <= max_range + 3.0:
 				return ltc
@@ -2677,9 +2700,11 @@ func _find_throw_homing_target(origin_world: Vector3, aim_dir: Vector3, max_rang
 	var best_score := -INF
 	var cos_cone := cos(deg_to_rad(THROW_HOMING_CONE_DEG))
 	var max_r2 := (max_range + 2.0) * (max_range + 2.0)
-	for n in get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == wc or c.is_dead or c.team == wc.team:
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == wc or c.is_dead or c.team == wc.team:
 			continue
 		var to := c.get_chest_position() - origin_world
 		var d2 := to.length_squared()
@@ -2728,8 +2753,8 @@ func cancel_throw_immediate() -> void:
 
 func _tick_thrown_flight(delta: float) -> void:
 	_thrown_elapsed += delta
-	var wc := wielder as CharacterBase
-	if wc == null or not is_instance_valid(wc) or wc.is_dead or _thrown_elapsed > 4.2:
+	var wc: CharacterBase = wielder as CharacterBase if (is_instance_valid(wielder) and wielder is CharacterBase) else null
+	if wc == null or wc.is_dead or _thrown_elapsed > 4.2:
 		_finish_throw(true)
 		return
 	var hand_pos := _get_throw_return_target()
@@ -2781,7 +2806,9 @@ func _tick_thrown_flight(delta: float) -> void:
 					var hn: Vector3 = hit["normal"]
 					global_position = hp + hn * 0.28
 					VfxManager.spawn_spark_burst(hp, Color(1.0, 0.85, 0.45), 14, hn, 55.0)
-					_stamp_world_scorch_trail(hp, hn, hit.get("collider", null) as Node3D)
+					var hit_col_raw: Variant = hit.get("collider", null)
+					var hit_col_3d: Node3D = hit_col_raw as Node3D if (is_instance_valid(hit_col_raw) and hit_col_raw is Node3D) else null
+					_stamp_world_scorch_trail(hp, hn, hit_col_3d)
 					AudioManager.play_3d("saber_hit", hp, -3.5, 0.08)
 					_begin_throw_return(global_position, hand_pos)
 				else:
@@ -2835,13 +2862,16 @@ func _tick_thrown_flight(delta: float) -> void:
 
 
 func _check_thrown_hits(wc: CharacterBase) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not is_instance_valid(wc):
 		return
+	var valid_wielder: Node3D = wielder if is_instance_valid(wielder) else null
 	var r2 := (THROW_HIT_RADIUS + CharacterBase.CAPSULE_RADIUS) * (THROW_HIT_RADIUS + CharacterBase.CAPSULE_RADIUS)
 	var center := global_position
-	for n in get_tree().get_nodes_in_group("character"):
-		var c := n as CharacterBase
-		if c == null or c == wc or c.is_dead or c.team == wc.team:
+	for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n) or not (raw_n is CharacterBase):
+			continue
+		var c := raw_n as CharacterBase
+		if c == wc or c.is_dead or c.team == wc.team:
 			continue
 		var cid := c.get_instance_id()
 		if _thrown_hit_ids.has(cid):
@@ -2850,10 +2880,10 @@ func _check_thrown_hits(wc: CharacterBase) -> void:
 		if chest.distance_squared_to(center) <= r2:
 			_thrown_hit_ids[cid] = true
 			strike_target(c, THROW_DAMAGE, chest, "heavy", 5.2)
-	for pn in get_tree().get_nodes_in_group("physics_prop"):
-		var prop := pn as PhysicsProp
-		if prop == null or not is_instance_valid(prop):
+	for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+		if not is_instance_valid(raw_pn) or not (raw_pn is PhysicsProp):
 			continue
+		var prop := raw_pn as PhysicsProp
 		var pid := prop.get_instance_id()
 		if _thrown_hit_ids.has(pid):
 			continue
@@ -2865,33 +2895,40 @@ func _check_thrown_hits(wc: CharacterBase) -> void:
 			else:
 				prop.apply_impulse(push * prop.mass * 4.0 + Vector3.UP * prop.mass * 1.5)
 	# v1.28.0 M3: Thrown spinning lightsaber slices hanging Temple chandeliers & cuts closed blast doors!
-	for ch in get_tree().get_nodes_in_group("temple_chandelier"):
-		var ch_node := ch as Node3D
-		if ch_node == null or not is_instance_valid(ch_node) or not ch_node.has_method("is_hanging") or not bool(ch_node.call("is_hanging")):
+	for raw_ch: Variant in get_tree().get_nodes_in_group("temple_chandelier"):
+		if not is_instance_valid(raw_ch) or not (raw_ch is Node3D):
+			continue
+		var ch_node := raw_ch as Node3D
+		if not ch_node.has_method("is_hanging") or not bool(ch_node.call("is_hanging")):
 			continue
 		if ch_node.global_position.distance_squared_to(center) <= 12.25:
-			ch_node.call("trigger_drop", wielder)
-	for bd in get_tree().get_nodes_in_group("temple_blast_door"):
-		var bd_node := bd as Node3D
-		if bd_node == null or not is_instance_valid(bd_node) or not bd_node.has_method("apply_saber_cut"):
+			ch_node.call("trigger_drop", valid_wielder)
+	for raw_bd: Variant in get_tree().get_nodes_in_group("temple_blast_door"):
+		if not is_instance_valid(raw_bd) or not (raw_bd is Node3D):
+			continue
+		var bd_node := raw_bd as Node3D
+		if not bd_node.has_method("apply_saber_cut"):
 			continue
 		var bid := bd_node.get_instance_id()
 		if not _thrown_hit_ids.has(bid) and (bd_node.global_position + Vector3.UP * 1.8).distance_squared_to(center) <= 6.25:
 			_thrown_hit_ids[bid] = true
-			bd_node.call("apply_saber_cut", THROW_DAMAGE, center, wielder)
-	for lm in get_tree().get_nodes_in_group("temple_holo_landmark"):
-		var lm_node := lm as Node3D
-		if lm_node == null or not is_instance_valid(lm_node) or not lm_node.has_method("trigger_saber_glitch"):
+			bd_node.call("apply_saber_cut", THROW_DAMAGE, center, valid_wielder)
+	for raw_lm: Variant in get_tree().get_nodes_in_group("temple_holo_landmark"):
+		if not is_instance_valid(raw_lm) or not (raw_lm is Node3D):
+			continue
+		var lm_node := raw_lm as Node3D
+		if not lm_node.has_method("trigger_saber_glitch"):
 			continue
 		var lid := lm_node.get_instance_id()
 		if not _thrown_hit_ids.has(lid) and (lm_node.global_position + Vector3.UP * 1.6).distance_squared_to(center) <= 5.25:
 			_thrown_hit_ids[lid] = true
-			lm_node.call("trigger_saber_glitch", center, wielder)
+			lm_node.call("trigger_saber_glitch", center, valid_wielder)
 
 
 func _get_throw_return_target() -> Vector3:
-	var par := get_parent() as Node3D
-	if par != null and is_instance_valid(par) and par.is_inside_tree():
+	var par_raw: Node = get_parent()
+	var par: Node3D = par_raw as Node3D if (is_instance_valid(par_raw) and par_raw is Node3D) else null
+	if par != null and par.is_inside_tree():
 		return par.global_position
 	if wielder != null and is_instance_valid(wielder):
 		return wielder.global_position + Vector3.UP * 1.25
@@ -3167,8 +3204,8 @@ static func closest_points_segments(p1: Vector3, q1: Vector3, p2: Vector3, q2: V
 func _relative_transform(ancestor: Node, node: Node) -> Transform3D:
 	var xf := Transform3D.IDENTITY
 	var n: Node = node
-	while n != null and n != ancestor:
-		var n3 := n as Node3D
+	while n != null and is_instance_valid(n) and n != ancestor:
+		var n3: Node3D = n as Node3D if n is Node3D else null
 		if n3 != null:
 			xf = n3.transform * xf
 		n = n.get_parent()
@@ -3177,13 +3214,18 @@ func _relative_transform(ancestor: Node, node: Node) -> Transform3D:
 
 func _estimate_aabb(node: Node, xf: Transform3D) -> AABB:
 	var result := AABB()
+	if not is_instance_valid(node):
+		return result
 	var has := false
-	var mi := node as MeshInstance3D
+	var mi: MeshInstance3D = node as MeshInstance3D if node is MeshInstance3D else null
 	if mi != null and mi.mesh != null:
 		result = xf * mi.mesh.get_aabb()
 		has = true
-	for child in node.get_children():
-		var c3 := child as Node3D
+	for raw_child: Variant in node.get_children():
+		if not is_instance_valid(raw_child) or not (raw_child is Node):
+			continue
+		var child := raw_child as Node
+		var c3: Node3D = child as Node3D if child is Node3D else null
 		var child_xf := xf * c3.transform if c3 != null else xf
 		var sub := _estimate_aabb(child, child_xf)
 		if sub.size.length() > 0.0:

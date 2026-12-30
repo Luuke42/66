@@ -306,8 +306,9 @@ static func is_near_helmet_temple(head_pos: Vector3, off_hand_pos: Vector3) -> b
 func _build_diegetic_heat_gauge() -> void:
 	if trooper == null or not is_instance_valid(trooper):
 		return
-	var pivot: Node3D = trooper.get("_weapon_pivot") as Node3D if "_weapon_pivot" in trooper else null
-	if pivot == null or not is_instance_valid(pivot):
+	var pivot_raw: Variant = trooper.get("_weapon_pivot") if "_weapon_pivot" in trooper else null
+	var pivot: Node3D = pivot_raw as Node3D if is_instance_valid(pivot_raw) else null
+	if pivot == null:
 		return
 	if _gauge_root != null and is_instance_valid(_gauge_root):
 		return
@@ -612,7 +613,7 @@ func _update_diegetic_gauge(delta: float = 0.016) -> void:
 			var hot_t: float = clampf((heat_v - 0.45) / 0.55, 0.0, 1.0)
 			_vent_glow_mat.albedo_color = Color(0.08, 0.04, 0.03, 1.0).lerp(Color(1.0, 0.38, 0.08, 1.0), hot_t)
 
-	if _gauge_fill != null and _gauge_fill_mat != null:
+	if is_instance_valid(_gauge_fill) and _gauge_fill_mat != null:
 		var ratio: float = sup_ratio if sup_ratio > 0.001 else (prog if overheated else heat_v)
 		var w_scale: float = maxf(ratio, 0.001)
 		_gauge_fill.visible = ratio > 0.01
@@ -629,11 +630,11 @@ func _update_diegetic_gauge(delta: float = 0.016) -> void:
 		else:
 			_gauge_fill_mat.albedo_color = Color(0.24, 0.84, 1.0, 1.0)
 
-	if _gauge_blue_zone != null:
+	if is_instance_valid(_gauge_blue_zone):
 		_gauge_blue_zone.visible = overheated and not failed
-	if _gauge_gold_zone != null:
+	if is_instance_valid(_gauge_gold_zone):
 		_gauge_gold_zone.visible = overheated and not failed
-	if _gauge_needle != null and _gauge_needle_mat != null:
+	if is_instance_valid(_gauge_needle) and _gauge_needle_mat != null:
 		_gauge_needle.visible = overheated
 		_gauge_needle.position.x = -0.037 + prog * 0.074
 		var in_gold: bool = overheated and (not failed) and prog >= TrooperController.COOL_GOLD_MIN and prog <= TrooperController.COOL_GOLD_MAX
@@ -799,8 +800,8 @@ func _clear_held_detonator() -> void:
 func _release_held_detonator() -> void:
 	if not _holding_detonator:
 		return
-	var origin := _detonator_vis.global_position if (_detonator_vis != null and is_instance_valid(_detonator_vis) and _detonator_vis.is_inside_tree()) else off_ctrl.global_position
-	var ob := xr_origin.global_basis if xr_origin != null else Basis.IDENTITY
+	var origin := _detonator_vis.global_position if (is_instance_valid(_detonator_vis) and _detonator_vis.is_inside_tree()) else (off_ctrl.global_position if is_instance_valid(off_ctrl) else Vector3.ZERO)
+	var ob := xr_origin.global_basis if is_instance_valid(xr_origin) else Basis.IDENTITY
 	var peak_vel_local := compute_off_throw_velocity()
 	var peak_vel_world := ob * peak_vel_local
 	var throw_spd := peak_vel_world.length()
@@ -818,10 +819,10 @@ func _release_held_detonator() -> void:
 	if throw_spd >= THROW_MIN_RELEASE_SPEED:
 		launch_vel = (peak_vel_world * THROW_VELOCITY_SCALE + Vector3.UP * 1.4).limit_length(THROW_MAX_SPEED) + trooper.velocity * 0.25
 	else:
-		var fwd := (-xr_cam.global_basis.z).normalized() if (xr_cam != null and xr_cam.is_inside_tree()) else trooper.get_facing_direction()
+		var fwd := (-xr_cam.global_basis.z).normalized() if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else trooper.get_facing_direction()
 		launch_vel = (fwd + Vector3.UP * 0.24).normalized() * 11.5 + trooper.velocity * 0.25
 	var det := trooper.throw_thermal_detonator_physical(origin, launch_vel)
-	if det != null:
+	if is_instance_valid(det):
 		XRManager.trigger_haptic(off_side, 0.62, 0.09, 175.0)
 
 
@@ -831,7 +832,7 @@ func force_showcase_held_detonator(armed: bool = true) -> void:
 		_detonator_armed = true
 		if _detonator_led_mat != null:
 			_detonator_led_mat.albedo_color = Color(1.0, 0.12, 0.06, 1.0)
-		if _detonator_light != null:
+		if is_instance_valid(_detonator_light):
 			_detonator_light.visible = true
 			_detonator_light.light_energy = 1.6
 
@@ -848,7 +849,7 @@ func _physics_process(delta: float) -> void:
 	if trooper == null or not is_instance_valid(trooper):
 		return
 	_update_diegetic_gauge(delta)
-	if trooper.is_dead or _input_blocked() or dom_ctrl == null or off_ctrl == null:
+	if trooper.is_dead or _input_blocked() or not is_instance_valid(dom_ctrl) or not is_instance_valid(off_ctrl):
 		if _holding_detonator:
 			_clear_held_detonator()
 		return
@@ -861,9 +862,9 @@ func _physics_process(delta: float) -> void:
 	_holster_swap_cd = maxf(0.0, _holster_swap_cd - delta)
 	_temple_scan_cd = maxf(0.0, _temple_scan_cd - delta)
 
-	var dom_loc: Vector3 = xr_origin.to_local(dom_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else dom_ctrl.position
-	var off_loc: Vector3 = xr_origin.to_local(off_ctrl.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else off_ctrl.position
-	var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var dom_loc: Vector3 = xr_origin.to_local(dom_ctrl.global_position) if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else dom_ctrl.position
+	var off_loc: Vector3 = xr_origin.to_local(off_ctrl.global_position) if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else off_ctrl.position
+	var ob: Basis = xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	var dom_vel_local_raw: Vector3 = Vector3.ZERO
 	var dom_vel_world: Vector3 = Vector3.ZERO
 	var off_vel_world: Vector3 = Vector3.ZERO
@@ -887,9 +888,9 @@ func _physics_process(delta: float) -> void:
 	var off_trig: bool = GameConfig.is_vr_action_down("vr_grenade_arm", all_l, all_r, dom_side, TRIGGER_THRESHOLD)
 
 	var dom_sign := 1.0 if dom_side == "right" else -1.0
-	var head_pos := xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else trooper.global_position + Vector3.UP * 1.62
-	var head_fwd := (-xr_cam.global_basis.z) if (xr_cam != null and xr_cam.is_inside_tree()) else trooper.get_facing_direction()
-	var head_right := xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else head_fwd.cross(Vector3.UP).normalized()
+	var head_pos := xr_cam.global_position if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else trooper.global_position + Vector3.UP * 1.62
+	var head_fwd := (-xr_cam.global_basis.z) if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else trooper.get_facing_direction()
+	var head_right := xr_cam.global_basis.x if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else head_fwd.cross(Vector3.UP).normalized()
 
 	# 1. Physical Thermal Detonator Grab / Arm / Real-Velocity Throw
 	if _holding_detonator:
@@ -901,7 +902,7 @@ func _physics_process(delta: float) -> void:
 			var blink_on := fmod(_detonator_arm_clock, 0.24) < 0.12
 			if _detonator_led_mat != null:
 				_detonator_led_mat.albedo_color = Color(1.0, 0.12, 0.06, 1.0) if blink_on else Color(0.24, 0.04, 0.03, 1.0)
-			if _detonator_light != null:
+			if is_instance_valid(_detonator_light):
 				_detonator_light.visible = blink_on
 				_detonator_light.light_energy = 1.6 if blink_on else 0.0
 			if _detonator_tick_cd <= 0.0:
@@ -943,7 +944,7 @@ func _physics_process(delta: float) -> void:
 		var from_forend: bool = false
 		if not trooper.is_using_pistol() and "_weapon_pivot" in trooper:
 			var w_piv: Variant = trooper.get("_weapon_pivot")
-			if w_piv is Node3D and is_instance_valid(w_piv) and (w_piv as Node3D).is_inside_tree():
+			if is_instance_valid(w_piv) and w_piv is Node3D and (w_piv as Node3D).is_inside_tree():
 				if (w_piv as Node3D).to_local(slap_hand_pos).z < -0.19:
 					from_forend = true
 		if _vent_slap_cd <= 0.0 and not from_forend and evaluate_vent_slap(slap_hand_pos, _get_vent_world_pos(), rel_slap_vel, hot_for_slap, is_2h, off_grip, slap_grace):
@@ -1049,11 +1050,12 @@ func _get_vent_world_pos() -> Vector3:
 		return _vent_shroud_pivot.global_position
 	if _gauge_root != null and is_instance_valid(_gauge_root) and _gauge_root.is_inside_tree():
 		return _gauge_root.global_position
-	var pivot: Node3D = trooper.get("_weapon_pivot") as Node3D if (trooper != null and "_weapon_pivot" in trooper) else null
-	if pivot != null and is_instance_valid(pivot) and pivot.is_inside_tree():
+	var pivot_raw: Variant = trooper.get("_weapon_pivot") if (is_instance_valid(trooper) and "_weapon_pivot" in trooper) else null
+	var pivot: Node3D = pivot_raw as Node3D if is_instance_valid(pivot_raw) else null
+	if pivot != null and pivot.is_inside_tree():
 		var off: Vector3 = Vector3(0.0, 0.10, -0.10) if trooper.is_using_pistol() else Vector3(0.0, 0.12, -0.18)
 		return pivot.global_transform * off
-	return dom_ctrl.global_position if dom_ctrl != null else Vector3.ZERO
+	return dom_ctrl.global_position if is_instance_valid(dom_ctrl) else Vector3.ZERO
 
 
 func _record_dom_vel_sample(vel_local: Vector3, t: float) -> void:
@@ -1123,8 +1125,11 @@ func compute_off_throw_velocity() -> Vector3:
 
 
 static func _mark_fpv_no_shadow(node: Node) -> void:
+	if not is_instance_valid(node):
+		return
 	node.add_to_group("fpv_visible")
 	if node is GeometryInstance3D:
 		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for ch in node.get_children():
-		_mark_fpv_no_shadow(ch)
+	for raw_ch: Variant in node.get_children():
+		if is_instance_valid(raw_ch) and raw_ch is Node:
+			_mark_fpv_no_shadow(raw_ch as Node)

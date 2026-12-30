@@ -85,7 +85,7 @@ var _vfx_hl_crush: float = -1.0
 var _fallback_rim_shader: Shader = null
 var _fallback_rim_mat: ShaderMaterial = null
 var _fallback_rim_target: Node3D = null
-var _fallback_rim_meshes: Array[MeshInstance3D] = []
+var _fallback_rim_meshes: Array = []
 
 var _grip_held_prev: bool = false
 var _trigger_held_prev: bool = false
@@ -120,9 +120,9 @@ var _crush_loop_player: AudioStreamPlayer3D = null
 
 func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, origin: XROrigin3D, grip_c: XRController3D = null, side: String = "left", vis: VRHandVisual = null, dom_aim_c: XRController3D = null) -> void:
 	jedi = jedi_node
-	force = jedi_node.force if jedi_node != null else null
+	force = jedi_node.force if is_instance_valid(jedi_node) else null
 	left_ctrl = left_c
-	left_grip_ctrl = grip_c if grip_c != null else left_c
+	left_grip_ctrl = grip_c if is_instance_valid(grip_c) else left_c
 	hand_side = side
 	_dom_side = "right" if side == "left" else "left"
 	_all_left_ctrl = left_c if side == "left" else dom_aim_c
@@ -133,9 +133,9 @@ func setup(jedi_node: JediController, left_c: XRController3D, cam: XRCamera3D, o
 	_reset_crush_state()
 	_build_halo()
 	_build_tether()
-	if left_ctrl != null and not left_ctrl.button_pressed.is_connected(_on_left_button_pressed):
+	if is_instance_valid(left_ctrl) and not left_ctrl.button_pressed.is_connected(_on_left_button_pressed):
 		left_ctrl.button_pressed.connect(_on_left_button_pressed)
-	if dom_aim_c != null and not dom_aim_c.button_pressed.is_connected(_on_dom_button_pressed):
+	if is_instance_valid(dom_aim_c) and not dom_aim_c.button_pressed.is_connected(_on_dom_button_pressed):
 		dom_aim_c.button_pressed.connect(_on_dom_button_pressed)
 
 
@@ -212,7 +212,7 @@ func _build_tether() -> void:
 		var arc_scr := load(FORCE_TETHER_ARC_PATH) as Script
 		if arc_scr != null:
 			var inst: Variant = arc_scr.new()
-			if inst is Node3D:
+			if is_instance_valid(inst) and inst is Node3D:
 				_tether_arc = inst as Node3D
 				_tether_arc.name = "SynapseForceTetherArc"
 				add_child(_tether_arc)
@@ -273,7 +273,7 @@ func _on_dom_button_pressed(btn_name: String) -> void:
 
 
 func _handle_pull_button(side: String, btn_name: String) -> void:
-	if _input_blocked() or jedi == null or jedi.is_dead or force == null:
+	if _input_blocked() or not is_instance_valid(jedi) or jedi.is_dead or not is_instance_valid(force):
 		return
 	if not GameConfig.matches_vr_button("vr_force_pull", side, btn_name, _dom_side):
 		return
@@ -282,9 +282,10 @@ func _handle_pull_button(side: String, btn_name: String) -> void:
 	# WYSIWYG Pull Lock: pull the exact target currently highlighted in front of the player!
 	var pull_target: Node3D = highlighted_target if _is_valid_tk_target(highlighted_target, eye_origin) else _select_vr_target_now()
 	var pulled: Node3D = null
-	if pull_target != null:
+	if is_instance_valid(pull_target):
 		if force.has_method("pull_execute_target"):
-			pulled = force.call("pull_execute_target", pull_target, aim) as Node3D
+			var pulled_raw: Variant = force.call("pull_execute_target", pull_target, aim)
+			pulled = pulled_raw as Node3D if is_instance_valid(pulled_raw) else null
 		else:
 			var chest: Vector3 = jedi.get_chest_position()
 			var t_pt: Vector3 = _get_target_center(pull_target)
@@ -292,15 +293,15 @@ func _handle_pull_button(side: String, btn_name: String) -> void:
 			pulled = force.pull_execute(exact_dir)
 	else:
 		pulled = force.pull_execute(aim)
-	if pulled != null:
+	if is_instance_valid(pulled):
 		_trigger_sub_bass_haptic(hand_side, 0.58, 0.14, 72.0)
 
 
 func _is_near_pommel_or_two_handed() -> bool:
-	if saber_handler != null and saber_handler.is_two_handed:
+	if is_instance_valid(saber_handler) and saber_handler.is_two_handed:
 		return true
-	var probe_ctrl: XRController3D = left_grip_ctrl if left_grip_ctrl != null else left_ctrl
-	if jedi != null and jedi.lightsaber != null and probe_ctrl != null and is_instance_valid(jedi.lightsaber):
+	var probe_ctrl: XRController3D = left_grip_ctrl if is_instance_valid(left_grip_ctrl) else left_ctrl
+	if is_instance_valid(jedi) and is_instance_valid(jedi.lightsaber) and is_instance_valid(probe_ctrl):
 		var pommel_pos: Vector3 = jedi.lightsaber.global_position - jedi.lightsaber.global_basis.y * 0.12
 		if probe_ctrl.global_position.distance_to(pommel_pos) <= VRLightsaberHandler.TWO_HAND_GRAB_RADIUS + POMMEL_EXCLUSION_PAD:
 			return true
@@ -316,12 +317,12 @@ func _get_eye_origin() -> Vector3:
 
 
 func _get_gaze_dir() -> Vector3:
-	var head_f: Vector3 = (-xr_cam.global_basis.z).normalized() if (xr_cam != null and is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else (jedi.get_facing_direction() if jedi != null else Vector3.FORWARD)
+	var head_f: Vector3 = (-xr_cam.global_basis.z).normalized() if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else (jedi.get_facing_direction() if is_instance_valid(jedi) else Vector3.FORWARD)
 	# Optional OpenXR eye-gaze tracker blend (75% eye gaze + 25% head forward) when supported by HMD
 	var eye_tracker: XRPositionalTracker = XRServer.get_tracker(&"/user/eyes_ext") as XRPositionalTracker
 	if eye_tracker != null:
 		var eye_pose: XRPose = eye_tracker.get_pose(&"default")
-		if eye_pose != null and eye_pose.has_tracking_data and xr_origin != null and xr_origin.is_inside_tree():
+		if eye_pose != null and eye_pose.has_tracking_data and is_instance_valid(xr_origin) and xr_origin.is_inside_tree():
 			var eye_f: Vector3 = (xr_origin.global_basis * (-eye_pose.transform.basis.z)).normalized()
 			if eye_f.length_squared() > 0.01 and eye_f.dot(head_f) > 0.25:
 				return (eye_f * 0.75 + head_f * 0.25).normalized()
@@ -333,7 +334,7 @@ func _get_palm_world_pos() -> Vector3:
 		return hand_vis.call("get_palm_socket_world_pos") as Vector3
 	if left_ctrl != null and is_instance_valid(left_ctrl) and left_ctrl.is_inside_tree():
 		return left_ctrl.global_position
-	return jedi.get_chest_position() if jedi != null else Vector3.ZERO
+	return jedi.get_chest_position() if is_instance_valid(jedi) else Vector3.ZERO
 
 
 func _get_palm_forward_world() -> Vector3:
@@ -357,6 +358,8 @@ static func compute_dynamic_hand_weight(eye_pos: Vector3, hand_pos: Vector3, gaz
 
 
 func _get_target_center(target: Node3D) -> Vector3:
+	if not is_instance_valid(target):
+		return Vector3.ZERO
 	if target is CharacterBase:
 		return (target as CharacterBase).get_chest_position()
 	return target.global_position
@@ -365,26 +368,30 @@ func _get_target_center(target: Node3D) -> Vector3:
 func _has_los(from_pos: Vector3, target: Node3D) -> bool:
 	if target == null or not is_instance_valid(target) or not target.is_inside_tree():
 		return false
-	if force != null and force.has_method("has_line_of_sight_to"):
+	if is_instance_valid(force) and force.has_method("has_line_of_sight_to"):
 		return force.call("has_line_of_sight_to", from_pos, target) == true
 	var world := get_world_3d()
 	if world == null or world.direct_space_state == null:
 		return true
 	var excl: Array[RID] = []
-	if jedi != null:
+	if is_instance_valid(jedi):
 		excl.append(jedi.get_rid())
 	var q := PhysicsRayQueryParameters3D.create(from_pos, _get_target_center(target), ForceSystem.LOS_MASK, excl)
 	q.collide_with_areas = false
 	var hit: Dictionary = world.direct_space_state.intersect_ray(q)
-	return hit.is_empty() or hit.get("collider", null) == target
+	if hit.is_empty():
+		return true
+	var hit_col: Variant = hit.get("collider", null)
+	return is_instance_valid(hit_col) and hit_col == target
 
 
 func _is_valid_tk_target(target: Node3D, eye_origin: Vector3) -> bool:
 	if target == null or not is_instance_valid(target) or not target.is_inside_tree():
 		return false
+	var jedi_valid: bool = is_instance_valid(jedi)
 	if target is CharacterBase:
 		var c := target as CharacterBase
-		if c == jedi or c.is_dead or (jedi != null and c.team == jedi.team):
+		if c == jedi or c.is_dead or (jedi_valid and c.team == jedi.team):
 			return false
 		if (c.is_force_grabbed or c.is_force_held) and c.force_holder != jedi:
 			return false
@@ -403,33 +410,44 @@ func _is_valid_tk_target(target: Node3D, eye_origin: Vector3) -> bool:
 
 
 func _find_vr_target_fallback(eye_origin: Vector3, gaze_dir: Vector3, hand_origin: Vector3, hand_dir: Vector3, hand_weight: float, max_range: float) -> Node3D:
-	if jedi == null or not is_inside_tree():
+	if not is_instance_valid(jedi) or not is_inside_tree():
 		return null
 	var tree := get_tree()
 	if tree == null:
 		return null
-	var candidates: Array[Node3D] = []
-	for n in tree.get_nodes_in_group("trooper"):
-		var c := n as CharacterBase
+	var candidates: Array = []
+	for raw_n: Variant in tree.get_nodes_in_group("trooper"):
+		if not is_instance_valid(raw_n):
+			continue
+		var c := raw_n as CharacterBase
 		if c == null or c == jedi or c.is_dead or c.team == jedi.team:
 			continue
 		if (c.is_force_grabbed or c.is_force_held) and c.force_holder != jedi:
 			continue
 		candidates.append(c)
-	for pn in tree.get_nodes_in_group("physics_prop"):
-		var p := pn as PhysicsProp
+	for raw_pn: Variant in tree.get_nodes_in_group("physics_prop"):
+		if not is_instance_valid(raw_pn):
+			continue
+		var p := raw_pn as PhysicsProp
 		if p == null or not p.is_force_throwable or p.is_force_grabbed or p.is_shattered:
 			continue
 		candidates.append(p)
-	for dn in tree.get_nodes_in_group("thermal_detonators"):
-		var det := dn as ThermalDetonator
-		if det == null or not is_instance_valid(det) or det.is_force_grabbed or det.team == jedi.team:
+	for raw_dn: Variant in tree.get_nodes_in_group("thermal_detonators"):
+		if not is_instance_valid(raw_dn):
+			continue
+		var det := raw_dn as ThermalDetonator
+		if det == null or det.is_force_grabbed or det.team == jedi.team:
 			continue
 		candidates.append(det)
 
 	var best: Node3D = null
 	var best_score: float = INF
-	for node in candidates:
+	for raw_cand: Variant in candidates:
+		if not is_instance_valid(raw_cand):
+			continue
+		var node := raw_cand as Node3D
+		if node == null:
+			continue
 		var p_pos: Vector3 = _get_target_center(node)
 		var to_eye: Vector3 = p_pos - eye_origin
 		var d: float = to_eye.length()
@@ -466,7 +484,7 @@ func _find_vr_target_fallback(eye_origin: Vector3, gaze_dir: Vector3, hand_origi
 
 
 func _select_vr_target_now() -> Node3D:
-	if force == null or jedi == null:
+	if not is_instance_valid(force) or not is_instance_valid(jedi):
 		return null
 	var eye_origin: Vector3 = _get_eye_origin()
 	var gaze_dir: Vector3 = _get_gaze_dir()
@@ -474,9 +492,10 @@ func _select_vr_target_now() -> Node3D:
 	var hand_dir: Vector3 = _get_palm_forward_world()
 	var hw: float = compute_dynamic_hand_weight(eye_origin, hand_origin, gaze_dir, hand_dir)
 	if force.has_method("find_vr_target"):
-		return force.call("find_vr_target", eye_origin, gaze_dir, hand_origin, hand_dir, hw, TARGET_RANGE) as Node3D
+		var found_raw: Variant = force.call("find_vr_target", eye_origin, gaze_dir, hand_origin, hand_dir, hw, TARGET_RANGE)
+		return found_raw as Node3D if is_instance_valid(found_raw) else null
 	var dual: Node3D = _find_vr_target_fallback(eye_origin, gaze_dir, hand_origin, hand_dir, hw, TARGET_RANGE)
-	if dual != null:
+	if is_instance_valid(dual):
 		return dual
 	var aim: Vector3 = gaze_dir.lerp(hand_dir, hw).normalized()
 	return force.find_target(aim, TARGET_RANGE, TARGET_MIN_DOT, true, true, eye_origin)
@@ -486,8 +505,8 @@ func _select_target_with_hysteresis(aim: Vector3) -> Node3D:
 	var eye_origin: Vector3 = _get_eye_origin()
 	var fresh: Node3D = _select_vr_target_now()
 	var prev_valid: bool = _lock_keep_timer > 0.0 and _is_valid_tk_target(highlighted_target, eye_origin)
-	if fresh != null:
-		if fresh == highlighted_target:
+	if is_instance_valid(fresh):
+		if is_instance_valid(highlighted_target) and fresh == highlighted_target:
 			_lock_keep_timer = HYSTERESIS_TIME
 		elif prev_valid:
 			var prev_pt: Vector3 = _get_target_center(highlighted_target)
@@ -509,7 +528,7 @@ func _select_target_with_hysteresis(aim: Vector3) -> Node3D:
 
 
 func _physics_process(delta: float) -> void:
-	if jedi == null or not is_instance_valid(jedi) or jedi.is_dead or force == null or left_ctrl == null or _input_blocked():
+	if not is_instance_valid(jedi) or jedi.is_dead or not is_instance_valid(force) or not is_instance_valid(left_ctrl) or _input_blocked():
 		_reset_crush_state()
 		_clear_all_highlights()
 		_update_tether(null, false, delta)
@@ -527,12 +546,12 @@ func _physics_process(delta: float) -> void:
 	_repulse_cd = maxf(0.0, _repulse_cd - delta)
 
 	_record_hand_sample(_get_hand_local(), _sample_clock)
-	var ob_now: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
+	var ob_now: Basis = xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
 	var cur_hand_vel_world: Vector3 = ob_now * _compute_instant_hand_velocity()
 	var dom_vel_world: Vector3 = Vector3.ZERO
 	var dom_c_live: XRController3D = _all_right_ctrl if _dom_side == "right" else _all_left_ctrl
 	if dom_c_live != null and is_instance_valid(dom_c_live) and dom_c_live.is_inside_tree():
-		var dom_loc: Vector3 = xr_origin.to_local(dom_c_live.global_position) if (xr_origin != null and xr_origin.is_inside_tree()) else dom_c_live.position
+		var dom_loc: Vector3 = xr_origin.to_local(dom_c_live.global_position) if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else dom_c_live.position
 		if _has_prev_dom_ctrl and delta > 0.0001:
 			dom_vel_world = ob_now * ((dom_loc - _prev_dom_ctrl_local) / delta)
 		_prev_dom_ctrl_local = dom_loc
@@ -598,7 +617,7 @@ func _physics_process(delta: float) -> void:
 					if not fs_owns_mag:
 						_play_whip_throw_sfx(held.global_position)
 					_trigger_sub_bass_haptic(hand_side, 0.88, 0.14, 64.0)
-		elif grip_now and not _grip_held_prev and held != null and not _is_near_pommel_or_two_handed():
+		elif grip_now and not _grip_held_prev and is_instance_valid(held) and not _is_near_pommel_or_two_handed():
 			force.release_hold(Vector3.ZERO)
 			if begin_vr_grab(held, _get_hand_local(), aim):
 				_trigger_sub_bass_haptic(hand_side, 0.62, 0.10, 58.0)
@@ -606,12 +625,13 @@ func _physics_process(delta: float) -> void:
 		_reset_crush_state()
 		_update_tether(null, false, delta)
 		highlighted_target = _select_target_with_hysteresis(aim)
-		if highlighted_target != _prev_highlighted:
-			if highlighted_target != null:
+		var prev_hl_ref: Node3D = _prev_highlighted if is_instance_valid(_prev_highlighted) else null
+		if highlighted_target != prev_hl_ref:
+			if is_instance_valid(highlighted_target):
 				_on_target_hover_locked(highlighted_target)
 			_prev_highlighted = highlighted_target
 		_update_halo(highlighted_target, false)
-		if grip_now and not _grip_held_prev and highlighted_target != null and not _is_near_pommel_or_two_handed():
+		if grip_now and not _grip_held_prev and is_instance_valid(highlighted_target) and not _is_near_pommel_or_two_handed():
 			if begin_vr_grab(highlighted_target, _get_hand_local(), aim):
 				_trigger_sub_bass_haptic(hand_side, 0.62, 0.10, 55.0)
 		if hand_vis != null and is_instance_valid(hand_vis) and hand_vis.has_method("set_force_pose"):
@@ -620,11 +640,12 @@ func _physics_process(delta: float) -> void:
 			else:
 				hand_vis.call("set_force_pose", "none")
 	else:
-		var gt: Node3D = force.grabbed_target
+		var gt_raw: Variant = force.grabbed_target
+		var gt: Node3D = gt_raw as Node3D if is_instance_valid(gt_raw) else null
 		_grab_elapsed += delta
 		# VRAF Physical Backward-Yank Force Pull: yanking sharply toward chest right after grabbing
 		# a distant Trooper rips them straight into VR Close Force Hold (1.35 m in front of your eyes!).
-		if _grab_yank_eligible and _grab_elapsed <= PULL_YANK_WINDOW_SEC and gt is CharacterBase and is_instance_valid(gt):
+		if _grab_yank_eligible and _grab_elapsed <= PULL_YANK_WINDOW_SEC and is_instance_valid(gt) and gt is CharacterBase:
 			var head_p: Vector3 = eye_origin
 			var to_head: Vector3 = head_p - left_ctrl.global_position
 			var to_head_dir: Vector3 = to_head.normalized() if to_head.length_squared() > 0.001 else -aim
@@ -635,22 +656,23 @@ func _physics_process(delta: float) -> void:
 				force.grab_release(Vector3.ZERO, false)
 				var pulled_yank: Node3D = null
 				if force.has_method("pull_execute_target"):
-					pulled_yank = force.call("pull_execute_target", gt, aim) as Node3D
+					var pulled_yank_raw: Variant = force.call("pull_execute_target", gt, aim)
+					pulled_yank = pulled_yank_raw as Node3D if is_instance_valid(pulled_yank_raw) else null
 				else:
 					pulled_yank = force.pull_execute((gt.global_position - jedi.get_chest_position()).normalized())
-				if pulled_yank != null:
+				if is_instance_valid(pulled_yank):
 					_trigger_sub_bass_haptic(hand_side, 0.72, 0.14, 66.0)
 				_grip_held_prev = grip_now
 				_trigger_held_prev = trig_now
 				return
 
-		var ob: Basis = xr_origin.global_basis if (xr_origin != null and xr_origin.is_inside_tree()) else Basis.IDENTITY
-		var anchor_w: Vector3 = xr_origin.to_global(_anchor_target_local) if (_anchor_has_origin_local and xr_origin != null and xr_origin.is_inside_tree()) else _anchor_target_world
+		var ob: Basis = xr_origin.global_basis if (is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else Basis.IDENTITY
+		var anchor_w: Vector3 = xr_origin.to_global(_anchor_target_local) if (_anchor_has_origin_local and is_instance_valid(xr_origin) and xr_origin.is_inside_tree()) else _anchor_target_world
 		var new_target_world: Vector3 = compute_amplified_target(anchor_w, _anchor_hand_local, _get_hand_local(), ob, _anchor_amp)
 		force.set_vr_grab_world_target(new_target_world)
 
 		# VRAF Physical Wrist-Twist Force Spin
-		if gt is CharacterBase and is_instance_valid(gt) and cur_hand_ang_vel.length() >= WRIST_SPIN_MIN_RAD_S:
+		if is_instance_valid(gt) and gt is CharacterBase and cur_hand_ang_vel.length() >= WRIST_SPIN_MIN_RAD_S:
 			var spin_imp: Vector3 = (cur_hand_ang_vel * WRIST_SPIN_GAIN * delta * 6.0).limit_length(5.5)
 			(gt as CharacterBase).add_force_spin_impulse(spin_imp)
 			if _spin_rpc_cd <= 0.0 and not NetworkManager.is_authority() and jedi.is_locally_simulated():
@@ -720,7 +742,7 @@ func _physics_process(delta: float) -> void:
 	# Dual-Hand 360-degree Force Repulse: hold BOTH triggers and thrust both hands sharply outward!
 	var dom_trig_now: bool = dom_c_live != null and is_instance_valid(dom_c_live) and float(dom_c_live.get_float("trigger")) >= TRIGGER_THRESHOLD
 	if _repulse_cd <= 0.0 and trig_now and dom_trig_now and not force.is_grabbing():
-		var head_r: Vector3 = xr_cam.global_basis.x if (xr_cam != null and xr_cam.is_inside_tree()) else jedi.global_basis.x
+		var head_r: Vector3 = xr_cam.global_basis.x if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else jedi.global_basis.x
 		var left_v: Vector3 = cur_hand_vel_world if hand_side == "left" else dom_vel_world
 		var right_v: Vector3 = dom_vel_world if hand_side == "left" else cur_hand_vel_world
 		if evaluate_dual_hand_repulse(left_v, right_v, head_r):
@@ -741,7 +763,7 @@ func _physics_process(delta: float) -> void:
 		elif trig_now and force.is_push_charging and not _push_thrust_fired:
 			var charge_mult: float = 1.0
 			# Dual-hand Force Push surge when dominant hand joins beside palm (with saber retracted/holstered)
-			if saber_handler != null and saber_handler.right_ctrl != null and jedi.lightsaber != null and not jedi.lightsaber.is_ignited:
+			if is_instance_valid(saber_handler) and is_instance_valid(saber_handler.right_ctrl) and is_instance_valid(jedi.lightsaber) and not jedi.lightsaber.is_ignited:
 				if saber_handler.right_ctrl.global_position.distance_to(left_ctrl.global_position) <= 0.45:
 					charge_mult = 1.45
 			force.push_charge(delta * charge_mult)
@@ -870,7 +892,7 @@ func _tick_telekinetic_crush(gt: Node3D, trig_val: float, delta: float) -> void:
 		elif force.has_method("get_crush_progress"):
 			_crush_progress = clampf(float(force.call("get_crush_progress")), 0.0, 1.0)
 		else:
-			var rate_b: float = 1.35 if (gt is PhysicsProp or gt is ThermalDetonator) else 0.88
+			var rate_b: float = 1.35 if (is_instance_valid(gt) and (gt is PhysicsProp or gt is ThermalDetonator)) else 0.88
 			_crush_progress = clampf(_crush_progress + delta * lerpf(0.65, 1.85, trig_val) * rate_b, 0.0, 1.0)
 		if not completed and not force.is_grabbing() and prev_prog > 0.65:
 			completed = true
@@ -882,9 +904,9 @@ func _tick_telekinetic_crush(gt: Node3D, trig_val: float, delta: float) -> void:
 			return
 		force.force_energy = maxf(0.0, force.force_energy - drain)
 		force.energy_changed.emit(force.force_energy, ForceSystem.MAX_ENERGY)
-		var rate: float = 1.35 if (gt is PhysicsProp or gt is ThermalDetonator) else 0.88
+		var rate: float = 1.35 if (is_instance_valid(gt) and (gt is PhysicsProp or gt is ThermalDetonator)) else 0.88
 		_crush_progress = clampf(_crush_progress + delta * lerpf(0.65, 1.85, trig_val) * rate, 0.0, 1.0)
-		if gt is CharacterBase and NetworkManager.is_authority():
+		if is_instance_valid(gt) and gt is CharacterBase and NetworkManager.is_authority():
 			var ec := gt as CharacterBase
 			if ec.has_method("apply_force_crush_tick"):
 				ec.call("apply_force_crush_tick", jedi, _crush_progress, delta)
@@ -896,7 +918,7 @@ func _tick_telekinetic_crush(gt: Node3D, trig_val: float, delta: float) -> void:
 			_execute_local_crush_payoff(gt)
 
 	# Drive ForceGripAura compression if not already delegated
-	if not delegated_to_force:
+	if not delegated_to_force and is_instance_valid(gt):
 		_drive_aura_crush_ratio(gt, _crush_progress)
 
 	# Progressive pulsing sub-bass haptics (45..95 Hz, amp 0.25..0.92, interval 0.18s -> 0.045s)
@@ -909,12 +931,13 @@ func _tick_telekinetic_crush(gt: Node3D, trig_val: float, delta: float) -> void:
 
 	if not delegated_to_force:
 		_update_crush_audio(gt, _crush_progress)
-		if _crush_creak_stage < 1 and _crush_progress >= 0.35:
-			_crush_creak_stage = 1
-			AudioManager.play_3d("armor_impact", _get_target_center(gt), -8.0, 0.05, 0.72)
-		elif _crush_creak_stage < 2 and _crush_progress >= 0.72:
-			_crush_creak_stage = 2
-			AudioManager.play_3d("armor_impact", _get_target_center(gt), -6.0, 0.05, 0.66)
+		if is_instance_valid(gt):
+			if _crush_creak_stage < 1 and _crush_progress >= 0.35:
+				_crush_creak_stage = 1
+				AudioManager.play_3d("armor_impact", _get_target_center(gt), -8.0, 0.05, 0.72)
+			elif _crush_creak_stage < 2 and _crush_progress >= 0.72:
+				_crush_creak_stage = 2
+				AudioManager.play_3d("armor_impact", _get_target_center(gt), -6.0, 0.05, 0.66)
 
 	if completed:
 		var fx_pos: Vector3 = _get_target_center(gt) if is_instance_valid(gt) else _get_palm_world_pos()
@@ -955,14 +978,16 @@ func _execute_local_crush_payoff(gt: Node3D) -> void:
 
 
 func _apply_crush_shrapnel_splash(origin: Vector3) -> void:
-	if not is_inside_tree() or jedi == null:
+	if not is_inside_tree() or not is_instance_valid(jedi):
 		return
 	var tree := get_tree()
 	if tree == null:
 		return
 	var r2: float = 4.2 * 4.2
-	for n in tree.get_nodes_in_group("character"):
-		var c := n as CharacterBase
+	for raw_n: Variant in tree.get_nodes_in_group("character"):
+		if not is_instance_valid(raw_n):
+			continue
+		var c := raw_n as CharacterBase
 		if c == null or c == jedi or c.is_dead or c.team == jedi.team:
 			continue
 		var diff: Vector3 = c.get_chest_position() - origin
@@ -976,10 +1001,12 @@ func _apply_crush_shrapnel_splash(origin: Vector3) -> void:
 
 
 func _drive_aura_crush_ratio(gt: Node3D, ratio: float) -> void:
+	if not is_instance_valid(gt):
+		return
 	var is_exp: bool = (gt is PhysicsProp and (gt as PhysicsProp).is_explosive) or (gt is ThermalDetonator)
-	if force != null and "_prop_aura" in force:
+	if is_instance_valid(force) and "_prop_aura" in force:
 		var pa: Variant = force.get("_prop_aura")
-		if pa is Node and is_instance_valid(pa):
+		if is_instance_valid(pa) and pa is Node:
 			var pan := pa as Node
 			if pan.has_method("set_crush_progress"):
 				pan.call("set_crush_progress", ratio, is_exp)
@@ -987,7 +1014,7 @@ func _drive_aura_crush_ratio(gt: Node3D, ratio: float) -> void:
 				pan.call("set_crush_ratio", ratio, is_exp)
 	if gt is CharacterBase and "_force_aura" in gt:
 		var ca: Variant = gt.get("_force_aura")
-		if ca is Node and is_instance_valid(ca):
+		if is_instance_valid(ca) and ca is Node:
 			var can := ca as Node
 			if can.has_method("set_crush_progress"):
 				can.call("set_crush_progress", ratio, false)
@@ -999,20 +1026,21 @@ func _update_crush_audio(gt: Node3D, progress: float) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	# Pitch-shift ForceSystem's grab loop DOWN (pure sub-bass pressure, never shrill!)
-	if force != null and "_grab_loop_player" in force:
+	if is_instance_valid(force) and "_grab_loop_player" in force:
 		var glp: Variant = force.get("_grab_loop_player")
-		if glp is AudioStreamPlayer3D and is_instance_valid(glp):
+		if is_instance_valid(glp) and glp is AudioStreamPlayer3D:
 			var asp := glp as AudioStreamPlayer3D
 			asp.pitch_scale = lerpf(1.0, 0.58, progress)
 			asp.volume_db = lerpf(-4.0, 1.5, progress)
 	# Layer dedicated "force_crush_build_loop" when wired in AudioManager
-	if progress > 0.05 and gt != null and is_instance_valid(gt):
-		if _crush_loop_player == null or not is_instance_valid(_crush_loop_player):
+	if progress > 0.05 and is_instance_valid(gt):
+		if not is_instance_valid(_crush_loop_player):
 			if AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "force_crush_build_loop") != null and AudioManager.has_method("create_looping_player_3d"):
-				_crush_loop_player = AudioManager.call("create_looping_player_3d", "force_crush_build_loop", gt, -8.0, 5.0, 28.0) as AudioStreamPlayer3D
+				var clp_raw: Variant = AudioManager.call("create_looping_player_3d", "force_crush_build_loop", gt, -8.0, 5.0, 28.0)
+				_crush_loop_player = clp_raw as AudioStreamPlayer3D if is_instance_valid(clp_raw) else null
 				if _crush_loop_player != null:
 					_crush_loop_player.play()
-		if _crush_loop_player != null and is_instance_valid(_crush_loop_player):
+		if is_instance_valid(_crush_loop_player):
 			_crush_loop_player.pitch_scale = lerpf(0.96, 0.62, progress)
 			_crush_loop_player.volume_db = lerpf(-8.0, 0.5, progress)
 	else:
@@ -1047,9 +1075,9 @@ func _reset_crush_state() -> void:
 	_crush_pulse_cd = 0.0
 	_crush_creak_stage = 0
 	_stop_crush_loop_audio()
-	if force != null and "_grab_loop_player" in force:
+	if is_instance_valid(force) and "_grab_loop_player" in force:
 		var glp: Variant = force.get("_grab_loop_player")
-		if glp is AudioStreamPlayer3D and is_instance_valid(glp):
+		if is_instance_valid(glp) and glp is AudioStreamPlayer3D:
 			(glp as AudioStreamPlayer3D).pitch_scale = 1.0
 			(glp as AudioStreamPlayer3D).volume_db = -4.0
 
@@ -1071,7 +1099,7 @@ func _trigger_sub_bass_haptic(side: String, amp: float, duration: float, freq_hz
 func _on_target_hover_locked(target: Node3D) -> void:
 	# Subtle crisp 35 ms haptic lock tick + canonical "force_tk_lock" cue
 	XRManager.trigger_haptic(hand_side, 0.15, 0.035, 78.0)
-	if DisplayServer.get_name() != "headless" and AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "force_tk_lock") != null:
+	if is_instance_valid(target) and DisplayServer.get_name() != "headless" and AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "force_tk_lock") != null:
 		AudioManager.play_3d("force_tk_lock", _get_target_center(target), -10.5, 0.04, 0.96)
 
 
@@ -1090,19 +1118,19 @@ func _play_whip_throw_sfx(pos: Vector3) -> void:
 
 ## Starts a Synapse telekinesis grab on `target` (testable headless).
 func begin_vr_grab(target: Node3D, hand_local: Vector3, aim_dir: Vector3) -> bool:
-	if force == null or target == null:
+	if not is_instance_valid(force) or not is_instance_valid(target):
 		return false
 	var grabbed: Node3D = force.grab_begin_target(target, aim_dir)
-	if grabbed == null:
+	if not is_instance_valid(grabbed):
 		return false
 	_reset_crush_state()
 	_anchor_hand_local = hand_local
 	_anchor_target_world = grabbed.global_position + Vector3.UP * ForceSystem.GRAB_INITIAL_LIFT
 	_grab_elapsed = 0.0
-	var dist: float = jedi.get_chest_position().distance_to(grabbed.global_position) if (jedi != null and jedi.is_inside_tree()) else 4.0
+	var dist: float = jedi.get_chest_position().distance_to(grabbed.global_position) if (is_instance_valid(jedi) and jedi.is_inside_tree()) else 4.0
 	_grab_yank_eligible = (grabbed is CharacterBase) and dist > PULL_YANK_MIN_DIST
 	_anchor_amp = compute_distance_amplification(dist)
-	if xr_origin != null and xr_origin.is_inside_tree():
+	if is_instance_valid(xr_origin) and xr_origin.is_inside_tree():
 		_anchor_target_local = xr_origin.to_local(_anchor_target_world)
 		_anchor_has_origin_local = true
 	else:
@@ -1157,7 +1185,7 @@ static func evaluate_dual_hand_repulse(left_vel_world: Vector3, right_vel_world:
 
 ## Unleashes a 360-degree omnidirectional Force Repulse centered on the VR Jedi.
 func try_dual_hand_repulse() -> bool:
-	if jedi == null or force == null or _repulse_cd > 0.0:
+	if not is_instance_valid(jedi) or not is_instance_valid(force) or _repulse_cd > 0.0:
 		return false
 	if not force.has_energy(REPULSE_FORCE_COST):
 		return false
@@ -1202,11 +1230,13 @@ func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector
 
 	if tree != null:
 		# 1. Explosive PhysicsProps (chain-detonation setup near Troopers!)
-		for pn in tree.get_nodes_in_group("physics_prop"):
-			var pp := pn as PhysicsProp
+		for raw_pn: Variant in tree.get_nodes_in_group("physics_prop"):
+			if not is_instance_valid(raw_pn):
+				continue
+			var pp := raw_pn as PhysicsProp
 			if pp == null or not pp.is_explosive or pp.is_exploded or pp.is_shattered:
 				continue
-			if force != null and pp == force.grabbed_target:
+			if is_instance_valid(force) and pp == force.grabbed_target:
 				continue
 			var to_p: Vector3 = pp.global_position - origin_pos
 			var dp: float = to_p.length()
@@ -1224,9 +1254,11 @@ func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector
 					best_dir = (lead_p - origin_pos).normalized()
 
 		# 2. Living enemy Troopers (preferring clustered squads for domino bowling + ballistic gravity lead!)
-		for n in tree.get_nodes_in_group("trooper"):
-			var c := n as CharacterBase
-			if c == null or c.is_dead or (force != null and c == force.grabbed_target):
+		for raw_n: Variant in tree.get_nodes_in_group("trooper"):
+			if not is_instance_valid(raw_n):
+				continue
+			var c := raw_n as CharacterBase
+			if c == null or c.is_dead or (is_instance_valid(force) and c == force.grabbed_target):
 				continue
 			var tgt_pos: Vector3 = c.get_chest_position()
 			var to: Vector3 = tgt_pos - origin_pos
@@ -1249,9 +1281,9 @@ func _apply_throw_aim_assist(origin_pos: Vector3, launch_vel: Vector3) -> Vector
 		var world := get_world_3d()
 		if world != null and world.direct_space_state != null:
 			var excl: Array[RID] = []
-			if jedi != null:
+			if is_instance_valid(jedi):
 				excl.append(jedi.get_rid())
-			if force != null and force.grabbed_target is CollisionObject3D:
+			if is_instance_valid(force) and is_instance_valid(force.grabbed_target) and force.grabbed_target is CollisionObject3D:
 				excl.append((force.grabbed_target as CollisionObject3D).get_rid())
 			var best_wall_score: float = -INF
 			for ang_deg: float in [-12.0, -6.0, 0.0, 6.0, 12.0]:
@@ -1295,7 +1327,7 @@ func _record_hand_sample(local_pos: Vector3, t: float) -> void:
 	var palm_fwd_local: Vector3 = Vector3.FORWARD
 	if left_ctrl != null and is_instance_valid(left_ctrl):
 		if left_ctrl.is_inside_tree():
-			if xr_origin != null and xr_origin.is_inside_tree():
+			if is_instance_valid(xr_origin) and xr_origin.is_inside_tree():
 				palm_fwd_local = (xr_origin.global_basis.inverse() * (-left_ctrl.global_basis.z)).normalized()
 			else:
 				palm_fwd_local = (-left_ctrl.basis.z).normalized()
@@ -1376,9 +1408,9 @@ func compute_flick_velocity() -> Vector3:
 
 
 func _get_hand_local() -> Vector3:
-	if xr_origin != null and left_ctrl != null:
+	if is_instance_valid(xr_origin) and is_instance_valid(left_ctrl):
 		return xr_origin.to_local(left_ctrl.global_position)
-	return left_ctrl.position if left_ctrl != null else Vector3.ZERO
+	return left_ctrl.position if is_instance_valid(left_ctrl) else Vector3.ZERO
 
 
 func _get_blended_aim() -> Vector3:
@@ -1407,21 +1439,27 @@ func _clear_all_highlights() -> void:
 
 
 func _clear_fallback_rim() -> void:
-	for mi in _fallback_rim_meshes:
-		if mi != null and is_instance_valid(mi) and mi.material_overlay == _fallback_rim_mat:
+	for raw_mi: Variant in _fallback_rim_meshes:
+		if not is_instance_valid(raw_mi):
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi != null and mi.material_overlay == _fallback_rim_mat:
 			mi.material_overlay = null
 	_fallback_rim_meshes.clear()
 	_fallback_rim_target = null
 
 
 func _apply_fallback_rim(target: Node3D, state: String, crush_ratio: float) -> void:
-	if _fallback_rim_mat == null or DisplayServer.get_name() == "headless":
+	if _fallback_rim_mat == null or DisplayServer.get_name() == "headless" or not is_instance_valid(target):
 		return
-	if target != _fallback_rim_target:
+	var prev_rim_t: Node3D = _fallback_rim_target if is_instance_valid(_fallback_rim_target) else null
+	if target != prev_rim_t:
 		_clear_fallback_rim()
 		_fallback_rim_target = target
-		for child in target.find_children("*", "MeshInstance3D", true, false):
-			var mi := child as MeshInstance3D
+		for raw_child: Variant in target.find_children("*", "MeshInstance3D", true, false):
+			if not is_instance_valid(raw_child):
+				continue
+			var mi := raw_child as MeshInstance3D
 			if mi == null or mi.is_in_group("fpv_visible"):
 				continue
 			# Never overwrite a foreign material_overlay (e.g. VfxManager scan reveal)
@@ -1431,7 +1469,7 @@ func _apply_fallback_rim(target: Node3D, state: String, crush_ratio: float) -> v
 			_fallback_rim_meshes.append(mi)
 
 	var is_exp: bool = (target is PhysicsProp and (target as PhysicsProp).is_explosive) or (target is ThermalDetonator)
-	var low_energy: bool = force != null and not force.has_energy(ForceSystem.GRAB_COST) and state == "hover"
+	var low_energy: bool = is_instance_valid(force) and not force.has_energy(ForceSystem.GRAB_COST) and state == "hover"
 	var col: Color = Color(0.24, 0.88, 1.0, 1.0)
 	var strength: float = 0.72
 	if low_energy:
@@ -1450,13 +1488,17 @@ func _apply_fallback_rim(target: Node3D, state: String, crush_ratio: float) -> v
 
 
 func _compute_target_fit_radius(target: Node3D) -> float:
+	if not is_instance_valid(target):
+		return 0.28
 	if target is ThermalDetonator:
 		return 0.09
 	if target is CharacterBase:
 		return 0.56
 	var max_axis: float = 0.0
-	for child in target.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
+	for raw_child: Variant in target.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_child):
+			continue
+		var mi := raw_child as MeshInstance3D
 		if mi != null and mi.mesh != null and not mi.is_in_group("fpv_visible"):
 			var sz: float = mi.get_aabb().get_longest_axis_size() * mi.scale.length() * 0.577
 			max_axis = maxf(max_axis, sz)
@@ -1483,25 +1525,25 @@ func _update_halo(target: Node3D, locked: bool) -> void:
 			_vfx_hl_state = state
 			_vfx_hl_crush = crush_amt
 		_clear_fallback_rim()
-		if _halo_mesh != null:
+		if is_instance_valid(_halo_mesh):
 			_halo_mesh.visible = false
 		return
 
 	# 2. Direct Fresnel tk_rim_highlight.gdshader fallback (Wave A shader already present!)
 	if _fallback_rim_mat != null and DisplayServer.get_name() != "headless":
 		_apply_fallback_rim(target, state, crush_amt)
-		if _halo_mesh != null:
+		if is_instance_valid(_halo_mesh):
 			_halo_mesh.visible = false
 		return
 
 	# 3. Last-resort lightweight AABB-fitted ring fallback (never a giant 0.78 m donut on 5 cm detonators!)
-	if _halo_mesh == null:
+	if not is_instance_valid(_halo_mesh):
 		return
 	_halo_mesh.visible = true
 	var center: Vector3 = _get_target_center(target)
 	var base_rad: float = _compute_target_fit_radius(target)
 	_halo_mesh.global_position = center
-	if xr_cam != null and xr_cam.is_inside_tree():
+	if is_instance_valid(xr_cam) and xr_cam.is_inside_tree():
 		var to_cam: Vector3 = xr_cam.global_position - center
 		if to_cam.length_squared() > 0.0001:
 			var up: Vector3 = Vector3.UP if absf(to_cam.normalized().dot(Vector3.UP)) < 0.95 else Vector3.FORWARD
@@ -1520,10 +1562,10 @@ func _update_halo(target: Node3D, locked: bool) -> void:
 
 
 func _update_tether(target: Node3D, active: bool, delta: float = 0.016, flow_sign: float = 1.0) -> void:
-	if not active or target == null or not is_instance_valid(target) or not target.is_inside_tree() or left_ctrl == null or not left_ctrl.is_inside_tree():
-		if _tether_arc != null and is_instance_valid(_tether_arc) and _tether_arc.has_method("set_active"):
+	if not active or not is_instance_valid(target) or not target.is_inside_tree() or not is_instance_valid(left_ctrl) or not left_ctrl.is_inside_tree():
+		if is_instance_valid(_tether_arc) and _tether_arc.has_method("set_active"):
 			_tether_arc.call("set_active", false)
-		if _tether_mesh != null:
+		if is_instance_valid(_tether_mesh):
 			_tether_mesh.visible = false
 		return
 
@@ -1550,7 +1592,7 @@ func _update_tether(target: Node3D, active: bool, delta: float = 0.016, flow_sig
 		return
 
 	# Built-in 24-segment curved Bezier ImmediateMesh fallback
-	if _tether_mesh == null or _tether_imm == null:
+	if not is_instance_valid(_tether_mesh) or _tether_imm == null:
 		return
 	var span: Vector3 = b - a
 	var dist: float = span.length()
@@ -1562,7 +1604,7 @@ func _update_tether(target: Node3D, active: bool, delta: float = 0.016, flow_sig
 	var p3: Vector3 = b
 	var p1: Vector3 = p0 + palm_fwd * clampf(dist * 0.30, 0.25, 2.2)
 	var p2: Vector3 = p3 - target_vel.limit_length(14.0) * 0.12 + Vector3.UP * lerpf(0.24, 0.04, maxf(strain, _crush_progress))
-	var cam_pos: Vector3 = xr_cam.global_position if (xr_cam != null and xr_cam.is_inside_tree()) else a.lerp(b, 0.5) + Vector3.UP * 1.5
+	var cam_pos: Vector3 = xr_cam.global_position if (is_instance_valid(xr_cam) and xr_cam.is_inside_tree()) else a.lerp(b, 0.5) + Vector3.UP * 1.5
 
 	if _tether_shader_mat != null:
 		_tether_shader_mat.set_shader_parameter("tether_color", tint)

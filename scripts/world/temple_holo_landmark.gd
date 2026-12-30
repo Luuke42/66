@@ -31,7 +31,7 @@ var beacon_warning_blue: bool = false
 var _spin_boost: float = 0.0
 var _glitch_timer: float = 0.0
 var _holo_mats: Array[ShaderMaterial] = []
-var _core_nodes: Array[Node3D] = []
+var _core_nodes: Array = []
 var _ring_inner: Node3D = null
 var _ring_outer: Node3D = null
 var _holo_light: OmniLight3D = null
@@ -96,8 +96,10 @@ func _build_landmark() -> void:
 
 func _bind_hologram_nodes(root: Node) -> void:
 	var holo_sh: Shader = load(HOLO_SHADER_PATH) as Shader if ResourceLoader.exists(HOLO_SHADER_PATH) else null
-	for child in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
+	for raw_child: Variant in root.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_child):
+			continue
+		var mi := raw_child as MeshInstance3D
 		if mi == null:
 			continue
 		var low := mi.name.to_lower()
@@ -129,8 +131,11 @@ func _process(delta: float) -> void:
 	_glitch_timer = maxf(0.0, _glitch_timer - delta)
 
 	var spin_spd := _base_spin_speed + _spin_boost
-	for cn in _core_nodes:
-		if is_instance_valid(cn):
+	for raw_cn: Variant in _core_nodes:
+		if not is_instance_valid(raw_cn):
+			continue
+		var cn := raw_cn as Node3D
+		if cn != null:
 			cn.rotate_y(spin_spd * delta)
 	if _ring_inner != null and is_instance_valid(_ring_inner):
 		_ring_inner.rotate_y(-spin_spd * 0.78 * delta)

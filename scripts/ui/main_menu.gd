@@ -296,33 +296,39 @@ func _exit_tree() -> void:
 		GameConfig.settings_changed.disconnect(_refresh_trooper_count_ui)
 
 
+func _mark_input_handled() -> void:
+	var _vp := get_viewport()
+	if is_inside_tree() and _vp != null:
+		_vp.set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel") or event.is_action_pressed("pause"):
-		if _settings_modal != null and _settings_modal.visible:
+		if is_instance_valid(_settings_modal) and _settings_modal.visible:
 			_toggle_settings_modal(false)
-			get_viewport().set_input_as_handled()
-		elif _update_modal != null and _update_modal.visible:
+			_mark_input_handled()
+		elif is_instance_valid(_update_modal) and _update_modal.visible:
 			if UpdateManager.state != UpdateManager.State.APPLYING:
 				_toggle_update_modal(false)
-			get_viewport().set_input_as_handled()
-		elif _controls_modal != null and _controls_modal.visible:
-			if _controls_rebind_panel != null and _controls_rebind_panel.is_capturing():
+			_mark_input_handled()
+		elif is_instance_valid(_controls_modal) and _controls_modal.visible:
+			if is_instance_valid(_controls_rebind_panel) and _controls_rebind_panel.is_capturing():
 				_controls_rebind_panel.cancel_capture()
 			else:
 				_toggle_controls_modal(false)
-			get_viewport().set_input_as_handled()
-		elif _credits_modal != null and _credits_modal.visible:
+			_mark_input_handled()
+		elif is_instance_valid(_credits_modal) and _credits_modal.visible:
 			_toggle_credits_modal(false)
-			get_viewport().set_input_as_handled()
-		elif _mp_modal != null and _mp_modal.visible:
+			_mark_input_handled()
+		elif is_instance_valid(_mp_modal) and _mp_modal.visible:
 			_toggle_mp_modal(false)
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif _menu_page == "choose_side":
 			_show_menu_page("play_mode")
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 		elif _menu_page == "play_mode" or _menu_page == "options":
 			_show_menu_page("root")
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 
 
 func _process(delta: float) -> void:
@@ -2226,7 +2232,8 @@ func _on_vr_state_changed(active: bool) -> void:
 func _ensure_vr_menu_stage() -> void:
 	if not XRManager.is_vr_active():
 		return
-	if get_parent() is SubViewport:
+	var cur_parent := get_parent()
+	if is_instance_valid(cur_parent) and cur_parent is SubViewport:
 		return
 	var root_parent := get_parent()
 	if root_parent == null or root_parent.get_node_or_null("VRMenuStage") != null:

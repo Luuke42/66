@@ -288,7 +288,7 @@ class VenatorCraneCargoSling extends Node3D:
 		if state != State.HANGING:
 			return false
 		state = State.FALLING
-		_attacker = attacker
+		_attacker = attacker if is_instance_valid(attacker) else null
 		_drop_origin = global_position
 		_fall_elapsed = 0.0
 
@@ -308,10 +308,12 @@ class VenatorCraneCargoSling extends Node3D:
 
 		# Spawn a real heavy PhysicsProp cargo container that plunges onto clones below and stays live cover!
 		var parent_node: Node = null
-		if owner_level != null and is_instance_valid(owner_level):
-			parent_node = owner_level.get("_props_root") as Node
-		if parent_node == null:
-			parent_node = get_parent() if get_parent() != null else self
+		if is_instance_valid(owner_level):
+			var pr_raw: Variant = owner_level.get("_props_root")
+			if is_instance_valid(pr_raw) and pr_raw is Node:
+				parent_node = pr_raw as Node
+		if not is_instance_valid(parent_node):
+			parent_node = get_parent() if is_instance_valid(get_parent()) else self
 
 		var prop := PhysicsProp.new()
 		prop.name = "DroppedCraneCargo_%s" % sling_id
@@ -350,7 +352,7 @@ class VenatorCraneCargoSling extends Node3D:
 
 		parent_node.add_child(prop)
 		prop.global_position = drop_pos
-		prop.thrower = attacker
+		prop.thrower = _attacker
 		prop.sleeping = false
 		prop.linear_velocity = Vector3(0.0, -13.8, 0.0)
 		_dropped_prop = prop
@@ -421,10 +423,11 @@ class VenatorCraneCargoSling extends Node3D:
 			VfxManager.spawn_impact_flash(impact_pos + Vector3.UP * 0.45, Color(1.0, 0.66, 0.24), 9.2, 8.8, 0.30)
 			VfxManager.spawn_spark_burst(impact_pos + Vector3.UP * 0.35, Color(1.0, 0.74, 0.30), 34, Vector3.UP, 82.0)
 			if owner_level != null and is_instance_valid(owner_level):
-				var pnode := owner_level.get("_player_node") as Node3D
-				if pnode != null and is_instance_valid(pnode) and pnode.global_position.distance_to(impact_pos) <= 24.0:
+				var pnode_raw: Variant = owner_level.get("_player_node")
+				var pnode: Node3D = pnode_raw as Node3D if is_instance_valid(pnode_raw) else null
+				if pnode != null and pnode.global_position.distance_to(impact_pos) <= 24.0:
 					var crig: Variant = pnode.get("camera_rig")
-					if crig is Node and is_instance_valid(crig) and (crig as Node).has_method("add_shake"):
+					if is_instance_valid(crig) and crig is Node and (crig as Node).has_method("add_shake"):
 						(crig as Node).call("add_shake", 0.38)
 		if is_inside_tree():
 			RobeClothModifier.broadcast_force_gust(get_tree(), impact_pos, Vector3.UP, 22.0, CRASH_RADIUS + 4.5)
@@ -432,10 +435,13 @@ class VenatorCraneCargoSling extends Node3D:
 		var hits := 0
 		if is_inside_tree():
 			var r2 := CRASH_RADIUS * CRASH_RADIUS
-			var attacker_char := _attacker as CharacterBase
-			for n in get_tree().get_nodes_in_group("character"):
-				var c := n as CharacterBase
-				if c == null or not is_instance_valid(c) or c.is_dead:
+			var attacker_valid: Node = _attacker if is_instance_valid(_attacker) else null
+			var attacker_char: CharacterBase = attacker_valid as CharacterBase if attacker_valid != null else null
+			for raw_n: Variant in get_tree().get_nodes_in_group("character"):
+				if not is_instance_valid(raw_n):
+					continue
+				var c := raw_n as CharacterBase
+				if c == null or c.is_dead:
 					continue
 				if attacker_char != null and c == attacker_char:
 					continue
@@ -449,18 +455,20 @@ class VenatorCraneCargoSling extends Node3D:
 				var launch := away * (11.5 * falloff) + Vector3.UP * (5.8 * falloff)
 				c.set_pending_damage_kind("force")
 				c.set_pending_hit_context("heavy", away)
-				c.apply_damage(CRASH_DAMAGE * falloff, _attacker, c.get_chest_position(), launch)
-				if not c.is_dead and c.has_method("launch_as_thrown"):
-					c.launch_as_thrown(launch, _attacker)
+				c.apply_damage(CRASH_DAMAGE * falloff, attacker_valid, c.get_chest_position(), launch)
+				if is_instance_valid(c) and not c.is_dead and c.has_method("launch_as_thrown"):
+					c.launch_as_thrown(launch, attacker_valid)
 				hits += 1
 			# Seismic crunch chains into nearby volatile explosive power cells!
-			for pn in get_tree().get_nodes_in_group("physics_prop"):
-				var pp := pn as PhysicsProp
-				if pp == null or not is_instance_valid(pp) or pp == _dropped_prop or not pp.is_explosive or pp.is_exploded:
+			for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+				if not is_instance_valid(raw_pn):
+					continue
+				var pp := raw_pn as PhysicsProp
+				if pp == null or pp == _dropped_prop or not pp.is_explosive or pp.is_exploded:
 					continue
 				if pp.global_position.distance_squared_to(impact_pos) <= r2:
-					pp.thrower = _attacker
-					pp.call_deferred("detonate_power_cell", pp.global_position, _attacker)
+					pp.thrower = attacker_valid
+					pp.call_deferred("detonate_power_cell", pp.global_position, attacker_valid)
 
 		if owner_system != null and is_instance_valid(owner_system) and owner_system.has_method("_on_crane_sling_crashed"):
 			owner_system.call("_on_crane_sling_crashed", sling_id, impact_pos, hits)
@@ -491,11 +499,11 @@ var _surge_ring_t: float = -1.0
 var _detention_open: bool = false
 var _detention_cd: float = 0.0
 var _detention_toggle_count: int = 0
-var _detention_visuals: Array[Node3D] = []
-var _detention_colliders: Array[CollisionShape3D] = []
+var _detention_visuals: Array = []
+var _detention_colliders: Array = []
 
 var _crane_cargo_scene: PackedScene = null
-var _crane_slings: Array[Node3D] = []
+var _crane_slings: Array = []
 var _crane_slings_dropped: int = 0
 
 var _bacta_use_count: int = 0
@@ -536,22 +544,28 @@ func _process(delta: float) -> void:
 func _bind_detention_barriers() -> void:
 	_detention_visuals.clear()
 	_detention_colliders.clear()
-	if level == null:
+	if not is_instance_valid(level):
 		return
-	var env_root := level.get("_environment_root") as Node3D
+	var env_raw: Variant = level.get("_environment_root")
+	var env_root: Node3D = env_raw as Node3D if is_instance_valid(env_raw) else null
 	if env_root == null:
 		return
-	for node in env_root.find_children("*", "Node3D", true, false):
+	for raw_node: Variant in env_root.find_children("*", "Node3D", true, false):
+		if not is_instance_valid(raw_node) or not (raw_node is Node3D):
+			continue
+		var node := raw_node as Node3D
 		var nm := String(node.name).to_lower()
 		if nm.begins_with("detention_laser_bars") or nm.begins_with("detention_laser_field"):
-			_detention_visuals.append(node as Node3D)
+			_detention_visuals.append(node)
 			if nm.begins_with("detention_laser_field") and node is MeshInstance3D and DisplayServer.get_name() != "headless":
 				_apply_detention_energy_curtain_shader(node as MeshInstance3D)
-			for cs in node.find_children("*", "CollisionShape3D", true, false):
-				_detention_colliders.append(cs as CollisionShape3D)
+			for raw_cs: Variant in node.find_children("*", "CollisionShape3D", true, false):
+				if is_instance_valid(raw_cs) and raw_cs is CollisionShape3D:
+					_detention_colliders.append(raw_cs)
 		elif nm.begins_with("detention_laser"):
-			for cs in node.find_children("*", "CollisionShape3D", true, false):
-				_detention_colliders.append(cs as CollisionShape3D)
+			for raw_cs: Variant in node.find_children("*", "CollisionShape3D", true, false):
+				if is_instance_valid(raw_cs) and raw_cs is CollisionShape3D:
+					_detention_colliders.append(raw_cs)
 
 
 func _apply_detention_energy_curtain_shader(mi: MeshInstance3D) -> void:
@@ -816,28 +830,29 @@ func trigger_magcon_vent(actor: Node3D = null) -> bool:
 	_magcon_vent_timer = MAGCON_VENT_DURATION
 	_magcon_vent_cd = MAGCON_VENT_COOLDOWN
 	_magcon_vent_count += 1
-	if _vent_particles != null:
+	if is_instance_valid(_vent_particles):
 		_vent_particles.emitting = true
 	if DisplayServer.get_name() != "headless":
 		AudioManager.play_3d("force_push_charge", Vector3(0.0, 6.0, 22.0), -5.0, 0.04, 0.72)
 		AudioManager.play_3d("force_push_release", Vector3(0.0, 4.0, 16.0), -4.5, 0.05, 0.54)
 		VfxManager.spawn_spark_burst(Vector3(17.5, 1.3, 17.5), Color(0.28, 0.88, 1.0), 14, Vector3.UP, 60.0)
-		if actor != null and actor.get("is_player_controlled"):
+		if is_instance_valid(actor) and actor.get("is_player_controlled"):
 			AudioManager.play_2d("flashlight_click", -7.0, 0.86)
 	magcon_vent_changed.emit(true)
 	return true
 
 
 func _spawn_crane_cargo_slings() -> void:
-	for s in _crane_slings:
-		if is_instance_valid(s):
-			s.queue_free()
+	for raw_s: Variant in _crane_slings:
+		if is_instance_valid(raw_s):
+			(raw_s as Node).queue_free()
 	_crane_slings.clear()
 	_crane_slings_dropped = 0
 
 	var trolley: Node3D = null
-	if level != null and is_instance_valid(level) and level.has_method("get_overhead_crane_trolley"):
-		trolley = level.call("get_overhead_crane_trolley") as Node3D
+	if is_instance_valid(level) and level.has_method("get_overhead_crane_trolley"):
+		var tr_raw: Variant = level.call("get_overhead_crane_trolley")
+		trolley = tr_raw as Node3D if is_instance_valid(tr_raw) else null
 
 	var sling_specs := [
 		{"id": "venator_crane_sling_north",  "pos": Vector3(0.0, 9.2, -10.5), "follow": null},
@@ -850,7 +865,8 @@ func _spawn_crane_cargo_slings() -> void:
 		sling.sling_id = str(sp["id"])
 		sling.floor_y = 0.0
 		sling.ceiling_y = 17.6
-		sling.follow_trolley = sp["follow"] as Node3D
+		var fol_raw: Variant = sp["follow"]
+		sling.follow_trolley = fol_raw as Node3D if is_instance_valid(fol_raw) else null
 		sling.owner_system = self
 		sling.owner_level = level
 		sling.cargo_packed = _crane_cargo_scene
@@ -871,33 +887,40 @@ func _on_crane_sling_crashed(sling_id: String, impact_pos: Vector3, hit_count: i
 
 func get_crane_slings() -> Array[Node3D]:
 	var alive: Array[Node3D] = []
-	for s in _crane_slings:
-		if is_instance_valid(s):
-			alive.append(s)
+	for raw_s: Variant in _crane_slings:
+		if is_instance_valid(raw_s) and raw_s is Node3D:
+			alive.append(raw_s as Node3D)
 	return alive
 
 
 func _enable_trooper_flashlights_in_zones(zones: Array[AABB], play_player_sfx: bool = true) -> int:
 	var seen := {}
-	var candidates: Array[Node3D] = []
-	if level != null and is_instance_valid(level):
+	var candidates: Array = []
+	if is_instance_valid(level):
 		var troopers: Variant = level.get("_trooper_nodes")
 		if troopers is Array:
-			for tn in (troopers as Array):
-				var tr := tn as Node3D
-				if tr != null and is_instance_valid(tr) and not seen.has(tr.get_instance_id()):
+			for raw_tn: Variant in (troopers as Array):
+				if not is_instance_valid(raw_tn):
+					continue
+				var tr := raw_tn as Node3D
+				if tr != null and not seen.has(tr.get_instance_id()):
 					seen[tr.get_instance_id()] = true
 					candidates.append(tr)
 	if is_inside_tree():
-		for tn in get_tree().get_nodes_in_group("trooper"):
-			var tr := tn as Node3D
-			if tr != null and is_instance_valid(tr) and not seen.has(tr.get_instance_id()):
+		for raw_tn: Variant in get_tree().get_nodes_in_group("trooper"):
+			if not is_instance_valid(raw_tn):
+				continue
+			var tr := raw_tn as Node3D
+			if tr != null and not seen.has(tr.get_instance_id()):
 				seen[tr.get_instance_id()] = true
 				candidates.append(tr)
 
 	var activated := 0
-	for tr in candidates:
-		if tr.get("is_dead") == true:
+	for raw_cand: Variant in candidates:
+		if not is_instance_valid(raw_cand):
+			continue
+		var tr := raw_cand as Node3D
+		if tr == null or tr.get("is_dead") == true:
 			continue
 		var in_b := false
 		for bz in zones:
@@ -933,12 +956,14 @@ func trigger_reactor_blackout(_actor: Node3D = null) -> bool:
 		AABB(Vector3(-62.0, -1.0, -34.0), Vector3(44.0, 12.0, 58.0)),
 	]
 	_blackout_zones_active = blackout_zones
-	if level != null:
+	if is_instance_valid(level):
 		var lights_arr: Variant = level.get("_arch_lights")
 		if lights_arr is Array:
-			for l in lights_arr:
-				var om := l as OmniLight3D
-				if om == null or not is_instance_valid(om):
+			for raw_l: Variant in (lights_arr as Array):
+				if not is_instance_valid(raw_l):
+					continue
+				var om := raw_l as OmniLight3D
+				if om == null:
 					continue
 				var lp := om.global_position
 				var in_zone := false
@@ -973,20 +998,23 @@ func trigger_reactor_surge(actor: Node3D = null) -> bool:
 	_surge_cd = SURGE_COOLDOWN
 	_surge_count += 1
 	_surge_ring_t = 0.0
-	if _surge_ring != null:
+	if is_instance_valid(_surge_ring):
 		_surge_ring.visible = true
 		_surge_ring.scale = Vector3(4.2, 1.0, 4.2)
 
 	var core_pos := Vector3(46.0, 0.8, 0.0)
-	var actor_team := str(actor.get("team")) if actor != null and "team" in actor else ""
-	if level != null:
+	var actor_valid: Node3D = actor if is_instance_valid(actor) else null
+	var actor_team := str(actor_valid.get("team")) if actor_valid != null and "team" in actor_valid else ""
+	if is_instance_valid(level):
 		for group_key in ["_jedi_nodes", "_trooper_nodes"]:
 			var arr: Variant = level.get(group_key)
 			if not (arr is Array):
 				continue
-			for u in arr:
-				var ch := u as CharacterBody3D
-				if ch == null or not is_instance_valid(ch) or ch == actor or bool(ch.get("is_dead")):
+			for raw_u: Variant in (arr as Array):
+				if not is_instance_valid(raw_u):
+					continue
+				var ch := raw_u as CharacterBody3D
+				if ch == null or ch == actor_valid or bool(ch.get("is_dead")):
 					continue
 				if ch.global_position.y > 4.6:
 					continue
@@ -999,13 +1027,13 @@ func trigger_reactor_surge(actor: Node3D = null) -> bool:
 				ch.velocity += dir * 13.5 + Vector3.UP * 4.2
 				if actor_team.is_empty() or str(ch.get("team")) != actor_team:
 					if ch.has_method("apply_damage"):
-						ch.call("apply_damage", SURGE_DAMAGE, actor, ch.global_position + Vector3.UP * 1.0, dir * 12.0)
+						ch.call("apply_damage", SURGE_DAMAGE, actor_valid, ch.global_position + Vector3.UP * 1.0, dir * 12.0)
 
 	if DisplayServer.get_name() != "headless":
 		VfxManager.spawn_spark_burst(Vector3(46.0, 3.2, 0.0), Color(0.24, 0.90, 1.0), 28, Vector3.UP, 88.0)
 		VfxManager.spawn_impact_flash(Vector3(46.0, 2.5, 0.0), Color(0.24, 0.92, 1.0), 9.5, 22.0, 0.35)
 		AudioManager.play_3d("force_push_release", core_pos, -4.0, 0.05, 0.65)
-	reactor_surge_triggered.emit(actor)
+	reactor_surge_triggered.emit(actor_valid)
 	return true
 
 
@@ -1017,18 +1045,18 @@ func toggle_detention_cells(actor: Node3D = null) -> bool:
 	_detention_toggle_count += 1
 	var locked := not _detention_open
 
-	for vn in _detention_visuals:
-		if is_instance_valid(vn):
-			vn.visible = locked
-	for cs in _detention_colliders:
-		if is_instance_valid(cs):
-			cs.set_deferred("disabled", not locked)
+	for raw_vn: Variant in _detention_visuals:
+		if is_instance_valid(raw_vn) and raw_vn is Node3D:
+			(raw_vn as Node3D).visible = locked
+	for raw_cs: Variant in _detention_colliders:
+		if is_instance_valid(raw_cs) and raw_cs is CollisionShape3D:
+			(raw_cs as CollisionShape3D).set_deferred("disabled", not locked)
 
 	var entry: Dictionary = _interactables.get("venator_detention_override", {})
 	var col := Color(0.22, 0.96, 0.52) if _detention_open else Color(1.0, 0.24, 0.18)
-	var light := entry.get("light", null) as OmniLight3D
-	if light != null and is_instance_valid(light):
-		light.light_color = col
+	var light_raw: Variant = entry.get("light", null)
+	if is_instance_valid(light_raw) and light_raw is OmniLight3D:
+		(light_raw as OmniLight3D).light_color = col
 	var pmat := entry.get("pad_mat", null) as StandardMaterial3D
 	if pmat != null:
 		pmat.albedo_color = col
@@ -1037,7 +1065,7 @@ func toggle_detention_cells(actor: Node3D = null) -> bool:
 	if DisplayServer.get_name() != "headless":
 		AudioManager.play_3d("saber_retract" if _detention_open else "saber_ignite", Vector3(-56.0, 2.0, 11.5), -6.5, 0.04, 0.82)
 		VfxManager.spawn_spark_burst(Vector3(-49.8, 1.25, 7.6), col, 12, Vector3.UP, 55.0)
-		if actor != null and actor.get("is_player_controlled"):
+		if is_instance_valid(actor) and actor.get("is_player_controlled"):
 			AudioManager.play_2d("flashlight_click", -8.0, 1.15 if _detention_open else 0.85)
 	detention_cells_changed.emit(_detention_open)
 	return true
@@ -1067,7 +1095,7 @@ func activate_bacta_pod(pod_id: String, actor: Node3D = null) -> bool:
 		VfxManager.spawn_spark_burst(p_center + Vector3(0.65, 1.45, 0.0), Color(0.28, 0.98, 0.90), 20, Vector3.RIGHT, 62.0)
 		VfxManager.spawn_impact_flash(p_center + Vector3(0.5, 1.5, 0.0), Color(0.26, 0.96, 0.88), 4.5, 7.2, 0.32)
 		AudioManager.play_3d("force_pull", p_center + Vector3(0.5, 1.3, 0.0), -7.5, 0.05, 1.32)
-		if actor != null and actor.get("is_player_controlled"):
+		if is_instance_valid(actor) and actor.get("is_player_controlled"):
 			AudioManager.play_2d("flashlight_click", -9.0, 1.28)
 	bacta_pod_used.emit(pod_id, actor, healed)
 	return true
@@ -1076,10 +1104,10 @@ func activate_bacta_pod(pod_id: String, actor: Node3D = null) -> bool:
 func _tick_magcon_vent(delta: float) -> void:
 	var target_f := 1.0 if _magcon_vent_timer > 0.0 else 0.0
 	_vent_flicker_val = lerpf(_vent_flicker_val, target_f, clampf(delta * 8.0, 0.0, 1.0))
-	if level != null:
-		var shield := level.get("_magcon_shield_mesh") as MeshInstance3D
-		if shield != null and is_instance_valid(shield):
-			var sm := shield.material_override as ShaderMaterial
+	if is_instance_valid(level):
+		var shield_raw: Variant = level.get("_magcon_shield_mesh")
+		if is_instance_valid(shield_raw) and shield_raw is MeshInstance3D:
+			var sm := (shield_raw as MeshInstance3D).material_override as ShaderMaterial
 			if sm != null:
 				sm.set_shader_parameter("vent_flicker", _vent_flicker_val)
 
@@ -1088,27 +1116,32 @@ func _tick_magcon_vent(delta: float) -> void:
 	_magcon_vent_timer = maxf(0.0, _magcon_vent_timer - delta)
 	var hangar_box := AABB(Vector3(-24.0, -0.5, -18.0), Vector3(48.0, 14.0, 42.8))
 
-	if level != null:
+	if is_instance_valid(level):
 		for group_key in ["_jedi_nodes", "_trooper_nodes"]:
 			var arr: Variant = level.get(group_key)
 			if not (arr is Array):
 				continue
-			for u in arr:
-				var ch := u as CharacterBody3D
-				if ch == null or not is_instance_valid(ch) or bool(ch.get("is_dead")):
+			for raw_u: Variant in (arr as Array):
+				if not is_instance_valid(raw_u):
+					continue
+				var ch := raw_u as CharacterBody3D
+				if ch == null or bool(ch.get("is_dead")):
 					continue
 				if hangar_box.has_point(ch.global_position) and ch.global_position.z < 24.4:
 					var prox := clampf((ch.global_position.z + 18.0) / 42.0, 0.25, 1.0)
 					ch.velocity += Vector3(0.0, 0.35, 16.5 * prox) * delta
-		var props_root := level.get("_props_root") as Node3D
+		var pr_raw: Variant = level.get("_props_root")
+		var props_root: Node3D = pr_raw as Node3D if is_instance_valid(pr_raw) else null
 		if props_root != null:
-			for p in props_root.get_children():
-				var rb := p as RigidBody3D
-				if rb != null and is_instance_valid(rb) and hangar_box.has_point(rb.global_position) and rb.global_position.z < 24.2:
+			for raw_p: Variant in props_root.get_children():
+				if not is_instance_valid(raw_p):
+					continue
+				var rb := raw_p as RigidBody3D
+				if rb != null and hangar_box.has_point(rb.global_position) and rb.global_position.z < 24.2:
 					rb.apply_central_force(Vector3(0.0, 22.0, 240.0 * clampf(rb.mass * 0.06, 0.5, 2.5)))
 
 	if _magcon_vent_timer <= 0.0:
-		if _vent_particles != null:
+		if is_instance_valid(_vent_particles):
 			_vent_particles.emitting = false
 		magcon_vent_changed.emit(false)
 
@@ -1124,13 +1157,14 @@ func _tick_blackout(delta: float) -> void:
 			_blackout_flashlights_activated += _enable_trooper_flashlights_in_zones(_blackout_zones_active, false)
 		return
 	for item in _blackout_saved_lights:
-		var om := item["light"] as OmniLight3D
-		if om != null and is_instance_valid(om):
+		var om_raw: Variant = item.get("light", null)
+		if is_instance_valid(om_raw) and om_raw is OmniLight3D:
+			var om := om_raw as OmniLight3D
 			om.light_energy = float(item["energy"])
 			om.light_color = item["col"] as Color
 	_blackout_saved_lights.clear()
 	_blackout_zones_active.clear()
-	if level != null:
+	if is_instance_valid(level):
 		var dark_zones: Variant = level.get("dark_stealth_zones")
 		if dark_zones is Array:
 			_blackout_dark_indices.sort()
@@ -1145,7 +1179,7 @@ func _tick_blackout(delta: float) -> void:
 
 
 func _tick_surge_ring(delta: float) -> void:
-	if _surge_ring_t < 0.0 or _surge_ring == null:
+	if _surge_ring_t < 0.0 or not is_instance_valid(_surge_ring):
 		return
 	_surge_ring_t += delta
 	var dur := 0.72
@@ -1176,8 +1210,9 @@ func _tick_bacta_pods(delta: float) -> void:
 			rmat.albedo_color = col
 			rmat.emission = col
 			rmat.emission_energy_multiplier = (2.6 if ready else 1.4) * pulse
-		var lt := entry.get("light", null) as OmniLight3D
-		if lt != null and is_instance_valid(lt):
+		var lt_raw: Variant = entry.get("light", null)
+		if is_instance_valid(lt_raw) and lt_raw is OmniLight3D:
+			var lt := lt_raw as OmniLight3D
 			lt.light_color = col
 			lt.light_energy = (1.65 if ready else 0.85) * pulse
 
@@ -1185,24 +1220,31 @@ func _tick_bacta_pods(delta: float) -> void:
 func _tick_vr_hand_taps() -> void:
 	if not XRManager.is_vr_active():
 		return
-	var player := level.get("_player_node") as Node3D if level != null else null
-	if player == null or not is_instance_valid(player):
+	var player_raw: Variant = level.get("_player_node") if is_instance_valid(level) else null
+	var player: Node3D = player_raw as Node3D if is_instance_valid(player_raw) else null
+	if player == null:
 		return
 	var hands := {
 		"left": XRManager.get("_left_controller"),
 		"right": XRManager.get("_right_controller"),
 	}
 	for hand_name in hands.keys():
-		var ctrl := hands[hand_name] as Node3D
-		if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_inside_tree():
+		var ctrl_raw: Variant = hands[hand_name]
+		if not is_instance_valid(ctrl_raw):
+			continue
+		var ctrl := ctrl_raw as Node3D
+		if ctrl == null or not ctrl.is_inside_tree():
 			continue
 		var hpos := ctrl.global_position
 		for cid in _interactables.keys():
 			if float(_vr_tap_cd.get(cid, 0.0)) > 0.0:
 				continue
 			var entry: Dictionary = _interactables[cid]
-			var node := entry.get("node", null) as Node3D
-			if node == null or not is_instance_valid(node):
+			var node_raw: Variant = entry.get("node", null)
+			if not is_instance_valid(node_raw):
+				continue
+			var node := node_raw as Node3D
+			if node == null:
 				continue
 			var pad_pos := node.to_global(entry.get("tap_offset", Vector3(0.0, 1.1, 0.0)) as Vector3)
 			if hpos.distance_to(pad_pos) <= VR_TAP_RADIUS:
@@ -1225,8 +1267,8 @@ func are_detention_cells_open() -> bool:
 
 func get_metrics() -> Dictionary:
 	var hanging_slings := 0
-	for s in _crane_slings:
-		if is_instance_valid(s) and s.has_method("is_hanging") and (s.call("is_hanging") == true):
+	for raw_s: Variant in _crane_slings:
+		if is_instance_valid(raw_s) and raw_s.has_method("is_hanging") and (raw_s.call("is_hanging") == true):
 			hanging_slings += 1
 	return {
 		"console_count": 3,

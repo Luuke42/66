@@ -361,7 +361,8 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 			if not enable_shader or target_shader == null:
 				# Restore standard material if switching onto armored kama body (preserving CULL_DISABLED on open robes).
 				if mi.has_meta(BASE_MAT_META_PREFIX + str(s)):
-					var saved := mi.get_meta(BASE_MAT_META_PREFIX + str(s)) as Material
+					var saved_raw: Variant = mi.get_meta(BASE_MAT_META_PREFIX + str(s))
+					var saved: Material = (saved_raw as Material) if (is_instance_valid(saved_raw) and saved_raw is Material) else null
 					if saved is BaseMaterial3D:
 						var fb := (saved as BaseMaterial3D).duplicate() as BaseMaterial3D
 						fb.vertex_color_use_as_albedo = false
@@ -384,7 +385,8 @@ func bind_cloth_meshes(body_root: Node3D, p_body_id: String = "", p_wear_robe: b
 			if current_override is BaseMaterial3D:
 				src_std = current_override as BaseMaterial3D
 			elif current_override is ShaderMaterial and mi.has_meta(BASE_MAT_META_PREFIX + str(s)):
-				src_std = mi.get_meta(BASE_MAT_META_PREFIX + str(s)) as BaseMaterial3D
+				var raw_saved: Variant = mi.get_meta(BASE_MAT_META_PREFIX + str(s))
+				src_std = (raw_saved as BaseMaterial3D) if (is_instance_valid(raw_saved) and raw_saved is BaseMaterial3D) else null
 			else:
 				src_std = mi.mesh.surface_get_material(s) as BaseMaterial3D
 			if src_std == null:
@@ -462,9 +464,11 @@ static func broadcast_force_gust(tree: SceneTree, origin: Vector3, direction: Ve
 	if tree == null or radius <= 0.01:
 		return
 	var dir := direction.normalized() if direction.length_squared() > 0.0001 else Vector3.FORWARD
-	for node in tree.get_nodes_in_group(GROUP_NAME):
-		var mod := node as RobeClothModifier
-		if mod == null or not is_instance_valid(mod) or not mod.is_inside_tree():
+	for raw_node: Variant in tree.get_nodes_in_group(GROUP_NAME):
+		if not is_instance_valid(raw_node) or not (raw_node is RobeClothModifier):
+			continue
+		var mod := raw_node as RobeClothModifier
+		if not mod.is_inside_tree():
 			continue
 		var target_pos := mod.global_position
 		if mod._skeleton != null and is_instance_valid(mod._skeleton):
@@ -590,9 +594,9 @@ func reset_simulation() -> void:
 
 func _process_modification_with_delta(delta: float) -> void:
 	var skel := get_skeleton()
-	if skel == null:
+	if not is_instance_valid(skel):
 		skel = _skeleton
-	if skel == null or _panels.is_empty():
+	if not is_instance_valid(skel) or _panels.is_empty():
 		return
 	_skeleton = skel
 
@@ -632,7 +636,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		return
 
 	var inst_vel := (hips_world - _last_hips_world) / dt
-	if owner_body is CharacterBody3D:
+	if is_instance_valid(owner_body) and owner_body is CharacterBody3D:
 		var cb_vel := (owner_body as CharacterBody3D).velocity
 		if cb_vel.length_squared() > inst_vel.length_squared() * 0.20:
 			inst_vel = inst_vel.lerp(cb_vel, 0.55)
@@ -1154,7 +1158,7 @@ func _sample_floor_y(hips_world: Vector3, dt: float) -> float:
 				_floor_ray_q.collide_with_bodies = true
 			_floor_ray_q.from = hips_world + Vector3.UP * 0.25
 			_floor_ray_q.to = hips_world + Vector3.DOWN * AIRBORNE_FLOOR_RAY_DEPTH
-			if owner_body is CollisionObject3D:
+			if is_instance_valid(owner_body) and owner_body is CollisionObject3D:
 				_floor_ray_q.exclude = [(owner_body as CollisionObject3D).get_rid()]
 			else:
 				_floor_ray_q.exclude = []
@@ -1420,6 +1424,8 @@ func _surface_label(mi: MeshInstance3D, surface: int) -> String:
 
 
 func _collect_meshes(root: Node, out: Array[MeshInstance3D]) -> void:
+	if not is_instance_valid(root):
+		return
 	if root is MeshInstance3D:
 		out.append(root as MeshInstance3D)
 	for child in root.get_children():

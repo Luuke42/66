@@ -109,7 +109,7 @@ func _resolve_owner_body() -> Node3D:
 	_owner_resolved = true
 	var cur: Node = get_parent()
 	var hops := 0
-	while cur != null and hops < 10:
+	while is_instance_valid(cur) and hops < 10:
 		if cur is CharacterBody3D:
 			owner_body = cur as Node3D
 			return owner_body
@@ -210,7 +210,7 @@ func apply_hit_impulse(
 	damage: float = 34.0
 ) -> void:
 	var skel := get_skeleton()
-	if skel == null or owner_node == null or not is_instance_valid(owner_node):
+	if not is_instance_valid(skel) or not is_instance_valid(owner_node):
 		return
 	owner_body = owner_node
 	_owner_resolved = true
@@ -808,7 +808,7 @@ func _process_modification_with_delta(delta: float) -> void:
 	if not _active_react and _cur_crush_blend <= 0.004:
 		return
 	var skel := get_skeleton()
-	if skel == null:
+	if not is_instance_valid(skel):
 		return
 	_cache_bones(skel)
 

@@ -190,9 +190,9 @@ func _spawn_holocron_shrines() -> void:
 
 		# v1.38.0: Mount Decronn's open floating-facet Hero Jedi Holocron onto HolocronCubePivot!
 		if _holocron_hero_scene != null:
-			for old_ch in holo_pivot.get_children():
-				if old_ch is Node3D:
-					(old_ch as Node3D).visible = false
+			for raw_ch: Variant in holo_pivot.get_children():
+				if is_instance_valid(raw_ch) and raw_ch is Node3D:
+					(raw_ch as Node3D).visible = false
 			var hero_holo := _holocron_hero_scene.instantiate() as Node3D
 			if hero_holo != null:
 				hero_holo.name = "HeroJediHolocron"
@@ -232,10 +232,13 @@ func interact_console_by_id(console_id: String, actor: Node3D = null, force_hang
 		if str(rec["id"]) != console_id:
 			continue
 		var kind := str(rec["kind"])
-		var cnode := rec["node"] as Node3D
+		var cnode_raw: Variant = rec.get("node", null)
+		var cnode: Node3D = cnode_raw as Node3D if is_instance_valid(cnode_raw) else null
 		var cpos := cnode.global_position if cnode != null else Vector3.ZERO
 		if kind == "blackout":
-			return trigger_wing_blackout(str(rec["wing"]), rec["aabb"] as AABB, cpos, rec.get("light", null) as OmniLight3D)
+			var sl_raw: Variant = rec.get("light", null)
+			var sl: OmniLight3D = sl_raw as OmniLight3D if is_instance_valid(sl_raw) else null
+			return trigger_wing_blackout(str(rec["wing"]), rec["aabb"] as AABB, cpos, sl)
 		if kind == "hangar":
 			var mode := force_hangar_mode if not force_hangar_mode.is_empty() else _hangar_next_mode
 			_hangar_next_mode = "vent_suction" if mode == "crane_drop" else "crane_drop"
@@ -250,8 +253,10 @@ func trigger_wing_blackout(wing_id: String, wing_aabb: AABB, console_pos: Vector
 		return false
 	var dimmed: Array[Dictionary] = []
 	if level != null and is_instance_valid(level):
-		for child in level.find_children("*", "Light3D", true, false):
-			var l := child as Light3D
+		for raw_child: Variant in level.find_children("*", "Light3D", true, false):
+			if not is_instance_valid(raw_child):
+				continue
+			var l := raw_child as Light3D
 			if l == null or l is DirectionalLight3D or l == status_light:
 				continue
 			if String(l.name).contains("Flashlight") or String(l.name).contains("BladeLight") or String(l.name).contains("FaceRim"):
@@ -274,9 +279,11 @@ func trigger_wing_blackout(wing_id: String, wing_aabb: AABB, console_pos: Vector
 	_blackout_trigger_count += 1
 	# Auto-enable tactical flashlights on all AI Clone Troopers inside the blacked-out wing!
 	if is_inside_tree():
-		for tn in get_tree().get_nodes_in_group("trooper"):
-			var tr := tn as Node3D
-			if tr == null or not is_instance_valid(tr) or bool(tr.get("is_dead")):
+		for raw_tn: Variant in get_tree().get_nodes_in_group("trooper"):
+			if not is_instance_valid(raw_tn):
+				continue
+			var tr := raw_tn as Node3D
+			if tr == null or bool(tr.get("is_dead")):
 				continue
 			if wing_aabb.has_point(tr.global_position) and tr.has_method("set_flashlight"):
 				tr.call("set_flashlight", true, false)
@@ -298,11 +305,12 @@ func _tick_wing_blackouts(delta: float) -> void:
 	for wid in done:
 		var rec: Dictionary = _wing_blackouts[wid]
 		for le in rec.get("lights", []):
-			var l := le.get("light", null) as Light3D
-			if l != null and is_instance_valid(l):
-				l.light_energy = float(le.get("base_energy", 1.5))
-		var sl := rec.get("status_light", null) as OmniLight3D
-		if sl != null and is_instance_valid(sl):
+			var l_raw: Variant = le.get("light", null)
+			if is_instance_valid(l_raw) and l_raw is Light3D:
+				(l_raw as Light3D).light_energy = float(le.get("base_energy", 1.5))
+		var sl_raw: Variant = rec.get("status_light", null)
+		if is_instance_valid(sl_raw) and sl_raw is OmniLight3D:
+			var sl := sl_raw as OmniLight3D
 			sl.light_color = Color(0.24, 0.86, 1.0)
 			sl.light_energy = 1.85
 		if level != null and is_instance_valid(level) and "dark_stealth_zones" in level:
@@ -318,7 +326,7 @@ func trigger_hangar_crane_drop(actor: Node3D = null) -> bool:
 	_hangar_crane_cd = HANGAR_CRANE_COOLDOWN
 	_hangar_crane_drop_count += 1
 	var drop_origin := Vector3(102.0, 8.8, 0.0)
-	var parent: Node = level.get_node_or_null("PropsRoot") if level != null else self
+	var parent: Node = level.get_node_or_null("PropsRoot") if is_instance_valid(level) else self
 	if parent == null:
 		parent = self
 	var crate := PhysicsProp.new()
@@ -373,16 +381,20 @@ func _tick_hangar_vent(delta: float) -> void:
 	_hangar_vent_timer = maxf(0.0, _hangar_vent_timer - delta)
 	var hangar_box := AABB(Vector3(80.0, -1.0, -24.0), Vector3(44.0, 20.0, 48.0))
 	# Pull PhysicsProps smoothly toward the open Hangar containment skyline (+X)!
-	for pn in get_tree().get_nodes_in_group("physics_prop"):
-		var prop := pn as PhysicsProp
-		if prop == null or not is_instance_valid(prop) or prop.is_force_grabbed:
+	for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+		if not is_instance_valid(raw_pn):
+			continue
+		var prop := raw_pn as PhysicsProp
+		if prop == null or prop.is_force_grabbed:
 			continue
 		if hangar_box.has_point(prop.global_position) and prop.global_position.x < 121.5:
 			prop.apply_central_force(Vector3(1.0, 0.14, 0.0).normalized() * prop.mass * 16.5)
 	# Tug unanchored/airborne enemies & characters gently toward the skyline force-field
-	for cn in get_tree().get_nodes_in_group("character"):
-		var c := cn as CharacterBase
-		if c == null or not is_instance_valid(c) or c.is_dead:
+	for raw_cn: Variant in get_tree().get_nodes_in_group("character"):
+		if not is_instance_valid(raw_cn):
+			continue
+		var c := raw_cn as CharacterBase
+		if c == null or c.is_dead:
 			continue
 		if hangar_box.has_point(c.global_position) and c.global_position.x < 120.0:
 			var pull_a := 9.5 if not c.is_on_floor() else 4.2
@@ -390,58 +402,62 @@ func _tick_hangar_vent(delta: float) -> void:
 
 
 func interact_shrine_by_id(shrine_id: String, actor: Node3D) -> bool:
+	var actor_valid: Node3D = actor if is_instance_valid(actor) else null
 	for rec in _shrines:
 		if str(rec["id"]) != shrine_id:
 			continue
 		if bool(rec["destroyed"]):
 			return false
-		var team := str(actor.get("team")) if actor != null else ""
-		var snode := rec["node"] as Node3D
+		var team := str(actor_valid.get("team")) if actor_valid != null else ""
+		var snode_raw: Variant = rec.get("node", null)
+		var snode: Node3D = snode_raw as Node3D if is_instance_valid(snode_raw) else null
 		var spos := snode.global_position + Vector3.UP * 1.38 if snode != null else Vector3.ZERO
 		if team == "jedi":
 			if float(rec["cooldown"]) > 0.0:
 				return false
 			rec["cooldown"] = HOLOCRON_COOLDOWN
 			_holocron_channel_count += 1
-			var fsys: Variant = actor.get("force")
+			var fsys: Variant = actor_valid.get("force") if actor_valid != null else null
 			if fsys != null and is_instance_valid(fsys) and fsys.has_method("restore_energy"):
 				fsys.call("restore_energy", HOLOCRON_FORCE_SURGE)
-			if actor is CharacterBase:
-				var jc := actor as CharacterBase
+			if actor_valid != null and actor_valid is CharacterBase:
+				var jc := actor_valid as CharacterBase
 				jc.health = minf(jc.max_health, jc.health + HOLOCRON_HP_SURGE)
 				jc.health_changed.emit(jc.health, jc.max_health)
 			VfxManager.spawn_force_ring(spos, Vector3.UP, 3.2)
 			VfxManager.spawn_impact_flash(spos, Color(0.32, 0.90, 1.0), 6.5, 9.0, 0.32)
 			AudioManager.play_3d("force_pull", spos, -2.0, 0.04, 1.25)
-			holocron_channeled.emit(shrine_id, actor)
+			holocron_channeled.emit(shrine_id, actor_valid)
 			return true
 		else:
 			# Clone smashing/sabotaging Holocron Shrine!
-			return apply_shrine_damage(shrine_id, HOLOCRON_MAX_HP, spos, actor)
+			return apply_shrine_damage(shrine_id, HOLOCRON_MAX_HP, spos, actor_valid)
 	return false
 
 
 func apply_shrine_damage(shrine_id: String, amount: float, hit_pos: Vector3 = Vector3.ZERO, attacker: Node3D = null) -> bool:
+	var attacker_valid: Node3D = attacker if is_instance_valid(attacker) else null
 	for rec in _shrines:
 		if str(rec["id"]) != shrine_id or bool(rec["destroyed"]):
 			continue
 		rec["hp"] = float(rec["hp"]) - amount
-		var snode := rec["node"] as Node3D
+		var snode_raw: Variant = rec.get("node", null)
+		var snode: Node3D = snode_raw as Node3D if is_instance_valid(snode_raw) else null
 		var spos := hit_pos if hit_pos != Vector3.ZERO else (snode.global_position + Vector3.UP * 1.38 if snode != null else Vector3.ZERO)
 		VfxManager.spawn_spark_burst(spos, Color(0.35, 0.90, 1.0), 10, Vector3.UP, 65.0)
 		if float(rec["hp"]) <= 0.0:
 			rec["destroyed"] = true
 			_holocron_destroy_count += 1
-			var piv := rec.get("pivot", null) as Node3D
-			if piv != null and is_instance_valid(piv):
-				piv.visible = false
-			var l := rec.get("light", null) as OmniLight3D
-			if l != null and is_instance_valid(l):
-				l.visible = false
+			var piv_raw: Variant = rec.get("pivot", null)
+			if is_instance_valid(piv_raw) and piv_raw is Node3D:
+				(piv_raw as Node3D).visible = false
+			var l_raw: Variant = rec.get("light", null)
+			if is_instance_valid(l_raw) and l_raw is OmniLight3D:
+				(l_raw as OmniLight3D).visible = false
 			VfxManager.spawn_spark_burst(spos, Color(1.0, 0.84, 0.34), 22, Vector3.UP, 88.0)
 			VfxManager.spawn_impact_flash(spos, Color(0.45, 0.90, 1.0), 7.2, 10.0, 0.28)
 			AudioManager.play_3d("blaster_deflect_perfect", spos, -1.5, 0.06, 0.78)
-			holocron_destroyed.emit(shrine_id, attacker)
+			holocron_destroyed.emit(shrine_id, attacker_valid)
 			return true
 	return false
 
@@ -452,13 +468,15 @@ func _tick_shrines(delta: float) -> void:
 			continue
 		var cd := maxf(0.0, float(rec["cooldown"]) - delta)
 		rec["cooldown"] = cd
-		var piv := rec.get("pivot", null) as Node3D
-		if piv != null and is_instance_valid(piv):
+		var piv_raw: Variant = rec.get("pivot", null)
+		if is_instance_valid(piv_raw) and piv_raw is Node3D:
+			var piv := piv_raw as Node3D
 			piv.rotation.y += delta * (1.25 if cd <= 0.0 else 0.25)
 			piv.rotation.x = sin(_holo_time * 1.4) * 0.22
 			piv.position.y = 1.38 + sin(_holo_time * 2.2) * 0.06
-		var l := rec.get("light", null) as OmniLight3D
-		if l != null and is_instance_valid(l):
+		var l_raw: Variant = rec.get("light", null)
+		if is_instance_valid(l_raw) and l_raw is OmniLight3D:
+			var l := l_raw as OmniLight3D
 			l.light_energy = (2.4 + 0.35 * sin(_holo_time * 3.0)) if cd <= 0.0 else 0.45
 		var mat := rec.get("mat", null) as StandardMaterial3D
 		if mat != null:

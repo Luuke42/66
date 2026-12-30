@@ -74,7 +74,7 @@ var _total_fire_gusts_spawned: int = 0
 var _total_wall_splats_spawned: int = 0
 var _total_crack_decals_spawned: int = 0
 var _total_evade_afterimages_spawned: int = 0
-var _spark_pool: Array[GPUParticles3D] = []
+var _spark_pool: Array = []
 var _spark_idx: int = 0
 var _spark_parent: Node = null
 var _flash_pool: Array[Dictionary] = []
@@ -89,10 +89,10 @@ var _refract_ring_parent: Node = null
 var _crack_decal_pool: Array[Dictionary] = []
 var _crack_decal_idx: int = 0
 var _crack_decal_parent: Node = null
-var _dust_puff_pool: Array[GPUParticles3D] = []
+var _dust_puff_pool: Array = []
 var _dust_puff_idx: int = 0
 var _dust_puff_parent: Node = null
-var _shard_pool: Array[GPUParticles3D] = []
+var _shard_pool: Array = []
 var _shard_idx: int = 0
 var _shard_parent: Node = null
 var _glint_pool: Array[Dictionary] = []
@@ -140,11 +140,11 @@ func _ready() -> void:
 
 
 func _ensure_spark_pool(parent: Node) -> void:
-	if _spark_parent == parent and not _spark_pool.is_empty() and is_instance_valid(_spark_pool[0]):
+	if is_instance_valid(_spark_parent) and _spark_parent == parent and not _spark_pool.is_empty() and is_instance_valid(_spark_pool[0]):
 		return
-	for old in _spark_pool:
-		if is_instance_valid(old):
-			old.queue_free()
+	for raw_old: Variant in _spark_pool:
+		if is_instance_valid(raw_old) and raw_old is Node:
+			(raw_old as Node).queue_free()
 	_spark_pool.clear()
 	_spark_parent = parent
 	_spark_idx = 0
@@ -210,9 +210,12 @@ func spawn_spark_burst(pos: Vector3, color: Color = Color(1.0, 0.85, 0.4), count
 	_ensure_spark_pool(parent)
 	if _spark_pool.is_empty():
 		return
-	var p: GPUParticles3D = _spark_pool[_spark_idx]
+	var raw_p: Variant = _spark_pool[_spark_idx]
 	_spark_idx = (_spark_idx + 1) % _spark_pool.size()
-	if not is_instance_valid(p) or not p.is_inside_tree():
+	if not is_instance_valid(raw_p) or not (raw_p is GPUParticles3D):
+		return
+	var p := raw_p as GPUParticles3D
+	if not p.is_inside_tree():
 		return
 	var pm := p.process_material as ParticleProcessMaterial
 	if pm != null:
@@ -470,14 +473,14 @@ func _process(delta: float) -> void:
 
 
 func _ensure_flash_pool(parent: Node) -> void:
-	if _flash_parent == parent and not _flash_pool.is_empty():
-		var first_l := _flash_pool[0].get("light", null) as OmniLight3D
-		if first_l != null and is_instance_valid(first_l):
+	if is_instance_valid(_flash_parent) and _flash_parent == parent and not _flash_pool.is_empty():
+		var first_raw: Variant = _flash_pool[0].get("light", null)
+		if is_instance_valid(first_raw):
 			return
 	for entry in _flash_pool:
-		var old_l := entry.get("light", null) as OmniLight3D
-		if old_l != null and is_instance_valid(old_l):
-			old_l.queue_free()
+		var old_raw: Variant = entry.get("light", null)
+		if is_instance_valid(old_raw) and old_raw is Node:
+			(old_raw as Node).queue_free()
 	_flash_pool.clear()
 	_flash_parent = parent
 	_flash_idx = 0
@@ -512,9 +515,10 @@ func spawn_impact_flash(pos: Vector3, color: Color = Color(0.45, 0.78, 1.0), ene
 		return
 	var entry: Dictionary = _flash_pool[_flash_idx]
 	_flash_idx = (_flash_idx + 1) % _flash_pool.size()
-	var light := entry.get("light", null) as OmniLight3D
-	if light == null or not is_instance_valid(light):
+	var raw_light: Variant = entry.get("light", null)
+	if not is_instance_valid(raw_light) or not (raw_light is OmniLight3D):
 		return
+	var light := raw_light as OmniLight3D
 	var dur := maxf(duration, 0.04)
 	light.global_position = pos
 	light.light_color = color
@@ -1204,13 +1208,13 @@ func _make_scorch_material(blade_color: Color, glow_duration: float, total_lifet
 
 
 func _ensure_scorch_pool(parent: Node) -> void:
-	if _scorch_parent == parent and not _scorch_pool.is_empty():
+	if is_instance_valid(_scorch_parent) and _scorch_parent == parent and not _scorch_pool.is_empty():
 		var first_raw: Variant = _scorch_pool[0].get("mesh", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _scorch_pool:
 		var old_raw: Variant = entry.get("mesh", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_scorch_pool.clear()
 	_scorch_parent = parent
@@ -1324,9 +1328,11 @@ func spawn_armor_scorch_mark(
 	if target == null or not is_instance_valid(target) or not target.is_inside_tree():
 		return null
 
-	var skel: Skeleton3D = target.get("skeleton") as Skeleton3D if "skeleton" in target else null
+	var skel_raw: Variant = target.get("skeleton") if "skeleton" in target else null
+	var skel: Skeleton3D = skel_raw as Skeleton3D if (is_instance_valid(skel_raw) and skel_raw is Skeleton3D) else null
 	if skel == null:
-		skel = target.find_child("Skeleton3D", true, false) as Skeleton3D
+		var found_skel: Node = target.find_child("Skeleton3D", true, false)
+		skel = found_skel as Skeleton3D if (is_instance_valid(found_skel) and found_skel is Skeleton3D) else null
 
 	const ARMOR_BONES := [
 		{"name": "Spine2",       "r": 0.160, "offset_y": 0.00, "fwd": 0.064, "bias": 0.0},
@@ -1372,7 +1378,8 @@ func spawn_armor_scorch_mark(
 				chosen_world_center = b_center
 		if chosen_idx >= 0:
 			var att_name := "SaberBurnAttach_%s" % chosen_bone
-			var att := skel.get_node_or_null(att_name) as BoneAttachment3D
+			var att_raw: Node = skel.get_node_or_null(att_name)
+			var att: BoneAttachment3D = att_raw as BoneAttachment3D if (is_instance_valid(att_raw) and att_raw is BoneAttachment3D) else null
 			if att == null:
 				att = BoneAttachment3D.new()
 				att.name = att_name
@@ -1572,13 +1579,13 @@ func _make_blaster_scorch_material(diameter_m: float) -> Material:
 
 
 func _ensure_blaster_scorch_pool(parent: Node) -> void:
-	if _blaster_scorch_parent == parent and not _blaster_scorch_pool.is_empty():
+	if is_instance_valid(_blaster_scorch_parent) and _blaster_scorch_parent == parent and not _blaster_scorch_pool.is_empty():
 		var first_raw: Variant = _blaster_scorch_pool[0].get("mesh", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _blaster_scorch_pool:
 		var old_raw: Variant = entry.get("mesh", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_blaster_scorch_pool.clear()
 	_blaster_scorch_parent = parent
@@ -1859,7 +1866,7 @@ func apply_scan_reveal(target: Node3D, duration: float = 3.5) -> void:
 		sm.set_shader_parameter("reveal_strength", 1.0)
 		sm.set_meta("o66_vfx_overlay", true)
 		overlay_mat = sm
-	var meshes: Array[MeshInstance3D] = _get_cached_actor_meshes(target)
+	var meshes: Array = _get_cached_actor_meshes(target)
 	_scan_reveals.append({
 		"id": tid,
 		"target": target,
@@ -2177,24 +2184,26 @@ func _is_vfx_excluded_mesh(mi: MeshInstance3D, root_target: Node3D) -> bool:
 	return false
 
 
-func _collect_actor_meshes(target: Node3D) -> Array[MeshInstance3D]:
-	var result: Array[MeshInstance3D] = []
+func _collect_actor_meshes(target: Node3D) -> Array:
+	var result: Array = []
 	if target == null or not is_instance_valid(target):
 		return result
 	if target is MeshInstance3D:
 		var self_mi := target as MeshInstance3D
 		if not _is_vfx_excluded_mesh(self_mi, target):
 			result.append(self_mi)
-	for child in target.find_children("*", "MeshInstance3D", true, false):
-		var mi := child as MeshInstance3D
-		if mi == null or _is_vfx_excluded_mesh(mi, target):
+	for raw_child: Variant in target.find_children("*", "MeshInstance3D", true, false):
+		if not is_instance_valid(raw_child) or not (raw_child is MeshInstance3D):
+			continue
+		var mi := raw_child as MeshInstance3D
+		if _is_vfx_excluded_mesh(mi, target):
 			continue
 		result.append(mi)
 	return result
 
 
-func _get_cached_actor_meshes(target: Node3D) -> Array[MeshInstance3D]:
-	var result: Array[MeshInstance3D] = []
+func _get_cached_actor_meshes(target: Node3D) -> Array:
+	var result: Array = []
 	if target == null or not is_instance_valid(target):
 		return result
 	var tid: int = target.get_instance_id()
@@ -2202,12 +2211,12 @@ func _get_cached_actor_meshes(target: Node3D) -> Array[MeshInstance3D]:
 		var cached_raw: Variant = _overlay_mesh_cache[tid]
 		if cached_raw is Array:
 			var valid_all := true
-			for item in (cached_raw as Array):
-				if not is_instance_valid(item):
+			for item: Variant in (cached_raw as Array):
+				if not is_instance_valid(item) or not (item is MeshInstance3D):
 					valid_all = false
 					break
 				var mi_c := item as MeshInstance3D
-				if mi_c != null and not _is_vfx_excluded_mesh(mi_c, target):
+				if not _is_vfx_excluded_mesh(mi_c, target):
 					result.append(mi_c)
 			if valid_all and not result.is_empty():
 				return result
@@ -2247,11 +2256,11 @@ func _refresh_actor_overlay(actor_id: int, target: Node3D = null) -> void:
 			meshes = cached_raw as Array
 
 	if DisplayServer.get_name() != "headless":
-		for raw_m in meshes:
-			if not is_instance_valid(raw_m):
+		for raw_m: Variant in meshes:
+			if not is_instance_valid(raw_m) or not (raw_m is MeshInstance3D):
 				continue
 			var mi := raw_m as MeshInstance3D
-			if mi == null or mi.is_queued_for_deletion():
+			if mi.is_queued_for_deletion():
 				continue
 			var cur_ov: Material = mi.material_overlay
 			if cur_ov != null and not cur_ov.has_meta("o66_vfx_overlay"):
@@ -2453,13 +2462,13 @@ func _tick_unblockable_telegraphs(delta: float) -> void:
 
 
 func _ensure_shockwave_pool(parent: Node) -> void:
-	if _shockwave_parent == parent and not _shockwave_pool.is_empty():
+	if is_instance_valid(_shockwave_parent) and _shockwave_parent == parent and not _shockwave_pool.is_empty():
 		var first_raw: Variant = _shockwave_pool[0].get("mesh", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _shockwave_pool:
 		var old_raw: Variant = entry.get("mesh", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_shockwave_pool.clear()
 	_shockwave_parent = parent
@@ -2497,13 +2506,13 @@ func _ensure_shockwave_pool(parent: Node) -> void:
 func _ensure_refract_ring_pool(parent: Node) -> void:
 	if _is_mobile_perf_tier() or _force_refract_shader == null:
 		return
-	if _refract_ring_parent == parent and not _refract_ring_pool.is_empty():
+	if is_instance_valid(_refract_ring_parent) and _refract_ring_parent == parent and not _refract_ring_pool.is_empty():
 		var first_raw: Variant = _refract_ring_pool[0].get("mesh", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _refract_ring_pool:
 		var old_raw: Variant = entry.get("mesh", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_refract_ring_pool.clear()
 	_refract_ring_parent = parent
@@ -2555,9 +2564,10 @@ func _spawn_pooled_shockwave(
 	if not _shockwave_pool.is_empty():
 		var entry: Dictionary = _shockwave_pool[_shockwave_idx]
 		_shockwave_idx = (_shockwave_idx + 1) % _shockwave_pool.size()
-		var mi := entry.get("mesh", null) as MeshInstance3D
+		var raw_mi: Variant = entry.get("mesh", null)
+		var mi: MeshInstance3D = (raw_mi as MeshInstance3D) if (is_instance_valid(raw_mi) and raw_mi is MeshInstance3D) else null
 		var mat := entry.get("mat", null) as ShaderMaterial
-		if mi != null and is_instance_valid(mi) and mat != null:
+		if mi != null and mat != null:
 			_align_node_to_dir(mi, start_pos, normal_dir)
 			mi.scale = Vector3(start_scale, start_scale, 1.0)
 			mat.set_shader_parameter("tint_color", Color(tint.r, tint.g, tint.b, 1.0))
@@ -2578,9 +2588,10 @@ func _spawn_pooled_shockwave(
 		if not _refract_ring_pool.is_empty():
 			var rentry: Dictionary = _refract_ring_pool[_refract_ring_idx]
 			_refract_ring_idx = (_refract_ring_idx + 1) % _refract_ring_pool.size()
-			var rmi := rentry.get("mesh", null) as MeshInstance3D
+			var raw_rmi: Variant = rentry.get("mesh", null)
+			var rmi: MeshInstance3D = (raw_rmi as MeshInstance3D) if (is_instance_valid(raw_rmi) and raw_rmi is MeshInstance3D) else null
 			var rmat := rentry.get("mat", null) as ShaderMaterial
-			if rmi != null and is_instance_valid(rmi) and rmat != null:
+			if rmi != null and rmat != null:
 				_align_node_to_dir(rmi, start_pos + normal_dir * 0.015, normal_dir)
 				rmi.scale = Vector3(start_scale, start_scale, 1.0)
 				rmat.set_shader_parameter("tint_color", Color(tint.r, tint.g, tint.b, 1.0))
@@ -2603,8 +2614,12 @@ func _tick_shockwave_pool_list(pool: Array[Dictionary], delta: float) -> void:
 	for entry in pool:
 		if not bool(entry.get("active", false)):
 			continue
-		var mi := entry.get("mesh", null) as MeshInstance3D
-		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+		var raw_mi: Variant = entry.get("mesh", null)
+		if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
+			entry["active"] = false
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi.is_queued_for_deletion():
 			entry["active"] = false
 			continue
 		var age: float = float(entry.get("age", 0.0)) + delta
@@ -2655,13 +2670,13 @@ func spawn_surface_shockwave(pos: Vector3, normal: Vector3, max_radius: float = 
 
 
 func _ensure_crack_decal_pool(parent: Node) -> void:
-	if _crack_decal_parent == parent and not _crack_decal_pool.is_empty():
+	if is_instance_valid(_crack_decal_parent) and _crack_decal_parent == parent and not _crack_decal_pool.is_empty():
 		var first_raw: Variant = _crack_decal_pool[0].get("mesh", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _crack_decal_pool:
 		var old_raw: Variant = entry.get("mesh", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_crack_decal_pool.clear()
 	_crack_decal_parent = parent
@@ -2705,9 +2720,10 @@ func _spawn_crack_decal(world_pos: Vector3, surface_normal: Vector3, diameter_m:
 		return
 	var entry: Dictionary = _crack_decal_pool[_crack_decal_idx]
 	_crack_decal_idx = (_crack_decal_idx + 1) % _crack_decal_pool.size()
-	var mi := entry.get("mesh", null) as MeshInstance3D
+	var raw_mi: Variant = entry.get("mesh", null)
+	var mi: MeshInstance3D = (raw_mi as MeshInstance3D) if (is_instance_valid(raw_mi) and raw_mi is MeshInstance3D) else null
 	var sm := entry.get("mat", null) as ShaderMaterial
-	if mi == null or not is_instance_valid(mi) or sm == null:
+	if mi == null or sm == null:
 		return
 	var nrm := surface_normal.normalized() if surface_normal.length_squared() > 0.0001 else Vector3.UP
 	var ref := Vector3.UP if absf(nrm.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
@@ -2732,8 +2748,12 @@ func _tick_crack_decals(delta: float) -> void:
 	for entry in _crack_decal_pool:
 		if not bool(entry.get("active", false)):
 			continue
-		var mi := entry.get("mesh", null) as MeshInstance3D
-		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+		var raw_mi: Variant = entry.get("mesh", null)
+		if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
+			entry["active"] = false
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi.is_queued_for_deletion():
 			entry["active"] = false
 			continue
 		var age: float = float(entry.get("age", 0.0)) + delta
@@ -2751,11 +2771,11 @@ func _tick_crack_decals(delta: float) -> void:
 
 
 func _ensure_dust_puff_pool(parent: Node) -> void:
-	if _dust_puff_parent == parent and not _dust_puff_pool.is_empty() and is_instance_valid(_dust_puff_pool[0]):
+	if is_instance_valid(_dust_puff_parent) and _dust_puff_parent == parent and not _dust_puff_pool.is_empty() and is_instance_valid(_dust_puff_pool[0]):
 		return
-	for old in _dust_puff_pool:
-		if is_instance_valid(old):
-			old.queue_free()
+	for raw_old: Variant in _dust_puff_pool:
+		if is_instance_valid(raw_old) and raw_old is Node:
+			(raw_old as Node).queue_free()
 	_dust_puff_pool.clear()
 	_dust_puff_parent = parent
 	_dust_puff_idx = 0
@@ -2829,9 +2849,12 @@ func _spawn_dust_puff(
 	_ensure_dust_puff_pool(parent)
 	if _dust_puff_pool.is_empty():
 		return
-	var p: GPUParticles3D = _dust_puff_pool[_dust_puff_idx]
+	var raw_p: Variant = _dust_puff_pool[_dust_puff_idx]
 	_dust_puff_idx = (_dust_puff_idx + 1) % _dust_puff_pool.size()
-	if not is_instance_valid(p) or not p.is_inside_tree():
+	if not is_instance_valid(raw_p) or not (raw_p is GPUParticles3D):
+		return
+	var p := raw_p as GPUParticles3D
+	if not p.is_inside_tree():
 		return
 	var pm := p.process_material as ParticleProcessMaterial
 	if pm != null:
@@ -2849,11 +2872,11 @@ func _spawn_dust_puff(
 
 
 func _ensure_shard_pool(parent: Node) -> void:
-	if _shard_parent == parent and not _shard_pool.is_empty() and is_instance_valid(_shard_pool[0]):
+	if is_instance_valid(_shard_parent) and _shard_parent == parent and not _shard_pool.is_empty() and is_instance_valid(_shard_pool[0]):
 		return
-	for old in _shard_pool:
-		if is_instance_valid(old):
-			old.queue_free()
+	for raw_old: Variant in _shard_pool:
+		if is_instance_valid(raw_old) and raw_old is Node:
+			(raw_old as Node).queue_free()
 	_shard_pool.clear()
 	_shard_parent = parent
 	_shard_idx = 0
@@ -2911,9 +2934,12 @@ func _spawn_shard_burst(
 	_ensure_shard_pool(parent)
 	if _shard_pool.is_empty():
 		return
-	var p: GPUParticles3D = _shard_pool[_shard_idx]
+	var raw_p: Variant = _shard_pool[_shard_idx]
 	_shard_idx = (_shard_idx + 1) % _shard_pool.size()
-	if not is_instance_valid(p) or not p.is_inside_tree():
+	if not is_instance_valid(raw_p) or not (raw_p is GPUParticles3D):
+		return
+	var p := raw_p as GPUParticles3D
+	if not p.is_inside_tree():
 		return
 	var pm := p.process_material as ParticleProcessMaterial
 	if pm != null:
@@ -2929,13 +2955,13 @@ func _spawn_shard_burst(
 
 
 func _ensure_glint_pool(parent: Node) -> void:
-	if _glint_parent == parent and not _glint_pool.is_empty():
+	if is_instance_valid(_glint_parent) and _glint_parent == parent and not _glint_pool.is_empty():
 		var first_raw: Variant = _glint_pool[0].get("mesh", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _glint_pool:
 		var old_raw: Variant = entry.get("mesh", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_glint_pool.clear()
 	_glint_parent = parent
@@ -2983,9 +3009,10 @@ func _spawn_star_glint(pos: Vector3, tint: Color, peak_size: float = 1.0, durati
 		return
 	var entry: Dictionary = _glint_pool[_glint_idx]
 	_glint_idx = (_glint_idx + 1) % _glint_pool.size()
-	var mi := entry.get("mesh", null) as MeshInstance3D
+	var raw_mi: Variant = entry.get("mesh", null)
+	var mi: MeshInstance3D = (raw_mi as MeshInstance3D) if (is_instance_valid(raw_mi) and raw_mi is MeshInstance3D) else null
 	var mat := entry.get("mat", null) as StandardMaterial3D
-	if mi == null or not is_instance_valid(mi) or mat == null:
+	if mi == null or mat == null:
 		return
 	mi.global_position = pos
 	mi.scale = Vector3.ONE * 0.15
@@ -3007,8 +3034,12 @@ func _tick_glints(delta: float) -> void:
 	for entry in _glint_pool:
 		if not bool(entry.get("active", false)):
 			continue
-		var mi := entry.get("mesh", null) as MeshInstance3D
-		if mi == null or not is_instance_valid(mi) or mi.is_queued_for_deletion():
+		var raw_mi: Variant = entry.get("mesh", null)
+		if not is_instance_valid(raw_mi) or not (raw_mi is MeshInstance3D):
+			entry["active"] = false
+			continue
+		var mi := raw_mi as MeshInstance3D
+		if mi.is_queued_for_deletion():
 			entry["active"] = false
 			continue
 		var age: float = float(entry.get("age", 0.0)) + delta
@@ -3107,13 +3138,13 @@ func spawn_guard_break_burst(pos: Vector3) -> void:
 
 
 func _ensure_afterimage_pool(parent: Node) -> void:
-	if _afterimage_parent == parent and not _afterimage_pool.is_empty():
+	if is_instance_valid(_afterimage_parent) and _afterimage_parent == parent and not _afterimage_pool.is_empty():
 		var first_raw: Variant = _afterimage_pool[0].get("root", null)
 		if is_instance_valid(first_raw):
 			return
 	for entry in _afterimage_pool:
 		var old_raw: Variant = entry.get("root", null)
-		if is_instance_valid(old_raw):
+		if is_instance_valid(old_raw) and old_raw is Node:
 			(old_raw as Node).queue_free()
 	_afterimage_pool.clear()
 	_afterimage_parent = parent
@@ -3140,7 +3171,7 @@ func _ensure_afterimage_pool(parent: Node) -> void:
 			fb.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 			fb.albedo_color = Color(0.28, 0.88, 1.0, 0.5)
 			ghost_mat = fb
-		var slots: Array[MeshInstance3D] = []
+		var slots: Array = []
 		for s in AFTERIMAGE_MESH_SLOTS:
 			var mi := MeshInstance3D.new()
 			mi.name = "GhostPart_%d" % s
@@ -3172,46 +3203,52 @@ func spawn_evade_afterimage(actor: Node3D, tint: Color = Color(0.28, 0.88, 1.0),
 		return
 	var entry: Dictionary = _afterimage_pool[_afterimage_idx]
 	_afterimage_idx = (_afterimage_idx + 1) % _afterimage_pool.size()
-	var root := entry.get("root", null) as Node3D
+	var raw_root: Variant = entry.get("root", null)
 	var slots_raw: Variant = entry.get("slots", [])
 	var mat := entry.get("mat", null) as Material
-	if root == null or not is_instance_valid(root) or not (slots_raw is Array):
+	if not is_instance_valid(raw_root) or not (raw_root is Node3D) or not (slots_raw is Array):
 		return
+	var root := raw_root as Node3D
 	var slots: Array = slots_raw as Array
-	for raw_s in slots:
+	for raw_s: Variant in slots:
+		if not is_instance_valid(raw_s) or not (raw_s is MeshInstance3D):
+			continue
 		var smi := raw_s as MeshInstance3D
-		if smi != null and is_instance_valid(smi):
-			smi.visible = false
-			smi.mesh = null
+		smi.visible = false
+		smi.mesh = null
 
-	var src_meshes: Array[MeshInstance3D] = []
+	var src_meshes: Array = []
 	var aid: int = actor.get_instance_id()
 	if _overlay_mesh_cache.has(aid):
 		var cached_raw: Variant = _overlay_mesh_cache[aid]
 		if cached_raw is Array:
 			var valid_cache := true
-			for item in (cached_raw as Array):
-				if not is_instance_valid(item):
+			for item: Variant in (cached_raw as Array):
+				if not is_instance_valid(item) or not (item is MeshInstance3D):
 					valid_cache = false
 					break
 				var mi_c := item as MeshInstance3D
-				if mi_c != null and not _is_vfx_excluded_mesh(mi_c, actor):
+				if not _is_vfx_excluded_mesh(mi_c, actor):
 					src_meshes.append(mi_c)
 			if not valid_cache:
 				src_meshes.clear()
 	if src_meshes.is_empty():
 		src_meshes = _collect_actor_meshes(actor)
 	var used := 0
-	for src_mi in src_meshes:
+	for raw_src_mi: Variant in src_meshes:
 		if used >= slots.size():
 			break
-		if src_mi == null or not is_instance_valid(src_mi) or not src_mi.is_visible_in_tree():
+		if not is_instance_valid(raw_src_mi) or not (raw_src_mi is MeshInstance3D):
+			continue
+		var src_mi := raw_src_mi as MeshInstance3D
+		if not src_mi.is_visible_in_tree():
 			continue
 		if src_mi.mesh == null:
 			continue
-		var dst_mi := slots[used] as MeshInstance3D
-		if dst_mi == null or not is_instance_valid(dst_mi):
+		var raw_dst: Variant = slots[used]
+		if not is_instance_valid(raw_dst) or not (raw_dst is MeshInstance3D):
 			continue
+		var dst_mi := raw_dst as MeshInstance3D
 		var baked: Mesh = null
 		if src_mi.skin != null and src_mi.has_method("bake_mesh_from_current_skeleton_pose"):
 			baked = src_mi.bake_mesh_from_current_skeleton_pose()
@@ -3245,8 +3282,12 @@ func _tick_evade_afterimages(delta: float) -> void:
 	for entry in _afterimage_pool:
 		if not bool(entry.get("active", false)):
 			continue
-		var root := entry.get("root", null) as Node3D
-		if root == null or not is_instance_valid(root) or root.is_queued_for_deletion():
+		var raw_root: Variant = entry.get("root", null)
+		if not is_instance_valid(raw_root) or not (raw_root is Node3D):
+			entry["active"] = false
+			continue
+		var root := raw_root as Node3D
+		if root.is_queued_for_deletion():
 			entry["active"] = false
 			continue
 		var age: float = float(entry.get("age", 0.0)) + delta

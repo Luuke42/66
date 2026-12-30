@@ -227,8 +227,8 @@ var _holding_block: bool = false
 var _block_until: float = 0.0
 var _block_hold_elapsed: float = 0.0
 var _block_cd: float = 0.0
-var _cached_troopers: Array[Node3D] = []
-var _cached_enemies: Array[Node3D] = []
+var _cached_troopers: Array = []
+var _cached_enemies: Array = []
 var _bolt_plans: Dictionary = {} # instance_id -> {"choice": String, "done": bool, "expire": float}
 var _melee_plans: Dictionary = {} # attacker_id -> float (next allowed reaction time)
 var _counter_punish_target: Node3D = null
@@ -238,6 +238,9 @@ var _threat_point: Vector3 = Vector3.ZERO
 var _threat_face_until: float = -1.0
 var _stuck_ref: Vector3 = Vector3.ZERO
 var _stuck_t: float = 0.0
+var _stuck_streak: int = 0
+var _sidestep_dir: Vector3 = Vector3.ZERO
+var _sidestep_t: float = 0.0
 var _moving: bool = false
 
 
@@ -481,7 +484,7 @@ func on_damaged(attacker: Node = null) -> void:
 	if state == State.FORCE_LIFT:
 		_damaged_during_lift = true
 	if state == State.HIDE_AMBUSH:
-		if attacker is Node3D and is_instance_valid(attacker) and not _is_dead(attacker):
+		if is_instance_valid(attacker) and attacker is Node3D and not _is_dead(attacker):
 			_ambush_intruder = attacker as Node3D
 		else:
 			var enemies := _get_enemies()
@@ -612,6 +615,7 @@ func _tick_cooldowns(delta: float) -> void:
 	_combo_t = maxf(_combo_t - delta, 0.0)
 	_dodge_cd = maxf(_dodge_cd - delta, 0.0)
 	_block_cd = maxf(_block_cd - delta, 0.0)
+	_sidestep_t = maxf(_sidestep_t - delta, 0.0)
 	_footsies_flip_t -= delta
 	if _footsies_flip_t <= 0.0:
 		_footsies_flip_t = _rng.randf_range(1.8, 3.2)
@@ -648,9 +652,11 @@ func _scan_thermal_detonators(_delta: float) -> bool:
 	var chest := my_pos + Vector3.UP * 1.2
 	var best_det: Node3D = null
 	var best_d := THERMAL_PUSH_RANGE + 1.0
-	for n in get_tree().get_nodes_in_group("thermal_detonators"):
-		var det := n as Node3D
-		if det == null or not is_instance_valid(det) or not det.is_inside_tree():
+	for raw_n: Variant in get_tree().get_nodes_in_group("thermal_detonators"):
+		if not is_instance_valid(raw_n):
+			continue
+		var det := raw_n as Node3D
+		if det == null or not det.is_inside_tree():
 			continue
 		if _get_bool(det, &"_detonated") or _get_bool(det, &"is_force_grabbed"):
 			continue
@@ -670,7 +676,7 @@ func _scan_thermal_detonators(_delta: float) -> bool:
 		return false
 	var dpos := best_det.global_position
 	var force_sys: Variant = jedi.get("force")
-	var has_push_energy: bool = force_sys is Object and is_instance_valid(force_sys) and _get_float(force_sys as Object, &"force_energy") >= 18.0
+	var has_push_energy: bool = is_instance_valid(force_sys) and force_sys is Object and _get_float(force_sys as Object, &"force_energy") >= 18.0
 	if _detonator_push_cd <= 0.0 and has_push_energy:
 		var to_det := dpos - chest
 		var det_dir := to_det.normalized() if to_det.length_squared() > 0.0025 else jedi.get_facing_direction()
@@ -679,7 +685,7 @@ func _scan_thermal_detonators(_delta: float) -> bool:
 		var thrower_v: Variant = best_det.get("thrower")
 		var squad_goal := Vector3.ZERO
 		var has_squad_goal := false
-		if thrower_v is Node3D and is_instance_valid(thrower_v) and not _is_dead(thrower_v as Node):
+		if is_instance_valid(thrower_v) and thrower_v is Node3D and not _is_dead(thrower_v as Node):
 			var th := thrower_v as Node3D
 			var to_th := ((th.global_position + Vector3.UP * 0.9) - chest).normalized()
 			if to_th.dot(det_dir) > 0.50:
@@ -733,9 +739,11 @@ func _scan_bolts(delta: float) -> void:
 	var threatened := false
 	var seen := {}
 	for group_name in ["projectiles", "blaster_bolt", "blaster_bolts"]:
-		for n in get_tree().get_nodes_in_group(group_name):
-			var bolt := n as Node3D
-			if bolt == null or not is_instance_valid(bolt) or seen.has(bolt.get_instance_id()):
+		for raw_n: Variant in get_tree().get_nodes_in_group(group_name):
+			if not is_instance_valid(raw_n):
+				continue
+			var bolt := raw_n as Node3D
+			if bolt == null or seen.has(bolt.get_instance_id()):
 				continue
 			seen[bolt.get_instance_id()] = true
 			# Thermal Detonators are unblockable explosions — handled by _scan_thermal_detonators(), NEVER saber-block them!
@@ -1388,7 +1396,7 @@ func _pick_force_lift_or_prop_target(prop_bias: float) -> Node3D:
 	if _lift_cd > 0.0:
 		return null
 	var force_sys: Variant = jedi.get("force")
-	if not (force_sys is Object) or not is_instance_valid(force_sys):
+	if not is_instance_valid(force_sys) or not (force_sys is Object):
 		return null
 	if _get_float(force_sys as Object, &"force_energy") < FORCE_LIFT_MIN_ENERGY:
 		return null
@@ -1398,7 +1406,8 @@ func _pick_force_lift_or_prop_target(prop_bias: float) -> Node3D:
 		return null
 	var trooper_cand := _pick_force_lift_target()
 	var prop_info := _pick_prop_throw_candidate()
-	var prop_cand: Node3D = prop_info.get("prop", null) as Node3D
+	var prop_raw: Variant = prop_info.get("prop", null)
+	var prop_cand: Node3D = prop_raw as Node3D if is_instance_valid(prop_raw) else null
 	if prop_cand != null:
 		if trooper_cand == null:
 			return prop_cand
@@ -1418,7 +1427,8 @@ func _pick_force_lift_or_prop_target(prop_bias: float) -> Node3D:
 ## Backward-compatible wrapper returning the highest-priority throwable PhysicsProp.
 func _pick_prop_throw_target() -> Node3D:
 	var info := _pick_prop_throw_candidate()
-	return info.get("prop", null) as Node3D
+	var p_raw: Variant = info.get("prop", null)
+	return p_raw as Node3D if is_instance_valid(p_raw) else null
 
 
 ## Scores nearby throwable PhysicsProps: awards 2.4x priority to explosive_power_cell when >= 2 enemies
@@ -1435,16 +1445,18 @@ func _pick_prop_throw_candidate() -> Dictionary:
 		if not in_cov:
 			continue
 		var cs: Variant = t.get("cover_system")
-		if cs != null and is_instance_valid(cs):
+		if is_instance_valid(cs):
 			var col: Variant = cs.get("cover_collider")
-			if col is Node3D and is_instance_valid(col) and (col as Node3D).is_in_group("physics_prop"):
+			if is_instance_valid(col) and col is Node3D and (col as Node3D).is_in_group("physics_prop"):
 				active_cover_victims[(col as Node3D).get_instance_id()] = t
 
 	# Cache live explosive props for chain-reaction scoring.
 	var explosive_positions: Array[Vector3] = []
-	for en in get_tree().get_nodes_in_group("explosive_power_cell"):
-		var ep := en as Node3D
-		if ep != null and is_instance_valid(ep) and not _get_bool(ep, &"is_exploded") and not _get_bool(ep, &"is_shattered"):
+	for raw_en: Variant in get_tree().get_nodes_in_group("explosive_power_cell"):
+		if not is_instance_valid(raw_en):
+			continue
+		var ep := raw_en as Node3D
+		if ep != null and not _get_bool(ep, &"is_exploded") and not _get_bool(ep, &"is_shattered"):
 			explosive_positions.append(ep.global_position)
 
 	var best_prop: Node3D = null
@@ -1454,9 +1466,11 @@ func _pick_prop_throw_candidate() -> Dictionary:
 	var best_rip_victim: Node3D = null
 	var r_blast2 := EXPLOSIVE_CHAIN_RADIUS * EXPLOSIVE_CHAIN_RADIUS
 
-	for n in get_tree().get_nodes_in_group("physics_prop"):
-		var p := n as Node3D
-		if p == null or not is_instance_valid(p) or not p.is_inside_tree():
+	for raw_n: Variant in get_tree().get_nodes_in_group("physics_prop"):
+		if not is_instance_valid(raw_n):
+			continue
+		var p := raw_n as Node3D
+		if p == null or not p.is_inside_tree():
 			continue
 		if not _get_bool(p, &"is_force_throwable"):
 			continue
@@ -1475,7 +1489,8 @@ func _pick_prop_throw_candidate() -> Dictionary:
 		var pid := _get_str(p, &"prop_id")
 		var is_explosive := _get_bool(p, &"is_explosive") or p.is_in_group("explosive_power_cell") or pid == "explosive_power_cell"
 		var is_barricade := (pid == "clone_field_barricade") or p.is_in_group("clone_field_barricade")
-		var rip_victim: Node3D = active_cover_victims.get(p.get_instance_id(), null) as Node3D
+		var rv_raw: Variant = active_cover_victims.get(p.get_instance_id(), null)
+		var rip_victim: Node3D = rv_raw as Node3D if is_instance_valid(rv_raw) else null
 		if rip_victim == null and is_barricade:
 			# Proximity fallback in case a trooper crouched behind a clone_field_barricade without collider ref.
 			for t in enemies:
@@ -1551,9 +1566,11 @@ func _try_drop_overhead_hazard(cd_scale: float) -> bool:
 		return false
 	var seen := {}
 	for group_name in ["temple_chandelier", "force_pull_hazard"]:
-		for n in get_tree().get_nodes_in_group(group_name):
-			var hz := n as Node3D
-			if hz == null or not is_instance_valid(hz) or seen.has(hz.get_instance_id()):
+		for raw_n: Variant in get_tree().get_nodes_in_group(group_name):
+			if not is_instance_valid(raw_n):
+				continue
+			var hz := raw_n as Node3D
+			if hz == null or seen.has(hz.get_instance_id()):
 				continue
 			seen[hz.get_instance_id()] = true
 			if hz.has_method("is_hanging") and not bool(hz.call("is_hanging")):
@@ -1624,9 +1641,11 @@ func _find_distressed_ally_jedi(my_hp_ratio: float) -> Node3D:
 	var enemies := _get_enemies()
 	var best_ally: Node3D = null
 	var best_d := RESCUE_ALLY_RANGE
-	for other in get_tree().get_nodes_in_group("jedi"):
-		var ally := other as CharacterBase
-		if ally == null or ally == jedi or not is_instance_valid(ally) or ally.is_dead:
+	for raw_other: Variant in get_tree().get_nodes_in_group("jedi"):
+		if not is_instance_valid(raw_other):
+			continue
+		var ally := raw_other as CharacterBase
+		if ally == null or ally == jedi or ally.is_dead:
 			continue
 		if ally.team != jedi.team:
 			continue
@@ -1650,7 +1669,7 @@ func _pick_force_lift_target() -> Node3D:
 	if _lift_cd > 0.0:
 		return null
 	var force_sys: Variant = jedi.get("force")
-	if not (force_sys is Object) or not is_instance_valid(force_sys):
+	if not is_instance_valid(force_sys) or not (force_sys is Object):
 		return null
 	if _get_float(force_sys as Object, &"force_energy") < FORCE_LIFT_MIN_ENERGY:
 		return null
@@ -1770,7 +1789,7 @@ func _execute_force_pull(pull_target: Node3D, cd_scale: float) -> void:
 		pulled = jedi.call("ai_force_pull", aim)
 	elif jedi.has_method("ai_force_pull"):
 		pulled = jedi.call("ai_force_pull")
-	if pulled is Node3D and is_instance_valid(pulled):
+	if is_instance_valid(pulled) and pulled is Node3D:
 		target = pulled as Node3D
 	else:
 		target = pull_target
@@ -2386,8 +2405,9 @@ func _act_force_lift(delta: float) -> void:
 			_release_force_token()
 			_set_state(State.HUNT)
 		return
-	var grabbed: Node3D = force_sys.get("grabbed_target") as Node3D
-	if grabbed == null or not is_instance_valid(grabbed):
+	var grabbed_raw: Variant = force_sys.get("grabbed_target")
+	var grabbed: Node3D = grabbed_raw as Node3D if is_instance_valid(grabbed_raw) else null
+	if grabbed == null:
 		_clear_tk_highlight_safe(_lift_target)
 		_lift_target = null
 		_release_force_token()
@@ -2765,12 +2785,12 @@ func _act_pull_followup(delta: float) -> void:
 		_set_state(State.HUNT)
 		return
 	var force_sys: Variant = jedi.get("force")
-	var is_holding: bool = force_sys != null and is_instance_valid(force_sys) and force_sys.has_method("is_holding") and bool(force_sys.call("is_holding"))
-	var is_reeling: bool = force_sys is Object and is_instance_valid(force_sys) and _get_bool(force_sys as Object, &"is_hold_pulling")
-	var can_stab_now: bool = force_sys != null and is_instance_valid(force_sys) and force_sys.has_method("can_stab") and bool(force_sys.call("can_stab"))
+	var is_holding: bool = is_instance_valid(force_sys) and force_sys.has_method("is_holding") and bool(force_sys.call("is_holding"))
+	var is_reeling: bool = is_instance_valid(force_sys) and force_sys is Object and _get_bool(force_sys as Object, &"is_hold_pulling")
+	var can_stab_now: bool = is_instance_valid(force_sys) and force_sys.has_method("can_stab") and bool(force_sys.call("can_stab"))
 	if is_holding and force_sys.has_method("get_held_trooper"):
 		var held_v: Variant = force_sys.call("get_held_trooper")
-		if held_v is Node3D and is_instance_valid(held_v):
+		if is_instance_valid(held_v) and held_v is Node3D:
 			target = held_v as Node3D
 
 	# CRITICAL TIMING FIX: While ForceSystem is actively reeling the victim inward (is_hold_pulling == true),
@@ -2920,9 +2940,11 @@ func _find_nearby_explosive_smash_dir(victim: Node3D) -> Vector3:
 	var vpos := victim.global_position + Vector3.UP * 0.9
 	var best_dir := Vector3.ZERO
 	var best_d := 16.0
-	for n in get_tree().get_nodes_in_group("explosive_power_cell"):
-		var ep := n as Node3D
-		if ep == null or not is_instance_valid(ep) or _get_bool(ep, &"is_exploded") or _get_bool(ep, &"is_shattered"):
+	for raw_n: Variant in get_tree().get_nodes_in_group("explosive_power_cell"):
+		if not is_instance_valid(raw_n):
+			continue
+		var ep := raw_n as Node3D
+		if ep == null or _get_bool(ep, &"is_exploded") or _get_bool(ep, &"is_shattered"):
 			continue
 		var d := vpos.distance_to(ep.global_position)
 		if d >= 2.2 and d < best_d and _has_force_los(ep):
@@ -3036,10 +3058,13 @@ func _move_to_scaled(goal: Vector3, sprint: bool, speed_scale: float) -> void:
 
 
 func _move_dir(dir: Vector3, sprint: bool, speed_scale: float = 1.0) -> void:
-	if dir.length_squared() < 0.0001:
+	var use_dir := dir
+	if _sidestep_t > 0.0 and _sidestep_dir.length_squared() > 0.001:
+		use_dir = (_sidestep_dir + dir * 0.25).normalized()
+	if use_dir.length_squared() < 0.0001:
 		return
 	_moving = true
-	_ai_move(dir, speed_scale, sprint)
+	_ai_move(use_dir, speed_scale, sprint)
 
 
 ## Calls JediController.ai_move(world_dir, sprint, speed_scale).
@@ -3124,16 +3149,53 @@ func _pick_clear_evade_dir(preferred: Vector3) -> Vector3:
 func _update_stuck(delta: float) -> void:
 	if not _moving:
 		_stuck_t = 0.0
+		_stuck_streak = 0
 		_stuck_ref = jedi.global_position
 		return
 	_stuck_t += delta
-	if _stuck_t < 1.4:
+	if _stuck_t < 1.1:
 		return
 	var moved := jedi.global_position.distance_to(_stuck_ref)
 	_stuck_t = 0.0
 	_stuck_ref = jedi.global_position
-	if moved < 0.4 and _jump_cd <= 0.0 and jedi.is_on_floor():
-		_force_jump(0.7)
+	if moved >= 0.4:
+		_stuck_streak = 0
+		return
+	_stuck_streak += 1
+	if agent != null and is_instance_valid(agent):
+		agent.target_position = jedi.global_position
+	var fwd := _flat(jedi.get_facing_direction())
+	if fwd == Vector3.ZERO:
+		fwd = Vector3.FORWARD
+	var space := jedi.get_world_3d().direct_space_state
+	var from := jedi.global_position + Vector3.UP * 0.70
+	var excl: Array[RID] = [jedi.get_rid()]
+	# First try a ray-verified lateral/backwards detour around the shelf/pedestal/doorjamb!
+	var esc_dir := Vector3.ZERO
+	var pref_sign := 1.0 if (_stuck_streak % 2 == 1) else -1.0
+	for deg_base in [60.0, 100.0, 140.0, 180.0]:
+		for sgn in [pref_sign, -pref_sign]:
+			var cand := fwd.rotated(Vector3.UP, deg_to_rad(deg_base * sgn)).normalized()
+			if not _is_in_laat_zone(jedi.global_position + cand * 2.5):
+				var q := PhysicsRayQueryParameters3D.create(from, from + cand * 2.2, LOS_MASK, excl)
+				if space.intersect_ray(q).is_empty():
+					esc_dir = cand
+					break
+		if esc_dir != Vector3.ZERO:
+			break
+	if esc_dir != Vector3.ZERO:
+		_sidestep_dir = esc_dir
+		_sidestep_t = 0.90
+	else:
+		_sidestep_dir = fwd.rotated(Vector3.UP, deg_to_rad(125.0 * pref_sign)).normalized()
+		_sidestep_t = 0.85
+	# Only Force-Jump when chest-level clearance ahead is actually open (no more mindless hopping against walls!)
+	if _stuck_streak >= 2 and _jump_cd <= 0.0 and jedi.is_on_floor():
+		var chest_from := jedi.global_position + Vector3.UP * 2.2
+		var q_hi := PhysicsRayQueryParameters3D.create(chest_from, chest_from + _sidestep_dir * 2.0, LOS_MASK, excl)
+		if space.intersect_ray(q_hi).is_empty():
+			_force_jump(0.65)
+			_stuck_streak = 0
 
 
 func _path_clear(a: Vector3, b: Vector3) -> bool:
@@ -3173,7 +3235,7 @@ func _is_saber_thrown() -> bool:
 
 func _has_force_energy(amount: float) -> bool:
 	var force_sys: Variant = jedi.get("force")
-	if not (force_sys is Object) or not is_instance_valid(force_sys):
+	if not is_instance_valid(force_sys) or not (force_sys is Object):
 		return false
 	return _get_float(force_sys as Object, &"force_energy") >= amount
 
@@ -3266,7 +3328,7 @@ func _is_target_overheated(t: Node3D) -> bool:
 	if _get_bool(t, &"is_overheated"):
 		return true
 	var heat_v: Variant = t.get("heat_system")
-	if heat_v is Object and is_instance_valid(heat_v) and _get_bool(heat_v as Object, &"is_overheated"):
+	if is_instance_valid(heat_v) and heat_v is Object and _get_bool(heat_v as Object, &"is_overheated"):
 		return true
 	return false
 
@@ -3327,9 +3389,9 @@ func _play_3d_sfx_with_fallback(
 func _get_enemies() -> Array[Node3D]:
 	if not _cached_enemies.is_empty():
 		var valid: Array[Node3D] = []
-		for e in _cached_enemies:
-			if is_instance_valid(e) and not _is_dead(e):
-				valid.append(e)
+		for raw_e: Variant in _cached_enemies:
+			if is_instance_valid(raw_e) and raw_e is Node3D and not _is_dead(raw_e as Node):
+				valid.append(raw_e as Node3D)
 		return valid
 	return _scan_enemies()
 
@@ -3341,8 +3403,10 @@ func _scan_enemies() -> Array[Node3D]:
 	var seen: Dictionary = {}
 	var my_team := jedi.team if (jedi != null and is_instance_valid(jedi)) else "jedi"
 	for group_name in ["character", "trooper"]:
-		for n in get_tree().get_nodes_in_group(group_name):
-			var n3 := n as Node3D
+		for raw_n: Variant in get_tree().get_nodes_in_group(group_name):
+			if not is_instance_valid(raw_n):
+				continue
+			var n3 := raw_n as Node3D
 			if n3 == null or n3 == jedi or _is_dead(n3):
 				continue
 			var nid := n3.get_instance_id()

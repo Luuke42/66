@@ -507,8 +507,8 @@ func get_early_extract_displacement() -> Vector2:
 
 func get_door_offsets() -> Dictionary:
 	_ensure_built()
-	var left_off: Vector3 = (_door_left.position - _door_left_rest) if _door_left != null else Vector3.ZERO
-	var right_off: Vector3 = (_door_right.position - _door_right_rest) if _door_right != null else Vector3.ZERO
+	var left_off: Vector3 = (_door_left.position - _door_left_rest) if is_instance_valid(_door_left) else Vector3.ZERO
+	var right_off: Vector3 = (_door_right.position - _door_right_rest) if is_instance_valid(_door_right) else Vector3.ZERO
 	return {
 		"left": left_off,
 		"right": right_off,
@@ -568,11 +568,10 @@ func _ensure_built() -> void:
 
 
 func _resolve_marker(node_name: String, fallback_local_pos: Vector3) -> Node3D:
-	if _model_root != null:
+	if is_instance_valid(_model_root):
 		var found: Node = _model_root.find_child(node_name, true, false)
-		var found_3d: Node3D = found as Node3D
-		if found_3d != null:
-			return found_3d
+		if is_instance_valid(found) and found is Node3D:
+			return found as Node3D
 	var marker: Node3D = Node3D.new()
 	marker.name = node_name
 	marker.position = fallback_local_pos
@@ -599,15 +598,14 @@ func _ensure_vfx_built() -> void:
 
 
 func _collect_engine_glow_materials(root_node: Node3D) -> void:
-	if root_node == null:
+	if not is_instance_valid(root_node):
 		return
 	var mi: MeshInstance3D = root_node as MeshInstance3D
 	if mi != null:
 		_capture_engine_mesh_material(mi)
-	for child: Node in root_node.get_children():
-		var c3d: Node3D = child as Node3D
-		if c3d != null:
-			_collect_engine_glow_materials(c3d)
+	for raw_child: Variant in root_node.get_children():
+		if is_instance_valid(raw_child) and raw_child is Node3D:
+			_collect_engine_glow_materials(raw_child as Node3D)
 
 
 func _capture_engine_mesh_material(mi: MeshInstance3D) -> void:
@@ -969,7 +967,7 @@ func _ensure_engine_audio() -> void:
 		return
 	var vol: float = ENGINE_PARKED_VOLUME_DB if _phase == Phase.IDLE_PARKED else ENGINE_ACTIVE_VOLUME_DB
 	var player_var: Variant = am.call("create_looping_player_3d", "laat_engine_loop", self, vol, ENGINE_UNIT_SIZE, ENGINE_MAX_DISTANCE)
-	_engine_audio = player_var as AudioStreamPlayer3D
+	_engine_audio = player_var as AudioStreamPlayer3D if is_instance_valid(player_var) else null
 
 
 # ==============================================================================
@@ -1400,7 +1398,7 @@ func _emit_trooper_deploy(slot_index: int) -> void:
 
 
 func _trigger_drop_wash_puff(world_pos: Vector3) -> void:
-	if _is_headless() or _drop_puff_particles == null or not is_inside_tree():
+	if _is_headless() or not is_instance_valid(_drop_puff_particles) or not is_inside_tree():
 		return
 	_drop_puff_particles.global_position = world_pos + Vector3(0.0, -0.35, 0.0)
 	_drop_puff_particles.restart()
@@ -1414,9 +1412,11 @@ func _pick_cover_fire_target(burst_index: int, origin: Vector3) -> Vector3:
 			var best_pos: Vector3 = Vector3.ZERO
 			var best_dist_sq: float = COVER_FIRE_MAX_RANGE * COVER_FIRE_MAX_RANGE
 			var found: bool = false
-			for n: Node in tree.get_nodes_in_group("jedi"):
-				var j: Node3D = n as Node3D
-				if j == null or not is_instance_valid(j) or not j.is_inside_tree():
+			for raw_n: Variant in tree.get_nodes_in_group("jedi"):
+				if not is_instance_valid(raw_n):
+					continue
+				var j: Node3D = raw_n as Node3D
+				if j == null or not j.is_inside_tree():
 					continue
 				var dead_val: Variant = j.get("is_dead")
 				if dead_val is bool and bool(dead_val):
@@ -1471,7 +1471,7 @@ func _spawn_green_laser_bolt(origin: Vector3, dir: Vector3) -> void:
 		return
 	# Configure color/speed/damage before add_child() so BlasterBolt._ready() builds green shader & light directly.
 	var bolt_obj: Variant = _cached_bolt_script.call("new")
-	var bolt: Node3D = bolt_obj as Node3D
+	var bolt: Node3D = bolt_obj as Node3D if is_instance_valid(bolt_obj) else null
 	if bolt == null:
 		return
 	bolt.set("bolt_color", LAAT_LASER_COLOR)
@@ -1508,14 +1508,14 @@ func _get_world_basis() -> Basis:
 
 
 func _get_marker_local_in_model(marker: Node3D, fallback_local: Vector3) -> Vector3:
-	if marker == null:
+	if not is_instance_valid(marker):
 		return fallback_local
 	var p: Vector3 = Vector3.ZERO
 	var mi: MeshInstance3D = marker as MeshInstance3D
 	if mi != null and mi.mesh != null:
 		p = mi.mesh.get_aabb().get_center()
 	var cur: Node = marker
-	while cur != null and cur != _model_root and cur != self:
+	while is_instance_valid(cur) and cur != _model_root and cur != self:
 		var c3d: Node3D = cur as Node3D
 		if c3d != null:
 			p = c3d.transform * p
@@ -1525,16 +1525,16 @@ func _get_marker_local_in_model(marker: Node3D, fallback_local: Vector3) -> Vect
 
 func _get_marker_world_pos(marker: Node3D, fallback_local: Vector3) -> Vector3:
 	var local_p: Vector3 = _get_marker_local_in_model(marker, fallback_local)
-	if is_inside_tree() and _model_root != null and _model_root.is_inside_tree():
+	if is_inside_tree() and is_instance_valid(_model_root) and _model_root.is_inside_tree():
 		return _model_root.to_global(local_p)
 	return _cur_pos + _compute_pose_basis() * local_p
 
 
 func _apply_door_positions() -> void:
 	var s: float = smoothstep(0.0, 1.0, clampf(_door_open_t, 0.0, 1.0))
-	if _door_left != null:
+	if is_instance_valid(_door_left):
 		_door_left.position = _door_left_rest + Vector3(-DOOR_SLIDE_OUT_X * s, 0.0, DOOR_SLIDE_BACK_Z * s)
-	if _door_right != null:
+	if is_instance_valid(_door_right):
 		_door_right.position = _door_right_rest + Vector3(DOOR_SLIDE_OUT_X * s, 0.0, DOOR_SLIDE_BACK_Z * s)
 
 
@@ -1544,7 +1544,7 @@ func _sync_vfx_immediate() -> void:
 	_ensure_vfx_built()
 	_update_vfx(0.0)
 	# Pre-warm repulsor downdraft dust ring in showcase hover so frame 1 is immediately rich.
-	if _showcase_hover_locked and _repulsor_particles != null:
+	if _showcase_hover_locked and is_instance_valid(_repulsor_particles):
 		_repulsor_particles.preprocess = 1.6
 		_repulsor_particles.emitting = true
 		_repulsor_particles.restart()
@@ -1555,7 +1555,7 @@ func _update_vfx(dt: float) -> void:
 		return
 
 	# 1. Warm amber troop-bay cabin light
-	if _cabin_light != null:
+	if is_instance_valid(_cabin_light):
 		var door_s: float = smoothstep(0.0, 1.0, clampf(_door_open_t, 0.0, 1.0))
 		var cabin_e: float = door_s * CABIN_LIGHT_MAX_ENERGY
 		_cabin_light.light_energy = cabin_e
@@ -1575,24 +1575,24 @@ func _update_vfx(dt: float) -> void:
 		sweep_yaw_r = deg_to_rad(4.5)
 		sweep_pitch = deg_to_rad(base_pitch_deg)
 
-	if _spot_l != null:
+	if is_instance_valid(_spot_l):
 		_spot_l.visible = sl_active
 		_spot_l.light_energy = sl_max_e * _searchlight_intensity
 		_spot_l.rotation = Vector3(sweep_pitch, sweep_yaw_l, 0.0)
-	if _spot_r != null:
+	if is_instance_valid(_spot_r):
 		_spot_r.visible = sl_active
 		_spot_r.light_energy = sl_max_e * _searchlight_intensity
 		_spot_r.rotation = Vector3(sweep_pitch, sweep_yaw_r, 0.0)
-	if _beam_mesh_l != null:
+	if is_instance_valid(_beam_mesh_l):
 		_beam_mesh_l.visible = sl_active
-	if _beam_mesh_r != null:
+	if is_instance_valid(_beam_mesh_r):
 		_beam_mesh_r.visible = sl_active
 	if _beam_mat != null:
 		var beam_amp: float = (0.09 if _is_mobile else 0.14) * _searchlight_intensity
 		_beam_mat.set_shader_parameter("intensity", beam_amp if sl_active else 0.0)
 
 	# 3. Repulsor downdraft dust/ash ring
-	if _repulsor_particles != null:
+	if is_instance_valid(_repulsor_particles):
 		var alt_above_hover: float = _cur_pos.y - _hover_pos.y
 		var flight_active: bool = _phase != Phase.IDLE_PARKED and _phase != Phase.FINISHED
 		var want_emit: bool = _showcase_hover_locked or (flight_active and alt_above_hover < REPULSOR_ACTIVE_ALTITUDE)
@@ -1607,21 +1607,21 @@ func _update_vfx(dt: float) -> void:
 		var m_alpha: float = flash_k * flash_k if flash_k > 0.01 else (0.58 + 0.14 * sin(_elapsed_time * 5.2))
 		_muzzle_mat.albedo_color = Color(0.55, 1.0, 0.65, clampf(m_alpha, 0.0, 0.95))
 		_muzzle_mat.emission_energy_multiplier = 9.0 * flash_k if flash_k > 0.01 else 5.4
-	if _muzzle_core_l != null:
+	if is_instance_valid(_muzzle_core_l):
 		_muzzle_core_l.visible = show_muzzle
 		if show_muzzle:
 			var sc: float = lerpf(0.65, 1.45, flash_k) if flash_k > 0.01 else 0.85
 			_muzzle_core_l.scale = Vector3(sc, sc, sc)
-	if _muzzle_core_r != null:
+	if is_instance_valid(_muzzle_core_r):
 		_muzzle_core_r.visible = show_muzzle
 		if show_muzzle:
 			var sc_r: float = lerpf(0.65, 1.45, flash_k) if flash_k > 0.01 else 0.85
 			_muzzle_core_r.scale = Vector3(sc_r, sc_r, sc_r)
-	if _muzzle_streak_l != null:
+	if is_instance_valid(_muzzle_streak_l):
 		_muzzle_streak_l.visible = show_muzzle
-	if _muzzle_streak_r != null:
+	if is_instance_valid(_muzzle_streak_r):
 		_muzzle_streak_r.visible = show_muzzle
-	if _muzzle_light != null:
+	if is_instance_valid(_muzzle_light):
 		_muzzle_light.visible = show_muzzle
 		if flash_k > 0.01:
 			_muzzle_light.light_energy = 7.5 * flash_k * flash_k
@@ -1662,30 +1662,30 @@ func _compute_engine_glow_multiplier() -> float:
 
 
 func _shutdown_vfx_and_audio() -> void:
-	if _spot_l != null:
+	if is_instance_valid(_spot_l):
 		_spot_l.visible = false
 		_spot_l.light_energy = 0.0
-	if _spot_r != null:
+	if is_instance_valid(_spot_r):
 		_spot_r.visible = false
 		_spot_r.light_energy = 0.0
-	if _beam_mesh_l != null:
+	if is_instance_valid(_beam_mesh_l):
 		_beam_mesh_l.visible = false
-	if _beam_mesh_r != null:
+	if is_instance_valid(_beam_mesh_r):
 		_beam_mesh_r.visible = false
-	if _cabin_light != null:
+	if is_instance_valid(_cabin_light):
 		_cabin_light.visible = false
 		_cabin_light.light_energy = 0.0
-	if _repulsor_particles != null:
+	if is_instance_valid(_repulsor_particles):
 		_repulsor_particles.emitting = false
-	if _muzzle_core_l != null:
+	if is_instance_valid(_muzzle_core_l):
 		_muzzle_core_l.visible = false
-	if _muzzle_core_r != null:
+	if is_instance_valid(_muzzle_core_r):
 		_muzzle_core_r.visible = false
-	if _muzzle_streak_l != null:
+	if is_instance_valid(_muzzle_streak_l):
 		_muzzle_streak_l.visible = false
-	if _muzzle_streak_r != null:
+	if is_instance_valid(_muzzle_streak_r):
 		_muzzle_streak_r.visible = false
-	if _muzzle_light != null:
+	if is_instance_valid(_muzzle_light):
 		_muzzle_light.visible = false
 		_muzzle_light.light_energy = 0.0
 	if _engine_audio != null and is_instance_valid(_engine_audio):
@@ -1775,7 +1775,7 @@ func _update_camera_rumble(dt: float) -> void:
 	if vp == null:
 		return
 	var cam: Camera3D = vp.get_camera_3d()
-	if cam == null or not cam.is_inside_tree():
+	if not is_instance_valid(cam) or not cam.is_inside_tree():
 		return
 	var dist: float = _cur_pos.distance_to(cam.global_position)
 	if dist >= CAMERA_RUMBLE_RADIUS:
@@ -1784,14 +1784,14 @@ func _update_camera_rumble(dt: float) -> void:
 	var lin: float = clampf(1.0 - dist / CAMERA_RUMBLE_RADIUS, 0.0, 1.0)
 	var falloff: float = lin * lin
 	var rig: Node = _find_camera_rig(cam)
-	if rig == null:
+	if not is_instance_valid(rig):
 		return
 
 	if rig.has_method("add_trauma"):
 		rig.call("add_trauma", 0.10 * falloff * dt * 4.0)
 	elif rig.has_method("add_shake"):
 		var xrm: Node = get_node_or_null("/root/XRManager")
-		if xrm != null and xrm.has_method("is_vr_active") and bool(xrm.call("is_vr_active")):
+		if is_instance_valid(xrm) and xrm.has_method("is_vr_active") and bool(xrm.call("is_vr_active")):
 			return
 		_rumble_accum += dt
 		if _rumble_accum >= CAMERA_RUMBLE_PULSE_INTERVAL:
@@ -1800,14 +1800,16 @@ func _update_camera_rumble(dt: float) -> void:
 
 
 func _find_camera_rig(cam: Camera3D) -> Node:
+	if not is_instance_valid(cam):
+		return null
 	var cur: Node = cam.get_parent()
 	for _depth: int in 4:
-		if cur == null:
+		if not is_instance_valid(cur):
 			break
 		if cur.has_method("add_trauma") or cur.has_method("add_shake"):
 			return cur
 		cur = cur.get_parent()
 	var root_rig: Node = get_node_or_null("/root/CameraRig")
-	if root_rig != null and (root_rig.has_method("add_trauma") or root_rig.has_method("add_shake")):
+	if is_instance_valid(root_rig) and (root_rig.has_method("add_trauma") or root_rig.has_method("add_shake")):
 		return root_rig
 	return null

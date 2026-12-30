@@ -531,10 +531,10 @@ var _last_reticle_aim: int = -1
 
 var _root: Control
 var _top_status_box: HBoxContainer
-var _jedi_pips: Array[Panel] = []
+var _jedi_pips: Array = []
 var _jedi_pip_styles: Array[StyleBoxFlat] = []
 var _jedi_reserve_row: HBoxContainer
-var _jedi_reserve_pips: Array[Panel] = []
+var _jedi_reserve_pips: Array = []
 var _jedi_reserve_styles: Array[StyleBoxFlat] = []
 var _trooper_progress_bar: ProgressBar
 
@@ -579,7 +579,7 @@ var _vr_overlay_ui: VRSpatialUI = null
 var _vr_hosted_panel: Control = null
 var _vr_saved_offsets: Dictionary = {}
 var _knightfall_row: HBoxContainer = null
-var _knightfall_pips: Array[Panel] = []
+var _knightfall_pips: Array = []
 var _knightfall_pip_styles: Array[StyleBoxFlat] = []
 var _knightfall_prog_bar: ProgressBar = null
 var _cinema_fx_rect: ColorRect = null
@@ -736,19 +736,29 @@ func _sync_vr_overlay(panel: Control, show_panel: bool) -> void:
 	_vr_overlay_ui.host_control(panel)
 	_vr_hosted_panel = panel
 	var lvl2 := get_tree().get_first_node_in_group("temple_level")
-	var rig := lvl2.get_node_or_null("VRPlayerRig") as Node3D if lvl2 != null else null
-	if rig != null and rig.has_method("get_left_controller") and rig.has_method("get_right_controller"):
-		_vr_overlay_ui.set_controllers(rig.call("get_left_controller") as XRController3D, rig.call("get_right_controller") as XRController3D)
+	var rig := lvl2.get_node_or_null("VRPlayerRig") as Node3D if is_instance_valid(lvl2) else null
+	if is_instance_valid(rig) and rig.has_method("get_left_controller") and rig.has_method("get_right_controller"):
+		var lc_raw: Variant = rig.call("get_left_controller")
+		var rc_raw: Variant = rig.call("get_right_controller")
+		var lc: XRController3D = (lc_raw as XRController3D) if (is_instance_valid(lc_raw) and lc_raw is XRController3D) else null
+		var rc: XRController3D = (rc_raw as XRController3D) if (is_instance_valid(rc_raw) and rc_raw is XRController3D) else null
+		_vr_overlay_ui.set_controllers(lc, rc)
 		var cam := rig.get_node_or_null("XROrigin3D/XRCamera3D") as Node3D
 		_vr_overlay_ui.place_in_front_of(cam)
 	_vr_overlay_ui.visible = true
+
+
+func _mark_input_handled() -> void:
+	var _vp := get_viewport()
+	if is_inside_tree() and _vp != null:
+		_vp.set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if is_instance_valid(_end_overlay) and _end_overlay.visible:
 		if event.is_action_pressed("ui_cancel"):
 			_on_main_menu_pressed()
-			get_viewport().set_input_as_handled()
+			_mark_input_handled()
 
 
 func _disconnect_player_signals() -> void:
@@ -964,7 +974,7 @@ func _get_player_camera_rig() -> Node:
 		return null
 	if "camera_rig" in _player:
 		var r: Variant = _player.get("camera_rig")
-		if r is Node and is_instance_valid(r):
+		if is_instance_valid(r) and r is Node:
 			return r as Node
 	return _player.get_node_or_null("CameraRig")
 
@@ -1750,10 +1760,10 @@ func _update_target_lock_overlay(delta: float) -> void:
 		var rig := _get_player_camera_rig()
 		if rig != null and is_instance_valid(rig) and ("lock_target" in rig):
 			var lt_v: Variant = rig.get("lock_target")
-			if lt_v is CharacterBase and is_instance_valid(lt_v) and not (lt_v as CharacterBase).is_dead and (lt_v as CharacterBase).is_inside_tree():
+			if is_instance_valid(lt_v) and lt_v is CharacterBase and not (lt_v as CharacterBase).is_dead and (lt_v as CharacterBase).is_inside_tree():
 				lock_t = lt_v as CharacterBase
 				var rcam: Variant = rig.get("camera")
-				if rcam is Camera3D and is_instance_valid(rcam):
+				if is_instance_valid(rcam) and rcam is Camera3D:
 					cam = rcam as Camera3D
 		if cam == null and get_viewport() != null:
 			cam = get_viewport().get_camera_3d()
@@ -1829,9 +1839,11 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 		var is_jedi_player := (_player_team == "jedi")
 		var target_group := "trooper" if is_jedi_player else "jedi"
 		var level := get_tree().get_first_node_in_group("temple_level")
-		for n in get_tree().get_nodes_in_group(target_group):
-			var foe := n as Node3D
-			if foe == null or not is_instance_valid(foe) or not foe.is_inside_tree() or foe == _player:
+		for raw_n: Variant in get_tree().get_nodes_in_group(target_group):
+			if not is_instance_valid(raw_n) or not (raw_n is Node3D):
+				continue
+			var foe := raw_n as Node3D
+			if not foe.is_inside_tree() or foe == _player:
 				continue
 			if "is_dead" in foe and bool(foe.get("is_dead")):
 				continue
@@ -1848,7 +1860,7 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 					var sb: Variant = foe.get("lightsaber")
 					if sb != null and is_instance_valid(sb) and "is_ignited" in sb:
 						saber_lit = bool(sb.get("is_ignited"))
-				if not scan_revealed and not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and level != null and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", fpos)):
+				if not scan_revealed and not saber_lit and dist > RADAR_STEALTH_DETECT_RANGE and is_instance_valid(level) and level.has_method("is_position_in_dark_zone") and bool(level.call("is_position_in_dark_zone", fpos)):
 					continue
 
 			var strength := clampf(1.0 - (dist - 4.0) / (RADAR_MAX_RANGE - 4.0), 0.24, 1.0)
@@ -1926,7 +1938,9 @@ func _on_match_state_updated(jedi_alive: int, _trooper_alive: int, trooper_kills
 	if is_instance_valid(_jedi_reserve_row):
 		_jedi_reserve_row.visible = jr > 0
 		for r_i in _jedi_reserve_pips.size():
-			_jedi_reserve_pips[r_i].visible = r_i < jr
+			var raw_rp: Variant = _jedi_reserve_pips[r_i]
+			if is_instance_valid(raw_rp) and raw_rp is Control:
+				(raw_rp as Control).visible = r_i < jr
 	if is_instance_valid(_trooper_progress_bar):
 		_trooper_progress_bar.max_value = float(maxi(1, kill_target))
 		_trooper_progress_bar.value = float(clampi(trooper_kills, 0, maxi(1, kill_target)))
@@ -2019,6 +2033,8 @@ func _on_main_menu_pressed() -> void:
 # ------------------------------------------------------------------------------
 
 func _read_float(obj: Object, names: Array[String], fallback: float) -> float:
+	if not is_instance_valid(obj):
+		return fallback
 	for n in names:
 		if n in obj:
 			return float(obj.get(n))
@@ -2026,6 +2042,8 @@ func _read_float(obj: Object, names: Array[String], fallback: float) -> float:
 
 
 func _read_bool(obj: Object, names: Array[String], fallback: bool) -> bool:
+	if not is_instance_valid(obj):
+		return fallback
 	for n in names:
 		if n in obj:
 			return bool(obj.get(n))

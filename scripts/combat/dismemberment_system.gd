@@ -56,7 +56,7 @@ void fragment() {
 static var _pbr_clip_shader: Shader = null
 static var _cap_shader: Shader = null
 static var _cap_disc_mesh: ArrayMesh = null
-static var _active_severed: Array[Node] = []
+static var _active_severed: Array = []
 
 
 ## Lightweight SkeletonModifier3D placed on the stump skeleton to keep strictly downstream
@@ -132,7 +132,7 @@ class _PlaneCoolingTracker extends Node:
 				_last_w_normal = w_normal
 				if cooled:
 					_cooled_pushed = true
-			if heat > 0.35 and rigid_body != null:
+			if heat > 0.35 and rigid_body != null and is_instance_valid(rigid_body):
 				spark_timer += delta
 				if spark_timer >= 0.24:
 					spark_timer = 0.0
@@ -269,9 +269,11 @@ static func compute_slash_plane(blade_base: Vector3, blade_tip: Vector3, slash_v
 ## Returns {"zone", "bone", "origin", "normal", "radius", "cap_radius", "bone_axis"}.
 static func classify_cut_zone(target: Node3D, hit_pos: Vector3, cut_normal: Vector3) -> Dictionary:
 	var n := cut_normal.normalized() if cut_normal.length_squared() > 0.0001 else Vector3.UP
-	var base_y := target.global_position.y if (target != null and target.is_inside_tree()) else 0.0
+	var target_valid := target != null and is_instance_valid(target)
+	var base_y := target.global_position.y if (target_valid and target.is_inside_tree()) else 0.0
 	var rel_y := hit_pos.y - base_y
-	var skel: Skeleton3D = target.get("skeleton") as Skeleton3D if (target != null and "skeleton" in target) else null
+	var skel_raw: Variant = target.get("skeleton") if (target_valid and "skeleton" in target) else null
+	var skel: Skeleton3D = skel_raw as Skeleton3D if (is_instance_valid(skel_raw) and skel_raw is Skeleton3D) else null
 
 	# Default fallback (horizontal/diagonal torso bisect)
 	var zone := "torso"
@@ -455,8 +457,9 @@ static func try_dismember(
 		return false
 	if target.has_meta("o66_dismembered"):
 		return false
-	var skel: Skeleton3D = target.get("skeleton") as Skeleton3D if "skeleton" in target else null
-	if skel == null or not is_instance_valid(skel) or not skel.is_inside_tree():
+	var skel_raw: Variant = target.get("skeleton") if "skeleton" in target else null
+	var skel: Skeleton3D = skel_raw as Skeleton3D if (is_instance_valid(skel_raw) and skel_raw is Skeleton3D) else null
+	if skel == null or not skel.is_inside_tree():
 		return false
 
 	# Non-VR 1-frame velocity safeguard: recover true cached m/s swing velocity from attacking Lightsaber
@@ -524,10 +527,12 @@ static func apply_dismemberment_local(
 		return false
 	if target.has_meta("o66_dismembered"):
 		return false
-	var skel: Skeleton3D = target.get("skeleton") as Skeleton3D if "skeleton" in target else null
-	if skel == null or not is_instance_valid(skel) or not skel.is_inside_tree():
+	var skel_raw: Variant = target.get("skeleton") if "skeleton" in target else null
+	var skel: Skeleton3D = skel_raw as Skeleton3D if (is_instance_valid(skel_raw) and skel_raw is Skeleton3D) else null
+	if skel == null or not skel.is_inside_tree():
 		return false
-	var vis_root: Node3D = target.get("visual_root") as Node3D if "visual_root" in target else null
+	var vis_raw: Variant = target.get("visual_root") if "visual_root" in target else null
+	var vis_root: Node3D = vis_raw as Node3D if (is_instance_valid(vis_raw) and vis_raw is Node3D) else null
 	var b_idx := skel.find_bone(bone_name)
 	if b_idx < 0:
 		b_idx = skel.find_bone("Spine1")
@@ -592,7 +597,7 @@ static func apply_dismemberment_local(
 	# 7. If the Trooper's right blaster arm or upper torso was severed, release/hide held blaster cleanly
 	if (zone_name == "right_arm" or zone_name == "torso") and target.is_in_group("trooper"):
 		var wp: Variant = target.get("_weapon_pivot") if "_weapon_pivot" in target else null
-		if wp is Node3D and is_instance_valid(wp):
+		if is_instance_valid(wp) and wp is Node3D:
 			(wp as Node3D).visible = false
 
 	# 8. Dramatic cauterization plasma flash + sparks + sizzle right along the exact cut seam
@@ -667,9 +672,9 @@ static func _collapse_stump_downstream_bones(skel: Skeleton3D, strict_desc_set: 
 			skel.move_child(mod, mini(sim_node.get_index() + 1, skel.get_child_count() - 1))
 
 	# Hide modular BoneAttachment3D props attached to severed bones (visor, backpack, pauldron, hand saber/blaster)
-	for ch in skel.get_children():
-		if ch is BoneAttachment3D:
-			var ba := ch as BoneAttachment3D
+	for raw_ch: Variant in skel.get_children():
+		if is_instance_valid(raw_ch) and raw_ch is BoneAttachment3D:
+			var ba := raw_ch as BoneAttachment3D
 			var bname := String(ba.bone_name)
 			if hide_bone_names.has(bname) and not String(ba.name).begins_with("Dismember"):
 				ba.visible = false
@@ -824,7 +829,10 @@ static func _copy_visual_children_lean(
 	branch_names: Dictionary,
 	skel_map: Dictionary
 ) -> void:
-	for c in src_parent.get_children():
+	for raw_c: Variant in src_parent.get_children():
+		if not is_instance_valid(raw_c) or not (raw_c is Node):
+			continue
+		var c := raw_c as Node
 		if _should_skip_visual_node(c):
 			continue
 		if c is Skeleton3D:
@@ -1051,10 +1059,13 @@ static func _convert_to_clip_shader(src_mat: Material, clip_shader: Shader) -> S
 
 
 static func _collect_meshes(node: Node, acc: Array[MeshInstance3D]) -> void:
+	if not is_instance_valid(node):
+		return
 	if node is MeshInstance3D:
 		acc.append(node as MeshInstance3D)
-	for c in node.get_children():
-		_collect_meshes(c, acc)
+	for raw_c: Variant in node.get_children():
+		if is_instance_valid(raw_c) and raw_c is Node:
+			_collect_meshes(raw_c as Node, acc)
 
 
 static func _attach_cauterized_cap_to_bone(
@@ -1123,13 +1134,15 @@ static func _attach_cauterized_cap_to_node(
 
 
 static func _enforce_severed_cap() -> void:
-	var alive: Array[Node] = []
-	for n in _active_severed:
-		if n != null and is_instance_valid(n) and n.is_inside_tree():
-			alive.append(n)
+	var alive: Array = []
+	for raw_n: Variant in _active_severed:
+		if is_instance_valid(raw_n) and raw_n is Node:
+			var n := raw_n as Node
+			if n.is_inside_tree():
+				alive.append(n)
 	_active_severed = alive
 	var limit := MAX_ACTIVE_SEVERED_MOBILE if (OS.get_name() == "Android" or XRManager.is_vr_active()) else MAX_ACTIVE_SEVERED_PC
 	while _active_severed.size() >= limit:
-		var oldest: Node = _active_severed.pop_front() as Node
-		if oldest != null and is_instance_valid(oldest):
-			oldest.queue_free()
+		var raw_oldest: Variant = _active_severed.pop_front()
+		if is_instance_valid(raw_oldest) and raw_oldest is Node:
+			(raw_oldest as Node).queue_free()
