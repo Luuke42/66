@@ -1109,6 +1109,8 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 		if bolt.is_inside_tree():
 			bolt.global_position = hit_pt
 		bolt.deflect(out_dir, jedi, true)
+		if saber != null and is_instance_valid(saber) and saber.has_method("trigger_deflect_flare"):
+			saber.call("trigger_deflect_flare", hit_pt, true)
 		_spawn_vr_deflect_vfx(hit_pt, out_dir, true)
 		_notify_network_vr_deflect(hit_pt, out_dir, true)
 		if _has_audio_stream("saber_parry_golden"):
@@ -1141,11 +1143,13 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 	bolt.deflect(blk_dir, jedi, false)
 	bolt.speed = maxf(bolt.speed, VR_AIMED_BLOCK_SPEED)
 	bolt.damage = maxf(bolt.damage, VR_AIMED_BLOCK_DAMAGE)
+	if saber != null and is_instance_valid(saber) and saber.has_method("trigger_deflect_flare"):
+		saber.call("trigger_deflect_flare", hit_pt, false)
 	_spawn_vr_deflect_vfx(hit_pt, blk_dir, false)
 	_notify_network_vr_deflect(hit_pt, blk_dir, false)
-	XRManager.trigger_haptic(hand_side, 0.50, 0.08, 165.0)
+	XRManager.trigger_haptic(hand_side, 0.62, 0.09, 175.0)
 	if is_two_handed:
-		XRManager.trigger_haptic(off_hand_side, 0.34, 0.07, 155.0)
+		XRManager.trigger_haptic(off_hand_side, 0.42, 0.08, 160.0)
 	jedi.bolt_deflected.emit("block")
 	return "block"
 
@@ -1153,12 +1157,9 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 func _spawn_vr_deflect_vfx(hit_pt: Vector3, out_dir: Vector3, is_perfect: bool) -> void:
 	if not is_inside_tree():
 		return
-	if is_perfect and VfxManager.has_method("spawn_parry_golden_burst"):
-		VfxManager.call("spawn_parry_golden_burst", hit_pt, out_dir)
-	var spark_col: Color = Color(0.50, 0.94, 1.0) if is_perfect else Color(1.0, 0.86, 0.48)
-	VfxManager.spawn_spark_burst(hit_pt, spark_col, 16 if is_perfect else 10, out_dir, 26.0 if is_perfect else 34.0)
+	# BlasterBolt.deflect() already triggers VfxManager.spawn_blaster_deflect_burst(); add crisp VR close-up ring!
 	if VfxManager.has_method("spawn_force_ring"):
-		VfxManager.call("spawn_force_ring", hit_pt + out_dir * 0.04, out_dir, 0.68 if is_perfect else 0.42)
+		VfxManager.call("spawn_force_ring", hit_pt + out_dir * 0.04, out_dir, 0.78 if is_perfect else 0.48)
 
 
 func _notify_network_vr_deflect(origin: Vector3, new_dir: Vector3, perfect: bool) -> void:

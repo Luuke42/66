@@ -78,6 +78,7 @@ func _run_all() -> void:
 	await _test_v200_division_benchmark()
 	await _test_v200_fallen_order_benchmark()
 	await _test_v2010_crash_echo_temple_fixes()
+	await _test_v2020_cloth_glare_footsteps_bowling_deflect()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -303,7 +304,7 @@ func _test_combat_and_force_mechanics() -> void:
 		var fling_vel: Vector3 = shooter.velocity
 		var fling_flat_dir := Vector3(fling_vel.x, 0.0, fling_vel.z).normalized()
 		_assert(
-			not force_ref.is_grabbing() and fling_vel.length() >= 22.0 and fling_flat_dir.dot(Vector3.RIGHT) >= 0.90,
+			not force_ref.is_grabbing() and fling_vel.length() >= 18.0 and fling_flat_dir.dot(Vector3.RIGHT) >= 0.90,
 			"Directional Force Grip release flings trooper along held direction",
 			"vel=%s speed=%.1f dot=%.2f" % [fling_vel, fling_vel.length(), fling_flat_dir.dot(Vector3.RIGHT)]
 		)
@@ -5998,7 +5999,7 @@ func _test_v1281_dual_stick_force_throw_and_beethoven_music() -> void:
 		jedi.call("_tick_force_grab", 1.0 / 60.0)
 		var v_left: Vector3 = tr.velocity
 		var flat_left := Vector3(v_left.x, 0.0, v_left.z).normalized()
-		_assert(v_left.length() >= 22.0 and flat_left.dot(Vector3.LEFT) >= 0.90,
+		_assert(v_left.length() >= 18.0 and flat_left.dot(Vector3.LEFT) >= 0.90,
 			"Right Stick LEFT flings grabbed Trooper violently left on Force Grip release",
 			"v=%s dot=%.2f" % [str(v_left), flat_left.dot(Vector3.LEFT)])
 
@@ -6064,7 +6065,7 @@ func _test_v1281_dual_stick_force_throw_and_beethoven_music() -> void:
 		jedi.call("_tick_force_grab", 1.0 / 60.0)
 		var v_r2: Vector3 = tr.velocity
 		var flat_r2 := Vector3(v_r2.x, 0.0, v_r2.z).normalized()
-		_assert(v_r2.length() >= 22.0 and flat_r2.dot(Vector3.RIGHT) >= 0.90,
+		_assert(v_r2.length() >= 18.0 and flat_r2.dot(Vector3.RIGHT) >= 0.90,
 			"R2 Force Throw during Force Grab also obeys Right Stick directional aim",
 			"v=%s dot=%.2f" % [str(v_r2), flat_r2.dot(Vector3.RIGHT)])
 
@@ -6912,7 +6913,7 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 			for _f2 in 24:
 				await physics_frame
 			var hp_after_slam := float(trooper.get("health"))
-			slam_dmg_ok = goal_y_min >= 1.0 and slam_vy <= -26.0 and hp_after_slam < 90.0
+			slam_dmg_ok = goal_y_min >= 1.0 and slam_vy <= -20.0 and hp_after_slam < 90.0
 			dbg_slam = "gy=%.2f vy=%.1f hp=%.1f" % [goal_y_min, slam_vy, hp_after_slam]
 
 			# Test Right Stick UP held then thumb relaxes 0.12s before L1 release -> still launches skyward!
@@ -6939,7 +6940,7 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 			jedi.set("_grab_input", false)
 			jedi.call("_tick_force_grab", 1.0 / 60.0)
 			var sky_vy := float(trooper.velocity.y)
-			sky_launch_ok = sky_vy >= 24.0
+			sky_launch_ok = sky_vy >= 18.0
 		_assert(slam_dmg_ok and sky_launch_ok,
 			"v1.33.0 Vertical Force Grip Fling: Right Stick DOWN slams from suspended height with immediate floor impact damage & Right Stick UP launches skyward with anti-jitter latch",
 			"slam=%s (%s) sky=%s" % [str(slam_dmg_ok), dbg_slam, str(sky_launch_ok)])
@@ -8890,6 +8891,164 @@ func _test_v2010_crash_echo_temple_fixes() -> void:
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("active_map_id", saved_map)
+
+
+func _test_v2020_cloth_glare_footsteps_bowling_deflect() -> void:
+	print("\n[56] v2.0.2 Cloth Physics, Blaster Glare, Quiet Footsteps, Throw/Bowling & Deflect Hitstop")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+
+	# 1. Upgraded flowing Jedi robe cloth presets & dynamic fold-shading shader uniforms
+	var cloth_script := load("res://scripts/characters/robe_cloth_modifier.gd") as Script
+	var presets: Dictionary = cloth_script.get("PRESETS")
+	var male_p: Dictionary = presets.get("male", {})
+	var cloth_tuned := (
+		float(male_p.get("stiffness", 99.0)) <= 8.0
+		and float(male_p.get("hem_stiffness", 99.0)) <= 3.5
+		and float(male_p.get("max_angle_deg", 0.0)) >= 68.0
+		and float(male_p.get("max_bend_m", 0.0)) >= 0.24
+	)
+	var sh_v2 := FileAccess.get_file_as_string("res://assets/shaders/jedi_robe_cloth.gdshader")
+	var sh_back := FileAccess.get_file_as_string("res://shaders/jedi_robe_cloth_backculled.gdshader")
+	var sh_ok := sh_v2.contains("u_cloth_accel_local") and sh_v2.contains("v_fold_shade") and sh_back.contains("u_cloth_accel_local") and sh_back.contains("v_fold_shade")
+	_assert(cloth_tuned and sh_ok, "Jedi robe cloth uses flowing Verlet parameters, inertia whip uniform & dynamic fold shading",
+		"stiff=%.1f hem=%.1f ang=%.0f bend=%.2f sh=%s" % [
+			float(male_p.get("stiffness", -1.0)), float(male_p.get("hem_stiffness", -1.0)),
+			float(male_p.get("max_angle_deg", -1.0)), float(male_p.get("max_bend_m", -1.0)), str(sh_ok)
+		])
+
+	# 2. Tamed blaster bolt specular reflections (no extreme floor mirror glare)
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var test_bolt := bolt_script.call("create", stage, Vector3(0.0, 20.0, 0.0), Vector3.FORWARD, null, "trooper") as Node3D
+	await process_frame
+	var bolt_light := test_bolt.find_child("BoltLight", true, false) as OmniLight3D
+	var glare_ok := (
+		bolt_light != null
+		and bolt_light.light_specular <= 0.20
+		and bolt_light.omni_attenuation >= 1.6
+		and bolt_light.omni_range >= 7.0
+		and bolt_light.light_energy >= 4.0
+	)
+	_assert(glare_ok, "BlasterBolt tames specular floor glare (light_specular<=0.20, attenuation>=1.6) while preserving lighting",
+		"spec=%.2f att=%.2f rng=%.1f eng=%.1f" % [
+			bolt_light.light_specular if bolt_light != null else -1.0,
+			bolt_light.omni_attenuation if bolt_light != null else -1.0,
+			bolt_light.omni_range if bolt_light != null else -1.0,
+			bolt_light.light_energy if bolt_light != null else -1.0,
+		])
+	if is_instance_valid(test_bolt):
+		test_bolt.queue_free()
+
+	# 3. Much quieter footsteps globally + tighter 3D footstep falloff
+	var audio_consts: Dictionary = (audio_mgr.get_script() as Script).get_script_constant_map()
+	var tr_script := load("res://scripts/characters/trooper_controller.gd") as Script
+	var steps_quiet := (
+		float(audio_consts.get("FOOTSTEP_GLOBAL_ATTEN_DB", 0.0)) <= -9.0
+		and float(audio_consts.get("FOOTSTEP_MAX_DISTANCE", 99.0)) <= 26.0
+		and float(audio_consts.get("FOOTSTEP_UNIT_SIZE", 99.0)) <= 3.0
+		and float(tr_script.get("FPV_FOOTSTEP_WALK_DB")) <= -22.0
+	)
+	_assert(steps_quiet, "Footsteps heavily attenuated globally (<= -9 dB trim, <= 26 m reach, Trooper FPV <= -22 dB)",
+		"trim=%.1f maxd=%.1f unit=%.1f fpv=%.1f" % [
+			float(audio_consts.get("FOOTSTEP_GLOBAL_ATTEN_DB", 0.0)),
+			float(audio_consts.get("FOOTSTEP_MAX_DISTANCE", 99.0)),
+			float(audio_consts.get("FOOTSTEP_UNIT_SIZE", 99.0)),
+			float(tr_script.get("FPV_FOOTSTEP_WALK_DB")),
+		])
+
+	# 4. Slightly weaker, weightier Force & VR throw strength
+	var fs_script := load("res://scripts/combat/force_system.gd") as Script
+	var vr_tk_script := load("res://scripts/vr/vr_telekinesis_handler.gd") as Script
+	var vr_pg_script := load("res://scripts/vr/vr_physical_grab_handler.gd") as Script
+	var rag_script := load("res://scripts/characters/ragdoll_system.gd") as Script
+	var grab_spd := float(fs_script.get("GRAB_THROW_SPEED"))
+	var hold_spd := float(fs_script.get("HOLD_THROW_SPEED"))
+	var vr_flick_max := float(vr_tk_script.get("FLICK_MAX_LAUNCH_SPEED"))
+	var vr_phys_max := float(vr_pg_script.get("THROW_MAX_SPEED"))
+	var rag_max := float(rag_script.get("MAX_LAUNCH_SPEED"))
+	var throw_ok := (
+		grab_spd >= 18.0 and grab_spd <= 23.0
+		and hold_spd >= 17.0 and hold_spd <= 22.0
+		and vr_flick_max <= 23.0
+		and vr_phys_max <= 17.0
+		and rag_max <= 26.0
+	)
+	_assert(throw_ok, "Force & VR throw speeds toned down cleanly (grab=%.1f hold=%.1f vr_flick=%.1f vr_phys=%.1f)" % [grab_spd, hold_spd, vr_flick_max, vr_phys_max])
+
+	# 5. Thrown trooper knocks over BOTH non-explosive PhysicsProp objects AND bystander Troopers
+	var jedi_script := load("res://scripts/characters/jedi_controller.gd") as Script
+	var prop_script := load("res://scripts/combat/physics_prop.gd") as Script
+	var jedi_thrower: Node3D = jedi_script.new()
+	jedi_thrower.set("team", "jedi")
+	stage.add_child(jedi_thrower)
+	jedi_thrower.global_position = Vector3(0.0, 0.0, 6.0)
+
+	var thrown_tr: Node3D = tr_script.new()
+	thrown_tr.set("team", "trooper")
+	stage.add_child(thrown_tr)
+	thrown_tr.global_position = Vector3(0.0, 0.0, 0.0)
+	thrown_tr.set("thrower", jedi_thrower)
+	thrown_tr.set("_thrown_timer", 2.0)
+	thrown_tr.set("_thrown_elapsed", 0.2)
+	thrown_tr.set("_ragdoll_prev_hips_pos", Vector3(0.0, 1.0, 1.0))
+	thrown_tr.set("_ragdoll_has_prev_hips", true)
+
+	var pin_tr: Node3D = tr_script.new()
+	pin_tr.set("team", "trooper")
+	stage.add_child(pin_tr)
+	pin_tr.global_position = Vector3(0.45, 0.0, -0.4)
+
+	var crate: RigidBody3D = prop_script.new()
+	crate.set("prop_id", "republic_crate_low")
+	crate.set("is_explosive", false)
+	crate.set("destructible", false)
+	crate.mass = 24.0
+	crate.sleeping = true
+	stage.add_child(crate)
+	crate.global_position = Vector3(-0.55, 0.0, -0.3)
+	await process_frame
+
+	thrown_tr.call("_check_ragdoll_domino_bowling", Vector3(0.0, 1.0, -1.0), Vector3(0.0, 0.0, -10.5))
+	var pin_vel_v: Variant = pin_tr.get("velocity")
+	var pin_vel_len: float = (pin_vel_v as Vector3).length() if pin_vel_v is Vector3 else 0.0
+	var pin_knocked: bool = (float(pin_tr.get("_thrown_timer")) > 0.0) or bool(pin_tr.call("is_ragdoll_active")) or pin_vel_len > 4.0
+	var crate_knocked: bool = (not crate.sleeping) and crate.linear_velocity.length() >= 3.5 and crate.angular_velocity.length() >= 2.5
+	_assert(pin_knocked and crate_knocked,
+		"Thrown Trooper knocks over both bystander Troopers AND floor PhysicsProps with linear + toppling spin",
+		"pin=%s crate=%s crate_v=%.1f crate_w=%.1f" % [str(pin_knocked), str(crate_knocked), crate.linear_velocity.length(), crate.angular_velocity.length()])
+
+	# 6. Impressive blaster-deflect VFX API + 40 ms / 38 ms hitstop + blade deflect flare
+	var j_consts: Dictionary = jedi_script.get_script_constant_map()
+	var ls_node: Node = jedi_thrower.get("lightsaber") as Node
+	var deflect_apis: bool = (
+		vfx_mgr.has_method("spawn_blaster_deflect_burst")
+		and ls_node != null
+		and ls_node.has_method("trigger_deflect_flare")
+		and is_equal_approx(float(j_consts.get("PERFECT_DEFLECT_HITSTOP", 0.0)), 0.040)
+		and float(j_consts.get("BLOCK_DEFLECT_HITSTOP", 0.0)) >= 0.035
+		and float(j_consts.get("BLOCK_DEFLECT_HITSTOP", 0.0)) <= 0.042
+	)
+	jedi_thrower.set("is_defending", true)
+	jedi_thrower.set("_defend_press_time", -10.0)
+	jedi_thrower.set("_deflect_hitstop_cd", 0.0)
+	if ls_node != null and ls_node.has_method("set_ignited"):
+		ls_node.call("set_ignited", true, true)
+	var defl_bolt := bolt_script.call("create", stage, jedi_thrower.global_position + Vector3(0.0, 1.2, -1.0), Vector3(0.0, 0.0, 1.0), pin_tr, "trooper") as Node3D
+	defl_bolt.set_physics_process(false)
+	var blk_res := str(jedi_thrower.call("try_deflect_bolt", defl_bolt))
+	var blk_hs := float(jedi_thrower.get("_hitstop_timer"))
+	var blk_flare: float = float(ls_node.get("_deflect_flare_timer")) if ls_node != null else 0.0
+	if is_instance_valid(defl_bolt):
+		defl_bolt.queue_free()
+	_assert(deflect_apis and blk_res == "block" and blk_hs >= 0.035 and blk_flare > 0.0,
+		"Blaster deflect triggers 38-40ms micro-hitstop, blade plasma flare & cinematic deflect VFX burst",
+		"apis=%s res=%s hs=%.3f flare=%.3f" % [str(deflect_apis), blk_res, blk_hs, blk_flare])
+
+	stage.queue_free()
+	await process_frame
+	await process_frame
 
 
 func _wait_frames(n: int) -> void:

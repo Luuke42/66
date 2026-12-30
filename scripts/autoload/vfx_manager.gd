@@ -489,9 +489,9 @@ func _ensure_flash_pool(parent: Node) -> void:
 		var light := OmniLight3D.new()
 		light.name = "PooledImpactFlash_%d" % i
 		light.shadow_enabled = false
-		light.omni_attenuation = 1.3
-		light.light_specular = 1.0
-		light.light_volumetric_fog_energy = 2.2
+		light.omni_attenuation = 1.65
+		light.light_specular = 0.22
+		light.light_volumetric_fog_energy = 1.15
 		light.light_energy = 0.0
 		light.omni_range = 7.5
 		light.visible = false
@@ -3123,6 +3123,30 @@ func spawn_parry_golden_burst(pos: Vector3, normal: Vector3) -> void:
 	spawn_spark_burst(pos, Color(1.0, 0.97, 0.76), 10 if is_mobile else 16, nrm, 24.0)
 	_spawn_star_glint(pos, Color(1.0, 0.86, 0.34, 1.0), 1.25, 0.24)
 	spawn_impact_flash(pos, Color(1.0, 0.82, 0.30), 9.2, 8.0, 0.20)
+
+
+## Cinematic Episode III / Fallen Order lightsaber blaster-deflect burst: incandescent core star-glint,
+## dual-layer directional plasma spark shower, expanding shockwave ring & controlled light pulse.
+func spawn_blaster_deflect_burst(pos: Vector3, out_dir: Vector3, saber_color: Color = Color(0.32, 0.72, 1.0), is_perfect: bool = false) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var is_mobile := _is_mobile_perf_tier()
+	var nrm := out_dir.normalized() if out_dir.length_squared() > 0.0001 else Vector3.FORWARD
+	var blade_mix := saber_color.lerp(Color(1.0, 0.96, 0.85), 0.38)
+	if is_perfect:
+		spawn_spark_burst(pos, Color(1.0, 0.84, 0.28), 16 if is_mobile else 26, nrm, 52.0)
+		spawn_spark_burst(pos, Color(1.0, 0.97, 0.80), 10 if is_mobile else 16, nrm, 22.0)
+		spawn_spark_burst(pos, blade_mix, 8 if is_mobile else 14, -nrm, 72.0)
+		_spawn_star_glint(pos, Color(1.0, 0.90, 0.42, 1.0), 1.45, 0.26)
+		spawn_surface_shockwave(pos + nrm * 0.04, nrm, 1.35, Color(1.0, 0.86, 0.36))
+		spawn_impact_flash(pos, Color(1.0, 0.84, 0.32), 8.6, 8.2, 0.20)
+	else:
+		var bolt_mix := Color(0.58, 0.92, 1.0).lerp(blade_mix, 0.45)
+		spawn_spark_burst(pos, Color(1.0, 0.96, 0.82), 10 if is_mobile else 16, nrm, 32.0)
+		spawn_spark_burst(pos, bolt_mix, 9 if is_mobile else 14, nrm, 64.0)
+		_spawn_star_glint(pos, Color(0.88, 0.96, 1.0, 1.0).lerp(blade_mix, 0.35), 0.96, 0.19)
+		spawn_surface_shockwave(pos + nrm * 0.03, nrm, 0.88, bolt_mix)
+		spawn_impact_flash(pos, bolt_mix, 6.0, 6.6, 0.15)
 
 
 ## Fallen Order overloaded crimson-amber radial guard-break posture shatter burst.

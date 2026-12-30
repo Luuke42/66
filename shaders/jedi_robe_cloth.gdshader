@@ -35,6 +35,7 @@ uniform vec3 uv1_offset = vec3(0.0, 0.0, 0.0);
 
 // Live multi-node Verlet cloth & aerodynamics uniforms driven by RobeClothModifier every frame.
 uniform vec3 u_cloth_local_vel = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_cloth_accel_local = vec3(0.0, 0.0, 0.0);
 uniform vec3 u_cloth_gust = vec3(0.0, 0.0, 0.0);
 uniform float u_cloth_flutter_amp = 0.015;
 uniform float u_cloth_time = 0.0;
@@ -77,6 +78,7 @@ uniform float u_hem_wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float u_soot_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying float v_hem_factor;
+varying float v_fold_shade;
 
 vec3 push_out_capsule_dir(vec3 p, vec4 cap_a, vec3 cap_b, float extra_r, float w, vec3 pref_dir, float pref_strength) {
 	if (cap_a.w <= 0.001 || w <= 0.001) {
@@ -115,6 +117,7 @@ void vertex() {
 	float has_baked_mask = step(0.5, u_use_vertex_hem_mask) * step(COLOR.g, 0.5);
 	float hem_lin = has_baked_mask * clamp(COLOR.r, 0.0, 1.0);
 	v_hem_factor = hem_lin;
+	v_fold_shade = 0.0;
 	float sleeve_w = has_baked_mask * clamp(COLOR.a, 0.0, 1.0);
 	float panel_front = clamp(COLOR.b, 0.0, 1.0);
 
@@ -124,8 +127,8 @@ void vertex() {
 	float side_sign = lat_dot >= 0.0 ? 1.0 : -1.0;
 
 	if (hem_lin > 0.002) {
-		float hem_curve = pow(hem_lin, 1.85);
-		float hem_ripple = pow(hem_lin, 1.45);
+		float hem_curve = pow(hem_lin, 1.52);
+		float hem_ripple = pow(hem_lin, 1.25);
 
 		// Smoothly interpolate the 4 live Verlet secondary bend vectors across back cape & front lapels.
 		vec3 bend_back = mix(u_bend_back_r, u_bend_back_l, side_l);
@@ -139,6 +142,7 @@ void vertex() {
 		float wave_b = cos(VERTEX.z * 14.0 - VERTEX.x * 10.5 + u_cloth_time * 6.6 + VERTEX.y * 5.0);
 		float wave_c = sin((VERTEX.x - VERTEX.z) * 18.0 + u_cloth_time * 9.0);
 		float raw_ripple = (wave_a * 0.58 + wave_b * 0.28 + wave_c * 0.14) * u_cloth_flutter_amp * hem_ripple;
+		v_fold_shade = clamp((wave_a * 0.60 + wave_b * 0.40) * hem_ripple, -1.0, 1.0);
 		// Bias ripples gently outward on front panels so waves never dig inward into thighs.
 		float ripple = mix(raw_ripple, max(raw_ripple, raw_ripple * 0.20), panel_front);
 
@@ -147,11 +151,10 @@ void vertex() {
 		radial = rlen > 0.01 ? (radial / rlen) : mix(-u_hips_fwd_local, u_hips_fwd_local, panel_front);
 
 		// Freefall updraft ballooning & centrifugal spin flare expand the open hem radially outward.
-		vec3 flare_disp = (radial * (u_updraft * 0.095 + u_spin_flare * 0.11) + vec3(0.0, u_updraft * 0.04, 0.0)) * hem_curve;
+		vec3 flare_disp = (radial * (u_updraft * 0.115 + u_spin_flare * 0.145) + vec3(0.0, u_updraft * 0.05, 0.0)) * hem_curve;
 
-		// Aerodynamic slipstream: on open-front lapels, deflect backward wind laterally outward around thighs
-		// instead of slamming the front panel backward through the forward-striding leg!
-		vec3 aero_raw = -u_cloth_local_vel * 0.0072 + u_cloth_gust * 0.007;
+		// Aerodynamic slipstream + acceleration inertia whip: on open-front lapels, deflect backward wind laterally outward around thighs.
+		vec3 aero_raw = -u_cloth_local_vel * 0.0095 - u_cloth_accel_local * 0.0042 + u_cloth_gust * 0.0085;
 		if (u_open_front > 0.5 && panel_front > 0.35) {
 			float back_push = max(0.0, -dot(aero_raw, u_hips_fwd_local));
 			float open_k = smoothstep(0.35, 0.85, panel_front);
@@ -161,8 +164,8 @@ void vertex() {
 		vec3 disp = panel_bend * hem_curve + radial * ripple + flare_disp + aero_disp;
 
 		float dlen = length(disp);
-		if (dlen > 0.19) {
-			disp *= (0.19 / dlen);
+		if (dlen > 0.29) {
+			disp *= (0.29 / dlen);
 		}
 		VERTEX += disp;
 
@@ -194,8 +197,8 @@ void vertex() {
 		float sw = sin(VERTEX.x * 14.0 + VERTEX.z * 12.0 + u_cloth_time * 5.5) * (u_cloth_flutter_amp * 0.20);
 		vec3 sdisp = (slag + vec3(0.0, -abs(sw) * 0.5, 0.0) + u_hips_left_local * (side_sign * sw * 0.5)) * (sleeve_w * sleeve_w);
 		float slen = length(sdisp);
-		if (slen > 0.042) {
-			sdisp *= (0.042 / slen);
+		if (slen > 0.062) {
+			sdisp *= (0.062 / slen);
 		}
 		VERTEX += sdisp;
 
@@ -251,18 +254,19 @@ void fragment() {
 	base = mix(base, vec3(0.055, 0.050, 0.048), soot_k * 0.55);
 	r = mix(r, 0.34, wet_k * 0.75);
 
-	// Grazing-angle heavy wool velvet sheen catches Temple firelight & lightsaber plasma glow.
+	// Grazing-angle heavy wool velvet sheen + dynamic cloth fold micro-shading.
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float wool_sheen = pow(1.0 - ndotv, 3.4) * (1.0 - step(0.3, m)) * (0.14 + wet_k * 0.12);
+	float wool_sheen = pow(1.0 - ndotv, 3.4) * (1.0 - step(0.3, m)) * (0.14 + wet_k * 0.12 + max(v_fold_shade, 0.0) * 0.06);
+	float fold_light = 1.0 + v_fold_shade * 0.13;
 
 	if (!FRONT_FACING) {
 		// Real inner/backface dark-wool robe lining: removes bright orange backface rim shards (P0-16).
-		ALBEDO = base * vec3(0.46, 0.44, 0.42);
+		ALBEDO = base * vec3(0.46, 0.44, 0.42) * fold_light;
 		ROUGHNESS = clamp(max(r, 0.94 - wet_k * 0.35), 0.04, 1.0);
 		METALLIC = 0.0;
 		SPECULAR = 0.06 + wet_k * 0.16;
 	} else {
-		ALBEDO = mix(base, base * 1.42 + vec3(0.045, 0.040, 0.036), wool_sheen);
+		ALBEDO = mix(base, base * 1.42 + vec3(0.045, 0.040, 0.036), wool_sheen) * fold_light;
 		ROUGHNESS = clamp(r, 0.04, 1.0);
 		METALLIC = clamp(m, 0.0, 1.0);
 		SPECULAR = 0.18 + wet_k * 0.34;

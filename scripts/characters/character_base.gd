@@ -61,7 +61,9 @@ const BASE_ARMOR_PLATES := 3
 const BASE_ARMOR_DAMAGE_ABSORB_MULT := 0.85
 const BASE_ARMOR_REGEN_RATE := 8.0
 const BASE_ARMOR_REGEN_DELAY_SEC := 6.5
-const BASE_RAGDOLL_BOWLING_RADIUS := 0.85
+const BASE_RAGDOLL_BOWLING_RADIUS := 1.15
+const RAGDOLL_BOWLING_MIN_SPEED := 3.6
+const RAGDOLL_PROP_KNOCK_RADIUS := 1.25
 const FORCE_GRAB_SLAM_SPEED := 5.5
 const FALL_DAMAGE_MIN_HEIGHT := 2.0
 const FALL_DAMAGE_LETHAL_HEIGHT := 5.2
@@ -2004,7 +2006,7 @@ func _release_from_force(throw_vel: Vector3, was_hold: bool = false) -> void:
 	if throw_vel.length() >= RAGDOLL_LAUNCH_SPEED and ragdoll_system != null and is_instance_valid(ragdoll_system):
 		var carry_ang := _force_ang_vel
 		_reset_visual_root_pose(0.0, true)
-		if ragdoll_system.start_ragdoll(throw_vel, get_chest_position(), throw_vel * 22.0, false, carry_ang):
+		if ragdoll_system.start_ragdoll(throw_vel, get_chest_position(), throw_vel * 7.5, false, carry_ang):
 			collision_layer = 0
 			collision_mask = 0
 			_ragdoll_prev_vel = throw_vel
@@ -2147,7 +2149,7 @@ func _process_thrown(delta: float) -> void:
 	if velocity.length() >= RAGDOLL_LAUNCH_SPEED and _thrown_elapsed > 0.15 and ragdoll_system != null and is_instance_valid(ragdoll_system):
 		var carry_ang := _force_ang_vel
 		_reset_visual_root_pose(0.0, true)
-		if ragdoll_system.start_ragdoll(velocity, get_chest_position(), velocity * 14.0, false, carry_ang):
+		if ragdoll_system.start_ragdoll(velocity, get_chest_position(), velocity * 6.0, false, carry_ang):
 			collision_layer = 0
 			collision_mask = 0
 			_ragdoll_prev_vel = velocity
@@ -2157,7 +2159,13 @@ func _process_thrown(delta: float) -> void:
 			_ragdoll_settle_time = 0.0
 			return
 	var pre_vel := velocity
+	var pre_chest := get_chest_position()
+	if not _ragdoll_has_prev_hips:
+		_ragdoll_prev_hips_pos = pre_chest
+		_ragdoll_has_prev_hips = true
 	move_and_slide()
+	_check_ragdoll_domino_bowling(get_chest_position(), pre_vel)
+	_ragdoll_prev_hips_pos = get_chest_position()
 	_check_thrown_impacts(pre_vel)
 	if is_dead:
 		return
@@ -2391,17 +2399,18 @@ func _trigger_thrower_impact_feedback(impact_speed: float, is_multi_pin: bool = 
 		camera_rig.add_shake(clampf(impact_speed / 22.0, 0.30, 0.55))
 
 
-## Swept segment multi-pin domino bowling & explosive prop chain-detonation (shared by living & dead flying ragdolls).
+## Swept segment multi-pin domino bowling & PhysicsProp knockover / chain-detonation
+## (shared by living, pre-ragdoll, and dead flying characters).
 func _check_ragdoll_domino_bowling(hips_pos: Vector3, cur_vel: Vector3) -> void:
 	var cur_speed := cur_vel.length()
-	if cur_speed <= THROWN_LETHAL_SPEED or _thrown_elapsed >= THROWN_MAX_TIME or not is_inside_tree():
+	if cur_speed < RAGDOLL_BOWLING_MIN_SPEED or _thrown_elapsed >= THROWN_MAX_TIME or not is_inside_tree():
 		return
 	var seg_from := _ragdoll_prev_hips_pos if _ragdoll_has_prev_hips else hips_pos
 	var seg_to := hips_pos
 	var seg := seg_to - seg_from
 	var seg_len_sq := seg.length_squared()
 	var cur_dir := cur_vel / maxf(cur_speed, 0.001)
-	var impact_dmg := clampf((cur_speed - THROWN_DAMAGE_BASE_SPEED) * THROWN_DAMAGE_PER_MPS * 0.75, 24.0, max_health)
+	var impact_dmg := clampf((cur_speed - 3.0) * 11.5, 16.0, max_health)
 
 	var valid_thrower: Node = thrower if (thrower != null and is_instance_valid(thrower)) else null
 	if thrower != null and valid_thrower == null:
@@ -2426,51 +2435,63 @@ func _check_ragdoll_domino_bowling(hips_pos: Vector3, cur_vel: Vector3) -> void:
 		var closest_pt := seg_from + seg * t_seg
 		var horiz_dist := Vector2(chest_p.x - closest_pt.x, chest_p.z - closest_pt.z).length()
 		var vert_dist := absf(chest_p.y - closest_pt.y)
-		if horiz_dist <= BASE_RAGDOLL_BOWLING_RADIUS and vert_dist <= 1.05:
+		if horiz_dist <= BASE_RAGDOLL_BOWLING_RADIUS and vert_dist <= 1.30:
 			_domino_hit_ids[oid] = true
 			struck_any = true
+			var cs_v: Variant = other.get("cover_system") if ("cover_system" in other) else null
+			if is_instance_valid(cs_v) and cs_v is Object and cs_v.get("in_cover") == true and cs_v.has_method("exit_cover"):
+				cs_v.call("exit_cover", "knocked_down")
 			var lat := Vector3(chest_p.x - closest_pt.x, 0.0, chest_p.z - closest_pt.z)
 			var lat_dir := lat.normalized() if lat.length_squared() > 0.0004 else Vector3.UP.cross(cur_dir).normalized()
-			var launch_dir := (cur_dir * 0.76 + lat_dir * 0.24).normalized()
-			var pin_speed := maxf(cur_speed * 0.75, RAGDOLL_LAUNCH_SPEED + 2.5)
-			var pin_vel := launch_dir * pin_speed + Vector3.UP * 2.8
+			var launch_dir := (cur_dir * 0.74 + lat_dir * 0.26).normalized()
+			var pin_speed := maxf(cur_speed * 0.72, RAGDOLL_LAUNCH_SPEED + 1.4)
+			var pin_vel := launch_dir * pin_speed + Vector3.UP * 2.6
 			var pin_dmg := minf(impact_dmg, TROOPER_FORCE_THROW_CRACKED_MAX_DAMAGE if other.armor_cracked else TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else impact_dmg
 			other.set_pending_damage_kind("force")
 			other.apply_damage(pin_dmg, valid_thrower, closest_pt, Vector3.ZERO)
 			if not other.is_dead:
 				other.apply_force_impulse(pin_vel, valid_thrower)
 			elif other.is_ragdoll_active():
-				other.ragdoll_system.apply_ragdoll_impulse(pin_vel * 24.0, closest_pt)
+				other.ragdoll_system.apply_ragdoll_impulse(pin_vel * 16.0, closest_pt)
 			if ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.has_method("apply_bowling_recoil"):
-				ragdoll_system.call("apply_bowling_recoil", -cur_dir * 38.0, Vector3.UP.cross(cur_dir) * 3.5)
+				ragdoll_system.call("apply_bowling_recoil", -cur_dir * 32.0, Vector3.UP.cross(cur_dir) * 3.2)
 			VfxManager.spawn_surface_shockwave(closest_pt, cur_dir, 1.55, Color(0.65, 0.88, 1.0))
 			VfxManager.spawn_spark_burst(closest_pt, Color(0.92, 0.94, 1.0), 14, -cur_dir, 58.0)
 			AudioManager.play_sfx_3d("force_wall_splat", closest_pt, -3.5)
 	if struck_any:
 		_trigger_thrower_impact_feedback(cur_speed, _domino_hit_ids.size() >= 2)
 
-	# 2. Explosive & destructible PhysicsProp collisions during ragdoll flight (speed >= 7.0 m/s chain-detonates power cells!).
-	if cur_speed >= 7.0:
-		for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
-			if not is_instance_valid(raw_pn):
-				continue
-			var prop := raw_pn as PhysicsProp
-			if prop == null:
-				continue
-			var pid: int = prop.get_instance_id()
-			if _domino_hit_ids.has(pid):
-				continue
-			var ppos := prop.global_position
-			var t_p := clampf((ppos - seg_from).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > 0.0001 else 1.0
-			var closest_p := seg_from + seg * t_p
-			if closest_p.distance_to(ppos) <= 0.95:
-				_domino_hit_ids[pid] = true
-				if prop.is_explosive and not prop.is_exploded and prop.has_method("detonate_power_cell"):
+	# 2. Swept PhysicsProp knockover, shatter & explosive chain-detonation (uses horizontal + prop-center overlap!).
+	var knocked_prop_any := false
+	for raw_pn: Variant in get_tree().get_nodes_in_group("physics_prop"):
+		if not is_instance_valid(raw_pn):
+			continue
+		var prop := raw_pn as PhysicsProp
+		if prop == null or prop.is_shattered or prop.is_exploded:
+			continue
+		var pid: int = prop.get_instance_id()
+		if _domino_hit_ids.has(pid):
+			continue
+		var ppos := prop.global_position
+		var prop_center := ppos + Vector3.UP * 0.55
+		var t_p := clampf((prop_center - seg_from).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > 0.0001 else 1.0
+		var closest_p := seg_from + seg * t_p
+		var h_dist := Vector2(prop_center.x - closest_p.x, prop_center.z - closest_p.z).length()
+		var v_dist := absf(prop_center.y - closest_p.y)
+		if h_dist <= RAGDOLL_PROP_KNOCK_RADIUS and v_dist <= 1.30:
+			_domino_hit_ids[pid] = true
+			knocked_prop_any = true
+			if prop.is_explosive and cur_speed >= 6.5 and prop.has_method("detonate_power_cell"):
+				prop.thrower = valid_thrower
+				prop.call("detonate_power_cell", prop_center, valid_thrower)
+			else:
+				if prop.destructible and cur_speed >= 8.5 and prop.has_method("take_prop_damage"):
 					prop.thrower = valid_thrower
-					prop.call("detonate_power_cell", ppos, valid_thrower)
-				elif prop.destructible and not prop.is_shattered and prop.has_method("take_prop_damage"):
-					prop.thrower = valid_thrower
-					prop.call("take_prop_damage", clampf(cur_speed * 5.0, 35.0, 120.0), closest_p, cur_vel * 0.65)
+					prop.call("take_prop_damage", clampf(cur_speed * 4.2, 28.0, 95.0), closest_p, cur_vel * 0.58)
+				if is_instance_valid(prop) and not prop.is_shattered and not prop.is_exploded and prop.has_method("knock_over_by_impact"):
+					prop.call("knock_over_by_impact", cur_vel, closest_p, valid_thrower)
+	if knocked_prop_any and ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.has_method("apply_bowling_recoil"):
+		ragdoll_system.call("apply_bowling_recoil", -cur_dir * 20.0, Vector3.UP.cross(cur_dir) * 2.4)
 
 
 func _check_thrown_impacts(pre_vel: Vector3) -> void:
@@ -2517,17 +2538,33 @@ func _check_thrown_impacts(pre_vel: Vector3) -> void:
 		var col_obj: Variant = col.get_collider()
 		var other: CharacterBase = col_obj as CharacterBase if is_instance_valid(col_obj) else null
 		if other != null and (valid_thrower == null or other != valid_thrower) and not other.is_dead:
-			other.set_pending_damage_kind("force")
-			var domino_dmg := minf(raw_dmg * 0.55, TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else raw_dmg * 0.75
-			other.apply_damage(domino_dmg, valid_thrower, pos, pre_vel * 0.45)
+			var oid2: int = other.get_instance_id()
+			if not _domino_hit_ids.has(oid2):
+				_domino_hit_ids[oid2] = true
+				var cs_v2: Variant = other.get("cover_system") if ("cover_system" in other) else null
+				if is_instance_valid(cs_v2) and cs_v2 is Object and cs_v2.get("in_cover") == true and cs_v2.has_method("exit_cover"):
+					cs_v2.call("exit_cover", "knocked_down")
+				other.set_pending_damage_kind("force")
+				var domino_dmg := minf(raw_dmg * 0.55, TROOPER_FORCE_THROW_MAX_DAMAGE) if other.team == "trooper" else raw_dmg * 0.75
+				other.apply_damage(domino_dmg, valid_thrower, pos, Vector3.ZERO)
+				var knock_dir := pre_vel.normalized() if speed > 0.01 else Vector3.FORWARD
+				var knock_vel := knock_dir * maxf(speed * 0.72, RAGDOLL_LAUNCH_SPEED + 1.2) + Vector3.UP * 2.4
+				if not other.is_dead:
+					other.apply_force_impulse(knock_vel, valid_thrower)
 		elif is_instance_valid(col_obj) and col_obj is PhysicsProp:
 			var hit_prop := col_obj as PhysicsProp
-			if hit_prop.is_explosive and not hit_prop.is_exploded and impact >= 7.0 and hit_prop.has_method("detonate_power_cell"):
-				hit_prop.thrower = valid_thrower
-				hit_prop.call("detonate_power_cell", hit_prop.global_position, valid_thrower)
-			elif hit_prop.destructible and not hit_prop.is_shattered and hit_prop.has_method("take_prop_damage"):
-				hit_prop.thrower = valid_thrower
-				hit_prop.call("take_prop_damage", raw_dmg, pos, pre_vel * 0.65)
+			var pid2: int = hit_prop.get_instance_id()
+			if not _domino_hit_ids.has(pid2):
+				_domino_hit_ids[pid2] = true
+				if hit_prop.is_explosive and not hit_prop.is_exploded and impact >= 6.5 and hit_prop.has_method("detonate_power_cell"):
+					hit_prop.thrower = valid_thrower
+					hit_prop.call("detonate_power_cell", hit_prop.global_position, valid_thrower)
+				else:
+					if hit_prop.destructible and not hit_prop.is_shattered and impact >= 8.5 and hit_prop.has_method("take_prop_damage"):
+						hit_prop.thrower = valid_thrower
+						hit_prop.call("take_prop_damage", raw_dmg, pos, pre_vel * 0.60)
+					if is_instance_valid(hit_prop) and not hit_prop.is_shattered and not hit_prop.is_exploded and hit_prop.has_method("knock_over_by_impact"):
+						hit_prop.call("knock_over_by_impact", pre_vel, pos, valid_thrower)
 		if dmg > 0.0:
 			VfxManager.spawn_wall_splat_burst(pos, n, impact)
 			AudioManager.play_sfx_3d("force_wall_splat", pos, clampf(lerpf(-7.0, -0.5, (impact - 6.0) / 16.0), -7.0, -0.5))

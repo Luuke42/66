@@ -3140,7 +3140,7 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 			var is_metal := label.contains("bronze") or label.contains("metal") or label.contains("gold") or label.contains("brass") or label.contains("statue") or label.contains("collar")
 			var is_fixture := label.contains("lamp") or label.contains("lantern") or label.contains("sconce") or label.contains("window") or label.contains("light")
 
-			if is_floor and (base.roughness < 0.24 or (zone_id == "council_chamber" and base.roughness < 0.44)):
+			if is_floor and (base.roughness < 0.36 or (zone_id == "council_chamber" and base.roughness < 0.44)):
 				needs_dup = true
 			if is_metal and (base.roughness < 0.24 or base.roughness > 0.48 or base.metallic_specular < 0.58):
 				needs_dup = true
@@ -3155,13 +3155,13 @@ func _enhance_temple_pbr_materials(zone_root: Node, zone_id: String) -> void:
 					dup = _pbr_mat_cache[pkey] as StandardMaterial3D
 				else:
 					dup = base.duplicate() as StandardMaterial3D
-					if is_floor and (base.roughness < 0.24 or (zone_id == "council_chamber" and base.roughness < 0.44)):
+					if is_floor and (base.roughness < 0.36 or (zone_id == "council_chamber" and base.roughness < 0.44)):
 						if zone_id == "council_chamber":
-							dup.roughness = clampf(maxf(base.roughness, 0.46), 0.42, 0.56)
-							dup.metallic_specular = 0.30
+							dup.roughness = clampf(maxf(base.roughness, 0.48), 0.44, 0.58)
+							dup.metallic_specular = 0.28
 						else:
-							dup.roughness = clampf(maxf(base.roughness, 0.26), 0.24, 0.34)
-							dup.metallic_specular = 0.55
+							dup.roughness = clampf(maxf(base.roughness, 0.38), 0.36, 0.48)
+							dup.metallic_specular = 0.36
 					if is_metal and (base.roughness < 0.24 or base.roughness > 0.48 or base.metallic_specular < 0.58):
 						dup.roughness = clampf(base.roughness, 0.24, 0.44)
 						dup.metallic_specular = 0.60

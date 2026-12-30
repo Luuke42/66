@@ -429,6 +429,66 @@ func apply_force_push(vel: Vector3, source: Node = null) -> void:
 		notify_cover_ripped(safe_src as Node3D, vel)
 
 
+## Kinetic knockover triggered when a thrown/ragdolling trooper crashes into this prop.
+## Tips the object realistically with mass-scaled linear momentum + toppling torque, wakes sleeping
+## bodies, rips cover from hiding troopers, and triggers droid reactions.
+func knock_over_by_impact(impact_vel: Vector3, hit_pos: Vector3, source: Node = null) -> bool:
+	if is_shattered or is_exploded or not is_force_throwable:
+		return false
+	if is_force_grabbed:
+		exit_force_grab(Vector3.ZERO)
+	var spd := impact_vel.length()
+	if spd < 1.5:
+		return false
+	var dir := impact_vel / spd
+	var horiz_dir := Vector3(dir.x, 0.0, dir.z)
+	if horiz_dir.length_squared() < 0.0004:
+		var from_hit := global_position - hit_pos
+		from_hit.y = 0.0
+		horiz_dir = from_hit.normalized() if from_hit.length_squared() > 0.0004 else Vector3.FORWARD
+	else:
+		horiz_dir = horiz_dir.normalized()
+
+	var safe_src: Node = _valid_node(source)
+	if safe_src != null:
+		thrower = safe_src
+	freeze = false
+	sleeping = false
+	var mass_factor := clampf(sqrt(22.0 / maxf(mass, 1.0)), 0.45, 1.15)
+	var push_spd := clampf(spd * 0.56 * mass_factor, 4.0, 12.5)
+	var up_lift := clampf(1.8 + spd * 0.12, 1.8, 3.4) * clampf(mass_factor, 0.65, 1.1)
+	var out_vel := horiz_dir * push_spd + Vector3.UP * up_lift
+	var topple_axis := Vector3.UP.cross(horiz_dir)
+	var topple_dir := topple_axis.normalized() if topple_axis.length_squared() > 0.001 else Vector3.RIGHT
+	var spin_mag := clampf(3.8 + spd * 0.28, 3.8, 8.2) * clampf(mass_factor, 0.60, 1.15)
+	var out_ang := topple_dir * spin_mag + Vector3(0.0, randf_range(-2.2, 2.2), 0.0)
+
+	linear_velocity = linear_velocity * 0.25 + out_vel
+	angular_velocity = angular_velocity * 0.25 + out_ang
+	_thrown_timer = maxf(_thrown_timer, 1.8)
+	_thrown_elapsed = 0.0
+	_hit_bodies.clear()
+	_last_velocity = linear_velocity
+	_last_speed = linear_velocity.length()
+
+	if has_meta("temple_astromech"):
+		var dr: Variant = get_meta("temple_astromech")
+		if is_instance_valid(dr) and dr.has_method("on_force_pushed"):
+			dr.call("on_force_pushed", out_vel, safe_src)
+	if has_meta("ambient_star_wars_droid"):
+		var swdr: Variant = get_meta("ambient_star_wars_droid")
+		if is_instance_valid(swdr) and swdr.has_method("on_force_pushed"):
+			swdr.call("on_force_pushed", out_vel, safe_src)
+	if is_in_group("cover_surface"):
+		notify_cover_ripped(safe_src as Node3D, out_vel)
+	VfxManager.spawn_spark_burst(hit_pos, Color(0.95, 0.85, 0.58), 10, -horiz_dir, 52.0)
+	AudioManager.play_3d("melee_bash", global_position, -4.5, 0.08, clampf(1.08 - mass * 0.004, 0.72, 1.12))
+	if _is_mp_online() and NetworkManager.has_method("broadcast_prop_telekinesis_state"):
+		if NetworkManager.is_authority():
+			NetworkManager.broadcast_prop_telekinesis_state(self, "push", safe_src as Node3D, global_position, out_vel, global_rotation, crush_progress)
+	return true
+
+
 ## Telekinetic Crush progress driver (0..1):
 ## - Explosive power cells prime at >= 0.55 (touch-detonate >= 3.5 m/s) and airburst at >= 0.99.
 ## - Destructible crates implode via shatter_prop() at >= 0.99 dealing radial shrapnel damage (36 dmg, 4.5 m).

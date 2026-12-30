@@ -2,7 +2,24 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `2.0.1`
+**Current Version:** `2.0.2`
+
+## Highlights in `v2.0.2` — Cloth Physics, Blaster Deflect Impact, Throw Weight & Audio Polish
+
+- **Upgraded Jedi Robe Cloth Physics & Dynamic Fold Shading (`robe_cloth_modifier.gd`, `assets/shaders/jedi_robe_cloth.gdshader`, `shaders/jedi_robe_cloth.gdshader`, `shaders/jedi_robe_cloth_backculled.gdshader`):**
+  - Replaced stiff rest-pose snapping with softer tangent-following multi-segment Verlet dynamics (`stiffness 13.5 → 6.8`, `hem_stiffness 8.8 → 2.8`, `max_angle 72°`, `max_bend 0.27 m`, 3–4 substeps), linear acceleration inertia whip (`u_cloth_accel_local`), anisotropic back-cape aerodynamic lift while sprinting/dashing, side-seam panel coupling (`Front ↔ Back`), smooth velocity-damped capsule sliding, and deeper bell-sleeve follow-through — preserving 0.0 mm leg/boot clipping.
+  - Added position-only dynamic travelling fabric-fold shading (`v_fold_shade`) across all cloth shaders so flowing cloak pleats catch light and velvet sheen organically with zero seam cracks.
+- **Tamed Blaster Bolt Reflections & Specular Glare (`blaster_bolt.gd`, `blaster_bolt.tscn`, `vfx_manager.gd`, `temple_level.gd`):**
+  - Dropped `BoltLight.light_specular` from `1.0 → 0.12` (and pooled impact flashes `1.0 → 0.22`) with steeper inverse-square attenuation (`2.0`) and calibrated bolt HDR emission (`4.2 / 1.85` instead of `11.0 / 4.6`), eliminating harsh mirror glare streaks across marble floors while keeping bolts vivid and crisp.
+  - Slightly softened honed Temple marble floor minimum roughness (`0.36..0.48`, `metallic_specular = 0.36`) for natural satin stone instead of mirror-gloss reflections.
+- **Much Quieter Footsteps (`audio_manager.gd`, `jedi_controller.gd`, `trooper_controller.gd`):**
+  - Added a global `-10.5 dB` footstep attenuation trim and tightened 3D footstep falloff (`unit_size = 2.6`, `max_distance = 22.0 m`) in `AudioManager`, alongside quieter per-action levels across Jedi and Clone Trooper footsteps (`FPV_FOOTSTEP_WALK_DB = -25.0 dB`).
+- **Tuned Throw Strength & Kinetic Prop + Trooper Domino Knockover (`force_system.gd`, `character_base.gd`, `physics_prop.gd`, `ragdoll_system.gd`, `vr_telekinesis_handler.gd`, `vr_physical_grab_handler.gd`):**
+  - Softened Force Grab/Hold/Push and VR flick/physical throw speeds (`GRAB_THROW_SPEED 30 → 21.5 m/s`, `HOLD_THROW_SPEED 28 → 20.0 m/s`, `FLICK_MAX_LAUNCH_SPEED 28 → 21.0 m/s`, `MAX_LAUNCH_SPEED 32 → 24.0 m/s`) and removed double-impulse launch over-acceleration on ragdoll start so throws feel weighty and controlled.
+  - Added `PhysicsProp.knock_over_by_impact()` and fixed the ground-pivot vertical distance check in `CharacterBase._check_ragdoll_domino_bowling()` (now active from `3.6 m/s`, `1.15 m` trooper / `1.25 m` prop horizontal overlap, pre-ragdoll and ragdoll flight) so thrown Troopers reliably topple crates, benches, barricades, and droids AND bowl over fellow Troopers out of cover.
+- **Cinematic Blaster-Deflect VFX & 38–40 ms Micro-Hitstop (`vfx_manager.gd`, `lightsaber.gd`, `blaster_bolt.gd`, `jedi_controller.gd`, `vr_lightsaber_handler.gd`):**
+  - Added `VfxManager.spawn_blaster_deflect_burst()` (incandescent core star-glint, dual-layer directional plasma spark shower, expanding shockwave ring) and `Lightsaber.trigger_deflect_flare()` (blade `clash_flare` plasma surge + anamorphic contact flash).
+  - Enabled snappy **`38 ms` micro-hitstop** (`BLOCK_DEFLECT_HITSTOP`, rate-limited at `0.14 s` cooldown so rapid volleys stay fluid) on regular held-block deflections alongside the **`40 ms` hitstop** on Perfect Deflects, complete with camera FOV punch, micro-shake, robe wind impulse, and upgraded VR blade haptics.
 
 ## Highlights in `v2.0.1` — Stability, Acoustics & Jedi Temple Architecture Hotfix
 

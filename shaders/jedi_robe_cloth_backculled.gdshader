@@ -33,6 +33,7 @@ uniform vec3 uv1_offset = vec3(0.0, 0.0, 0.0);
 
 // Live multi-node Verlet cloth & aerodynamics uniforms driven by RobeClothModifier every frame.
 uniform vec3 u_cloth_local_vel = vec3(0.0, 0.0, 0.0);
+uniform vec3 u_cloth_accel_local = vec3(0.0, 0.0, 0.0);
 uniform vec3 u_cloth_gust = vec3(0.0, 0.0, 0.0);
 uniform float u_cloth_flutter_amp = 0.015;
 uniform float u_cloth_time = 0.0;
@@ -80,6 +81,7 @@ uniform float u_hem_wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float u_soot_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying float v_hem_factor;
+varying float v_fold_shade;
 
 vec3 push_out_capsule_dir(vec3 p, vec4 cap_a, vec3 cap_b, float extra_r, float w, vec3 pref_dir, float pref_strength) {
 	if (cap_a.w <= 0.001 || w <= 0.001) {
@@ -130,11 +132,12 @@ void vertex() {
 	float has_baked_mask = step(0.5, u_use_vertex_hem_mask) * step(COLOR.g, 0.5);
 	float hem_lin = has_baked_mask * clamp(COLOR.r, 0.0, 1.0);
 	v_hem_factor = hem_lin;
+	v_fold_shade = 0.0;
 	float panel_front = clamp(COLOR.b, 0.0, 1.0);
 
 	if (hem_lin > 0.002) {
-		float hem_curve = pow(hem_lin, 1.85);
-		float hem_ripple = pow(hem_lin, 1.45);
+		float hem_curve = pow(hem_lin, 1.52);
+		float hem_ripple = pow(hem_lin, 1.25);
 
 		vec3 rel_hips = VERTEX - u_hips_origin_local;
 		float lat_dot = dot(rel_hips, u_hips_left_local);
@@ -152,14 +155,16 @@ void vertex() {
 		float wave_c = sin((VERTEX.x - VERTEX.z) * 18.0 + u_cloth_time * 9.0);
 		float raw_ripple = (wave_a * 0.58 + wave_b * 0.28 + wave_c * 0.14) * u_cloth_flutter_amp * hem_ripple;
 
-		// v2.0.0 — Fine wind/motion micro-ripple traveling along live airflow (strictly hem-gated & outward-safe).
+		// Fine wind/motion micro-ripple traveling along live airflow + analytic fold slope shading.
 		float motion_speed = length(u_cloth_local_vel) + length(u_cloth_gust) * 0.75;
 		float wind_len = length(u_wind_dir_local);
 		vec3 wind_axis = wind_len > 0.001 ? (u_wind_dir_local / wind_len) : vec3(0.0, 0.0, -1.0);
 		float wind_proj = dot(VERTEX, wind_axis);
-		float micro_w = sin(wind_proj * u_micro_ripple_freq - u_cloth_time * (6.2 + min(motion_speed, 10.0) * 0.75) + VERTEX.y * 9.0);
-		float micro_amp = u_micro_ripple_strength * (0.0035 + min(motion_speed, 12.0) * 0.00085) * hem_ripple;
+		float micro_phase = wind_proj * u_micro_ripple_freq - u_cloth_time * (6.2 + min(motion_speed, 10.0) * 0.75) + VERTEX.y * 9.0;
+		float micro_w = sin(micro_phase);
+		float micro_amp = u_micro_ripple_strength * (0.0045 + min(motion_speed, 12.0) * 0.0011) * hem_ripple;
 		raw_ripple += micro_w * micro_amp;
+		v_fold_shade = clamp((wave_a * 0.55 + wave_b * 0.30 + cos(micro_phase) * 0.25) * hem_ripple * clamp(0.45 + motion_speed * 0.08, 0.45, 1.0), -1.0, 1.0);
 
 		float ripple = mix(raw_ripple, max(raw_ripple, raw_ripple * 0.20), panel_front);
 
@@ -169,9 +174,9 @@ void vertex() {
 
 		// Match outer coat flare & aero exactly when u_open_front > 0.5 (Sentinel gold embroidery),
 		// and scale gently on tight inner tunics/tabards (u_open_front < 0.5).
-		float disp_scale = u_open_front > 0.5 ? 1.0 : 0.72;
-		vec3 flare_disp = (radial * (u_updraft * 0.095 + u_spin_flare * 0.11) + vec3(0.0, u_updraft * 0.04, 0.0)) * hem_curve * disp_scale;
-		vec3 aero_raw = -u_cloth_local_vel * 0.0072 + u_cloth_gust * 0.007;
+		float disp_scale = u_open_front > 0.5 ? 1.0 : 0.74;
+		vec3 flare_disp = (radial * (u_updraft * 0.115 + u_spin_flare * 0.145) + vec3(0.0, u_updraft * 0.05, 0.0)) * hem_curve * disp_scale;
+		vec3 aero_raw = -u_cloth_local_vel * 0.0095 - u_cloth_accel_local * 0.0042 + u_cloth_gust * 0.0085;
 		if (u_open_front > 0.5 && panel_front > 0.35) {
 			float back_push = max(0.0, -dot(aero_raw, u_hips_fwd_local));
 			float open_k = smoothstep(0.35, 0.85, panel_front);
@@ -180,7 +185,7 @@ void vertex() {
 		vec3 aero_disp = aero_raw * hem_curve * disp_scale;
 		vec3 disp = (panel_bend * disp_scale) * hem_curve + radial * (ripple * disp_scale) + flare_disp + aero_disp;
 
-		float max_d = u_open_front > 0.5 ? 0.19 : 0.14;
+		float max_d = u_open_front > 0.5 ? 0.29 : 0.20;
 		float dlen = length(disp);
 		if (dlen > max_d) {
 			disp *= (max_d / dlen);
@@ -254,8 +259,8 @@ void fragment() {
 	}
 
 	float ndotv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float wool_sheen = pow(max(1.0 - ndotv, 0.0001), 3.4) * (1.0 - step(0.3, m)) * 0.12;
-	ALBEDO = mix(base, base * 1.38 + vec3(0.04, 0.036, 0.032), wool_sheen);
+	float wool_sheen = pow(max(1.0 - ndotv, 0.0001), 3.4) * (1.0 - step(0.3, m)) * (0.12 + max(v_fold_shade, 0.0) * 0.05);
+	ALBEDO = mix(base, base * 1.38 + vec3(0.04, 0.036, 0.032), wool_sheen) * (1.0 + v_fold_shade * 0.11);
 
 	if (use_ao_tex > 0.5) {
 		AO = texture(ao_texture, UV).r;

@@ -159,6 +159,8 @@ const PERFECT_DEFLECT_WINDOW := 0.22
 const DEFEND_WHIFF_LOCKOUT := 0.35
 const DEFLECT_CONE_DEG := 140.0
 const PERFECT_DEFLECT_HITSTOP := JEDI_HITSTOP_SEC
+const BLOCK_DEFLECT_HITSTOP := 0.038
+const BLOCK_DEFLECT_HITSTOP_COOLDOWN := 0.14
 const DEFLECT_HIGH_HEIGHT := 1.24
 const BOLT_BLOCK_POSTURE_COST := 12.0
 const LIGHT_MELEE_BLOCK_POSTURE_COST := 24.0
@@ -332,6 +334,7 @@ var _climb_cooldown: float = 0.0
 var _lock_cycle_cd: float = 0.0
 var _jedi_step_accum: float = 0.0
 var _jedi_dust_cd: float = 0.0
+var _deflect_hitstop_cd: float = 0.0
 var _ai_move_dir: Vector3 = Vector3.ZERO
 var _ai_move_scale: float = 0.0
 var _ai_move_timer: float = 0.0
@@ -859,6 +862,7 @@ func _always_tick(delta: float) -> void:
 	_climb_cooldown = maxf(0.0, _climb_cooldown - delta)
 	_lock_cycle_cd = maxf(0.0, _lock_cycle_cd - delta)
 	_jedi_dust_cd = maxf(0.0, _jedi_dust_cd - delta)
+	_deflect_hitstop_cd = maxf(0.0, _deflect_hitstop_cd - delta)
 	_ai_move_timer = maxf(0.0, _ai_move_timer - delta)
 	_ai_defend_timer = maxf(0.0, _ai_defend_timer - delta)
 	_ai_jump_hold = maxf(0.0, _ai_jump_hold - delta)
@@ -999,7 +1003,7 @@ func _post_move(delta: float) -> void:
 					camera_rig.call("add_landing_dip", lerpf(0.10, 0.24, impact_t))
 				if camera_rig != null:
 					camera_rig.add_shake(lerpf(0.06, 0.18, impact_t))
-				AudioManager.play_footstep("jedi", global_position, -7.0)
+				AudioManager.play_footstep("jedi", global_position, -14.0)
 				# v1.31.0 N1: 3-point Hard-Landing Hand-Plant IK on high Force-Jump drops!
 				if (_air_time > 0.56 or _pre_land_vy < -7.2) and _ik_mod != null and is_instance_valid(_ik_mod):
 					_ik_mod.trigger_hard_landing_plant(clampf((-_pre_land_vy - 5.5) / 8.0, 0.48, 1.0))
@@ -1025,13 +1029,13 @@ func _update_jedi_footsteps(delta: float) -> void:
 		_jedi_step_accum = 0.14
 		return
 	var cadence: float = 0.44
-	var vol_db: float = -15.0
+	var vol_db: float = -22.0
 	if hs > 6.0 and is_sprinting:
 		cadence = 0.26
-		vol_db = -9.5
+		vol_db = -16.5
 	elif hs > 3.0 and not is_defending:
 		cadence = 0.33
-		vol_db = -12.0
+		vol_db = -19.0
 	_jedi_step_accum += delta
 	if _jedi_step_accum >= cadence:
 		_jedi_step_accum = 0.0
@@ -1326,7 +1330,7 @@ func _try_start_wall_run() -> bool:
 	set_anim_speed_scale(1.18)
 	_set_wall_run_roll(float(-_wall_run_side) * WALL_RUN_ROLL_DEG)
 	_set_cloth_wall_plane(true, _wall_run_contact, _wall_run_normal)
-	AudioManager.play_footstep("jedi", _wall_run_contact, -6.5)
+	AudioManager.play_footstep("jedi", _wall_run_contact, -14.0)
 	_pulse_robe_wind(-_wall_run_tangent * 8.5 + _flat(_wall_run_normal) * 4.5)
 	return true
 
@@ -1348,7 +1352,7 @@ func _tick_wall_run(delta: float) -> void:
 		face_direction(_flat(kick_h), 0.0, 0.0)
 		VfxManager.spawn_force_ring(_wall_run_contact, _wall_run_normal, 1.8)
 		_play_sfx_3d_with_fallback("force_precision_evade", "force_slam_boom", _wall_run_contact, -6.5, 0.05, 0.80, 0.78)
-		AudioManager.play_footstep("jedi", _wall_run_contact, -5.5)
+		AudioManager.play_footstep("jedi", _wall_run_contact, -12.5)
 		_pulse_robe_wind(-_wall_run_tangent * 10.0 + wall_n_flat * 6.5)
 		if _has_local_input() and camera_rig != null and camera_rig.has_method("add_fov_punch"):
 			camera_rig.call("add_fov_punch", 2.8)
@@ -1394,7 +1398,7 @@ func _tick_wall_run(delta: float) -> void:
 	_wall_run_step_accum += delta
 	if _wall_run_step_accum >= WALL_RUN_STEP_INTERVAL:
 		_wall_run_step_accum = 0.0
-		AudioManager.play_footstep("jedi", _wall_run_contact, -6.5)
+		AudioManager.play_footstep("jedi", _wall_run_contact, -14.0)
 		if VfxManager.has_method("spawn_stagger_dust"):
 			VfxManager.spawn_stagger_dust(_wall_run_contact, _wall_run_normal)
 
@@ -2610,7 +2614,7 @@ func _start_dodge(force_roll: bool = false) -> bool:
 		play_first_available(PackedStringArray([slip_anim, "jedi_guard_idle", "jedi_idle_ready"]), 0.04, true)
 		if _ik_mod != null and is_instance_valid(_ik_mod) and _ik_mod.has_method("trigger_precision_evade_slip"):
 			_ik_mod.call("trigger_precision_evade_slip", 1.0 if rd >= 0.0 else -1.0, EVADE_SLIP_TIME)
-		AudioManager.play_footstep("jedi", global_position, -7.5)
+		AudioManager.play_footstep("jedi", global_position, -15.0)
 		_pulse_robe_wind(-dir * 10.5 + Vector3.UP * 1.8)
 	_scan_imminent_precision_evade_threats()
 	return true
@@ -3113,15 +3117,28 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 		_ensure_saber_ignited()
 		_restore_posture_safe(PERFECT_DEFLECT_POSTURE_RESTORE)
 		trigger_hitstop(PERFECT_DEFLECT_HITSTOP)
+		_deflect_hitstop_cd = BLOCK_DEFLECT_HITSTOP_COOLDOWN
 		_play_deflect_anim(bolt)
+		if lightsaber != null and is_instance_valid(lightsaber) and lightsaber.has_method("trigger_deflect_flare"):
+			lightsaber.call("trigger_deflect_flare", impact_pt, true)
 		if _ik_mod != null and is_instance_valid(_ik_mod):
 			_ik_mod.trigger_directional_deflect(incoming_3d, true)
-		if VfxManager.has_method("spawn_parry_golden_burst"):
-			VfxManager.call("spawn_parry_golden_burst", impact_pt, incoming_3d)
-		if AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "saber_parry_golden") != null:
-			AudioManager.play_3d("saber_parry_golden", impact_pt, -3.5, 0.04)
-		if _has_local_input() and camera_rig != null:
-			camera_rig.add_shake(0.18)
+		if _hit_react_mod != null and is_instance_valid(_hit_react_mod):
+			_hit_react_mod.apply_hit_impulse(self, impact_pt, -incoming_3d * 2.2, Vector3.ZERO, "deflect", 22.0)
+		_pulse_robe_wind(-incoming_3d * 7.5 + Vector3.UP * 2.0)
+		if _has_local_input():
+			if camera_rig != null and is_instance_valid(camera_rig):
+				camera_rig.add_shake(0.24)
+				if camera_rig.has_method("add_fov_punch"):
+					camera_rig.call("add_fov_punch", 2.4)
+			if AudioManager.has_method("trigger_combat_focus_duck"):
+				AudioManager.call("trigger_combat_focus_duck", 0.15, -3.5, 2200.0)
+			if is_inside_tree():
+				var lvl_df := get_tree().get_first_node_in_group("temple_level")
+				if lvl_df != null and is_instance_valid(lvl_df):
+					var hud_df := lvl_df.get_node_or_null("HUD")
+					if hud_df != null and hud_df.has_method("trigger_combat_fx_pulse"):
+						hud_df.call("trigger_combat_fx_pulse", 0.34, Color(1.0, 0.86, 0.36, 1.0), 0.22)
 		_broadcast_mp_combat_event("parry_golden", bolt_shooter, impact_pt, incoming_3d, 0.85)
 		bolt_deflected.emit("perfect")
 		return "perfect"
@@ -3131,9 +3148,21 @@ func try_deflect_bolt(bolt: Node3D) -> String:
 			_enter_guard_broken(GUARD_BROKEN_DURATION, bolt_shooter, impact_pt, has_method("apply_posture_damage"))
 			return "none"
 		_ensure_saber_ignited()
+		if _deflect_hitstop_cd <= 0.0:
+			trigger_hitstop(BLOCK_DEFLECT_HITSTOP)
+			_deflect_hitstop_cd = BLOCK_DEFLECT_HITSTOP_COOLDOWN
 		_play_deflect_anim(bolt)
+		if lightsaber != null and is_instance_valid(lightsaber) and lightsaber.has_method("trigger_deflect_flare"):
+			lightsaber.call("trigger_deflect_flare", impact_pt, false)
 		if _ik_mod != null and is_instance_valid(_ik_mod):
 			_ik_mod.trigger_directional_deflect(incoming_3d, false)
+		if _hit_react_mod != null and is_instance_valid(_hit_react_mod):
+			_hit_react_mod.apply_hit_impulse(self, impact_pt, -incoming_3d * 1.5, Vector3.ZERO, "deflect", 16.0)
+		_pulse_robe_wind(-incoming_3d * 4.5 + Vector3.UP * 1.2)
+		if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig):
+			camera_rig.add_shake(0.11)
+			if camera_rig.has_method("add_fov_punch"):
+				camera_rig.call("add_fov_punch", 1.1)
 		bolt_deflected.emit("block")
 		return "block"
 	return "none"

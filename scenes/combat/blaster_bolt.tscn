@@ -11,7 +11,7 @@ shading_mode = 0
 albedo_color = Color(0.95, 0.98, 1, 1)
 emission_enabled = true
 emission = Color(0.75, 0.93, 1, 1)
-emission_energy_multiplier = 11.0
+emission_energy_multiplier = 4.2
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_core"]
 material = SubResource("StandardMaterial3D_core")
@@ -25,10 +25,10 @@ transparency = 1
 blend_mode = 1
 cull_mode = 2
 shading_mode = 0
-albedo_color = Color(0.14, 0.56, 1, 0.36)
+albedo_color = Color(0.14, 0.56, 1, 0.28)
 emission_enabled = true
 emission = Color(0.16, 0.62, 1, 1)
-emission_energy_multiplier = 4.6
+emission_energy_multiplier = 1.85
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_halo"]
 material = SubResource("StandardMaterial3D_halo")

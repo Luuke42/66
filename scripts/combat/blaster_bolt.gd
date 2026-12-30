@@ -33,11 +33,13 @@ const BOLT_COLOR := Color(0.32, 0.6, 1.0)
 const PERFECT_BOLT_COLOR := Color(1.0, 0.86, 0.42)
 const BOLT_SHADER_PATH := "res://assets/shaders/lightsaber_blade.gdshader"
 const MAX_PASS_THROUGH := 4
-const LIGHT_RANGE_PC := 9.5
-const LIGHT_RANGE_MOBILE := 7.2
-const LIGHT_ENERGY_PC := 5.6
-const LIGHT_ENERGY_MOBILE := 4.4
-const LIGHT_ATTENUATION := 1.25
+const LIGHT_RANGE_PC := 7.6
+const LIGHT_RANGE_MOBILE := 6.0
+const LIGHT_ENERGY_PC := 4.6
+const LIGHT_ENERGY_MOBILE := 3.4
+const LIGHT_ATTENUATION := 2.0
+const LIGHT_SPECULAR := 0.12
+const LIGHT_VOLUMETRIC_FOG_ENERGY := 0.90
 const MAX_ACTIVE_LIGHTS_PC := 18
 const MAX_ACTIVE_LIGHTS_MOBILE := 4
 
@@ -224,7 +226,7 @@ func _physics_process(delta: float) -> void:
 		_expire()
 		return
 	if _light != null and is_instance_valid(_light) and _has_light_slot and _light.visible:
-		_light.light_energy = _base_light_energy * (0.90 + 0.14 * sin(_age * 78.0 + _flicker_phase))
+		_light.light_energy = _base_light_energy * (0.94 + 0.06 * sin(_age * 78.0 + _flicker_phase))
 	var from: Vector3 = global_position
 	var to: Vector3 = from + direction * speed * delta
 	# P0-5: Swept segment-to-segment test against active VR blades BEFORE world/character raycasts.
@@ -881,22 +883,34 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 	if is_inside_tree():
 		global_position += direction * 0.22
 	var pos: Vector3 = global_position if is_inside_tree() else position
+	var saber_tint: Color = bolt_color
+	if safe_deflector != null and "lightsaber" in safe_deflector:
+		var ls_v: Variant = safe_deflector.get("lightsaber")
+		if is_instance_valid(ls_v) and ls_v is Node and "blade_color" in ls_v:
+			var bc_v: Variant = (ls_v as Node).get("blade_color")
+			if bc_v is Color:
+				saber_tint = bc_v as Color
 	if perfect:
 		speed = PERFECT_SPEED
 		damage = PERFECT_DAMAGE
-		AudioManager.play_3d("blaster_deflect_perfect", pos, -1.0)
+		AudioManager.play_3d("blaster_deflect_perfect", pos, -0.5)
 		if AudioManager.has_method("get_stream") and AudioManager.get_stream("saber_parry_golden") != null:
-			AudioManager.play_3d("saber_parry_golden", pos, -2.0, 0.03)
-		if VfxManager.has_method("spawn_parry_golden_burst"):
-			VfxManager.call("spawn_parry_golden_burst", pos, direction)
-		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.84, 0.30), 16, direction, 38.0)
-		VfxManager.spawn_spark_burst(pos, Color(1.0, 0.94, 0.65), 10, direction, 24.0)
-		VfxManager.spawn_impact_flash(pos, Color(1.0, 0.84, 0.32), 8.5, 9.2, 0.19)
-		_set_color(PERFECT_BOLT_COLOR, 1.40)
+			AudioManager.play_3d("saber_parry_golden", pos, -1.5, 0.03)
+		if VfxManager.has_method("spawn_blaster_deflect_burst"):
+			VfxManager.call("spawn_blaster_deflect_burst", pos, direction, saber_tint, true)
+		else:
+			if VfxManager.has_method("spawn_parry_golden_burst"):
+				VfxManager.call("spawn_parry_golden_burst", pos, direction)
+			VfxManager.spawn_spark_burst(pos, Color(1.0, 0.84, 0.30), 16, direction, 38.0)
+			VfxManager.spawn_impact_flash(pos, Color(1.0, 0.84, 0.32), 8.5, 9.2, 0.19)
+		_set_color(PERFECT_BOLT_COLOR, 1.30)
 	else:
-		AudioManager.play_3d("blaster_deflect", pos, -2.0)
-		VfxManager.spawn_spark_burst(pos, Color(0.55, 0.90, 1.0), 10, direction, 44.0)
-		VfxManager.spawn_impact_flash(pos, Color(0.75, 0.90, 1.0), 5.5, 6.8, 0.13)
+		AudioManager.play_3d("blaster_deflect", pos, -1.2)
+		if VfxManager.has_method("spawn_blaster_deflect_burst"):
+			VfxManager.call("spawn_blaster_deflect_burst", pos, direction, saber_tint, false)
+		else:
+			VfxManager.spawn_spark_burst(pos, Color(0.55, 0.90, 1.0), 14, direction, 44.0)
+			VfxManager.spawn_impact_flash(pos, Color(0.75, 0.90, 1.0), 5.8, 6.8, 0.14)
 	_refresh_wake_material()
 	_orient()
 	_update_visual_muzzle_clamp()
@@ -1016,22 +1030,22 @@ func _build_visuals() -> void:
 	if shader != null:
 		var cm := ShaderMaterial.new()
 		cm.shader = shader
-		cm.set_shader_parameter("core_intensity", 8.5)
-		cm.set_shader_parameter("edge_intensity", 4.4)
+		cm.set_shader_parameter("core_intensity", 3.8)
+		cm.set_shader_parameter("edge_intensity", 2.0)
 		cm.set_shader_parameter("flicker_amount", 0.04)
 		_core_material = cm
 		var gm := ShaderMaterial.new()
 		gm.shader = shader
-		gm.set_shader_parameter("core_intensity", 1.8)
-		gm.set_shader_parameter("edge_intensity", 3.2)
-		gm.set_shader_parameter("ignition", 0.5)
+		gm.set_shader_parameter("core_intensity", 1.1)
+		gm.set_shader_parameter("edge_intensity", 1.6)
+		gm.set_shader_parameter("ignition", 0.45)
 		gm.render_priority = -1
 		_glow_material = gm
 	else:
 		var cs := StandardMaterial3D.new()
 		cs.albedo_color = Color(0.85, 0.93, 1.0)
 		cs.emission_enabled = true
-		cs.emission_energy_multiplier = 9.0
+		cs.emission_energy_multiplier = 4.2
 		_core_material = cs
 		var gs := StandardMaterial3D.new()
 		gs.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1205,8 +1219,8 @@ func _configure_bolt_light() -> void:
 	_base_light_energy = LIGHT_ENERGY_MOBILE if is_mobile else LIGHT_ENERGY_PC
 	_light.light_energy = _base_light_energy
 	_light.omni_attenuation = LIGHT_ATTENUATION
-	_light.light_specular = 1.0
-	_light.light_volumetric_fog_energy = 2.6
+	_light.light_specular = LIGHT_SPECULAR
+	_light.light_volumetric_fog_energy = LIGHT_VOLUMETRIC_FOG_ENERGY
 	_light.light_color = bolt_color
 	_flicker_phase = _rng.randf_range(0.0, TAU)
 
@@ -1278,12 +1292,12 @@ func _set_color(color: Color, energy_scale: float) -> void:
 	if cs != null:
 		cs.albedo_color = color.lerp(Color(1.0, 1.0, 1.0), 0.72)
 		cs.emission = color.lerp(Color(1.0, 1.0, 1.0), 0.35)
-		cs.emission_energy_multiplier = 11.0 * energy_scale
+		cs.emission_energy_multiplier = 4.2 * energy_scale
 	var gs := _glow_material as StandardMaterial3D
 	if gs != null:
-		gs.albedo_color = Color(color.r, color.g, color.b, 0.42)
+		gs.albedo_color = Color(color.r, color.g, color.b, 0.28)
 		gs.emission = color
-		gs.emission_energy_multiplier = 4.6 * energy_scale
+		gs.emission_energy_multiplier = 1.85 * energy_scale
 	if _light != null:
 		var is_mobile: bool = _is_mobile_light_budget()
 		var base_range: float = LIGHT_RANGE_MOBILE if is_mobile else LIGHT_RANGE_PC

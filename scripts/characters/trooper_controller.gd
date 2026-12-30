@@ -116,8 +116,8 @@ const DC17_RECOIL_PITCH_DEG := 0.62
 const DC17_RECOIL_YAW_DEG := 0.26
 const WEAPON_RIFLE := "dc15s"
 const WEAPON_PISTOL := "dc17"
-const FPV_FOOTSTEP_WALK_DB := -18.5
-const FPV_FOOTSTEP_CROUCH_DB := -22.5
+const FPV_FOOTSTEP_WALK_DB := -25.0
+const FPV_FOOTSTEP_CROUCH_DB := -29.0
 const WEAPON_SWAP_DURATION := 0.22
 const WEAPON_SWAP_LOCK_SEC := 0.14
 
@@ -1868,7 +1868,7 @@ func _post_move(delta: float) -> void:
 			camera_rig.call("add_landing_dip", lerpf(0.10, 0.22, impact_t))
 		if is_first_person and _has_local_input():
 			_fpv_land_vel -= lerpf(0.08, 0.24, impact_t) * 6.5
-		var land_db := -14.5 if (is_first_person and _has_local_input()) else -7.0
+		var land_db := -20.0 if (is_first_person and _has_local_input()) else -14.0
 		AudioManager.play_footstep("trooper", global_position, land_db)
 	if on_floor:
 		_air_time = 0.0
@@ -4713,7 +4713,7 @@ func _update_footsteps(delta: float) -> void:
 	_footstep_t += delta
 	if _footstep_t >= interval:
 		_footstep_t = 0.0
-		var vol_db := (FPV_FOOTSTEP_CROUCH_DB if is_crouching else FPV_FOOTSTEP_WALK_DB) if local_fpv else (-16.0 if is_crouching else -11.0)
+		var vol_db := (FPV_FOOTSTEP_CROUCH_DB if is_crouching else FPV_FOOTSTEP_WALK_DB) if local_fpv else (-23.0 if is_crouching else -18.0)
 		AudioManager.play_footstep("trooper", global_position, vol_db, 0.1)
 
 
@@ -4807,7 +4807,7 @@ func _on_climb_vault_finished(action_type: String) -> void:
 		_vault_preserved_sprint = false
 		if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_landing_dip"):
 			camera_rig.call("add_landing_dip", 0.11)
-		AudioManager.play_footstep("trooper", global_position, -10.5, 0.08)
+		AudioManager.play_footstep("trooper", global_position, -17.0, 0.08)
 		_update_animation()
 
 

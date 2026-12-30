@@ -45,7 +45,7 @@ const GRAB_MIN_DOT := 0.55
 const GRAB_COST := 14.0
 const GRAB_DRAIN_PER_SEC := 7.0
 const GRAB_THROW_COST := 10.0
-const GRAB_THROW_SPEED := 30.0
+const GRAB_THROW_SPEED := 21.5
 const GRAB_STEER_SPEED := 5.0
 const GRAB_HEIGHT_SPEED := 3.2
 const GRAB_DEPTH_MIN := 2.2
@@ -81,8 +81,8 @@ const PUSH_HALF_ANGLE_DEG := 38.0
 const PUSH_POINT_BLANK_DIST := 2.0
 const PUSH_FAR_FALLOFF := 0.24
 const PUSH_RIM_MIN_FALLOFF := 0.68
-const PUSH_BASE_SPEED := 14.0
-const PUSH_CHARGE_SPEED := 24.0
+const PUSH_BASE_SPEED := 11.5
+const PUSH_CHARGE_SPEED := 18.0
 const PUSH_BASE_COST := 18.0
 const PUSH_CHARGE_COST := 20.0
 
@@ -95,7 +95,7 @@ const HOLD_DURATION := 2.5
 const HOLD_DISTANCE := 1.85
 const VR_HOLD_DISTANCE := 1.35
 const HOLD_LIFT := 0.45
-const HOLD_THROW_SPEED := 28.0
+const HOLD_THROW_SPEED := 20.0
 
 const LOS_MASK := 1
 const FORCE_TETHER_ARC_SCRIPT := preload("res://scripts/vfx/force_tether_arc.gd")
@@ -1375,7 +1375,7 @@ func grab_release(throw_vel: Vector3 = Vector3.ZERO, inherit_momentum: bool = fa
 	var valid_jedi: CharacterBase = _valid_char(jedi)
 	var was_momentum_fling := false
 	if inherit_momentum and throw_vel.length_squared() < 0.01 and _grab_carried_vel.length() > 2.2:
-		throw_vel = (_grab_carried_vel * 1.45).limit_length(GRAB_THROW_SPEED)
+		throw_vel = (_grab_carried_vel * 1.15).limit_length(GRAB_THROW_SPEED)
 		was_momentum_fling = true
 	if was_momentum_fling and target != null:
 		throw_vel = compute_magnetic_throw_velocity(target, _target_point(target), throw_vel)
@@ -2060,7 +2060,7 @@ func pull_execute_target(target: Node3D, aim_dir: Vector3 = Vector3.ZERO, grip_p
 			grab_started.emit(prop)
 			return prop
 		var to_j := chest - prop.global_position
-		var vel := to_j.normalized() * clampf(to_j.length() * 1.8, 8.0, 18.0) + Vector3.UP * 2.5
+		var vel := to_j.normalized() * clampf(to_j.length() * 1.55, 7.0, 14.5) + Vector3.UP * 2.2
 		prop.apply_force_push(vel, jedi)
 		_broadcast_prop_tk(prop, "push", prop.global_position, vel)
 		pull_executed.emit(prop, false)

@@ -201,6 +201,10 @@ var _clash_flare_core: MeshInstance3D = null
 var _clash_flare_star: MeshInstance3D = null
 var _clash_flare_light: OmniLight3D = null
 var _clash_flare_owner: bool = false
+var _deflect_flare_timer: float = 0.0
+var _deflect_flare_duration: float = 0.14
+var _deflect_flare_peak: float = 1.0
+var _deflect_flare_pos: Vector3 = Vector3.ZERO
 var _thrown_active: bool = false
 var _thrown_returning: bool = false
 var _thrown_origin: Vector3 = Vector3.ZERO
@@ -328,7 +332,8 @@ func _build_clash_flare() -> void:
 	_clash_flare_light.shadow_enabled = false
 	_clash_flare_light.light_color = Color(1.0, 0.92, 0.64)
 	_clash_flare_light.omni_range = 6.2
-	_clash_flare_light.omni_attenuation = 1.2
+	_clash_flare_light.omni_attenuation = 1.55
+	_clash_flare_light.light_specular = 0.25
 	_clash_flare_light.light_energy = 0.0
 	_clash_flare_root.add_child(_clash_flare_light)
 
@@ -1545,6 +1550,24 @@ func _set_blade_clash_flare(amount: float) -> void:
 			sm.set_shader_parameter("clash_flare", val)
 
 
+## Triggers a crisp cinematic plasma flare & anamorphic star glint along the blade when deflecting a blaster bolt.
+func trigger_deflect_flare(hit_pos: Vector3, is_perfect: bool = false) -> void:
+	if not is_ignited:
+		return
+	_deflect_flare_duration = 0.17 if is_perfect else 0.115
+	_deflect_flare_timer = _deflect_flare_duration
+	_deflect_flare_peak = 1.0 if is_perfect else 0.72
+	_deflect_flare_pos = hit_pos
+	_set_blade_clash_flare(_deflect_flare_peak)
+	_trigger_emissive_boost(2.05 if is_perfect else 1.55, _deflect_flare_duration)
+	if DisplayServer.get_name() != "headless" and _clash_flare_root != null and is_instance_valid(_clash_flare_root) and _clash_flare_root.is_inside_tree():
+		_clash_flare_root.global_position = hit_pos
+		_clash_flare_root.visible = true
+		if _clash_flare_light != null:
+			_clash_flare_light.light_color = Color(1.0, 0.88, 0.42) if is_perfect else blade_color.lerp(Color(1.0, 0.96, 0.85), 0.55)
+			_clash_flare_light.light_energy = 5.8 * _deflect_flare_peak
+
+
 ## Pulses blade emissive_boost smoothly without ever mutating core_intensity / edge_intensity
 ## (preserves Mandalorian Darksaber obsidian shader calibration across clashes & impacts!).
 func _trigger_emissive_boost(boost_peak: float = 1.65, duration: float = 0.085) -> void:
@@ -1721,6 +1744,25 @@ func _process(delta: float) -> void:
 		_set_blade_emissive_boost(clash_boost)
 	if clash_ratio_p > 0.0:
 		_set_blade_clash_flare(clash_ratio_p)
+	elif _deflect_flare_timer > 0.0:
+		_deflect_flare_timer = maxf(0.0, _deflect_flare_timer - delta)
+		var df_k := clampf(_deflect_flare_timer / maxf(_deflect_flare_duration, 0.01), 0.0, 1.0)
+		var df_ease := df_k * df_k
+		_set_blade_clash_flare(_deflect_flare_peak * df_ease)
+		if _clash_flare_root != null and is_instance_valid(_clash_flare_root) and _clash_flare_root.is_inside_tree():
+			if df_k > 0.01:
+				_clash_flare_root.visible = true
+				_clash_flare_root.global_position = _deflect_flare_pos
+				var s_core := (0.45 + 0.65 * df_ease) * _deflect_flare_peak
+				if _clash_flare_core != null:
+					_clash_flare_core.scale = Vector3.ONE * s_core
+				if _clash_flare_star != null:
+					_clash_flare_star.scale = Vector3(1.15 + 0.85 * df_ease, 0.72 + 0.45 * df_ease, 1.0) * _deflect_flare_peak
+				if _clash_flare_light != null:
+					_clash_flare_light.light_energy = (5.8 * _deflect_flare_peak) * df_ease
+			else:
+				_hide_clash_flare()
+				_set_blade_clash_flare(0.0)
 	# Unblockable crimson emitter glint decay
 	if _unblockable_glint_timer > 0.0:
 		_unblockable_glint_timer = maxf(0.0, _unblockable_glint_timer - delta)

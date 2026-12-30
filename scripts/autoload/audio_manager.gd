@@ -178,6 +178,9 @@ const BLASTER_ECHO_EXTRA_ATTEN_DB := 8.0
 const ECHO_MAX_DISTANCE := 170.0
 const DIRECT_MAX_DISTANCE := 140.0
 const LOCAL_MAX_DISTANCE := 52.0
+const FOOTSTEP_GLOBAL_ATTEN_DB := -10.5
+const FOOTSTEP_MAX_DISTANCE := 22.0
+const FOOTSTEP_UNIT_SIZE := 2.6
 const MASTER_CEILING_DB := -0.8
 const MUSIC_CROSSFADE_SEC := 1.5
 const MUSIC_SILENT_DB := -60.0
@@ -985,7 +988,8 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	if stream == null:
 		return
 	var is_echoing: bool = ECHOING_COMBAT_SFX.has(sfx_name)
-	var max_d := DIRECT_MAX_DISTANCE if is_echoing else LOCAL_MAX_DISTANCE
+	var is_footstep: bool = sfx_name.begins_with("footstep")
+	var max_d := DIRECT_MAX_DISTANCE if is_echoing else (FOOTSTEP_MAX_DISTANCE if is_footstep else LOCAL_MAX_DISTANCE)
 	var dist := 0.0
 	var occluded := false
 	var has_listener := false
@@ -1021,7 +1025,7 @@ func play_3d(sfx_name: String, world_pos: Vector3, volume_db: float = 0.0, pitch
 	# Keep rapid blaster fire and deep 28-340 Hz Force sub-bass crisp, punchy, and free of Grand Hall echo wash.
 	p.area_mask = REVERB_AREA_LAYER if (is_echoing and not is_blaster and target_bus != "SFX_Force_Sub") else 0
 	p.max_distance = max_d
-	p.unit_size = 11.5 if is_echoing else 6.0
+	p.unit_size = 11.5 if is_echoing else (FOOTSTEP_UNIT_SIZE if is_footstep else 6.0)
 	if occluded:
 		p.volume_db = volume_db - 5.5
 		p.attenuation_filter_cutoff_hz = 1600.0
@@ -1079,12 +1083,13 @@ func detect_floor_surface(world_pos: Vector3) -> String:
 
 
 ## Plays a surface-aware footstep SFX (sanctuary water splash, metal deck grating, carpet runner, or marble/stone).
-func play_surface_footstep(team: String, world_pos: Vector3, surface_kind: String, volume_db: float = -11.0, pitch_var: float = 0.1) -> void:
+func play_surface_footstep(team: String, world_pos: Vector3, surface_kind: String, volume_db: float = -16.0, pitch_var: float = 0.1) -> void:
+	var eff_vol := volume_db + FOOTSTEP_GLOBAL_ATTEN_DB
 	match surface_kind:
 		"water":
 			# Crisp wet-marble splash acoustics + visual concentric ripple/splash droplets in sanctuary pools
-			play_3d("footstep_carpet", world_pos, volume_db - 1.5, pitch_var + 0.06, 1.48 if team == "jedi" else 1.32)
-			play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, volume_db - 4.5, pitch_var, 1.18)
+			play_3d("footstep_carpet", world_pos, eff_vol - 1.5, pitch_var + 0.06, 1.48 if team == "jedi" else 1.32)
+			play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, eff_vol - 4.5, pitch_var, 1.18)
 			if VfxManager != null and VfxManager.has_method("spawn_water_splash"):
 				VfxManager.call("spawn_water_splash", world_pos, 0.85 if team == "jedi" else 1.05)
 			var tree := get_tree()
@@ -1093,16 +1098,16 @@ func play_surface_footstep(team: String, world_pos: Vector3, surface_kind: Strin
 				if lvl != null and lvl.has_method("register_water_ripple_impact"):
 					lvl.call("register_water_ripple_impact", world_pos, 0.9 if team == "jedi" else 1.1)
 		"metal":
-			var adj_db := volume_db - (2.0 if team == "jedi" else 0.0)
+			var adj_db := eff_vol - (2.0 if team == "jedi" else 0.0)
 			play_3d("footstep_metal", world_pos, adj_db, pitch_var, 1.06 if team == "jedi" else 0.96)
 		"carpet":
-			play_3d("footstep_carpet", world_pos, volume_db - 2.2, pitch_var, 1.04 if team == "jedi" else 0.95)
+			play_3d("footstep_carpet", world_pos, eff_vol - 2.2, pitch_var, 1.04 if team == "jedi" else 0.95)
 		_:
-			play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, volume_db, pitch_var)
+			play_3d("footstep_jedi" if team == "jedi" else "footstep_trooper", world_pos, eff_vol, pitch_var)
 
 
 ## Footstep helper routing automatically through surface material detection.
-func play_footstep(team: String, world_pos: Vector3, volume_db: float = -11.0, pitch_var: float = 0.1) -> void:
+func play_footstep(team: String, world_pos: Vector3, volume_db: float = -16.0, pitch_var: float = 0.1) -> void:
 	play_surface_footstep(team, world_pos, detect_floor_surface(world_pos), volume_db, pitch_var)
 
 
