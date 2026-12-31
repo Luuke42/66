@@ -203,7 +203,16 @@ func update_wrist_hud(
 	scan_ready: bool = true,
 	push_charge: float = 0.0,
 	match_jedi_alive: int = -1,
-	match_trooper_progress: float = -1.0
+	match_trooper_progress: float = -1.0,
+	posture_ratio: float = 1.0,
+	guard_broken: bool = false,
+	armor_ratio: float = 0.0,
+	armor_plates: int = 0,
+	radar_sectors: Vector3 = Vector3.ZERO,
+	grenade_ratio: float = -1.0,
+	scan_ratio: float = -1.0,
+	dojo_stage: int = 0,
+	dojo_remaining: int = 0
 ) -> void:
 	if not is_instance_valid(_wrist_hud_root):
 		return
@@ -211,10 +220,20 @@ func update_wrist_hud(
 	var fr: float = clampf(force_ratio, 0.0, 1.0)
 	var pc: float = clampf(push_charge, 0.0, 1.0)
 	var mtp: float = clampf(match_trooper_progress, -1.0, 1.0)
-	var hud_key: String = "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
+	var pr: float = clampf(posture_ratio, 0.0, 1.0)
+	var ar: float = clampf(armor_ratio, 0.0, 1.0)
+	var gr: float = clampf(grenade_ratio, 0.0, 1.0) if grenade_ratio >= 0.0 else (1.0 if grenade_ready else 0.0)
+	var sr: float = clampf(scan_ratio, 0.0, 1.0) if scan_ratio >= 0.0 else (1.0 if scan_ready else 0.0)
+	var rl: float = clampf(radar_sectors.x, 0.0, 1.0)
+	var rc: float = clampf(radar_sectors.y, 0.0, 1.0)
+	var rr: float = clampf(radar_sectors.z, 0.0, 1.0)
+	var hud_key: String = "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
 		int(round(hp * 100.0)), int(round(fr * 100.0)), int(is_jedi),
-		int(cover_anchored), int(flashlight_on), int(grenade_ready), int(scan_ready),
-		int(round(pc * 50.0)), match_jedi_alive, int(round(mtp * 50.0))
+		int(cover_anchored), int(flashlight_on), int(round(gr * 20.0)), int(round(sr * 20.0)),
+		int(round(pc * 50.0)), match_jedi_alive, int(round(mtp * 50.0)),
+		int(round(pr * 50.0)), int(guard_broken), int(round(ar * 50.0)), armor_plates,
+		int(round(rl * 12.0)), int(round(rc * 12.0)), int(round(rr * 12.0)),
+		dojo_stage, dojo_remaining
 	]
 	if hud_key == _last_hud_key:
 		return
@@ -227,9 +246,18 @@ func update_wrist_hud(
 		_wrist_canvas.set("flashlight_on", flashlight_on)
 		_wrist_canvas.set("grenade_ready", grenade_ready)
 		_wrist_canvas.set("scan_ready", scan_ready)
+		_wrist_canvas.set("grenade_ratio", gr)
+		_wrist_canvas.set("scan_ratio", sr)
 		_wrist_canvas.set("push_charge", pc)
+		_wrist_canvas.set("posture_ratio", pr)
+		_wrist_canvas.set("guard_broken", guard_broken)
+		_wrist_canvas.set("armor_ratio", ar)
+		_wrist_canvas.set("armor_plates", armor_plates)
+		_wrist_canvas.set("radar_sectors", Vector3(rl, rc, rr))
 		_wrist_canvas.set("match_jedi_alive", match_jedi_alive)
 		_wrist_canvas.set("match_trooper_progress", mtp)
+		_wrist_canvas.set("dojo_stage", dojo_stage)
+		_wrist_canvas.set("dojo_remaining", dojo_remaining)
 		_wrist_canvas.queue_redraw()
 	if is_instance_valid(_wrist_viewport):
 		_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -571,40 +599,72 @@ func _apply_finger_curls() -> void:
 class _WristHudCanvas extends Control:
 	var hp_ratio: float = 1.0
 	var force_ratio: float = 1.0
+	var posture_ratio: float = 1.0
+	var guard_broken: bool = false
+	var armor_ratio: float = 0.0
+	var armor_plates: int = 0
+	var radar_sectors: Vector3 = Vector3.ZERO
 	var is_jedi: bool = true
 	var cover_anchored: bool = false
 	var flashlight_on: bool = false
 	var grenade_ready: bool = true
 	var scan_ready: bool = true
+	var grenade_ratio: float = 1.0
+	var scan_ratio: float = 1.0
 	var push_charge: float = 0.0
 	var match_jedi_alive: int = -1
 	var match_trooper_progress: float = -1.0
+	var dojo_stage: int = 0
+	var dojo_remaining: int = 0
+
+	func _draw_radar_wedge(origin: Vector2, r_in: float, r_out: float, a0_deg: float, a1_deg: float, intensity: float) -> void:
+		var segs := 10
+		var a0 := deg_to_rad(a0_deg)
+		var a1 := deg_to_rad(a1_deg)
+		var pts := PackedVector2Array()
+		pts.resize((segs + 1) * 2)
+		var outer := PackedVector2Array()
+		outer.resize(segs + 1)
+		for i in segs + 1:
+			var ang := lerpf(a0, a1, float(i) / float(segs))
+			var dir := Vector2(cos(ang), sin(ang))
+			outer[i] = origin + dir * r_out
+			pts[i] = outer[i]
+		for i in segs + 1:
+			var ang := lerpf(a0, a1, float(segs - i) / float(segs))
+			pts[segs + 1 + i] = origin + Vector2(cos(ang), sin(ang)) * r_in
+		draw_colored_polygon(pts, Color(0.08, 0.12, 0.20, 0.65))
+		if intensity > 0.02:
+			var v := clampf(intensity, 0.0, 1.0)
+			draw_colored_polygon(pts, Color(0.98, 0.16, 0.18, lerpf(0.28, 0.88, v)))
+			draw_polyline(outer, Color(1.0, 0.42, 0.34, lerpf(0.45, 1.0, v)), 3.0, true)
+		else:
+			draw_polyline(outer, Color(0.32, 0.72, 0.96, 0.35), 1.8, true)
 
 	func _draw() -> void:
 		var w := size.x
 		var h := size.y
-		# Recessed holographic obsidian screen plate with fine chamfered cyan rim
+		# Recessed holographic obsidian gauntlet plate with chamfered Jedi Gold / 501st Cyan rim
 		var bg_sb := StyleBoxFlat.new()
-		bg_sb.bg_color = Color(0.015, 0.028, 0.052, 0.90)
-		bg_sb.border_color = Color(0.24, 0.76, 1.0, 0.78)
+		bg_sb.bg_color = Color(0.014, 0.024, 0.046, 0.92)
+		bg_sb.border_color = Color(0.92, 0.76, 0.38, 0.84) if is_jedi else Color(0.24, 0.76, 1.0, 0.84)
 		bg_sb.set_border_width_all(3)
 		bg_sb.set_corner_radius_all(14)
 		draw_style_box(bg_sb, Rect2(4, 4, w - 8, h - 8))
 
 		# Subtle Star Wars holographic scanlines
 		for sy in range(18, int(h) - 16, 12):
-			draw_line(Vector2(14, sy), Vector2(w - 14, sy), Color(0.22, 0.72, 1.0, 0.06), 1.0)
+			draw_line(Vector2(14, sy), Vector2(w - 14, sy), Color(0.24, 0.74, 1.0, 0.06), 1.0)
 
-		var pad_x := 28.0
+		var pad_x := 26.0
 		var bar_w := w - pad_x * 2.0
-
-		# Row 1: Pure-graphic sleek Health bar (Green -> Amber -> Crimson, ZERO text!)
-		var hp_rect := Rect2(pad_x, 38.0, bar_w, 46.0)
 		var track_sb := StyleBoxFlat.new()
 		track_sb.bg_color = Color(0.08, 0.12, 0.18, 0.92)
-		track_sb.set_corner_radius_all(8)
-		draw_style_box(track_sb, hp_rect)
+		track_sb.set_corner_radius_all(7)
 
+		# Row 1: Pure-graphic Health bar (Green -> Amber -> Crimson, ZERO text!)
+		var hp_rect := Rect2(pad_x, 22.0, bar_w, 40.0)
+		draw_style_box(track_sb, hp_rect)
 		var hp_col := Color(0.20, 0.92, 0.44, 0.96)
 		if hp_ratio <= 0.25:
 			hp_col = Color(0.98, 0.22, 0.18, 0.98)
@@ -614,76 +674,123 @@ class _WristHudCanvas extends Control:
 		if hp_fill_w > 2.0:
 			var fill_sb := StyleBoxFlat.new()
 			fill_sb.bg_color = hp_col
-			fill_sb.set_corner_radius_all(6)
+			fill_sb.set_corner_radius_all(5)
 			draw_style_box(fill_sb, Rect2(hp_rect.position.x + 3.0, hp_rect.position.y + 3.0, hp_fill_w, hp_rect.size.y - 6.0))
-			# Crisp top specular highlight line
 			draw_line(
-				Vector2(hp_rect.position.x + 8.0, hp_rect.position.y + 7.0),
-				Vector2(hp_rect.position.x + 3.0 + hp_fill_w - 5.0, hp_rect.position.y + 7.0),
-				Color(1.0, 1.0, 1.0, 0.34), 2.5
+				Vector2(hp_rect.position.x + 8.0, hp_rect.position.y + 6.5),
+				Vector2(hp_rect.position.x + 3.0 + hp_fill_w - 5.0, hp_rect.position.y + 6.5),
+				Color(1.0, 1.0, 1.0, 0.34), 2.2
 			)
-		# Clean tactical quartile ticks
 		for q: float in [0.25, 0.50, 0.75]:
 			var tx: float = hp_rect.position.x + bar_w * q
 			draw_line(Vector2(tx, hp_rect.position.y + 4.0), Vector2(tx, hp_rect.position.y + hp_rect.size.y - 4.0), Color(0.02, 0.04, 0.07, 0.55), 2.0)
 
 		if is_jedi:
-			# Row 2A: Pure-graphic sleek Force bar (Radiant Force Blue, ZERO text!)
-			var f_rect := Rect2(pad_x, 114.0, bar_w, 46.0)
+			# Row 2A: Guard Posture Bar (Luminous Gold -> Amber -> Crimson on Guard Break!)
+			var p_rect := Rect2(pad_x, 76.0, bar_w, 26.0)
+			draw_style_box(track_sb, p_rect)
+			var p_col := Color(1.0, 0.22, 0.16, 0.98) if guard_broken else (Color(0.98, 0.82, 0.28, 0.96) if posture_ratio > 0.30 else Color(1.0, 0.48, 0.16, 0.96))
+			var p_fill_w := maxf(0.0, (bar_w - 6.0) * clampf(posture_ratio, 0.0, 1.0))
+			if p_fill_w > 2.0:
+				var p_sb := StyleBoxFlat.new()
+				p_sb.bg_color = p_col
+				p_sb.set_corner_radius_all(4)
+				draw_style_box(p_sb, Rect2(p_rect.position.x + 3.0, p_rect.position.y + 3.0, p_fill_w, p_rect.size.y - 6.0))
+
+			# Row 3A: Force Energy Bar (Radiant Force Cyan-Blue) + Push Charge sliver
+			var f_rect := Rect2(pad_x, 118.0, bar_w, 38.0)
 			draw_style_box(track_sb, f_rect)
 			var f_col := Color(0.18, 0.78, 1.0, 0.96) if force_ratio > 0.2 else Color(0.96, 0.42, 0.18, 0.96)
 			var f_fill_w := maxf(0.0, (bar_w - 6.0) * clampf(force_ratio, 0.0, 1.0))
 			if f_fill_w > 2.0:
 				var f_sb := StyleBoxFlat.new()
 				f_sb.bg_color = f_col
-				f_sb.set_corner_radius_all(6)
+				f_sb.set_corner_radius_all(5)
 				draw_style_box(f_sb, Rect2(f_rect.position.x + 3.0, f_rect.position.y + 3.0, f_fill_w, f_rect.size.y - 6.0))
 				draw_line(
-					Vector2(f_rect.position.x + 8.0, f_rect.position.y + 7.0),
-					Vector2(f_rect.position.x + 3.0 + f_fill_w - 5.0, f_rect.position.y + 7.0),
-					Color(0.85, 0.97, 1.0, 0.38), 2.5
+					Vector2(f_rect.position.x + 8.0, f_rect.position.y + 6.5),
+					Vector2(f_rect.position.x + 3.0 + f_fill_w - 5.0, f_rect.position.y + 6.5),
+					Color(0.85, 0.97, 1.0, 0.38), 2.2
 				)
 			if push_charge > 0.01:
 				var pc_w: float = maxf(2.0, bar_w * clampf(push_charge, 0.0, 1.0))
-				draw_rect(Rect2(pad_x, 168.0, pc_w, 8.0), Color(0.58, 0.95, 1.0, 0.95))
+				draw_rect(Rect2(pad_x, 166.0, pc_w, 9.0), Color(0.58, 0.95, 1.0, 0.95))
 		else:
-			# Row 2B: Pure-graphic Trooper Diegetic Status Icons (Cover Shield, Flashlight Beam, Detonator Orb, Scan Wave)
-			var cy := 146.0
-			var dim := Color(0.18, 0.24, 0.32, 0.75)
-			var xs: Array[float] = [pad_x + 48.0, pad_x + 162.0, pad_x + 286.0, pad_x + 402.0]
+			# Row 2B: 3-Plate Phase II Plastoid Armor Strip
+			var plate_cnt := maxi(3, armor_plates)
+			var gap := 8.0
+			var pw := (bar_w - gap * float(plate_cnt - 1)) / float(plate_cnt)
+			var filled_total := clampf(armor_ratio, 0.0, 1.0) * float(plate_cnt)
+			for pi in plate_cnt:
+				var px_a := pad_x + float(pi) * (pw + gap)
+				var prect := Rect2(px_a, 74.0, pw, 22.0)
+				draw_style_box(track_sb, prect)
+				var p_frac := clampf(filled_total - float(pi), 0.0, 1.0)
+				if p_frac > 0.02:
+					var asb := StyleBoxFlat.new()
+					asb.bg_color = Color(0.56, 0.88, 1.0, 0.96)
+					asb.set_corner_radius_all(4)
+					draw_style_box(asb, Rect2(prect.position.x + 2.0, prect.position.y + 2.0, maxf(2.0, (pw - 4.0) * p_frac), prect.size.y - 4.0))
 
-			# Icon 1: Cover Anchor Chevron Shield
+			# Row 3B: Tactical Icons (Left) + 3-Quadrant Jedi Proximity Radar (Right)
+			var cy := 152.0
+			var dim := Color(0.18, 0.24, 0.32, 0.75)
+			var xs: Array[float] = [pad_x + 34.0, pad_x + 110.0, pad_x + 188.0, pad_x + 266.0]
+
+			# Icon 1: Cover Anchor Shield
 			var c_col := Color(0.24, 0.90, 1.0, 1.0) if cover_anchored else dim
 			var p1 := Vector2(xs[0], cy)
-			draw_polyline(PackedVector2Array([p1 + Vector2(-22, -14), p1 + Vector2(0, -24), p1 + Vector2(22, -14), p1 + Vector2(18, 10), p1 + Vector2(0, 24), p1 + Vector2(-18, 10), p1 + Vector2(-22, -14)]), c_col, 4.5, true)
+			draw_polyline(PackedVector2Array([p1 + Vector2(-18, -12), p1 + Vector2(0, -20), p1 + Vector2(18, -12), p1 + Vector2(14, 9), p1 + Vector2(0, 20), p1 + Vector2(-14, 9), p1 + Vector2(-18, -12)]), c_col, 4.0, true)
 			if cover_anchored:
-				draw_circle(p1, 7.0, c_col)
+				draw_circle(p1, 5.5, c_col)
 
-			# Icon 2: Tactical Flashlight Beam Cone
+			# Icon 2: Tactical Flashlight Beam
 			var l_col := Color(1.0, 0.92, 0.54, 1.0) if flashlight_on else dim
 			var p2 := Vector2(xs[1], cy)
-			draw_circle(p2 + Vector2(-10, 0), 8.5, l_col)
-			draw_line(p2 + Vector2(2, -6), p2 + Vector2(24, -18), l_col, 4.0, true)
-			draw_line(p2 + Vector2(4, 0), p2 + Vector2(28, 0), l_col, 4.0, true)
-			draw_line(p2 + Vector2(2, 6), p2 + Vector2(24, 18), l_col, 4.0, true)
+			draw_circle(p2 + Vector2(-8, 0), 7.5, l_col)
+			draw_line(p2 + Vector2(2, -5), p2 + Vector2(20, -15), l_col, 3.6, true)
+			draw_line(p2 + Vector2(4, 0), p2 + Vector2(24, 0), l_col, 3.6, true)
+			draw_line(p2 + Vector2(2, 5), p2 + Vector2(20, 15), l_col, 3.6, true)
 
-			# Icon 3: Thermal Detonator Orb
-			var g_col := Color(1.0, 0.34, 0.18, 1.0) if grenade_ready else dim
+			# Icon 3: Thermal Detonator Orb + radial cooldown ring
+			var g_col := Color(1.0, 0.34, 0.18, 1.0) if grenade_ready else Color(0.95, 0.42, 0.18, 0.38)
 			var p3 := Vector2(xs[2], cy)
-			draw_arc(p3, 20.0, 0.0, TAU, 24, g_col, 4.0, true)
-			draw_line(p3 + Vector2(-18, 0), p3 + Vector2(18, 0), g_col, 3.0, true)
-			draw_circle(p3 + Vector2(0, -8), 5.5, Color(1.0, 0.18, 0.10, 1.0) if grenade_ready else dim)
+			draw_arc(p3, 17.5, -PI * 0.5, -PI * 0.5 + TAU * clampf(grenade_ratio, 0.0, 1.0), 20, g_col, 4.0, true)
+			draw_line(p3 + Vector2(-14, 0), p3 + Vector2(14, 0), g_col, 2.6, true)
+			draw_circle(p3 + Vector2(0, -6.5), 4.5, Color(1.0, 0.18, 0.10, 1.0) if grenade_ready else dim)
 
-			# Icon 4: Recon Scan Pulse Concentric Wave
-			var s_col := Color(0.26, 0.90, 1.0, 1.0) if scan_ready else dim
+			# Icon 4: Recon Scan Pulse + radial cooldown ring
+			var s_col := Color(0.26, 0.90, 1.0, 1.0) if scan_ready else Color(0.26, 0.78, 1.0, 0.36)
 			var p4 := Vector2(xs[3], cy)
-			draw_circle(p4, 5.5, s_col)
-			draw_arc(p4, 13.0, -PI * 0.72, PI * 0.72, 16, s_col, 3.5, true)
-			draw_arc(p4, 22.0, -PI * 0.62, PI * 0.62, 18, s_col, 3.5, true)
+			draw_circle(p4, 4.5, s_col)
+			draw_arc(p4, 11.0, -PI * 0.72, PI * 0.72, 14, s_col, 3.2, true)
+			draw_arc(p4, 18.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(scan_ratio, 0.0, 1.0), 18, s_col, 3.0, true)
 
-		# Optional pure-graphic bottom battle progress strip (4 gold Jedi pips + thin 501st bar, ZERO text)
-		if match_jedi_alive >= 0:
-			var pip_y: float = h - 22.0
+			# 3-Quadrant Jedi Proximity Radar right on the Trooper's left gauntlet!
+			var rad_origin := Vector2(w - pad_x - 66.0, 192.0)
+			_draw_radar_wedge(rad_origin, 26.0, 62.0, -152.0, -114.0, radar_sectors.x)
+			_draw_radar_wedge(rad_origin, 26.0, 62.0, -109.0, -71.0, radar_sectors.y)
+			_draw_radar_wedge(rad_origin, 26.0, 62.0, -66.0, -28.0, radar_sectors.z)
+
+		# Bottom Context Strip: Dojo Trial/Remaining Pips OR Battle Jedi/501st Progress (ZERO text!)
+		var pip_y: float = h - 24.0
+		if dojo_stage > 0:
+			var shown_stage := mini(dojo_stage, 12)
+			for si in 12:
+				var spx := pad_x + 10.0 + float(si) * 18.0
+				var scol := Color(1.0, 0.84, 0.28, 0.96) if si < shown_stage else Color(0.18, 0.24, 0.32, 0.55)
+				draw_circle(Vector2(spx, pip_y), 5.0, scol)
+			var rem_n := mini(dojo_remaining, 8)
+			for ri in rem_n:
+				var rpx := w - pad_x - 10.0 - float(ri) * 20.0
+				var dpts := PackedVector2Array([
+					Vector2(rpx, pip_y - 7.0),
+					Vector2(rpx + 7.0, pip_y),
+					Vector2(rpx, pip_y + 7.0),
+					Vector2(rpx - 7.0, pip_y),
+				])
+				draw_colored_polygon(dpts, Color(1.0, 0.26, 0.18, 0.95))
+		elif match_jedi_alive >= 0:
 			for ji in 4:
 				var px: float = pad_x + 12.0 + float(ji) * 24.0
 				var alive_col: Color = Color(0.98, 0.80, 0.24, 0.96) if ji < match_jedi_alive else Color(0.18, 0.22, 0.28, 0.65)
@@ -707,24 +814,25 @@ func _build_wrist_hud() -> void:
 	_wrist_hud_root = Node3D.new()
 	_wrist_hud_root.name = "WristHUD"
 	_wrist_hud_root.add_to_group("fpv_visible")
-	# Flush on inner forearm facing inward toward the player's eyes (supports both left & right off-hand parity).
+	# Ergonomic inner-top forearm bevel mounted cleanly on the left gauntlet (angled toward HMD eyes!)
 	var side_sign: float = 1.0 if hand_side == "left" else -1.0
-	var hud_x: float = (0.060 if team_style == "trooper" else 0.052) * side_sign
-	_wrist_hud_root.position = Vector3(hud_x, 0.012, 0.115)
-	_wrist_hud_root.rotation = Vector3(0.0, (PI * 0.5) * side_sign, 0.0)
+	var hud_x: float = (0.052 if team_style == "trooper" else 0.044) * side_sign
+	var hud_y: float = 0.036 if team_style == "trooper" else 0.034
+	_wrist_hud_root.position = Vector3(hud_x, hud_y, 0.112)
+	_wrist_hud_root.rotation = Vector3(deg_to_rad(-28.0), deg_to_rad(56.0) * side_sign, deg_to_rad(14.0) * side_sign)
 	_visual_root.add_child(_wrist_hud_root)
 
 	var housing := MeshInstance3D.new()
 	housing.name = "Housing"
-	housing.mesh = _make_rounded_housing_mesh(Vector3(0.070, 0.032, 0.0065), 0.0022)
-	housing.position = Vector3(0.0, 0.0, -0.0034)
+	housing.mesh = _make_rounded_housing_mesh(Vector3(0.078, 0.040, 0.0068), 0.0024)
+	housing.position = Vector3(0.0, 0.0, -0.0036)
 	housing.material_override = _housing_mat
 	housing.add_to_group("fpv_visible")
 	_wrist_hud_root.add_child(housing)
 
 	_wrist_viewport = SubViewport.new()
 	_wrist_viewport.name = "WristHUDViewport"
-	_wrist_viewport.size = Vector2i(512, 224)
+	_wrist_viewport.size = Vector2i(512, 256)
 	_wrist_viewport.transparent_bg = true
 	_wrist_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_wrist_hud_root.add_child(_wrist_viewport)
@@ -737,9 +845,9 @@ func _build_wrist_hud() -> void:
 	var screen := MeshInstance3D.new()
 	screen.name = "WristHUDScreen"
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.064, 0.028)
+	quad.size = Vector2(0.072, 0.036)
 	screen.mesh = quad
-	screen.position = Vector3(0.0, 0.0, 0.0005)
+	screen.position = Vector3(0.0, 0.0, 0.0006)
 	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	screen.add_to_group("fpv_visible")
 	var sm := StandardMaterial3D.new()

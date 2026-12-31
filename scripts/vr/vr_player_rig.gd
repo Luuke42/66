@@ -680,11 +680,11 @@ func bind_to_character(actor: CharacterBase) -> void:
 	var dom_col: VRPhysicalHandCollider = left_hand_collider if dom_name == "left" else right_hand_collider
 	var off_col: VRPhysicalHandCollider = right_hand_collider if dom_name == "left" else left_hand_collider
 
-	# Off-hand wrist HUD parity (right-handed -> left wrist; left-handed -> right wrist)
-	if off_vis != null and off_vis.has_method("set_wrist_hud_enabled"):
-		off_vis.set_wrist_hud_enabled(true)
-	if dom_vis != null and dom_vis.has_method("set_wrist_hud_enabled"):
-		dom_vis.set_wrist_hud_enabled(false)
+	# Dedicated Left Gauntlet Diegetic HUD for BOTH Jedi & Clone Troopers (always on left glove!)
+	if left_hand_vis != null and left_hand_vis.has_method("set_wrist_hud_enabled"):
+		left_hand_vis.set_wrist_hud_enabled(true)
+	if right_hand_vis != null and right_hand_vis.has_method("set_wrist_hud_enabled"):
+		right_hand_vis.set_wrist_hud_enabled(false)
 
 	if actor.has_signal("damage_taken_from") and not actor.damage_taken_from.is_connected(_on_bound_character_damaged):
 		actor.damage_taken_from.connect(_on_bound_character_damaged)
@@ -1343,43 +1343,114 @@ func _update_hands_and_hud(delta: float = 0.016) -> void:
 	if arm_ik_vis != null and is_instance_valid(arm_ik_vis) and arm_ik_vis.visible:
 		arm_ik_vis.update_arms(xr_camera, left_hand_vis, right_hand_vis)
 
-	# Update pure-graphic inner-wrist HUD on the active off-hand + HMD gaze-angle auto-fade!
+	# Update pure-graphic Left Gauntlet HUD for BOTH Jedi & Troopers + ergonomic HMD gaze brightening!
 	var hp_ratio: float = bound_character.health / maxf(1.0, bound_character.max_health)
 	var frc_ratio: float = 1.0
 	var push_charge: float = 0.0
-	if is_jedi and is_instance_valid((bound_character as JediController).force):
-		var fs: ForceSystem = (bound_character as JediController).force
-		frc_ratio = fs.force_energy / maxf(1.0, fs.max_force_energy)
-		if fs.is_push_charging:
-			push_charge = fs.get_push_charge_progress()
+	var posture_ratio: float = 1.0
+	var guard_broken: bool = false
+	if is_jedi:
+		var jc_hud := bound_character as JediController
+		if is_instance_valid(jc_hud.force):
+			var fs: ForceSystem = jc_hud.force
+			frc_ratio = fs.force_energy / maxf(1.0, fs.max_force_energy)
+			if fs.is_push_charging:
+				push_charge = fs.get_push_charge_progress()
+		if "posture" in jc_hud and "max_posture" in jc_hud:
+			posture_ratio = clampf(float(jc_hud.get("posture")) / maxf(1.0, float(jc_hud.get("max_posture"))), 0.0, 1.0)
+		if "is_guard_broken" in jc_hud:
+			guard_broken = bool(jc_hud.get("is_guard_broken"))
 	var cov_on: bool = is_instance_valid(wall_cover_handler) and wall_cover_handler.is_anchored()
 	var fl_on: bool = (bound_character as TrooperController).flashlight_on if bound_character is TrooperController else false
 	var g_ready: bool = true
 	var s_ready: bool = true
+	var g_ratio: float = 1.0
+	var s_ratio: float = 1.0
+	var armor_ratio: float = 0.0
+	var armor_plates: int = 3
+	var radar_vec: Vector3 = Vector3.ZERO
 	if bound_character is TrooperController:
-		var tact: Dictionary = (bound_character as TrooperController).get_tactical_state()
-		g_ready = float(tact.get("grenade_ready_ratio", 1.0)) >= 0.999
-		s_ready = float(tact.get("scan_ready_ratio", 1.0)) >= 0.999
+		var tc_hud := bound_character as TrooperController
+		var tact: Dictionary = tc_hud.get_tactical_state()
+		g_ratio = clampf(float(tact.get("grenade_ready_ratio", 1.0)), 0.0, 1.0)
+		s_ratio = clampf(float(tact.get("scan_ready_ratio", 1.0)), 0.0, 1.0)
+		g_ready = g_ratio >= 0.999
+		s_ready = s_ratio >= 0.999
+		if "armor" in tc_hud and "max_armor" in tc_hud:
+			var max_a: float = float(tc_hud.get("max_armor"))
+			if max_a > 0.01:
+				armor_ratio = clampf(float(tc_hud.get("armor")) / max_a, 0.0, 1.0)
+		radar_vec = _compute_vr_trooper_jedi_radar()
 	var match_jedi_alive: int = -1
 	var match_trooper_prog: float = -1.0
-	if MatchManager != null and MatchManager.match_active:
+	var dojo_stage_num: int = 0
+	var dojo_rem_num: int = 0
+	if GameConfig.is_dojo_mode() and is_inside_tree():
+		var dlvl := get_tree().get_first_node_in_group("dojo_level")
+		if is_instance_valid(dlvl) and dlvl.has_method("dojo_get_status"):
+			var dst: Dictionary = dlvl.call("dojo_get_status") as Dictionary
+			dojo_stage_num = int(dst.get("stage", 1))
+			dojo_rem_num = int(dst.get("remaining_enemies", 0))
+	elif MatchManager != null and MatchManager.match_active:
 		match_jedi_alive = MatchManager.jedi_alive
 		match_trooper_prog = clampf(float(MatchManager.trooper_kills) / maxf(1.0, float(MatchManager.kill_target)), 0.0, 1.0)
-	if is_instance_valid(off_vis):
-		off_vis.update_wrist_hud(hp_ratio, frc_ratio, is_jedi, cov_on, fl_on, g_ready, s_ready, push_charge, match_jedi_alive, match_trooper_prog)
+	if is_instance_valid(left_hand_vis):
+		left_hand_vis.update_wrist_hud(
+			hp_ratio, frc_ratio, is_jedi, cov_on, fl_on, g_ready, s_ready,
+			push_charge, match_jedi_alive, match_trooper_prog,
+			posture_ratio, guard_broken, armor_ratio, armor_plates, radar_vec,
+			g_ratio, s_ratio, dojo_stage_num, dojo_rem_num
+		)
 		var target_alpha: float = 1.0
-		if XRManager.is_vr_active() and is_instance_valid(xr_camera) and xr_camera.is_inside_tree() and off_vis.is_inside_tree():
-			var wxf: Transform3D = off_vis.get_wrist_hud_world_transform()
+		if XRManager.is_vr_active() and is_instance_valid(xr_camera) and xr_camera.is_inside_tree() and left_hand_vis.is_inside_tree():
+			var wxf: Transform3D = left_hand_vis.get_wrist_hud_world_transform()
 			var to_w: Vector3 = wxf.origin - xr_camera.global_position
 			var dist_w: float = to_w.length()
 			if dist_w > 0.02:
 				var to_w_n: Vector3 = to_w / dist_w
 				var look_dot: float = (-xr_camera.global_basis.z).dot(to_w_n)
 				var face_dot: float = wxf.basis.z.normalized().dot(-to_w_n)
-				var gaze_k: float = smoothstep(0.60, 0.86, look_dot) * smoothstep(0.22, 0.70, face_dot) * (1.0 - smoothstep(0.45, 0.95, dist_w))
-				target_alpha = lerpf(0.12, 0.96, clampf(gaze_k, 0.0, 1.0))
+				var gaze_k: float = smoothstep(0.42, 0.80, look_dot) * smoothstep(0.10, 0.62, face_dot) * (1.0 - smoothstep(0.55, 1.15, dist_w))
+				# Always legible on left gauntlet (0.46 idle -> 1.00 full holographic focus on glance!)
+				target_alpha = lerpf(0.46, 1.0, clampf(gaze_k, 0.0, 1.0))
 		_wrist_hud_vis_smooth = lerpf(_wrist_hud_vis_smooth, target_alpha, 1.0 - exp(-12.0 * maxf(delta, 0.004)))
-		off_vis.set_wrist_hud_visibility(_wrist_hud_vis_smooth)
+		left_hand_vis.set_wrist_hud_visibility(_wrist_hud_vis_smooth)
+
+
+func _compute_vr_trooper_jedi_radar() -> Vector3:
+	if not is_inside_tree() or not is_instance_valid(bound_character):
+		return Vector3.ZERO
+	var ppos: Vector3 = bound_character.global_position
+	var fwd_xz := Vector3(-xr_camera.global_basis.z.x, 0.0, -xr_camera.global_basis.z.z) if (is_instance_valid(xr_camera) and xr_camera.is_inside_tree()) else Vector3(-bound_character.global_basis.z.x, 0.0, -bound_character.global_basis.z.z)
+	fwd_xz = fwd_xz.normalized() if fwd_xz.length_squared() > 0.0001 else Vector3.FORWARD
+	var right_xz := Vector3(-fwd_xz.z, 0.0, fwd_xz.x)
+	var tl := 0.0
+	var tc := 0.0
+	var tr := 0.0
+	for raw_j: Variant in get_tree().get_nodes_in_group("jedi"):
+		if not is_instance_valid(raw_j) or not (raw_j is Node3D):
+			continue
+		var foe := raw_j as Node3D
+		if foe == bound_character or ("is_dead" in foe and bool(foe.get("is_dead"))):
+			continue
+		var flat := Vector3(foe.global_position.x - ppos.x, 0.0, foe.global_position.z - ppos.z)
+		var dist := flat.length()
+		if dist > 28.0:
+			continue
+		var strength := clampf(1.0 - (dist - 3.5) / 24.5, 0.25, 1.0)
+		if dist < 0.05:
+			tc = maxf(tc, 1.0)
+			continue
+		var nd := flat / dist
+		var f_dot := nd.dot(fwd_xz)
+		var r_dot := nd.dot(right_xz)
+		if f_dot >= 0.60 and absf(r_dot) < 0.55:
+			tc = maxf(tc, strength)
+		elif r_dot < 0.0:
+			tl = maxf(tl, strength)
+		else:
+			tr = maxf(tr, strength)
+	return Vector3(tl, tc, tr)
 
 
 ## Packs compact character-local VR head & hand transforms for 20 Hz Cross-Play Avatar IK replication.

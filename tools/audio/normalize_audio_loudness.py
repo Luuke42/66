@@ -101,6 +101,7 @@ EXACT_CATEGORIES: dict[str, str] = {
     "armor_impact_2": "combat_primary",
     "armor_impact_3": "combat_primary",
     "armor_plate_break": "combat_primary",
+    "dojo_remote_shot": "combat_primary",
     # Secondary Combat, Overheat, Sizzle, Ballistics, Tactical Foley, Doors (-14.5 dBFS)
     "saber_burn_sizzle": "combat_secondary",
     "blaster_overheat": "combat_secondary",
@@ -120,6 +121,7 @@ EXACT_CATEGORIES: dict[str, str] = {
     "laat_door_open": "combat_secondary",
     "laat_door_close": "combat_secondary",
     "cable_spark": "combat_secondary",
+    "dojo_remote_charge": "combat_secondary",
     # Voices, Pain, Death, Clone Comms, Droids (-14.5 dBFS)
     "clone_comm_spotted": "voice_comm",
     "clone_comm_grenade": "voice_comm",
@@ -146,6 +148,7 @@ EXACT_CATEGORIES: dict[str, str] = {
     "score_layer_combat": "stinger_score",
     "score_layer_climax": "stinger_score",
     "temple_ambient_theme": "stinger_score",
+    "dojo_wave_gong": "stinger_score",
     # UI, Hitmarkers, Kyber Chimes, Clicks, Beeps (-15.5 dBFS)
     "hitmarker_body": "ui_beep",
     "hitmarker_headshot": "ui_beep",
@@ -155,6 +158,7 @@ EXACT_CATEGORIES: dict[str, str] = {
     "weapon_swap": "ui_beep",
     "dodge_roll": "ui_beep",
     "vault_climb": "ui_beep",
+    "dojo_star_chime": "ui_beep",
     # Footsteps (-16.5 dBFS)
     "footstep_trooper": "footstep",
     "footstep_trooper_2": "footstep",

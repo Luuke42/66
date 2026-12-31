@@ -180,6 +180,9 @@ EXPECTED_GLBS = {
     "assets/environment/props/droid_mouse.glb": 4.0,
     "assets/environment/props/droid_jn66_archive.glb": 4.0,
     "assets/environment/props/jedi_holocron_hero.glb": 4.0,
+    # v2.1.0 Lightsaber Dojo Hero Props
+    "assets/environment/props/dojo_training_remote.glb": 2.5,
+    "assets/environment/props/dojo_holocron_pedestal.glb": 2.5,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,
@@ -197,6 +200,7 @@ EXPECTED_GLBS = {
     "assets/environment/temple_west_sanctum.glb": 18.0,
     "assets/environment/temple_black_vault.glb": 18.0,
     "assets/environment/temple_hangar.glb": 18.0,
+    "assets/environment/temple_lightsaber_dojo.glb": 14.0,
     "assets/environment/venator_skybox.glb": 12.0,
     # v1.34.0 Republic Venator-Class Star Destroyer Playable Theater (5 Zones)
     "assets/environment/venator_main_hangar.glb": 18.0,

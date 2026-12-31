@@ -669,11 +669,22 @@ var player_jedi_profile: Dictionary = DEFAULT_JEDI_PROFILE.duplicate(true)
 var player_clone_profile: Dictionary = DEFAULT_CLONE_PROFILE.duplicate(true)
 var active_map_id: String = "coruscant_temple"
 
+const DOJO_PROGRESS_PATH := "user://dojo_progress.json"
+const DOJO_TOTAL_STAGES := 12
+var dojo_stage: int = 1
+var dojo_endless: bool = false
+var dojo_progress: Dictionary = {
+	"highest_unlocked": 1,
+	"stage_stars": {},
+	"endless_best_wave": 0,
+}
+
 
 func _ready() -> void:
 	_init_default_vr_bindings()
 	load_profile()
 	load_settings()
+	load_dojo_progress()
 	call_deferred("apply_settings")
 	call_deferred("_apply_custom_input_bindings")
 
@@ -737,8 +748,70 @@ func is_debug_mode() -> bool:
 	return game_mode == "debug"
 
 
+func is_dojo_mode() -> bool:
+	return game_mode == "dojo"
+
+
 func is_sandbox_mode() -> bool:
 	return game_mode == "explore" or game_mode == "debug"
+
+
+func load_dojo_progress() -> void:
+	var raw = _read_json(DOJO_PROGRESS_PATH)
+	if typeof(raw) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = raw
+	var hi := clampi(int(_num(d, "highest_unlocked", 1)), 1, DOJO_TOTAL_STAGES)
+	var best_w := maxi(0, int(_num(d, "endless_best_wave", 0)))
+	var stars_out: Dictionary = {}
+	if d.has("stage_stars") and typeof(d["stage_stars"]) == TYPE_DICTIONARY:
+		var raw_stars: Dictionary = d["stage_stars"]
+		for k in raw_stars.keys():
+			var si := int(str(k))
+			if si >= 1 and si <= DOJO_TOTAL_STAGES:
+				stars_out[str(si)] = clampi(int(raw_stars[k]), 0, 3)
+	dojo_progress = {
+		"highest_unlocked": hi,
+		"stage_stars": stars_out,
+		"endless_best_wave": best_w,
+	}
+
+
+func save_dojo_progress() -> void:
+	_write_json_atomic(DOJO_PROGRESS_PATH, dojo_progress)
+
+
+func record_dojo_stage_clear(stage_num: int, stars: int) -> void:
+	var s := clampi(stage_num, 1, DOJO_TOTAL_STAGES)
+	var st := clampi(stars, 1, 3)
+	var stars_dict: Dictionary = dojo_progress.get("stage_stars", {})
+	var prev := int(stars_dict.get(str(s), 0))
+	if st > prev:
+		stars_dict[str(s)] = st
+	dojo_progress["stage_stars"] = stars_dict
+	var next_unlock := clampi(s + 1, 1, DOJO_TOTAL_STAGES)
+	dojo_progress["highest_unlocked"] = maxi(int(dojo_progress.get("highest_unlocked", 1)), next_unlock)
+	save_dojo_progress()
+
+
+func record_dojo_endless_wave(wave_num: int) -> void:
+	var w := maxi(0, wave_num)
+	if w > int(dojo_progress.get("endless_best_wave", 0)):
+		dojo_progress["endless_best_wave"] = w
+		save_dojo_progress()
+
+
+func get_dojo_stage_stars(stage_num: int) -> int:
+	var stars_dict: Dictionary = dojo_progress.get("stage_stars", {})
+	return clampi(int(stars_dict.get(str(clampi(stage_num, 1, DOJO_TOTAL_STAGES)), 0)), 0, 3)
+
+
+func get_dojo_total_stars() -> int:
+	var total := 0
+	var stars_dict: Dictionary = dojo_progress.get("stage_stars", {})
+	for k in stars_dict.keys():
+		total += clampi(int(stars_dict[k]), 0, 3)
+	return total
 
 
 func is_knightfall_mode() -> bool:

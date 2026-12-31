@@ -79,6 +79,7 @@ func _run_all() -> void:
 	await _test_v200_fallen_order_benchmark()
 	await _test_v2010_crash_echo_temple_fixes()
 	await _test_v2020_cloth_glare_footsteps_bowling_deflect()
+	await _test_v2100_lightsaber_dojo()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -9049,6 +9050,208 @@ func _test_v2020_cloth_glare_footsteps_bowling_deflect() -> void:
 	stage.queue_free()
 	await process_frame
 	await process_frame
+
+
+func _test_v2100_lightsaber_dojo() -> void:
+	print("\n[57] v2.1.0 Lightsaber Dojo (VR-First Vader Immortal Sanctuary, Remotes, Duelists & 12 Trials)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var saved_mode: String = str(game_cfg.get("game_mode"))
+	var saved_stage: int = int(game_cfg.get("dojo_stage"))
+	var saved_endless: bool = bool(game_cfg.get("dojo_endless"))
+	var saved_progress: Dictionary = (game_cfg.get("dojo_progress") as Dictionary).duplicate(true)
+
+	# 1. Verify all 4 synthesized Dojo audio streams are registered & loaded
+	var sfx_ok := true
+	var missing_sfx := PackedStringArray()
+	for stem in ["dojo_remote_charge", "dojo_remote_shot", "dojo_wave_gong", "dojo_star_chime"]:
+		var st: Variant = audio_mgr.call("get_stream", stem)
+		if st == null:
+			sfx_ok = false
+			missing_sfx.append(stem)
+	_assert(sfx_ok, "All 4 procedural Dojo SFX WAVs loaded cleanly in AudioManager", str(missing_sfx))
+
+	# 2. Verify MainMenu exposes LIGHTSABER DOJO inside PlayModePage
+	var mm_packed := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var mm := mm_packed.instantiate() as Control
+	root.add_child(mm)
+	await process_frame
+	mm.call("show_menu_page", "play_mode")
+	await process_frame
+	var dojo_btn := mm.find_child("LightsaberDojoButton", true, false) as Button
+	_assert(dojo_btn != null and dojo_btn.is_visible_in_tree(), "MainMenu exposes LIGHTSABER DOJO button inside PlayModePage")
+	mm.queue_free()
+	await process_frame
+
+	# 3. Verify 12-Trial Catalog + Endless scaling + 3-Star mastery calculation
+	var cat_script := load("res://scripts/dojo/dojo_stage_catalog.gd") as Script
+	var total_stages: int = int(cat_script.call("get_stage_count"))
+	var all_stages_ok := (total_stages == 12)
+	for s_i in range(1, total_stages + 1):
+		var scfg: Dictionary = cat_script.call("get_stage_config", s_i, false, 1) as Dictionary
+		var waves_arr: Array = scfg.get("waves", []) as Array
+		if waves_arr.is_empty() or str(scfg.get("title", "")).is_empty():
+			all_stages_ok = false
+	var end5: Dictionary = cat_script.call("get_stage_config", 1, true, 5) as Dictionary
+	var end5_waves: Array = end5.get("waves", []) as Array
+	var stars_3: int = int(cat_script.call("compute_stage_stars", 0.95, 25.0, 50.0, 4))
+	var stars_2: int = int(cat_script.call("compute_stage_stars", 0.72, 95.0, 50.0, 0))
+	var stars_1: int = int(cat_script.call("compute_stage_stars", 0.35, 95.0, 50.0, 0))
+	_assert(all_stages_ok and end5_waves.size() == 1 and stars_3 == 3 and stars_2 == 2 and stars_1 == 1,
+		"DojoStageCatalog defines 12 handcrafted Trials, Endless scaling & 1-3 Star mastery formula",
+		"stages=%d stars=%d/%d/%d" % [total_stages, stars_3, stars_2, stars_1])
+
+	# 4. Boot scenes/dojo_arena.tscn & verify player, diegetic floor ring, holocron pedestal & HUD gating
+	var dojo_packed := load("res://scenes/dojo_arena.tscn") as PackedScene
+	_assert(dojo_packed != null, "scenes/dojo_arena.tscn loads cleanly")
+	var dojo := dojo_packed.instantiate() as Node3D
+	root.add_child(dojo)
+	await _wait_frames(3)
+	var player_v: Variant = dojo.call("get_player_node")
+	var player_ok := is_instance_valid(player_v) and player_v is Node3D and (player_v as Node3D).is_in_group("jedi")
+	var ring_root := dojo.get_node_or_null("DiegeticFloorRing")
+	var ped_root := dojo.get_node_or_null("DojoHolocronPedestal")
+	var holo_node := dojo.get_node_or_null("DojoHolocronPedestal/FloatingHolocron")
+	var hud_node := dojo.get_node_or_null("HUD")
+	var top_box := hud_node.find_child("TopStatusBox", true, false) as Control if hud_node != null else null
+	var hud_clean := (top_box == null) or (not top_box.visible)
+	_assert(dojo.is_in_group("temple_level") and dojo.is_in_group("dojo_level") and player_ok and ring_root != null and ring_root.get_child_count() == 8 and ped_root != null and holo_node != null and hud_clean,
+		"DojoArena spawns Jedi on dais, 8 diegetic floor arcs, Holocron pedestal & hides TDM scoreboard",
+		"player=%s ring=%d hud_clean=%s" % [str(player_ok), ring_root.get_child_count() if ring_root != null else -1, str(hud_clean)])
+
+	# 5. Start Trial 1, test Marksman-H Training Remote orbit, exact return aim, deflect kill & Force Crush
+	dojo.call("dojo_start_stage", 1, false)
+	await _wait_frames(3)
+	var remotes_g: Array = get_nodes_in_group("dojo_remote")
+	_assert(remotes_g.size() >= 2, "Trial 1 spawns Marksman-H Training Remotes in dojo_remote + physics_prop groups", "count=%d" % remotes_g.size())
+	var rem0: Node3D = remotes_g[0] as Node3D
+	var rem_is_prop := rem0.is_in_group("physics_prop") and rem0.has_method("get_aim_origin")
+	var bolt_script := load("res://scripts/combat/blaster_bolt.gd") as Script
+	var test_bolt := bolt_script.call("create", dojo, (player_v as Node3D).global_position + Vector3(0.0, 1.25, 0.0), Vector3.BACK, rem0, "dojo_enemy") as Node3D
+	test_bolt.set_physics_process(false)
+	var ret_dir: Vector3 = test_bolt.call("compute_perfect_return_dir", test_bolt.global_position, player_v) as Vector3
+	var ideal_dir: Vector3 = (rem0.global_position - test_bolt.global_position).normalized()
+	var aim_dot := ret_dir.dot(ideal_dir)
+	test_bolt.queue_free()
+	_assert(rem_is_prop and aim_dot > 0.995,
+		"Deflected BlasterBolt returns dead-center to hovering Training Remote (no +1.25m overshoot)",
+		"is_prop=%s dot=%.4f" % [str(rem_is_prop), aim_dot])
+
+	# Verify deflected hit destroys Scout remote cleanly
+	rem0.call("take_deflected_bolt_hit", 120.0, true, player_v, rem0.global_position, ideal_dir)
+	var rem0_destroyed := (not is_instance_valid(rem0)) or bool(rem0.get("is_destroyed"))
+	await process_frame
+	_assert(rem0_destroyed, "Perfect deflected bolt destroys Scout Marksman-H Training Remote")
+
+	# Verify Heavy Shielded Remote shield break -> crush destruction
+	var rem_script := load("res://scripts/dojo/dojo_training_remote.gd") as Script
+	var heavy_rem: Node3D = rem_script.new()
+	heavy_rem.call("configure_remote", "heavy", Vector3(3.0, 1.5, -3.0), player_v, 0)
+	dojo.add_child(heavy_rem)
+	await process_frame
+	var shield_pre := float(heavy_rem.get("shield_hp"))
+	heavy_rem.call("take_deflected_bolt_hit", 35.0, false, player_v, heavy_rem.global_position, Vector3.FORWARD)
+	var shield_post := float(heavy_rem.get("shield_hp"))
+	var alive_after_shield := is_instance_valid(heavy_rem) and not bool(heavy_rem.get("is_destroyed"))
+	heavy_rem.call("apply_crush_progress", 1.0, player_v, 0.016)
+	var dead_after_crush := (not is_instance_valid(heavy_rem)) or bool(heavy_rem.get("is_destroyed"))
+	_assert(shield_pre > 0.0 and shield_post <= 0.0 and alive_after_shield and dead_after_crush,
+		"Heavy Shielded Remote loses shield on normal deflect & shatters under Force Crush",
+		"pre=%.0f post=%.0f alive=%s crushed=%s" % [shield_pre, shield_post, str(alive_after_shield), str(dead_after_crush)])
+
+	# 6. Start Trial 4 (Sparring Duelist) & Trial 7 (501st Clones + Force-throwable perimeter props)
+	dojo.call("dojo_start_stage", 4, false)
+	await _wait_frames(3)
+	var st4: Dictionary = dojo.call("dojo_get_status") as Dictionary
+	var duel_nodes: Array = dojo.get("_active_duelists") as Array
+	var duel_ok := duel_nodes.size() >= 1 and is_instance_valid(duel_nodes[0]) and str((duel_nodes[0] as Node).get("team")) == "dojo_enemy" and (duel_nodes[0] as Node).get_node_or_null("JediAI") != null
+	_assert(duel_ok and int(st4.get("stage", 0)) == 4,
+		"Trial 4 deploys hostile Sparring Sentinel Duelist with JediAI ready for VR blade clash")
+
+	dojo.call("dojo_start_stage", 7, false)
+	await _wait_frames(3)
+	var props_arr: Array = dojo.get("_active_props") as Array
+	var tr_arr: Array = dojo.get("_active_troopers") as Array
+	_assert(props_arr.size() >= 2 and tr_arr.size() >= 2,
+		"Trial 7 deploys 501st Marksmen + Force-throwable Power Cells & Crates on perimeter plinths",
+		"props=%d troopers=%d" % [props_arr.size(), tr_arr.size()])
+
+	# 7. Verify PauseMenu Dojo Trials Card opens & displays properly
+	var pause_n := dojo.get_node_or_null("PauseMenu")
+	var pause_dojo_ok := false
+	if pause_n != null:
+		pause_n.call("open_pause")
+		var btn_dt := pause_n.find_child("DojoTrialsButton", true, false) as Button
+		pause_n.call("show_dojo_trials_card")
+		var card_dt := pause_n.find_child("DojoTrialsCard", true, false) as Control
+		pause_dojo_ok = (btn_dt != null and btn_dt.visible and card_dt != null and card_dt.visible)
+		pause_n.call("close_pause")
+	_assert(pause_dojo_ok, "PauseMenu reveals DojoTrialsButton & DojoTrialsCard in Lightsaber Dojo mode")
+
+	# 8. Verify Dojo 3-star progression & Endless best-wave persistence
+	game_cfg.call("record_dojo_stage_clear", 1, 3)
+	game_cfg.call("record_dojo_endless_wave", 4)
+	var stars_saved: int = int(game_cfg.call("get_dojo_stage_stars", 1))
+	var best_endless: int = int((game_cfg.get("dojo_progress") as Dictionary).get("endless_best_wave", 0))
+	_assert(stars_saved == 3 and best_endless >= 4, "GameConfig persists Dojo Mastery Stars & Endless Best Wave")
+
+	# 9. Verify VR Left Gauntlet HUD (Jedi + Trooper) AND Weapon-Mounted Diegetic UI (Saber Hilt + Blaster Receiver)
+	var vr_rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var vr_rig: Node3D = vr_rig_script.new()
+	dojo.add_child(vr_rig)
+	vr_rig.call("bind_to_character", player_v)
+	await process_frame
+	var lh_jedi: Node = vr_rig.get("left_hand_vis") as Node
+	var rh_jedi: Node = vr_rig.get("right_hand_vis") as Node
+	var sh_vr: Node = vr_rig.get("saber_handler") as Node
+	var sgauge: Node3D = sh_vr.call("get_diegetic_saber_gauge_node") as Node3D if (sh_vr != null and sh_vr.has_method("get_diegetic_saber_gauge_node")) else null
+	var jedi_vr_ui_ok := (
+		lh_jedi != null
+		and bool(lh_jedi.get("show_wrist_hud"))
+		and int(lh_jedi.call("get_wrist_hud_label_count")) == 0
+		and (lh_jedi.call("get_wrist_viewport_size") as Vector2i).x >= 512
+		and rh_jedi != null
+		and not bool(rh_jedi.get("show_wrist_hud"))
+		and sgauge != null
+		and sgauge.get_node_or_null("SaberPostureBar") != null
+		and sgauge.get_node_or_null("KyberReadyPip") != null
+		and sgauge.get_node_or_null("TwoHandLockPip") != null
+	)
+	var tr_ps_vr := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var vr_tr := tr_ps_vr.instantiate() as CharacterBody3D
+	vr_tr.set("is_player_controlled", true)
+	dojo.add_child(vr_tr)
+	await process_frame
+	vr_rig.call("bind_to_character", vr_tr)
+	await process_frame
+	var lh_tr: Node = vr_rig.get("left_hand_vis") as Node
+	var bvraf: Node = vr_rig.get("blaster_vraf_handler") as Node
+	var bgauge: Node3D = bvraf.call("get_diegetic_gauge_node") as Node3D if (bvraf != null and bvraf.has_method("get_diegetic_gauge_node")) else null
+	var trooper_vr_ui_ok := (
+		lh_tr != null
+		and bool(lh_tr.get("show_wrist_hud"))
+		and int(lh_tr.call("get_wrist_hud_label_count")) == 0
+		and bgauge != null
+		and bgauge.get_node_or_null("HeatFillBar") != null
+		and bgauge.get_node_or_null("BlueCoolZone") != null
+		and bgauge.get_node_or_null("GoldCoolZone") != null
+	)
+	vr_rig.call("unbind")
+	vr_rig.queue_free()
+	vr_tr.queue_free()
+	_assert(jedi_vr_ui_ok and trooper_vr_ui_ok,
+		"VR Diegetic UI: Left Gauntlet HUD for both Jedi & Trooper (zero text) + Weapon Gauges on Lightsaber hilt & Blaster receiver",
+		"jedi=%s trooper=%s" % [str(jedi_vr_ui_ok), str(trooper_vr_ui_ok)])
+
+	dojo.queue_free()
+	await _wait_frames(2)
+
+	# Restore clean GameConfig state
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("dojo_stage", saved_stage)
+	game_cfg.set("dojo_endless", saved_endless)
+	game_cfg.set("dojo_progress", saved_progress)
+	game_cfg.call("save_dojo_progress")
 
 
 func _wait_frames(n: int) -> void:

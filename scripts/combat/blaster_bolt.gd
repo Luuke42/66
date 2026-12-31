@@ -660,7 +660,10 @@ func _handle_hit(col: Object, pos: Vector3, normal: Vector3) -> void:
 				deflect(ricochet_dir, prop.force_holder, false)
 				return
 		prop.apply_impulse(direction * 1.6, pos - prop.global_position)
-		if prop.has_method("take_prop_damage"):
+		if was_deflected and prop.has_method("take_deflected_bolt_hit"):
+			var safe_def: Node3D = deflected_by if (deflected_by != null and is_instance_valid(deflected_by)) else null
+			prop.call("take_deflected_bolt_hit", damage, is_perfect_deflect, safe_def, pos, direction)
+		elif prop.has_method("take_prop_damage"):
 			prop.call("take_prop_damage", damage, pos, direction * 4.5 + Vector3.UP * 1.4)
 		var safe_prop: PhysicsProp = prop if is_instance_valid(prop) else null
 		var prop_surface: String = _classify_world_surface(pos, safe_prop)
@@ -812,8 +815,10 @@ func compute_perfect_return_dir(from_pos: Vector3, deflector: CharacterBase = nu
 	var target: Node3D = original_shooter if is_instance_valid(original_shooter) else (shooter if is_instance_valid(shooter) else null)
 	var target_char: CharacterBase = target as CharacterBase if (target != null and target is CharacterBase) else null
 	var target_alive: bool = target != null and target.is_inside_tree() and (target_char == null or not target_char.is_dead)
+	if target_alive and ("is_destroyed" in target) and bool(target.get("is_destroyed")):
+		target_alive = false
 	if target_alive:
-		var aim: Vector3 = target.global_position + SHOOTER_CHEST_OFFSET
+		var aim: Vector3 = (target.call("get_aim_origin") as Vector3) if target.has_method("get_aim_origin") else (target_char.get_chest_position() if target_char != null else (target.global_position + SHOOTER_CHEST_OFFSET))
 		var d: Vector3 = aim - from_pos
 		if d.length_squared() > 0.0001:
 			return d.normalized()
@@ -838,6 +843,21 @@ func compute_perfect_return_dir(from_pos: Vector3, deflector: CharacterBase = nu
 			if dt > best_dot:
 				best_dot = dt
 				best_dir = nd
+		for raw_rem: Variant in get_tree().get_nodes_in_group("dojo_remote"):
+			if not is_instance_valid(raw_rem) or not (raw_rem is Node3D):
+				continue
+			var rem := raw_rem as Node3D
+			if ("is_destroyed" in rem) and bool(rem.get("is_destroyed")):
+				continue
+			var to_r: Vector3 = rem.global_position - from_pos
+			var lsq_r: float = to_r.length_squared()
+			if lsq_r < 0.25 or lsq_r > 4900.0:
+				continue
+			var nd_r: Vector3 = to_r / sqrt(lsq_r)
+			var dt_r: float = nd_r.dot(base_dir)
+			if dt_r > best_dot:
+				best_dot = dt_r
+				best_dir = nd_r
 		if best_dir != Vector3.ZERO:
 			return best_dir
 	return base_dir

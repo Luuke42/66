@@ -320,6 +320,24 @@ func get_trooper_customizer_preload_paths() -> PackedStringArray:
 	return out
 
 
+func get_dojo_transition_meta() -> Dictionary:
+	var preloads := PackedStringArray()
+	for p in [
+		"res://assets/environment/temple_lightsaber_dojo.glb",
+		"res://assets/environment/props/dojo_training_remote.glb",
+		"res://assets/environment/props/dojo_holocron_pedestal.glb",
+		"res://assets/weapons/saber_parts/kyber_crystal.glb",
+		JEDI_ANIM_LIB_PATH,
+	]:
+		if ResourceLoader.exists(p):
+			preloads.append(p)
+	return {
+		"title": "JEDI TEMPLE — LIGHTSABER DOJO",
+		"subtitle": "Entering the Lightsaber Training Sanctuary...",
+		"preloads": preloads,
+	}
+
+
 func get_map_transition_meta(map_id: String = "") -> Dictionary:
 	var mid := map_id if not map_id.is_empty() else GameConfig.active_map_id
 	var is_explore := GameConfig.is_explore_mode()

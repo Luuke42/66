@@ -677,12 +677,14 @@ func _update_diegetic_gauge(delta: float = 0.016) -> void:
 		XRManager.trigger_haptic(dom_side, lerpf(0.07, 0.17, hot_f), 0.016, lerpf(88.0, 108.0, hot_f))
 
 	var tact: Dictionary = trooper.get_tactical_state()
-	var g_ready: bool = float(tact.get("grenade_ready_ratio", 1.0)) >= 0.999
-	var s_ready: bool = float(tact.get("scan_ready_ratio", 1.0)) >= 0.999
+	var g_ratio: float = clampf(float(tact.get("grenade_ready_ratio", 1.0)), 0.0, 1.0)
+	var s_ratio: float = clampf(float(tact.get("scan_ready_ratio", 1.0)), 0.0, 1.0)
+	var g_ready: bool = g_ratio >= 0.999
+	var s_ready: bool = s_ratio >= 0.999
 	if _gauge_pip_grenade_mat != null:
-		_gauge_pip_grenade_mat.albedo_color = Color(1.0, 0.32, 0.18, 1.0) if g_ready else Color(0.22, 0.14, 0.14, 1.0)
+		_gauge_pip_grenade_mat.albedo_color = Color(1.0, 0.32, 0.18, 1.0) if g_ready else Color(0.18, 0.07, 0.05, 1.0).lerp(Color(0.85, 0.42, 0.12, 1.0), g_ratio * 0.72)
 	if _gauge_pip_scan_mat != null:
-		_gauge_pip_scan_mat.albedo_color = Color(0.24, 0.90, 1.0, 1.0) if s_ready else Color(0.14, 0.22, 0.28, 1.0)
+		_gauge_pip_scan_mat.albedo_color = Color(0.24, 0.90, 1.0, 1.0) if s_ready else Color(0.06, 0.16, 0.22, 1.0).lerp(Color(0.18, 0.62, 0.80, 1.0), s_ratio * 0.72)
 
 
 # ==============================================================================

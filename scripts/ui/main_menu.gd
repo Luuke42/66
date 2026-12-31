@@ -9,6 +9,7 @@ extends Control
 ## - Full DualShock 4 + KB/M focus navigation and dynamic VERSION readout
 
 const TEMPLE_ARENA_SCENE := "res://scenes/temple_arena.tscn"
+const DOJO_ARENA_SCENE := "res://scenes/dojo_arena.tscn"
 const CUSTOMIZER_SCENE := "res://scenes/ui/jedi_customizer.tscn"
 const VERSION_FILE_PATH := "res://VERSION"
 const MENU_BG_IMAGE_PATH := "res://assets/ui/menu_bg_coruscant_temple.png"
@@ -129,6 +130,7 @@ var _btn_quit: Button
 
 var _btn_mode_single: Button
 var _btn_mode_multi: Button
+var _btn_dojo: Button
 var _btn_explore: Button
 var _btn_mode_back: Button
 
@@ -671,6 +673,11 @@ func _build_left_minimal_menu() -> void:
 		_show_menu_page("choose_side")
 	)
 	_page_play_mode.add_child(_btn_mode_multi)
+
+	_btn_dojo = _make_minimal_button("LIGHTSABER DOJO", COL_ROTS_TITLE)
+	_btn_dojo.name = "LightsaberDojoButton"
+	_btn_dojo.pressed.connect(_on_dojo_pressed)
+	_page_play_mode.add_child(_btn_dojo)
 
 	_btn_explore = _make_minimal_button("EXPLORE", Color(0.76, 0.88, 0.96, 0.96))
 	_btn_explore.name = "ExploreButton"
@@ -1332,6 +1339,26 @@ func _on_play_trooper_pressed() -> void:
 	GameConfig.preferred_team = "trooper"
 	NetworkManager.start_solo()
 	_launch_arena()
+
+
+func _on_dojo_pressed() -> void:
+	if SceneTransition.is_transitioning():
+		return
+	AudioManager.play_2d("flashlight_click", -8.0)
+	GameConfig.game_mode = "dojo"
+	GameConfig.preferred_team = "jedi"
+	NetworkManager.start_solo()
+	var meta: Dictionary = SceneTransition.get_dojo_transition_meta() if SceneTransition.has_method("get_dojo_transition_meta") else {
+		"title": "JEDI TEMPLE — LIGHTSABER DOJO",
+		"subtitle": "Entering the Lightsaber Training Sanctuary...",
+		"preloads": PackedStringArray(),
+	}
+	SceneTransition.transition_to_scene(
+		DOJO_ARENA_SCENE,
+		str(meta.get("title", "LIGHTSABER DOJO")),
+		str(meta.get("subtitle", "Entering the Lightsaber Training Sanctuary...")),
+		meta.get("preloads", PackedStringArray()) as PackedStringArray
+	)
 
 
 func _on_customize_pressed() -> void:

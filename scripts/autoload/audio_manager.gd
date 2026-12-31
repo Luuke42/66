@@ -50,6 +50,7 @@ const SFX_NAMES := [
 	"clone_pain_1", "clone_pain_2", "clone_pain_3", "clone_death_1", "clone_death_2",
 	"score_layer_stealth", "score_layer_combat", "score_layer_climax",
 	"victory_jedi", "victory_trooper", "temple_ambient_theme",
+	"dojo_remote_charge", "dojo_remote_shot", "dojo_wave_gong", "dojo_star_chime",
 ]
 
 const ADAPTIVE_SCORE_LAYERS := ["score_layer_stealth", "score_layer_combat", "score_layer_climax"]
@@ -160,6 +161,8 @@ const ECHOING_COMBAT_SFX := [
 	"armor_plate_break",
 	"prop_shatter",
 	"scan_dart_ping",
+	"dojo_remote_shot",
+	"dojo_wave_gong",
 ]
 
 const STINGER_SFX := ["victory_jedi", "victory_trooper"]
@@ -426,11 +429,11 @@ func _compute_priority(sfx_name: String) -> int:
 		return PRIORITY_FOOTSTEP
 	if sfx_name.begins_with("clone_comm_") or sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech", "cover_snap_armor"]:
 		return PRIORITY_AMBIENT
-	if sfx_name == "thermal_detonator_explode" or sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
+	if sfx_name == "thermal_detonator_explode" or sfx_name == "dojo_wave_gong" or sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
 		return PRIORITY_FORCE
-	if sfx_name in ["saber_parry_golden", "saber_guard_break", "saber_unblockable_warn", "saber_ground_stab", "saber_whoosh_loop", "dodge_roll", "armor_plate_break"]:
+	if sfx_name in ["saber_parry_golden", "saber_guard_break", "saber_unblockable_warn", "saber_ground_stab", "saber_whoosh_loop", "dodge_roll", "armor_plate_break", "dojo_remote_charge", "dojo_star_chime"]:
 		return PRIORITY_SABER
-	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name.begins_with("clone_pain") or sfx_name.begins_with("clone_death") or sfx_name.begins_with("blaster_whiz") or sfx_name.begins_with("bolt_impact") or sfx_name == "grenade_pin_pull" or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon"]:
+	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name.begins_with("clone_pain") or sfx_name.begins_with("clone_death") or sfx_name.begins_with("blaster_whiz") or sfx_name.begins_with("bolt_impact") or sfx_name == "grenade_pin_pull" or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon", "dojo_remote_shot"]:
 		return PRIORITY_WEAPON
 	if sfx_name.begins_with("saber") or sfx_name.begins_with("blaster_deflect") or sfx_name.begins_with("laat_") or sfx_name.begins_with("armor_impact"):
 		return PRIORITY_SABER
@@ -443,6 +446,7 @@ func _resolve_bus_for_sfx(sfx_name: String) -> String:
 	if sfx_name in [
 		"saber_parry_golden", "saber_guard_break", "saber_unblockable_warn",
 		"armor_plate_break", "hitmarker_body", "hitmarker_headshot", "kill_confirm",
+		"dojo_remote_charge", "dojo_wave_gong", "dojo_star_chime",
 	]:
 		return "SFX_Combat_Priority"
 	return "SFX_Direct"

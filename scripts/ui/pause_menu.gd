@@ -24,10 +24,21 @@ var _menu_card: PanelContainer
 var _controls_card: PanelContainer
 var _settings_card: PanelContainer
 var _explore_debug_card: PanelContainer
+var _dojo_trials_card: PanelContainer
 var _customizer_overlay: Control = null
 
 var _btn_resume: Button
+var _btn_dojo_trials: Button
 var _btn_explore_debug: Button
+var _btn_dojo_back: Button
+var _btn_dojo_restart: Button
+var _btn_dojo_prev: Button
+var _btn_dojo_next: Button
+var _btn_dojo_launch: Button
+var _btn_dojo_endless: Button
+var _lbl_dojo_status: Label
+var _lbl_dojo_selected: Label
+var _dojo_selected_stage: int = 1
 var _btn_customize: Button
 var _btn_settings: Button
 var _btn_controls: Button
@@ -161,7 +172,7 @@ func _on_match_ended_close(_w: String, _r: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not _is_open:
-		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_sandbox_mode()):
+		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_sandbox_mode() or GameConfig.is_dojo_mode()):
 			open_pause()
 
 
@@ -176,7 +187,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		# Let customizer handle Escape/Options save-and-close
 		return
 
-	if _is_open and ((is_instance_valid(_controls_card) and _controls_card.visible) or (is_instance_valid(_settings_card) and _settings_card.visible) or (is_instance_valid(_explore_debug_card) and _explore_debug_card.visible)):
+	if _is_open and ((is_instance_valid(_controls_card) and _controls_card.visible) or (is_instance_valid(_settings_card) and _settings_card.visible) or (is_instance_valid(_explore_debug_card) and _explore_debug_card.visible) or (is_instance_valid(_dojo_trials_card) and _dojo_trials_card.visible)):
 		if is_instance_valid(_controls_card) and _controls_card.visible and is_instance_valid(_controls_rebind_panel) and _controls_rebind_panel.is_capturing():
 			_controls_rebind_panel.cancel_capture()
 			_mark_input_handled()
@@ -235,7 +246,7 @@ func close_pause() -> void:
 	_backdrop.visible = false
 	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
 	get_tree().paused = false
-	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_sandbox_mode()):
+	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_sandbox_mode() or GameConfig.is_dojo_mode()):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -283,6 +294,7 @@ func _build_ui() -> void:
 
 	_build_pause_card()
 	_build_explore_debug_card()
+	_build_dojo_trials_card()
 	_build_settings_card()
 	_build_controls_reference_card()
 
@@ -329,6 +341,12 @@ func _build_pause_card() -> void:
 	_btn_resume = _make_menu_btn("Resume", COL_GOLD)
 	_btn_resume.pressed.connect(close_pause)
 	vbox.add_child(_btn_resume)
+
+	_btn_dojo_trials = _make_menu_btn("Dojo Trials & Endless", COL_GOLD)
+	_btn_dojo_trials.name = "DojoTrialsButton"
+	_btn_dojo_trials.visible = false
+	_btn_dojo_trials.pressed.connect(_show_dojo_trials_card)
+	vbox.add_child(_btn_dojo_trials)
 
 	_btn_explore_debug = _make_menu_btn("Spawn & Debug Sandbox", COL_GOLD)
 	_btn_explore_debug.name = "ExploreDebugButton"
@@ -567,6 +585,8 @@ func _format_dual_binding(action_name: String, fallback: String) -> String:
 
 
 func _format_controls_match_note() -> String:
+	if GameConfig.is_dojo_mode():
+		return "Lightsaber Dojo Sanctuary: Deflect Marksman-H Training Remote bolts back at the orbs, clash blades with Sparring Duelists, and hurl perimeter Power Cells with Telekinesis. Tap the floating Holocron with your lightsaber or hand (E / Enter on Desktop) to start each Trial, or select any Trial / Endless Mode in 'Dojo Trials & Endless'."
 	if GameConfig.is_debug_mode():
 		var swap_bind := _format_dual_binding("debug_swap_team", "F6 / Share / Back")
 		return "Debug Hangar Sandbox: Starfighter Hangar test bay with 3 infinite-health 501st Clones + 1 sparring Jedi. Press %s anytime to switch between Jedi and Clone Trooper." % swap_bind
@@ -636,6 +656,10 @@ func _show_main_pause_card() -> void:
 		_settings_card.visible = false
 	if is_instance_valid(_explore_debug_card):
 		_explore_debug_card.visible = false
+	if is_instance_valid(_dojo_trials_card):
+		_dojo_trials_card.visible = false
+	if is_instance_valid(_btn_dojo_trials):
+		_btn_dojo_trials.visible = GameConfig.is_dojo_mode()
 	if is_instance_valid(_btn_explore_debug):
 		_btn_explore_debug.visible = GameConfig.is_explore_mode() or GameConfig.is_debug_mode()
 	if _vr_box != null:
@@ -654,11 +678,159 @@ func _show_explore_debug_card() -> void:
 	_controls_card.visible = false
 	if is_instance_valid(_settings_card):
 		_settings_card.visible = false
+	if is_instance_valid(_dojo_trials_card):
+		_dojo_trials_card.visible = false
 	if is_instance_valid(_explore_debug_card):
 		_refresh_explore_debug_ui()
 		_explore_debug_card.visible = true
 	if is_instance_valid(_btn_dbg_switch_team):
 		_btn_dbg_switch_team.grab_focus()
+
+
+func show_dojo_trials_card() -> void:
+	_show_dojo_trials_card()
+
+
+func _show_dojo_trials_card() -> void:
+	_menu_card.visible = false
+	_controls_card.visible = false
+	if is_instance_valid(_settings_card):
+		_settings_card.visible = false
+	if is_instance_valid(_explore_debug_card):
+		_explore_debug_card.visible = false
+	_dojo_selected_stage = clampi(GameConfig.dojo_stage, 1, GameConfig.DOJO_TOTAL_STAGES)
+	if is_instance_valid(_dojo_trials_card):
+		_refresh_dojo_trials_ui()
+		_dojo_trials_card.visible = true
+	if is_instance_valid(_btn_dojo_launch):
+		_btn_dojo_launch.grab_focus()
+
+
+func _refresh_dojo_trials_ui() -> void:
+	var total_stars: int = GameConfig.get_dojo_total_stars()
+	var best_wave: int = int(GameConfig.dojo_progress.get("endless_best_wave", 0))
+	var unlocked: int = int(GameConfig.dojo_progress.get("highest_unlocked", 1))
+	if is_instance_valid(_lbl_dojo_status):
+		_lbl_dojo_status.text = "Mastery Stars: %d / %d   ·   Unlocked: %d / %d   ·   Endless Best: Wave %d" % [
+			total_stars,
+			GameConfig.DOJO_TOTAL_STAGES * 3,
+			unlocked,
+			GameConfig.DOJO_TOTAL_STAGES,
+			best_wave,
+		]
+	var cfg := DojoStageCatalog.get_stage_config(_dojo_selected_stage, false, 1)
+	var earned := GameConfig.get_dojo_stage_stars(_dojo_selected_stage)
+	var star_str := ""
+	for i in 3:
+		star_str += "★ " if i < earned else "☆ "
+	if is_instance_valid(_lbl_dojo_selected):
+		_lbl_dojo_selected.text = "%s\n%s  ·  %s" % [
+			str(cfg.get("title", "TRIAL %d" % _dojo_selected_stage)),
+			str(cfg.get("tier", "INITIATE")),
+			star_str.strip_edges(),
+		]
+	if is_instance_valid(_btn_dojo_launch):
+		_btn_dojo_launch.text = "Start Trial %d Now" % _dojo_selected_stage
+	if is_instance_valid(_btn_dojo_endless):
+		_btn_dojo_endless.text = "Endless Mastery Mode  (Best: Wave %d)" % best_wave
+
+
+func _build_dojo_trials_card() -> void:
+	_dojo_trials_card = PanelContainer.new()
+	_dojo_trials_card.name = "DojoTrialsCard"
+	_dojo_trials_card.visible = false
+	_dojo_trials_card.set_anchors_preset(Control.PRESET_CENTER)
+	_dojo_trials_card.offset_left = -265.0
+	_dojo_trials_card.offset_right = 265.0
+	_dojo_trials_card.offset_top = -230.0
+	_dojo_trials_card.offset_bottom = 230.0
+	_dojo_trials_card.add_theme_stylebox_override("panel", _make_panel_style(COL_PANEL, COL_GOLD, 3))
+	_backdrop.add_child(_dojo_trials_card)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 10)
+	_dojo_trials_card.add_child(outer)
+
+	var head := HBoxContainer.new()
+	outer.add_child(head)
+	var title := Label.new()
+	title.text = "LIGHTSABER DOJO  ·  TRIAL SELECT"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", COL_GOLD)
+	head.add_child(title)
+	_btn_dojo_back = _make_menu_btn("Back", COL_CYAN)
+	_btn_dojo_back.custom_minimum_size = Vector2(96, 32)
+	_btn_dojo_back.pressed.connect(_show_main_pause_card)
+	head.add_child(_btn_dojo_back)
+
+	_lbl_dojo_status = Label.new()
+	_lbl_dojo_status.name = "DojoTrialsStatusLabel"
+	_lbl_dojo_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_dojo_status.add_theme_font_size_override("font_size", 12)
+	_lbl_dojo_status.add_theme_color_override("font_color", COL_CYAN)
+	outer.add_child(_lbl_dojo_status)
+
+	outer.add_child(_make_divider())
+
+	var nav_row := HBoxContainer.new()
+	nav_row.add_theme_constant_override("separation", 8)
+	outer.add_child(nav_row)
+
+	_btn_dojo_prev = _make_menu_btn("◀ Prev", COL_CYAN)
+	_btn_dojo_prev.custom_minimum_size = Vector2(105, 42)
+	_btn_dojo_prev.pressed.connect(func():
+		_dojo_selected_stage = GameConfig.DOJO_TOTAL_STAGES if _dojo_selected_stage <= 1 else (_dojo_selected_stage - 1)
+		_refresh_dojo_trials_ui()
+	)
+	nav_row.add_child(_btn_dojo_prev)
+
+	_lbl_dojo_selected = Label.new()
+	_lbl_dojo_selected.name = "DojoSelectedTrialLabel"
+	_lbl_dojo_selected.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_dojo_selected.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_dojo_selected.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lbl_dojo_selected.add_theme_font_size_override("font_size", 14)
+	_lbl_dojo_selected.add_theme_color_override("font_color", COL_GOLD)
+	nav_row.add_child(_lbl_dojo_selected)
+
+	_btn_dojo_next = _make_menu_btn("Next ▶", COL_CYAN)
+	_btn_dojo_next.custom_minimum_size = Vector2(105, 42)
+	_btn_dojo_next.pressed.connect(func():
+		_dojo_selected_stage = 1 if _dojo_selected_stage >= GameConfig.DOJO_TOTAL_STAGES else (_dojo_selected_stage + 1)
+		_refresh_dojo_trials_ui()
+	)
+	nav_row.add_child(_btn_dojo_next)
+
+	_btn_dojo_launch = _make_menu_btn("Start Trial 1 Now", COL_GOLD)
+	_btn_dojo_launch.name = "DojoLaunchTrialButton"
+	_btn_dojo_launch.pressed.connect(func():
+		var lvl := _get_active_level()
+		close_pause()
+		if is_instance_valid(lvl) and lvl.has_method("dojo_start_stage"):
+			lvl.call("dojo_start_stage", _dojo_selected_stage, false)
+	)
+	outer.add_child(_btn_dojo_launch)
+
+	_btn_dojo_restart = _make_menu_btn("Restart Current Trial", COL_CYAN)
+	_btn_dojo_restart.name = "DojoRestartTrialButton"
+	_btn_dojo_restart.pressed.connect(func():
+		var lvl := _get_active_level()
+		close_pause()
+		if is_instance_valid(lvl) and lvl.has_method("dojo_restart_stage"):
+			lvl.call("dojo_restart_stage")
+	)
+	outer.add_child(_btn_dojo_restart)
+
+	_btn_dojo_endless = _make_menu_btn("Endless Mastery Mode", COL_BLUE_501)
+	_btn_dojo_endless.name = "DojoEndlessButton"
+	_btn_dojo_endless.pressed.connect(func():
+		var lvl := _get_active_level()
+		close_pause()
+		if is_instance_valid(lvl) and lvl.has_method("dojo_start_stage"):
+			lvl.call("dojo_start_stage", 1, true)
+	)
+	outer.add_child(_btn_dojo_endless)
 
 
 func _get_active_level() -> Node:
@@ -810,6 +982,8 @@ func _show_settings_card() -> void:
 	_controls_card.visible = false
 	if is_instance_valid(_explore_debug_card):
 		_explore_debug_card.visible = false
+	if is_instance_valid(_dojo_trials_card):
+		_dojo_trials_card.visible = false
 	if is_instance_valid(_settings_card):
 		_refresh_settings_ui()
 		_settings_card.visible = true
@@ -1235,6 +1409,8 @@ func _show_controls_card() -> void:
 		_settings_card.visible = false
 	if is_instance_valid(_explore_debug_card):
 		_explore_debug_card.visible = false
+	if is_instance_valid(_dojo_trials_card):
+		_dojo_trials_card.visible = false
 	if is_instance_valid(_lbl_controls_match_note):
 		_lbl_controls_match_note.text = _format_controls_match_note()
 	_controls_card.visible = true
@@ -1268,6 +1444,8 @@ func _on_customize_pressed() -> void:
 				_settings_card.visible = false
 			if is_instance_valid(_explore_debug_card):
 				_explore_debug_card.visible = false
+			if is_instance_valid(_dojo_trials_card):
+				_dojo_trials_card.visible = false
 
 			_customizer_overlay = packed.instantiate() as Control
 			_customizer_overlay.process_mode = Node.PROCESS_MODE_ALWAYS

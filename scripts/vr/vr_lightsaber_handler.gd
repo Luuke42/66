@@ -102,6 +102,20 @@ var _swing_arc_dist: float = 0.0
 var _axial_thrust_dist: float = 0.0
 var _default_mount_xf: Transform3D = Transform3D.IDENTITY
 
+# Diegetic 3D Lightsaber Hilt Switch-Collar Gauge (Guard Posture Strip, Kyber Throw-Ready Gem, 2H Lock LED)
+var _saber_gauge_root: Node3D = null
+var _saber_posture_bar: MeshInstance3D = null
+var _saber_posture_mat: StandardMaterial3D = null
+var _saber_kyber_pip: MeshInstance3D = null
+var _saber_kyber_mat: StandardMaterial3D = null
+var _saber_2h_pip: MeshInstance3D = null
+var _saber_2h_mat: StandardMaterial3D = null
+var _saber_parry_flash_t: float = 0.0
+
+static var _saber_gauge_frame_mat: StandardMaterial3D = null
+static var _saber_gauge_bezel_mat: StandardMaterial3D = null
+static var _saber_gauge_track_mat: StandardMaterial3D = null
+
 
 func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRController3D, mount: Node3D, origin: XROrigin3D = null, dom_side: String = "right", off_vis: VRHandVisual = null, cam: XRCamera3D = null) -> void:
 	jedi = jedi_node
@@ -143,6 +157,7 @@ func setup(jedi_node: JediController, right_c: XRController3D, left_c: XRControl
 		if saber.has_method("set_hero_detail_mode"):
 			saber.call("set_hero_detail_mode", true)
 		saber.add_to_group("fpv_visible")
+		_build_diegetic_saber_gauge()
 	if is_instance_valid(right_ctrl) and not right_ctrl.button_pressed.is_connected(_on_dom_button_pressed):
 		right_ctrl.button_pressed.connect(_on_dom_button_pressed)
 	if is_instance_valid(left_ctrl) and not left_ctrl.button_pressed.is_connected(_on_off_button_pressed):
@@ -162,6 +177,14 @@ func teardown() -> void:
 		saber.set_vr_tip_speed(-1.0)
 		saber.set_vr_swing_velocity(Vector3.ZERO)
 		saber.end_swing()
+	if _saber_gauge_root != null and is_instance_valid(_saber_gauge_root):
+		if _saber_gauge_root.get_parent() != null:
+			_saber_gauge_root.get_parent().remove_child(_saber_gauge_root)
+		_saber_gauge_root.queue_free()
+	_saber_gauge_root = null
+	_saber_posture_bar = null
+	_saber_kyber_pip = null
+	_saber_2h_pip = null
 	is_two_handed = false
 	_two_hand_toggle_locked = false
 	is_holstered = false
@@ -442,6 +465,8 @@ func _physics_process(delta: float) -> void:
 	_sample_clock += delta
 	_holster_cd = maxf(0.0, _holster_cd - delta)
 	_kyber_crackle_cd = maxf(0.0, _kyber_crackle_cd - delta)
+	_saber_parry_flash_t = maxf(0.0, _saber_parry_flash_t - delta)
+	_update_diegetic_saber_gauge(delta)
 	_tick_belt_holster_and_recall(delta)
 	if saber.is_thrown():
 		# Squeezing dominant Grip recalls an airborne VR lightsaber straight back to your palm!
@@ -931,6 +956,7 @@ func try_parry_or_block_melee(attacker: Node, _damage: float, _knockback: Vector
 		else:
 			VfxManager.spawn_spark_burst(cp, Color(1.0, 0.90, 0.42), 20, parry_n, 54.0)
 		_trigger_golden_parry_haptics()
+		_saber_parry_flash_t = 0.28
 		# For non-saber melee (Trooper rifle-butt/bash), apply attacker stagger/posture here.
 		# For lightsaber strikes (is_saber == true), Lightsaber.strike_target() applies attacker stagger/posture
 		# once for VR defenders (defender_is_vr), so skip here to prevent double posture damage & double recoil!
@@ -1116,6 +1142,7 @@ func try_physical_deflect_bolt(bolt: BlasterBolt, hit_pt: Vector3, tip_speed_or_
 		if _has_audio_stream("saber_parry_golden"):
 			AudioManager.play_3d("saber_parry_golden", hit_pt, -2.5, 0.04)
 		_trigger_golden_parry_haptics()
+		_saber_parry_flash_t = 0.28
 		jedi.bolt_deflected.emit("perfect")
 		return "perfect"
 	# Guard break fires at most once per bolt.
@@ -1216,6 +1243,25 @@ func _apply_aim_assist(hit_pt: Vector3, phys_dir: Vector3, cone_deg: float, weig
 			if dt_p >= cos_cone and dt_p > best_score:
 				best_score = dt_p
 				best_dir = nd_p
+		# Magnetize cleanly onto hovering Marksman-H Training Remotes in Lightsaber Dojo!
+		for raw_rem: Variant in tree.get_nodes_in_group("dojo_remote"):
+			if not is_instance_valid(raw_rem) or not (raw_rem is Node3D):
+				continue
+			var rem := raw_rem as Node3D
+			if rem.get("is_destroyed") == true:
+				continue
+			var to_r := rem.global_position - hit_pt
+			var lsq_r := to_r.length_squared()
+			if lsq_r < 0.25 or lsq_r > 3600.0:
+				continue
+			var dist_r := sqrt(lsq_r)
+			var nd_r := to_r / dist_r
+			var dt_r := nd_r.dot(phys_dir)
+			if dt_r >= cos_cone:
+				var score_r := dt_r + clampf(1.0 - dist_r / 20.0, 0.0, 1.0) * 0.024
+				if score_r > best_score:
+					best_score = score_r
+					best_dir = nd_r
 	if best_dir != Vector3.ZERO:
 		return phys_dir.lerp(best_dir, weight).normalized()
 	if weight >= 0.95 and is_instance_valid(bolt):
@@ -1231,3 +1277,156 @@ static func _closest_point_on_segment(p: Vector3, a: Vector3, b: Vector3) -> Vec
 	if lsq < 0.000001:
 		return a
 	return a + ab * clampf((p - a).dot(ab) / lsq, 0.0, 1.0)
+
+
+# ==============================================================================
+# DIEGETIC 3D LIGHTSABER HILT SWITCH-COLLAR GAUGE (POSTURE, KYBER, 2H LOCK)
+# ==============================================================================
+
+func get_diegetic_saber_gauge_node() -> Node3D:
+	return _saber_gauge_root
+
+
+func _build_diegetic_saber_gauge() -> void:
+	if saber == null or not is_instance_valid(saber):
+		return
+	if _saber_gauge_root != null and is_instance_valid(_saber_gauge_root):
+		return
+	if _saber_gauge_frame_mat == null:
+		_saber_gauge_frame_mat = StandardMaterial3D.new()
+		_saber_gauge_frame_mat.albedo_color = Color(0.09, 0.10, 0.125, 1.0)
+		_saber_gauge_frame_mat.metallic = 0.90
+		_saber_gauge_frame_mat.roughness = 0.24
+	if _saber_gauge_bezel_mat == null:
+		_saber_gauge_bezel_mat = StandardMaterial3D.new()
+		_saber_gauge_bezel_mat.albedo_color = Color(0.76, 0.60, 0.28, 1.0)
+		_saber_gauge_bezel_mat.metallic = 0.94
+		_saber_gauge_bezel_mat.roughness = 0.22
+	if _saber_gauge_track_mat == null:
+		_saber_gauge_track_mat = StandardMaterial3D.new()
+		_saber_gauge_track_mat.albedo_color = Color(0.02, 0.028, 0.042, 1.0)
+		_saber_gauge_track_mat.metallic = 0.35
+		_saber_gauge_track_mat.roughness = 0.18
+
+	_saber_gauge_root = Node3D.new()
+	_saber_gauge_root.name = "VRDiegeticSaberGauge"
+	_saber_gauge_root.add_to_group("fpv_visible")
+	# Mounted flush on the user-facing side of the lightsaber switch collar (+Z toward wielder's eyes)
+	_saber_gauge_root.position = Vector3(0.0, 0.068, 0.0215)
+	saber.add_child(_saber_gauge_root)
+
+	var frame := MeshInstance3D.new()
+	frame.name = "SaberGaugeHousing"
+	frame.mesh = VRHandVisual._make_rounded_housing_mesh(Vector3(0.0116, 0.052, 0.0056), 0.0018)
+	frame.material_override = _saber_gauge_frame_mat
+	frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	frame.add_to_group("fpv_visible")
+	_saber_gauge_root.add_child(frame)
+
+	for sy: float in [-0.0255, 0.0255]:
+		var cap := MeshInstance3D.new()
+		cap.mesh = VRHandVisual._make_rounded_housing_mesh(Vector3(0.0124, 0.0032, 0.0064), 0.0010)
+		cap.position = Vector3(0.0, sy, 0.0002)
+		cap.material_override = _saber_gauge_bezel_mat
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cap.add_to_group("fpv_visible")
+		_saber_gauge_root.add_child(cap)
+
+	var track := MeshInstance3D.new()
+	track.name = "SaberPostureTrack"
+	track.mesh = VRHandVisual._make_rounded_housing_mesh(Vector3(0.0052, 0.032, 0.0018), 0.0007)
+	track.position = Vector3(0.0, 0.0, 0.0024)
+	track.material_override = _saber_gauge_track_mat
+	track.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	track.add_to_group("fpv_visible")
+	_saber_gauge_root.add_child(track)
+
+	# Luminous Guard Posture plasma bar (scales cleanly 0..1 vertically along the switch box)
+	_saber_posture_bar = MeshInstance3D.new()
+	_saber_posture_bar.name = "SaberPostureBar"
+	var pbm := BoxMesh.new()
+	pbm.size = Vector3(0.0038, 0.030, 0.0016)
+	_saber_posture_bar.mesh = pbm
+	_saber_posture_mat = StandardMaterial3D.new()
+	_saber_posture_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_saber_posture_mat.albedo_color = Color(0.98, 0.82, 0.28, 1.0)
+	_saber_posture_bar.material_override = _saber_posture_mat
+	_saber_posture_bar.position = Vector3(0.0, 0.0, 0.0032)
+	_saber_posture_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_saber_posture_bar.add_to_group("fpv_visible")
+	_saber_gauge_root.add_child(_saber_posture_bar)
+
+	# Top Kyber Power / Saber-Throw Ready crystal dome (matches equipped Kyber crystal color!)
+	var pip_sphere := SphereMesh.new()
+	pip_sphere.radius = 0.0022
+	pip_sphere.height = 0.0044
+	pip_sphere.radial_segments = 24
+	pip_sphere.rings = 12
+	_saber_kyber_pip = MeshInstance3D.new()
+	_saber_kyber_pip.name = "KyberReadyPip"
+	_saber_kyber_pip.mesh = pip_sphere
+	_saber_kyber_mat = StandardMaterial3D.new()
+	_saber_kyber_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_saber_kyber_mat.albedo_color = Color(0.28, 0.86, 1.0, 1.0)
+	_saber_kyber_pip.material_override = _saber_kyber_mat
+	_saber_kyber_pip.position = Vector3(0.0, 0.0205, 0.0032)
+	_saber_kyber_pip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_saber_kyber_pip.add_to_group("fpv_visible")
+	_saber_gauge_root.add_child(_saber_kyber_pip)
+
+	# Bottom 2-Handed Grip Lock indicator micro-LED
+	_saber_2h_pip = MeshInstance3D.new()
+	_saber_2h_pip.name = "TwoHandLockPip"
+	_saber_2h_pip.mesh = pip_sphere
+	_saber_2h_mat = StandardMaterial3D.new()
+	_saber_2h_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_saber_2h_mat.albedo_color = Color(0.14, 0.22, 0.28, 1.0)
+	_saber_2h_pip.material_override = _saber_2h_mat
+	_saber_2h_pip.position = Vector3(0.0, -0.0205, 0.0032)
+	_saber_2h_pip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_saber_2h_pip.add_to_group("fpv_visible")
+	_saber_gauge_root.add_child(_saber_2h_pip)
+
+
+func _update_diegetic_saber_gauge(_delta: float) -> void:
+	if _saber_gauge_root == null or not is_instance_valid(_saber_gauge_root):
+		return
+	if jedi == null or not is_instance_valid(jedi) or saber == null or not is_instance_valid(saber):
+		_saber_gauge_root.visible = false
+		return
+	_saber_gauge_root.visible = (not jedi.is_dead) and (not is_holstered)
+	if not _saber_gauge_root.visible:
+		return
+
+	var posture_r := 1.0
+	var guard_broken := false
+	if "posture" in jedi and "max_posture" in jedi:
+		posture_r = clampf(float(jedi.get("posture")) / maxf(1.0, float(jedi.get("max_posture"))), 0.0, 1.0)
+	if "is_guard_broken" in jedi:
+		guard_broken = bool(jedi.get("is_guard_broken"))
+
+	if _saber_posture_bar != null and is_instance_valid(_saber_posture_bar) and _saber_posture_mat != null:
+		var bar_h := maxf(posture_r, 0.04)
+		_saber_posture_bar.scale = Vector3(1.0, bar_h, 1.0)
+		_saber_posture_bar.position.y = -0.015 + 0.015 * bar_h
+		if _saber_parry_flash_t > 0.01:
+			_saber_posture_mat.albedo_color = Color(1.0, 0.98, 0.82, 1.0)
+		elif guard_broken:
+			_saber_posture_mat.albedo_color = Color(1.0, 0.18, 0.12, 1.0)
+		elif posture_r <= 0.30:
+			_saber_posture_mat.albedo_color = Color(1.0, 0.44, 0.14, 1.0)
+		else:
+			_saber_posture_mat.albedo_color = Color(0.98, 0.82, 0.28, 1.0)
+
+	if _saber_kyber_mat != null:
+		var bcol: Color = saber.blade_color
+		var throw_ready: bool = saber.is_ignited and is_instance_valid(jedi.force) and jedi.force.has_energy(VR_SABER_THROW_FORCE_COST)
+		if throw_ready:
+			_saber_kyber_mat.albedo_color = bcol.lerp(Color.WHITE, 0.22)
+		elif saber.is_ignited:
+			_saber_kyber_mat.albedo_color = Color(bcol.r * 0.45, bcol.g * 0.45, bcol.b * 0.45, 1.0)
+		else:
+			_saber_kyber_mat.albedo_color = Color(0.14, 0.16, 0.20, 1.0)
+
+	if _saber_2h_mat != null:
+		_saber_2h_mat.albedo_color = Color(0.32, 0.94, 1.0, 1.0) if is_two_handed else Color(0.14, 0.18, 0.24, 1.0)

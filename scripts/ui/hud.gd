@@ -677,9 +677,10 @@ func _apply_vr_hud_gating(vr_active: bool) -> void:
 			_target_lock_overlay.visible = true
 		var sandbox := GameConfig.is_sandbox_mode()
 		var exploring := GameConfig.is_explore_mode()
+		var dojo := GameConfig.is_dojo_mode()
 		var is_jedi := (_player_team == "jedi")
 		if is_instance_valid(_top_status_box):
-			_top_status_box.visible = not sandbox
+			_top_status_box.visible = (not sandbox) and (not dojo)
 		if is_instance_valid(_vital_box):
 			_vital_box.visible = not exploring
 		if is_instance_valid(_jedi_bars_box):
@@ -887,10 +888,11 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 	var exploring := GameConfig.is_explore_mode()
 	var sandbox := GameConfig.is_sandbox_mode()
 	var debug_mode := GameConfig.is_debug_mode()
+	var dojo_mode := GameConfig.is_dojo_mode()
 	var vr_active := XRManager.is_vr_active()
 
 	if is_instance_valid(_top_status_box):
-		_top_status_box.visible = (not sandbox) and (not vr_active)
+		_top_status_box.visible = (not sandbox) and (not dojo_mode) and (not vr_active)
 	_vital_box.visible = (not exploring) and (not vr_active)
 	_jedi_bars_box.visible = is_jedi and (not exploring) and (not vr_active)
 	if is_instance_valid(_trooper_armor_strip):
@@ -924,7 +926,7 @@ func bind_player(player_node: Node3D, team_name: String) -> void:
 		_damage_arc.visible = not vr_active
 		_damage_arc.queue_redraw()
 	if is_instance_valid(_jedi_radar):
-		_jedi_radar.visible = (not vr_active) and (MatchManager.match_active or debug_mode) and (not exploring) and not get_tree().paused
+		_jedi_radar.visible = (not vr_active) and (MatchManager.match_active or debug_mode or dojo_mode) and (not exploring) and not get_tree().paused
 		_jedi_radar.left_intensity = 0.0
 		_jedi_radar.center_intensity = 0.0
 		_jedi_radar.right_intensity = 0.0
@@ -1805,7 +1807,7 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 		return
 	var show_radar := (
 		is_instance_valid(_player)
-		and (MatchManager.match_active or GameConfig.is_debug_mode())
+		and (MatchManager.match_active or GameConfig.is_debug_mode() or GameConfig.is_dojo_mode())
 		and not GameConfig.is_explore_mode()
 		and not _respawn_panel.visible
 		and not get_tree().paused
@@ -1839,13 +1841,18 @@ func _update_trooper_jedi_radar(delta: float) -> void:
 		var is_jedi_player := (_player_team == "jedi")
 		var target_group := "trooper" if is_jedi_player else "jedi"
 		var level := get_tree().get_first_node_in_group("temple_level")
-		for raw_n: Variant in get_tree().get_nodes_in_group(target_group):
+		var radar_nodes: Array = get_tree().get_nodes_in_group(target_group)
+		if is_jedi_player and GameConfig.is_dojo_mode():
+			for raw_rem in get_tree().get_nodes_in_group("dojo_remote"):
+				if not radar_nodes.has(raw_rem):
+					radar_nodes.append(raw_rem)
+		for raw_n: Variant in radar_nodes:
 			if not is_instance_valid(raw_n) or not (raw_n is Node3D):
 				continue
 			var foe := raw_n as Node3D
 			if not foe.is_inside_tree() or foe == _player:
 				continue
-			if "is_dead" in foe and bool(foe.get("is_dead")):
+			if ("is_dead" in foe and bool(foe.get("is_dead"))) or ("is_destroyed" in foe and bool(foe.get("is_destroyed"))):
 				continue
 			var fpos := foe.global_position
 			var flat := Vector3(fpos.x - ppos.x, 0.0, fpos.z - ppos.z)
