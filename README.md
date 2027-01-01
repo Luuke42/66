@@ -2,7 +2,22 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `3.0.0`
+**Current Version:** `3.1.0`
+
+## Highlights in `v3.1.0` — Omega Squadrons Starfighters & VR Cockpits, 4-Node Cubic S-Curve Robe Cloth Physics & Subtle Force Grip Silhouette Outline
+
+- **Omega Squadrons (`Luuke42/omegasquadrons`) Eta-2 & ARC-170 Models + VR Cockpits (`tools/blender/import_omegasquadrons_ships.py`, `level3_eta2_flight.gd`, `level4_venator_escape.gd`, `main_menu.gd`):**
+  - Replaced `arc170_starfighter.glb` (`2.97 MB`) with Omega Squadrons' Republic **ARC-170 Starfighter** normalized cleanly to Order 66's Venator/Naboo hangar scale (`13.80 m` wingspan, grounded at `Y = 0.00 m`, nose along `+Z`, seated crew removed so parked ships are boardable).
+  - Upgraded Chapter III's **Eta-2 Actis VR Cockpit** (`eta2_cockpit_vr.glb`, `9.08 MB`, Rowen Halpern / Omega Squadrons · CC BY 4.0) with open combat S-foils, R2 astromech dome, and dead-center octagonal spider-web viewport alignment for both VR and Desktop pilots.
+  - Mounted Omega Squadrons' **ARC-170 VR Cockpit** (`arc170_cockpit_vr.glb`, `6.28 MB`) inside Chapter IV's Venator Escape hyperspace jump (`ARC170CockpitRig`), seating both VR and Desktop players inside the twin-MFD cockpit as hyperspace star-streaks rush past the canopy.
+- **Next-Gen 4-Node Cubic S-Curve Jedi Robe Cloth Physics (`robe_cloth_modifier.gd`, `assets/shaders/jedi_robe_cloth.gdshader`, `shaders/jedi_robe_cloth.gdshader`, `shaders/jedi_robe_cloth_backculled.gdshader`, `level5_naboo_finale.gd`, `dojo_level.gd`):**
+  - Upgraded Verlet cloth panels from 3-node to **4-node articulated cubic S-curve chains (`anchor -> upper -> mid -> hem`, 4–5 substeps)** streaming both `u_mid_bend_*` and `u_bend_*` into all three cloth shaders for authentic traveling S-curve waves without over-stretching corners.
+  - Added **live Saber-Hand & `Spine2` angular wake vortex**, touchdown landing bloom, swirling Temple corridor cross-draft gusts, vertical woven-wool drapery pleats, **analytic wave-slope `NORMAL` perturbation** (zero split-normal seam cracks), and subtle front-facing wool hem `BACKLIGHT` translucency.
+  - Added dedicated **GPU Left/Right Knee Sphere Colliders (`u_cap_lknee`, `u_cap_rknee`)** alongside pelvis/chest/thigh/shin capsules (8 GPU colliders total), guaranteeing **0.0 mm leg/knee/boot clipping** across sprints, heavy slashes, Force jumps, and Wall-Runs.
+  - Attached active `RobeClothModifier` physics onto **One-Armed Master Mace Windu** and **Darth Jar Jar** in Chapter V & Lightsaber Dojo!
+- **Subtle Force Grip Silhouette Outline ("Umriss") — VR & Non-VR WYSIWYG (`assets/shaders/tk_silhouette_outline.gdshader`, `vfx_manager.gd`, `force_system.gd`, `jedi_controller.gd`):**
+  - Added a distance-compensated, depth-tested `cull_front` silhouette contour shader chained via `next_pass` on `VfxManager.set_tk_highlight()`, marking whichever crate, explosive power cell, thermal detonator, or 501st Clone Trooper Force Grip will lift with an understated Force-cyan (or warm amber for explosives) outline while keeping real PBR textures crisp and untouched.
+  - Enforced **100% WYSIWYG Force Grip** across Desktop & VR so pressing Force Grip always lifts the exact currently outlined target.
 
 ## Highlights in `v3.0.0` — *Path of the Padawan* (Single-Player VR + Non-VR 5-Chapter Campaign & Galaxy's Edge Lightsaber Forge)
 

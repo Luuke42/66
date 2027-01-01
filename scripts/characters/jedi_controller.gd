@@ -3349,9 +3349,11 @@ func _tick_local_tk_hover(delta: float) -> void:
 		return
 	if state != JediState.LOCOMOTION or force.is_grabbing() or force.is_holding() or force.is_push_charging:
 		_hover_poll_accum = 0.0
+		if state != JediState.LOCOMOTION and not force.is_grabbing() and not force.is_holding() and force.hover_target != null:
+			force.call("_clear_hover_target")
 		return
 	_hover_poll_accum += delta
-	if _hover_poll_accum < 0.05:
+	if _hover_poll_accum < 0.033:
 		return
 	var step_dt: float = _hover_poll_accum
 	_hover_poll_accum = 0.0
@@ -3371,12 +3373,18 @@ func _tick_local_tk_hover(delta: float) -> void:
 func _start_force_grab() -> Node3D:
 	if force == null:
 		return null
+	var aim_dir: Vector3 = get_aim_direction()
+	if _has_local_input() and not XRManager.is_vr_active() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("get_aim_ray_direction"):
+		aim_dir = camera_rig.call("get_aim_ray_direction") as Vector3
 	var t: Node3D = null
 	if _ai_grab_target != null and is_instance_valid(_ai_grab_target):
-		t = force.grab_begin_target(_ai_grab_target, get_aim_direction())
+		t = force.grab_begin_target(_ai_grab_target, aim_dir)
 		_ai_grab_target = null
+	# 100% WYSIWYG: always lift the exact object currently outlined by Force Grip hover!
+	if t == null and _has_local_input() and force.hover_target != null and is_instance_valid(force.hover_target):
+		t = force.grab_begin_target(force.hover_target, aim_dir)
 	if t == null:
-		t = force.grab_begin(get_aim_direction())
+		t = force.grab_begin(aim_dir)
 	if t == null:
 		return null
 	_grab_sticky_catch = false

@@ -29,9 +29,11 @@ const FLIGHT_START_Z := 0.0
 const FLIGHT_END_Z := -950.0
 const CORRIDOR_HALF_X := 14.0
 const CORRIDOR_HALF_Y := 8.0
-const LASER_BARREL_LEFT := Vector3(-0.40, -0.18, -3.14)
-const LASER_BARREL_RIGHT := Vector3(0.40, -0.18, -3.14)
-const HUD_COMBINER_POS := Vector3(0.0, -0.047, -0.62)
+const LASER_BARREL_LEFT := Vector3(-0.42, -0.18, -2.65)
+const LASER_BARREL_RIGHT := Vector3(0.42, -0.18, -2.65)
+const HUD_COMBINER_POS := Vector3(0.0, 0.0, -0.74)
+const ETA2_OMEGA_EYE_OFFSET := Vector3(0.0, -0.05, -0.16)
+const ETA2_OMEGA_PITCH_DEG := -1.0
 const STICK_LEFT_POS := Vector3(-0.145, -0.30, -0.31)
 const STICK_RIGHT_POS := Vector3(0.145, -0.30, -0.31)
 const THROTTLE_LEFT_POS := Vector3(-0.44, -0.18, -0.24)
@@ -482,25 +484,48 @@ func _build_orbital_battle_corridor() -> void:
 # ==============================================================================
 
 func _build_interceptor_cockpit_rig() -> void:
+	# Calibrated Omega Squadrons (Luuke42/omegasquadrons) Eta-2 Actis cockpit eye & pitch alignment:
+	# Places pilot eye squarely inside the cockpit tub looking dead-center through the octagonal spider-web
+	# viewport with twin yellow nose forks & R2 astromech dome framing left/right along -Z!
+	var ck_holder := Node3D.new()
+	ck_holder.name = "Eta2CockpitHolder"
+	ck_holder.position = -ETA2_OMEGA_EYE_OFFSET
+	_interceptor_rig.add_child(ck_holder)
+
 	_cockpit_visual = _load_glb_instance(ETA2_COCKPIT_GLB)
 	if _cockpit_visual != null:
 		_cockpit_visual.name = "Eta2CockpitVR"
-		_cockpit_visual.position = Vector3.ZERO
-		_interceptor_rig.add_child(_cockpit_visual)
+		_cockpit_visual.transform = Transform3D(
+			Basis(Vector3.RIGHT, deg_to_rad(ETA2_OMEGA_PITCH_DEG)) * Basis(Vector3.UP, PI),
+			Vector3.ZERO
+		)
+		ck_holder.add_child(_cockpit_visual)
+		# Deploy Eta-2 radiator S-foils into open combat flight configuration (exact Omega Squadrons angles)
+		var sfoil_angles := {
+			"WingTopLeft": 1.04,
+			"WingTopRight": -1.04,
+			"WingBottomLeft": -1.44,
+			"WingBottomRight": 1.44,
+		}
+		for wname in sfoil_angles.keys():
+			var wn := _cockpit_visual.find_child(wname, true, false) as Node3D
+			if wn != null:
+				wn.rotation.z += float(sfoil_angles[wname])
 	else:
 		# Clean minimal canopy frame fallback if GLB unavailable
 		_cockpit_visual = Node3D.new()
 		_cockpit_visual.name = "Eta2CockpitFallback"
-		_interceptor_rig.add_child(_cockpit_visual)
+		ck_holder.add_child(_cockpit_visual)
 
-	# Warm instrument panel fill inside cockpit
+	# Calibrated warm-cyan cockpit fill light matching Omega Squadrons Eta-2 interior tuning
 	if DisplayServer.get_name() != "headless":
 		var dash_light := OmniLight3D.new()
 		dash_light.name = "CockpitDashGlow"
-		dash_light.position = Vector3(0.0, -0.16, -0.38)
-		dash_light.light_color = Color(0.32, 0.85, 0.96)
-		dash_light.light_energy = 0.85
-		dash_light.omni_range = 2.4
+		dash_light.position = Vector3(0.0, 0.08, -0.24)
+		dash_light.light_color = Color(0.56, 0.84, 0.96)
+		dash_light.light_energy = 0.28
+		dash_light.light_specular = 0.16
+		dash_light.omni_range = 2.6
 		dash_light.shadow_enabled = false
 		_interceptor_rig.add_child(dash_light)
 

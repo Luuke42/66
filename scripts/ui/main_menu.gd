@@ -69,7 +69,8 @@ const CREDITS_SECTIONS := [
 		"items": [
 			["Jedi Council (baked)", "Elin  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["Venator Star Destroyer, LAAT/i Gunship & Munificent Frigate", "A308 Digital  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
-			["ARC-170 Starfighter", "DrEgguin  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
+			["ARC-170 Starfighter & VR Cockpit", "Fate of the Galaxy / Omega Squadrons (Luuke42/omegasquadrons)"],
+			["Eta-2 Actis VR Cockpit", "Rowen Halpern / Omega Squadrons  ·  CC\u00A0BY\u00A04.0"],
 			["Eta-2 Actis Interceptor (SWBF2 Custom) & XJ-6 Airspeeder", "Zorg_Sinister  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["GNK Gonk Power Droid", "gazthing  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],
 			["MSE-6 Mouse Droid", "Ioana Oprisan  ·  Sketchfab  ·  CC\u00A0BY\u00A04.0"],

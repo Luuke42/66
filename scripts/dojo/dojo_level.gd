@@ -1492,6 +1492,15 @@ func _swap_dojo_duelist_to_hero_glb(duelist: JediController, glb_path: String, s
 		duelist.call("_setup_character_ik_modifier")
 	if duelist.has_method("_setup_hit_reaction_modifier"):
 		duelist.call("_setup_hit_reaction_modifier")
+	# Attach next-gen 4-node RobeClothModifier last on Skeleton3D so Dojo hero bosses (Darth Jar Jar) have flowing robes!
+	if sk != null:
+		var old_cloth := sk.get_node_or_null("RobeClothModifier")
+		if old_cloth != null:
+			old_cloth.free()
+		var cloth_mod := RobeClothModifier.new()
+		cloth_mod.name = "RobeClothModifier"
+		sk.add_child(cloth_mod)
+		cloth_mod.setup(sk, hero_inst, "male", duelist, true)
 	duelist.load_animation_directory("res://assets/animations", PackedStringArray(["jedi", "shared", "common"]))
 	duelist.play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.0)
 

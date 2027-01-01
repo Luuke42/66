@@ -31,6 +31,7 @@ const VENATOR_MAGCON_SHADER_PATH := "res://assets/shaders/venator_magcon_shield.
 const HUYANG_GLB := "res://assets/characters/huyang.glb"
 const CONSOLE_GLB := "res://assets/environment/props/venator_control_console.glb"
 const ARC170_GLB := "res://assets/environment/props/arc170_starfighter.glb"
+const ARC170_COCKPIT_GLB := "res://assets/environment/props/arc170_cockpit_vr.glb"
 const ETA2_CRASHED_GLB := "res://assets/environment/props/eta2_anakin.glb"
 const CRATE_LOW_GLB := "res://assets/environment/props/republic_crate_low.glb"
 const BARRICADE_GLB := "res://assets/environment/props/clone_field_barricade.glb"
@@ -95,6 +96,7 @@ var _arc170_engine_lights: Array[OmniLight3D] = []
 var _arc170_start_pos: Vector3 = ARC170_POS
 
 # Hyperspace Sequence Rig & Star Tunnel
+var _arc170_cockpit_holder: Node3D = null
 var _hyperspace_cam: Camera3D = null
 var _hyperspace_tunnel_root: Node3D = null
 var _hyperspace_streaks: Array[MeshInstance3D] = []
@@ -1190,28 +1192,57 @@ func board_arc170() -> bool:
 
 
 func _build_hyperspace_camera_and_tunnel() -> void:
-	# Dramatic chase camera mounted behind & above the launching ARC-170
+	# Hide exterior ARC-170 mesh once seated inside the real Omega Squadrons 3D ARC-170 Cockpit!
+	var ext_mesh := _arc170_root.get_node_or_null("ARC170Mesh") as Node3D
+	if is_instance_valid(ext_mesh):
+		ext_mesh.visible = false
+
+	# Mount Omega Squadrons ARC-170 VR Cockpit facing +Z (straight out the Venator Mag-Con shield!)
+	_arc170_cockpit_holder = Node3D.new()
+	_arc170_cockpit_holder.name = "ARC170CockpitRig"
+	_arc170_cockpit_holder.position = Vector3(0.0, 1.55, 0.0)
+	_arc170_cockpit_holder.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+	_arc170_root.add_child(_arc170_cockpit_holder)
+
+	var ck_inst := _load_glb_instance(ARC170_COCKPIT_GLB)
+	if ck_inst != null:
+		ck_inst.name = "ARC170CockpitVR"
+		ck_inst.position = Vector3.ZERO
+		_arc170_cockpit_holder.add_child(ck_inst)
+
+	if DisplayServer.get_name() != "headless":
+		var ck_light := OmniLight3D.new()
+		ck_light.name = "ARC170CockpitDashLight"
+		ck_light.position = Vector3(0.0, 0.08, -0.25)
+		ck_light.light_color = Color(0.46, 0.80, 0.96)
+		ck_light.light_energy = 0.34
+		ck_light.light_specular = 0.16
+		ck_light.omni_range = 2.6
+		ck_light.shadow_enabled = false
+		_arc170_cockpit_holder.add_child(ck_light)
+
+	# Desktop Pilot Camera seated at exact Omega Squadrons ARC-170 eye origin (0, 0, 0) looking -Z (= +Z world!)
 	_hyperspace_cam = Camera3D.new()
 	_hyperspace_cam.name = "ARC170LaunchCamera"
-	_hyperspace_cam.fov = 72.0
-	_hyperspace_cam.near = 0.05
+	_hyperspace_cam.fov = 74.0
+	_hyperspace_cam.near = 0.03
 	_hyperspace_cam.far = 2200.0
-	_arc170_root.add_child(_hyperspace_cam)
-	_hyperspace_cam.position = Vector3(0.0, 3.4, -12.5)
-	_hyperspace_cam.look_at(_arc170_root.global_position + Vector3(0.0, 1.4, 24.0), Vector3.UP)
+	_arc170_cockpit_holder.add_child(_hyperspace_cam)
+	_hyperspace_cam.position = Vector3.ZERO
+	_hyperspace_cam.rotation = Vector3.ZERO
 	if XRManager == null or not XRManager.is_vr_active():
 		_hyperspace_cam.current = true
 		_hyperspace_cam.make_current()
 	elif _vr_rig != null and is_instance_valid(_vr_rig):
-		# Seat VR rig cleanly in the ARC-170 cockpit framing the star-tunnel streaks!
+		# Seat VR rig at exact Omega Squadrons ARC-170 pilot eye origin (0, 0, 0) inside the cockpit!
 		if _vr_rig.has_method("unbind"):
 			_vr_rig.call("unbind")
 		_vr_rig.top_level = false
-		if _vr_rig.get_parent() != _arc170_root:
+		if _vr_rig.get_parent() != _arc170_cockpit_holder:
 			_vr_rig.get_parent().remove_child(_vr_rig)
-			_arc170_root.add_child(_vr_rig)
-		_vr_rig.position = Vector3(0.0, 1.85, 0.4)
-		_vr_rig.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+			_arc170_cockpit_holder.add_child(_vr_rig)
+		_vr_rig.position = Vector3.ZERO
+		_vr_rig.rotation = Vector3.ZERO
 
 	# 96 glowing blue/white stretched hyperspace star-tunnel streaks around the ARC-170!
 	_hyperspace_tunnel_root = Node3D.new()

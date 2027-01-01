@@ -190,7 +190,8 @@ EXPECTED_GLBS = {
     "assets/characters/darth_jar_jar.glb": 6.0,
     "assets/environment/temple_saber_workshop.glb": 10.0,
     "assets/environment/props/saber_workbench.glb": 4.0,
-    "assets/environment/props/eta2_cockpit_vr.glb": 4.0,
+    "assets/environment/props/eta2_cockpit_vr.glb": 10.0,
+    "assets/environment/props/arc170_cockpit_vr.glb": 8.0,
     "assets/environment/naboo_theed_hangar.glb": 10.0,
     "assets/environment/props/naboo_n1_starfighter.glb": 4.0,
     # VR Hands

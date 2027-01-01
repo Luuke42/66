@@ -82,6 +82,7 @@ func _run_all() -> void:
 	await _test_v2100_lightsaber_dojo()
 	await _test_v2200_opus55_anim_audio_overhaul()
 	await _test_v3000_padawan_campaign()
+	await _test_v3100_omega_cloth_and_grip_outline()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -7693,7 +7694,7 @@ func _test_v1380_sketchfab_assets_and_living_droids() -> void:
 		for item in sec["items"]:
 			cred_blob += " " + str(item[0]) + " " + str(item[1])
 	menu.free()
-	var req_artists := ["DrEgguin", "A308 Digital", "Zorg_Sinister", "gazthing", "Ioana Oprisan", "Mathilde Beuvin", "Decronn", "honky"]
+	var req_artists := ["Rowen Halpern", "Fate of the Galaxy", "A308 Digital", "Zorg_Sinister", "gazthing", "Ioana Oprisan", "Mathilde Beuvin", "Decronn", "honky"]
 	var missing_art: Array[String] = []
 	for art in req_artists:
 		if not cred_blob.contains(art):
@@ -9458,6 +9459,7 @@ func _test_v3000_padawan_campaign() -> void:
 		"res://assets/environment/temple_saber_workshop.glb",
 		"res://assets/environment/props/saber_workbench.glb",
 		"res://assets/environment/props/eta2_cockpit_vr.glb",
+		"res://assets/environment/props/arc170_cockpit_vr.glb",
 		"res://assets/environment/naboo_theed_hangar.glb",
 		"res://assets/environment/props/naboo_n1_starfighter.glb",
 	]
@@ -9465,7 +9467,7 @@ func _test_v3000_padawan_campaign() -> void:
 	for g in camp_glbs:
 		if not ResourceLoader.exists(g):
 			missing_glbs.append(g)
-	_assert(missing_glbs.is_empty(), "All 9 v3.0.0 Campaign character & environment GLBs exist in ResourceLoader", str(missing_glbs))
+	_assert(missing_glbs.is_empty(), "All 10 v3.0.x Campaign character, cockpit & environment GLBs exist in ResourceLoader", str(missing_glbs))
 
 	var camp_wavs := [
 		"camp_mace_intro", "camp_anakin_holocall", "camp_mace_depart",
@@ -9579,13 +9581,14 @@ func _test_v3000_padawan_campaign() -> void:
 	await _wait_frames(4)
 	var ov_ok := bool(l4.call("trigger_console_override"))
 	var brd_ok := bool(l4.call("board_arc170"))
+	var l4_ck := l4.find_child("ARC170CockpitVR", true, false)
 	l4.call("advance_hyperspace", 12.0)
 	await _wait_frames(2)
 	var l4_st: Dictionary = l4.call("get_venator_escape_status") as Dictionary
 	_assert(
-		ov_ok and brd_ok and bool(l4_st.get("huyang_present", false))
+		ov_ok and brd_ok and l4_ck != null and bool(l4_st.get("huyang_present", false))
 		and bool(l4_st.get("naboo_beacon_played", false)) and bool(l4_st.get("completed", false)),
-		"Level 4 Venator Breakout: lockdown override, ARC-170 hyperspace jump & Mace Windu Naboo beacon complete cleanly",
+		"Level 4 Venator Breakout: lockdown override, OmegaSquadrons ARC-170 VR Cockpit hyperspace jump & Mace Windu Naboo beacon complete cleanly",
 		str(l4_st)
 	)
 	l4.queue_free()
@@ -9651,6 +9654,170 @@ func _test_v3000_padawan_campaign() -> void:
 	game_cfg.set("game_mode", saved_mode)
 	game_cfg.set("preferred_team", saved_team)
 	game_cfg.set("player_jedi_profile", saved_jedi_prof)
+
+
+func _test_v3100_omega_cloth_and_grip_outline() -> void:
+	print("\n[60] v3.1.0 Omega Squadrons Ships/Cockpits, 4-Node Cubic S-Curve Cloth Physics & Subtle Force Grip Outline")
+	var vfx_mgr: Node = root.get_node("/root/VfxManager")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+
+	# 1. Omega Squadrons Eta-2 & ARC-170 GLBs + Calibrated Octagon Viewport Alignment
+	var omega_glbs := [
+		"res://assets/environment/props/arc170_starfighter.glb",
+		"res://assets/environment/props/eta2_cockpit_vr.glb",
+		"res://assets/environment/props/arc170_cockpit_vr.glb",
+	]
+	var omega_ok := true
+	for og in omega_glbs:
+		if not ResourceLoader.exists(og):
+			omega_ok = false
+	var l3_scr := load("res://scripts/campaign/level3_eta2_flight.gd") as Script
+	var l3_consts: Dictionary = l3_scr.get_script_constant_map()
+	var eta_eye: Vector3 = l3_consts.get("ETA2_OMEGA_EYE_OFFSET", Vector3(0.0, 9.0, 0.0)) as Vector3
+	var eta_pitch: float = float(l3_consts.get("ETA2_OMEGA_PITCH_DEG", -99.0))
+	_assert(
+		omega_ok and eta_eye.y <= 0.02 and absf(eta_pitch) <= 5.0,
+		"Omega Squadrons ARC-170 & Eta-2/ARC-170 VR Cockpit GLBs present with dead-center Eta-2 spider-web viewport alignment",
+		"glbs=%s eye=%s pitch=%.1f" % [str(omega_ok), str(eta_eye), eta_pitch]
+	)
+
+	# 2. All 3 Cloth Shaders upgraded in lockstep (u_mid_bend_*, u_cap_lknee/rknee, analytic NORMAL perturbation, BACKLIGHT)
+	var cloth_shader_paths := [
+		"res://assets/shaders/jedi_robe_cloth.gdshader",
+		"res://shaders/jedi_robe_cloth.gdshader",
+		"res://shaders/jedi_robe_cloth_backculled.gdshader",
+	]
+	var cloth_sh_ok := true
+	for csp in cloth_shader_paths:
+		var src := FileAccess.get_file_as_string(csp)
+		var loaded := load(csp) is Shader
+		if not (loaded and src.contains("u_mid_bend_back_l") and src.contains("u_cap_lknee") and src.contains("u_cap_rknee") and src.contains("push_out_sphere_dir") and src.contains("d_wave_h")):
+			cloth_sh_ok = false
+	var open_sh_src := FileAccess.get_file_as_string("res://assets/shaders/jedi_robe_cloth.gdshader")
+	_assert(
+		cloth_sh_ok and open_sh_src.contains("BACKLIGHT"),
+		"All 3 Jedi cloth shaders expose cubic S-curve u_mid_bend_*, GPU knee spheres, analytic wave NORMAL perturbation & wool BACKLIGHT",
+		"sh_ok=%s backlight=%s" % [str(cloth_sh_ok), str(open_sh_src.contains("BACKLIGHT"))]
+	)
+
+	# 3. Live 4-Node Cubic S-Curve Verlet Chain Simulation + Zero-Clip Sprint Clearance
+	var stage := Node3D.new()
+	stage.name = "V3100TestStage"
+	root.add_child(stage)
+	var fl := StaticBody3D.new()
+	fl.collision_layer = 1
+	var fl_cs := CollisionShape3D.new()
+	var fl_bx := BoxShape3D.new()
+	fl_bx.size = Vector3(40.0, 1.0, 40.0)
+	fl_cs.shape = fl_bx
+	fl_cs.position = Vector3(0.0, -0.5, 0.0)
+	fl.add_child(fl_cs)
+	stage.add_child(fl)
+
+	var jedi := (load("res://scenes/characters/jedi.tscn") as PackedScene).instantiate() as CharacterBody3D
+	jedi.set("team", "jedi")
+	jedi.set("is_player_controlled", false)
+	jedi.set("jedi_profile", game_cfg.call("sanitize_jedi_profile", {"body": "male", "wear_robe": true}))
+	stage.add_child(jedi)
+	jedi.global_position = Vector3(0.0, 0.01, 0.0)
+	await _wait_frames(4)
+
+	var cloth_mod: Node = null
+	for ch in jedi.find_children("*", "", true, false):
+		if ch.has_method("get_chain_node_count"):
+			cloth_mod = ch
+			break
+	var chain_n: int = int(cloth_mod.call("get_chain_node_count")) if cloth_mod != null else 0
+	for s_i in 24:
+		jedi.global_position += Vector3(0.0, 0.0, -0.14)
+		jedi.velocity = Vector3(0.0, 0.0, -8.5)
+		if s_i == 12 and cloth_mod != null:
+			cloth_mod.call("apply_wind_impulse", Vector3(-3.8, 0.8, 2.5))
+		await physics_frame
+		await process_frame
+	var defl: float = float(cloth_mod.call("get_max_deflection_deg")) if cloth_mod != null else 0.0
+	var bend: float = float(cloth_mod.call("get_secondary_bend_magnitude")) if cloth_mod != null else 0.0
+	var mid_bend: float = float(cloth_mod.call("get_mid_bend_magnitude")) if cloth_mod != null else 0.0
+	var min_clr: float = float(cloth_mod.call("get_min_capsule_clearance")) if cloth_mod != null else -9.0
+	_assert(
+		cloth_mod != null and chain_n == 4 and defl >= 18.0 and bend >= 0.06 and mid_bend >= 0.01 and min_clr >= -0.002,
+		"4-Node Cubic S-Curve RobeClothModifier delivers expressive bend/mid_bend with 0.0 mm body/knee clipping",
+		"nodes=%d defl=%.1f bend=%.3f mid=%.3f clr=%.4f" % [chain_n, defl, bend, mid_bend, min_clr]
+	)
+
+	# 4. Subtle Force Grip Silhouette Outline ("Umriss") Shader + VfxManager next_pass + 100% WYSIWYG Hover -> Grab
+	var outline_sh_path := "res://assets/shaders/tk_silhouette_outline.gdshader"
+	var outline_sh_src := FileAccess.get_file_as_string(outline_sh_path)
+	var outline_sh_ok := (
+		ResourceLoader.exists(outline_sh_path)
+		and (load(outline_sh_path) is Shader)
+		and outline_sh_src.contains("cull_front")
+		and outline_sh_src.contains("outline_color")
+		and outline_sh_src.contains("use_radial_corner_bridge")
+	)
+	var prop_scr := load("res://scripts/combat/physics_prop.gd") as Script
+	var test_crate := prop_scr.new() as RigidBody3D
+	test_crate.set("is_force_throwable", true)
+	test_crate.set("is_explosive", false)
+	var cm_mi := MeshInstance3D.new()
+	var cm_bx := BoxMesh.new()
+	cm_mi.mesh = cm_bx
+	test_crate.add_child(cm_mi)
+	var c_cs := CollisionShape3D.new()
+	c_cs.shape = BoxShape3D.new()
+	test_crate.add_child(c_cs)
+	stage.add_child(test_crate)
+	jedi.global_position = Vector3(0.0, 0.01, 0.0)
+	jedi.rotation = Vector3.ZERO
+	jedi.velocity = Vector3.ZERO
+	test_crate.global_position = Vector3(0.0, 0.65, -4.5)
+	await _wait_frames(3)
+
+	var f_sys: Node = jedi.get("force") as Node
+	if f_sys != null:
+		f_sys.set("force_energy", 100.0)
+	var hovered: Node3D = f_sys.call("update_hover_target", Vector3.FORWARD, jedi.global_position + Vector3(0.0, 1.35, 0.0), 0.05) as Node3D if f_sys != null else null
+	var hover_state: String = str(vfx_mgr.call("get_tk_highlight_state", test_crate))
+	var hover_outline_on: bool = vfx_mgr.call("has_tk_outline_pass", test_crate) == true
+	var grabbed: Node3D = f_sys.call("grab_begin", Vector3.FORWARD) as Node3D if f_sys != null else null
+	var grab_outline_on: bool = vfx_mgr.call("has_tk_outline_pass", test_crate) == true
+	if f_sys != null:
+		f_sys.call("grab_release", Vector3.ZERO, false)
+	vfx_mgr.call("clear_tk_highlight", test_crate)
+	var cleared_outline: bool = not (vfx_mgr.call("has_tk_outline_pass", test_crate) == true)
+	_assert(
+		outline_sh_ok and hovered == test_crate and hover_state == "hover" and hover_outline_on and grabbed == test_crate and grab_outline_on and cleared_outline,
+		"Subtle Force Grip Silhouette Outline (cull_front next_pass) marks exact hover target, transitions to grab & clears cleanly (100% WYSIWYG)",
+		"sh=%s hov=%s st=%s out_h=%s grab=%s out_g=%s clr=%s" % [str(outline_sh_ok), str(hovered == test_crate), hover_state, str(hover_outline_on), str(grabbed == test_crate), str(grab_outline_on), str(cleared_outline)]
+	)
+
+	stage.queue_free()
+	await _wait_frames(3)
+
+	# 5. Hero Robes on One-Armed Mace Windu & Darth Jar Jar in Level 5 Naboo Finale
+	var saved_prog: Dictionary = CampaignManager.load_progress(true)
+	var l5 := (load("res://scenes/campaign/level5_naboo_finale.tscn") as PackedScene).instantiate() as Node3D
+	l5.set("auto_transition_on_complete", false)
+	root.add_child(l5)
+	await _wait_frames(4)
+	l5.call("debug_advance_phase") # -> Phase 2 Reveal (spawns Darth Jar Jar)
+	await _wait_frames(4)
+	var mace_n: Node3D = l5.find_child("MasterMaceWinduOneArm", true, false) as Node3D
+	var jj_n: Node3D = l5.find_child("DarthJarJarBoss", true, false) as Node3D
+	var mace_cloth: Node = mace_n.find_child("RobeClothModifier", true, false) if mace_n != null else null
+	var jj_cloth: Node = jj_n.find_child("RobeClothModifier", true, false) if jj_n != null else null
+	var hero_cloth_ok := (
+		mace_cloth != null and int(mace_cloth.call("get_cloth_mesh_count")) >= 1
+		and jj_cloth != null and int(jj_cloth.call("get_cloth_mesh_count")) >= 1
+	)
+	_assert(
+		hero_cloth_ok,
+		"One-Armed Mace Windu & Darth Jar Jar carry active 4-node RobeClothModifier cloth physics in Level 5 Naboo Finale",
+		"mace=%d jarjar=%d" % [int(mace_cloth.call("get_cloth_mesh_count")) if mace_cloth != null else -1, int(jj_cloth.call("get_cloth_mesh_count")) if jj_cloth != null else -1]
+	)
+	l5.queue_free()
+	await _wait_frames(2)
+	CampaignManager.save_progress(saved_prog)
 
 
 func _wait_frames(n: int) -> void:

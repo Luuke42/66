@@ -843,7 +843,13 @@ func _get_vr_off_controller() -> Node3D:
 func grab_begin(aim_dir: Vector3 = Vector3.ZERO) -> Node3D:
 	if jedi == null or not is_instance_valid(jedi) or jedi.is_dead or grabbed_target != null or held_trooper != null:
 		return null
-	var target := get_best_telekinesis_target(aim_dir, GRAB_RANGE, GRAB_MIN_DOT)
+	# 100% WYSIWYG Force Grip: prefer the currently outlined hover_target when valid so you ALWAYS lift what is outlined!
+	var target: Node3D = null
+	var cur_hover: Node3D = _valid_node3d(hover_target)
+	if cur_hover != null and _is_hover_target_still_valid(cur_hover, aim_dir, Vector3.INF):
+		target = cur_hover
+	if target == null:
+		target = get_best_telekinesis_target(aim_dir, GRAB_RANGE, GRAB_MIN_DOT)
 	if target == null or not is_instance_valid(target):
 		return null
 	if not (target is ThermalDetonator) and force_energy < GRAB_COST:

@@ -43,6 +43,7 @@ var _scorch_shader: Shader
 var _blaster_scorch_shader: Shader
 var _scan_reveal_shader: Shader
 var _tk_rim_shader: Shader
+var _tk_outline_shader: Shader
 var _impact_crack_shader: Shader
 var _unblockable_telegraph_shader: Shader
 var _evade_ghost_shader: Shader
@@ -128,6 +129,8 @@ func _ready() -> void:
 		_scan_reveal_shader = load("res://assets/shaders/scan_reveal_outline.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/tk_rim_highlight.gdshader"):
 		_tk_rim_shader = load("res://assets/shaders/tk_rim_highlight.gdshader")
+	if ResourceLoader.exists("res://assets/shaders/tk_silhouette_outline.gdshader"):
+		_tk_outline_shader = load("res://assets/shaders/tk_silhouette_outline.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/impact_crack_decal.gdshader"):
 		_impact_crack_shader = load("res://assets/shaders/impact_crack_decal.gdshader")
 	if ResourceLoader.exists("res://assets/shaders/unblockable_telegraph.gdshader"):
@@ -2299,46 +2302,69 @@ func set_tk_highlight(target: Node3D, state: String, crush_progress: float = 0.0
 		sm = ShaderMaterial.new()
 		sm.shader = _tk_rim_shader
 		sm.set_meta("o66_vfx_overlay", true)
+	var outline_mat: ShaderMaterial = rec.get("outline_mat", null) as ShaderMaterial
+	if outline_mat == null and _tk_outline_shader != null:
+		outline_mat = ShaderMaterial.new()
+		outline_mat.shader = _tk_outline_shader
+		outline_mat.set_meta("o66_vfx_overlay", true)
+	if sm != null and outline_mat != null and sm.next_pass != outline_mat:
+		sm.next_pass = outline_mat
 
-	var rim_col := Color(0.32, 0.84, 1.0, 1.0)
-	var rim_power := 2.6
-	var rim_strength := 0.62
-	var pulse_speed := 2.8
+	# Subtle Force Grip silhouette outline ("Umriss") + delicate inner Fresnel rim whisper:
+	# keeps real PBR textures crisp & uncluttered while clearly marking the exact target Force Grip will lift!
+	var rim_col := Color(0.36, 0.86, 1.0, 1.0)
+	var rim_power := 3.1
+	var rim_strength := 0.28
+	var pulse_speed := 2.2
 	var eff_crush := crush_k
+	var out_col := Color(0.42, 0.88, 1.0, 0.54)
+	var out_width := 0.92
 	match eff_state:
 		"hover":
-			rim_col = Color(0.32, 0.84, 1.0, 1.0)
-			rim_power = 2.8
-			rim_strength = 0.58
-			pulse_speed = 2.6
+			rim_col = Color(0.36, 0.86, 1.0, 1.0)
+			rim_power = 3.4
+			rim_strength = 0.16
+			pulse_speed = 2.0
 			eff_crush = 0.0
+			out_col = Color(0.44, 0.88, 1.0, 0.46)
+			out_width = 0.80
 		"explosive":
 			rim_col = Color(1.0, 0.58, 0.16, 1.0)
-			rim_power = 2.3
-			rim_strength = lerpf(0.95, 1.85, crush_k)
-			pulse_speed = 4.6
+			rim_power = 3.0
+			rim_strength = lerpf(0.24, 1.35, crush_k)
+			pulse_speed = 3.4
+			out_col = Color(1.0, 0.62, 0.20, lerpf(0.58, 0.82, crush_k))
+			out_width = lerpf(0.88, 1.22, crush_k)
 		"low_energy":
-			rim_col = Color(0.45, 0.56, 0.68, 0.72)
-			rim_power = 3.2
-			rim_strength = 0.28
+			rim_col = Color(0.48, 0.58, 0.70, 0.68)
+			rim_power = 3.5
+			rim_strength = 0.14
 			pulse_speed = 1.4
 			eff_crush = 0.0
+			out_col = Color(0.52, 0.64, 0.76, 0.28)
+			out_width = 0.75
 		"locked", "lock", "held", "hold", "grabbed", "grab":
 			rim_col = Color(0.48, 0.92, 1.0, 1.0)
-			rim_power = 2.3
+			rim_power = 2.4
 			rim_strength = lerpf(1.32, 2.05, crush_k)
-			pulse_speed = 4.2
+			pulse_speed = 3.8
+			out_col = Color(0.56, 0.95, 1.0, lerpf(0.72, 0.86, crush_k))
+			out_width = lerpf(1.06, 1.28, crush_k)
 		"crush", "crushing":
 			eff_crush = clampf(maxf(crush_k, 0.12), 0.0, 1.0)
 			rim_col = Color(0.55, 0.88, 1.0, 1.0)
-			rim_power = 2.0
-			rim_strength = lerpf(1.40, 2.35, eff_crush)
-			pulse_speed = 5.5
+			rim_power = 2.1
+			rim_strength = lerpf(1.20, 2.20, eff_crush)
+			pulse_speed = 5.4
+			out_col = Color(0.78, 0.92, 1.0, lerpf(0.76, 0.88, eff_crush))
+			out_width = lerpf(1.12, 1.38, eff_crush)
 		_:
-			rim_col = Color(0.36, 0.86, 1.0, 1.0)
-			rim_power = 2.5
-			rim_strength = 0.85
-			pulse_speed = 3.2
+			rim_col = Color(0.38, 0.88, 1.0, 1.0)
+			rim_power = 2.8
+			rim_strength = 0.45
+			pulse_speed = 2.6
+			out_col = Color(0.44, 0.90, 1.0, 0.58)
+			out_width = 0.96
 
 	if sm != null:
 		sm.set_shader_parameter("rim_color", rim_col)
@@ -2346,19 +2372,41 @@ func set_tk_highlight(target: Node3D, state: String, crush_progress: float = 0.0
 		sm.set_shader_parameter("rim_strength", rim_strength)
 		sm.set_shader_parameter("pulse_speed", pulse_speed)
 		sm.set_shader_parameter("crush_amount", eff_crush)
+	if outline_mat != null:
+		var corner_bridge := 0.0 if (target is CharacterBase) else 0.24
+		outline_mat.set_shader_parameter("outline_color", out_col)
+		outline_mat.set_shader_parameter("outline_width", out_width)
+		outline_mat.set_shader_parameter("pulse_speed", pulse_speed)
+		outline_mat.set_shader_parameter("crush_amount", eff_crush)
+		outline_mat.set_shader_parameter("use_radial_corner_bridge", corner_bridge)
 
 	_tk_highlights[tid] = {
 		"id": tid,
 		"target": target,
 		"state": eff_state,
 		"crush": eff_crush,
-		"mat": sm,
+		"mat": sm if sm != null else outline_mat,
+		"outline_mat": outline_mat,
 	}
 	_refresh_actor_overlay(tid, target)
 
 
 func clear_tk_highlight(target: Node3D) -> void:
 	set_tk_highlight(target, "none", 0.0)
+
+
+func has_tk_outline_pass(target: Node) -> bool:
+	if target == null or not is_instance_valid(target):
+		return false
+	var tid: int = target.get_instance_id()
+	if not _tk_highlights.has(tid):
+		return false
+	var rec: Dictionary = _tk_highlights[tid]
+	var om: Variant = rec.get("outline_mat", null)
+	if om is ShaderMaterial and (om as ShaderMaterial).shader != null:
+		return true
+	var sm: Variant = rec.get("mat", null)
+	return sm is ShaderMaterial and (sm as ShaderMaterial).next_pass is ShaderMaterial
 
 
 func get_tk_highlight_state(target: Node) -> String:
