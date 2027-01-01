@@ -69,6 +69,7 @@ var state: DojoState = DojoState.INTERMISSION
 var current_stage: int = 1
 var endless_mode: bool = false
 var endless_wave: int = 1
+var boss_trial_id: String = ""
 var current_wave_index: int = 0
 var _stage_cfg: Dictionary = {}
 var _stage_elapsed: float = 0.0
@@ -746,6 +747,7 @@ func refresh_player_jedi_appearance() -> void:
 # ==============================================================================
 
 func dojo_start_stage(stage_num: int = -1, endless: bool = false) -> void:
+	boss_trial_id = ""
 	endless_mode = endless
 	GameConfig.dojo_endless = endless_mode
 	if endless_mode:
@@ -753,6 +755,13 @@ func dojo_start_stage(stage_num: int = -1, endless: bool = false) -> void:
 	else:
 		current_stage = clampi(stage_num if stage_num > 0 else current_stage, 1, DojoStageCatalog.get_stage_count())
 		GameConfig.dojo_stage = current_stage
+	_begin_active_stage()
+
+
+func dojo_start_boss_trial(boss_id: String = "darth_jar_jar") -> void:
+	endless_mode = false
+	GameConfig.dojo_endless = false
+	boss_trial_id = boss_id if not boss_id.is_empty() else "darth_jar_jar"
 	_begin_active_stage()
 
 
@@ -771,6 +780,7 @@ func dojo_next_stage() -> void:
 
 func dojo_select_stage_intermission(stage_num: int, endless: bool = false) -> void:
 	_clear_all_enemies_and_projectiles()
+	boss_trial_id = ""
 	endless_mode = endless
 	GameConfig.dojo_endless = endless_mode
 	if endless_mode:
@@ -828,7 +838,10 @@ func _enter_intermission(just_cleared: bool) -> void:
 func _begin_active_stage() -> void:
 	_clear_all_enemies_and_projectiles()
 	_restore_player_full(false)
-	_stage_cfg = DojoStageCatalog.get_stage_config(current_stage, endless_mode, endless_wave)
+	if not boss_trial_id.is_empty():
+		_stage_cfg = DojoStageCatalog.get_boss_trial_config(boss_trial_id)
+	else:
+		_stage_cfg = DojoStageCatalog.get_stage_config(current_stage, endless_mode, endless_wave)
 	current_wave_index = 0
 	_stage_elapsed = 0.0
 	_stage_deflect_parry_count = 0
@@ -938,6 +951,10 @@ func _spawn_sparring_duelist(archetype: String, spawn_pos: Vector3, yaw: float, 
 		duelist.call("apply_profile", prof)
 	else:
 		_apply_jedi_profile_fallback(duelist, prof)
+
+	var hero_glb := str(spec.get("hero_glb", ""))
+	if not hero_glb.is_empty() and ResourceLoader.exists(hero_glb) and duelist is JediController:
+		_swap_dojo_duelist_to_hero_glb(duelist as JediController, hero_glb, prof, bool(spec.get("double_blade", false)))
 
 	var max_hp_v := float(spec.get("hp", 145.0))
 	var max_pos_v := float(spec.get("posture", 90.0))
@@ -1148,6 +1165,16 @@ func _check_wave_completion() -> void:
 
 
 func _complete_current_stage() -> void:
+	if not boss_trial_id.is_empty():
+		boss_trial_id = ""
+		_last_earned_stars = 3
+		_star_revealed_count = 0
+		_star_reveal_timer = 0.35
+		_restore_player_full(false)
+		_play_dojo_gong()
+		dojo_stage_cleared.emit(13, 3, false)
+		_enter_intermission(true)
+		return
 	if endless_mode:
 		GameConfig.record_dojo_endless_wave(endless_wave)
 		_last_earned_stars = 3
@@ -1426,6 +1453,78 @@ func _play_dojo_gong() -> void:
 		AudioManager.play_3d("dojo_wave_gong", PEDESTAL_POS + Vector3.UP * 1.4, -2.5, 0.01, 1.0)
 	else:
 		AudioManager.play_2d("kyber_select_yellow", -6.0)
+
+
+func _swap_dojo_duelist_to_hero_glb(duelist: JediController, glb_path: String, saber_profile: Dictionary, double_blade: bool) -> void:
+	if not is_instance_valid(duelist) or not ResourceLoader.exists(glb_path):
+		return
+	var packed := load(glb_path) as PackedScene
+	if packed == null:
+		return
+	var hero_inst := packed.instantiate() as Node3D
+	if hero_inst == null:
+		return
+	var sb: Lightsaber = duelist.lightsaber
+	if sb != null and is_instance_valid(sb) and sb.get_parent() != null:
+		sb.get_parent().remove_child(sb)
+	if duelist.appearance != null and is_instance_valid(duelist.appearance):
+		if duelist.appearance.get_parent() != null:
+			duelist.appearance.get_parent().remove_child(duelist.appearance)
+		duelist.appearance.queue_free()
+		duelist.appearance = null
+	hero_inst.name = "DojoHeroBodyGLB"
+	duelist.visual_root.add_child(hero_inst)
+
+	var sk := _find_first_skeleton_in_node(hero_inst)
+	var hand_att: BoneAttachment3D = null
+	if sk != null:
+		var bidx := sk.find_bone("RightHand")
+		if bidx >= 0:
+			hand_att = BoneAttachment3D.new()
+			hand_att.name = "DojoHeroSocket_RightHand"
+			sk.add_child(hand_att)
+			hand_att.bone_name = "RightHand"
+			hand_att.bone_idx = bidx
+			hand_att.transform = sk.get_bone_global_pose(bidx)
+
+	duelist.refresh_visual_nodes()
+	if duelist.has_method("_setup_character_ik_modifier"):
+		duelist.call("_setup_character_ik_modifier")
+	if duelist.has_method("_setup_hit_reaction_modifier"):
+		duelist.call("_setup_hit_reaction_modifier")
+	duelist.load_animation_directory("res://assets/animations", PackedStringArray(["jedi", "shared", "common"]))
+	duelist.play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.0)
+
+	if sb != null and is_instance_valid(sb):
+		if hand_att != null:
+			hand_att.add_child(sb)
+			sb.transform = Transform3D(
+				Basis(Vector3(0.0, -1.0, 0.0), Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0)),
+				JediAppearance.RIGHT_GRIP_LOCAL_ORIGIN
+			)
+		else:
+			duelist.visual_root.add_child(sb)
+		sb.apply_profile(saber_profile)
+		sb.ignite(true)
+		if double_blade:
+			var rev_sb := Lightsaber.new()
+			rev_sb.name = "ReverseDoubleBlade"
+			rev_sb.wielder = duelist
+			rev_sb.position = Vector3(0.0, -0.26, 0.0)
+			rev_sb.rotation_degrees = Vector3(180.0, 0.0, 0.0)
+			sb.add_child(rev_sb)
+			rev_sb.apply_profile(saber_profile)
+			rev_sb.ignite(true)
+
+
+func _find_first_skeleton_in_node(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n as Skeleton3D
+	for ch in n.get_children():
+		var found := _find_first_skeleton_in_node(ch)
+		if found != null:
+			return found
+	return null
 
 
 static func _closest_pt_seg(p: Vector3, a: Vector3, b: Vector3) -> Vector3:

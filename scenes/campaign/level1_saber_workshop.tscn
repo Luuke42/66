@@ -1,0 +1,26 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/campaign/level1_saber_workshop.gd" id="1_lvl1"]
+[ext_resource type="PackedScene" path="res://scenes/ui/pause_menu.tscn" id="2_pause"]
+
+[node name="Level1SaberWorkshop" type="Node3D" groups=["campaign_level", "temple_level", "level1_workshop"]]
+script = ExtResource("1_lvl1")
+level_index = 1
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+
+[node name="SunDirectionalLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.848048, 0.449354, -0.280884, 0, 0.529919, 0.848048, 0.529919, -0.719186, 0.449354, 0, 8, 0)
+light_color = Color(1, 0.82, 0.56, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="EnvironmentRoot" type="Node3D" parent="."]
+
+[node name="PropsRoot" type="Node3D" parent="."]
+
+[node name="VfxRoot" type="Node3D" parent="."]
+
+[node name="ActorsRoot" type="Node3D" parent="."]
+
+[node name="PauseMenu" parent="." instance=ExtResource("2_pause")]

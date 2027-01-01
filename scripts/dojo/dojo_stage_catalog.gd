@@ -34,6 +34,22 @@ static func get_stage_count() -> int:
 	return TOTAL_STAGES
 
 
+static func get_boss_trial_config(boss_id: String = "darth_jar_jar") -> Dictionary:
+	match boss_id:
+		_:
+			return {
+				"stage": 13,
+				"boss_id": "darth_jar_jar",
+				"tier": "SECRET SITH BOSS",
+				"title": "BONUS TRIAL — DARTH JAR JAR",
+				"par_time": 115.0,
+				"props": ["power_cell", "crate", "power_cell", "crate"],
+				"waves": [
+					{"remotes": ["striker", "heavy"], "duelists": ["darth_jar_jar"], "troopers": []},
+				],
+			}
+
+
 static func get_stage_config(stage_num: int, endless: bool = false, endless_wave: int = 1) -> Dictionary:
 	if endless:
 		return _build_endless_wave(maxi(1, endless_wave))
@@ -328,6 +344,25 @@ static func get_duelist_spec(archetype: String) -> Dictionary:
 					"blade_color": "red",
 					"blade_style": "unstable",
 					"hilt": "guardian",
+					"saber_preset": "custom",
+				},
+			}
+		"darth_jar_jar":
+			return {
+				"hp": 420.0,
+				"posture": 185.0,
+				"hero_glb": "res://assets/characters/darth_jar_jar.glb",
+				"double_blade": true,
+				"profile": {
+					"body": "sentinel",
+					"head": "zabrak",
+					"hood": "up",
+					"wear_robe": true,
+					"robe_tint_index": 3,
+					"tunic_tint_index": 3,
+					"blade_color": "red",
+					"blade_style": "unstable",
+					"hilt": "master",
 					"saber_preset": "custom",
 				},
 			}

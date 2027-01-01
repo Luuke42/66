@@ -752,6 +752,10 @@ func is_dojo_mode() -> bool:
 	return game_mode == "dojo"
 
 
+func is_campaign_mode() -> bool:
+	return game_mode == "campaign"
+
+
 func is_sandbox_mode() -> bool:
 	return game_mode == "explore" or game_mode == "debug"
 

@@ -183,6 +183,16 @@ EXPECTED_GLBS = {
     # v2.1.0 Lightsaber Dojo Hero Props
     "assets/environment/props/dojo_training_remote.glb": 2.5,
     "assets/environment/props/dojo_holocron_pedestal.glb": 2.5,
+    # v3.0.0 Padawan Campaign Characters & Environments
+    "assets/characters/huyang.glb": 6.0,
+    "assets/characters/mace_windu.glb": 6.0,
+    "assets/characters/mace_windu_one_arm.glb": 6.0,
+    "assets/characters/darth_jar_jar.glb": 6.0,
+    "assets/environment/temple_saber_workshop.glb": 10.0,
+    "assets/environment/props/saber_workbench.glb": 4.0,
+    "assets/environment/props/eta2_cockpit_vr.glb": 4.0,
+    "assets/environment/naboo_theed_hangar.glb": 10.0,
+    "assets/environment/props/naboo_n1_starfighter.glb": 4.0,
     # VR Hands
     "assets/characters/vr_hands/vr_hand_jedi_l.glb": 4.0,
     "assets/characters/vr_hands/vr_hand_jedi_r.glb": 4.0,

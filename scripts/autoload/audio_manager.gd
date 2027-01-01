@@ -71,6 +71,13 @@ const SFX_NAMES := [
 	"dojo_remote_beacon",
 	"blaster_thermal_tick",
 	"ambient_distant_battle_stereo", "ambient_temple_roomtone_stereo", "ambient_venator_bridge_stereo",
+	# v3.0.0 Single-Player Padawan Campaign voice lines & SFX (18 stems)
+	"camp_mace_intro", "camp_anakin_holocall", "camp_mace_depart",
+	"camp_huyang_welcome", "camp_huyang_complete", "camp_order66_alarm",
+	"camp_huyang_venator", "camp_naboo_beacon", "camp_mace_reunion",
+	"camp_jarjar_reveal", "camp_jarjar_mace_fall", "camp_jarjar_final_words",
+	"camp_part_snap", "camp_crystal_seat", "camp_eta2_cockpit_loop",
+	"camp_eta2_laser", "camp_hyperspace_jump", "camp_sith_reveal_drop",
 ]
 
 const ADAPTIVE_SCORE_LAYERS := ["score_layer_stealth", "score_layer_combat", "score_layer_climax"]
@@ -137,6 +144,7 @@ const LOOPING_SFX_NAMES := [
 	"ambient_distant_battle_stereo",
 	"ambient_temple_roomtone_stereo",
 	"ambient_venator_bridge_stereo",
+	"camp_eta2_cockpit_loop",
 ]
 
 const MUSIC_TRACKS := {
@@ -609,8 +617,12 @@ func _compute_priority(sfx_name: String) -> int:
 		return PRIORITY_FOOTSTEP
 	if sfx_name.begins_with("clone_comm_") or sfx_name.begins_with("ambient_") or sfx_name.begins_with("venator_") or sfx_name in ["fire_crackle", "night_wind", "flashlight_click", "weapon_swap", "blaster_cool_fail", "cable_spark", "vault_climb", "saber_hum", "droid_r2_chirp", "droid_r5_chirp", "droid_astromech", "cover_snap_armor", "dojo_remote_beacon", "blaster_thermal_tick"]:
 		return PRIORITY_AMBIENT
-	if sfx_name == "thermal_detonator_explode" or sfx_name == "dojo_wave_gong" or sfx_name.begins_with("force") or sfx_name.begins_with("victory"):
+	if sfx_name == "thermal_detonator_explode" or sfx_name == "dojo_wave_gong" or sfx_name.begins_with("force") or sfx_name.begins_with("victory") or sfx_name in ["camp_sith_reveal_drop", "camp_hyperspace_jump"]:
 		return PRIORITY_FORCE
+	if sfx_name == "camp_eta2_cockpit_loop":
+		return PRIORITY_AMBIENT
+	if sfx_name.begins_with("camp_"):
+		return PRIORITY_SABER
 	if sfx_name in ["saber_parry_golden", "saber_guard_break", "saber_unblockable_warn", "saber_ground_stab", "saber_whoosh_loop", "dodge_roll", "armor_plate_break", "dojo_remote_charge", "dojo_star_chime"]:
 		return PRIORITY_SABER
 	if sfx_name.begins_with("hitmarker_") or sfx_name == "kill_confirm" or sfx_name.begins_with("thermal_detonator_") or sfx_name == "scan_dart_ping" or sfx_name.begins_with("clone_pain") or sfx_name.begins_with("clone_death") or sfx_name.begins_with("blaster_whiz") or sfx_name.begins_with("bolt_impact") or sfx_name == "grenade_pin_pull" or sfx_name in ["blaster_dc15s", "blaster_dc15s_2", "blaster_dc15s_3", "blaster_dc17", "blaster_dc17_2", "blaster_overheat", "blaster_cool_success", "blaster_super_cool", "melee_bash", "melee_bash_2", "laat_laser_cannon", "dojo_remote_shot", "blaster_distant_pop"]:
@@ -631,6 +643,16 @@ func _resolve_bus_for_sfx(sfx_name: String) -> String:
 
 
 func _compute_bus_for_sfx(sfx_name: String) -> String:
+	if sfx_name == "camp_sith_reveal_drop":
+		return "SFX_Force_Sub"
+	if sfx_name == "camp_eta2_cockpit_loop":
+		return "SFX_Loops"
+	if sfx_name in ["camp_eta2_laser", "camp_hyperspace_jump"]:
+		return "SFX_Weapons"
+	if sfx_name in ["camp_part_snap", "camp_crystal_seat"]:
+		return "SFX_Foley"
+	if sfx_name.begins_with("camp_"):
+		return "SFX_VO"
 	if sfx_name in STINGER_SFX:
 		return "Music"
 	if sfx_name.begins_with("force_"):

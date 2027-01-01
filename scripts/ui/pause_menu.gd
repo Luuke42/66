@@ -28,6 +28,7 @@ var _dojo_trials_card: PanelContainer
 var _customizer_overlay: Control = null
 
 var _btn_resume: Button
+var _btn_campaign_restart: Button
 var _btn_dojo_trials: Button
 var _btn_explore_debug: Button
 var _btn_dojo_back: Button
@@ -36,6 +37,7 @@ var _btn_dojo_prev: Button
 var _btn_dojo_next: Button
 var _btn_dojo_launch: Button
 var _btn_dojo_endless: Button
+var _btn_dojo_jarjar_boss: Button
 var _lbl_dojo_status: Label
 var _lbl_dojo_selected: Label
 var _dojo_selected_stage: int = 1
@@ -172,7 +174,7 @@ func _on_match_ended_close(_w: String, _r: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not _is_open:
-		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_sandbox_mode() or GameConfig.is_dojo_mode()):
+		if DisplayServer.get_name() != "headless" and not NetworkManager.is_online and not XRManager.is_vr_active() and (MatchManager.match_active or GameConfig.is_sandbox_mode() or GameConfig.is_dojo_mode() or GameConfig.is_campaign_mode()):
 			open_pause()
 
 
@@ -246,8 +248,14 @@ func close_pause() -> void:
 	_backdrop.visible = false
 	GameConfig.set_gameplay_input_blocked(false, "pause_menu")
 	get_tree().paused = false
-	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_sandbox_mode() or GameConfig.is_dojo_mode()):
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if DisplayServer.get_name() != "headless" and (MatchManager.match_active or GameConfig.is_sandbox_mode() or GameConfig.is_dojo_mode() or GameConfig.is_campaign_mode()):
+		var keep_cursor := false
+		var camp_lvl := get_tree().get_first_node_in_group("campaign_level") if get_tree() != null else null
+		if is_instance_valid(camp_lvl) and camp_lvl.has_method("get_forge_state"):
+			var fs: Dictionary = camp_lvl.call("get_forge_state") as Dictionary
+			if str(fs.get("phase", "")) == "FORGE_ACTIVE":
+				keep_cursor = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if keep_cursor else Input.MOUSE_MODE_CAPTURED
 
 
 func _show_vr_pause_panel() -> void:
@@ -341,6 +349,12 @@ func _build_pause_card() -> void:
 	_btn_resume = _make_menu_btn("Resume", COL_GOLD)
 	_btn_resume.pressed.connect(close_pause)
 	vbox.add_child(_btn_resume)
+
+	_btn_campaign_restart = _make_menu_btn("Restart Campaign Chapter", COL_GOLD)
+	_btn_campaign_restart.name = "CampaignRestartButton"
+	_btn_campaign_restart.visible = false
+	_btn_campaign_restart.pressed.connect(_on_campaign_restart_pressed)
+	vbox.add_child(_btn_campaign_restart)
 
 	_btn_dojo_trials = _make_menu_btn("Dojo Trials & Endless", COL_GOLD)
 	_btn_dojo_trials.name = "DojoTrialsButton"
@@ -585,6 +599,8 @@ func _format_dual_binding(action_name: String, fallback: String) -> String:
 
 
 func _format_controls_match_note() -> String:
+	if GameConfig.is_campaign_mode():
+		return "Single-Player Padawan Campaign (VR & Desktop): Forge your lightsaber with Professor Huyang, survive Order 66 in the burning Temple, pilot the Eta-2 Interceptor, escape the Venator in an ARC-170, and confront the Sith shadow on Naboo."
 	if GameConfig.is_dojo_mode():
 		return "Lightsaber Dojo Sanctuary: Deflect Marksman-H Training Remote bolts back at the orbs, clash blades with Sparring Duelists, and hurl perimeter Power Cells with Telekinesis. Tap the floating Holocron with your lightsaber or hand (E / Enter on Desktop) to start each Trial, or select any Trial / Endless Mode in 'Dojo Trials & Endless'."
 	if GameConfig.is_debug_mode():
@@ -658,6 +674,9 @@ func _show_main_pause_card() -> void:
 		_explore_debug_card.visible = false
 	if is_instance_valid(_dojo_trials_card):
 		_dojo_trials_card.visible = false
+	if is_instance_valid(_btn_campaign_restart):
+		var in_camp: bool = GameConfig.is_campaign_mode() or (get_tree() != null and get_tree().get_first_node_in_group("campaign_level") != null)
+		_btn_campaign_restart.visible = in_camp
 	if is_instance_valid(_btn_dojo_trials):
 		_btn_dojo_trials.visible = GameConfig.is_dojo_mode()
 	if is_instance_valid(_btn_explore_debug):
@@ -733,6 +752,8 @@ func _refresh_dojo_trials_ui() -> void:
 		_btn_dojo_launch.text = "Start Trial %d Now" % _dojo_selected_stage
 	if is_instance_valid(_btn_dojo_endless):
 		_btn_dojo_endless.text = "Endless Mastery Mode  (Best: Wave %d)" % best_wave
+	if is_instance_valid(_btn_dojo_jarjar_boss):
+		_btn_dojo_jarjar_boss.visible = CampaignManager.is_jarjar_dojo_trial_unlocked()
 
 
 func _build_dojo_trials_card() -> void:
@@ -831,6 +852,38 @@ func _build_dojo_trials_card() -> void:
 			lvl.call("dojo_start_stage", 1, true)
 	)
 	outer.add_child(_btn_dojo_endless)
+
+	_btn_dojo_jarjar_boss = _make_menu_btn("★ SECRET BOSS: DARTH JAR JAR", Color(0.95, 0.22, 0.24, 1.0))
+	_btn_dojo_jarjar_boss.name = "DojoDarthJarJarButton"
+	_btn_dojo_jarjar_boss.visible = CampaignManager.is_jarjar_dojo_trial_unlocked()
+	_btn_dojo_jarjar_boss.pressed.connect(func():
+		var lvl := _get_active_level()
+		close_pause()
+		if is_instance_valid(lvl) and lvl.has_method("dojo_start_boss_trial"):
+			lvl.call("dojo_start_boss_trial", "darth_jar_jar")
+	)
+	outer.add_child(_btn_dojo_jarjar_boss)
+
+
+func _on_campaign_restart_pressed() -> void:
+	var tree := get_tree()
+	var lvl_idx := 1
+	if tree != null:
+		var camp_lvl := tree.get_first_node_in_group("campaign_level")
+		if is_instance_valid(camp_lvl):
+			if "campaign_level_index" in camp_lvl:
+				lvl_idx = int(camp_lvl.get("campaign_level_index"))
+			elif camp_lvl.is_in_group("level2_temple_escape"):
+				lvl_idx = 2
+			elif camp_lvl.is_in_group("level3_eta2_flight"):
+				lvl_idx = 3
+			elif camp_lvl.is_in_group("level4_venator_escape"):
+				lvl_idx = 4
+			elif camp_lvl.is_in_group("level5_naboo_finale"):
+				lvl_idx = 5
+	close_pause()
+	if tree != null:
+		CampaignManager.transition_to_level(tree, lvl_idx)
 
 
 func _get_active_level() -> Node:

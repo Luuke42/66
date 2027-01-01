@@ -1,0 +1,31 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/campaign/level2_temple_escape.gd" id="1_lvl2"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="2_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/pause_menu.tscn" id="3_pause"]
+
+[node name="Level2TempleEscape" type="Node3D" groups=["campaign_level", "temple_level", "level2_temple_escape"]]
+script = ExtResource("1_lvl2")
+level_index = 2
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+
+[node name="SunDirectionalLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.819152, 0.426466, -0.383431, 0, 0.669131, 0.743145, 0.573576, -0.608748, 0.548120, 0, 26, 0)
+light_color = Color(0.88, 0.64, 0.52, 1)
+light_energy = 0.92
+shadow_enabled = true
+
+[node name="TempleNavigation" type="NavigationRegion3D" parent="."]
+
+[node name="EnvironmentRoot" type="Node3D" parent="TempleNavigation"]
+
+[node name="PropsRoot" type="Node3D" parent="."]
+
+[node name="VfxRoot" type="Node3D" parent="."]
+
+[node name="ActorsRoot" type="Node3D" parent="."]
+
+[node name="HUD" parent="." instance=ExtResource("2_hud")]
+
+[node name="PauseMenu" parent="." instance=ExtResource("3_pause")]

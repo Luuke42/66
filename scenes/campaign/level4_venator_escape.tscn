@@ -1,0 +1,30 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/campaign/level4_venator_escape.gd" id="1_lvl4"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="2_hud"]
+[ext_resource type="PackedScene" path="res://scenes/ui/pause_menu.tscn" id="3_pause"]
+
+[node name="Level4VenatorEscape" type="Node3D" groups=["temple_level", "campaign_level", "level4_venator_escape"]]
+script = ExtResource("1_lvl4")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+
+[node name="MoonDirectionalLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.866025, 0.353553, -0.353553, 0, 0.707107, 0.707107, 0.5, -0.612372, 0.612372, 0, 26, 0)
+light_color = Color(0.78, 0.88, 1, 1)
+light_energy = 0.86
+shadow_enabled = true
+
+[node name="VenatorNavigation" type="NavigationRegion3D" parent="."]
+
+[node name="EnvironmentRoot" type="Node3D" parent="VenatorNavigation"]
+
+[node name="PropsRoot" type="Node3D" parent="."]
+
+[node name="VfxRoot" type="Node3D" parent="."]
+
+[node name="ActorsRoot" type="Node3D" parent="."]
+
+[node name="HUD" parent="." instance=ExtResource("2_hud")]
+
+[node name="PauseMenu" parent="." instance=ExtResource("3_pause")]

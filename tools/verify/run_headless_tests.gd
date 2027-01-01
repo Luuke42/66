@@ -81,6 +81,7 @@ func _run_all() -> void:
 	await _test_v2020_cloth_glare_footsteps_bowling_deflect()
 	await _test_v2100_lightsaber_dojo()
 	await _test_v2200_opus55_anim_audio_overhaul()
+	await _test_v3000_padawan_campaign()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -6789,6 +6790,8 @@ func _test_v1310_appearance_animation_and_world_interaction() -> void:
 		jedi.rotation = Vector3.ZERO
 		jedi.set("is_player_controlled", true)
 		jedi.set("jedi_ai_override", false)
+		jedi.set("is_dead", false)
+		jedi.set("health", 999.0)
 		jedi.velocity = Vector3.ZERO
 		jedi.set("state", 0)
 		jedi.set("_move_world", Vector3.ZERO)
@@ -9427,6 +9430,227 @@ func _test_v2200_opus55_anim_audio_overhaul() -> void:
 		"Audio S1-S5 verified: causal submix buses, Force/Weapon sidechain ducking, Music stinger routing, >=0.85 Force floor, 3 reverb presets & 5-ray Occlusion v2",
 		"buses=%s presets=%s stinger=%s floor=%.2f" % [str(buses_ok), str(presets_ok), stinger_bus, force_floor]
 	)
+
+
+func _test_v3000_padawan_campaign() -> void:
+	print("\n[59] v3.0.0 Path of the Padawan — Single-Player VR + Non-VR 5-Level Campaign & Galaxy's Edge Saber Forge")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+	var saved_mode: String = str(game_cfg.get("game_mode"))
+	var saved_team: String = str(game_cfg.get("preferred_team"))
+	var saved_jedi_prof: Dictionary = (game_cfg.get("player_jedi_profile") as Dictionary).duplicate(true)
+	var saved_camp_prog: Dictionary = CampaignManager.load_progress(true)
+
+	# 1. CampaignManager registry, GLB assets & 18 mastered camp_*.wav stems + bus routing
+	var lvl_count: int = CampaignManager.get_level_count()
+	var scenes_ok := (lvl_count == 5)
+	for i in range(1, lvl_count + 1):
+		var info: Dictionary = CampaignManager.get_level_info(i)
+		if not ResourceLoader.exists(str(info.get("scene", ""))):
+			scenes_ok = false
+	_assert(scenes_ok, "CampaignManager registers all 5 Path of the Padawan campaign chapters with valid scenes", "count=%d" % lvl_count)
+
+	var camp_glbs := [
+		"res://assets/characters/huyang.glb",
+		"res://assets/characters/mace_windu.glb",
+		"res://assets/characters/mace_windu_one_arm.glb",
+		"res://assets/characters/darth_jar_jar.glb",
+		"res://assets/environment/temple_saber_workshop.glb",
+		"res://assets/environment/props/saber_workbench.glb",
+		"res://assets/environment/props/eta2_cockpit_vr.glb",
+		"res://assets/environment/naboo_theed_hangar.glb",
+		"res://assets/environment/props/naboo_n1_starfighter.glb",
+	]
+	var missing_glbs := PackedStringArray()
+	for g in camp_glbs:
+		if not ResourceLoader.exists(g):
+			missing_glbs.append(g)
+	_assert(missing_glbs.is_empty(), "All 9 v3.0.0 Campaign character & environment GLBs exist in ResourceLoader", str(missing_glbs))
+
+	var camp_wavs := [
+		"camp_mace_intro", "camp_anakin_holocall", "camp_mace_depart",
+		"camp_huyang_welcome", "camp_huyang_complete", "camp_order66_alarm",
+		"camp_huyang_venator", "camp_naboo_beacon", "camp_mace_reunion",
+		"camp_jarjar_reveal", "camp_jarjar_mace_fall", "camp_jarjar_final_words",
+		"camp_part_snap", "camp_crystal_seat", "camp_eta2_cockpit_loop",
+		"camp_eta2_laser", "camp_hyperspace_jump", "camp_sith_reveal_drop",
+	]
+	var missing_wavs := PackedStringArray()
+	for w in camp_wavs:
+		if audio_mgr.call("get_stream", w) == null:
+			missing_wavs.append(w)
+	var bus_ok := (
+		str(audio_mgr.call("get_bus_for_sfx", "camp_sith_reveal_drop")) == "SFX_Force_Sub"
+		and str(audio_mgr.call("get_bus_for_sfx", "camp_eta2_cockpit_loop")) == "SFX_Loops"
+		and str(audio_mgr.call("get_bus_for_sfx", "camp_jarjar_reveal")) == "SFX_VO"
+		and str(audio_mgr.call("get_bus_for_sfx", "camp_part_snap")) == "SFX_Foley"
+		and str(audio_mgr.call("get_bus_for_sfx", "camp_eta2_laser")) == "SFX_Weapons"
+	)
+	_assert(missing_wavs.is_empty() and bus_ok, "All 18 mastered camp_*.wav stems load cleanly with exact submix bus routing", "missing=%s bus=%s" % [str(missing_wavs), str(bus_ok)])
+
+	# 2. MainMenu Campaign Page & Chapter Navigation
+	var mm_ps := load("res://scenes/ui/main_menu.tscn") as PackedScene
+	var mm := mm_ps.instantiate() as Control
+	root.add_child(mm)
+	await _wait_frames(2)
+	mm.call("show_menu_page", "play_mode")
+	var camp_btn := mm.find_child("CampaignButton", true, false) as Button
+	mm.call("show_menu_page", "campaign")
+	var camp_page := mm.find_child("CampaignPage", true, false) as Control
+	var camp_ch1 := mm.find_child("CampaignChapter1Button", true, false) as Button
+	var camp_ch5 := mm.find_child("CampaignChapter5Button", true, false) as Button
+	_assert(
+		camp_btn != null and camp_page != null and camp_page.visible and camp_ch1 != null and camp_ch5 != null,
+		"MainMenu exposes CampaignButton in PlayModePage and 5-Chapter CampaignPage",
+		"btn=%s page=%s" % [str(camp_btn != null), str(camp_page != null)]
+	)
+	mm.queue_free()
+	await _wait_frames(2)
+
+	# 3. Level 1 — Galaxy's Edge VR/Desktop Lightsaber Workshop (Huyang + Mace + 5-part Forge + Ignition)
+	var l1 := (load("res://scenes/campaign/level1_saber_workshop.tscn") as PackedScene).instantiate() as Node3D
+	l1.set("auto_transition_on_complete", false)
+	root.add_child(l1)
+	await _wait_frames(4)
+	var l1_st0: Dictionary = l1.call("get_forge_state") as Dictionary
+	l1.call("skip_story_intro")
+	var forge_slots := ["crystal", "emitter", "switch", "sleeve", "pommel"]
+	for fi in forge_slots.size():
+		l1.call("forge_select_part", forge_slots[fi], (fi + 1) % 3)
+		l1.call("forge_snap_current_step")
+		await _wait_frames(1)
+	var ignited_ok := bool(l1.call("forge_ignite_blade"))
+	await _wait_frames(2)
+	var l1_st1: Dictionary = l1.call("get_forge_state") as Dictionary
+	var forged_saved: Dictionary = CampaignManager.get_forged_saber()
+	_assert(
+		bool(l1_st0.get("huyang_present", false)) and bool(l1_st0.get("mace_present", false))
+		and ignited_ok and bool(l1_st1.get("is_ignited", false))
+		and str(forged_saved.get("blade_color", "")) == str((l1_st1.get("snapped_slots", {}) as Dictionary).get("crystal", "")),
+		"Level 1 Lightsaber Workshop: Huyang & Mace present, 5-part Galaxy's Edge forge snaps, ignites & saves custom saber",
+		str(l1_st1.get("snapped_slots", {}))
+	)
+	l1.queue_free()
+	await _wait_frames(3)
+
+	# 4. Level 2 — Order 66 Temple Escape (Huyang + 2 Jedi Allies + 3 Checkpoints + Eta-2 Takeoff)
+	var l2 := (load("res://scenes/campaign/level2_temple_escape.tscn") as PackedScene).instantiate() as Node3D
+	l2.set("auto_transition_on_complete", false)
+	root.add_child(l2)
+	await _wait_frames(4)
+	var l2_st0: Dictionary = l2.call("get_escape_status") as Dictionary
+	for _c in 4:
+		l2.call("advance_checkpoint_debug")
+		await _wait_frames(1)
+	var l2_st1: Dictionary = l2.call("get_escape_status") as Dictionary
+	_assert(
+		bool(l2_st0.get("huyang_present", false)) and int(l2_st0.get("allied_jedi_alive", 0)) >= 2
+		and bool(l2_st1.get("archives_gate_open", false)) and bool(l2_st1.get("hangar_gate_open", false))
+		and bool(l2_st1.get("escape_completed", false)),
+		"Level 2 Order 66 Temple Escape: Huyang + Jedi allies + 3 checkpoints open blast gates and complete Eta-2 takeoff",
+		str(l2_st1)
+	)
+	l2.queue_free()
+	await _wait_frames(3)
+
+	# 5. Level 3 — Scripted Eta-2 Actis Interceptor Space Flight (VR/Non-VR Cockpit + Twin Lasers + Venator Dive)
+	var l3 := (load("res://scenes/campaign/level3_eta2_flight.tscn") as PackedScene).instantiate() as Node3D
+	l3.set("auto_transition_on_complete", false)
+	root.add_child(l3)
+	await _wait_frames(3)
+	var laser_ok := bool(l3.call("fire_twin_lasers"))
+	l3.call("advance_flight_progress", 40.0)
+	await _wait_frames(2)
+	var l3_st: Dictionary = l3.call("get_flight_status") as Dictionary
+	_assert(
+		laser_ok and int(l3_st.get("lasers_fired", 0)) >= 1
+		and bool(l3_st.get("huyang_line_played", false)) and bool(l3_st.get("terminal_dive", false))
+		and bool(l3_st.get("completed", false)),
+		"Level 3 Eta-2 Space Flight: twin lasers fire, Huyang comms play, Venator Mag-Con dive & flight complete cleanly",
+		str(l3_st)
+	)
+	l3.queue_free()
+	await _wait_frames(3)
+
+	# 6. Level 4 — Venator Breakout & ARC-170 Hyperspace Escape + Naboo Distress Beacon
+	var l4 := (load("res://scenes/campaign/level4_venator_escape.tscn") as PackedScene).instantiate() as Node3D
+	l4.set("auto_transition_on_complete", false)
+	root.add_child(l4)
+	await _wait_frames(4)
+	var ov_ok := bool(l4.call("trigger_console_override"))
+	var brd_ok := bool(l4.call("board_arc170"))
+	l4.call("advance_hyperspace", 12.0)
+	await _wait_frames(2)
+	var l4_st: Dictionary = l4.call("get_venator_escape_status") as Dictionary
+	_assert(
+		ov_ok and brd_ok and bool(l4_st.get("huyang_present", false))
+		and bool(l4_st.get("naboo_beacon_played", false)) and bool(l4_st.get("completed", false)),
+		"Level 4 Venator Breakout: lockdown override, ARC-170 hyperspace jump & Mace Windu Naboo beacon complete cleanly",
+		str(l4_st)
+	)
+	l4.queue_free()
+	await _wait_frames(3)
+
+	# 7. Level 5 — Naboo Theed Hangar Reunion, One-Armed Mace, Darth Jar Jar Boss, Dual-Wield & 16-Sith-Eyes Stinger
+	var l5 := (load("res://scenes/campaign/level5_naboo_finale.tscn") as PackedScene).instantiate() as Node3D
+	l5.set("auto_transition_on_complete", false)
+	root.add_child(l5)
+	await _wait_frames(4)
+	var l5_p1: Dictionary = l5.call("get_finale_status") as Dictionary
+	l5.call("debug_advance_phase") # -> Phase 2 Reveal
+	l5.call("debug_advance_phase") # -> Phase 3 Joint Boss Duel
+	var l5_p3: Dictionary = l5.call("get_finale_status") as Dictionary
+	l5.call("debug_advance_phase") # -> Phase 4 Mace Fall & Purple Saber pickup
+	var dw_ok := bool(l5.call("equip_mace_purple_saber"))
+	var l5_p4: Dictionary = l5.call("get_finale_status") as Dictionary
+	l5.call("debug_advance_phase") # -> Phase 5 Slow-Mo Clash Lockup
+	var l5_slowmo_ts := Engine.time_scale
+	l5.call("debug_advance_phase") # -> Clash Break + Final Words + 16-Sith-Eyes Stinger
+	l5.call("debug_advance_phase") # -> Phase 6 Campaign Complete + Unlocks
+	await _wait_frames(2)
+	var l5_end: Dictionary = l5.call("get_finale_status") as Dictionary
+	_assert(
+		bool(l5_p1.get("mace_alive", false)) and bool(l5_p3.get("boss_spawned", false))
+		and dw_ok and bool(l5_p4.get("dual_wield_active", false))
+		and l5_slowmo_ts < 0.9 and absf(Engine.time_scale - 1.0) < 0.02
+		and not bool(l5_end.get("boss_double_blade_intact", true))
+		and int(l5_end.get("meesa_clone_eye_pairs", 0)) == 16 and int(l5_end.get("meesa_clone_sabers_lit", 0)) == 16
+		and bool(l5_end.get("campaign_completed", false)) and CampaignManager.is_jarjar_dojo_trial_unlocked(),
+		"Level 5 Naboo Finale: One-Armed Mace reunion, Darth Jar Jar reveal, Dual-Wield purple saber, 0.35x->1.0x clash break, 16 Sith clone eyes & Campaign Unlocks verified",
+		"dw=%s slow=%.2f ts=%.2f eyes=%d sabers=%d complete=%s" % [
+			str(dw_ok), l5_slowmo_ts, Engine.time_scale,
+			int(l5_end.get("meesa_clone_eye_pairs", 0)), int(l5_end.get("meesa_clone_sabers_lit", 0)),
+			str(l5_end.get("campaign_completed", false))
+		]
+	)
+	l5.queue_free()
+	await _wait_frames(3)
+
+	# 8. Secret Darth Jar Jar Dojo Boss Trial (keeps DojoStageCatalog.get_stage_count() == 12 intact)
+	var dojo_boss_cfg: Dictionary = DojoStageCatalog.get_boss_trial_config("darth_jar_jar")
+	var dojo := (load("res://scenes/dojo_arena.tscn") as PackedScene).instantiate() as Node3D
+	root.add_child(dojo)
+	await _wait_frames(3)
+	dojo.call("dojo_start_boss_trial", "darth_jar_jar")
+	await _wait_frames(3)
+	var dojo_st: Dictionary = dojo.call("dojo_get_status") as Dictionary
+	var jarjar_hero_node := dojo.find_child("DojoHeroBodyGLB", true, false)
+	var jarjar_rev_blade := dojo.find_child("ReverseDoubleBlade", true, false)
+	_assert(
+		DojoStageCatalog.get_stage_count() == 12 and int(dojo_boss_cfg.get("stage", 0)) == 13
+		and str(dojo_st.get("state", "")) == "WAVE_ACTIVE" and jarjar_hero_node != null and jarjar_rev_blade != null,
+		"Unlocked Secret Darth Jar Jar Boss Trial spawns Darth Jar Jar GLB + double-blade cleanly in Lightsaber Dojo",
+		"state=%s hero=%s rev=%s" % [str(dojo_st.get("state", "")), str(jarjar_hero_node != null), str(jarjar_rev_blade != null)]
+	)
+	dojo.queue_free()
+	await _wait_frames(2)
+
+	# Restore clean user campaign progress, profile & Engine.time_scale
+	Engine.time_scale = 1.0
+	CampaignManager.save_progress(saved_camp_prog)
+	game_cfg.set("game_mode", saved_mode)
+	game_cfg.set("preferred_team", saved_team)
+	game_cfg.set("player_jedi_profile", saved_jedi_prof)
 
 
 func _wait_frames(n: int) -> void:

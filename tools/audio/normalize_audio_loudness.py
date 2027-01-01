@@ -92,6 +92,7 @@ LOOPING_STEMS: set[str] = {
     "score_layer_combat",
     "score_layer_climax",
     "temple_ambient_theme",
+    "camp_eta2_cockpit_loop",
 }
 
 # Numbered SFX variant pools audited for distinctness (max |xcorr| < 0.80; prop_shatter < 0.75).
@@ -285,6 +286,25 @@ EXACT_CATEGORIES: dict[str, str] = {
     "ambient_distant_battle_stereo": "loop_ambient",
     "ambient_temple_roomtone_stereo": "loop_ambient",
     "ambient_venator_bridge_stereo": "loop_ambient",
+    # v3.0.0 Padawan Campaign Voices & SFX (18 WAVs)
+    "camp_mace_intro": "voice_comm",
+    "camp_anakin_holocall": "voice_comm",
+    "camp_mace_depart": "voice_comm",
+    "camp_huyang_welcome": "voice_comm",
+    "camp_huyang_complete": "voice_comm",
+    "camp_order66_alarm": "voice_comm",
+    "camp_huyang_venator": "voice_comm",
+    "camp_naboo_beacon": "voice_comm",
+    "camp_mace_reunion": "voice_comm",
+    "camp_jarjar_reveal": "voice_comm",
+    "camp_jarjar_mace_fall": "voice_comm",
+    "camp_jarjar_final_words": "voice_comm",
+    "camp_part_snap": "combat_secondary",
+    "camp_crystal_seat": "combat_secondary",
+    "camp_eta2_cockpit_loop": "loop_ambient",
+    "camp_eta2_laser": "combat_primary",
+    "camp_hyperspace_jump": "explosion",
+    "camp_sith_reveal_drop": "force_sub",
 }
 
 PEAK_CEILING_DB = -1.2

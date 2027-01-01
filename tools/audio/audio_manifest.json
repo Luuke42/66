@@ -1,5 +1,5 @@
 {
-  "version": "2.2.0",
+  "version": "3.0.0",
   "description": "Single authoritative generator ownership manifest for every WAV asset in Order 66: Fall of the Temple.",
   "mastering": "tools/audio/normalize_audio_loudness.py",
   "generators": {
@@ -34,6 +34,10 @@
     "tools/audio/import_laat_sfx.py": {
       "requires_blender_aud": true,
       "notes": "LAAT gunship engines, doors & cannons"
+    },
+    "tools/audio/generate_v300_campaign_audio.py": {
+      "requires_blender_aud": false,
+      "notes": "v3.0.0 Single-Player Padawan Campaign voice lines & VR forge / space / Sith SFX"
     }
   },
   "assets": {
@@ -229,6 +233,132 @@
     "cable_spark.wav": {
       "generator": "tools/audio/generate_cinema_sfx.py",
       "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_anakin_holocall.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_crystal_seat.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_eta2_cockpit_loop.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_eta2_laser.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_huyang_complete.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_huyang_venator.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_huyang_welcome.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_hyperspace_jump.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "explosion",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_jarjar_final_words.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_jarjar_mace_fall.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_jarjar_reveal.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_mace_depart.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_mace_intro.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_mace_reunion.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_naboo_beacon.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_order66_alarm.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_part_snap.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "camp_sith_reveal_drop.wav": {
+      "generator": "tools/audio/generate_v300_campaign_audio.py",
+      "category": "force_sub",
       "loop": false,
       "sample_rate": 44100,
       "channels": 1

@@ -118,6 +118,7 @@ var _menu_page: String = "root"
 var _selected_play_mode: String = "single"
 var _page_root: VBoxContainer
 var _page_play_mode: VBoxContainer
+var _page_campaign: VBoxContainer
 var _page_choose_side: VBoxContainer
 var _page_options: VBoxContainer
 var _lbl_choose_side_header: Label
@@ -128,11 +129,17 @@ var _btn_launch_vr: Button
 var _btn_options: Button
 var _btn_quit: Button
 
+var _btn_mode_campaign: Button
 var _btn_mode_single: Button
 var _btn_mode_multi: Button
 var _btn_dojo: Button
 var _btn_explore: Button
 var _btn_mode_back: Button
+
+var _btn_camp_continue: Button
+var _btn_camp_new: Button
+var _btn_camp_chapters: Array[Button] = []
+var _btn_camp_back: Button
 
 var _btn_side_jedi: Button
 var _btn_side_trooper: Button
@@ -262,8 +269,10 @@ func _schedule_customizer_prewarm() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
+	var self_id := get_instance_id()
 	tree.create_timer(0.35).timeout.connect(func():
-		if not is_inside_tree() or SceneTransition.is_transitioning():
+		var me := instance_from_id(self_id) as Node
+		if not is_instance_valid(me) or not me.is_inside_tree() or SceneTransition.is_transitioning():
 			return
 		SceneTransition.queue_background_prewarm(SceneTransition.get_customizer_preload_paths(true))
 	)
@@ -325,7 +334,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif is_instance_valid(_mp_modal) and _mp_modal.visible:
 			_toggle_mp_modal(false)
 			_mark_input_handled()
-		elif _menu_page == "choose_side":
+		elif _menu_page == "choose_side" or _menu_page == "campaign":
 			_show_menu_page("play_mode")
 			_mark_input_handled()
 		elif _menu_page == "play_mode" or _menu_page == "options":
@@ -658,6 +667,11 @@ func _build_left_minimal_menu() -> void:
 
 	_page_play_mode.add_child(_make_page_breadcrumb("PLAY  ·  SELECT MODE"))
 
+	_btn_mode_campaign = _make_minimal_button("CAMPAIGN  ·  PADAWAN", COL_ROTS_TITLE)
+	_btn_mode_campaign.name = "CampaignButton"
+	_btn_mode_campaign.pressed.connect(func(): _show_menu_page("campaign"))
+	_page_play_mode.add_child(_btn_mode_campaign)
+
 	_btn_mode_single = _make_minimal_button("SINGLEPLAYER")
 	_btn_mode_single.name = "SingleplayerButton"
 	_btn_mode_single.pressed.connect(func():
@@ -696,6 +710,51 @@ func _build_left_minimal_menu() -> void:
 	_btn_mode_back.name = "PlayModeBackButton"
 	_btn_mode_back.pressed.connect(func(): _show_menu_page("root"))
 	_page_play_mode.add_child(_btn_mode_back)
+
+	# Page 2B: Single-Player VR / Non-VR Padawan Campaign (Path of the Padawan — 5 Chapters)
+	_page_campaign = VBoxContainer.new()
+	_page_campaign.name = "CampaignPage"
+	_page_campaign.visible = false
+	_page_campaign.add_theme_constant_override("separation", 5)
+	nav.add_child(_page_campaign)
+
+	_page_campaign.add_child(_make_page_breadcrumb("CAMPAIGN  ·  PATH OF THE PADAWAN"))
+
+	_btn_camp_continue = _make_minimal_button("START CAMPAIGN  ·  CHAPTER I", COL_ROTS_TITLE)
+	_btn_camp_continue.name = "CampaignContinueButton"
+	_btn_camp_continue.pressed.connect(func():
+		_on_launch_campaign_level(CampaignManager.get_highest_unlocked_level(), false)
+	)
+	_page_campaign.add_child(_btn_camp_continue)
+
+	_btn_camp_new = _make_minimal_button("NEW CAMPAIGN (RESET)", COL_ROTS_SUBTITLE)
+	_btn_camp_new.name = "CampaignNewButton"
+	_btn_camp_new.visible = false
+	_btn_camp_new.pressed.connect(func(): _on_launch_campaign_level(1, true))
+	_page_campaign.add_child(_btn_camp_new)
+
+	_btn_camp_chapters.clear()
+	for lvl_info in CampaignManager.CAMPAIGN_LEVELS:
+		var l_idx: int = int(lvl_info.get("index", 1))
+		var l_title: String = str(lvl_info.get("title", "CHAPTER %d" % l_idx))
+		var cbtn := _make_minimal_button(l_title, COL_ROTS_SILVER)
+		cbtn.name = "CampaignChapter%dButton" % l_idx
+		cbtn.add_theme_font_size_override("font_size", 15)
+		cbtn.custom_minimum_size = Vector2(0, 32)
+		var captured_lvl := l_idx
+		cbtn.pressed.connect(func(): _on_launch_campaign_level(captured_lvl, false))
+		_page_campaign.add_child(cbtn)
+		_btn_camp_chapters.append(cbtn)
+
+	var camp_spacer := Control.new()
+	camp_spacer.custom_minimum_size = Vector2(0, 8)
+	camp_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_page_campaign.add_child(camp_spacer)
+
+	_btn_camp_back = _make_minimal_button("◀  BACK", COL_ROTS_MUTED)
+	_btn_camp_back.name = "CampaignBackButton"
+	_btn_camp_back.pressed.connect(func(): _show_menu_page("play_mode"))
+	_page_campaign.add_child(_btn_camp_back)
 
 	# Page 3: Choose Side (JEDI KNIGHT / 501ST CLONE TROOPER + trooper count)
 	_page_choose_side = VBoxContainer.new()
@@ -849,6 +908,8 @@ func _show_menu_page(page: String) -> void:
 		_page_root.visible = (page == "root")
 	if is_instance_valid(_page_play_mode):
 		_page_play_mode.visible = (page == "play_mode")
+	if is_instance_valid(_page_campaign):
+		_page_campaign.visible = (page == "campaign")
 	if is_instance_valid(_page_choose_side):
 		_page_choose_side.visible = (page == "choose_side")
 	if is_instance_valid(_page_options):
@@ -857,6 +918,8 @@ func _show_menu_page(page: String) -> void:
 		var active_page: Control = _page_root
 		if page == "play_mode":
 			active_page = _page_play_mode
+		elif page == "campaign":
+			active_page = _page_campaign
 		elif page == "choose_side":
 			active_page = _page_choose_side
 		elif page == "options":
@@ -880,8 +943,14 @@ func _show_menu_page(page: String) -> void:
 		_refresh_trooper_count_ui()
 		if is_instance_valid(_btn_map_select):
 			_btn_map_select.grab_focus()
+	elif page == "campaign":
+		_refresh_campaign_page()
+		if is_instance_valid(_btn_camp_continue):
+			_btn_camp_continue.grab_focus()
 	elif page == "play_mode":
-		if is_instance_valid(_btn_mode_single):
+		if is_instance_valid(_btn_mode_campaign):
+			_btn_mode_campaign.grab_focus()
+		elif is_instance_valid(_btn_mode_single):
 			_btn_mode_single.grab_focus()
 	elif page == "options":
 		if is_instance_valid(_btn_settings):
@@ -1339,6 +1408,41 @@ func _on_play_trooper_pressed() -> void:
 	GameConfig.preferred_team = "trooper"
 	NetworkManager.start_solo()
 	_launch_arena()
+
+
+func _refresh_campaign_page() -> void:
+	var prog: Dictionary = CampaignManager.load_progress(true)
+	var hi: int = clampi(int(prog.get("highest_unlocked_level", 1)), 1, CampaignManager.get_level_count())
+	var completed: bool = bool(prog.get("completed_campaign", false))
+	if is_instance_valid(_btn_camp_continue):
+		if completed:
+			_btn_camp_continue.text = "REPLAY FINALE  ·  CHAPTER V"
+		elif hi > 1:
+			_btn_camp_continue.text = "CONTINUE  ·  CHAPTER %d" % hi
+		else:
+			_btn_camp_continue.text = "START CAMPAIGN  ·  CHAPTER I"
+	if is_instance_valid(_btn_camp_new):
+		_btn_camp_new.visible = (hi > 1 or completed)
+	for i in _btn_camp_chapters.size():
+		var btn := _btn_camp_chapters[i]
+		if not is_instance_valid(btn):
+			continue
+		var idx := i + 1
+		var info := CampaignManager.get_level_info(idx)
+		var unlocked := idx <= hi
+		btn.disabled = not unlocked
+		btn.text = str(info.get("title", "CHAPTER %d" % idx)) if unlocked else ("[LOCKED]  %s" % str(info.get("title", "CHAPTER %d" % idx)))
+		btn.modulate.a = 1.0 if unlocked else 0.48
+
+
+func _on_launch_campaign_level(level_idx: int, reset_first: bool = false) -> void:
+	if SceneTransition.is_transitioning():
+		return
+	AudioManager.play_2d("flashlight_click", -8.0)
+	if reset_first:
+		CampaignManager.reset_progress()
+	NetworkManager.start_solo()
+	CampaignManager.transition_to_level(get_tree(), level_idx)
 
 
 func _on_dojo_pressed() -> void:
