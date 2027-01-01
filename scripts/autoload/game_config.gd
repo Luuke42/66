@@ -6,6 +6,8 @@ extends Node
 signal settings_changed()
 ## Emitted whenever the aggregated gameplay input block state flips.
 signal gameplay_input_block_changed(blocked: bool)
+## Emitted whenever Left-Handed Mode, VR dominant hand, or VR thumbstick swap changes.
+signal handedness_changed(is_left_handed: bool)
 
 const PROFILE_PATH := "user://jedi_profile.json"
 const SETTINGS_PATH := "user://settings.json"
@@ -589,6 +591,8 @@ var window_mode: String = "borderless"
 var vsync_enabled: bool = true
 var ui_scale: float = 1.0
 var trooper_first_person: bool = false
+var left_handed_mode: bool = false              # Full Left-Handed Mode (Desktop Jedi, Trooper FPV, Over-Shoulder Camera & VR Dominant Hand)
+var vr_swap_sticks: bool = false                # Optional VR thumbstick swap (Right Stick = Move/Teleport, Left Stick = Turn)
 var dismemberment_enabled: bool = true
 var adaptive_music_enabled: bool = false
 var vr_hand_collision_enabled: bool = true
@@ -855,6 +859,8 @@ func _clamp_settings() -> void:
 		vr_vignette_strength = "medium" if vr_comfort_vignette else "off"
 	vr_comfort_vignette = vr_vignette_strength != "off"
 	vr_height_offset = clampf(vr_height_offset, -0.5, 0.6)
+	if vr_dominant_hand != "left" and vr_dominant_hand != "right":
+		vr_dominant_hand = "left" if left_handed_mode else "right"
 	vr_haptic_strength = clampf(vr_haptic_strength, VR_HAPTIC_STRENGTH_RANGE.x, VR_HAPTIC_STRENGTH_RANGE.y)
 	if not TARGET_LOCK_MODES.has(target_lock_mode):
 		target_lock_mode = "toggle"
@@ -886,6 +892,26 @@ func set_vr_vignette_strength(level: String) -> void:
 		lv = "medium"
 	vr_vignette_strength = lv
 	vr_comfort_vignette = lv != "off"
+
+
+func is_left_handed() -> bool:
+	return left_handed_mode or vr_dominant_hand == "left"
+
+
+func set_left_handed_mode(enabled: bool, emit_change: bool = true) -> void:
+	var target_dom := "left" if enabled else "right"
+	var changed := (left_handed_mode != enabled) or (vr_dominant_hand != target_dom)
+	left_handed_mode = enabled
+	vr_dominant_hand = target_dom
+	if changed and emit_change:
+		handedness_changed.emit(enabled)
+
+
+func set_vr_swap_sticks(enabled: bool, emit_change: bool = true) -> void:
+	var changed := (vr_swap_sticks != enabled)
+	vr_swap_sticks = enabled
+	if changed and emit_change:
+		handedness_changed.emit(is_left_handed())
 
 
 ## Pushes the current settings to the window, viewport and audio, then emits settings_changed.
@@ -959,6 +985,9 @@ func get_settings_dict() -> Dictionary:
 		"vsync_enabled": vsync_enabled,
 		"ui_scale": ui_scale,
 		"trooper_first_person": trooper_first_person,
+		"left_handed_mode": left_handed_mode,
+		"vr_dominant_hand": vr_dominant_hand,
+		"vr_swap_sticks": vr_swap_sticks,
 		"dismemberment_enabled": dismemberment_enabled,
 		"adaptive_music_enabled": adaptive_music_enabled,
 		"vr_hand_collision_enabled": vr_hand_collision_enabled,
@@ -1006,6 +1035,12 @@ func load_settings() -> void:
 	vsync_enabled = bool(d.get("vsync_enabled", vsync_enabled))
 	ui_scale = float(_num(d, "ui_scale", ui_scale))
 	trooper_first_person = bool(d.get("trooper_first_person", trooper_first_person))
+	if d.has("left_handed_mode"):
+		set_left_handed_mode(bool(d.get("left_handed_mode", left_handed_mode)), false)
+	elif d.has("vr_dominant_hand"):
+		set_left_handed_mode(str(d.get("vr_dominant_hand", vr_dominant_hand)) == "left", false)
+	if d.has("vr_swap_sticks"):
+		vr_swap_sticks = bool(d.get("vr_swap_sticks", vr_swap_sticks))
 	dismemberment_enabled = bool(d.get("dismemberment_enabled", dismemberment_enabled))
 	adaptive_music_enabled = bool(d.get("adaptive_music_enabled", adaptive_music_enabled))
 	vr_hand_collision_enabled = bool(d.get("vr_hand_collision_enabled", vr_hand_collision_enabled))
@@ -1081,6 +1116,8 @@ func reset_settings_to_defaults() -> void:
 	vsync_enabled = true
 	ui_scale = 1.0
 	trooper_first_person = false
+	set_left_handed_mode(false, true)
+	set_vr_swap_sticks(false, false)
 	dismemberment_enabled = true
 	adaptive_music_enabled = false
 	vr_hand_collision_enabled = true
@@ -1141,7 +1178,7 @@ func reset_vr_bindings() -> void:
 
 
 func resolve_vr_hand_side(hand_role: String, dom_hand_override: String = "") -> String:
-	var dom := dom_hand_override if (dom_hand_override == "left" or dom_hand_override == "right") else ("left" if vr_dominant_hand == "left" else "right")
+	var dom := dom_hand_override if (dom_hand_override == "left" or dom_hand_override == "right") else ("left" if is_left_handed() else "right")
 	match hand_role:
 		"dominant":
 			return dom
@@ -1154,9 +1191,16 @@ func resolve_vr_hand_side(hand_role: String, dom_hand_override: String = "") -> 
 	return dom
 
 
+func _resolve_effective_vr_hand_side(action_id: String, hand_role: String, dom_hand_override: String = "") -> String:
+	var side := resolve_vr_hand_side(hand_role, dom_hand_override)
+	if vr_swap_sticks and (action_id == "vr_sprint_toggle" or action_id == "vr_crouch_toggle") and (hand_role == "left" or hand_role == "right"):
+		return "right" if side == "left" else "left"
+	return side
+
+
 func matches_vr_button(action_id: String, side: String, btn_name: String, dom_hand_override: String = "") -> bool:
 	var b := get_vr_binding(action_id)
-	var target_side := resolve_vr_hand_side(str(b["hand"]), dom_hand_override)
+	var target_side := _resolve_effective_vr_hand_side(action_id, str(b["hand"]), dom_hand_override)
 	if side != target_side:
 		return false
 	var target_inp := str(b["input"])
@@ -1169,7 +1213,7 @@ func matches_vr_button(action_id: String, side: String, btn_name: String, dom_ha
 
 func get_vr_action_analog(action_id: String, left_c: XRController3D, right_c: XRController3D, dom_hand_override: String = "") -> float:
 	var b := get_vr_binding(action_id)
-	var side := resolve_vr_hand_side(str(b["hand"]), dom_hand_override)
+	var side := _resolve_effective_vr_hand_side(action_id, str(b["hand"]), dom_hand_override)
 	var ctrl := left_c if side == "left" else right_c
 	if ctrl == null or not is_instance_valid(ctrl):
 		return 0.0
@@ -1641,7 +1685,9 @@ func save_profile() -> void:
 	data["vr_locomotion_mode"] = vr_locomotion_mode
 	data["vr_seated_mode"] = vr_seated_mode
 	data["vr_height_offset"] = vr_height_offset
+	data["left_handed_mode"] = left_handed_mode
 	data["vr_dominant_hand"] = vr_dominant_hand
+	data["vr_swap_sticks"] = vr_swap_sticks
 	data["vr_saber_pitch_deg"] = clampf(vr_saber_pitch_deg, -45.0, 45.0)
 	_write_json_atomic(PROFILE_PATH, data)
 
@@ -1700,8 +1746,12 @@ func load_profile() -> void:
 		vr_seated_mode = bool(parsed["vr_seated_mode"])
 	if parsed.has("vr_height_offset"):
 		vr_height_offset = clampf(float(_num(parsed, "vr_height_offset", 0.0)), -0.5, 0.6)
-	if parsed.has("vr_dominant_hand"):
+	if parsed.has("left_handed_mode"):
+		set_left_handed_mode(bool(parsed["left_handed_mode"]), false)
+	elif parsed.has("vr_dominant_hand"):
 		var dh := str(parsed["vr_dominant_hand"])
-		vr_dominant_hand = dh if (dh == "right" or dh == "left") else "right"
+		set_left_handed_mode(dh == "left", false)
+	if parsed.has("vr_swap_sticks"):
+		vr_swap_sticks = bool(parsed["vr_swap_sticks"])
 	if parsed.has("vr_saber_pitch_deg"):
 		vr_saber_pitch_deg = clampf(float(_num(parsed, "vr_saber_pitch_deg", -22.0)), -45.0, 45.0)

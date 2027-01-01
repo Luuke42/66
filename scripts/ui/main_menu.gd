@@ -188,6 +188,8 @@ var _set_chk_vr_hand_col: CheckButton
 var _set_opt_vr_loco: OptionButton
 var _set_opt_vr_vig: OptionButton
 var _set_chk_vr_seated: CheckButton
+var _set_chk_left_handed: CheckButton
+var _set_chk_vr_swap_sticks: CheckButton
 var _set_chk_reduced_shake: CheckButton
 var _set_chk_auto_sprint: CheckButton
 var _controls_rebind_panel: ControlsRebindPanel = null
@@ -1815,6 +1817,26 @@ func _build_settings_modal() -> void:
 	acc_hdr.add_theme_color_override("font_color", COL_ROTS_TITLE)
 	list.add_child(acc_hdr)
 
+	_set_chk_left_handed = CheckButton.new()
+	_set_chk_left_handed.name = "LeftHandedModeToggle"
+	_set_chk_left_handed.text = "Left-Handed Mode (Jedi, Trooper FPV, Camera & VR)"
+	_set_chk_left_handed.toggled.connect(func(on: bool):
+		GameConfig.set_left_handed_mode(on)
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		GameConfig.save_profile())
+	list.add_child(_set_chk_left_handed)
+
+	_set_chk_vr_swap_sticks = CheckButton.new()
+	_set_chk_vr_swap_sticks.name = "VRSwapSticksToggle"
+	_set_chk_vr_swap_sticks.text = "VR Swap Thumbsticks (Right = Move, Left = Turn)"
+	_set_chk_vr_swap_sticks.toggled.connect(func(on: bool):
+		GameConfig.set_vr_swap_sticks(on)
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		GameConfig.save_profile())
+	list.add_child(_set_chk_vr_swap_sticks)
+
 	_set_opt_vr_loco = _add_opt_row(list, "VR Movement Mode", ["Smooth Stick", "Teleport Arc", "Hybrid (Stick + Teleport)"], func(idx: int):
 		GameConfig.vr_locomotion_mode = GameConfig.VR_LOCOMOTION_MODES[clampi(idx, 0, GameConfig.VR_LOCOMOTION_MODES.size() - 1)]
 		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile())
@@ -2040,6 +2062,10 @@ func _refresh_settings_ui() -> void:
 	if is_instance_valid(_set_opt_vr_vig):
 		var vi := GameConfig.VR_VIGNETTE_LEVELS.find(GameConfig.vr_vignette_strength)
 		_set_opt_vr_vig.selected = vi if vi >= 0 else 2
+	if is_instance_valid(_set_chk_left_handed):
+		_set_chk_left_handed.set_pressed_no_signal(GameConfig.is_left_handed())
+	if is_instance_valid(_set_chk_vr_swap_sticks):
+		_set_chk_vr_swap_sticks.set_pressed_no_signal(GameConfig.vr_swap_sticks)
 	if is_instance_valid(_set_chk_vr_seated):
 		_set_chk_vr_seated.set_pressed_no_signal(GameConfig.vr_seated_mode)
 	if is_instance_valid(_set_chk_reduced_shake):

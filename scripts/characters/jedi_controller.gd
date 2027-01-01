@@ -397,6 +397,8 @@ func _ready() -> void:
 	play_first_available(PackedStringArray(["jedi_idle_ready", "jedi_idle"]), 0.0)
 	if has_signal("guard_broken_changed") and not is_connected("guard_broken_changed", _on_guard_broken_changed):
 		connect("guard_broken_changed", _on_guard_broken_changed)
+	if GameConfig != null and GameConfig.has_signal("handedness_changed") and not GameConfig.handedness_changed.is_connected(_on_handedness_changed):
+		GameConfig.handedness_changed.connect(_on_handedness_changed)
 	if ignite_on_spawn and is_inside_tree():
 		get_tree().create_timer(0.35).timeout.connect(_on_spawn_ignite)
 	if _net_online() and is_locally_simulated():
@@ -419,6 +421,21 @@ func set_player_controlled(enabled: bool) -> void:
 		_restore_evade_slowmo_immediate()
 		_clear_wall_run_roll()
 	super.set_player_controlled(enabled)
+	if is_node_ready() and lightsaber != null and is_instance_valid(lightsaber) and vr_rig == null:
+		_mount_lightsaber()
+
+
+func is_desktop_left_handed() -> bool:
+	if not is_player_controlled or vr_rig != null:
+		return false
+	if has_method("is_locally_simulated") and not is_locally_simulated():
+		return false
+	return GameConfig != null and GameConfig.has_method("is_left_handed") and bool(GameConfig.call("is_left_handed"))
+
+
+func _on_handedness_changed(_is_left: bool) -> void:
+	if is_node_ready() and lightsaber != null and is_instance_valid(lightsaber) and vr_rig == null:
+		_mount_lightsaber()
 
 
 func _setup_climb_vault() -> void:
@@ -497,17 +514,20 @@ func _mount_lightsaber() -> void:
 	lightsaber.vr_physical_mode = false
 	if lightsaber.has_method("set_hero_detail_mode"):
 		lightsaber.call("set_hero_detail_mode", false)
-	var hand: BoneAttachment3D = appearance.get_right_hand_attachment() if appearance != null else null
+	var use_left := is_desktop_left_handed()
+	var hand: BoneAttachment3D = null
+	if appearance != null:
+		hand = appearance.get_left_hand_attachment() if use_left else appearance.get_right_hand_attachment()
 	var parent: Node = hand if hand != null else visual_root
 	if lightsaber.get_parent() != parent:
 		if lightsaber.get_parent() != null:
 			lightsaber.get_parent().remove_child(lightsaber)
 		parent.add_child(lightsaber)
 	if hand != null:
-		lightsaber.transform = appearance.get_right_hand_grip_transform()
+		lightsaber.transform = appearance.get_left_hand_grip_transform() if use_left else appearance.get_right_hand_grip_transform()
 	else:
-		# VisualRoot space (glTF): right hand side = -X, forward = +Z.
-		lightsaber.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(70.0)), Vector3(-0.32, 1.0, 0.28))
+		# VisualRoot space (glTF): right hand side = -X, left hand side = +X, forward = +Z.
+		lightsaber.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(70.0)), Vector3(0.32 if use_left else -0.32, 1.0, 0.28))
 
 
 func _on_appearance_changed(_profile: Dictionary) -> void:

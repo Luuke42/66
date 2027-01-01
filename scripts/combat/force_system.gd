@@ -2307,9 +2307,11 @@ func _resolve_tether_palm_origin() -> Dictionary:
 			"pos": off_ctrl.global_position,
 			"fwd": (-off_ctrl.global_basis.z).normalized(),
 		}
+	var use_right_palm := jedi != null and is_instance_valid(jedi) and jedi.has_method("is_desktop_left_handed") and bool(jedi.call("is_desktop_left_handed"))
 	var app_v: Variant = jedi.get("appearance")
-	if is_instance_valid(app_v) and app_v is Node and (app_v as Node).has_method("get_left_hand_attachment"):
-		var lh_v: Variant = (app_v as Node).call("get_left_hand_attachment")
+	var hand_getter := "get_right_hand_attachment" if use_right_palm else "get_left_hand_attachment"
+	if is_instance_valid(app_v) and app_v is Node and (app_v as Node).has_method(hand_getter):
+		var lh_v: Variant = (app_v as Node).call(hand_getter)
 		if is_instance_valid(lh_v) and lh_v is Node3D:
 			var lh := lh_v as Node3D
 			if lh.is_inside_tree():
@@ -2320,7 +2322,7 @@ func _resolve_tether_palm_origin() -> Dictionary:
 	var fwd := jedi.get_facing_direction()
 	var right := fwd.cross(Vector3.UP).normalized()
 	return {
-		"pos": jedi.get_chest_position() + fwd * 0.42 - right * 0.24,
+		"pos": jedi.get_chest_position() + fwd * 0.42 + right * (0.24 if use_right_palm else -0.24),
 		"fwd": jedi.get_aim_direction(),
 	}
 

@@ -80,6 +80,8 @@ var _set_chk_vr_hand_col: CheckButton
 var _set_opt_vr_loco: OptionButton
 var _set_opt_vr_vig: OptionButton
 var _set_chk_vr_seated: CheckButton
+var _set_chk_left_handed: CheckButton
+var _set_chk_vr_swap_sticks: CheckButton
 var _set_chk_reduced_shake: CheckButton
 var _set_chk_auto_sprint: CheckButton
 var _set_chk_auto_shoulder_cover: CheckButton
@@ -101,6 +103,7 @@ var _btn_vr_seated: Button
 var _btn_vr_turn: Button
 var _btn_vr_snap: Button
 var _btn_vr_hand: Button
+var _btn_vr_swap_sticks: Button
 var _btn_vr_vig: Button
 var _sld_vr_height: HSlider
 var _lbl_vr_height: Label
@@ -422,9 +425,15 @@ func _build_pause_card() -> void:
 	_btn_vr_seated.pressed.connect(_on_toggle_vr_seated)
 	vr_list.add_child(_btn_vr_seated)
 
-	_btn_vr_hand = _make_menu_btn("Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper(), COL_CYAN)
+	_btn_vr_hand = _make_menu_btn("Dominant Hand: %s" % ("LEFT" if GameConfig.is_left_handed() else "RIGHT"), COL_CYAN)
+	_btn_vr_hand.name = "VRDominantHandButton"
 	_btn_vr_hand.pressed.connect(_on_toggle_vr_hand)
 	vr_list.add_child(_btn_vr_hand)
+
+	_btn_vr_swap_sticks = _make_menu_btn("VR Sticks: %s" % ("SWAPPED (R-Move)" if GameConfig.vr_swap_sticks else "STANDARD (L-Move)"), COL_CYAN)
+	_btn_vr_swap_sticks.name = "VRSwapSticksButton"
+	_btn_vr_swap_sticks.pressed.connect(_on_toggle_vr_swap_sticks)
+	vr_list.add_child(_btn_vr_swap_sticks)
 
 	var h_row := _add_slider_value_row(vr_list, "Height Offset", -0.40, 0.60, 0.02, func(v: float):
 		GameConfig.vr_height_offset = v
@@ -1193,6 +1202,28 @@ func _build_settings_card() -> void:
 	acc_hdr.add_theme_color_override("font_color", COL_GOLD)
 	list.add_child(acc_hdr)
 
+	_set_chk_left_handed = CheckButton.new()
+	_set_chk_left_handed.name = "LeftHandedModeToggle"
+	_set_chk_left_handed.text = "Left-Handed Mode (Jedi, Trooper FPV, Camera & VR)"
+	_set_chk_left_handed.toggled.connect(func(on: bool):
+		GameConfig.set_left_handed_mode(on)
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		GameConfig.save_profile()
+		_refresh_vr_settings_ui())
+	list.add_child(_set_chk_left_handed)
+
+	_set_chk_vr_swap_sticks = CheckButton.new()
+	_set_chk_vr_swap_sticks.name = "VRSwapSticksToggle"
+	_set_chk_vr_swap_sticks.text = "VR Swap Thumbsticks (Right = Move, Left = Turn)"
+	_set_chk_vr_swap_sticks.toggled.connect(func(on: bool):
+		GameConfig.set_vr_swap_sticks(on)
+		GameConfig.apply_settings()
+		GameConfig.save_settings()
+		GameConfig.save_profile()
+		_refresh_vr_settings_ui())
+	list.add_child(_set_chk_vr_swap_sticks)
+
 	_set_opt_vr_loco = _add_option_row(list, "VR Movement Mode", ["Smooth Stick", "Teleport Arc", "Hybrid (Stick + Teleport)"], func(idx: int):
 		GameConfig.vr_locomotion_mode = GameConfig.VR_LOCOMOTION_MODES[clampi(idx, 0, GameConfig.VR_LOCOMOTION_MODES.size() - 1)]
 		GameConfig.apply_settings(); GameConfig.save_settings(); GameConfig.save_profile(); _refresh_vr_settings_ui())
@@ -1358,6 +1389,10 @@ func _refresh_settings_ui() -> void:
 		_set_sld_vr_haptic.set_value_no_signal(GameConfig.vr_haptic_strength)
 	if is_instance_valid(_set_lbl_vr_haptic):
 		_set_lbl_vr_haptic.text = "%d%%" % int(roundf(GameConfig.vr_haptic_strength * 100.0))
+	if is_instance_valid(_set_chk_left_handed):
+		_set_chk_left_handed.set_pressed_no_signal(GameConfig.is_left_handed())
+	if is_instance_valid(_set_chk_vr_swap_sticks):
+		_set_chk_vr_swap_sticks.set_pressed_no_signal(GameConfig.vr_swap_sticks)
 	if is_instance_valid(_set_chk_vr_seated):
 		_set_chk_vr_seated.set_pressed_no_signal(GameConfig.vr_seated_mode)
 	if is_instance_valid(_set_chk_reduced_shake):
@@ -1377,7 +1412,9 @@ func _refresh_vr_settings_ui() -> void:
 	if is_instance_valid(_btn_vr_snap):
 		_btn_vr_snap.text = "Snap Angle: %d°" % int(roundf(GameConfig.vr_snap_angle_deg))
 	if is_instance_valid(_btn_vr_hand):
-		_btn_vr_hand.text = "Dominant Hand: %s" % GameConfig.vr_dominant_hand.to_upper()
+		_btn_vr_hand.text = "Dominant Hand: %s" % ("LEFT" if GameConfig.is_left_handed() else "RIGHT")
+	if is_instance_valid(_btn_vr_swap_sticks):
+		_btn_vr_swap_sticks.text = "VR Sticks: %s" % ("SWAPPED (R-Move)" if GameConfig.vr_swap_sticks else "STANDARD (L-Move)")
 	if is_instance_valid(_btn_vr_vig):
 		_btn_vr_vig.text = "Comfort Vignette: %s" % GameConfig.vr_vignette_strength.to_upper()
 	if is_instance_valid(_btn_vr_saber_hold):
@@ -1429,9 +1466,21 @@ func _on_cycle_vr_snap_angle() -> void:
 
 
 func _on_toggle_vr_hand() -> void:
-	GameConfig.vr_dominant_hand = "left" if GameConfig.vr_dominant_hand == "right" else "right"
+	GameConfig.set_left_handed_mode(not GameConfig.is_left_handed())
+	GameConfig.apply_settings()
+	GameConfig.save_settings()
 	GameConfig.save_profile()
 	_refresh_vr_settings_ui()
+	_refresh_settings_ui()
+
+
+func _on_toggle_vr_swap_sticks() -> void:
+	GameConfig.set_vr_swap_sticks(not GameConfig.vr_swap_sticks)
+	GameConfig.apply_settings()
+	GameConfig.save_settings()
+	GameConfig.save_profile()
+	_refresh_vr_settings_ui()
+	_refresh_settings_ui()
 
 
 func _on_toggle_vr_vignette() -> void:

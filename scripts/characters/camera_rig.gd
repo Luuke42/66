@@ -130,9 +130,14 @@ func _ready() -> void:
 	process_priority = -10
 	target_body = get_parent() as Node3D
 	_build_nodes()
+	if GameConfig != null and GameConfig.has_method("is_left_handed") and bool(GameConfig.call("is_left_handed")):
+		shoulder_side = -1.0
+		cover_side = -1.0
+	if GameConfig != null and GameConfig.has_signal("handedness_changed") and not GameConfig.handedness_changed.is_connected(_on_handedness_changed):
+		GameConfig.handedness_changed.connect(_on_handedness_changed)
 	_cur_distance = third_person_distance
 	_cur_arm_len = third_person_distance
-	_cur_shoulder = third_person_shoulder
+	_cur_shoulder = third_person_shoulder * shoulder_side
 	_cur_height = follow_height
 	_cur_fov = third_person_fov
 	if is_instance_valid(target_body):
@@ -302,6 +307,15 @@ func set_shoulder_side(side: float) -> void:
 	if not is_equal_approx(shoulder_side, new_side):
 		shoulder_side = new_side
 		shoulder_swapped.emit(shoulder_side)
+
+
+func _on_handedness_changed(is_left: bool) -> void:
+	if not is_instance_valid(target_body):
+		return
+	if target_body.get("is_player_controlled") != true:
+		return
+	cover_side = -1.0 if is_left else 1.0
+	set_shoulder_side(-1.0 if is_left else 1.0)
 
 
 ## Division 2 cover framing & auto-shoulder peek alignment.

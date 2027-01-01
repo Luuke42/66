@@ -396,7 +396,7 @@ func execute_vr_teleport(target_world_pos: Vector3) -> bool:
 		left_hand_collider.reset_to(left_grip_ctrl.global_transform)
 	if is_instance_valid(right_hand_collider) and is_instance_valid(right_grip_ctrl) and right_grip_ctrl.is_inside_tree():
 		right_hand_collider.reset_to(right_grip_ctrl.global_transform)
-	var hand_name: String = "left" if GameConfig.vr_locomotion_mode == "teleport" else "right"
+	var hand_name: String = get_move_hand_name() if GameConfig.vr_locomotion_mode == "teleport" else get_turn_hand_name()
 	XRManager.trigger_haptic(hand_name, 0.42, 0.05, 185.0)
 	AudioManager.play_3d("dodge_roll", target_world_pos + Vector3.UP * 0.4, -12.0, 0.08)
 	return true
@@ -457,15 +457,16 @@ func _tick_vr_teleport(delta: float, space_phys: PhysicsDirectSpaceState3D, excl
 		if _teleport_aiming:
 			_hide_teleport_visuals()
 		return
-	var use_left := (mode == "teleport")
-	var aim_ctrl := left_ctrl if use_left else right_ctrl
+	var use_move_stick := (mode == "teleport")
+	var aim_ctrl := get_move_controller() if use_move_stick else get_turn_controller()
+	var aim_hand_name := get_move_hand_name() if use_move_stick else get_turn_hand_name()
 	if not is_instance_valid(aim_ctrl) or not aim_ctrl.is_inside_tree():
 		if _teleport_aiming:
 			_hide_teleport_visuals()
 		return
 	var stick := aim_ctrl.get_vector2("primary")
-	# In hybrid mode (right stick), require clear forward push without strong left/right turn intent.
-	var want_aim := stick.y >= TELEPORT_AIM_THRESH and (use_left or absf(stick.x) < 0.45)
+	# In hybrid mode (turn stick), require clear forward push without strong left/right turn intent.
+	var want_aim := stick.y >= TELEPORT_AIM_THRESH and (use_move_stick or absf(stick.x) < 0.45)
 	var released := _teleport_aiming and stick.y < TELEPORT_RELEASE_THRESH
 	if want_aim and _teleport_cd <= 0.0:
 		_teleport_aiming = true
@@ -477,7 +478,7 @@ func _tick_vr_teleport(delta: float, space_phys: PhysicsDirectSpaceState3D, excl
 		_teleport_normal = arc["normal"] as Vector3
 		if _teleport_valid != _teleport_prev_valid:
 			_teleport_prev_valid = _teleport_valid
-			XRManager.trigger_haptic("left" if use_left else "right", 0.18 if _teleport_valid else 0.08, 0.025, 160.0)
+			XRManager.trigger_haptic(aim_hand_name, 0.18 if _teleport_valid else 0.08, 0.025, 160.0)
 		_update_teleport_visuals(arc["points"] as PackedVector3Array, _teleport_valid, _teleport_target, _teleport_normal, delta)
 	elif released:
 		var did_valid := _teleport_valid
@@ -524,11 +525,33 @@ static func quantize_analog_byte(val: float) -> int:
 
 
 func get_dominant_hand_name() -> String:
-	return "left" if GameConfig.vr_dominant_hand == "left" else "right"
+	return "left" if GameConfig.is_left_handed() else "right"
 
 
 func get_off_hand_name() -> String:
 	return "right" if get_dominant_hand_name() == "left" else "left"
+
+
+func get_move_hand_name() -> String:
+	return "right" if GameConfig.vr_swap_sticks else "left"
+
+
+func get_turn_hand_name() -> String:
+	return "left" if GameConfig.vr_swap_sticks else "right"
+
+
+func get_move_controller() -> XRController3D:
+	_build_rig()
+	return right_ctrl if GameConfig.vr_swap_sticks else left_ctrl
+
+
+func get_turn_controller() -> XRController3D:
+	_build_rig()
+	return left_ctrl if GameConfig.vr_swap_sticks else right_ctrl
+
+
+func get_wrist_hud_hand_visual() -> VRHandVisual:
+	return get_off_hand_visual()
 
 
 func get_dominant_controller() -> XRController3D:
@@ -716,11 +739,11 @@ func bind_to_character(actor: CharacterBase) -> void:
 	var dom_col: VRPhysicalHandCollider = left_hand_collider if dom_name == "left" else right_hand_collider
 	var off_col: VRPhysicalHandCollider = right_hand_collider if dom_name == "left" else left_hand_collider
 
-	# Dedicated Left Gauntlet Diegetic HUD for BOTH Jedi & Clone Troopers (always on left glove!)
-	if left_hand_vis != null and left_hand_vis.has_method("set_wrist_hud_enabled"):
-		left_hand_vis.set_wrist_hud_enabled(true)
-	if right_hand_vis != null and right_hand_vis.has_method("set_wrist_hud_enabled"):
-		right_hand_vis.set_wrist_hud_enabled(false)
+	# Dedicated Off-Hand Gauntlet Diegetic HUD (left glove for right-handed, right glove for left-handed!)
+	if off_vis != null and off_vis.has_method("set_wrist_hud_enabled"):
+		off_vis.set_wrist_hud_enabled(true)
+	if dom_vis != null and dom_vis.has_method("set_wrist_hud_enabled"):
+		dom_vis.set_wrist_hud_enabled(false)
 
 	if actor.has_signal("damage_taken_from") and not actor.damage_taken_from.is_connected(_on_bound_character_damaged):
 		actor.damage_taken_from.connect(_on_bound_character_damaged)
@@ -759,7 +782,7 @@ func bind_to_character(actor: CharacterBase) -> void:
 		wall_cover_handler = VRWallCoverHandler.new()
 		wall_cover_handler.name = "VRWallCoverHandler"
 		add_child(wall_cover_handler)
-		wall_cover_handler.setup(tc, off_grip, xr_camera, xr_origin, off_name, off_vis, left_ctrl)
+		wall_cover_handler.setup(tc, off_grip, xr_camera, xr_origin, off_name, off_vis, get_move_controller())
 		wall_cover_handler.physical_grab_handler = physical_grab_handler
 		physical_grab_handler.wall_cover_handler = wall_cover_handler
 		blaster_vraf_handler = VRBlasterVRAFHandler.new()
@@ -854,9 +877,10 @@ func _on_bound_character_damaged(source_pos: Vector3, amount: float) -> void:
 func get_move_input_world() -> Vector3:
 	if GameConfig.vr_locomotion_mode == "teleport":
 		return Vector3.ZERO
-	if not is_instance_valid(left_ctrl):
+	var move_ctrl := get_move_controller()
+	if not is_instance_valid(move_ctrl):
 		return Vector3.ZERO
-	var stick: Vector2 = left_ctrl.get_vector2("primary")
+	var stick: Vector2 = move_ctrl.get_vector2("primary")
 	if stick.length_squared() < 0.01:
 		return Vector3.ZERO
 	var use_hand_orient: bool = ("vr_move_orientation" in GameConfig) and str(GameConfig.get("vr_move_orientation")) == "off_controller"
@@ -956,6 +980,8 @@ func _process(delta: float) -> void:
 	if get_dominant_hand_name() != _last_dom_hand:
 		bind_to_character(bound_character)
 		return
+	if wall_cover_handler != null and is_instance_valid(wall_cover_handler):
+		wall_cover_handler._loco_ctrl = get_move_controller()
 	var safe_dt: float = clampf(delta, 0.0, 0.05)
 	if _blink_timer > 0.0:
 		_blink_timer = maxf(0.0, _blink_timer - safe_dt)
@@ -964,8 +990,9 @@ func _process(delta: float) -> void:
 	# Frame-rate smooth turning (delta-clamped, zero physics-tick judder!) — suppressed during Hybrid teleport aim.
 	_is_smooth_turning = false
 	if not get_tree().paused and not _input_blocked() and not _teleport_aiming and GameConfig.vr_turn_mode == "smooth":
-		if is_instance_valid(right_ctrl) and right_ctrl.is_inside_tree():
-			var turn_vec: Vector2 = right_ctrl.get_vector2("primary")
+		var turn_ctrl := get_turn_controller()
+		if is_instance_valid(turn_ctrl) and turn_ctrl.is_inside_tree():
+			var turn_vec: Vector2 = turn_ctrl.get_vector2("primary")
 			var ax: float = absf(turn_vec.x)
 			if ax > 0.15:
 				var curved: float = signf(turn_vec.x) * pow(clampf((ax - 0.15) / 0.85, 0.0, 1.0), 1.25)
@@ -1079,7 +1106,8 @@ func _physics_process(delta: float) -> void:
 	_tick_vr_teleport(delta, space_phys, excl_rids)
 
 	_snap_cd = maxf(0.0, _snap_cd - delta)
-	var turn_vec: Vector2 = right_ctrl.get_vector2("primary") if is_instance_valid(right_ctrl) else Vector2.ZERO
+	var snap_turn_ctrl := get_turn_controller()
+	var turn_vec: Vector2 = snap_turn_ctrl.get_vector2("primary") if is_instance_valid(snap_turn_ctrl) else Vector2.ZERO
 	var turning: bool = _is_smooth_turning
 	if GameConfig.vr_turn_mode != "smooth" and not _teleport_aiming:
 		if absf(turn_vec.x) < SNAP_REARM_THRESH:
@@ -1473,16 +1501,17 @@ func _update_hands_and_hud(delta: float = 0.016) -> void:
 	elif MatchManager != null and MatchManager.match_active:
 		match_jedi_alive = MatchManager.jedi_alive
 		match_trooper_prog = clampf(float(MatchManager.trooper_kills) / maxf(1.0, float(MatchManager.kill_target)), 0.0, 1.0)
-	if is_instance_valid(left_hand_vis):
-		left_hand_vis.update_wrist_hud(
+	var hud_vis: VRHandVisual = off_vis
+	if is_instance_valid(hud_vis):
+		hud_vis.update_wrist_hud(
 			hp_ratio, frc_ratio, is_jedi, cov_on, fl_on, g_ready, s_ready,
 			push_charge, match_jedi_alive, match_trooper_prog,
 			posture_ratio, guard_broken, armor_ratio, armor_plates, radar_vec,
 			g_ratio, s_ratio, dojo_stage_num, dojo_rem_num
 		)
 		var target_alpha: float = 1.0
-		if XRManager.is_vr_active() and is_instance_valid(xr_camera) and xr_camera.is_inside_tree() and left_hand_vis.is_inside_tree():
-			var wxf: Transform3D = left_hand_vis.get_wrist_hud_world_transform()
+		if XRManager.is_vr_active() and is_instance_valid(xr_camera) and xr_camera.is_inside_tree() and hud_vis.is_inside_tree():
+			var wxf: Transform3D = hud_vis.get_wrist_hud_world_transform()
 			var to_w: Vector3 = wxf.origin - xr_camera.global_position
 			var dist_w: float = to_w.length()
 			if dist_w > 0.02:
@@ -1490,10 +1519,10 @@ func _update_hands_and_hud(delta: float = 0.016) -> void:
 				var look_dot: float = (-xr_camera.global_basis.z).dot(to_w_n)
 				var face_dot: float = wxf.basis.z.normalized().dot(-to_w_n)
 				var gaze_k: float = smoothstep(0.42, 0.80, look_dot) * smoothstep(0.10, 0.62, face_dot) * (1.0 - smoothstep(0.55, 1.15, dist_w))
-				# Always legible on left gauntlet (0.46 idle -> 1.00 full holographic focus on glance!)
+				# Always legible on off-hand gauntlet (0.46 idle -> 1.00 full holographic focus on glance!)
 				target_alpha = lerpf(0.46, 1.0, clampf(gaze_k, 0.0, 1.0))
 		_wrist_hud_vis_smooth = lerpf(_wrist_hud_vis_smooth, target_alpha, 1.0 - exp(-12.0 * maxf(delta, 0.004)))
-		left_hand_vis.set_wrist_hud_visibility(_wrist_hud_vis_smooth)
+		hud_vis.set_wrist_hud_visibility(_wrist_hud_vis_smooth)
 
 
 func _compute_vr_trooper_jedi_radar() -> Vector3:

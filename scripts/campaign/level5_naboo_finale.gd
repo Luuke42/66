@@ -1721,15 +1721,19 @@ func _attach_mace_offhand_saber_to_player() -> void:
 					off_vis.call("set_grip_pose", 0.92, 0.2, true, true)
 			return
 
-	# Non-VR: mount directly onto the player Jedi's LeftHand BoneAttachment3D!
+	# Non-VR: mount Mace's purple off-hand saber onto the player Jedi's FREE off-hand
+	# (LeftHand for right-handed Jedi, RightHand for left-handed Jedi so both sabers never stack!).
 	var jc := _player_node as JediController
-	var left_hand: BoneAttachment3D = jc.appearance.get_left_hand_attachment() if (jc != null and jc.appearance != null) else null
-	if left_hand != null:
-		left_hand.add_child(_off_hand_saber)
-		_off_hand_saber.transform = jc.appearance.get_left_hand_grip_transform()
+	var use_right_offhand := jc != null and jc.has_method("is_desktop_left_handed") and bool(jc.call("is_desktop_left_handed"))
+	var off_hand: BoneAttachment3D = null
+	if jc != null and jc.appearance != null:
+		off_hand = jc.appearance.get_right_hand_attachment() if use_right_offhand else jc.appearance.get_left_hand_attachment()
+	if off_hand != null:
+		off_hand.add_child(_off_hand_saber)
+		_off_hand_saber.transform = jc.appearance.get_right_hand_grip_transform() if use_right_offhand else jc.appearance.get_left_hand_grip_transform()
 	elif jc != null and jc.visual_root != null:
 		jc.visual_root.add_child(_off_hand_saber)
-		_off_hand_saber.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(70.0)), Vector3(0.32, 1.0, 0.28))
+		_off_hand_saber.transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(70.0)), Vector3(-0.32 if use_right_offhand else 0.32, 1.0, 0.28))
 	else:
 		_player_node.add_child(_off_hand_saber)
 	_off_hand_saber.vr_physical_mode = false

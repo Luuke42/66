@@ -112,6 +112,10 @@ var _hit_react_resolved: bool = false
 var _pending_bone_deltas: Dictionary = {}
 var _topo_upper_bones: PackedInt32Array = PackedInt32Array()
 var _last_flush_call_count: int = 0
+var _mirror_partner: Dictionary = {}
+var _mirror_center_set: Dictionary = {}
+var _mirror_topo_order: PackedInt32Array = PackedInt32Array()
+var _last_left_handed_mirrored: bool = false
 
 # v1.30.0 A3 — Organic Chest/Shoulder Breathing
 var _breath_phase: float = 0.0
@@ -707,6 +711,115 @@ func _cache_bones(skel: Skeleton3D) -> void:
 		if bi >= 0 and not ordered.has(bi):
 			ordered.append(bi)
 	_topo_upper_bones = ordered
+	_build_mirror_tables(skel)
+
+
+func _build_mirror_tables(skel: Skeleton3D) -> void:
+	_mirror_partner.clear()
+	_mirror_center_set.clear()
+	var center_names := ["Hips", "Spine", "Spine1", "Spine2", "Neck", "Head"]
+	for cn in center_names:
+		var ci := skel.find_bone(cn)
+		if ci >= 0:
+			_mirror_center_set[ci] = true
+	var bc := skel.get_bone_count()
+	for i in bc:
+		var bn := skel.get_bone_name(i)
+		var low := bn.to_lower()
+		if low.contains("robe") or low.contains("cloth") or low.contains("skirt") or low.contains("cape") or low.contains("lekku") or low.contains("braid"):
+			continue
+		if bn.begins_with("Left"):
+			var counterpart := "Right" + bn.substr(4)
+			var ri := skel.find_bone(counterpart)
+			if ri >= 0 and ri != i:
+				_mirror_partner[i] = ri
+				_mirror_partner[ri] = i
+	# Build strict parent-before-child topological order across all center + mirrored paired bones
+	var include_set: Dictionary = {}
+	for k in _mirror_center_set.keys():
+		include_set[int(k)] = true
+	for k in _mirror_partner.keys():
+		include_set[int(k)] = true
+	var depth_buckets: Dictionary = {}
+	var max_depth := 0
+	for k in include_set.keys():
+		var idx := int(k)
+		var d := 0
+		var cur := skel.get_bone_parent(idx)
+		var guard := 0
+		while cur >= 0 and guard < 64:
+			d += 1
+			cur = skel.get_bone_parent(cur)
+			guard += 1
+		max_depth = maxi(max_depth, d)
+		if not depth_buckets.has(d):
+			depth_buckets[d] = []
+		(depth_buckets[d] as Array).append(idx)
+	var topo := PackedInt32Array()
+	for d in range(max_depth + 1):
+		if depth_buckets.has(d):
+			for bi in (depth_buckets[d] as Array):
+				topo.append(int(bi))
+	_mirror_topo_order = topo
+
+
+func _is_owner_left_handed_jedi() -> bool:
+	if owner_body == null or not is_instance_valid(owner_body):
+		return false
+	if owner_body.has_method("is_desktop_left_handed"):
+		return bool(owner_body.call("is_desktop_left_handed"))
+	return false
+
+
+func is_left_handed_pose_mirrored() -> bool:
+	return _last_left_handed_mirrored
+
+
+static func mirror_quat_x(q: Quaternion) -> Quaternion:
+	return Quaternion(q.x, -q.y, -q.z, q.w).normalized()
+
+
+## Exact X-plane (sagittal) skeleton pose mirror for Left-Handed Desktop Player Jedi (v3.2.0):
+## Reflects every animated humanoid bone rotation from rest via M_x * d * M_x and swaps Left<->Right
+## chains (shoulders, arms, forearms, hands, all 15 finger phalanges & legs) while keeping det=+1
+## and leaving cloth/robe bones strictly for RobeClothModifier downstream.
+func _apply_left_handed_pose_mirror(skel: Skeleton3D) -> void:
+	if _mirror_topo_order.is_empty():
+		return
+	var delta_skel: Dictionary = {}
+	var rest_g: Dictionary = {}
+	for bi in _mirror_topo_order:
+		var og := skel.get_bone_global_pose(bi).basis.orthonormalized().get_rotation_quaternion()
+		var rg := skel.get_bone_global_rest(bi).basis.orthonormalized().get_rotation_quaternion()
+		rest_g[bi] = rg
+		delta_skel[bi] = (og * rg.inverse()).normalized()
+	var new_g: Dictionary = {}
+	for bi in _mirror_topo_order:
+		var rg_i: Quaternion = rest_g[bi] as Quaternion
+		var src_delta: Quaternion
+		if _mirror_partner.has(bi):
+			var partner := int(_mirror_partner[bi])
+			src_delta = delta_skel.get(partner, Quaternion.IDENTITY) as Quaternion
+		else:
+			src_delta = delta_skel.get(bi, Quaternion.IDENTITY) as Quaternion
+		var mir_d := mirror_quat_x(src_delta)
+		new_g[bi] = (mir_d * rg_i).normalized()
+	for bi in _mirror_topo_order:
+		var parent_idx := skel.get_bone_parent(bi)
+		var parent_q: Quaternion = Quaternion.IDENTITY
+		if parent_idx >= 0:
+			if new_g.has(parent_idx):
+				parent_q = new_g[parent_idx] as Quaternion
+			else:
+				parent_q = skel.get_bone_global_pose(parent_idx).basis.orthonormalized().get_rotation_quaternion()
+		var local_q := (parent_q.inverse() * (new_g[bi] as Quaternion)).normalized()
+		if local_q.is_finite():
+			skel.set_bone_pose_rotation(bi, local_q)
+	if _hips_idx >= 0:
+		var rest_hp := skel.get_bone_rest(_hips_idx).origin
+		var cur_hp := skel.get_bone_pose_position(_hips_idx)
+		skel.set_bone_pose_position(_hips_idx, Vector3(rest_hp.x - (cur_hp.x - rest_hp.x), cur_hp.y, cur_hp.z))
+		skel.force_update_bone_child_transform(_hips_idx)
 
 
 func _sync_owner_tactical_state() -> void:
@@ -781,6 +894,9 @@ func _process_modification_with_delta(delta: float) -> void:
 		if owner_body.get("is_dead") == true or (owner_body.has_method("is_ragdoll_active") and owner_body.call("is_ragdoll_active") == true):
 			return
 	_cache_bones(skel)
+	_last_left_handed_mirrored = _is_owner_left_handed_jedi()
+	if _last_left_handed_mirrored:
+		_apply_left_handed_pose_mirror(skel)
 	_sync_owner_tactical_state()
 	var dt := clampf(delta, 0.0, 0.05)
 	var k_fast := 1.0 - exp(-13.0 * dt) if dt > 0.0 else 1.0
@@ -1066,17 +1182,18 @@ func _process_modification_with_delta(delta: float) -> void:
 func _apply_lightsaber_form_stance(skel: Skeleton3D, form: String, w: float) -> void:
 	# Apply canon Lightsaber Form personality coherently via Spine1/Spine2 torso posture so BOTH hands
 	# stay 100% locked onto the lightsaber hilt (zero divergent LeftArm/RightArm Euler drift!).
+	var hs := -1.0 if _last_left_handed_mirrored else 1.0
 	match form:
 		"soresu":
 			# Form III Soresu (Obi-Wan / Plo Koon): poised 3/4 side-angled defensive profile & calm chest lift
 			if _spine1_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-0.02 * w, -0.08 * w, 0.0)))
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-0.02 * w, -0.08 * w * hs, 0.0)))
 			if _spine2_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-0.02 * w, -0.10 * w, 0.0)))
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(-0.02 * w, -0.10 * w * hs, 0.0)))
 		"djem_so":
 			# Form V Djem So (Anakin / Vader): squared assertive forward power posture
 			if _spine1_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.07 * w, 0.09 * w, 0.0)))
+				_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(0.07 * w, 0.09 * w * hs, 0.0)))
 			if _spine2_idx >= 0:
 				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.04 * w, 0.05 * w, 0.0)))
 		"ataru":
@@ -1297,22 +1414,26 @@ func _update_wall_touch_probe(skel: Skeleton3D, dt: float) -> void:
 						var right_dir := -left_dir
 						var best_dist := 99.0
 						var best_side := 0
-						# Probe LEFT wall (+1)
-						_wall_ray_q.from = chest
-						_wall_ray_q.to = chest + left_dir * 0.64
-						var hit_l := world.direct_space_state.intersect_ray(_wall_ray_q)
-						if not hit_l.is_empty():
-							var dl := chest.distance_to(hit_l["position"] as Vector3)
-							if dl < best_dist:
-								best_dist = dl
-								best_side = 1
-						# Probe RIGHT wall (-1), skipping when Jedi carries an ignited lightsaber in RightHand
-						var saber_in_right := false
+						# Skip wall touch on whichever hand carries an ignited lightsaber!
+						var saber_ignited := false
 						var ls_v: Variant = owner_body.get("lightsaber")
 						if is_instance_valid(ls_v) and ls_v is Object:
 							var ls_obj: Object = ls_v as Object
 							if ls_obj.get("is_ignited") == true and not (ls_obj.has_method("is_thrown") and ls_obj.call("is_thrown") == true):
-								saber_in_right = true
+								saber_ignited = true
+						var saber_in_left := saber_ignited and _last_left_handed_mirrored
+						var saber_in_right := saber_ignited and not _last_left_handed_mirrored
+						# Probe LEFT wall (+1)
+						if not saber_in_left:
+							_wall_ray_q.from = chest
+							_wall_ray_q.to = chest + left_dir * 0.64
+							var hit_l := world.direct_space_state.intersect_ray(_wall_ray_q)
+							if not hit_l.is_empty():
+								var dl := chest.distance_to(hit_l["position"] as Vector3)
+								if dl < best_dist:
+									best_dist = dl
+									best_side = 1
+						# Probe RIGHT wall (-1)
 						if not saber_in_right:
 							_wall_ray_q.from = chest
 							_wall_ray_q.to = chest + right_dir * 0.64
@@ -1439,12 +1560,15 @@ func _apply_saber_holster_reach(skel: Skeleton3D) -> void:
 	var prog := 1.0 - clampf(_holster_reach_t / maxf(_holster_reach_dur, 0.01), 0.0, 1.0)
 	var arc := sin(prog * PI)
 	var cross_dir := 1.0 if _holster_is_drawing else 0.92
+	var hs := -1.0 if _last_left_handed_mirrored else 1.0
+	var arm_idx := _l_arm_idx if _last_left_handed_mirrored else _r_arm_idx
+	var fore_idx := _l_forearm_idx if _last_left_handed_mirrored else _r_forearm_idx
 	if _spine2_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.08 * arc, 0.22 * arc * cross_dir, 0.0)))
-	if _r_arm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.44 * arc, 0.62 * arc * cross_dir, 0.24 * arc)))
-	if _r_forearm_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.56 * arc, 0.30 * arc, 0.0)))
+		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.08 * arc, 0.22 * arc * cross_dir * hs, 0.0)))
+	if arm_idx >= 0:
+		_apply_skel_space_delta_rot(skel, arm_idx, _euler_to_quat(Vector3(-0.44 * arc, 0.62 * arc * cross_dir * hs, 0.24 * arc * hs)))
+	if fore_idx >= 0:
+		_apply_skel_space_delta_rot(skel, fore_idx, _euler_to_quat(Vector3(-0.56 * arc, 0.30 * arc * hs, 0.0)))
 
 
 func _apply_saber_flourish(skel: Skeleton3D) -> void:
@@ -1452,31 +1576,34 @@ func _apply_saber_flourish(skel: Skeleton3D) -> void:
 	var env := sin(p * PI)
 	var spin := sin(p * TAU * 1.5) * env
 	var lift := sin(p * PI) * env
+	var hs := -1.0 if _last_left_handed_mirrored else 1.0
+	var arm_idx := _l_arm_idx if _last_left_handed_mirrored else _r_arm_idx
+	var fore_idx := _l_forearm_idx if _last_left_handed_mirrored else _r_forearm_idx
 	match _flourish_form:
 		"djem_so":
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.34 * lift, -0.26 * spin, -0.30 * env)))
-			if _r_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.28 * lift, 0.45 * spin, 0.55 * spin)))
+			if arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, arm_idx, _euler_to_quat(Vector3(-0.34 * lift, -0.26 * spin * hs, -0.30 * env * hs)))
+			if fore_idx >= 0:
+				_apply_skel_space_delta_rot(skel, fore_idx, _euler_to_quat(Vector3(-0.28 * lift, 0.45 * spin * hs, 0.55 * spin * hs)))
 		"ataru":
 			var fast_twirl := sin(p * TAU * 2.5) * env
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.22 * lift, 0.34 * fast_twirl, -0.36 * lift)))
-			if _r_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.32 * lift, 0.62 * fast_twirl, 0.42 * fast_twirl)))
+			if arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, arm_idx, _euler_to_quat(Vector3(-0.22 * lift, 0.34 * fast_twirl * hs, -0.36 * lift * hs)))
+			if fore_idx >= 0:
+				_apply_skel_space_delta_rot(skel, fore_idx, _euler_to_quat(Vector3(-0.32 * lift, 0.62 * fast_twirl * hs, 0.42 * fast_twirl * hs)))
 		"niman":
 			if _spine2_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.0, 0.14 * spin, 0.0)))
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.28 * lift, 0.24 * spin, -0.20 * env)))
-			if _r_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.36 * lift, -0.44 * spin, 0.48 * spin)))
+				_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(0.0, 0.14 * spin * hs, 0.0)))
+			if arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, arm_idx, _euler_to_quat(Vector3(-0.28 * lift, 0.24 * spin * hs, -0.20 * env * hs)))
+			if fore_idx >= 0:
+				_apply_skel_space_delta_rot(skel, fore_idx, _euler_to_quat(Vector3(-0.36 * lift, -0.44 * spin * hs, 0.48 * spin * hs)))
 		_:
 			# Soresu Form III: poised protective figure-8 flourish
-			if _r_arm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_arm_idx, _euler_to_quat(Vector3(-0.30 * lift, 0.28 * spin, -0.24 * env)))
-			if _r_forearm_idx >= 0:
-				_apply_skel_space_delta_rot(skel, _r_forearm_idx, _euler_to_quat(Vector3(-0.34 * lift, 0.52 * spin, -0.38 * spin)))
+			if arm_idx >= 0:
+				_apply_skel_space_delta_rot(skel, arm_idx, _euler_to_quat(Vector3(-0.30 * lift, 0.28 * spin * hs, -0.24 * env * hs)))
+			if fore_idx >= 0:
+				_apply_skel_space_delta_rot(skel, fore_idx, _euler_to_quat(Vector3(-0.34 * lift, 0.52 * spin * hs, -0.38 * spin * hs)))
 
 
 func _apply_weapon_swap_reach(skel: Skeleton3D) -> void:

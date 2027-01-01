@@ -4276,6 +4276,7 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 	if is_first_person and _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig):
 		fpv_cam = camera_rig.camera
 	var in_fpv_view := fpv_cam != null and fpv_cam.is_inside_tree()
+	var fpv_lh_sign: float = -1.0 if (in_fpv_view and is_desktop_left_handed()) else 1.0
 	if in_fpv_view:
 		_ensure_fpv_hands()
 		var cx := fpv_cam.global_transform.orthonormalized()
@@ -4314,24 +4315,25 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		)
 
 		var hip_off := FPV_PISTOL_HIP_OFFSET if pistol else FPV_HIP_OFFSET
+		hip_off.x *= fpv_lh_sign
 		var ads_off := FPV_PISTOL_ADS_OFFSET if pistol else FPV_ADS_OFFSET
 		var local_off := hip_off.lerp(ads_off, _fpv_ads_blend)
 		local_off += Vector3(_fpv_sway.x, _fpv_sway.y + _fpv_land_bob, 0.0) + bob_off
-		# Sprint cant across chest + roll/vault tuck
+		# Sprint cant across chest + roll/vault tuck (mirrored cleanly in Left-Handed Mode)
 		if _fpv_sprint_blend > 0.001:
-			var sp_shift := Vector3(-0.045, -0.045, 0.02) if pistol else Vector3(-0.075, -0.055, 0.03)
+			var sp_shift := Vector3(-0.045 * fpv_lh_sign, -0.045, 0.02) if pistol else Vector3(-0.075 * fpv_lh_sign, -0.055, 0.03)
 			local_off += sp_shift * _fpv_sprint_blend
 		if _fpv_roll_tuck > 0.001:
 			local_off += Vector3(0.0, -0.18, 0.08) * _fpv_roll_tuck
 
 		var local_rot := Basis.IDENTITY
 		if _fpv_sprint_blend > 0.001:
-			var sp_yaw := deg_to_rad(18.0 if pistol else 26.0) * _fpv_sprint_blend
+			var sp_yaw := deg_to_rad(18.0 if pistol else 26.0) * _fpv_sprint_blend * fpv_lh_sign
 			var sp_pitch := deg_to_rad(-16.0 if pistol else -14.0) * _fpv_sprint_blend
-			var sp_roll := deg_to_rad(12.0 if pistol else 16.0) * _fpv_sprint_blend
+			var sp_roll := deg_to_rad(12.0 if pistol else 16.0) * _fpv_sprint_blend * fpv_lh_sign
 			local_rot = local_rot * Basis.from_euler(Vector3(sp_pitch, sp_yaw, sp_roll))
 		if _fpv_roll_tuck > 0.001:
-			local_rot = local_rot * Basis.from_euler(Vector3(-0.55 * _fpv_roll_tuck, 0.0, 0.25 * _fpv_roll_tuck))
+			local_rot = local_rot * Basis.from_euler(Vector3(-0.55 * _fpv_roll_tuck, 0.0, 0.25 * _fpv_roll_tuck * fpv_lh_sign))
 		# Subtle sway tilt
 		local_rot = local_rot * Basis.from_euler(Vector3(_fpv_sway.y * 1.4, -_fpv_sway.x * 1.8, -_fpv_sway.x * 2.2))
 
@@ -4424,16 +4426,16 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 	if _overheat_anim_blend > 0.001:
 		var ob := _overheat_anim_blend
 		var tremble := sin(_overheat_anim_time * 38.0) * 0.0016 * ob if is_overheated_now else 0.0
-		var roll_deg := (21.0 if in_fpv_view else 13.0) * ob
+		var roll_deg := (21.0 if in_fpv_view else 13.0) * ob * fpv_lh_sign
 		var pitch_deg := (6.5 if in_fpv_view else 4.0) * ob
-		var yaw_deg := (8.0 if in_fpv_view else 4.0) * ob
-		pos += basis.x * (tremble - (0.018 if in_fpv_view else 0.0) * ob) + basis.y * ((-0.024 if in_fpv_view else -0.014) * ob) + basis.z * ((0.024 if in_fpv_view else 0.012) * ob)
+		var yaw_deg := (8.0 if in_fpv_view else 4.0) * ob * fpv_lh_sign
+		pos += basis.x * (tremble - (0.018 if in_fpv_view else 0.0) * ob * fpv_lh_sign) + basis.y * ((-0.024 if in_fpv_view else -0.014) * ob) + basis.z * ((0.024 if in_fpv_view else 0.012) * ob)
 		basis = (basis * Basis.from_euler(Vector3(deg_to_rad(pitch_deg), deg_to_rad(yaw_deg), deg_to_rad(roll_deg)))).orthonormalized()
 	if _vent_slap_t > 0.0:
 		var su := 1.0 - clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0)
 		var bump := pow(sin(su * PI), 1.35)
-		pos += basis.y * (-0.022 * bump) + basis.x * (0.014 * bump)
-		basis = (basis * Basis.from_euler(Vector3(deg_to_rad(-6.5 * bump), deg_to_rad(-3.0 * bump), deg_to_rad(-9.5 * bump)))).orthonormalized()
+		pos += basis.y * (-0.022 * bump) + basis.x * (0.014 * bump * fpv_lh_sign)
+		basis = (basis * Basis.from_euler(Vector3(deg_to_rad(-6.5 * bump), deg_to_rad(-3.0 * bump * fpv_lh_sign), deg_to_rad(-9.5 * bump * fpv_lh_sign)))).orthonormalized()
 	if _vent_jam_t > 0.0:
 		var ju := 1.0 - clampf(_vent_jam_t / VENT_JAM_DURATION, 0.0, 1.0)
 		var shudder := sin(ju * PI * 4.5) * (1.0 - ju)
@@ -4453,50 +4455,63 @@ func _update_weapon_pose(delta: float = -1.0, from_modifier: bool = false) -> vo
 		_update_fpv_hands(pistol)
 
 
+func is_desktop_left_handed() -> bool:
+	if not is_player_controlled or vr_rig != null:
+		return false
+	if not _has_local_input():
+		return false
+	return GameConfig != null and GameConfig.has_method("is_left_handed") and bool(GameConfig.call("is_left_handed"))
+
+
 func _update_fpv_hands(pistol: bool) -> void:
 	if _fpv_hands_root == null or not is_instance_valid(_fpv_hands_root):
 		return
 	_fpv_hands_root.visible = not is_dead
 	if not _fpv_hands_root.visible:
 		return
+	var is_lh := is_desktop_left_handed()
+	var s := -1.0 if is_lh else 1.0
+	var grip_hand: VRHandVisual = _fpv_hand_l if is_lh else _fpv_hand_r
+	var off_hand: VRHandVisual = _fpv_hand_r if is_lh else _fpv_hand_l
 	var slap_k := pow(sin((1.0 - clampf(_vent_slap_t / VENT_SLAP_DURATION, 0.0, 1.0)) * PI), 1.35) if _vent_slap_t > 0.0 else 0.0
-	if _fpv_hand_r != null and is_instance_valid(_fpv_hand_r):
+	if grip_hand != null and is_instance_valid(grip_hand):
 		# Exact identity-calibrated grip seating (matches build_vr_hands.py OpenXR grip centerline)
 		# so fingers wrap cleanly around the DC-15S / DC-17 grip with trigger finger inside the guard.
-		_fpv_hand_r.position = Vector3(0.002, 0.004, 0.004) if pistol else Vector3(0.002, -0.002, 0.004)
-		_fpv_hand_r.rotation_degrees = Vector3(4.0, 0.0, 0.0) if pistol else Vector3(2.0, 0.0, 0.0)
-		_fpv_hand_r.set_fpv_pose_mode("pistol_grip")
-		_fpv_hand_r.set_grip_pose(0.96, 0.92 if _want_fire else 0.16, true)
-	if _fpv_hand_l != null and is_instance_valid(_fpv_hand_l):
+		grip_hand.visible = true
+		grip_hand.position = Vector3(0.002 * s, 0.004, 0.004) if pistol else Vector3(0.002 * s, -0.002, 0.004)
+		grip_hand.rotation_degrees = Vector3(4.0, 0.0, 0.0) if pistol else Vector3(2.0, 0.0, 0.0)
+		grip_hand.set_fpv_pose_mode("pistol_grip")
+		grip_hand.set_grip_pose(0.96, 0.92 if _want_fire else 0.16, true)
+	if off_hand != null and is_instance_valid(off_hand):
 		if pistol:
 			var vent_k := clampf(maxf(_overheat_anim_blend, slap_k), 0.0, 1.0)
-			_fpv_hand_l.visible = vent_k > 0.03
-			if _fpv_hand_l.visible:
-				var rest_p := Vector3(-0.18, -0.26, 0.02)
-				var hover_p := Vector3(-0.056, 0.028, -0.072)
-				var tap_p := Vector3(-0.022, 0.038, -0.072)
+			off_hand.visible = vent_k > 0.03
+			if off_hand.visible:
+				var rest_p := Vector3(-0.18 * s, -0.26, 0.02)
+				var hover_p := Vector3(-0.056 * s, 0.028, -0.072)
+				var tap_p := Vector3(-0.022 * s, 0.038, -0.072)
 				var p_l := rest_p.lerp(hover_p, vent_k).lerp(tap_p, slap_k)
-				_fpv_hand_l.position = p_l
-				_fpv_hand_l.rotation_degrees = Vector3(22.0, -34.0, -24.0)
-				_fpv_hand_l.set_fpv_pose_mode("vent_open")
-				_fpv_hand_l.set_grip_pose(lerpf(0.28, 0.72, slap_k), 0.25, false)
+				off_hand.position = p_l
+				off_hand.rotation_degrees = Vector3(22.0, -34.0 * s, -24.0 * s)
+				off_hand.set_fpv_pose_mode("vent_open")
+				off_hand.set_grip_pose(lerpf(0.28, 0.72, slap_k), 0.25, false)
 		else:
-			_fpv_hand_l.visible = true
-			# Forend cradle extends smoothly from bottom-left up beneath the DC-15S handguard with open C-grip.
+			off_hand.visible = true
+			# Forend cradle extends smoothly from bottom-off-side up beneath the DC-15S handguard with open C-grip.
 			var ads_drop := Vector3(0.0, -0.012, 0.012) * _fpv_ads_blend
-			var fore_p := Vector3(-0.008, 0.024, -0.228) + ads_drop
-			var fore_r := Vector3(14.0, -20.0, -76.0)
-			var vent_p := Vector3(-0.058, 0.042, -0.140)
-			var vent_r := Vector3(18.0, -34.0, -24.0)
-			var slap_p := Vector3(-0.022, 0.050, -0.140)
+			var fore_p := Vector3(-0.008 * s, 0.024, -0.228) + ads_drop
+			var fore_r := Vector3(14.0, -20.0 * s, -76.0 * s)
+			var vent_p := Vector3(-0.058 * s, 0.042, -0.140)
+			var vent_r := Vector3(18.0, -34.0 * s, -24.0 * s)
+			var slap_p := Vector3(-0.022 * s, 0.050, -0.140)
 			var k_v := _overheat_anim_blend
 			var base_p := fore_p.lerp(vent_p, k_v)
-			_fpv_hand_l.position = base_p.lerp(slap_p, slap_k)
-			_fpv_hand_l.rotation_degrees = fore_r.lerp(vent_r, maxf(k_v, slap_k))
+			off_hand.position = base_p.lerp(slap_p, slap_k)
+			off_hand.rotation_degrees = fore_r.lerp(vent_r, maxf(k_v, slap_k))
 			var venting := k_v >= 0.35 or slap_k >= 0.2
-			_fpv_hand_l.set_fpv_pose_mode("vent_open" if venting else "forend_cradle")
+			off_hand.set_fpv_pose_mode("vent_open" if venting else "forend_cradle")
 			var curl := lerpf(0.88, 0.36, k_v)
-			_fpv_hand_l.set_grip_pose(lerpf(curl, 0.76, slap_k), 0.80, not venting)
+			off_hand.set_grip_pose(lerpf(curl, 0.76, slap_k), 0.80, not venting)
 
 
 func _update_thermal_glow(heat_st: Dictionary, pistol: bool) -> void:

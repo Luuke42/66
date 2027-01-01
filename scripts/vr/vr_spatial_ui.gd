@@ -402,11 +402,14 @@ func _intersect_curved_panel(origin: Vector3, dir: Vector3) -> Dictionary:
 
 func _choose_pointer_controller(delta: float) -> XRController3D:
 	_ctrl_switch_cd = maxf(0.0, _ctrl_switch_cd - delta)
+	var prefer_left := GameConfig != null and GameConfig.has_method("is_left_handed") and bool(GameConfig.call("is_left_handed"))
+	var dom_ctrl: XRController3D = _left_ctrl if prefer_left else _right_ctrl
+	var off_ctrl: XRController3D = _right_ctrl if prefer_left else _left_ctrl
 	var candidates: Array[XRController3D] = []
-	if _right_ctrl != null and is_instance_valid(_right_ctrl) and _right_ctrl.is_inside_tree():
-		candidates.append(_right_ctrl)
-	if _left_ctrl != null and is_instance_valid(_left_ctrl) and _left_ctrl.is_inside_tree():
-		candidates.append(_left_ctrl)
+	if dom_ctrl != null and is_instance_valid(dom_ctrl) and dom_ctrl.is_inside_tree():
+		candidates.append(dom_ctrl)
+	if off_ctrl != null and is_instance_valid(off_ctrl) and off_ctrl.is_inside_tree():
+		candidates.append(off_ctrl)
 	if candidates.is_empty():
 		return null
 	if candidates.size() == 1:
@@ -433,6 +436,8 @@ func _choose_pointer_controller(delta: float) -> XRController3D:
 		var score: float = Vector2(u - 0.5, v - 0.5).length() + (0.0 if inside else 10.0)
 		if c == _active_ctrl:
 			score -= 0.14
+		elif c == dom_ctrl:
+			score -= 0.05
 		if score < best_score:
 			best_score = score
 			best_ctrl = c

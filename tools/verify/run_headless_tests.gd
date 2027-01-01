@@ -83,6 +83,7 @@ func _run_all() -> void:
 	await _test_v2200_opus55_anim_audio_overhaul()
 	await _test_v3000_padawan_campaign()
 	await _test_v3100_omega_cloth_and_grip_outline()
+	await _test_v3200_left_handed_mode()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -9818,6 +9819,221 @@ func _test_v3100_omega_cloth_and_grip_outline() -> void:
 	l5.queue_free()
 	await _wait_frames(2)
 	CampaignManager.save_progress(saved_prog)
+
+
+func _test_v3200_left_handed_mode() -> void:
+	print("\n[61] v3.2.0 Complete Left-Handed Mode (Desktop Jedi, Trooper FPV, Camera, Campaign & VR)")
+	var game_cfg: Node = root.get_node("/root/GameConfig")
+	var saved_lh: bool = bool(game_cfg.call("is_left_handed"))
+	var saved_swap: bool = bool(game_cfg.get("vr_swap_sticks"))
+	var saved_settings: Dictionary = game_cfg.call("get_settings_dict") as Dictionary
+
+	# 1. GameConfig Left-Handed API, Signal, Stick-Swap Sprint/Crouch & Persistence Roundtrip
+	var sig_events: Array[bool] = []
+	var sig_cb := func(is_l: bool): sig_events.append(is_l)
+	game_cfg.connect("handedness_changed", sig_cb)
+	game_cfg.call("set_left_handed_mode", false)
+	sig_events.clear()
+	game_cfg.call("set_left_handed_mode", true)
+	game_cfg.call("set_vr_swap_sticks", true)
+	var synced_dom: String = str(game_cfg.get("vr_dominant_hand"))
+	var sprint_swapped: bool = bool(game_cfg.call("matches_vr_button", "vr_sprint_toggle", "right", "primary_click", "left"))
+	var crouch_swapped: bool = bool(game_cfg.call("matches_vr_button", "vr_crouch_toggle", "left", "primary_click", "left"))
+	game_cfg.call("save_settings")
+	game_cfg.call("set_left_handed_mode", false)
+	game_cfg.call("set_vr_swap_sticks", false)
+	game_cfg.call("load_settings")
+	var persisted_ok: bool = bool(game_cfg.call("is_left_handed")) and str(game_cfg.get("vr_dominant_hand")) == "left" and bool(game_cfg.get("vr_swap_sticks"))
+	_assert(
+		synced_dom == "left" and sig_events.size() >= 1 and sig_events[0] == true and sprint_swapped and crouch_swapped and persisted_ok,
+		"GameConfig syncs left_handed_mode <-> vr_dominant_hand, emits handedness_changed, swaps VR stick clicks & persists cleanly",
+		"dom=%s sig=%s spr=%s cr=%s pers=%s" % [synced_dom, str(sig_events), str(sprint_swapped), str(crouch_swapped), str(persisted_ok)]
+	)
+	game_cfg.disconnect("handedness_changed", sig_cb)
+
+	# 2. Desktop Player Jedi (LeftHand saber, mirrored IK pose, Left-shoulder camera, RightHand Force tether; AI stays right-handed)
+	game_cfg.call("set_left_handed_mode", true)
+	game_cfg.call("set_vr_swap_sticks", false)
+	var stage := Node3D.new()
+	stage.name = "V3200LeftHandStage"
+	root.add_child(stage)
+	var floor_b := StaticBody3D.new()
+	floor_b.collision_layer = 1
+	var fcs := CollisionShape3D.new()
+	var fbx := BoxShape3D.new()
+	fbx.size = Vector3(24.0, 0.5, 24.0)
+	fcs.shape = fbx
+	fcs.position = Vector3(0.0, -0.25, 0.0)
+	floor_b.add_child(fcs)
+	stage.add_child(floor_b)
+
+	var jedi_ps := load("res://scenes/characters/jedi.tscn") as PackedScene
+	var player_jedi := jedi_ps.instantiate() as CharacterBody3D
+	player_jedi.set("is_player_controlled", true)
+	player_jedi.set("ignite_on_spawn", true)
+	stage.add_child(player_jedi)
+	var ai_jedi := jedi_ps.instantiate() as CharacterBody3D
+	ai_jedi.set("is_player_controlled", false)
+	ai_jedi.set("ignite_on_spawn", true)
+	stage.add_child(ai_jedi)
+	ai_jedi.global_position = Vector3(3.0, 0.02, 0.0)
+	await _wait_frames(5)
+
+	var p_ls: Node3D = player_jedi.get("lightsaber") as Node3D
+	var a_ls: Node3D = ai_jedi.get("lightsaber") as Node3D
+	var p_ls_parent := str(p_ls.get_parent().name) if (p_ls != null and p_ls.get_parent() != null) else ""
+	var a_ls_parent := str(a_ls.get_parent().name) if (a_ls != null and a_ls.get_parent() != null) else ""
+	var p_rig: Node = player_jedi.get("camera_rig") as Node
+	var p_sh_left: float = float(p_rig.call("get_shoulder_side")) if (p_rig != null and p_rig.has_method("get_shoulder_side")) else 0.0
+	var p_ik: Node = player_jedi.call("get_ik_modifier") as Node if player_jedi.has_method("get_ik_modifier") else null
+	var a_ik: Node = ai_jedi.call("get_ik_modifier") as Node if ai_jedi.has_method("get_ik_modifier") else null
+	var p_mirrored: bool = bool(p_ik.call("is_left_handed_pose_mirrored")) if (p_ik != null and p_ik.has_method("is_left_handed_pose_mirrored")) else false
+	var a_mirrored: bool = bool(a_ik.call("is_left_handed_pose_mirrored")) if (a_ik != null and a_ik.has_method("is_left_handed_pose_mirrored")) else true
+
+	# Verify Force tether palm origin switches to RightHand for left-handed Desktop Jedi
+	var p_app: Node = player_jedi.get("appearance") as Node
+	var p_rh: Node3D = p_app.call("get_right_hand_attachment") as Node3D if (p_app != null and p_app.has_method("get_right_hand_attachment")) else null
+	var p_force: Node = player_jedi.get("force") as Node
+	var palm_dict: Dictionary = p_force.call("_resolve_tether_palm_origin") as Dictionary if (p_force != null and p_force.has_method("_resolve_tether_palm_origin")) else {}
+	var palm_pos: Vector3 = palm_dict.get("pos", Vector3.INF) as Vector3
+	var palm_on_right: bool = p_rh != null and palm_pos.is_finite() and palm_pos.distance_to(p_rh.global_position) < 0.05
+
+	# Hot-swap back to Right-Handed live & confirm instant lightsaber + shoulder switch
+	game_cfg.call("set_left_handed_mode", false)
+	await _wait_frames(2)
+	var p_ls_parent_rh := str(p_ls.get_parent().name) if (p_ls != null and p_ls.get_parent() != null) else ""
+	var p_sh_right: float = float(p_rig.call("get_shoulder_side")) if (p_rig != null and p_rig.has_method("get_shoulder_side")) else 0.0
+	_assert(
+		p_ls_parent == "Socket_LeftHand" and a_ls_parent == "Socket_RightHand" and p_sh_left < 0.0 and p_mirrored and (not a_mirrored) and palm_on_right and p_ls_parent_rh == "Socket_RightHand" and p_sh_right > 0.0,
+		"Desktop Jedi Left-Handed Mode mounts LeftHand saber, mirrors skeleton pose, frames left shoulder, casts Force from RightHand & hot-swaps live (AI unaffected)",
+		"p=%s a=%s shL=%.1f mir=%s/%s palmR=%s hotR=%s shR=%.1f" % [p_ls_parent, a_ls_parent, p_sh_left, str(p_mirrored), str(a_mirrored), str(palm_on_right), p_ls_parent_rh, p_sh_right]
+	)
+	player_jedi.queue_free()
+	ai_jedi.queue_free()
+	await _wait_frames(2)
+
+	# 3. Desktop 501st Clone Trooper FPV Left-Handed Mode (left-side DC-15S + swapped pistol/forend gauntlets)
+	game_cfg.call("set_left_handed_mode", true)
+	var trp_ps := load("res://scenes/characters/trooper.tscn") as PackedScene
+	var trooper := trp_ps.instantiate() as CharacterBody3D
+	trooper.set("is_player_controlled", true)
+	stage.add_child(trooper)
+	await _wait_frames(4)
+	trooper.call("set_first_person", true)
+	var t_rig: Node = trooper.get("camera_rig") as Node
+	if t_rig != null and t_rig.has_method("set_active"):
+		t_rig.call("set_active", true)
+	await _wait_frames(6)
+	var w_piv: Node3D = trooper.get("_weapon_pivot") as Node3D
+	var fpv_cam: Camera3D = t_rig.get("camera") as Camera3D if t_rig != null else null
+	var local_wx: float = fpv_cam.to_local(w_piv.global_position).x if (w_piv != null and fpv_cam != null) else 0.0
+	var fpv_l: Node = trooper.get("_fpv_hand_l") as Node
+	var fpv_r: Node = trooper.get("_fpv_hand_r") as Node
+	var lh_pistol_pose: String = str(fpv_l.get("_fpv_pose_mode")) if fpv_l != null else ""
+	var rh_forend_pose: String = str(fpv_r.get("_fpv_pose_mode")) if fpv_r != null else ""
+	var t_sh_left: float = float(t_rig.call("get_shoulder_side")) if (t_rig != null and t_rig.has_method("get_shoulder_side")) else 0.0
+	_assert(
+		local_wx < -0.10 and lh_pistol_pose == "pistol_grip" and rh_forend_pose == "forend_cradle" and t_sh_left < 0.0,
+		"Desktop Clone Trooper FPV Left-Handed Mode positions DC-15S on left side, swaps grip/forend gauntlets & defaults camera to left shoulder",
+		"wx=%.3f L=%s R=%s sh=%.1f" % [local_wx, lh_pistol_pose, rh_forend_pose, t_sh_left]
+	)
+
+	# 4. VR Rig Left-Handed Mode (LeftWeaponMount, Right Glove Wrist HUD, VR Stick Swap & Spatial UI Left Priority)
+	var vr_jedi := jedi_ps.instantiate() as CharacterBody3D
+	vr_jedi.set("is_player_controlled", true)
+	stage.add_child(vr_jedi)
+	await _wait_frames(3)
+	var vr_rig_scr := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var vr_rig := vr_rig_scr.new() as Node3D
+	stage.add_child(vr_rig)
+	vr_rig.call("bind_to_character", vr_jedi)
+	await _wait_frames(2)
+	var vr_dom_name: String = str(vr_rig.call("get_dominant_hand_name"))
+	var vr_ls: Node3D = vr_jedi.get("lightsaber") as Node3D
+	var vr_ls_mount := str(vr_ls.get_parent().name) if (vr_ls != null and vr_ls.get_parent() != null) else ""
+	var vr_l_vis: Node = vr_rig.get("left_hand_vis") as Node
+	var vr_r_vis: Node = vr_rig.get("right_hand_vis") as Node
+	var vr_hud_on_right: bool = vr_r_vis != null and bool(vr_r_vis.get("show_wrist_hud")) and vr_l_vis != null and not bool(vr_l_vis.get("show_wrist_hud"))
+	var move_std: Node = vr_rig.call("get_move_controller") as Node
+	var turn_std: Node = vr_rig.call("get_turn_controller") as Node
+	game_cfg.call("set_vr_swap_sticks", true)
+	var move_swp: Node = vr_rig.call("get_move_controller") as Node
+	var turn_swp: Node = vr_rig.call("get_turn_controller") as Node
+	var sticks_swapped_ok: bool = (move_std == vr_rig.get("left_ctrl")) and (turn_std == vr_rig.get("right_ctrl")) and (move_swp == vr_rig.get("right_ctrl")) and (turn_swp == vr_rig.get("left_ctrl"))
+	var sui_scr := load("res://scripts/vr/vr_spatial_ui.gd") as Script
+	var sui := sui_scr.new() as Node3D
+	stage.add_child(sui)
+	sui.set("_left_ctrl", vr_rig.get("left_ctrl"))
+	sui.set("_right_ctrl", vr_rig.get("right_ctrl"))
+	var chosen_ptr: Node = sui.call("_choose_pointer_controller", 0.016) as Node
+	var ptr_left_first: bool = (chosen_ptr == vr_rig.get("left_ctrl"))
+	vr_rig.call("unbind")
+	_assert(
+		vr_dom_name == "left" and vr_ls_mount == "LeftWeaponMount" and vr_hud_on_right and sticks_swapped_ok and ptr_left_first,
+		"VR Left-Handed Mode binds saber to LeftWeaponMount, moves Wrist HUD to right glove, swaps move/turn sticks & prioritizes left UI laser",
+		"dom=%s mount=%s rHUD=%s swap=%s ptrL=%s" % [vr_dom_name, vr_ls_mount, str(vr_hud_on_right), str(sticks_swapped_ok), str(ptr_left_first)]
+	)
+	stage.queue_free()
+	await _wait_frames(3)
+
+	# 5. Level 5 Naboo Finale Dual-Wield Off-Hand Saber mounts on RightHand for Left-Handed Desktop Padawan
+	var saved_camp: Dictionary = CampaignManager.load_progress(true)
+	var l5 := (load("res://scenes/campaign/level5_naboo_finale.tscn") as PackedScene).instantiate() as Node3D
+	l5.set("auto_transition_on_complete", false)
+	root.add_child(l5)
+	await _wait_frames(4)
+	l5.call("equip_mace_purple_saber")
+	await _wait_frames(2)
+	var off_saber: Node3D = l5.get("_off_hand_saber") as Node3D
+	var off_parent_name := str(off_saber.get_parent().name) if (off_saber != null and off_saber.get_parent() != null) else ""
+	_assert(
+		off_parent_name == "Socket_RightHand",
+		"Level 5 Naboo Dual-Wield attaches Mace Windu's purple off-hand saber to RightHand when Padawan is Left-Handed",
+		"off_parent=%s" % off_parent_name
+	)
+	l5.queue_free()
+	await _wait_frames(2)
+	CampaignManager.save_progress(saved_camp)
+
+	# 6. MainMenu & PauseMenu Settings expose Left-Handed Mode & VR Swap Thumbsticks toggles synced with GameConfig
+	var mm := (load("res://scenes/ui/main_menu.tscn") as PackedScene).instantiate() as Control
+	root.add_child(mm)
+	await process_frame
+	mm.call("_toggle_settings_modal", true)
+	await process_frame
+	var mm_lh := mm.find_child("LeftHandedModeToggle", true, false) as CheckButton
+	var mm_sw := mm.find_child("VRSwapSticksToggle", true, false) as CheckButton
+	var mm_ok := mm_lh != null and mm_lh.button_pressed and mm_sw != null and mm_sw.button_pressed
+	mm.queue_free()
+	await process_frame
+
+	var pm_ps := load("res://scenes/ui/pause_menu.tscn") as PackedScene
+	var pm: Node = pm_ps.instantiate() if pm_ps != null else (load("res://scripts/ui/pause_menu.gd") as Script).new()
+	root.add_child(pm)
+	await process_frame
+	var pm_lh := pm.find_child("LeftHandedModeToggle", true, false) as CheckButton
+	var pm_sw := pm.find_child("VRSwapSticksToggle", true, false) as CheckButton
+	var pm_vr_h := pm.find_child("VRDominantHandButton", true, false) as Button
+	var pm_vr_s := pm.find_child("VRSwapSticksButton", true, false) as Button
+	pm.call("_refresh_settings_ui")
+	pm.call("_refresh_vr_settings_ui")
+	var pm_ok := (
+		pm_lh != null and pm_lh.button_pressed
+		and pm_sw != null and pm_sw.button_pressed
+		and pm_vr_h != null and pm_vr_h.text.contains("LEFT")
+		and pm_vr_s != null and pm_vr_s.text.contains("SWAPPED")
+	)
+	pm.queue_free()
+	await process_frame
+	_assert(mm_ok and pm_ok, "MainMenu & PauseMenu expose synced Left-Handed Mode & VR Swap Thumbsticks controls", "mm=%s pm=%s" % [str(mm_ok), str(pm_ok)])
+
+	# Restore clean GameConfig defaults/saved state
+	game_cfg.call("set_left_handed_mode", saved_lh)
+	game_cfg.call("set_vr_swap_sticks", saved_swap)
+	if saved_settings.has("vr_dominant_hand"):
+		game_cfg.set("vr_dominant_hand", str(saved_settings["vr_dominant_hand"]))
+	game_cfg.call("save_settings")
+	game_cfg.call("save_profile")
 
 
 func _wait_frames(n: int) -> void:

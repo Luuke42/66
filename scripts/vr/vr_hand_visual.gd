@@ -500,15 +500,15 @@ func _cache_finger_bones() -> void:
 				# Real-world rifle/pistol thumb kinematics (mirrored cleanly for Left hand):
 				if phalanx == 1:
 					world_axis = Vector3(-0.72, 0.69 * mirror, 0.0).normalized()
-					# Martial lightsaber grip thumb wrap: CMC rolls inward & forward over the upper index knuckle!
-					saber_axis = Vector3(0.24, 0.94 * mirror, 0.22 * mirror).normalized()
+					# Martial lightsaber grip thumb wrap: CMC hugs hilt side & rolls smoothly over upper index knuckle!
+					saber_axis = Vector3(-0.88, 0.28 * mirror, -0.38 * mirror).normalized()
 				elif phalanx == 2:
 					world_axis = Vector3(-0.55, -0.83 * mirror, 0.0).normalized()
-					# MCP bends cleanly around the cylindrical hilt front, locking over the middle/index finger!
-					saber_axis = Vector3(-0.18, 0.92 * mirror, 0.34 * mirror).normalized()
+					# MCP wraps cleanly around the cylindrical hilt front (-Z) toward the opposing fingers!
+					saber_axis = Vector3(-0.42, -0.88 * mirror, -0.22 * mirror).normalized()
 				else:
 					world_axis = Vector3(-0.85, -0.52 * mirror, 0.0).normalized()
-					saber_axis = Vector3(-0.22, 0.90 * mirror, 0.36 * mirror).normalized()
+					saber_axis = Vector3(-0.46, -0.86 * mirror, -0.22 * mirror).normalized()
 			else:
 				world_axis = bone_dir.cross(palm_in)
 				if world_axis.length_squared() < 0.0001:
@@ -609,9 +609,9 @@ func _compute_bone_target_pose(entry: Dictionary, is_trooper: bool, mirror: floa
 	elif eff_force == "saber_grip" or eff_force == "saber_two_hand_off":
 		var squeeze := lerpf(0.95, 1.04, _grip_curl)
 		if fn == "Thumb":
-			var t1 := 0.72 if eff_force == "saber_grip" else 0.68
-			var t2 := 0.54 if eff_force == "saber_grip" else 0.50
-			var t3 := 0.42 if eff_force == "saber_grip" else 0.38
+			var t1 := 0.28 if eff_force == "saber_grip" else 0.26
+			var t2 := 0.56 if eff_force == "saber_grip" else 0.52
+			var t3 := 0.44 if eff_force == "saber_grip" else 0.40
 			ang = (t1 if ph == 1 else (t2 if ph == 2 else t3)) * squeeze
 		elif fn == "Index":
 			ang = (1.06 if ph == 1 else (1.28 if ph == 2 else 0.86)) * squeeze
@@ -1010,12 +1010,12 @@ func _build_wrist_hud() -> void:
 	_wrist_hud_root = Node3D.new()
 	_wrist_hud_root.name = "WristHUD"
 	_wrist_hud_root.add_to_group("fpv_visible")
-	# Ergonomic inner-top forearm bevel mounted cleanly on the left gauntlet (angled toward HMD eyes!)
+	# Ergonomic inner-top forearm bevel mounted flush on the off-hand gauntlet (angled toward HMD eyes!)
 	var side_sign: float = 1.0 if hand_side == "left" else -1.0
-	var hud_x: float = (0.052 if team_style == "trooper" else 0.044) * side_sign
-	var hud_y: float = 0.036 if team_style == "trooper" else 0.034
+	var hud_x: float = (0.044 if team_style == "trooper" else 0.036) * side_sign
+	var hud_y: float = 0.028 if team_style == "trooper" else 0.024
 	_wrist_hud_root.position = Vector3(hud_x, hud_y, 0.112)
-	_wrist_hud_root.rotation = Vector3(deg_to_rad(-28.0), deg_to_rad(56.0) * side_sign, deg_to_rad(14.0) * side_sign)
+	_wrist_hud_root.rotation = Vector3(deg_to_rad(-28.0), deg_to_rad(52.0) * side_sign, deg_to_rad(14.0) * side_sign)
 	_visual_root.add_child(_wrist_hud_root)
 
 	var housing := MeshInstance3D.new()

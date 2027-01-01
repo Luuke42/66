@@ -2,7 +2,19 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `3.1.0`
+**Current Version:** `3.2.0`
+
+## Highlights in `v3.2.0` — Complete Left-Handed Mode (Desktop + Meta Quest 3 VR) & Anatomical VR Lightsaber Thumb Grip
+
+- **Unified Left-Handed Mode Across Desktop & VR (`game_config.gd`, `main_menu.gd`, `pause_menu.gd`):**
+  - Added first-class **`Left-Handed Mode (Jedi, Trooper FPV, Camera & VR)`** and **`VR Swap Thumbsticks (Right = Move, Left = Turn)`** toggles inside **Main Menu → Options → Settings**, **Pause Menu → Settings**, and **Pause Menu → VR Quick Settings**, synced live across `settings.json` & `jedi_profile.json` via `GameConfig.handedness_changed` with zero restart required!
+- **Desktop Left-Handed Jedi, Campaign Dual-Wield & Over-Left-Shoulder Camera (`jedi_controller.gd`, `character_ik_modifier.gd`, `force_system.gd`, `camera_rig.gd`, `level5_naboo_finale.gd`):**
+  - Player-controlled Desktop Jedi automatically mount their lightsaber onto **`Socket_LeftHand`** (`get_left_hand_grip_transform()`), run an exact **sagittal X-plane skeleton pose mirror** (`M_x * d * M_x`, `det = +1`, swapping all paired shoulders/arms/forearms/hands/15 finger phalanges/legs cleanly while leaving `RobeClothModifier` cloth bones intact) across every combat & locomotion clip, cast Force Telekinesis tethers from the free **Right Hand**, and frame third-person cameras cleanly over the **left shoulder** (`shoulder_side = -1.0`) — while AI Jedi remain canonically right-handed.
+  - Chapter V's Dual-Wield climax automatically mounts fallen Master Mace Windu's purple off-hand saber onto the player's free **`Socket_RightHand`** so both blades never stack in the same hand.
+- **Desktop 501st Clone Trooper FPV Left-Handed Mode (`trooper_controller.gd`):**
+  - Mirrors DC-15S / DC-17 hip-fire framing (`X = -0.155 m`), sprint chest-cant, overheat tilt, and vent-slap recoil cleanly onto the left shoulder while swapping FPV gauntlet roles (`Left` gauntlet grips the trigger, `Right` gauntlet cradles the forend & performs the cooling vent slap!).
+- **Full VR Left-Handed Support & Anatomical VR Lightsaber Thumb Wrap (`vr_player_rig.gd`, `vr_hand_visual.gd`, `vr_spatial_ui.gd`):**
+  - Mounts VR lightsaber & DC-15S/DC-17 onto `LeftWeaponMount`, automatically moves the holographic **Diegetic Wrist HUD** onto the free **Right Gauntlet** (angled flush along the inner forearm), prioritizes the **Left VR Laser Pointer** in menus, routes smooth/snap turning, stick locomotion, teleport arcs, wall-cover locomotion, and Sprint/Crouch thumbstick clicks cleanly through `vr_swap_sticks`, and refines `VRHandVisual`'s lightsaber thumb-wrap kinematics symmetrically on both left and right hands!
 
 ## Highlights in `v3.1.0` — Omega Squadrons Starfighters & VR Cockpits, 4-Node Cubic S-Curve Robe Cloth Physics & Subtle Force Grip Silhouette Outline
 
