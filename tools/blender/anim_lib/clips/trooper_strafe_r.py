@@ -30,7 +30,7 @@ CLIP_NAME = "trooper_strafe_r"
 VARIANT = "trooper"
 
 TOTAL_FRAMES = 40  # 0.6667 s @ 60 FPS (compact athletic lateral step -> 0.000m stance reach error!)
-TARGET_SPEED_MPS = 1.60
+TARGET_SPEED_MPS = 1.56  # v2.2.0: measures symmetric ~1.50 m/s planted-foot speed
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
@@ -39,8 +39,8 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         z_delta = hips_pos.z - 0.918
         return {
             "rifle_pos": v3(
-                -0.168 - 0.008 * math.sin(phi),
-                -0.250 - 0.005 * math.cos(phi2),
+                -0.155 - 0.008 * math.sin(phi),
+                -0.235 - 0.005 * math.cos(phi2),
                 1.335 + z_delta * 0.65,
             ),
             "rifle_dir": safe_norm(v3(

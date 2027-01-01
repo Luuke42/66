@@ -98,6 +98,8 @@ const HOLD_LIFT := 0.45
 const HOLD_THROW_SPEED := 20.0
 
 const LOS_MASK := 1
+## Zero infrasound pitch-downs on any Force audio layer.
+const FORCE_MIN_PITCH := 0.85
 const FORCE_TETHER_ARC_SCRIPT := preload("res://scripts/vfx/force_tether_arc.gd")
 
 var jedi: CharacterBase
@@ -136,6 +138,7 @@ var _prop_aura: ForceGripAura = null
 var _charge_vfx: Node3D = null
 var _grab_loop_player: AudioStreamPlayer3D = null
 var _push_charge_loop_pl: AudioStreamPlayer3D = null
+var _push_charge_loop_dedicated: bool = false
 var _push_threshold_pulsed: bool = false
 var _push_full_pulsed: bool = false
 var _push_preview_accum: float = 0.0
@@ -489,7 +492,7 @@ func update_hover_target(aim_dir: Vector3, custom_origin: Vector3 = Vector3.INF,
 		_hover_sticky_t = HOVER_STICKY_TIME if cand != null else 0.0
 		if cand != null and is_instance_valid(cand):
 			_set_target_highlight(cand, _resolve_hover_highlight_state(cand), 0.0)
-			_play_force_sfx("force_tk_lock", "force_pull", _target_point(cand), -16.0, 0.04, 0.72)
+			_play_force_sfx("force_tk_lock", "force_pull", _target_point(cand), -16.0, 0.04, 0.90)
 		hover_target_changed.emit(cur_hover, cand)
 	elif cur_hover != null:
 		_hover_sticky_t = HOVER_STICKY_TIME
@@ -743,7 +746,29 @@ func _play_force_sfx(primary_key: String, fallback_key: String, world_pos: Vecto
 	var key := primary_key
 	if AudioManager.has_method("get_stream") and AudioManager.call("get_stream", primary_key) == null:
 		key = fallback_key
-	AudioManager.play_3d(key, world_pos, volume_db, pitch_var, pitch_scale)
+	_play_force_layer(key, world_pos, volume_db, pitch_var, pitch_scale)
+
+
+## Zero infrasound: every Force-related pitch scale is clamped to >= 0.85.
+func _force_pitch(p: float) -> float:
+	return maxf(p, FORCE_MIN_PITCH)
+
+
+func _is_local_force_user() -> bool:
+	var j: CharacterBase = _valid_char(jedi)
+	return j != null and j.is_player_controlled and j.is_locally_simulated()
+
+
+## Force power one-shot: local player = 3D world presence + 2D mono sub layer on SFX_Force_Sub
+## (drives the sidechain ducking); everyone else = plain 3D impact.
+func _play_force_layer(key: String, world_pos: Vector3, volume_db: float, pitch_var: float, pitch_scale: float) -> void:
+	if AudioManager == null:
+		return
+	var p := _force_pitch(pitch_scale)
+	if AudioManager.has_method("play_force_layered"):
+		AudioManager.play_force_layered(key, world_pos, volume_db, pitch_var, p, _is_local_force_user())
+	else:
+		AudioManager.play_3d(key, world_pos, volume_db, pitch_var, p)
 
 
 # ==============================================================================
@@ -888,12 +913,16 @@ func _start_grab_loop_audio(target: Node3D) -> void:
 		var pl_v: Variant = AudioManager.call("create_looping_player_3d", "force_grab_loop", target, -4.0, 5.0, 32.0)
 		_grab_loop_player = pl_v as AudioStreamPlayer3D if (is_instance_valid(pl_v) and pl_v is AudioStreamPlayer3D) else null
 		if _grab_loop_player != null:
+			if AudioManager.has_method("register_spatial_loop"):
+				AudioManager.register_spatial_loop(_grab_loop_player, true)
 			_grab_loop_player.play()
 
 
 func _stop_grab_loop_audio() -> void:
 	if _grab_loop_player != null and is_instance_valid(_grab_loop_player):
 		_grab_loop_player.stop()
+		if AudioManager != null and AudioManager.has_method("unregister_spatial_loop"):
+			AudioManager.unregister_spatial_loop(_grab_loop_player)
 		_grab_loop_player.queue_free()
 	_grab_loop_player = null
 
@@ -910,13 +939,35 @@ func _start_crush_audio(target: Node3D) -> void:
 		var pl: AudioStreamPlayer3D = pl_v as AudioStreamPlayer3D if (is_instance_valid(pl_v) and pl_v is AudioStreamPlayer3D) else null
 		if pl != null:
 			_crush_audio_pl = pl
-			_crush_audio_pl.pitch_scale = 0.88
+			if AudioManager.has_method("register_spatial_loop"):
+				AudioManager.register_spatial_loop(_crush_audio_pl, true)
+			_crush_audio_pl.pitch_scale = 1.0
+			_crush_audio_pl.volume_db = -18.0
 			_crush_audio_pl.play()
+
+
+## Force Crush escalation: crossfade the grab tension loop OUT while the crush build loop swells IN
+## (volume/intensity layers only, pitch stays within 0.92..1.0 - never the old 0.58 pitch-down).
+func _apply_crush_audio_crossfade(progress: float) -> void:
+	var p := clampf(progress, 0.0, 1.0)
+	var xin := sin(p * PI * 0.5)
+	var xout := cos(p * PI * 0.5)
+	var has_occ := AudioManager != null and AudioManager.has_method("get_spatial_loop_occlusion_db")
+	if _grab_loop_player != null and is_instance_valid(_grab_loop_player):
+		var g_occ := AudioManager.get_spatial_loop_occlusion_db(_grab_loop_player) if has_occ else 0.0
+		_grab_loop_player.pitch_scale = _force_pitch(lerpf(1.0, 0.94, p))
+		_grab_loop_player.volume_db = -4.0 + linear_to_db(maxf(0.18, xout)) + g_occ
+	if _crush_audio_pl != null and is_instance_valid(_crush_audio_pl):
+		var c_occ := AudioManager.get_spatial_loop_occlusion_db(_crush_audio_pl) if has_occ else 0.0
+		_crush_audio_pl.pitch_scale = _force_pitch(lerpf(1.0, 0.92, p))
+		_crush_audio_pl.volume_db = -1.5 + linear_to_db(maxf(0.08, xin)) + c_occ
 
 
 func _stop_crush_audio() -> void:
 	if _crush_audio_pl != null and is_instance_valid(_crush_audio_pl):
 		_crush_audio_pl.stop()
+		if AudioManager != null and AudioManager.has_method("unregister_spatial_loop"):
+			AudioManager.unregister_spatial_loop(_crush_audio_pl)
 		_crush_audio_pl.queue_free()
 	_crush_audio_pl = null
 
@@ -929,8 +980,9 @@ func _reset_crush_state(prev_target: Node3D) -> void:
 	_crush_haptic_cd = 0.0
 	_stop_crush_audio()
 	if _grab_loop_player != null and is_instance_valid(_grab_loop_player):
+		var g_occ := AudioManager.get_spatial_loop_occlusion_db(_grab_loop_player) if (AudioManager != null and AudioManager.has_method("get_spatial_loop_occlusion_db")) else 0.0
 		_grab_loop_player.pitch_scale = 1.0
-		_grab_loop_player.volume_db = -4.0
+		_grab_loop_player.volume_db = -4.0 + g_occ
 	if _prop_aura != null and is_instance_valid(_prop_aura) and _prop_aura.has_method("set_crush_progress"):
 		_prop_aura.call("set_crush_progress", 0.0, false)
 	if prev_target != null and is_instance_valid(prev_target):
@@ -968,18 +1020,13 @@ func grab_crush_update(squeezing: bool, dt: float) -> float:
 		energy_changed.emit(force_energy, MAX_ENERGY)
 		crush_progress = clampf(crush_progress + dt / maxf(ramp_dur, 0.1), 0.0, 1.0)
 		_start_crush_audio(target)
-		if _grab_loop_player != null and is_instance_valid(_grab_loop_player):
-			_grab_loop_player.pitch_scale = lerpf(0.95, 0.58, crush_progress)
-			_grab_loop_player.volume_db = lerpf(-4.0, -0.5, crush_progress)
-		if _crush_audio_pl != null and is_instance_valid(_crush_audio_pl):
-			_crush_audio_pl.pitch_scale = lerpf(0.90, 0.58, crush_progress)
-			_crush_audio_pl.volume_db = lerpf(-9.0, -1.5, crush_progress)
+		_apply_crush_audio_crossfade(crush_progress)
 		if crush_progress >= 0.35 and _crush_creak_stage < 1:
 			_crush_creak_stage = 1
-			AudioManager.play_3d("armor_impact", _target_point(target), -3.5, 0.05, 0.70)
+			AudioManager.play_3d("armor_impact", _target_point(target), -3.5, 0.05, _force_pitch(0.92))
 		elif crush_progress >= 0.70 and _crush_creak_stage < 2:
 			_crush_creak_stage = 2
-			AudioManager.play_3d("armor_impact", _target_point(target), -2.0, 0.05, 0.66)
+			AudioManager.play_3d("armor_impact", _target_point(target), -2.0, 0.05, _force_pitch(0.87))
 		if XRManager.is_vr_active() and valid_jedi.is_player_controlled and not _vr_handler_owns_crush_haptics():
 			_crush_haptic_cd -= dt
 			if _crush_haptic_cd <= 0.0:
@@ -988,9 +1035,7 @@ func grab_crush_update(squeezing: bool, dt: float) -> float:
 	else:
 		is_crushing = false
 		crush_progress = maxf(0.0, crush_progress - CRUSH_DECAY_PER_SEC * dt)
-		if _grab_loop_player != null and is_instance_valid(_grab_loop_player):
-			_grab_loop_player.pitch_scale = lerpf(1.0, 0.58, crush_progress)
-			_grab_loop_player.volume_db = lerpf(-4.0, -0.5, crush_progress)
+		_apply_crush_audio_crossfade(crush_progress)
 		if crush_progress <= 0.02:
 			_crush_creak_stage = 0
 			_stop_crush_audio()
@@ -1002,7 +1047,7 @@ func grab_crush_update(squeezing: bool, dt: float) -> float:
 		var prop_pos := prop.global_position
 		var destroyed := prop.apply_crush_progress(crush_progress, valid_jedi, dt)
 		if destroyed:
-			AudioManager.play_3d("force_slam_boom", prop_pos, -1.0, 0.05, 0.68)
+			_play_force_layer("force_slam_boom", prop_pos, -1.0, 0.05, 0.88)
 			if XRManager.is_vr_active() and valid_jedi.is_player_controlled and not _vr_handler_owns_crush_haptics():
 				XRManager.trigger_haptic(_get_vr_off_hand_name(), 0.95, 0.14, 72.0)
 			var valid_prop: Node3D = _valid_node3d(prop)
@@ -1018,7 +1063,7 @@ func grab_crush_update(squeezing: bool, dt: float) -> float:
 		if want_squeeze and crush_progress >= 0.99:
 			var det_pos := det.global_position
 			det.set("thrower", valid_jedi)
-			AudioManager.play_3d("force_slam_boom", det_pos, -1.5, 0.05, 0.70)
+			_play_force_layer("force_slam_boom", det_pos, -1.5, 0.05, 0.88)
 			if det.has_method("detonate"):
 				det.call("detonate")
 			var valid_det: Node3D = _valid_node3d(det)
@@ -1069,7 +1114,7 @@ func _fallback_trooper_crush_tick(c: CharacterBase, progress: float, dt: float, 
 		c.set("_want_fire", false)
 	if progress >= 0.50 and ("armor_cracked" in c) and c.get("armor_cracked") != true:
 		c.set("armor_cracked", true)
-		_play_force_sfx("armor_plate_break", "armor_impact", c.get_chest_position(), -1.5, 0.06, 0.78)
+		_play_force_sfx("armor_plate_break", "armor_impact", c.get_chest_position(), -1.5, 0.06, 0.88)
 		AudioManager.play_3d("clone_pain", c.get_chest_position(), -2.0, 0.08)
 		if VfxManager.has_method("spawn_armor_break_burst"):
 			VfxManager.call("spawn_armor_break_burst", c.get_chest_position(), Vector3.UP, Vector3.ZERO)
@@ -1078,7 +1123,7 @@ func _fallback_trooper_crush_tick(c: CharacterBase, progress: float, dt: float, 
 	if progress >= 0.99:
 		c.set_pending_damage_kind("force")
 		c.apply_damage(85.0, jedi, c.get_chest_position(), Vector3.DOWN * 5.0)
-		AudioManager.play_3d("force_slam_boom", c.get_chest_position(), -1.0, 0.05, 0.68)
+		_play_force_layer("force_slam_boom", c.get_chest_position(), -1.0, 0.05, 0.88)
 		if XRManager.is_vr_active() and jedi.is_player_controlled and not _vr_handler_owns_crush_haptics():
 			XRManager.trigger_haptic(_get_vr_off_hand_name(), 0.95, 0.14, 72.0)
 		if c == grabbed_target:
@@ -1164,6 +1209,9 @@ func _update_grab(delta: float) -> void:
 	_grab_prev_pos = cur_pos
 	if _prop_aura != null and is_instance_valid(_prop_aura):
 		_prop_aura.set_kinetic_intensity(_grab_carried_vel.length(), 1.5)
+	if _grab_loop_player != null and is_instance_valid(_grab_loop_player) and not is_crushing and crush_progress <= 0.001:
+		var g_occ := AudioManager.get_spatial_loop_occlusion_db(_grab_loop_player) if (AudioManager != null and AudioManager.has_method("get_spatial_loop_occlusion_db")) else 0.0
+		_grab_loop_player.volume_db = -4.0 + g_occ
 	var goal_pos := get_grab_target_position()
 	grabbed_target.call("set_force_target_position", goal_pos)
 	if not is_instance_valid(grabbed_target):
@@ -1517,7 +1565,7 @@ func push_begin() -> bool:
 	_push_preview_accum = 0.0
 	_start_push_charge_vfx()
 	_start_push_charge_loop_audio()
-	AudioManager.play_3d("force_push_charge", jedi.global_position, -4.0, 0.04, 0.88)
+	_play_force_layer("force_push_charge", jedi.global_position, -4.0, 0.04, 0.92)
 	return true
 
 
@@ -1534,16 +1582,21 @@ func push_charge(dt: float) -> float:
 	if _charge_vfx != null and is_instance_valid(_charge_vfx) and _charge_vfx.has_method("set_charge"):
 		_charge_vfx.call("set_charge", prog)
 	if _push_charge_loop_pl != null and is_instance_valid(_push_charge_loop_pl):
-		_push_charge_loop_pl.pitch_scale = lerpf(0.94, 0.66, prog)
-		_push_charge_loop_pl.volume_db = lerpf(-10.0, -3.5, prog)
+		# Rising tension (never an infrasound pitch-down): 0.96 -> 1.04 on the dedicated charge loop.
+		if _push_charge_loop_dedicated:
+			_push_charge_loop_pl.pitch_scale = lerpf(0.96, 1.04, prog)
+		else:
+			_push_charge_loop_pl.pitch_scale = _force_pitch(lerpf(0.96, 0.88, prog))
+		var p_occ := AudioManager.get_spatial_loop_occlusion_db(_push_charge_loop_pl) if (AudioManager != null and AudioManager.has_method("get_spatial_loop_occlusion_db")) else 0.0
+		_push_charge_loop_pl.volume_db = lerpf(-10.0, -3.5, prog) + p_occ
 	if charge >= 0.72 and not _push_threshold_pulsed:
 		_push_threshold_pulsed = true
-		AudioManager.play_3d("force_slam_boom", jedi.get_chest_position(), -9.5, 0.04, 0.74)
+		_play_force_layer("force_slam_boom", jedi.get_chest_position(), -9.5, 0.04, 0.90)
 		if XRManager.is_vr_active() and jedi.is_player_controlled:
 			XRManager.trigger_haptic(_get_vr_off_hand_name(), 0.42, 0.06, 95.0)
 	if prog >= 0.98 and not _push_full_pulsed:
 		_push_full_pulsed = true
-		AudioManager.play_3d("force_slam_boom", jedi.get_chest_position(), -6.5, 0.04, 0.68)
+		_play_force_layer("force_slam_boom", jedi.get_chest_position(), -6.5, 0.04, 0.86)
 		if XRManager.is_vr_active() and jedi.is_player_controlled:
 			XRManager.trigger_haptic(_get_vr_off_hand_name(), 0.68, 0.08, 115.0)
 	if jedi.is_player_controlled and jedi.is_locally_simulated():
@@ -1614,16 +1667,22 @@ func _start_push_charge_loop_audio() -> void:
 	if jedi == null or not is_instance_valid(jedi):
 		return
 	if AudioManager.has_method("create_looping_player_3d"):
-		var pl_v: Variant = AudioManager.call("create_looping_player_3d", "force_grab_loop", jedi, -10.0, 5.0, 26.0)
+		# Dedicated Force Push charge loop (Phase 1B); AudioManager falls back to force_grab_loop if missing.
+		_push_charge_loop_dedicated = AudioManager.has_method("has_sfx") and AudioManager.has_sfx("force_push_charge_loop")
+		var pl_v: Variant = AudioManager.call("create_looping_player_3d", "force_push_charge_loop", jedi, -10.0, 5.0, 26.0)
 		_push_charge_loop_pl = pl_v as AudioStreamPlayer3D if (is_instance_valid(pl_v) and pl_v is AudioStreamPlayer3D) else null
 		if _push_charge_loop_pl != null:
-			_push_charge_loop_pl.pitch_scale = 0.94
+			if AudioManager.has_method("register_spatial_loop"):
+				AudioManager.register_spatial_loop(_push_charge_loop_pl, true)
+			_push_charge_loop_pl.pitch_scale = 0.96
 			_push_charge_loop_pl.play()
 
 
 func _stop_push_charge_loop_audio() -> void:
 	if _push_charge_loop_pl != null and is_instance_valid(_push_charge_loop_pl):
 		_push_charge_loop_pl.stop()
+		if AudioManager != null and AudioManager.has_method("unregister_spatial_loop"):
+			AudioManager.unregister_spatial_loop(_push_charge_loop_pl)
 		_push_charge_loop_pl.queue_free()
 	_push_charge_loop_pl = null
 
@@ -1848,7 +1907,7 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 						tc.apply_damage(scorch_dmg, jedi, tc.get_chest_position(), aim * (8.5 + 6.0 * charge) + Vector3.UP * 2.4)
 				break
 		if fire_ignited:
-			AudioManager.play_3d("force_slam_boom", origin + aim * 2.0, -3.5, 0.05, 0.86)
+			_play_force_layer("force_slam_boom", origin + aim * 2.0, -3.5, 0.05, 0.86)
 		# Archive Holobook Cassette Swarms & Breakable Marble Rubble Chunks on Force Push!
 		var lvl_env := jedi.get_tree().get_first_node_in_group("temple_level")
 		if lvl_env != null and is_instance_valid(lvl_env) and lvl_env.has_method("on_force_push_environment"):
@@ -1856,9 +1915,9 @@ func push_release(aim_dir: Vector3 = Vector3.ZERO, custom_origin: Vector3 = Vect
 
 	var alpha := _push_charge_alpha(charge)
 	VfxManager.spawn_force_push_funnel(origin, aim, eff_range, half_angle, charge)
-	AudioManager.play_3d("force_push_release", origin, -0.5, 0.04, lerpf(0.98, 0.76, alpha))
+	_play_force_layer("force_push_release", origin, -0.5, 0.04, lerpf(0.98, 0.86, alpha))
 	if charge >= 0.72 or affected.size() >= 2:
-		AudioManager.play_3d("force_slam_boom", origin, -2.5, 0.04, 0.80)
+		_play_force_layer("force_slam_boom", origin, -2.5, 0.04, 0.88)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 42.0, "jedi")
 	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), origin, aim, 16.0 + 22.0 * charge, eff_range + 4.0)
@@ -1937,7 +1996,7 @@ func trigger_force_repulse(origin: Vector3, radius: float = 6.2, force_cost: flo
 	else:
 		VfxManager.spawn_force_ring(origin, Vector3.UP, radius * 1.1)
 	VfxManager.spawn_impact_flash(origin, Color(0.45, 0.85, 1.0), 6.0, 7.5, 0.22)
-	AudioManager.play_3d("force_slam_boom", origin, 0.0, 0.05, 0.78)
+	_play_force_layer("force_slam_boom", origin, 0.0, 0.05, 0.88)
 	if AudioManager.has_method("report_noise"):
 		AudioManager.report_noise(origin, 45.0, "jedi")
 	return affected
@@ -1957,7 +2016,7 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO, grip_props: bool = false) -> 
 		if ch_high != null and force_energy >= PULL_COST:
 			_spend(PULL_COST)
 			var c_pos_h := ch_high.global_position
-			AudioManager.play_3d("force_pull", c_pos_h, -1.5, 0.05, 0.82)
+			_play_force_layer("force_pull", c_pos_h, -1.5, 0.05, 0.88)
 			VfxManager.spawn_force_ring(c_pos_h, Vector3.DOWN, 2.2)
 			ch_high.call("trigger_drop", jedi)
 			pull_executed.emit(ch_high, false)
@@ -1970,7 +2029,7 @@ func pull_execute(aim_dir: Vector3 = Vector3.ZERO, grip_props: bool = false) -> 
 		if ch_target != null:
 			_spend(PULL_COST)
 			var c_pos := ch_target.global_position
-			AudioManager.play_3d("force_pull", c_pos, -1.5, 0.05, 0.82)
+			_play_force_layer("force_pull", c_pos, -1.5, 0.05, 0.88)
 			VfxManager.spawn_force_ring(c_pos, Vector3.DOWN, 2.2)
 			ch_target.call("trigger_drop", jedi)
 			pull_executed.emit(ch_target, false)
@@ -1994,7 +2053,7 @@ func pull_execute_target(target: Node3D, aim_dir: Vector3 = Vector3.ZERO, grip_p
 	_clear_hover_target()
 	var chest := jedi.get_chest_position()
 	var tp := _target_point(target)
-	AudioManager.play_3d("force_pull", tp, -2.0, 0.05, 0.82)
+	_play_force_layer("force_pull", tp, -2.0, 0.05, 0.88)
 	VfxManager.spawn_force_ring(tp, chest - tp, 1.4)
 	RobeClothModifier.broadcast_force_gust(jedi.get_tree(), tp, (chest - tp).normalized(), 10.0, 12.0)
 	var c := target as CharacterBase

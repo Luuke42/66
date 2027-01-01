@@ -857,10 +857,16 @@ func detonate_power_cell(impact_pos: Vector3 = Vector3.ZERO, attacker: Node = nu
 			var odir := (odiff.normalized() + Vector3.UP * 0.45).normalized()
 			if other.is_explosive and not other.is_exploded:
 				other.thrower = eff_attacker
+				var other_id := other.get_instance_id()
+				var att_id := eff_attacker.get_instance_id() if is_instance_valid(eff_attacker) else 0
 				var chain_timer := get_tree().create_timer(0.14)
 				chain_timer.timeout.connect(func() -> void:
-					if is_instance_valid(other) and other.is_inside_tree() and not other.is_exploded:
-						other.detonate_power_cell(other.global_position, PhysicsProp._valid_node(eff_attacker))
+					var o_obj := instance_from_id(other_id)
+					if o_obj != null and is_instance_valid(o_obj) and o_obj is PhysicsProp:
+						var o_prop := o_obj as PhysicsProp
+						if o_prop.is_inside_tree() and not o_prop.is_exploded:
+							var a_obj := instance_from_id(att_id) if att_id != 0 else null
+							o_prop.detonate_power_cell(o_prop.global_position, PhysicsProp._valid_node(a_obj))
 				)
 			else:
 				other.thrower = eff_attacker

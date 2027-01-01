@@ -1,8 +1,9 @@
 """Modular 60 FPS animation library assembler for Order 66: Fall of the Temple.
 
-Dynamically loads all 56 standalone clip builders from tools/blender/anim_lib/clips/*.py,
-exports jedi_anim_lib.glb (27) and trooper_anim_lib.glb (29) on Order66Rig, writes
-anim_metadata.json, and renders pose verification contact sheets.
+Dynamically loads all standalone clip builders from tools/blender/anim_lib/clips/*.py,
+applies v2.2.0 combo pose continuity, Left-contact locomotion phase alignment, spacing- &
+alternation-aware footstep extraction, exports jedi_anim_lib.glb and trooper_anim_lib.glb
+on Order66Rig, writes anim_metadata.json, and renders pose verification contact sheets.
 
 Run with Blender 5.3.1:
   blender --background --python tools/blender/build_animations.py --python-exit-code 1
@@ -29,34 +30,102 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from anim_lib.core import (
-    CANONICAL_BLEND, FPS, FOOT_SOLE_Z, JEDI_GLB, JEDI_SHEET, LOCOMOTION_CLIPS,
-    META_JSON, RENDER_DIR, REQUIRED_JEDI_CLIPS, REQUIRED_TROOPER_CLIPS,
-    ROBE_BONES, TROOPER_GLB, TROOPER_SHEET, MixamoCache, RigInfo, clamp,
-    measure_ground_speed_mps,
+    ADDITIVE_CLIPS, AGILE_MIN_STEP_SPACING, CANONICAL_BLEND, FPS, FOOT_SOLE_Z,
+    JEDI_GLB, JEDI_SHEET, LOCO_MIN_STEP_SPACING, LOCOMOTION_CLIPS, META_JSON,
+    PHASE_SYNC_CLIPS, RENDER_DIR, REQUIRED_JEDI_CLIPS, REQUIRED_TROOPER_CLIPS,
+    ROBE_BONES, TROOPER_GLB, TROOPER_SHEET, MixamoCache, RigInfo,
+    blend_clip_tail_to_frame, clamp, detect_footsteps, ground_clip_feet,
+    measure_ground_speed_mps, phase_align_loop_to_left_contact,
+    simulate_robe_bones,
 )
+
+NO_FOOTSTEP_CLIPS = set(ADDITIVE_CLIPS.keys()) | {
+    "jedi_idle_ready", "jedi_guard_idle",
+    "jedi_jump_air", "jedi_air_slash", "jedi_death",
+    "jedi_force_push_charge", "jedi_force_grab_hold",
+    "trooper_idle_rifle", "trooper_aim_idle", "trooper_crouch_idle",
+    "trooper_cover_low_idle_l", "trooper_cover_low_idle_r",
+    "trooper_cover_high_idle_l", "trooper_cover_high_idle_r",
+    "trooper_cover_peek_aim_l", "trooper_cover_peek_aim_r",
+    "trooper_cover_peek_top", "trooper_fire_recoil",
+    "trooper_force_grabbed", "trooper_force_thrown",
+    "trooper_grab_enter", "trooper_death",
+}
 
 
 def build_clips_from_modules(
     clip_names: List[str], rig: RigInfo, mixamo: MixamoCache
 ) -> Tuple[Dict[str, List[Tuple[Vector, Dict[str, Matrix]]]], Dict[str, dict]]:
     clips: Dict[str, List[Tuple[Vector, Dict[str, Matrix]]]] = {}
-    meta: Dict[str, dict] = {}
+    raw_info: Dict[str, dict] = {}
     for name in clip_names:
         mod = importlib.import_module(f"anim_lib.clips.{name}")
         frames, info = mod.build(rig, mixamo)
-        fc = len(frames) - 1
         clips[name] = frames
-        entry = {
-            "duration_sec": round(fc / FPS, 4),
+        raw_info[name] = info
+
+    # v2.2.0 Combo pose continuity: Light 1 follow-through -> Light 2 start; Light 2 -> Light 3 start
+    if all(k in clips for k in ("jedi_attack_light_1", "jedi_attack_light_2", "jedi_attack_light_3")):
+        blend_clip_tail_to_frame(rig, clips["jedi_attack_light_1"], clips["jedi_attack_light_2"][0], start_idx=30)
+        ground_clip_feet(rig, clips["jedi_attack_light_1"], mode="min_floor")
+        simulate_robe_bones(rig, clips["jedi_attack_light_1"], loop=False, enable_robe=True, wind_back=10.0)
+
+        blend_clip_tail_to_frame(rig, clips["jedi_attack_light_2"], clips["jedi_attack_light_3"][0], start_idx=32)
+        ground_clip_feet(rig, clips["jedi_attack_light_2"], mode="min_floor")
+        simulate_robe_bones(rig, clips["jedi_attack_light_2"], loop=False, enable_robe=True, wind_back=12.0)
+
+    # v2.2.0 Phase alignment: shift every locomotion loop so Left-foot contact sits at phase 0.0
+    for name in clip_names:
+        if name in PHASE_SYNC_CLIPS:
+            phase_align_loop_to_left_contact(rig, clips[name], min_spacing=LOCO_MIN_STEP_SPACING)
+
+    # Build normalized v2.2.0 metadata with unified spacing/alternation-aware footstep detection
+    meta: Dict[str, dict] = {}
+    for name in clip_names:
+        frames = clips[name]
+        info = raw_info[name]
+        fc = len(frames) - 1
+        dur = round(fc / FPS, 4)
+        loop = bool(info.get("loop", False))
+        is_add = bool(name in ADDITIVE_CLIPS or info.get("is_additive", False))
+
+        if is_add or name in NO_FOOTSTEP_CLIPS:
+            fs_times: List[float] = []
+            fs_sides: List[str] = []
+        else:
+            min_sp = LOCO_MIN_STEP_SPACING if name in LOCOMOTION_CLIPS else AGILE_MIN_STEP_SPACING
+            fs_times, fs_sides = detect_footsteps(rig, frames, loop=loop, min_spacing=min_sp)
+            # Single-impact jump landing/launch fallback if clip starts/ends already in contact
+            if not fs_times and name in ("jedi_jump_land", "jedi_jump_launch"):
+                fs_times = [0.017]
+                fs_sides = ["L"]
+
+        cycle_phase_l: Optional[float] = None
+        if loop and "L" in fs_sides and fc > 0:
+            t_l = fs_times[fs_sides.index("L")]
+            ph_l = round((t_l / (fc / float(FPS))) % 1.0, 4)
+            cycle_phase_l = 0.0 if (ph_l <= 0.002 or ph_l >= 0.998) else ph_l
+
+        entry: dict = {
+            "duration_sec": dur,
             "frame_count": fc,
             "fps": FPS,
-            "loop": bool(info.get("loop", False)),
+            "loop": loop,
+            "is_additive": is_add,
             "hit_window": info.get("hit_window", None),
             "apex_sec": info.get("apex_sec", None),
-            "footsteps_sec": info.get("footsteps", []) or [],
+            "footsteps_sec": fs_times,
+            "footstep_sides": fs_sides,
+            "cycle_phase_l_contact": cycle_phase_l,
         }
+        if is_add and name in ADDITIVE_CLIPS:
+            entry["additive_ref"] = ADDITIVE_CLIPS[name]
         if name in LOCOMOTION_CLIPS:
             entry["ground_speed_mps"] = info.get("ground_speed_mps") or measure_ground_speed_mps(rig, frames)
+        if "turn_deg" in info:
+            entry["turn_deg"] = info["turn_deg"]
+        if "root_offset_m" in info:
+            entry["root_offset_m"] = info["root_offset_m"]
         meta[name] = entry
     return clips, meta
 
@@ -104,26 +173,29 @@ def write_action_to_armature(
             prev_q[bn] = q
             bone_quats[bn].append(q)
 
-    # Write Hips location curves (using foreach_set for blazing fast creation!)
+    # Write Hips location curves (skip constant zero delta on additive clips so Add2 never touches pelvis)
+    is_additive = clip_name in ADDITIVE_CLIPS
     fr_coords = np.arange(n_frames, dtype=np.float32)
-    for axis in range(3):
-        fc = cbag.fcurves.new('pose.bones["Hips"].location', index=axis)
-        fc.keyframe_points.add(n_frames)
-        co = np.empty(n_frames * 2, dtype=np.float32)
-        co[0::2] = fr_coords
-        co[1::2] = [hips_locs[i][axis] for i in range(n_frames)]
-        fc.keyframe_points.foreach_set("co", co)
-        for kp in fc.keyframe_points:
-            kp.interpolation = "LINEAR"
-        fc.update()
+    hips_loc_mag = max(abs(v.x) + abs(v.y) + abs(v.z) for v in hips_locs) if hips_locs else 0.0
+    if not (is_additive and hips_loc_mag < 1e-4):
+        for axis in range(3):
+            fc = cbag.fcurves.new('pose.bones["Hips"].location', index=axis)
+            fc.keyframe_points.add(n_frames)
+            co = np.empty(n_frames * 2, dtype=np.float32)
+            co[0::2] = fr_coords
+            co[1::2] = [hips_locs[i][axis] for i in range(n_frames)]
+            fc.keyframe_points.foreach_set("co", co)
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
+            fc.update()
 
     # Write quaternion curves for all bones that move (excluding stripped runtime-driven bones like RobeFront*/RobeBack*)
     for bn in rig.bones_order:
         if bn in skip:
             continue
         qs = bone_quats[bn]
-        # Skip completely identity static end-bones to keep GLB compact while preserving every animated bone
-        if bn != "Hips":
+        # Skip completely identity static end-bones (and identity Hips on additive clips) to keep GLB compact
+        if bn != "Hips" or is_additive:
             max_dev = max(abs(1.0 - abs(q.w)) + abs(q.x) + abs(q.y) + abs(q.z) for q in qs)
             if max_dev < 1e-4:
                 continue
@@ -687,7 +759,7 @@ def render_contact_sheet(
 def main() -> None:
     t_start = time.time()
     print("=" * 72)
-    print("Order 66: Fall of the Temple — Modular 57-Clip Animation Build")
+    print(f"Order 66: Fall of the Temple — Modular {len(REQUIRED_JEDI_CLIPS) + len(REQUIRED_TROOPER_CLIPS)}-Clip Animation Build (v2.2.0)")
     print("=" * 72)
 
     bpy.ops.wm.open_mainfile(filepath=str(CANONICAL_BLEND))
@@ -705,12 +777,17 @@ def main() -> None:
     trooper_clips, trooper_meta = build_clips_from_modules(REQUIRED_TROOPER_CLIPS, rig, mixamo)
     assert set(trooper_clips.keys()) == set(REQUIRED_TROOPER_CLIPS)
 
-    # Print locomotion ground_speed_mps summary table & verify seams/grounding on updated clips
-    print("\n[LOCOMOTION] Measured ground_speed_mps from planted-foot displacement:")
+    # Print locomotion ground_speed_mps, phase sync & footstep summary table
+    print("\n[LOCOMOTION] Measured ground_speed_mps, L-contact phase & footsteps:")
     for cname in sorted(LOCOMOTION_CLIPS):
         cm = jedi_meta.get(cname) or trooper_meta.get(cname)
         if cm:
-            print(f"  {cname:26s} dur={cm['duration_sec']:.3f}s  ground_speed_mps={cm.get('ground_speed_mps', 0.0):.3f} m/s")
+            print(
+                f"  {cname:26s} dur={cm['duration_sec']:.3f}s  "
+                f"spd={cm.get('ground_speed_mps', 0.0):.3f} m/s  "
+                f"phL={cm.get('cycle_phase_l_contact')}  "
+                f"fs={cm.get('footsteps_sec')} {cm.get('footstep_sides')}"
+            )
 
     # 4. Export Jedi GLB (stripping unused baked RobeFront*/RobeBack* channels; RobeClothModifier drives them at runtime!)
     print(f"\n[EXPORT] Writing {JEDI_GLB} (stripping baked {list(ROBE_BONES)} channels)...")

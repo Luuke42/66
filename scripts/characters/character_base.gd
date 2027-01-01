@@ -110,7 +110,8 @@ const LOOPING_ANIM_KEYWORDS := [
 const NON_LOOPING_ANIM_KEYWORDS := [
 	"enter", "exit", "start", "end", "_to_", "land", "attack", "hit", "death",
 	"throw", "stab", "deflect", "dodge", "roll", "vault", "climb", "launch", "getup", "react",
-	"recoil", "bash", "release",
+	"recoil", "bash", "release", "stagger", "guard_break", "turn_90", "riposte", "pull_slash",
+	"air_slash", "clash_break",
 ]
 ## Authoritative per-clip loop flags written by tools/blender/build_animations.py.
 const ANIM_METADATA_PATH := "res://assets/animations/anim_metadata.json"
@@ -227,14 +228,28 @@ var _hitstop_timer: float = 0.0
 var _hitstop_elapsed: float = 0.0
 var _hitstop_shudder_dir: Vector3 = Vector3.ZERO
 var _anim_speed_before_hitstop: float = 1.0
+var _pre_hitstop_loco_scale: float = 1.0
+var _pre_hitstop_upper_os_scale: float = 1.0
+var _pre_hitstop_additive_scale: float = 1.0
+var _current_loco_scale: float = 1.0
 var _current_anim: String = ""
 var _skeleton_track_prefix: String = ""
 var _anim_tree_ready: bool = false
+var _anim_tree_bs2d: AnimationNodeBlendSpace2D = null
 var _anim_tree_upper_node: AnimationNodeAnimation = null
-var _anim_tree_action_sm: AnimationNodeStateMachine = null
+var _anim_tree_action_blend: AnimationNodeBlend2 = null
+var _anim_tree_action_a: AnimationNodeAnimation = null
+var _anim_tree_action_b: AnimationNodeAnimation = null
+var _anim_tree_upper_os: AnimationNodeOneShot = null
+var _anim_tree_upper_os_node: AnimationNodeAnimation = null
+var _anim_tree_additive_node: AnimationNodeAnimation = null
 var _anim_tree_upper_filter_count: int = 0
 var _anim_tree_loco_pos: Vector2 = Vector2.ZERO
 var _anim_tree_loco_target: Vector2 = Vector2.ZERO
+var _anim_tree_loco_min_space: Vector2 = Vector2(-2.5, -2.5)
+var _anim_tree_loco_max_space: Vector2 = Vector2(2.5, 7.0)
+var _anim_tree_loco_speeds: Dictionary = {}
+var _anim_tree_has_real_walk_back: bool = false
 var _anim_tree_upper_weight: float = 0.0
 var _anim_tree_upper_target: float = 0.0
 var _anim_tree_action_weight: float = 0.0
@@ -244,13 +259,42 @@ var _anim_tree_action_duration: float = 0.0
 var _anim_tree_action_looping: bool = false
 var _anim_tree_speed_scale: float = 1.0
 var _anim_tree_blend_rate: float = 12.0
+var _anim_tree_action_slot: int = 0
+var _anim_tree_action_xfade: float = 0.0
+var _anim_tree_action_xfade_target: float = 0.0
+var _anim_tree_action_xfade_rate: float = 12.0
+var _anim_tree_action_upper_only: bool = false
+var _anim_tree_action_allows_moving_legs: bool = false
+var _anim_tree_upper_os_scale: float = 1.0
+var _anim_tree_upper_os_anim: String = ""
+var _anim_tree_upper_os_timer: float = 0.0
+var _anim_tree_upper_os_count: int = 0
+var _anim_tree_additive_active: bool = false
+var _anim_tree_additive_anim: String = ""
+var _anim_tree_additive_weight: float = 0.0
+var _anim_tree_additive_peak_weight: float = 1.0
+var _anim_tree_additive_elapsed: float = 0.0
+var _anim_tree_additive_duration: float = 0.25
+var _anim_tree_additive_fade_out: float = 0.14
+var _anim_tree_additive_scale: float = 1.0
+var _anim_tree_additive_count: int = 0
+var _turn_in_place_timer: float = 0.0
+var _turn_in_place_clip: String = ""
+var _grab_enter_timer: float = 0.0
+var _loco_phase_clip: String = ""
+var _loco_phase_sec: float = 0.0
+var _loco_phase_dur: float = 0.8
+var _loco_step_events_count: int = 0
+var _loco_last_step_side: String = ""
 var _net_send_timer: float = 0.0
 var _net_has_state: bool = false
 var _net_pos: Vector3 = Vector3.ZERO
 var _net_vel: Vector3 = Vector3.ZERO
+var _net_vel_smooth: Vector3 = Vector3.ZERO
 var _net_yaw: float = 0.0
 var _net_anim: String = ""
 var _net_anim_seq: int = 0
+var _net_remote_loco_mps: Vector2 = Vector2.ZERO
 const VR_AVATAR_IK_SCRIPT := preload("res://scripts/characters/vr_avatar_ik_modifier.gd")
 
 var _net_last_anim_seq: int = -1
@@ -376,8 +420,13 @@ func _post_move(_delta: float) -> void:
 
 func _on_damaged(_amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
 	if knockback.length() > 0.5:
-		var dir_suffix := _hit_react_direction_suffix(attacker, hit_pos, knockback)
-		_play_team_anim(PackedStringArray(["hit_react_" + dir_suffix, "hit_react", "hit"]), 0.06, true)
+		var dir_name := _hit_react_direction_name(attacker, hit_pos, knockback)
+		var dir_clip := _team_anim("hit_react_" + dir_name)
+		if has_anim(dir_clip) and bool(get_clip_metadata(dir_clip).get("is_additive", false)):
+			play_additive_anim(dir_clip, 0.92, 0.14)
+		else:
+			var dir_suffix := _hit_react_direction_suffix(attacker, hit_pos, knockback)
+			_play_team_anim(PackedStringArray(["hit_react_" + dir_name, "hit_react_" + dir_suffix, "hit_react", "hit"]), 0.06, true)
 
 
 func _hit_react_direction_suffix(attacker: Node, hit_pos: Vector3, knockback: Vector3) -> String:
@@ -401,13 +450,36 @@ func _hit_react_direction_suffix(attacker: Node, hit_pos: Vector3, knockback: Ve
 	return "f" if fd >= 0.0 else "b"
 
 
+func _hit_react_direction_name(attacker: Node, hit_pos: Vector3, knockback: Vector3) -> String:
+	match _hit_react_direction_suffix(attacker, hit_pos, knockback):
+		"b":
+			return "back"
+		"l":
+			return "left"
+		"r":
+			return "right"
+		_:
+			return "front"
+
+
 func _on_death(_killer: Node) -> void:
+	_grab_enter_timer = 0.0
+	_turn_in_place_timer = 0.0
 	_play_team_anim(PackedStringArray(["death"]), 0.08, true)
 
 
 func _on_force_state_changed() -> void:
 	if is_force_grabbed or is_force_held:
-		_play_team_anim(PackedStringArray(["force_grabbed", "grabbed"]), 0.12)
+		var enter_clip := _team_anim("grab_enter")
+		if has_anim(enter_clip):
+			var enter_dur := float(get_clip_metadata(enter_clip).get("duration_sec", 0.30))
+			_grab_enter_timer = maxf(enter_dur, 0.20)
+			play_anim(enter_clip, 0.06, true)
+		else:
+			_grab_enter_timer = 0.0
+			_play_team_anim(PackedStringArray(["force_grabbed", "grabbed"]), 0.12)
+	else:
+		_grab_enter_timer = 0.0
 
 
 # ==============================================================================
@@ -810,8 +882,9 @@ func has_anim(anim_name: String) -> bool:
 	return anim_player != null and anim_player.has_animation(anim_name)
 
 
-## Plays `anim_name` with cross-fade. Missing clips are ignored silently (assets may still be building).
-func play_anim(anim_name: String, blend: float = 0.14, force_restart: bool = false) -> void:
+## Plays `anim_name` with smooth A/B slot crossfading (v2.2.0 A1: zero hard-snap restarts).
+## Missing clips are ignored silently.
+func play_anim(anim_name: String, blend: float = 0.12, force_restart: bool = false) -> void:
 	_net_anim = anim_name
 	if not has_anim(anim_name):
 		return
@@ -819,18 +892,37 @@ func play_anim(anim_name: String, blend: float = 0.14, force_restart: bool = fal
 		if not force_restart and _current_anim == anim_name and _anim_tree_action_target > 0.5 and is_anim_playing():
 			return
 		var anim_res := anim_player.get_animation(anim_name)
-		_anim_tree_action_duration = anim_res.length if anim_res != null else 0.5
+		var meta := get_clip_metadata(anim_name)
+		_anim_tree_action_duration = float(meta.get("duration_sec", anim_res.length if anim_res != null else 0.5))
 		_anim_tree_action_looping = anim_res != null and anim_res.loop_mode != Animation.LOOP_NONE
 		_anim_tree_action_elapsed = 0.0
 		_anim_tree_action_target = 1.0
-		_anim_tree_blend_rate = 1.0 / maxf(blend, 0.03)
-		if blend <= 0.01:
+		_anim_tree_action_allows_moving_legs = _clip_supports_moving_lower_body(anim_name)
+		var safe_blend := maxf(blend, 0.0)
+		_anim_tree_blend_rate = 1.0 / maxf(safe_blend, 0.025)
+		var was_in_action := _anim_tree_action_weight > 0.05
+		# Alternate A/B action slots so consecutive clips (including same-clip re-triggers) crossfade smoothly!
+		var next_slot := 1 - _anim_tree_action_slot if was_in_action else _anim_tree_action_slot
+		_anim_tree_action_slot = next_slot
+		if next_slot == 0:
+			if _anim_tree_action_a != null:
+				_anim_tree_action_a.animation = anim_name
+			anim_tree.set("parameters/ActionSeekA/seek_request", 0.0)
+			_anim_tree_action_xfade_target = 0.0
+		else:
+			if _anim_tree_action_b != null:
+				_anim_tree_action_b.animation = anim_name
+			anim_tree.set("parameters/ActionSeekB/seek_request", 0.0)
+			_anim_tree_action_xfade_target = 1.0
+		_anim_tree_action_xfade_rate = 1.0 / maxf(safe_blend, 0.025)
+		if not was_in_action or safe_blend <= 0.01:
+			_anim_tree_action_xfade = _anim_tree_action_xfade_target
+			anim_tree.set("parameters/ActionCrossfade/blend_amount", _anim_tree_action_xfade)
+		if safe_blend <= 0.01:
 			_anim_tree_action_weight = 1.0
 			anim_tree.set("parameters/ActionBlend/blend_amount", 1.0)
-		if _anim_tree_action_sm != null and _anim_tree_action_sm.has_node(anim_name):
-			var pb := anim_tree.get("parameters/ActionSM/playback") as AnimationNodeStateMachinePlayback
-			if pb != null:
-				pb.start(anim_name, true)
+		# Immediately update lower-body filter state for this action clip
+		_update_action_lower_body_filter()
 		if force_restart:
 			_net_anim_seq += 1
 		_current_anim = anim_name
@@ -844,6 +936,87 @@ func play_anim(anim_name: String, blend: float = 0.14, force_restart: bool = fal
 	_current_anim = anim_name
 
 
+## Layer 2 (v2.2.0 A1): Plays an upper-body filtered one-shot (Spine..Head + Arms/Hands/Fingers)
+## cleanly over live locomotion without freezing legs! Used for deflects, moving Force gestures, etc.
+func play_upper_oneshot(anim_name: String, fade_in: float = 0.06, fade_out: float = 0.12, time_scale: float = 1.0) -> bool:
+	if not has_anim(anim_name):
+		return false
+	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree) and _anim_tree_upper_os != null and _anim_tree_upper_os_node != null:
+		_anim_tree_upper_os_node.animation = anim_name
+		_anim_tree_upper_os.fadein_time = clampf(fade_in, 0.01, 0.35)
+		_anim_tree_upper_os.fadeout_time = clampf(fade_out, 0.02, 0.45)
+		var eff_scale := clampf(time_scale, 0.05, 3.0)
+		_anim_tree_upper_os_scale = eff_scale
+		if is_in_hitstop():
+			_pre_hitstop_upper_os_scale = eff_scale
+		else:
+			anim_tree.set("parameters/UpperOneShotScale/scale", eff_scale)
+		anim_tree.set("parameters/UpperOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		var anim_res := anim_player.get_animation(anim_name)
+		var meta := get_clip_metadata(anim_name)
+		var dur := float(meta.get("duration_sec", anim_res.length if anim_res != null else 0.4))
+		_anim_tree_upper_os_anim = anim_name
+		_anim_tree_upper_os_timer = dur / maxf(eff_scale, 0.1)
+		_anim_tree_upper_os_count += 1
+		_net_anim = anim_name
+		_net_anim_seq += 1
+		return true
+	play_anim(anim_name, fade_in, true)
+	return true
+
+
+## Layer 3 (v2.2.0 A1): Plays an additive delta clip (`trooper_fire_recoil_add`, `trooper_hit_react_*`)
+## cleanly on top of any movement, aiming, or cover pose via AnimationNodeAdd2!
+func play_additive_anim(anim_name: String, weight: float = 1.0, fade_out: float = 0.18, time_scale: float = 1.0) -> bool:
+	if not has_anim(anim_name):
+		return false
+	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree) and _anim_tree_additive_node != null:
+		_anim_tree_additive_node.animation = anim_name
+		var eff_scale := clampf(time_scale, 0.1, 3.0)
+		_anim_tree_additive_scale = eff_scale
+		if is_in_hitstop():
+			_pre_hitstop_additive_scale = eff_scale
+		else:
+			anim_tree.set("parameters/AdditiveScale/scale", eff_scale)
+		anim_tree.set("parameters/AdditiveSeek/seek_request", 0.0)
+		var anim_res := anim_player.get_animation(anim_name)
+		var meta := get_clip_metadata(anim_name)
+		var dur := maxf(float(meta.get("duration_sec", anim_res.length if anim_res != null else 0.25)), 0.05)
+		_anim_tree_additive_active = true
+		_anim_tree_additive_anim = anim_name
+		_anim_tree_additive_peak_weight = clampf(weight, 0.0, 1.5)
+		_anim_tree_additive_weight = _anim_tree_additive_peak_weight
+		_anim_tree_additive_elapsed = 0.0
+		_anim_tree_additive_duration = dur
+		_anim_tree_additive_fade_out = clampf(fade_out, 0.02, dur)
+		_anim_tree_additive_count += 1
+		anim_tree.set("parameters/AdditiveBlend/add_amount", _anim_tree_additive_weight)
+		return true
+	return false
+
+
+func set_action_upper_body_only(enabled: bool) -> void:
+	_anim_tree_action_upper_only = enabled
+	_update_action_lower_body_filter()
+
+
+func _clip_supports_moving_lower_body(clip_name: String) -> bool:
+	var low := clip_name.to_lower()
+	if low.contains("attack_light") or low.contains("pull_slash") or low.contains("riposte") or low.contains("melee_bash"):
+		return true
+	return false
+
+
+func _update_action_lower_body_filter() -> void:
+	if _anim_tree_action_blend == null:
+		return
+	var hs := Vector2(velocity.x, velocity.z).length()
+	var grounded_or_flat := is_on_floor() or absf(velocity.y) < 0.8
+	var want_upper_only := _anim_tree_action_upper_only or (_anim_tree_action_allows_moving_legs and _anim_tree_action_target > 0.5 and grounded_or_flat and hs > 0.5)
+	if _anim_tree_action_blend.filter_enabled != want_upper_only:
+		_anim_tree_action_blend.filter_enabled = want_upper_only
+
+
 func is_anim_playing() -> bool:
 	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree) and anim_tree.active:
 		if _anim_tree_action_target <= 0.5:
@@ -854,13 +1027,41 @@ func is_anim_playing() -> bool:
 
 func set_anim_speed_scale(spd: float) -> void:
 	_anim_tree_speed_scale = clampf(spd, 0.0, 3.0)
+	if is_in_hitstop():
+		_anim_speed_before_hitstop = _anim_tree_speed_scale
+		return
 	if anim_player != null:
 		anim_player.speed_scale = _anim_tree_speed_scale
 	if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree):
 		anim_tree.set("parameters/ActionScale/scale", _anim_tree_speed_scale)
 
 
-## v1.30.0 A1: Builds real AnimationTree (8-way BlendSpace2D Locomotion + bone-masked Upper-Body Split + ActionSM).
+func _configure_upper_body_filter(filter_node: AnimationNode) -> int:
+	var skel_prefix := _get_skeleton_track_prefix()
+	var upper_bones := [
+		"Spine", "Spine1", "Spine2", "Neck", "Head",
+		"LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
+		"RightShoulder", "RightArm", "RightForeArm", "RightHand",
+	]
+	var filter_cnt := 0
+	for bname in upper_bones:
+		if skeleton == null or skeleton.find_bone(bname) >= 0:
+			filter_node.set_filter_path(NodePath("%s:%s" % [skel_prefix, bname]), true)
+			filter_cnt += 1
+	if skeleton != null:
+		for bi in skeleton.get_bone_count():
+			var bn := skeleton.get_bone_name(bi)
+			if bn.contains("HandThumb") or bn.contains("HandIndex") or bn.contains("HandMiddle") or bn.contains("HandRing") or bn.contains("HandPinky"):
+				filter_node.set_filter_path(NodePath("%s:%s" % [skel_prefix, bn]), true)
+				filter_cnt += 1
+	return filter_cnt
+
+
+## v2.2.0 A1/A2: 3-Layer Blend Graph:
+##   Base: Real m/s LocomotionBS2D (with real walk_back) -> LocoScale -> UpperBlend (continuous guard/ADS stance)
+##   Layer 1: ActionBlend (A/B crossfade slots ActionSlotA/B via ActionCrossfade; dynamic lower-body locomotion pass-through)
+##   Layer 2: UpperOneShot (bone-filtered Spine..Head+Arms OneShot for deflects & moving gestures)
+##   Layer 3: AdditiveBlend (AnimationNodeAdd2 for recoil & directional hit flinches)
 func _setup_animation_tree() -> void:
 	if visual_root == null or anim_player == null or not is_instance_valid(anim_player):
 		return
@@ -885,91 +1086,159 @@ func _setup_animation_tree() -> void:
 
 	var bt := AnimationNodeBlendTree.new()
 
-	# 1. 8-Way Locomotion BlendSpace2D (X = strafe [-1..1], Y = forward [-1..1])
+	# 1. Real m/s 8-Way Locomotion BlendSpace2D (X = strafe m/s, Y = forward m/s) driven by anim_metadata.json!
 	var bs2d := AnimationNodeBlendSpace2D.new()
 	bs2d.blend_mode = AnimationNodeBlendSpace2D.BLEND_MODE_INTERPOLATED
-	bs2d.min_space = Vector2(-1.0, -1.0)
-	bs2d.max_space = Vector2(1.0, 1.0)
 	var walk_clip := _pick_first_existing_clip([prefix + "walk", prefix + "walk_guard", idle_clip])
 	var run_clip := _pick_first_existing_clip([prefix + "run", walk_clip, idle_clip])
 	var sprint_clip := _pick_first_existing_clip([prefix + "sprint", run_clip, walk_clip])
 	var strafe_l := _pick_first_existing_clip([prefix + "strafe_l", walk_clip, idle_clip])
 	var strafe_r := _pick_first_existing_clip([prefix + "strafe_r", walk_clip, idle_clip])
-	var back_clip := _pick_first_existing_clip([prefix + "walk_guard", walk_clip, idle_clip])
+	var real_back := prefix + "walk_back"
+	_anim_tree_has_real_walk_back = has_anim(real_back)
+	var back_clip := real_back if _anim_tree_has_real_walk_back else _pick_first_existing_clip([prefix + "walk_guard", walk_clip, idle_clip])
+
+	var walk_mps := get_anim_ground_speed(walk_clip, 1.70)
+	var run_mps := maxf(get_anim_ground_speed(run_clip, 4.00), walk_mps + 0.5)
+	var sprint_mps := maxf(get_anim_ground_speed(sprint_clip, 5.50), run_mps + 0.4)
+	var strafe_l_mps := get_anim_ground_speed(strafe_l, 1.35)
+	var strafe_r_mps := get_anim_ground_speed(strafe_r, 1.35)
+	var back_mps := get_anim_ground_speed(back_clip, 1.30)
+
+	_anim_tree_loco_speeds = {
+		"walk": walk_mps,
+		"run": run_mps,
+		"sprint": sprint_mps,
+		"strafe_l": strafe_l_mps,
+		"strafe_r": strafe_r_mps,
+		"back": back_mps,
+	}
+	var max_lat := maxf(maxf(strafe_l_mps, strafe_r_mps) * 1.35, 2.2)
+	var max_back := maxf(back_mps * 1.35, 2.0)
+	var max_fwd := maxf(sprint_mps * 1.15, 5.2)
+	_anim_tree_loco_min_space = Vector2(-max_lat, -max_back)
+	_anim_tree_loco_max_space = Vector2(max_lat, max_fwd)
+	bs2d.min_space = _anim_tree_loco_min_space
+	bs2d.max_space = _anim_tree_loco_max_space
+
 	var bs_points := [
 		[idle_clip, Vector2(0.0, 0.0)],
-		[walk_clip, Vector2(0.0, 0.44)],
-		[run_clip, Vector2(0.0, 0.78)],
-		[sprint_clip, Vector2(0.0, 1.0)],
-		[strafe_l, Vector2(-0.78, 0.0)],
-		[strafe_r, Vector2(0.78, 0.0)],
-		[back_clip, Vector2(0.0, -0.58)],
-		[strafe_l, Vector2(-0.55, 0.55)],
-		[strafe_r, Vector2(0.55, 0.55)],
-		[strafe_l, Vector2(-0.55, -0.50)],
-		[strafe_r, Vector2(0.55, -0.50)],
+		[walk_clip, Vector2(0.0, walk_mps)],
+		[run_clip, Vector2(0.0, run_mps)],
+		[sprint_clip, Vector2(0.0, sprint_mps)],
+		[strafe_l, Vector2(-strafe_l_mps, 0.0)],
+		[strafe_r, Vector2(strafe_r_mps, 0.0)],
+		[back_clip, Vector2(0.0, -back_mps)],
+		[strafe_l, Vector2(-strafe_l_mps * 0.72, walk_mps * 0.72)],
+		[strafe_r, Vector2(strafe_r_mps * 0.72, walk_mps * 0.72)],
+		[strafe_l, Vector2(-strafe_l_mps * 0.72, -back_mps * 0.72)],
+		[strafe_r, Vector2(strafe_r_mps * 0.72, -back_mps * 0.72)],
 	]
 	for idx in bs_points.size():
 		var entry: Array = bs_points[idx]
 		var an := AnimationNodeAnimation.new()
 		an.animation = str(entry[0])
 		bs2d.add_blend_point(an, entry[1] as Vector2, -1, "loco_%d" % idx)
+	_anim_tree_bs2d = bs2d
 
 	var loco_scale := AnimationNodeTimeScale.new()
 
-	# 2. Independent Upper-Body Split (Blend2 with bone filter strictly on Spine -> Head & Arms/Hands!)
+	# 2. Continuous Upper-Body Stance Split (Guard / ADS / Force Charge filtered strictly to Spine -> Head & Arms/Hands)
 	var upper_node := AnimationNodeAnimation.new()
-	var default_upper := _pick_first_existing_clip([prefix + "guard_idle", prefix + "walk_guard", prefix + "deflect_mid", prefix + "aim_idle", idle_clip])
+	var default_upper := _pick_first_existing_clip([prefix + "guard_idle", prefix + "aim_idle", prefix + "walk_guard", prefix + "deflect_mid", idle_clip])
 	upper_node.animation = default_upper
 	_anim_tree_upper_node = upper_node
 
 	var upper_blend := AnimationNodeBlend2.new()
 	upper_blend.filter_enabled = true
-	var skel_prefix := _get_skeleton_track_prefix()
-	var upper_bones := [
-		"Spine", "Spine1", "Spine2", "Neck", "Head",
-		"LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
-		"RightShoulder", "RightArm", "RightForeArm", "RightHand",
-	]
-	var filter_cnt := 0
-	for bname in upper_bones:
-		if skeleton == null or skeleton.find_bone(bname) >= 0:
-			upper_blend.set_filter_path(NodePath("%s:%s" % [skel_prefix, bname]), true)
-			filter_cnt += 1
-	if skeleton != null:
-		for bi in skeleton.get_bone_count():
-			var bn := skeleton.get_bone_name(bi)
-			if bn.contains("HandThumb") or bn.contains("HandIndex") or bn.contains("HandMiddle") or bn.contains("HandRing") or bn.contains("HandPinky"):
-				upper_blend.set_filter_path(NodePath("%s:%s" % [skel_prefix, bn]), true)
-				filter_cnt += 1
-	_anim_tree_upper_filter_count = filter_cnt
+	_anim_tree_upper_filter_count = _configure_upper_body_filter(upper_blend)
 
-	# 3. Full-Body Action StateMachine (every clip registered for deterministic frame-0 combat restarts!)
-	var action_sm := AnimationNodeStateMachine.new()
-	for cname in all_clips:
-		var an_clip := AnimationNodeAnimation.new()
-		an_clip.animation = cname
-		action_sm.add_node(cname, an_clip)
-	_anim_tree_action_sm = action_sm
+	# 3. Layer 1: A/B Crossfaded Action Layer (deterministic smooth crossfade between ANY two clips, including re-triggers!)
+	var action_a := AnimationNodeAnimation.new()
+	action_a.animation = idle_clip
+	_anim_tree_action_a = action_a
+	var action_seek_a := AnimationNodeTimeSeek.new()
 
+	var action_b := AnimationNodeAnimation.new()
+	action_b.animation = idle_clip
+	_anim_tree_action_b = action_b
+	var action_seek_b := AnimationNodeTimeSeek.new()
+
+	var action_xfade := AnimationNodeBlend2.new()
 	var action_scale := AnimationNodeTimeScale.new()
 	var action_blend := AnimationNodeBlend2.new()
+	# Pre-populate upper-body filter paths on ActionBlend (disabled by default for full-body actions; toggled on for moving attacks!)
+	_configure_upper_body_filter(action_blend)
+	action_blend.filter_enabled = false
+	_anim_tree_action_blend = action_blend
+
+	# 4. Layer 2: UpperOneShot (bone-filtered upper-body OneShot for deflects, moving gestures, recoil bursts)
+	var upper_os_clip := AnimationNodeAnimation.new()
+	upper_os_clip.animation = default_upper
+	_anim_tree_upper_os_node = upper_os_clip
+	var upper_os_scale := AnimationNodeTimeScale.new()
+	var upper_os := AnimationNodeOneShot.new()
+	upper_os.fadein_time = 0.06
+	upper_os.fadeout_time = 0.12
+	upper_os.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
+	upper_os.autorestart = false
+	upper_os.break_loop_at_end = true
+	upper_os.filter_enabled = true
+	_configure_upper_body_filter(upper_os)
+	_anim_tree_upper_os = upper_os
+
+	# 5. Layer 3: AdditiveBlend (AnimationNodeAdd2 for recoil & directional hit flinch deltas)
+	var add_clip := AnimationNodeAnimation.new()
+	var default_add := _pick_first_existing_clip([prefix + "fire_recoil_add", prefix + "hit_react_front", idle_clip])
+	add_clip.animation = default_add
+	_anim_tree_additive_node = add_clip
+	var add_seek := AnimationNodeTimeSeek.new()
+	var add_scale := AnimationNodeTimeScale.new()
+	var add_blend := AnimationNodeAdd2.new()
 
 	bt.add_node("LocomotionBS2D", bs2d, Vector2(0, 0))
-	bt.add_node("LocoScale", loco_scale, Vector2(220, 0))
-	bt.add_node("UpperClip", upper_node, Vector2(220, 180))
-	bt.add_node("UpperBlend", upper_blend, Vector2(440, 60))
-	bt.add_node("ActionSM", action_sm, Vector2(220, 340))
-	bt.add_node("ActionScale", action_scale, Vector2(440, 340))
-	bt.add_node("ActionBlend", action_blend, Vector2(680, 160))
+	bt.add_node("LocoScale", loco_scale, Vector2(200, 0))
+	bt.add_node("UpperClip", upper_node, Vector2(200, 160))
+	bt.add_node("UpperBlend", upper_blend, Vector2(400, 40))
+
+	bt.add_node("ActionSlotA", action_a, Vector2(0, 320))
+	bt.add_node("ActionSeekA", action_seek_a, Vector2(180, 320))
+	bt.add_node("ActionSlotB", action_b, Vector2(0, 440))
+	bt.add_node("ActionSeekB", action_seek_b, Vector2(180, 440))
+	bt.add_node("ActionCrossfade", action_xfade, Vector2(360, 360))
+	bt.add_node("ActionScale", action_scale, Vector2(540, 360))
+	bt.add_node("ActionBlend", action_blend, Vector2(720, 160))
+
+	bt.add_node("UpperOneShotClip", upper_os_clip, Vector2(540, 520))
+	bt.add_node("UpperOneShotScale", upper_os_scale, Vector2(720, 520))
+	bt.add_node("UpperOneShot", upper_os, Vector2(920, 220))
+
+	bt.add_node("AdditiveClip", add_clip, Vector2(720, 660))
+	bt.add_node("AdditiveSeek", add_seek, Vector2(880, 660))
+	bt.add_node("AdditiveScale", add_scale, Vector2(1040, 660))
+	bt.add_node("AdditiveBlend", add_blend, Vector2(1180, 280))
 
 	bt.connect_node("LocoScale", 0, "LocomotionBS2D")
 	bt.connect_node("UpperBlend", 0, "LocoScale")
 	bt.connect_node("UpperBlend", 1, "UpperClip")
-	bt.connect_node("ActionScale", 0, "ActionSM")
+
+	bt.connect_node("ActionSeekA", 0, "ActionSlotA")
+	bt.connect_node("ActionSeekB", 0, "ActionSlotB")
+	bt.connect_node("ActionCrossfade", 0, "ActionSeekA")
+	bt.connect_node("ActionCrossfade", 1, "ActionSeekB")
+	bt.connect_node("ActionScale", 0, "ActionCrossfade")
 	bt.connect_node("ActionBlend", 0, "UpperBlend")
 	bt.connect_node("ActionBlend", 1, "ActionScale")
-	bt.connect_node("output", 0, "ActionBlend")
+
+	bt.connect_node("UpperOneShotScale", 0, "UpperOneShotClip")
+	bt.connect_node("UpperOneShot", 0, "ActionBlend")
+	bt.connect_node("UpperOneShot", 1, "UpperOneShotScale")
+
+	bt.connect_node("AdditiveSeek", 0, "AdditiveClip")
+	bt.connect_node("AdditiveScale", 0, "AdditiveSeek")
+	bt.connect_node("AdditiveBlend", 0, "UpperOneShot")
+	bt.connect_node("AdditiveBlend", 1, "AdditiveScale")
+	bt.connect_node("output", 0, "AdditiveBlend")
 
 	anim_tree.tree_root = bt
 	anim_tree.anim_player = anim_tree.get_path_to(anim_player)
@@ -978,11 +1247,27 @@ func _setup_animation_tree() -> void:
 	anim_tree.set("parameters/LocomotionBS2D/blend_position", Vector2.ZERO)
 	anim_tree.set("parameters/LocoScale/scale", 1.0)
 	anim_tree.set("parameters/UpperBlend/blend_amount", 0.0)
+	anim_tree.set("parameters/ActionCrossfade/blend_amount", 0.0)
 	anim_tree.set("parameters/ActionScale/scale", 1.0)
 	anim_tree.set("parameters/ActionBlend/blend_amount", 0.0)
+	anim_tree.set("parameters/UpperOneShotScale/scale", 1.0)
+	anim_tree.set("parameters/AdditiveScale/scale", 1.0)
+	anim_tree.set("parameters/AdditiveBlend/add_amount", 0.0)
+
 	_anim_tree_ready = true
+	_current_loco_scale = 1.0
+	_pre_hitstop_loco_scale = 1.0
 	_anim_tree_action_weight = 0.0
 	_anim_tree_action_target = 0.0
+	_anim_tree_action_slot = 0
+	_anim_tree_action_xfade = 0.0
+	_anim_tree_action_xfade_target = 0.0
+	_anim_tree_action_upper_only = false
+	_anim_tree_action_allows_moving_legs = false
+	_anim_tree_upper_os_scale = 1.0
+	_anim_tree_upper_os_timer = 0.0
+	_anim_tree_additive_active = false
+	_anim_tree_additive_weight = 0.0
 
 
 func _pick_first_existing_clip(candidates: Array) -> String:
@@ -993,9 +1278,40 @@ func _pick_first_existing_clip(candidates: Array) -> String:
 	return ""
 
 
-## Drives the 8-way BlendSpace2D locomotion & optional bone-filtered upper-body split (v1.30.0 A1).
+## Computes slip-free LocoScale (`actual_horiz_speed / weighted_blendspace_speed`, clamped 0.65..1.35)
+## directly against real m/s clip speeds from anim_metadata.json.
+func compute_locomotion_time_scale(local_vel_mps: Vector2) -> float:
+	var actual_spd := local_vel_mps.length()
+	if actual_spd < 0.08:
+		return 1.0
+	var walk_mps := float(_anim_tree_loco_speeds.get("walk", 1.70))
+	var run_mps := float(_anim_tree_loco_speeds.get("run", 4.00))
+	var sprint_mps := float(_anim_tree_loco_speeds.get("sprint", 5.50))
+	var back_mps := float(_anim_tree_loco_speeds.get("back", 1.30))
+	var strafe_l_mps := float(_anim_tree_loco_speeds.get("strafe_l", 1.35))
+	var strafe_r_mps := float(_anim_tree_loco_speeds.get("strafe_r", 1.35))
+	var dir := local_vel_mps / actual_spd
+	var fb_ref := back_mps
+	if dir.y >= 0.0:
+		if actual_spd <= walk_mps:
+			fb_ref = walk_mps
+		elif actual_spd <= sprint_mps:
+			fb_ref = actual_spd
+		else:
+			fb_ref = sprint_mps
+	var side_ref := strafe_r_mps if dir.x >= 0.0 else strafe_l_mps
+	var w_fb := absf(dir.y)
+	var w_s := absf(dir.x)
+	var weighted_bs_spd := (fb_ref * w_fb + side_ref * w_s) / maxf(w_fb + w_s, 0.001)
+	var scale := clampf(actual_spd / maxf(weighted_bs_spd, 0.25), 0.65, 1.35)
+	if not _anim_tree_has_real_walk_back and local_vel_mps.y < -0.22 and absf(local_vel_mps.y) > absf(local_vel_mps.x):
+		scale = -clampf(scale, 0.72, 1.15)
+	return scale
+
+
+## Drives the real m/s 8-way BlendSpace2D locomotion & optional bone-filtered upper-body stance split.
 func update_locomotion_blend_space(
-	local_vel_norm: Vector2,
+	local_vel: Vector2,
 	speed_scale: float = 1.0,
 	label_anim: String = "",
 	upper_clip: String = "",
@@ -1003,13 +1319,29 @@ func update_locomotion_blend_space(
 ) -> void:
 	if not _anim_tree_ready or anim_tree == null or not is_instance_valid(anim_tree):
 		return
-	_anim_tree_loco_target = Vector2(clampf(local_vel_norm.x, -1.0, 1.0), clampf(local_vel_norm.y, -1.0, 1.0))
+	_anim_tree_loco_target = Vector2(
+		clampf(local_vel.x, _anim_tree_loco_min_space.x, _anim_tree_loco_max_space.x),
+		clampf(local_vel.y, _anim_tree_loco_min_space.y, _anim_tree_loco_max_space.y)
+	)
 	_anim_tree_action_target = 0.0
+	_anim_tree_action_upper_only = false
+	_anim_tree_action_allows_moving_legs = false
 	_anim_tree_blend_rate = 9.5
-	var eff_loco_scale := clampf(speed_scale, 0.65, 1.5)
-	if local_vel_norm.y < -0.22 and absf(local_vel_norm.y) > absf(local_vel_norm.x):
-		eff_loco_scale = -clampf(speed_scale, 0.72, 1.15)
-	anim_tree.set("parameters/LocoScale/scale", eff_loco_scale)
+	var eff_loco_scale := clampf(speed_scale, -1.35, 1.35)
+	if absf(eff_loco_scale) < 0.05:
+		eff_loco_scale = 1.0
+	elif eff_loco_scale > 0.0:
+		eff_loco_scale = clampf(eff_loco_scale, 0.65, 1.35)
+	elif _anim_tree_has_real_walk_back:
+		# Real walk_back clip exists on negative Y axis -> always play forward (+scale), never reverse!
+		eff_loco_scale = clampf(absf(eff_loco_scale), 0.65, 1.35)
+	else:
+		eff_loco_scale = -clampf(absf(eff_loco_scale), 0.72, 1.15)
+	_current_loco_scale = eff_loco_scale
+	if is_in_hitstop():
+		_pre_hitstop_loco_scale = eff_loco_scale
+	else:
+		anim_tree.set("parameters/LocoScale/scale", eff_loco_scale)
 	if not upper_clip.is_empty() and has_anim(upper_clip) and _anim_tree_upper_node != null:
 		if _anim_tree_upper_node.animation != upper_clip:
 			_anim_tree_upper_node.animation = upper_clip
@@ -1030,18 +1362,158 @@ func _tick_animation_tree(delta: float) -> void:
 	if not want_active:
 		return
 	var dt := minf(delta, 0.05)
+	if _turn_in_place_timer > 0.0:
+		_turn_in_place_timer = maxf(0.0, _turn_in_place_timer - dt)
+		if Vector2(velocity.x, velocity.z).length() > 0.35:
+			_turn_in_place_timer = 0.0
+	# Keep LocomotionBS2D smoothly fed during moving attacks so lower-body stride stays alive!
+	_update_action_lower_body_filter()
+	if _anim_tree_action_blend != null and _anim_tree_action_blend.filter_enabled and _anim_tree_action_target > 0.5:
+		var fwd := get_facing_direction()
+		var right := fwd.cross(Vector3.UP).normalized()
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		var lvel := Vector2(hv.dot(right), hv.dot(fwd))
+		_anim_tree_loco_target = Vector2(
+			clampf(lvel.x, _anim_tree_loco_min_space.x, _anim_tree_loco_max_space.x),
+			clampf(lvel.y, _anim_tree_loco_min_space.y, _anim_tree_loco_max_space.y)
+		)
+		var mv_scale := compute_locomotion_time_scale(lvel)
+		_current_loco_scale = mv_scale
+		anim_tree.set("parameters/LocoScale/scale", mv_scale)
+
 	_anim_tree_loco_pos = _anim_tree_loco_pos.lerp(_anim_tree_loco_target, minf(1.0, dt * 11.0))
 	_anim_tree_upper_weight = lerpf(_anim_tree_upper_weight, _anim_tree_upper_target, minf(1.0, dt * 12.0))
 	_anim_tree_action_weight = move_toward(_anim_tree_action_weight, _anim_tree_action_target, dt * _anim_tree_blend_rate)
+	_anim_tree_action_xfade = move_toward(_anim_tree_action_xfade, _anim_tree_action_xfade_target, dt * _anim_tree_action_xfade_rate)
+
 	anim_tree.set("parameters/LocomotionBS2D/blend_position", _anim_tree_loco_pos)
 	anim_tree.set("parameters/UpperBlend/blend_amount", _anim_tree_upper_weight)
+	anim_tree.set("parameters/ActionCrossfade/blend_amount", _anim_tree_action_xfade)
 	anim_tree.set("parameters/ActionBlend/blend_amount", _anim_tree_action_weight)
 	if _anim_tree_action_target > 0.5:
 		_anim_tree_action_elapsed += dt * maxf(_anim_tree_speed_scale, 0.01)
 
+	if _anim_tree_upper_os_timer > 0.0:
+		_anim_tree_upper_os_timer = maxf(0.0, _anim_tree_upper_os_timer - dt)
+
+	if _anim_tree_additive_active:
+		_anim_tree_additive_elapsed += dt * maxf(_anim_tree_additive_scale, 0.01)
+		var fade_start := maxf(0.0, _anim_tree_additive_duration - _anim_tree_additive_fade_out)
+		if _anim_tree_additive_elapsed >= _anim_tree_additive_duration:
+			_anim_tree_additive_active = false
+			_anim_tree_additive_weight = 0.0
+		elif _anim_tree_additive_elapsed >= fade_start:
+			var fade_u := clampf((_anim_tree_additive_elapsed - fade_start) / maxf(_anim_tree_additive_fade_out, 0.01), 0.0, 1.0)
+			_anim_tree_additive_weight = _anim_tree_additive_peak_weight * (1.0 - fade_u)
+		else:
+			_anim_tree_additive_weight = _anim_tree_additive_peak_weight
+		anim_tree.set("parameters/AdditiveBlend/add_amount", _anim_tree_additive_weight)
+
+
+## Plays a stationary Turn-in-Place animation clip (`jedi_turn_90_l/r` or `trooper_turn_90_l/r`).
+func play_turn_in_place(clip_name: String) -> bool:
+	if not has_anim(clip_name) or is_dead or is_ragdoll_active() or is_force_grabbed or is_force_held:
+		return false
+	if is_crouching or stun_timer > 0.0 or _thrown_timer > 0.0:
+		return false
+	if _anim_tree_action_target > 0.5 and _turn_in_place_timer <= 0.0:
+		return false
+	var dur := float(get_clip_metadata(clip_name).get("duration_sec", 0.4833))
+	_turn_in_place_clip = clip_name
+	_turn_in_place_timer = maxf(dur, 0.25)
+	set_anim_speed_scale(1.0)
+	play_anim(clip_name, 0.08, true)
+	return true
+
+
+func is_turning_in_place() -> bool:
+	return _turn_in_place_timer > 0.0
+
+
+## Advances metadata-driven locomotion footstep phase (`footsteps_sec` / `footstep_sides` from anim_metadata.json).
+## Returns `"L"` or `"R"` when a footstep timestamp is crossed, `""` if none crossed, or `"__NO_META__"` when clip has no footstep marks.
+func advance_metadata_footsteps(clip_name: String, delta: float, time_scale: float = 1.0) -> String:
+	var meta := get_clip_metadata(clip_name)
+	var fs_raw: Variant = meta.get("footsteps_sec", [])
+	if not (fs_raw is Array) or (fs_raw as Array).is_empty():
+		return "__NO_META__"
+	var fs: Array = fs_raw as Array
+	var sides_raw: Variant = meta.get("footstep_sides", [])
+	var sides: Array = sides_raw as Array if sides_raw is Array else []
+	var dur := float(meta.get("duration_sec", 0.0))
+	if dur <= 0.05:
+		return "__NO_META__"
+	var switched := (clip_name != _loco_phase_clip)
+	var fresh_start := _loco_phase_clip.is_empty()
+	if switched:
+		var norm_p := clampf(_loco_phase_sec / maxf(_loco_phase_dur, 0.05), 0.0, 0.999) if not fresh_start else -0.001
+		_loco_phase_clip = clip_name
+		_loco_phase_dur = dur
+		_loco_phase_sec = -0.001 if fresh_start else (norm_p * dur)
+	var prev_t := _loco_phase_sec
+	var step_dt := maxf(delta, 0.0) * maxf(absf(time_scale), 0.1)
+	var next_t := maxf(prev_t, 0.0) + step_dt
+	var triggered_side := ""
+	for i in fs.size():
+		var mark := float(fs[i])
+		var crossed := false
+		if next_t < dur:
+			crossed = (mark > prev_t and mark <= next_t)
+		else:
+			var wrapped := fmod(next_t, dur)
+			crossed = (mark > prev_t and mark < dur) or (mark >= 0.0 and mark <= wrapped)
+		if crossed:
+			triggered_side = str(sides[i]) if i < sides.size() else ("L" if (i % 2 == 0) else "R")
+			_loco_step_events_count += 1
+			_loco_last_step_side = triggered_side
+			break
+	_loco_phase_sec = fmod(next_t, dur)
+	return triggered_side
+
+
+func reset_metadata_footsteps() -> void:
+	_loco_phase_clip = ""
+	_loco_phase_sec = 0.0
+
+
+func get_footstep_phase_telemetry() -> Dictionary:
+	return {
+		"clip": _loco_phase_clip,
+		"phase_sec": _loco_phase_sec,
+		"duration_sec": _loco_phase_dur,
+		"step_events": _loco_step_events_count,
+		"last_side": _loco_last_step_side,
+	}
+
 
 func has_animation_tree() -> bool:
 	return _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree)
+
+
+func has_blend_graph_v2() -> bool:
+	return has_animation_tree() and _anim_tree_action_a != null and _anim_tree_action_b != null and _anim_tree_upper_os != null and _anim_tree_additive_node != null
+
+
+func get_blend_graph_v2_state() -> Dictionary:
+	return {
+		"ready": has_blend_graph_v2(),
+		"action_slot": _anim_tree_action_slot,
+		"action_xfade": _anim_tree_action_xfade,
+		"action_weight": _anim_tree_action_weight,
+		"action_upper_only": _anim_tree_action_blend.filter_enabled if _anim_tree_action_blend != null else false,
+		"upper_oneshot_anim": _anim_tree_upper_os_anim,
+		"upper_oneshot_active": _anim_tree_upper_os_timer > 0.0,
+		"upper_oneshot_count": _anim_tree_upper_os_count,
+		"additive_anim": _anim_tree_additive_anim,
+		"additive_weight": _anim_tree_additive_weight,
+		"additive_count": _anim_tree_additive_count,
+		"loco_scale": _current_loco_scale,
+		"pre_hitstop_loco_scale": _pre_hitstop_loco_scale,
+		"has_real_walk_back": _anim_tree_has_real_walk_back,
+		"loco_min_space": _anim_tree_loco_min_space,
+		"loco_max_space": _anim_tree_loco_max_space,
+		"remote_loco_mps": _net_remote_loco_mps,
+	}
 
 
 func get_anim_tree() -> AnimationTree:
@@ -1050,6 +1522,14 @@ func get_anim_tree() -> AnimationTree:
 
 func get_locomotion_blend_pos() -> Vector2:
 	return _anim_tree_loco_pos
+
+
+func get_locomotion_space_bounds() -> Rect2:
+	return Rect2(_anim_tree_loco_min_space, _anim_tree_loco_max_space - _anim_tree_loco_min_space)
+
+
+func uses_real_walk_back() -> bool:
+	return _anim_tree_has_real_walk_back
 
 
 func get_upper_body_blend_weight() -> float:
@@ -1296,8 +1776,12 @@ func apply_stagger(tier: int, duration: float, hit_dir: Vector3 = Vector3.ZERO) 
 		var hr_dmg := 68.0 if safe_tier == StaggerTier.GUARD_BREAK else (52.0 if safe_tier == StaggerTier.HEAVY else 26.0)
 		hr.apply_hit_impulse(self, get_chest_position(), push_dir * hr_mag, Vector3.ZERO, hr_kind, hr_dmg)
 	if safe_tier >= StaggerTier.HEAVY and not is_force_grabbed and not is_force_held and not is_ragdoll_active():
-		var dir_suffix := _hit_react_direction_suffix(null, Vector3.ZERO, hit_dir * 4.0)
-		_play_team_anim(PackedStringArray(["hit_react_" + dir_suffix, "hit_react", "hit"]), 0.06, true)
+		var dir_name := _hit_react_direction_name(null, Vector3.ZERO, hit_dir * 4.0)
+		var stag_dir := "stagger_back" if dir_name == "back" else "stagger_front"
+		if safe_tier == StaggerTier.GUARD_BREAK:
+			_play_team_anim(PackedStringArray(["guard_break", "stagger_heavy", stag_dir, "hit_react"]), 0.06, true)
+		else:
+			_play_team_anim(PackedStringArray(["stagger_heavy", stag_dir, "hit_react"]), 0.06, true)
 
 
 ## Applies continuous Telekinetic Force Crush pressure, cracking plastoid armor at progress >= 0.45.
@@ -1568,10 +2052,15 @@ func trigger_hitstop(duration: float = 0.040, shudder_dir: Vector3 = Vector3.ZER
 		return
 	if _hitstop_timer <= 0.0 and anim_player != null:
 		_anim_speed_before_hitstop = _anim_tree_speed_scale if _anim_tree_ready else anim_player.speed_scale
+		_pre_hitstop_loco_scale = _current_loco_scale
+		_pre_hitstop_upper_os_scale = _anim_tree_upper_os_scale
+		_pre_hitstop_additive_scale = _anim_tree_additive_scale
 		anim_player.speed_scale = 0.0
 		if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree):
 			anim_tree.set("parameters/ActionScale/scale", 0.0)
 			anim_tree.set("parameters/LocoScale/scale", 0.0)
+			anim_tree.set("parameters/UpperOneShotScale/scale", 0.0)
+			anim_tree.set("parameters/AdditiveScale/scale", 0.0)
 	_hitstop_timer = maxf(_hitstop_timer, duration)
 	_hitstop_elapsed = 0.0
 	if shudder_dir.length_squared() > 0.0001:
@@ -1591,11 +2080,17 @@ func _end_hitstop() -> void:
 	if not is_force_grabbed and not is_force_held and visual_root != null and is_instance_valid(visual_root):
 		visual_root.position = Vector3.ZERO
 	if anim_player != null:
-		var rest_spd := _anim_speed_before_hitstop if _anim_speed_before_hitstop > 0.05 else 1.0
+		var rest_spd := _anim_speed_before_hitstop if absf(_anim_speed_before_hitstop) > 0.05 else 1.0
+		var rest_loco := _pre_hitstop_loco_scale if absf(_pre_hitstop_loco_scale) > 0.05 else 1.0
+		var rest_uos := _pre_hitstop_upper_os_scale if absf(_pre_hitstop_upper_os_scale) > 0.05 else 1.0
+		var rest_add := _pre_hitstop_additive_scale if absf(_pre_hitstop_additive_scale) > 0.05 else 1.0
 		anim_player.speed_scale = rest_spd
+		_current_loco_scale = rest_loco
 		if _anim_tree_ready and anim_tree != null and is_instance_valid(anim_tree):
 			anim_tree.set("parameters/ActionScale/scale", rest_spd)
-			anim_tree.set("parameters/LocoScale/scale", 1.0)
+			anim_tree.set("parameters/LocoScale/scale", rest_loco)
+			anim_tree.set("parameters/UpperOneShotScale/scale", rest_uos)
+			anim_tree.set("parameters/AdditiveScale/scale", rest_add)
 
 
 func is_in_hitstop() -> bool:
@@ -2027,6 +2522,10 @@ func _process_force_suspended(delta: float) -> void:
 			exit_force_hold(Vector3.ZERO)
 		return
 	_force_float_time += delta
+	if _grab_enter_timer > 0.0:
+		_grab_enter_timer -= delta
+		if _grab_enter_timer <= 0.0:
+			_play_team_anim(PackedStringArray(["force_grabbed", "grabbed"]), 0.14)
 	_thrown_peak_y = maxf(_thrown_peak_y, global_position.y)
 	var response := 1.0 - exp(-FORCE_VELOCITY_RESPONSE * delta)
 	if _force_has_target:
@@ -2175,7 +2674,7 @@ func _process_thrown(delta: float) -> void:
 		_current_anim = ""
 		thrower = null
 		stun_timer = THROWN_RECOVER_STUN
-		_play_team_anim(PackedStringArray(["getup", "jump_land", "land"]), 0.12, true)
+		_play_team_anim(PackedStringArray(["getup_back", "getup_front", "getup", "jump_land", "land"]), 0.12, true)
 
 
 func _process_thrown_ragdoll(delta: float) -> void:
@@ -2298,8 +2797,11 @@ func _process_thrown_ragdoll(delta: float) -> void:
 
 	if _ragdoll_settle_time >= 0.45 or _thrown_timer <= 0.0:
 		var stand_pos := _resolve_ragdoll_stand_position(hips_pos)
-		var face_down := ragdoll_system.is_face_down() if ragdoll_system.has_method("is_face_down") else false
+		var ground_orient := _sample_ragdoll_ground_orientation()
+		var face_down: bool = bool(ground_orient.get("face_down", false))
+		var aligned_yaw: float = float(ground_orient.get("yaw", rotation.y))
 		global_position = stand_pos
+		rotation.y = aligned_yaw
 		velocity = Vector3.ZERO
 		collision_layer = LAYER_CHARACTER
 		collision_mask = CHARACTER_COLLISION_MASK
@@ -2309,9 +2811,30 @@ func _process_thrown_ragdoll(delta: float) -> void:
 		_current_anim = ""
 		_ragdoll_settle_time = 0.0
 		thrower = null
-		stun_timer = THROWN_RECOVER_STUN
 		var getup_primary := "getup_front" if face_down else "getup_back"
-		_play_team_anim(PackedStringArray([getup_primary, "getup", "jump_land", "land"]), 0.12, true)
+		var getup_chosen := _play_team_anim(PackedStringArray([getup_primary, "getup", "jump_land", "land"]), 0.12, true)
+		var getup_dur := float(get_clip_metadata(getup_chosen).get("duration_sec", THROWN_RECOVER_STUN)) if getup_chosen != "" else THROWN_RECOVER_STUN
+		stun_timer = maxf(THROWN_RECOVER_STUN, minf(getup_dur * 0.85, 1.05))
+
+
+## Samples live ragdoll Hips bone orientation to classify prone (`face_down`) vs supine and align standing yaw.
+func _sample_ragdoll_ground_orientation() -> Dictionary:
+	var face_down := false
+	var yaw := rotation.y
+	if ragdoll_system != null and is_instance_valid(ragdoll_system) and ragdoll_system.has_method("is_face_down"):
+		face_down = ragdoll_system.call("is_face_down") == true
+	if skeleton != null and is_instance_valid(skeleton):
+		var hips_idx := skeleton.find_bone("Hips")
+		if hips_idx >= 0:
+			var hips_world_b := (skeleton.global_transform.basis * skeleton.get_bone_global_pose(hips_idx).basis).orthonormalized()
+			# Canonical skeleton space: +Z = belly/front, +Y = headward along spine
+			face_down = hips_world_b.z.y < 0.0
+			var spine_flat := Vector3(hips_world_b.y.x, 0.0, hips_world_b.y.z)
+			if spine_flat.length_squared() > 0.02:
+				# Prone stands up facing headward (+spine_flat); supine rolls up facing feetward (-spine_flat).
+				var stand_fwd := (spine_flat if face_down else -spine_flat).normalized()
+				yaw = atan2(-stand_fwd.x, -stand_fwd.z)
+	return {"face_down": face_down, "yaw": yaw}
 
 
 func _resolve_ragdoll_stand_position(hips_pos: Vector3) -> Vector3:
@@ -2872,7 +3395,38 @@ func _sync_remote_state(pos: Vector3, yaw: float, vel: Vector3, anim_name: Strin
 	if anim_name != "" and (anim_name != _current_anim or anim_seq != _net_last_anim_seq):
 		var restarted := (anim_seq != _net_last_anim_seq and anim_name == _current_anim)
 		_net_last_anim_seq = anim_seq
+		_apply_remote_replicated_anim(anim_name, restarted)
+
+
+func _is_locomotion_blendspace_clip(clip_name: String) -> bool:
+	var low := clip_name.to_lower()
+	if low.contains("crouch") or low.contains("cover") or low.contains("force_") or low.contains("jump") or low.contains("fall"):
+		return false
+	return low.ends_with("_idle") or low.ends_with("_idle_ready") or low.ends_with("_idle_rifle") \
+		or low.ends_with("_guard_idle") or low.ends_with("_aim_idle") \
+		or low.ends_with("_walk") or low.ends_with("_walk_guard") or low.ends_with("_walk_back") \
+		or low.ends_with("_run") or low.ends_with("_sprint") \
+		or low.ends_with("_strafe_l") or low.ends_with("_strafe_r")
+
+
+func _apply_remote_replicated_anim(anim_name: String, restarted: bool) -> void:
+	if not has_animation_tree():
 		play_anim(anim_name, 0.12, restarted)
+		return
+	var in_cov_flag: bool = ("in_cover" in self) and (get("in_cover") == true)
+	if _is_locomotion_blendspace_clip(anim_name) and not is_dead and not is_crouching and not is_force_grabbed and not is_force_held and not in_cov_flag:
+		# Locomotion clips are driven smoothly by LocomotionBS2D from _net_vel instead of full-body play_anim!
+		_anim_tree_action_target = 0.0
+		_current_anim = anim_name
+		_net_anim = anim_name
+		return
+	if anim_name.to_lower().contains("deflect"):
+		play_upper_oneshot(anim_name, 0.05, 0.12, 1.0)
+		return
+	if bool(get_clip_metadata(anim_name).get("is_additive", false)):
+		play_additive_anim(anim_name, 0.85, 0.14)
+		return
+	play_anim(anim_name, 0.12, restarted)
 
 
 ## 20 Hz VR upper-body pose packet from VR owner peer -> Desktop & other VR peers.
@@ -3234,6 +3788,27 @@ func _process_remote_interpolation(delta: float) -> void:
 		global_position = global_position.lerp(predicted, 1.0 - exp(-15.0 * delta))
 	rotation.y = lerp_angle(rotation.y, _net_yaw, 1.0 - exp(-15.0 * delta))
 	velocity = _net_vel
+	_net_vel_smooth = _net_vel_smooth.lerp(_net_vel, 1.0 - exp(-14.0 * maxf(delta, 0.004)))
+	# v2.2.0 A1: Drive remote character's locomotion BlendSpace2D directly from smoothed _net_vel!
+	var in_cov_rem: bool = ("in_cover" in self) and (get("in_cover") == true)
+	if has_animation_tree() and not is_dead and not is_crouching and not is_force_grabbed and not is_force_held and not in_cov_rem:
+		var playing_full_action := _anim_tree_action_target > 0.5 and is_anim_playing()
+		if not playing_full_action:
+			var fwd := get_facing_direction()
+			var right := fwd.cross(Vector3.UP).normalized()
+			var hv := Vector3(_net_vel_smooth.x, 0.0, _net_vel_smooth.z)
+			var local_mps := Vector2(hv.dot(right), hv.dot(fwd))
+			_net_remote_loco_mps = local_mps
+			var spd_scale := compute_locomotion_time_scale(local_mps)
+			var upper_clip := ""
+			var upper_w := 0.0
+			if team == "jedi" and is_defending:
+				upper_clip = _pick_first_existing_clip(["jedi_guard_idle", "jedi_walk_guard"])
+				upper_w = 0.92
+			elif team == "trooper" and ("is_aiming" in self) and (get("is_aiming") == true):
+				upper_clip = _pick_first_existing_clip(["trooper_aim_idle"])
+				upper_w = 0.88
+			update_locomotion_blend_space(local_mps, spd_scale, _current_anim, upper_clip, upper_w)
 
 
 ## Interacts with the closest Temple Security Blast Door or Episode III Recall Beacon within 3.6 m.

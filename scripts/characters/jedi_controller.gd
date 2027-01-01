@@ -208,16 +208,17 @@ const SMALL_KNOCKBACK_RESIST := 4.0
 ## Attack timing (seconds): duration, damage window [active_start, active_end], chain window opens at combo_open.
 ## combo_open >= active_end so active frames cannot be cancelled early.
 const LIGHT_ATTACKS := [
-	{"anim": "jedi_attack_light_1", "duration": 0.72, "active_start": 0.18, "active_end": 0.36, "combo_open": 0.36},
-	{"anim": "jedi_attack_light_2", "duration": 0.74, "active_start": 0.20, "active_end": 0.38, "combo_open": 0.38},
-	{"anim": "jedi_attack_light_3", "duration": 0.96, "active_start": 0.33, "active_end": 0.56, "combo_open": 0.88},
+	{"anim": "jedi_attack_light_1", "duration": 0.80, "active_start": 0.18, "active_end": 0.36, "combo_open": 0.36},
+	{"anim": "jedi_attack_light_2", "duration": 0.8333, "active_start": 0.20, "active_end": 0.38, "combo_open": 0.38},
+	{"anim": "jedi_attack_light_3", "duration": 1.0667, "active_start": 0.33, "active_end": 0.56, "combo_open": 0.88},
 ]
-const HEAVY_ATTACK := {"anim": "jedi_attack_heavy", "duration": 1.08, "active_start": 0.38, "active_end": 0.55, "combo_open": 0.90}
+const HEAVY_ATTACK := {"anim": "jedi_attack_heavy", "duration": 1.20, "active_start": 0.38, "active_end": 0.55, "combo_open": 0.90}
 const UNBLOCKABLE_ATTACK := {"anim": "jedi_attack_heavy", "duration": 1.28, "windup_telegraph": 0.60, "active_start": 0.60, "active_end": 0.80, "combo_open": 1.12}
 const DELAY_CLEAVE_ATTACK := {"anim": "jedi_attack_heavy", "duration": 0.84, "active_start": 0.24, "active_end": 0.44, "combo_open": 0.72}
-const AIR_SLASH_ATTACK := {"anim": "jedi_attack_light_1", "duration": 0.36, "active_start": 0.10, "active_end": 0.26, "combo_open": 0.36}
-const PULL_SLASH_ATTACK := {"anim": "jedi_attack_heavy", "duration": 0.52, "active_start": 0.14, "active_end": 0.32, "combo_open": 0.46}
-const RIPOSTE_ATTACK := {"anim": "jedi_attack_heavy", "duration": 0.56, "active_start": 0.12, "active_end": 0.30, "combo_open": 0.48}
+const AIR_SLASH_ATTACK := {"anim": "jedi_air_slash", "fallback_anim": "jedi_attack_light_1", "duration": 0.45, "active_start": 0.10, "active_end": 0.30, "combo_open": 0.45}
+const PULL_SLASH_ATTACK := {"anim": "jedi_pull_slash", "fallback_anim": "jedi_attack_heavy", "duration": 0.50, "active_start": 0.14, "active_end": 0.32, "combo_open": 0.46}
+const RIPOSTE_ATTACK := {"anim": "jedi_riposte", "fallback_anim": "jedi_attack_heavy", "duration": 0.45, "active_start": 0.10, "active_end": 0.28, "combo_open": 0.42}
+const CLASH_LOCKUP_ANIM_SCALE := 0.10
 
 @export var use_player_profile_when_controlled: bool = true
 ## Explicit profile; empty = player profile (if controlled) or a weighted random NPC profile.
@@ -334,6 +335,10 @@ var _climb_cooldown: float = 0.0
 var _lock_cycle_cd: float = 0.0
 var _jedi_step_accum: float = 0.0
 var _jedi_dust_cd: float = 0.0
+var _active_loco_clip: String = "jedi_idle_ready"
+var _last_deflect_anim: String = ""
+var _last_clash_break_anim: String = ""
+var _clash_lockup_holding: bool = false
 var _deflect_hitstop_cd: float = 0.0
 var _ai_move_dir: Vector3 = Vector3.ZERO
 var _ai_move_scale: float = 0.0
@@ -375,7 +380,8 @@ var _finisher_count: int = 0
 # ==============================================================================
 
 func _ready() -> void:
-	team = "jedi"
+	if team != "dojo_enemy":
+		team = "jedi"
 	if is_equal_approx(max_health, 100.0):
 		max_health = JEDI_MAX_HEALTH
 	hp_regen_cap = max_health
@@ -1021,24 +1027,31 @@ func _post_move(delta: float) -> void:
 func _update_jedi_footsteps(delta: float) -> void:
 	if is_dead or not is_on_floor() or state != JediState.LOCOMOTION:
 		_jedi_step_accum = 0.14
+		reset_metadata_footsteps()
 		return
 	if climb_vault != null and climb_vault.is_active():
 		return
 	var hs: float = Vector2(velocity.x, velocity.z).length()
 	if hs <= 0.65:
 		_jedi_step_accum = 0.14
+		reset_metadata_footsteps()
 		return
-	var cadence: float = 0.44
 	var vol_db: float = -22.0
+	var cadence: float = 0.44
 	if hs > 6.0 and is_sprinting:
 		cadence = 0.26
 		vol_db = -16.5
 	elif hs > 3.0 and not is_defending:
 		cadence = 0.33
 		vol_db = -19.0
-	_jedi_step_accum += delta
-	if _jedi_step_accum >= cadence:
-		_jedi_step_accum = 0.0
+	# v2.2.0 A2: Drive footstep SFX from active locomotion clip's metadata `footsteps_sec` phase!
+	var step_side := advance_metadata_footsteps(_active_loco_clip, delta, _current_loco_scale)
+	if step_side == "__NO_META__":
+		_jedi_step_accum += delta
+		if _jedi_step_accum >= cadence:
+			_jedi_step_accum = 0.0
+			AudioManager.play_footstep("jedi", global_position, vol_db)
+	elif not step_side.is_empty():
 		AudioManager.play_footstep("jedi", global_position, vol_db)
 	if _ik_mod != null and is_instance_valid(_ik_mod) and _jedi_dust_cd <= 0.0 and _ik_mod.has_method("get_locomotion_dynamics_state"):
 		var dyn: Dictionary = _ik_mod.get_locomotion_dynamics_state()
@@ -1078,8 +1091,15 @@ func _update_character_ik(delta: float) -> void:
 	if _ik_mod.has_method("update_aerial_plunge"):
 		_ik_mod.call("update_aerial_plunge", in_plunge and not _slam_detonated, 1.0 if (in_plunge and _slam_detonated) else 0.0)
 
-	# v1.30.0 A2/A3/A4: Locomotion dynamics, breathing, facial combat intensity, Lightsaber Form & Clash-Lockup!
+	# v1.30.0 A2/A3/A4 & v2.2.0 A3: Locomotion dynamics, breathing, Lightsaber Form & Clash-Lockup contact steering!
 	var clash_ratio := lightsaber.get_clash_lockup_ratio() if (lightsaber != null and lightsaber.has_method("get_clash_lockup_ratio")) else 0.0
+	var clash_contact := lightsaber.get_clash_lockup_position() if (clash_ratio > 0.01 and lightsaber != null and lightsaber.has_method("get_clash_lockup_position")) else Vector3.ZERO
+	if clash_ratio > 0.01 and not _clash_lockup_holding:
+		_clash_lockup_holding = true
+		set_anim_speed_scale(CLASH_LOCKUP_ANIM_SCALE)
+	elif clash_ratio <= 0.01 and _clash_lockup_holding:
+		_clash_lockup_holding = false
+		set_anim_speed_scale(1.0)
 	var in_combat := is_defending or state != JediState.LOCOMOTION or clash_ratio > 0.01 or hs > 3.5 or locked != null
 	var combat_intensity := 1.0 if (clash_ratio > 0.01 or state == JediState.GUARD_BROKEN) else (0.75 if (state == JediState.ATTACK or state == JediState.DASH_STRIKE or is_defending) else (0.45 if in_combat else 0.0))
 	_ik_mod.update_locomotion_dynamics(velocity, fwd, is_on_floor(), delta, combat_intensity)
@@ -1088,7 +1108,7 @@ func _update_character_ik(delta: float) -> void:
 	var form_weight := 0.0
 	if not suppressed and saber_lit and state == JediState.LOCOMOTION and is_on_floor():
 		form_weight = 0.85 if is_defending else clampf(1.0 - hs / 5.5, 0.25, 1.0)
-	_ik_mod.update_jedi_combat_pose(form_id, form_weight, clash_ratio)
+	_ik_mod.update_jedi_combat_pose(form_id, form_weight, clash_ratio, clash_contact)
 	_ik_mod.update_wounded_state(health / maxf(max_health, 1.0))
 	# v1.31.0 N2: Subtle interruptible Form-specific saber flourish when standing calmly with lit saber
 	if not suppressed and saber_lit and state == JediState.LOCOMOTION and is_on_floor() and not is_defending and hs < 0.25 and clash_ratio <= 0.01:
@@ -1727,7 +1747,10 @@ func _tick_locomotion(delta: float) -> void:
 
 func _update_locomotion_anim(defending: bool, move_dir: Vector3) -> void:
 	if _anim_lock_timer > 0.0:
-		set_anim_speed_scale(1.0)
+		if not _clash_lockup_holding:
+			set_anim_speed_scale(1.0)
+		return
+	if is_turning_in_place() and Vector2(velocity.x, velocity.z).length() < 0.35 and is_on_floor():
 		return
 	if not is_on_floor():
 		set_anim_speed_scale(1.0)
@@ -1743,20 +1766,24 @@ func _update_locomotion_anim(defending: bool, move_dir: Vector3) -> void:
 	var f := get_facing_direction()
 	var r := f.cross(Vector3.UP).normalized()
 	var h_vel := Vector3(velocity.x, 0.0, velocity.z)
-	var fwd_n := clampf(h_vel.dot(f) / SPRINT_SPEED, -1.0, 1.0)
-	var strafe_n := clampf(h_vel.dot(r) / RUN_SPEED, -1.0, 1.0)
+	var fwd_mps := h_vel.dot(f)
+	var strafe_mps := h_vel.dot(r)
 	var locked_strafe: bool = (_get_locked_target() != null and not is_sprinting)
-	var backpedaling: bool = (fwd_n < -0.22 and absf(fwd_n) > absf(strafe_n))
-	if defending or (locked_strafe and speed > 0.4 and (absf(strafe_n) > absf(fwd_n) or backpedaling)):
+	var backpedaling: bool = (fwd_mps < -0.25 and absf(fwd_mps) > absf(strafe_mps))
+	if defending and speed <= 0.35:
+		chosen = "jedi_guard_idle"
+	elif backpedaling and speed > 0.35:
+		chosen = "jedi_walk_back" if has_anim("jedi_walk_back") else "jedi_walk_guard"
+	elif defending or (locked_strafe and speed > 0.4 and absf(strafe_mps) > absf(fwd_mps)):
 		if speed > 0.4:
-			var side := move_dir.dot(f.cross(Vector3.UP))
+			var side := move_dir.dot(r)
 			if absf(side) > absf(move_dir.dot(f)):
 				chosen = "jedi_strafe_r" if side > 0.0 else "jedi_strafe_l"
 			else:
 				chosen = "jedi_walk_guard"
 		else:
 			chosen = "jedi_guard_idle"
-	elif speed > 6.2:
+	elif speed > 5.4:
 		chosen = "jedi_sprint"
 	elif speed > 3.1:
 		chosen = "jedi_run"
@@ -1766,16 +1793,18 @@ func _update_locomotion_anim(defending: bool, move_dir: Vector3) -> void:
 		chosen = "jedi_idle_ready"
 	if not has_anim(chosen):
 		chosen = "jedi_idle_ready" if has_anim("jedi_idle_ready") else "jedi_idle"
-	var ref_spd := get_anim_ground_speed(chosen, 0.0)
-	var spd_scale := clampf(speed / ref_spd, 0.8, 1.3) if (ref_spd > 0.1 and speed > 0.35) else 1.0
+	_active_loco_clip = chosen
 	if has_animation_tree():
-		var upper_clip := _pick_first_existing_clip(["jedi_guard_idle", "jedi_walk_guard", "jedi_deflect_mid", "jedi_idle_ready"]) if defending else ""
-		var upper_w := 0.92 if defending else 0.0
-		var tree_spd: float = -clampf(spd_scale, 0.72, 1.15) if backpedaling else spd_scale
-		update_locomotion_blend_space(Vector2(strafe_n, fwd_n), tree_spd, chosen, upper_clip, upper_w)
+		var local_mps := Vector2(strafe_mps, fwd_mps)
+		var tree_spd := compute_locomotion_time_scale(local_mps)
+		var upper_clip := _pick_first_existing_clip(["jedi_guard_idle", "jedi_deflect_mid", "jedi_walk_guard", "jedi_idle_ready"]) if defending else ""
+		var upper_w := 0.94 if defending else 0.0
+		update_locomotion_blend_space(local_mps, tree_spd, chosen, upper_clip, upper_w)
 	else:
+		var ref_spd := get_anim_ground_speed(chosen, 0.0)
+		var spd_scale := clampf(speed / ref_spd, 0.65, 1.35) if (ref_spd > 0.1 and speed > 0.35) else 1.0
 		play_first_available(PackedStringArray([chosen, "jedi_idle_ready", "jedi_idle"]), 0.16)
-		set_anim_speed_scale(-clampf(spd_scale, 0.72, 1.15) if backpedaling else spd_scale)
+		set_anim_speed_scale(spd_scale if uses_real_walk_back() or not backpedaling else -clampf(spd_scale, 0.72, 1.15))
 
 
 func _try_queued_actions() -> void:
@@ -2310,13 +2339,41 @@ func _detonate_force_slam() -> void:
 			prop.apply_impulse(pdir * prop.mass * 8.5)
 
 
+## Resolves authoritative attack clip & `hit_window` [active_start, active_end] dynamically from anim_metadata.json (v2.2.0 A3).
+func get_resolved_attack_data(data: Dictionary, kind: String = "") -> Dictionary:
+	var resolved := data.duplicate()
+	var anim_name := str(resolved.get("anim", ""))
+	if not has_anim(anim_name) and resolved.has("fallback_anim"):
+		var fb := str(resolved["fallback_anim"])
+		if has_anim(fb):
+			anim_name = fb
+			resolved["anim"] = anim_name
+	var meta := get_anim_metadata(anim_name)
+	if not meta.is_empty() and kind != "unblockable" and kind != "delay_cleave":
+		var hw: Variant = meta.get("hit_window", null)
+		if hw is Array and (hw as Array).size() >= 2:
+			var a_start := float((hw as Array)[0])
+			var a_end := float((hw as Array)[1])
+			if a_end > a_start:
+				resolved["active_start"] = a_start
+				resolved["active_end"] = a_end
+				resolved["combo_open"] = maxf(float(resolved.get("combo_open", a_end)), a_end)
+		if meta.has("duration_sec"):
+			var d_meta := float(meta["duration_sec"])
+			if d_meta > 0.1:
+				resolved["duration"] = d_meta
+				resolved["combo_open"] = minf(float(resolved.get("combo_open", d_meta)), d_meta)
+	return resolved
+
+
 func _begin_attack(data: Dictionary, damage: float, kind: String, custom_tempo: float = -1.0, posture_dmg: float = -1.0, is_unblockable: bool = false) -> void:
 	_ensure_saber_ignited()
 	if lightsaber != null:
 		lightsaber.end_swing()
 	_queued_action = ""
+	var prev_was_attack := (state == JediState.ATTACK)
 	_set_state(JediState.ATTACK)
-	_attack_data = data
+	_attack_data = get_resolved_attack_data(data, kind)
 	_attack_evade_empowered = _evade_counter_timer > 0.0
 	if _attack_evade_empowered:
 		_evade_counter_timer = 0.0
@@ -2342,7 +2399,8 @@ func _begin_attack(data: Dictionary, damage: float, kind: String, custom_tempo: 
 	if _attack_evade_empowered and not is_unblockable:
 		_attack_tempo *= 1.12
 	set_anim_speed_scale(_attack_tempo)
-	play_anim(str(data["anim"]), 0.06, true)
+	var combo_blend := 0.08 if prev_was_attack else 0.07
+	play_anim(str(_attack_data["anim"]), combo_blend, true)
 	attack_started.emit(kind)
 
 
@@ -2608,10 +2666,10 @@ func _start_dodge(force_roll: bool = false) -> bool:
 		_dodge_cooldown = EVADE_SLIP_TIME + EVADE_SLIP_COOLDOWN
 		set_root_motion_enabled(false)
 		set_anim_speed_scale(1.18)
-		var slip_anim: String = "jedi_walk_guard"
+		var slip_anim: String = "jedi_walk_back" if (fd < -0.25 and has_anim("jedi_walk_back")) else "jedi_walk_guard"
 		if absf(rd) >= absf(fd):
 			slip_anim = "jedi_strafe_r" if rd > 0.0 else "jedi_strafe_l"
-		play_first_available(PackedStringArray([slip_anim, "jedi_guard_idle", "jedi_idle_ready"]), 0.04, true)
+		play_first_available(PackedStringArray([slip_anim, "jedi_guard_idle", "jedi_idle_ready"]), 0.06, true)
 		if _ik_mod != null and is_instance_valid(_ik_mod) and _ik_mod.has_method("trigger_precision_evade_slip"):
 			_ik_mod.call("trigger_precision_evade_slip", 1.0 if rd >= 0.0 else -1.0, EVADE_SLIP_TIME)
 		AudioManager.play_footstep("jedi", global_position, -15.0)
@@ -2918,7 +2976,7 @@ func _enter_guard_broken(duration: float = GUARD_BROKEN_DURATION, attacker: Node
 		if a_off.length_squared() > 0.0001:
 			away_dir = a_off
 	_set_state(JediState.GUARD_BROKEN)
-	play_first_available(PackedStringArray(["jedi_hit_react", "jedi_guard_idle"]), 0.05, true)
+	play_first_available(PackedStringArray(["jedi_guard_break", "jedi_stagger_heavy", "jedi_hit_react", "jedi_guard_idle"]), 0.06, true)
 	if not fx_already_played:
 		if has_method("apply_stagger"):
 			call("apply_stagger", 3, dur, away_dir)
@@ -2997,7 +3055,7 @@ func try_parry_or_block_melee(attacker: Node, damage: float, knockback: Vector3 
 		else:
 			VfxManager.spawn_impact_flash(impact_pos, Color(1.0, 0.84, 0.24), 8.6, 8.2, 0.20)
 			VfxManager.spawn_spark_burst(impact_pos, Color(1.0, 0.88, 0.34), 22, incoming_3d, 58.0)
-		play_first_available(PackedStringArray(["jedi_deflect_mid", "jedi_deflect_high_r"]), 0.04, true)
+		play_upper_oneshot(_pick_first_existing_clip(["jedi_deflect_mid", "jedi_deflect_high_r"]), 0.04, 0.12, 1.0)
 		if _ik_mod != null and is_instance_valid(_ik_mod):
 			if _ik_mod.has_method("trigger_parry_clash"):
 				_ik_mod.trigger_parry_clash(incoming_3d, true)
@@ -3030,6 +3088,8 @@ func try_parry_or_block_melee(attacker: Node, damage: float, knockback: Vector3 
 					att_hrm.call("apply_hit_impulse", attacker, impact_pos, push_dir * 5.0, push_dir, "parry_recoil", 60.0)
 			if is_instance_valid(attacker) and attacker.has_method("_interrupt_actions"):
 				attacker.call("_interrupt_actions")
+			if is_instance_valid(attacker) and attacker.has_method("on_melee_parried"):
+				attacker.call("on_melee_parried", self, impact_pos, true)
 		_riposte_window_timer = RIPOSTE_WINDOW_TIME
 		_riposte_target = (attacker as CharacterBase) if (not attacker_saber_thrown and is_instance_valid(attacker) and attacker is CharacterBase) else null
 		bolt_deflected.emit("perfect")
@@ -3046,7 +3106,7 @@ func try_parry_or_block_melee(attacker: Node, damage: float, knockback: Vector3 
 		AudioManager.play_3d(AudioManager.pick_saber_clash_sfx(), impact_pos, -2.5)
 		VfxManager.spawn_spark_burst(impact_pos, Color(1.0, 0.85, 0.55), 12, incoming_3d, 48.0)
 		VfxManager.spawn_impact_flash(impact_pos, Color(0.65, 0.90, 1.0), 4.6, 4.8, 0.14)
-		play_first_available(PackedStringArray(["jedi_deflect_mid", "jedi_deflect_high_l"]), 0.04, true)
+		play_upper_oneshot(_pick_first_existing_clip(["jedi_deflect_mid", "jedi_deflect_high_l"]), 0.04, 0.12, 1.0)
 		if _ik_mod != null and is_instance_valid(_ik_mod):
 			if is_saber and _ik_mod.has_method("trigger_parry_clash"):
 				_ik_mod.trigger_parry_clash(incoming_3d, false)
@@ -3205,23 +3265,79 @@ func _rpc_notify_enemy_killed(kill_kind: String) -> void:
 var _deflect_anim_counter: int = 0
 
 
-func _play_deflect_anim(bolt: Node3D) -> void:
-	if state != JediState.LOCOMOTION:
-		return
-	var rel := bolt.global_position - global_position
-	var right := get_facing_direction().cross(Vector3.UP)
+## v2.2.0 A3: Selects across all 6 Jedi deflect zones using impact height relative to chest:
+##   >= +0.42 m -> overhead, +0.10..+0.42 m -> high L/R, -0.18..+0.10 m -> mid, < -0.18 m -> low L/R.
+func select_deflect_anim(impact_world_pos: Vector3) -> String:
+	var rel := impact_world_pos - get_chest_position()
+	var right := get_facing_direction().cross(Vector3.UP).normalized()
 	var side_dot := rel.dot(right)
-	_deflect_anim_counter += 1
 	var anim := "jedi_deflect_mid"
-	if side_dot > 0.20 or (rel.y > DEFLECT_HIGH_HEIGHT and side_dot >= 0.0):
-		anim = "jedi_deflect_high_r"
-	elif side_dot < -0.20 or (rel.y > DEFLECT_HIGH_HEIGHT and side_dot < 0.0):
-		anim = "jedi_deflect_high_l"
-	elif _deflect_anim_counter % 3 == 1:
-		anim = "jedi_deflect_high_r"
-	elif _deflect_anim_counter % 3 == 2:
-		anim = "jedi_deflect_high_l"
-	play_first_available(PackedStringArray([anim, "jedi_deflect_mid"]), 0.04, true)
+	if rel.y >= 0.42:
+		anim = "jedi_deflect_overhead"
+	elif rel.y >= 0.10:
+		anim = "jedi_deflect_high_r" if side_dot >= 0.0 else "jedi_deflect_high_l"
+	elif rel.y < -0.18:
+		anim = "jedi_deflect_low_r" if side_dot >= 0.0 else "jedi_deflect_low_l"
+	else:
+		anim = "jedi_deflect_mid"
+	if not has_anim(anim):
+		anim = "jedi_deflect_mid"
+	return anim
+
+
+func _play_deflect_anim(bolt: Node3D) -> void:
+	if state != JediState.LOCOMOTION or bolt == null:
+		return
+	_deflect_anim_counter += 1
+	var anim := select_deflect_anim(bolt.global_position)
+	_last_deflect_anim = anim
+	if has_animation_tree():
+		play_upper_oneshot(anim, 0.04, 0.12, 1.0)
+	else:
+		play_first_available(PackedStringArray([anim, "jedi_deflect_mid"]), 0.04, true)
+
+
+## v2.2.0 A3: Clash-lockup lifecycle hooks (0.10x contact-frame TimeScale hold + win/lose break clips).
+func on_clash_lockup_started(_contact_pos: Vector3, _other_saber: Lightsaber = null) -> void:
+	_clash_lockup_holding = true
+	set_anim_speed_scale(CLASH_LOCKUP_ANIM_SCALE)
+
+
+func on_clash_lockup_ended(won_clash: bool, _break_away: Vector3 = Vector3.ZERO) -> void:
+	_clash_lockup_holding = false
+	set_anim_speed_scale(1.0)
+	var break_clip := "jedi_clash_break_win" if won_clash else "jedi_clash_break_lose"
+	_last_clash_break_anim = break_clip
+	if has_anim(break_clip):
+		play_anim(break_clip, 0.06, true)
+		_anim_lock_timer = maxf(_anim_lock_timer, 0.42)
+
+
+## v2.2.0 A3: Plays directional parry recoil (`jedi_parry_recoil_l/r`) or non-freezing heavy stagger (`jedi_stagger_heavy`, 1.15 s).
+func on_melee_parried(_defender: Node, impact_pos: Vector3, is_heavy_stagger: bool = true) -> void:
+	if is_dead or state == JediState.GUARD_BROKEN:
+		return
+	if is_heavy_stagger and has_anim("jedi_stagger_heavy"):
+		set_anim_speed_scale(1.0)
+		play_anim("jedi_stagger_heavy", 0.06, true)
+		_anim_lock_timer = maxf(_anim_lock_timer, 0.95)
+		return
+	var right := get_facing_direction().cross(Vector3.UP).normalized()
+	var side_dot := (impact_pos - get_chest_position()).dot(right)
+	var recoil_clip := "jedi_parry_recoil_r" if side_dot >= 0.0 else "jedi_parry_recoil_l"
+	if has_anim(recoil_clip):
+		set_anim_speed_scale(1.0)
+		play_anim(recoil_clip, 0.06, true)
+		_anim_lock_timer = maxf(_anim_lock_timer, 0.45)
+
+
+func get_jedi_v220_anim_telemetry() -> Dictionary:
+	return {
+		"active_loco_clip": _active_loco_clip,
+		"last_deflect_anim": _last_deflect_anim,
+		"last_clash_break_anim": _last_clash_break_anim,
+		"clash_lockup_holding": _clash_lockup_holding,
+	}
 
 
 # ------------------------------------------------------------------------------
@@ -3433,6 +3549,14 @@ func _tick_force_push(delta: float) -> void:
 	var mag := clampf(_move_world.length(), 0.0, 1.0)
 	var desired := _flat(_move_world) * PUSH_CHARGE_WALK_SPEED * mag if mag > 0.08 else Vector3.ZERO
 	_accelerate_horizontal(desired, delta)
+	# v2.2.0 A1: Keep legs walking naturally under upper-body Force Push charge when moving!
+	if has_animation_tree() and is_on_floor():
+		var f := get_facing_direction()
+		var r := f.cross(Vector3.UP).normalized()
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		var lvel := Vector2(hv.dot(r), hv.dot(f))
+		if lvel.length() > 0.25:
+			update_locomotion_blend_space(lvel, compute_locomotion_time_scale(lvel), "jedi_force_push_charge", "jedi_force_push_charge", 1.0)
 	var charge := force.push_charge(delta)
 	if _has_local_input() and camera_rig != null:
 		camera_rig.add_shake(0.5 * charge * delta)
@@ -3642,7 +3766,10 @@ func _tick_force_stab(delta: float) -> void:
 func _start_force_cast(anim: String) -> void:
 	_set_state(JediState.FORCE_CAST)
 	_cast_duration = FORCE_CAST_TIME
-	play_first_available(PackedStringArray([anim, "jedi_force_push_release"]), 0.06, true)
+	if has_animation_tree() and Vector2(velocity.x, velocity.z).length() > 0.45 and has_anim(anim):
+		play_upper_oneshot(anim, 0.05, 0.14, 1.0)
+	else:
+		play_first_available(PackedStringArray([anim, "jedi_force_push_release"]), 0.06, true)
 
 
 func _tick_force_cast(delta: float) -> void:
@@ -3687,7 +3814,10 @@ func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vec
 	if knockback.length() >= SMALL_KNOCKBACK_RESIST or stun_timer > 0.0 or _thrown_timer > 0.0:
 		if state != JediState.GUARD_BROKEN:
 			_interrupt_actions()
-			play_anim("jedi_hit_react", 0.06, true)
+			if (stagger_tier >= StaggerTier.HEAVY or knockback.length() >= 5.5) and has_anim("jedi_stagger_heavy"):
+				play_anim("jedi_stagger_heavy", 0.06, true)
+			else:
+				play_anim("jedi_hit_react", 0.06, true)
 	if _has_local_input() and camera_rig != null:
 		camera_rig.add_shake(0.22)
 

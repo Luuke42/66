@@ -67,8 +67,10 @@ from anim_lib.core import (
 CLIP_NAME = "trooper_climb_high"
 VARIANT = "trooper"
 
-# 84 frames @ 60 FPS = 1.4000 s (+7.7% vs 78f / 1.30 s baseline, within +/-15% budget)
-TOTAL_FRAMES = 84
+# v2.2.0: 45 frames @ 60 FPS = 0.7500 s (matches ClimbVaultSystem.CLIMB_DURATION ~0.68..0.78 s without 2x squash!)
+# Underlying PCHIP splines are authored on the canonical 0..84 domain and sampled continuously.
+SRC_FRAMES = 84
+TOTAL_FRAMES = 45
 RIFLE_FORE_DIST = 0.270
 
 
@@ -188,9 +190,9 @@ def _smooth_ramp(edge0: float, edge1: float, x: float, ramp_frac: float = 0.20) 
 
 def _lag_time(fr: float, lag_frames: float) -> float:
     """Strictly monotonic C-infinity kinetic-chain phase lag vanishing at f00 & fN."""
-    u = clamp(fr / float(TOTAL_FRAMES), 0.0, 1.0)
+    u = clamp(fr / float(SRC_FRAMES), 0.0, 1.0)
     envelope = math.sin(math.pi * u) ** 2
-    return clamp(fr - lag_frames * envelope, 0.0, float(TOTAL_FRAMES))
+    return clamp(fr - lag_frames * envelope, 0.0, float(SRC_FRAMES))
 
 
 def _soft_reach_target(
@@ -731,12 +733,11 @@ _LH_IN_MID_R = build_hand_world_R("L", safe_norm(v3(-0.62, -0.70, 0.36)), safe_n
 
 def _solve_climb_high_frame(
     rig: RigInfo,
-    fr: int,
+    f: float,
     prev_wr: Optional[Dict[str, Matrix]] = None,
 ) -> Tuple[Vector, Dict[str, Matrix]]:
-    """Solve one 60 FPS frame of the heavy armored 501st 2.0m wall mantle."""
+    """Solve one 60 FPS frame of the heavy armored 501st 2.0m wall mantle at spline time `f` in [0..84]."""
     world_R: Dict[str, Matrix] = {b: rig.rest_R[b].copy() for b in rig.bones_order}
-    f = float(fr)
 
     # --- 1. Hips / Pelvis (kinetic chain leader) ---
     hips_pos = _HIPS_POS.eval(f)
@@ -779,7 +780,7 @@ def _solve_climb_high_frame(
     l_foot.z = max(FOOT_SOLE_Z, l_foot.z)
     r_foot.z = max(FOOT_SOLE_Z, r_foot.z)
 
-    pole_w = math.sin(math.pi * clamp(f / float(TOTAL_FRAMES), 0.0, 1.0)) ** 0.5
+    pole_w = math.sin(math.pi * clamp(f / float(SRC_FRAMES), 0.0, 1.0)) ** 0.5
     l_knee = safe_norm(_L_KNEE_POLE.eval(f)) if pole_w > 1e-4 else None
     r_knee = safe_norm(_R_KNEE_POLE.eval(f)) if pole_w > 1e-4 else None
 
@@ -811,27 +812,27 @@ def _solve_climb_high_frame(
 
     # Soft radial reach cushion during high grab & dead-hang so elbows never hard-lock snap
     arm_max = rig.rest_len["LeftArm"] + rig.rest_len["LeftForeArm"]
-    if 8 <= fr <= 62:
+    if 8.0 <= f <= 62.0:
         r_sh_est = p_spine2 + world_R["Spine2"] @ rig.local_head_offset["RightShoulder"] + v3(-0.08, 0.0, 0.06)
         l_sh_est = p_spine2 + world_R["Spine2"] @ rig.local_head_offset["LeftShoulder"] + v3(0.08, 0.0, 0.06)
         rp_clm = _soft_reach_target(r_sh_est, rp_clm, arm_max, soft_frac=0.87, hard_frac=0.955)
         lp_clm = _soft_reach_target(l_sh_est, lp_clm, arm_max, soft_frac=0.87, hard_frac=0.955)
 
-    if fr == 0:
+    if f <= 1e-4:
         rh_pos, R_rh, lh_pos, R_lh = rp_rif, R_rh_rif, lp_rif, R_lh_rif
-    elif fr < 15:
+    elif f < 15.0:
         u_out = _smooth_ramp(0.0, 15.0, f, ramp_frac=0.20)
         rh_pos = rp_clm
         lh_pos = lp_clm
         R_rh = _slerp_bezier_mat3(_IDLE_RH_R, _RH_OUT_MID_R, _RH_HANG_R, u_out)
         R_lh = _slerp_bezier_mat3(_IDLE_LH_R, _LH_OUT_MID_R, _LH_HANG_R, u_out)
-    elif fr <= 57:
+    elif f <= 57.0:
         u_press = _smooth_ramp(33.0, 49.0, f, ramp_frac=0.25)
         rh_pos = rp_clm
         lh_pos = lp_clm
         R_rh = slerp_mat3(_RH_HANG_R, _RH_PRESS_R, u_press)
         R_lh = slerp_mat3(_LH_HANG_R, _LH_PRESS_R, u_press)
-    elif fr < 71:
+    elif f < 71.0:
         u_in = _smooth_ramp(57.0, 71.0, f, ramp_frac=0.20)
         u_pos = _smootherstep(64.0, 71.0, f)
         rh_pos = rp_clm.lerp(rp_rif, u_pos)
@@ -845,21 +846,21 @@ def _solve_climb_high_frame(
     l_pole = safe_norm(_L_ELBOW_POLE.eval(f))
     shrug = _SHRUG.eval(f)
 
-    # Blend smoothly to exact canonical core.py forearm twist only right at f00 and f84
-    canon_w = max(1.0 - _smoothstep(0.0, 4.0, f), _smoothstep(79.0, float(TOTAL_FRAMES), f))
+    # Blend smoothly to exact canonical core.py forearm twist only right at f00 and fN
+    canon_w = max(1.0 - _smoothstep(0.0, 4.0, f), _smoothstep(79.0, float(SRC_FRAMES), f))
 
     _solve_arm_ik_smooth(rig, world_R, p_spine2, "R", rh_pos, r_pole, R_rh, shrug, canonical_blend=canon_w)
     _solve_arm_ik_smooth(rig, world_R, p_spine2, "L", lh_pos, l_pole, R_lh, shrug, canonical_blend=canon_w)
 
     # --- 6. Continuous Finger Blending (Zero Single-Frame Snaps) ---
-    if fr == 0 or fr >= 71:
+    if f <= 1e-4 or f >= 71.0:
         r_fing = "grip_rifle_r"
         l_fing = "grip_rifle_l"
-    elif fr < 13:
+    elif f < 13.0:
         a = _smooth_ramp(0.0, 13.0, f, ramp_frac=0.22)
         r_fing = ("grip_rifle_r", "grab_ledge", a)
         l_fing = ("grip_rifle_l", "grab_ledge", a)
-    elif fr <= 57:
+    elif f <= 57.0:
         r_fing = "grab_ledge"
         l_fing = "grab_ledge"
     else:
@@ -896,12 +897,13 @@ def _enforce_floor_clearance(
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
-    """Build 60 FPS non-looping trooper_climb_high 2.0m wall mantle animation clip."""
+    """Build 60 FPS non-looping trooper_climb_high 2.0m wall mantle animation clip (0.75 s)."""
     frames: List[Tuple[Vector, Dict[str, Matrix]]] = []
     prev_wr: Optional[Dict[str, Matrix]] = None
 
     for fr in range(TOTAL_FRAMES + 1):
-        hp, wr = _solve_climb_high_frame(rig, fr, prev_wr=prev_wr)
+        f_src = fr * (SRC_FRAMES / float(TOTAL_FRAMES))
+        hp, wr = _solve_climb_high_frame(rig, f_src, prev_wr=prev_wr)
         prev_wr = wr
         frames.append((hp, wr))
 
@@ -914,7 +916,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
     meta = {
         "loop": False,
         "hit_window": None,
-        "apex_sec": 0.62,
-        "footsteps": [0.95, 1.13],
+        "apex_sec": 0.333,
+        "footsteps": [0.517],
     }
     return frames, meta

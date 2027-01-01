@@ -66,6 +66,14 @@ REQUIRED_JEDI_CLIPS = [
     "jedi_force_pull", "jedi_force_grab_hold",
     "jedi_jump_launch", "jedi_jump_air", "jedi_jump_land",
     "jedi_hit_react", "jedi_death",
+    # v2.2.0 Phase 1A (A2/A3/A4) additions -- exact names consumed by Phase 2 runtime code
+    "jedi_guard_idle", "jedi_walk_back", "jedi_turn_90_l", "jedi_turn_90_r",
+    "jedi_deflect_low_l", "jedi_deflect_low_r", "jedi_deflect_overhead",
+    "jedi_riposte", "jedi_pull_slash", "jedi_air_slash",
+    "jedi_parry_recoil_l", "jedi_parry_recoil_r",
+    "jedi_stagger_heavy", "jedi_guard_break",
+    "jedi_clash_break_win", "jedi_clash_break_lose",
+    "jedi_getup_front", "jedi_getup_back",
 ]
 
 LOCOMOTION_CLIPS = {
@@ -83,6 +91,29 @@ LOCOMOTION_CLIPS = {
     "trooper_crouch_walk",
     "trooper_cover_low_move_l",
     "trooper_cover_low_move_r",
+    "jedi_walk_back",
+    "trooper_walk_back",
+    "trooper_cover_high_move_l",
+    "trooper_cover_high_move_r",
+}
+
+# Forward/back locomotion cycles phase-synced so Left-foot heel contact sits at normalized phase 0.0
+PHASE_SYNC_CLIPS = (
+    "jedi_walk", "jedi_walk_guard", "jedi_run", "jedi_sprint", "jedi_walk_back",
+    "jedi_strafe_l", "jedi_strafe_r",
+    "trooper_walk", "trooper_run", "trooper_sprint", "trooper_walk_back",
+    "trooper_strafe_l", "trooper_strafe_r", "trooper_crouch_walk",
+    "trooper_cover_low_move_l", "trooper_cover_low_move_r",
+    "trooper_cover_high_move_l", "trooper_cover_high_move_r",
+)
+
+# Additive delta clips: clip -> reference pose clip (q_ref^-1 * q_frame, AnimationNodeAdd2-ready)
+ADDITIVE_CLIPS = {
+    "trooper_fire_recoil_add": "trooper_aim_idle",
+    "trooper_hit_react_front": "trooper_aim_idle",
+    "trooper_hit_react_back": "trooper_aim_idle",
+    "trooper_hit_react_left": "trooper_aim_idle",
+    "trooper_hit_react_right": "trooper_aim_idle",
 }
 
 REQUIRED_TROOPER_CLIPS = [
@@ -99,6 +130,17 @@ REQUIRED_TROOPER_CLIPS = [
     "trooper_dodge_roll_l", "trooper_dodge_roll_r",
     "trooper_fire_recoil", "trooper_melee_bash",
     "trooper_force_grabbed", "trooper_force_thrown", "trooper_death",
+    # v2.2.0 Phase 1A (A2/A3/A4) additions -- exact names consumed by Phase 2 runtime code
+    "trooper_climb_mantle",
+    "trooper_walk_back", "trooper_turn_90_l", "trooper_turn_90_r",
+    "trooper_fire_recoil_add",
+    "trooper_cover_high_move_l", "trooper_cover_high_move_r",
+    "trooper_cover_enter", "trooper_cover_exit",
+    "trooper_hit_react_front", "trooper_hit_react_back",
+    "trooper_hit_react_left", "trooper_hit_react_right",
+    "trooper_stagger_front", "trooper_stagger_back",
+    "trooper_getup_front", "trooper_getup_back",
+    "trooper_grab_enter",
 ]
 
 FINGER_CHAINS_R = [
@@ -116,6 +158,10 @@ FINGER_CHAINS_L = [
     ("LeftHandPinky1", "LeftHandPinky2", "LeftHandPinky3"),
 ]
 ROBE_BONES = ("RobeFrontL", "RobeFrontR", "RobeBackL", "RobeBackR")
+
+# v2.2.0 footstep detector spacing rules (seconds)
+LOCO_MIN_STEP_SPACING = 0.16   # locomotion cycles (walk / run / sprint / strafe / back-pedal)
+AGILE_MIN_STEP_SPACING = 0.12  # dodges, rolls, attacks, reactions, get-ups
 
 UPPER_BODY_BONES = {
     "Spine1", "Spine2", "Neck", "Head", "HeadTop_End",
@@ -1294,27 +1340,14 @@ def ground_clip_feet(
         r_zs.append(rf_z)
         min_all_z = min(min_all_z, lf_z, rf_z)
 
-    # Detect footsteps (local minima of foot height dropping into contact band)
+    # Detect footsteps with the v2.2.0 spacing- and alternation-aware contact detector
     footsteps: List[float] = []
     if mode in ("min_floor", "cycle_shift"):
-        for zs in (l_zs, r_zs):
-            if max(zs) - min(zs) < 0.045:
-                continue
-            thresh = min(zs) + 0.032
-            in_contact = zs[0] <= thresh
-            for i in range(1, len(zs) - 1):
-                if not in_contact and zs[i] <= thresh:
-                    footsteps.append(round(i / FPS, 3))
-                    in_contact = True
-                elif in_contact and zs[i] > thresh + 0.025:
-                    in_contact = False
-        footsteps.sort()
-        # Deduplicate near-simultaneous footsteps
-        dedup: List[float] = []
-        for ts in footsteps:
-            if not dedup or ts - dedup[-1] > 0.08:
-                dedup.append(ts)
-        footsteps = dedup
+        footsteps, _sides = detect_footsteps_from_tracks(
+            l_zs, r_zs,
+            loop=(mode == "cycle_shift"),
+            min_spacing=AGILE_MIN_STEP_SPACING,
+        )
 
     return min_all_z, footsteps
 
@@ -1323,15 +1356,44 @@ def measure_ground_speed_mps(
     rig: RigInfo,
     frames: List[Tuple[Vector, Dict[str, Matrix]]],
 ) -> float:
-    """Measure locomotion clip horizontal ground speed (m/s) directly from planted-foot displacement."""
+    """Measure locomotion clip horizontal ground speed (m/s) directly from planted-foot displacement.
+
+    v2.2.0: uses whole contact windows (first -> last planted frame of each stance) so touchdown
+    and toe-off transients can no longer inflate run/sprint speeds; falls back to per-frame medians.
+    """
     if len(frames) < 3:
         return 0.0
     l_pts: List[Vector] = []
     r_pts: List[Vector] = []
+    l_sole: List[float] = []
+    r_sole: List[float] = []
     for hp, wr in frames:
         pos = rig.fk_positions(wr, hp)
         l_pts.append(pos["LeftToeBase"].copy())
         r_pts.append(pos["RightToeBase"].copy())
+        l_sole.append(min(pos["LeftToeBase"].z, pos["LeftFoot"].z - 0.085))
+        r_sole.append(min(pos["RightToeBase"].z, pos["RightFoot"].z - 0.085))
+
+    win_speeds: List[float] = []
+    for pts, zs in ((l_pts, l_sole), (r_pts, r_sole)):
+        if max(zs) - min(zs) < 0.03:
+            continue
+        band = min(zs) + 0.030
+        n_p = len(pts)
+        i = 0
+        while i < n_p:
+            if zs[i] <= band:
+                j = i
+                while j + 1 < n_p and zs[j + 1] <= band:
+                    j += 1
+                if j - i >= 3:
+                    p0, p1 = pts[i], pts[j]
+                    win_speeds.append(math.hypot(p1.x - p0.x, p1.y - p0.y) * FPS / float(j - i))
+                i = j + 1
+            else:
+                i += 1
+    if win_speeds:
+        return round(float(np.median(win_speeds)), 3)
 
     speeds: List[float] = []
     for pts in (l_pts, r_pts):
@@ -3161,8 +3223,8 @@ def build_tactical_gait_clip(
             r_foot=r_ball, r_foot_yaw=r_yaw, r_foot_pitch=r_pitch, r_foot_roll=r_roll, r_knee_pole=r_kp,
             toe_flat=True,
             arm_mode="rifle_2h",
-            rifle_pos=r_cfg["rifle_pos"],
-            rifle_dir=safe_norm(r_cfg["rifle_dir"]),
+            rifle_pos=r_cfg.get("rifle_pos", v3(-0.175, -0.255, 1.32)),
+            rifle_dir=safe_norm(r_cfg.get("rifle_dir", FWD)),
             rifle_up=safe_norm(r_cfg.get("rifle_up", UP)),
             rifle_fore_dist=r_cfg.get("rifle_fore_dist", 0.296),
             r_elbow_pole=safe_norm(r_cfg.get("r_elbow_pole", v3(-0.84, 0.26, -0.47))),
@@ -3171,6 +3233,10 @@ def build_tactical_gait_clip(
             r_fingers="grip_rifle_r",
             l_fingers="grip_rifle_l",
         )
+        # v2.2.0: upper-body passthrough (e.g. saber_2h guard for the Jedi back-pedal)
+        if r_cfg.get("arm_mode", "rifle_2h") != "rifle_2h":
+            for k_cfg, v_cfg in r_cfg.items():
+                spec[k_cfg] = v_cfg
         return spec, (s_l, l_ball, l_yaw, l_pitch, l_roll), (s_r, r_ball, r_yaw, r_pitch, r_roll)
 
     frames: List[Tuple[Vector, Dict[str, Matrix]]] = []
@@ -3378,3 +3444,338 @@ def make_roll_pushoff(body_roll_pitch: float = 0.0, body_roll_side: float = 0.0,
         r_fingers="grip_rifle_r",
         l_fingers="grip_rifle_l",
     )
+
+
+
+# ---------------------------------------------------------------------------
+# v2.2.0 Phase 1A: Footstep Detector, Phase Sync, Additive Deltas & Combo Continuity
+# ---------------------------------------------------------------------------
+def foot_sole_tracks(
+    rig: RigInfo, frames: List[Tuple[Vector, Dict[str, Matrix]]]
+) -> Tuple[List[float], List[float]]:
+    """Per-frame lowest sole height (toe ball or heel) for Left & Right boots."""
+    l_z: List[float] = []
+    r_z: List[float] = []
+    for hp, wr in frames:
+        pos = rig.fk_positions(wr, hp)
+        l_z.append(min(pos["LeftToeBase"].z, pos["LeftFoot"].z - 0.085))
+        r_z.append(min(pos["RightToeBase"].z, pos["RightFoot"].z - 0.085))
+    return l_z, r_z
+
+
+def _foot_onsets(zs: List[float], loop: bool) -> List[int]:
+    """Contact onsets of ONE foot with hysteresis + swing-peak gating (kills 20 ms double hits)."""
+    m = len(zs)
+    if m < 3:
+        return []
+    zmin, zmax = min(zs), max(zs)
+    rng = zmax - zmin
+    if rng < 0.045:
+        return []  # Planted / shuffling foot: never emits a step
+    thresh = zmin + clamp(0.20 * rng, 0.018, 0.034)
+    release = thresh + clamp(0.20 * rng, 0.016, 0.032)
+    peak_gate = zmin + 0.55 * rng  # A genuine step needs a real swing lift before it lands
+
+    onsets: List[int] = []
+    if loop:
+        start = max(range(m), key=lambda k: zs[k])  # begin mid-swing so first onset is a true heel strike
+        in_contact = False
+        peak = zs[start]
+        for k in range(1, m + 1):
+            i = (start + k) % m
+            z = zs[i]
+            if in_contact:
+                if z > release:
+                    in_contact = False
+                    peak = z
+            else:
+                peak = max(peak, z)
+                if z <= thresh:
+                    in_contact = True
+                    if peak >= peak_gate and i not in onsets:
+                        onsets.append(i)
+        return sorted(onsets)
+
+    in_contact = zs[0] <= release
+    peak = zs[0]
+    for i in range(1, m):
+        z = zs[i]
+        if in_contact:
+            if z > release:
+                in_contact = False
+                peak = z
+        else:
+            peak = max(peak, z)
+            if z <= thresh:
+                in_contact = True
+                if peak >= peak_gate:
+                    onsets.append(i)
+    return onsets
+
+
+def detect_footsteps_from_tracks(
+    l_zs: List[float],
+    r_zs: List[float],
+    loop: bool = False,
+    min_spacing: float = AGILE_MIN_STEP_SPACING,
+) -> Tuple[List[float], List[str]]:
+    """Return (sorted footstep times, matching 'L'/'R' sides) with strict L/R alternation.
+
+    Rules:
+      - A foot must swing above 55% of its lift range before a new contact counts.
+      - Consecutive events MUST alternate feet (duplicate same-foot triggers are dropped).
+      - Events closer than `min_spacing` seconds to the previous kept event are dropped
+        (wrap-around is checked for loops as well).
+    """
+    n = len(l_zs)
+    if n < 3:
+        return [], []
+    m = n - 1 if loop else n
+    events: List[Tuple[int, str]] = []
+    for side, zs in (("L", l_zs[:m]), ("R", r_zs[:m])):
+        for i in _foot_onsets(zs, loop):
+            events.append((i, side))
+    events.sort(key=lambda e: (e[0], 0 if e[1] == "L" else 1))
+
+    kept: List[Tuple[float, str]] = []
+    for i, side in events:
+        t = i / float(FPS)
+        if kept:
+            if side == kept[-1][1]:
+                continue
+            if t - kept[-1][0] < min_spacing - 1e-6:
+                continue
+        kept.append((t, side))
+
+    if loop and len(kept) >= 2:
+        dur = m / float(FPS)
+        while len(kept) >= 2 and (
+            kept[0][1] == kept[-1][1] or (kept[0][0] + dur - kept[-1][0]) < min_spacing - 1e-6
+        ):
+            kept.pop()
+
+    return [round(t, 3) for t, _ in kept], [s for _, s in kept]
+
+
+def detect_footsteps(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    loop: bool = False,
+    min_spacing: float = AGILE_MIN_STEP_SPACING,
+) -> Tuple[List[float], List[str]]:
+    l_z, r_z = foot_sole_tracks(rig, frames)
+    return detect_footsteps_from_tracks(l_z, r_z, loop=loop, min_spacing=min_spacing)
+
+
+def rotate_loop_frames(
+    rig: RigInfo, frames: List[Tuple[Vector, Dict[str, Matrix]]], shift: int
+) -> None:
+    """Cyclically rotate a seamless loop (frame N == frame 0) so old frame `shift` becomes frame 0."""
+    m = len(frames) - 1
+    if m < 2:
+        return
+    k = shift % m
+    if k == 0:
+        return
+    uniq = frames[:m]
+    rot = uniq[k:] + uniq[:k]
+    frames[:] = [(hp.copy(), {b: R.copy() for b, R in wr.items()}) for hp, wr in rot]
+    frames.append((frames[0][0].copy(), {b: R.copy() for b, R in frames[0][1].items()}))
+    ensure_exact_loop_seam(rig, frames)
+
+
+def phase_align_loop_to_left_contact(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    min_spacing: float = LOCO_MIN_STEP_SPACING,
+) -> int:
+    """Shift a locomotion loop so the Left-foot heel contact sits exactly at normalized phase 0.0.
+
+    Keeps walk <-> run <-> sprint (and strafe / back-pedal) blends phase-coherent so
+    BlendSpace cross-fades never cancel opposing strides. Returns the applied frame shift.
+    """
+    times, sides = detect_footsteps(rig, frames, loop=True, min_spacing=min_spacing)
+    if "L" not in sides:
+        return 0
+    t_l = times[sides.index("L")]
+    k = int(round(t_l * FPS))
+    rotate_loop_frames(rig, frames, k)
+    return k
+
+
+def reverse_loop_frames(frames: List[Tuple[Vector, Dict[str, Matrix]]]) -> None:
+    """Time-reverse a seamless loop in place (forward walk -> toe-first backward retreat)."""
+    if len(frames) < 3:
+        return
+    frames.reverse()
+
+
+def make_additive_delta_frames(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    ref_hips: Vector,
+    ref_world_R: Dict[str, Matrix],
+    bone_mask: Optional[set] = None,
+    keep_hips_translation: bool = False,
+) -> List[Tuple[Vector, Dict[str, Matrix]]]:
+    """Convert full-body frames into additive delta frames: q_delta = q_ref^-1 * q_frame (pose-basis).
+
+    The returned frames are expressed so that `RigInfo.world_to_pose_basis` reproduces the exact
+    delta quaternions (identity at the reference pose) and a zero Hips location delta. Exported
+    into the GLB this is precisely what Godot's AnimationNodeAdd2 expects (rest^-1 * track = delta).
+    Bones outside `bone_mask` are forced to identity (no contribution) so legs/feet never drift.
+    """
+    ref_loc, ref_q = rig.world_to_pose_basis(ref_world_R, ref_hips)
+    id_q = Quaternion((1.0, 0.0, 0.0, 0.0))
+    out: List[Tuple[Vector, Dict[str, Matrix]]] = []
+    for hp, wr in frames:
+        loc, qs = rig.world_to_pose_basis(wr, hp)
+        dq: Dict[str, Quaternion] = {}
+        for bn in rig.bones_order:
+            if bone_mask is not None and bn not in bone_mask:
+                dq[bn] = id_q.copy()
+                continue
+            qr = ref_q[bn]
+            qc = qs[bn]
+            if qr.dot(qc) < 0.0:
+                qc = -qc
+            d = (qr.inverted() @ qc).normalized()
+            if d.w < 0.0:
+                d = -d
+            # Snap numerically-identity deltas to exact identity so static bones are skipped at export
+            if abs(1.0 - d.w) < 2.0e-6:
+                d = id_q.copy()
+            dq[bn] = d
+        dloc = (loc - ref_loc) if keep_hips_translation else Vector((0.0, 0.0, 0.0))
+        hp_d, wr_d = rig.pose_basis_to_world(dloc, dq)
+        out.append((hp_d, wr_d))
+    return out
+
+
+def blend_clip_tail_to_frame(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    target: Tuple[Vector, Dict[str, Matrix]],
+    start_idx: int,
+) -> None:
+    """Geodesically ease the clip tail [start_idx..end] into `target` (exact match on the last frame).
+
+    Used for combo continuity: Light1 follow-through -> Light2 wind-up -> Light3 wind-up.
+    """
+    n = len(frames)
+    start_idx = max(1, min(n - 2, start_idx))
+    t_hp, t_wr = target
+    span = max(1, (n - 1) - start_idx)
+    for i in range(start_idx, n):
+        u = (i - start_idx) / float(span)
+        w = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)  # smootherstep: C2 into the target pose
+        hp, wr = frames[i]
+        hp_n = vlerp(hp, t_hp, w)
+        wr_n = {bn: slerp_mat3(wr[bn], t_wr[bn], w) for bn in rig.bones_order}
+        frames[i] = (hp_n, wr_n)
+    frames[-1] = (t_hp.copy(), {b: R.copy() for b, R in t_wr.items()})
+
+
+def blend_clip_head_from_frame(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    source: Tuple[Vector, Dict[str, Matrix]],
+    end_idx: int,
+) -> None:
+    """Ease the clip head [0..end_idx] out of `source` (exact match on frame 0)."""
+    n = len(frames)
+    end_idx = max(1, min(n - 2, end_idx))
+    s_hp, s_wr = source
+    for i in range(0, end_idx + 1):
+        u = i / float(end_idx)
+        w = 1.0 - (u * u * u * (u * (u * 6.0 - 15.0) + 10.0))
+        hp, wr = frames[i]
+        frames[i] = (vlerp(hp, s_hp, w), {bn: slerp_mat3(wr[bn], s_wr[bn], w) for bn in rig.bones_order})
+    frames[0] = (s_hp.copy(), {b: R.copy() for b, R in s_wr.items()})
+
+
+def scale_locomotion_stride(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    scale: float,
+    loop: bool = True,
+    axis: str = "Y",
+) -> None:
+    """Lengthen/shorten the stride of an in-place locomotion cycle via singularity-free 2-bone leg IK.
+
+    Each boot's horizontal offset from the pelvis along `axis` ('Y' fore-aft or 'X' lateral) is
+    scaled while its EXACT world foot/toe orientation matrix, height profile, and knee bend plane
+    are preserved (ZERO Euler decomposition -> zero 180-deg gimbal flips during sprint kick-back!).
+    """
+    n = len(frames)
+    m = (n - 1) if (loop and n > 2) else n
+    l1, l2 = rig.rest_len["LeftUpLeg"], rig.rest_len["LeftLeg"]
+    max_reach = (l1 + l2) * 0.982
+    for i in range(m):
+        hp, wr = frames[i]
+        pos = rig.fk_positions(wr, hp)
+        targets = []
+        drop = 0.0
+        for side, toe_n, ank_n, knee_n, up_n, b2a in (
+            ("L", "LeftToeBase", "LeftFoot", "LeftLeg", "LeftUpLeg", rig.l_ball_to_ankle),
+            ("R", "RightToeBase", "RightFoot", "RightLeg", "RightUpLeg", rig.r_ball_to_ankle),
+        ):
+            toe = pos[toe_n]
+            if axis == "XY":
+                tgt = v3(hp.x + (toe.x - hp.x) * scale, hp.y + (toe.y - hp.y) * scale, toe.z)
+            elif axis == "X":
+                tgt = v3(hp.x + (toe.x - hp.x) * scale, toe.y, toe.z)
+            else:
+                tgt = v3(toe.x, hp.y + (toe.y - hp.y) * scale, toe.z)
+            # Preserve exact world ankle rotation matrix (no Euler gimbal lock!)
+            R_rel = wr[ank_n] @ rig.rest_R[ank_n].transposed()
+            leg_mid = (pos[up_n] + pos[ank_n]) * 0.5
+            kp = safe_norm(pos[knee_n] - leg_mid, v3(0.12 if side == "L" else -0.12, -1.0, 0.10))
+            ank_t = tgt + R_rel @ b2a
+            hip_h = hp + wr["Hips"] @ rig.local_head_offset[up_n]
+            d_req = (ank_t - hip_h).length
+            if d_req > max_reach:
+                drop = max(drop, (d_req - max_reach) * 1.12)
+            targets.append((side, up_n, knee_n, ank_n, ank_t, kp))
+        if drop > 1e-5:
+            hp = v3(hp.x, hp.y, hp.z - drop)
+        for side, up_n, knee_n, ank_n, ank_t, kp in targets:
+            hip_h = hp + wr["Hips"] @ rig.local_head_offset[up_n]
+            knee_pos, ankle_pos = solve_2bone_ik(hip_h, ank_t, l1, l2, kp)
+            u_dir = safe_norm(knee_pos - hip_h)
+            l_dir = safe_norm(ankle_pos - knee_pos)
+            leg_line = safe_norm(ankle_pos - hip_h, u_dir)
+            knee_out = (knee_pos - hip_h) - leg_line * (knee_pos - hip_h).dot(leg_line)
+            if knee_out.length < 1e-4:
+                knee_out = kp
+            knee_out = safe_norm(knee_out, kp)
+            wr[up_n] = basis_from_y_and_z(u_dir, knee_out)
+            wr[knee_n] = basis_from_y_and_z(l_dir, knee_out)
+            # Keep wr[ank_n], wr[toe_n], wr[end_n] verbatim (zero orientation pop!)
+        frames[i] = (hp, wr)
+    if loop and n > 2:
+        frames[-1] = (frames[0][0].copy(), {k: v.copy() for k, v in frames[0][1].items()})
+
+
+def calibrate_stride_to_speed(
+    rig: RigInfo,
+    frames: List[Tuple[Vector, Dict[str, Matrix]]],
+    target_mps: float,
+    loop: bool = True,
+    iterations: int = 3,
+    min_scale: float = 0.35,
+    max_scale: float = 1.60,
+    axis: str = "Y",
+) -> float:
+    """Iteratively scale the stride of an in-place cycle until planted-foot speed ~= target_mps."""
+    total = 1.0
+    for _ in range(max(1, iterations)):
+        cur = measure_ground_speed_mps(rig, frames)
+        if cur <= 0.05:
+            break
+        s = clamp(target_mps / cur, min_scale / total, max_scale / total)
+        if abs(s - 1.0) < 0.01:
+            break
+        scale_locomotion_stride(rig, frames, s, loop=loop, axis=axis)
+        total *= s
+    return total

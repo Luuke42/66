@@ -2,7 +2,22 @@
 
 Asymmetric singleplayer/multiplayer action game built in **Godot 4.8** (Jolt Physics, Forward+) with **Blender 5.3** assets.
 
-**Current Version:** `2.1.0`
+**Current Version:** `2.2.0`
+
+## Highlights in `v2.2.0` — Animation Architecture (`A1–A5`) & Acoustic Mastering (`S1–S5`) Full Overhaul
+
+- **3-Layer Blend-Graph Foundation & Slip-Free Locomotion (`A1–A2`, `character_base.gd`, `character_ik_modifier.gd`, `tools/blender/anim_lib/*`):**
+  - Replaced hard action pose snaps with deterministic **A/B crossfading action slots**, upper-body-filtered **`UpperOneShot`** (deflects, moving attacks, Force gestures without freezing legs), **`AdditiveBlend` (`Add2`)** for per-shot recoil & directional flinches, signed hitstop `LocoScale` restoration, and velocity-driven remote multiplayer blendspaces.
+  - Expanded the animation library to **93 clips** (57 existing + **36 new clips** across `jedi_anim_lib.glb` & `trooper_anim_lib.glb`, phase-aligned `cycle_phase_l_contact = 0.0`, `jedi_sprint = 6.58 m/s`, symmetric strafes, real `walk_back`, `turn_90_l/r`, and fixed alternating `footsteps_sec` metadata).
+  - Upgraded `CharacterIKModifier` with procedural **±45° Orientation Warping**, **analytical 2-bone Foot-IK** + **Foot-Locking**, and batched single-pass `force_update_bone_child_transform` flushes.
+- **Lightsaber Readability, Clone Tactical Feel & VR Immersion (`A3–A5`, `jedi_controller.gd`, `trooper_controller.gd`, `hit_reaction_modifier.gd`, `robe_cloth_modifier.gd`, `vr_arm_ik_visual.gd`, `vr_hand_visual.gd`, `vr_player_rig.gd`, `vr_avatar_ik_modifier.gd`):**
+  - Metadata-driven `hit_window` resolution with dedicated `jedi_riposte`, `jedi_pull_slash`, `jedi_air_slash`, composed `jedi_guard_idle`, chest-relative 6-zone deflects (`overhead`, `high L/R`, `mid`, `low L/R`), clash lockup slow-mo + `<12 Hz` non-aliasing shudder + `jedi_clash_break_win/lose`, and non-freezing `jedi_stagger_heavy` / `jedi_guard_break`.
+  - Fixed stationary Clone Trooper ADS stance (removed `hs > 0.25` low-ready gate), added additive per-shot recoil (`trooper_fire_recoil_add`), directional flinches & staggers + `0.25 m` procedural catch-step, prone/supine `getup_front/back` recovery, `trooper_cover_high_move_l/r` + enter/exit, `trooper_grab_enter`, smoothly-paced Vault/Climb (`0.50 s` / `0.75 s`) with `0.10 s` yaw blend, and Robe Cloth knee capsules + lateral edge collision + velocity-coupled fabric whoosh.
+  - Enabled global `physics_interpolation=true` (with teleport/snap-turn resets), `15/s` smooth VR finger pose lerping, `0.08 s` 2H pommel snap blend, ±35° VR torso deadzone, wrist-derived elbow poles + critically damped spring, `4 cm` shoulder protraction (no 135% forearm stretch), and a `100 ms` Hermite/Slerp snapshot buffer with 30/70 `Spine2`/`Head` yaw split and hand rotation on remote cross-play VR avatars.
+- **Cinema Acoustic Mastering, Quest-Audible Deep Force & Spatial Mixing (`S1–S5`, `tools/audio/*`, `audio_manager.gd`, `lightsaber.gd`, `force_system.gd`, `blaster_bolt.gd`, `dojo_training_remote.gd`, `temple_level.gd`, `venator_level.gd`, `dojo_level.gd`):**
+  - Replaced `tanh` soft-clipping in `normalize_audio_loudness.py` with an idempotent **envelope lookahead limiter** (`1.5 ms` / `50 ms`, `0.00 dB` drift across **153 WAVs**), added `audio_manifest.json` 100% ownership tracking, minimum-phase biquad warmth across bright outliers (`saber_burn_sizzle 11.6 → 2.2 kHz`, seamless `saber_hum_unstable` `0.00000` seam), and extended `--check` with spectral, 180 Hz VR-speaker-proxy, seam, and cross-correlation gates.
+  - Rebuilt all Force powers in **3 Quest-audible layers** (`28–60 Hz` sub + `70–250 Hz` missing-fundamental harmonics + `150–400 Hz` brown pressure, `0.00% > 1 kHz`, pitch clamped `>= 0.85`), backed by causal submix buses (`SFX_Weapons`, `SFX_Foley`, `SFX_Loops`, `SFX_VO`, `SFX_Force_Sub`) with true **Force sidechain ducking** onto SFX & Music and dedicated Venator reactor/hull stems.
+  - Rebuilt **DRY Battlefront-II DC-15S / DC-17 blasters** with runtime zone-tail layering (`temple`/`venator`/`exterior`), distant pops (`>35 m`), muzzle directivity, moving Doppler bolt flybys, purely mechanical pneumatic cooling + thermal ticks (zero chimes), calibrated Cathedral/Venator/Dojo spatial reverb + early reflections, **5-ray Multi-Ray Occlusion v2**, VR rear-head 4 kHz spatial cue, distance-aware voice stealing, grounded 2-layer heel+toe 501st footsteps + armor rattle, realistic helmet-radio Clone comms, and full `6.0 s` Dojo bronze gong + hovering remote beacon.
 
 ## Highlights in `v2.1.0` — VR-First Lightsaber Dojo (*Vader Immortal*-Style Sanctuary) & Diegetic Gauntlet/Weapon VR UI
 

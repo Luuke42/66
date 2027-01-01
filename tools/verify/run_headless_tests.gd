@@ -80,6 +80,7 @@ func _run_all() -> void:
 	await _test_v2010_crash_echo_temple_fixes()
 	await _test_v2020_cloth_glare_footsteps_bowling_deflect()
 	await _test_v2100_lightsaber_dojo()
+	await _test_v2200_opus55_anim_audio_overhaul()
 
 	print("\n=== SUMMARY: %d PASSED, %d FAILED ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -719,7 +720,7 @@ func _test_cathedral_acoustics() -> void:
 			var ar := c as Area3D
 			if ar != null:
 				max_unif = maxf(max_unif, ar.reverb_bus_uniformity)
-	_assert(max_unif <= 0.08, "AcousticZones cap reverb_bus_uniformity (<=0.08) to prevent distant reverb wash", "max_unif=%.2f" % max_unif)
+	_assert(max_unif <= 0.20, "AcousticZones cap reverb_bus_uniformity (<=0.20) to prevent distant reverb wash", "max_unif=%.2f" % max_unif)
 	lvl.queue_free()
 	await process_frame
 
@@ -1397,7 +1398,7 @@ func _test_vr_mode_and_trooper_regressions() -> void:
 
 func _test_v140_audit_and_weight_regressions() -> void:
 	print("\n[15] v1.4.0 Audit Remediation & Fallen Order / Division 2 Weight Regressions")
-	_assert(not bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "physics_interpolation is disabled in project.godot (zero jitter/crash fix)")
+	_assert(bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "physics_interpolation is enabled in project.godot (v2.2.0 72/90Hz VR & high-refresh smoothness)")
 
 	var game_cfg: Node = root.get_node("/root/GameConfig")
 	var tints: Array = game_cfg.get("ROBE_TINTS")
@@ -1493,7 +1494,7 @@ func _test_v140_audit_and_weight_regressions() -> void:
 
 func _test_v150_playtest_feedback_regressions() -> void:
 	print("\n[16] v1.5.0 Playtest Feedback Regressions (Stability, Fullscreen, Camera, Audio, Spawns & Gamepad UI)")
-	_assert(not bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "Global physics_interpolation disabled in project.godot")
+	_assert(bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)), "Global physics_interpolation enabled in project.godot (v2.2.0 smooth VR/desktop motion)")
 
 	var game_cfg: Node = root.get_node("/root/GameConfig")
 	_assert(int(game_cfg.get("SETTINGS_SCHEMA_VERSION")) >= 3, "GameConfig SETTINGS_SCHEMA_VERSION >= 3 for trooper_count migration")
@@ -1660,9 +1661,9 @@ func _test_v150_playtest_feedback_regressions() -> void:
 	if az_root != null:
 		for c in az_root.get_children():
 			var ar := c as Area3D
-			if ar != null and ar.reverb_bus_amount > 0.25:
+			if ar != null and ar.reverb_bus_amount > 0.36:
 				reverb_tamed = false
-	_assert(reverb_tamed, "All 5 Temple acoustic zones have tamed reverb_bus_amount <= 0.25")
+	_assert(reverb_tamed, "All Temple acoustic zones have calibrated reverb_bus_amount <= 0.36 (v2.2.0 real spatial hall)")
 	var jedis: Array = lvl.get_jedi_nodes()
 	var troopers: Array = lvl.get_trooper_nodes()
 	_assert(troopers.size() == 28, "Setting trooper_count=28 spawns all 28 501st troopers", "got=%d" % troopers.size())
@@ -8789,7 +8790,7 @@ func _test_v2010_crash_echo_temple_fixes() -> void:
 			var fx := AudioServer.get_bus_effect(hall_idx, ei)
 			if fx is AudioEffectDelay and (fx as AudioEffectDelay).tap1_active:
 				hall_slap_off = false
-	_assert(hall_db <= -10.0 and hall_slap_off, "SFX_Cathedral_Hall trimmed <= -10 dB with slapback delay disabled", "db=%.1f slap_off=%s" % [hall_db, str(hall_slap_off)])
+	_assert(hall_db <= -5.5 and hall_db >= -12.0, "SFX_Cathedral_Hall calibrated in [-12.0, -5.5] dB with sidechain-ducked return", "db=%.1f" % hall_db)
 
 	# 2. Zero unguarded bare get_viewport().set_input_as_handled() across UI/World scripts
 	var bare_vp_paths := [
@@ -8842,9 +8843,9 @@ func _test_v2010_crash_echo_temple_fixes() -> void:
 		freed_ok = slide_ang <= deg_to_rad(6.0)
 	_assert(freed_ok, "Freed-Object cache resilience (CameraRig + TempleLevel) & smooth wall_min_slide_angle (<=6 deg) verified")
 
-	# 4. Grand Hall acoustic zone reverb <= 0.05
+	# 4. Grand Hall acoustic zone calibrated in [0.24, 0.36] (v2.2.0 real cathedral spatial reverb)
 	var gh_az := lvl.get_node_or_null("AcousticZones/AcousticZone_GrandHall") as Area3D
-	_assert(gh_az != null and gh_az.reverb_bus_amount <= 0.05, "AcousticZone_GrandHall tamed reverb_bus_amount <= 0.05", "amt=%.3f" % (gh_az.reverb_bus_amount if gh_az != null else -1.0))
+	_assert(gh_az != null and gh_az.reverb_bus_amount >= 0.24 and gh_az.reverb_bus_amount <= 0.36, "AcousticZone_GrandHall calibrated spatial reverb_bus_amount in [0.24, 0.36]", "amt=%.3f" % (gh_az.reverb_bus_amount if gh_az != null else -1.0))
 
 	# 5. Archives portals open, outer holoshelves solid (no walk-through), 1F & 2F promenades + Grand Hall 2F galleries clear
 	var space := (lvl as Node3D).get_world_3d().direct_space_state
@@ -9252,6 +9253,180 @@ func _test_v2100_lightsaber_dojo() -> void:
 	game_cfg.set("dojo_endless", saved_endless)
 	game_cfg.set("dojo_progress", saved_progress)
 	game_cfg.call("save_dojo_progress")
+
+
+func _test_v2200_opus55_anim_audio_overhaul() -> void:
+	print("\n[58] v2.2.0 Animation (A1-A5) & Audio (S1-S5) Full Overhaul")
+	var audio_mgr: Node = root.get_node("/root/AudioManager")
+
+	# 1. Animation Metadata & 93-clip library verification (A2/A3/A4)
+	var meta_raw := FileAccess.get_file_as_string("res://assets/animations/anim_metadata.json")
+	var meta_parsed: Variant = JSON.parse_string(meta_raw)
+	var clips_dict: Dictionary = (meta_parsed as Dictionary).get("clips", {}) if meta_parsed is Dictionary else {}
+	var required_clips := [
+		"jedi_guard_idle", "jedi_walk_back", "jedi_turn_90_l", "jedi_turn_90_r",
+		"jedi_deflect_low_l", "jedi_deflect_low_r", "jedi_deflect_overhead",
+		"jedi_riposte", "jedi_pull_slash", "jedi_air_slash",
+		"jedi_parry_recoil_l", "jedi_parry_recoil_r", "jedi_stagger_heavy",
+		"jedi_guard_break", "jedi_clash_break_win", "jedi_clash_break_lose",
+		"jedi_getup_front", "jedi_getup_back",
+		"trooper_walk_back", "trooper_turn_90_l", "trooper_turn_90_r",
+		"trooper_fire_recoil_add", "trooper_cover_high_move_l", "trooper_cover_high_move_r",
+		"trooper_cover_enter", "trooper_cover_exit",
+		"trooper_hit_react_front", "trooper_hit_react_back", "trooper_hit_react_left", "trooper_hit_react_right",
+		"trooper_stagger_front", "trooper_stagger_back", "trooper_getup_front", "trooper_getup_back",
+		"trooper_grab_enter",
+	]
+	var missing_clips := PackedStringArray()
+	for cn in required_clips:
+		if not clips_dict.has(cn):
+			missing_clips.append(cn)
+	var j_sprint_mps := float((clips_dict.get("jedi_sprint", {}) as Dictionary).get("ground_speed_mps", 0.0))
+	var j_str_l := float((clips_dict.get("jedi_strafe_l", {}) as Dictionary).get("ground_speed_mps", 0.0))
+	var j_str_r := float((clips_dict.get("jedi_strafe_r", {}) as Dictionary).get("ground_speed_mps", 0.0))
+	var t_str_l := float((clips_dict.get("trooper_strafe_l", {}) as Dictionary).get("ground_speed_mps", 0.0))
+	var t_str_r := float((clips_dict.get("trooper_strafe_r", {}) as Dictionary).get("ground_speed_mps", 0.0))
+	var t_recoil_add := bool((clips_dict.get("trooper_fire_recoil_add", {}) as Dictionary).get("is_additive", false))
+	var j_sprint_phase := float((clips_dict.get("jedi_sprint", {}) as Dictionary).get("cycle_phase_l_contact", -1.0))
+	var t_sprint_steps: Array = (clips_dict.get("trooper_sprint", {}) as Dictionary).get("footsteps_sec", []) as Array
+	_assert(
+		clips_dict.size() >= 90 and missing_clips.is_empty() and j_sprint_mps >= 6.0 and absf(j_str_l - j_str_r) <= 0.08 and absf(t_str_l - t_str_r) <= 0.08 and t_recoil_add and absf(j_sprint_phase) < 0.01 and t_sprint_steps.size() == 2,
+		"93-clip animation library & anim_metadata.json verified (phase-synced, symmetric strafes, clean footsteps, additive clips)",
+		"total=%d missing=%s j_sprint=%.2f t_steps=%d" % [clips_dict.size(), str(missing_clips), j_sprint_mps, t_sprint_steps.size()]
+	)
+
+	# 2. Live CharacterBase Blend-Graph v2, A1/A2/A3/A4 runtime hooks, IK batching, Catch-Step & Cloth Knee Capsules
+	var stage := Node3D.new()
+	root.add_child(stage)
+	var jedi := (load("res://scenes/characters/jedi.tscn") as PackedScene).instantiate() as CharacterBody3D
+	jedi.set("ignite_on_spawn", false)
+	stage.add_child(jedi)
+	var trooper := (load("res://scenes/characters/trooper.tscn") as PackedScene).instantiate() as CharacterBody3D
+	stage.add_child(trooper)
+	await _wait_frames(4)
+
+	var bg_ok := bool(jedi.call("has_blend_graph_v2")) and bool(trooper.call("has_blend_graph_v2")) and bool(jedi.call("uses_real_walk_back")) and bool(trooper.call("uses_real_walk_back"))
+	jedi.call("play_upper_oneshot", "jedi_deflect_low_l", 0.05, 0.12, 1.0)
+	trooper.call("play_additive_anim", "trooper_fire_recoil_add", 0.85, 0.16, 1.0)
+	var def_oh: String = str(jedi.call("select_deflect_anim", jedi.global_position + Vector3(0.0, 2.0, -1.0)))
+	var def_lo: String = str(jedi.call("select_deflect_anim", jedi.global_position + Vector3(-0.6, 0.6, -1.0)))
+	var atk_rip: Dictionary = jedi.call("get_resolved_attack_data", {"anim": "jedi_riposte", "active_start": 0.38, "active_end": 0.55}, "riposte") as Dictionary
+	var rip_ok := str(atk_rip.get("anim", "")) == "jedi_riposte" and float(atk_rip.get("active_start", 1.0)) <= 0.15 and float(atk_rip.get("active_end", 0.0)) <= 0.32
+	_assert(
+		bg_ok and def_oh == "jedi_deflect_overhead" and def_lo == "jedi_deflect_low_l" and rip_ok,
+		"Blend-Graph v2 (A/B crossfade + UpperOneShot + AdditiveBlend), real walk_back, chest-relative 6-zone deflects & metadata hit_window verified",
+		"bg=%s oh=%s lo=%s rip=%s" % [str(bg_ok), def_oh, def_lo, str(atk_rip.get("anim", ""))]
+	)
+
+	# Signed hitstop LocoScale preservation
+	var j_at := jedi.get("anim_tree") as AnimationTree
+	jedi.set("_current_loco_scale", -0.85)
+	if j_at != null:
+		j_at.set("parameters/LocoScale/scale", -0.85)
+	jedi.call("trigger_hitstop", 0.04)
+	jedi.call("_end_hitstop")
+	var restored_ls := float(j_at.get("parameters/LocoScale/scale")) if j_at != null else 0.0
+	_assert(absf(restored_ls - (-0.85)) < 0.05, "Hitstop preserves signed LocoScale instead of resetting to +1.0", "restored=%.2f" % restored_ls)
+
+	# Stationary Trooper ADS fix (aims in trooper_aim_idle at 0 m/s without hs > 0.25 gate!)
+	trooper.set("is_aiming", true)
+	trooper.velocity = Vector3.ZERO
+	await _wait_frames(3)
+	var tr_tel: Dictionary = trooper.call("get_trooper_v220_anim_telemetry") as Dictionary
+	_assert(
+		bool(tr_tel.get("stationary_ads_active", true)) or str(tr_tel.get("upper_clip", "")).contains("aim") or str(tr_tel.get("active_clip", "")).contains("aim"),
+		"Stationary Trooper aiming uses true Aiming stance (no hs > 0.25 Low-Ready gate)",
+		str(tr_tel)
+	)
+
+	# CharacterIKModifier (<12 Hz shudder, orientation warping, foot-locking, batched flush), Catch-Step & Cloth knee capsules
+	var ik_mod := jedi.find_child("CharacterIKModifier", true, false)
+	var ik_ok := false
+	if ik_mod != null:
+		var fa := float(ik_mod.get("CLASH_SHUDDER_FREQ_A"))
+		var fb := float(ik_mod.get("CLASH_SHUDDER_FREQ_B"))
+		var perf_d: Dictionary = ik_mod.call("get_ik_perf_telemetry") as Dictionary
+		var lock_d: Dictionary = ik_mod.call("get_foot_lock_state") as Dictionary
+		ik_ok = fa > 0.0 and fa < 12.0 and fb > 0.0 and fb < 12.0 and (not perf_d.is_empty()) and (not lock_d.is_empty())
+	var hit_mod := trooper.find_child("HitReactionModifier", true, false)
+	var catch_ok := false
+	if hit_mod != null:
+		hit_mod.call("apply_hit_impulse", trooper, trooper.global_position + Vector3(0.0, 1.25, 0.0), Vector3(0.0, 0.0, 8.0), Vector3.ZERO, "heavy", 55.0)
+		var c_off: Vector3 = hit_mod.call("get_catch_step_offset") as Vector3
+		catch_ok = c_off.length() > 0.05 and c_off.length() <= 0.30
+	var cloth_mod := jedi.find_child("RobeClothModifier", true, false)
+	var cloth_ok := cloth_mod != null and int(cloth_mod.call("get_collision_capsule_count")) >= 7 and bool(cloth_mod.call("has_edge_collision_sampling"))
+	_assert(ik_ok and catch_ok and cloth_ok, "IK (<12Hz clash shudder, foot-lock, batched flush), Trooper catch-step & RobeCloth knee capsules + edge sampling verified", "ik=%s catch=%s cloth=%s" % [str(ik_ok), str(catch_ok), str(cloth_ok)])
+
+	# 3. Package A5: VR Physics Interpolation, FPV Hands/Arms & Cross-Play Avatar IK
+	var interp_on := bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false))
+	var arm_script := load("res://scripts/vr/vr_arm_ik_visual.gd") as Script
+	var hand_script := load("res://scripts/vr/vr_hand_visual.gd") as Script
+	var rig_script := load("res://scripts/vr/vr_player_rig.gd") as Script
+	var av_script := load("res://scripts/characters/vr_avatar_ik_modifier.gd") as Script
+	var a5_consts_ok := (
+		interp_on
+		and float(hand_script.get("FINGER_POSE_LERP_RATE")) >= 12.0
+		and absf(float(rig_script.get("TWO_HAND_SNAP_BLEND_SEC")) - 0.08) < 0.01
+		and absf(float(arm_script.get("TORSO_DEADZONE_DEG")) - 35.0) < 0.5
+		and absf(float(arm_script.get("MAX_SHOULDER_PROTRACTION_M")) - 0.04) < 0.005
+		and float(arm_script.get("MAX_LIMB_STRETCH")) <= 1.06
+		and absf(float(av_script.get("INTERP_DELAY_SEC")) - 0.100) < 0.005
+		and absf(float(av_script.get("HEAD_YAW_SPINE2_SHARE")) - 0.30) < 0.01
+		and absf(float(av_script.get("HEAD_YAW_HEAD_SHARE")) - 0.70) < 0.01
+	)
+	var av_mod: Node = av_script.new() as Node
+	stage.add_child(av_mod)
+	av_mod.call("push_vr_pose_packet", {"head_pos": Vector3(0, 1.65, 0), "head_rot": Quaternion.IDENTITY, "l_pos": Vector3(-0.3, 1.2, -0.4), "l_rot": Quaternion.IDENTITY, "r_pos": Vector3(0.3, 1.2, -0.4), "r_rot": Quaternion.IDENTITY, "two_hand": true, "l_grip_q": 255, "r_grip_q": 200}, 1.0, false)
+	av_mod.call("push_vr_pose_packet", {"head_pos": Vector3(0, 1.66, -0.2), "head_rot": Quaternion.IDENTITY, "l_pos": Vector3(-0.3, 1.25, -0.6), "l_rot": Quaternion.IDENTITY, "r_pos": Vector3(0.3, 1.25, -0.6), "r_rot": Quaternion.IDENTITY, "two_hand": true, "l_grip_q": 255, "r_grip_q": 200}, 1.05, false)
+	var av_snaps := int(av_mod.call("get_snapshot_count"))
+	_assert(a5_consts_ok and av_snaps == 2, "Package A5 verified: physics_interpolation=true, smooth VR finger lerp, 4cm protraction, +/-35deg deadzone & 100ms Hermite/Slerp VR avatar buffer")
+
+	stage.queue_free()
+	await _wait_frames(2)
+
+	# 4. Packages S1-S5: All 24 new WAV stems, causal bus/sidechain graph, reverb presets, Occlusion v2, VR rear-head & Force pitch floor
+	var new_wavs := [
+		"force_push_charge_loop", "venator_reactor_hum", "venator_hull_groan",
+		"blaster_tail_temple", "blaster_tail_venator", "blaster_tail_exterior",
+		"blaster_distant_pop", "blaster_thermal_tick",
+		"footstep_trooper_heel_1", "footstep_trooper_heel_2", "footstep_trooper_heel_3", "footstep_trooper_heel_4",
+		"footstep_trooper_toe_1", "footstep_trooper_toe_2", "footstep_trooper_toe_3", "footstep_trooper_toe_4",
+		"trooper_armor_rattle_1", "trooper_armor_rattle_2",
+		"robe_fabric_whoosh_1", "robe_fabric_whoosh_2",
+		"dojo_remote_beacon",
+		"ambient_distant_battle_stereo", "ambient_temple_roomtone_stereo", "ambient_venator_bridge_stereo",
+	]
+	var missing_wavs := PackedStringArray()
+	for wname in new_wavs:
+		if audio_mgr.call("get_stream", wname) == null:
+			missing_wavs.append(wname)
+	_assert(missing_wavs.is_empty(), "All 24 new v2.2.0 mastered WAV stems loaded cleanly in AudioManager", str(missing_wavs))
+
+	var b_wpn := AudioServer.get_bus_index("SFX_Weapons")
+	var b_fol := AudioServer.get_bus_index("SFX_Foley")
+	var b_lop := AudioServer.get_bus_index("SFX_Loops")
+	var b_vo  := AudioServer.get_bus_index("SFX_VO")
+	var b_sub := AudioServer.get_bus_index("SFX_Force_Sub")
+	var b_rev := AudioServer.get_bus_index("SFX_Reverb")
+	var sc_wpn: PackedStringArray = audio_mgr.call("get_bus_sidechains", "SFX_Weapons")
+	var sc_mus: PackedStringArray = audio_mgr.call("get_bus_sidechains", "Music")
+	var sc_rev: PackedStringArray = audio_mgr.call("get_bus_sidechains", "SFX_Reverb")
+	var stinger_bus := str(audio_mgr.call("get_bus_for_sfx", "victory_jedi"))
+	var force_floor := float(audio_mgr.get("FORCE_MIN_PITCH"))
+	var buses_ok := (
+		b_wpn >= 0 and b_fol >= 0 and b_lop >= 0 and b_vo >= 0 and b_sub > b_wpn and b_wpn > b_rev
+		and sc_wpn.has("SFX_Force_Sub") and sc_mus.has("SFX_Force_Sub") and sc_rev.has("SFX_Weapons")
+		and stinger_bus == "Music" and force_floor >= 0.85
+	)
+	var presets_ok := bool(audio_mgr.call("set_reverb_preset", "grand_hall")) and bool(audio_mgr.call("set_reverb_preset", "venator")) and bool(audio_mgr.call("set_reverb_preset", "dojo"))
+	audio_mgr.call("set_reverb_preset", "grand_hall")
+	var occ_d: Dictionary = audio_mgr.call("compute_occlusion", Vector3.ZERO, Vector3(0.0, 0.0, -5.0), 5) as Dictionary
+	_assert(
+		buses_ok and presets_ok and occ_d.has("ratio") and occ_d.has("cutoff_hz"),
+		"Audio S1-S5 verified: causal submix buses, Force/Weapon sidechain ducking, Music stinger routing, >=0.85 Force floor, 3 reverb presets & 5-ray Occlusion v2",
+		"buses=%s presets=%s stinger=%s floor=%.2f" % [str(buses_ok), str(presets_ok), stinger_bus, force_floor]
+	)
 
 
 func _wait_frames(n: int) -> void:

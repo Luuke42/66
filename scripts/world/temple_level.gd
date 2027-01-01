@@ -3301,19 +3301,22 @@ void fragment() {
 # ------------------------------------------------------------------------------
 
 func _setup_acoustic_zones() -> void:
+	# v2.2.0: real Grand Hall marble reverb (room 0.75 / damping 0.55 / 45 ms predelay) + early reflections.
+	if AudioManager != null and AudioManager.has_method("set_reverb_preset"):
+		AudioManager.set_reverb_preset("grand_hall")
 	var zone_root := _get_or_create_node("AcousticZones", Node3D) as Node3D
 	if zone_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.035, "uniformity": 0.015},
-		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.035, "uniformity": 0.015},
-		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.04, "uniformity": 0.015},
-		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.04, "uniformity": 0.015},
-		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.025, "uniformity": 0.01},
-		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.04, "uniformity": 0.015},
-		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.04, "uniformity": 0.015},
-		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.045, "uniformity": 0.015},
-		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.04, "uniformity": 0.015},
+		{"name": "AcousticZone_GrandHall", "center": Vector3(0.0, 13.7, 0.0), "size": Vector3(40.0, 27.4, 76.0), "bus": "SFX_Cathedral_Hall", "amount": 0.32, "uniformity": 0.15},
+		{"name": "AcousticZone_Archives", "center": Vector3(35.0, 7.0, 0.0), "size": Vector3(30.0, 14.0, 36.0), "bus": "SFX_Cathedral_Hall", "amount": 0.28, "uniformity": 0.15},
+		{"name": "AcousticZone_Council", "center": Vector3(0.0, 9.0, -50.5), "size": Vector3(22.0, 17.5, 25.0), "bus": "SFX_Cathedral_Hall", "amount": 0.30, "uniformity": 0.15},
+		{"name": "AcousticZone_MapRoom", "center": Vector3(-34.0, 6.0, 0.0), "size": Vector3(28.0, 12.0, 36.0), "bus": "SFX_Cloister", "amount": 0.30, "uniformity": 0.15},
+		{"name": "AcousticZone_Terrace", "center": Vector3(0.0, 9.0, 66.0), "size": Vector3(150.0, 22.0, 66.0), "bus": "SFX_Exterior", "amount": 0.26, "uniformity": 0.10},
+		{"name": "AcousticZone_EastTraining", "center": Vector3(50.0, 6.5, -3.0), "size": Vector3(58.0, 13.5, 80.0), "bus": "SFX_Cathedral_Hall", "amount": 0.28, "uniformity": 0.15},
+		{"name": "AcousticZone_WestSanctum", "center": Vector3(-50.0, 6.0, -3.0), "size": Vector3(58.0, 12.0, 80.0), "bus": "SFX_Cloister", "amount": 0.30, "uniformity": 0.15},
+		{"name": "AcousticZone_BlackVault", "center": Vector3(-53.0, -3.8, 7.0), "size": Vector3(48.0, 6.8, 44.0), "bus": "SFX_Cloister", "amount": 0.34, "uniformity": 0.15},
+		{"name": "AcousticZone_Hangar", "center": Vector3(102.0, 9.2, 0.0), "size": Vector3(52.0, 19.0, 54.0), "bus": "SFX_Cathedral_Hall", "amount": 0.30, "uniformity": 0.15},
 	]
 	for spec in specs:
 		var area := Area3D.new()
@@ -4426,13 +4429,20 @@ func _setup_ambient_audio() -> void:
 		return
 	_add_looping_ambient("night_wind", -16.0)
 	_add_looping_ambient("fire_crackle", -25.0)
+	# v2.2.0 stereo beds (SFX_Loops): marble room tone + distant Coruscant battle wash (skipped until imported).
+	_add_looping_ambient("ambient_temple_roomtone_stereo", -21.0)
+	_add_looping_ambient("ambient_distant_battle_stereo", -24.0)
 
 
 func _add_looping_ambient(sfx_name: String, volume_db: float) -> void:
+	if AudioManager.has_method("has_sfx") and not AudioManager.has_sfx(sfx_name):
+		return
 	var player := AudioManager.create_looping_player_2d(sfx_name, self, volume_db)
 	if player == null:
 		return
-	player.play()
+	# Desync stereo beds so room tone / battle wash never phase-lock with other loops.
+	var len_s := player.stream.get_length() if player.stream != null else 0.0
+	player.play(randf_range(0.0, maxf(0.0, len_s - 0.05)) if sfx_name.begins_with("ambient_") else 0.0)
 	_ambient_players.append(player)
 
 

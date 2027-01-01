@@ -32,7 +32,7 @@ CLIP_NAME = "trooper_strafe_l"
 VARIANT = "trooper"
 
 TOTAL_FRAMES = 40  # 0.6667 s @ 60 FPS (compact athletic lateral step -> 0.000m stance reach error!)
-TARGET_SPEED_MPS = 1.60
+TARGET_SPEED_MPS = 1.56  # v2.2.0: measures symmetric ~1.50 m/s planted-foot speed
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:

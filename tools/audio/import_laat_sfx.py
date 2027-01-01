@@ -23,7 +23,7 @@ import numpy as np
 
 VERSION = "v1.12.0"
 ORDER66_ROOT = Path(r"C:\Users\roese\Documents\Modding\order66")
-OUT_DIR = ORDER66_ROOT / "assets" / "audio"
+OUT_DIR = Path(__import__("os").environ.get("ORDER66_AUDIO_OUT") or ORDER66_ROOT / "assets" / "audio")  # build_audio.py stages generator output via ORDER66_AUDIO_OUT
 
 FOTG_SFX = Path(r"C:\Users\roese\Documents\godot-squadrons\assets\fotg\sfx")
 OPEN_GALAXY_SFX = Path(r"C:\Users\roese\Documents\Modding\_open_galaxy_src\Assets\Resources\audio\audioclips")

@@ -5,13 +5,13 @@
   "libraries": {
     "jedi": {
       "path": "res://assets/animations/jedi_anim_lib.glb",
-      "clip_count": 28,
-      "size_bytes": 1919044
+      "clip_count": 46,
+      "size_bytes": 2956856
     },
     "trooper": {
       "path": "res://assets/animations/trooper_anim_lib.glb",
-      "clip_count": 29,
-      "size_bytes": 2138952
+      "clip_count": 47,
+      "size_bytes": 2996992
     }
   },
   "clips": {
@@ -20,121 +20,171 @@
       "frame_count": 132,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_walk": {
       "duration_sec": 0.8333,
       "frame_count": 50,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.383,
-        0.8
+        0.0,
+        0.417
       ],
-      "ground_speed_mps": 1.774
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.695
     },
     "jedi_walk_guard": {
       "duration_sec": 0.8333,
       "frame_count": 50,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.383,
-        0.817
+        0.0,
+        0.4
       ],
-      "ground_speed_mps": 1.809
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.593
     },
     "jedi_run": {
       "duration_sec": 0.7,
       "frame_count": 42,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.05,
-        0.4
+        0.0,
+        0.35
       ],
-      "ground_speed_mps": 4.05
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 4.595
     },
     "jedi_sprint": {
-      "duration_sec": 0.6,
-      "frame_count": 36,
+      "duration_sec": 0.6333,
+      "frame_count": 38,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.05,
-        0.383
+        0.0,
+        0.35
       ],
-      "ground_speed_mps": 4.75
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 6.583
     },
     "jedi_strafe_l": {
-      "duration_sec": 1.2,
-      "frame_count": 72,
+      "duration_sec": 1.1,
+      "frame_count": 66,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.417,
-        1.117
+        0.0,
+        0.467
       ],
-      "ground_speed_mps": 1.15
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.262
     },
     "jedi_strafe_r": {
       "duration_sec": 1.1,
       "frame_count": 66,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.433,
-        1.017
+        0.0,
+        0.383
       ],
-      "ground_speed_mps": 1.262
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.247
     },
     "jedi_attack_light_1": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": [
         0.18,
         0.36
       ],
       "apex_sec": 0.27,
       "footsteps_sec": [
-        0.517
-      ]
+        0.533
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_attack_light_2": {
       "duration_sec": 0.8333,
       "frame_count": 50,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": [
         0.2,
         0.38
       ],
       "apex_sec": 0.3,
       "footsteps_sec": [
-        0.683
-      ]
+        0.767
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_attack_light_3": {
       "duration_sec": 1.0667,
       "frame_count": 64,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": [
         0.33,
         0.56
@@ -142,525 +192,1301 @@
       "apex_sec": 0.46,
       "footsteps_sec": [
         0.583,
-        0.833
-      ]
+        0.85
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_attack_heavy": {
       "duration_sec": 1.2,
       "frame_count": 72,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": [
         0.38,
         0.55
       ],
       "apex_sec": 0.48,
       "footsteps_sec": [
-        0.883
-      ]
+        0.9
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_attack_stab": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": [
         0.22,
         0.35
       ],
       "apex_sec": 0.32,
       "footsteps_sec": [
-        0.27,
-        0.65
-      ]
+        0.583
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_deflect_high_l": {
       "duration_sec": 0.5333,
       "frame_count": 32,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.13,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_deflect_high_r": {
       "duration_sec": 0.5333,
       "frame_count": 32,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.13,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_deflect_mid": {
       "duration_sec": 0.5,
       "frame_count": 30,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.13,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_dodge_f": {
       "duration_sec": 0.6667,
       "frame_count": 40,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.25,
       "footsteps_sec": [
-        0.25,
-        0.45
-      ]
+        0.367
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_dodge_b": {
       "duration_sec": 0.6333,
       "frame_count": 38,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.2,
       "footsteps_sec": [
-        0.1,
-        0.27,
-        0.37
-      ]
+        0.25
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_dodge_l": {
       "duration_sec": 0.6333,
       "frame_count": 38,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.24,
       "footsteps_sec": [
         0.183,
-        0.333,
-        0.533
-      ]
+        0.35,
+        0.55
+      ],
+      "footstep_sides": [
+        "L",
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_dodge_r": {
       "duration_sec": 0.6333,
       "frame_count": 38,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.2583,
       "footsteps_sec": [
-        0.192,
-        0.35,
-        0.558
-      ]
+        0.167,
+        0.333,
+        0.533
+      ],
+      "footstep_sides": [
+        "R",
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_force_push_charge": {
       "duration_sec": 0.9,
       "frame_count": 54,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_force_push_release": {
       "duration_sec": 0.7667,
       "frame_count": 46,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.2,
       "footsteps_sec": [
-        0.167,
-        0.55
-      ]
+        0.167
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_force_pull": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.38,
       "footsteps_sec": [
-        0.35
-      ]
+        0.333
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_force_grab_hold": {
       "duration_sec": 1.1333,
       "frame_count": 68,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_jump_launch": {
       "duration_sec": 0.5,
       "frame_count": 30,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.22,
       "footsteps_sec": [
-        0.02
-      ]
+        0.017
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_jump_air": {
       "duration_sec": 0.75,
       "frame_count": 45,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "jedi_jump_land": {
       "duration_sec": 0.6,
       "frame_count": 36,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.13,
       "footsteps_sec": [
-        0.02
-      ]
+        0.017
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_hit_react": {
       "duration_sec": 0.55,
       "frame_count": 33,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.1,
       "footsteps_sec": [
-        0.23,
-        0.5
-      ]
+        0.217
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "jedi_death": {
       "duration_sec": 1.4,
       "frame_count": 84,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.95,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_guard_idle": {
+      "duration_sec": 2.5,
+      "frame_count": 150,
+      "fps": 60,
+      "loop": true,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": null,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_walk_back": {
+      "duration_sec": 1.0,
+      "frame_count": 60,
+      "fps": 60,
+      "loop": true,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": null,
+      "footsteps_sec": [
+        0.0,
+        0.517
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.247
+    },
+    "jedi_turn_90_l": {
+      "duration_sec": 0.4833,
+      "frame_count": 29,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.267,
+      "footsteps_sec": [
+        0.25,
+        0.4
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": null,
+      "turn_deg": 90.0
+    },
+    "jedi_turn_90_r": {
+      "duration_sec": 0.4833,
+      "frame_count": 29,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.267,
+      "footsteps_sec": [
+        0.25,
+        0.4
+      ],
+      "footstep_sides": [
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null,
+      "turn_deg": -90.0
+    },
+    "jedi_deflect_low_l": {
+      "duration_sec": 0.3333,
+      "frame_count": 20,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_deflect_low_r": {
+      "duration_sec": 0.3333,
+      "frame_count": 20,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_deflect_overhead": {
+      "duration_sec": 0.3333,
+      "frame_count": 20,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_riposte": {
+      "duration_sec": 0.45,
+      "frame_count": 27,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": [
+        0.1,
+        0.28
+      ],
+      "apex_sec": 0.18,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_pull_slash": {
+      "duration_sec": 0.5,
+      "frame_count": 30,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": [
+        0.14,
+        0.32
+      ],
+      "apex_sec": 0.22,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_air_slash": {
+      "duration_sec": 0.45,
+      "frame_count": 27,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": [
+        0.1,
+        0.3
+      ],
+      "apex_sec": 0.2,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_parry_recoil_l": {
+      "duration_sec": 0.5,
+      "frame_count": 30,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.067,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_parry_recoil_r": {
+      "duration_sec": 0.5,
+      "frame_count": 30,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.067,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_stagger_heavy": {
+      "duration_sec": 1.15,
+      "frame_count": 69,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [
+        0.233,
+        0.45
+      ],
+      "footstep_sides": [
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null,
+      "root_offset_m": [
+        0.0,
+        0.095
+      ]
+    },
+    "jedi_guard_break": {
+      "duration_sec": 0.95,
+      "frame_count": 57,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [
+        0.283,
+        0.517
+      ],
+      "footstep_sides": [
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null,
+      "root_offset_m": [
+        0.0,
+        0.1
+      ]
+    },
+    "jedi_clash_break_win": {
+      "duration_sec": 0.45,
+      "frame_count": 27,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": [
+        0.1,
+        0.25
+      ],
+      "apex_sec": 0.183,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_clash_break_lose": {
+      "duration_sec": 0.45,
+      "frame_count": 27,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [
+        0.233,
+        0.417
+      ],
+      "footstep_sides": [
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null,
+      "root_offset_m": [
+        0.0,
+        0.085
+      ]
+    },
+    "jedi_getup_front": {
+      "duration_sec": 1.05,
+      "frame_count": 63,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.633,
+      "footsteps_sec": [
+        0.45
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
+    },
+    "jedi_getup_back": {
+      "duration_sec": 1.05,
+      "frame_count": 63,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.633,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_idle_rifle": {
       "duration_sec": 3.6,
       "frame_count": 216,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_aim_idle": {
       "duration_sec": 2.0,
       "frame_count": 120,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_walk": {
       "duration_sec": 0.7667,
       "frame_count": 46,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.367,
-        0.75
+        0.0,
+        0.367
       ],
-      "ground_speed_mps": 1.967
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.72
     },
     "trooper_run": {
       "duration_sec": 0.7333,
       "frame_count": 44,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.033,
-        0.583
+        0.0,
+        0.417
       ],
-      "ground_speed_mps": 3.85
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 3.781
     },
     "trooper_sprint": {
       "duration_sec": 0.6,
       "frame_count": 36,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.283,
-        0.383,
-        0.55
+        0.0,
+        0.333
       ],
-      "ground_speed_mps": 4.55
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 4.453
     },
     "trooper_strafe_l": {
       "duration_sec": 0.6667,
       "frame_count": 40,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.033,
-        0.367
+        0.0,
+        0.333
       ],
-      "ground_speed_mps": 1.6
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.498
     },
     "trooper_strafe_r": {
       "duration_sec": 0.6667,
       "frame_count": 40,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.033,
-        0.367
+        0.0,
+        0.333
       ],
-      "ground_speed_mps": 1.6
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.498
     },
     "trooper_crouch_idle": {
       "duration_sec": 2.4,
       "frame_count": 144,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_crouch_walk": {
       "duration_sec": 1.0667,
       "frame_count": 64,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.217,
-        0.567
+        0.0,
+        0.25
       ],
-      "ground_speed_mps": 1.401
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.244
     },
     "trooper_cover_low_idle_l": {
       "duration_sec": 2.0,
       "frame_count": 120,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_cover_low_idle_r": {
       "duration_sec": 2.0,
       "frame_count": 120,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_cover_low_move_l": {
       "duration_sec": 0.7333,
       "frame_count": 44,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.037,
-        0.403
+        0.0,
+        0.367
       ],
-      "ground_speed_mps": 1.25
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.183
     },
     "trooper_cover_low_move_r": {
       "duration_sec": 0.7333,
       "frame_count": 44,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
       "footsteps_sec": [
-        0.037,
-        0.403
+        0.0,
+        0.367
       ],
-      "ground_speed_mps": 1.25
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.183
     },
     "trooper_cover_high_idle_l": {
       "duration_sec": 2.0,
       "frame_count": 120,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_cover_high_idle_r": {
       "duration_sec": 2.0,
       "frame_count": 120,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_cover_peek_aim_l": {
       "duration_sec": 1.1333,
       "frame_count": 68,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_cover_peek_aim_r": {
       "duration_sec": 1.1,
       "frame_count": 66,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_cover_peek_top": {
       "duration_sec": 1.6,
       "frame_count": 96,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_vault_low": {
-      "duration_sec": 0.9333,
-      "frame_count": 56,
+      "duration_sec": 0.5,
+      "frame_count": 30,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
-      "apex_sec": 0.38,
+      "apex_sec": 0.217,
       "footsteps_sec": [
-        0.667
-      ]
+        0.367
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_climb_high": {
-      "duration_sec": 1.4,
-      "frame_count": 84,
+      "duration_sec": 0.75,
+      "frame_count": 45,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
-      "apex_sec": 0.62,
+      "apex_sec": 0.333,
       "footsteps_sec": [
-        0.95,
-        1.13
-      ]
+        0.517
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_dodge_roll_f": {
       "duration_sec": 0.7667,
       "frame_count": 46,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.36,
       "footsteps_sec": [
-        0.51,
-        0.53
-      ]
+        0.483
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_dodge_roll_b": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.37,
       "footsteps_sec": [
-        0.5,
-        0.55
-      ]
+        0.45
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_dodge_roll_l": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.37,
       "footsteps_sec": [
-        0.53,
-        0.6
-      ]
+        0.533
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_dodge_roll_r": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.37,
       "footsteps_sec": [
-        0.55,
-        0.6
-      ]
+        0.517
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_fire_recoil": {
       "duration_sec": 0.2667,
       "frame_count": 16,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.05,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_melee_bash": {
       "duration_sec": 0.6333,
       "frame_count": 38,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": [
         0.18,
         0.3
       ],
       "apex_sec": 0.25,
       "footsteps_sec": [
-        0.2,
-        0.533
-      ]
+        0.2
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
     },
     "trooper_force_grabbed": {
       "duration_sec": 1.5,
       "frame_count": 90,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_force_thrown": {
       "duration_sec": 0.8,
       "frame_count": 48,
       "fps": 60,
       "loop": true,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": null,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     },
     "trooper_death": {
       "duration_sec": 1.3,
       "frame_count": 78,
       "fps": 60,
       "loop": false,
+      "is_additive": false,
       "hit_window": null,
       "apex_sec": 0.68,
-      "footsteps_sec": []
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
+    },
+    "trooper_climb_mantle": {
+      "duration_sec": 0.75,
+      "frame_count": 45,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.333,
+      "footsteps_sec": [
+        0.517
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
+    },
+    "trooper_walk_back": {
+      "duration_sec": 0.9,
+      "frame_count": 54,
+      "fps": 60,
+      "loop": true,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": null,
+      "footsteps_sec": [
+        0.0,
+        0.467
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.355
+    },
+    "trooper_turn_90_l": {
+      "duration_sec": 0.4833,
+      "frame_count": 29,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.267,
+      "footsteps_sec": [
+        0.25,
+        0.4
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": null,
+      "turn_deg": 90.0
+    },
+    "trooper_turn_90_r": {
+      "duration_sec": 0.4833,
+      "frame_count": 29,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.267,
+      "footsteps_sec": [
+        0.25,
+        0.4
+      ],
+      "footstep_sides": [
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null,
+      "turn_deg": -90.0
+    },
+    "trooper_fire_recoil_add": {
+      "duration_sec": 0.1667,
+      "frame_count": 10,
+      "fps": 60,
+      "loop": false,
+      "is_additive": true,
+      "hit_window": null,
+      "apex_sec": 0.033,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null,
+      "additive_ref": "trooper_aim_idle"
+    },
+    "trooper_cover_high_move_l": {
+      "duration_sec": 0.7333,
+      "frame_count": 44,
+      "fps": 60,
+      "loop": true,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": null,
+      "footsteps_sec": [
+        0.0,
+        0.367
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.278
+    },
+    "trooper_cover_high_move_r": {
+      "duration_sec": 0.7333,
+      "frame_count": 44,
+      "fps": 60,
+      "loop": true,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": null,
+      "footsteps_sec": [
+        0.0,
+        0.367
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": 0.0,
+      "ground_speed_mps": 1.278
+    },
+    "trooper_cover_enter": {
+      "duration_sec": 0.2833,
+      "frame_count": 17,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.2,
+      "footsteps_sec": [
+        0.167
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
+    },
+    "trooper_cover_exit": {
+      "duration_sec": 0.2833,
+      "frame_count": 17,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.183,
+      "footsteps_sec": [
+        0.25
+      ],
+      "footstep_sides": [
+        "R"
+      ],
+      "cycle_phase_l_contact": null
+    },
+    "trooper_hit_react_front": {
+      "duration_sec": 0.3,
+      "frame_count": 18,
+      "fps": 60,
+      "loop": false,
+      "is_additive": true,
+      "hit_window": null,
+      "apex_sec": 0.067,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null,
+      "additive_ref": "trooper_aim_idle"
+    },
+    "trooper_hit_react_back": {
+      "duration_sec": 0.3,
+      "frame_count": 18,
+      "fps": 60,
+      "loop": false,
+      "is_additive": true,
+      "hit_window": null,
+      "apex_sec": 0.067,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null,
+      "additive_ref": "trooper_aim_idle"
+    },
+    "trooper_hit_react_left": {
+      "duration_sec": 0.3,
+      "frame_count": 18,
+      "fps": 60,
+      "loop": false,
+      "is_additive": true,
+      "hit_window": null,
+      "apex_sec": 0.067,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null,
+      "additive_ref": "trooper_aim_idle"
+    },
+    "trooper_hit_react_right": {
+      "duration_sec": 0.3,
+      "frame_count": 18,
+      "fps": 60,
+      "loop": false,
+      "is_additive": true,
+      "hit_window": null,
+      "apex_sec": 0.067,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null,
+      "additive_ref": "trooper_aim_idle"
+    },
+    "trooper_stagger_front": {
+      "duration_sec": 0.65,
+      "frame_count": 39,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [
+        0.267,
+        0.467
+      ],
+      "footstep_sides": [
+        "R",
+        "L"
+      ],
+      "cycle_phase_l_contact": null,
+      "root_offset_m": [
+        0.0,
+        0.085
+      ]
+    },
+    "trooper_stagger_back": {
+      "duration_sec": 0.65,
+      "frame_count": 39,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [
+        0.267,
+        0.483
+      ],
+      "footstep_sides": [
+        "L",
+        "R"
+      ],
+      "cycle_phase_l_contact": null,
+      "root_offset_m": [
+        0.0,
+        -0.095
+      ]
+    },
+    "trooper_getup_front": {
+      "duration_sec": 1.15,
+      "frame_count": 69,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.767,
+      "footsteps_sec": [
+        0.583
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
+    },
+    "trooper_getup_back": {
+      "duration_sec": 1.15,
+      "frame_count": 69,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.767,
+      "footsteps_sec": [
+        0.117
+      ],
+      "footstep_sides": [
+        "L"
+      ],
+      "cycle_phase_l_contact": null
+    },
+    "trooper_grab_enter": {
+      "duration_sec": 0.3,
+      "frame_count": 18,
+      "fps": 60,
+      "loop": false,
+      "is_additive": false,
+      "hit_window": null,
+      "apex_sec": 0.083,
+      "footsteps_sec": [],
+      "footstep_sides": [],
+      "cycle_phase_l_contact": null
     }
   }
 }

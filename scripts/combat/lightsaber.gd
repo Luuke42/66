@@ -724,7 +724,8 @@ func _build_hum() -> void:
 	_hum_player.volume_db = -14.0
 	_hum_player.unit_size = 4.2
 	_hum_player.max_distance = 28.0
-	_hum_player.bus = "SFX_Direct"
+	# Saber hums live on SFX_Loops so blaster volleys never pump the hum.
+	_hum_player.bus = "SFX_Loops"
 	_hum_player.area_mask = reverb_mask
 	_hum_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_player)
@@ -735,7 +736,7 @@ func _build_hum() -> void:
 	_hum_overtone_player.volume_db = -24.0
 	_hum_overtone_player.unit_size = 3.8
 	_hum_overtone_player.max_distance = 22.0
-	_hum_overtone_player.bus = "SFX_Direct"
+	_hum_overtone_player.bus = "SFX_Loops"
 	_hum_overtone_player.area_mask = reverb_mask
 	_hum_overtone_player.position = Vector3(0.0, 0.5, 0.0)
 	add_child(_hum_overtone_player)
@@ -755,7 +756,7 @@ func _build_hum() -> void:
 		_whoosh_player.volume_db = -48.0
 		_whoosh_player.unit_size = 4.6
 		_whoosh_player.max_distance = 30.0
-		_whoosh_player.bus = "SFX_Direct"
+		_whoosh_player.bus = "SFX_Loops"
 		_whoosh_player.area_mask = reverb_mask
 		_whoosh_player.position = Vector3(0.0, 0.55, 0.0)
 		add_child(_whoosh_player)
@@ -769,10 +770,20 @@ func _build_hum() -> void:
 		_unstable_crackle_player.volume_db = -12.5
 		_unstable_crackle_player.unit_size = 4.2
 		_unstable_crackle_player.max_distance = 26.0
-		_unstable_crackle_player.bus = "SFX_Direct"
+		_unstable_crackle_player.bus = "SFX_Loops"
 		_unstable_crackle_player.area_mask = reverb_mask
 		_unstable_crackle_player.position = Vector3(0.0, 0.5, 0.0)
 		add_child(_unstable_crackle_player)
+
+	# Multi-Ray Occlusion v2 (10 Hz) + VR rear-head cue on every hum layer. Hum / overtone / whoosh
+	# volumes are rewritten each frame here, so they add the smoothed occlusion dB themselves.
+	if AudioManager != null and AudioManager.has_method("register_spatial_loop"):
+		AudioManager.register_spatial_loop(_hum_player, true)
+		AudioManager.register_spatial_loop(_hum_overtone_player, true)
+		if _whoosh_player != null:
+			AudioManager.register_spatial_loop(_whoosh_player, true)
+		if _unstable_crackle_player != null:
+			AudioManager.register_spatial_loop(_unstable_crackle_player, false)
 
 	_apply_crystal_acoustics()
 
@@ -2436,6 +2447,8 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 						att_hrm.call("apply_hit_impulse", wc, pos, -kb_dir * 5.0, -kb_dir, "parry_recoil", 60.0)
 				if wc.has_method("_interrupt_actions"):
 					wc.call("_interrupt_actions")
+				if wc.has_method("on_melee_parried"):
+					wc.call("on_melee_parried", target, pos, true)
 		return false
 
 	if melee_res == "block":
@@ -2461,6 +2474,8 @@ func strike_target(target: CharacterBase, damage: float, hit_pos: Vector3 = Vect
 				wc.trigger_hitstop(0.036, -kb_dir)
 			elif is_vr and XRManager.is_vr_active():
 				XRManager.trigger_haptic(_get_vr_dom_hand(), 0.65, 0.06, 175.0)
+			if wc.has_method("on_melee_parried"):
+				wc.call("on_melee_parried", target, pos, false)
 		return false
 
 	if melee_res == "guard_break":
@@ -2582,6 +2597,9 @@ func _begin_clash_lockup(mid_pos: Vector3, other_saber: Lightsaber) -> void:
 		_scrape_player.global_position = mid_pos
 		if not _scrape_player.playing:
 			_scrape_player.play()
+	# v2.2.0 A3: Notify wielder for contact-frame 0.10x TimeScale hold & IK contact steering!
+	if is_instance_valid(wielder) and wielder.has_method("on_clash_lockup_started"):
+		wielder.call("on_clash_lockup_started", mid_pos, other_saber)
 	# v1.30.0 G4/A4: Golden-white Cinema Combat FX pulse on dramatic lightsaber clash lockup!
 	if is_inside_tree() and is_instance_valid(wielder) and wielder is CharacterBase and (wielder as CharacterBase).is_player_controlled:
 		var lvl_cl := get_tree().get_first_node_in_group("temple_level")
@@ -2599,9 +2617,15 @@ func get_clash_lockup_ratio() -> float:
 	return clampf(_clash_lockup_t / maxf(CLASH_LOCKUP_SEC, 0.01), 0.0, 1.0)
 
 
+func get_clash_lockup_position() -> Vector3:
+	return _clash_lockup_pos
+
+
 func trigger_clash_lockup_for_test(duration: float = CLASH_LOCKUP_SEC) -> void:
 	_clash_lockup_t = clampf(duration, 0.05, 2.0)
 	_clash_lockup_pos = get_blade_base().lerp(get_blade_tip(), 0.55)
+	if is_instance_valid(wielder) and wielder.has_method("on_clash_lockup_started"):
+		wielder.call("on_clash_lockup_started", _clash_lockup_pos, null)
 
 
 func _tick_clash_lockup(delta: float) -> void:
@@ -2657,9 +2681,18 @@ func _tick_clash_lockup(delta: float) -> void:
 			XRManager.trigger_haptic(_get_vr_dom_hand(), 0.58, 0.05, 165.0)
 	if _clash_lockup_t <= 0.0:
 		var break_away := Vector3.ZERO
+		var won_clash := true
 		if wc != null and is_instance_valid(wc) and other_char != null and is_instance_valid(other_char):
 			break_away = wc.global_position - other_char.global_position
 			break_away.y = 0.0
+			var wc_post := wc.get_posture_ratio() if wc.has_method("get_posture_ratio") else 1.0
+			var oc_post := other_char.get_posture_ratio() if other_char.has_method("get_posture_ratio") else 1.0
+			if not is_equal_approx(wc_post, oc_post):
+				won_clash = wc_post > oc_post
+			elif wc.is_player_controlled != other_char.is_player_controlled:
+				won_clash = wc.is_player_controlled
+			else:
+				won_clash = wc.get_instance_id() < other_char.get_instance_id()
 		_clash_lockup_other = null
 		_set_blade_clash_flare(0.0)
 		_hide_clash_flare()
@@ -2671,7 +2704,9 @@ func _tick_clash_lockup(delta: float) -> void:
 		VfxManager.spawn_impact_flash(_clash_lockup_pos, Color(1.0, 0.94, 0.68), 5.4, 5.8, 0.16)
 		if wc != null and is_instance_valid(wc) and not wc.is_dead:
 			var back := break_away.normalized() if break_away.length_squared() > 0.001 else -wc.get_facing_direction()
-			wc.velocity += back * 3.0
+			wc.velocity += back * (2.2 if won_clash else 3.4)
+			if wc.has_method("on_clash_lockup_ended"):
+				wc.call("on_clash_lockup_ended", won_clash, back)
 
 
 func is_thrown() -> bool:
@@ -3160,27 +3195,41 @@ func _update_flicker(delta: float) -> void:
 		var to_cam := cam.global_position - tip_w
 		if to_cam.length_squared() > 0.0001:
 			var dir_to_cam := to_cam.normalized()
-			radial_doppler = clampf(_rel_tip_vel.dot(dir_to_cam) / 36.0, -0.14, 0.18)
+			# Gentle Doppler (divisor 120): a swung blade must never sound like a siren.
+			radial_doppler = clampf(_rel_tip_vel.dot(dir_to_cam) / 120.0, -0.06, 0.06)
 	_doppler_smooth = lerpf(_doppler_smooth, radial_doppler, 1.0 - exp(-14.0 * delta))
 	var swing_k := clampf((_hum_speed_smooth - 1.35) / 8.5, 0.0, 1.0)
+	var has_am_occ := AudioManager != null and AudioManager.has_method("get_spatial_loop_occlusion_db")
 
 	if _hum_player != null and _hum_player.playing:
-		var hum_mod := swing_k * 0.22 + _doppler_smooth
-		_hum_player.pitch_scale = clampf(base_hum_pitch * (1.0 + hum_mod), 0.55, 1.65)
-		_hum_player.volume_db = -15.0 + clampf(swing_k * 4.8, 0.0, 4.8)
+		# Swing + Doppler pitch offset capped to +-6 % (0.94..1.06 around the crystal base pitch);
+		# swing excitement comes from a +6 dB swell and the deep/bright layer crossfade instead.
+		var hum_mod := clampf(swing_k * 0.06 + _doppler_smooth, -0.06, 0.06)
+		var hum_occ_db := AudioManager.get_spatial_loop_occlusion_db(_hum_player) if has_am_occ else 0.0
+		_hum_player.pitch_scale = base_hum_pitch * (1.0 + hum_mod)
+		_hum_player.volume_db = -15.0 + 6.0 * swing_k + hum_occ_db
 		if _hum_overtone_player != null and _hum_overtone_player.playing:
 			var ov_pitch := float(_acoustic_profile.get("overtone_pitch", 1.0))
-			_hum_overtone_player.pitch_scale = clampf(ov_pitch * (1.0 + hum_mod * 0.85), 0.55, 1.65)
+			var ov_db := float(_acoustic_profile.get("overtone_db", -22.0))
+			var ov_bright := str(_acoustic_profile.get("overtone_sfx", "saber_hum_bright")).contains("bright")
+			# Smooth equal-power-ish crossfade: the bright layer blooms on swings, a deep layer recedes.
+			var xf := swing_k * swing_k * (3.0 - 2.0 * swing_k)
+			var ov_rel := lerpf(-2.0, 4.0, xf) if ov_bright else lerpf(1.0, -4.0, xf)
+			var ov_occ_db := AudioManager.get_spatial_loop_occlusion_db(_hum_overtone_player) if has_am_occ else 0.0
+			_hum_overtone_player.pitch_scale = ov_pitch * (1.0 + hum_mod * 0.85)
+			_hum_overtone_player.volume_db = ov_db + ov_rel + ov_occ_db
 		if _unstable_crackle_player != null and _unstable_crackle_player.playing:
-			_unstable_crackle_player.pitch_scale = clampf(base_hum_pitch * (1.0 + hum_mod * 1.15), 0.55, 1.65)
+			_unstable_crackle_player.pitch_scale = base_hum_pitch * (1.0 + hum_mod)
 	if _whoosh_player != null and _whoosh_player.playing:
 		var whoosh_env := pow(swing_k, 1.25)
 		var peak_db := -12.5 if _whoosh_is_fallback else -4.5
-		_whoosh_player.volume_db = lerpf(-46.0, peak_db, whoosh_env)
-		var whoosh_pitch := get_swing_pitch() * (0.84 + swing_k * 0.34 + _doppler_smooth)
+		var wh_occ_db := AudioManager.get_spatial_loop_occlusion_db(_whoosh_player) if has_am_occ else 0.0
+		_whoosh_player.volume_db = lerpf(-46.0, peak_db, whoosh_env) + wh_occ_db
+		var whoosh_mod := clampf(swing_k * 0.06 + _doppler_smooth, -0.06, 0.06)
+		var whoosh_pitch := get_swing_pitch() * (1.0 + whoosh_mod)
 		if _whoosh_is_fallback:
-			whoosh_pitch *= 0.86
-		_whoosh_player.pitch_scale = clampf(whoosh_pitch, 0.48, 1.55)
+			whoosh_pitch *= 0.92
+		_whoosh_player.pitch_scale = clampf(whoosh_pitch, 0.85, 1.18)
 
 
 # ==============================================================================

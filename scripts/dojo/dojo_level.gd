@@ -366,14 +366,23 @@ func _build_sanctuary_geometry_and_colliders() -> void:
 
 
 func _setup_acoustic_reverb() -> void:
+	# v2.2.0: focused resonant stone chamber preset (room 0.58 / damping 0.48 / 30 ms predelay).
+	if AudioManager != null and AudioManager.has_method("set_reverb_preset"):
+		AudioManager.set_reverb_preset("dojo")
 	if DisplayServer.get_name() == "headless":
 		return
 	var rev_area := Area3D.new()
 	rev_area.name = "DojoAcousticZone"
 	rev_area.collision_layer = AudioManager.REVERB_AREA_LAYER
 	rev_area.collision_mask = 0
-	rev_area.audio_bus_override = true
-	rev_area.audio_bus_name = "SFX_Cloister"
+	rev_area.monitoring = false
+	rev_area.monitorable = true
+	# Real reverb SEND (dry stays dry) instead of the old full bus override onto the pure-wet room bus.
+	rev_area.audio_bus_override = false
+	rev_area.reverb_bus_enabled = true
+	rev_area.reverb_bus_name = "SFX_Cloister"
+	rev_area.reverb_bus_amount = 0.25
+	rev_area.reverb_bus_uniformity = 0.15
 	var cs := CollisionShape3D.new()
 	var cyl := CylinderShape3D.new()
 	cyl.radius = 14.0
@@ -914,6 +923,8 @@ func _spawn_sparring_duelist(archetype: String, spawn_pos: Vector3, yaw: float, 
 		duelist.set("ignite_on_spawn", true)
 
 	_actors_root.add_child(duelist)
+	if "team" in duelist:
+		duelist.set("team", "dojo_enemy")
 	duelist.global_position = spawn_pos
 	duelist.rotation.y = yaw
 	# Join "trooper" + "dojo_enemy" + "character" so ForceSystem, VRTelekinesis, Lightsaber & HUD radar track them!

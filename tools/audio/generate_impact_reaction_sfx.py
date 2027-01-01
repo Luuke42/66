@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 SR = 44100
-OUT_DIR = Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio")
+OUT_DIR = Path(__import__("os").environ.get("ORDER66_AUDIO_OUT") or Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio"))  # build_audio.py stages generator output via ORDER66_AUDIO_OUT
 
 
 def fft_bandpass(x: np.ndarray, lo_hz: float, hi_hz: float, sr: int = SR, order: float = 2.0) -> np.ndarray:

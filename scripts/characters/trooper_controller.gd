@@ -248,6 +248,15 @@ var _ai_windup_progress: float = 0.0
 var _capsule_crouched: bool = false
 var _crouch_toggle: bool = false
 var _climb_saved_mask: int = CHARACTER_COLLISION_MASK
+var _vault_yaw_active: bool = false
+var _vault_yaw_start: float = 0.0
+var _vault_yaw_target: float = 0.0
+var _vault_yaw_elapsed: float = 0.0
+const VAULT_YAW_BLEND_SEC := 0.10
+var _active_loco_clip: String = "trooper_idle_rifle"
+var _thermal_ticks_triggered: int = 0
+var _additive_recoil_count: int = 0
+var _last_hit_anim_played: String = ""
 
 var _hand_attach: BoneAttachment3D = null
 var _weapon_pivot: Node3D = null
@@ -1840,6 +1849,12 @@ void fragment() {
 
 func _physics_tick(delta: float) -> void:
 	if climb_vault.is_active():
+		if _vault_yaw_active:
+			_vault_yaw_elapsed += delta
+			var u := clampf(_vault_yaw_elapsed / VAULT_YAW_BLEND_SEC, 0.0, 1.0)
+			rotation.y = lerp_angle(_vault_yaw_start, _vault_yaw_target, u)
+			if u >= 1.0:
+				_vault_yaw_active = false
 		if climb_vault.step(self, delta):
 			velocity = Vector3.ZERO # step() already placed the body on the arc.
 		return
@@ -1869,7 +1884,10 @@ func _post_move(delta: float) -> void:
 		if is_first_person and _has_local_input():
 			_fpv_land_vel -= lerpf(0.08, 0.24, impact_t) * 6.5
 		var land_db := -20.0 if (is_first_person and _has_local_input()) else -14.0
-		AudioManager.play_footstep("trooper", global_position, land_db)
+		if AudioManager.has_method("play_trooper_footstep_layered"):
+			AudioManager.play_trooper_footstep_layered(global_position, "", true, is_player_controlled and _has_local_input())
+		else:
+			AudioManager.play_footstep("trooper", global_position, land_db)
 	if on_floor:
 		_air_time = 0.0
 	_was_on_floor = on_floor
@@ -1927,7 +1945,6 @@ func get_ik_modifier() -> CharacterIKModifier:
 
 
 func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vector3) -> void:
-	super(amount, attacker, hit_pos, knockback)
 	if hit_pos.length_squared() > 0.001:
 		record_armor_scorch(hit_pos)
 	_hp_regen_delay = TROOPER_HP_REGEN_DELAY
@@ -1949,6 +1966,20 @@ func _on_damaged(amount: float, attacker: Node, hit_pos: Vector3, knockback: Vec
 	if _hit_react_mod != null and is_instance_valid(_hit_react_mod) and not is_ragdoll_active():
 		_hit_react_mod.apply_hit_impulse(self, hit_pos, knockback, _last_hit_slash_dir, ctx_kind, amount)
 	var strong_hit := ctx_kind in ["light", "combo_finisher", "heavy", "stab", "melee"] or kb_mag >= 3.0
+	var heavy_stagger := ctx_kind in ["heavy", "combo_finisher", "melee", "stab", "force"] or kb_mag >= 4.5 or stagger_tier >= StaggerTier.HEAVY
+	# v2.2.0 A4: Additive directional flinches on light hits; full-body stagger_front/back on heavy hits & Force knocks!
+	if not is_ragdoll_active() and not is_force_grabbed and not is_force_held:
+		var dir_name := _hit_react_direction_name(attacker, hit_pos, knockback)
+		if heavy_stagger:
+			var stag_clip := "trooper_stagger_back" if dir_name == "back" else "trooper_stagger_front"
+			_last_hit_anim_played = play_first_available(PackedStringArray([stag_clip, "trooper_stagger_front"]), 0.08, true)
+		else:
+			var flinch_clip := "trooper_hit_react_" + dir_name
+			if has_anim(flinch_clip) and has_animation_tree():
+				play_additive_anim(flinch_clip, 0.95, 0.14)
+				_last_hit_anim_played = flinch_clip
+			elif kb_mag > 0.5:
+				_last_hit_anim_played = play_first_available(PackedStringArray(["trooper_stagger_front", flinch_clip]), 0.06, true)
 	if strong_hit:
 		_ai_windup_active = false
 		_want_fire = false
@@ -2110,6 +2141,7 @@ func _fire_force_grab_panic_shot() -> bool:
 	if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
 		_muzzle_flash_mesh.rotation.z = randf() * TAU
 	_grab_panic_shots_fired += 1
+	_trigger_additive_fire_recoil(is_using_pistol())
 	AudioManager.play_3d("blaster_dc17" if is_using_pistol() else "blaster_dc15s", origin, -3.0)
 	VfxManager.spawn_spark_burst(origin, MUZZLE_FLASH_COLOR, 4)
 	if VfxManager.has_method("spawn_muzzle_smoke"):
@@ -2801,7 +2833,7 @@ func _spawn_detonator_with_velocity(origin: Vector3, launch_vel: Vector3) -> The
 	AudioManager.play_3d("thermal_detonator_throw", origin, -3.5, 0.05)
 	if _comm_cd <= 0.0:
 		_comm_cd = 2.6
-		AudioManager.play_3d("clone_comm_grenade", origin, -6.5, 0.05)
+		_play_trooper_comm("grenade", origin)
 	if _net_online() and is_locally_simulated():
 		rpc("_rpc_spawn_remote_detonator", origin, safe_vel)
 	grenade_thrown.emit(det)
@@ -3081,7 +3113,7 @@ func throw_thermal_detonator_physical(origin: Vector3, launch_vel: Vector3) -> T
 	AudioManager.play_3d("thermal_detonator_throw", origin, -3.5, 0.05)
 	if _comm_cd <= 0.0:
 		_comm_cd = 2.6
-		AudioManager.play_3d("clone_comm_grenade", origin, -6.5, 0.05)
+		_play_trooper_comm("grenade", origin)
 	if _net_online() and is_locally_simulated():
 		rpc("_rpc_spawn_remote_detonator", origin, safe_vel)
 	grenade_thrown.emit(det)
@@ -3196,7 +3228,30 @@ func _apply_local_hit_confirmed(is_headshot: bool, is_kill: bool, hit_kind: Stri
 				camera_rig.call("add_fov_punch", 0.8)
 	if is_kill and _comm_cd <= 0.0:
 		_comm_cd = 3.2
-		AudioManager.play_3d("clone_comm_kill", get_chest_position() + Vector3.UP * 0.35, -8.0, 0.05)
+		_play_trooper_comm("kill", get_chest_position() + Vector3.UP * 0.35)
+
+
+## Routes Clone Trooper tactical callouts through Phase 1C AudioManager.play_clone_comm (friendly radio vs enemy 3D speech).
+func _play_trooper_comm(key: String, pos: Vector3) -> void:
+	if AudioManager != null and AudioManager.has_method("play_clone_comm"):
+		var friendly := is_player_controlled and _has_local_input()
+		if not friendly and is_inside_tree():
+			for raw_n: Variant in get_tree().get_nodes_in_group("trooper"):
+				if is_instance_valid(raw_n) and raw_n is CharacterBase and (raw_n as CharacterBase).is_player_controlled:
+					friendly = true
+					break
+		AudioManager.play_clone_comm(key, pos, friendly)
+	else:
+		var full_key := key if key.begins_with("clone_") else ("clone_comm_" + key)
+		AudioManager.play_3d(full_key, pos, -8.0, 0.05)
+
+
+## Triggers Layer 3 additive per-shot recoil (`trooper_fire_recoil_add`: DC-15S 0.85, DC-17 0.55).
+func _trigger_additive_fire_recoil(use_pistol: bool) -> void:
+	if has_anim("trooper_fire_recoil_add") and has_animation_tree():
+		var w := 0.55 if use_pistol else 0.85
+		if play_additive_anim("trooper_fire_recoil_add", w, 0.12):
+			_additive_recoil_count += 1
 
 
 func get_tactical_state() -> Dictionary:
@@ -3465,6 +3520,7 @@ func _try_fire() -> bool:
 	_crosshair_bloom = minf(BLOOM_MAX_PX, _crosshair_bloom + bloom_kick)
 	_kick = 0.72 if pistol else 1.0
 	_kick_vel = 5.4 if pistol else 7.2
+	_trigger_additive_fire_recoil(pistol)
 	_muzzle_flash_t = 0.045 if pistol else 0.05
 	if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
 		_muzzle_flash_mesh.rotation.z = randf() * TAU
@@ -3607,6 +3663,7 @@ func _rpc_spawn_remote_bolt(origin: Vector3, dir: Vector3, _dmg: float, use_pist
 	_spawn_bolt(origin, dir, true)
 	_kick = 0.72 if use_pistol else 1.0
 	_kick_vel = 5.4 if use_pistol else 7.2
+	_trigger_additive_fire_recoil(use_pistol)
 	_muzzle_flash_t = 0.045 if use_pistol else 0.05
 	if _muzzle_flash_mesh != null and is_instance_valid(_muzzle_flash_mesh):
 		_muzzle_flash_mesh.rotation.z = randf() * TAU
@@ -3792,7 +3849,7 @@ func _add_weapon_shot_heat(weapon_id: String, muzzle_world: Vector3) -> void:
 		AudioManager.play_3d("blaster_overheat", muzzle_world, -3.5)
 		if _comm_cd <= 0.0:
 			_comm_cd = 3.2
-			AudioManager.play_3d("clone_comm_overheat", get_chest_position() + Vector3.UP * 0.35, -8.0, 0.05)
+			_play_trooper_comm("overheat", get_chest_position() + Vector3.UP * 0.35)
 		VfxManager.spawn_spark_burst(muzzle_world, Color(1.0, 0.68, 0.32), 10, Vector3.UP, 65.0)
 		weapon_overheated.emit(weapon_id)
 
@@ -3829,6 +3886,7 @@ func _tick_weapon_heat(delta: float) -> void:
 				st["overheat_progress"] = 0.0
 				st["heat"] = 0.0
 				st["cool_failed"] = false
+				_trigger_thermal_cooling_ticks()
 				weapon_cooled.emit(str(wid), "natural")
 			else:
 				st["overheat_progress"] = prog
@@ -3872,6 +3930,7 @@ func try_cooling_flush() -> String:
 			st["cool_success_flash"] = 0.42
 			_vent_slap_t = VENT_SLAP_DURATION
 			AudioManager.play_3d("blaster_cool_success", muzzle_pos, -3.0)
+			_trigger_thermal_cooling_ticks()
 			VfxManager.spawn_spark_burst(muzzle_pos, Color(0.32, 0.86, 1.0), 10, Vector3.UP, 55.0)
 			weapon_cooled.emit(active_weapon, "blue")
 			return "blue"
@@ -3885,6 +3944,7 @@ func try_cooling_flush() -> String:
 			st["cool_success_flash"] = 0.48
 			_vent_slap_t = VENT_SLAP_DURATION
 			AudioManager.play_3d("blaster_super_cool", muzzle_pos, -2.5)
+			_trigger_thermal_cooling_ticks()
 			VfxManager.spawn_spark_burst(muzzle_pos, Color(1.0, 0.84, 0.22), 14, Vector3.UP, 60.0)
 			weapon_cooled.emit(active_weapon, "gold")
 			return "gold"
@@ -4556,45 +4616,61 @@ func _can_stand() -> bool:
 # Animation
 # -----------------------------------------------------------------------------
 
+func _trigger_thermal_cooling_ticks() -> void:
+	_thermal_ticks_triggered += 1
+	if AudioManager != null and AudioManager.has_method("play_thermal_cooling_ticks"):
+		AudioManager.play_thermal_cooling_ticks(self)
+
+
 func _update_animation() -> void:
 	if anim_player == null or is_dead:
 		return
 	if climb_vault.is_active() or is_rolling or _melee_t > 0.0:
 		return
-	if _current_anim != "" and is_anim_playing() and _is_one_shot(_current_anim):
+	var hs := Vector2(velocity.x, velocity.z).length()
+	if is_turning_in_place() and hs < 0.35 and is_on_floor() and not is_crouching and not cover_system.in_cover:
 		return
+	if _current_anim != "" and is_anim_playing() and _is_one_shot(_current_anim):
+		# Allow cover_enter/cover_exit to break responsively if the Trooper peeks or starts sprinting!
+		var is_cover_trans := _current_anim == "trooper_cover_enter" or _current_anim == "trooper_cover_exit"
+		var cancel_trans := is_cover_trans and ((cover_system.in_cover and (str(_cover_res.get("peek", "none")) != "none" or absf(float(_cover_res.get("lateral", 0.0))) > 0.15)) or (not cover_system.in_cover and hs > 1.3))
+		if not cancel_trans:
+			return
 	if is_on_floor() and _current_anim == "trooper_force_thrown":
 		_current_anim = ""
-	var hs := Vector2(velocity.x, velocity.z).length()
 	var can_use_bs2d := has_animation_tree() and is_on_floor() and not is_sliding and not is_crouching and not cover_system.in_cover
 	if can_use_bs2d:
 		var fwd_t := get_facing_direction()
 		var right_t := fwd_t.cross(Vector3.UP).normalized()
 		var h_vel_t := Vector3(velocity.x, 0.0, velocity.z)
-		var fwd_n := clampf(h_vel_t.dot(fwd_t) / SPRINT_SPEED, -1.0, 1.0)
-		var strafe_n := clampf(h_vel_t.dot(right_t) / maxf(WALK_SPEED, 3.6), -1.0, 1.0)
+		var fwd_mps := h_vel_t.dot(fwd_t)
+		var strafe_mps := h_vel_t.dot(right_t)
+		var backpedaling := fwd_mps < -0.25 and absf(fwd_mps) > absf(strafe_mps)
 		var label_clip := "trooper_idle_rifle"
-		if is_sprinting and hs > 4.0:
+		if is_sprinting and hs > 3.9:
 			label_clip = "trooper_sprint"
+		elif backpedaling and hs > 0.3:
+			label_clip = "trooper_walk_back" if has_anim("trooper_walk_back") else "trooper_walk"
 		elif hs > 0.3:
 			if is_aiming:
-				var local_v := global_transform.basis.inverse() * h_vel_t
-				if absf(local_v.x) > absf(local_v.z):
-					label_clip = "trooper_strafe_r" if local_v.x > 0.0 else "trooper_strafe_l"
+				if absf(strafe_mps) > absf(fwd_mps):
+					label_clip = "trooper_strafe_r" if strafe_mps > 0.0 else "trooper_strafe_l"
 				else:
 					label_clip = "trooper_walk"
-			elif hs > 4.2:
+			elif hs > 3.1:
 				label_clip = "trooper_run"
 			else:
 				label_clip = "trooper_walk"
-		elif is_aiming or _ai_windup_active:
+		elif is_aiming or _ai_aiming or _ai_windup_active or _fire_cd > 0.0:
 			label_clip = "trooper_aim_idle"
-		var ref_s := get_anim_ground_speed(label_clip, 0.0)
-		var spd_s := clampf(hs / ref_s, 0.75, 1.35) if (ref_s > 0.1 and hs > 0.3) else 1.0
-		var upper_active := (is_aiming or _ai_aiming or _ai_windup_active or _fire_cd > 0.0) and hs > 0.25
+		_active_loco_clip = label_clip
+		var local_mps := Vector2(strafe_mps, fwd_mps)
+		var spd_s := compute_locomotion_time_scale(local_mps)
+		# v2.2.0 A4: Stationary ADS Quick-Win Fix (no hs > 0.25 gate!) -> stationary aiming/firing/windup holds trooper_aim_idle!
+		var upper_active := is_aiming or _ai_aiming or _ai_windup_active or _fire_cd > 0.0
 		var upper_clip := "trooper_aim_idle" if upper_active else ""
-		var upper_w := 0.88 if upper_active else 0.0
-		update_locomotion_blend_space(Vector2(strafe_n, fwd_n), spd_s, label_clip, upper_clip, upper_w)
+		var upper_w := 0.90 if upper_active else 0.0
+		update_locomotion_blend_space(local_mps, spd_s, label_clip, upper_clip, upper_w)
 		return
 	var names: PackedStringArray
 	if not is_on_floor() and velocity.y < -5.5:
@@ -4643,7 +4719,7 @@ func _update_animation() -> void:
 			names = ["trooper_crouch_walk", "trooper_crouch_idle"]
 		else:
 			names = ["trooper_crouch_idle", "trooper_idle_rifle"]
-	elif is_sprinting and hs > 4.0:
+	elif is_sprinting and hs > 3.9:
 		names = ["trooper_sprint", "trooper_run", "trooper_walk"]
 	elif hs > 0.3:
 		if is_aiming:
@@ -4652,24 +4728,26 @@ func _update_animation() -> void:
 				names = ["trooper_strafe_r" if local.x > 0.0 else "trooper_strafe_l", "trooper_walk"]
 			else:
 				names = ["trooper_walk"]
-		elif hs > 4.2:
+		elif hs > 3.1:
 			names = ["trooper_run", "trooper_sprint", "trooper_walk"]
 		else:
 			names = ["trooper_walk", "trooper_run"]
-	elif is_aiming or _ai_windup_active:
+	elif is_aiming or _ai_aiming or _ai_windup_active or _fire_cd > 0.0:
 		names = ["trooper_aim_idle", "trooper_idle_rifle", "trooper_idle"]
 	else:
 		names = ["trooper_idle_rifle", "trooper_idle"]
-	var chosen := play_first_available(names, 0.18)
+	var chosen := play_first_available(names, 0.16)
+	if chosen != "":
+		_active_loco_clip = chosen
 	var ref_spd := get_anim_ground_speed(chosen, 0.0)
 	if ref_spd > 0.1 and hs > 0.3:
-		set_anim_speed_scale(clampf(hs / ref_spd, 0.75, 1.35))
+		set_anim_speed_scale(clampf(hs / ref_spd, 0.65, 1.35))
 	else:
 		set_anim_speed_scale(1.0)
 
 
-## Plays the first available one-shot clip, time-scaled to exactly `duration` seconds.
-func _play_synced(names: Array, duration: float, blend: float = 0.08) -> void:
+## Plays the first available one-shot clip, time-scaled to `duration` seconds (optionally clamped for natural pacing).
+func _play_synced(names: Array, duration: float, blend: float = 0.08, min_scale: float = 0.5, max_scale: float = 2.5) -> void:
 	if names.is_empty():
 		return
 	_net_anim = str(names[0])
@@ -4682,7 +4760,7 @@ func _play_synced(names: Array, duration: float, blend: float = 0.08) -> void:
 		var anim := anim_player.get_animation(anim_name)
 		var speed := 1.0
 		if anim != null and duration > 0.0 and anim.length > 0.0:
-			speed = anim.length / duration
+			speed = clampf(anim.length / duration, min_scale, max_scale)
 		set_anim_speed_scale(speed)
 		play_anim(anim_name, blend, true)
 		return
@@ -4693,7 +4771,7 @@ func _is_one_shot(anim_name: String) -> bool:
 		var a: Animation = anim_player.get_animation(anim_name)
 		if a != null and a.loop_mode != Animation.LOOP_NONE:
 			return false
-	for word in ["dodge_roll", "vault", "climb", "melee", "jump", "hop", "hit_react", "getup"]:
+	for word in ["dodge_roll", "vault", "climb", "melee", "jump", "hop", "hit_react", "stagger", "getup", "cover_enter", "cover_exit", "turn_90"]:
 		if anim_name.contains(word):
 			return true
 	return false
@@ -4703,18 +4781,30 @@ func _update_footsteps(delta: float) -> void:
 	var hs := Vector2(velocity.x, velocity.z).length()
 	if not is_on_floor() or hs < 0.8 or is_rolling:
 		_footstep_t = 0.0
+		reset_metadata_footsteps()
 		return
 	var local_fpv := is_first_person and _has_local_input()
+	var is_local_player := is_player_controlled and _has_local_input()
 	var interval := 0.48 if local_fpv else 0.42
 	if is_sprinting:
 		interval = 0.34 if local_fpv else 0.30
 	elif is_crouching:
 		interval = 0.64 if local_fpv else 0.60
-	_footstep_t += delta
-	if _footstep_t >= interval:
-		_footstep_t = 0.0
-		var vol_db := (FPV_FOOTSTEP_CROUCH_DB if is_crouching else FPV_FOOTSTEP_WALK_DB) if local_fpv else (-23.0 if is_crouching else -18.0)
-		AudioManager.play_footstep("trooper", global_position, vol_db, 0.1)
+	var fire_step := false
+	var step_side := advance_metadata_footsteps(_active_loco_clip, delta, _current_loco_scale)
+	if step_side == "__NO_META__":
+		_footstep_t += delta
+		if _footstep_t >= interval:
+			_footstep_t = 0.0
+			fire_step = true
+	elif not step_side.is_empty():
+		fire_step = true
+	if fire_step:
+		if AudioManager != null and AudioManager.has_method("play_trooper_footstep_layered"):
+			AudioManager.play_trooper_footstep_layered(global_position, "", is_sprinting, is_local_player)
+		else:
+			var vol_db := (FPV_FOOTSTEP_CROUCH_DB if is_crouching else FPV_FOOTSTEP_WALK_DB) if local_fpv else (-23.0 if is_crouching else -18.0)
+			AudioManager.play_footstep("trooper", global_position, vol_db, 0.1)
 
 
 # -----------------------------------------------------------------------------
@@ -4725,6 +4815,9 @@ func _on_cover_entered(info: Dictionary) -> void:
 	in_cover = true
 	_crouch_toggle = false
 	_c2c_was_sliding = false
+	if not is_dead and not is_rolling and not is_sliding and has_anim("trooper_cover_enter"):
+		set_anim_speed_scale(1.0)
+		play_anim("trooper_cover_enter", 0.15, true)
 	if _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig):
 		if not _cover_had_saved_shoulder:
 			_cover_saved_shoulder = camera_rig.get_shoulder_side()
@@ -4732,11 +4825,14 @@ func _on_cover_entered(info: Dictionary) -> void:
 	cover_changed.emit(true, str(info.get("type", "none")))
 
 
-func _on_cover_exited(_reason: String) -> void:
+func _on_cover_exited(reason: String) -> void:
 	in_cover = false
 	_cover_res = {}
 	_cover_hold_down = false
 	_c2c_was_sliding = false
+	if not is_dead and not is_rolling and not climb_vault.is_active() and reason != "hit" and reason != "vault" and has_anim("trooper_cover_exit"):
+		set_anim_speed_scale(1.0)
+		play_anim("trooper_cover_exit", 0.15, true)
 	if _has_local_input() and vr_rig == null and camera_rig != null and is_instance_valid(camera_rig):
 		if camera_rig.has_method("set_cover_framing"):
 			_updating_cover_camera_framing = true
@@ -4783,18 +4879,25 @@ func _on_climb_vault_started(action_type: String, info: Dictionary) -> void:
 	_climb_saved_mask = collision_mask
 	collision_mask = 0
 	var f: Vector3 = info.get("forward", get_facing_direction())
-	rotation.y = atan2(-f.x, -f.z)
+	# v2.2.0 A4: Smooth 0.10 s yaw interpolation instead of instantaneous rotation snap!
+	_vault_yaw_start = rotation.y
+	_vault_yaw_target = atan2(-f.x, -f.z)
+	_vault_yaw_elapsed = 0.0
+	_vault_yaw_active = true
 	var arc_dur: float = climb_vault.get_duration() if climb_vault.has_method("get_duration") else (ClimbVaultSystem.VAULT_DURATION if action_type == "vault" else ClimbVaultSystem.CLIMB_DURATION)
 	if action_type == "vault":
-		_play_synced(["trooper_vault_low", "trooper_vault"], arc_dur)
+		# Properly paced trooper_vault_low (0.50 s) near natural ~1.0x speed (no 2.1x squash!)
+		_play_synced(["trooper_vault_low", "trooper_vault"], arc_dur, 0.08, 0.85, 1.25)
 		if _vault_preserved_sprint and _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_fov_punch"):
 			camera_rig.call("add_fov_punch", 2.0)
 	else:
-		_play_synced(["trooper_climb_high", "trooper_climb", "trooper_mantle"], arc_dur)
+		# Properly paced trooper_climb_high (0.75 s) near natural ~1.0x speed!
+		_play_synced(["trooper_climb_high", "trooper_climb", "trooper_mantle"], arc_dur, 0.08, 0.85, 1.25)
 	_update_capsule()
 
 
 func _on_climb_vault_finished(action_type: String) -> void:
+	_vault_yaw_active = false
 	collision_mask = LAYER_WORLD if is_dead else (_climb_saved_mask if _climb_saved_mask != 0 else CHARACTER_COLLISION_MASK)
 	_current_anim = ""
 	if not is_dead:
@@ -4807,8 +4910,22 @@ func _on_climb_vault_finished(action_type: String) -> void:
 		_vault_preserved_sprint = false
 		if _has_local_input() and camera_rig != null and is_instance_valid(camera_rig) and camera_rig.has_method("add_landing_dip"):
 			camera_rig.call("add_landing_dip", 0.11)
-		AudioManager.play_footstep("trooper", global_position, -17.0, 0.08)
+		if AudioManager != null and AudioManager.has_method("play_trooper_footstep_layered"):
+			AudioManager.play_trooper_footstep_layered(global_position, "", true, is_player_controlled and _has_local_input())
+		else:
+			AudioManager.play_footstep("trooper", global_position, -17.0, 0.08)
 		_update_animation()
+
+
+func get_trooper_v220_anim_telemetry() -> Dictionary:
+	return {
+		"active_loco_clip": _active_loco_clip,
+		"additive_recoil_count": _additive_recoil_count,
+		"thermal_ticks_triggered": _thermal_ticks_triggered,
+		"last_hit_anim": _last_hit_anim_played,
+		"vault_yaw_active": _vault_yaw_active,
+		"vault_yaw_blend_sec": VAULT_YAW_BLEND_SEC,
+	}
 
 
 # =============================================================================

@@ -49,6 +49,11 @@ const SUPPRESSION_AMOUNT := 18.0
 const WHIZ_RADIUS := 2.5
 const WHIZ_MIN_TRAVEL_DIST := 1.6
 const WHIZ_COOLDOWN_MSEC := 115
+## Moving Doppler whiz: a per-bolt AudioStreamPlayer3D is only armed once the bolt is within 14 m of
+## the listener on a near-miss trajectory (zero overhead for the other 32-actor bolts) and fires
+## WHIZ_LEAD_SEC before closest approach so the whoosh peak lands as it passes the head.
+const WHIZ_ARM_DISTANCE := 14.0
+const WHIZ_LEAD_SEC := 0.085
 const WORLD_IMPACT_AUDIO_COOLDOWN_MSEC := 45
 const ARMOR_BREAK_AUDIO_COOLDOWN_MSEC := 55
 
@@ -91,6 +96,8 @@ var _passed_ids: PackedInt64Array = PackedInt64Array()
 var _suppressed_ids: PackedInt64Array = PackedInt64Array()
 var _passed_through_last_hit: bool = false
 var _whiz_played: bool = false
+var _whiz_player: AudioStreamPlayer3D = null
+var _whiz_self_checked: bool = false
 var _rng := RandomNumberGenerator.new()
 var _ray_query: PhysicsRayQueryParameters3D = null
 var _supp_ray_query: PhysicsRayQueryParameters3D = null
@@ -131,6 +138,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_stop_moving_whiz()
 	_release_light_slot()
 	_exclude.clear()
 	_ignored_rids.clear()
@@ -172,6 +180,8 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 	_traveled_dist = 0.0
 	_alive = true
 	_whiz_played = false
+	_whiz_self_checked = false
+	_stop_moving_whiz()
 	_passed_through_last_hit = false
 	_exclude.clear()
 	_ignored_rids.clear()
@@ -192,6 +202,10 @@ func launch(origin: Vector3, dir: Vector3, shooter_node: Node3D, team_name: Stri
 	_refresh_wake_material()
 	_orient()
 	_update_visual_muzzle_clamp()
+	# Muzzle directivity hint: the shooter's shot SFX (played right after the bolt spawns) gets a real
+	# emission cone from this origin + direction inside AudioManager.
+	if AudioManager != null and AudioManager.has_method("register_muzzle_hint"):
+		AudioManager.register_muzzle_hint(origin, direction)
 	# World-wall muzzle occlusion guard: never let a bolt materialize on the far side of a wall.
 	if not is_remote_visual and _has_shooter_origin and is_inside_tree():
 		var w := get_world_3d()
@@ -227,6 +241,7 @@ func _physics_process(delta: float) -> void:
 		return
 	if _light != null and is_instance_valid(_light) and _has_light_slot and _light.visible:
 		_light.light_energy = _base_light_energy * (0.94 + 0.06 * sin(_age * 78.0 + _flicker_phase))
+	_tick_moving_whiz()
 	var from: Vector3 = global_position
 	var to: Vector3 = from + direction * speed * delta
 	# P0-5: Swept segment-to-segment test against active VR blades BEFORE world/character raycasts.
@@ -308,7 +323,8 @@ func _physics_process(delta: float) -> void:
 	_update_visual_muzzle_clamp()
 
 
-## Division 2 near-miss suppression pressure + supersonic whiz-by near the local player camera.
+## Division 2 near-miss suppression pressure (the supersonic whiz-by is now a moving Doppler emitter,
+## see `_tick_moving_whiz()`).
 func _check_near_miss_suppression_and_whiz(
 	seg_from: Vector3,
 	seg_to: Vector3,
@@ -323,33 +339,7 @@ func _check_near_miss_suppression_and_whiz(
 		return
 	var seg_len: float = sqrt(seg_len_sq)
 
-	# 1. Supersonic plasma whiz-by near the local player camera (throttled globally so 28 troopers never spam!).
-	if not _whiz_played and DisplayServer.get_name() != "headless":
-		var is_local_self_shot: bool = false
-		if shooter != null and is_instance_valid(shooter) and shooter is CharacterBase:
-			var sc: CharacterBase = shooter as CharacterBase
-			if sc.is_player_controlled and sc.is_locally_simulated():
-				is_local_self_shot = true
-		if not is_local_self_shot:
-			var vp := get_viewport()
-			var cam: Camera3D = vp.get_camera_3d() if vp != null else null
-			if cam != null and is_instance_valid(cam) and cam.is_inside_tree():
-				var cam_pos: Vector3 = cam.global_position
-				var t_cam: float = clampf((cam_pos - seg_from).dot(seg) / seg_len_sq, 0.0, 1.0)
-				var closest_cam: Vector3 = seg_from + seg * t_cam
-				var dist_cam: float = closest_cam.distance_to(cam_pos)
-				if dist_cam <= WHIZ_RADIUS and (_traveled_dist + seg_len * t_cam) >= WHIZ_MIN_TRAVEL_DIST:
-					_whiz_played = true
-					var now_ms: int = Time.get_ticks_msec()
-					if now_ms - _last_whiz_msec >= WHIZ_COOLDOWN_MSEC:
-						_last_whiz_msec = now_ms
-						var whiz_key: String = "blaster_whiz_near_1" if (_whiz_rr % 2) == 0 else "blaster_whiz_near_2"
-						_whiz_rr += 1
-						var prox_t: float = 1.0 - clampf(dist_cam / WHIZ_RADIUS, 0.0, 1.0)
-						var vol_db: float = lerpf(-8.5, -2.0, prox_t)
-						AudioManager.play_3d(whiz_key, closest_cam, vol_db, 0.05, 1.0)
-
-	# 2. Authoritative near-miss suppression sweep against opposing living characters (at most once per bolt/target).
+	# Authoritative near-miss suppression sweep against opposing living characters (at most once per bolt/target).
 	if is_remote_visual:
 		return
 	var tree := get_tree()
@@ -895,6 +885,8 @@ func deflect(new_dir: Vector3, deflector: Node3D, perfect: bool) -> void:
 	_passed_ids.clear()
 	_suppressed_ids.clear()
 	_whiz_played = false
+	_whiz_self_checked = false
+	_stop_moving_whiz()
 	_passed_through_last_hit = false
 	if safe_deflector != null and safe_deflector is CollisionObject3D:
 		_exclude.append((safe_deflector as CollisionObject3D).get_rid())
@@ -1343,6 +1335,7 @@ func _expire() -> void:
 	if not _alive:
 		return
 	_alive = false
+	_stop_moving_whiz()
 	_release_light_slot()
 	_exclude.clear()
 	_ignored_rids.clear()
@@ -1350,3 +1343,93 @@ func _expire() -> void:
 	_suppressed_ids.clear()
 	set_physics_process(false)
 	queue_free()
+
+
+# ==============================================================================
+# MOVING DOPPLER WHIZ-BY (v2.2.0)
+# ==============================================================================
+
+## Predictive near-miss whiz: arms a child AudioStreamPlayer3D (DOPPLER_TRACKING_PHYSICS_STEP) only when
+## the bolt is within WHIZ_ARM_DISTANCE of the listener on a <= WHIZ_RADIUS trajectory, then fires it
+## WHIZ_LEAD_SEC before closest approach so the emitter physically flies past the listener's head.
+func _tick_moving_whiz() -> void:
+	if _whiz_played or DisplayServer.get_name() == "headless" or not is_inside_tree():
+		return
+	if not _whiz_self_checked:
+		_whiz_self_checked = true
+		if shooter != null and is_instance_valid(shooter) and shooter is CharacterBase:
+			var sc: CharacterBase = shooter as CharacterBase
+			if sc.is_player_controlled and sc.is_locally_simulated():
+				_whiz_played = true
+				return
+	var vp := get_viewport()
+	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+	if cam == null or not is_instance_valid(cam) or not cam.is_inside_tree():
+		return
+	var rel: Vector3 = cam.global_position - global_position
+	if rel.length_squared() > WHIZ_ARM_DISTANCE * WHIZ_ARM_DISTANCE:
+		return
+	var along: float = rel.dot(direction)
+	if along < -0.25:
+		# Already past the listener without a near miss: never whiz for this flight leg.
+		_whiz_played = true
+		_stop_moving_whiz()
+		return
+	var perp: float = (rel - direction * along).length()
+	if perp > WHIZ_RADIUS or (_traveled_dist + maxf(along, 0.0)) < WHIZ_MIN_TRAVEL_DIST:
+		return
+	if _whiz_player == null or not is_instance_valid(_whiz_player):
+		_arm_moving_whiz()
+		if _whiz_player == null:
+			_whiz_played = true
+			return
+	if along / maxf(speed, 1.0) > WHIZ_LEAD_SEC:
+		return
+	_whiz_played = true
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - _last_whiz_msec < WHIZ_COOLDOWN_MSEC:
+		_stop_moving_whiz()
+		return
+	_last_whiz_msec = now_ms
+	_whiz_rr += 1
+	var prox_t: float = 1.0 - clampf(perp / WHIZ_RADIUS, 0.0, 1.0)
+	var occ_db: float = 0.0
+	var whiz_cut: float = 9000.0
+	if AudioManager != null:
+		if AudioManager.has_method("compute_occlusion"):
+			var occ: Dictionary = AudioManager.compute_occlusion(cam.global_position, global_position, 3)
+			occ_db = float(occ.get("db", 0.0))
+			if float(occ.get("ratio", 0.0)) > 0.0:
+				whiz_cut = minf(whiz_cut, float(occ.get("cutoff_hz", whiz_cut)))
+		if AudioManager.has_method("apply_rear_head_cutoff_for_pos"):
+			whiz_cut = float(AudioManager.apply_rear_head_cutoff_for_pos(whiz_cut, global_position))
+	_whiz_player.volume_db = lerpf(-8.5, -2.0, prox_t) + occ_db
+	_whiz_player.attenuation_filter_cutoff_hz = whiz_cut
+	_whiz_player.pitch_scale = randf_range(0.96, 1.04)
+	_whiz_player.play()
+
+
+func _arm_moving_whiz() -> void:
+	if AudioManager == null or not AudioManager.has_method("get_oneshot_stream"):
+		return
+	var st: AudioStream = AudioManager.get_oneshot_stream("blaster_whiz_near")
+	if st == null:
+		return
+	var p := AudioStreamPlayer3D.new()
+	p.name = "MovingWhiz"
+	p.stream = st
+	p.bus = "SFX_Direct"
+	p.unit_size = 3.0
+	p.max_distance = WHIZ_ARM_DISTANCE + 6.0
+	p.attenuation_filter_cutoff_hz = 9000.0
+	p.area_mask = 0
+	p.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+	add_child(p)
+	_whiz_player = p
+
+
+func _stop_moving_whiz() -> void:
+	if _whiz_player != null and is_instance_valid(_whiz_player):
+		_whiz_player.stop()
+		_whiz_player.queue_free()
+	_whiz_player = null

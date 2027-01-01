@@ -762,9 +762,11 @@ static func _spawn_severed_piece(
 	# _PlaneCoolingTracker disables _process() upon cooling & settling.
 	var tree := rb.get_tree()
 	if tree != null:
+		var rb_id := rb.get_instance_id()
 		tree.create_timer(SEVERED_LIFETIME_SEC, false).timeout.connect(func():
-			if is_instance_valid(rb):
-				rb.queue_free()
+			var obj := instance_from_id(rb_id)
+			if obj != null and is_instance_valid(obj) and obj is Node:
+				(obj as Node).queue_free()
 		)
 
 	# Apply dramatic Star Wars slash-aligned separation velocity + tumble spin!

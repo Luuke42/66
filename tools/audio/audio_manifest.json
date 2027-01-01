@@ -1,0 +1,1112 @@
+{
+  "version": "2.2.0",
+  "description": "Single authoritative generator ownership manifest for every WAV asset in Order 66: Fall of the Temple.",
+  "mastering": "tools/audio/normalize_audio_loudness.py",
+  "generators": {
+    "tools/audio/generate_v220_audio_overhaul.py": {
+      "requires_blender_aud": false,
+      "notes": "v2.2.0 DSP audio overhaul (S1/S2/S3/S5)"
+    },
+    "tools/audio/generate_v200_benchmark_sfx.py": {
+      "requires_blender_aud": false,
+      "notes": "v2.0.0 combat & saber benchmark SFX"
+    },
+    "tools/audio/generate_cinema_sfx.py": {
+      "requires_blender_aud": false,
+      "notes": "Core combat, UI, detonator, fire & victory SFX"
+    },
+    "tools/audio/generate_dojo_sfx.py": {
+      "requires_blender_aud": false,
+      "notes": "Dojo remote shot & star chime"
+    },
+    "tools/audio/generate_v1380_droid_sfx.py": {
+      "requires_blender_aud": false,
+      "notes": "Gonk, mouse & JN-66 droid voices"
+    },
+    "tools/audio/generate_aaa_audio_pack.py": {
+      "requires_blender_aud": false,
+      "notes": "Saber throw loop (+ adaptive score source for v2.2.0 stereo widen)"
+    },
+    "tools/audio/import_order42_saber_sfx.py": {
+      "requires_blender_aud": true,
+      "notes": "FotG authentic swings/hit & R2/R5 chirps"
+    },
+    "tools/audio/import_laat_sfx.py": {
+      "requires_blender_aud": true,
+      "notes": "LAAT gunship engines, doors & cannons"
+    }
+  },
+  "assets": {
+    "ambient_distant_battle_stereo.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    "ambient_temple_roomtone_stereo.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    "ambient_venator_bridge_stereo.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    "armor_impact_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "armor_impact_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "armor_impact_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "armor_plate_break.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_cool_fail.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_cool_success.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_dc15s.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_dc15s_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_dc15s_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_dc17.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_dc17_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_deflect.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_deflect_perfect.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_distant_pop.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_overheat.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_super_cool.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_tail_exterior.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_tail_temple.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_tail_venator.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_thermal_tick.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_whiz_near_1.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "blaster_whiz_near_2.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "bolt_impact_stone_1.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "bolt_impact_stone_2.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "cable_spark.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_breach.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_down.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_flank.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_grenade.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_kill.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_overheat.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_retreat.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_comm_spotted.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_death_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_death_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_pain_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_pain_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "clone_pain_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "cover_snap_armor.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "dodge_roll.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "dojo_remote_beacon.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "dojo_remote_charge.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "dojo_remote_shot.wav": {
+      "generator": "tools/audio/generate_dojo_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "dojo_star_chime.wav": {
+      "generator": "tools/audio/generate_dojo_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "dojo_wave_gong.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "stinger_score",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "droid_gonk.wav": {
+      "generator": "tools/audio/generate_v1380_droid_sfx.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "droid_jn66_scan.wav": {
+      "generator": "tools/audio/generate_v1380_droid_sfx.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "droid_mouse_chirp.wav": {
+      "generator": "tools/audio/generate_v1380_droid_sfx.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "droid_r2_chirp.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "droid_r5_chirp.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "voice_comm",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "fire_crackle.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "flashlight_click.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_carpet_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_carpet_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_jedi.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_jedi_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_jedi_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_metal_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_metal_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_heel_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_heel_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_heel_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_heel_4.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_toe_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_toe_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_toe_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "footstep_trooper_toe_4.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_crush_build_loop.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_grab_loop.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_precision_evade.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_pull.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_push_charge.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_push_charge_loop.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_push_release.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_push_release_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_slam_boom.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_tk_lock.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_wall_splat.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "force_whip_throw.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "grenade_pin_pull.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "hitmarker_body.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "hitmarker_headshot.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kill_confirm.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_blue.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_cyan.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_green.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_indigo.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_magenta.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_orange.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_purple.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_red.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_white.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "kyber_select_yellow.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "laat_door_close.wav": {
+      "generator": "tools/audio/import_laat_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "laat_door_open.wav": {
+      "generator": "tools/audio/import_laat_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "laat_engine_loop.wav": {
+      "generator": "tools/audio/import_laat_sfx.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "laat_flyby.wav": {
+      "generator": "tools/audio/import_laat_sfx.py",
+      "category": "explosion",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "laat_laser_cannon.wav": {
+      "generator": "tools/audio/import_laat_sfx.py",
+      "category": "explosion",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "melee_bash.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "melee_bash_2.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "night_wind.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 48000,
+      "channels": 2
+    },
+    "prop_shatter_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "explosion",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "prop_shatter_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "explosion",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "robe_fabric_whoosh_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "robe_fabric_whoosh_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_burn_sizzle.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_clash_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_clash_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_clash_3.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_clash_4.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_ground_stab.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_guard_break.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_hit.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_hum.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_hum_bright.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_hum_deep.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_hum_unstable.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_ignite.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_ignite_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_parry_golden.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_retract.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_retract_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_scrape_loop.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_swing_heavy.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_swing_heavy_2.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_swing_light.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_swing_light_2.wav": {
+      "generator": "tools/audio/import_order42_saber_sfx.py",
+      "category": "combat_primary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_throw_loop.wav": {
+      "generator": "tools/audio/generate_aaa_audio_pack.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_unblockable_warn.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "force_sub",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "saber_whoosh_loop.wav": {
+      "generator": "tools/audio/generate_v200_benchmark_sfx.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "scan_dart_ping.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "score_layer_climax.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "stinger_score",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 2
+    },
+    "score_layer_combat.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "stinger_score",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 2
+    },
+    "score_layer_stealth.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "stinger_score",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 2
+    },
+    "temple_ambient_theme.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "stinger_score",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "thermal_detonator_beep.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "thermal_detonator_bounce.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "thermal_detonator_explode.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "explosion",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "thermal_detonator_throw.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "trooper_armor_rattle_1.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "trooper_armor_rattle_2.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "footstep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "vault_climb.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "venator_hull_groan.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "combat_secondary",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "venator_reactor_hum.wav": {
+      "generator": "tools/audio/generate_v220_audio_overhaul.py",
+      "category": "loop_ambient",
+      "loop": true,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "victory_jedi.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "stinger_score",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "victory_trooper.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "stinger_score",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    },
+    "weapon_swap.wav": {
+      "generator": "tools/audio/generate_cinema_sfx.py",
+      "category": "ui_beep",
+      "loop": false,
+      "sample_rate": 44100,
+      "channels": 1
+    }
+  }
+}

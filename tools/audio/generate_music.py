@@ -12,7 +12,7 @@ from pathlib import Path
 
 SAMPLE_RATE = 44100
 DURATION = 24.0
-OUT_PATH = Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio\temple_ambient_theme.wav")
+OUT_PATH = Path(__import__("os").environ.get("ORDER66_AUDIO_OUT") or r"C:\Users\roese\Documents\Modding\order66\assets\audio") / "temple_ambient_theme.wav"  # staged via ORDER66_AUDIO_OUT
 
 
 def smoothstep(edge0: float, edge1: float, x: float) -> float:

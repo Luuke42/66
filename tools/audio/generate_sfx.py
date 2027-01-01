@@ -11,7 +11,7 @@ import wave
 from pathlib import Path
 
 SAMPLE_RATE = 44100
-OUT_DIR = Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio")
+OUT_DIR = Path(__import__("os").environ.get("ORDER66_AUDIO_OUT") or Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio"))  # build_audio.py stages generator output via ORDER66_AUDIO_OUT
 
 
 def clamp16(v: float) -> int:

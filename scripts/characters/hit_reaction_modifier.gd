@@ -27,6 +27,8 @@ const HIPS_DAMPING := 14.6
 
 const COMBO_WINDOW_SEC := 0.90
 const SLEEP_EPS := 0.0025
+const CATCH_STEP_MAX_DIST := 0.25
+const CATCH_STEP_DURATION := 0.35
 
 var owner_body: Node3D = null
 var _owner_resolved: bool = false
@@ -75,6 +77,13 @@ var _last_hit_zone: String = ""
 var _last_hit_kind: String = ""
 var _peak_torso_deg: float = 0.0
 var _peak_hips_drop: float = 0.0
+# v2.2.0 A4: Procedural foot-IK catch-step bracing offset (up to 0.25 m decaying smoothly over 0.35 s)
+var _catch_step_dir_world: Vector3 = Vector3.ZERO
+var _catch_step_offset_world: Vector3 = Vector3.ZERO
+var _catch_step_lift_y: float = 0.0
+var _catch_step_timer: float = 0.0
+var _catch_step_duration: float = CATCH_STEP_DURATION
+var _catch_step_foot_side: int = 1 # +1 = left foot, -1 = right foot
 
 var _cached_skel_id: int = 0
 var _hips_idx: int = -1
@@ -532,6 +541,22 @@ func apply_hit_impulse(
 	_knee_l = clampf(_knee_l + k_l, 0.0, 0.78)
 	_knee_r = clampf(_knee_r + k_r, 0.0, 0.78)
 
+	# v2.2.0 A4: Procedural catch-step foot-IK impulse offset in horizontal hit direction (up to 0.25 m over 0.35 s)
+	var h_imp := Vector3(world_knockback.x, 0.0, world_knockback.z)
+	if h_imp.length_squared() < 0.01:
+		var world_push := skel.global_basis.orthonormalized() * push_dir
+		h_imp = Vector3(world_push.x, 0.0, world_push.z)
+	if h_imp.length_squared() > 0.0004:
+		var step_dist := clampf(0.11 + strength * 0.11, 0.09, CATCH_STEP_MAX_DIST)
+		if eff_kind in ["heavy", "guard_break", "armor_break", "parry_recoil", "combo_finisher", "melee"]:
+			step_dist = CATCH_STEP_MAX_DIST
+		_catch_step_dir_world = h_imp.normalized() * step_dist
+		_catch_step_duration = CATCH_STEP_DURATION
+		_catch_step_timer = CATCH_STEP_DURATION
+		_catch_step_foot_side = 1 if push_dir.x >= 0.0 else -1
+		_catch_step_offset_world = _catch_step_dir_world * 0.35
+		_catch_step_lift_y = 0.035
+
 	_clamp_state()
 	_active_react = true
 	active = true
@@ -570,11 +595,32 @@ func reset_reaction() -> void:
 	_cur_crush_blend = 0.0
 	_combo_count = 0
 	_combo_timer = 0.0
+	_catch_step_dir_world = Vector3.ZERO
+	_catch_step_offset_world = Vector3.ZERO
+	_catch_step_lift_y = 0.0
+	_catch_step_timer = 0.0
 	_active_react = false
 
 
 func is_reacting() -> bool:
 	return _active_react or _cur_crush_blend > 0.01
+
+
+## Returns current world-space horizontal catch-step foot-IK offset (decays smoothly over 0.35 s).
+func get_catch_step_offset() -> Vector3:
+	return _catch_step_offset_world
+
+
+## Exposes full procedural catch-step state for CharacterIKModifier & headless telemetry.
+func get_catch_step_state() -> Dictionary:
+	return {
+		"active": _catch_step_timer > 0.0 and _catch_step_offset_world.length_squared() > 0.00001,
+		"offset_world": _catch_step_offset_world,
+		"dist_m": _catch_step_offset_world.length(),
+		"lift_y": _catch_step_lift_y,
+		"foot_side": _catch_step_foot_side,
+		"remaining_sec": _catch_step_timer,
+	}
 
 
 ## Normalized [0..1] severity of the active hit reaction (used by TrooperController to relax aim stance).
@@ -599,6 +645,8 @@ func get_debug_telemetry() -> Dictionary:
 		"hitstop_frozen": _hitstop_frozen,
 		"hold_timer": _hold_timer,
 		"force_crush_progress": _cur_crush_blend,
+		"catch_step_dist_m": _catch_step_offset_world.length(),
+		"catch_step_remaining": _catch_step_timer,
 	}
 
 
@@ -804,6 +852,17 @@ func _process_modification_with_delta(delta: float) -> void:
 		_combo_timer = maxf(0.0, _combo_timer - maxf(delta, 0.0))
 		if _combo_timer <= 0.0:
 			_combo_count = 0
+
+	if not in_hitstop and _catch_step_timer > 0.0:
+		_catch_step_timer = maxf(0.0, _catch_step_timer - dt)
+		var cs_u := 1.0 - clampf(_catch_step_timer / maxf(_catch_step_duration, 0.01), 0.0, 1.0)
+		if _catch_step_timer <= 0.0:
+			_catch_step_offset_world = Vector3.ZERO
+			_catch_step_lift_y = 0.0
+		else:
+			var cs_env := sin(clampf(cs_u / 0.25, 0.0, 1.0) * PI * 0.5) if cs_u < 0.25 else pow(1.0 - clampf((cs_u - 0.25) / 0.75, 0.0, 1.0), 1.35)
+			_catch_step_offset_world = _catch_step_dir_world * cs_env
+			_catch_step_lift_y = sin(clampf(cs_u / 0.30, 0.0, 1.0) * PI) * 0.055 if cs_u < 0.30 else 0.0
 
 	if not _active_react and _cur_crush_blend <= 0.004:
 		return

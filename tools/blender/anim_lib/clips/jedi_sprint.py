@@ -16,6 +16,7 @@ from mathutils import Matrix, Vector
 from anim_lib.core import (
     MixamoCache,
     RigInfo,
+    calibrate_stride_to_speed,
     ensure_exact_loop_seam,
     ground_mocap_stance_feet_ik,
     layer_upper_body_on_mocap,
@@ -26,7 +27,8 @@ from anim_lib.core import (
 CLIP_NAME = "jedi_sprint"
 VARIANT = "jedi"
 
-TOTAL_FRAMES = 36  # 0.600 s @ 60 FPS
+TOTAL_FRAMES = 38  # 0.633 s @ 60 FPS (v2.2.0: 190 spm athletic cadence)
+TARGET_GROUND_SPEED_MPS = 6.60  # v2.2.0: true planted-foot speed within 6.2..7.0 m/s (JediController sprint 6.2..7.6)
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
@@ -37,6 +39,10 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         in_place=True,
         loop=True,
     )
+    ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.085, max_side_lift_fix=0.110)
+    # v2.2.0: the raw UAL sprint plants at ~9.9 m/s (over-long elite stride -> heavy foot slip at 7.6 m/s).
+    # Re-author the stride via exact leg IK so the measured planted-foot speed lands at 6.6 m/s.
+    calibrate_stride_to_speed(rig, mc, TARGET_GROUND_SPEED_MPS, loop=True)
     ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.085, max_side_lift_fix=0.110)
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
@@ -73,4 +79,4 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         loop=True,
     )
     ensure_exact_loop_seam(rig, frames)
-    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z, "ground_speed_mps": 4.75}
+    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z}

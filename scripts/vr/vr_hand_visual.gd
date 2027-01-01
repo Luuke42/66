@@ -9,6 +9,7 @@ extends Node3D
 ## Zero trick names, banners, or combo overlays anywhere.
 
 const FINGER_NAMES := ["Thumb", "Index", "Middle", "Ring", "Pinky"]
+const FINGER_POSE_LERP_RATE := 15.0
 
 @export var hand_side: String = "right" # "left" or "right"
 @export var team_style: String = "jedi" # "jedi" or "trooper"
@@ -27,6 +28,8 @@ var _force_pose_mode: String = "none"
 var _fpv_pose_mode: String = "none" # "none", "pistol_grip", "forend_cradle", "vent_open"
 var _crush_amount: float = 0.0
 var _crush_tremble_t: float = 0.0
+var _finger_dirty: bool = false
+var _finger_pose_initialized: bool = false
 var _robe_tint: Color = Color(1.0, 1.0, 1.0, 1.0)
 var _clone_skin_id: String = "standard_501st"
 var _last_hud_key: String = ""
@@ -57,7 +60,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _force_pose_mode == "force_crush" and _crush_amount > 0.02 and is_instance_valid(_skeleton):
 		_crush_tremble_t += delta
-		_apply_finger_curls()
+		_finger_dirty = true
+	if _finger_dirty and is_instance_valid(_skeleton):
+		step_finger_smoothing(delta)
 
 
 func configure(side: String, style: String, robed: bool = false) -> void:
@@ -70,26 +75,31 @@ func configure(side: String, style: String, robed: bool = false) -> void:
 		_rebuild()
 
 
-func set_grip_pose(grip: float, trigger: float, holding_weapon: bool = false) -> void:
-	_grip_curl = clampf(grip, 0.0, 1.0)
-	_trigger_curl = clampf(trigger, 0.0, 1.0)
+func set_grip_pose(grip: float, trigger: float, holding_weapon: bool = false, snap: bool = false) -> void:
+	var ng := clampf(grip, 0.0, 1.0)
+	var nt := clampf(trigger, 0.0, 1.0)
+	var changed := absf(ng - _grip_curl) > 0.0005 or absf(nt - _trigger_curl) > 0.0005 or _weapon_grip_mode != holding_weapon
+	_grip_curl = ng
+	_trigger_curl = nt
 	_weapon_grip_mode = holding_weapon
-	_apply_finger_curls()
+	if changed or snap or not _finger_pose_initialized:
+		_update_finger_targets(snap or _should_snap_hidden_setup())
 
 
-func set_force_pose(mode: String, crush_amount: float = -1.0) -> void:
-	var changed: bool = _force_pose_mode != mode
-	_force_pose_mode = mode
+func set_force_pose(mode: String, crush_amount: float = -1.0, snap: bool = false) -> void:
+	var norm_mode := _normalize_force_pose_mode(mode)
+	var changed: bool = _force_pose_mode != norm_mode
+	_force_pose_mode = norm_mode
 	if crush_amount >= 0.0:
 		var clamped_c: float = clampf(crush_amount, 0.0, 1.0)
 		if absf(clamped_c - _crush_amount) > 0.004:
 			_crush_amount = clamped_c
 			changed = true
-	elif mode != "force_crush" and _crush_amount > 0.0:
+	elif norm_mode != "force_crush" and _crush_amount > 0.0:
 		_crush_amount = 0.0
 		changed = true
-	if changed:
-		_apply_finger_curls()
+	if changed or snap or not _finger_pose_initialized:
+		_update_finger_targets(snap or _should_snap_hidden_setup())
 
 
 func set_crush_amount(amount: float) -> void:
@@ -97,7 +107,7 @@ func set_crush_amount(amount: float) -> void:
 	if absf(clamped_c - _crush_amount) > 0.004:
 		_crush_amount = clamped_c
 		if _force_pose_mode == "force_crush":
-			_apply_finger_curls()
+			_update_finger_targets(false)
 
 
 func get_palm_socket_world_pos() -> Vector3:
@@ -154,11 +164,71 @@ func get_wrist_hud_visibility() -> float:
 	return _wrist_hud_alpha
 
 
-func set_fpv_pose_mode(mode: String) -> void:
-	if _fpv_pose_mode == mode:
+func set_fpv_pose_mode(mode: String, snap: bool = false) -> void:
+	var norm_mode := _normalize_fpv_pose_mode(mode)
+	if _fpv_pose_mode == norm_mode and not snap and _finger_pose_initialized:
 		return
-	_fpv_pose_mode = mode
-	_apply_finger_curls()
+	_fpv_pose_mode = norm_mode
+	_update_finger_targets(snap or _should_snap_hidden_setup())
+
+
+func snap_finger_pose() -> void:
+	_update_finger_targets(true)
+
+
+func get_finger_smooth_state() -> Dictionary:
+	var cur_angles: Dictionary = {}
+	var tgt_angles: Dictionary = {}
+	var cur_spreads: Dictionary = {}
+	var tgt_spreads: Dictionary = {}
+	for entry in _finger_bones:
+		var key := "%s%d" % [str(entry["finger"]), int(entry["phalanx"])]
+		cur_angles[key] = float(entry.get("cur_ang", 0.0))
+		tgt_angles[key] = float(entry.get("target_ang", 0.0))
+		cur_spreads[key] = float(entry.get("cur_spread", 0.0))
+		tgt_spreads[key] = float(entry.get("target_spread", 0.0))
+	return {
+		"lerp_rate": FINGER_POSE_LERP_RATE,
+		"is_settling": _finger_dirty,
+		"force_pose_mode": _force_pose_mode,
+		"fpv_pose_mode": _fpv_pose_mode,
+		"cur_angles": cur_angles,
+		"target_angles": tgt_angles,
+		"cur_spreads": cur_spreads,
+		"target_spreads": tgt_spreads,
+	}
+
+
+func _should_snap_hidden_setup() -> bool:
+	return is_inside_tree() and not is_visible_in_tree()
+
+
+static func _normalize_force_pose_mode(mode: String) -> String:
+	var low := mode.strip_edges().to_lower()
+	match low:
+		"open":
+			return "open"
+		"fist":
+			return "fist"
+		"grip_saber":
+			return "saber_grip"
+		"grip_rifle":
+			return "grip_rifle"
+		"force_push":
+			return "force_push_charge"
+		"force_pull":
+			return "force_grip"
+		"point":
+			return "point"
+		_:
+			return mode
+
+
+static func _normalize_fpv_pose_mode(mode: String) -> String:
+	var low := mode.strip_edges().to_lower()
+	if low == "grip_rifle":
+		return "pistol_grip"
+	return mode
 
 
 func apply_appearance_tint(robe_tint: Color, clone_skin_id: String = "standard_501st") -> void:
@@ -310,7 +380,8 @@ func _rebuild() -> void:
 		_build_wrist_hud()
 
 	apply_appearance_tint(_robe_tint, _clone_skin_id)
-	_apply_finger_curls()
+	_finger_pose_initialized = false
+	_update_finger_targets(true)
 	_apply_fpv_arm_visibility()
 
 
@@ -447,6 +518,8 @@ func _cache_finger_bones() -> void:
 				saber_axis = world_axis
 			var local_axis := (b_grest.basis.inverse() * world_axis).normalized()
 			var local_saber_axis := (b_grest.basis.inverse() * saber_axis).normalized()
+			var spread_world := palm_in if fn != "Thumb" else Vector3.UP * mirror
+			var local_spread_axis := (b_grest.basis.inverse() * spread_world).normalized()
 			_finger_bones.append({
 				"idx": b_idx,
 				"finger": fn,
@@ -454,27 +527,240 @@ func _cache_finger_bones() -> void:
 				"rest_q": _skeleton.get_bone_rest(b_idx).basis.get_rotation_quaternion(),
 				"local_axis": local_axis,
 				"saber_axis": local_saber_axis,
+				"local_spread_axis": local_spread_axis,
+				"cur_ang": 0.0,
+				"target_ang": 0.0,
+				"cur_spread": 0.0,
+				"target_spread": 0.0,
+				"cur_axis_blend": 0.0,
+				"target_axis_blend": 0.0,
 			})
 
 
-func _apply_finger_curls() -> void:
+func _compute_bone_target_pose(entry: Dictionary, is_trooper: bool, mirror: float) -> Dictionary:
+	var fn := str(entry["finger"])
+	var ph := int(entry["phalanx"])
+	var ang := 0.0
+	var spread := 0.0
+	var eff_force := _force_pose_mode
+	var eff_fpv := _fpv_pose_mode
+	if eff_force == "grip_rifle":
+		eff_force = "none"
+		eff_fpv = "pistol_grip"
+
+	if eff_force == "open":
+		if fn == "Thumb":
+			ang = 0.06 if ph == 1 else (0.05 if ph == 2 else 0.03)
+		else:
+			ang = 0.04 if ph == 1 else (0.05 if ph == 2 else 0.03)
+		if ph == 1:
+			spread = _finger_splay_angle(fn, mirror, 1.0)
+	elif eff_force == "force_push_charge":
+		var splay := 0.06 if fn == "Thumb" else 0.08
+		ang = splay * (0.6 if ph == 1 else (0.8 if ph == 2 else 0.5))
+		if ph == 1:
+			spread = _finger_splay_angle(fn, mirror, 1.15)
+	elif eff_force == "force_grip":
+		var claw: float = 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
+		ang = claw * lerpf(0.75, 1.0, _grip_curl)
+		if ph == 1:
+			spread = _finger_splay_angle(fn, mirror, 0.45)
+	elif eff_force == "force_crush":
+		var c_amt: float = clampf(maxf(_crush_amount, _trigger_curl * 0.65), 0.0, 1.0)
+		if fn == "Thumb":
+			var open_t: float = 0.42 if ph == 1 else (0.46 if ph == 2 else 0.30)
+			var fist_t: float = 0.96 if ph == 1 else (0.86 if ph == 2 else 0.66)
+			ang = lerpf(open_t, fist_t, c_amt)
+		else:
+			var open_f: float = 0.56 if ph == 1 else (0.74 if ph == 2 else 0.54)
+			var fist_f: float = 1.32 if ph == 1 else (1.52 if ph == 2 else 1.12)
+			ang = lerpf(open_f, fist_f, c_amt)
+	elif eff_force == "cover_brace":
+		if fn == "Thumb":
+			ang = 0.12 if ph == 1 else (0.08 if ph == 2 else 0.05)
+		else:
+			ang = 0.04 if ph == 1 else (0.06 if ph == 2 else 0.04)
+		if ph == 1:
+			spread = _finger_splay_angle(fn, mirror, 0.70)
+	elif eff_force == "physical_ready":
+		if fn == "Thumb":
+			ang = 0.30 if ph == 1 else (0.26 if ph == 2 else 0.18)
+		else:
+			ang = 0.42 if ph == 1 else (0.52 if ph == 2 else 0.36)
+		if ph == 1:
+			spread = _finger_splay_angle(fn, mirror, 0.35)
+	elif eff_force == "grenade_hold":
+		if fn == "Thumb":
+			ang = 0.26 if ph == 1 else (0.34 if ph == 2 else 0.22)
+		else:
+			ang = 0.62 if ph == 1 else (0.74 if ph == 2 else 0.52)
+	elif eff_force == "point":
+		if fn == "Thumb":
+			ang = 0.52 if ph == 1 else (0.44 if ph == 2 else 0.28)
+		elif fn == "Index":
+			ang = 0.04 if ph == 1 else (0.05 if ph == 2 else 0.03)
+		else:
+			ang = 1.06 if ph == 1 else (1.28 if ph == 2 else 0.86)
+	elif eff_force == "physical_grab" or eff_force == "fist":
+		if fn == "Thumb":
+			ang = 0.78 if ph == 1 else (0.64 if ph == 2 else 0.42)
+		else:
+			ang = 1.04 if ph == 1 else (1.28 if ph == 2 else 0.86)
+	elif eff_force == "saber_grip" or eff_force == "saber_two_hand_off":
+		var squeeze := lerpf(0.95, 1.04, _grip_curl)
+		if fn == "Thumb":
+			var t1 := 0.72 if eff_force == "saber_grip" else 0.68
+			var t2 := 0.54 if eff_force == "saber_grip" else 0.50
+			var t3 := 0.42 if eff_force == "saber_grip" else 0.38
+			ang = (t1 if ph == 1 else (t2 if ph == 2 else t3)) * squeeze
+		elif fn == "Index":
+			ang = (1.06 if ph == 1 else (1.28 if ph == 2 else 0.86)) * squeeze
+		elif fn == "Middle":
+			ang = (1.10 if ph == 1 else (1.32 if ph == 2 else 0.88)) * squeeze
+		elif fn == "Ring":
+			ang = (1.14 if ph == 1 else (1.34 if ph == 2 else 0.90)) * squeeze
+		else: # Pinky
+			ang = (1.18 if ph == 1 else (1.36 if ph == 2 else 0.92)) * squeeze
+	elif eff_fpv == "pistol_grip":
+		if fn == "Thumb":
+			ang = (0.82 if ph == 1 else (0.56 if ph == 2 else 0.14)) * lerpf(0.90, 1.0, _grip_curl)
+		elif fn == "Index":
+			var trig_t := clampf(_trigger_curl, 0.0, 1.0)
+			var a1 := lerpf(-0.04, 0.14, trig_t)
+			var a2 := lerpf(0.14, 1.10, trig_t)
+			var a3 := lerpf(0.16, 0.90, trig_t)
+			ang = a1 if ph == 1 else (a2 if ph == 2 else a3)
+		elif fn == "Middle":
+			ang = (0.94 if ph == 1 else (1.24 if ph == 2 else 0.72)) * lerpf(0.88, 1.0, _grip_curl)
+		elif fn == "Ring":
+			ang = (0.98 if ph == 1 else (1.26 if ph == 2 else 0.74)) * lerpf(0.88, 1.0, _grip_curl)
+		else: # Pinky
+			ang = (1.02 if ph == 1 else (1.28 if ph == 2 else 0.76)) * lerpf(0.88, 1.0, _grip_curl)
+	elif eff_fpv == "forend_cradle":
+		if fn == "Thumb":
+			ang = 0.22 if ph == 1 else (0.18 if ph == 2 else 0.14)
+		elif fn == "Index":
+			ang = (0.64 if ph == 1 else (0.76 if ph == 2 else 0.50)) * lerpf(0.80, 1.0, _grip_curl)
+		elif fn == "Middle":
+			ang = (0.70 if ph == 1 else (0.82 if ph == 2 else 0.54)) * lerpf(0.80, 1.0, _grip_curl)
+		elif fn == "Ring":
+			ang = (0.74 if ph == 1 else (0.86 if ph == 2 else 0.58)) * lerpf(0.80, 1.0, _grip_curl)
+		else: # Pinky
+			ang = (0.78 if ph == 1 else (0.88 if ph == 2 else 0.60)) * lerpf(0.80, 1.0, _grip_curl)
+	elif eff_fpv == "vent_open":
+		var vc := lerpf(0.22, 0.60, _grip_curl)
+		if fn == "Thumb":
+			ang = (0.20 if ph == 1 else (0.22 if ph == 2 else 0.16)) * vc
+		else:
+			ang = (0.55 if ph == 1 else (0.68 if ph == 2 else 0.48)) * vc
+	elif fn == "Thumb":
+		var tc := clampf(lerpf(0.55 if _weapon_grip_mode else 0.14, 1.0, _grip_curl), 0.10, 1.0)
+		var t_base := 0.34 if ph == 1 else (0.38 if ph == 2 else 0.24)
+		ang = t_base * tc
+	elif fn == "Index":
+		var idx_floor := (0.36 if is_trooper else 0.82) if _weapon_grip_mode else 0.14
+		var ic := clampf(lerpf(idx_floor, 0.92, _trigger_curl), 0.10, 0.95)
+		var i_base := 0.82 if ph == 1 else (1.02 if ph == 2 else 0.72)
+		ang = i_base * ic
+	else:
+		var g_floor := 0.80 if _weapon_grip_mode else 0.14
+		var gc := clampf(lerpf(g_floor, 0.96, _grip_curl), 0.10, 0.98)
+		var g_base := 0.88 if ph == 1 else (1.06 if ph == 2 else 0.76)
+		ang = g_base * gc
+
+	var use_saber_ax := (eff_force == "saber_grip" or eff_force == "saber_two_hand_off") and fn == "Thumb"
+	return {
+		"ang": ang,
+		"spread": spread,
+		"axis_blend": 1.0 if use_saber_ax else 0.0,
+	}
+
+
+static func _finger_splay_angle(fn: String, mirror: float, scale_k: float) -> float:
+	match fn:
+		"Index":
+			return -0.075 * mirror * scale_k
+		"Ring":
+			return 0.065 * mirror * scale_k
+		"Pinky":
+			return 0.13 * mirror * scale_k
+		_:
+			return 0.0
+
+
+func _update_finger_targets(snap: bool) -> void:
 	if not is_instance_valid(_skeleton) or _finger_bones.is_empty():
 		return
 	var is_trooper := team_style == "trooper"
+	var mirror := -1.0 if hand_side == "left" else 1.0
+	for entry in _finger_bones:
+		var tgt := _compute_bone_target_pose(entry, is_trooper, mirror)
+		entry["target_ang"] = float(tgt["ang"])
+		entry["target_spread"] = float(tgt["spread"])
+		entry["target_axis_blend"] = float(tgt["axis_blend"])
+		if snap or not _finger_pose_initialized:
+			entry["cur_ang"] = entry["target_ang"]
+			entry["cur_spread"] = entry["target_spread"]
+			entry["cur_axis_blend"] = entry["target_axis_blend"]
+	_finger_pose_initialized = true
+	if snap:
+		_finger_dirty = (_force_pose_mode == "force_crush" and _crush_amount > 0.02)
+		_write_finger_poses_to_skeleton()
+	else:
+		_finger_dirty = true
+
+
+## Advances smooth exponential finger curl/spread/thumb blending (1.0 - exp(-FINGER_POSE_LERP_RATE * delta)).
+func step_finger_smoothing(delta: float) -> void:
+	if not is_instance_valid(_skeleton) or _finger_bones.is_empty():
+		return
+	var dt := clampf(delta, 0.0, 0.1)
+	if dt <= 0.00001:
+		return
+	var alpha := 1.0 - exp(-FINGER_POSE_LERP_RATE * dt)
+	var still_moving := (_force_pose_mode == "force_crush" and _crush_amount > 0.02)
+	for entry in _finger_bones:
+		var cur_a := float(entry["cur_ang"])
+		var tgt_a := float(entry["target_ang"])
+		var next_a := lerpf(cur_a, tgt_a, alpha)
+		if absf(tgt_a - next_a) < 0.0004:
+			next_a = tgt_a
+		else:
+			still_moving = true
+		entry["cur_ang"] = next_a
+
+		var cur_s := float(entry["cur_spread"])
+		var tgt_s := float(entry["target_spread"])
+		var next_s := lerpf(cur_s, tgt_s, alpha)
+		if absf(tgt_s - next_s) < 0.0004:
+			next_s = tgt_s
+		else:
+			still_moving = true
+		entry["cur_spread"] = next_s
+
+		var cur_b := float(entry["cur_axis_blend"])
+		var tgt_b := float(entry["target_axis_blend"])
+		var next_b := lerpf(cur_b, tgt_b, alpha)
+		if absf(tgt_b - next_b) < 0.001:
+			next_b = tgt_b
+		else:
+			still_moving = true
+		entry["cur_axis_blend"] = next_b
+
+	_finger_dirty = still_moving
+	_write_finger_poses_to_skeleton()
+
+
+func _write_finger_poses_to_skeleton() -> void:
+	if not is_instance_valid(_skeleton) or _finger_bones.is_empty():
+		return
+	var is_crush := _force_pose_mode == "force_crush"
+	var c_amt := clampf(maxf(_crush_amount, _trigger_curl * 0.65), 0.0, 1.0) if is_crush else 0.0
 	for entry in _finger_bones:
 		var fn := str(entry["finger"])
 		var ph := int(entry["phalanx"])
-		var ang := 0.0
-		if _force_pose_mode == "force_push_charge":
-			var splay := 0.06 if fn == "Thumb" else 0.08
-			ang = splay * (0.6 if ph == 1 else (0.8 if ph == 2 else 0.5))
-		elif _force_pose_mode == "force_grip":
-			var claw: float = 0.48 if fn == "Thumb" else (0.62 if ph == 1 else (0.82 if ph == 2 else 0.65))
-			ang = claw * lerpf(0.75, 1.0, _grip_curl)
-		elif _force_pose_mode == "force_crush":
-			# Articulated Synapse Telekinetic Crush: clenching fingers proportional to crush_amount (0..1)
-			# with high-frequency telekinetic tension tremble!
-			var c_amt: float = clampf(maxf(_crush_amount, _trigger_curl * 0.65), 0.0, 1.0)
+		var ang := float(entry["cur_ang"])
+		if is_crush and c_amt > 0.02:
 			var f_phase: float = 0.0
 			match fn:
 				"Thumb": f_phase = 0.4
@@ -482,114 +768,24 @@ func _apply_finger_curls() -> void:
 				"Middle": f_phase = 2.0
 				"Ring": f_phase = 2.9
 				_: f_phase = 3.7
-			var tremble: float = sin(_crush_tremble_t * (38.0 + f_phase * 3.5) + f_phase + float(ph) * 0.8) * 0.052 * c_amt
-			if fn == "Thumb":
-				var open_t: float = 0.42 if ph == 1 else (0.46 if ph == 2 else 0.30)
-				var fist_t: float = 0.96 if ph == 1 else (0.86 if ph == 2 else 0.66)
-				ang = lerpf(open_t, fist_t, c_amt) + tremble * 0.75
-			else:
-				var open_f: float = 0.56 if ph == 1 else (0.74 if ph == 2 else 0.54)
-				var fist_f: float = 1.32 if ph == 1 else (1.52 if ph == 2 else 1.12)
-				ang = lerpf(open_f, fist_f, c_amt) + tremble
-		elif _force_pose_mode == "cover_brace":
-			# Flat open palm firmly planted flush against Temple wall/crate cover surface.
-			if fn == "Thumb":
-				ang = 0.12 if ph == 1 else (0.08 if ph == 2 else 0.05)
-			else:
-				ang = 0.04 if ph == 1 else (0.06 if ph == 2 else 0.04)
-		elif _force_pose_mode == "physical_ready":
-			# Subtle poised semi-open ready hand when hovering a grabbable crate or enemy collar.
-			if fn == "Thumb":
-				ang = 0.30 if ph == 1 else (0.26 if ph == 2 else 0.18)
-			else:
-				ang = 0.42 if ph == 1 else (0.52 if ph == 2 else 0.36)
-		elif _force_pose_mode == "grenade_hold":
-			# Natural cupped palm wrapping an 8.5 cm spherical Thermal Detonator (thumb poised on top switch!)
-			if fn == "Thumb":
-				ang = 0.26 if ph == 1 else (0.34 if ph == 2 else 0.22)
-			else:
-				ang = 0.62 if ph == 1 else (0.74 if ph == 2 else 0.52)
-		elif _force_pose_mode == "physical_grab":
-			# Strong closed-fist / collar-grapple grip when directly holding a crate or Clone Trooper by hand
-			if fn == "Thumb":
-				ang = 0.78 if ph == 1 else (0.64 if ph == 2 else 0.42)
-			else:
-				ang = 1.04 if ph == 1 else (1.28 if ph == 2 else 0.86)
-		elif _force_pose_mode == "saber_grip" or _force_pose_mode == "saber_two_hand_off":
-			# Precision-calibrated 360 deg Star Wars lightsaber hilt wrap (r = 1.75 cm cylinder along +Y):
-			# All 4 fingers wrap tightly around the knurled sleeve (progressive cascade, ZERO air gap & ZERO poke-out!)
-			# Thumb wraps cleanly FORWARD & INWARD across the front of the index/middle knuckle!
-			var squeeze := lerpf(0.95, 1.04, _grip_curl)
-			if fn == "Thumb":
-				var t1 := 0.72 if _force_pose_mode == "saber_grip" else 0.68
-				var t2 := 0.54 if _force_pose_mode == "saber_grip" else 0.50
-				var t3 := 0.42 if _force_pose_mode == "saber_grip" else 0.38
-				ang = (t1 if ph == 1 else (t2 if ph == 2 else t3)) * squeeze
-			elif fn == "Index":
-				ang = (1.06 if ph == 1 else (1.28 if ph == 2 else 0.86)) * squeeze
-			elif fn == "Middle":
-				ang = (1.10 if ph == 1 else (1.32 if ph == 2 else 0.88)) * squeeze
-			elif fn == "Ring":
-				ang = (1.14 if ph == 1 else (1.34 if ph == 2 else 0.90)) * squeeze
-			else: # Pinky
-				ang = (1.18 if ph == 1 else (1.36 if ph == 2 else 0.92)) * squeeze
-		elif _fpv_pose_mode == "pistol_grip":
-			# Exact anatomical pistol/rifle grip calibrated to vr_hand_trooper_r.glb:
-			# - Thumb drops down onto upper grip web & wraps back flush against left side (zero poke-out!).
-			# - Index rests cleanly straight along the right frame/guard (trigger discipline), curving onto trigger when firing.
-			# - Middle/Ring/Pinky wrap tightly parallel around front & left grip face (~166 deg total).
-			if fn == "Thumb":
-				ang = (0.82 if ph == 1 else (0.56 if ph == 2 else 0.14)) * lerpf(0.90, 1.0, _grip_curl)
-			elif fn == "Index":
-				var trig_t := clampf(_trigger_curl, 0.0, 1.0)
-				var a1 := lerpf(-0.04, 0.14, trig_t)
-				var a2 := lerpf(0.14, 1.10, trig_t)
-				var a3 := lerpf(0.16, 0.90, trig_t)
-				ang = a1 if ph == 1 else (a2 if ph == 2 else a3)
-			elif fn == "Middle":
-				ang = (0.94 if ph == 1 else (1.24 if ph == 2 else 0.72)) * lerpf(0.88, 1.0, _grip_curl)
-			elif fn == "Ring":
-				ang = (0.98 if ph == 1 else (1.26 if ph == 2 else 0.74)) * lerpf(0.88, 1.0, _grip_curl)
-			else: # Pinky
-				ang = (1.02 if ph == 1 else (1.28 if ph == 2 else 0.76)) * lerpf(0.88, 1.0, _grip_curl)
-		elif _fpv_pose_mode == "forend_cradle":
-			# Natural open C-grip supporting the DC-15S handguard from beneath:
-			# Thumb rests gently along left handguard side; four fingers cup smoothly around underside & right flank.
-			if fn == "Thumb":
-				ang = 0.22 if ph == 1 else (0.18 if ph == 2 else 0.14)
-			elif fn == "Index":
-				ang = (0.64 if ph == 1 else (0.76 if ph == 2 else 0.50)) * lerpf(0.80, 1.0, _grip_curl)
-			elif fn == "Middle":
-				ang = (0.70 if ph == 1 else (0.82 if ph == 2 else 0.54)) * lerpf(0.80, 1.0, _grip_curl)
-			elif fn == "Ring":
-				ang = (0.74 if ph == 1 else (0.86 if ph == 2 else 0.58)) * lerpf(0.80, 1.0, _grip_curl)
-			else: # Pinky
-				ang = (0.78 if ph == 1 else (0.88 if ph == 2 else 0.60)) * lerpf(0.80, 1.0, _grip_curl)
-		elif _fpv_pose_mode == "vent_open":
-			# Relaxed slightly cupped hand during overheat vent hover / cooling slap.
-			var vc := lerpf(0.22, 0.60, _grip_curl)
-			if fn == "Thumb":
-				ang = (0.20 if ph == 1 else (0.22 if ph == 2 else 0.16)) * vc
-			else:
-				ang = (0.55 if ph == 1 else (0.68 if ph == 2 else 0.48)) * vc
-		elif fn == "Thumb":
-			var tc := clampf(lerpf(0.55 if _weapon_grip_mode else 0.14, 1.0, _grip_curl), 0.10, 1.0)
-			var t_base := 0.34 if ph == 1 else (0.38 if ph == 2 else 0.24)
-			ang = t_base * tc
-		elif fn == "Index":
-			var idx_floor := (0.36 if is_trooper else 0.82) if _weapon_grip_mode else 0.14
-			var ic := clampf(lerpf(idx_floor, 0.92, _trigger_curl), 0.10, 0.95)
-			var i_base := 0.82 if ph == 1 else (1.02 if ph == 2 else 0.72)
-			ang = i_base * ic
-		else:
-			var g_floor := 0.80 if _weapon_grip_mode else 0.14
-			var gc := clampf(lerpf(g_floor, 0.96, _grip_curl), 0.10, 0.98)
-			var g_base := 0.88 if ph == 1 else (1.06 if ph == 2 else 0.76)
-			ang = g_base * gc
+			var tremble := sin(_crush_tremble_t * (38.0 + f_phase * 3.5) + f_phase + float(ph) * 0.8) * 0.052 * c_amt
+			ang += tremble * (0.75 if fn == "Thumb" else 1.0)
 		var rest_q: Quaternion = entry["rest_q"]
-		var use_saber_ax := (_force_pose_mode == "saber_grip" or _force_pose_mode == "saber_two_hand_off") and fn == "Thumb"
-		var local_axis: Vector3 = entry["saber_axis"] if use_saber_ax else entry["local_axis"]
-		_skeleton.set_bone_pose_rotation(int(entry["idx"]), rest_q * Quaternion(local_axis, ang))
+		var axis_blend := clampf(float(entry["cur_axis_blend"]), 0.0, 1.0)
+		var base_ax: Vector3 = entry["local_axis"]
+		var saber_ax: Vector3 = entry["saber_axis"]
+		var blended_ax := base_ax.lerp(saber_ax, axis_blend)
+		var local_axis := blended_ax.normalized() if blended_ax.length_squared() > 0.0001 else base_ax
+		var q_rot := Quaternion(local_axis, ang)
+		var spread := float(entry["cur_spread"])
+		if absf(spread) > 0.0004:
+			var spread_ax: Vector3 = entry["local_spread_axis"]
+			q_rot = (Quaternion(spread_ax, spread) * q_rot).normalized()
+		_skeleton.set_bone_pose_rotation(int(entry["idx"]), (rest_q * q_rot).normalized())
+
+
+func _apply_finger_curls() -> void:
+	_update_finger_targets(_should_snap_hidden_setup())
 
 
 # ------------------------------------------------------------------------------

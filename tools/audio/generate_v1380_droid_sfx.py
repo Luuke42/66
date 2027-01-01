@@ -8,7 +8,7 @@ from pathlib import Path
 import wave
 import numpy as np
 
-AUDIO_DIR = Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio")
+AUDIO_DIR = Path(__import__("os").environ.get("ORDER66_AUDIO_OUT") or Path(r"C:\Users\roese\Documents\Modding\order66\assets\audio"))  # build_audio.py stages generator output via ORDER66_AUDIO_OUT
 SR = 44100
 
 

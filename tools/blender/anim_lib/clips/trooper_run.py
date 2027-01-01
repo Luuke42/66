@@ -18,11 +18,13 @@ from anim_lib.core import (
     UP,
     MixamoCache,
     RigInfo,
+    calibrate_stride_to_speed,
     damp_locomotion_bounce,
     ensure_exact_loop_seam,
     ground_mocap_stance_feet_ik,
     layer_upper_body_on_mocap,
     safe_norm,
+    smooth_clip_quats,
     v3,
 )
 
@@ -30,6 +32,7 @@ CLIP_NAME = "trooper_run"
 VARIANT = "trooper"
 
 TOTAL_FRAMES = 44  # 0.7333 s @ 60 FPS (matches TrooperController.RUN_SPEED = 3.75 m/s)
+TARGET_GROUND_SPEED_MPS = 3.92
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
@@ -40,6 +43,8 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         loop=True,
     )
     damp_locomotion_bounce(rig, mc, hip_bob_scale=0.50, max_double_air_z=0.040, loop=True)
+    ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.068)
+    calibrate_stride_to_speed(rig, mc, TARGET_GROUND_SPEED_MPS, loop=True)
     ground_mocap_stance_feet_ik(rig, mc, loop=True, contact_band=0.068)
 
     def _upper_fn(phase: float, _hp: Vector, _wr: Dict[str, Matrix]) -> dict:
@@ -77,5 +82,6 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         ground_mode="cycle_shift",
         loop=True,
     )
+    smooth_clip_quats(rig, frames, loop=True, strength=0.45, passes=2, bone_filter={"LeftFoot", "RightFoot"})
     ensure_exact_loop_seam(rig, frames)
-    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z, "ground_speed_mps": 3.85}
+    return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z}

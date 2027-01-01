@@ -24,7 +24,7 @@ import numpy as np
 
 SR = 44100
 REPO_ROOT = Path(__file__).resolve().parents[2]
-OUT_DIR = REPO_ROOT / "assets" / "audio"
+OUT_DIR = Path(__import__("os").environ.get("ORDER66_AUDIO_OUT") or REPO_ROOT / "assets" / "audio")  # build_audio.py stages generator output via ORDER66_AUDIO_OUT
 
 
 # ==============================================================================

@@ -2,7 +2,7 @@
 
 Clip: trooper_vault_low (trooper)
 AAA The Division 2 / Battlefront II Athletic One-Hand 1.0m Barrier Vault
-(56 frames / 0.9333 s @ 60 FPS, non-looping, apex_sec = 0.38 s):
+(v2.2.0: 30 frames / 0.50 s @ 60 FPS, non-looping, apex_sec = 0.217 s):
   - Replaces awkward twisted Vault Over Box.fbx (which flipped torso & clipped
     DC-15S into thighs!)
   - f00 -> f08: Athletic pre-vault spring-coil from exact trooper_low_ready_pose(),
@@ -124,8 +124,8 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         r_hand_grip=safe_norm(v3(0.22, -0.92, -0.32)),
         r_hand_palm=safe_norm(v3(0.94, 0.18, -0.28)),
         l_hand_pos=v3(0.16, -0.36, 1.14),
-        l_hand_grip=safe_norm(v3(0.16, -0.94, -0.30)),
-        l_hand_palm=safe_norm(v3(0.0, 0.28, 0.96)),
+        l_hand_grip=safe_norm(v3(-0.22, -0.92, -0.30)),
+        l_hand_palm=safe_norm(v3(-0.82, 0.35, -0.45)),
         r_elbow_pole=safe_norm(v3(-0.85, 0.30, -0.44)),
         l_elbow_pole=safe_norm(v3(0.78, 0.26, -0.56)),
         r_fingers="grip_rifle_r",
@@ -156,13 +156,14 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
     frames, min_z, footsteps = build_keyframed_clip(
         rig,
         [
+            # v2.2.0 re-pace: 30 frames / 0.50 s so ClimbVaultSystem (0.30..0.48 s) no longer squashes it 2.1x
             (0, ready, "linear", 0.0),
-            (8, p_plant, "smooth", 0.0),
-            (15, p_launch, "ease_out", 0.0),
-            (23, p_apex, "smooth", 0.0),
-            (33, p_descend, "ease_in", 0.0),
-            (42, p_land, "smooth", 0.0),
-            (56, ready, "smoother", 0.0),
+            (4, p_plant, "smooth", 0.0),
+            (8, p_launch, "ease_out", 0.0),
+            (13, p_apex, "smooth", 0.0),
+            (18, p_descend, "ease_in", 0.0),
+            (23, p_land, "smooth", 0.0),
+            (30, ready, "smoother", 0.0),
         ],
         loop=False,
         enable_robe=False,
@@ -170,7 +171,7 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
     )
     return frames, {
         "loop": False,
-        "apex_sec": 0.38,
+        "apex_sec": 0.217,
         "footsteps": footsteps or [0.12, 0.70],
         "min_z": min_z,
     }

@@ -148,6 +148,10 @@ const TELEPORT_SNAP_DIST := 1.8
 const WORLD_FLOOR_MASK := 1
 const SLEEVE_PENDULUM_LEN := 0.21
 const SLEEVE_MAX_LAG_M := 0.064
+const PANEL_EDGE_HALF_WIDTH_MID := 0.105
+const PANEL_EDGE_HALF_WIDTH_HEM := 0.145
+const KNEE_CAPSULE_RADIUS_MULT := 1.06
+const ROBE_WHOOSH_MIN_SPEED_MPS := 3.4
 
 var owner_body: Node3D = null
 var body_id: String = "male"
@@ -198,6 +202,9 @@ var _time: float = 0.0
 var _cloth_phase: float = 0.0
 var _hem_wetness: float = 0.0
 var _soot_amount: float = 0.0
+var _peak_panel_speed_mps: float = 0.0
+var _last_body_capsule_count: int = 0
+var _whoosh_trigger_count: int = 0
 var _max_deflection_deg: float = 0.0
 var _max_bend_mag: float = 0.0
 var _sleeve_lag_mag: float = 0.0
@@ -852,12 +859,12 @@ func _process_modification_with_delta(delta: float) -> void:
 					if dm2.length_squared() > 0.00001:
 						next_mid = head_world + dm2.normalized() * len_upper
 
-				# 3. Anatomical pelvis + thigh + shin directional capsule push-out
+				# 3. Anatomical pelvis + thigh + knee + shin directional capsule push-out WITH lateral edge sampling!
 				var pref_dir := (-hips_fwd * 0.88 + hips_left * (side_sign * 0.42)).normalized() if not is_front else (
 					(hips_left * (side_sign * 0.86) + hips_fwd * 0.48).normalized() if is_open_front else (hips_fwd * 0.88 + hips_left * (side_sign * 0.40)).normalized()
 				)
-				next_mid = _push_point_out_of_body(next_mid, body_capsules, 1.02, pref_dir)
-				next_hem = _push_point_out_of_body(next_hem, body_capsules, 1.08, pref_dir)
+				next_mid = _push_panel_with_edges_out_of_body(next_mid, hips_left, PANEL_EDGE_HALF_WIDTH_MID, body_capsules, 1.02, pref_dir)
+				next_hem = _push_panel_with_edges_out_of_body(next_hem, hips_left, PANEL_EDGE_HALF_WIDTH_HEM, body_capsules, 1.08, pref_dir)
 
 				# 4. Anatomical panel parting & rear/front clearance
 				var rel_m := next_mid - hips_world
@@ -928,14 +935,14 @@ func _process_modification_with_delta(delta: float) -> void:
 					lo_dir = up_dir
 			next_hem = next_mid + lo_dir * len_lower
 
-			# CRITICAL (v1.29.0): Re-project out of body capsules AFTER cone clamp so clamps NEVER push cloth back into legs!
+			# CRITICAL (v1.29.0 / v2.2.0): Re-project center + lateral panel edges out of body + knee capsules AFTER cone clamp!
 			var final_pref := (-hips_fwd * 0.88 + hips_left * (side_sign * 0.42)).normalized() if not is_front else (
 				(hips_left * (side_sign * 0.86) + hips_fwd * 0.48).normalized() if is_open_front else (hips_fwd * 0.88 + hips_left * (side_sign * 0.40)).normalized()
 			)
 			var pre_col_mid := next_mid
 			var pre_col_hem := next_hem
-			next_mid = _push_point_out_of_body(next_mid, body_capsules, 1.00, final_pref)
-			next_hem = _push_point_out_of_body(next_hem, body_capsules, 1.04, final_pref)
+			next_mid = _push_panel_with_edges_out_of_body(next_mid, hips_left, PANEL_EDGE_HALF_WIDTH_MID, body_capsules, 1.00, final_pref)
+			next_hem = _push_panel_with_edges_out_of_body(next_hem, hips_left, PANEL_EDGE_HALF_WIDTH_HEM, body_capsules, 1.04, final_pref)
 			if _eff_wall_active:
 				next_mid = _push_out_of_wall_plane(next_mid, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
 				next_hem = _push_out_of_wall_plane(next_hem, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
@@ -1074,6 +1081,24 @@ func _process_modification_with_delta(delta: float) -> void:
 	_max_deflection_deg = peak_defl
 	_max_bend_mag = peak_bend
 
+	# v2.2.0 A4: Measure peak robe panel velocity & trigger Phase 1C AudioManager.play_robe_whoosh on dynamic spikes!
+	var peak_panel_v := 0.0
+	var safe_inv_dt := 1.0 / maxf(dt, 0.004)
+	for p in _panels:
+		var h_cur: Vector3 = p["hem_pos"]
+		var h_prv: Vector3 = p["hem_prev"]
+		var v_hem := (h_cur - h_prv).length() * safe_inv_dt
+		if v_hem > peak_panel_v:
+			peak_panel_v = v_hem
+	_peak_panel_speed_mps = lerpf(_peak_panel_speed_mps, peak_panel_v, minf(1.0, dt * 16.0))
+	if peak_panel_v >= ROBE_WHOOSH_MIN_SPEED_MPS and owner_body != null and is_instance_valid(owner_body):
+		var whoosh_k := clampf((peak_panel_v - 3.0) / 8.5, 0.0, 1.0)
+		if whoosh_k >= 0.12:
+			_whoosh_trigger_count += 1
+			var am: Node = get_node_or_null("/root/AudioManager")
+			if am != null and am.has_method("play_robe_whoosh"):
+				am.call("play_robe_whoosh", hips_world, whoosh_k)
+
 	# Simulate wide Episode III outer-robe hanging bell-sleeves (2 lightweight world-space pendulums).
 	_step_sleeve_pendulums(skel, skel_xf, inv_skel_basis, wind_total, dt)
 	_update_shader_uniforms(skel, skel_xf, inv_skel_basis, hips_global, floor_y, dt)
@@ -1161,10 +1186,13 @@ func _snap_particles(skel: Skeleton3D, skel_xf: Transform3D) -> void:
 
 
 func _enforce_all_panels_clearance(body_capsules: Array[Dictionary], floor_y: float) -> void:
+	var skel_left := Vector3.RIGHT
+	if _skeleton != null and is_instance_valid(_skeleton) and _hips_idx >= 0:
+		skel_left = (_skeleton.global_transform.basis * _skeleton.get_bone_global_pose(_hips_idx).basis.x).normalized()
 	for i in _panels.size():
 		var p: Dictionary = _panels[i]
-		var mid: Vector3 = _push_point_out_of_body(p["mid_pos"], body_capsules, 1.00, Vector3.ZERO)
-		var hem: Vector3 = _push_point_out_of_body(p["hem_pos"], body_capsules, 1.04, Vector3.ZERO)
+		var mid: Vector3 = _push_panel_with_edges_out_of_body(p["mid_pos"], skel_left, PANEL_EDGE_HALF_WIDTH_MID, body_capsules, 1.00, Vector3.ZERO)
+		var hem: Vector3 = _push_panel_with_edges_out_of_body(p["hem_pos"], skel_left, PANEL_EDGE_HALF_WIDTH_HEM, body_capsules, 1.04, Vector3.ZERO)
 		if _eff_wall_active:
 			mid = _push_out_of_wall_plane(mid, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE)
 			hem = _push_out_of_wall_plane(hem, _eff_wall_pos, _eff_wall_normal, WALL_PLANE_CLEARANCE + 0.02)
@@ -1245,6 +1273,8 @@ func _gather_body_capsules(skel: Skeleton3D, skel_xf: Transform3D) -> Array[Dict
 	var thigh_r := float(_preset.get("thigh_r", THIGH_RADIUS))
 	var shin_r := float(_preset.get("shin_r", SHIN_RADIUS))
 	var pelvis_r := float(_preset.get("pelvis_r", PELVIS_RADIUS))
+	var knee_r := maxf(thigh_r, shin_r) * KNEE_CAPSULE_RADIUS_MULT
+	var hips_fwd_world := (skel_xf.basis * skel.get_bone_global_pose(_hips_idx).basis.z).normalized() if _hips_idx >= 0 else Vector3.FORWARD
 	if _hips_idx >= 0:
 		var hp := skel.get_bone_global_pose(_hips_idx).origin
 		var sp := skel.get_bone_global_pose(_spine_idx).origin if _spine_idx >= 0 else (hp + Vector3(0.0, 0.12, 0.0))
@@ -1259,10 +1289,18 @@ func _gather_body_capsules(skel: Skeleton3D, skel_xf: Transform3D) -> Array[Dict
 		out.append({"a": skel_xf * skel.get_bone_global_pose(l_up).origin, "b": skel_xf * skel.get_bone_global_pose(l_leg).origin, "r": thigh_r})
 	if l_leg >= 0 and l_foot >= 0:
 		out.append({"a": skel_xf * skel.get_bone_global_pose(l_leg).origin, "b": skel_xf * skel.get_bone_global_pose(l_foot).origin, "r": shin_r})
+	# v2.2.0 A4: Dedicated Left/Right Knee capsules preventing knee-poke during wide lunges, kicks & dodges!
+	if l_leg >= 0:
+		var lk_w := skel_xf * skel.get_bone_global_pose(l_leg).origin
+		out.append({"a": lk_w - Vector3.UP * 0.03 + hips_fwd_world * 0.025, "b": lk_w + Vector3.UP * 0.03 + hips_fwd_world * 0.025, "r": knee_r})
 	if r_up >= 0 and r_leg >= 0:
 		out.append({"a": skel_xf * skel.get_bone_global_pose(r_up).origin, "b": skel_xf * skel.get_bone_global_pose(r_leg).origin, "r": thigh_r})
 	if r_leg >= 0 and r_foot >= 0:
 		out.append({"a": skel_xf * skel.get_bone_global_pose(r_leg).origin, "b": skel_xf * skel.get_bone_global_pose(r_foot).origin, "r": shin_r})
+	if r_leg >= 0:
+		var rk_w := skel_xf * skel.get_bone_global_pose(r_leg).origin
+		out.append({"a": rk_w - Vector3.UP * 0.03 + hips_fwd_world * 0.025, "b": rk_w + Vector3.UP * 0.03 + hips_fwd_world * 0.025, "r": knee_r})
+	_last_body_capsule_count = out.size()
 	return out
 
 
@@ -1303,6 +1341,56 @@ static func _push_point_out_of_body(point: Vector3, capsules: Array[Dictionary],
 		for cap in capsules:
 			p = _push_out_of_capsule(p, cap["a"], cap["b"], float(cap["r"]) * r_scale, pref_dir)
 	return p
+
+
+## v2.2.0 A4: Lateral edge collision sampling per robe panel — tests center + left/right fabric edges
+## against body & knee capsules so wide lunges, kicks & dodges never clip thighs/knees through robe edges!
+static func _push_panel_with_edges_out_of_body(
+	center_pt: Vector3,
+	tangent_dir: Vector3,
+	half_width: float,
+	capsules: Array[Dictionary],
+	r_scale: float,
+	pref_dir: Vector3
+) -> Vector3:
+	var p := _push_point_out_of_body(center_pt, capsules, r_scale, pref_dir)
+	if half_width <= 0.005 or tangent_dir.length_squared() < 0.0001:
+		return p
+	var t_dir := tangent_dir.normalized()
+	var edge_off := t_dir * half_width
+	var left_pt := p + edge_off
+	var right_pt := p - edge_off
+	var left_out := _push_point_out_of_body(left_pt, capsules, r_scale * 0.94, pref_dir)
+	var right_out := _push_point_out_of_body(right_pt, capsules, r_scale * 0.94, pref_dir)
+	var corr_l := left_out - left_pt
+	var corr_r := right_out - right_pt
+	var edge_corr := Vector3.ZERO
+	if corr_l.length_squared() > 0.000001 and corr_r.length_squared() > 0.000001:
+		edge_corr = (corr_l + corr_r) * 0.65
+	elif corr_l.length_squared() > 0.000001:
+		edge_corr = corr_l * 0.85
+	elif corr_r.length_squared() > 0.000001:
+		edge_corr = corr_r * 0.85
+	if edge_corr.length_squared() > 0.000001:
+		p = _push_point_out_of_body(p + edge_corr, capsules, r_scale, pref_dir)
+	return p
+
+
+func get_collision_capsule_count() -> int:
+	return _last_body_capsule_count
+
+
+func has_edge_collision_sampling() -> bool:
+	return true
+
+
+func get_cloth_v220_telemetry() -> Dictionary:
+	return {
+		"capsule_count": _last_body_capsule_count,
+		"edge_sampling": true,
+		"peak_panel_speed_mps": _peak_panel_speed_mps,
+		"whoosh_trigger_count": _whoosh_trigger_count,
+	}
 
 
 static func _quat_from_to(from_v: Vector3, to_v: Vector3) -> Quaternion:

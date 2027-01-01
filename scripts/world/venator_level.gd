@@ -1144,7 +1144,11 @@ func _tick_venator_space_battle(delta: float, is_battle: bool) -> void:
 	if _space_hull_rumble_timer <= 0.0:
 		_space_hull_rumble_timer = _rng.randf_range(15.0, 24.0) * lerpf(1.0, 0.68, _venator_escalation)
 		if DisplayServer.get_name() != "headless":
-			AudioManager.play_2d("force_push_release", -20.5, 0.34)
+			# Dedicated capital-ship hull groan (no 0.34 infrasound pitch hack on force_push_release).
+			if AudioManager.has_sfx("venator_hull_groan"):
+				AudioManager.play_2d("venator_hull_groan", -17.0, _rng.randf_range(0.94, 1.04))
+			else:
+				AudioManager.play_2d("thermal_detonator_explode", -30.0, 0.88)
 			if is_instance_valid(_player_node):
 				var crig_raw: Variant = _player_node.get("camera_rig")
 				if is_instance_valid(crig_raw) and crig_raw.has_method("add_shake"):
@@ -1571,27 +1575,40 @@ func _setup_venator_reflection_probes(headless: bool) -> void:
 func _setup_ambient_audio() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var reactor_hum := AudioManager.create_looping_player_3d("force_grab_loop", _venator_root, -14.0, 12.0, 44.0)
+	# Dedicated reactor hum stem (AudioManager falls back to saber_hum_deep until imported); no 0.62 pitch hack.
+	var has_reactor := AudioManager.has_sfx("venator_reactor_hum")
+	var reactor_hum := AudioManager.create_looping_player_3d("venator_reactor_hum", _venator_root, -12.0, 12.0, 44.0)
 	if reactor_hum != null:
 		reactor_hum.position = Vector3(46.0, 4.5, 0.0)
-		reactor_hum.pitch_scale = 0.62
+		reactor_hum.pitch_scale = 1.0 if has_reactor else 0.9
 		reactor_hum.play()
-	var hull_hum := AudioManager.create_looping_player_2d("saber_hum_deep", self, -28.0)
-	if hull_hum != null:
-		hull_hum.pitch_scale = 0.54
-		hull_hum.play()
-		_ambient_players.append(hull_hum)
+	# Command Bridge stereo bed replaces the 0.54-pitched saber_hum_deep hull drone.
+	var bridge_bed: AudioStreamPlayer = null
+	if AudioManager.has_sfx("ambient_venator_bridge_stereo"):
+		bridge_bed = AudioManager.create_looping_player_2d("ambient_venator_bridge_stereo", self, -19.0)
+	else:
+		bridge_bed = AudioManager.create_looping_player_2d("saber_hum_deep", self, -30.0)
+		if bridge_bed != null:
+			bridge_bed.bus = "SFX_Loops"
+			bridge_bed.pitch_scale = 0.9
+	if bridge_bed != null:
+		var len_s := bridge_bed.stream.get_length() if bridge_bed.stream != null else 0.0
+		bridge_bed.play(_rng.randf_range(0.0, maxf(0.0, len_s - 0.05)))
+		_ambient_players.append(bridge_bed)
 
 
 func _setup_venator_acoustic_zones() -> void:
+	# v2.2.0: metallic Venator reverb (room 0.50 / damping 0.35 / 24 ms predelay) + tight early reflections.
+	if AudioManager != null and AudioManager.has_method("set_reverb_preset"):
+		AudioManager.set_reverb_preset("venator")
 	var zone_root := _get_or_create_node("AcousticZones", Node3D) as Node3D
 	if zone_root.get_child_count() > 0:
 		return
 	var specs := [
-		{"name": "AcousticZone_VenatorHangar",   "center": Vector3(0.0, 11.0, 0.0),    "size": Vector3(56.0, 24.0, 52.0), "bus": "SFX_Cathedral_Hall", "amount": 0.14, "uniformity": 0.05},
-		{"name": "AcousticZone_VenatorBridge",   "center": Vector3(0.0, 9.0, -45.0),   "size": Vector3(36.0, 14.0, 38.0), "bus": "SFX_Cloister",       "amount": 0.09, "uniformity": 0.04},
-		{"name": "AcousticZone_VenatorReactor",  "center": Vector3(46.0, 10.0, 0.0),   "size": Vector3(36.0, 22.0, 44.0), "bus": "SFX_Cathedral_Hall", "amount": 0.15, "uniformity": 0.06},
-		{"name": "AcousticZone_VenatorCorridor", "center": Vector3(-44.0, 5.0, -5.0),  "size": Vector3(44.0, 12.0, 58.0), "bus": "SFX_Cloister",       "amount": 0.11, "uniformity": 0.04},
+		{"name": "AcousticZone_VenatorHangar",   "center": Vector3(0.0, 11.0, 0.0),    "size": Vector3(56.0, 24.0, 52.0), "bus": "SFX_Cathedral_Hall", "amount": 0.28, "uniformity": 0.12},
+		{"name": "AcousticZone_VenatorBridge",   "center": Vector3(0.0, 9.0, -45.0),   "size": Vector3(36.0, 14.0, 38.0), "bus": "SFX_Cloister",       "amount": 0.24, "uniformity": 0.12},
+		{"name": "AcousticZone_VenatorReactor",  "center": Vector3(46.0, 10.0, 0.0),   "size": Vector3(36.0, 22.0, 44.0), "bus": "SFX_Cathedral_Hall", "amount": 0.30, "uniformity": 0.12},
+		{"name": "AcousticZone_VenatorCorridor", "center": Vector3(-44.0, 5.0, -5.0),  "size": Vector3(44.0, 12.0, 58.0), "bus": "SFX_Cloister",       "amount": 0.26, "uniformity": 0.12},
 	]
 	for spec in specs:
 		var area := Area3D.new()

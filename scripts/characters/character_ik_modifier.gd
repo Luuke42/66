@@ -30,8 +30,15 @@ const MAX_AIM_PITCH_RAD := 0.558  # 32 deg
 const MAX_LEAN_ROLL_RAD := 0.175  # 10 deg
 const MAX_LEAN_PITCH_RAD := 0.122 # 7 deg
 
-const TIP_STEP_THRESHOLD_RAD := 0.663 # ~38 deg before launching foot-shuffle step arc
-const TIP_STEP_DURATION := 0.26
+const TIP_STEP_THRESHOLD_RAD := 1.0471975 # 60 deg before triggering Turn-in-Place clip
+const TIP_STEP_DURATION := 0.4833
+const ORIENT_WARP_MAX_RAD := 0.7853982 # +/-45 deg procedural hips orientation warp
+const FOOT_LOCK_DURATION := 0.25 # 0.22..0.28 s stance foot pinning during stops/turns
+const FOOT_LOCK_MAX_DIST := 0.28
+const FOOT_LOCK_PLANT_HEIGHT := 0.14
+const FOOT_LOCK_RELEASE_HEIGHT := 0.19
+const CLASH_SHUDDER_FREQ_A := 7.3  # Strictly < 12 Hz (no 36 Hz Nyquist aliasing at 60 Hz physics!)
+const CLASH_SHUDDER_FREQ_B := 11.1 # Strictly < 12 Hz organic secondary harmonic
 const WALL_RUN_BANK_RAD := 0.314159 # 18 deg lateral body bank away from wall normal
 const SUPPRESSION_HUNCH_THRESHOLD := 20.0
 const SIGNAL_RIFLE_CLEAR_MIN_DIST := 0.38 # Exceeds DC15S_TWO_HAND_MAX_DIST (0.34 m) to prevent rifle-twist glitches
@@ -85,6 +92,26 @@ var _tip_step_t: float = 0.0
 var _tip_step_active: bool = false
 var _tip_step_right: bool = true
 var _tip_step_count: int = 0
+var _tip_clip_active: bool = false
+var _last_turn_in_place_clip: String = ""
+
+# v2.2.0 A2 — Procedural Orientation Warping (+/-45 deg hips/legs + spine counter-rotation) & Foot-Locking
+var _target_orient_warp_yaw: float = 0.0
+var _cur_orient_warp_yaw: float = 0.0
+var _foot_lock_l_active: bool = false
+var _foot_lock_l_pos_world: Vector3 = Vector3.ZERO
+var _foot_lock_l_timer: float = 0.0
+var _foot_lock_l_weight: float = 0.0
+var _foot_lock_r_active: bool = false
+var _foot_lock_r_pos_world: Vector3 = Vector3.ZERO
+var _foot_lock_r_timer: float = 0.0
+var _foot_lock_r_weight: float = 0.0
+var _foot_lock_engagements: int = 0
+var _hit_react_ref: HitReactionModifier = null
+var _hit_react_resolved: bool = false
+var _pending_bone_deltas: Dictionary = {}
+var _topo_upper_bones: PackedInt32Array = PackedInt32Array()
+var _last_flush_call_count: int = 0
 
 # v1.30.0 A3 — Organic Chest/Shoulder Breathing
 var _breath_phase: float = 0.0
@@ -98,6 +125,8 @@ var _cur_saber_form_weight: float = 0.0
 var _clash_lockup_ratio: float = 0.0
 var _cur_clash_weight: float = 0.0
 var _clash_tremor_time: float = 0.0
+var _clash_contact_world: Vector3 = Vector3.ZERO
+var _has_clash_contact: bool = false
 
 # v1.31.0 N1 — Contextual Environment & Hand-IK (Wall-Touch, Cover Shoulder-Brace, 3-Point Hard-Landing Plant)
 var _wall_probe_accum: float = 0.0
@@ -256,15 +285,26 @@ func update_locomotion_dynamics(
 		_dyn_mode = "air" if not grounded else "suppressed"
 		_tip_anchor_yaw = body_yaw
 		_tip_step_active = false
+		_tip_clip_active = false
 		_tip_step_t = 0.0
 		_tip_hips_counter_yaw = lerpf(_tip_hips_counter_yaw, 0.0, minf(1.0, dt * 12.0))
-	elif hs > 0.35:
+		_target_orient_warp_yaw = 0.0
+	elif hs > 0.25:
 		_tip_anchor_yaw = body_yaw
 		_tip_step_active = false
+		_tip_clip_active = false
 		_tip_step_t = 0.0
 		_tip_hips_counter_yaw = lerpf(_tip_hips_counter_yaw, 0.0, minf(1.0, dt * 14.0))
 		var vel_dir := h_vel / hs
 		var oppose := vel_dir.dot(fwd)
+		# v2.2.0 A2: Procedural Orientation Warping (+/-45 deg hips/legs aligned to velocity, spine counter-rotated)
+		var fwd_v := h_vel.dot(fwd)
+		var left_v := h_vel.dot(-right)
+		var raw_warp := atan2(left_v, maxf(fwd_v, 0.08)) if fwd_v >= -0.15 else atan2(-left_v, maxf(-fwd_v, 0.08))
+		var warp_fade := clampf((hs - 0.30) / 0.85, 0.0, 1.0)
+		if _cur_cover_brace_weight > 0.20 or _cur_cover_peek_blend > 0.20 or _cur_wall_run_weight > 0.10:
+			warp_fade = 0.0
+		_target_orient_warp_yaw = clampf(raw_warp, -ORIENT_WARP_MAX_RAD, ORIENT_WARP_MAX_RAD) * warp_fade
 		if hs > 2.0 and oppose < -0.22:
 			# 180 deg athletic cut-pivot banking!
 			target_pivot = clampf((-oppose - 0.22) / 0.78, 0.0, 1.0)
@@ -281,7 +321,8 @@ func update_locomotion_dynamics(
 		else:
 			_dyn_mode = "cruise"
 	else:
-		# Stationary: detect braking settle tail OR Turn-in-Place foot shuffle choreography
+		# Stationary (speed < 0.25 m/s): detect braking settle tail OR Turn-in-Place (>= 60 deg yaw delta)
+		_target_orient_warp_yaw = 0.0
 		if prev_hs > 1.2:
 			target_stop = clampf(prev_hs / 5.5, 0.25, 1.0)
 			_dyn_mode = "stop"
@@ -295,6 +336,7 @@ func update_locomotion_dynamics(
 				_dyn_mode = "turn_in_place"
 				if smooth_u >= 1.0:
 					_tip_step_active = false
+					_tip_clip_active = false
 					_tip_step_t = 0.0
 					_tip_anchor_yaw = body_yaw
 			else:
@@ -304,6 +346,7 @@ func update_locomotion_dynamics(
 					_tip_step_right = yaw_diff < 0.0
 					_tip_step_count += 1
 					_dyn_mode = "turn_in_place"
+					_tip_clip_active = _trigger_turn_in_place_clip(_tip_step_right)
 				else:
 					_tip_hips_counter_yaw = lerpf(_tip_hips_counter_yaw, clampf(-yaw_diff, -0.58, 0.58), minf(1.0, dt * 10.0))
 					_dyn_mode = "turn_in_place" if absf(yaw_diff) > 0.12 else "idle"
@@ -311,6 +354,19 @@ func update_locomotion_dynamics(
 	_dyn_start_lean = lerpf(_dyn_start_lean, target_start, minf(1.0, dt * (12.0 if target_start > _dyn_start_lean else 6.5)))
 	_dyn_stop_brace = lerpf(_dyn_stop_brace, target_stop, minf(1.0, dt * (13.0 if target_stop > _dyn_stop_brace else 5.5)))
 	_dyn_pivot_weight = lerpf(_dyn_pivot_weight, target_pivot, minf(1.0, dt * (14.0 if target_pivot > _dyn_pivot_weight else 6.0)))
+
+
+func _trigger_turn_in_place_clip(turn_right: bool) -> bool:
+	if owner_body == null or not is_instance_valid(owner_body):
+		return false
+	var team_v: Variant = owner_body.get("team")
+	if not (team_v is String) or String(team_v).is_empty():
+		return false
+	var clip_name := "%s_turn_90_%s" % [String(team_v), "r" if turn_right else "l"]
+	_last_turn_in_place_clip = clip_name
+	if owner_body.has_method("play_turn_in_place"):
+		return owner_body.call("play_turn_in_place", clip_name) == true
+	return false
 
 
 ## v1.30.0 A4: Maps canon Jedi blade color to Lightsaber Form ("soresu", "djem_so", "ataru", "niman").
@@ -325,11 +381,13 @@ static func resolve_lightsaber_form(blade_color_id: String) -> String:
 	return "soresu"
 
 
-## v1.30.0 A4: Sets active Jedi Lightsaber Form stance & blade Clash-Lockup struggle intensity.
-func update_jedi_combat_pose(form_id: String, form_weight: float, clash_lockup_ratio: float) -> void:
+## v1.30.0 A4 / v2.2.0 A3: Sets active Jedi Lightsaber Form stance, Clash-Lockup intensity & world contact point.
+func update_jedi_combat_pose(form_id: String, form_weight: float, clash_lockup_ratio: float, clash_contact_world: Vector3 = Vector3.ZERO) -> void:
 	_saber_form = form_id
 	_saber_form_weight = clampf(form_weight, 0.0, 1.0)
 	_clash_lockup_ratio = clampf(clash_lockup_ratio, 0.0, 1.0)
+	_clash_contact_world = clash_contact_world
+	_has_clash_contact = clash_contact_world.length_squared() > 0.0001
 
 
 ## v1.31.0 N1: Clone cover shoulder-brace lean (backward-compatible entrypoint).
@@ -561,8 +619,33 @@ func get_locomotion_dynamics_state() -> Dictionary:
 		"pivot_weight": _dyn_pivot_weight,
 		"turn_in_place_step": _tip_step_active,
 		"turn_in_place_count": _tip_step_count,
+		"turn_in_place_clip": _last_turn_in_place_clip,
 		"hips_counter_yaw_deg": rad_to_deg(_tip_hips_counter_yaw),
+		"orientation_warp_deg": rad_to_deg(_cur_orient_warp_yaw),
 		"breath_rate_hz": _breath_rate_hz,
+	}
+
+
+func get_orientation_warp_deg() -> float:
+	return rad_to_deg(_cur_orient_warp_yaw)
+
+
+func get_foot_lock_state() -> Dictionary:
+	return {
+		"left_active": _foot_lock_l_active,
+		"left_weight": _foot_lock_l_weight,
+		"right_active": _foot_lock_r_active,
+		"right_weight": _foot_lock_r_weight,
+		"engagements": _foot_lock_engagements,
+	}
+
+
+func get_ik_perf_telemetry() -> Dictionary:
+	return {
+		"last_flush_calls": _last_flush_call_count,
+		"clash_shudder_hz_a": CLASH_SHUDDER_FREQ_A,
+		"clash_shudder_hz_b": CLASH_SHUDDER_FREQ_B,
+		"uses_analytical_2bone_ik": true,
 	}
 
 
@@ -571,6 +654,7 @@ func get_jedi_combat_pose_state() -> Dictionary:
 		"form": _saber_form,
 		"form_weight": _cur_saber_form_weight,
 		"clash_weight": _cur_clash_weight,
+		"has_clash_contact": _has_clash_contact,
 	}
 
 
@@ -611,6 +695,18 @@ func _cache_bones(skel: Skeleton3D) -> void:
 		var rf := skel.get_bone_global_rest(_r_foot_idx).origin
 		_r_thigh_len = maxf(ru.distance_to(rl), 0.25)
 		_r_shin_len = maxf(rl.distance_to(rf), 0.25)
+	# Pre-order topological list for single-pass batched upper-body & stance rotation flush
+	var ordered := PackedInt32Array()
+	for bi in [
+		_hips_idx, _spine_idx, _spine1_idx, _spine2_idx, _neck_idx, _head_idx,
+		_l_shoulder_idx, _l_arm_idx, _l_forearm_idx, _l_hand_idx,
+		_r_shoulder_idx, _r_arm_idx, _r_forearm_idx, _r_hand_idx,
+		_l_upleg_idx, _l_leg_idx, _l_foot_idx,
+		_r_upleg_idx, _r_leg_idx, _r_foot_idx,
+	]:
+		if bi >= 0 and not ordered.has(bi):
+			ordered.append(bi)
+	_topo_upper_bones = ordered
 
 
 func _sync_owner_tactical_state() -> void:
@@ -742,8 +838,11 @@ func _process_modification_with_delta(delta: float) -> void:
 	_cur_lean_pitch = lerpf(_cur_lean_pitch, desired_lpitch, k_med)
 	_cur_saber_form_weight = lerpf(_cur_saber_form_weight, 0.0 if _suppressed else _saber_form_weight, k_med)
 	_cur_clash_weight = lerpf(_cur_clash_weight, _clash_lockup_ratio, minf(1.0, dt * 18.0) if dt > 0.0 else 1.0)
+	_cur_orient_warp_yaw = lerpf(_cur_orient_warp_yaw, 0.0 if _suppressed else _target_orient_warp_yaw, k_med)
+	_pending_bone_deltas.clear()
+	_last_flush_call_count = 0
 
-	# 1. Analytical 2-Bone Foot-IK (World Layer 1 + PhysicsProp Layer 4) with cached ray & LOD0 AI 30 Hz throttle
+	# 1. Analytical 2-Bone Foot-IK (World Layer 1 + PhysicsProp Layer 4) with Foot-Locking & Catch-Step
 	var foot_active := foot_ik_enabled and not _suppressed and _is_grounded and lod_tier == 0 and owner_body != null and is_instance_valid(owner_body)
 	var target_l_y := 0.0
 	var target_r_y := 0.0
@@ -806,7 +905,8 @@ func _process_modification_with_delta(delta: float) -> void:
 	var target_hips_drop := clampf(minf(minf(_cur_foot_l_y, _cur_foot_r_y), 0.0) + (dyn_hips_dip if allow_hips_drop else 0.0), -MAX_HIPS_DROP, 0.0)
 	_cur_hips_drop = lerpf(_cur_hips_drop, target_hips_drop, k_fast)
 
-	# Apply Hips vertical settle + A2 Turn-in-Place hips counter-twist
+	# Pass A: Apply Hips vertical drop + Orientation Warping yaw + Turn-in-Place hips yaw, then flush Hips ONCE for 2-Bone Foot-IK!
+	var hips_dirty := false
 	if _hips_idx >= 0:
 		if absf(_cur_hips_drop) > 0.002:
 			var h_pos := skel.get_bone_pose_position(_hips_idx)
@@ -816,52 +916,99 @@ func _process_modification_with_delta(delta: float) -> void:
 			if hips_parent >= 0:
 				local_off = skel.get_bone_global_pose(hips_parent).basis.orthonormalized().transposed() * skel_off
 			skel.set_bone_pose_position(_hips_idx, h_pos + local_off)
-			skel.force_update_bone_child_transform(_hips_idx)
+			hips_dirty = true
+		var hips_yaw_total := 0.0
 		if not _suppressed and absf(_tip_hips_counter_yaw) > 0.015:
-			_apply_skel_space_delta_rot(skel, _hips_idx, _euler_to_quat(Vector3(0.0, _tip_hips_counter_yaw * 0.65, 0.0)))
+			hips_yaw_total += _tip_hips_counter_yaw * 0.65
+		if not _suppressed and absf(_cur_orient_warp_yaw) > 0.005:
+			hips_yaw_total += _cur_orient_warp_yaw
+		if absf(hips_yaw_total) > 0.004:
+			_apply_single_bone_delta_no_flush(skel, _hips_idx, _euler_to_quat(Vector3(0.0, hips_yaw_total, 0.0)))
+			hips_dirty = true
+		if hips_dirty:
+			skel.force_update_bone_child_transform(_hips_idx)
+			_last_flush_call_count += 1
 
-	# Apply 2-bone analytical knee bend for Foot-IK + A2 Turn-in-Place foot-shuffle lift arc + Clash knee brace!
-	var step_arc := sin(clampf(_tip_step_t, 0.0, 1.0) * PI) * 0.115 if (_tip_step_active and not _suppressed) else 0.0
-	var lift_l := clampf(_cur_foot_l_y - _cur_hips_drop + (step_arc if not _tip_step_right else 0.0), 0.0, MAX_FOOT_LIFT)
-	var lift_r := clampf(_cur_foot_r_y - _cur_hips_drop + (step_arc if _tip_step_right else 0.0), 0.0, MAX_FOOT_LIFT)
-	if lift_l > 0.008 and _l_upleg_idx >= 0 and _l_leg_idx >= 0:
-		_apply_two_bone_leg_lift(skel, _l_upleg_idx, _l_leg_idx, _l_foot_idx, _l_thigh_len, _l_shin_len, lift_l, _cur_foot_l_normal)
+	# Foot-Locking (0.22..0.28 s world-space pinning) + HitReactionModifier Procedural Catch-Step offset!
+	var lock_off_l := _update_foot_lock(skel, _l_foot_idx, true, foot_active, dt)
+	var lock_off_r := _update_foot_lock(skel, _r_foot_idx, false, foot_active, dt)
+	var catch_off_l := Vector3.ZERO
+	var catch_off_r := Vector3.ZERO
+	var catch_lift_l := 0.0
+	var catch_lift_r := 0.0
+	var hrm := _resolve_hit_reaction_modifier()
+	if hrm != null and hrm.has_method("get_catch_step_state"):
+		var cs: Dictionary = hrm.call("get_catch_step_state")
+		if bool(cs.get("active", false)):
+			var cs_world: Vector3 = cs.get("offset_world", Vector3.ZERO) as Vector3
+			var cs_skel := skel.global_basis.orthonormalized().transposed() * cs_world
+			cs_skel.y = 0.0
+			var cs_lift := float(cs.get("lift_y", 0.0))
+			if int(cs.get("foot_side", 1)) >= 0:
+				catch_off_l = cs_skel
+				catch_lift_l = cs_lift
+			else:
+				catch_off_r = cs_skel
+				catch_lift_r = cs_lift
+
+	# True 3D Analytical 2-Bone Foot-IK (hip->knee->ankle plane using animation knee pole; zero Euler-X sideways bend!)
+	# Old 0.115 m procedural pivot arc is disabled when real turn_90_l/r clips are active!
+	var has_turn_clip: bool = _tip_clip_active or (owner_body != null and is_instance_valid(owner_body) and owner_body.has_method("has_anim") and bool(owner_body.call("has_anim", "%s_turn_90_l" % str(owner_body.get("team")))))
+	var step_arc := sin(clampf(_tip_step_t, 0.0, 1.0) * PI) * 0.115 if (_tip_step_active and not _suppressed and not has_turn_clip) else 0.0
+	var lift_l := clampf(_cur_foot_l_y - _cur_hips_drop + (step_arc if not _tip_step_right else 0.0) + catch_lift_l, 0.0, MAX_FOOT_LIFT)
+	var lift_r := clampf(_cur_foot_r_y - _cur_hips_drop + (step_arc if _tip_step_right else 0.0) + catch_lift_r, 0.0, MAX_FOOT_LIFT)
+	var horiz_l := lock_off_l + catch_off_l
+	var horiz_r := lock_off_r + catch_off_r
+	if (lift_l > 0.008 or horiz_l.length_squared() > 0.00004) and _l_upleg_idx >= 0 and _l_leg_idx >= 0 and _l_foot_idx >= 0:
+		var foot_l_anim := skel.get_bone_global_pose(_l_foot_idx).origin
+		var target_l := foot_l_anim + Vector3(horiz_l.x, lift_l, horiz_l.z)
+		_solve_two_bone_leg_ik(skel, _l_upleg_idx, _l_leg_idx, _l_foot_idx, _l_thigh_len, _l_shin_len, target_l, _cur_foot_l_normal, foot_active)
 	elif foot_active and _l_foot_idx >= 0 and _cur_foot_l_normal.dot(Vector3.UP) < 0.996:
-		_apply_ankle_slope_tilt(skel, _l_foot_idx, _cur_foot_l_normal)
+		_queue_bone_delta(_l_foot_idx, _compute_ankle_slope_quat(skel, _cur_foot_l_normal))
 
-	if lift_r > 0.008 and _r_upleg_idx >= 0 and _r_leg_idx >= 0:
-		_apply_two_bone_leg_lift(skel, _r_upleg_idx, _r_leg_idx, _r_foot_idx, _r_thigh_len, _r_shin_len, lift_r, _cur_foot_r_normal)
+	if (lift_r > 0.008 or horiz_r.length_squared() > 0.00004) and _r_upleg_idx >= 0 and _r_leg_idx >= 0 and _r_foot_idx >= 0:
+		var foot_r_anim := skel.get_bone_global_pose(_r_foot_idx).origin
+		var target_r := foot_r_anim + Vector3(horiz_r.x, lift_r, horiz_r.z)
+		_solve_two_bone_leg_ik(skel, _r_upleg_idx, _r_leg_idx, _r_foot_idx, _r_thigh_len, _r_shin_len, target_r, _cur_foot_r_normal, foot_active)
 	elif foot_active and _r_foot_idx >= 0 and _cur_foot_r_normal.dot(Vector3.UP) < 0.996:
-		_apply_ankle_slope_tilt(skel, _r_foot_idx, _cur_foot_r_normal)
+		_queue_bone_delta(_r_foot_idx, _compute_ankle_slope_quat(skel, _cur_foot_r_normal))
+
+	# Pass B: Accumulate ALL upper-body / torso / head / arm deltas into _pending_bone_deltas and flush ONCE!
+	# Counter-rotate Spine/Spine1/Spine2 against Hips Orientation Warping so chest & weapon stay dead-forward!
+	if not _suppressed and absf(_cur_orient_warp_yaw) > 0.005:
+		var counter := -_cur_orient_warp_yaw
+		if _spine_idx >= 0:
+			_queue_bone_delta(_spine_idx, _euler_to_quat(Vector3(0.0, counter * 0.34, 0.0)))
+		if _spine1_idx >= 0:
+			_queue_bone_delta(_spine1_idx, _euler_to_quat(Vector3(0.0, counter * 0.36, 0.0)))
+		if _spine2_idx >= 0:
+			_queue_bone_delta(_spine2_idx, _euler_to_quat(Vector3(0.0, counter * 0.30, 0.0)))
 
 	# 2. Athletic lean (Spine + Spine1), pivot twist & upper-body aim pitch (Spine1 + Spine2)
 	var pivot_yaw := _dyn_pivot_weight * _dyn_pivot_sign * 0.24
 	if absf(_cur_lean_roll) > 0.002 or absf(_cur_lean_pitch) > 0.002 or absf(pivot_yaw) > 0.003:
 		if _spine_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.45, pivot_yaw * 0.45, _cur_lean_roll * 0.45)))
+			_queue_bone_delta(_spine_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.45, pivot_yaw * 0.45, _cur_lean_roll * 0.45)))
 		if _spine1_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.55, pivot_yaw * 0.55, _cur_lean_roll * 0.55)))
+			_queue_bone_delta(_spine1_idx, _euler_to_quat(Vector3(_cur_lean_pitch * 0.55, pivot_yaw * 0.55, _cur_lean_roll * 0.55)))
 
 	if absf(_cur_aim_pitch) > 0.003:
 		if _spine1_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.35, 0.0, 0.0)))
+			_queue_bone_delta(_spine1_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.35, 0.0, 0.0)))
 		if _spine2_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.65, 0.0, 0.0)))
+			_queue_bone_delta(_spine2_idx, _euler_to_quat(Vector3(_cur_aim_pitch * 0.65, 0.0, 0.0)))
 
 	# 3. Subtle Natural Chest & Shoulder Breathing (amplified when wounded < 25% HP or under suppression!)
 	if not _suppressed and lod_tier == 0:
 		var breath_s := sin(_breath_phase) * lerpf(0.014, 0.026, _breath_intensity) * (1.0 + 0.42 * _cur_wounded_weight + 0.22 * _cur_suppression_weight)
 		if _spine1_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(-breath_s * 0.65, 0.0, 0.0)))
+			_queue_bone_delta(_spine1_idx, _euler_to_quat(Vector3(-breath_s * 0.65, 0.0, 0.0)))
 		if _l_shoulder_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, breath_s * 0.85)))
+			_queue_bone_delta(_l_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, breath_s * 0.85)))
 		if _r_shoulder_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -breath_s * 0.85)))
+			_queue_bone_delta(_r_shoulder_idx, _euler_to_quat(Vector3(0.0, 0.0, -breath_s * 0.85)))
 
-	# 4. Combat, Traversal & Tactical IK Layers:
-	#    Wounded Guard, Division Cover Brace/Peek/Suppression Hunch, Lightsaber Form & Coherent Clash Lockup,
-	#    Parry Clash Stance, Precision Evade Slip, Aerial Plunge Slam, Jedi Wall-Run Bank, Hard-Landing Plant,
-	#    Bilateral Wall-Touch, Holster/Draw Reach, Flourishes, Weapon Swap Reach, 8 Squad Hand-Signals & Directional Deflect!
+	# 4. Combat, Traversal & Tactical IK Layers
 	if _cur_wounded_weight > 0.02 and not _suppressed:
 		_apply_wounded_stance(skel, _cur_wounded_weight)
 	if _cur_cover_brace_weight > 0.02 and not _suppressed:
@@ -904,11 +1051,16 @@ func _process_modification_with_delta(delta: float) -> void:
 	var tot_yaw := clampf(_cur_look_yaw + tip_counter_lead, -MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD)
 	if absf(tot_yaw) > 0.003 or absf(_cur_look_pitch) > 0.003:
 		if _spine2_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.18, tot_yaw * 0.20, 0.0)))
+			_queue_bone_delta(_spine2_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.18, tot_yaw * 0.20, 0.0)))
 		if _neck_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _neck_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.32, tot_yaw * 0.32, 0.0)))
+			_queue_bone_delta(_neck_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.32, tot_yaw * 0.32, 0.0)))
 		if _head_idx >= 0:
-			_apply_skel_space_delta_rot(skel, _head_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.50, tot_yaw * 0.48, 0.0)))
+			_queue_bone_delta(_head_idx, _euler_to_quat(Vector3(_cur_look_pitch * 0.50, tot_yaw * 0.48, 0.0)))
+
+	# Single batched topological rotation flush for all queued upper-body / stance deltas!
+	_flush_batched_rotations(skel)
+	if _squad_signal_t > 0.0 and not _suppressed:
+		_enforce_squad_signal_rifle_clearance(skel)
 
 
 func _apply_lightsaber_form_stance(skel: Skeleton3D, form: String, w: float) -> void:
@@ -942,35 +1094,50 @@ func _apply_lightsaber_form_stance(skel: Skeleton3D, form: String, w: float) -> 
 
 
 func _apply_clash_lockup_pose(skel: Skeleton3D, w: float) -> void:
-	# Coherent two-handed lightsaber blade-lock struggle driven strictly through Spine/Spine1/Spine2
-	# with IN-PHASE 18 Hz plasma tremor (zero opposing LeftArm/RightArm sign drift so both hands stay
-	# rock-solid on the hilt!), paired with the symmetric -0.08 m Hips drop & wide athletic knee brace!
-	var tremor_18 := sin(_clash_tremor_time * 18.0 * TAU) * 0.026 * w
-	var tremor_harm := cos(_clash_tremor_time * 36.0 * TAU) * 0.010 * w
-	var struggle_surge := sin(_clash_tremor_time * 3.8 * TAU) * 0.035 * w
+	# v2.2.0 A3: Coherent two-handed lightsaber blade-lock struggle driven strictly through Spine/Spine1/Spine2
+	# with organic multi-frequency shudder strictly < 12 Hz (7.3 Hz + 11.1 Hz, ZERO 36 Hz Nyquist aliasing!),
+	# plus coherent contact-point hand/chest steering so opposing blades stay physically locked together!
+	var tremor_a := sin(_clash_tremor_time * CLASH_SHUDDER_FREQ_A * TAU) * 0.024 * w
+	var tremor_b := cos(_clash_tremor_time * CLASH_SHUDDER_FREQ_B * TAU + 0.65) * 0.013 * w
+	var struggle_surge := sin(_clash_tremor_time * 3.8 * TAU) * 0.032 * w
+	var steer_pitch := 0.0
+	var steer_yaw := 0.0
+	if _has_clash_contact and _spine2_idx >= 0 and skel.is_inside_tree():
+		var chest_world := skel.global_transform * skel.get_bone_global_pose(_spine2_idx).origin
+		var to_c := _clash_contact_world - chest_world
+		if to_c.length_squared() > 0.0025:
+			var loc_c := (skel.global_basis.orthonormalized().transposed() * to_c).normalized()
+			steer_yaw = clampf(atan2(loc_c.x, maxf(loc_c.z, 0.15)), -0.34, 0.34) * w
+			steer_pitch = clampf(-asin(clampf(loc_c.y, -0.55, 0.55)) * 0.65, -0.28, 0.28) * w
 	if _spine_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine_idx, _euler_to_quat(Vector3(
-			0.11 * w + struggle_surge * 0.45 + tremor_18 * 0.30,
-			-0.08 * w,
-			tremor_18 * 0.35 + tremor_harm * 0.20
+		_queue_bone_delta(_spine_idx, _euler_to_quat(Vector3(
+			0.11 * w + struggle_surge * 0.45 + tremor_a * 0.30,
+			-0.08 * w + steer_yaw * 0.25,
+			tremor_a * 0.32 + tremor_b * 0.20
 		)))
 	if _spine1_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine1_idx, _euler_to_quat(Vector3(
-			0.13 * w + struggle_surge * 0.55 + tremor_18 * 0.45,
-			-0.10 * w + tremor_harm * 0.30,
-			tremor_18 * 0.45 + tremor_harm * 0.25
+		_queue_bone_delta(_spine1_idx, _euler_to_quat(Vector3(
+			0.13 * w + struggle_surge * 0.55 + tremor_a * 0.45 + steer_pitch * 0.40,
+			-0.10 * w + tremor_b * 0.28 + steer_yaw * 0.35,
+			tremor_a * 0.42 + tremor_b * 0.25
 		)))
 	if _spine2_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _spine2_idx, _euler_to_quat(Vector3(
-			0.09 * w + tremor_18 * 0.65,
-			0.12 * w + tremor_18 * 0.35,
-			tremor_18 * 0.55 + tremor_harm * 0.35
+		_queue_bone_delta(_spine2_idx, _euler_to_quat(Vector3(
+			0.09 * w + tremor_a * 0.60 + steer_pitch * 0.60,
+			0.12 * w + tremor_a * 0.32 + steer_yaw * 0.40,
+			tremor_a * 0.50 + tremor_b * 0.32
 		)))
+	# Symmetric shoulder alignment toward the physical blade clash intersection (preserves two-hand grip!)
+	if _has_clash_contact:
+		if _l_shoulder_idx >= 0:
+			_queue_bone_delta(_l_shoulder_idx, _euler_to_quat(Vector3(steer_pitch * 0.35, steer_yaw * 0.25, 0.0)))
+		if _r_shoulder_idx >= 0:
+			_queue_bone_delta(_r_shoulder_idx, _euler_to_quat(Vector3(steer_pitch * 0.35, steer_yaw * 0.25, 0.0)))
 	# Subtle grounded stance splay on hips/knees complementing the -0.08 m Hips drop & 2-bone knee flex
 	if _l_upleg_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _l_upleg_idx, _euler_to_quat(Vector3(-0.08 * w, 0.0, -0.06 * w)))
+		_queue_bone_delta(_l_upleg_idx, _euler_to_quat(Vector3(-0.08 * w, 0.0, -0.06 * w)))
 	if _r_upleg_idx >= 0:
-		_apply_skel_space_delta_rot(skel, _r_upleg_idx, _euler_to_quat(Vector3(-0.08 * w, 0.0, 0.06 * w)))
+		_queue_bone_delta(_r_upleg_idx, _euler_to_quat(Vector3(-0.08 * w, 0.0, 0.06 * w)))
 
 
 func _apply_parry_clash_stance(skel: Skeleton3D) -> void:
@@ -1414,16 +1581,21 @@ func _apply_squad_hand_signal(skel: Skeleton3D) -> void:
 			if _l_forearm_idx >= 0:
 				_apply_skel_space_delta_rot(skel, _l_forearm_idx, _euler_to_quat(Vector3(-0.18 * env, 0.0, 0.0)))
 
-	# Rifle-twist prevention guard: while a rifle-carrying Trooper is actively signaling, ensure LeftHand stays
-	# cleanly outside DC15S_TWO_HAND_MAX_DIST (0.34 m) of RightHand so compute_two_hand_rifle_transform() never
-	# snaps or twists the DC-15S barrel toward the gesturing hand!
+	# Rifle-twist clearance runs post-flush in _enforce_squad_signal_rifle_clearance() so it measures live updated palms!
+
+
+func _enforce_squad_signal_rifle_clearance(skel: Skeleton3D) -> void:
+	var p := 1.0 - clampf(_squad_signal_t / maxf(_squad_signal_dur, 0.01), 0.0, 1.0)
+	var env := clampf(minf(p * 6.5, (1.0 - p) * 5.5), 0.0, 1.0)
 	if env > 0.22 and _l_hand_idx >= 0 and _r_hand_idx >= 0 and _l_arm_idx >= 0 and _is_trooper_holding_two_hand_rifle():
 		var lh_pos := skel.get_bone_global_pose(_l_hand_idx).origin
 		var rh_pos := skel.get_bone_global_pose(_r_hand_idx).origin
 		var hand_sep := lh_pos.distance_to(rh_pos)
 		if hand_sep < SIGNAL_RIFLE_CLEAR_MIN_DIST:
 			var push_k := clampf((SIGNAL_RIFLE_CLEAR_MIN_DIST - hand_sep) / 0.20, 0.25, 1.0)
-			_apply_skel_space_delta_rot(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.32 * push_k, 0.16 * push_k, 0.44 * push_k)))
+			_apply_single_bone_delta_no_flush(skel, _l_arm_idx, _euler_to_quat(Vector3(-0.32 * push_k, 0.16 * push_k, 0.44 * push_k)))
+			skel.force_update_bone_child_transform(_l_arm_idx)
+			_last_flush_call_count += 1
 
 
 func _apply_directional_deflect_ik(skel: Skeleton3D) -> void:
@@ -1481,36 +1653,170 @@ func _probe_foot_ground(skel: Skeleton3D, space: PhysicsDirectSpaceState3D, foot
 	return {"offset_y": delta_y, "normal": hit_n}
 
 
-func _apply_two_bone_leg_lift(
+func _resolve_hit_reaction_modifier() -> HitReactionModifier:
+	if _hit_react_ref != null and is_instance_valid(_hit_react_ref):
+		return _hit_react_ref
+	if _hit_react_resolved:
+		return null
+	_hit_react_resolved = true
+	if owner_body != null and is_instance_valid(owner_body) and owner_body.has_method("get_hit_reaction_modifier"):
+		var raw: Variant = owner_body.call("get_hit_reaction_modifier")
+		if is_instance_valid(raw) and raw is HitReactionModifier:
+			_hit_react_ref = raw as HitReactionModifier
+	return _hit_react_ref
+
+
+func _update_foot_lock(skel: Skeleton3D, foot_idx: int, is_left: bool, foot_active: bool, dt: float) -> Vector3:
+	if not foot_active or foot_idx < 0 or owner_body == null or not is_instance_valid(owner_body):
+		if is_left:
+			_foot_lock_l_active = false
+			_foot_lock_l_weight = move_toward(_foot_lock_l_weight, 0.0, dt * 8.0)
+		else:
+			_foot_lock_r_active = false
+			_foot_lock_r_weight = move_toward(_foot_lock_r_weight, 0.0, dt * 8.0)
+		return Vector3.ZERO
+	var foot_world := skel.global_transform * skel.get_bone_global_pose(foot_idx).origin
+	var h_above := foot_world.y - owner_body.global_position.y
+	var hs := Vector2(owner_body.velocity.x, owner_body.velocity.z).length()
+	var want_lock_context := (_dyn_stop_brace > 0.10 or hs < 0.65 or _tip_step_active)
+	var is_active := _foot_lock_l_active if is_left else _foot_lock_r_active
+	var lock_pos := _foot_lock_l_pos_world if is_left else _foot_lock_r_pos_world
+	var lock_t := _foot_lock_l_timer if is_left else _foot_lock_r_timer
+	var lock_w := _foot_lock_l_weight if is_left else _foot_lock_r_weight
+
+	if is_active:
+		lock_t -= dt
+		var flat_dist := Vector2(foot_world.x - lock_pos.x, foot_world.z - lock_pos.z).length()
+		if lock_t <= 0.0 or h_above > FOOT_LOCK_RELEASE_HEIGHT or flat_dist > FOOT_LOCK_MAX_DIST or hs > 1.35:
+			is_active = false
+	elif want_lock_context and h_above < FOOT_LOCK_PLANT_HEIGHT:
+		is_active = true
+		lock_pos = foot_world
+		lock_t = FOOT_LOCK_DURATION
+		_foot_lock_engagements += 1
+
+	lock_w = move_toward(lock_w, 1.0 if is_active else 0.0, dt * (14.0 if is_active else 7.5))
+	if is_left:
+		_foot_lock_l_active = is_active
+		_foot_lock_l_pos_world = lock_pos
+		_foot_lock_l_timer = lock_t
+		_foot_lock_l_weight = lock_w
+	else:
+		_foot_lock_r_active = is_active
+		_foot_lock_r_pos_world = lock_pos
+		_foot_lock_r_timer = lock_t
+		_foot_lock_r_weight = lock_w
+	if lock_w <= 0.01:
+		return Vector3.ZERO
+	var delta_world := Vector3(lock_pos.x - foot_world.x, 0.0, lock_pos.z - foot_world.z).limit_length(FOOT_LOCK_MAX_DIST)
+	var delta_skel := skel.global_basis.orthonormalized().transposed() * delta_world
+	delta_skel.y = 0.0
+	return delta_skel * lock_w
+
+
+## True 3D Analytical 2-Bone Foot-IK Solver (v2.2.0 A2):
+## Solves hip -> knee -> ankle strictly in the anatomical knee-pole hinge plane derived from the live pose
+## (zero Euler-X sideways knee bending when hips are rotated/warped!) with zero redundant C++ child flushes.
+func _solve_two_bone_leg_ik(
 	skel: Skeleton3D,
 	upleg_idx: int,
 	leg_idx: int,
 	foot_idx: int,
 	l1: float,
 	l2: float,
-	lift_y: float,
-	floor_normal: Vector3
+	target_foot_skel: Vector3,
+	floor_normal: Vector3,
+	apply_slope: bool
 ) -> void:
-	var max_reach := (l1 + l2) * 0.992
-	var target_dist := clampf(max_reach - lift_y, absf(l1 - l2) + 0.06, max_reach)
-	var cos_hip := clampf((l1 * l1 + target_dist * target_dist - l2 * l2) / maxf(2.0 * l1 * target_dist, 0.001), -1.0, 1.0)
-	var cos_knee := clampf((l1 * l1 + l2 * l2 - target_dist * target_dist) / maxf(2.0 * l1 * l2, 0.001), -1.0, 1.0)
-	var hip_bend := clampf(acos(cos_hip), 0.0, 0.95)
-	var knee_bend := clampf(PI - acos(cos_knee), 0.0, 1.55)
-	_apply_skel_space_delta_rot(skel, upleg_idx, _euler_to_quat(Vector3(-hip_bend, 0.0, 0.0)))
-	_apply_skel_space_delta_rot(skel, leg_idx, _euler_to_quat(Vector3(knee_bend, 0.0, 0.0)))
-	if foot_idx >= 0:
-		_apply_skel_space_delta_rot(skel, foot_idx, _euler_to_quat(Vector3(-(knee_bend - hip_bend) * 0.72, 0.0, 0.0)))
-		_apply_ankle_slope_tilt(skel, foot_idx, floor_normal)
+	var h_pos := skel.get_bone_global_pose(upleg_idx).origin
+	var k_pos := skel.get_bone_global_pose(leg_idx).origin
+	var a_pos := skel.get_bone_global_pose(foot_idx).origin
+	var v1 := k_pos - h_pos
+	var v2 := a_pos - k_pos
+	var len1 := maxf(v1.length(), l1)
+	var len2 := maxf(v2.length(), l2)
+	if len1 < 0.05 or len2 < 0.05:
+		return
+
+	# Anatomical knee pole from animated hip->knee->ankle plane (fallback to hips forward +Z in skeleton space)
+	var hips_fwd := skel.get_bone_global_pose(_hips_idx).basis.z.normalized() if _hips_idx >= 0 else Vector3(0.0, 0.0, 1.0)
+	var ha := a_pos - h_pos
+	var ha_dir := ha.normalized() if ha.length_squared() > 0.0001 else Vector3.DOWN
+	var anim_bend := v1 - ha_dir * v1.dot(ha_dir)
+	var pole_dir := anim_bend.normalized() if anim_bend.length_squared() > 0.0009 else hips_fwd
+	if pole_dir.dot(hips_fwd) < -0.15:
+		pole_dir = hips_fwd
+
+	var ht := target_foot_skel - h_pos
+	var ht_len := ht.length()
+	if ht_len < 0.01:
+		return
+	var max_reach := (len1 + len2) * 0.994
+	var min_reach := absf(len1 - len2) + 0.04
+	var d := clampf(ht_len, min_reach, max_reach)
+	var dir_ht := ht / ht_len
+
+	var ortho_pole := pole_dir - dir_ht * pole_dir.dot(dir_ht)
+	if ortho_pole.length_squared() < 0.0001:
+		ortho_pole = hips_fwd - dir_ht * hips_fwd.dot(dir_ht)
+	if ortho_pole.length_squared() < 0.0001:
+		ortho_pole = Vector3(0.0, 0.0, 1.0)
+	ortho_pole = ortho_pole.normalized()
+
+	var cos_hip := clampf((len1 * len1 + d * d - len2 * len2) / maxf(2.0 * len1 * d, 0.0001), -1.0, 1.0)
+	var sin_hip := sqrt(maxf(0.0, 1.0 - cos_hip * cos_hip))
+	var k_new := h_pos + (dir_ht * cos_hip + ortho_pole * sin_hip) * len1
+	var t_clamped := h_pos + dir_ht * d
+
+	var q_hip := _quat_from_to(v1.normalized(), (k_new - h_pos).normalized())
+	var v2_after_hip := q_hip * v2
+	var q_knee := _quat_from_to(v2_after_hip.normalized(), (t_clamped - k_new).normalized())
+
+	# Write Hip -> Knee -> Ankle directly in local space using tracked parent global bases (ZERO C++ subtree flushes!)
+	var p_up := skel.get_bone_parent(upleg_idx)
+	var p_up_b := skel.get_bone_global_pose(p_up).basis.orthonormalized() if p_up >= 0 else Basis.IDENTITY
+	var up_g_old := skel.get_bone_global_pose(upleg_idx).basis.orthonormalized()
+	var up_g_new := (Basis(q_hip) * up_g_old).orthonormalized()
+	var up_local_q := (p_up_b.transposed() * up_g_new).orthonormalized().get_rotation_quaternion()
+	if up_local_q.is_finite():
+		skel.set_bone_pose_rotation(upleg_idx, up_local_q)
+
+	var leg_g_after_hip := (up_g_new * Basis(skel.get_bone_pose_rotation(leg_idx))).orthonormalized()
+	var leg_g_new := (Basis(q_knee) * leg_g_after_hip).orthonormalized()
+	var leg_local_q := (up_g_new.transposed() * leg_g_new).orthonormalized().get_rotation_quaternion()
+	if leg_local_q.is_finite():
+		skel.set_bone_pose_rotation(leg_idx, leg_local_q)
+
+	var foot_g_old := skel.get_bone_global_pose(foot_idx).basis.orthonormalized()
+	var slope_q := _compute_ankle_slope_quat(skel, floor_normal) if apply_slope else Quaternion.IDENTITY
+	var foot_g_target := (Basis(slope_q) * foot_g_old).orthonormalized()
+	var foot_local_q := (leg_g_new.transposed() * foot_g_target).orthonormalized().get_rotation_quaternion()
+	if foot_local_q.is_finite():
+		skel.set_bone_pose_rotation(foot_idx, foot_local_q)
 
 
-func _apply_ankle_slope_tilt(skel: Skeleton3D, foot_idx: int, floor_normal: Vector3) -> void:
+func _compute_ankle_slope_quat(skel: Skeleton3D, floor_normal: Vector3) -> Quaternion:
 	var skel_inv_basis := skel.global_basis.orthonormalized().transposed()
 	var n_loc := (skel_inv_basis * floor_normal).normalized()
 	var pitch := clampf(atan2(n_loc.z, maxf(n_loc.y, 0.25)), -MAX_ANKLE_TILT_RAD, MAX_ANKLE_TILT_RAD)
 	var roll := clampf(-atan2(n_loc.x, maxf(n_loc.y, 0.25)), -MAX_ANKLE_TILT_RAD, MAX_ANKLE_TILT_RAD)
 	if absf(pitch) > 0.01 or absf(roll) > 0.01:
-		_apply_skel_space_delta_rot(skel, foot_idx, _euler_to_quat(Vector3(pitch, 0.0, roll)))
+		return _euler_to_quat(Vector3(pitch, 0.0, roll))
+	return Quaternion.IDENTITY
+
+
+static func _quat_from_to(from_v: Vector3, to_v: Vector3) -> Quaternion:
+	var a := from_v.normalized()
+	var b := to_v.normalized()
+	var d := clampf(a.dot(b), -1.0, 1.0)
+	if d > 0.99999:
+		return Quaternion.IDENTITY
+	if d < -0.99999:
+		var ortho := a.cross(Vector3.RIGHT)
+		if ortho.length_squared() < 0.0001:
+			ortho = a.cross(Vector3(0.0, 0.0, 1.0))
+		return Quaternion(ortho.normalized(), PI)
+	return Quaternion(a, b)
 
 
 static func _euler_to_quat(e: Vector3) -> Quaternion:
@@ -1520,18 +1826,69 @@ static func _euler_to_quat(e: Vector3) -> Quaternion:
 	return (qy * qx * qz).normalized()
 
 
-static func _apply_skel_space_delta_rot(skel: Skeleton3D, bone_idx: int, skel_delta_q: Quaternion) -> void:
+## Queues a skeleton-space delta rotation onto `bone_idx` for single-pass batched flush (v2.2.0 Perf).
+func _queue_bone_delta(bone_idx: int, skel_delta_q: Quaternion) -> void:
+	if bone_idx < 0:
+		return
+	if _pending_bone_deltas.has(bone_idx):
+		var prev_q: Quaternion = _pending_bone_deltas[bone_idx] as Quaternion
+		_pending_bone_deltas[bone_idx] = (skel_delta_q * prev_q).normalized()
+	else:
+		_pending_bone_deltas[bone_idx] = skel_delta_q
+
+
+## Backward-compatible wrapper routing all layer calls through the batched delta accumulator!
+func _apply_skel_space_delta_rot(_skel: Skeleton3D, bone_idx: int, skel_delta_q: Quaternion) -> void:
+	_queue_bone_delta(bone_idx, skel_delta_q)
+
+
+## Single-pass topological rotation flush: propagates parent global bases in GDScript with ZERO per-bone
+## `force_update_bone_child_transform` calls, followed by ONE skeleton-wide update for downstream modifiers!
+func _flush_batched_rotations(skel: Skeleton3D) -> void:
+	if _pending_bone_deltas.is_empty():
+		return
+	var updated_g: Dictionary = {}
+	for bone_idx in _topo_upper_bones:
+		var parent_idx := skel.get_bone_parent(bone_idx)
+		var has_delta := _pending_bone_deltas.has(bone_idx)
+		var parent_updated := parent_idx >= 0 and updated_g.has(parent_idx)
+		if not has_delta and not parent_updated:
+			continue
+		if parent_idx < 0:
+			var cur_root := skel.get_bone_pose_rotation(bone_idx)
+			var q_d: Quaternion = _pending_bone_deltas[bone_idx] as Quaternion
+			var new_root := (q_d * cur_root).normalized()
+			skel.set_bone_pose_rotation(bone_idx, new_root)
+			updated_g[bone_idx] = Basis(new_root).orthonormalized()
+			continue
+		var p_b: Basis = (updated_g[parent_idx] as Basis) if parent_updated else skel.get_bone_global_pose(parent_idx).basis.orthonormalized()
+		var cur_g := (p_b * Basis(skel.get_bone_pose_rotation(bone_idx))).orthonormalized()
+		if has_delta:
+			var q_d2: Quaternion = _pending_bone_deltas[bone_idx] as Quaternion
+			var new_g := (Basis(q_d2) * cur_g).orthonormalized()
+			var new_local_q := (p_b.transposed() * new_g).orthonormalized().get_rotation_quaternion()
+			if new_local_q.is_finite():
+				skel.set_bone_pose_rotation(bone_idx, new_local_q)
+			updated_g[bone_idx] = new_g
+		else:
+			updated_g[bone_idx] = cur_g
+	_pending_bone_deltas.clear()
+	if _hips_idx >= 0:
+		skel.force_update_bone_child_transform(_hips_idx)
+		_last_flush_call_count += 1
+
+
+static func _apply_single_bone_delta_no_flush(skel: Skeleton3D, bone_idx: int, skel_delta_q: Quaternion) -> void:
 	if bone_idx < 0:
 		return
 	var parent_idx := skel.get_bone_parent(bone_idx)
 	if parent_idx < 0:
 		var cur_root := skel.get_bone_pose_rotation(bone_idx)
 		skel.set_bone_pose_rotation(bone_idx, (skel_delta_q * cur_root).normalized())
-		skel.force_update_bone_child_transform(bone_idx)
 		return
 	var p_b := skel.get_bone_global_pose(parent_idx).basis.orthonormalized()
 	var cur_g := skel.get_bone_global_pose(bone_idx).basis.orthonormalized()
 	var new_g := (Basis(skel_delta_q) * cur_g).orthonormalized()
 	var new_local_q := (p_b.transposed() * new_g).orthonormalized().get_rotation_quaternion()
-	skel.set_bone_pose_rotation(bone_idx, new_local_q)
-	skel.force_update_bone_child_transform(bone_idx)
+	if new_local_q.is_finite():
+		skel.set_bone_pose_rotation(bone_idx, new_local_q)

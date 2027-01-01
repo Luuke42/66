@@ -50,6 +50,7 @@ var _telegraph_beam: MeshInstance3D = null
 var _telegraph_beam_mat: StandardMaterial3D = null
 var _shield_shell: MeshInstance3D = null
 var _shield_mat: StandardMaterial3D = null
+var _beacon_player: AudioStreamPlayer3D = null
 var _rng := RandomNumberGenerator.new()
 
 
@@ -120,6 +121,39 @@ func _ready() -> void:
 	_build_visual()
 	if _shield_shell != null:
 		_shield_shell.visible = shield_hp > 0.0
+	_start_beacon_audio()
+
+
+func _exit_tree() -> void:
+	_stop_beacon_audio()
+
+
+## Continuous hovering repulsor beacon on SFX_Loops with physics-step Doppler (orbit fly-bys pitch-shift).
+func _start_beacon_audio() -> void:
+	if DisplayServer.get_name() == "headless" or AudioManager == null:
+		return
+	if _beacon_player != null and is_instance_valid(_beacon_player):
+		return
+	if not AudioManager.has_method("has_sfx") or not AudioManager.has_sfx("dojo_remote_beacon"):
+		return
+	var p := AudioManager.create_looping_player_3d("dojo_remote_beacon", self, -17.0 if tier != "heavy" else -15.5, 2.4, 16.0)
+	if p == null:
+		return
+	p.bus = "SFX_Loops"
+	p.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+	p.pitch_scale = 1.03 if tier == "striker" else (0.94 if tier == "heavy" else 1.0)
+	var len_s := p.stream.get_length() if p.stream != null else 0.0
+	p.play(_rng.randf_range(0.0, maxf(0.0, len_s - 0.05)))
+	_beacon_player = p
+
+
+func _stop_beacon_audio() -> void:
+	if _beacon_player != null and is_instance_valid(_beacon_player):
+		_beacon_player.stop()
+		if AudioManager != null and AudioManager.has_method("unregister_spatial_loop"):
+			AudioManager.unregister_spatial_loop(_beacon_player)
+		_beacon_player.queue_free()
+	_beacon_player = null
 
 
 func _ensure_collision() -> void:
@@ -482,7 +516,8 @@ func _fire_stun_bolt() -> void:
 		if AudioManager.has_method("get_stream") and AudioManager.call("get_stream", "dojo_remote_shot") != null:
 			AudioManager.play_3d("dojo_remote_shot", spawn_origin, -2.8, 0.05, 1.04 if tier == "striker" else 0.96)
 		else:
-			AudioManager.play_3d("blaster_dc17", spawn_origin, -4.5, 0.05, 1.24)
+			# Warm DC-15S fallback (no bright 1.24-pitched DC-17 chirp).
+			AudioManager.play_3d("blaster_dc15s", spawn_origin, -4.5, 0.03, 0.95)
 		VfxManager.spawn_spark_burst(spawn_origin, bolt.bolt_color, 6, dir, 26.0)
 
 
@@ -570,6 +605,7 @@ func _destroy_remote(cause: String, pos: Vector3, _impulse: Vector3, killer: Nod
 		return
 	is_destroyed = true
 	is_shattered = true
+	_stop_beacon_audio()
 	_cancel_charge()
 	if is_force_grabbed:
 		exit_force_grab(Vector3.ZERO)

@@ -13,15 +13,21 @@ from typing import Dict, List, Tuple
 from mathutils import Matrix, Vector
 
 from anim_lib.core import (
+    LOCO_MIN_STEP_SPACING,
     MixamoCache,
     RigInfo,
+    calibrate_stride_to_speed,
+    ensure_exact_loop_seam,
+    ground_clip_feet,
     layer_upper_body_on_mocap,
+    phase_align_loop_to_left_contact,
     safe_norm,
     v3,
 )
 
 CLIP_NAME = "jedi_strafe_r"
 VARIANT = "jedi"
+TARGET_GROUND_SPEED_MPS = 1.25
 
 
 def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[str, Matrix]]], dict]:
@@ -55,4 +61,8 @@ def build(rig: RigInfo, mixamo: MixamoCache) -> Tuple[List[Tuple[Vector, Dict[st
         ground_mode="cycle_shift",
         loop=True,
     )
+    phase_align_loop_to_left_contact(rig, frames, min_spacing=LOCO_MIN_STEP_SPACING)
+    calibrate_stride_to_speed(rig, frames, TARGET_GROUND_SPEED_MPS, loop=True, iterations=5, axis="XY")
+    min_z, footsteps = ground_clip_feet(rig, frames, mode="cycle_shift")
+    ensure_exact_loop_seam(rig, frames)
     return frames, {"loop": True, "footsteps": footsteps, "min_z": min_z}
